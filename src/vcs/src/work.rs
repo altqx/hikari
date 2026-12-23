@@ -9,14 +9,16 @@ use crate::ass_diff::AssLineSnapshot;
 use crate::engine::GitEngine;
 use crate::error::{VcsFailure, VcsProblem};
 use crate::file_change::Compared;
-use crate::guards::LARGE_FILE_BYTES;
+use crate::file_merge::MergeAnswer;
+use crate::guards::{LARGE_FILE_BYTES, has_conflict_marks};
 use crate::history::{HistoryEnd, LineChange, LineHistoryEntry};
+use crate::hosts::{MergeMethod, ReviewEvent};
 use crate::pull_request::RequestedFile;
 use crate::side_bar::{ChangeGroups, ChangedFile, FileState};
 use crate::snapshot::{RepoSnapshot, UpstreamDistance};
 use crate::stash::StagedAgain;
 use crate::summary::{ChangeSummary, SummaryLimits, whole_line};
-use crate::types::{PushTarget, RefName, RepoOperation, TrustMode, VcsCommit};
+use crate::types::{PushTarget, RefName, RepoOperation, StashEntry, TrustMode, VcsCommit};
 
 const LIMITS: SummaryLimits = SummaryLimits {
     rows_in_file: 400,
@@ -26,6 +28,18 @@ const LIMITS: SummaryLimits = SummaryLimits {
 const COMMITS: usize = 30;
 const LINE_CHANGES: usize = 20;
 const KEPT_FROM_AI: &str = "kept_from_ai";
+
+fn yes() -> bool {
+    true
+}
+
+/// Whose version of a conflict wins. Yours is the current branch's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MergeWinner {
+    Yours,
+    Theirs,
+}
 
 /// One API operation on a repository, with its parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -111,6 +125,79 @@ pub enum GitWork {
         head: Option<String>,
         to: Option<String>,
     },
+    #[serde(rename = "vcs.repositories")]
+    Repositories {},
+    #[serde(rename = "vcs.stashes")]
+    Stashes {},
+    #[serde(rename = "vcs.remotes")]
+    Remotes {},
+    #[serde(rename = "vcs.branch_delete")]
+    DeleteBranch {
+        branch: String,
+        #[serde(default)]
+        force: bool,
+        tip: Option<String>,
+    },
+    #[serde(rename = "vcs.stash_drop")]
+    DropStash { stash: String },
+    #[serde(rename = "vcs.init")]
+    Init {
+        #[serde(default)]
+        gitignore: bool,
+    },
+    #[serde(rename = "vcs.clone")]
+    Clone { address: String, folder: PathBuf },
+    #[serde(rename = "vcs.merge_resolve")]
+    ResolveMerge {
+        path: String,
+        take: Option<MergeWinner>,
+        text: Option<String>,
+    },
+    #[serde(rename = "hosts.instances")]
+    Instances {},
+    #[serde(rename = "hosts.comment", rename_all = "camelCase")]
+    Comment {
+        number: u64,
+        text: String,
+        thread: Option<String>,
+        path: Option<String>,
+        line: Option<u32>,
+        old_line: Option<u32>,
+        old_path: Option<String>,
+        to: Option<String>,
+        head: Option<String>,
+    },
+    #[serde(rename = "hosts.review_submit")]
+    SubmitReview {
+        number: u64,
+        verdict: ReviewEvent,
+        #[serde(default)]
+        text: String,
+        to: Option<String>,
+        head: Option<String>,
+    },
+    #[serde(rename = "hosts.thread_resolve")]
+    ResolveThread {
+        number: u64,
+        thread: String,
+        #[serde(default = "yes")]
+        resolved: bool,
+        to: Option<String>,
+    },
+    #[serde(rename = "hosts.merge")]
+    MergePullRequest {
+        number: u64,
+        method: Option<MergeMethod>,
+        to: Option<String>,
+        head: Option<String>,
+    },
+    #[serde(rename = "hosts.checks")]
+    Checks { commit: Option<String> },
+    #[serde(rename = "hosts.checks_rerun")]
+    RerunChecks {
+        commit: Option<String>,
+        to: Option<String>,
+    },
     #[serde(rename = "hosts.pull_requests")]
     PullRequests {},
     #[serde(rename = "hosts.pull_request")]
@@ -167,13 +254,13 @@ pub struct AskedLine {
     pub line: usize,
 }
 
-/// An operation that an AI thread asked for, and what it is about.
+/// An operation that an AI thread or a plugin asked for, and what it is about.
 #[derive(Clone)]
 pub struct AskedGit {
     pub work: GitWork,
-    /// The repository the thread named.
+    /// The repository that was named.
     pub repository: Option<PathBuf>,
-    /// The thread's Project.
+    /// The Project of the thread or of the plugin's call.
     pub project: Option<PathBuf>,
     /// The file of the open document it is about.
     pub file: Option<PathBuf>,
@@ -212,27 +299,68 @@ impl GitWork {
                 | Self::Diff { .. }
                 | Self::Log { .. }
                 | Self::LineHistory { .. }
+                | Self::Repositories {}
+                | Self::Stashes {}
+                | Self::Remotes {}
                 | Self::PullRequests {}
                 | Self::PullRequest { .. }
+                | Self::Instances {}
+                | Self::Checks { .. }
+        )
+    }
+
+    /// Whether AI threads don't get it.
+    pub fn is_for_plugins(&self) -> bool {
+        matches!(
+            self,
+            Self::Repositories {}
+                | Self::Stashes {}
+                | Self::Remotes {}
+                | Self::DeleteBranch { .. }
+                | Self::DropStash { .. }
+                | Self::Init { .. }
+                | Self::Clone { .. }
+                | Self::ResolveMerge { .. }
+                | Self::Instances {}
+                | Self::Comment { .. }
+                | Self::SubmitReview { .. }
+                | Self::ResolveThread { .. }
+                | Self::MergePullRequest { .. }
+                | Self::Checks { .. }
+                | Self::RerunChecks { .. }
         )
     }
 
     pub fn is_at_site(&self) -> bool {
         matches!(
             self,
-            Self::PullRequests {} | Self::PullRequest { .. } | Self::CreatePullRequest { .. }
+            Self::PullRequests {}
+                | Self::PullRequest { .. }
+                | Self::CreatePullRequest { .. }
+                | Self::Instances {}
+                | Self::Comment { .. }
+                | Self::SubmitReview { .. }
+                | Self::ResolveThread { .. }
+                | Self::MergePullRequest { .. }
+                | Self::Checks { .. }
+                | Self::RerunChecks { .. }
         )
     }
 
     /// Whether it sends something out or loses something, whatever the repository's state is.
     pub fn sends_or_loses(&self) -> bool {
-        matches!(
-            self,
-            Self::Push { .. }
-                | Self::CreatePullRequest { .. }
-                | Self::Discard { .. }
-                | Self::Commit { amend: true, .. }
-        )
+        let changes_site = self.is_at_site() && !self.only_reads();
+        changes_site
+            || matches!(
+                self,
+                Self::Push { .. }
+                    | Self::Discard { .. }
+                    | Self::Commit { amend: true, .. }
+                    | Self::DeleteBranch { force: true, .. }
+                    | Self::DropStash { .. }
+                    | Self::Clone { .. }
+                    | Self::ResolveMerge { .. }
+            )
     }
 
     /// Whether it may write files that are open in a tab.
@@ -244,6 +372,7 @@ impl GitWork {
                 | Self::PushStash { .. }
                 | Self::ApplyStash { .. }
                 | Self::Pull { .. }
+                | Self::ResolveMerge { .. }
         )
     }
 
@@ -374,18 +503,37 @@ impl GitWork {
                 done()
             }
             Self::ApplyStash { stash, .. } => {
-                let stashes = git.stashes(repo)?;
-                let found = stashes.iter().find(|entry| entry.commit == *stash);
-                let found = found.ok_or_else(no_such_stash)?;
-                let staged = git.stash_apply(repo, found.index, true)?;
+                let index = find_stash(git, repo, stash)?.index;
+                let staged = git.stash_apply(repo, index, true)?;
                 Ok(json!({ "staged": staged == StagedAgain::Yes }))
             }
             Self::Fetch {} => git.fetch(repo).and_then(|()| done()),
             Self::Pull { rebase, .. } => git.pull(repo, *rebase).and_then(|()| done()),
             Self::Push { to, .. } => push(git, repo, to.as_deref()),
-            Self::PullRequests {} | Self::PullRequest { .. } | Self::CreatePullRequest { .. } => {
-                Err(failed("Pull requests are at the site, not in Git."))
+            Self::Stashes {} => Ok(json!({ "stashes": stashes_told(&git.stashes(repo)?) })),
+            Self::Remotes {} => {
+                let remotes = git.remotes(repo)?.into_iter().map(
+                    |it| json!({ "name": it.name, "fetch": it.fetch_url, "push": it.push_url }),
+                );
+                Ok(json!({ "remotes": remotes.collect::<Vec<_>>() }))
             }
+            Self::DeleteBranch { branch, force, tip } => {
+                let now = last_commit(git, repo, branch)?.commit;
+                if tip.as_ref().is_some_and(|asked| *asked != now) {
+                    return Err(changed_meanwhile());
+                }
+                git.delete_branch(repo, branch, *force)?;
+                done()
+            }
+            Self::DropStash { stash } => {
+                git.stash_drop(repo, find_stash(git, repo, stash)?.index)?;
+                done()
+            }
+            Self::ResolveMerge { path, take, text } => {
+                resolve_merge(git, repo, path, (*take, text.as_deref()))?;
+                done()
+            }
+            _ => Err(failed("This isn't done in a repository.")),
         }
     }
 }
@@ -470,10 +618,25 @@ impl GitWork {
                 settled.tell("message", message.clone().unwrap_or_default());
             }
             Self::ApplyStash { stash, .. } => {
-                let stashes = git.stashes(repo)?;
-                let found = stashes.iter().find(|entry| entry.commit == *stash);
-                settled.tell("stash", found.ok_or_else(no_such_stash)?.message.clone());
+                settled.tell("stash", find_stash(git, repo, stash)?.message);
                 on_branch(&mut settled);
+            }
+            Self::DropStash { stash } => {
+                settled.tell("stash", find_stash(git, repo, stash)?.message);
+            }
+            Self::DeleteBranch { branch, .. } => {
+                let last = last_commit(git, repo, branch)?;
+                settled.tell("branch", branch);
+                settled.tell("last_commit", last.summary);
+                settled.pin("tip", last.commit);
+            }
+            Self::ResolveMerge { path, take, .. } => {
+                let what = match take {
+                    Some(MergeWinner::Yours) => "takes_yours",
+                    Some(MergeWinner::Theirs) => "takes_theirs",
+                    None => "takes_own_text",
+                };
+                settled.tell(what, path);
             }
             Self::Pull { rebase, .. } => {
                 on_branch(&mut settled);
@@ -511,8 +674,59 @@ fn staged_paths(groups: &ChangeGroups) -> Vec<String> {
     groups.staged.iter().map(|it| it.path.clone()).collect()
 }
 
-fn no_such_stash() -> VcsFailure {
-    VcsFailure::new(VcsProblem::NoRef, "The repository has no such stash.")
+fn find_stash(git: &GitEngine, repo: &Path, stash: &str) -> Result<StashEntry, VcsFailure> {
+    let mut stashes = git.stashes(repo)?.into_iter();
+    let no_such_stash = || VcsFailure::new(VcsProblem::NoRef, "The repository has no such stash.");
+    stashes
+        .find(|entry| entry.commit == stash)
+        .ok_or_else(no_such_stash)
+}
+
+fn stashes_told(stashes: &[StashEntry]) -> Vec<Value> {
+    let told =
+        |it: &StashEntry| json!({ "stash": it.commit, "message": it.message, "time": it.time });
+    stashes.iter().map(told).collect()
+}
+
+fn last_commit(git: &GitEngine, repo: &Path, branch: &str) -> Result<VcsCommit, VcsFailure> {
+    if !git.has_branch(repo, branch)? {
+        let message = format!("The repository has no branch “{branch}”.");
+        return Err(VcsFailure::new(VcsProblem::NoRef, message));
+    }
+    let last = git.log(repo, Some(&format!("refs/heads/{branch}")), 1)?;
+    last.into_iter().next().ok_or_else(changed_meanwhile)
+}
+
+fn resolve_merge(
+    git: &GitEngine,
+    repo: &Path,
+    path: &str,
+    merged: (Option<MergeWinner>, Option<&str>),
+) -> Result<(), VcsFailure> {
+    let conflict = |message: &str| VcsFailure::new(VcsProblem::Conflict, message);
+    let groups = ChangeGroups::new(&git.status(repo)?);
+    require_listed(&[path.to_owned()], &[&groups.conflicts])?;
+    let merge = git.open_merge(repo, path)?.ok_or_else(|| {
+        conflict("Only a subtitle file that both branches still have can be merged here.")
+    })?;
+    let result = match merged {
+        (Some(winner), None) => {
+            let answer = match winner {
+                MergeWinner::Yours => MergeAnswer::Yours,
+                MergeWinner::Theirs => MergeAnswer::Theirs,
+            };
+            let answers = vec![answer; merge.conflicts.len()];
+            merge
+                .result(&answers)
+                .map_err(|_| conflict("The versions can't be merged this way."))?
+        }
+        (None, Some(text)) if has_conflict_marks(text.as_bytes()) => {
+            return Err(conflict("The text still has conflict marks."));
+        }
+        (None, Some(text)) => text.as_bytes().to_vec(),
+        _ => return Err(failed("Give either take or text.")),
+    };
+    git.finish_merge(repo, &merge, &result)
 }
 
 fn changed_meanwhile() -> VcsFailure {
@@ -643,9 +857,6 @@ fn status(git: &GitEngine, at: &RepoSnapshot, is_kept_back: &dyn Fn(&str) -> boo
         }
         told
     });
-    let stashes = at.stashes.iter().map(
-        |stash| json!({ "stash": stash.commit, "message": stash.message, "time": stash.time }),
-    );
     let mut told = json!({
         "trusted": git.trust() == TrustMode::Trusted,
         "branch": at.status.branch.head,
@@ -657,7 +868,7 @@ fn status(git: &GitEngine, at: &RepoSnapshot, is_kept_back: &dyn Fn(&str) -> boo
         "branches": branches.collect::<Vec<_>>(),
         "remotes": at.remotes.iter().map(|remote| &remote.name).collect::<Vec<_>>(),
         "tags": at.tags.iter().map(|tag| &tag.name).collect::<Vec<_>>(),
-        "stashes": stashes.collect::<Vec<_>>(),
+        "stashes": stashes_told(&at.stashes),
     });
     if let Some(operation) = &at.operation {
         told["operation"] = json!(match operation.kind {

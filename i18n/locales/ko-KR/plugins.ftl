@@ -46,8 +46,6 @@ plugins-read-and-edit-every-open = 열려 있는 모든 자막 파일 읽기 및
 
 plugins-connect-to = { $arg1 }에 연결: { $arg2 }
 
-plugins-read-the-branches-tags-and = 자막 파일이 들어 있는 git 저장소의 브랜치, 태그, 기록 읽기: { $arg1 }
-
 plugins-ask-you-for-a-folder-e5a4d263 = 읽고 쓸 폴더 요청, { $arg1 }: { $arg2 }
 
 plugins-ask-you-for-a-folder-4e2cf5f0 = 읽을 폴더 요청, { $arg1 }: { $arg2 }

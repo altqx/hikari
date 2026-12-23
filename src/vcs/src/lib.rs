@@ -97,4 +97,6 @@ pub use types::{
     VcsFile, VcsPort, VcsRef, VcsRefs,
 };
 pub use watch::{RepoWatcher, watch_for_repository};
-pub use work::{AboutWork, AskedGit, AskedLine, GitWork, SettledWork, WorkAround, names_for_ai};
+pub use work::{
+    AboutWork, AskedGit, AskedLine, GitWork, MergeWinner, SettledWork, WorkAround, names_for_ai,
+};

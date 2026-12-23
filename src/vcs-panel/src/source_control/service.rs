@@ -175,6 +175,11 @@ pub(super) struct RepositoryChecked(pub PathBuf);
 
 impl EventEmitter<RepositoryChecked> for SourceControl {}
 
+/// The status, the branches or the last commit of the repository at this path changed.
+pub struct RepositoryChanged(pub PathBuf);
+
+impl EventEmitter<RepositoryChanged> for SourceControl {}
+
 impl SourceControl {
     pub fn new(app: Rc<dyn SourceControlApp>, engine: GitEngine, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
@@ -707,6 +712,7 @@ impl SourceControl {
                 repo.groups = ChangeGroups::new(&snapshot.status);
                 let newest = snapshot.stashes.first().map(|stash| stash.message.clone());
                 repo.snapshot = Some(*snapshot);
+                cx.emit(RepositoryChanged(root.to_path_buf()));
                 let put_aside = tr(cx, "source-control-stash-message");
                 if is_first && newest.is_some_and(|newest| newest.ends_with(&*put_aside)) {
                     let title = tr(cx, "source-control-panel-title");

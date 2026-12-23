@@ -128,7 +128,7 @@
           }
         },
         "vcs.read": {
-          "description": "Read the branches, tags, recent commits and the active Document's earlier versions in the git repository holding it (vcs.refs, vcs.show). The value is the reason shown to the user.",
+          "description": "Read the git repositories that are open: their status, changes, branches, tags and history, and earlier versions of the active Document (vcs.refs, vcs.show, vcs.status, vcs.diff and others). The value is the reason shown to the user.",
           "$ref": "#/$defs/Reason"
         },
         "vcs.write": {

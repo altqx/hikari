@@ -6,15 +6,15 @@ use std::sync::Arc;
 use gpui::App;
 use hikari_api::registry::{ApiResult, fail};
 use hikari_api::{
-    Api, ApiHost, Caller, DocumentHost, EventCallback, Problems, ProgramHost, ProjectHost,
-    ProjectList, ProjectState, Registry, errors, project_of_call,
+    Api, ApiError, ApiEvent, ApiHost, Caller, DocumentHost, EventCallback, Problems, ProgramHost,
+    ProjectHost, ProjectList, ProjectState, Registry, errors, project_of_call,
 };
 use hikari_document::DocumentId;
 use hikari_plugin_runtime::api_hosts::ProgramsPort;
 use hikari_plugin_runtime::programs::PluginPrograms;
 use hikari_plugins_ui::PluginMarks;
 use hikari_shell::WorkspaceHandle;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::plugin_git::is_git_operation;
 use super::ports::DocumentsPort;
@@ -127,19 +127,23 @@ pub(crate) fn call_for_plugin(
     }
 }
 
-/// Calls `callback` for each `event` that `caller` may hear, until [`forget_caller`]. Returns
-/// whether the API has that event.
+/// Calls `callback` for each `event`, until [`forget_caller`]. Fails for an event that the API
+/// doesn't have or that `caller` may not hear.
 pub(crate) fn subscribe_caller(
     caller: &Caller,
     event: &str,
     callback: EventCallback,
     cx: &App,
-) -> bool {
-    let Some(app_api) = cx.try_global::<AppApi>() else {
-        return false;
+) -> Result<(), Box<ApiError>> {
+    let no_event = || {
+        let message = format!("there is no event “{event}”");
+        Box::new(ApiError::new(errors::NOT_FOUND, message))
     };
-    if Registry::global().find_event(event).is_none() {
-        return false;
+    let app_api = cx.try_global::<AppApi>().ok_or_else(no_event)?;
+    Registry::global().find_event(event).ok_or_else(no_event)?;
+    if !caller.may_hear(event) {
+        let message = format!("the manifest doesn't ask for the permission to hear “{event}”");
+        return Err(Box::new(ApiError::new(errors::NOT_GRANTED, message)));
     }
     app_api.events.clone().subscribe(
         caller.id.clone(),
@@ -148,7 +152,15 @@ pub(crate) fn subscribe_caller(
         [event.to_owned()],
         callback,
     );
-    true
+    Ok(())
+}
+
+/// Tells the plugins that may know it that the repository in this folder changed.
+pub(crate) fn tell_repository_changed(event: &str, repository: &Path, cx: &App) {
+    if let Some(app_api) = cx.try_global::<AppApi>() {
+        let event = ApiEvent::new(event, None, json!({ "repository": repository }));
+        app_api.events.clone().emit(&event, None);
+    }
 }
 
 pub(crate) fn marks_of_caller(caller: &str, cx: &App) -> Vec<PluginMarks> {

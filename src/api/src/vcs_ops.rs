@@ -230,7 +230,11 @@ pub fn asked_git(
 
 fn require_right(caller: &Caller, work: &GitWork) -> Result<(), Box<ApiError>> {
     if !caller.is_plugin() {
-        return Ok(());
+        if !work.is_for_plugins() {
+            return Ok(());
+        }
+        let message = "Only a plugin may do this.";
+        return Err(err(errors::NOT_GRANTED, message));
     }
     let (is_granted, right) = if work.is_at_site() {
         (caller.hosts, "hosts")

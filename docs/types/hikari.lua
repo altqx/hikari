@@ -1563,7 +1563,7 @@ function Change:set_info(key, value) end
 ---@field review? "approved"|"changes_requested"|"waiting"
 ---@field body string
 ---@field events { author: string, time: integer, kind: "comment"|"review"|"commit"|"note", verdict?: "approved"|"changes_requested"|"commented"|"dismissed", text: string }[]
----@field threads { path: string, line?: integer, resolved: boolean, outdated: boolean, comments: { author: string, text: string }[] }[]
+---@field threads { thread: string, path: string, line?: integer, resolved: boolean, outdated: boolean, comments: { author: string, text: string }[] }[]
 ---@field leftOut integer How many threads are left out because of ai.exclude.
 ---@field leftOutBecause? string Why all files of a Project are left out, when its settings can't be read.
 ---@field runs { name: string, status: "passed"|"failed"|"running"|"neutral", url?: string }[] Its Checks.
@@ -1582,6 +1582,150 @@ function Change:set_info(key, value) end
 ---@class hikari.HostsPullRequestCreateResult
 ---@field number integer
 ---@field url string
+
+---The params of vcs.repositories.
+---@alias hikari.VcsRepositoriesParams table<string, any>
+
+---The result of vcs.repositories.
+---@class hikari.VcsRepositoriesResult
+---@field repositories { repository: string, trusted: boolean, branch?: string }[]
+
+---The params of vcs.stashes.
+---@class hikari.VcsStashesParams
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.stashes.
+---@class hikari.VcsStashesResult
+---@field stashes { stash: string, message: string, time: integer }[]
+
+---The params of vcs.remotes.
+---@class hikari.VcsRemotesParams
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.remotes.
+---@class hikari.VcsRemotesResult
+---@field remotes { name: string, fetch: string, push: string }[]
+
+---The params of vcs.branch_delete.
+---@class hikari.VcsBranchDeleteParams
+---@field branch string The branch's name.
+---@field force? boolean
+---@field tip? string The commit that has to be the branch's last one.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.branch_delete.
+---@alias hikari.VcsBranchDeleteResult table<string, any>
+
+---The params of vcs.stash_drop.
+---@class hikari.VcsStashDropParams
+---@field stash string From vcs.stashes.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.stash_drop.
+---@alias hikari.VcsStashDropResult table<string, any>
+
+---The params of vcs.init.
+---@class hikari.VcsInitParams
+---@field gitignore? boolean Adds a .gitignore that leaves out video, audio and HikariSub's own temporary files.
+
+---The result of vcs.init.
+---@class hikari.VcsInitResult
+---@field repository string Its folder.
+
+---The params of vcs.clone.
+---@class hikari.VcsCloneParams
+---@field address string A user name or password in it is left out.
+---@field folder string The full path of the folder to make. The one around it has to exist.
+
+---The result of vcs.clone.
+---@class hikari.VcsCloneResult
+---@field repository string Its folder.
+
+---The params of vcs.merge_resolve.
+---@class hikari.VcsMergeResolveParams
+---@field path string From vcs.status's conflicts.
+---@field take? "yours"|"theirs" Whose version wins where both changed the same. Yours is the current branch's.
+---@field text? string The whole merged file, instead of take.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.merge_resolve.
+---@alias hikari.VcsMergeResolveResult table<string, any>
+
+---The params of hosts.instances.
+---@alias hikari.HostsInstancesParams table<string, any>
+
+---The result of hosts.instances.
+---@class hikari.HostsInstancesResult
+---@field instances { host: string, kind: "github"|"gitlab"|"forgejo", user?: string }[]
+
+---The params of hosts.comment.
+---@class hikari.HostsCommentParams
+---@field number integer The pull request's number.
+---@field text string
+---@field thread? string The thread to reply in.
+---@field path? string The file to comment on, with line or oldLine.
+---@field line? integer The text line after the change.
+---@field oldLine? integer The text line before the change. A line that didn't change has both.
+---@field oldPath? string Where the file was before, if it was renamed.
+---@field to? string Where it has to go, such as github.com/fansub/show.
+---@field head? string The commit that has to be the last one of the pull request.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of hosts.comment.
+---@alias hikari.HostsCommentResult table<string, any>
+
+---The params of hosts.review_submit.
+---@class hikari.HostsReviewSubmitParams
+---@field number integer The pull request's number.
+---@field verdict "comment"|"approve"|"request_changes"
+---@field text? string
+---@field to? string Where it has to go, such as github.com/fansub/show.
+---@field head? string The commit that has to be the last one of the pull request.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of hosts.review_submit.
+---@alias hikari.HostsReviewSubmitResult table<string, any>
+
+---The params of hosts.thread_resolve.
+---@class hikari.HostsThreadResolveParams
+---@field number integer The pull request's number.
+---@field thread string
+---@field resolved? boolean true when omitted.
+---@field to? string Where it has to go, such as github.com/fansub/show.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of hosts.thread_resolve.
+---@alias hikari.HostsThreadResolveResult table<string, any>
+
+---The params of hosts.merge.
+---@class hikari.HostsMergeParams
+---@field number integer The pull request's number.
+---@field method? "merge"|"squash"|"rebase" Defaults to the first way the site allows.
+---@field to? string Where it has to go, such as github.com/fansub/show.
+---@field head? string The commit that has to be the last one of the pull request.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of hosts.merge.
+---@alias hikari.HostsMergeResult table<string, any>
+
+---The params of hosts.checks.
+---@class hikari.HostsChecksParams
+---@field commit? string Defaults to the last commit of the current branch that is pushed.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of hosts.checks.
+---@class hikari.HostsChecksResult
+---@field commit string
+---@field checks { name: string, status: "passed"|"failed"|"running"|"neutral", url?: string }[]
+
+---The params of hosts.checks_rerun.
+---@class hikari.HostsChecksRerunParams
+---@field commit? string Defaults to the last commit of the current branch that is pushed.
+---@field to? string Where it has to go, such as github.com/fansub/show.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of hosts.checks_rerun.
+---@alias hikari.HostsChecksRerunResult table<string, any>
 
 ---The window the user works in opened or closed a Project, or the user moved to a window with another one.
 ---@class hikari.ProjectChangedData
@@ -1650,6 +1794,14 @@ function Change:set_info(key, value) end
 ---@field outcome "applied"|"refused"|"failed"|"cancelled"|"declined"|"stopped"|"lost"
 ---@field ok boolean True when it applied.
 ---@field dialogs hikari.DialogAnswer[]
+
+---The status, the branches or the last commit of an open Git repository changed. Only plugins with vcs.read hear it.
+---@class hikari.VcsChangedData
+---@field repository string Its folder.
+
+---The list of a repository's pull requests changed: one was opened, closed or merged, or its reviews or Checks changed. Only plugins with hosts hear it.
+---@class hikari.HostsPullRequestsChangedData
+---@field repository string Its folder.
 
 
 hikari = {}
@@ -2128,6 +2280,21 @@ function hikari.presence.set_text(text) end
 ---@overload fun(operation: "hosts.pull_requests", params?: hikari.HostsPullRequestsParams): hikari.HostsPullRequestsResult?, hikari.Error?
 ---@overload fun(operation: "hosts.pull_request", params: hikari.HostsPullRequestParams): hikari.HostsPullRequestResult?, hikari.Error?
 ---@overload fun(operation: "hosts.pull_request_create", params: hikari.HostsPullRequestCreateParams): hikari.HostsPullRequestCreateResult?, hikari.Error?
+---@overload fun(operation: "vcs.repositories", params?: hikari.VcsRepositoriesParams): hikari.VcsRepositoriesResult?, hikari.Error?
+---@overload fun(operation: "vcs.stashes", params?: hikari.VcsStashesParams): hikari.VcsStashesResult?, hikari.Error?
+---@overload fun(operation: "vcs.remotes", params?: hikari.VcsRemotesParams): hikari.VcsRemotesResult?, hikari.Error?
+---@overload fun(operation: "vcs.branch_delete", params: hikari.VcsBranchDeleteParams): hikari.VcsBranchDeleteResult?, hikari.Error?
+---@overload fun(operation: "vcs.stash_drop", params: hikari.VcsStashDropParams): hikari.VcsStashDropResult?, hikari.Error?
+---@overload fun(operation: "vcs.init", params?: hikari.VcsInitParams): hikari.VcsInitResult?, hikari.Error?
+---@overload fun(operation: "vcs.clone", params: hikari.VcsCloneParams): hikari.VcsCloneResult?, hikari.Error?
+---@overload fun(operation: "vcs.merge_resolve", params: hikari.VcsMergeResolveParams): hikari.VcsMergeResolveResult?, hikari.Error?
+---@overload fun(operation: "hosts.instances", params?: hikari.HostsInstancesParams): hikari.HostsInstancesResult?, hikari.Error?
+---@overload fun(operation: "hosts.comment", params: hikari.HostsCommentParams): hikari.HostsCommentResult?, hikari.Error?
+---@overload fun(operation: "hosts.review_submit", params: hikari.HostsReviewSubmitParams): hikari.HostsReviewSubmitResult?, hikari.Error?
+---@overload fun(operation: "hosts.thread_resolve", params: hikari.HostsThreadResolveParams): hikari.HostsThreadResolveResult?, hikari.Error?
+---@overload fun(operation: "hosts.merge", params: hikari.HostsMergeParams): hikari.HostsMergeResult?, hikari.Error?
+---@overload fun(operation: "hosts.checks", params?: hikari.HostsChecksParams): hikari.HostsChecksResult?, hikari.Error?
+---@overload fun(operation: "hosts.checks_rerun", params?: hikari.HostsChecksRerunParams): hikari.HostsChecksRerunResult?, hikari.Error?
 ---@param operation string
 ---@param params? table
 ---@return any result
@@ -2147,6 +2314,8 @@ hikari.events = {}
 ---@overload fun(name: "panel.changed", fn: fun(data: hikari.PanelChangedData))
 ---@overload fun(name: "command.ran", fn: fun(data: hikari.CommandRanData))
 ---@overload fun(name: "macro.ran", fn: fun(data: hikari.MacroRanData))
+---@overload fun(name: "vcs.changed", fn: fun(data: hikari.VcsChangedData))
+---@overload fun(name: "hosts.pull_requests_changed", fn: fun(data: hikari.HostsPullRequestsChangedData))
 ---@param name string
 ---@param fn fun(data: any)
 function hikari.events.on(name, fn) end

@@ -139,12 +139,8 @@ impl PluginApi for AppPluginApi {
                 data: event.data().clone(),
             });
         });
-        if subscribe_caller(&caller, event, tell, cx) {
-            Ok(())
-        } else {
-            let message = format!("there is no event “{event}”");
-            Err(PluginRpcError::refused("not_found", message))
-        }
+        subscribe_caller(&caller, event, tell, cx)
+            .map_err(|error| PluginRpcError::refused(&error.code, error.message))
     }
 
     fn marks(&self, plugin: &str, cx: &App) -> Vec<PluginMarks> {

@@ -4166,7 +4166,7 @@
           },
           "permissions": {
             "type": "object",
-            "description": "The manifest's permissions: documents.all, network {hosts, reason}, files, vcs.read."
+            "description": "The manifest's permissions: documents.all, network {hosts, reason}, files, vcs.read, vcs.write, hosts."
           },
           "commands": {
             "type": "array",
@@ -8132,6 +8132,10 @@
             "items": {
               "type": "object",
               "properties": {
+                "thread": {
+                  "type": "string",
+                  "description": "For hosts.comment and hosts.thread_resolve."
+                },
                 "path": {
                   "type": "string"
                 },
@@ -8167,6 +8171,7 @@
                 }
               },
               "required": [
+                "thread",
                 "path",
                 "resolved",
                 "outdated",
@@ -8289,6 +8294,690 @@
           "number",
           "url"
         ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "vcs.repositories",
+      "access": "read",
+      "summary": "The Git repositories that are open, in all windows. Plugins only.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "repositories": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "repository": {
+                  "type": "string",
+                  "description": "Its folder."
+                },
+                "trusted": {
+                  "type": "boolean",
+                  "description": "In an untrusted folder Git only reads."
+                },
+                "branch": {
+                  "type": "string",
+                  "description": "The branch that is checked out, if there is one."
+                }
+              },
+              "required": [
+                "repository",
+                "trusted"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "repositories"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "vcs.stashes",
+      "access": "read",
+      "summary": "The stashes of a repository, the newest first. Plugins only.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "stashes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "stash": {
+                  "type": "string",
+                  "description": "For vcs.stash_apply and vcs.stash_drop."
+                },
+                "message": {
+                  "type": "string"
+                },
+                "time": {
+                  "type": "integer",
+                  "description": "Seconds since 1970."
+                }
+              },
+              "required": [
+                "stash",
+                "message",
+                "time"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "stashes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "vcs.remotes",
+      "access": "read",
+      "summary": "The remotes of a repository, with their addresses. User names and passwords are left out of web addresses. Plugins only.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "remotes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "fetch": {
+                  "type": "string",
+                  "description": "Where it fetches from."
+                },
+                "push": {
+                  "type": "string",
+                  "description": "Where it pushes to."
+                }
+              },
+              "required": [
+                "name",
+                "fetch",
+                "push"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "remotes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "vcs.branch_delete",
+      "access": "write",
+      "summary": "Deletes a branch of this computer. Without force, only one whose commits are all on another branch. With force, the user is asked. Plugins only.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "branch": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "The branch's name."
+          },
+          "force": {
+            "type": "boolean"
+          },
+          "tip": {
+            "type": "string",
+            "description": "The commit that has to be the branch's last one."
+          },
+          "repository": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's."
+          }
+        },
+        "required": [
+          "branch"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "vcs.stash_drop",
+      "access": "write",
+      "summary": "Deletes a stash with its changes. The user is asked. Plugins only.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "stash": {
+            "type": "string",
+            "minLength": 1,
+            "description": "From vcs.stashes."
+          },
+          "repository": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's."
+          }
+        },
+        "required": [
+          "stash"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "vcs.init",
+      "access": "write",
+      "summary": "Makes the Project's folder a Git repository, if it is trusted and isn't in one. Plugins only.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "gitignore": {
+            "type": "boolean",
+            "description": "Adds a .gitignore that leaves out video, audio and HikariSub's own temporary files."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Its folder."
+          }
+        },
+        "required": [
+          "repository"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "vcs.clone",
+      "access": "write",
+      "summary": "Clones a repository into a new folder, which is neither opened nor trusted. The user is asked. Plugins only.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "A user name or password in it is left out."
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "The full path of the folder to make. The one around it has to exist."
+          }
+        },
+        "required": [
+          "address",
+          "folder"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Its folder."
+          }
+        },
+        "required": [
+          "repository"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "vcs.merge_resolve",
+      "access": "write",
+      "summary": "Resolves the conflict in a subtitle file, and stages it. What only one branch changed is merged by itself. The user is asked. Refused while a tab of the repository has unsaved changes. Plugins only.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "From vcs.status's conflicts."
+          },
+          "take": {
+            "enum": [
+              "yours",
+              "theirs"
+            ],
+            "description": "Whose version wins where both changed the same. Yours is the current branch's."
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 16777216,
+            "description": "The whole merged file, instead of take."
+          },
+          "repository": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "hosts.instances",
+      "access": "read",
+      "summary": "The Git sites HikariSub knows, with the user's name at the ones they are signed in to. Never a token. Plugins only.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "instances": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "host": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "github",
+                    "gitlab",
+                    "forgejo"
+                  ]
+                },
+                "user": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "host",
+                "kind"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "instances"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "hosts.comment",
+      "access": "write",
+      "summary": "Comments on a pull request, on a text line of one of its files, or in a thread. The user is asked. Plugins only.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The pull request's number."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 65536
+          },
+          "thread": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The thread to reply in."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The file to comment on, with line or oldLine."
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The text line after the change."
+          },
+          "oldLine": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The text line before the change. A line that didn't change has both."
+          },
+          "oldPath": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Where the file was before, if it was renamed."
+          },
+          "to": {
+            "type": "string",
+            "description": "Where it has to go, such as github.com/fansub/show."
+          },
+          "head": {
+            "type": "string",
+            "description": "The commit that has to be the last one of the pull request."
+          },
+          "repository": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's."
+          }
+        },
+        "required": [
+          "number",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "hosts.review_submit",
+      "access": "write",
+      "summary": "Reviews a pull request. The user is asked. Plugins only.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The pull request's number."
+          },
+          "verdict": {
+            "enum": [
+              "comment",
+              "approve",
+              "request_changes"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 65536
+          },
+          "to": {
+            "type": "string",
+            "description": "Where it has to go, such as github.com/fansub/show."
+          },
+          "head": {
+            "type": "string",
+            "description": "The commit that has to be the last one of the pull request."
+          },
+          "repository": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's."
+          }
+        },
+        "required": [
+          "number",
+          "verdict"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "hosts.thread_resolve",
+      "access": "write",
+      "summary": "Resolves a thread of a pull request, or opens it again. The user is asked. Plugins only.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The pull request's number."
+          },
+          "thread": {
+            "type": "string",
+            "minLength": 1
+          },
+          "resolved": {
+            "type": "boolean",
+            "description": "true when omitted."
+          },
+          "to": {
+            "type": "string",
+            "description": "Where it has to go, such as github.com/fansub/show."
+          },
+          "repository": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's."
+          }
+        },
+        "required": [
+          "number",
+          "thread"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "hosts.merge",
+      "access": "write",
+      "summary": "Merges a pull request at its site. The user is asked. Plugins only.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The pull request's number."
+          },
+          "method": {
+            "enum": [
+              "merge",
+              "squash",
+              "rebase"
+            ],
+            "description": "Defaults to the first way the site allows."
+          },
+          "to": {
+            "type": "string",
+            "description": "Where it has to go, such as github.com/fansub/show."
+          },
+          "head": {
+            "type": "string",
+            "description": "The commit that has to be the last one of the pull request."
+          },
+          "repository": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's."
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "hosts.checks",
+      "access": "read",
+      "summary": "The Checks of a commit. Plugins only.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "commit": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "Defaults to the last commit of the current branch that is pushed."
+          },
+          "repository": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "passed",
+                    "failed",
+                    "running",
+                    "neutral"
+                  ]
+                },
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "status"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "commit",
+          "checks"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "hosts.checks_rerun",
+      "access": "write",
+      "summary": "Runs the failed Checks of a commit again. The user is asked. Plugins only.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "commit": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "Defaults to the last commit of the current branch that is pushed."
+          },
+          "to": {
+            "type": "string",
+            "description": "Where it has to go, such as github.com/fansub/show."
+          },
+          "repository": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {},
+        "required": [],
         "additionalProperties": false
       }
     }
@@ -8621,6 +9310,42 @@
           "outcome",
           "ok",
           "dialogs"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "vcs.changed",
+      "summary": "The status, the branches or the last commit of an open Git repository changed. Only plugins with vcs.read hear it.",
+      "since": 1,
+      "data": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Its folder."
+          }
+        },
+        "required": [
+          "repository"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "hosts.pull_requests_changed",
+      "summary": "The list of a repository's pull requests changed: one was opened, closed or merged, or its reviews or Checks changed. Only plugins with hosts hear it.",
+      "since": 1,
+      "data": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Its folder."
+          }
+        },
+        "required": [
+          "repository"
         ],
         "additionalProperties": false
       }

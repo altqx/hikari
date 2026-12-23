@@ -65,7 +65,7 @@ pub(crate) use packages::{call_about_package, is_about_package};
 use panels::{PanelsPort, watch_panels};
 pub(crate) use plugin_calls::{
     PluginAnswer, call_for_plugin, clear_marks_of_caller, end_open_group, forget_caller,
-    marks_of_caller, subscribe_caller,
+    marks_of_caller, subscribe_caller, tell_repository_changed,
 };
 pub(crate) use plugin_git::call_slowly;
 use plugins::PluginsPort;

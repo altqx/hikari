@@ -348,13 +348,16 @@ pub enum GrantScope {
     WebView,
 }
 
-const VCS_READS: [&str; 6] = [
+const VCS_READS: [&str; 9] = [
     "vcs.refs",
     "vcs.show",
     "vcs.status",
     "vcs.diff",
     "vcs.log",
     "vcs.line_history",
+    "vcs.repositories",
+    "vcs.stashes",
+    "vcs.remotes",
 ];
 
 impl GrantScope {

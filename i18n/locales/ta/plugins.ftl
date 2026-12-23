@@ -46,8 +46,6 @@ plugins-read-and-edit-every-open = திறந்துள்ள ஒவ்வ�
 
 plugins-connect-to = { $arg1 } உடன் இணைதல்: { $arg2 }
 
-plugins-read-the-branches-tags-and = உங்கள் வசனக் கோப்புகள் உள்ள git களஞ்சியத்தின் கிளைகள், குறிச்சொற்கள், வரலாற்றைப் படித்தல்: { $arg1 }
-
 plugins-ask-you-for-a-folder-e5a4d263 = படிக்கவும் எழுதவும் ஒரு கோப்புறையை உங்களிடம் கேட்டல், { $arg1 }: { $arg2 }
 
 plugins-ask-you-for-a-folder-4e2cf5f0 = படிக்க ஒரு கோப்புறையை உங்களிடம் கேட்டல், { $arg1 }: { $arg2 }

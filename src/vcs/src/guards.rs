@@ -339,12 +339,7 @@ impl GitEngine {
 
     /// Whether a file on disk still has the marks Git puts around a conflict.
     pub fn has_conflict_marks(&self, repo: &Path, path: &str) -> bool {
-        let text = fs::read(in_repo(repo, path)).unwrap_or_default();
-        let begins = |mark: &[u8]| {
-            text.split(|&b| b == b'\n')
-                .any(|line| line.starts_with(mark))
-        };
-        begins(b"<<<<<<< ") && begins(b">>>>>>> ")
+        has_conflict_marks(&fs::read(in_repo(repo, path)).unwrap_or_default())
     }
 
     /// Creates a repository in `dir`, with the default branch the user's Git gives (Q856).
@@ -396,6 +391,14 @@ impl GitEngine {
             )
         })
     }
+}
+
+pub(crate) fn has_conflict_marks(text: &[u8]) -> bool {
+    let begins = |mark: &[u8]| {
+        text.split(|&b| b == b'\n')
+            .any(|line| line.starts_with(mark))
+    };
+    begins(b"<<<<<<< ") && begins(b">>>>>>> ")
 }
 
 pub(crate) fn locked() -> VcsFailure {

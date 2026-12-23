@@ -97,7 +97,7 @@ pub fn permission_lines(
     if let Some(reason) = &asked.vcs_read {
         line(
             more.vcs_read,
-            "plugins-read-the-branches-tags-and",
+            "plugins-read-git-repositories",
             &[reason],
         );
     }

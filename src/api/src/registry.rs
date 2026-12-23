@@ -144,6 +144,15 @@ impl Caller {
     pub fn plugin_id(&self) -> Option<&str> {
         self.id.strip_prefix("plugin:")
     }
+
+    /// Whether the caller may subscribe to `event`.
+    pub fn may_hear(&self, event: &str) -> bool {
+        match event {
+            "vcs.changed" => self.vcs_read,
+            "hosts.pull_requests_changed" => self.hosts,
+            _ => true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -310,7 +319,22 @@ impl OpKind {
             | "vcs.push"
             | "hosts.pull_requests"
             | "hosts.pull_request"
-            | "hosts.pull_request_create" => Self::Git,
+            | "hosts.pull_request_create"
+            | "vcs.repositories"
+            | "vcs.stashes"
+            | "vcs.remotes"
+            | "vcs.branch_delete"
+            | "vcs.stash_drop"
+            | "vcs.init"
+            | "vcs.clone"
+            | "vcs.merge_resolve"
+            | "hosts.instances"
+            | "hosts.comment"
+            | "hosts.review_submit"
+            | "hosts.thread_resolve"
+            | "hosts.merge"
+            | "hosts.checks"
+            | "hosts.checks_rerun" => Self::Git,
             "plugins.list" => Self::PluginsList,
             "plugins.manifest" => Self::PluginsManifest,
             "plugins.scaffold" => Self::PluginsScaffold,
@@ -524,6 +548,21 @@ fn find_builtin_index(name: &str) -> Option<usize> {
         "hosts.pull_requests" => Some(108),
         "hosts.pull_request" => Some(109),
         "hosts.pull_request_create" => Some(110),
+        "vcs.repositories" => Some(111),
+        "vcs.stashes" => Some(112),
+        "vcs.remotes" => Some(113),
+        "vcs.branch_delete" => Some(114),
+        "vcs.stash_drop" => Some(115),
+        "vcs.init" => Some(116),
+        "vcs.clone" => Some(117),
+        "vcs.merge_resolve" => Some(118),
+        "hosts.instances" => Some(119),
+        "hosts.comment" => Some(120),
+        "hosts.review_submit" => Some(121),
+        "hosts.thread_resolve" => Some(122),
+        "hosts.merge" => Some(123),
+        "hosts.checks" => Some(124),
+        "hosts.checks_rerun" => Some(125),
         _ => None,
     }
 }
@@ -978,10 +1017,11 @@ impl Api {
                 .events()
                 .iter()
                 .map(|ev| ev.name.clone())
+                .filter(|name| caller.may_hear(name))
                 .collect();
         } else {
             for name in &names {
-                if self.registry.find_event(name).is_none() {
+                if self.registry.find_event(name).is_none() || !caller.may_hear(name) {
                     return 0;
                 }
             }
@@ -1399,7 +1439,7 @@ mod tests {
     fn every_operation_is_well_formed() {
         let reg = Api::registry();
         assert_eq!(reg.check_all(), Vec::<String>::new());
-        assert_eq!(reg.operations().len(), 111);
+        assert_eq!(reg.operations().len(), 126);
         let mut names = std::collections::HashSet::new();
         for op in reg.operations() {
             assert!(names.insert(op.name.as_str()), "duplicate op {}", op.name);
@@ -1442,10 +1482,35 @@ mod tests {
             "vcs.line_history",
             "hosts.pull_requests",
             "hosts.pull_request",
+            "vcs.repositories",
+            "vcs.stashes",
+            "vcs.remotes",
+            "hosts.instances",
+            "hosts.checks",
         ] {
             let op = reg.find(name).unwrap_or_else(|| panic!("missing {name}"));
             assert_eq!(op.access, Access::Read, "{name} should be read");
         }
+    }
+
+    #[test]
+    fn a_plugin_hears_of_repositories_and_pull_requests_only_with_the_permission() {
+        let mut api = Api::new();
+        let mut plugin = Caller {
+            id: "plugin:org.example.git".to_owned(),
+            ..Caller::default()
+        };
+        let mut hears = |caller: &Caller, event: &str| {
+            let silent = Box::new(|_: &crate::ApiEvent| {});
+            api.subscribe(caller, [event.to_owned()], silent) != 0
+        };
+        assert!(!hears(&plugin, "vcs.changed"));
+        assert!(!hears(&plugin, "hosts.pull_requests_changed"));
+        plugin.vcs_read = true;
+        assert!(hears(&plugin, "vcs.changed"));
+        assert!(!hears(&plugin, "hosts.pull_requests_changed"));
+        plugin.hosts = true;
+        assert!(hears(&plugin, "hosts.pull_requests_changed"));
     }
 
     #[test]

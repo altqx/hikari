@@ -189,6 +189,8 @@ pub const READ_OPERATIONS: &[&str] = &[
     "files.list",
     "files.read",
     "formats.list",
+    "hosts.checks",
+    "hosts.instances",
     "hosts.pull_request",
     "hosts.pull_requests",
     "info.list",
@@ -230,7 +232,10 @@ pub const READ_OPERATIONS: &[&str] = &[
     "vcs.line_history",
     "vcs.log",
     "vcs.refs",
+    "vcs.remotes",
+    "vcs.repositories",
     "vcs.show",
+    "vcs.stashes",
     "vcs.status",
     "video.colours",
     "video.frame",
@@ -425,10 +430,13 @@ where
             named
         };
     }
-    if matches!(
-        operation,
-        "vcs.fetch" | "vcs.pull" | "vcs.push" | "hosts.pull_request_create"
-    ) {
+    let changes_site = operation.starts_with("hosts.") && is_change(operation);
+    if changes_site
+        || matches!(
+            operation,
+            "vcs.fetch" | "vcs.pull" | "vcs.push" | "vcs.clone"
+        )
+    {
         return exchanges_commits();
     }
     if operation.starts_with("vcs.") && !matches!(operation, "vcs.stage" | "vcs.unstage") {
@@ -709,7 +717,7 @@ mod tests {
             assert_eq!(risk_of(name, json!({})) == Risk::None, stages, "{name}");
             asked += usize::from(!stages);
         }
-        assert_eq!(asked, 10);
+        assert_eq!(asked, 20);
     }
 
     #[test]
