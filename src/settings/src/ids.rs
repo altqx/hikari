@@ -430,6 +430,11 @@ pub const WORKSPACE_TOLD_HSS_PLAYERS: &str = "workspace.toldHssPlayers";
 pub const WORKSPACE_OFFERED_HSS: &str = "workspace.offeredHss";
 pub const DOCUMENTS_NEW_FORMAT: &str = "documents.newFormat";
 pub const SCM_GIT_PATH: &str = "scm.gitPath";
+pub const SCM_FETCH_AUTOMATICALLY: &str = "scm.fetchAutomatically";
+pub const SCM_NOTIFICATIONS: &str = "scm.notifications";
+pub const SCM_ROW_MARKS: &str = "scm.rowMarks";
+pub const SCM_LINE_HISTORY_HOVER: &str = "scm.lineHistoryHover";
+pub const HOSTS_INSTANCES: &str = "hosts.instances";
 pub const MUX_MKVTOOLNIX_FOLDER: &str = "mux.mkvToolNixFolder";
 
 pub const ALL_IDS: &[&str] = &[
@@ -860,5 +865,10 @@ pub const ALL_IDS: &[&str] = &[
     WORKSPACE_TOLD_HSS_PLAYERS,
     WORKSPACE_OFFERED_HSS,
     SCM_GIT_PATH,
+    SCM_FETCH_AUTOMATICALLY,
+    SCM_NOTIFICATIONS,
+    SCM_ROW_MARKS,
+    SCM_LINE_HISTORY_HOVER,
+    HOSTS_INSTANCES,
     MUX_MKVTOOLNIX_FOLDER,
 ];

@@ -2,11 +2,11 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, IntoElement,
+    App, AppContext as _, Context, Div, Entity, EventEmitter, Focusable as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use hikari_shell::controls::{FieldError, TextField};
+use hikari_shell::controls::{ControlColours, FieldError, TextField, rgba};
 use hikari_shell::{DialogButton, DialogButtonLook, DialogButtonRole, DialogSpec, dialog_host_for};
 use hikari_vcs::{BranchNameProblem, LargeFile, LocalBranch, branch_name_problem};
 
@@ -14,16 +14,22 @@ use super::app::UnsavedDocument;
 use super::text::{name_list, tr, tr_args, tr_name};
 
 pub(super) const CANCEL: &str = "cancel";
-pub(super) const GO: &str = "go";
+pub(crate) const GO: &str = "go";
 pub(super) const IGNORE: &str = "ignore";
 pub(super) const USE_LFS: &str = "lfs";
 pub(super) const NEW_BRANCH: &str = "branch";
 pub(super) const STASH: &str = "stash";
+pub(super) const FORCE: &str = "force";
+pub(super) const USE_PASSWORD: &str = "password";
 pub(super) const WITHOUT_IGNORE_FILE: &str = "without";
 
-const FIELD_WIDTH: f32 = 300.0;
+pub(super) const FIELD_WIDTH: f32 = 300.0;
 
-fn button(id: &'static str, label: &'static str, role: DialogButtonRole) -> DialogButton {
+pub(crate) fn button(
+    id: &'static str,
+    label: &'static str,
+    role: DialogButtonRole,
+) -> DialogButton {
     DialogButton {
         id: Cow::Borrowed(id),
         label_ftl: Cow::Borrowed(label),
@@ -31,8 +37,7 @@ fn button(id: &'static str, label: &'static str, role: DialogButtonRole) -> Dial
     }
 }
 
-/// A question whose way on loses something, so Enter cancels.
-fn danger(
+pub(crate) fn danger(
     title: &'static str,
     message: impl Into<SharedString>,
     go_on: &'static str,
@@ -60,11 +65,26 @@ pub(super) fn discard(paths: &[String], cx: &App) -> DialogSpec {
     )
 }
 
-pub(super) fn resolved_with_marks(path: &str, cx: &App) -> DialogSpec {
+pub(super) fn discard_part(is_line: bool, cx: &App) -> DialogSpec {
+    let (title, question) = if is_line {
+        (
+            "source-control-discard-line-title",
+            "source-control-discard-line-question",
+        )
+    } else {
+        (
+            "source-control-discard-change-title",
+            "source-control-discard-change-question",
+        )
+    };
+    danger(title, tr(cx, question), "source-control-discard")
+}
+
+pub(super) fn resolved_unmerged(path: &str, cx: &App) -> DialogSpec {
     danger(
-        "source-control-marks-left-title",
-        tr_name(cx, "source-control-marks-left-question", path),
-        "source-control-marks-left-anyway",
+        "source-control-unmerged-title",
+        tr_name(cx, "source-control-unmerged-question", path),
+        "source-control-unmerged-anyway",
     )
 }
 
@@ -123,6 +143,38 @@ pub(super) fn abort(is_merge: bool, cx: &App) -> DialogSpec {
     danger(title, tr(cx, question), go_on)
 }
 
+pub(super) fn leave_merge(cx: &App) -> DialogSpec {
+    danger(
+        "source-control-leave-merge-title",
+        tr(cx, "source-control-leave-merge-question"),
+        "source-control-leave-merge-now",
+    )
+}
+
+pub(super) fn set_up_drivers(lines: &[String], cx: &App) -> DialogSpec {
+    let mut message = tr(cx, "source-control-drivers-question").to_string();
+    if !lines.is_empty() {
+        let lines = tr_args(
+            cx,
+            "source-control-drivers-lines",
+            [("lines", lines.join("\n").into())],
+        );
+        message = format!("{message}\n\n{lines}");
+    }
+    DialogSpec::new("sourceControlQuestion", "source-control-drivers-title")
+        .message(message)
+        .buttons(vec![
+            button(GO, "source-control-drivers-now", DialogButtonRole::Primary),
+            DialogButton::cancel(),
+        ])
+}
+
+pub(super) fn drivers_are_set_up(outcome: String) -> DialogSpec {
+    DialogSpec::new("sourceControlQuestion", "source-control-drivers-title")
+        .message(outcome)
+        .buttons(vec![DialogButton::ok()])
+}
+
 pub(super) fn drop_stash(message: &str, cx: &App) -> DialogSpec {
     danger(
         "source-control-drop-stash-title",
@@ -147,7 +199,6 @@ pub(super) fn delete_unmerged_branch(name: &str, cx: &App) -> DialogSpec {
     )
 }
 
-/// `published_on` is the upstream that already has the last commit.
 pub(super) fn undo_commit(published_on: Option<&str>, cx: &App) -> DialogSpec {
     let mut message = tr(cx, "source-control-undo-commit-question").to_string();
     if let Some(upstream) = published_on {
@@ -177,6 +228,67 @@ pub(super) fn merge(name: &str, into: &str, cx: &App) -> DialogSpec {
             button(GO, "source-control-merge-now", DialogButtonRole::Primary),
             DialogButton::cancel(),
         ])
+}
+
+pub(super) fn rejected_push(on: &str, can_force: bool, cx: &App) -> DialogSpec {
+    let mut buttons = vec![button(
+        GO,
+        "source-control-pull-and-push",
+        DialogButtonRole::Primary,
+    )];
+    if can_force {
+        buttons.push(button(
+            FORCE,
+            "source-control-force-push",
+            DialogButtonRole::Danger,
+        ));
+    }
+    buttons.push(DialogButton::cancel());
+    DialogSpec::new("sourceControlQuestion", "source-control-rejected-title")
+        .message(tr_name(cx, "source-control-rejected-question", on))
+        .buttons(buttons)
+        .default_button(GO)
+}
+
+pub(super) fn sign_in_first(host: &str, cx: &App) -> DialogSpec {
+    DialogSpec::new(
+        "sourceControlQuestion",
+        "source-control-account-sign-in-title",
+    )
+    .message(tr_name(cx, "source-control-sign-in-first", host))
+    .buttons(vec![
+        button(
+            GO,
+            "source-control-account-sign-in",
+            DialogButtonRole::Primary,
+        ),
+        button(
+            USE_PASSWORD,
+            "source-control-use-password",
+            DialogButtonRole::Secondary,
+        ),
+        DialogButton::cancel(),
+    ])
+    .default_button(GO)
+}
+
+pub(super) fn force_push(on: &str, cx: &App) -> DialogSpec {
+    danger(
+        "source-control-force-push-title",
+        tr_name(cx, "source-control-force-push-question", on),
+        "source-control-force-push-now",
+    )
+}
+
+pub(super) fn new_host(host: &str, fingerprint: &str, cx: &App) -> DialogSpec {
+    DialogSpec::new(SIGN_IN_DIALOG, "source-control-new-host-title")
+        .message(tr_name(cx, "source-control-new-host-question", host))
+        .detail(fingerprint.to_owned())
+        .buttons(vec![
+            button(GO, "source-control-trust-host", DialogButtonRole::Secondary),
+            DialogButton::cancel(),
+        ])
+        .default_button(CANCEL)
 }
 
 pub(super) fn remove_lock(root: &Path, cx: &App) -> DialogSpec {
@@ -288,7 +400,26 @@ pub(super) fn start_repository(gitignore: &str, cx: &App) -> DialogSpec {
 
 const NAME_DIALOG: &str = "sourceControlBranchName";
 
-struct Accepted;
+pub(super) struct Accepted;
+
+pub(super) fn accept_on_enter<V: EventEmitter<Accepted> + 'static>(
+    body: &Entity<V>,
+    dialog: &'static str,
+    window: &Window,
+    cx: &mut App,
+) {
+    let window = window.window_handle().window_id();
+    cx.subscribe(body, move |_, _: &Accepted, cx| {
+        if let Some(host) = dialog_host_for(window, cx)
+            && host.read(cx).top_id() == Some(dialog)
+        {
+            host.update(cx, |host, cx| {
+                host.choose(Some(GO), cx);
+            });
+        }
+    })
+    .detach();
+}
 
 pub(super) struct BranchName {
     field: Entity<InputState>,
@@ -334,7 +465,6 @@ impl Render for BranchName {
     }
 }
 
-/// Asks for a new local branch name, starting from `name`.
 pub(super) fn branch_name(
     title: &'static str,
     accept: &'static str,
@@ -364,17 +494,7 @@ pub(super) fn branch_name(
     field.update(cx, |field, cx| {
         field.select_all(window, cx);
     });
-    let window_id = window.window_handle().window_id();
-    cx.subscribe(&body, move |_, _: &Accepted, cx| {
-        if let Some(host) = dialog_host_for(window_id, cx)
-            && host.read(cx).top_id() == Some(NAME_DIALOG)
-        {
-            host.update(cx, |host, cx| {
-                host.choose(Some(GO), cx);
-            });
-        }
-    })
-    .detach();
+    accept_on_enter(&body, NAME_DIALOG, window, cx);
     let state = body.clone();
     let spec = DialogSpec::new(NAME_DIALOG, title)
         .body(body.clone())
@@ -390,5 +510,155 @@ pub(super) fn branch_name(
         })
         .default_button(GO)
         .initial_focus(field.read(cx).focus_handle(cx));
+    (spec, body)
+}
+
+pub(super) const SIGN_IN_DIALOG: &str = "sourceControlSignIn";
+
+/// The fields that answer one sign-in prompt. Nothing keeps them after the dialog.
+pub(super) struct SignInFields {
+    user: Option<Entity<InputState>>,
+    secret: Entity<InputState>,
+    secret_label: &'static str,
+    warning: Option<&'static str>,
+}
+
+impl EventEmitter<Accepted> for SignInFields {}
+
+impl SignInFields {
+    pub fn user_and_secret(&self, cx: &App) -> (String, String) {
+        let user = self.user.as_ref();
+        (
+            user.map_or_else(String::new, |user| user.read(cx).value().trim().to_owned()),
+            self.secret.read(cx).value().to_string(),
+        )
+    }
+
+    fn is_complete(&self, cx: &App) -> bool {
+        let (user, secret) = self.user_and_secret(cx);
+        !secret.is_empty() && (self.user.is_none() || !user.is_empty())
+    }
+}
+
+impl Render for SignInFields {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let user = self
+            .user
+            .as_ref()
+            .map(|user| labelled("sign-in-user", tr(cx, "source-control-user-name"), user, cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .w(px(FIELD_WIDTH))
+            .children(
+                self.warning
+                    .map(|warning| FieldError::new("sign-in-warning", tr(cx, warning))),
+            )
+            .children(user)
+            .child(labelled(
+                "sign-in-secret",
+                tr(cx, self.secret_label),
+                &self.secret,
+                cx,
+            ))
+    }
+}
+
+pub(crate) fn labelled(
+    id: &'static str,
+    label: SharedString,
+    field: &Entity<InputState>,
+    cx: &App,
+) -> Div {
+    let c = ControlColours::active(cx);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(div().text_color(rgba(c.muted)).child(label.clone()))
+        .child(TextField::new(id, field).aria_label(label))
+}
+
+pub(super) fn sign_in(
+    address: &str,
+    user: Option<&str>,
+    window: &mut Window,
+    cx: &mut App,
+) -> (DialogSpec, Entity<SignInFields>) {
+    let site = address.split_once("://").map_or(address, |(_, site)| site);
+    let about = match user.filter(|user| !user.is_empty()) {
+        Some(user) => {
+            let names = [("name", site.into()), ("user", user.into())];
+            tr_args(cx, "source-control-sign-in-as", names)
+        }
+        None => tr_name(cx, "source-control-sign-in-to", site),
+    };
+    let label = "source-control-password-or-token";
+    let warning = address
+        .starts_with("http://")
+        .then_some("source-control-sign-in-not-encrypted");
+    sign_in_dialog(about, user.is_none(), label, warning, window, cx)
+}
+
+pub(super) fn secret(
+    about: &'static str,
+    name: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> (DialogSpec, Entity<SignInFields>) {
+    let about = tr_name(cx, about, name);
+    sign_in_dialog(about, false, "source-control-password", None, window, cx)
+}
+
+fn sign_in_dialog(
+    about: SharedString,
+    asks_user: bool,
+    secret_label: &'static str,
+    warning: Option<&'static str>,
+    window: &mut Window,
+    cx: &mut App,
+) -> (DialogSpec, Entity<SignInFields>) {
+    let body = cx.new(|cx| {
+        let user = asks_user.then(|| cx.new(|cx| InputState::new(window, cx)));
+        let secret = cx.new(|cx| InputState::new(window, cx).masked(true));
+        for field in user.iter().chain([&secret]) {
+            cx.subscribe(
+                field,
+                |this: &mut SignInFields, _, event: &InputEvent, cx| match event {
+                    InputEvent::Change => cx.refresh_windows(),
+                    InputEvent::PressEnter { .. } if this.is_complete(cx) => cx.emit(Accepted),
+                    _ => {}
+                },
+            )
+            .detach();
+        }
+        SignInFields {
+            user,
+            secret,
+            secret_label,
+            warning,
+        }
+    });
+    accept_on_enter(&body, SIGN_IN_DIALOG, window, cx);
+    let fields = body.read(cx);
+    let first = fields.user.as_ref().unwrap_or(&fields.secret);
+    let first = first.read(cx).focus_handle(cx);
+    let state = body.clone();
+    let spec = DialogSpec::new(SIGN_IN_DIALOG, "source-control-sign-in")
+        .message(about)
+        .body(body.clone())
+        .buttons(vec![
+            button(GO, "source-control-sign-in", DialogButtonRole::Primary),
+            DialogButton::cancel(),
+        ])
+        .button_state(move |id, cx| {
+            (id == GO).then(|| DialogButtonLook {
+                label: None,
+                enabled: state.read(cx).is_complete(cx),
+            })
+        })
+        .default_button(GO)
+        .initial_focus(first);
     (spec, body)
 }

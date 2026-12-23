@@ -8,6 +8,7 @@ use super::AgentPanelView;
 use super::component::notice_strip;
 use super::popups::mode_name_id;
 use super::threads::chip;
+use crate::direction::flow_row;
 use crate::{tr_cx, tr_fmt_cx};
 
 pub(super) fn scope_text(document: &str, lines: usize, cx: &App) -> SharedString {
@@ -73,11 +74,10 @@ impl AgentPanelView {
             "arg1",
             scope_text(&child.document, child.lines.len(), cx).to_string(),
         );
-        div()
+        flow_row(cx)
             .id("agentChildFooter")
             .flex_none()
             .m(px(8.0))
-            .flex()
             .flex_wrap()
             .items_center()
             .gap(px(8.0))

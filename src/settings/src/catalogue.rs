@@ -129,6 +129,11 @@ pub const CATALOGUE_PAGES: &[CataloguePage] = &[
         icon: "automation",
     },
     CataloguePage {
+        id: "sourceControl",
+        name_ftl: "source-control-panel-title",
+        icon: "source-control",
+    },
+    CataloguePage {
         id: "hotkeys",
         name_ftl: "options-shortcuts",
         icon: "hotkeys",
@@ -389,6 +394,26 @@ pub const CATALOGUE_SECTIONS: &[CatalogueSection] = &[
     CatalogueSection {
         id: "automation.keptAnswersAndPresets",
         title_ftl: "options-kept-answers-and-presets",
+        keywords_ftl: None,
+    },
+    CatalogueSection {
+        id: "sourceControl.git",
+        title_ftl: "source-control-options-git",
+        keywords_ftl: None,
+    },
+    CatalogueSection {
+        id: "sourceControl.fetching",
+        title_ftl: "source-control-options-fetching",
+        keywords_ftl: None,
+    },
+    CatalogueSection {
+        id: "sourceControl.pullRequests",
+        title_ftl: "source-control-pull-requests-title",
+        keywords_ftl: None,
+    },
+    CatalogueSection {
+        id: "sourceControl.grid",
+        title_ftl: "source-control-options-grid",
         keywords_ftl: None,
     },
     CatalogueSection {
@@ -834,6 +859,12 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: Some("options-applies-when-the-tab-opens"),
     },
     CatalogueRow {
+        setting: "video.hardwareDecoding",
+        section: "video.decoding",
+        label_ftl: "options-decode-video-with-the-graphics-card",
+        description_ftl: Some("options-plays-large-videos-more-smoothly-turn"),
+    },
+    CatalogueRow {
         setting: "video.acceptedAudioStream",
         section: "video.decoding",
         label_ftl: "options-preferred-audio",
@@ -1270,6 +1301,36 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         section: "automation.scriptDialogs",
         label_ftl: "options-fill-in-my-last-answers",
         description_ftl: Some("options-script-dialogs-open-with-the"),
+    },
+    CatalogueRow {
+        setting: "scm.gitPath",
+        section: "sourceControl.git",
+        label_ftl: "source-control-options-git-path",
+        description_ftl: Some("source-control-options-git-path-help"),
+    },
+    CatalogueRow {
+        setting: "scm.fetchAutomatically",
+        section: "sourceControl.fetching",
+        label_ftl: "source-control-options-fetch",
+        description_ftl: Some("source-control-options-fetch-help"),
+    },
+    CatalogueRow {
+        setting: "scm.notifications",
+        section: "sourceControl.pullRequests",
+        label_ftl: "source-control-options-notifications",
+        description_ftl: Some("source-control-options-notifications-help"),
+    },
+    CatalogueRow {
+        setting: "scm.rowMarks",
+        section: "sourceControl.grid",
+        label_ftl: "source-control-options-row-marks",
+        description_ftl: Some("source-control-options-row-marks-help"),
+    },
+    CatalogueRow {
+        setting: "scm.lineHistoryHover",
+        section: "sourceControl.grid",
+        label_ftl: "source-control-options-line-history",
+        description_ftl: Some("source-control-options-line-history-help"),
     },
     CatalogueRow {
         setting: "ai.off",

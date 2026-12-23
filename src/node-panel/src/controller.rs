@@ -14,9 +14,9 @@ use hikari_node_effects::{
     GraphProblem, GraphTarget, GraphWire, InsertOrigin, NODE_GRAPH_FORMAT, NodeEffectCache,
     NodeEffectOptions, NodeEffectProblem, NodeEffectProgress, NodeEffectRun, NodeGraph,
     NodeGraphLibrary, NodeSpec, NodeValueTrace, PortSpec, PortType, ProblemSeverity, TagValueKind,
-    TemplateExportResult, TemplateFormat, WireRefusal, add_graph, apply_node_effect_session,
-    card_fields, copied_nodes, delete_graph, document_graphs, edit_graph,
-    export_template_lines_session, field_spec, flatten_graph, folds_unwired_outputs,
+    TemplateExportResult, TemplateFormat, TextureLook, WireRefusal, add_graph,
+    apply_node_effect_session, card_fields, copied_nodes, delete_graph, document_graphs,
+    edit_graph, export_template_lines_session, field_spec, flatten_graph, folds_unwired_outputs,
     free_graph_name, free_node_id, graph_at, graph_candidates, graph_text, grouped_nodes,
     holds_lua, input_label, is_generated_by, is_graph_name, is_lua_node, is_typesetting_source,
     laid_out_graph, line_ref, node_catalogue, node_field, node_graph_presets, node_ports,
@@ -141,6 +141,16 @@ const PRESET_TEXT_IDS: &[(&str, &str, &str)] = &[
         "striped-letters",
         "node-effects-striped-letters",
         "node-effects-each-syllable-s-letters-are",
+    ),
+    (
+        "noise-fill",
+        "node-effects-noise-fill",
+        "node-effects-noise-fill-summary",
+    ),
+    (
+        "striped-text",
+        "node-effects-striped-text",
+        "node-effects-striped-text-summary",
     ),
 ];
 
@@ -394,6 +404,29 @@ pub struct FormFieldRow {
     pub port_type: String,
     pub tag_rows: Vec<FormTagRow>,
     pub styles: Vec<String>,
+    pub control: FieldControl,
+    /// Has no effect with the node's other fields as they are.
+    pub idle: bool,
+}
+
+/// How a field is edited, where its kind and range don't say it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FieldControl {
+    #[default]
+    ByKind,
+    /// From 0 to 1, though a typed number may lie outside.
+    Slider,
+    ComboBox,
+}
+
+fn field_control(node_type: &str, field: &str) -> FieldControl {
+    match (node_type, field) {
+        ("textures.noise", "roughness") | ("textures.adjust", "low" | "high") => {
+            FieldControl::Slider
+        }
+        ("units.texture_levels" | "drawings.trace", "region") => FieldControl::ComboBox,
+        _ => FieldControl::ByKind,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -448,6 +481,9 @@ pub struct InspectorModel {
     pub warnings: Vec<ProblemItem>,
     pub emitted_lines: Option<usize>,
     pub emitted_ms: Option<f64>,
+    pub texture: Option<Arc<TextureLook>>,
+    /// The texture is from an earlier run, as the graph has a problem now.
+    pub texture_kept: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -725,6 +761,7 @@ pub struct NodeEffectsController {
 
     preview: Option<NodeEffectRun>,
     trace: NodeValueTrace,
+    textures: BTreeMap<String, Arc<TextureLook>>,
     run_problems: Vec<NodeEffectProblem>,
     run_failed: bool,
     preview_kept: bool,
@@ -813,6 +850,7 @@ impl NodeEffectsController {
             seen_active: None,
             preview: None,
             trace: NodeValueTrace::default(),
+            textures: BTreeMap::new(),
             run_problems: Vec::new(),
             run_failed: false,
             preview_kept: false,
@@ -994,6 +1032,7 @@ impl NodeEffectsController {
         self.sources.clear();
         self.candidates.clear();
         self.trace = NodeValueTrace::default();
+        self.textures.clear();
         self.run_problems.clear();
         self.run_failed = false;
     }
@@ -1933,15 +1972,18 @@ impl NodeEffectsController {
         self.preview = None;
         self.previews += 1;
         self.trace = NodeValueTrace::default();
+        self.textures.clear();
         self.run_problems.clear();
         self.run_failed = false;
         self.compare.reset();
     }
 
-    fn apply_preview_result(&mut self, run: NodeEffectRun, trace: NodeValueTrace) {
+    fn apply_preview_result(&mut self, run: NodeEffectRun, mut trace: NodeValueTrace) {
         self.run_failed = !run.ran;
         self.run_problems = run.problems.clone();
         if run.ran && !self.has_run_errors() {
+            let looks = std::mem::take(&mut trace.textures).into_iter();
+            self.textures = looks.map(|(node, look)| (node, Arc::new(look))).collect();
             self.trace = trace;
             self.preview_seconds = run.seconds;
             self.preview = Some(run);
@@ -2308,12 +2350,7 @@ impl NodeEffectsController {
         let spec = node_spec(&n.node_type);
         let ports = node_ports(n);
 
-        let mut full = String::new();
-        for seg in &self.path {
-            full.push_str(seg);
-            full.push('/');
-        }
-        full.push_str(&n.id);
+        let full = self.full_id(&n.id);
 
         let mut outputs = Vec::new();
         let mut values = Vec::new();
@@ -2366,6 +2403,37 @@ impl NodeEffectsController {
             warnings,
             emitted_lines,
             emitted_ms,
+            texture: self.textures.get(&full).cloned(),
+            texture_kept: self.preview_kept || self.has_errors(),
+        })
+    }
+
+    fn full_id(&self, node: &str) -> String {
+        let mut full = String::new();
+        for seg in &self.path {
+            full.push_str(seg);
+            full.push('/');
+        }
+        full.push_str(node);
+        full
+    }
+
+    fn has_errors(&self) -> bool {
+        self.problems().iter().any(|p| p.severity == "error")
+    }
+
+    fn texture_size_text(&self, node: &GraphNode) -> Option<String> {
+        let bytes = self.textures.get(&self.full_id(&node.id))?.drawing_bytes?;
+        if self.has_errors() {
+            return None;
+        }
+        let mut args = FluentArgs::new();
+        args.set("count", node_field(node, "levels").as_i64()?);
+        args.set("kilobytes", format!("{:.1}", bytes as f64 / 1024.0));
+        let text = |i18n: &I18n| i18n.format("node-effects-texture-size", &args);
+        Some(match self.i18n.as_ref() {
+            Some(i18n) => text(i18n),
+            None => with_bundled_i18n(text),
         })
     }
 
@@ -2436,6 +2504,12 @@ impl NodeEffectsController {
                         row.note = Some(note);
                     }
                 }
+            }
+            if node_type == "textures.noise" && matches!(f.name.as_str(), "roughness" | "detail") {
+                row.idle = nodes.iter().all(|n| node_field(n, "octaves") == 1);
+            }
+            if node_type == "units.texture_levels" && f.name == "levels" && nodes.len() == 1 {
+                row.note = self.texture_size_text(nodes[0]);
             }
             if node_type == "audio.peaks"
                 && f.name == "smoothing"
@@ -2675,6 +2749,8 @@ impl NodeEffectsController {
             port_type: String::new(),
             tag_rows,
             styles: styles_out,
+            control: field_control(&nodes[0].node_type, &f.name),
+            idle: false,
         }
     }
 

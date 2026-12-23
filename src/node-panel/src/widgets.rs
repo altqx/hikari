@@ -98,6 +98,7 @@ impl Pal {
             "Point" => PortKind::Point,
             "Bool" => PortKind::Bool,
             "Drawing" => PortKind::Drawing,
+            "Texture" => PortKind::Texture,
             _ => return self.muted,
         };
         self.theme.content.port(kind).to_gpui_rgba()

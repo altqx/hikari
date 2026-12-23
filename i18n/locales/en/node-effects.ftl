@@ -139,6 +139,13 @@ node-effects-units = Units
 
 node-effects-texture = Texture
 
+# Under the levels field of Texture levels: how many levels it makes and how large each generated Line's drawing is
+node-effects-texture-size =
+    { $count ->
+        [one] { $count } level · { $kilobytes } KB per line
+       *[other] { $count } levels · { $kilobytes } KB per line
+    }
+
 # Over the Add node list after a wire is dropped in empty space: "Nodes with a Tags input, for fade › tags"
 node-effects-nodes-with-a-input-for = Nodes with a { $arg1 } input, for { $arg2 } › { $arg3 }
 
@@ -761,6 +768,14 @@ node-effects-each-syllable-is-drawn-as = Each syllable is drawn as a hollow draw
 node-effects-striped-letters = Striped letters
 
 node-effects-each-syllable-s-letters-are = Each syllable’s letters are cut into thin horizontal stripes, which fade in as it is sung.
+
+node-effects-noise-fill = Noise fill
+
+node-effects-noise-fill-summary = Each line’s text filled with soft noise in four shades from blue to white, one line for each shade.
+
+node-effects-striped-text = Striped text
+
+node-effects-striped-text-summary = Each line’s text filled with slanted stripes in two colours, one line for each.
 
 node-effects-for-karaoke-lines = For karaoke lines
 

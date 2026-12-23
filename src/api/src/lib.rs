@@ -12,6 +12,7 @@ pub mod formats;
 pub mod guarded_places;
 pub mod host;
 mod karaoke_ops;
+mod kept_files;
 mod mark_ops;
 pub mod marks;
 mod media_ops;
@@ -49,11 +50,13 @@ pub use hikari_node_effects::NODE_GRAPH_FOLDER;
 pub use hikari_tools::problems::{
     Problem, ProblemEdit, ProblemField, ProblemFix, ProblemSeverity, Problems,
 };
-pub use hikari_vcs::{VcsCommit, VcsFailure, VcsFile, VcsPort, VcsProblem, VcsRef, VcsRefs};
+pub use hikari_vcs::{
+    AskedGit, VcsCommit, VcsFailure, VcsFile, VcsPort, VcsProblem, VcsRef, VcsRefs,
+};
 pub use host::{
     APP_SETTINGS, AiReviewHost, AlignRequest, AlignResult, AlignedWord, ApiHost, AudioInfo,
     AudioPeaks, AudioPeaksError, AutomationHost, CommandHost, CommandState, DialogAnswer,
-    DialogControlInfo, DocumentHost, EffectsHost, FileHost, FormatInfo, KaraokeHost,
+    DialogControlInfo, DocumentHost, EffectsHost, FileHost, FormatInfo, GitHost, KaraokeHost,
     KaraokeTemplaterHost, KeyframesHost, LuaRun, LuaScript, LuaStart, MacroInfo, MacroRequest,
     MacroStart, MediaHost, OperationDelegate, OverlayFrame, PanelHost, PanelState, PixelRect,
     PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun, PluginState, PresenceHost,
@@ -62,6 +65,7 @@ pub use host::{
     TemplatePreviewOutcome, TranslationHost, TypesetHost, VideoFrameData, VideoFrameRequest,
     WorkspaceDocument,
 };
+pub use kept_files::{Kept, KeptFiles, ProjectList};
 pub use marks::{MOST_MARKS_PER_DOCUMENT, RowMark, RowMarks, ShownMark};
 pub use media_ops::composite_overlay;
 pub use nodes::{NodeCatalogue, NodePort, NodeType, node_catalogue};
@@ -81,4 +85,4 @@ pub use skill_check::{
     MAX_SKILL_DESCRIPTION, SkillCheck, SkillProblem, SkillText, check_skill, parse_skill,
 };
 pub use undo_groups::{UndoGroupBegin, UndoGroups};
-pub use vcs_ops::project_of_call;
+pub use vcs_ops::{asked_git, git_failure, project_of_call};

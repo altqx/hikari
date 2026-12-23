@@ -19,7 +19,9 @@ use hikari_settings::{SettingDefinition, SettingValue, Settings, SettingsStorage
 use hikari_shell::controls::{ControlColours, ScrollBar, busy_ring, focus_as_tab, scroll_area};
 use hikari_shell::{
     CommandError, CommandRegistry, LocaleDirectionExt as _, SettingsChanged, SettingsHandle,
-    ToastHandle, ToastLevel, dialog_text_size, program_direction,
+    ToastHandle, ToastLevel, dialog_text_size,
+    markdown::{OpenLink, markdown},
+    program_direction,
 };
 use hikari_theme::UiFont;
 use hikari_updates::{
@@ -36,7 +38,6 @@ use super::dialog_window::{
     grow_window, icon, icon_text_button, open_dialog, palette, plain_button, retitle_with_language,
     row, tr, tr_args,
 };
-use super::release_notes::{OpenLink, release_notes};
 use crate::background_save::{Awaited, after_saves, quit_after_saves};
 use crate::update_transport::{HttpsUpdateTransport, ProgressSink, origin_of};
 
@@ -834,6 +835,10 @@ fn handle_event(entity: &Entity<UpdatesUi>, event: Event, cx: &mut App) {
     }
 }
 
+fn release_notes(prefix: impl Into<SharedString>, notes: &str, cx: &App) -> Div {
+    markdown(prefix, notes, open_link(), cx).line_height(UiFont::label_height(cx) * 1.1)
+}
+
 fn open_link() -> OpenLink {
     Arc::new(|url: &str, cx: &mut App| {
         if hikari_updates::is_web_link(url) {
@@ -962,12 +967,7 @@ impl Render for UpdateAvailableDialog {
                     .p(px(6.0))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .child(release_notes(
-                        "updateNotes",
-                        &release.notes,
-                        open_link(),
-                        cx,
-                    )),
+                    .child(release_notes("updateNotes", &release.notes, cx)),
                 ScrollBar::vertical("updateNotes-scroll-bar", &self.scroll),
             )
             .into_any_element(),
@@ -1719,7 +1719,6 @@ fn notes_list(snapshot: &WhatsNewSnapshot, scroll: &ScrollHandle, cx: &App) -> S
         section = section.child(header).child(release_notes(
             format!("release{index}"),
             &release.notes,
-            open_link(),
             cx,
         ));
         list = list.child(section);

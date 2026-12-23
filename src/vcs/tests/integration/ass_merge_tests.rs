@@ -222,6 +222,7 @@ fn files_without_events_or_with_other_field_orders_are_merged_as_text() {
     let (is_clean, marked) = run(&theirs.replace("Third", "Other"));
     assert!(!is_clean);
     assert!(marked.contains("<<<<<<< main") && marked.contains(">>>>>>> signs"));
+    assert_eq!(run("not\0text"), (false, ours.clone()));
     fs::remove_dir_all(&folder).unwrap();
 }
 

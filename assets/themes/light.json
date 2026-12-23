@@ -114,7 +114,8 @@
       "colour": "#B0306A",
       "point": "#A04E00",
       "bool": "#5A6570",
-      "drawing": "#00707F"
+      "drawing": "#00707F",
+      "texture": "#5C6E00"
     },
     "audio": {
       "background": "#DDE3E8",

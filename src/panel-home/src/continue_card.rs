@@ -17,6 +17,7 @@ use crate::home_view::{CARD_INSET, TEXT};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContinueShows {
     Crash,
+    Copies,
     Ask,
     Project,
     Session,
@@ -42,6 +43,7 @@ impl HomeContinue {
     fn icon_role(&self) -> &'static str {
         match self.shows {
             ContinueShows::Crash => "notice-warning",
+            ContinueShows::Copies => "autosave",
             ContinueShows::Project => "project",
             ContinueShows::Ask | ContinueShows::Session => "session-open",
         }
@@ -64,6 +66,7 @@ pub(crate) fn render_continue_card(
 ) -> AnyElement {
     let roles = active_theme(cx).roles;
     let crash = card.shows == ContinueShows::Crash;
+    let explains = crash || card.shows == ContinueShows::Copies;
     let dir = cx.global::<I18nHandle>().0.read(cx).direction();
     let rtl = dir.is_rtl();
     let tint = if crash {
@@ -109,7 +112,7 @@ pub(crate) fn render_continue_card(
         .w_full()
         .type_role(TEXT, cx)
         .text_color(colour_to_rgba(roles.muted()))
-        .when(!crash, |d| d.truncate())
+        .when(!explains, |d| d.truncate())
         .child(card.line.clone());
     let mut name = FluentArgs::new();
     name.set("arg1", card.title.clone());

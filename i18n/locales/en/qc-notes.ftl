@@ -195,7 +195,7 @@ qc-notes-drop-a-notes-file-here = Drop a notes file here
 
 qc-notes-open-a-subtitle-file-to = Open a subtitle file to keep QC notes in it.
 
-qc-notes-only-ass-and-ssa-files = Only ASS and SSA files can keep QC notes. Save this file as ASS to add notes.
+qc-notes-only-ass-and-ssa-files = Only .hss, ASS and SSA files can keep QC notes. Save this file as ASS to add notes.
 
 qc-notes-import-from-the-clipboard = Import from the clipboard
 

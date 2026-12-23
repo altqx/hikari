@@ -427,6 +427,12 @@ options-applies-when-the-tab-opens = Applies when the tab opens again.
 
 options-decoding = Decoding
 
+options-decode-video-with-the-graphics-card = Decode video with the graphics card
+
+options-plays-large-videos-more-smoothly-turn = Plays large videos more smoothly. Turn it off if the picture is wrong or missing. Applies when the video opens again.
+
+options-applies-when-the-video-opens = Applies when the video opens again.
+
 options-preferred-audio = Preferred audio
 
 options-view = View

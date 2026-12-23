@@ -1,12 +1,11 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{fs, io};
 
 use hikari_vcs::{
     FileStatus, GitEngine, LARGE_FILE_BYTES, LargeFile, RefName, StagedAgain, StashedWork,
-    TrustMode, VcsProblem, branch_name_problem, find_git_executable, starter_gitignore,
+    TrustMode, VcsProblem, branch_name_problem, starter_gitignore,
 };
 
 pub(crate) struct Repo {
@@ -21,7 +20,7 @@ impl Repo {
         let name = format!("hikari-vcs-guards-{}-{id}", std::process::id());
         let root = std::env::temp_dir().join(name);
         fs::create_dir_all(&root).unwrap();
-        let mut engine = GitEngine::new();
+        let mut engine = crate::engine();
         engine.set_trust(TrustMode::Trusted);
         engine.init(&root, "main").unwrap();
         for (key, value) in [
@@ -40,8 +39,7 @@ impl Repo {
     }
 
     pub(crate) fn git(&self, args: &[&str]) {
-        let git = find_git_executable(None, None).unwrap();
-        let done = Command::new(git)
+        let done = crate::git_command()
             .args(args)
             .current_dir(&self.root)
             .status();
@@ -247,8 +245,7 @@ fn an_untrusted_folder_refuses_every_guard_that_writes() {
         assert_eq!(refused.unwrap_err().problem, VcsProblem::Untrusted);
     }
     assert!(!root.join(".gitignore").exists());
-    let git = find_git_executable(None, None).unwrap();
-    let staged = Command::new(git)
+    let staged = crate::git_command()
         .args(["ls-files"])
         .current_dir(root)
         .output()
@@ -264,7 +261,7 @@ fn a_commit_made_elsewhere_reaches_the_watcher_of_a_linked_worktree() {
     repo.commit(&["a.ass"]);
     let linked = repo.root.with_extension("linked");
     let git = |folder: &Path, args: &[&str]| {
-        let done = Command::new(find_git_executable(None, None).unwrap())
+        let done = crate::git_command()
             .args(args)
             .current_dir(folder)
             .status()
@@ -505,7 +502,6 @@ fn an_endless_gitattributes_is_not_read() {
 
 #[test]
 fn branch_names_are_refused_as_git_refuses_them() {
-    let git = find_git_executable(None, None).unwrap();
     for name in [
         "signs",
         "ep01/signs",
@@ -532,7 +528,7 @@ fn branch_names_are_refused_as_git_refuses_them() {
         "é",
         "HEAD",
     ] {
-        let done = Command::new(&git)
+        let done = crate::git_command()
             .args(["check-ref-format", "--branch", name])
             .output()
             .unwrap();

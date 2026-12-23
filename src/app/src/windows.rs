@@ -3,11 +3,11 @@ use std::rc::Rc;
 
 use gpui::{
     AnyWindowHandle, App, AppContext, BorrowAppContext, Bounds, DisplayEvent, DisplayId, Entity,
-    Global, Pixels, PlatformDisplay, QuitMode, Size, Task, TitlebarOptions, Window, WindowBounds,
-    WindowHandle, WindowId, WindowOptions, point, px, size,
+    Global, Pixels, PlatformDisplay, Point, QuitMode, Size, Task, TitlebarOptions, Window,
+    WindowBounds, WindowHandle, WindowId, WindowOptions, point, px, size,
 };
 use hikari_a11y::AnnouncementHostHandle;
-use hikari_dock::{ScreenRect, mostly_on_screens, whole_on_screens};
+use hikari_dock::{ScreenRect, mostly_on_screens, whole_on_screen_at, whole_on_screens};
 use hikari_panel_video::{DockVideoResizeSink, install_video_resize_sink};
 use hikari_shell::window_frame::{FrameMode, frame_mode, granted_frame};
 use hikari_shell::{
@@ -17,7 +17,7 @@ use hikari_shell::{
 use hikari_theme::ThemeMetrics;
 use serde_json::Value;
 
-use crate::ShellWindow;
+use crate::{ShellWindow, source_control};
 
 pub(crate) mod video_fullscreen;
 
@@ -155,9 +155,9 @@ fn expected_margins(frame: FrameMode) -> Margins {
 /// Where a window with no saved place opens: Qt's `QPlatformWindow::initialGeometry` centres it if
 /// it is under 8/9 of the screen and puts it in the top left corner otherwise. Here it also shrinks
 /// to a screen it is too big for.
-fn first_rect(screen: ScreenRect, margins: Margins) -> ScreenRect {
+fn first_rect(screen: ScreenRect, wanted: Size<Pixels>, margins: Margins) -> ScreenRect {
     let room = shrunk(screen, margins);
-    let wanted = screen_rect(Bounds::new(point(px(0.0), px(0.0)), DEFAULT_SIZE));
+    let wanted = screen_rect(Bounds::new(point(px(0.0), px(0.0)), wanted));
     let (width, height) = (wanted.width.min(room.width), wanted.height.min(room.height));
     let centred = width < screen.width * 8 / 9 && height < screen.height * 8 / 9;
     if centred {
@@ -193,7 +193,7 @@ fn title_row_in_reach(window: ScreenRect, screens: &[ScreenRect]) -> bool {
 }
 
 /// gpui may not name its backend before it connects, so this then picks it as gpui does.
-fn is_wayland(cx: &App) -> bool {
+pub(crate) fn is_wayland(cx: &App) -> bool {
     match cx.compositor_name() {
         "Wayland" => true,
         "X11" => false,
@@ -219,7 +219,7 @@ fn screens(cx: &App) -> Vec<ScreenRect> {
         .collect()
 }
 
-fn window_bounds_for(place: &WindowPlace, cx: &App) -> WindowBounds {
+fn window_bounds_for(place: &WindowPlace, unplaced: Size<Pixels>, cx: &App) -> WindowBounds {
     let wayland = is_wayland(cx);
     let screens = screens(cx);
     let under_mouse = cx
@@ -232,10 +232,12 @@ fn window_bounds_for(place: &WindowPlace, cx: &App) -> WindowBounds {
             Bounds::centered(None, pixel_bounds(rect).size.max(&MIN_SIZE), cx)
         }
         (Some(rect), _) => pixel_bounds(rect),
-        (None, Some(screen)) if !wayland => {
-            pixel_bounds(first_rect(screen, expected_margins(frame_mode(cx))))
-        }
-        (None, _) => Bounds::centered(None, DEFAULT_SIZE, cx),
+        (None, Some(screen)) if !wayland => pixel_bounds(first_rect(
+            screen,
+            unplaced,
+            expected_margins(frame_mode(cx)),
+        )),
+        (None, _) => Bounds::centered(None, unplaced, cx),
     };
     if place.maximized {
         WindowBounds::Maximized(normal)
@@ -401,14 +403,6 @@ struct ShellWindows {
 
 impl Global for ShellWindows {}
 
-/// Set in debug builds to let more than one shell window open.
-const MULTIPLE_WINDOWS_ENV: &str = "HIKARI_MULTIPLE_WINDOWS";
-
-// MUST KILL: without it only window 0 opens, because every window shows and saves the one active document (#2340).
-struct MultipleWindows;
-
-impl Global for MultipleWindows {}
-
 fn with_windows<R>(cx: &mut App, f: impl FnOnce(&mut ShellWindows) -> R) -> Option<R> {
     cx.has_global::<ShellWindows>()
         .then(|| f(cx.global_mut::<ShellWindows>()))
@@ -437,9 +431,6 @@ fn install(cx: &mut App) {
     }
     cx.set_app_identity(APP_ID, APP_NAME);
     cx.set_global(ShellWindows::default());
-    if cfg!(debug_assertions) && std::env::var_os(MULTIPLE_WINDOWS_ENV).is_some() {
-        cx.set_global(MultipleWindows);
-    }
     video_fullscreen::install(cx);
     cx.on_window_closed(on_window_closed).detach();
     cx.observe_displays(|event, cx| {
@@ -617,13 +608,15 @@ pub(crate) fn last_used(cx: &App) -> Option<AnyWindowHandle> {
         .and_then(ShellWindows::active_handle)
 }
 
-/// Opens a full shell window at `place` and tracks it; `build` creates its root view.
+/// Opens a full shell window at `place`, or at the size `unplaced` where the system puts it, and
+/// tracks it; `build` creates its root view.
 fn open_at(
     place: WindowPlace,
+    unplaced: Size<Pixels>,
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<ShellWindow> + 'static,
 ) -> Task<gpui::Result<WindowHandle<ShellWindow>>> {
-    let mut options = shell_window_options(window_bounds_for(&place, cx), cx);
+    let mut options = shell_window_options(window_bounds_for(&place, unplaced, cx), cx);
     // X11 window managers place a window Qt gives no position; on Windows Qt picks the position.
     options.platform_placement = place.geometry.is_none() && !cfg!(windows);
     cx.open_window(options, move |window: &mut Window, cx: &mut App| {
@@ -703,6 +696,7 @@ fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, c
         cx.observe_window_activation(window, |shell, window, cx| {
             if window.is_window_active() {
                 adopt_active(shell, window, cx);
+                source_control::window_got_focus(cx);
             }
         })
         .detach();
@@ -763,7 +757,12 @@ pub(crate) fn open(
     build: impl FnOnce(&mut Window, &mut App) -> Entity<ShellWindow> + 'static,
 ) -> Task<gpui::Result<WindowHandle<ShellWindow>>> {
     install(cx);
-    open_at(bounds.map(place_of).unwrap_or_default(), cx, build)
+    open_at(
+        bounds.map(place_of).unwrap_or_default(),
+        DEFAULT_SIZE,
+        cx,
+        build,
+    )
 }
 
 /// Opens another full shell window at a saved place, as a restored session does.
@@ -772,27 +771,52 @@ pub(crate) fn open_placed(
     cx: &mut App,
 ) -> Task<gpui::Result<WindowHandle<ShellWindow>>> {
     install(cx);
-    if !cx.has_global::<MultipleWindows>() {
-        return Task::ready(Err(gpui::private::anyhow::anyhow!(
-            "only one shell window opens"
-        )));
-    }
-    open_at(place, cx, |window, cx| {
+    open_at(place, DEFAULT_SIZE, cx, |window, cx| {
         cx.new(|cx| ShellWindow::new(window, cx))
     })
 }
 
-/// Opens another shell window that takes `request`; `false` while only one can open.
-pub(crate) fn open_for(request: ForwardedRequest, cx: &mut App) -> bool {
-    if !cx.has_global::<MultipleWindows>() {
-        return false;
-    }
-    open_at(WindowPlace::default(), cx, |window, cx| {
+/// Opens another shell window of `size`, with the first tab under `pointer` on the screen if given.
+pub(crate) fn open_sized(
+    size: Size<Pixels>,
+    pointer: Option<Point<Pixels>>,
+    cx: &mut App,
+) -> Task<gpui::Result<WindowHandle<ShellWindow>>> {
+    const TAB_HELD_AT: Point<Pixels> = Point {
+        x: px(60.0),
+        y: px(16.0),
+    };
+    install(cx);
+    let geometry = pointer.filter(|_| !is_wayland(cx)).map(|pointer| {
+        let margins = expected_margins(frame_mode(cx));
+        let frame = grown(
+            screen_rect(Bounds::new(pointer - TAB_HELD_AT, size)),
+            margins,
+        );
+        let at = screen_rect(Bounds::new(pointer, Size::default()));
+        let screens = screens(cx);
+        let fallback = screens.first().copied().unwrap_or(frame);
+        shrunk(
+            whole_on_screen_at(frame, (at.x, at.y), &screens, fallback),
+            margins,
+        )
+    });
+    let place = WindowPlace {
+        geometry,
+        maximized: false,
+    };
+    open_at(place, size, cx, |window, cx| {
+        cx.new(|cx| ShellWindow::new(window, cx))
+    })
+}
+
+/// Opens another shell window that takes `request`.
+pub(crate) fn open_for(request: ForwardedRequest, cx: &mut App) {
+    open_at(WindowPlace::default(), DEFAULT_SIZE, cx, |window, cx| {
         cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| queue.take_request(request));
         cx.new(|cx| ShellWindow::new(window, cx))
     })
     .detach();
-    true
 }
 
 /// Every shell window's place in Qt's `sessionWindows` order: window 0 first, then by opening.
@@ -840,16 +864,13 @@ pub(crate) fn take_forwarded(requests: Vec<ForwardedRequest>, cx: &mut App) {
         if request.files.is_empty() && (quitting || crate::lifecycle::is_quit_review_open(cx)) {
             crate::launch_handover::asked_while_quitting(cx);
         }
-        if !quitting
-            && cx.has_global::<MultipleWindows>()
-            && request.window == WindowRequest::New
-            && names_only_files(&request)
-        {
+        if !quitting && request.window == WindowRequest::New && names_only_files(&request) {
             if into_active {
                 open_into_active(cx);
                 into_active = false;
             }
-            into_new = open_for(request, cx);
+            open_for(request, cx);
+            into_new = true;
         } else {
             cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| queue.take_request(request));
             into_active = true;
@@ -884,37 +905,6 @@ pub(crate) mod tests {
     use hikari_document::Document;
     use hikari_settings::WindowId as SettingsWindowId;
     use hikari_shell::{I18nEntity, WorkspaceEntity, register_shell_window};
-
-    #[gpui::test]
-    async fn launches_and_restored_places_share_the_one_window(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            cx.set_global(ForwardedLaunchQueue::default());
-            install(cx);
-        });
-        let first = cx.add_window(|_, _| Empty).into();
-
-        let restored = cx.update(|cx| open_placed(WindowPlace::default(), cx));
-        assert!(restored.await.is_err());
-        cx.update(|cx| {
-            take_forwarded(
-                vec![ForwardedRequest {
-                    files: vec!["/subs/beta.ass".into()],
-                    window: WindowRequest::New,
-                    ..ForwardedRequest::default()
-                }],
-                cx,
-            );
-        });
-        cx.run_until_parked();
-
-        assert_eq!(cx.windows(), [first]);
-        let files = cx.update(|cx| cx.global_mut::<ForwardedLaunchQueue>().drain().files);
-        assert_eq!(
-            files,
-            ["/subs/beta.ass"],
-            "the file waits for the open window"
-        );
-    }
 
     pub(crate) fn shell_window(cx: &mut TestAppContext) -> AnyWindowHandle {
         let handle: AnyWindowHandle = cx.add_window(|_, _| Empty).into();
@@ -1028,7 +1018,7 @@ pub(crate) mod tests {
             ),
         ] {
             assert_eq!(
-                first_rect(screen, expected_margins(frame)),
+                first_rect(screen, DEFAULT_SIZE, expected_margins(frame)),
                 opens,
                 "{screen:?} {frame:?}"
             );

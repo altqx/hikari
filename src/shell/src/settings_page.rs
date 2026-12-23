@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyView, App, Entity, Global, Pixels, Window};
+use gpui::{AnyView, App, Entity, Global, Pixels, SharedString, Window};
 
 /// Stable identifier for a page registered in the Settings window.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -252,6 +252,40 @@ impl SettingsPageRegistry {
             .map(|entry| Arc::clone(&entry.page))?;
         Some(page.build(state, window, cx))
     }
+}
+
+pub type SettingRowClick = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// What a feature adds to the row of its setting: a line that says what the value does now, and a
+/// button beside the control.
+#[derive(Clone)]
+pub struct SettingRowExtra {
+    pub note: SharedString,
+    pub button: SharedString,
+    pub on_click: SettingRowClick,
+}
+
+type SettingRowExtraFn = Rc<dyn Fn(&App) -> SettingRowExtra>;
+
+/// The [`SettingRowExtra`] of each setting that has one.
+#[derive(Clone, Default)]
+pub struct SettingRowExtras(HashMap<&'static str, SettingRowExtraFn>);
+
+impl Global for SettingRowExtras {}
+
+/// Adds to the row of `setting` in the Settings window what `extra` gives each time it is drawn.
+pub fn register_setting_row_extra(
+    setting: &'static str,
+    extra: impl Fn(&App) -> SettingRowExtra + 'static,
+    cx: &mut App,
+) {
+    let extras = cx.default_global::<SettingRowExtras>();
+    extras.0.insert(setting, Rc::new(extra));
+}
+
+pub fn setting_row_extra(setting: &str, cx: &App) -> Option<SettingRowExtra> {
+    let extra = cx.try_global::<SettingRowExtras>()?.0.get(setting)?;
+    Some(extra(cx))
 }
 
 /// What the Settings window's Project › Spelling page offers, supplied by the spelling UI.

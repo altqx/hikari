@@ -36,6 +36,7 @@ pub struct DockPalette {
     pub muted: Hsla,
     pub line: Hsla,
     pub accent: Hsla,
+    pub accent_text: Hsla,
     pub select: Hsla,
     pub hover: Hsla,
     pub focus: Hsla,
@@ -61,6 +62,7 @@ impl DockPalette {
                 muted: roles.muted().to_hsla(),
                 line: roles.line().to_hsla(),
                 accent: accent.to_hsla(),
+                accent_text: roles.on_accent().to_hsla(),
                 select: roles.select().to_hsla(),
                 hover: roles.hover().composite(roles.panel()).to_hsla(),
                 focus: roles.focus().to_hsla(),
@@ -83,6 +85,7 @@ impl DockPalette {
             muted: theme.muted_foreground,
             line: theme.border,
             accent: theme.primary,
+            accent_text: theme.primary_foreground,
             select: theme.selection,
             hover: theme.accent,
             focus: theme.ring,
@@ -325,10 +328,16 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
     fn render_drop_indicator(
         &self,
         indicator: DropIndicator,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        self.inner.render_drop_indicator(indicator, window, cx)
+        let place = indicator.to();
+        let highlight = drop_highlight(&DockPalette::from_app(cx))
+            .left(place.origin().x)
+            .top(place.origin().y)
+            .w(place.size().width)
+            .h(place.size().height);
+        Some(highlight.into_any_element())
     }
 
     fn render_empty(
@@ -352,6 +361,14 @@ pub(crate) fn focus_frame(palette: &DockPalette) -> Div {
         .rounded(palette.radius + px(1.0))
         .border_1()
         .border_color(palette.focus)
+}
+
+pub(crate) fn drop_highlight(palette: &DockPalette) -> Div {
+    div()
+        .absolute()
+        .bg(palette.drop_fill)
+        .border_1()
+        .border_color(palette.accent)
 }
 
 /// qt-final's `PanelFocusMark`: an accent triangle in the header's trailing top corner.

@@ -1,15 +1,16 @@
+use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, HighlightStyle, InteractiveText, IntoElement,
-    ParentElement, SharedString, Styled, StyledText, UnderlineStyle, div, px,
+    AnyElement, App, Div, ElementId, FontWeight, HighlightStyle, InteractiveText, IntoElement,
+    ParentElement, SharedString, Styled, StyledText, UnderlineStyle, div,
+    prelude::FluentBuilder as _, px,
 };
-use hikari_shell::{LocaleDirectionExt as _, text_direction};
-use hikari_theme::UiFont;
 use hikari_updates::render_markdown;
 
-use super::dialog_window::palette;
+use crate::controls::{ControlColours, rgba, tooltip_at_pointer};
+use crate::{LocaleDirectionExt as _, text_direction};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Run {
@@ -261,7 +262,48 @@ fn parse(markdown: &str) -> Vec<Block> {
     .blocks_until("\u{0}")
 }
 
-pub(crate) type OpenLink = Arc<dyn Fn(&str, &mut App)>;
+const PARSED_TEXTS: usize = 400;
+
+/// The texts shown last, because a view asks for its text each time it is drawn.
+#[derive(Default)]
+struct ParsedTexts {
+    texts: HashMap<Arc<str>, (u64, Arc<[Block]>)>,
+    uses: u64,
+}
+
+static PARSED: LazyLock<Mutex<ParsedTexts>> = LazyLock::new(Mutex::default);
+
+fn parsed(markdown: &str) -> Arc<[Block]> {
+    let known = || PARSED.lock().unwrap_or_else(PoisonError::into_inner);
+    {
+        let mut known = known();
+        known.uses += 1;
+        let now = known.uses;
+        if let Some((used, blocks)) = known.texts.get_mut(markdown) {
+            *used = now;
+            return Arc::clone(blocks);
+        }
+    }
+    let blocks: Arc<[Block]> = parse(markdown).into();
+    let mut known = known();
+    if known.texts.len() >= PARSED_TEXTS {
+        let oldest = known.texts.iter().min_by_key(|(_, (used, _))| *used);
+        if let Some(oldest) = oldest.map(|(text, _)| Arc::clone(text)) {
+            known.texts.remove(&oldest);
+        }
+    }
+    let entry = (known.uses, Arc::clone(&blocks));
+    known.texts.insert(markdown.into(), entry);
+    blocks
+}
+
+/// Parses a text on the caller's thread, so that [`markdown`] has it at hand.
+pub fn prepare_markdown(text: &str) {
+    parsed(text);
+}
+
+/// What a click on a link does with its address.
+pub type OpenLink = Arc<dyn Fn(&str, &mut App)>;
 
 struct Renderer<'a> {
     cx: &'a App,
@@ -272,7 +314,7 @@ struct Renderer<'a> {
 
 impl Renderer<'_> {
     fn text(&mut self, runs: &[Run], heading: bool) -> AnyElement {
-        let p = palette(self.cx);
+        let c = ControlColours::active(self.cx);
         let mut text = String::new();
         let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
         let mut links: Vec<(Range<usize>, String)> = Vec::new();
@@ -288,16 +330,16 @@ impl Renderer<'_> {
                 style.font_weight = Some(FontWeight::SEMIBOLD);
             }
             if heading {
-                style.color = Some(p.muted);
+                style.color = Some(rgba(c.muted).into());
             }
             if run.code {
-                style.background_color = Some(p.raised);
+                style.background_color = Some(rgba(c.raised).into());
             }
             if let Some(url) = &run.link {
-                style.color = Some(p.accent);
+                style.color = Some(rgba(c.accent).into());
                 style.underline = Some(UnderlineStyle {
                     thickness: px(1.0),
-                    color: Some(p.accent),
+                    color: Some(rgba(c.accent).into()),
                     wavy: false,
                 });
                 links.push((range.clone(), url.clone()));
@@ -324,22 +366,29 @@ impl Renderer<'_> {
         }
         let (ranges, urls): (Vec<_>, Vec<_>) = links.into_iter().unzip();
         let open = Arc::clone(&self.open);
-        let text = InteractiveText::new(id, styled).on_click(ranges, move |ix, _, cx| {
-            if let Some(url) = urls.get(ix) {
-                open(url, cx);
-            }
-        });
+        let places: Vec<_> = ranges.iter().cloned().zip(urls.clone()).collect();
+        let text = InteractiveText::new(id, styled)
+            .on_click(ranges, move |ix, _, cx| {
+                if let Some(url) = urls.get(ix) {
+                    open(url, cx);
+                }
+            })
+            .tooltip(move |at, _, cx| {
+                let mut places = places.iter();
+                let (_, url) = places.find(|(range, _)| range.contains(&at))?;
+                Some(tooltip_at_pointer(url.clone(), cx))
+            });
         line.child(text).into_any_element()
     }
 
     fn blocks(&mut self, blocks: &[Block]) -> Vec<AnyElement> {
-        let p = palette(self.cx);
+        let c = ControlColours::active(self.cx);
         let mut out = Vec::new();
         for block in blocks {
             out.push(match block {
                 Block::Paragraph { runs, heading } => self.text(runs, *heading),
                 Block::Pre(text) => div()
-                    .bg(p.raised)
+                    .bg(rgba(c.raised))
                     .p(px(6.0))
                     .font_family("monospace")
                     .child(SharedString::from(text.trim_end().to_owned()))
@@ -373,9 +422,9 @@ impl Renderer<'_> {
                     let children = self.blocks(children);
                     div()
                         .border_l_2()
-                        .border_color(p.line)
+                        .border_color(rgba(c.line))
                         .pl(px(10.0))
-                        .text_color(p.muted)
+                        .text_color(rgba(c.muted))
                         .flex()
                         .flex_col()
                         .gap(px(6.0))
@@ -383,7 +432,11 @@ impl Renderer<'_> {
                         .into_any_element()
                 }
                 Block::Table(rows) => {
-                    let mut table = div().flex().flex_col().border_1().border_color(p.line);
+                    let mut table = div()
+                        .flex()
+                        .flex_col()
+                        .border_1()
+                        .border_color(rgba(c.line));
                     for (row_ix, row) in rows.iter().enumerate() {
                         let mut line = div().flex();
                         for cell in row {
@@ -407,30 +460,16 @@ impl Renderer<'_> {
     }
 }
 
-use gpui::prelude::FluentBuilder as _;
-
-/// Renders release-notes Markdown as GPUI elements styled like Qt's `ReleaseNotesView` rich text.
-pub(crate) fn release_notes(
-    prefix: impl Into<SharedString>,
-    markdown: &str,
-    open: OpenLink,
-    cx: &App,
-) -> AnyElement {
-    let blocks = parse(markdown);
+/// Shows Markdown without its images. `prefix` tells its links from those of other texts.
+pub fn markdown(prefix: impl Into<SharedString>, text: &str, open: OpenLink, cx: &App) -> Div {
     let mut renderer = Renderer {
         cx,
         open,
         prefix: prefix.into(),
         next_id: 0,
     };
-    let children = renderer.blocks(&blocks);
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .line_height(UiFont::label_height(cx) * 1.1)
-        .children(children)
-        .into_any_element()
+    let children = renderer.blocks(&parsed(text));
+    div().flex().flex_col().gap(px(6.0)).children(children)
 }
 
 #[cfg(test)]
@@ -438,7 +477,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn release_notes_keep_links_lists_and_headings() {
+    fn links_lists_and_headings_are_kept() {
         let blocks = parse(
             "Intro with [What's new](https://hikarisub.org/n) & <b>raw</b>.\n\n\
              ### New features\n\n- **Home page.** Start here.\n- Second `code`\n",

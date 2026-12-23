@@ -1,20 +1,31 @@
+use std::ffi::OsString;
 use std::fs;
+use std::io::Write as _;
 use std::path::Path;
+use std::process::ExitCode;
 
-use hikari_hss::merge_hss;
+use hikari_hss::{HssFieldChange, merge_hss};
 
-use crate::ass_diff::{ChangeKind, LineDiffKind, diff_ass};
+use crate::ass_diff::{AssDiff, ChangeKind, LineDiffKind, diff_ass};
 use crate::ass_merge::merge_ass_three_way;
 use crate::attributes::LineEndsKept;
 use crate::engine::{GitEngine, check_output};
 use crate::error::{VcsFailure, VcsProblem};
+use crate::file_change::BINARY_CHECK;
+use crate::hss_changes::HssChanges;
 use crate::snapshot::read_small_text;
+use crate::text_diff::{TextHunk, diff_text, text_lines};
 
 pub(crate) const ATTRIBUTES_FILE: &str = ".gitattributes";
 
 const LONGEST_ATTRIBUTES: u64 = 1 << 20;
-const HSS_START: &[u8] = b"HikariSub Source ";
-const EMPTY_HSS: &[u8] = b"HikariSub Source 1\n";
+const MERGE_DRIVER: &str = "--git-merge-driver";
+const DIFF_DRIVER: &str = "--git-diff-driver";
+const MARKER_SIZE: usize = 7;
+const IS_THERE: &str = "test -f ";
+
+pub(crate) const HSS_START: &[u8] = b"HikariSub Source ";
+pub(crate) const EMPTY_HSS: &[u8] = b"HikariSub Source 1\n";
 
 /// Status of HikariSub's Git merge and diff drivers in a repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,7 +90,6 @@ struct Merged {
     is_clean: bool,
 }
 
-/// `None` when the files have to be merged as text.
 fn merge_ass_by_line(
     [base, ours, theirs]: [&[u8]; 3],
     marker_size: usize,
@@ -96,7 +106,6 @@ fn merge_ass_by_line(
     Some(Merged { output, is_clean })
 }
 
-/// `None` when the files have to be merged as text.
 fn merge_hss_by_block(
     [base, ours, theirs]: [&[u8]; 3],
     marker_size: usize,
@@ -116,13 +125,21 @@ fn merge_hss_by_block(
     Some(Merged { output, is_clean })
 }
 
-/// Merges like Git does without a driver, into the first of `files`.
 fn merge_as_text(
     files: [&Path; 3],
     marker_size: usize,
     labels: [&str; 3],
 ) -> Result<bool, VcsFailure> {
     const MOST_CONFLICTS: i32 = 127;
+    let is_binary = |file: &Path| {
+        let bytes = read_driver_file(file)?;
+        Ok(bytes[..bytes.len().min(BINARY_CHECK)].contains(&0))
+    };
+    for file in files {
+        if is_binary(file)? {
+            return Ok(false);
+        }
+    }
     let mut args = vec![
         "merge-file".to_owned(),
         "-q".to_owned(),
@@ -145,7 +162,40 @@ fn merge_as_text(
 
 /// Formats a per-Line human-readable terminal diff for `git diff` (`diff=hikarisub`).
 pub fn format_ass_diff_for_terminal(old_bytes: &[u8], new_bytes: &[u8]) -> String {
-    let diff = diff_ass(old_bytes, new_bytes);
+    format_changes(&diff_ass(old_bytes, new_bytes), |_| Vec::new())
+}
+
+fn format_hss_diff(old: &[u8], new: &[u8]) -> Option<String> {
+    let or_empty = |side: &[u8]| -> Option<Vec<u8>> {
+        let side = if side.is_empty() { EMPTY_HSS } else { side };
+        side.starts_with(HSS_START).then(|| side.to_vec())
+    };
+    let changes = HssChanges::new(&or_empty(old)?, &or_empty(new)?)?;
+    Some(format_changes(&changes.shown, |line| {
+        changes.other_fields(line).collect()
+    }))
+}
+
+fn format_text_diff(old: &[u8], new: &[u8]) -> String {
+    let (old_lines, new_lines) = (text_lines(old), text_lines(new));
+    let mut out = String::new();
+    for TextHunk { old, new } in diff_text(old, new) {
+        out.push_str(&format!("@@ line {} @@\n", new.start + 1));
+        for (sign, lines) in [('-', &old_lines[old]), ('+', &new_lines[new])] {
+            for line in lines {
+                let line = String::from_utf8_lossy(line);
+                let line = line.trim_end_matches(['\r', '\n']);
+                out.push_str(&format!("{sign} {line}\n"));
+            }
+        }
+    }
+    out
+}
+
+fn format_changes<'a>(
+    diff: &'a AssDiff,
+    other_fields: impl Fn(usize) -> Vec<&'a HssFieldChange>,
+) -> String {
     let mut out = String::new();
 
     for prop in &diff.properties {
@@ -187,7 +237,7 @@ pub fn format_ass_diff_for_terminal(old_bytes: &[u8], new_bytes: &[u8]) -> Strin
         }
     }
 
-    for row in &diff.lines {
+    for (index, row) in diff.lines.iter().enumerate() {
         match row.kind {
             LineDiffKind::Unchanged => {}
             LineDiffKind::Added => {
@@ -219,6 +269,10 @@ pub fn format_ass_diff_for_terminal(old_bytes: &[u8], new_bytes: &[u8]) -> Strin
                         new.style,
                         new.text
                     ));
+                    for HssFieldChange { name, old, new } in other_fields(index) {
+                        let side = |side: &Option<String>| side.clone().unwrap_or_default();
+                        out.push_str(&format!("  {name}: {} -> {}\n", side(old), side(new)));
+                    }
                 }
             }
         }
@@ -227,14 +281,87 @@ pub fn format_ass_diff_for_terminal(old_bytes: &[u8], new_bytes: &[u8]) -> Strin
     out
 }
 
-/// Runs the windowless Git diff driver (`--git-diff-driver <old> <new>`).
-pub fn run_git_diff_driver(old_path: &Path, new_path: &Path) -> Result<String, VcsFailure> {
-    let old = read_driver_file(old_path)?;
-    let new = read_driver_file(new_path)?;
-    Ok(format_ass_diff_for_terminal(&old, &new))
+/// What `git diff` shows for the file `name`, by Line where both versions have Lines.
+pub fn run_git_diff_driver(
+    name: &str,
+    old_path: &Path,
+    new_path: &Path,
+) -> Result<String, VcsFailure> {
+    let old = read_diffed_file(old_path)?;
+    let new = read_diffed_file(new_path)?;
+    let by_line =
+        format_hss_diff(&old, &new).unwrap_or_else(|| format_ass_diff_for_terminal(&old, &new));
+    let changes = if by_line.is_empty() {
+        format_text_diff(&old, &new)
+    } else {
+        by_line
+    };
+    Ok(format!("--- a/{name}\n+++ b/{name}\n{changes}"))
 }
 
-/// The text of `.gitattributes`, when it is a plain file of a sensible size.
+fn read_diffed_file(path: &Path) -> Result<Vec<u8>, VcsFailure> {
+    let is_none = ["/dev/null", "nul", "NUL"]
+        .iter()
+        .any(|none| path == Path::new(none));
+    if is_none {
+        Ok(Vec::new())
+    } else {
+        read_driver_file(path)
+    }
+}
+
+pub(crate) fn run_as_driver(args: &[OsString], before_printing: fn()) -> Option<ExitCode> {
+    const COULD_NOT_MERGE: u8 = 129;
+    let (driver, args) = args.split_first()?;
+    let text = |arg: &OsString| arg.to_string_lossy().into_owned();
+    let failed = |failure: VcsFailure, code: ExitCode| {
+        before_printing();
+        eprintln!("HikariSub: {}", failure.message);
+        code
+    };
+    match (driver.to_str()?, args) {
+        (MERGE_DRIVER, [base, ours, theirs, marker_size, names @ ..]) => {
+            let marker_size = text(marker_size).parse().unwrap_or(MARKER_SIZE);
+            // Git before 2.44 doesn't fill in the names.
+            let known = |name: &&OsString| !["%X", "%Y"].iter().any(|it| name == it);
+            let name = |index: usize, other: &str| {
+                let name = names.get(index).filter(known);
+                name.map_or(other.to_owned(), text)
+            };
+            let merged = run_git_merge_driver(
+                Path::new(base),
+                Path::new(ours),
+                Path::new(theirs),
+                marker_size,
+                &name(0, "ours"),
+                &name(1, "theirs"),
+            );
+            Some(match merged {
+                Ok(true) => ExitCode::SUCCESS,
+                Ok(false) => ExitCode::FAILURE,
+                Err(failure) => failed(failure, ExitCode::from(COULD_NOT_MERGE)),
+            })
+        }
+        (DIFF_DRIVER, [name, old, _, _, new, ..]) => {
+            let shown = run_git_diff_driver(&text(name), Path::new(old), Path::new(new));
+            Some(match shown {
+                Ok(shown) => {
+                    before_printing();
+                    let _ = std::io::stdout().write_all(shown.as_bytes());
+                    ExitCode::SUCCESS
+                }
+                Err(failure) => failed(failure, ExitCode::FAILURE),
+            })
+        }
+        (DIFF_DRIVER, [name]) => {
+            before_printing();
+            println!("* Unmerged path {}", text(name));
+            Some(ExitCode::SUCCESS)
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn attributes_text(repo: &Path) -> Option<String> {
     read_small_text(&repo.join(ATTRIBUTES_FILE), LONGEST_ATTRIBUTES)
 }
@@ -252,10 +379,12 @@ pub fn check_driver_setup(
     let merge_driver = engine.config_get_local(repo, "merge.hikarisub.driver")?;
     let diff_cmd = engine.config_get_local(repo, "diff.hikarisub.command")?;
 
-    let merge_ok = merge_driver
-        .as_deref()
-        .is_some_and(driver_executable_exists);
-    let diff_ok = diff_cmd.as_deref().is_some_and(driver_executable_exists);
+    let merge_ok = merge_driver.as_deref().is_some_and(|command| {
+        driver_executable(command).is_some_and(|exe| Path::new(&exe.replace("%%", "%")).is_file())
+    });
+    let diff_ok = diff_cmd.as_deref().is_some_and(|command| {
+        driver_executable(command).is_some_and(|exe| Path::new(&exe).is_file())
+    });
 
     if merge_ok && diff_ok {
         Ok(DriverSetupStatus::Configured)
@@ -266,15 +395,24 @@ pub fn check_driver_setup(
     }
 }
 
-/// Writes `.git/config` merge and diff driver definitions pointing at `executable`.
+/// Writes `.git/config` merge and diff driver definitions pointing at `executable`. When that
+/// isn't there any more, Git merges and compares as it does without them.
 pub fn install_local_drivers(
     engine: &GitEngine,
     repo: &Path,
     executable: &Path,
 ) -> Result<(), VcsFailure> {
     let exe = quote_driver_path(executable)?;
-    let merge_cmd = format!("{exe} --git-merge-driver %O %A %B %L %X %Y");
-    let diff_cmd = format!("{exe} --git-diff-driver");
+    let diff_cmd = format!(
+        "hikarisub() {{ if {IS_THERE}{exe}; then {exe} {DIFF_DRIVER} \"$@\"; \
+         elif test $# -gt 4; then printf '%s\\n' \"--- a/$1\" \"+++ b/$1\"; \
+         git --no-pager diff --no-index --no-ext-diff -- \"$2\" \"$5\" || :; fi; }}; hikarisub"
+    );
+    let exe = exe.replace('%', "%%");
+    let merge_cmd = format!(
+        "if {IS_THERE}{exe}; then {exe} {MERGE_DRIVER} %O %A %B %L %X %Y; \
+         else git merge-file --marker-size=%L -L ours -L base -L theirs %A %O %B || exit 1; fi"
+    );
     engine.config_set_local(repo, "merge.hikarisub.name", "HikariSub subtitle merge")?;
     engine.config_set_local(repo, "merge.hikarisub.driver", &merge_cmd)?;
     engine.config_set_local(repo, "diff.hikarisub.command", &diff_cmd)?;
@@ -361,27 +499,17 @@ fn quote_driver_path(path: &Path) -> Result<String, VcsFailure> {
     Ok(escaped)
 }
 
-fn driver_executable_exists(command: &str) -> bool {
-    let trimmed = command.trim();
-    let exe = if let Some(rest) = trimmed.strip_prefix('"') {
-        let mut out = String::new();
-        let mut chars = rest.chars();
-        while let Some(ch) = chars.next() {
-            if ch == '\\' {
-                if let Some(next) = chars.next() {
-                    out.push(next);
-                }
-            } else if ch == '"' {
-                break;
-            } else {
-                out.push(ch);
-            }
+fn driver_executable(command: &str) -> Option<String> {
+    let (_, quoted) = command.split_once(&format!("{IS_THERE}\""))?;
+    let mut path = String::new();
+    let mut chars = quoted.chars();
+    loop {
+        match chars.next()? {
+            '\\' => path.push(chars.next()?),
+            '"' => return Some(path),
+            ch => path.push(ch),
         }
-        out
-    } else {
-        trimmed.split_whitespace().next().unwrap_or("").to_owned()
-    };
-    !exe.is_empty() && Path::new(&exe).is_file()
+    }
 }
 
 #[cfg(test)]

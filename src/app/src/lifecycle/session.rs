@@ -21,6 +21,7 @@ use hikari_shell::{
     WorkspaceHandle, audio_filters, keyframes_filters, post_notice, session_load_filters,
     session_save_filters, timecodes_filters, video_filters, window_project,
 };
+use hikari_vcs_panel::RowMarksHandle;
 use hikari_video::sources::{is_dummy_video, parse_dummy_video};
 use hikari_workspace::{decode_session_bytes, parse_session};
 use serde::{Deserialize, Serialize};
@@ -75,6 +76,9 @@ struct TabJson {
     active_line: i64,
     #[serde(default)]
     scroll: i64,
+    /// What the Grid marks changed rows against, when that isn't the last commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    marks_since: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layout: Option<Value>,
 }
@@ -137,7 +141,7 @@ const WINDOW_KEYS: [KeyCheck; 6] = [
     ("project", Value::is_string),
 ];
 
-const TAB_KEYS: [KeyCheck; 12] = [
+const TAB_KEYS: [KeyCheck; 13] = [
     ("subtitles", Value::is_string),
     ("video", Value::is_string),
     ("position", is_int),
@@ -146,6 +150,7 @@ const TAB_KEYS: [KeyCheck; 12] = [
     ("timecodes", Value::is_string),
     ("activeLine", is_int),
     ("scroll", is_int),
+    ("marksSince", Value::is_string),
     ("layout", Value::is_object),
     ("active", Value::is_boolean),
     ("window", is_index),
@@ -403,10 +408,28 @@ struct Unresolved {
 
 impl Global for SessionState {}
 
-/// Qt's `StartupOffer` state: "ask" or "crash", and whether the session can still be restored.
+#[derive(Clone, Copy, PartialEq)]
+enum OfferKind {
+    Ask,
+    Crash,
+    /// Autosaves are left although the last session closed properly.
+    Copies,
+}
+
+impl OfferKind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Crash => "crash",
+            Self::Copies => "copies",
+        }
+    }
+}
+
+/// Qt's `StartupOffer` state, and whether the session can still be restored.
 #[derive(Clone, Copy)]
 struct Offer {
-    crash: bool,
+    kind: OfferKind,
     restorable: bool,
     keep_with_documents: bool,
 }
@@ -577,7 +600,7 @@ fn reload_target(document: DocumentId, cx: &App) -> Option<ReloadTarget> {
     })
 }
 
-fn select_row(document: DocumentId, row: i64, cx: &mut App) {
+pub(crate) fn select_row(document: DocumentId, row: i64, cx: &mut App) {
     let Some(session) = cx
         .try_global::<WorkspaceHandle>()
         .and_then(|h| h.0.read(cx).session_entity(document))
@@ -660,6 +683,10 @@ fn current_session(cx: &mut App) -> SessionJson {
                 None => active_row(id, cx).unwrap_or(0) as i64,
             };
             tab.scroll = grid_scroll_position(id, cx).unwrap_or(0) as i64;
+            tab.marks_since = cx
+                .try_global::<RowMarksHandle>()
+                .and_then(|marks| marks.0.read(cx).since(id))
+                .map(str::to_owned);
             tab.subtitles = path.to_string_lossy().into_owned();
             tab
         })
@@ -732,7 +759,7 @@ fn load(session: SessionJson, cx: &mut App) -> Value {
         state.pending = Some(session);
         state.offer = state
             .offer
-            .filter(|o| o.crash && autosaves > 0)
+            .filter(|o| o.kind != OfferKind::Ask && autosaves > 0)
             .map(|o| Offer {
                 restorable: false,
                 keep_with_documents: true,
@@ -763,11 +790,20 @@ pub(super) fn apply_pending(cx: &mut App) {
         replace_tabs(session, open_windows, cx);
         return;
     }
+    let given_up = super::file_menu::documents_with_unsaved_work(cx);
     cx.spawn(async move |cx| {
         for window in opening {
             window.await.ok();
         }
-        cx.update(|cx| replace_tabs(session, open_windows, cx));
+        cx.update(|cx| {
+            let unsaved = super::file_menu::documents_with_unsaved_work(cx);
+            if unsaved.iter().all(|id| given_up.contains(id)) {
+                replace_tabs(session, open_windows, cx);
+            } else {
+                cx.global_mut::<SessionState>().pending = Some(session);
+                super::file_menu::review_then_load_session(cx);
+            }
+        });
     })
     .detach();
 }
@@ -841,6 +877,9 @@ fn replace_tabs(session: SessionJson, to_place: usize, cx: &mut App) {
             active = Some(id);
         }
         last = Some(id);
+        if own_window.is_some() {
+            forget_arrangement(&mut tab);
+        }
         if !tab.subtitles.is_empty() {
             cx.global_mut::<SessionState>().carried.insert(path, tab);
         }
@@ -895,6 +934,12 @@ fn media_exists(kind: &str, path: &str) -> bool {
 /// Gives a restored tab its media, to open when the tab is shown, and lists the files that are gone.
 fn restore_media(document: DocumentId, tab: &TabJson, cx: &mut App) {
     record_grid_scroll_position(document, usize::try_from(tab.scroll).unwrap_or(0), cx);
+    if let (Some(since), Some(marks)) = (&tab.marks_since, cx.try_global::<RowMarksHandle>()) {
+        let marks = marks.0.clone();
+        marks.update(cx, |marks, cx| {
+            marks.set_since(document, Some(since.clone()), cx);
+        });
+    }
     let mut found = |kind: &'static str, path: &str| {
         if path.is_empty() || media_exists(kind, path) {
             return path.to_owned();
@@ -1525,7 +1570,7 @@ pub(crate) fn startup_offer(cx: &App) -> Value {
     let n = names.len();
     let count = i64::try_from(n).unwrap_or(i64::MAX);
     let autosaves = super::autosave::leftovers(cx).len();
-    let (title, detail, bar) = if offer.crash {
+    let (title, detail, bar) = if offer.kind != OfferKind::Ask {
         let session_text = if !offer.restorable || n == 0 {
             None
         } else if n == 1 {
@@ -1558,15 +1603,15 @@ pub(crate) fn startup_offer(cx: &App) -> Value {
             .map(|t| t.to_string())
             .collect::<Vec<_>>()
             .join(" ");
-        let bar = format!(
-            "{} {detail}",
-            tr(cx, "session-hikarisub-did-not-close-properly-07ca92df")
-        );
-        (
-            tr(cx, "session-hikarisub-did-not-close-properly-fb8c89fd"),
-            detail,
-            bar,
-        )
+        let (title, sentence) = match offer.kind {
+            OfferKind::Copies => ("session-unsaved-copies", "session-unsaved-copies-bar"),
+            _ => (
+                "session-hikarisub-did-not-close-properly-fb8c89fd",
+                "session-hikarisub-did-not-close-properly-07ca92df",
+            ),
+        };
+        let bar = format!("{} {detail}", tr(cx, sentence));
+        (tr(cx, title), detail, bar)
     } else {
         let documents = if n == 1 {
             tr(cx, "session-1-document")
@@ -1585,8 +1630,8 @@ pub(crate) fn startup_offer(cx: &App) -> Value {
         )
     };
     json!({
-        "kind": if offer.crash { "crash" } else { "ask" },
-        "severity": if offer.crash { "warning" } else { "info" },
+        "kind": offer.kind.name(),
+        "severity": if offer.kind == OfferKind::Crash { "warning" } else { "info" },
         "title": title.to_string(),
         "detail": detail,
         "bar_text": bar,
@@ -1594,7 +1639,7 @@ pub(crate) fn startup_offer(cx: &App) -> Value {
         "restorable": offer.restorable,
         "autosave_count": autosaves,
         "keep_with_documents": offer.keep_with_documents,
-        "restore_label": tr(cx, if offer.crash { "session-restore-session" } else { "session-restore" }).to_string(),
+        "restore_label": tr(cx, if offer.kind != OfferKind::Ask { "session-restore-session" } else { "session-restore" }).to_string(),
         "restore_command": "app.startup_offer.restore",
         "autosaves_label": tr(cx, "session-autosaves-924803ce").to_string(),
         "autosaves_command": "GLOBAL_OPEN_AUTO_SAVE",
@@ -1790,15 +1835,17 @@ pub(crate) fn started(cx: &mut App) {
     });
     let loaded = !with_paths && mode == 2 && !names.is_empty();
     let crashed = start.as_ref().is_some_and(|s| s.closed == Some(false));
-    let autosaves = super::autosave::leftovers(cx).len();
+    let has_autosaves = !super::autosave::leftovers(cx).is_empty();
     let restorable = !loaded && !names.is_empty();
-    let offer = if crashed || autosaves > 0 {
-        (restorable || autosaves > 0).then_some(true)
+    let kind = if crashed && (restorable || has_autosaves) {
+        Some(OfferKind::Crash)
+    } else if has_autosaves {
+        Some(OfferKind::Copies)
     } else {
-        (mode == 1 && restorable).then_some(false)
+        (!crashed && mode == 1 && restorable).then_some(OfferKind::Ask)
     };
-    cx.global_mut::<SessionState>().offer = offer.map(|crash| Offer {
-        crash,
+    cx.global_mut::<SessionState>().offer = kind.map(|kind| Offer {
+        kind,
         restorable,
         keep_with_documents: with_paths,
     });
@@ -1813,6 +1860,7 @@ mod tests {
     use crate::panels::ShellPanels;
     use crate::tab_media::tab_media_paths;
     use gpui::{AppContext as _, TestAppContext};
+    use hikari_document::{RecoveryContent, RecoveryStore};
     use hikari_shell::{I18nEntity, ProjectsEntity, ProjectsHandle, WorkspaceEntity};
 
     fn ids_only(id: &'static str, args: &[String]) -> String {
@@ -1873,7 +1921,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_two_window_session_restores_and_saves_every_tab_from_one_window(cx: &mut TestAppContext) {
+    fn a_two_window_session_keeps_a_tab_whose_file_is_gone(cx: &mut TestAppContext) {
         let folder = user_folder("two-window-session");
         let paths = ["one.ass", "two.ass", "unplugged.ass"].map(|name| folder.join(name));
         for path in &paths[..2] {
@@ -1892,9 +1940,14 @@ mod tests {
             let workspace = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(workspace.clone()));
             cx.set_global(CommandRegistry::with_builtin_actions());
+            workspace
+        });
+        for _ in 0..2 {
+            crate::windows::tests::shell_window(cx);
+        }
+        cx.update(|cx| {
             install(Some(&folder), "test", false, cx);
             load_last_session(cx).expect("load");
-            workspace
         });
         cx.run_until_parked();
 
@@ -1916,7 +1969,6 @@ mod tests {
                 (unplugged, Some(1), false)
             ]
         );
-        assert_eq!(Value::from(saved.windows), windows);
         std::fs::remove_dir_all(&folder).expect("clean up");
     }
 
@@ -1953,7 +2005,7 @@ mod tests {
         cx.update(|cx| {
             let projects = cx.new(|_| ProjectsEntity::new());
             cx.set_global(ProjectsHandle(projects));
-            crate::projects::install(None, None, cx);
+            crate::projects::install(None, cx);
             install(Some(&folder), "test", false, cx);
             load_last_session(cx).expect("load");
         });
@@ -1999,6 +2051,25 @@ mod tests {
                     (b, Some(1), true, true),
                 ]
             );
+        });
+        cx.update(|cx| {
+            let [first, second] = windows::shells(cx)[..] else {
+                panic!("two windows")
+            };
+            workspace.update(cx, |ws, cx| {
+                for id in ws.documents_in(first).collect::<Vec<_>>() {
+                    ws.move_document(id, second, cx);
+                }
+            });
+            windows::remove(first, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            save_last_session(false, cx);
+            let saved = read_session_at(&file, cx).expect("saved session");
+            assert_eq!(saved.windows.len(), 1, "a window that closed stays closed");
+            assert_eq!(saved.tabs.len(), paths.len());
+            assert!(saved.tabs.iter().all(|tab| tab.window.is_none()));
         });
         for shell in cx.update(|cx| windows::shells(cx)) {
             cx.update(|cx| windows::remove(shell, cx));
@@ -2180,6 +2251,39 @@ mod tests {
             !read().contains("kept.ass"),
             "a new tab starts a new session"
         );
+        std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    #[gpui::test]
+    fn an_old_autosave_is_no_crash_when_the_last_session_closed(cx: &mut TestAppContext) {
+        let folder = user_folder("old-autosave");
+        let content = RecoveryContent {
+            extension: "ass".into(),
+            title: "episode".into(),
+            original_path: String::new(),
+            written_ms: u64::MAX,
+            bytes: b"[Script Info]\n".to_vec(),
+            draft_row: None,
+            draft: None,
+            frame_rate: None,
+            files: Vec::new(),
+        };
+        RecoveryStore::new(folder.join("recovery"), "earlier".into(), 3)
+            .write("earlier-1", &content)
+            .expect("autosave");
+        for (closed, kind) in [(true, "copies"), (false, "crash")] {
+            let session = json!({ "version": 1, "closed": closed, "tabs": [] });
+            std::fs::write(folder.join(LAST_SESSION), session.to_string()).expect("session");
+            let offer = cx.update(|cx| {
+                cx.set_global(CommandRegistry::with_builtin_actions());
+                install(Some(&folder), "test", false, cx);
+                super::super::autosave::install(Some(&folder), cx);
+                started(cx);
+                startup_offer(cx)
+            });
+            assert_eq!(offer["kind"], kind);
+            assert_eq!(offer["autosave_count"], 1);
+        }
         std::fs::remove_dir_all(&folder).expect("clean up");
     }
 

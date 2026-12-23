@@ -2,6 +2,9 @@ source-control-panel-title = Source control
 source-control-pull-requests-title = Pull requests
 source-control-start-repository = Start a repository
 source-control-clone-repository = Clone repository…
+source-control-switch-branch = Switch branch…
+source-control-clone-help = Copies a repository from a Git server and opens it as a project
+source-control-show-help = Shows the changed files, commits and branches of the project
 source-control-pull = Pull
 source-control-push = Push
 source-control-commit = Commit
@@ -37,18 +40,10 @@ source-control-merge-yours = Yours
 source-control-merge-theirs = Theirs
 source-control-merge-conflicts-only = Conflicts
 source-control-merge-all-changes = All changes
-source-control-sync-tooltip = Pull, push or fetch
-source-control-open-pr-prefix = Open pull request
-source-control-changes-label = changes
-source-control-style-label = Style
-source-control-unchanged-lines-label = unchanged lines
-source-control-conflict-label = Conflict
 source-control-commit-disabled-conflicts = Resolve merge conflicts first
 source-control-commit-disabled-no-message = Enter a commit message
 source-control-commit-disabled-no-changes = No changes to commit
 source-control-switch-branch-tooltip = Switch branch ({ $branch })
-source-control-pr-noun = pull request
-source-control-mr-noun = merge request
 source-control-changes-tab-title = { $file } · Changes
 source-control-merge-tab-title = { $file } · Merge
 source-control-pr-state-open = Open
@@ -56,7 +51,37 @@ source-control-pr-state-draft = Draft
 source-control-pr-state-merged = Merged
 source-control-pr-state-closed = Closed
 source-control-merge-all-resolved = All conflicts resolved
-source-control-merge-conflicts-left = { $count } conflicts left
+source-control-merge-conflicts-left =
+    { $count ->
+        [one] { $count } conflict left
+       *[other] { $count } conflicts left
+    }
+source-control-merged-alone =
+    { $count ->
+        [one] { $count } change merged on its own
+       *[other] { $count } changes merged on their own
+    }
+source-control-merge-conflict-number = Conflict { $number } of { $count }
+source-control-previous-conflict = Previous conflict
+source-control-next-conflict = Next conflict
+source-control-resolve-conflicts = Resolve conflicts
+source-control-merge-edit = Edit…
+source-control-merge-edit-label = Merged text
+source-control-merge-use-text = Use this text
+source-control-merge-stop-editing = Cancel
+source-control-merge-bad-text = This doesn’t fit here. Keep the form of the text you started from.
+source-control-merge-open-as-text = Open as text
+source-control-merge-stashed = Stashed changes
+source-control-merge-no-conflicts = Everything merged on its own. Finish writes the file and stages it.
+source-control-merge-same-as-yours = Same result as yours
+source-control-merge-file-rewritten = The file changed after this tab opened. Finish replaces it.
+source-control-merge-file-deleted = One side deleted this file. Mark it as resolved to keep it deleted.
+source-control-merge-cannot-open = Couldn’t open the merge
+source-control-merge-finish-failed = Couldn’t finish the merge
+source-control-merge-unsaved = This file has unsaved changes in another tab. Save or undo them first.
+source-control-leave-merge-title = Close the merge
+source-control-leave-merge-question = Close this tab? Your answers to the conflicts are lost.
+source-control-leave-merge-now = Close
 source-control-merge-removed = (removed)
 source-control-merge-absent = (absent)
 source-control-merge-resolved-yours = Resolved: yours
@@ -88,6 +113,7 @@ source-control-trust-wide-title = Trust a folder with many others?
 source-control-trust-wide-question = { $name } holds many folders. If you trust it, everything in them is trusted too, also what you add later: Git runs their hooks and filters.
 source-control-trust-wide-now = Trust all of it
 source-control-trust-first = Trust this folder first
+source-control-needs-repository = Open a file or folder in a Git repository first
 source-control-trust-to-commit = Trust this folder to commit
 source-control-merge-in-progress =
     { $conflicts ->
@@ -111,7 +137,20 @@ source-control-abort-merge = Abort merge…
 source-control-abort-rebase = Abort rebase…
 
 source-control-message = Commit message
+source-control-write-message = Write commit message
+source-control-stop-writing-message = Stop writing the message
+source-control-writing-message = Reading the changes…
+source-control-write-message-failed = Couldn’t write the message
+source-control-message-all-kept = Nothing was sent. Every changed file is on the list of files kept from AI.
+source-control-message-files-kept =
+    { $count ->
+        [one] { $count } file was kept from the AI
+       *[other] { $count } files were kept from the AI
+    }
+source-control-ai-said-nothing = The answer was empty. Try again.
+source-control-ai-no-answer = There was no answer. Try again.
 source-control-message-placeholder = Message ({ $key } to commit on { $branch })
+source-control-commit-and-push = Commit and push
 source-control-continue-rebase = Continue the rebase
 source-control-more-ways-to-commit = More ways to commit
 source-control-only-media = Stage all leaves video and audio out. Stage them one by one to commit them.
@@ -146,6 +185,7 @@ source-control-days-ago =
        *[other] { $count } days ago
     }
 
+source-control-open-changes = Open changes
 source-control-open-file = Open file
 source-control-stage = Stage
 source-control-unstage = Unstage
@@ -169,7 +209,11 @@ source-control-stash-apply = Apply
 source-control-stash-pop = Pop
 source-control-stash-drop = Drop…
 
+source-control-fetching = Fetching…
+source-control-pulling = Pulling…
+source-control-pushing = Pushing…
 source-control-staging = Staging…
+source-control-thread-changes = AI is changing the repository…
 source-control-unstaging = Unstaging…
 source-control-discarding = Discarding…
 source-control-committing = Committing…
@@ -183,6 +227,10 @@ source-control-aborting = Aborting…
 source-control-stashing = Stashing…
 source-control-applying-stash = Applying the stash…
 
+source-control-fetch-failed = Couldn’t fetch
+source-control-pull-failed = Pull stopped
+source-control-push-failed = Couldn’t push
+source-control-clone-failed = Couldn’t clone the repository
 source-control-stage-failed = Couldn’t stage
 source-control-unstage-failed = Couldn’t unstage
 source-control-ignore-failed = Couldn’t add to .gitignore
@@ -212,11 +260,12 @@ source-control-loose-commits-question =
        *[other] { $count } commits here are on no branch. Once you leave them, they don’t show here any more.
     }
 source-control-loose-commits-leave = Leave without them
-source-control-marks-left-title = Mark it resolved?
-source-control-marks-left-question = { $name } still has the marks Git puts around a conflict.
-source-control-marks-left-anyway = Mark resolved anyway
+source-control-unmerged-title = Mark it resolved?
+source-control-unmerged-question = { $name } doesn’t look merged. It still has the marks Git puts around a conflict, or only one side’s version.
+source-control-unmerged-anyway = Mark resolved anyway
 source-control-still-stashed = Your changes couldn’t be put back on this branch. They are safe in the newest stash.
-source-control-stash-message = HikariSub: changes from before switching
+source-control-stash-message = HikariSub: changes put aside
+source-control-stash-left-behind = Changes that HikariSub put aside are still in the newest stash. Pop it to get them back.
 
 source-control-discard-title = Discard changes
 source-control-discard = Discard
@@ -277,3 +326,363 @@ source-control-rename-branch-now = Rename
 source-control-branch-name = Branch name
 source-control-branch-name-not-allowed = Git doesn’t allow this name. Leave out spaces and characters such as ~ ^ : ? * [
 source-control-branch-name-taken = There is already a branch named { $name }
+
+source-control-fetch = Fetch
+source-control-pull-rebase = Pull (rebase)
+source-control-publish-branch = Publish branch
+source-control-pull-first = The remote branch has commits that you don’t have. Pull first.
+source-control-no-push-remote = Git doesn’t know which remote to push to. Push this branch once in a terminal with: git push -u <remote> <branch>
+source-control-pushed-to-unknown-site = Pushed to { $name }. To see its pull requests here, choose “Connect this host…” in the Pull requests panel.
+source-control-sign-in-first = Pushing to { $name } needs a sign-in.
+source-control-use-password = Use a password or token
+source-control-rejected-title = Push refused
+source-control-rejected-question = { $name } has commits that you don’t have. Pull them first, then push again.
+source-control-pull-and-push = Pull, then push
+source-control-force-push = Force push (with lease)…
+source-control-force-push-title = Force push
+source-control-force-push-question = Replace { $name } with your branch? Commits that only the remote has are lost there. If somebody pushed something you haven’t seen, nothing is replaced.
+source-control-force-push-now = Force push
+
+source-control-sign-in-to = Git needs to sign in to { $name }
+source-control-sign-in-as = Git needs the password or token of { $user } on { $name }
+source-control-sign-in-not-encrypted = This address isn’t encrypted. Others on the network could read the password.
+source-control-user-name = User name
+source-control-password-or-token = Password or token
+source-control-password = Password
+source-control-ssh-password-for = SSH needs the password of { $name }
+source-control-passphrase-for = SSH needs the passphrase of the key { $name }
+source-control-git-asks = Git asks: { $name }
+source-control-touch-key = Touch your security key to go on
+source-control-new-host-title = Unknown server
+source-control-new-host-question = SSH connects to { $name } for the first time. Trust it only if this is the key the server’s owner gives:
+source-control-trust-host = Trust this host
+source-control-not-signed-in = The sign-in is missing, or the site refused it
+source-control-server-not-trusted = SSH doesn’t trust the server’s key. The details say why.
+
+source-control-clone-title = Clone repository
+source-control-clone-now = Clone
+source-control-clone-address = Address
+source-control-clone-parent = Folder to put it in
+source-control-clone-choose = Choose…
+source-control-clone-name = Name of the new folder
+source-control-clone-trust = Trust this folder
+source-control-clone-name-not-allowed = This can’t be a folder name
+source-control-clone-name-taken = There is already something with this name in the folder
+source-control-clone-connecting = Connecting…
+source-control-clone-downloading = Downloading…
+source-control-clone-unpacking = Unpacking…
+source-control-clone-writing = Writing the files…
+
+source-control-ahead-and-behind = { $ahead } to push, { $behind } to pull
+source-control-options-git = Git
+source-control-options-git-path = Git program
+source-control-options-git-path-help = Leave this empty to use the Git that HikariSub finds on this computer
+source-control-options-git-found = Uses Git { $version }
+source-control-options-fetching = Fetching
+source-control-options-fetch = Fetch automatically
+source-control-options-fetch-help = Looks for new commits every 5 minutes and when you come back to HikariSub. It never asks you to sign in.
+
+source-control-disk-and-staged = On disk ↔ staged
+source-control-staged-and-commit = Staged ↔ last commit
+source-control-commit-and-parent = Commit { $name } ↔ its parent
+source-control-previous-change = Previous change
+source-control-next-change = Next change
+source-control-changes-mode = Show the changes as
+source-control-changes-layout = Layout
+source-control-inline = Inline
+source-control-side-by-side = Side by side
+source-control-unchanged-lines =
+    { $count ->
+        [one] { $count } unchanged line
+       *[other] { $count } unchanged lines
+    }
+source-control-unchanged-text-lines =
+    { $count ->
+        [one] { $count } unchanged line
+       *[other] { $count } unchanged lines
+    }
+source-control-column-start = Start
+source-control-column-end = End
+source-control-column-style = Style
+source-control-column-actor = Actor
+source-control-column-effect = Effect
+source-control-column-layer = Layer
+source-control-column-margins = Margins
+source-control-column-text = Text
+source-control-became-comment = Now a comment
+source-control-became-dialogue = No longer a comment
+source-control-no-differences = Both sides are the same
+source-control-no-file = no file
+source-control-megabytes = { $size } MB
+source-control-binary-file = Binary file · { $old } → { $new }
+source-control-file-too-large = This file is too large to compare · { $old } → { $new }
+source-control-stage-line = Stage this line
+source-control-stage-change = Stage this change
+source-control-unstage-line = Unstage this line
+source-control-unstage-change = Unstage this change
+source-control-discard-line = Discard this line…
+source-control-discard-change = Discard this change…
+source-control-discard-line-title = Discard this line’s change
+source-control-discard-line-question = Put this line back as it was? This can’t be undone.
+source-control-discard-change-title = Discard this change
+source-control-discard-change-question = Put this part of the file back as it was? This can’t be undone.
+source-control-changed-meanwhile = The file changed after it was shown, so nothing was done. Look at it again first.
+
+source-control-compare-rows-with = Compare rows with…
+source-control-last-commit = Last commit (HEAD)
+source-control-recent-commits = Recent commits
+source-control-added-since = Added since { $name }
+source-control-changed-since = Changed since { $name }: { $fields }
+source-control-removed-since =
+    { $count ->
+        [one] { $count } line removed since { $name }
+       *[other] { $count } lines removed since { $name }
+    }
+source-control-field-comment = Comment
+
+source-control-line-history = Line history…
+source-control-line-history-failed = Couldn’t read the line’s history
+source-control-not-committed-yet = Not committed yet
+source-control-line-added = Added
+source-control-line-changed-text = { $fields } · “{ $old }” → “{ $new }”
+source-control-line-converted-from = Converted from { $name }
+source-control-line-not-found-before = The line can’t be matched in any earlier version
+source-control-line-more-before = There may be older changes
+source-control-line-shallow-clone = This clone has no older commits
+
+source-control-set-up-drivers = Merge subtitles with HikariSub…
+source-control-drivers-title = Merge subtitles with HikariSub
+source-control-drivers-question =
+    Git will merge and compare the .ass and .hss files of this repository by line, also in a terminal. For that, this clone’s .git/config tells Git where HikariSub is.
+
+    Git also stops converting the line endings of these files. Unchanged files it had converted are checked out again.
+source-control-drivers-lines =
+    These lines are added to .gitattributes, in a commit of their own:
+
+    { $lines }
+source-control-drivers-now = Set up
+source-control-drivers-missing = This repository merges subtitles with HikariSub. Set it up for this clone.
+source-control-define-drivers = Set up
+source-control-setting-up-drivers = Setting up…
+source-control-drivers-failed = Couldn’t set up merging with HikariSub
+source-control-drivers-unavailable = Git can’t start HikariSub from this kind of package
+source-control-drivers-done = Git now merges and compares subtitles here with HikariSub.
+source-control-attributes-not-committed = .gitattributes already had changes, so it isn’t committed yet.
+source-control-attributes-commit-failed = .gitattributes couldn’t be committed: { $reason }
+source-control-attributes-kept =
+    These lines of .gitattributes say otherwise and stay as they are:
+    { $name }
+source-control-line-ends-left =
+    These files keep their line endings for now:
+    { $name }
+source-control-line-ends-failed = Not every file could be checked out again: { $reason }
+source-control-left-has-changes = it has changes
+source-control-left-has-unsaved-edits = it has unsaved edits
+source-control-left-failed = it couldn’t be replaced
+
+source-control-accounts = Accounts
+source-control-accounts-sites = Git sites
+source-control-accounts-keywords = GitHub, GitLab, Codeberg, Forgejo, Gitea, sign in, token
+source-control-accounts-about = Your sign-ins at Git sites. Clone, pull and push use them, and so do pull requests. They are kept in your system’s password store.
+source-control-account-signed-out = Not signed in
+source-control-account-signed-in = Signed in as { $name }
+source-control-account-until-closed = Signed in as { $name } until HikariSub closes
+source-control-account-sign-in = Sign in…
+source-control-account-sign-out = Sign out
+source-control-sign-out-failed = Couldn’t sign out
+source-control-remove-host = Remove
+source-control-connect-another = Connect another site…
+source-control-account-sign-in-title = Sign in
+source-control-type-this-code = Type this code on the site’s page
+source-control-copy-code = Copy
+source-control-open-page = Open { $name }
+source-control-open-page-again = Open the page again
+source-control-code-ends-in = Code ends in { $time }
+source-control-sign-in-starting = Asking { $name } for a code…
+source-control-sign-in-in-browser = Sign in at { $name } in your browser, then come back here.
+source-control-sign-in-checking = Signing in at { $name }…
+source-control-sign-in-denied = { $name } says that you didn’t allow the sign-in.
+source-control-sign-in-too-late = The sign-in at { $name } took too long.
+source-control-sign-in-not-offered = { $name } doesn’t offer this sign-in.
+source-control-site-unreachable = { $name } can’t be reached. Check your connection.
+source-control-site-asked-too-much = { $name } wants to be asked less often. HikariSub waits a while before it asks again.
+source-control-token-refused = { $name } didn’t take this sign-in.
+source-control-try-again = Try again
+source-control-use-a-code = Use a code
+source-control-use-the-browser = Sign in through the browser
+source-control-use-a-token = Use a token instead
+source-control-token = Token
+source-control-token-help-github = Make a token in the site’s developer settings. A classic one needs repo, workflow and read:org. A fine-grained one needs Contents, Pull requests and Actions (read and write), and Commit statuses and Metadata (read).
+source-control-token-help-gitlab = Make an access token in your profile’s preferences, with the scope api.
+source-control-token-help-forgejo = Make a token under Settings › Applications, with write:repository, write:issue, read:user and read:organization. To publish new repositories, add write:user or write:organization.
+source-control-stay-until-closed = Stay signed in until HikariSub closes
+source-control-connect-title = Connect a Git site
+source-control-connect = Connect
+source-control-host-address = Address
+source-control-look-up = Look it up
+source-control-looking-up = Looking it up…
+source-control-host-is-known = { $name } is in the list already.
+source-control-host-not-recognised = It didn’t say what it is. Choose its kind and enter its API address:
+source-control-host-kind = Kind of site
+source-control-host-api-url = API address
+source-control-clone-from = From { $name }…
+source-control-clone-pick = Clone one of your repositories
+source-control-show-pull-requests-help = Shows the pull requests of the project’s repository
+source-control-publish = Publish to…
+source-control-publish-title = Publish repository
+source-control-publish-now = Publish
+source-control-publish-site = Site
+source-control-publish-owner = Owner
+source-control-publish-name = Name
+source-control-publish-about = Description (optional)
+source-control-publish-private = Private
+source-control-publish-private-help = Only you and the people you invite can see it.
+source-control-publish-private-shared-help = Members of the organisation or group may see it, and the people you invite.
+source-control-publish-public-help = Everyone can see it.
+source-control-publish-sign-in-first = Sign in to the site that should have the repository.
+source-control-publish-by-hand = Make an empty repository on the { $name } page that opened in your browser. Then paste its address here.
+source-control-publish-address = Address
+source-control-publishing = Publishing…
+source-control-publish-failed = Couldn’t publish the repository
+source-control-published = This repository is published. Push sends new commits there.
+source-control-sign-in-at = Sign in to { $name }
+source-control-pr-no-remote = Publish this repository to a Git site to work with pull requests.
+source-control-pr-not-at-site = This repository’s remote isn’t at a Git site, so it has no pull requests.
+source-control-pr-unknown-site = HikariSub doesn’t know what kind of site { $name } is yet.
+source-control-pr-signed-out = Sign in to see the pull requests here.
+source-control-pr-show-more = Show more
+source-control-pr-open-at-site = Open in the browser
+source-control-pr-copy-link = Copy link
+source-control-pr-detail = { $author } · { $branch } → { $base } · { $age }
+source-control-pr-approved = Approved
+source-control-pr-changes-requested = Changes requested
+source-control-pr-approvals = { $given } of { $needed } approvals
+source-control-pr-status = #{ $number } { $title }. { $state }
+source-control-pr-asks-for-review = Your review is wanted
+source-control-checks-passed = Checks passed
+source-control-checks-failed = Checks failed
+source-control-checks-running = Checks are running
+source-control-pr-create-title = Create pull request
+source-control-mr-create-title = Create merge request
+source-control-pr-create-now = Create
+source-control-pr-title = Title
+source-control-pr-description = Description
+source-control-pr-base = Base
+source-control-pr-as-draft = Draft
+source-control-pr-creating = Creating the pull request…
+source-control-pr-pushes-and-asks = Pushes { $branch } to { $from } and asks { $to } to take it.
+source-control-pr-asks = Asks { $to } to take { $branch } from { $from }.
+source-control-pr-not-created = Couldn’t create the pull request
+source-control-pr-created = Pull request #{ $number } was created.
+source-control-mr-created = Merge request !{ $number } was created.
+source-control-options-notifications = Desktop notifications
+source-control-options-notifications-help = Tells you when somebody asks for your review, and when the checks of your branch are done.
+source-control-options-grid = Grid
+source-control-options-row-marks = Mark changed lines
+source-control-options-row-marks-help = Marks the lines that changed since the last commit
+source-control-options-line-history = Show who last changed a line
+source-control-options-line-history-help = Rest the pointer on a row’s number to see the commit
+source-control-pr-open = Open pull request
+source-control-pr-conversation = Conversation
+source-control-pr-files = Files ({ $count })
+source-control-pr-files-label = Changed files
+source-control-pr-checks = Checks ({ $count })
+source-control-pr-checks-label = Checks
+source-control-pr-wants = { $author } wants to merge { $branch } into { $base }
+source-control-pr-check-out = Check out
+source-control-pr-checked-out = Checked out
+source-control-pr-merge = Merge
+source-control-pr-merge-methods = Other ways to merge
+source-control-pr-merge-commit = Merge commit
+source-control-pr-squash = Squash and merge
+source-control-pr-rebase = Rebase and merge
+source-control-pr-merge-question = Merge #{ $number } into { $base }?
+source-control-pr-mark-ready = Mark ready for review
+source-control-pr-to-draft = Convert to draft
+source-control-pr-close = Close…
+source-control-pr-close-title = Close pull request
+source-control-pr-close-question = Close #{ $number } without merging it?
+source-control-pr-close-now = Close it
+source-control-more = More
+source-control-pr-blocked-account = Your account can’t merge here
+source-control-pr-blocked-draft = Drafts can’t be merged
+source-control-pr-blocked-conflicts = It has conflicts
+source-control-pr-blocked-behind = Its branch needs the newest changes of the base first
+source-control-pr-blocked-approvals = { $count ->
+    [one] 1 approval needed
+   *[other] { $count } approvals needed
+}
+source-control-pr-blocked-approval = Approval needed
+source-control-pr-blocked-threads = Open threads need to be resolved first
+source-control-pr-blocked-unknown = Checking whether it can be merged…
+source-control-pr-blocked-rule = A rule of this repository stops the merge
+source-control-pr-no-description = No description
+source-control-pr-did-approve = { $author } approved
+source-control-pr-did-request-changes = { $author } requested changes
+source-control-pr-did-review = { $author } reviewed
+source-control-pr-was-dismissed = { $author }’s review was dismissed
+source-control-pr-write-comment = Write a comment
+source-control-pr-write-reply = Write a reply
+source-control-pr-comment = Comment
+source-control-pr-comment-here = Comment on this line
+source-control-pr-approve = Approve
+source-control-pr-request-changes = Request changes
+source-control-pr-review-summary = Summary of your review
+source-control-pr-pending = { $count ->
+    [one] Pending review · 1 comment
+   *[other] Pending review · { $count } comments
+}
+source-control-pr-submit = Submit review
+source-control-pr-submit-as = Submit as…
+source-control-pr-maybe-sent = { $name } didn’t answer in time. What you sent may have arrived, so look for it before you send it again.
+source-control-pr-new-commits = There are new commits.
+source-control-pr-default-branch = Default branch
+source-control-pr-new-commits-wait = There are new commits. You can show them once your comments are sent or removed.
+source-control-pr-show-new-commits = Show them
+source-control-pr-read-the-rest = Read the rest in the browser
+source-control-pr-leave-title = Unsent comments
+source-control-pr-leave-question = Your comments on this pull request aren’t sent yet. They will be lost.
+source-control-pr-leave-now = Discard and close
+source-control-pr-resolved = Resolved
+source-control-pr-outdated = Outdated
+source-control-pr-comment-count = { $count ->
+    [one] 1 comment
+   *[other] { $count } comments
+}
+source-control-pr-thread-count = { $count ->
+    [one] 1 thread
+   *[other] { $count } threads
+}
+source-control-pr-reply = Reply
+source-control-pr-resolve = Resolve
+source-control-pr-unresolve = Unresolve
+source-control-pr-new-comment = New comment
+source-control-pr-pending-comment = Pending comment
+source-control-pr-draft-by-ai = Draft · AI
+source-control-pr-review-with-ai = Review with AI
+source-control-pr-ai-reviewing = Writing a review. Nothing is sent before you submit it.
+source-control-pr-stop-ai-review = Stop
+source-control-pr-ai-review-failed = Couldn’t write a review
+source-control-pr-ai-review-ready = Review written
+source-control-pr-ai-no-review = The answer wasn’t a review. Try again.
+source-control-pr-ai-read-a-part = The pull request is large, so not all of its changes were read.
+source-control-pr-add-to-review = Add to review
+source-control-pr-edit-comment = Edit
+source-control-pr-remove-comment = Remove
+source-control-pr-suggested-change = Suggested change
+source-control-pr-took-seconds = { $seconds } s
+source-control-pr-took-minutes = { $minutes } min { $seconds } s
+source-control-pr-no-checks = No checks ran for this pull request.
+source-control-pr-run-failed-again = Re-run failed
+source-control-pr-skipped = Skipped
+source-control-pr-open-log = Open log
+source-control-pr-fetching = Fetching the pull request…
+source-control-pr-not-fetched = Couldn’t read the changed files
+source-control-pr-reading-files = Reading the changed files…
+source-control-pr-trust-to-fetch = Fetching the changed files waits for your trust in this folder.
+source-control-pr-try-again = Try again
+source-control-pr-apply-suggestion = Apply suggestion
+source-control-pr-open-to-apply = Open the file to apply it
+source-control-pr-suggestion-applied = Suggestion applied to { $name }. It isn’t saved yet.
+source-control-pr-suggestion-does-not-fit = This suggestion can’t be applied: the line is different now, or it adds or removes lines.
+source-control-open-review-thread = Open the review thread

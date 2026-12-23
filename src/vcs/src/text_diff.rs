@@ -75,6 +75,23 @@ pub fn revert_hunks(old: &[u8], new: &[u8], chosen: &[TextHunk]) -> Option<Vec<u
     replace_lines(&text_lines(new), &text_lines(old), changes)
 }
 
+/// `file` with `lines` in place of some of its text lines, which keep their line ending. `None`
+/// when it hasn't got those lines, or isn't UTF-8.
+pub fn with_lines(file: &[u8], replaced: Range<usize>, lines: &[String]) -> Option<Vec<u8>> {
+    std::str::from_utf8(file).ok()?;
+    let old = text_lines(file);
+    let ending: &[u8] = match old.get(replaced.clone())?.last() {
+        Some(last) if last.ends_with(b"\r\n") => b"\r\n",
+        _ => b"\n",
+    };
+    let new: Vec<Vec<u8>> = lines
+        .iter()
+        .map(|line| [line.as_bytes(), ending].concat())
+        .collect();
+    let new: Vec<&[u8]> = new.iter().map(Vec::as_slice).collect();
+    replace_lines(&old, &new, [(&replaced, &(0..new.len()))].into_iter())
+}
+
 fn replace_lines<'a>(
     target: &[&[u8]],
     source: &[&[u8]],

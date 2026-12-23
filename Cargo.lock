@@ -3816,6 +3816,7 @@ dependencies = [
 name = "hikari-app"
 version = "0.1.0"
 dependencies = [
+ "async-signal",
  "futures",
  "gpui",
  "gpui-component",
@@ -3910,6 +3911,7 @@ dependencies = [
  "icu_datetime",
  "icu_locale_core",
  "image",
+ "rustix",
  "serde",
  "serde_json",
  "sha1_smol",
@@ -4361,6 +4363,7 @@ name = "hikari-launch"
 version = "0.1.0"
 dependencies = [
  "hikari-settings",
+ "hikari-workspace",
  "serde_json",
 ]
 
@@ -4575,7 +4578,9 @@ dependencies = [
  "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
+ "image",
  "serde_json",
+ "smallvec",
 ]
 
 [[package]]
@@ -5007,6 +5012,7 @@ dependencies = [
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
+ "hikari-updates",
  "hikari-workspace",
  "image",
  "jiff 1.1.1",
@@ -5238,8 +5244,10 @@ dependencies = [
  "hikari-dock",
  "hikari-document",
  "hikari-i18n",
+ "hikari-seams",
  "hikari-settings",
  "hikari-shell",
+ "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
  "hikari-vcs",

@@ -457,7 +457,8 @@ struct UnsavedWork {
 impl UnsavedWork {
     fn left(source: &str, cx: &App) -> Option<Self> {
         let offer = super::session::startup_offer(cx);
-        (source == START && offer["kind"] == "crash").then(|| Self {
+        let is_left = offer["kind"] == "crash" || offer["kind"] == "copies";
+        (source == START && is_left).then(|| Self {
             detail: offer["detail"]
                 .as_str()
                 .unwrap_or_default()

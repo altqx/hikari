@@ -204,7 +204,7 @@ pub fn merge_ass_three_way(base: &[u8], ours: &[u8], theirs: &[u8]) -> Option<As
     }
     let form = TextForm::of(ours);
     let [base, ours, theirs] = [base, ours, theirs].map(TextForm::decode);
-    if !form.can_hold(&theirs) {
+    if !form.can_hold(&theirs) || !is_one_encoding(&ours, &theirs) {
         return None;
     }
     let eol: &'static [u8] = match ours.iter().position(|&b| b == b'\n') {
@@ -237,6 +237,11 @@ pub fn merge_ass_three_way(base: &[u8], ours: &[u8], theirs: &[u8]) -> Option<As
     };
     merge.sections(&base, &ours, &theirs)?;
     Some(merge.result)
+}
+
+fn is_one_encoding(ours: &[u8], theirs: &[u8]) -> bool {
+    let is_utf8 = |text: &[u8]| std::str::from_utf8(text).is_ok();
+    ours.is_ascii() || theirs.is_ascii() || is_utf8(ours) == is_utf8(theirs)
 }
 
 struct LineIds {
@@ -310,7 +315,6 @@ fn places_in_base(base: &[AssLineSnapshot], side: &[AssLineSnapshot]) -> Vec<Pla
     places
 }
 
-/// The ids of a section's rows. Rows without a name match the base's by their order.
 fn row_ids(
     (base, base_lines): (&[AssRow], &[RowId]),
     (side, side_lines): (&[AssRow], &[RowId]),
@@ -567,8 +571,6 @@ impl Merge {
     }
 }
 
-/// Where among our rows a row that only theirs has goes, at the earliest after `after`. Where
-/// both sides added Lines, they are ordered by start, ours first (Q882).
 fn place_for(row: &AssRow, places: &[OurPlace], after: usize) -> usize {
     let mut best = after;
     let next = places.iter().enumerate().skip(after + 1);

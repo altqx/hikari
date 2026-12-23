@@ -522,7 +522,7 @@ fn finish_close(kind: CloseKind, cx: &mut App) {
             CloseKind::Command(_) => run_pending_step(cx),
             CloseKind::Quit => {
                 crate::windows::begin_quit(cx);
-                super::updates_ui::quit(cx);
+                super::quit(cx);
                 return;
             }
         }
@@ -1201,6 +1201,11 @@ fn toggle_setting(id: &'static str, cx: &mut App) -> Result<Value, CommandError>
         .update(cx, |s, cx| s.set(id, on, cx))
         .map_err(|e| CommandError::Execution(format!("{e:?}")))?;
     Ok(json!({ id: on }))
+}
+
+pub(super) fn documents_with_unsaved_work(cx: &mut App) -> Vec<DocumentId> {
+    commit_pending_edits(cx);
+    open_documents_where(would_lose_work, cx)
 }
 
 /// Qt's "session" review before a session replaces every open tab.

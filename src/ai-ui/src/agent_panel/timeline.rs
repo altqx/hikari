@@ -9,7 +9,9 @@ use gpui::{
 use hikari_ai::agent_controller::OpenThreadView;
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, ButtonKind, ToolButton, theme_icon, tinted_icon};
-use hikari_shell::{CommandRegistry, active_theme, colour_to_rgba};
+use hikari_shell::{
+    CommandRegistry, LayoutDirection, active_theme, colour_to_rgba, program_direction,
+};
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFontStyled};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -19,6 +21,7 @@ use super::AgentPanelView;
 use super::answer::answer_text;
 use super::items::TAG_SOURCES;
 use crate::commands::CMD_SHOW_AI_REVIEW;
+use crate::direction::{flow_row, padded};
 use crate::{tr_cx, tr_fmt_cx};
 
 const SOURCES_SHOWN: usize = 5;
@@ -63,7 +66,7 @@ pub(super) fn link_button(
     cx: &App,
 ) -> Stateful<Div> {
     let roles = active_theme(cx).roles;
-    div()
+    flow_row(cx)
         .id(id)
         .role(accesskit::Role::Link)
         .aria_label(label.clone())
@@ -71,7 +74,6 @@ pub(super) fn link_button(
         .flex_none()
         .min_w_0()
         .p(px(2.0))
-        .flex()
         .items_center()
         .gap(px(6.0))
         .cursor_pointer()
@@ -115,7 +117,10 @@ pub(super) fn card(id: impl Into<ElementId>, edge: Colour, cx: &App) -> Stateful
             d.child(
                 div()
                     .absolute()
-                    .left_0()
+                    .map(|d| match program_direction(cx) {
+                        LayoutDirection::Ltr => d.left_0(),
+                        LayoutDirection::Rtl => d.right_0(),
+                    })
                     .top_0()
                     .bottom_0()
                     .w(px(3.0))
@@ -159,12 +164,11 @@ impl AgentPanelView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let muted = colour_to_rgba(active_theme(cx).roles.muted());
-        div()
+        flow_row(cx)
             .id("agentProjectInstructions")
             .flex_none()
             .mt(px(4.0))
             .mx(px(8.0))
-            .flex()
             .items_center()
             .gap(px(8.0))
             .child(theme_icon("notice-info", 14.0, true, window, cx))
@@ -250,6 +254,7 @@ impl AgentPanelView {
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
         let muted = colour_to_rgba(roles.muted());
+        let rtl = program_direction(cx).is_rtl();
         let brief = flag(item, "brief");
         let results = flag(item, "results");
         let from_agent = brief || results;
@@ -281,8 +286,8 @@ impl AgentPanelView {
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .when(brief, |d| d.items_start())
-            .when(!brief, |d| d.items_end());
+            .when(brief != rtl, |d| d.items_start())
+            .when(brief == rtl, |d| d.items_end());
         if from_agent {
             column = column.child(div().text_color(muted).child(tr_cx(
                 cx,
@@ -322,8 +327,7 @@ impl AgentPanelView {
                 }))
             });
             column = column.child(
-                div()
-                    .flex()
+                flow_row(cx)
                     .items_center()
                     .gap(px(6.0))
                     .child(div().text_color(muted).child(SharedString::from(meta)))
@@ -371,8 +375,7 @@ impl AgentPanelView {
             .flex_col()
             .gap(px(2.0))
             .child(
-                div()
-                    .flex()
+                flow_row(cx)
                     .items_center()
                     .gap(px(8.0))
                     .child(tinted_icon(
@@ -411,9 +414,8 @@ impl AgentPanelView {
                 cx,
             );
             sources = sources.child(
-                div()
+                flow_row(cx)
                     .w_full()
-                    .flex()
                     .items_center()
                     .gap(px(6.0))
                     .child(
@@ -463,7 +465,7 @@ impl AgentPanelView {
             let mut args = FluentArgs::new();
             args.set("count", (citations.len() - SOURCES_SHOWN) as i64);
             sources = sources.child(
-                div().flex().child(
+                flow_row(cx).child(
                     link_button(
                         ("agentMoreSources", index),
                         "chevron-down",
@@ -503,9 +505,8 @@ impl AgentPanelView {
             .then(|| super::threads::chip(tr_cx(cx, "agent-judge-approved"), roles.success()));
         card(("agentChange", index), roles.accent(), cx)
             .child(
-                div()
+                flow_row(cx)
                     .w_full()
-                    .flex()
                     .items_center()
                     .gap(px(6.0))
                     .child(theme_icon("run-applied", 14.0, true, window, cx))
@@ -565,8 +566,7 @@ impl AgentPanelView {
         args.set("arg2", token_text(thread.compact_window));
         let offer = card("agentCompactOffer", roles.warning(), cx)
             .child(
-                div()
-                    .flex()
+                flow_row(cx)
                     .items_center()
                     .gap(px(8.0))
                     .child(tinted_icon(
@@ -594,8 +594,7 @@ impl AgentPanelView {
                     )),
             )
             .child(
-                div()
-                    .flex()
+                flow_row(cx)
                     .gap(px(6.0))
                     .child(
                         Button::new("agentOfferCompact", tr_cx(cx, "agent-compact-thread"))
@@ -645,12 +644,9 @@ impl AgentPanelView {
         });
         let edit_text = thread.queued.clone();
         Some(
-            div()
+            padded(flow_row(cx), 8.0, 4.0, cx)
                 .mx(px(8.0))
                 .h(px(ThemeMetrics::CONTROL_HEIGHT + 8.0))
-                .pl(px(8.0))
-                .pr(px(4.0))
-                .flex()
                 .items_center()
                 .gap(px(4.0))
                 .rounded(px(ThemeMetrics::RADIUS))
@@ -752,12 +748,11 @@ impl AgentPanelView {
         };
         let over = thread.cap > 0.0 && thread.cost >= thread.cap;
         let hot_ink: Rgba = colour_to_rgba(if hot { roles.warning() } else { roles.muted() });
-        div()
+        flow_row(cx)
             .id("agentMeter")
             .flex_none()
             .mx(px(8.0))
             .mt(px(4.0))
-            .flex()
             .items_center()
             .gap(px(8.0))
             .type_role(TypeRole::SMALL, cx)

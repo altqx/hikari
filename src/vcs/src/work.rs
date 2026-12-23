@@ -1,0 +1,825 @@
+use std::io;
+use std::path::{Component, Path, PathBuf};
+
+use hikari_subtitle::{Document, SharedLine};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::ass_diff::AssLineSnapshot;
+use crate::engine::GitEngine;
+use crate::error::{VcsFailure, VcsProblem};
+use crate::file_change::Compared;
+use crate::guards::LARGE_FILE_BYTES;
+use crate::history::{HistoryEnd, LineChange, LineHistoryEntry};
+use crate::pull_request::RequestedFile;
+use crate::side_bar::{ChangeGroups, ChangedFile, FileState};
+use crate::snapshot::{RepoSnapshot, UpstreamDistance};
+use crate::stash::StagedAgain;
+use crate::summary::{ChangeSummary, SummaryLimits, whole_line};
+use crate::types::{PushTarget, RefName, RepoOperation, TrustMode, VcsCommit};
+
+const LIMITS: SummaryLimits = SummaryLimits {
+    rows_in_file: 400,
+    characters_in_value: 400,
+    bytes: 100_000,
+};
+const COMMITS: usize = 30;
+const LINE_CHANGES: usize = 20;
+const KEPT_FROM_AI: &str = "kept_from_ai";
+
+/// One API operation on a repository, with its parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "operation", content = "params")]
+pub enum GitWork {
+    #[serde(rename = "vcs.status")]
+    Status {},
+    #[serde(rename = "vcs.diff")]
+    Diff {
+        #[serde(default)]
+        paths: Vec<String>,
+        #[serde(default)]
+        staged: bool,
+        commit: Option<String>,
+        since: Option<String>,
+    },
+    #[serde(rename = "vcs.log")]
+    Log {
+        path: Option<String>,
+        branch: Option<String>,
+        limit: Option<usize>,
+    },
+    #[serde(rename = "vcs.line_history")]
+    LineHistory { limit: Option<usize> },
+    #[serde(rename = "vcs.stage")]
+    Stage {
+        paths: Vec<String>,
+        #[serde(default)]
+        loses: Vec<String>,
+        #[serde(default)]
+        resolves: Vec<String>,
+    },
+    #[serde(rename = "vcs.unstage")]
+    Unstage {
+        paths: Vec<String>,
+        #[serde(default)]
+        loses: Vec<String>,
+    },
+    #[serde(rename = "vcs.discard")]
+    Discard { paths: Vec<String> },
+    #[serde(rename = "vcs.commit")]
+    Commit {
+        message: String,
+        #[serde(default)]
+        amend: bool,
+        current: Option<String>,
+        head: Option<String>,
+        staged: Option<Vec<String>>,
+    },
+    #[serde(rename = "vcs.branch_create")]
+    CreateBranch {
+        name: String,
+        from: Option<String>,
+        current: Option<String>,
+        head: Option<String>,
+    },
+    #[serde(rename = "vcs.switch")]
+    Switch { branch: String },
+    #[serde(rename = "vcs.stash_push")]
+    PushStash {
+        message: Option<String>,
+        current: Option<String>,
+        head: Option<String>,
+    },
+    #[serde(rename = "vcs.stash_apply")]
+    ApplyStash {
+        stash: String,
+        current: Option<String>,
+        head: Option<String>,
+    },
+    #[serde(rename = "vcs.fetch")]
+    Fetch {},
+    #[serde(rename = "vcs.pull")]
+    Pull {
+        #[serde(default)]
+        rebase: bool,
+        current: Option<String>,
+        head: Option<String>,
+    },
+    #[serde(rename = "vcs.push")]
+    Push {
+        current: Option<String>,
+        head: Option<String>,
+        to: Option<String>,
+    },
+    #[serde(rename = "hosts.pull_requests")]
+    PullRequests {},
+    #[serde(rename = "hosts.pull_request")]
+    PullRequest { number: u64 },
+    #[serde(rename = "hosts.pull_request_create")]
+    CreatePullRequest {
+        title: String,
+        #[serde(default)]
+        body: String,
+        target: Option<String>,
+        #[serde(default)]
+        draft: bool,
+        current: Option<String>,
+        to: Option<String>,
+    },
+}
+
+/// One thing the user is told before they allow a [`GitWork`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AboutWork {
+    /// A name for the interface to translate, such as `branch`.
+    pub what: &'static str,
+    pub text: String,
+}
+
+/// What a [`GitWork`] would do now. With `params` it refuses once that isn't so any more.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SettledWork {
+    pub params: serde_json::Map<String, Value>,
+    /// The user has to be asked whatever they allowed before.
+    pub must_ask: bool,
+    pub about: Vec<AboutWork>,
+}
+
+impl SettledWork {
+    pub fn tell(&mut self, what: &'static str, text: impl Into<String>) {
+        let text = text.into();
+        if !text.is_empty() {
+            self.about.push(AboutWork { what, text });
+        }
+    }
+
+    pub fn pin(&mut self, param: &str, value: impl Into<Value>) {
+        self.params.insert(param.to_owned(), value.into());
+    }
+}
+
+/// The Line of an open document that a history is asked for.
+#[derive(Clone)]
+pub struct AskedLine {
+    /// The document's path in the repository.
+    pub path: String,
+    pub document: Document<SharedLine>,
+    pub line: usize,
+}
+
+/// An operation that an AI thread asked for, and what it is about.
+#[derive(Clone)]
+pub struct AskedGit {
+    pub work: GitWork,
+    /// The repository the thread named.
+    pub repository: Option<PathBuf>,
+    /// The thread's Project.
+    pub project: Option<PathBuf>,
+    /// The file of the open document it is about.
+    pub file: Option<PathBuf>,
+    pub line: Option<(Document<SharedLine>, usize)>,
+}
+
+/// What [`GitWork::run`] needs from the app.
+pub struct WorkAround<'a> {
+    pub line: Option<AskedLine>,
+    /// Whether the user keeps a file from AI. Its content and name aren't told.
+    pub is_kept_back: &'a dyn Fn(&str) -> bool,
+    pub trash: &'a dyn Fn(&Path) -> io::Result<()>,
+}
+
+fn failed(message: impl Into<String>) -> VcsFailure {
+    VcsFailure::new(VcsProblem::Failed, message)
+}
+
+fn borrowed(paths: &[String]) -> Vec<&str> {
+    paths.iter().map(String::as_str).collect()
+}
+
+impl GitWork {
+    pub fn read(operation: &str, params: &Value) -> Option<Self> {
+        serde_json::from_value(json!({ "operation": operation, "params": params })).ok()
+    }
+
+    pub fn reaches_server(&self) -> bool {
+        matches!(self, Self::Fetch {} | Self::Pull { .. } | Self::Push { .. })
+    }
+
+    pub fn only_reads(&self) -> bool {
+        matches!(
+            self,
+            Self::Status {}
+                | Self::Diff { .. }
+                | Self::Log { .. }
+                | Self::LineHistory { .. }
+                | Self::PullRequests {}
+                | Self::PullRequest { .. }
+        )
+    }
+
+    /// Whether it may write files that are open in a tab.
+    pub fn changes_open_files(&self) -> bool {
+        matches!(
+            self,
+            Self::Discard { .. }
+                | Self::Switch { .. }
+                | Self::PushStash { .. }
+                | Self::ApplyStash { .. }
+                | Self::Pull { .. }
+        )
+    }
+
+    /// Does it in `repo`, and gives the operation's result. The pull requests aren't Git's.
+    pub fn run(
+        &self,
+        git: &GitEngine,
+        repo: &Path,
+        around: WorkAround<'_>,
+    ) -> Result<Value, VcsFailure> {
+        let done = || Ok(json!({}));
+        let is_kept_back = around.is_kept_back;
+        self.require_same_place(git, repo)?;
+        match self {
+            Self::Status {} => Ok(status(git, &git.snapshot(repo)?, around.is_kept_back)),
+            Self::Diff {
+                paths,
+                staged,
+                commit,
+                since,
+            } => {
+                let compared = match (commit, since, staged) {
+                    (Some(commit), None, false) => Compared::Commit(commit.clone()),
+                    (None, Some(since), false) => Compared::Between {
+                        base: since.clone(),
+                        head: "HEAD".to_owned(),
+                    },
+                    (None, None, true) => Compared::Staged,
+                    (None, None, false) => Compared::WorkingTree,
+                    _ => return Err(failed("Give only one of staged, commit and since.")),
+                };
+                diff(git, repo, paths, &compared, around.is_kept_back)
+            }
+            Self::Log {
+                path,
+                branch,
+                limit,
+            } => {
+                let (rev, limit) = (branch.as_deref(), limit.unwrap_or(COMMITS));
+                let is_plain = |path: &str| {
+                    let mut parts = Path::new(path).components();
+                    parts.all(|part| matches!(part, Component::Normal(_)))
+                };
+                if path.as_deref().is_some_and(|path| !is_plain(path)) {
+                    let message = "Give the path from the repository's folder, without “..”.";
+                    return Err(VcsFailure::new(VcsProblem::NoFile, message));
+                }
+                let is_kept = |path: &str| is_kept_back(path) || is_kept_back(&format!("{path}/"));
+                if path.as_deref().is_some_and(is_kept) {
+                    return Err(kept_from_ai());
+                }
+                let commits = match path {
+                    Some(path) => {
+                        let commits = git.file_commits(repo, rev.unwrap_or("HEAD"), path, limit)?;
+                        commits.into_iter().map(|it| it.commit).collect()
+                    }
+                    None => git.log(repo, rev, limit)?,
+                };
+                Ok(json!({ "commits": commits }))
+            }
+            Self::LineHistory { limit } => {
+                let line = around
+                    .line
+                    .ok_or_else(|| VcsFailure::new(VcsProblem::NoFile, "No Line was given."))?;
+                line_history(
+                    git,
+                    repo,
+                    &line,
+                    limit.unwrap_or(LINE_CHANGES),
+                    is_kept_back,
+                )
+            }
+            Self::Stage {
+                paths,
+                loses,
+                resolves,
+            } => {
+                let groups = ChangeGroups::new(&git.status(repo)?);
+                require_listed(paths, &[&groups.changes, &groups.conflicts])?;
+                require_no_conflict_marks(git, repo, paths)?;
+                require_known_losses(paths, loses, &groups)?;
+                let mut settles = in_conflict(paths, &groups).into_iter();
+                if let Some(path) = settles.find(|path| !resolves.contains(path)) {
+                    let message = format!(
+                        "“{path}” is in conflict, and the user wasn't asked whether it is resolved."
+                    );
+                    return Err(VcsFailure::new(VcsProblem::Conflict, message));
+                }
+                git.stage_files(repo, &borrowed(paths))?;
+                done()
+            }
+            Self::Unstage { paths, loses } => {
+                let groups = ChangeGroups::new(&git.status(repo)?);
+                require_listed(paths, &[&groups.staged])?;
+                require_known_losses(paths, loses, &groups)?;
+                git.unstage_files(repo, &borrowed(paths))?;
+                done()
+            }
+            Self::Discard { paths } => {
+                let groups = ChangeGroups::new(&git.status(repo)?);
+                require_listed(paths, &[&groups.changes])?;
+                git.discard(repo, &borrowed(paths), around.trash)?;
+                done()
+            }
+            Self::Commit {
+                message,
+                amend,
+                staged,
+                ..
+            } => {
+                let asked = staged.as_deref();
+                commit(git, repo, (message, *amend, asked), is_kept_back)
+            }
+            Self::CreateBranch { name, from, .. } => {
+                git.create_branch(repo, name, from.as_deref().map(RefName::Branch))?;
+                done()
+            }
+            Self::Switch { branch } => {
+                if git.commits_on_no_branch(repo)? > 0 {
+                    let message = "Commits here are on no branch. Create a branch for them first.";
+                    return Err(failed(message));
+                }
+                git.switch_branch(repo, branch)?;
+                done()
+            }
+            Self::PushStash { message, .. } => {
+                git.stash_push(repo, message.as_deref(), false)?;
+                done()
+            }
+            Self::ApplyStash { stash, .. } => {
+                let stashes = git.stashes(repo)?;
+                let found = stashes.iter().find(|entry| entry.commit == *stash);
+                let found = found.ok_or_else(no_such_stash)?;
+                let staged = git.stash_apply(repo, found.index, true)?;
+                Ok(json!({ "staged": staged == StagedAgain::Yes }))
+            }
+            Self::Fetch {} => git.fetch(repo).and_then(|()| done()),
+            Self::Pull { rebase, .. } => git.pull(repo, *rebase).and_then(|()| done()),
+            Self::Push { to, .. } => push(git, repo, to.as_deref()),
+            Self::PullRequests {} | Self::PullRequest { .. } | Self::CreatePullRequest { .. } => {
+                Err(failed("Pull requests are at the site, not in Git."))
+            }
+        }
+    }
+}
+
+impl GitWork {
+    fn require_same_place(&self, git: &GitEngine, repo: &Path) -> Result<(), VcsFailure> {
+        let (Self::Commit { current, head, .. }
+        | Self::CreateBranch { current, head, .. }
+        | Self::PushStash { current, head, .. }
+        | Self::ApplyStash { current, head, .. }
+        | Self::Pull { current, head, .. }
+        | Self::Push { current, head, .. }) = self
+        else {
+            return Ok(());
+        };
+        if current.is_none() && head.is_none() {
+            return Ok(());
+        }
+        let now = git.status(repo)?.branch;
+        let is_other = |asked: &Option<String>, now: Option<String>| {
+            let asked = asked.as_ref();
+            asked.is_some_and(|asked| *asked != now.unwrap_or_default())
+        };
+        if is_other(current, now.head) || is_other(head, now.oid) {
+            return Err(changed_meanwhile());
+        }
+        Ok(())
+    }
+
+    /// Reads what it would do in `repo` now, for the question to the user.
+    pub fn settle(&self, git: &GitEngine, repo: &Path) -> Result<SettledWork, VcsFailure> {
+        let mut settled = SettledWork::default();
+        let folder = repo.to_string_lossy();
+        settled.pin("repository", &*folder);
+        settled.tell("repository", folder);
+        let status = git.status(repo)?;
+        let head = status.branch.head.clone().unwrap_or_default();
+        let commit = status.branch.oid.clone().unwrap_or_default();
+        let on_branch = |settled: &mut SettledWork| {
+            settled.pin("current", &*head);
+            settled.pin("head", &*commit);
+            settled.tell("branch", &*head);
+        };
+        match self {
+            Self::Commit { message, amend, .. } => {
+                on_branch(&mut settled);
+                settled.tell("message", message);
+                if *amend {
+                    settled.tell("replaces", git.log(repo, None, 1)?.remove(0).summary);
+                }
+                let staged = staged_paths(&ChangeGroups::new(&status));
+                settled.tell("files", staged.join("\n"));
+                settled.pin("staged", staged);
+            }
+            Self::Stage { paths, .. } | Self::Unstage { paths, .. } => {
+                settled.tell("files", paths.join("\n"));
+                let groups = ChangeGroups::new(&status);
+                let loses = in_two_versions(paths, &groups);
+                settled.tell("loses", loses.join("\n"));
+                settled.must_ask = !loses.is_empty();
+                settled.pin("loses", loses);
+                if matches!(self, Self::Stage { .. }) {
+                    require_no_conflict_marks(git, repo, paths)?;
+                    settle_conflicts(&mut settled, git, repo, in_conflict(paths, &groups));
+                }
+            }
+            Self::Discard { paths } => settled.tell("files", paths.join("\n")),
+            Self::CreateBranch { name, from, .. } => {
+                settled.tell("new_branch", name);
+                if from.is_none() {
+                    settled.pin("current", &*head);
+                    settled.pin("head", &*commit);
+                }
+                settled.tell("from", from.clone().unwrap_or(head));
+            }
+            Self::Switch { branch } => {
+                settled.tell("from", head);
+                settled.tell("to", branch);
+            }
+            Self::PushStash { message, .. } => {
+                on_branch(&mut settled);
+                settled.tell("message", message.clone().unwrap_or_default());
+            }
+            Self::ApplyStash { stash, .. } => {
+                let stashes = git.stashes(repo)?;
+                let found = stashes.iter().find(|entry| entry.commit == *stash);
+                settled.tell("stash", found.ok_or_else(no_such_stash)?.message.clone());
+                on_branch(&mut settled);
+            }
+            Self::Pull { rebase, .. } => {
+                on_branch(&mut settled);
+                let what = if *rebase { "rebases_onto" } else { "from" };
+                settled.tell(what, status.branch.upstream.unwrap_or_default());
+            }
+            Self::Push { .. } => {
+                let (branch, target) = push_target(git, repo)?;
+                let to = format!("{}/{}", target.remote, target.branch);
+                settled.pin("current", &*branch);
+                settled.pin("head", &*commit);
+                settled.tell("branch", branch);
+                settled.pin("to", &*to);
+                settled.tell("to", to);
+            }
+            Self::CreatePullRequest {
+                title,
+                body,
+                target,
+                ..
+            } => {
+                settled.pin("current", &*head);
+                settled.tell("branch", &*head);
+                settled.tell("target", target.clone().unwrap_or_default());
+                settled.tell("title", title);
+                settled.tell("text", body);
+            }
+            _ => {}
+        }
+        Ok(settled)
+    }
+}
+
+fn staged_paths(groups: &ChangeGroups) -> Vec<String> {
+    groups.staged.iter().map(|it| it.path.clone()).collect()
+}
+
+fn no_such_stash() -> VcsFailure {
+    VcsFailure::new(VcsProblem::NoRef, "The repository has no such stash.")
+}
+
+fn changed_meanwhile() -> VcsFailure {
+    let message = "The repository changed since the user was asked. Read the status and ask again.";
+    VcsFailure::new(VcsProblem::ChangedMeanwhile, message)
+}
+
+fn kept_from_ai() -> VcsFailure {
+    VcsFailure::new(VcsProblem::NoFile, "The user keeps this file from AI.")
+}
+
+/// Names the files that the AI may know, and counts the others.
+pub fn names_for_ai<'a>(
+    paths: impl IntoIterator<Item = &'a str>,
+    is_kept_back: &dyn Fn(&str) -> bool,
+) -> String {
+    let (kept, told): (Vec<&str>, Vec<&str>) = paths.into_iter().partition(|it| is_kept_back(it));
+    let mut names = told.join(", ");
+    if !kept.is_empty() {
+        let and = if names.is_empty() { "" } else { " and " };
+        names.push_str(&format!("{and}{} files kept from AI", kept.len()));
+    }
+    names
+}
+
+/// The files with staged changes and others after them. Staging or unstaging one loses its staged
+/// version, which nothing else has.
+fn in_two_versions(paths: &[String], groups: &ChangeGroups) -> Vec<String> {
+    let is_in = |list: &[ChangedFile], path: &str| list.iter().any(|it| it.path == path);
+    let both = |path: &&String| is_in(&groups.staged, path) && is_in(&groups.changes, path);
+    paths.iter().filter(both).cloned().collect()
+}
+
+fn require_no_conflict_marks(
+    git: &GitEngine,
+    repo: &Path,
+    paths: &[String],
+) -> Result<(), VcsFailure> {
+    match paths.iter().find(|path| git.has_conflict_marks(repo, path)) {
+        Some(path) => {
+            let message = format!("“{path}” still has conflict marks in it.");
+            Err(VcsFailure::new(VcsProblem::Conflict, message))
+        }
+        None => Ok(()),
+    }
+}
+
+fn in_conflict(paths: &[String], groups: &ChangeGroups) -> Vec<String> {
+    let is_open = |path: &&String| groups.conflicts.iter().any(|it| it.path == **path);
+    paths.iter().filter(is_open).cloned().collect()
+}
+
+fn settle_conflicts(
+    settled: &mut SettledWork,
+    git: &GitEngine,
+    repo: &Path,
+    resolves: Vec<String>,
+) {
+    let (one_side, others): (Vec<_>, Vec<_>) =
+        { resolves.iter().cloned() }.partition(|path| git.looks_unmerged(repo, path));
+    settled.tell("resolves", others.join("\n"));
+    settled.tell("resolves_one_side", one_side.join("\n"));
+    settled.must_ask |= !resolves.is_empty();
+    settled.pin("resolves", resolves);
+}
+
+fn require_known_losses(
+    paths: &[String],
+    known: &[String],
+    groups: &ChangeGroups,
+) -> Result<(), VcsFailure> {
+    let lost = in_two_versions(paths, groups);
+    match lost.iter().find(|path| !known.contains(path)) {
+        Some(path) => Err(failed(format!(
+            "“{path}” has staged changes and others after them, and the user wasn't asked about that."
+        ))),
+        None => Ok(()),
+    }
+}
+
+fn require_listed(paths: &[String], lists: &[&[ChangedFile]]) -> Result<(), VcsFailure> {
+    let is_listed = |path: &String| {
+        lists
+            .iter()
+            .any(|list| list.iter().any(|it| it.path == *path))
+    };
+    match paths.iter().find(|path| !is_listed(path)) {
+        Some(path) => {
+            let message = format!("“{path}” has no such change. Read the status first.");
+            Err(VcsFailure::new(VcsProblem::NoFile, message))
+        }
+        None => Ok(()),
+    }
+}
+
+fn named(change: FileState) -> &'static str {
+    match change {
+        FileState::Modified => "modified",
+        FileState::Added => "added",
+        FileState::New => "new",
+        FileState::Deleted => "deleted",
+        FileState::Renamed => "renamed",
+        FileState::Conflict => "conflict",
+    }
+}
+
+fn status(git: &GitEngine, at: &RepoSnapshot, is_kept_back: &dyn Fn(&str) -> bool) -> Value {
+    let groups = ChangeGroups::new(&at.status);
+    let all = [&groups.conflicts, &groups.staged, &groups.changes];
+    let kept = all
+        .into_iter()
+        .flatten()
+        .filter(|it| is_kept_back(&it.path));
+    let left_out = kept.count();
+    let told = |files: &[ChangedFile]| {
+        let told = files.iter().filter(|file| !is_kept_back(&file.path));
+        let told = told.map(|file| json!({ "path": file.path, "change": named(file.change) }));
+        told.collect::<Vec<_>>()
+    };
+    let branches = at.branches.iter().map(|branch| {
+        let mut told = json!({ "name": branch.name, "current": branch.current });
+        if let Some(upstream) = &branch.upstream {
+            told["upstream"] = json!(upstream.name);
+            if let UpstreamDistance::Commits { ahead, behind } = upstream.distance {
+                told["ahead"] = json!(ahead);
+                told["behind"] = json!(behind);
+            }
+        }
+        told
+    });
+    let stashes = at.stashes.iter().map(
+        |stash| json!({ "stash": stash.commit, "message": stash.message, "time": stash.time }),
+    );
+    let mut told = json!({
+        "trusted": git.trust() == TrustMode::Trusted,
+        "branch": at.status.branch.head,
+        "commit": at.status.branch.oid,
+        "conflicts": told(&groups.conflicts),
+        "staged": told(&groups.staged),
+        "changes": told(&groups.changes),
+        "leftOut": left_out,
+        "branches": branches.collect::<Vec<_>>(),
+        "remotes": at.remotes.iter().map(|remote| &remote.name).collect::<Vec<_>>(),
+        "tags": at.tags.iter().map(|tag| &tag.name).collect::<Vec<_>>(),
+        "stashes": stashes.collect::<Vec<_>>(),
+    });
+    if let Some(operation) = &at.operation {
+        told["operation"] = json!(match operation.kind {
+            RepoOperation::Merge => "merge",
+            RepoOperation::Rebase => "rebase",
+        });
+    }
+    told
+}
+
+fn diff(
+    git: &GitEngine,
+    repo: &Path,
+    paths: &[String],
+    compared: &Compared,
+    is_kept_back: &dyn Fn(&str) -> bool,
+) -> Result<Value, VcsFailure> {
+    let files: Vec<(String, Option<String>)> = match compared {
+        Compared::WorkingTree => {
+            let groups = ChangeGroups::new(&git.status(repo)?);
+            groups
+                .changes
+                .into_iter()
+                .map(|it| (it.path, None))
+                .collect()
+        }
+        Compared::Staged => {
+            let status = git.status(repo)?;
+            let staged = ChangeGroups::new(&status).staged.into_iter();
+            let was_at = |path: &str| {
+                let entry = status.entries.iter().find(|entry| entry.path == path);
+                entry.and_then(|entry| entry.orig_path.clone())
+            };
+            staged
+                .map(|it| (it.path.clone(), was_at(&it.path)))
+                .collect()
+        }
+        Compared::Commit(commit) => with_old_paths(git.files_in_commit(repo, commit)?),
+        Compared::Between { base, head } => with_old_paths(git.files_between(repo, base, head)?),
+    };
+    let is_asked = |path: &str| {
+        let is_in = |folder: &String| {
+            let rest = path.strip_prefix(folder.trim_end_matches('/'));
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        paths.is_empty() || paths.iter().any(is_in)
+    };
+    let mut told = ChangeSummary::default();
+    for (path, was_at) in files.into_iter().filter(|(path, _)| is_asked(path)) {
+        if is_kept_back(&path) || was_at.as_deref().is_some_and(is_kept_back) {
+            told.kept_back.push(path);
+            continue;
+        }
+        let change = git.file_change(repo, &path, was_at.as_deref(), compared.clone())?;
+        told.add(&change, LIMITS);
+    }
+    Ok(json!({
+        "text": told.text,
+        "leftOut": told.kept_back.len(),
+        "shortened": told.is_shortened,
+    }))
+}
+
+fn with_old_paths(files: Vec<RequestedFile>) -> Vec<(String, Option<String>)> {
+    let files = files.into_iter();
+    files.map(|file| (file.path, file.old_path)).collect()
+}
+
+fn line_history(
+    git: &GitEngine,
+    repo: &Path,
+    asked: &AskedLine,
+    limit: usize,
+    is_kept_back: &dyn Fn(&str) -> bool,
+) -> Result<Value, VcsFailure> {
+    let AskedLine {
+        path,
+        document,
+        line,
+    } = asked;
+    if is_kept_back(path) {
+        return Err(kept_from_ai());
+    }
+    let mut history = git.line_history_of_document(repo, path, document, *line, limit)?;
+    let was_kept = |entry: &LineHistoryEntry| is_kept_back(&entry.path);
+    let mut end = match history.end {
+        HistoryEnd::FileCreated => "file_created",
+        HistoryEnd::NotFoundBefore => "not_found_before",
+        HistoryEnd::MoreBefore => "more_before",
+        HistoryEnd::ShallowClone => "shallow_clone",
+    };
+    if let Some(kept) = history.entries.iter().position(was_kept) {
+        history.entries.truncate(kept);
+        end = KEPT_FROM_AI;
+    }
+    let came_from_kept =
+        |entry: &LineHistoryEntry| entry.path_before.as_deref().is_some_and(is_kept_back);
+    if let Some(moved) = history.entries.iter().position(came_from_kept) {
+        history.entries.truncate(moved + 1);
+        history.entries[moved].before = None;
+        end = KEPT_FROM_AI;
+    }
+    let told = |line: &AssLineSnapshot| whole_line(line, LIMITS.characters_in_value);
+    let entries = history.entries.iter().map(|entry| {
+        let VcsCommit {
+            commit,
+            summary,
+            author,
+            time,
+        } = &entry.commit;
+        let mut step = json!({
+            "commit": commit,
+            "summary": summary,
+            "author": author,
+            "time": time,
+            "path": entry.path,
+            "number": entry.line + 1,
+            "added": entry.change == LineChange::Added,
+            "after": told(&entry.after),
+        });
+        if let Some(before) = &entry.before {
+            step["before"] = json!(told(before));
+        }
+        step
+    });
+    Ok(json!({
+        "uncommitted": history.uncommitted,
+        "entries": entries.collect::<Vec<_>>(),
+        "end": end,
+    }))
+}
+
+fn commit(
+    git: &GitEngine,
+    repo: &Path,
+    (message, amend, staged): (&str, bool, Option<&[String]>),
+    is_kept_back: &dyn Fn(&str) -> bool,
+) -> Result<Value, VcsFailure> {
+    let groups = ChangeGroups::new(&git.status(repo)?);
+    if staged.is_some_and(|asked| staged_paths(&groups) != asked) {
+        return Err(changed_meanwhile());
+    }
+    if !groups.conflicts.is_empty() {
+        let message = "Some files are in conflict. Resolve and stage them first.";
+        return Err(VcsFailure::new(VcsProblem::Conflict, message));
+    }
+    if groups.staged.is_empty() && !amend && git.open_operation(repo)?.is_none() {
+        return Err(failed("Nothing is staged."));
+    }
+    if message.trim().is_empty() {
+        return Err(failed("The message is empty."));
+    }
+    let large = git.large_staged_files(repo, LARGE_FILE_BYTES)?;
+    if !large.is_empty() {
+        let names = names_for_ai(large.iter().map(|file| &*file.path), is_kept_back);
+        let message = format!(
+            "Too large to commit without asking the user: {names}. Unstage them, or let the user commit."
+        );
+        return Err(VcsFailure::new(VcsProblem::TooLarge, message));
+    }
+    let commit = git.commit(repo, message, amend)?;
+    Ok(json!({ "commit": commit }))
+}
+
+fn push_target(git: &GitEngine, repo: &Path) -> Result<(String, PushTarget), VcsFailure> {
+    let head = git.status(repo)?.branch.head;
+    let branch = head.ok_or_else(|| failed("No branch is checked out."))?;
+    let target = git.push_target(repo, &branch)?;
+    let target = target.ok_or_else(|| {
+        failed("Git doesn't know which remote to push to. The user has to choose one first.")
+    })?;
+    Ok((branch, target))
+}
+
+fn push(git: &GitEngine, repo: &Path, to: Option<&str>) -> Result<Value, VcsFailure> {
+    let (branch, target) = push_target(git, repo)?;
+    let goes_to = format!("{}/{}", target.remote, target.branch);
+    if to.is_some_and(|asked| asked != goes_to) {
+        return Err(changed_meanwhile());
+    }
+    git.push(repo, &branch, &target)?;
+    Ok(json!({ "remote": target.remote, "branch": target.branch }))
+}

@@ -16,6 +16,7 @@ pub mod panels;
 pub mod sources_view;
 pub mod state;
 pub mod text;
+mod texture_swatch;
 pub mod video_badge;
 pub mod widgets;
 
@@ -32,7 +33,7 @@ pub use catalogue_text::{
 pub use controller::{
     ApplyProgress, CanvasCardField, CanvasFrameItem, CanvasNodeItem, CanvasPortItem,
     CanvasWireItem, CatalogueEntry, ClockFn, CompareController, Confirmation, ConnectChoice,
-    FormChoiceItem, FormFieldRow, FormModel, FormTagRow, GraphEntry, InspectorModel,
+    FieldControl, FormChoiceItem, FormFieldRow, FormModel, FormTagRow, GraphEntry, InspectorModel,
     LastApplySummary, LibraryTier, LuaFactory, NameProblem, NodeEffectsController,
     PluginContentGraph, PluginGraphEntry, PluginGraphGroup, ProblemItem, SnippetItem,
     SourceLineRow, SourcesFilter, UrlOpener, WireProblem, WiredInputRow, port_type_title_id,

@@ -51,14 +51,10 @@ const OFFER_OPEN: &str = "project.offer_open";
 const OFFER_CLOSE: &str = "project.offer_close";
 const MAIN: WindowId = WindowId(0);
 
-/// Opens a further shell window that takes the request; `false` when the app can't.
-pub(crate) type WindowOpener = fn(ForwardedRequest, &mut App) -> bool;
-
 struct Projects {
     recent: RecentFiles,
     user_folder: Option<PathBuf>,
     seen: HashMap<DocumentId, (Option<PathBuf>, WindowId)>,
-    opener: Option<WindowOpener>,
     bars: HashMap<WindowId, BarState>,
 }
 
@@ -469,16 +465,13 @@ fn activate(window: WindowId, cx: &mut App) {
     }
 }
 
-fn open_window_for(root: &Path, files: Vec<String>, cx: &mut App) -> bool {
-    let Some(open) = cx.global::<Projects>().opener else {
-        return false;
-    };
+fn open_window_for(root: &Path, files: Vec<String>, cx: &mut App) {
     let request = ForwardedRequest {
         files: std::iter::once(display(root)).chain(files).collect(),
         window: hikari_shell::WindowRequest::Current,
         ..ForwardedRequest::default()
     };
-    open(request, cx)
+    crate::windows::open_for(request, cx);
 }
 
 /// qt-final `Application::openFolder`. A new window also takes `files`, and the answer then says
@@ -503,12 +496,8 @@ pub(crate) fn open_folder(
             window
         }
         FolderPlace::NewWindow => {
-            if open_window_for(&root, files, cx) {
-                return json!({ "ok": true, "opening": true, "root": display(&root) });
-            }
-            // MUST KILL: only one main window can open, so the folder takes the current one.
-            bind(window, &root, cx);
-            window
+            open_window_for(&root, files, cx);
+            return json!({ "ok": true, "opening": true, "root": display(&root) });
         }
     };
     activate(target, cx);
@@ -516,7 +505,14 @@ pub(crate) fn open_folder(
 }
 
 fn pick_folder(window: WindowId, cx: &mut App) {
-    let initial = cx.try_global::<SettingsHandle>().and_then(|s| {
+    choose_folder("project-open-folder", cx, move |folder, cx| {
+        open_folder(&folder, window, WindowRequest::Default, Vec::new(), cx);
+    });
+}
+
+/// Where the last project folder was picked.
+pub(crate) fn picker_folder(cx: &App) -> PathBuf {
+    let remembered = cx.try_global::<SettingsHandle>().and_then(|s| {
         s.0.read(cx).file_store().map(|store| {
             cx.global::<LastDirMemory>().resolve(
                 FileDialogRole::Project,
@@ -527,25 +523,34 @@ fn pick_folder(window: WindowId, cx: &mut App) {
             )
         })
     });
-    let initial = initial.unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-    let prompt = tr(cx, "project-open-folder", &[]);
+    remembered.unwrap_or_else(|| std::env::current_dir().unwrap_or_default())
+}
+
+pub(crate) fn choose_folder(
+    prompt: &'static str,
+    cx: &mut App,
+    chosen: impl FnOnce(PathBuf, &mut App) + 'static,
+) {
+    let initial = picker_folder(cx);
+    let text = tr(cx, prompt, &[]);
     let backend = Arc::clone(cx.global::<FileDialogService>().backend());
     backend.open_folders(
         OpenFolderRequest {
             role: FileDialogRole::Project,
-            prompt_ftl: "project-open-folder".into(),
+            prompt_ftl: prompt.into(),
             multiple: false,
             initial_dir: Some(initial.clone()),
         },
         initial,
-        prompt.into(),
+        text.into(),
         cx,
         Box::new(move |outcome: FileDialogOutcome, cx: &mut App| {
-            if let FileDialogOutcome::Selected(paths) = outcome
-                && let Some(folder) = paths.first()
+            if let FileDialogOutcome::Selected(mut paths) = outcome
+                && !paths.is_empty()
             {
-                remember_picker_folder(folder, cx);
-                open_folder(folder, window, WindowRequest::Default, Vec::new(), cx);
+                let folder = paths.swap_remove(0);
+                remember_picker_folder(&folder, cx);
+                chosen(folder, cx);
             }
         }),
     );
@@ -1041,7 +1046,7 @@ fn refresh_titles(cx: &mut App) {
 }
 
 /// Installs File › Open folder… and Close project, the recent projects list and project-tier binding.
-pub(crate) fn install(user_folder: Option<&Path>, opener: Option<WindowOpener>, cx: &mut App) {
+pub(crate) fn install(user_folder: Option<&Path>, cx: &mut App) {
     let mut recent = RecentFiles::new();
     if let Some(settings) = cx.try_global::<SettingsHandle>() {
         recent.load_from_hub(settings.0.read(cx).hub(), MAIN, RecentKind::Projects);
@@ -1050,7 +1055,6 @@ pub(crate) fn install(user_folder: Option<&Path>, opener: Option<WindowOpener>, 
         recent,
         user_folder: user_folder.map(Path::to_path_buf),
         seen: HashMap::new(),
-        opener,
         bars: HashMap::new(),
     });
     register_commands(cx);
@@ -1167,7 +1171,7 @@ mod tests {
             cx.set_global(SettingsHandle(settings));
             let workspace = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(workspace));
-            install(None, None, cx);
+            install(None, cx);
         });
         (tmp, folders)
     }

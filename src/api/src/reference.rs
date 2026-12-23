@@ -48,8 +48,9 @@ pub fn reference_markdown(reference: &OrderedJson) -> String {
     out.push_str(&version);
     out.push_str(
         " of the Hikari API, generated from HikariSub's own registry: the same reference `hikarisub --export-docs` \
-writes to `api.json`. A plugin calls these operations with `hikari.call(operation, params)`, or \
-`api.call` in a QML panel, and listens to the events with `hikari.events.on(name, fn)`.\n\n",
+writes to `api.json`. A plugin's code calls these operations with `call(operation, params)` and asks for the \
+events with `events::subscribe(name)`. A web view panel calls the operations with \
+`hikari.call(operation, params)`.\n\n",
     );
     out.push_str(
         "## Operations\n\n| Operation | Mark | Since | First in | Summary |\n| --- | --- | --- | --- | --- |\n",
@@ -1116,7 +1117,7 @@ mod tests {
         );
         let ops = reference.find("operations").unwrap().as_array().unwrap();
         let events = reference.find("events").unwrap().as_array().unwrap();
-        assert_eq!(ops.len(), 93);
+        assert_eq!(ops.len(), 111);
         assert_eq!(events.len(), 11);
         let parsed: serde_json::Value = serde_json::from_str(FROZEN_REFERENCE_JSON).unwrap();
         let defs = parsed["$defs"].as_object().unwrap();

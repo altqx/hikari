@@ -60,6 +60,8 @@ pub struct ViewTabState {
     pub changed: bool,
     /// The commands the tab runs itself while it is current, and whether each is enabled.
     pub commands: Vec<(&'static str, bool)>,
+    /// The panel whose user guide page F1 opens while the tab is current.
+    pub guide_panel: Option<&'static str>,
 }
 
 /// The content of a tab that isn't a document. It is never saved, autosaved, recovered or

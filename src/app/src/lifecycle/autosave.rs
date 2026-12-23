@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, TryLockError};
 use std::hash::{BuildHasher as _, Hasher as _, RandomState};
 use std::io::Write as _;
@@ -28,9 +28,9 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CalendarDate, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
-    LocaleChanged, LogNoticeRequest, LogSeverity, SettingsChanged, SettingsHandle, TaskPoolGlobal,
-    ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle, dialog_text_size, post_notice,
-    show_status_message,
+    LocaleChanged, LogNoticeRequest, LogSeverity, SettingsChanged, SettingsHandle, ToastHandle,
+    ToastLevel, WorkspaceChanged, WorkspaceHandle, commit_pending_edits, dialog_text_size,
+    post_notice, show_status_message,
 };
 use hikari_subtitle::{FrameRate, LineFields as _, Provenance};
 use hikari_task_pool::TaskPool;
@@ -42,7 +42,7 @@ use super::dialog_window::{
     accept, body_text, close, default_button, field_box, footer, hosted_view, open_hosted, palette,
     scroll_list, tr, tr_args, tr_count,
 };
-use crate::background_save::{drain, is_given_up};
+use crate::background_save::{Awaited, are_over, drain, is_given_up};
 
 use super::local_time::{local, short_date, short_time};
 
@@ -66,10 +66,16 @@ struct Autosave {
     due: HashMap<DocumentId, Instant>,
     written: HashMap<DocumentId, Latest>,
     changing: HashMap<DocumentId, Change>,
-    pool: Arc<TaskPool>,
+    pool: TaskPool,
+    kept_at_quit: KeptAtQuit,
 }
 
 impl Global for Autosave {}
+
+enum KeptAtQuit {
+    AllUnsaved,
+    Only(HashSet<DocumentId>),
+}
 
 /// The version of a document that was autosaved last, or is being.
 #[derive(Clone, Copy)]
@@ -229,9 +235,6 @@ pub(crate) fn install(user_folder: Option<&Path>, cx: &mut App) {
     let lock = lock_session(&dir, &session);
     let (store, saves) = stores(&dir, &session, cx);
     store.prune(SystemTime::now(), PRUNE_AGE);
-    let pool = cx
-        .try_global::<TaskPoolGlobal>()
-        .map_or_else(|| Arc::new(TaskPool::new(1)), |p| Arc::clone(&p.0));
     cx.set_global(Autosave {
         root: root.to_path_buf(),
         dir,
@@ -242,7 +245,8 @@ pub(crate) fn install(user_folder: Option<&Path>, cx: &mut App) {
         due: HashMap::new(),
         written: HashMap::new(),
         changing: HashMap::new(),
-        pool,
+        pool: TaskPool::new(1),
+        kept_at_quit: KeptAtQuit::AllUnsaved,
     });
     register(cx);
     follow_limits(cx);
@@ -404,9 +408,8 @@ fn write_autosave(id: DocumentId, cx: &mut App) {
     let destination = workspace.destination(id).unwrap_or(Path::new(""));
     request.project_garbage = workspace.project_garbage_to_save(id, destination, cx);
     let version = request.version;
-    let (pool, store) = (Arc::clone(&state.pool), Arc::clone(&state.store));
+    let write = start_background_autosave(&state.pool, Arc::clone(&state.store), request, None);
     let state = cx.global_mut::<Autosave>();
-    let write = start_background_autosave(&pool, store, request, None);
     state.changing.insert(id, Change::Write(write));
     let failed = false;
     state.written.insert(id, Latest { version, failed });
@@ -515,19 +518,55 @@ fn is_unsaved(id: DocumentId, cx: &App) -> bool {
         .is_some_and(|session| session.is_dirty())
 }
 
-fn quit(cx: &mut App) {
-    let not_saved = drain(cx);
-    let was_reviewed = crate::windows::is_quitting(cx);
+fn open_documents(cx: &App) -> Vec<DocumentId> {
+    cx.try_global::<WorkspaceHandle>()
+        .map(|ws| ws.0.read(cx).open_documents().to_vec())
+        .unwrap_or_default()
+}
+
+/// Must be the first quit handler: at a log-out the system ends the app before slower ones are done.
+pub(super) fn keep_unsaved_first(cx: &App) {
+    cx.on_app_quit(|cx| {
+        keep_unsaved(cx);
+        async {}
+    })
+    .detach();
+}
+
+fn keep_unsaved(cx: &mut App) {
     if !cx.has_global::<Autosave>() {
         return;
     }
-    let open: Vec<DocumentId> = cx
-        .try_global::<WorkspaceHandle>()
-        .map(|h| h.0.read(cx).open_documents().to_vec())
-        .unwrap_or_default();
-    for id in open {
+    let was_asked = crate::windows::is_quitting(cx);
+    if !was_asked {
+        commit_pending_edits(cx);
+    }
+    let mut unsaved = open_documents(cx);
+    unsaved.retain(|&id| {
+        let is_saving = !are_over(&Awaited::Of(vec![id]), cx);
+        is_unsaved(id, cx) && (!was_asked || is_saving)
+    });
+    cx.global_mut::<Autosave>().finish_changes();
+    for &id in &unsaved {
+        write_autosave(id, cx);
+    }
+    let state = cx.global_mut::<Autosave>();
+    state.finish_changes();
+    state.kept_at_quit = KeptAtQuit::Only(unsaved.into_iter().collect());
+}
+
+fn quit(cx: &mut App) {
+    let not_saved = drain(cx);
+    if !cx.has_global::<Autosave>() {
+        return;
+    }
+    for id in open_documents(cx) {
+        let is_chosen = match &cx.global::<Autosave>().kept_at_quit {
+            KeptAtQuit::AllUnsaved => true,
+            KeptAtQuit::Only(documents) => documents.contains(&id),
+        };
         let is_kept =
-            is_given_up(id, cx) || not_saved.contains(&id) || (!was_reviewed && is_unsaved(id, cx));
+            is_given_up(id, cx) || not_saved.contains(&id) || (is_chosen && is_unsaved(id, cx));
         if !is_kept {
             discard(id, cx);
         }
@@ -1475,7 +1514,9 @@ pub(crate) fn autosaved_texts(cx: &mut App) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::windows::tests::shell_window;
     use gpui::TestAppContext;
+    use hikari_document::DraftChange;
     use hikari_settings::Defaults;
     use hikari_shell::{SettingsEntity, WorkspaceEntity};
 
@@ -1507,6 +1548,57 @@ mod tests {
             let left: Vec<_> = state.store.list().into_iter().map(|b| b.key).collect();
             assert_eq!(left, [key(&state.session, kept)]);
         });
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
+    fn text_still_being_typed_at_a_log_out_is_kept_before_the_other_quit_handlers(
+        cx: &mut TestAppContext,
+    ) {
+        let folder = std::env::temp_dir().join(format!("hk-autosave-end-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let dir = folder.join("recovery");
+        let typed_texts = move || -> Vec<Option<Vec<u8>>> {
+            let store = RecoveryStore::new(dir.clone(), "next-start".into(), 3);
+            let kept = store.bundles().into_iter();
+            kept.map(|kept| kept.latest.draft.and_then(|draft| draft.text))
+                .collect()
+        };
+        let seen = Rc::new(Cell::new(Vec::new()));
+        cx.update(|cx| {
+            keep_unsaved_first(cx);
+            let (seen, typed_texts) = (Rc::clone(&seen), typed_texts.clone());
+            cx.on_app_quit(move |_| {
+                seen.set(typed_texts());
+                async {}
+            })
+            .detach();
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace));
+            cx.set_global(CommandRegistry::with_builtin_actions());
+        });
+        shell_window(cx);
+        cx.update(|cx| {
+            install(Some(&folder), cx);
+            let workspace = cx.global::<WorkspaceHandle>().0.clone();
+            let id = workspace.update(cx, |ws, cx| ws.create_new(cx));
+            write_autosave(id, cx);
+            let session = workspace.read(cx).session_entity(id).expect("session");
+            session.update(cx, |session, cx| {
+                let line = session.document().lines().next().expect("a line").id;
+                let change = DraftChange {
+                    text: Some(b"Typed".to_vec()),
+                    ..DraftChange::default()
+                };
+                assert!(session.edit_draft(line, &change, cx));
+            });
+        });
+
+        cx.quit();
+
+        let typed = [Some(b"Typed".to_vec())];
+        assert_eq!(seen.take(), typed);
+        assert_eq!(typed_texts(), typed);
         let _ = std::fs::remove_dir_all(&folder);
     }
 

@@ -1,23 +1,29 @@
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use std::{env, fs, process};
 
-use futures::StreamExt as _;
 use futures::channel::mpsc;
+use futures::{FutureExt as _, StreamExt as _, select_biased};
 use gpui::{App, AppContext as _, Entity, Task, Window};
-use hikari_document::DocumentId;
+use hikari_document::{BackgroundLoadOptions, DocumentId, LineId};
 use hikari_settings::WindowId;
 use hikari_shell::install_shell_globals;
 use hikari_test_support::{HeadlessSession, run_headless_no_gpu, viewport};
 use hikari_vcs::{GitEngine, TrustMode};
 
 use super::actions::Actions;
-use super::{Repository, SourceControl, SourceControlApp, SourceControlPanelView, Trash};
+use super::{
+    AiQuestion, FolderChosen, KeptFromAi, Repository, SourceControl, SourceControlApp,
+    SourceControlPanelView, Trash,
+};
 
 const SHELL: WindowId = WindowId(0);
+const LONGEST_WAIT: Duration = Duration::from_secs(120);
 
 struct TestApp;
 
@@ -38,9 +44,36 @@ impl SourceControlApp for TestApp {
     fn trash(&self) -> Trash {
         Arc::new(|_| Err(io::ErrorKind::Unsupported.into()))
     }
+    fn shown_lines(&self, _: &App) -> Option<HashSet<LineId>> {
+        None
+    }
+    fn load_options(&self) -> BackgroundLoadOptions {
+        BackgroundLoadOptions::default()
+    }
     fn open_file(&self, _: &Path, _: &mut Window, _: &mut App) {}
+    fn open_at_line(&self, _: &Path, _: usize, _: &mut Window, _: &mut App) {}
     fn show_in_folder(&self, _: &Path, _: &mut App) {}
     fn open_folder(&self, _: &mut Window, _: &mut App) {}
+    fn open_project(&self, _: &Path, _: &mut Window, _: &mut App) {}
+    fn projects_folder(&self, _: &App) -> PathBuf {
+        PathBuf::new()
+    }
+    fn choose_folder(&self, _: FolderChosen, _: &mut App) {}
+    fn can_ask_ai(&self, _: &App) -> bool {
+        false
+    }
+    fn kept_from_ai(&self, _: &Path, _: Option<&Path>, _: &App) -> KeptFromAi {
+        KeptFromAi::new(|_| Ok(true))
+    }
+    fn ask_ai(&self, _: AiQuestion, _: &mut App) -> Task<Result<String, String>> {
+        Task::ready(Err(String::new()))
+    }
+    fn askpass_helper(&self) -> Option<PathBuf> {
+        None
+    }
+    fn driver_program(&self) -> Option<PathBuf> {
+        None
+    }
     fn choose_git(&self, _: &mut Window, _: &mut App) {}
 }
 
@@ -82,8 +115,14 @@ async fn wait_for(
                 .is_some_and(&is_there)
         })
     };
+    let mut too_long = session
+        .update(|cx| cx.background_executor().timer(LONGEST_WAIT))
+        .fuse();
     while !now() {
-        changes.next().await;
+        select_biased! {
+            _ = changes.next() => {}
+            () = too_long => panic!("the repository never got there"),
+        }
     }
 }
 
