@@ -817,7 +817,7 @@ Lua's `math.*` and the node engine use a bundled, correctly rounded maths librar
   *.hss text eol=lf linguist-language=HikariSub-Source
   ```
 
-  Merge subtitles with HikariSub adds `merge=hikarisub diff=hikarisub` to the `*.hss` and `*.ass` lines ([source control](../ux/source-control.md#merge-and-diff-drivers)) (Q871, Q915).
+  It goes with `*.ass -text`, which keeps Git from converting the line endings of `.ass` files ([source control](../ux/source-control.md#line-endings)). Merge subtitles with HikariSub adds `merge=hikarisub diff=hikarisub` for both ([source control](../ux/source-control.md#merge-and-diff-drivers)) (Q871, Q915).
 - **`.gitignore`.** With **Also write ASS on save** on, the suggested `.gitignore` leaves the compiled `.ass` out (Q866).
 - **The `hikarisub` drivers**, which the opt-in defines in `.git/config`:
 
