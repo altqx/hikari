@@ -2,7 +2,6 @@ mod aspect;
 mod details;
 mod dummy;
 mod kit;
-mod new_fps;
 
 use gpui::{App, BorrowAppContext as _};
 use hikari_panel_video::video_panel_in;
@@ -19,9 +18,6 @@ pub(crate) fn install(cx: &mut App) {
             Ok(json!({ "opened": opened }))
         });
         reg.set_needs("GLOBAL_VIDEO_DETAILS", &[Need::Video]);
-        reg.register_handler("GRID_SET_NEW_FPS", |_args, _window, cx| {
-            Ok(json!({ "opened": new_fps::open_set_new_fps(cx) }))
-        });
         reg.register_handler("GLOBAL_OPEN_DUMMY_VIDEO", |_args, window, cx| {
             if let Some(window) = window.as_deref() {
                 dummy::open_dummy_video(window, cx);
