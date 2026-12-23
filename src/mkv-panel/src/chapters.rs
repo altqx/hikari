@@ -14,6 +14,7 @@ const NS_PER_MS: u64 = 1_000_000;
 pub struct ChapterRow {
     pub uid: Option<u64>,
     pub start_ms: i64,
+    pub end_ms: Option<i64>,
     pub name: Option<String>,
     pub hidden: bool,
     pub depth: usize,
@@ -46,6 +47,7 @@ fn edition_rows(edition: &ChapterEdition) -> Vec<ChapterRow> {
             rows.push(ChapterRow {
                 uid: atom.uid,
                 start_ms: start_ms(atom),
+                end_ms: atom.end_ns.map(nearest_ms),
                 name: name.filter(|name| !name.is_empty()),
                 hidden: atom.hidden,
                 depth,
@@ -58,9 +60,13 @@ fn edition_rows(edition: &ChapterEdition) -> Vec<ChapterRow> {
     rows
 }
 
-/// Rounded as the file keeps it.
 fn start_ms(atom: &ChapterAtom) -> i64 {
-    let ms = atom.start_ns.saturating_add(NS_PER_MS / 2) / NS_PER_MS;
+    nearest_ms(atom.start_ns)
+}
+
+/// Rounded as the file keeps it.
+pub fn nearest_ms(ns: u64) -> i64 {
+    let ms = ns.saturating_add(NS_PER_MS / 2) / NS_PER_MS;
     i64::try_from(ms).unwrap_or(i64::MAX)
 }
 
@@ -206,13 +212,12 @@ pub fn join_chapters(open: &ChapterSet, more: ChapterSet) -> (ChapterSet, usize)
 fn plays_the_same(a: &ChapterEdition, b: &ChapterEdition) -> bool {
     let outline = |edition: &ChapterEdition| {
         let rows = edition_rows(edition).into_iter();
-        rows.map(|row| (row.start_ms, row.depth, row.name))
+        rows.map(|row| (row.start_ms, row.end_ms, row.depth, row.name))
             .collect::<Vec<_>>()
     };
     a.ordered == b.ordered && outline(a) == outline(b)
 }
 
-/// Adds `more` to `into`. The nested chapters of one that is left out go in the one that starts there.
 fn join(into: &mut Vec<ChapterAtom>, more: Vec<ChapterAtom>, taken: &BTreeSet<i64>) -> usize {
     let mut left_out = 0;
     for mut atom in more {
@@ -233,12 +238,17 @@ fn join(into: &mut Vec<ChapterAtom>, more: Vec<ChapterAtom>, taken: &BTreeSet<i6
     left_out
 }
 
-/// Moves each chapter to the start that `start_of` gives for its millisecond.
-pub fn snap_starts(chapters: &mut ChapterSet, start_of: impl Fn(i64) -> Option<i64>) {
+/// Moves each start and end to what `start_of` gives for its millisecond.
+pub fn snap_times(chapters: &mut ChapterSet, start_of: impl Fn(i64) -> Option<i64>) {
     fn snap(atoms: &mut [ChapterAtom], start_of: &impl Fn(i64) -> Option<i64>) {
         for atom in atoms {
             if let Some(start) = start_of(start_ms(atom)).and_then(|ms| u64::try_from(ms).ok()) {
                 atom.start_ns = start * NS_PER_MS;
+            }
+            let end = atom.end_ns.and_then(|end| start_of(nearest_ms(end)));
+            let end = end.and_then(|ms| u64::try_from(ms).ok());
+            if let Some(end) = end.filter(|end| end * NS_PER_MS > atom.start_ns) {
+                atom.end_ns = Some(end * NS_PER_MS);
             }
             snap(&mut atom.children, start_of);
         }
@@ -256,6 +266,8 @@ pub fn drop_empty_names(chapters: &mut ChapterSet) {
         }
     }
     for edition in &mut chapters.editions {
+        let names = &mut edition.displays;
+        names.retain(|name| !name.title.trim().is_empty());
         drop_in(&mut edition.atoms);
     }
 }
