@@ -2195,6 +2195,8 @@ export interface VcsLineHistoryResult {
 export interface VcsStageParams {
     /** Paths from vcs.status, '/'-separated. */
     paths: string[];
+    /** The files whose staged version the user agreed to lose. HikariSub sets it. */
+    loses?: string[];
     /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
     repository?: string;
 }
@@ -2206,6 +2208,8 @@ export type VcsStageResult = Record<string, never>;
 export interface VcsUnstageParams {
     /** Paths from vcs.status, '/'-separated. */
     paths: string[];
+    /** The files whose staged version the user agreed to lose. HikariSub sets it. */
+    loses?: string[];
     /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
     repository?: string;
 }

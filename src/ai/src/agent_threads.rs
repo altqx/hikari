@@ -1,8 +1,8 @@
 use crate::compaction::apply_compaction;
 use crate::policy::{
     AgentMode, Decision, Risk, agent_mode_from_id, agent_mode_id, agent_mode_rank, allowance_key,
-    always_ask, asks_permission, decide, decide_mcp, is_change, is_git_change, judge_request,
-    judge_verdict, string_at, user_only_setting,
+    always_ask, asks_permission, decide, decide_mcp, is_change, is_git_change, is_staging,
+    judge_request, judge_verdict, string_at, user_only_setting,
 };
 pub use crate::policy::{MCP_CALL_OPERATION, PLUGIN_TOOL_OPERATION};
 use crate::providers::{
@@ -2808,8 +2808,28 @@ impl AgentThreads {
             &safe_refs,
             &thread.project,
         );
+        let api = self.state.wiring.api.as_ref();
+        let staging = match api.filter(|_| is_staging(operation)) {
+            Some(api) => api.settle(&caller, operation, params),
+            None => Ok(None),
+        };
+        let staging = match staging {
+            Ok(staging) => staging,
+            Err(failure) => {
+                admit(Err(failure));
+                return;
+            }
+        };
+        let params = staging.as_ref().map_or(params, |staging| &staging.params);
+        let loses_staged = staging.as_ref().is_some_and(|staging| staging.must_ask);
+        let reason = if loses_staged {
+            "It loses a version of a file that was staged before."
+        } else {
+            &risk.reason
+        };
+        let is_risky = risk.risk != Risk::None || loses_staged;
         let allowed = thread.allowed.contains(&allowance_key(operation, params));
-        match decide(thread.mode, operation, risk.risk != Risk::None, allowed) {
+        match decide(thread.mode, operation, is_risky, allowed) {
             Decision::Run => self.admit_call(&thread.id, operation, params, false, admit),
             Decision::Judge => self.judge(&thread, operation, params, admit, on_withdraw),
             Decision::Ask => self.open_ask(
@@ -2826,7 +2846,7 @@ impl AgentThreads {
                 Decision::AlwaysAsk,
                 operation,
                 params,
-                &risk.reason,
+                reason,
                 admit,
                 on_withdraw,
             ),

@@ -107,6 +107,8 @@ const ABOUT_HEIGHT: f32 = 160.0;
 
 fn git_question(operation: &str) -> Option<&'static str> {
     Some(match operation {
+        "vcs.stage" => "agent-git-stage",
+        "vcs.unstage" => "agent-git-unstage",
         "vcs.discard" => "agent-git-discard",
         "vcs.commit" => "agent-git-commit",
         "vcs.branch_create" => "agent-git-branch",
@@ -129,6 +131,7 @@ fn about_name(what: &str) -> Option<&'static str> {
         "message" => "agent-git-about-message",
         "replaces" => "agent-git-about-replaces",
         "files" => "agent-git-about-files",
+        "loses" => "agent-git-about-loses",
         "from" => "agent-git-about-from",
         "to" => "agent-git-about-to",
         "stash" => "agent-git-about-stash",

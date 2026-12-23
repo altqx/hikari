@@ -7446,6 +7446,13 @@
             "maxItems": 1000,
             "description": "Paths from vcs.status, '/'-separated."
           },
+          "loses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The files whose staged version the user agreed to lose. HikariSub sets it."
+          },
           "repository": {
             "type": "string",
             "minLength": 1,
@@ -7481,6 +7488,13 @@
             "minItems": 1,
             "maxItems": 1000,
             "description": "Paths from vcs.status, '/'-separated."
+          },
+          "loses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The files whose staged version the user agreed to lose. HikariSub sets it."
           },
           "repository": {
             "type": "string",

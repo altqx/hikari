@@ -115,6 +115,8 @@ pub type StillWaiting = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettledCall {
     pub params: Value,
+    /// The user has to be asked whatever they allowed before.
+    pub must_ask: bool,
     /// What the user is told: a name for the interface to translate, and the text.
     pub about: Vec<(String, String)>,
 }

@@ -2421,6 +2421,7 @@ Stages files for the next commit. A file that still has conflict marks is refuse
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `paths` | array of string | yes | Paths from vcs.status, '/'-separated. 1 to 1000 items. |
+| `loses` | array of string |  | The files whose staged version the user agreed to lose. HikariSub sets it. |
 | `repository` | string |  | The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. Not empty. |
 
 **Result**: none.
@@ -2436,6 +2437,7 @@ Takes files out of the next commit. The files stay as they are.
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `paths` | array of string | yes | Paths from vcs.status, '/'-separated. 1 to 1000 items. |
+| `loses` | array of string |  | The files whose staged version the user agreed to lose. HikariSub sets it. |
 | `repository` | string |  | The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. Not empty. |
 
 **Result**: none.

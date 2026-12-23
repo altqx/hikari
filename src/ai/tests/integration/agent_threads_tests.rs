@@ -320,10 +320,18 @@ impl AiApiHost for FakeApi {
         &self,
         _caller: &ApiCaller,
         operation: &str,
-        _params: &Value,
+        params: &Value,
     ) -> Result<Option<SettledCall>, ApiError> {
+        if operation == "vcs.stage" {
+            return Ok(Some(SettledCall {
+                params: params.clone(),
+                must_ask: params["paths"] == json!(["staged and edited.ass"]),
+                about: Vec::new(),
+            }));
+        }
         assert_eq!(operation, "vcs.push");
         Ok(Some(SettledCall {
+            must_ask: true,
             params: json!({ "repository": "/show" }),
             about: vec![("repository".to_owned(), "/show".to_owned())],
         }))
@@ -931,6 +939,20 @@ fn a_push_goes_to_the_repository_that_the_user_was_asked_about() {
     h.threads.answer(ask, AgentAnswer::AllowOnce, "");
     assert!(h.idle(&id));
     assert_eq!(h.api_state.lock().unwrap().pushed_to, ["/show"]);
+}
+
+#[test]
+fn staging_asks_in_full_access_only_when_it_loses_a_staged_version() {
+    let h = Harness::new("staging");
+    let id = h.with_mode(AgentMode::FullAccess);
+    let stage = |path: &str| op_call("vcs.stage", json!({ "paths": [path] }));
+    let calls = vec![stage("edited.ass"), stage("staged and edited.ass")];
+    h.threads.send(&id, script(calls, Value::Null));
+    let ask = h.open_ask();
+    assert_eq!(h.threads.asks()[&ask].kind, Decision::AlwaysAsk);
+    h.threads.answer(ask, AgentAnswer::AllowOnce, "");
+    assert!(h.idle(&id));
+    assert_eq!(h.items(&id, "ask").len(), 1);
 }
 
 #[test]

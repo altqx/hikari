@@ -393,10 +393,7 @@ fn mcp_caller_for_sees_every_doc_under_client_name_and_only_apply_writes() {
     for op in reference["operations"].as_array().unwrap() {
         let name = op["name"].as_str().unwrap();
         let answer = server.caller_for(&mcp, name);
-        let is_git = name.starts_with("vcs.") || name.starts_with("hosts.");
-        let is_for_plugins = matches!(name, "vcs.refs" | "vcs.show");
-        let is_read = op["access"] == "read" && (!is_git || is_for_plugins);
-        if is_read || name == "document.apply" {
+        if op["access"] == "read" || name == "document.apply" {
             assert!(answer.is_ok(), "{name}");
         } else {
             assert_eq!(answer.unwrap_err().code, api_errors::REFUSED, "{name}");

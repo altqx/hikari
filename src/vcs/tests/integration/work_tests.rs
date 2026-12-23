@@ -79,8 +79,10 @@ fn a_thread_reads_and_commits_but_never_sees_kept_files_or_loses_commits() {
     write("ep01.ass", &line("Two"));
     for operation in ["vcs.stage", "vcs.unstage"] {
         assert_eq!(refused(operation, episode.clone()), VcsProblem::Failed);
+        let work = GitWork::read(operation, &episode).unwrap();
+        assert!(work.settle(&git, &folder).unwrap().must_ask);
     }
-    git.unstage_files(&folder, &["ep01.ass"]).unwrap();
+    run("vcs.unstage", settle("vcs.unstage", &episode)).unwrap();
     let diff = run("vcs.diff", json!({})).unwrap();
     assert_eq!(diff["text"], "ep01.ass: changed\n  #1 text “One” → “Two”\n");
     assert_eq!(diff["leftOut"], 1);

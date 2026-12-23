@@ -493,6 +493,11 @@ pub fn is_git_change(operation: &str) -> bool {
     (operation.starts_with("vcs.") || operation.starts_with("hosts.")) && is_change(operation)
 }
 
+/// Staging asks as other writes do, unless it loses a version that was staged before.
+pub fn is_staging(operation: &str) -> bool {
+    matches!(operation, "vcs.stage" | "vcs.unstage")
+}
+
 pub fn asks_permission(operation: &str) -> bool {
     is_change(operation) && !VIEW_WRITES.contains(&operation)
 }

@@ -407,6 +407,8 @@ agent-use-a-plugin = Use a plugin?
 agent-use = Use { $arg1 }?
 
 agent-allow-this-action = Allow this action?
+agent-git-stage = Stage files?
+agent-git-unstage = Unstage files?
 agent-git-discard = Discard changes?
 agent-git-commit = Commit?
 agent-git-branch = Create a branch?
@@ -423,6 +425,7 @@ agent-git-about-new-branch = New branch
 agent-git-about-message = Message
 agent-git-about-replaces = Replaces the last commit
 agent-git-about-files = Files
+agent-git-about-loses = Loses the staged version of
 agent-git-about-from = From
 agent-git-about-to = To
 agent-git-about-stash = Stash

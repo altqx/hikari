@@ -51,9 +51,17 @@ pub enum GitWork {
     #[serde(rename = "vcs.line_history")]
     LineHistory { limit: Option<usize> },
     #[serde(rename = "vcs.stage")]
-    Stage { paths: Vec<String> },
+    Stage {
+        paths: Vec<String>,
+        #[serde(default)]
+        loses: Vec<String>,
+    },
     #[serde(rename = "vcs.unstage")]
-    Unstage { paths: Vec<String> },
+    Unstage {
+        paths: Vec<String>,
+        #[serde(default)]
+        loses: Vec<String>,
+    },
     #[serde(rename = "vcs.discard")]
     Discard { paths: Vec<String> },
     #[serde(rename = "vcs.commit")]
@@ -117,6 +125,8 @@ pub struct AboutWork {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SettledWork {
     pub params: serde_json::Map<String, Value>,
+    /// The user has to be asked whatever they allowed before.
+    pub must_ask: bool,
     pub about: Vec<AboutWork>,
 }
 
@@ -269,21 +279,21 @@ impl GitWork {
                     is_kept_back,
                 )
             }
-            Self::Stage { paths } => {
+            Self::Stage { paths, loses } => {
                 let groups = ChangeGroups::new(&git.status(repo)?);
                 require_listed(paths, &[&groups.changes, &groups.conflicts])?;
                 if let Some(path) = paths.iter().find(|path| git.has_conflict_marks(repo, path)) {
                     let message = format!("“{path}” still has conflict marks in it.");
                     return Err(VcsFailure::new(VcsProblem::Conflict, message));
                 }
-                require_one_version(paths, &groups)?;
+                require_known_losses(paths, loses, &groups)?;
                 git.stage_files(repo, &borrowed(paths))?;
                 done()
             }
-            Self::Unstage { paths } => {
+            Self::Unstage { paths, loses } => {
                 let groups = ChangeGroups::new(&git.status(repo)?);
                 require_listed(paths, &[&groups.staged])?;
-                require_one_version(paths, &groups)?;
+                require_known_losses(paths, loses, &groups)?;
                 git.unstage_files(repo, &borrowed(paths))?;
                 done()
             }
@@ -370,6 +380,13 @@ impl GitWork {
                 settled.tell("files", staged.join("\n"));
                 settled.pin("staged", staged);
             }
+            Self::Stage { paths, .. } | Self::Unstage { paths, .. } => {
+                settled.tell("files", paths.join("\n"));
+                let loses = in_two_versions(paths, &ChangeGroups::new(&status));
+                settled.tell("loses", loses.join("\n"));
+                settled.must_ask = !loses.is_empty();
+                settled.pin("loses", loses);
+            }
             Self::Discard { paths } => settled.tell("files", paths.join("\n")),
             Self::CreateBranch { name, from } => {
                 settled.tell("new_branch", name);
@@ -449,12 +466,23 @@ pub fn names_for_ai<'a>(
     names
 }
 
-fn require_one_version(paths: &[String], groups: &ChangeGroups) -> Result<(), VcsFailure> {
+/// The files with staged changes and others after them. Staging or unstaging one loses its staged
+/// version, which nothing else has.
+fn in_two_versions(paths: &[String], groups: &ChangeGroups) -> Vec<String> {
     let is_in = |list: &[ChangedFile], path: &str| list.iter().any(|it| it.path == path);
     let both = |path: &&String| is_in(&groups.staged, path) && is_in(&groups.changes, path);
-    match paths.iter().find(both) {
+    paths.iter().filter(both).cloned().collect()
+}
+
+fn require_known_losses(
+    paths: &[String],
+    known: &[String],
+    groups: &ChangeGroups,
+) -> Result<(), VcsFailure> {
+    let lost = in_two_versions(paths, groups);
+    match lost.iter().find(|path| !known.contains(path)) {
         Some(path) => Err(failed(format!(
-            "“{path}” has staged changes and others after them. Only the user can stage or unstage it."
+            "“{path}” has staged changes and others after them, and the user wasn't asked about that."
         ))),
         None => Ok(()),
     }

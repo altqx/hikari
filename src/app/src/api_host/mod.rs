@@ -687,6 +687,7 @@ async fn settle(
     let about = settled.about.into_iter();
     Ok(SettledCall {
         params,
+        must_ask: settled.must_ask,
         about: about.map(|it| (it.what.to_owned(), it.text)).collect(),
     })
 }

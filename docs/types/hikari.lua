@@ -1421,6 +1421,7 @@ function Change:set_info(key, value) end
 ---The params of vcs.stage.
 ---@class hikari.VcsStageParams
 ---@field paths string[] Paths from vcs.status, '/'-separated.
+---@field loses? string[] The files whose staged version the user agreed to lose. HikariSub sets it.
 ---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
 
 ---The result of vcs.stage.
@@ -1429,6 +1430,7 @@ function Change:set_info(key, value) end
 ---The params of vcs.unstage.
 ---@class hikari.VcsUnstageParams
 ---@field paths string[] Paths from vcs.status, '/'-separated.
+---@field loses? string[] The files whose staged version the user agreed to lose. HikariSub sets it.
 ---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
 
 ---The result of vcs.unstage.
