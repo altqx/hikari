@@ -489,6 +489,13 @@ impl MenuContributions {
             .insert(section.to_owned(), items);
     }
 
+    /// The rows other crates append to `menu_id`, for a menu built when it opens.
+    pub fn rows(menu_id: &str, cx: &App) -> Vec<MenuItem> {
+        cx.try_global::<Self>()
+            .map(|contributions| contributions.items(menu_id))
+            .unwrap_or_default()
+    }
+
     pub fn items(&self, menu_id: &str) -> Vec<MenuItem> {
         self.by_menu
             .get(menu_id)

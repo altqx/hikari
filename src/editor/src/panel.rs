@@ -27,12 +27,12 @@ use hikari_shell::{
     EDITOR_AI_SUBMENU, EditedCaret, EditedText, EditorFocusHandle, HotkeyWindow, I18nEntity,
     InlineAiHandle, KeymapChanged, KeymapHandle, LineSelection, LineSpan, LineText,
     LiteralMenuItem, LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor,
-    PanelRegistration, PanelRegistrationStore, ProblemsChanged, ProblemsHandle,
+    PanelRegistration, PanelRegistrationStore, PluginContent, ProblemsChanged, ProblemsHandle,
     ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences,
     TextMenuAction, TextMenuCapabilities, TypingStep, WindowDocumentChanged, WindowGrammar,
     WindowSpelling, WorkspaceHandle, active_theme, build_text_menu_rows, clipboard_has_text,
-    colour_to_rgba, menu_is_open, register_typing_history, shared_session, shell_window_of,
-    show_context_menu, window_spell_checker,
+    colour_to_rgba, menu_is_open, plugin_content, register_typing_history, shared_session,
+    shell_window_of, show_context_menu, window_spell_checker,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
@@ -543,6 +543,7 @@ impl EditorPanel {
         panel._subscriptions = vec![
             cx.observe_global::<WindowSpelling>(Self::refresh_spelling),
             cx.observe_global::<WindowGrammar>(Self::refresh_grammar),
+            cx.observe_global::<PluginContent>(Self::follow_plugin_snippets),
             sub_ws,
             sub_shared,
             sub_settings,
@@ -556,6 +557,7 @@ impl EditorPanel {
             sub_i18n,
         ];
         panel._subscriptions.extend(field_subs);
+        panel.follow_plugin_snippets(cx);
 
         let this = cx.weak_entity();
         let sub_keys = cx.intercept_keystrokes(move |event, window, cx| {
@@ -658,8 +660,20 @@ impl EditorPanel {
         &self.spell_marks[role.index()]
     }
 
-    pub fn set_plugin_snippets(&mut self, snippets: Vec<PluginSnippet>) {
-        self.state.tag_list_mut().set_plugin_snippets(snippets);
+    fn follow_plugin_snippets(&mut self, cx: &mut Context<Self>) {
+        let snippets = plugin_content(cx).snippets.into_iter();
+        let snippets = snippets.map(|snippet| PluginSnippet {
+            plugin_id: snippet.plugin,
+            plugin_name: snippet.plugin_name,
+            title: snippet.title,
+            prefix: snippet.prefix,
+            insert: snippet.insert,
+            description: snippet.description,
+        });
+        self.state
+            .tag_list_mut()
+            .set_plugin_snippets(snippets.collect());
+        cx.notify();
     }
 
     fn show_tag_list_options(

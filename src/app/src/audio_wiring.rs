@@ -625,6 +625,10 @@ fn loaded_audio(cx: &App) -> Option<Arc<DisplayAudio>> {
     window_state::<AppAudioHandle>(cx)?.loaded()
 }
 
+pub(crate) fn has_audio(cx: &App) -> bool {
+    loaded_audio(cx).is_some()
+}
+
 /// Registers L4 audio commands (`audio.open`, `audio.info`, `audio.peaks`, `audio.set_spectrum`,
 /// `audio.scroll_zoom`, `audio.scrub`, `audio.play_line`, `audio.stop`) in `CommandRegistry`.
 pub fn register_app_audio_commands(cx: &mut App) {

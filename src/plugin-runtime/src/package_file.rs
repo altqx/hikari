@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::{ErrorKind, Read as _};
 use std::path::Path;
 
-use hikari_minisign::{MAX_SIGNATURE_BYTES, sha256_hex};
+use hikari_minisign::{MAX_SIGNATURE_BYTES, PublicKey, sha256_hex};
 
 use crate::package::{
     MAX_PLATFORM_PACKAGE_BYTES, PackageFile, PackageProblem, PackageProblemKind, unpack_package,
@@ -18,9 +18,17 @@ pub struct PackageOnDisk {
 }
 
 impl PackageOnDisk {
-    /// The package's SHA-256, hex.
-    pub fn digest(&self) -> String {
-        sha256_hex(&self.package)
+    /// What the user approves: the SHA-256, hex, of this package with its signature, or without
+    /// one, and of the key `pinned` for the installed plugin.
+    pub fn approval(&self, pinned: Option<&PublicKey>) -> String {
+        let signature = self.signature.as_ref();
+        let signature = signature.map(|text| sha256_hex(text.as_bytes()));
+        let parts = [
+            sha256_hex(&self.package),
+            signature.unwrap_or_default(),
+            pinned.map(PublicKey::text).unwrap_or_default(),
+        ];
+        sha256_hex(parts.join("\n").as_bytes())
     }
 }
 
@@ -65,6 +73,8 @@ pub fn read_package(path: &Path) -> Result<PackageOnDisk, PackageReadError> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use crate::zip::tests::zip_of;
 
@@ -78,7 +88,7 @@ mod tests {
         std::fs::write(&path, &package).unwrap();
         let read = read_package(&path).unwrap();
         assert_eq!(read.signature, None);
-        assert_eq!(read.digest(), sha256_hex(&package));
+        let unsigned = read.approval(None);
         assert_eq!(read.files[0].path, "hikari-plugin.json");
         assert_eq!(read.files[0].data, b"{}");
 
@@ -86,6 +96,12 @@ mod tests {
         std::fs::write(&signature, "signed").unwrap();
         let read = read_package(&path).unwrap();
         assert_eq!(read.signature.as_deref(), Some("signed"));
+        let key = PublicKey {
+            id: [1; 8],
+            key: [2; 32],
+        };
+        let approvals = [unsigned, read.approval(None), read.approval(Some(&key))];
+        assert_eq!(BTreeSet::from(approvals).len(), 3);
 
         std::fs::remove_file(&signature).unwrap();
         std::fs::create_dir(&signature).unwrap();

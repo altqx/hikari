@@ -21,15 +21,16 @@ use hikari_lua_protocol::MacroSnapshot;
 use hikari_settings::WindowId;
 use hikari_shell::{
     DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged,
-    LogSeverity, LuaTrustGlobal, MediaSessionChanged, MediaSessionHandle, PreviewSource,
-    ServiceRegistryGlobal, VideoChange, WindowDocumentChanged, WorkspaceChanged, WorkspaceHandle,
-    hide_from_video, log_line, lua_trust, lua_trust_given, media_session_in, shell_window_of,
-    show_on_video, show_status_message,
+    LogSeverity, LuaTrustGlobal, MediaSessionChanged, MediaSessionHandle, PluginContent,
+    PreviewSource, ServiceRegistryGlobal, VideoChange, WindowDocumentChanged, WorkspaceChanged,
+    WorkspaceHandle, hide_from_video, log_line, lua_trust, lua_trust_given, media_session_in,
+    plugin_content, shell_window_of, show_on_video, show_status_message,
 };
 use hikari_subtitle::LineId;
 
 use crate::karaoke_report;
 use crate::template_editor::TemplateEditorController;
+use crate::template_presets::PluginKaraokePreset;
 
 const STATUS_TIME: Duration = Duration::from_secs(10);
 
@@ -247,6 +248,7 @@ impl TemplateEditor {
             cx.observe_global::<LuaTrustGlobal>(|this, cx| {
                 this.edit(cx, |c, session| c.trust_changed(session));
             }),
+            cx.observe_global::<PluginContent>(Self::follow_plugin_presets),
             cx.on_release(|this, cx| {
                 this.take_off_video(cx);
                 if let Some(run) = this.run.take() {
@@ -280,7 +282,19 @@ impl TemplateEditor {
             _subscriptions: subscriptions,
         };
         this.follow_globals(cx);
+        this.follow_plugin_presets(cx);
         this
+    }
+
+    fn follow_plugin_presets(&mut self, cx: &mut Context<Self>) {
+        let presets = plugin_content(cx).karaoke_presets.into_iter();
+        let presets = presets.map(|preset| PluginKaraokePreset {
+            plugin_name: preset.plugin_name,
+            file: preset.file,
+            bytes: None,
+        });
+        self.controller.set_plugin_presets(presets.collect());
+        cx.notify();
     }
 
     fn follow_globals(&mut self, cx: &mut Context<Self>) {

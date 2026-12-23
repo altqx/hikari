@@ -587,9 +587,9 @@ pub struct Menu {
     pub at: gpui::Point<Pixels>,
     /// The menu corner placed at `at`.
     pub corner: gpui::Anchor,
-    pub highlighted: Option<usize>,
-    pub open_submenu: Option<usize>,
-    pub sub_highlighted: Option<usize>,
+    /// The highlighted row of the menu and of each open submenu. A level opens from the row
+    /// highlighted in the level before it.
+    levels: Vec<Option<usize>>,
 }
 
 /// Records an element's bounds each frame, for a popup placed against it.
@@ -616,9 +616,7 @@ impl Menu {
             entries,
             at,
             corner: gpui::Anchor::TopLeft,
-            highlighted: None,
-            open_submenu: None,
-            sub_highlighted: None,
+            levels: vec![None],
         }
     }
 
@@ -651,104 +649,73 @@ impl Menu {
         None
     }
 
-    pub fn submenu_entries(&self) -> Option<&[MenuEntry]> {
-        match self.entries.get(self.open_submenu?) {
-            Some(MenuEntry::Submenu { entries, .. }) => Some(entries),
-            _ => None,
+    fn entries_at(&self, level: usize) -> &[MenuEntry] {
+        let mut entries = self.entries.as_slice();
+        for row in &self.levels[..level] {
+            entries = match row.and_then(|i| entries.get(i)) {
+                Some(MenuEntry::Submenu { entries, .. }) => entries,
+                _ => &[],
+            };
         }
+        entries
+    }
+
+    /// The level the keyboard moves in.
+    fn active_level(&self) -> usize {
+        self.levels.iter().rposition(Option::is_some).unwrap_or(0)
     }
 
     fn help(&self) -> Option<SharedString> {
-        let row = match self.submenu_entries().zip(self.sub_highlighted) {
-            Some((entries, i)) => entries.get(i),
-            None => self.entries.get(self.highlighted?),
-        };
-        match row? {
+        let level = self.active_level();
+        match self.entries_at(level).get(self.levels[level]?)? {
             MenuEntry::Item(item) if !item.help.is_empty() => Some(item.help.clone().into()),
             _ => None,
         }
     }
 
-    pub fn hover(&mut self, i: usize) {
-        self.highlighted = Some(i);
+    pub fn hover(&mut self, level: usize, i: usize) {
+        self.levels.truncate(level);
+        self.levels.push(Some(i));
         if matches!(
-            self.entries.get(i),
+            self.entries_at(level).get(i),
             Some(MenuEntry::Submenu { enabled: true, .. })
         ) {
-            if self.open_submenu != Some(i) {
-                self.open_submenu = Some(i);
-                self.sub_highlighted = None;
-            }
-        } else {
-            self.open_submenu = None;
-            self.sub_highlighted = None;
+            self.levels.push(None);
         }
     }
 
     pub fn handle_key(&mut self, ks: &Keystroke) -> MenuKey {
-        let in_sub = self.open_submenu.is_some() && self.sub_highlighted.is_some();
+        let level = self.active_level();
+        let current = self.levels[level];
         match ks.key.as_str() {
-            "escape" => {
-                if in_sub {
-                    self.sub_highlighted = None;
-                    self.open_submenu = None;
-                    return MenuKey::Handled;
-                }
-                MenuKey::Close
-            }
+            "escape" if level == 0 => return MenuKey::Close,
+            "escape" => self.levels.truncate(level),
             "down" | "up" => {
-                let down = ks.key == "down";
-                if in_sub {
-                    let entries = self.submenu_entries().unwrap_or(&[]).to_vec();
-                    self.sub_highlighted = Self::step(&entries, self.sub_highlighted, down);
-                } else {
-                    self.highlighted = Self::step(&self.entries, self.highlighted, down);
-                    self.open_submenu = None;
-                }
-                MenuKey::Handled
+                let next = Self::step(self.entries_at(level), current, ks.key == "down");
+                self.levels.truncate(level);
+                self.levels.push(next);
             }
-            "right" => {
-                if let Some(i) = self.highlighted
-                    && matches!(
-                        self.entries.get(i),
-                        Some(MenuEntry::Submenu { enabled: true, .. })
-                    )
-                {
-                    self.open_submenu = Some(i);
-                    let entries = self.submenu_entries().unwrap_or(&[]).to_vec();
-                    self.sub_highlighted = Self::step(&entries, None, true);
-                }
-                MenuKey::Handled
-            }
-            "left" => {
-                self.open_submenu = None;
-                self.sub_highlighted = None;
-                MenuKey::Handled
-            }
-            "enter" | "space" => {
-                if in_sub {
-                    if let Some(MenuEntry::Item(item)) = self
-                        .submenu_entries()
-                        .and_then(|e| e.get(self.sub_highlighted.unwrap_or(usize::MAX)))
-                        && item.enabled
-                    {
+            "left" => self.levels.truncate(level.max(1)),
+            "right" | "enter" | "space" => {
+                match current.and_then(|i| self.entries_at(level).get(i)) {
+                    Some(MenuEntry::Item(item)) if item.enabled && ks.key != "right" => {
                         return MenuKey::Pick(item.id.clone());
                     }
-                    return MenuKey::Handled;
-                }
-                match self.highlighted.and_then(|i| self.entries.get(i)) {
-                    Some(MenuEntry::Item(item)) if item.enabled => MenuKey::Pick(item.id.clone()),
-                    Some(MenuEntry::Submenu { enabled: true, .. }) => {
-                        self.open_submenu = self.highlighted;
-                        let entries = self.submenu_entries().unwrap_or(&[]).to_vec();
-                        self.sub_highlighted = Self::step(&entries, None, true);
-                        MenuKey::Handled
+                    Some(MenuEntry::Submenu {
+                        enabled: true,
+                        entries,
+                        ..
+                    }) => {
+                        let first = Self::step(entries, None, true);
+                        self.levels.truncate(level + 1);
+                        self.levels.push(first);
                     }
-                    _ => MenuKey::Handled,
+                    _ => {}
                 }
             }
-            _ => MenuKey::Handled,
+            _ => {}
         }
+        MenuKey::Handled
     }
 }
 
@@ -813,76 +780,53 @@ pub fn menu_popup<V: 'static>(
     };
     let hover = {
         let weak = weak.clone();
-        move |i: usize, _: &mut Window, cx: &mut App| {
+        move |level: usize, i: usize, cx: &mut App| {
             let _ = weak.update(cx, |v, cx| {
                 if let Some(m) = slot(v).as_mut()
-                    && (m.highlighted != Some(i) || m.sub_highlighted.is_some())
+                    && (m.active_level() != level || m.levels[level] != Some(i))
                 {
-                    m.hover(i);
+                    m.hover(level, i);
                     cx.notify();
                 }
             });
         }
     };
-    let main = render_menu_rows(
-        &format!("menu-{}", menu.key),
-        &menu.entries,
-        menu.highlighted,
-        menu.open_submenu,
-        pal,
-        window,
-        cx,
-        pick.clone(),
-        hover,
-    )
-    .occlude()
-    .child(hikari_shell::covers_web_views());
-    let mut container = div()
-        .relative()
-        .child(main)
-        .child(MenuHelpLine(menu.help()));
-    if let (Some(at), Some(entries)) = (menu.open_submenu, menu.submenu_entries()) {
-        let sub_hover = {
-            let weak = weak.clone();
-            move |i: usize, _: &mut Window, cx: &mut App| {
-                let _ = weak.update(cx, |v, cx| {
-                    if let Some(m) = slot(v).as_mut()
-                        && m.sub_highlighted != Some(i)
-                    {
-                        m.sub_highlighted = Some(i);
-                        cx.notify();
-                    }
-                });
-            }
-        };
-        container = container.child(
-            div()
-                .absolute()
-                .top(px(rows_height(&menu.entries[..at], cx)))
-                .left(gpui::relative(1.0))
-                .ml(px(-1.0))
-                .child(
-                    gpui::deferred(
-                        gpui::anchored().snap_to_window_with_margin(px(4.0)).child(
-                            render_menu_rows(
-                                &format!("menu-{}-sub", menu.key),
-                                entries,
-                                menu.sub_highlighted,
-                                None,
-                                pal,
-                                window,
-                                cx,
-                                pick,
-                                sub_hover,
-                            )
-                            .occlude()
-                            .child(hikari_shell::covers_web_views()),
-                        ),
-                    )
-                    .with_priority(3),
-                ),
-        );
+    let mut container = div();
+    for level in (0..menu.levels.len()).rev() {
+        let entries = menu.entries_at(level);
+        let row = menu.levels[level];
+        let hover = hover.clone();
+        let rows = render_menu_rows(
+            &format!("menu-{}-{level}", menu.key),
+            entries,
+            row,
+            pal,
+            window,
+            cx,
+            pick.clone(),
+            move |i, _, cx| hover(level, i, cx),
+        )
+        .occlude()
+        .child(hikari_shell::covers_web_views());
+        let mut shown = div().relative().child(rows);
+        if let Some(at) = row
+            && level + 1 < menu.levels.len()
+        {
+            let beside = gpui::anchored()
+                .snap_to_window_with_margin(px(4.0))
+                .child(container);
+            shown = shown.child(
+                div()
+                    .absolute()
+                    .top(px(rows_height(&entries[..at], cx)))
+                    .left(gpui::relative(1.0))
+                    .ml(px(-1.0))
+                    .child(gpui::deferred(beside).with_priority(3 + level)),
+            );
+        }
+        container = shown;
     }
+    let container = container.child(MenuHelpLine(menu.help()));
     let close = weak.clone();
     gpui::deferred(
         gpui::anchored()
@@ -980,7 +924,6 @@ pub fn render_menu_rows(
     id_prefix: &str,
     entries: &[MenuEntry],
     highlighted: Option<usize>,
-    open_submenu: Option<usize>,
     pal: &Pal,
     window: &Window,
     cx: &App,
@@ -1083,7 +1026,7 @@ pub fn render_menu_rows(
                 enabled,
                 ..
             } => {
-                let lit = *enabled && (highlighted == Some(i) || open_submenu == Some(i));
+                let lit = *enabled && highlighted == Some(i);
                 let fg = if !*enabled {
                     pal.disabled
                 } else if lit {
@@ -1238,4 +1181,33 @@ fn menu_arrow(colour: Rgba) -> AnyElement {
             .size_full(),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_reach_an_item_two_submenus_deep_and_come_back() {
+        let submenu = |text: &str, entries| MenuEntry::Submenu {
+            icon: None,
+            text: text.to_owned(),
+            enabled: true,
+            entries,
+        };
+        let graphs = vec![MenuItem::new("burst", "Burst").entry()];
+        let library = vec![MenuEntry::Separator, submenu("Pack", graphs)];
+        let entries = vec![submenu("From the library", library)];
+        let mut menu = Menu::new("graph", entries, gpui::Point::default());
+        let mut press = |key: &'static str| menu.handle_key(&Keystroke::parse(key).unwrap());
+
+        for key in ["down", "right", "enter"] {
+            assert_eq!(press(key), MenuKey::Handled);
+        }
+        assert_eq!(press("enter"), MenuKey::Pick("burst".to_owned()));
+        for _ in 0..2 {
+            assert_eq!(press("escape"), MenuKey::Handled);
+        }
+        assert_eq!(press("escape"), MenuKey::Close);
+    }
 }

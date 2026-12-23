@@ -7,14 +7,31 @@ pub struct PluginRpcError {
     pub code: i32,
     pub kind: String,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Box<Value>>,
 }
 
 impl PluginRpcError {
+    pub fn refused(kind: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: -32000,
+            kind: kind.into(),
+            message: message.into(),
+            data: None,
+        }
+    }
+
+    pub fn with_reason(mut self, reason: &str) -> Self {
+        self.data = Some(Box::new(serde_json::json!({ "reason": reason })));
+        self
+    }
+
     pub fn permission_denied(message: impl Into<String>) -> Self {
         Self {
             code: -32001,
-            kind: "permission_denied".into(),
+            kind: "not_granted".into(),
             message: message.into(),
+            data: None,
         }
     }
 
@@ -24,6 +41,7 @@ impl PluginRpcError {
             code: -32601,
             kind: "unknown_operation".into(),
             message: format!("unknown operation: {op}"),
+            data: None,
         }
     }
 
@@ -32,6 +50,7 @@ impl PluginRpcError {
             code: -32602,
             kind: "invalid_params".into(),
             message: message.into(),
+            data: None,
         }
     }
 
@@ -40,6 +59,7 @@ impl PluginRpcError {
             code: -32603,
             kind: "internal_error".into(),
             message: message.into(),
+            data: None,
         }
     }
 }
@@ -102,18 +122,13 @@ impl RpcResponse {
     }
 }
 
-/// Shared L0 bridge injected by `hikari-app` (L4) for both WASM plugins and web view panels.
+/// What the app hears from web view panels about their pages.
 pub trait PluginApiBridge: Send + Sync {
-    fn dispatch_rpc(
-        &self,
-        plugin_id: &str,
-        method: &str,
-        params: Value,
-    ) -> Result<Value, PluginRpcError>;
-
     fn notify_panel_ready(&self, _plugin_id: &str, _panel_id: &str) {}
 
     fn notify_panel_closed(&self, _plugin_id: &str, _panel_id: &str) {}
+
+    fn log_panel_failure(&self, _plugin_id: &str, _panel_title: &str, _reason: &str) {}
 
     fn log_panel_warning(&self, _plugin_id: &str, _panel_title: &str, _message: &str) {}
 }
@@ -146,7 +161,7 @@ mod tests {
 
         let denied = check_rpc_grant(&grants, "vcs.refs", &json!({})).unwrap_err();
         assert_eq!(denied.code, -32001);
-        assert_eq!(denied.kind, "permission_denied");
+        assert_eq!(denied.kind, "not_granted");
 
         grants.allow(GrantScope::VcsRead);
         assert!(check_rpc_grant(&grants, "vcs.refs", &json!({})).is_ok());

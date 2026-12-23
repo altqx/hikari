@@ -375,6 +375,7 @@ fn plugin_dictionaries_come_after_the_folders() {
             language: "pl".into(),
             aff: plugin.join("pl.aff"),
             dic: plugin.join("pl.dic"),
+            changed: [None; 2],
         },
         PluginDictionary {
             plugin_id: "x".into(),
@@ -383,6 +384,7 @@ fn plugin_dictionaries_come_after_the_folders() {
             language: "en_US".into(),
             aff: plugin.join("en_US.aff"),
             dic: plugin.join("en_US.dic"),
+            changed: [None; 2],
         },
     ]);
     assert_eq!(f.checker.initialize("pl"), SpellStatus::Ready);

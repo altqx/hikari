@@ -41,7 +41,7 @@ impl HikariPlugin for KeyframeGeneratorPlugin {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let mut ops = Vec::new();
+        let mut edits = Vec::new();
         for line in &lines {
             let Some(line_id) = line.get("id").and_then(Value::as_u64) else {
                 continue;
@@ -51,18 +51,18 @@ impl HikariPlugin for KeyframeGeneratorPlugin {
             let new_start = snap_to_nearest(start, &keyframes, threshold);
             let new_end = snap_to_nearest(end, &keyframes, threshold);
             if (new_start != start || new_end != end) && new_end > new_start {
-                ops.push(json!({
-                    "op": "update",
+                edits.push(json!({
+                    "op": "set_line",
                     "line": line_id,
                     "fields": { "start": new_start, "end": new_end }
                 }));
             }
         }
-        let snapped = ops.len();
-        if !ops.is_empty() {
+        let snapped = edits.len();
+        if !edits.is_empty() {
             call(
                 "document.apply",
-                json!({ "revision": revision, "ops": ops }),
+                json!({ "revision": revision, "name": "Snap to keyframes", "edits": edits }),
             )
             .map_err(|e| e.message)?;
         }
