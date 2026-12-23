@@ -823,6 +823,8 @@ fn install_standard_globals(
         media_helper_path(),
         index_file.clone(),
     ));
+    let exact_decoders = Ffms2DecoderFactory::new(0, media_helper_path(), index_file.clone());
+    cx.set_global(api_host::ApiVideoDecoders(Arc::new(exact_decoders)));
     video_wiring::follow_hardware_setting(decoders.hardware_switch(), cx);
     window_media::install(cx);
     video_wiring::install_video_wiring(cx, decoders.clone(), subtitle_factory);
