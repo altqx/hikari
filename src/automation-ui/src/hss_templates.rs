@@ -327,6 +327,28 @@ impl HssTemplates {
                 changed.new.push(block);
             }
         }
+        let mut gone: BTreeMap<HssId, Vec<usize>> = BTreeMap::new();
+        for (id, row) in &self.rows {
+            if !row.included && document.line(*id).is_none() {
+                gone.entry(row.block.id.clone())
+                    .or_default()
+                    .push(row.index);
+            }
+        }
+        for (id, gone) in gone {
+            self.seen = None;
+            let mut rows = self.rows.values().filter(|row| row.block.id == id);
+            let Some(row) = rows.find(|row| !gone.contains(&row.index)) else {
+                changed.deleted.insert(id);
+                continue;
+            };
+            let edited = changed.edited.entry(id);
+            let edited = edited.or_insert_with(|| row.block.clone());
+            let mut index = 0..;
+            edited
+                .styles
+                .retain(|_| index.next().is_some_and(|index| !gone.contains(&index)));
+        }
         Ok(changed)
     }
 
@@ -339,6 +361,9 @@ impl HssTemplates {
         let revision = real.revision();
         let edit = move |document: &mut SubtitleDocument| {
             let edited = edit_hss(document, |hss| {
+                hss.blocks.retain(|block| {
+                    !matches!(block, HssBlock::Template(template) if changed.deleted.contains(&template.id))
+                });
                 for block in &mut hss.blocks {
                     if let HssBlock::Template(template) = block {
                         if let Some(edited) = changed.edited.get(&template.id) {
@@ -364,6 +389,7 @@ impl HssTemplates {
 struct Changed {
     edited: HashMap<HssId, TemplateBlock>,
     new: Vec<TemplateBlock>,
+    deleted: BTreeSet<HssId>,
     templater: Option<TemplaterKind>,
 }
 
@@ -396,6 +422,21 @@ mod tests {
             BTreeSet::from([line]),
             false,
             move |document: &mut SubtitleDocument| document.replace_line(SharedLine::new(changed)),
+        );
+        session.run(command).unwrap();
+    }
+
+    fn delete(templates: &mut HssTemplates, line: LineId) {
+        let session = &mut templates.session;
+        let command = Command::new(
+            b"Delete template".to_vec(),
+            session.revision(),
+            BTreeSet::from([line]),
+            false,
+            move |document: &mut SubtitleDocument| {
+                document.remove_lines_if(|l| l.id == line);
+                true
+            },
         );
         session.run(command).unwrap();
     }
@@ -444,6 +485,18 @@ mod tests {
         templates.follow(&real, Some(first));
         let typed = templates.session.document().line(first).unwrap();
         assert_eq!(typed.effect, b"template char  notext");
+
+        delete(&mut templates, first);
+        assert!(templates.write(&mut real));
+        assert!(written(&real).contains("templater: karaok\nstyle: English\nnotext\n"));
+        templates.follow(&real, None);
+        let last = templates
+            .line_of(&HssId::parse("t5k2m7qa").unwrap())
+            .unwrap();
+        delete(&mut templates, last);
+        assert!(templates.write(&mut real));
+        assert_eq!(written(&real).matches("[template").count(), 1);
+        assert!(real.undo() && real.undo());
 
         assert!(real.undo());
         assert_eq!(written(&real), FILE);
