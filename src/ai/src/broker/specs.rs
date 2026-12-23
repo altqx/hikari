@@ -4,7 +4,7 @@ use super::guards::{AcpChannel, AcpGuard, CodexGuard, validate_claude_arguments}
 use super::{AgentSpec, ChannelAddress, TokenFileLease};
 use crate::mcp_bridge::MCP_TOKEN_VARIABLE;
 use crate::providers::KeyStore;
-use crate::sandbox::{SandboxProfile, low_rights_helper_beside};
+use crate::sandbox::{SandboxLauncher, SandboxProfile, low_rights_helper_beside};
 use crate::signin::CodexLease;
 use std::collections::BTreeMap;
 use std::fs;
@@ -407,13 +407,19 @@ fn make_user_only_folder(folder: &Path) {
 
 /// Why agents that need HikariSub's private tools channel can't have one here; empty when they
 /// can. Claude Code doesn't need one.
-pub fn channel_problem(bridge: &Path) -> String {
+pub fn channel_problem(bridge: &Path, launcher: &dyn SandboxLauncher) -> String {
     match low_rights_helper_beside(bridge) {
         Some(helper) if !helper.is_file() => format!(
             "HikariSub's low-rights helper is missing ({})",
             native(&helper)
         ),
-        _ => ChannelAddress::unavailable().unwrap_or_default().to_owned(),
+        Some(_) => launcher
+            .open_pipe(&SandboxProfile {
+                low_rights_helper: low_rights_helper_beside(bridge),
+                ..SandboxProfile::default()
+            })
+            .map_or_else(|e| e.to_string(), |_| String::new()),
+        None => String::new(),
     }
 }
 
