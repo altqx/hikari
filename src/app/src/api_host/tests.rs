@@ -822,6 +822,7 @@ fn only_who_sees_a_macros_document_hears_that_it_ran(cx: &mut TestAppContext) {
             helper_path: "/nowhere/helper".into(),
             shipped_dir: "/nowhere".into(),
             user_dir: None,
+            behind_drive: None,
         };
         let runtime = cx.new(|cx| AutomationRuntime::new(config, None, cx));
         cx.set_global(AutomationRuntimeHandle(runtime.clone()));
