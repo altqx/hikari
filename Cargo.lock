@@ -5127,6 +5127,7 @@ dependencies = [
  "hikari-editor-core",
  "hikari-export",
  "hikari-grid-core",
+ "hikari-hss",
  "hikari-hss-session",
  "hikari-i18n",
  "hikari-line-measures",

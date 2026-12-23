@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use hikari_document::{Command, DocumentId, DocumentSession, SubtitleDocument};
 use hikari_seams::{CompiledRegex, RegexEngine};
-use hikari_subtitle::{Line, LineId, LineVisibility, Record, SectionKind, SharedLine};
+use hikari_subtitle::{Line, LineId, LineVisibility, LockReason, Record, SectionKind, SharedLine};
 
 use crate::case_fold::fold_char;
 use crate::raw_dialogue::{
@@ -271,6 +271,8 @@ pub enum FindLogKind {
     CannotKeepBytes,
     SavedAsUtf8,
     ReplaceHidden,
+    /// `first` is the file, `second` the Lines whose matches stay because its format locks them.
+    LinesLocked,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -345,6 +347,14 @@ pub trait FindReplaceHost {
 
     /// Whether `path` holds bytes that reading it as text and writing it back would change.
     fn rewriting_damages(&mut self, path: &[u8]) -> bool;
+
+    /// The Document a tab would show for `path`, a file whose text isn't its Lines' text.
+    fn read_native(&mut self, _path: &[u8]) -> Option<DocumentSession> {
+        None
+    }
+    fn write_native(&mut self, _path: &[u8], _document: &DocumentSession) -> bool {
+        false
+    }
 
     /// Opens `path` as a tab. Returning `Some(id)` completes synchronously; returning `None`
     /// leaves [`FindReplace::busy`] true until [`FindReplace::complete_open_file`] is called.
@@ -512,6 +522,8 @@ fn is_number_u16(s: &[u16]) -> bool {
     s.iter().all(|&c| (b'0' as u16..=b'9' as u16).contains(&c))
 }
 
+const NATIVE: &str = "hss";
+
 fn extension_lower(path: &[u8]) -> String {
     let s = String::from_utf8_lossy(path);
     let ext = match s.rfind('.') {
@@ -647,6 +659,7 @@ fn without_cr_u16(line: &[u16]) -> &[u16] {
 enum FileKind {
     Ass,
     Srt,
+    Native,
     Other,
     KeepsItsBytes,
 }
@@ -656,6 +669,7 @@ impl FileKind {
         match extension_lower(path).as_str() {
             "ass" => Self::Ass,
             "srt" => Self::Srt,
+            NATIVE => Self::Native,
             "txt" => Self::KeepsItsBytes,
             _ => Self::Other,
         }
@@ -3045,9 +3059,9 @@ impl FindReplace {
     fn find_replace_in_files(&mut self, host: &mut dyn FindReplaceHost, find: bool) {
         let window = self.window.clone();
         let filters = if window.field != FindField::Text {
-            b"*.ass".to_vec()
+            b"*.ass;*.hss".to_vec()
         } else if window.filters.is_empty() {
-            b"*.ass;*.srt;*.sub;*.txt;*.mpl2".to_vec()
+            b"*.ass;*.hss;*.srt;*.sub;*.txt;*.mpl2".to_vec()
         } else {
             window.filters.clone()
         };
@@ -3076,7 +3090,7 @@ impl FindReplace {
         paths.retain(|p| {
             matches!(
                 extension_lower(p).as_str(),
-                "ass" | "srt" | "sub" | "txt" | "mpl2"
+                "ass" | NATIVE | "srt" | "sub" | "txt" | "mpl2"
             )
         });
         if paths.is_empty() {
@@ -3123,6 +3137,14 @@ impl FindReplace {
         find: bool,
     ) -> usize {
         let kind = FileKind::of(path);
+        if kind == FileKind::Native {
+            return if find {
+                self.find_in_native(host, path);
+                0
+            } else {
+                self.replace_in_native(host, path)
+            };
+        }
         let Some(mut subs_text) = host.read_file(path) else {
             if !find {
                 safe_to_rewrite(host, path);
@@ -3236,6 +3258,109 @@ impl FindReplace {
             }
         }
         file_replacements
+    }
+
+    /// Included Lines are left to the search of their own file.
+    fn find_in_native(&mut self, host: &mut dyn FindReplaceHost, path: &[u8]) {
+        let Some(session) = host.read_native(path) else {
+            return;
+        };
+        let tl = translation_mode(&session);
+        let mut is_first = true;
+        for (row, line) in session.document().lines().enumerate() {
+            let included = session.line_lock(line.id) == Some(LockReason::Included);
+            if included || (self.skip_comments && line.comment) {
+                continue;
+            }
+            let text = self.element(line, tl);
+            let shown = to_u16(&line.text);
+            self.find_in_line(host, &text, &shown, None, &mut is_first, row, row, path, tl);
+        }
+    }
+
+    fn replace_in_native(&self, host: &mut dyn FindReplaceHost, path: &[u8]) -> usize {
+        let Some(session) = host.read_native(path) else {
+            return 0;
+        };
+        let tl = translation_mode(&session);
+        let mut edit = NativeEdit::default();
+        for (row, line) in session.document().lines().enumerate() {
+            let lock = session.line_lock(line.id);
+            if lock == Some(LockReason::Included) || (self.skip_comments && line.comment) {
+                continue;
+            }
+            let mut text = self.element(line, tl);
+            let count = self.replace_in_line(host, &mut text);
+            if count == 0 {
+                continue;
+            }
+            if lock.is_some() {
+                edit.locked.push(row + 1);
+                continue;
+            }
+            let mut updated = Line::clone(line);
+            set_element(&mut updated, self.field, &text, tl);
+            edit.lines.push(updated);
+            edit.count += count;
+        }
+        edit.write(host, path, session)
+    }
+
+    fn replace_checked_in_native(
+        &self,
+        host: &mut dyn FindReplaceHost,
+        path: &[u8],
+        results: &[FindResult],
+    ) -> usize {
+        let Some(session) = host.read_native(path) else {
+            return 0;
+        };
+        let mut edit = NativeEdit::default();
+        let mut found = results.chunk_by(|a, b| a.key_line == b.key_line).peekable();
+        for (row, line) in session.document().lines().enumerate() {
+            let Some(found) = found.next_if(|found| found[0].key_line == row) else {
+                if found.peek().is_none() {
+                    break;
+                }
+                continue;
+            };
+            if session.line_lock(line.id).is_some() {
+                edit.locked.push(found[0].id_line);
+                continue;
+            }
+            let mut updated = Line::clone(line);
+            let mut count = 0;
+            for part in found.chunk_by(|a, b| a.translation == b.translation) {
+                let field = if part[0].translation {
+                    &mut updated.translation
+                } else {
+                    &mut updated.text
+                };
+                let mut text = to_u16(field);
+                if text != part[0].text {
+                    let id = part[0].id_line.to_string();
+                    host.log_line(FindLog {
+                        kind: FindLogKind::LineEdited,
+                        text: format!("Line {id} cannot be replaced,\nbecause it was edited.")
+                            .into_bytes(),
+                        first: id.into_bytes(),
+                        second: Vec::new(),
+                    });
+                    continue;
+                }
+                let mut diff = 0;
+                for r in part {
+                    count +=
+                        self.replace_checked_line(host, &mut text, r.start, r.length, &mut diff);
+                }
+                *field = to_u8(&text);
+            }
+            if count > 0 {
+                edit.lines.push(updated);
+                edit.count += count;
+            }
+        }
+        edit.write(host, path, session)
     }
 
     pub fn check_all(&mut self, check: bool) {
@@ -3368,6 +3493,9 @@ impl FindReplace {
         }
         let path = results[0].path.clone();
         let kind = FileKind::of(&path);
+        if kind == FileKind::Native {
+            return self.replace_checked_in_native(host, &path, results);
+        }
         let Some(mut subs_text) = host.read_file(&path) else {
             safe_to_rewrite(host, &path);
             return 0;
@@ -3653,6 +3781,58 @@ impl FindReplace {
             }
         }
         host.finished();
+    }
+}
+
+/// The Lines a replacement changes in one file, and the numbers of those it may not.
+#[derive(Default)]
+struct NativeEdit {
+    lines: Vec<Line>,
+    count: usize,
+    locked: Vec<usize>,
+}
+
+impl NativeEdit {
+    fn write(
+        self,
+        host: &mut dyn FindReplaceHost,
+        path: &[u8],
+        mut session: DocumentSession,
+    ) -> usize {
+        if !self.locked.is_empty() {
+            let rows: Vec<String> = self.locked.iter().map(ToString::to_string).collect();
+            host.log_line(FindLog {
+                kind: FindLogKind::LinesLocked,
+                text: [b"Locked lines stay in ", path].concat(),
+                first: path.to_vec(),
+                second: rows.join(", ").into_bytes(),
+            });
+        }
+        if self.lines.is_empty() {
+            return 0;
+        }
+        let lines = self.lines;
+        let command = Command::new(
+            b"Replace all".to_vec(),
+            session.revision(),
+            BTreeSet::new(),
+            false,
+            move |doc| {
+                let mut lines = lines.into_iter();
+                lines.all(|line| doc.replace_line(SharedLine::new(line)))
+            },
+        );
+        if session.run(command).is_err() {
+            return 0;
+        }
+        if !backed_up(host, path) {
+            return 0;
+        }
+        if host.write_native(path, &session) {
+            return self.count;
+        }
+        log_file(host, FindLogKind::CannotWrite, "Cannot write ", path);
+        0
     }
 }
 
