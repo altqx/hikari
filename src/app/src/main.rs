@@ -59,6 +59,7 @@ mod source_control;
 mod system_appearance;
 mod tab_media;
 mod tab_menu;
+mod tab_moves;
 mod translation_question;
 mod typeset_wiring;
 mod update_transport;

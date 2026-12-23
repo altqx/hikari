@@ -609,6 +609,34 @@ fn target_at(
         return inside.then_some(source);
     }
     let ours = host.read(cx).windows_from_front(cx);
+    frontmost_at(at, dragged, ours, window, cx)
+}
+
+/// The app's window in front at `position` of `window`, and that place in it.
+pub fn window_under(
+    position: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<(AnyWindowHandle, Point<Pixels>)> {
+    let at = ScreenPoint::of(position, window);
+    let over = frontmost_at(at, None, cx.windows(), window, cx)?;
+    if over == window.window_handle() {
+        return Some((over, position));
+    }
+    let inside = |window: &mut Window| at.logical(window) - window.bounds().origin;
+    let position = over.update(cx, |_, window, _| inside(window)).ok()?;
+    Some((over, position))
+}
+
+/// The one of `ours` in front at a point of the screen, leaving out `except`.
+fn frontmost_at(
+    at: ScreenPoint,
+    except: Option<AnyWindowHandle>,
+    ours: Vec<AnyWindowHandle>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyWindowHandle> {
+    let source = window.window_handle();
     if let Some(finder) = cx.try_global::<FrontWindow>().map(|finder| finder.0) {
         let mut native = |handle: &AnyWindowHandle| {
             if handle.window_id() == source.window_id() {
@@ -617,7 +645,7 @@ fn target_at(
                 handle.update(cx, |_, window, _| native_id(window)).ok()?
             }
         };
-        let except = dragged.as_ref().and_then(&mut native);
+        let except = except.as_ref().and_then(&mut native);
         let front = finder(at.x as i32, at.y as i32, except)?;
         return ours.into_iter().find(|own| native(own) == Some(front));
     }
@@ -627,13 +655,13 @@ fn target_at(
         .unwrap_or_else(|| ours.clone());
     front
         .into_iter()
-        .filter(|w| Some(w.window_id()) != dragged.map(|w| w.window_id()))
+        .filter(|w| Some(w.window_id()) != except.map(|w| w.window_id()))
         .find(|w| {
             if w.window_id() == source.window_id() {
                 at.is_on(window)
             } else {
                 w.update(cx, |_, window, _| at.is_on(window))
-                    .unwrap_or(false)
+                    .unwrap_or_default()
             }
         })
         .filter(|w| ours.iter().any(|own| own.window_id() == w.window_id()))

@@ -3,11 +3,11 @@ use std::rc::Rc;
 
 use gpui::{
     AnyWindowHandle, App, AppContext, BorrowAppContext, Bounds, DisplayEvent, DisplayId, Entity,
-    Global, Pixels, PlatformDisplay, QuitMode, Size, Task, TitlebarOptions, Window, WindowBounds,
-    WindowHandle, WindowId, WindowOptions, point, px, size,
+    Global, Pixels, PlatformDisplay, Point, QuitMode, Size, Task, TitlebarOptions, Window,
+    WindowBounds, WindowHandle, WindowId, WindowOptions, point, px, size,
 };
 use hikari_a11y::AnnouncementHostHandle;
-use hikari_dock::{ScreenRect, mostly_on_screens, whole_on_screens};
+use hikari_dock::{ScreenRect, mostly_on_screens, whole_on_screen_at, whole_on_screens};
 use hikari_panel_video::{DockVideoResizeSink, install_video_resize_sink};
 use hikari_shell::window_frame::{FrameMode, frame_mode, granted_frame};
 use hikari_shell::{
@@ -155,9 +155,9 @@ fn expected_margins(frame: FrameMode) -> Margins {
 /// Where a window with no saved place opens: Qt's `QPlatformWindow::initialGeometry` centres it if
 /// it is under 8/9 of the screen and puts it in the top left corner otherwise. Here it also shrinks
 /// to a screen it is too big for.
-fn first_rect(screen: ScreenRect, margins: Margins) -> ScreenRect {
+fn first_rect(screen: ScreenRect, wanted: Size<Pixels>, margins: Margins) -> ScreenRect {
     let room = shrunk(screen, margins);
-    let wanted = screen_rect(Bounds::new(point(px(0.0), px(0.0)), DEFAULT_SIZE));
+    let wanted = screen_rect(Bounds::new(point(px(0.0), px(0.0)), wanted));
     let (width, height) = (wanted.width.min(room.width), wanted.height.min(room.height));
     let centred = width < screen.width * 8 / 9 && height < screen.height * 8 / 9;
     if centred {
@@ -193,7 +193,7 @@ fn title_row_in_reach(window: ScreenRect, screens: &[ScreenRect]) -> bool {
 }
 
 /// gpui may not name its backend before it connects, so this then picks it as gpui does.
-fn is_wayland(cx: &App) -> bool {
+pub(crate) fn is_wayland(cx: &App) -> bool {
     match cx.compositor_name() {
         "Wayland" => true,
         "X11" => false,
@@ -219,7 +219,7 @@ fn screens(cx: &App) -> Vec<ScreenRect> {
         .collect()
 }
 
-fn window_bounds_for(place: &WindowPlace, cx: &App) -> WindowBounds {
+fn window_bounds_for(place: &WindowPlace, unplaced: Size<Pixels>, cx: &App) -> WindowBounds {
     let wayland = is_wayland(cx);
     let screens = screens(cx);
     let under_mouse = cx
@@ -232,10 +232,12 @@ fn window_bounds_for(place: &WindowPlace, cx: &App) -> WindowBounds {
             Bounds::centered(None, pixel_bounds(rect).size.max(&MIN_SIZE), cx)
         }
         (Some(rect), _) => pixel_bounds(rect),
-        (None, Some(screen)) if !wayland => {
-            pixel_bounds(first_rect(screen, expected_margins(frame_mode(cx))))
-        }
-        (None, _) => Bounds::centered(None, DEFAULT_SIZE, cx),
+        (None, Some(screen)) if !wayland => pixel_bounds(first_rect(
+            screen,
+            unplaced,
+            expected_margins(frame_mode(cx)),
+        )),
+        (None, _) => Bounds::centered(None, unplaced, cx),
     };
     if place.maximized {
         WindowBounds::Maximized(normal)
@@ -602,13 +604,15 @@ pub(crate) fn last_used(cx: &App) -> Option<AnyWindowHandle> {
         .and_then(ShellWindows::active_handle)
 }
 
-/// Opens a full shell window at `place` and tracks it; `build` creates its root view.
+/// Opens a full shell window at `place`, or at the size `unplaced` where the system puts it, and
+/// tracks it; `build` creates its root view.
 fn open_at(
     place: WindowPlace,
+    unplaced: Size<Pixels>,
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<ShellWindow> + 'static,
 ) -> Task<gpui::Result<WindowHandle<ShellWindow>>> {
-    let mut options = shell_window_options(window_bounds_for(&place, cx), cx);
+    let mut options = shell_window_options(window_bounds_for(&place, unplaced, cx), cx);
     // X11 window managers place a window Qt gives no position; on Windows Qt picks the position.
     options.platform_placement = place.geometry.is_none() && !cfg!(windows);
     cx.open_window(options, move |window: &mut Window, cx: &mut App| {
@@ -748,7 +752,12 @@ pub(crate) fn open(
     build: impl FnOnce(&mut Window, &mut App) -> Entity<ShellWindow> + 'static,
 ) -> Task<gpui::Result<WindowHandle<ShellWindow>>> {
     install(cx);
-    open_at(bounds.map(place_of).unwrap_or_default(), cx, build)
+    open_at(
+        bounds.map(place_of).unwrap_or_default(),
+        DEFAULT_SIZE,
+        cx,
+        build,
+    )
 }
 
 /// Opens another full shell window at a saved place, as a restored session does.
@@ -757,14 +766,48 @@ pub(crate) fn open_placed(
     cx: &mut App,
 ) -> Task<gpui::Result<WindowHandle<ShellWindow>>> {
     install(cx);
-    open_at(place, cx, |window, cx| {
+    open_at(place, DEFAULT_SIZE, cx, |window, cx| {
+        cx.new(|cx| ShellWindow::new(window, cx))
+    })
+}
+
+/// Opens another shell window of `size`, with the first tab under `pointer` on the screen if given.
+pub(crate) fn open_sized(
+    size: Size<Pixels>,
+    pointer: Option<Point<Pixels>>,
+    cx: &mut App,
+) -> Task<gpui::Result<WindowHandle<ShellWindow>>> {
+    const TAB_HELD_AT: Point<Pixels> = Point {
+        x: px(60.0),
+        y: px(16.0),
+    };
+    install(cx);
+    let geometry = pointer.filter(|_| !is_wayland(cx)).map(|pointer| {
+        let margins = expected_margins(frame_mode(cx));
+        let frame = grown(
+            screen_rect(Bounds::new(pointer - TAB_HELD_AT, size)),
+            margins,
+        );
+        let at = screen_rect(Bounds::new(pointer, Size::default()));
+        let screens = screens(cx);
+        let fallback = screens.first().copied().unwrap_or(frame);
+        shrunk(
+            whole_on_screen_at(frame, (at.x, at.y), &screens, fallback),
+            margins,
+        )
+    });
+    let place = WindowPlace {
+        geometry,
+        maximized: false,
+    };
+    open_at(place, size, cx, |window, cx| {
         cx.new(|cx| ShellWindow::new(window, cx))
     })
 }
 
 /// Opens another shell window that takes `request`.
 pub(crate) fn open_for(request: ForwardedRequest, cx: &mut App) {
-    open_at(WindowPlace::default(), cx, |window, cx| {
+    open_at(WindowPlace::default(), DEFAULT_SIZE, cx, |window, cx| {
         cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| queue.take_request(request));
         cx.new(|cx| ShellWindow::new(window, cx))
     })
@@ -970,7 +1013,7 @@ pub(crate) mod tests {
             ),
         ] {
             assert_eq!(
-                first_rect(screen, expected_margins(frame)),
+                first_rect(screen, DEFAULT_SIZE, expected_margins(frame)),
                 opens,
                 "{screen:?} {frame:?}"
             );

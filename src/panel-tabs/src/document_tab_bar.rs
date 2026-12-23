@@ -5,7 +5,7 @@ use gpui::{
     App, AppContext as _, Bounds, ClickEvent, Context, DragMoveEvent, Empty, EventEmitter,
     FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, point,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, point,
     prelude::FluentBuilder as _, px,
 };
 use hikari_document::DocumentId;
@@ -48,6 +48,11 @@ const NEW_TAB_GAP: f32 = 4.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DocumentTabBarEvent {
     CloseRequested(TabId),
+    /// A tab dragged off the strip was let go at `position` of the window, which may lie outside it.
+    DroppedOutside {
+        tab: TabId,
+        position: Point<Pixels>,
+    },
     MenuRequested {
         tab: Option<TabId>,
         first_visible: Option<TabId>,
@@ -56,6 +61,9 @@ pub enum DocumentTabBarEvent {
 }
 
 struct DraggedTab(TabId);
+
+/// Qt's `startDragDistance`: how far off the strip a dragged tab has left it.
+const LEAVES_STRIP_AFTER: Pixels = px(10.0);
 
 /// Where the tab at `from` belongs with the pointer `x` from the row's start. It passes a
 /// neighbour only once it would end up under the pointer, so tabs of unlike widths don't flicker.
@@ -79,12 +87,24 @@ fn dragged_place(widths: &[f32], from: usize, x: f32) -> usize {
     place
 }
 
+/// Where a tab from another window goes when it is dropped `x` from the row's start.
+fn dropped_place(widths: &[f32], x: f32) -> usize {
+    let mut start = 0.0;
+    let passed = widths.iter().take_while(|&&width| {
+        let middle = start + width / 2.0;
+        start += width;
+        x >= middle
+    });
+    passed.count()
+}
+
 /// Qt's `DocumentTabBar`: the open tabs in the title row, with the current tab's accent line,
 /// modified mark, AI-review badge, close button and the new-tab button. Hidden while Home shows.
 pub struct DocumentTabBar {
     window: WindowId,
     scroll: ScrollHandle,
     drawn: Vec<TabId>,
+    dragged: Option<(TabId, WeakEntity<Empty>)>,
     shown_tab: Option<TabId>,
     focus: HashMap<TabId, FocusHandle>,
     reviews: HashMap<DocumentId, TabReview>,
@@ -123,6 +143,7 @@ impl DocumentTabBar {
             window,
             scroll: ScrollHandle::new(),
             drawn: Vec::new(),
+            dragged: None,
             shown_tab: None,
             focus: HashMap::new(),
             reviews: HashMap::new(),
@@ -270,6 +291,26 @@ impl DocumentTabBar {
                 }
             });
         }
+    }
+
+    fn drag_released(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some((tab, drag)) = self.dragged.take() else {
+            return;
+        };
+        let strip = self.scroll.bounds().dilate(LEAVES_STRIP_AFTER);
+        if drag.upgrade().is_some() && !strip.contains(&position) {
+            cx.emit(DocumentTabBarEvent::DroppedOutside { tab, position });
+        }
+    }
+
+    /// The place a tab dropped at `at` in the window takes, or `None` off the strip.
+    pub fn drop_index(&self, at: Point<Pixels>, cx: &App) -> Option<usize> {
+        if !self.scroll.bounds().contains(&at) {
+            return None;
+        }
+        let rtl = cx.global::<I18nHandle>().0.read(cx).right_to_left();
+        let (widths, x) = self.drawn_row(at.x, rtl).unwrap_or_default();
+        Some(dropped_place(&widths, x))
     }
 
     fn request_menu(&self, tab: Option<TabId>, position: Point<Pixels>, cx: &mut Context<Self>) {
@@ -569,9 +610,15 @@ impl DocumentTabBar {
                     Self::select(id, cx);
                 }
             }))
-            .on_drag(DraggedTab(id), |&DraggedTab(id), _, _, cx| {
-                Self::select(id, cx);
-                cx.new(|_| Empty)
+            .on_drag(DraggedTab(id), {
+                let bar = cx.weak_entity();
+                move |&DraggedTab(id), _, _, cx| {
+                    Self::select(id, cx);
+                    let drag = cx.new(|_| Empty);
+                    let dragged = Some((id, drag.downgrade()));
+                    bar.update(cx, |bar, _| bar.dragged = dragged).ok();
+                    drag
+                }
             })
             .on_mouse_down(
                 MouseButton::Right,
@@ -603,7 +650,10 @@ impl Render for DocumentTabBar {
         self.sync_focus(&tabs, window, cx);
         self.drawn = tabs.iter().map(|tab| tab.id).collect();
         if tabs.is_empty() {
-            return div().id("document-tab-bar").size_full();
+            return div()
+                .id("document-tab-bar")
+                .size_full()
+                .track_scroll(&self.scroll);
         }
         let list_label = cx
             .global::<I18nHandle>()
@@ -662,6 +712,12 @@ impl Render for DocumentTabBar {
                     this.request_menu(None, event.position, cx);
                 }),
             )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                    this.drag_released(event.position, cx);
+                }),
+            )
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {
                     this.drag_over(event, cx);
@@ -689,6 +745,8 @@ mod tests {
                 assert_eq!(dragged_place(&moved, place, x), place, "from {from} at {x}");
             }
         }
+        let dropped = [-5.0, 49.0, 50.0, 1000.0].map(|x| dropped_place(&widths, x));
+        assert_eq!(dropped, [0, 0, 1, widths.len()]);
         assert_eq!(dragged_place(&widths, 0, 199.0), 0);
         assert_eq!(dragged_place(&widths, 0, 200.0), 1);
         assert_eq!(dragged_place(&widths, 0, 430.0), 3);
