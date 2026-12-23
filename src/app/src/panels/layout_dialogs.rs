@@ -16,13 +16,13 @@ use hikari_settings::{
     other_tier, remember_save_tier, remembered_save_tier,
 };
 use hikari_shell::controls::{
-    BODY_TEXT, Button, ComboBox, ControlColours, SpinBox, TextField as ShellTextField, TierChip,
-    TierSaveMenu, TierTransfer, ToolButton, rgba, tier_transfer_menu,
+    Button, ComboBox, ControlColours, SpinBox, TextField as ShellTextField, TierChip, TierSaveMenu,
+    TierTransfer, ToolButton, body_text, rgba, tier_transfer_menu,
 };
 use hikari_shell::{
     ClashAction, ClashReviewSpec, ClashRow, DialogButton, DialogButtonLook, DialogButtonRole,
     DialogSpec, I18nEntity, SettingsHandle, ShowFocusedContextMenu, dialog_host_for,
-    open_clash_review, show_context_menu, show_dialog,
+    dialog_text_size, open_clash_review, show_context_menu, show_dialog,
 };
 use hikari_theme::{HikariTheme, IconBridge};
 
@@ -139,7 +139,7 @@ fn format_arg1(i18n: &I18nEntity, key: &str, arg1: impl Into<String>) -> String 
     i18n.runtime().format(key, &args)
 }
 
-fn label_width(text: &str, weight: FontWeight, window: &Window) -> f32 {
+fn label_width(text: &str, weight: FontWeight, window: &Window, cx: &App) -> f32 {
     if text.is_empty() {
         return 0.0;
     }
@@ -152,7 +152,7 @@ fn label_width(text: &str, weight: FontWeight, window: &Window) -> f32 {
     };
     let line = window.text_system().shape_line(
         SharedString::from(text.to_owned()),
-        px(BODY_TEXT),
+        body_text(cx),
         &[run],
         None,
     );
@@ -170,11 +170,13 @@ pub(crate) fn open_save_layout(window: &mut Window, cx: &mut App) {
             &i18n_read.get("workspace-save"),
             FontWeight::SEMIBOLD,
             window,
+            cx,
         );
         let replace_w = label_width(
             &i18n_read.get("workspace-replace"),
             FontWeight::SEMIBOLD,
             window,
+            cx,
         );
         (save_w.max(replace_w) + BUTTON_HORIZONTAL_CHROME).max(BUTTON_DEFAULT_MIN_WIDTH)
     };
@@ -908,7 +910,7 @@ impl Render for ManageLayoutsBody {
                         .pl(px(8.0))
                         .pt(px(6.0))
                         .pb(px(2.0))
-                        .text_size(px(11.0))
+                        .text_size(dialog_text_size(11.0, cx))
                         .text_color(rgba(c.muted))
                         .child(header),
                 );
@@ -1016,7 +1018,7 @@ impl Render for ManageLayoutsBody {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(12.0))
+                            .text_size(dialog_text_size(12.0, cx))
                             .text_color(rgba(c.muted))
                             .child(note),
                     );

@@ -10,7 +10,8 @@ use hikari_helper_framing::{Decoder, Header, encode, kind};
 use hikari_plugin_protocol::manifest::TrustTier;
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{
-    HostReply, HostRequest, ServiceCall, ServiceReply, encode_request_frame,
+    HostReply, HostRequest, MAX_PLUGIN_MEMORY_BYTES, ServiceCall, ServiceReply,
+    encode_request_frame,
 };
 use hikari_seams::{ProcessHandle, ProcessStart, SandboxLauncher, StartedProcess};
 use serde_json::{Value, json};
@@ -24,7 +25,6 @@ pub const PROVIDER_WAIT: Duration = Duration::from_secs(1);
 const MAX_QUEUED: usize = 64;
 const MIN_REPEAT: Duration = Duration::from_millis(100);
 const MAX_DIAGNOSTICS: usize = 8 * 1024;
-const PLUGIN_MEMORY_CAP_BYTES: usize = 64 * 1024 * 1024;
 
 /// How to start one plugin's host. A changed config means a new process.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,7 +52,7 @@ impl HostLaunchConfig {
             locale: locale.to_owned(),
             tier: self.tier,
             settings_json: settings_json.to_owned(),
-            memory_cap_bytes: PLUGIN_MEMORY_CAP_BYTES,
+            memory_cap_bytes: MAX_PLUGIN_MEMORY_BYTES,
             background: self.background,
         }
     }
@@ -1062,12 +1062,14 @@ impl PluginProcess {
         self.end_job();
         self.notices.push_back(Notice::UnitEnded);
         self.notices.push_back(Notice::WorkChanged);
+        let broken_off = reply.broken_off;
         let result = match reply {
             HostReply {
                 ok: true, result, ..
             } => Ok(result.unwrap_or(Value::Null)),
             HostReply { error, .. } => Err(error.unwrap_or_default()),
         };
+        let why = result.as_ref().err().cloned().unwrap_or_default();
         match running.unit {
             Unit::Load => match result {
                 Ok(_) => {
@@ -1092,7 +1094,11 @@ impl PluginProcess {
                 self.notices.push_back(Notice::Answered { ticket, result });
             }
         }
-        self.next(now);
+        if broken_off {
+            self.stopped(StopReason::Crashed, why);
+        } else {
+            self.next(now);
+        }
     }
 
     fn next_program_event(&mut self) -> Option<Unit> {
@@ -1458,6 +1464,24 @@ mod tests {
         let before = b.host.sent.lock().unwrap().len();
         b.process.answer(stale, &ServiceReply::done(), b.now);
         assert_eq!(b.host.sent.lock().unwrap().len(), before);
+    }
+
+    #[test]
+    fn a_call_that_breaks_the_code_off_stops_the_plugin_and_the_next_command_starts_it() {
+        let mut b = Bench::started(false);
+        b.process.run("bad", json!({}), "menu", b.now).unwrap();
+        b.finish(HostReply::broken_off("boom"));
+        assert_eq!(
+            b.notices().last(),
+            Some(&Notice::Stopped {
+                reason: StopReason::Crashed,
+                diagnostics: "boom".to_owned(),
+            })
+        );
+        b.process.run("next", json!({}), "menu", b.now).unwrap();
+        b.finish(HostReply::ok(json!({})));
+        assert_eq!(b.sent().1["id"], "next");
+        assert_eq!(b.sent().0.session, 2);
     }
 
     #[test]

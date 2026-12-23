@@ -40,6 +40,11 @@ pub fn notify_error(toast: bool, text: &str) {
     raw_notify::notify(LogLevel::Error, toast, text);
 }
 
+#[doc(hidden)]
+pub fn log_panics() {
+    std::panic::set_hook(Box::new(|panic| notify_error(false, &panic.to_string())));
+}
+
 /// High-level trait implemented by HikariSub WebAssembly plugins.
 pub trait HikariPlugin {
     fn init(_ctx: InitContext) -> Result<Vec<String>, String> {
@@ -82,6 +87,7 @@ macro_rules! export_plugin {
 
         impl $crate::Guest for __HikariWitGuest {
             fn init(ctx: $crate::InitContext) -> Result<Vec<String>, String> {
+                $crate::log_panics();
                 <$plugin_ty as $crate::HikariPlugin>::init(ctx)
             }
 

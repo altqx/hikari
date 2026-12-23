@@ -9,6 +9,7 @@ use std::time::Duration;
 use hikari_i18n::I18n;
 use hikari_plugin_protocol::manifest::{MANIFEST_NAME, Manifest, parse_manifest};
 use hikari_plugin_protocol::rpc::PluginRpcError;
+use hikari_plugin_protocol::wire::MAX_PLUGIN_MEMORY_BYTES;
 use hikari_plugin_runtime::permission_text::permission_lines;
 use hikari_plugin_runtime::programs::PluginPrograms;
 use serde_json::{Map, Value, json};
@@ -18,7 +19,7 @@ use crate::callbacks::ServiceCallbacks;
 use crate::i18n::PluginCatalog;
 use crate::ipc::to_wit_tier;
 use crate::test_host::{News, TestHost};
-use crate::{DEFAULT_MEMORY_CAP_BYTES, HostError, PluginInstance, PluginPermissions, SharedEngine};
+use crate::{HostError, PluginInstance, PluginPermissions, SharedEngine};
 
 const API_VERSION: i64 = 1;
 /// More than this after one step is a plugin that keeps waking itself.
@@ -152,7 +153,7 @@ impl WasmPlugin {
         };
         let mut instance = self.engine.instantiate(
             &self.component,
-            DEFAULT_MEMORY_CAP_BYTES,
+            MAX_PLUGIN_MEMORY_BYTES,
             self.catalog.clone(),
             permissions,
             Box::new(ServiceCallbacks(Arc::clone(&self.host))),

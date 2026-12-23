@@ -19,7 +19,7 @@ use hikari_settings_import::{
 use hikari_shell::controls::{CheckBox, LinkButton, Segment, SegmentedButtons, TextField};
 use hikari_shell::{
     LayoutDirection, LocaleDirectionExt as _, SettingsHandle, active_theme, colour_to_rgba,
-    type_role_size,
+    dialog_text_size,
 };
 use hikari_theme::UiFont;
 
@@ -543,7 +543,7 @@ impl ImportReview {
                                     .bg(colour_to_rgba(roles.panel()))
                                     .border_1()
                                     .border_color(colour_to_rgba(chip_border))
-                                    .text_size(type_role_size(11.0, cx))
+                                    .text_size(dialog_text_size(11.0, cx))
                                     .text_color(colour_to_rgba(chip_ink))
                                     .when(row.selectable, |d| d.font_weight(FontWeight::SEMIBOLD))
                                     .child(status_of(&row, cx)),

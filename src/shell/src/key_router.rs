@@ -20,7 +20,7 @@ pub const NODE_GRAPH_KEY_CONTEXT: &str = "HikariNodeGraph";
 pub const TEXT_INPUT_KEY_CONTEXT: &str = "TextInput";
 /// The key context `gpui-component` gives its text inputs.
 const COMPONENT_INPUT_KEY_CONTEXT: &str = "Input";
-/// Added to the key context of an element while it records keys. While it has focus, shortcuts,
+/// Added to the key context of an element that takes every key. While it has focus, shortcuts,
 /// F6 panel cycling and the menu bar's keys stand aside.
 pub const RECORDS_KEYS_CONTEXT: &str = "HikariRecordsKeys";
 
