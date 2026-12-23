@@ -540,6 +540,7 @@ impl NodeSourcesView {
         let typesetting = c.typesetting();
         let has_lua = c.has_lua();
         let has_problems = !c.problems().is_empty();
+        let awaited = c.preview_awaited();
         let editable = c.editable();
         let chosen_count = c.chosen_count();
         let not_found = c.chosen_not_found();
@@ -642,6 +643,8 @@ impl NodeSourcesView {
                 tr(cx, "node-effects-nothing-runs-until-you-trust")
             } else if has_problems {
                 tr(cx, "node-effects-no-preview-the-graph-has")
+            } else if awaited {
+                String::new()
             } else {
                 tr_args(
                     cx,
