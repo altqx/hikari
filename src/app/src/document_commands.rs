@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use crate::automation_plugins::formats::{FileBytes, bytes_to_save, format_to_save};
 use crate::background_save::{
-    Content, SaveLimits, StartedSave, moving_to, target_of, write_in_background,
+    Content, SaveLimits, StartedSave, limits_of_move, moving_to, target_of, write_in_background,
 };
 use crate::lifecycle::hss::settle_new_format;
 use crate::lifecycle::{tab_title, tr, tr_args};
@@ -300,6 +300,10 @@ pub(crate) fn save_within(
     done: Saved,
     cx: &mut App,
 ) {
+    let limits = match save_as {
+        Some(_) => limits,
+        None => limits_of_move(id, cx).unwrap_or(limits),
+    };
     let save_as = save_as.or_else(|| moving_to(id, cx));
     let format = destination_of(id, save_as.as_deref(), cx)
         .and_then(|path| format_to_save(id, &path, save_as.is_some(), cx));

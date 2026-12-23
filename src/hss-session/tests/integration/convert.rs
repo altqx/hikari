@@ -141,9 +141,6 @@ fontname: cut.ttf
             NotCarried::File {
                 name: "cut.ttf".to_owned()
             },
-            NotCarried::LocalPath {
-                path: "/opt/all.lua".to_owned()
-            },
             record("; before"),
             record("; signs by Mika"),
             record("Stile: Sign"),
@@ -160,7 +157,11 @@ fontname: cut.ttf
     assert_eq!(conversion.scripts, ["lib/shake.lua"]);
     assert_eq!((conversion.notes, conversion.groups), (1, 0));
 
-    let text = String::from_utf8(saved(&document)).unwrap();
+    let save = HssBinding::of(&document).unwrap().encode(&document);
+    let save = save.unwrap();
+    let left_out = save.local_paths.iter().map(|local| &*local.path);
+    assert_eq!(left_out.collect::<Vec<_>>(), ["/opt/all.lua"]);
+    let text = String::from_utf8(save.bytes).unwrap();
     for kept in [
         "font: 50 Georgia",
         "Check the joke",
@@ -227,7 +228,7 @@ fn a_hidden_style_changed_after_the_conversion_refuses_the_save() {
     let refused = HssBinding::of(&document).unwrap().encode(&document);
     assert_eq!(
         refused.unwrap_err(),
-        HssSaveRefusal::Unsupported(vec![UnsupportedEdit::StyleNotKept {
+        HssSaveRefusal::Unsupported(vec![UnsupportedEdit::StyleNamedTwice {
             name: "Sign".to_owned()
         }])
     );

@@ -183,6 +183,7 @@ fn problem_text(
         UnsupportedEdit::IncludedLinesMoved => tr(cx, "hss-lost-included-order"),
         UnsupportedEdit::IncludedStyleRemoved { name: n } => name("hss-lost-included-style", n),
         UnsupportedEdit::StyleNotKept { name: n } => name("hss-lost-style", n),
+        UnsupportedEdit::StyleNamedTwice { name: n } => name("hss-lost-twin-style", n),
         UnsupportedEdit::StyleOrderNotKept => tr(cx, "hss-lost-style-order"),
         UnsupportedEdit::ScriptInfoNotKept { key } | UnsupportedEdit::ProjectKeyNotKept { key } => {
             name("hss-lost-property", key)

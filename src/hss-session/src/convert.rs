@@ -28,10 +28,6 @@ pub enum NotCarried {
     File {
         name: String,
     },
-    /// An absolute path, which only this computer has.
-    LocalPath {
-        path: String,
-    },
     ProjectKey {
         key: String,
     },
@@ -153,9 +149,6 @@ fn not_carried(
     out.extend(converted.unreadable.iter().map(|file| NotCarried::File {
         name: text(&file.name),
     }));
-    let (_, local) = converted.media.clone().split_local();
-    let local = local.into_iter();
-    out.extend(local.map(|local| NotCarried::LocalPath { path: local.path }));
     for section in document.parts().sections.iter() {
         let strays = || {
             let records = section.records.iter();
@@ -201,7 +194,8 @@ fn not_carried(
 
 /// Makes the native source that turns the `.ass` Document at `file` into a `.hss`.
 ///
-/// A save then writes it, and refuses what a `.hss` can't hold unless [`Conversion::not_carried`] lists it.
+/// A save then writes it, and refuses what a `.hss` can't hold unless [`Conversion::not_carried`] lists it. The paths
+/// it leaves out are in [`HssSave::local_paths`](crate::HssSave::local_paths), as they depend on where it is saved.
 pub fn convert_to_hss(
     document: &SubtitleDocument,
     file: &Path,

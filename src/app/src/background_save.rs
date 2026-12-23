@@ -96,6 +96,22 @@ pub(crate) fn target_of(file: &Path, cx: &mut App) -> SaveTarget {
     }
 }
 
+/// As [`target_of`], but asks the drive again.
+pub(crate) fn target_of_now(file: &Path, cx: &mut App) -> SaveTarget {
+    let saves = cx.try_global::<Saves>();
+    let is_saving = saves.is_some_and(|saves| !saves.queue.is_idle());
+    match ask_drive(file, SaveTarget::of, cx) {
+        Some(target) => {
+            if !is_saving {
+                let known = cx.default_global::<KnownTargets>();
+                known.learn(file, target.clone());
+            }
+            target
+        }
+        None => SaveTarget::as_named(file),
+    }
+}
+
 impl KnownTargets {
     fn learn(&mut self, file: &Path, target: SaveTarget) {
         self.unanswered.remove(file);
@@ -156,6 +172,7 @@ struct Asked {
     document: DocumentId,
     target: SaveTarget,
     number: u64,
+    limits: SaveLimits,
     stop: Stop,
 }
 
@@ -520,7 +537,7 @@ pub(crate) fn write_in_background(save: StartedSave, content: Content, done: Sav
     let plan = &save.plan;
     let (document, destination, save_as) = (plan.document, plan.destination.clone(), plan.save_as);
     let is_wide = is_wide_text(&plan.snapshot.parts.source);
-    let (number, target) = (save.number, save.target.clone());
+    let (number, target, limits) = (save.number, save.target.clone(), save.limits);
     let known = |cx: &App| {
         let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
         workspace.known_bytes(document).map(<[u8]>::to_vec)
@@ -572,6 +589,7 @@ pub(crate) fn write_in_background(save: StartedSave, content: Content, done: Sav
         document,
         target,
         number,
+        limits,
         stop,
     });
     if in_background {
@@ -676,8 +694,9 @@ fn apply_finished(finished: Finished, cx: &mut App) -> Result<Value, SaveFailure
     let written = match result {
         Ok(written) => written,
         Err(why) => {
+            let limits = save.limits;
             save.record_failure(cx);
-            return Err(tell_why(id, &file, &why, cx));
+            return Err(tell_why(id, &file, &why, limits, cx));
         }
     };
     let size = written.bytes.len();
@@ -715,7 +734,13 @@ fn apply_finished(finished: Finished, cx: &mut App) -> Result<Value, SaveFailure
     Ok(json!({ "bytes": size, "path": file.display().to_string() }))
 }
 
-fn tell_why(id: DocumentId, file: &Path, why: &NotWritten, cx: &mut App) -> SaveFailure {
+fn tell_why(
+    id: DocumentId,
+    file: &Path,
+    why: &NotWritten,
+    limits: SaveLimits,
+    cx: &mut App,
+) -> SaveFailure {
     match why {
         NotWritten::Hss(why, document) => {
             let text = tell_not_saved(id, document, file, why, cx);
@@ -723,10 +748,16 @@ fn tell_why(id: DocumentId, file: &Path, why: &NotWritten, cx: &mut App) -> Save
         }
         NotWritten::EncodingNotChosen => tell_encoding_not_chosen(id, file, cx),
         NotWritten::ChangedOnDisk => {
-            if destination_of(id, None, cx).as_deref() == Some(file) {
+            let is_open = destination_of(id, None, cx).as_deref() == Some(file);
+            if is_open {
                 crate::file_bars::found_changed(id, cx);
             }
-            tell_not_written(id, file, CHANGED_ON_DISK, cx);
+            let why = if limits.only_new_file && !is_open {
+                "hss-file-appeared"
+            } else {
+                CHANGED_ON_DISK
+            };
+            tell_not_written(id, file, why, cx);
             not_written(file, "it was changed on disk")
         }
         NotWritten::GivenUp => SaveFailure::GivenUp,
@@ -744,6 +775,14 @@ pub(crate) fn file_of(id: DocumentId, cx: &App) -> Option<PathBuf> {
 pub(crate) fn moving_to(id: DocumentId, cx: &App) -> Option<PathBuf> {
     let saves = cx.try_global::<Saves>()?;
     saves.queue.moving_to(id).map(Path::to_path_buf)
+}
+
+/// The limits of the save that takes `id` to [`moving_to`].
+pub(crate) fn limits_of_move(id: DocumentId, cx: &mut App) -> Option<SaveLimits> {
+    let target = target_of(&moving_to(id, cx)?, cx);
+    let mut asked = cx.try_global::<Saves>()?.asked.iter();
+    let is_move = |asked: &&Asked| asked.document == id && asked.target == target;
+    asked.rfind(is_move).map(|asked| asked.limits)
 }
 
 pub(crate) fn is_writing(file: &Path, cx: &mut App) -> bool {
