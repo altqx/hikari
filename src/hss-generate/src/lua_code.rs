@@ -59,7 +59,7 @@ impl LuaPermission {
 }
 
 /// `$style` and `$actor` are filled in before a template's `!code!` is looked for.
-fn filled_into_code(karaoke: &KaraokeBlock) -> impl Iterator<Item = &[u8]> {
+pub(crate) fn filled_into_code(karaoke: &KaraokeBlock) -> impl Iterator<Item = &[u8]> {
     let other = [&karaoke.kanji_style, &karaoke.translation_style];
     let other = other.into_iter().flatten();
     [&karaoke.style, &karaoke.actor]
