@@ -864,8 +864,12 @@ impl AudioPanelView {
         Some(true)
     }
 
+    pub(crate) fn is_tapping(&self) -> bool {
+        self.tap.state == TapState::Tapping
+    }
+
     pub(crate) fn tap_blocks_play(&self) -> bool {
-        self.tap.state == TapState::Tapping && !self.tap.tap_playing
+        self.is_tapping() && !self.tap.tap_playing
     }
 
     pub(crate) fn tap_line_changed(&mut self, cx: &mut Context<Self>) {
