@@ -642,7 +642,12 @@ impl MergeView {
             .on_click(cx.listener(move |this, _, _, cx| this.click_row(index, cx)));
         let diff = all.changes.shown();
         let row = match &all.rows[index] {
-            Row::Heading(name) => base.items_center().child(cells::heading(name)),
+            Row::Heading {
+                section,
+                source_line,
+            } => base
+                .items_center()
+                .child(cells::heading(section, *source_line, cx)),
             Row::Fold(hidden) => {
                 cells::fold(base, hidden, "source-control-unchanged-lines", window, cx)
             }
@@ -707,6 +712,7 @@ impl MergeView {
             .gap(px(GAP))
             .child(number.clone())
             .children(conflict.name.clone())
+            .children(conflict.source_line.map(|line| cells::made_from(line, cx)))
             .child(div().flex_1())
             .child(
                 div()
