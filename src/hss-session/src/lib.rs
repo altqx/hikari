@@ -64,7 +64,7 @@ pub use media::LocalPath;
 pub use new_file::{is_new_hss, new_hss};
 pub use project::KaraokePart;
 pub use rows::{
-    GeneratedLines, GeneratedRun, Generator, GridRowKind, HssRowKind, RowFacts, RowRef,
+    GeneratedLines, GeneratedRun, Generator, GridRowKind, HssRowKind, RowFacts, RowRef, RunPlace,
     infer_ass_rows,
 };
 pub use save_as::{HSS_EXTENSION, SaveAsOffer, SaveAsRefusal, hss_save_as_path, save_as_offer};

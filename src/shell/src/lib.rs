@@ -28,6 +28,7 @@ pub mod font_family_box;
 pub mod font_scan;
 pub mod fonts;
 pub mod generated_lines;
+mod generator_failure;
 pub mod guide;
 pub mod header_tools;
 pub mod held_key;
@@ -169,6 +170,7 @@ pub use generated_lines::{
     ready_generated_lines, remembered_unseen_sources, shows_generated_lines,
     unseen_generated_sources,
 };
+pub use generator_failure::generator_failure_text;
 pub use guide::{
     GUIDE_HOME_PATH, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface, guide_links, guide_page,
     guide_surface_name, guide_url, has_guide_page, open_guide,

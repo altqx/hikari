@@ -3,9 +3,10 @@ use std::sync::Arc;
 
 use hikari_document::SubtitleDocument;
 use hikari_grid_core::{
-    SourceKind, SourceNote, SourceRow, SourceRows, StripSyllable, without_override_blocks,
+    SourceKind, SourceNote, SourceRow, SourceRows, SourceTool, StripSyllable,
+    without_override_blocks,
 };
-use hikari_hss::{HssBlock, HssId, KaraokeBlock, NoteKind};
+use hikari_hss::{EffectKind, HssBlock, HssId, KaraokeBlock, NoteKind};
 use hikari_hss_session::{HssBinding, HssRowKind, KaraokePart, RowRef};
 use hikari_subtitle::LineId;
 
@@ -19,6 +20,7 @@ pub(crate) fn source_rows(document: &SubtitleDocument) -> Option<SourceRows> {
         .filter_map(|block| Some((block.id()?, block)))
         .collect();
     let notes = open_notes(&binding.hss().blocks);
+    let tools = source_tools(&binding.hss().blocks);
     let mut rows = HashMap::new();
     let mut last_block: Option<LineId> = None;
     for facts in binding.rows(document, None) {
@@ -58,6 +60,10 @@ pub(crate) fn source_rows(document: &SubtitleDocument) -> Option<SourceRows> {
         {
             row.open_notes.clone_from(notes);
         }
+        row.tool = id
+            .as_ref()
+            .and_then(|id| tools.get(id).copied())
+            .filter(|_| !is_part);
         if row != SourceRow::default() {
             rows.insert(line, row);
         }
@@ -108,6 +114,27 @@ fn open_notes(blocks: &[HssBlock]) -> HashMap<&HssId, Vec<SourceNote>> {
         }
     }
     notes
+}
+
+/// The tool that makes Lines from each source; the first one when there are more.
+fn source_tools(blocks: &[HssBlock]) -> HashMap<&HssId, SourceTool> {
+    let mut tools = HashMap::new();
+    for block in blocks {
+        let (sources, tool) = match block {
+            HssBlock::Effect(effect) => match effect.kind {
+                EffectKind::Gradient => (&effect.sources, SourceTool::Gradient),
+                EffectKind::Layers => (&effect.sources, SourceTool::Layers),
+                EffectKind::Frames => (&effect.sources, SourceTool::Frames),
+                EffectKind::Other(_) => continue,
+            },
+            HssBlock::Motion(motion) => (&motion.sources, SourceTool::Motion),
+            _ => continue,
+        };
+        for source in sources {
+            tools.entry(source).or_insert(tool);
+        }
+    }
+    tools
 }
 
 fn without_reading_and_tags(syllable: &str) -> String {

@@ -307,6 +307,9 @@ grid-line-wraps = Line wraps
 
 grid-fold-generated-lines = Fold generated lines
 
+# A switch in the Grid's header, on while the lines that templates, graphs and effects make are shown
+grid-show-generated-lines = Show generated lines
+
 grid-generated-lines =
     { $count ->
         [one] { $count } generated line
@@ -420,3 +423,34 @@ grid-clear-or-adjust-the-active-filter = Clear or adjust the active filter to sh
 # $name is a branch, a tag or a commit
 grid-marks-since = Marks: { $name }
 grid-stop-marks-since = Mark changes since the last commit instead of { $name }
+
+# At the end of a line in a .hss while its template, graph or effect runs
+grid-making-lines = Making…
+
+# At the end of a line in a .hss after the user stopped its template, graph or effect
+grid-stopped-making-lines = Stopped
+
+# At the end of a line in a .hss: how many lines were made from it, and what made them, as in “52 · template syl”
+grid-made-lines = { $count } · { $by }
+
+# At the end of a line in a .hss when no lines could be made from it. $reason is a short sentence
+grid-couldnt-make-lines = ! { $reason }
+
+# Tooltip of a line's generated lines after their eye was closed
+grid-hidden-in-the-preview = Hidden in the preview; exports keep it
+
+# In the menu of a generated line that was changed by hand
+grid-undo-this-change = Undo this change
+
+# What made lines, after their number. $class is a template keyword such as “syl”
+grid-made-by-template = template { $class }
+
+grid-made-by-graph = graph { $name }
+
+grid-made-by-gradient = gradient
+
+grid-made-by-layers = layers
+
+grid-made-by-frames = frames
+
+grid-made-by-motion = motion

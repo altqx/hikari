@@ -247,6 +247,17 @@ hss-problem-script-path = An ASS file can’t name { $file }, so the script was 
 
 hss-problem-script-found = The script { $file } was found beside the file.
 
+# Why a template, graph, effect or motion block made no Lines, after “Couldn’t make lines · ”
+hss-failure-lua = Its Lua isn’t allowed to run yet
+
+hss-failure-stopped = Stopped
+
+hss-failure-not-supported = This version of HikariSub can’t make its lines
+
+hss-failure-frame-times = Needs the frame times of a video
+
+hss-failure-field = “{ $key }” is missing or can’t be used
+
 hss-generated-lines = Generated lines
 
 # { $line } is the number of the source line

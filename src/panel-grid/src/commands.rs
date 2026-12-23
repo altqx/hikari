@@ -32,6 +32,7 @@ use hikari_subtitle::{LineId, LineVisibility, Record, SubtitleFormat};
 use hikari_tools::text_commands::{self, TextCommand, TextServices};
 use serde_json::{Value, json};
 
+use crate::made_rows::{BakeFor, asks_to_bake};
 use crate::selection_facts::SelectionFact;
 use crate::video_commands::{select_line_from_video, select_visible_lines, snap_to_keyframe};
 use crate::view::{GridView, PANEL_GRID, has_aegisub_folds};
@@ -583,13 +584,36 @@ fn available(need: Need, cx: &App) -> CommandAvailability {
     enabled_if(ok)
 }
 
+/// On a generated Line these ask to bake it first.
+const CHANGES_CHOSEN_LINES: [&str; 10] = [
+    "GRID_CUT",
+    "GRID_PASTE",
+    "GRID_DUPLICATE_LINES",
+    "GRID_SWAP_LINES",
+    "GRID_JOIN_LINES",
+    "GRID_JOIN_TO_FIRST_LINE",
+    "GRID_JOIN_TO_LAST_LINE",
+    "GLOBAL_REMOVE_LINES",
+    "GLOBAL_REMOVE_TEXT",
+    "GLOBAL_REMOVE_TEXT_KEEP_TAGS",
+];
+
 fn register(
     reg: &mut CommandRegistry,
     id: &'static str,
     need: Need,
     run: impl Fn(&mut App) -> Result<Value, CommandError> + Send + Sync + 'static,
 ) {
-    reg.register_handler(id, move |_args, _window, cx| run(cx));
+    reg.register_handler(id, move |_args, window, cx| {
+        if CHANGES_CHOSEN_LINES.contains(&id)
+            && let Some(window) = window
+            && let Some(grid) = active_grid(cx)
+            && asks_to_bake(&grid, BakeFor::Command(id), window, cx)
+        {
+            return Ok(json!({ "applied": false }));
+        }
+        run(cx)
+    });
     reg.set_availability(id, move |cx| available(need, cx));
 }
 

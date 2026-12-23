@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use hikari_subtitle::LineId;
 
+use crate::made_rows::ShownRow;
 use crate::model::{LineFilterModel, LineTableModel, RowKind};
 
 /// Source-control diff status for a Grid row (#1562 / #1667 hook).
@@ -96,11 +97,16 @@ impl MinimapProjection {
         }
         let mut buckets = vec![MinimapBucket::default(); bucket_count];
         for proxy_row in 0..visible_row_count {
-            let Some(source_row) = filter.source_row(proxy_row) else {
-                continue;
-            };
             let bucket_idx = (proxy_row * bucket_count) / visible_row_count;
             let b = &mut buckets[bucket_idx];
+            let source_row = match filter.shown_row(proxy_row) {
+                Some(ShownRow::Line(row)) => row,
+                Some(ShownRow::Made(_)) => {
+                    b.has_generated = true;
+                    continue;
+                }
+                None => continue,
+            };
             match model.row_kind(source_row) {
                 RowKind::Dialogue => b.has_dialogue = true,
                 RowKind::Comment => b.has_comment = true,
