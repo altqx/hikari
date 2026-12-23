@@ -55,7 +55,7 @@ use hikari_tools::qc_notes::{
 use hikari_tools::reading_limits::{ReadingLimits, reading_limits};
 use serde_json::json;
 
-use crate::external_problems::{ExternalProblemsChanged, ExternalProblemsHandle, external_sources};
+use crate::external_problems::{ExternalProblemsChanged, external_problems, external_sources};
 use crate::qc_notes_panel::{
     QcEditing, QcEditorEvent, QcEditorText, QcModel, QcNoteEditor, QcRow, choose_notes_file,
     filter_chip, save_notes_file, tnum, toggle_listener,
@@ -987,7 +987,7 @@ pub struct ProblemsPanelView {
     scroll_to_chosen: bool,
     _i18n_sub: Subscription,
     _settings_sub: Subscription,
-    _external_sub: Option<Subscription>,
+    _external_sub: Subscription,
     _workspace_sub: Subscription,
 }
 
@@ -1027,22 +1027,16 @@ impl ProblemsPanelView {
             }
             this.publish_qc_marks(cx);
         });
-        let external = cx
-            .try_global::<ExternalProblemsHandle>()
-            .map(|h| h.0.clone());
-        if let Some(external) = &external {
-            let ext = external.read(cx);
-            ext.copy_into(&ext.keys(), &mut store);
-        }
-        let _external_sub = external.map(|external| {
-            cx.subscribe(
-                &external,
-                |this, external, changed: &ExternalProblemsChanged, cx| {
-                    external.read(cx).copy_into(&changed.0, &mut this.store);
-                    cx.notify();
-                },
-            )
-        });
+        let external = external_problems(cx);
+        let given = external.read(cx);
+        given.copy_into(&given.keys(), &mut store);
+        let _external_sub = cx.subscribe(
+            &external,
+            |this, external, changed: &ExternalProblemsChanged, cx| {
+                external.read(cx).copy_into(&changed.0, &mut this.store);
+                cx.notify();
+            },
+        );
         let _workspace_sub = cx.subscribe(&workspace, |this, _, _: &WorkspaceChanged, cx| {
             this.queue_follow(cx);
         });
@@ -3424,8 +3418,36 @@ pub const fn seam_severity(severity: ProblemSeverity) -> SeamProblemSeverity {
 #[cfg(test)]
 mod tests {
     use gpui::{Empty, TestAppContext};
+    use hikari_settings::Defaults;
 
     use super::*;
+    use crate::external_problems::{ExternalSet, ExternalSetKey};
+
+    #[gpui::test]
+    fn problems_from_a_service_that_starts_after_the_panel_are_listed(cx: &mut TestAppContext) {
+        let panel = cx.update(|cx| {
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            let problems = cx.new(|_| ProblemsEntity::new());
+            let focus = cx.new(|_| EditorFocusEntity::new());
+            cx.new(|cx| ProblemsPanelView::new(workspace, settings, i18n, problems, focus, cx))
+        });
+        let key = ExternalSetKey {
+            source: "plugin:p/terms".to_owned(),
+            document: 1,
+            set: "text".to_owned(),
+        };
+        let found = ExternalSet {
+            problems: vec![Problem::default()],
+            ..ExternalSet::default()
+        };
+        cx.update(|cx| external_problems(cx).update(cx, |all, cx| all.set(key, found, cx)));
+        assert_eq!(
+            panel.read_with(cx, |panel, _| panel.problems().of(1).len()),
+            1
+        );
+    }
 
     #[gpui::test]
     fn caret_fixes_use_the_shown_text_and_list_whole_line_problems_last(cx: &mut TestAppContext) {

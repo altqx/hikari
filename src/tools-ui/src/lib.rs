@@ -91,7 +91,7 @@ pub use export_dialog::{
     loss_kind_label_with, open_export_window, save_export_recipe_to_settings, serialize_recipe,
 };
 pub use external_problems::{
-    ExternalProblems, ExternalProblemsChanged, ExternalProblemsHandle, ExternalSet, ExternalSetKey,
+    ExternalProblems, ExternalProblemsChanged, ExternalSet, ExternalSetKey, external_problems,
     external_sources,
 };
 pub use find_replace_panel::{
