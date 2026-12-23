@@ -8,10 +8,11 @@ use gpui::{
     Point, Render, SharedString, Stateful, Subscription, Window, canvas, div, prelude::*, px,
 };
 use hikari_i18n::FluentValue;
-use hikari_panel_video::{AspectChoice, VideoFrameSource as _, active_video_panel, video_loaded};
+use hikari_panel_video::{AspectChoice, VideoFrameSource as _, active_video_panel};
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionChanged, MediaSessionEntity,
-    MediaSessionHandle, Modality, active_theme, open_dialog_window, program_direction,
+    MediaSessionHandle, Modality, active_theme, dispatch_global_shortcut, open_dialog_window,
+    program_direction,
 };
 use hikari_theme::{IconBridge, ThemeMetrics};
 use hikari_video::view_model::{aspect_from_slider, aspect_label_number, aspect_slider_value};
@@ -160,44 +161,21 @@ impl AspectRatioWindow {
         }
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let step = (SLIDER_TALLER - SLIDER_WIDER) / 100;
+    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev.keystroke.key.as_str() {
-            "escape" if self.popover => {
-                self.reject(cx);
-                cx.stop_propagation();
+            "tab" => return,
+            "escape" if self.popover => self.reject(cx),
+            "enter" if self.popover => self.accept(cx),
+            _ if self.popover => {
+                dispatch_global_shortcut(ev, window, cx);
             }
-            "enter" if self.popover => {
-                self.accept(cx);
-                cx.stop_propagation();
+            key @ ("left" | "right") => {
+                let taller = (key == "right") != program_direction(cx).is_rtl();
+                self.moved(self.slider + if taller { 1 } else { -1 }, cx);
             }
-            _ if !video_loaded(cx) => {}
-            "left" | "down" => {
-                self.moved(self.slider + step, cx);
-                cx.stop_propagation();
-            }
-            "right" | "up" => {
-                self.moved(self.slider - step, cx);
-                cx.stop_propagation();
-            }
-            "pageup" => {
-                self.moved(self.slider - step * 10, cx);
-                cx.stop_propagation();
-            }
-            "pagedown" => {
-                self.moved(self.slider + step * 10, cx);
-                cx.stop_propagation();
-            }
-            "home" => {
-                self.moved(SLIDER_TALLER, cx);
-                cx.stop_propagation();
-            }
-            "end" => {
-                self.moved(SLIDER_WIDER, cx);
-                cx.stop_propagation();
-            }
-            _ => {}
+            _ => return,
         }
+        cx.stop_propagation();
     }
 
     fn reset_button(&self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
