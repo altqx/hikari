@@ -564,8 +564,6 @@ video-100 = 100 %
 # A zoom level in the video zoom readout's menu
 video-200 = 200 %
 
-video-render-cost-readout = { $arg1 }: #{ $arg2 } · total { $arg3 } ms (decode { $arg4 } · sub { $arg5 } · gpu { $arg6 })
-
 # $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
 video-subtitle-renderer-not-installed = The subtitle renderer { $name } is not installed; libass is used.
 

@@ -7,14 +7,14 @@ use gpui::{
     RenderImage, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
     TextRun, Window, accesskit, div, img, prelude::FluentBuilder as _, px,
 };
-use hikari_panel_video::CapturedRgbaSnapshot;
+use hikari_panel_video::{SnapshotPixels, VideoSnapshot};
 use hikari_shell::controls::{ControlColours, FooterRole, focus_outline, tab_focused};
 use hikari_shell::{DialogContent, DialogWindowSpec, Modality, active_theme};
 use hikari_theme::UiFont;
 use hikari_tools::resample::{ResolutionChoice, resolution_preview_script, same_shape};
 use hikari_tools::script_resolution::Resolution;
 use hikari_video::overlay::{RenderSnapshot, composite_overlay_plain};
-use image::{Frame, RgbaImage, imageops};
+use image::{DynamicImage, Frame, RgbImage, RgbaImage, imageops};
 use smallvec::smallvec;
 
 use super::dialog_window::{
@@ -64,7 +64,7 @@ struct ResolutionQuestion {
 /// qt-final's `ResolutionQuestion.qml`; closing it keeps the subtitles as they are.
 pub(crate) fn ask_resolution(
     sizes: Sizes,
-    picture: Option<CapturedRgbaSnapshot>,
+    picture: Option<VideoSnapshot>,
     answered: impl FnOnce(Answer, &mut App) + 'static,
     cx: &mut App,
 ) {
@@ -106,7 +106,7 @@ pub(crate) fn ask_resolution(
 
 fn draw_pictures(
     sizes: Sizes,
-    picture: Option<CapturedRgbaSnapshot>,
+    picture: Option<VideoSnapshot>,
     cx: &mut Context<ResolutionQuestion>,
 ) {
     let line = tr(cx, "conversion-a-line-of-dialogue");
@@ -128,14 +128,20 @@ fn draw_pictures(
 
 fn pictures_of(
     sizes: Sizes,
-    picture: Option<CapturedRgbaSnapshot>,
+    picture: Option<VideoSnapshot>,
     choices: &[ResolutionChoice],
     line: &str,
     sign: &str,
 ) -> Vec<(ResolutionChoice, Arc<RenderImage>)> {
     let picture = picture.and_then(|shot| {
         let size = picture_size(CARD_PICTURE, sizes.video);
-        let mut image = RgbaImage::from_raw(shot.width, shot.height, shot.rgba)?;
+        let (width, height) = (shot.width, shot.height);
+        let mut image = match shot.pixels {
+            SnapshotPixels::Rgb(rgb) => {
+                DynamicImage::from(RgbImage::from_raw(width, height, rgb)?).into_rgba8()
+            }
+            SnapshotPixels::Rgba(rgba) => RgbaImage::from_raw(width, height, rgba)?,
+        };
         for pixel in image.pixels_mut() {
             pixel.0.swap(0, 2);
         }
