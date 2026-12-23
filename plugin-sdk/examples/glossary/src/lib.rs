@@ -39,9 +39,12 @@ impl HikariPlugin for GlossaryPlugin {
             };
             let text = line.get("text").and_then(Value::as_str).unwrap_or("");
             for (wrong, right) in &terms {
-                if !wrong.is_empty() && text.contains(wrong.as_str()) {
+                if let Some(at) = text.find(wrong.as_str()).filter(|_| !wrong.is_empty()) {
+                    let from = text[..at].encode_utf16().count();
                     findings.push(json!({
                         "line": line_id,
+                        "from": from,
+                        "to": from + wrong.encode_utf16().count(),
                         "severity": "warning",
                         "message": format!("Use '{right}' instead of '{wrong}'"),
                     }));
@@ -51,7 +54,7 @@ impl HikariPlugin for GlossaryPlugin {
         let count = findings.len();
         call(
             "problems.set",
-            json!({ "source": "glossary", "problems": findings }),
+            json!({ "revision": listed["revision"], "set": "glossary", "problems": findings }),
         )
         .map_err(|e| e.message)?;
         Ok(json!({ "matches": count }))

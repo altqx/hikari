@@ -4,6 +4,7 @@ members = [
     "crates/hikari-plugin-api",
     "examples/ass-tags",
     "examples/ebu-stl",
+    "examples/first-plugin",
     "examples/git-line-marks",
     "examples/glossary",
     "examples/keyframe-generator",

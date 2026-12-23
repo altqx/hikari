@@ -7,6 +7,17 @@ use std::path::PathBuf;
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// Events that go straight to the plugin they are about, not through the Hikari API.
+pub const PLUGIN_EVENTS: [&str; 7] = [
+    "panel.event",
+    "dialog.event",
+    "quick_pick.event",
+    "input_box.event",
+    "program.output",
+    "program.exited",
+    "plugin_settings.changed",
+];
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum HostRequest {
@@ -20,6 +31,8 @@ pub enum HostRequest {
         tier: TrustTier,
         settings_json: String,
         memory_cap_bytes: usize,
+        #[serde(default)]
+        background: bool,
     },
     RunCommand {
         plugin_id: String,
@@ -120,6 +133,21 @@ pub enum ServiceCall {
     TimerCancel {
         id: u64,
     },
+    JobBegin {
+        id: u64,
+        title: String,
+        cancellable: bool,
+    },
+    JobProgress {
+        id: u64,
+        fraction: f64,
+        text: String,
+    },
+    JobCancelled {
+        id: u64,
+    },
+    EditLock,
+    EditUnlock,
     PanelRender {
         panel_id: String,
         tree_json: String,
@@ -155,6 +183,28 @@ pub struct ServiceReply {
     pub payload_json: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<PluginRpcError>,
+}
+
+impl ServiceReply {
+    pub fn done() -> Self {
+        Self::value(&Value::Object(Default::default()))
+    }
+
+    pub fn value(value: &Value) -> Self {
+        Self {
+            ok: true,
+            payload_json: Some(value.to_string()),
+            error: None,
+        }
+    }
+
+    pub fn refused(error: PluginRpcError) -> Self {
+        Self {
+            ok: false,
+            payload_json: None,
+            error: Some(error),
+        }
+    }
 }
 
 pub fn encode_request_frame(

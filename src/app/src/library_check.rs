@@ -9,7 +9,6 @@ use hikari_mecab::LazyMecabAnalyzer;
 use hikari_pcre2::Pcre2Engine;
 use hikari_seams::{MorphAnalyzer, RegexEngine, RegexFlags, TextMeasurePort, TextMeasureStyle};
 
-use crate::audio_wiring::decode_ffms2_audio;
 use crate::{UNIDIC_DIR_ENV, unidic_candidate_dirs};
 
 type LibraryUse = fn(&Path) -> Result<(), String>;
@@ -94,7 +93,28 @@ fn decode_audio(_: &Path) -> Result<(), String> {
     let wav = wav_bytes_16bit_mono(48_000, &[0; SAMPLES]).map_err(|err| format!("{err:?}"))?;
     let path = env::temp_dir().join(format!("hikarisub-library-check-{}.wav", process::id()));
     fs::write(&path, wav).map_err(|err| format!("{}: {err}", path.display()))?;
-    let decoded = decode_ffms2_audio(&path, None);
+    let counted = count_samples(&path);
     let _ = fs::remove_file(&path);
-    expect(decoded?.sample_count(), SAMPLES as i64)
+    expect(counted?, SAMPLES as i64)
+}
+
+#[cfg(feature = "vcpkg")]
+fn count_samples(path: &Path) -> Result<i64, String> {
+    use hikari_ffms2::index_file::{first_audio_track, read_or_index};
+    use hikari_ffms2::media::{AudioSource, Delay, Indexer, MediaError, init};
+
+    let text = |err: MediaError| String::from_utf8_lossy(&err.0).into_owned();
+    let name = path.as_os_str().as_encoded_bytes();
+    init();
+    let indexer = Indexer::open(name).map_err(text)?;
+    let track = first_audio_track(&indexer).ok_or("no audio track")?;
+    let index =
+        read_or_index(path, indexer, Some(track), None, true, &mut |_, _| true).map_err(text)?;
+    let source = AudioSource::open(name, track, &index, Delay::FirstVideoTrack).map_err(text)?;
+    Ok(source.properties().sample_count)
+}
+
+#[cfg(not(feature = "vcpkg"))]
+fn count_samples(_: &Path) -> Result<i64, String> {
+    Err("this build has no FFMS2".to_owned())
 }

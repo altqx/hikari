@@ -1,14 +1,16 @@
 use crate::api_errors;
+use crate::broker::{AgentBroker, AgentGuard, AgentSpec, ConfinedStart, GuardLines, error_reply};
 use crate::http_relay::{KEY_PLACEHOLDER, RelayTarget, RelayTargets};
 use crate::providers::{AiError, ErrorKind, KeyStore};
-use crate::sidecar_host::{AiSidecarHost, SidecarRequest, WeakSidecarHost, rpc};
+use crate::sandbox::StartedProcess;
+use crate::sidecar_host::{
+    AiSidecarHost, SidecarRequest, SidecarState, WeakSidecarHost, current_environment, rpc,
+};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use url::Url;
 
@@ -30,6 +32,15 @@ const SIDECAR_METHODS: &[&str] = &[
 pub enum McpTransport {
     Stdio,
     Http,
+}
+
+impl McpTransport {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Stdio => "stdio",
+            Self::Http => "http",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,13 +81,7 @@ impl McpServerEntry {
         let mut obj = Map::new();
         obj.insert("id".to_owned(), json!(self.id));
         obj.insert("name".to_owned(), json!(self.name));
-        obj.insert(
-            "transport".to_owned(),
-            json!(match self.transport {
-                McpTransport::Stdio => "stdio",
-                McpTransport::Http => "http",
-            }),
-        );
+        obj.insert("transport".to_owned(), json!(self.transport.id()));
         match self.transport {
             McpTransport::Stdio => {
                 obj.insert("command".to_owned(), json!(self.command));
@@ -516,195 +521,44 @@ pub struct McpServerStatus {
     pub error: String,
 }
 
-#[derive(Debug, Clone)]
-pub struct PluginServerLaunch {
-    pub program: PathBuf,
-    pub arguments: Vec<String>,
-    pub environment: BTreeMap<String, String>,
-    pub working_directory: Option<PathBuf>,
-    pub sandboxed: bool,
-}
+/// Starts a plugin's MCP server, always in the plugin's sandbox: plugin id, server id.
+pub type PluginStartFn = Arc<dyn Fn(&str, &str) -> Result<StartedProcess, String> + Send + Sync>;
 
-pub type PluginStartFn =
-    Arc<dyn Fn(&str, &str) -> Result<PluginServerLaunch, String> + Send + Sync>;
+/// Refuses the AI's calls to a stdio server that weren't admitted, and learns its tools.
+struct StdioGuard(Arc<Mutex<McpTraffic>>);
 
-pub type OutputHandler = Box<dyn FnMut(Value) + Send>;
-
-/// A running stdio MCP server guarded by [`McpTraffic`].
-pub struct GuardedStdioSession {
-    child: Mutex<Option<Child>>,
-    stdin: Mutex<Option<ChildStdin>>,
-    traffic: Arc<Mutex<McpTraffic>>,
-    on_output: Arc<Mutex<Option<OutputHandler>>>,
-}
-
-impl GuardedStdioSession {
-    fn spawn(
-        program: &str,
-        arguments: &[String],
-        env: &BTreeMap<String, String>,
-        clear_env: bool,
-        working_directory: Option<&PathBuf>,
-        traffic: Arc<Mutex<McpTraffic>>,
-        on_output: Box<dyn FnMut(Value) + Send>,
-    ) -> Result<Arc<Self>, String> {
-        let mut cmd = Command::new(program);
-        cmd.args(arguments)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        if clear_env {
-            cmd.env_clear();
-        }
-        cmd.envs(env);
-        if let Some(dir) = working_directory {
-            cmd.current_dir(dir);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("failed to start {program}: {e}"))?;
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take();
-        let session = Arc::new(Self {
-            child: Mutex::new(Some(child)),
-            stdin: Mutex::new(stdin),
-            traffic,
-            on_output: Arc::new(Mutex::new(Some(on_output))),
-        });
-        if let Some(stdout) = stdout {
-            let traffic = Arc::clone(&session.traffic);
-            let on_output = Arc::clone(&session.on_output);
-            thread::spawn(move || {
-                const MAX_STDIO_LINE_BYTES: usize = 16 << 20;
-                let mut reader = BufReader::new(stdout);
-                let mut buf = Vec::new();
-                loop {
-                    match read_bounded_line(&mut reader, &mut buf, MAX_STDIO_LINE_BYTES) {
-                        BoundedLine::Eof => break,
-                        BoundedLine::Overflow => continue,
-                        BoundedLine::Line => {
-                            if let Ok(text) = std::str::from_utf8(&buf)
-                                && let Ok(msg) = serde_json::from_str::<Value>(text.trim())
-                            {
-                                traffic.lock().expect("traffic mutex").from_server(&msg);
-                                if let Some(cb) = on_output.lock().expect("output mutex").as_mut() {
-                                    cb(msg);
-                                }
-                            }
-                        }
-                    }
-                }
-            });
-        }
-        Ok(session)
-    }
-
-    /// Sends a JSON-RPC message from the sidecar to the MCP server; unadmitted or forbidden
-    /// methods are refused immediately with a JSON-RPC error without touching the server's stdin.
-    pub fn send_from_sidecar(&self, message: &Value) -> Option<Value> {
-        let refused = self
-            .traffic
-            .lock()
-            .expect("traffic mutex")
-            .from_sidecar(message);
-        if let Some(reason) = refused {
-            let id = message.get("id")?;
-            let err = json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": { "code": -32600, "message": reason }
-            });
-            if let Some(cb) = self.on_output.lock().expect("output mutex").as_mut() {
-                cb(err.clone());
-            }
-            return Some(err);
-        }
-        let mut guard = self.stdin.lock().expect("stdin mutex");
-        if let Some(stdin) = guard.as_mut() {
-            let line = serde_json::to_string(message).unwrap_or_default();
-            let _ = stdin.write_all(line.as_bytes());
-            let _ = stdin.write_all(b"\n");
-            let _ = stdin.flush();
-        }
-        None
-    }
-
-    pub fn stop(&self) {
-        self.stdin.lock().expect("stdin mutex").take();
-        if let Some(mut child) = self.child.lock().expect("child mutex").take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-impl Drop for GuardedStdioSession {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-enum BoundedLine {
-    Line,
-    Overflow,
-    Eof,
-}
-
-fn read_bounded_line<R: BufRead>(
-    reader: &mut R,
-    out: &mut Vec<u8>,
-    max_bytes: usize,
-) -> BoundedLine {
-    out.clear();
-    let mut overflow = false;
-    let mut saw_any = false;
-    loop {
-        let chunk = match reader.fill_buf() {
-            Ok([]) => {
-                if !saw_any {
-                    return BoundedLine::Eof;
-                }
-                return if overflow {
-                    BoundedLine::Overflow
-                } else {
-                    BoundedLine::Line
-                };
-            }
-            Ok(bytes) => bytes,
-            Err(_) => return BoundedLine::Eof,
+impl AgentGuard for StdioGuard {
+    fn on_sidecar_line(&mut self, line: &[u8]) -> GuardLines {
+        let Ok(message) = serde_json::from_slice::<Value>(line) else {
+            return GuardLines::default();
         };
-        saw_any = true;
-        if let Some(pos) = chunk.iter().position(|&b| b == b'\n') {
-            if !overflow {
-                if out.len() + pos <= max_bytes {
-                    out.extend_from_slice(&chunk[..pos]);
-                } else {
-                    overflow = true;
-                    out.clear();
-                }
-            }
-            reader.consume(pos + 1);
-            return if overflow {
-                BoundedLine::Overflow
-            } else {
-                BoundedLine::Line
-            };
+        let refused = self.0.lock().expect("traffic mutex").from_sidecar(&message);
+        let Some(reason) = refused else {
+            return GuardLines::agent(&message);
+        };
+        message.get("id").map_or_else(GuardLines::default, |id| {
+            GuardLines::sidecar(&error_reply(id, reason))
+        })
+    }
+
+    fn on_agent_line(&mut self, line: &[u8]) -> GuardLines {
+        if let Ok(message) = serde_json::from_slice(line) {
+            self.0.lock().expect("traffic mutex").from_server(&message);
         }
-        let len = chunk.len();
-        if !overflow {
-            if out.len() + len <= max_bytes {
-                out.extend_from_slice(chunk);
-            } else {
-                overflow = true;
-                out.clear();
-            }
-        }
-        reader.consume(len);
+        GuardLines::pass_on(line)
+    }
+}
+
+/// The name the sidecar starts a stdio server by.
+fn broker_name(server: &str) -> String {
+    format!("mcp:{server}")
+}
+
+fn no_arguments(arguments: &[String]) -> Result<(), String> {
+    if arguments.is_empty() {
+        Ok(())
+    } else {
+        Err("Hikari picks an MCP server's arguments".to_owned())
     }
 }
 
@@ -713,9 +567,14 @@ struct ClientsState {
     secrets: HashMap<String, McpSecrets>,
     traffic: HashMap<String, Arc<Mutex<McpTraffic>>>,
     status: HashMap<String, McpServerStatus>,
-    sessions: HashMap<String, Arc<GuardedStdioSession>>,
+    broker: Weak<AgentBroker>,
+    registered: Vec<String>,
     plugin_start: Option<PluginStartFn>,
     host: Option<WeakSidecarHost>,
+    generation: u64,
+    secrets_read: bool,
+    announced: bool,
+    status_changed: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// Manages external user-added and plugin-contributed MCP servers (stdio + HTTP).
@@ -735,75 +594,221 @@ impl<K: KeyStore + Send + 'static> McpClients<K> {
                 secrets: HashMap::new(),
                 traffic: HashMap::new(),
                 status: HashMap::new(),
-                sessions: HashMap::new(),
+                broker: Weak::new(),
+                registered: Vec::new(),
                 plugin_start: None,
                 host: None,
+                generation: 0,
+                secrets_read: false,
+                announced: false,
+                status_changed: None,
             })),
         }
     }
 
     pub fn set_plugin_start(&self, starter: PluginStartFn) {
         self.state.lock().expect("mcp clients mutex").plugin_start = Some(starter);
+        self.register_stdio();
     }
 
+    /// Calls `changed` after each status the sidecar reports.
+    pub fn on_status_changed(&self, changed: Arc<dyn Fn() + Send + Sync>) {
+        self.state.lock().expect("mcp clients mutex").status_changed = Some(changed);
+    }
+
+    /// Sets the servers and waits for their secrets, which may be a keychain prompt.
     pub fn set_servers(&self, servers: Vec<McpServerEntry>) {
-        let to_stop: Vec<Arc<GuardedStdioSession>>;
-        {
+        if let Some(generation) = self.replace_servers(servers) {
+            self.read_secrets(generation);
+        }
+    }
+
+    /// [`set_servers`](Self::set_servers) without waiting for the keychain.
+    pub fn set_servers_in_background(&self, servers: Vec<McpServerEntry>) {
+        if let Some(generation) = self.replace_servers(servers) {
+            let clients = Self {
+                state: Arc::clone(&self.state),
+                keys: Arc::clone(&self.keys),
+                working_directory: self.working_directory.clone(),
+            };
+            thread::spawn(move || clients.read_secrets(generation));
+        }
+    }
+
+    /// The number of this set of servers, when their secrets have to be read.
+    fn replace_servers(&self, servers: Vec<McpServerEntry>) -> Option<u64> {
+        let wanted = {
             let mut st = self.state.lock().expect("mcp clients mutex");
-            let mut stopped = Vec::new();
-            let removed_ids: Vec<String> = st
+            let same =
+                |a: &McpServerEntry, b: &McpServerEntry| a.id == b.id && a.revision == b.revision;
+            let gone: Vec<String> = st
                 .servers
                 .iter()
-                .filter(|old| {
-                    !servers
-                        .iter()
-                        .any(|s| s.id == old.id && s.revision == old.revision)
-                })
+                .filter(|old| !servers.iter().any(|new| same(old, new)))
                 .map(|old| old.id.clone())
                 .collect();
-            for id in removed_ids {
+            let has_new_secrets = servers
+                .iter()
+                .any(|new| new.plugin.is_empty() && !st.servers.iter().any(|old| same(old, new)));
+            for id in gone {
                 st.traffic.remove(&id);
                 st.status.remove(&id);
-                if let Some(sess) = st.sessions.remove(&id) {
-                    stopped.push(sess);
-                }
+                st.secrets.remove(&id);
             }
-            to_stop = stopped;
             st.servers = servers;
-            let mut secrets = HashMap::new();
-            let mut key_guard = self.keys.lock().expect("keys mutex");
-            for server in &st.servers {
-                if server.plugin.is_empty()
-                    && let Ok(raw) = key_guard.read(&mcp_secret_entry(&server.id))
-                {
-                    secrets.insert(server.id.clone(), McpSecrets::from_json(&raw));
-                }
+            st.generation += 1;
+            st.secrets_read &= !has_new_secrets;
+            (!st.secrets_read).then_some(st.generation)
+        };
+        if wanted.is_none() {
+            self.offer();
+        }
+        wanted
+    }
+
+    fn read_secrets(&self, generation: u64) {
+        let ids: Vec<String> = {
+            let st = self.state.lock().expect("mcp clients mutex");
+            let own = st.servers.iter().filter(|s| s.plugin.is_empty());
+            own.map(|s| s.id.clone()).collect()
+        };
+        let mut secrets = HashMap::new();
+        for id in ids {
+            let read = self
+                .keys
+                .lock()
+                .expect("keys mutex")
+                .read(&mcp_secret_entry(&id));
+            if let Ok(text) = read {
+                secrets.insert(id, McpSecrets::from_json(&text));
+            }
+        }
+        {
+            let mut st = self.state.lock().expect("mcp clients mutex");
+            if st.generation != generation {
+                return;
             }
             st.secrets = secrets;
+            st.secrets_read = true;
         }
-        for s in to_stop {
-            s.stop();
+        self.offer();
+    }
+
+    /// Lets the sidecar start the stdio servers, then tells it which servers there are.
+    fn offer(&self) {
+        self.register_stdio();
+        self.announce();
+    }
+
+    fn register_stdio(&self) {
+        let (broker, gone, specs) = {
+            let mut st = self.state.lock().expect("mcp clients mutex");
+            let Some(broker) = st.broker.upgrade().filter(|_| st.secrets_read) else {
+                return;
+            };
+            let stdio = st.servers.clone().into_iter();
+            let specs: Vec<(String, AgentSpec)> = stdio
+                .filter(|server| server.transport == McpTransport::Stdio)
+                .map(|server| (broker_name(&server.id), self.stdio_spec(&mut st, server)))
+                .collect();
+            let names = specs.iter().map(|(name, _)| name.clone()).collect();
+            let before = std::mem::replace(&mut st.registered, names);
+            let gone: Vec<String> = before
+                .into_iter()
+                .filter(|name| !st.registered.contains(name))
+                .collect();
+            (broker, gone, specs)
+        };
+        for name in gone {
+            broker.unregister(&name);
         }
+        for (name, spec) in specs {
+            broker.register(name, spec);
+        }
+    }
+
+    fn stdio_spec(&self, st: &mut ClientsState, server: McpServerEntry) -> AgentSpec {
+        let traffic = st.traffic.entry(server.id.clone()).or_default();
+        let traffic = Arc::clone(traffic);
+        let guarded = AgentSpec {
+            validate_arguments: Some(Arc::new(no_arguments)),
+            guard: Some(Arc::new(move || Box::new(StdioGuard(Arc::clone(&traffic))))),
+            ..AgentSpec::default()
+        };
+        if server.plugin.is_empty() {
+            let mut environment = current_environment();
+            if let Some(secrets) = st.secrets.get(&server.id) {
+                environment.extend(secrets.environment.clone());
+            }
+            let no_folder = self.working_directory.as_os_str().is_empty();
+            let refuse: ConfinedStart =
+                Arc::new(|| Err("There is no home folder to start it in.".to_owned()));
+            return AgentSpec {
+                start: no_folder.then_some(refuse),
+                program: server.command.into(),
+                arguments: server.arguments,
+                working_directory: Some(self.working_directory.clone()),
+                environment,
+                ..guarded
+            };
+        }
+        let start = st.plugin_start.clone();
+        AgentSpec {
+            start: Some(Arc::new(move || match &start {
+                Some(start) => start(&server.plugin, &server.plugin_server),
+                None => Err("The plugin isn't running.".to_owned()),
+            })),
+            ..guarded
+        }
+    }
+
+    /// Tells a sidecar that just started which servers there are.
+    pub fn host_ready(&self) {
+        self.state.lock().expect("mcp clients mutex").announced = false;
+        self.announce();
+    }
+
+    fn announce(&self) {
+        let host = self.state.lock().expect("mcp clients mutex").host.clone();
+        let Some(host) = host.filter(|host| host.state() == SidecarState::Ready) else {
+            return;
+        };
+        let servers: Vec<Value> = {
+            let mut st = self.state.lock().expect("mcp clients mutex");
+            if !st.secrets_read || (st.servers.is_empty() && !st.announced) {
+                return;
+            }
+            st.announced = !st.servers.is_empty();
+            let listed = |server: &McpServerEntry| {
+                json!({
+                    "id": server.id,
+                    "name": server.name,
+                    "transport": server.transport.id(),
+                    "revision": server.revision,
+                })
+            };
+            st.servers.iter().map(listed).collect()
+        };
+        let _ = host.request(
+            MCP_SERVERS_SET,
+            json!({ "servers": servers }),
+            Box::new(|_| {}),
+        );
+    }
+
+    /// Lets the sidecar of `broker` start the stdio servers.
+    pub fn use_broker(&self, broker: &Arc<AgentBroker>) {
+        {
+            let mut st = self.state.lock().expect("mcp clients mutex");
+            st.broker = Arc::downgrade(broker);
+            st.registered.clear();
+        }
+        self.register_stdio();
     }
 
     pub fn attach(&self, host: &AiSidecarHost) {
         let weak_host = host.weak();
-        let state = Arc::clone(&self.state);
-        state.lock().expect("mcp clients mutex").host = Some(weak_host.clone());
-
-        let state_lost = Arc::clone(&self.state);
-        host.on_lost(Arc::new(move |_| {
-            let sessions: Vec<Arc<GuardedStdioSession>> = state_lost
-                .lock()
-                .expect("mcp clients mutex")
-                .sessions
-                .drain()
-                .map(|(_, s)| s)
-                .collect();
-            for s in sessions {
-                s.stop();
-            }
-        }));
+        self.state.lock().expect("mcp clients mutex").host = Some(weak_host.clone());
 
         let state_status = Arc::clone(&self.state);
         host.handle(
@@ -815,6 +820,7 @@ impl<K: KeyStore + Send + 'static> McpClients<K> {
                     .unwrap_or("")
                     .to_owned();
                 let mut st = state_status.lock().expect("mcp clients mutex");
+                let changed = st.status_changed.clone();
                 if !st.servers.iter().any(|s| s.id == server) {
                     req.fail(
                         rpc::INVALID_PARAMS,
@@ -839,7 +845,11 @@ impl<K: KeyStore + Send + 'static> McpClients<K> {
                             .to_owned(),
                     },
                 );
+                drop(st);
                 req.respond(json!({}));
+                if let Some(changed) = changed {
+                    changed();
+                }
             }),
         );
 
@@ -925,89 +935,6 @@ impl<K: KeyStore + Send + 'static> McpClients<K> {
                 );
             }),
         );
-    }
-
-    pub fn start_stdio(
-        &self,
-        server_id: &str,
-        on_output: Box<dyn FnMut(Value) + Send>,
-    ) -> Result<Arc<GuardedStdioSession>, String> {
-        let (entry, secrets, traffic, plugin_start) = {
-            let mut st = self.state.lock().expect("mcp clients mutex");
-            let entry = st
-                .servers
-                .iter()
-                .find(|s| s.id == server_id)
-                .cloned()
-                .ok_or_else(|| format!("MCP server {server_id} is not configured"))?;
-            if entry.transport != McpTransport::Stdio {
-                return Err(format!("MCP server {server_id} is not a stdio server"));
-            }
-            let secrets = st.secrets.get(server_id).cloned().unwrap_or_default();
-            let traffic = st
-                .traffic
-                .entry(server_id.to_owned())
-                .or_insert_with(|| Arc::new(Mutex::new(McpTraffic::new())))
-                .clone();
-            let plugin_start = st.plugin_start.clone();
-            (entry, secrets, traffic, plugin_start)
-        };
-
-        let session = if !entry.plugin.is_empty() {
-            let starter = plugin_start.ok_or_else(|| {
-                format!(
-                    "plugin {} cannot start MCP server {}",
-                    entry.plugin, entry.plugin_server
-                )
-            })?;
-            let launch = starter(&entry.plugin, &entry.plugin_server)?;
-            if launch.sandboxed {
-                return Err(format!(
-                    "plugin {}'s MCP server {} needs a sandbox, which plugin servers don't have yet",
-                    entry.plugin, entry.plugin_server
-                ));
-            }
-            GuardedStdioSession::spawn(
-                &launch.program.to_string_lossy(),
-                &launch.arguments,
-                &launch.environment,
-                true,
-                launch.working_directory.as_ref(),
-                traffic,
-                on_output,
-            )?
-        } else {
-            GuardedStdioSession::spawn(
-                &entry.command,
-                &entry.arguments,
-                &secrets.environment,
-                false,
-                Some(&self.working_directory),
-                traffic,
-                on_output,
-            )?
-        };
-
-        self.state
-            .lock()
-            .expect("mcp clients mutex")
-            .sessions
-            .insert(server_id.to_owned(), Arc::clone(&session));
-        Ok(session)
-    }
-
-    pub fn stop_all_sessions(&self) {
-        let sessions: Vec<Arc<GuardedStdioSession>> = self
-            .state
-            .lock()
-            .expect("mcp clients mutex")
-            .sessions
-            .drain()
-            .map(|(_, s)| s)
-            .collect();
-        for s in sessions {
-            s.stop();
-        }
     }
 
     pub fn admit(&self, server_id: &str, tool: impl Into<String>, arguments: Value) {

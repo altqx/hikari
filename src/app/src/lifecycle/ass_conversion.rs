@@ -27,7 +27,7 @@ pub(super) fn own_extension(format: SubtitleFormat) -> &'static str {
     }
 }
 
-fn has_extension(path: &Path, extension: &str) -> bool {
+pub(super) fn has_extension(path: &Path, extension: &str) -> bool {
     path.extension()
         .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case(extension))
 }
@@ -47,6 +47,10 @@ pub(super) fn ending_in(path: PathBuf, extension: &str) -> PathBuf {
     if has_extension(&path, extension) {
         return path;
     }
+    with_extension_added(path, extension)
+}
+
+pub(super) fn with_extension_added(path: PathBuf, extension: &str) -> PathBuf {
     let mut name = path.into_os_string();
     name.push(".");
     name.push(extension);
@@ -72,7 +76,7 @@ pub(super) fn format_of(id: DocumentId, cx: &App) -> Option<SubtitleFormat> {
     Some(session(id, cx)?.read(cx).parts().format)
 }
 
-fn video_frame_ms(window: WindowId, cx: &App) -> Option<f64> {
+pub(crate) fn video_frame_ms(window: WindowId, cx: &App) -> Option<f64> {
     let media = media_session_in(window, cx)?;
     let media = media.read(cx);
     media.timeline().video_path()?;

@@ -18,6 +18,13 @@ pub type SharedLuaTrust = Rc<RefCell<LuaTrust>>;
 #[derive(Default)]
 pub struct LuaTrust {
     approved: BTreeMap<SessionSerial, Vec<TrustState>>,
+    answers: RefCell<BTreeMap<SessionSerial, Answer>>,
+}
+
+struct Answer {
+    version: u64,
+    approvals: usize,
+    trusted: bool,
 }
 
 #[derive(Default)]
@@ -40,7 +47,23 @@ impl TrustState {
 
 impl LuaTrust {
     pub fn trusts(&self, session: &DocumentSession) -> bool {
-        self.covers(session.serial(), &state_of(session, true))
+        let (document, version) = (session.serial(), session.version());
+        let approvals = self.approved.get(&document).map_or(0, Vec::len);
+        if let Some(answer) = self.answers.borrow().get(&document)
+            && (answer.version, answer.approvals) == (version, approvals)
+        {
+            return answer.trusted;
+        }
+        let trusted = approvals > 0 && self.covers(document, &state_of(session, true));
+        self.answers.borrow_mut().insert(
+            document,
+            Answer {
+                version,
+                approvals,
+                trusted,
+            },
+        );
+        trusted
     }
 
     /// Like [`Self::trusts`], for a run that reads the document without the line being edited.

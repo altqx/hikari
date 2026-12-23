@@ -18,10 +18,11 @@ use hikari_ai_ui::{AiReviewHub, ReviewHubChanged};
 use hikari_dock::{CenterOverlay, DockWorkspace, set_tab_focus_marker};
 use hikari_i18n::FluentArgs;
 use hikari_panel_home::{
-    GettingStartedOutcome, GettingStartedSetup, HomeEvent, HomePageView, SAMPLE_FRAME_HEIGHT,
-    SAMPLE_FRAME_WIDTH, open_getting_started, open_settings_import,
+    GettingStartedOutcome, GettingStartedSetup, HomeEvent, HomePageView, HomePluginsSummary,
+    SAMPLE_FRAME_HEIGHT, SAMPLE_FRAME_WIDTH, open_getting_started, open_settings_import,
 };
 use hikari_panel_tabs::{DocumentTabBar, DocumentTabBarEvent};
+use hikari_plugins_ui::{MarketplaceHandle, PluginRuntimeGlobal};
 use hikari_settings::{OutputDeviceChoice, UserFolder, UserFolderEnv, WindowId, ids};
 use hikari_shell::controls::mark_focused_as_tab;
 use hikari_shell::menu_bar::{LiteralMenuItem, MenuItem};
@@ -65,6 +66,33 @@ fn open_setting(setting: &str, window: &mut Window, cx: &mut App) {
     ) {
         eprintln!("GLOBAL_SETTINGS: {err}");
     }
+}
+
+/// The marketplace notifies its observers after every change to the installed plugins.
+fn sync_home_plugins(home: &Entity<HomePageView>, cx: &mut App) {
+    let Some(plugins) = cx.try_global::<PluginRuntimeGlobal>() else {
+        return;
+    };
+    let market = cx.try_global::<MarketplaceHandle>();
+    let updates = market.map_or(0, |market| market.0.read(cx).updates());
+    let marketplace = market.is_some();
+    let summary = plugins.with_state(|state| {
+        let listed = state.listed_plugins();
+        let mut asking = listed.values().filter(|plugin| !plugin.held.is_empty());
+        HomePluginsSummary {
+            marketplace,
+            turned_on: listed
+                .values()
+                .filter(|plugin| plugin.enabled)
+                .map(|plugin| plugin.name.clone())
+                .collect(),
+            installed: listed.len(),
+            updates,
+            asking: asking.clone().count(),
+            asking_plugin: asking.next().map(|plugin| plugin.id.clone()),
+        }
+    });
+    home.update(cx, |home, cx| home.set_plugins(summary, cx));
 }
 
 /// Runs `act` with the chrome of the main window a command from `window` acts on, after the command.
@@ -413,6 +441,11 @@ impl WindowChrome {
                     .update(cx, |tabs, cx| tabs.set_reviews(reviews, cx));
             }));
         }
+        if let Some(market) = cx.try_global::<MarketplaceHandle>().map(|m| m.0.clone()) {
+            sync_home_plugins(&home, cx);
+            let home = home.clone();
+            subscriptions.push(cx.observe(&market, move |_, _, cx| sync_home_plugins(&home, cx)));
+        }
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             subscriptions.push(cx.subscribe_in(
                 &ws,
@@ -502,7 +535,15 @@ impl WindowChrome {
                     });
                 }
             }
-            HomeEvent::Plugins => {
+            HomeEvent::InstalledPlugins(plugin) => {
+                dispatch("GLOBAL_PLUGINS", json!({ "plugin": plugin }), window, cx)
+            }
+            HomeEvent::UpdatePlugins => {
+                if let Some(market) = cx.try_global::<MarketplaceHandle>().map(|m| m.0.clone()) {
+                    market.update(cx, |market, cx| market.update_all(cx));
+                }
+            }
+            HomeEvent::PluginMarketplace => {
                 dispatch("GLOBAL_PLUGINS", json!({ "view": "market" }), window, cx)
             }
             HomeEvent::AllNews if crate::lifecycle::has_release_notes(cx) => {

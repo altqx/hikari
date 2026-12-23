@@ -1,10 +1,41 @@
 use gpui::{App, AppContext as _, Entity, Window};
 use hikari_dock::{DockPanelEntry, DockPlacement};
-use hikari_shell::{I18nEntity, PanelDescriptor, PanelRegistration};
+use hikari_shell::{
+    I18nEntity, MenuItem, PanelDescriptor, PanelRegistration, register_panel_menu,
+    register_panel_menu_handler,
+};
 
 use crate::graph_view::{NodeGraphView, PANEL_NODE_GRAPH};
 use crate::inspector_view::{NodeInspectorView, PANEL_NODE_INSPECTOR};
 use crate::sources_view::{NodeSourcesView, PANEL_NODE_SOURCES};
+use crate::state::NodeEffects;
+use crate::text::tr;
+
+const MINIMAP_ROW: &str = "nodeGraphMinimap";
+
+/// Puts the Minimap row at the top of the Graph panel's ⋯ menu.
+pub(crate) fn register_graph_menu(cx: &mut App) {
+    register_panel_menu(cx, PANEL_NODE_GRAPH, |cx| {
+        let (has_graph, shown) = NodeEffects::active(cx).map_or((false, false), |effects| {
+            let effects = effects.read(cx);
+            (effects.controller().has_graph(), effects.minimap_shown())
+        });
+        vec![
+            MenuItem::literal(MINIMAP_ROW, tr(cx, "node-effects-minimap"))
+                .enabled(has_graph)
+                .toggle(shown)
+                .into(),
+        ]
+    });
+    register_panel_menu_handler(cx, PANEL_NODE_GRAPH, |row, _, window, cx| {
+        let effects = (row == MINIMAP_ROW).then(|| NodeEffects::try_of(window, cx));
+        let Some(effects) = effects.flatten() else {
+            return false;
+        };
+        effects.update(cx, NodeEffects::toggle_minimap);
+        true
+    });
+}
 
 fn descriptor(
     name: &'static str,

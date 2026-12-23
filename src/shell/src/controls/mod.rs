@@ -2,6 +2,7 @@
 
 mod busy_ring;
 mod button;
+mod choice_list;
 mod date_picker;
 mod field;
 mod focus;
@@ -25,14 +26,15 @@ pub use button::{
     Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, ToolFill, icon_element,
     theme_icon, tinted_icon,
 };
+pub use choice_list::{ChoiceDetail, ChoiceSearch};
 pub use date_picker::{
     DatePicker, DatePickerEvent, DateShortcut, first_weekday, format_date, local_today, month_grid,
     parse_date, short_date_pattern,
 };
 pub use field::{
     ComboBox, ComboPopupList, ComboTier, DismissHandler, EditableComboBox, FieldAlign, FieldInput,
-    FieldLook, SelectHandler, SpinBox, SpinBoxEvent, TextArea, TextField, field_frame, int_input,
-    number_format, padded_text_area, spin_box_height,
+    FieldLook, SelectHandler, SpinBox, SpinBoxEvent, TEXT_AREA_WRAP_ROOM, TextArea, TextField,
+    field_frame, int_input, number_format, padded_text_area, spin_box_height,
 };
 pub use focus::{
     CONTROL_SCOPE_CONTEXT, ControlKeysBound, FocusNext, FocusPrevious, bind_control_keys,
@@ -70,4 +72,4 @@ pub use toggle::{
     CheckBox, CheckState, IndexHandler, RadioButton, Segment, SegmentedButtons, Tab, TabBar,
     ToggleHandler,
 };
-pub use tooltip::{HkTooltip, TOOLTIP_DELAY, ToolTip, tooltip_body, with_tooltip};
+pub use tooltip::{HkTooltip, TOOLTIP_DELAY, tooltip_body, with_tooltip, with_tooltip_content};

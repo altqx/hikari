@@ -779,7 +779,7 @@ struct MenuHelp(Option<SharedString>);
 impl Global for MenuHelp {}
 
 /// Shows the help of the row the pointer moved to in the status bar, `None` when it left the rows.
-pub(crate) fn show_menu_help(help: Option<SharedString>, cx: &mut App) {
+pub fn show_menu_help(help: Option<SharedString>, cx: &mut App) {
     let current = cx.default_global::<MenuHelp>();
     if current.0 == help {
         return;

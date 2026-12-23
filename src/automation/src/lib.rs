@@ -70,11 +70,11 @@ pub use hotkeys::{
     MacroBinding, alias_of_legacy_name, legacy_name_of, parse_legacy_script_hotkeys, portable_keys,
 };
 pub use karaoke_presets::{KaraokePreset, KaraokePresetLine, read_karaoke_preset};
-pub use karaoke_preview_runner::{KaraokePreviewRunner, PreviewDone, ReadyChangedHandler};
-pub use karaoke_report::{
-    KaraokeReport, KaraokeReportTemplate, format_report_duration, karaoke_report_details,
-    karaoke_report_summary, read_karaoke_report,
+pub use karaoke_preview_runner::{
+    KaraokePreviewRunner, PreviewDone, ProgressHandler, ReadyChangedHandler, TemplaterDone,
+    TemplaterRun,
 };
+pub use karaoke_report::{KaraokeReport, KaraokeReportTemplate, read_karaoke_report};
 pub use karaoke_syllables::{KaraokeSyllable, karaoke_syllables};
 pub use language_servers::{
     CompletionItem, DiagnosticSeverity, HeldLanguageProblem, HoverText, LanguageField,
@@ -134,8 +134,8 @@ pub use script_resolution::{
 pub use services::{
     AutomationServiceRouter, ClipboardPort, EditorPort, FilePickerMode, FilePickerPort,
     FilePickerRequest, GlyphOutline, GlyphOutlinePort, GlyphStyle, HelperTransport, MacroMediaPort,
-    PeakAudio, ProjectProperties, RouterMemory, ScriptResolutionPort, ScriptResolutionRequest,
-    VideoFrame, VideoSetup, VideoSize,
+    PeakAudio, PeakWork, ProjectProperties, RouterMemory, ScriptResolutionPort,
+    ScriptResolutionRequest, VideoFrame, VideoSetup, VideoSize,
 };
 pub use template_preview::{
     KaraokeTemplaterPort, PreviewRun, TemplateKind, TemplatePreviewWindow, is_generated_line,

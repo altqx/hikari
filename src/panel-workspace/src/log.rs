@@ -908,7 +908,7 @@ impl Render for LogPanelView {
         );
 
         let list = if self.shown_ids.is_empty() {
-            let empty = if self.log.lock().filter_text().is_empty() {
+            let empty = if infos + warnings + errors == 0 {
                 self.empty_title.clone()
             } else {
                 self.tr("main-window-no-entries-match", cx)

@@ -7,7 +7,7 @@ use gpui::{
 };
 use hikari_ai::settings_controller::DownloadState;
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{ControlColours, ICON, ProgressBar, icon_element, rgba};
+use hikari_shell::controls::{Button, ControlColours, ICON, ProgressBar, icon_element, rgba};
 use hikari_shell::{I18nHandle, LayoutDirection, LocaleDirectionExt as _, active_theme};
 
 use crate::{tr_cx, tr_fmt_cx};
@@ -25,6 +25,14 @@ pub(super) fn direction(cx: &App) -> LayoutDirection {
 pub(super) fn tr_arg(cx: &App, id: &str, arg: &str) -> SharedString {
     let mut args = FluentArgs::new();
     args.set("arg1", arg.to_owned());
+    tr_fmt_cx(cx, id, &args)
+}
+
+pub(super) fn tr_args(cx: &App, id: &str, texts: &[&str]) -> SharedString {
+    let mut args = FluentArgs::new();
+    for (index, text) in texts.iter().enumerate() {
+        args.set(format!("arg{}", index + 1), (*text).to_owned());
+    }
     tr_fmt_cx(cx, id, &args)
 }
 
@@ -92,7 +100,7 @@ pub(super) fn section(
 /// qt-final's `SettingsRow`: the label over its control, highlighted under the mouse.
 pub(super) fn form_row(
     id: impl Into<ElementId>,
-    label: SharedString,
+    label: impl IntoElement,
     control: impl IntoElement,
     cx: &App,
 ) -> impl IntoElement {
@@ -153,6 +161,7 @@ pub(super) fn bullet_box(title_ftl: &str, item_ftls: &[&str], cx: &App) -> Div {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tone {
     Ok,
+    Warn,
     Bad,
     Muted,
 }
@@ -170,6 +179,7 @@ impl Tone {
         let c = ControlColours::active(cx);
         rgba(match self {
             Self::Ok => active_theme(cx).roles.success(),
+            Self::Warn => c.warning,
             Self::Bad => c.danger,
             Self::Muted => c.muted,
         })
@@ -192,6 +202,7 @@ pub(super) fn download_notice(
     download: &DownloadState,
     title: SharedString,
     text: SharedString,
+    buttons: Vec<Button>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -224,6 +235,9 @@ pub(super) fn download_notice(
                 ))),
         );
     }
+    if !buttons.is_empty() {
+        column = column.child(row(cx).children(buttons));
+    }
     let icon = icon_element("notice-info", ICON, c.text, false, window, cx);
     div()
         .relative()
@@ -247,7 +261,7 @@ pub(super) fn download_notice(
         .into_any_element()
 }
 
-fn sign_in_text(kind: &str, host: &str, cx: &App) -> SharedString {
+pub(super) fn sign_in_text(kind: &str, host: &str, cx: &App) -> SharedString {
     match kind {
         "denied" if host == "openrouter.ai" => tr_cx(cx, "options-openrouter-ai-refused-the-sign"),
         "denied" => tr_cx(cx, "options-auth-openai-com-refused-the"),

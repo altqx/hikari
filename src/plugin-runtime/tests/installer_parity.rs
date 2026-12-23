@@ -6,7 +6,7 @@ use common::{TempDir, TestSigner};
 use hikari_minisign::Refusal;
 use hikari_plugin_protocol::registry::FolderGrantRecord;
 use hikari_plugin_runtime::installer::{Change, InstallRefusalKind, Installer, PluginFolders};
-use hikari_plugin_runtime::package::{PackageFile, PackageProblemKind};
+use hikari_plugin_runtime::package::{PackageFile, PackageProblemKind, this_platform};
 use serde_json::json;
 
 fn make_installer(root: &TempDir) -> Installer {
@@ -80,6 +80,33 @@ fn an_unsigned_package_installs_unverified() {
             .is_file()
     );
     assert!(inst.data_folder("com.example.hello").is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn only_the_programs_in_the_manifest_can_run_after_an_install() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new("inst-programs");
+    let inst = make_installer(&dir);
+    let id = "com.example.hello";
+    let tool = json!({"id": "tool", "title": "Tool", "platforms": {this_platform(): {"path": "bin/tool"}}});
+    let extra = format!(
+        r#", "permissions": {{"programs": "Runs it"}}, "contributes": {{"programs": [{tool}]}}"#
+    );
+    let mut files = package_files(id, "1.0.0", &extra);
+    files.extend([pf("bin/tool", b"tool"), pf("bin/other", b"other")]);
+    let review = inst
+        .review(&package_bytes(id, "1.0.0"), files, None)
+        .expect("reviews");
+    inst.install(&review, false).expect("installs");
+
+    let can_run = |file: &str| {
+        let installed = inst.code_folder(id).join(file);
+        fs::metadata(installed).unwrap().permissions().mode() & 0o111 != 0
+    };
+    assert!(can_run("bin/tool"));
+    assert!(!can_run("bin/other") && !can_run("plugin.wasm"));
 }
 
 #[test]

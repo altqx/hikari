@@ -1,16 +1,20 @@
 use gpui::{AnyWindowHandle, App, Bounds, Pixels, Point, point, px};
+use hikari_plugins_ui::{plugin_panel_about, plugin_panel_menu, plugin_panel_missing};
 use hikari_shell::menu_ids::{
     FLOATING_WINDOW_CLOSE, FLOATING_WINDOW_DOCK, PANEL_MENU_CLOSE, PANEL_MENU_FLOAT,
     PANEL_MENU_MOVE, PANEL_MENU_OUT_OF_SIDE_BAR, PANEL_MENU_SIDE_BAR_LEFT,
     PANEL_MENU_SIDE_BAR_RIGHT, PANEL_MENU_TAB_LEFT, PANEL_MENU_TAB_RIGHT,
     PANEL_MENU_TO_LEFT_SIDE_BAR, PANEL_MENU_TO_RIGHT_SIDE_BAR,
 };
-use hikari_shell::{ContextMenuSpec, MenuItem, panel_menu_rows, show_context_menu};
+use hikari_shell::{
+    ContextMenuSpec, MenuItem, panel_menu_handler, panel_menu_rows, show_context_menu,
+};
 
 use super::{Panels, dock, ids, in_main_window};
 
 fn panel_menu_items(name: &str, cx: &mut App) -> Vec<MenuItem> {
     let mut items = panel_menu_rows(name, cx);
+    items.extend(plugin_panel_menu(name, cx));
     if !items.is_empty() {
         items.push(MenuItem::Separator);
     }
@@ -110,7 +114,15 @@ fn shared_menu_items(name: &str, cx: &App) -> Vec<MenuItem> {
         cx,
     ));
     items.push(MenuItem::Separator);
-    items.push(row(PANEL_MENU_CLOSE, "workspace-close", "tab-close", cx));
+    if let Some(about) = plugin_panel_about(name, cx) {
+        items.extend([about, MenuItem::Separator]);
+    }
+    items.push(if plugin_panel_missing(name, cx) {
+        let label = "main-window-remove-from-the-layout";
+        row(PANEL_MENU_CLOSE, label, "remove", cx)
+    } else {
+        row(PANEL_MENU_CLOSE, "workspace-close", "tab-close", cx)
+    });
     items
 }
 
@@ -137,9 +149,12 @@ pub(super) fn open_panel_menu(
     cx.global_mut::<Panels>().menu_target = Some(name.to_owned());
     let anchor = anchor.unwrap_or_else(|| point(px(0.0), px(0.0)));
     let target = name.to_owned();
-    let spec = ContextMenuSpec::new(anchor, items).on_activate(move |_, _, _, cx| {
+    let panel_handler = (!window_menu).then(|| panel_menu_handler(name, cx));
+    let spec = ContextMenuSpec::new(anchor, items).on_activate(move |row, args, window, cx| {
         cx.global_mut::<Panels>().menu_target = Some(target.clone());
-        false
+        panel_handler
+            .as_ref()
+            .is_some_and(|run| run(row, args, window, cx))
     });
     let spec = match button {
         Some(bounds) => spec.below(bounds),

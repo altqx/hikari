@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 use hikari_api::{
     APP_SETTINGS, AiReviewHost, Api, ApiEvent, ApiHost, ApiResult, AutomationHost, Caller,
     CommandHost, CommandState, DocumentHost, LuaRun, MacroInfo, MacroRequest, MacroStart,
-    PanelHost, PanelState, PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun,
-    PluginState, ScaffoldedPlugin, SettingInfo, SettingRefusal, SettingsHost, SkillTiers,
-    StagedFile, StatusItemChange, StatusItemSet, WorkspaceDocument, errors, validate,
+    PanelHost, PanelState, PluginCommandInfo, PluginHost, PluginReview, PluginRun, PluginState,
+    SettingInfo, SettingRefusal, SettingsHost, SkillTiers, StagedFile, StatusItemChange,
+    StatusItemSet, WorkspaceDocument, errors, validate,
 };
 use hikari_ass::load_ass;
 use hikari_document::{
@@ -369,18 +369,6 @@ impl PluginHost for FakePlugins {
 
     fn set_status_item(&mut self, _plugin: &str, _change: &StatusItemChange) -> StatusItemSet {
         StatusItemSet::Set
-    }
-
-    fn scaffold(
-        &mut self,
-        _plugin: &str,
-        _files: &[PluginFile],
-    ) -> Result<ScaffoldedPlugin, String> {
-        Err("unused".to_owned())
-    }
-
-    fn scaffolded_package(&self, _plugin: &str) -> Option<String> {
-        None
     }
 
     fn review(&mut self, _package: &str) -> Result<PluginReview, String> {

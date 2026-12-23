@@ -17,6 +17,7 @@ use hikari_theme::Colour;
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 use crate::text_menu::TextMenu;
 
+use super::choice_list::{ChoiceDetail, ChoiceList, ChoiceSearch};
 use super::focus::{control_focus, tab_focused, tab_key_focused};
 use super::range::requested_number;
 use super::style::{
@@ -27,16 +28,19 @@ use super::tier_chip::TierChip;
 use super::tooltip::with_tooltip;
 use crate::adapters::I18nEntity;
 
+/// The frame's border, which qt-final counts in a field's padding.
+const FRAME_WIDTH: f32 = 1.0;
 const COMBO_TEXT_LEFT: f32 = 11.0;
 const COMBO_TEXT_RIGHT: f32 = 29.0;
 
-/// Where a combo box's chevron goes, 8 px from the end of `face`.
-fn combo_chevron(face: Bounds<Pixels>, dir: LayoutDirection) -> Bounds<Pixels> {
-    let size = gpui::size(px(10.0), px(5.0));
+/// Where a combo box's chevron goes, 8 px from the end of `face`, both drawn at `zoom`.
+fn combo_chevron(face: Bounds<Pixels>, zoom: f32, dir: LayoutDirection) -> Bounds<Pixels> {
+    let size = gpui::size(px(10.0 * zoom), px(5.0 * zoom));
+    let inset = px(8.0 * zoom);
     let left = if dir.is_rtl() {
-        face.left() + px(8.0)
+        face.left() + inset
     } else {
-        face.right() - size.width - px(8.0)
+        face.right() - size.width - inset
     };
     Bounds::new(
         point(left, face.top() + (face.size.height - size.height) / 2.0),
@@ -221,9 +225,10 @@ impl TextField {
         self
     }
 
-    /// Qt's `Accessible.description`, such as the expected format.
+    /// Qt's `Accessible.description`, such as the expected format; an empty one is left out.
     pub fn aria_description(mut self, description: impl Into<SharedString>) -> Self {
-        self.description = Some(description.into());
+        let text: SharedString = description.into();
+        self.description = (!text.is_empty()).then_some(text);
         self
     }
 
@@ -382,7 +387,12 @@ impl RenderOnce for TextField {
         }
         let mut frame = frame.id(self.id).relative().child(input);
         let dir = program_direction(cx);
-        frame = padded_for(frame, dir, self.start_padding, self.end_padding);
+        frame = padded_for(
+            frame,
+            dir,
+            self.start_padding - FRAME_WIDTH,
+            self.end_padding - FRAME_WIDTH,
+        );
         if self.invalid {
             frame = frame.child(
                 div()
@@ -397,7 +407,7 @@ impl RenderOnce for TextField {
             frame = frame.child(
                 div()
                     .absolute()
-                    .end_for(dir.flipped(), px(x))
+                    .end_for(dir.flipped(), px(x - FRAME_WIDTH))
                     .top_0()
                     .bottom_0()
                     .flex()
@@ -421,6 +431,9 @@ impl RenderOnce for TextField {
     }
 }
 
+/// What the kit keeps free right of a text area's wrapped lines; Qt keeps nothing.
+pub const TEXT_AREA_WRAP_ROOM: f32 = 10.0;
+
 /// Puts qt-final's 8 px beside `input`'s text and 6 px above and below it. The small input brings
 /// 8 px and 2 px of its own.
 pub fn padded_text_area(input: Textarea) -> Textarea {
@@ -434,6 +447,7 @@ pub struct TextArea {
     id: ElementId,
     state: Entity<TextareaState>,
     label: Option<SharedString>,
+    description: Option<SharedString>,
     disabled: bool,
     error: bool,
     font: Option<(SharedString, f32)>,
@@ -448,6 +462,7 @@ impl TextArea {
             id: id.into(),
             state: state.clone(),
             label: None,
+            description: None,
             disabled: false,
             error: false,
             font: None,
@@ -459,6 +474,13 @@ impl TextArea {
 
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Qt's `Accessible.description`; an empty one is left out.
+    pub fn aria_description(mut self, description: impl Into<SharedString>) -> Self {
+        let text: SharedString = description.into();
+        self.description = (!text.is_empty()).then_some(text);
         self
     }
 
@@ -530,14 +552,27 @@ impl RenderOnce for TextArea {
         if let Some(label) = self.label {
             input = input.aria_label(label);
         }
+        if let Some(description) = self.description {
+            input = input.aria_description(description);
+        }
         let mut frame = field_frame(look, &c);
         if !self.disabled {
             frame = menu.attach(frame, cx);
         }
         let frame = frame.id(self.id).items_start();
+        let body = div()
+            .flex_1()
+            .min_w_0()
+            .m(px(-FRAME_WIDTH))
+            .mr(px(-FRAME_WIDTH - TEXT_AREA_WRAP_ROOM));
         match self.height {
-            Some(height) => frame.h(px(height)).child(input.h_full()),
-            None => frame.h_auto().min_h(px(self.least_height)).child(input),
+            Some(height) => frame
+                .h(px(height))
+                .child(body.h(px(height)).child(input.h_full())),
+            None => frame
+                .h_auto()
+                .min_h(px(self.least_height))
+                .child(body.child(input)),
         }
     }
 }
@@ -659,9 +694,13 @@ pub struct ComboBox {
     details: Rc<[SharedString]>,
     display_text: Option<SharedString>,
     label: SharedString,
+    description: Option<SharedString>,
     min_width: f32,
+    height: f32,
+    zoom: f32,
     disabled: bool,
     focus: Option<FocusHandle>,
+    search: Option<(Rc<[ChoiceDetail]>, ChoiceSearch)>,
     presets: Option<ComboPresets>,
     on_select: Option<SelectHandler>,
 }
@@ -695,12 +734,22 @@ impl ComboBox {
             details: Rc::default(),
             display_text: None,
             label: SharedString::default(),
+            description: None,
             min_width: Self::MIN_WIDTH,
+            height: CONTROL_HEIGHT,
+            zoom: 1.0,
             disabled: false,
             focus: None,
+            search: None,
             presets: None,
             on_select: None,
         }
+    }
+
+    /// Gives a long list a search field and group headings. `details` has one entry per item.
+    pub fn searchable(mut self, details: Vec<ChoiceDetail>, search: ChoiceSearch) -> Self {
+        self.search = Some((details.into(), search));
+        self
     }
 
     /// Muted text at the right end of each item's row in the open list.
@@ -720,8 +769,26 @@ impl ComboBox {
         self
     }
 
+    /// Qt's `Accessible.description`; an empty one is left out.
+    pub fn aria_description(mut self, description: impl Into<SharedString>) -> Self {
+        let text: SharedString = description.into();
+        self.description = (!text.is_empty()).then_some(text);
+        self
+    }
+
     pub fn min_width(mut self, width: f32) -> Self {
         self.min_width = width;
+        self
+    }
+
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+
+    /// Draws the face `zoom` times its size, as on a zoomed canvas; the text keeps the size it inherits.
+    pub fn zoom(mut self, zoom: f32) -> Self {
+        self.zoom = zoom;
         self
     }
 
@@ -813,15 +880,20 @@ impl RenderOnce for ComboBox {
         };
         let recorder = popup.clone();
         let dir = program_direction(cx);
+        let zoom = self.zoom;
         let mut face = padded_for(
             field_frame(look, &c),
             dir,
-            COMBO_TEXT_LEFT,
-            COMBO_TEXT_RIGHT,
+            COMBO_TEXT_LEFT * zoom,
+            COMBO_TEXT_RIGHT * zoom,
         )
         .id(self.id.clone())
         .a11y_combobox(self.label.clone(), current_text.clone(), open)
-        .min_w(px(self.min_width))
+        .when_some(self.description.clone(), |face, text| {
+            face.aria_description(text)
+        })
+        .h(px(self.height * zoom))
+        .min_w(px(self.min_width * zoom))
         .bg(rgba(c.raised))
         .when(
             focus.as_ref().is_some_and(|f| f.is_focused(window)),
@@ -843,7 +915,7 @@ impl RenderOnce for ComboBox {
                     recorder.update(cx, |p, _| p.bounds = Some(bounds));
                 },
                 move |bounds, _, window, _| {
-                    paint_chevron(window, combo_chevron(bounds, dir), false, chevron);
+                    paint_chevron(window, combo_chevron(bounds, zoom, dir), false, chevron);
                 },
             )
             .absolute()
@@ -928,25 +1000,35 @@ impl RenderOnce for ComboBox {
         if open && let Some(anchor) = popup.read(cx).bounds {
             let closer = popup.clone();
             let face_focus = focus.clone();
-            let mut list = ComboPopupList::new(
-                ElementId::from((self.id.clone(), "list")),
-                anchor,
-                items,
-                current,
-            )
-            .details(self.details)
-            .on_dismiss(move |window, cx| {
+            let dismiss = move |window: &mut Window, cx: &mut App| {
                 closer.update(cx, |p, _| p.open = false);
                 if let Some(face_focus) = &face_focus {
                     window.focus(face_focus, cx);
                 }
                 window.refresh();
-            });
-            list.presets = self.presets;
-            if let Some(handler) = on_select {
-                list = list.on_select(move |index, window, cx| handler(index, window, cx));
+            };
+            let id = ElementId::from((self.id.clone(), "list"));
+            if let Some((details, search)) = self.search {
+                root = root.child(ChoiceList {
+                    id,
+                    anchor,
+                    labels: items,
+                    details,
+                    search,
+                    current,
+                    on_select: on_select.unwrap_or_else(|| Rc::new(|_, _, _| {})),
+                    on_dismiss: Rc::new(dismiss),
+                });
+            } else {
+                let mut list = ComboPopupList::new(id, anchor, items, current)
+                    .details(self.details)
+                    .on_dismiss(dismiss);
+                list.presets = self.presets;
+                if let Some(handler) = on_select {
+                    list = list.on_select(move |index, window, cx| handler(index, window, cx));
+                }
+                root = root.child(list);
             }
-            root = root.child(list);
         }
         root
     }
@@ -1006,9 +1088,10 @@ impl EditableComboBox {
         self
     }
 
-    /// Qt's `Accessible.description`, such as what is wrong with the typed text.
+    /// Qt's `Accessible.description`; an empty one is left out.
     pub fn aria_description(mut self, description: impl Into<SharedString>) -> Self {
-        self.description = Some(description.into());
+        let text: SharedString = description.into();
+        self.description = (!text.is_empty()).then_some(text);
         self
     }
 
@@ -1079,7 +1162,7 @@ impl RenderOnce for EditableComboBox {
         if let Some(label) = self.label.clone() {
             input = input.aria_label(label);
         }
-        if let Some(description) = self.description {
+        if let Some(description) = self.description.clone() {
             input = input.aria_description(description);
         }
         let chevron = rgba(if enabled { c.muted } else { c.disabled });
@@ -1108,7 +1191,7 @@ impl RenderOnce for EditableComboBox {
             canvas(
                 |_, _, _| {},
                 move |bounds, _, window, _| {
-                    paint_chevron(window, combo_chevron(bounds, dir), false, chevron);
+                    paint_chevron(window, combo_chevron(bounds, 1.0, dir), false, chevron);
                 },
             )
             .size_full(),
@@ -1143,6 +1226,7 @@ impl RenderOnce for EditableComboBox {
             .id(self.id.clone())
             .a11y_combobox(self.label.unwrap_or_default(), text.clone(), open)
             .role(accesskit::Role::EditableComboBox)
+            .when_some(self.description, |face, text| face.aria_description(text))
             .child(face_bounds)
             .child(
                 div()

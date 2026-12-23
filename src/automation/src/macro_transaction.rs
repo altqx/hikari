@@ -16,6 +16,7 @@ fn lossy(bytes: &[u8]) -> String {
 }
 
 fn time_of(ms: i64) -> TimeField {
+    let ms = ms.max(0);
     TimeField {
         lexeme: ass_time_text(ms).into_bytes(),
         value: DocumentTime::from_microseconds(ms.saturating_mul(1000)),

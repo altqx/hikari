@@ -86,6 +86,13 @@ pub fn shell_window_of(window: GpuiWindowId, cx: &App) -> Option<WindowId> {
     })
 }
 
+pub(crate) fn main_window_of(shell: WindowId, cx: &App) -> Option<GpuiWindowId> {
+    let shells = &cx.try_global::<ShellWindows>()?.shells;
+    shells
+        .iter()
+        .find_map(|(&window, &id)| (id == shell).then_some(window))
+}
+
 /// The main window with the number `shell`.
 pub fn shell_window_handle(shell: WindowId, cx: &App) -> Option<AnyWindowHandle> {
     let shells = &cx.try_global::<ShellWindows>()?.shells;
@@ -98,12 +105,7 @@ pub fn shell_window_handle(shell: WindowId, cx: &App) -> Option<AnyWindowHandle>
 /// from no window. A window that belongs to no shell window gives `None`, never the active one.
 pub fn command_window(window: Option<&Window>, cx: &mut App) -> Option<WindowId> {
     let Some(window) = window else {
-        return Some(
-            cx.try_global::<WorkspaceHandle>()
-                .map_or(WindowId(0), |workspace| {
-                    workspace.0.read(cx).active_window()
-                }),
-        );
+        return Some(active_shell_window(cx));
     };
     let id = window.window_handle().window_id();
     let shell = shell_window_of(id, cx);

@@ -1,33 +1,32 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::Read as _;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use gpui::{App, Global};
 use hikari_hotkeys::{
     CustomShortcutKind, HotkeyMap, HotkeyWindow, RegisteredPluginCommand, SavedScriptBinding,
     ScriptCommandEntry, ScriptShortcutRegistry,
 };
+use hikari_minisign::parse_public_key;
 use hikari_plugin_protocol::manifest::{
     DEFAULT_PANEL_ICON, Manifest, Panel, PanelArea, PanelIcon, TrustTier, WebViewPanelSpec,
 };
 use hikari_plugin_protocol::registry::{InstalledPlugin, Source};
-use hikari_plugin_protocol::surface::panel_tree_problem;
+use hikari_plugin_protocol::surface::{input_values, panel_tree_problem};
+use hikari_plugin_runtime::installer::keeps_its_key;
+use hikari_plugin_runtime::marketplace::OfficialAuthor;
 use hikari_plugin_runtime::popups::PopupController;
-use hikari_plugin_runtime::supervisor::{
-    HostLaunchConfig, HostProcessFactory, NoHostProcessFactory, PluginRegistryBridge,
-    PluginRunState, PluginSupervisor, SupervisorHandle, plugin_nodes_run,
-};
-use hikari_seams::{EditorCompletionProvider, NodePluginProvider};
+use hikari_plugin_runtime::process::HostLaunchConfig;
+use hikari_plugin_runtime::registry_bridge::{PluginRegistryBridge, plugin_nodes_run};
+use hikari_seams::{EditorCompletionProvider, NodePluginProvider, SandboxLauncher};
 use hikari_shell::KeymapHandle;
 use hikari_theme::{IconBridge, plugin_icon_role};
 use serde_json::{Map, Value};
 
-pub const CANCEL_GRACE: Duration = Duration::from_secs(2);
-pub const PROGRESS_COALESCE_INTERVAL: Duration = Duration::from_millis(50);
+use crate::package_files::package_file;
 
 /// Official plugin folded into core HikariSub that still surfaces a notice in the Plugins view.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,27 +43,6 @@ impl RetiredBuiltInPlugin {
             name: "Git line marks".to_owned(),
             built_in_since: "0.1.0-beta.7".to_owned(),
         }]
-    }
-}
-
-/// Live progress entry for a running plugin background job (newest first).
-#[derive(Clone, Debug, PartialEq)]
-pub struct PluginJobEntry {
-    pub id: String,
-    pub plugin_id: String,
-    pub plugin_name: String,
-    pub title: String,
-    pub progress: Option<f32>,
-    pub message: String,
-    pub cancelling_since: Option<Instant>,
-    pub last_update: Instant,
-    pub coalesced_updates: usize,
-}
-
-impl PluginJobEntry {
-    pub fn offers_force_stop(&self, now: Instant) -> bool {
-        self.cancelling_since
-            .is_some_and(|t| now.saturating_duration_since(t) >= CANCEL_GRACE)
     }
 }
 
@@ -90,7 +68,9 @@ pub struct DeclarativePanelState {
     pub icon_role: String,
     pub area: PanelArea,
     pub minimum_size: (u32, u32),
-    pub tree: Option<Value>,
+    pub tree: Option<Arc<Value>>,
+    /// The current value of every input in `tree`, by widget id.
+    pub values: Map<String, Value>,
 }
 
 /// Project-scoped plugin recommendations and trust cues.
@@ -121,21 +101,50 @@ pub struct ManagedPluginSnapshot {
     pub icon_role: String,
     pub tier: TrustTier,
     pub enabled: bool,
-    pub run_state: PluginRunState,
     pub is_dev: bool,
     pub official: bool,
     pub revoked_reason: Option<String>,
-    pub update_version: Option<String>,
-    pub update_needs_review: bool,
+    /// The version the marketplace names in place of the revoked one; may be empty.
+    pub last_good: String,
+    /// The update that waits for the user; empty for none.
+    pub held: String,
+    pub auto_update: bool,
+    pub from_marketplace: bool,
     pub rollback_version: Option<String>,
     pub pinned_key: Option<String>,
     pub manifest: Manifest,
     pub package_root: PathBuf,
     pub data_dir: PathBuf,
     pub remembered_folders: Vec<RememberedFolder>,
-    pub marked_lines: usize,
     pub last_error: Option<String>,
+    /// Why one of its programs wasn't started. The plugin itself may run.
+    pub program_error: Option<String>,
     pub settings: Map<String, Value>,
+    /// Its place in the order plugins were installed.
+    pub installed: i64,
+}
+
+impl ManagedPluginSnapshot {
+    /// Whether what the plugin brings shows in the app's own lists.
+    pub fn shows_content(&self) -> bool {
+        self.enabled
+            && self.revoked_reason.is_none()
+            && keeps_its_key(self.pinned_key.as_deref(), &self.manifest)
+    }
+}
+
+impl ManagedPluginSnapshot {
+    /// Takes over what the user and the marketplace decided about the installed version.
+    pub fn take_choices(&mut self, installed: &InstalledPlugin) {
+        self.revoked_reason = installed.revoked.as_ref().map(|r| r.reason.clone());
+        self.last_good = installed
+            .revoked
+            .as_ref()
+            .map(|r| r.last_good.clone())
+            .unwrap_or_default();
+        self.held.clone_from(&installed.held);
+        self.auto_update = installed.auto_update;
+    }
 }
 
 const MAX_PLUGIN_ICON_BYTES: u64 = 256 * 1024;
@@ -160,40 +169,15 @@ pub fn resolved_panel_icon_role(plugin_id: &str, panel: &Panel, manifest: &Manif
 }
 
 fn read_bounded_svg(root: &Path, relative: &str) -> Option<Vec<u8>> {
-    if relative.is_empty() || !relative.to_ascii_lowercase().ends_with(".svg") {
+    if !relative.to_ascii_lowercase().ends_with(".svg") {
         return None;
     }
-    let rel = Path::new(relative);
-    if rel.is_absolute() {
-        return None;
-    }
-    let mut cur = root.to_path_buf();
-    for comp in rel.components() {
-        match comp {
-            Component::Normal(part) => {
-                cur.push(part);
-                let meta = std::fs::symlink_metadata(&cur).ok()?;
-                if meta.file_type().is_symlink() {
-                    return None;
-                }
-            }
-            Component::CurDir => {}
-            _ => return None,
-        }
-    }
-    let meta = std::fs::symlink_metadata(&cur).ok()?;
-    if !meta.file_type().is_file() || meta.len() > MAX_PLUGIN_ICON_BYTES {
-        return None;
-    }
-    let file = File::open(&cur).ok()?;
-    let mut buf = Vec::with_capacity(meta.len().min(MAX_PLUGIN_ICON_BYTES) as usize);
+    let file = File::open(package_file(root, relative)?).ok()?;
+    let mut buf = Vec::new();
     file.take(MAX_PLUGIN_ICON_BYTES + 1)
         .read_to_end(&mut buf)
         .ok()?;
-    if buf.len() as u64 > MAX_PLUGIN_ICON_BYTES {
-        return None;
-    }
-    Some(buf)
+    (buf.len() as u64 <= MAX_PLUGIN_ICON_BYTES).then_some(buf)
 }
 
 fn nodes_run(plugin: &ManagedPluginSnapshot) -> bool {
@@ -207,11 +191,10 @@ fn nodes_run(plugin: &ManagedPluginSnapshot) -> bool {
 
 pub struct PluginRuntimeState {
     pub user_dir: Option<PathBuf>,
-    pub supervisor: SupervisorHandle,
+    pub launches: BTreeMap<String, HostLaunchConfig>,
     pub shortcuts: ScriptShortcutRegistry,
     pub built_in_hotkeys: HotkeyMap,
     pub plugins: BTreeMap<String, ManagedPluginSnapshot>,
-    pub jobs: Vec<PluginJobEntry>,
     pub status_items: BTreeMap<(String, String), StatusItemState>,
     pub widget_panels: BTreeMap<String, DeclarativePanelState>,
     pub webview_panels: BTreeMap<String, WebViewPanelSpec>,
@@ -219,24 +202,17 @@ pub struct PluginRuntimeState {
     pub project_cues: ProjectPluginCues,
     pub retired_built_ins: Vec<RetiredBuiltInPlugin>,
     pub network_enabled: bool,
-    pub check_updates: bool,
-    pub auto_update: bool,
-    pub pending_settings_open: Option<String>,
-    being_replaced: BTreeSet<String>,
+    being_replaced: BTreeMap<String, Option<ManagedPluginSnapshot>>,
 }
 
 impl PluginRuntimeState {
-    fn new(user_dir: Option<PathBuf>, factory: Option<Arc<dyn HostProcessFactory>>) -> Self {
-        let supervisor = SupervisorHandle::new(PluginSupervisor::new(
-            factory.unwrap_or_else(|| Arc::new(NoHostProcessFactory)),
-        ));
+    fn new(user_dir: Option<PathBuf>) -> Self {
         Self {
             user_dir,
-            supervisor,
+            launches: BTreeMap::new(),
             shortcuts: ScriptShortcutRegistry::new(),
             built_in_hotkeys: HotkeyMap::new(),
             plugins: BTreeMap::new(),
-            jobs: Vec::new(),
             status_items: BTreeMap::new(),
             widget_panels: BTreeMap::new(),
             webview_panels: BTreeMap::new(),
@@ -244,10 +220,7 @@ impl PluginRuntimeState {
             project_cues: ProjectPluginCues::default(),
             retired_built_ins: RetiredBuiltInPlugin::defaults(),
             network_enabled: false,
-            check_updates: true,
-            auto_update: false,
-            pending_settings_open: None,
-            being_replaced: BTreeSet::new(),
+            being_replaced: BTreeMap::new(),
         }
     }
 
@@ -292,8 +265,9 @@ impl PluginRuntimeState {
                         title: panel.title.clone(),
                         icon_role,
                         area: panel.area,
-                        minimum_size: (220, 100),
+                        minimum_size: (160, 120),
                         tree: None,
+                        values: Map::new(),
                     },
                 );
             } else if let Some(mut spec) = panel.web_view_spec(manifest, package_root.to_path_buf())
@@ -312,7 +286,7 @@ impl PluginRuntimeState {
         launch: Option<HostLaunchConfig>,
     ) {
         let plugin_id = snapshot.id.clone();
-        if self.being_replaced.contains(&plugin_id) {
+        if self.being_replaced.contains_key(&plugin_id) {
             return;
         }
         snapshot.package_root = package_root.clone();
@@ -324,17 +298,16 @@ impl PluginRuntimeState {
                 &snapshot.manifest,
                 &package_root,
             );
-            if let Some(cfg) = launch {
-                self.supervisor
-                    .lock()
-                    .register(snapshot.manifest.clone(), cfg);
-            }
         } else {
             self.unregister_plugin_contributions(bridge, &plugin_id);
         }
         if !nodes_run(&snapshot) {
             bridge.turn_nodes_off(&snapshot.manifest);
         }
+        match launch {
+            Some(launch) => self.launches.insert(plugin_id.clone(), launch),
+            None => self.launches.remove(&plugin_id),
+        };
         self.plugins.insert(plugin_id, snapshot);
         self.shortcuts.resolve(&self.built_in_hotkeys);
     }
@@ -392,26 +365,54 @@ impl PluginRuntimeState {
         plugin_id: &str,
     ) {
         bridge.remove_manifest(plugin_id);
-        self.supervisor.lock().stop(plugin_id);
         let prefix = format!("plugin.{plugin_id}.");
         self.shortcuts.unregister_plugin_commands(&prefix);
-        self.popups.close_of(plugin_id);
-        self.status_items.retain(|(pid, _), _| pid != plugin_id);
-        self.jobs.retain(|j| j.plugin_id != plugin_id);
+        self.forget_running(plugin_id);
         self.widget_panels.retain(|_, p| p.plugin_id != plugin_id);
         self.webview_panels.retain(|_, p| p.plugin_id != plugin_id);
     }
 
+    /// How to start each plugin that is on and has code.
+    pub fn wanted_processes(&self) -> BTreeMap<String, HostLaunchConfig> {
+        self.launches
+            .iter()
+            .filter(|(id, _)| self.plugins.get(*id).is_some_and(|p| p.enabled))
+            .map(|(id, launch)| (id.clone(), launch.clone()))
+            .collect()
+    }
+
+    /// Drops what a plugin showed while it ran.
+    pub fn forget_running(&mut self, plugin_id: &str) {
+        self.status_items.retain(|(pid, _), _| pid != plugin_id);
+        for panel in self.widget_panels.values_mut() {
+            if panel.plugin_id == plugin_id {
+                panel.values.clear();
+                panel.tree = None;
+            }
+        }
+    }
+
     /// Stops and forgets a plugin and keeps it out until [`Self::end_replacing`]; `false` if it already is.
     pub fn begin_replacing(&mut self, bridge: &PluginRegistryBridge, plugin_id: &str) -> bool {
-        if !self.being_replaced.insert(plugin_id.to_owned()) {
+        if self.being_replaced.contains_key(plugin_id) {
             return false;
         }
         self.unregister_plugin_contributions(bridge, plugin_id);
-        self.supervisor.lock().unregister(plugin_id);
-        self.plugins.remove(plugin_id);
+        self.launches.remove(plugin_id);
+        let shown = self.plugins.remove(plugin_id);
+        self.being_replaced.insert(plugin_id.to_owned(), shown);
         self.shortcuts.resolve(&self.built_in_hotkeys);
         true
+    }
+
+    /// The installed plugins, with those whose files are being changed as they were before.
+    pub fn listed_plugins(&self) -> BTreeMap<&str, &ManagedPluginSnapshot> {
+        let changing = self.being_replaced.values().flatten();
+        self.plugins
+            .values()
+            .chain(changing)
+            .map(|plugin| (plugin.id.as_str(), plugin))
+            .collect()
     }
 
     /// Lets a plugin whose files have changed be registered again.
@@ -426,7 +427,11 @@ impl PluginRuntimeState {
         let Some(panel) = self.widget_panels.get_mut(dock_id) else {
             return Err(format!("unknown panel {dock_id}"));
         };
-        panel.tree = Some(tree);
+        panel.values = match input_values(&tree) {
+            Value::Object(values) => values,
+            _ => Map::new(),
+        };
+        panel.tree = Some(Arc::new(tree));
         Ok(())
     }
 
@@ -439,78 +444,12 @@ impl PluginRuntimeState {
         p.remembered_folders.len() != before
     }
 
-    pub fn clear_plugin_marks(&mut self, plugin_id: &str) -> usize {
-        let Some(p) = self.plugins.get_mut(plugin_id) else {
-            return 0;
-        };
-        std::mem::take(&mut p.marked_lines)
-    }
-
     pub fn set_plugin_setting(&mut self, plugin_id: &str, key: String, value: Value) -> bool {
         let Some(p) = self.plugins.get_mut(plugin_id) else {
             return false;
         };
         p.settings.insert(key, value);
         true
-    }
-
-    pub fn start_job(&mut self, job_id: String, plugin_id: String, title: String, now: Instant) {
-        let plugin_name = self
-            .plugins
-            .get(&plugin_id)
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| plugin_id.clone());
-        self.jobs.insert(
-            0,
-            PluginJobEntry {
-                id: job_id,
-                plugin_id,
-                plugin_name,
-                title,
-                progress: None,
-                message: String::new(),
-                cancelling_since: None,
-                last_update: now,
-                coalesced_updates: 0,
-            },
-        );
-    }
-
-    pub fn update_job_progress(
-        &mut self,
-        job_id: &str,
-        progress: Option<f32>,
-        message: String,
-        now: Instant,
-    ) -> bool {
-        let Some(job) = self.jobs.iter_mut().find(|j| j.id == job_id) else {
-            return false;
-        };
-        let within_window =
-            now.saturating_duration_since(job.last_update) < PROGRESS_COALESCE_INTERVAL;
-        job.progress = progress;
-        job.message = message;
-        if within_window {
-            job.coalesced_updates += 1;
-            false
-        } else {
-            job.last_update = now;
-            true
-        }
-    }
-
-    pub fn request_cancel_job(&mut self, job_id: &str, now: Instant) -> bool {
-        let Some(job) = self.jobs.iter_mut().find(|j| j.id == job_id) else {
-            return false;
-        };
-        if job.cancelling_since.is_none() {
-            job.cancelling_since = Some(now);
-        }
-        true
-    }
-
-    pub fn finish_job(&mut self, job_id: &str) {
-        self.jobs.retain(|j| j.id != job_id);
     }
 
     pub fn update_status_item(&mut self, entry: StatusItemState) {
@@ -543,6 +482,7 @@ impl PluginRuntimeState {
             })
             .collect();
         ManagedPluginSnapshot {
+            installed: installed.installed,
             id: plugin_id.to_owned(),
             name: if manifest.name.is_empty() {
                 plugin_id.to_owned()
@@ -559,31 +499,36 @@ impl PluginRuntimeState {
             icon_role,
             tier: manifest.tier,
             enabled: installed.enabled,
-            run_state: PluginRunState::Stopped,
             is_dev: installed.source == Source::Dev,
-            official: installed.source == Source::Marketplace,
-            revoked_reason: installed.revoked.as_ref().map(|r| r.reason.clone()),
-            update_version: None,
-            update_needs_review: false,
+            official: OfficialAuthor::hikarisub().owns(
+                plugin_id,
+                installed.key.as_deref().and_then(parse_public_key),
+            ),
+            revoked_reason: None,
+            last_good: String::new(),
+            held: String::new(),
+            auto_update: true,
+            from_marketplace: installed.source == Source::Marketplace,
             rollback_version: (!installed.previous.is_empty()).then(|| installed.previous.clone()),
             pinned_key: installed.key.clone(),
             manifest,
             package_root: PathBuf::new(),
             data_dir,
             remembered_folders,
-            marked_lines: 0,
             last_error: None,
+            program_error: None,
             settings: installed.settings.clone(),
         }
     }
 }
 
-/// Process-wide GPUI global hosting the L0 `PluginSupervisor`, `PluginRegistryBridge`, and `ScriptShortcutRegistry`.
+/// Process-wide GPUI global hosting the plugin state, `PluginRegistryBridge` and `ScriptShortcutRegistry`.
 ///
-/// L4 `hikari-app` extracts `registry_bridge()` to wire `NodePluginProvider`, `EditorCompletionProvider`,
-/// and `PluginApiBridge` (into `hikari-webview-panel`) with zero L3↔L3 coupling.
+/// L4 `hikari-app` extracts `registry_bridge()` to wire `NodePluginProvider` and
+/// `EditorCompletionProvider` with zero L3↔L3 coupling.
 #[derive(Clone)]
 pub struct PluginRuntimeGlobal {
+    sandbox: Option<Arc<dyn SandboxLauncher>>,
     state: Arc<Mutex<PluginRuntimeState>>,
     bridge: Arc<PluginRegistryBridge>,
     first_frame_ready: Arc<AtomicBool>,
@@ -592,23 +537,30 @@ pub struct PluginRuntimeGlobal {
 impl Global for PluginRuntimeGlobal {}
 
 impl PluginRuntimeGlobal {
+    /// A runtime that starts no plugin, because no sandbox was given.
     pub fn new(user_dir: Option<PathBuf>) -> Self {
-        Self::with_factory(user_dir, None)
+        Self::with_sandbox(user_dir, None)
     }
 
-    pub fn with_factory(
+    pub fn with_sandbox(
         user_dir: Option<PathBuf>,
-        factory: Option<Arc<dyn HostProcessFactory>>,
+        sandbox: Option<Arc<dyn SandboxLauncher>>,
     ) -> Self {
         Self {
-            state: Arc::new(Mutex::new(PluginRuntimeState::new(user_dir, factory))),
+            sandbox,
+            state: Arc::new(Mutex::new(PluginRuntimeState::new(user_dir))),
             bridge: Arc::new(PluginRegistryBridge::new()),
             first_frame_ready: Arc::new(AtomicBool::new(false)),
         }
     }
 
-    /// Returns the shared L0 bridge implementing `NodePluginProvider`, `EditorCompletionProvider`,
-    /// and `PluginApiBridge` for L4 `hikari-app` service injection.
+    /// What confines the plugin hosts; without it none starts.
+    pub fn sandbox(&self) -> Option<Arc<dyn SandboxLauncher>> {
+        self.sandbox.clone()
+    }
+
+    /// Returns the shared L0 bridge implementing `NodePluginProvider` and
+    /// `EditorCompletionProvider` for L4 `hikari-app` service injection.
     pub fn registry_bridge(&self) -> Arc<PluginRegistryBridge> {
         Arc::clone(&self.bridge)
     }
@@ -626,23 +578,10 @@ impl PluginRuntimeGlobal {
     /// Never called under `--quit-after-first-frame`, preserving zero plugin-host spawns at startup.
     pub fn mark_first_frame_ready(&self) {
         self.first_frame_ready.store(true, Ordering::SeqCst);
-        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.supervisor.lock().mark_first_frame_rendered();
     }
 
     pub fn is_first_frame_ready(&self) -> bool {
         self.first_frame_ready.load(Ordering::SeqCst)
-    }
-
-    pub fn shutdown(&self) {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let ids: Vec<String> = guard.plugins.keys().cloned().collect();
-        for id in ids {
-            guard.supervisor.lock().stop(&id);
-            guard.popups.close_of(&id);
-        }
-        guard.jobs.clear();
-        guard.status_items.clear();
     }
 
     pub fn with_state<R>(&self, f: impl FnOnce(&PluginRuntimeState) -> R) -> R {
