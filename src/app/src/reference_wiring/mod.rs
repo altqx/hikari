@@ -160,7 +160,7 @@ pub(super) fn follow_and_show(force: bool, cx: &mut App) {
     publish_navigation(cx);
 }
 
-/// Scrolls the linked reference along with the compared grid; its selection stays.
+/// Scrolls the linked reference in the compared grid's window along with it; its selection stays.
 fn scroll_with_compared_grid(cx: &mut App) {
     let (Some(top), Some(state)) = (
         cx.try_global::<GridTopRow>().copied(),
@@ -168,7 +168,9 @@ fn scroll_with_compared_grid(cx: &mut App) {
     ) else {
         return;
     };
-    let grid = state.grid.as_ref().and_then(WeakEntity::upgrade);
+    let grid = workspace_entity(cx)
+        .and_then(|ws| ws.read(cx).window_of(top.document))
+        .and_then(|window| state.grids.get(&window)?.upgrade());
     let row = with_linked_source(cx, |source| {
         let (target, _) = source.target?;
         (target == top.document)
@@ -407,7 +409,7 @@ mod tests {
 
     #[gpui::test]
     fn a_linked_partner_scrolls_with_the_compared_grid(cx: &mut TestAppContext) {
-        let (panel, reference) = cx.update(|cx| {
+        let (panel, reference, other_window) = cx.update(|cx| {
             install_shell_globals(cx);
             let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
             settings.update(cx, |s, cx| {
@@ -433,9 +435,13 @@ mod tests {
             });
             let i18n = cx.new(|_| I18nEntity::bundled());
             let panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
-            let reference = cx.new(GridView::new);
-            cx.global_mut::<ReferenceState>().grid = Some(reference.downgrade());
-            (panel, reference)
+            let [reference, other_window] = [WindowId(0), WindowId(1)].map(|window| {
+                let grid = cx.new(GridView::new);
+                let grids = &mut cx.global_mut::<ReferenceState>().grids;
+                grids.insert(window, grid.downgrade());
+                grid
+            });
+            (panel, reference, other_window)
         });
         cx.run_until_parked();
         cx.update(|cx| {
@@ -461,7 +467,11 @@ mod tests {
         };
         let (_, active) = scroll(0, cx);
         assert_eq!(active, Some(5));
+        let top_in_other_window =
+            |cx: &mut TestAppContext| cx.read(|cx| other_window.read(cx).top_visible_row());
+        let before = top_in_other_window(cx);
         assert_eq!(scroll(30, cx), (35, active));
+        assert_eq!(top_in_other_window(cx), before);
 
         cx.update(|cx| {
             cx.update_global::<ReferenceState, _>(|state, cx| {
