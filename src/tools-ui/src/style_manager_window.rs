@@ -40,7 +40,9 @@ use crate::style_catalogue_actions::CatalogueUi;
 pub use crate::style_catalogue_actions::CopyTarget;
 use crate::style_choice::ListCursor;
 use crate::style_manager_panel::{StyleColourSlot, StyleManagerView};
-use crate::style_row::{RowData, RowMarks, StyleRowOptions, missing_font, rgb, style_row};
+use crate::style_row::{
+    RowData, RowMarks, StyleRowOptions, missing_font, missing_font_text, rgb, style_row,
+};
 
 pub const STYLE_MANAGER_DIALOG_ID: &str = "styleManager";
 const WIDTH: f32 = 1021.0;
@@ -1967,13 +1969,8 @@ impl StyleManagerView {
                         });
                     })
             });
-        let missing = missing_font(&self.editor.draft, cx).map(|shown| {
-            self.tf(
-                "styles-font-not-installed-shown-in",
-                &[("arg1", FluentValue::from(shown))],
-                cx,
-            )
-        });
+        let missing = missing_font(&self.editor.draft, cx)
+            .map(|shown| missing_font_text(&shown, self.i18n.read(cx)));
         let small = role_px(TypeRole::SMALL, cx);
         let problem_row = move |text: SharedString, colour: Colour| {
             div()

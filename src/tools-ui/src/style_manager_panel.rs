@@ -11,6 +11,7 @@ use hikari_dock::{
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{WindowId, ids};
+use hikari_shell::font_checks::{FontFamiliesAnswered, FontFamilyChecksHandle};
 use hikari_shell::{
     DocumentSessionEntity, I18nEntity, LocaleChanged, PanelDescriptor, PanelRegistration,
     PluginContent, ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, SettingsChanged,
@@ -364,6 +365,7 @@ pub struct StyleManagerView {
     _i18n_sub: Subscription,
     _settings_sub: Subscription,
     _plugins_sub: Subscription,
+    _font_checks_sub: Option<Subscription>,
     _projects_sub: Option<Subscription>,
 }
 
@@ -455,6 +457,9 @@ impl StyleManagerView {
             }
         });
         let projects = cx.try_global::<ProjectsHandle>().map(|p| p.0.clone());
+        let checks = cx
+            .try_global::<FontFamilyChecksHandle>()
+            .map(|c| c.0.clone());
         let editor = StyleEditorState {
             font_sample_filter_on,
             font_sample_filter_text,
@@ -476,6 +481,9 @@ impl StyleManagerView {
             _i18n_sub,
             _settings_sub,
             _plugins_sub,
+            _font_checks_sub: checks.map(|checks| {
+                cx.subscribe(&checks, |_, _, _: &FontFamiliesAnswered, cx| cx.notify())
+            }),
             _projects_sub: projects.map(|projects| {
                 cx.subscribe(&projects, |this, _, _: &ProjectChanged, cx| {
                     this.show_project_catalogues(cx);

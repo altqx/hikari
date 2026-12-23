@@ -96,11 +96,7 @@ fn sync_fonts(
     document: Option<(DocumentId, &SubtitleDocument)>,
     cx: &App,
 ) {
-    let window = cx
-        .try_global::<WorkspaceHandle>()
-        .map_or(WindowId(0), |workspace| {
-            workspace.0.read(cx).active_window()
-        });
+    let window = media_window(cx);
     let folders = cx
         .try_global::<FontCatalogsHandle>()
         .map(|catalogs| {

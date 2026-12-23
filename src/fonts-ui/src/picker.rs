@@ -670,6 +670,13 @@ impl FontPickerView {
         }
         let catalogs = state.read(cx).catalogs().clone();
         subs.push(cx.observe(&catalogs, |_, _, cx| cx.notify()));
+        subs.push(
+            cx.subscribe(&catalogs, |this, _, event: &FontCatalogsEvent, cx| {
+                if matches!(event, FontCatalogsEvent::FacesUpdated) {
+                    this.show_family(cx);
+                }
+            }),
+        );
         let view = Self {
             state,
             search,
