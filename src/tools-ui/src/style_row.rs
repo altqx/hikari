@@ -3,6 +3,7 @@ use gpui::{
     Styled as _, Window, accesskit, div, prelude::*, px,
 };
 use hikari_i18n::{FluentArgs, FluentValue};
+use hikari_shell::font_checks::font_family_substitute;
 use hikari_shell::{
     I18nEntity, LocaleDirectionExt as _, TypeRole, UiFont, active_theme, colour_to_rgba,
     program_direction,
@@ -10,7 +11,7 @@ use hikari_shell::{
 use hikari_subtitle::{Colour as StyleColour, StyleValues};
 
 use crate::qt_controls::{
-    RADIUS, icon, resolve_font_family, role_px, substitute_family, text_width_at, ui_font_family,
+    RADIUS, icon, resolve_font_family, role_px, text_width_at, ui_font_family,
 };
 
 const SAMPLE_WIDTH: f32 = 64.0;
@@ -60,7 +61,17 @@ pub(crate) fn rgb(colour: StyleColour) -> gpui::Rgba {
 }
 
 pub(crate) fn missing_font(style: &StyleValues, cx: &mut App) -> Option<String> {
-    substitute_family(&text(&style.fontname), cx).map(|shown| shown.to_string())
+    font_family_substitute(&text(&style.fontname), cx)
+}
+
+pub(crate) fn missing_font_text(shown_in: &str, i18n: &I18nEntity) -> SharedString {
+    if shown_in.is_empty() {
+        return i18n.get("styles-font-not-installed").into_owned().into();
+    }
+    let mut args = FluentArgs::new();
+    args.set("arg1", FluentValue::from(shown_in.to_owned()));
+    i18n.format("styles-font-not-installed-shown-in", &args)
+        .into()
 }
 
 pub(crate) fn sample_thumbnail(
@@ -163,11 +174,8 @@ pub(crate) fn style_row(
             args.set("count", FluentValue::from(lines as i64));
             i18n.format("styles-line-s-664cf0ab", &args)
         });
-        let missing = row.missing.as_ref().map(|shown| {
-            let mut args = FluentArgs::new();
-            args.set("arg1", FluentValue::from(shown.clone()));
-            SharedString::from(i18n.format("styles-font-not-installed-shown-in", &args))
-        });
+        let missing = row.missing.as_deref();
+        let missing = missing.map(|shown| missing_font_text(shown, i18n));
         let current_line_label =
             marked.then(|| i18n.get("styles-the-current-line-s-style").into_owned());
         (lines_text, missing, current_line_label)
