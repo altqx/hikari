@@ -16,6 +16,7 @@ pub mod project_file;
 pub mod project_keys;
 pub mod quick_pick;
 mod recent_files;
+mod saved_path;
 mod session_file;
 pub mod side_bars;
 pub mod toml_file;

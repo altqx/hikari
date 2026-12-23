@@ -3,6 +3,8 @@ use std::path::Path;
 
 use hikari_settings::{Hub, Settings, SettingsStorage, WindowId, ids};
 
+use crate::saved_path::{native_path, same_path};
+
 pub const RECENT_FILES_CAPACITY: usize = 20;
 
 /// Distinguishes which recent-files setting pair (`recent.subtitles*` vs `recent.projects*`) is persisted.
@@ -29,10 +31,18 @@ impl RecentKind {
 }
 
 /// Bounded MRU list of recently opened files with optional per-file opened timestamps.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+/// On Windows, spellings of one path that differ in separators or case are one entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecentFiles {
     paths: Vec<String>,
     opened: BTreeMap<String, i64>,
+    windows: bool,
+}
+
+impl Default for RecentFiles {
+    fn default() -> Self {
+        Self::with_windows_paths(cfg!(windows))
+    }
 }
 
 impl RecentFiles {
@@ -42,21 +52,31 @@ impl RecentFiles {
         Self::default()
     }
 
+    fn with_windows_paths(windows: bool) -> Self {
+        Self {
+            paths: Vec::new(),
+            opened: BTreeMap::new(),
+            windows,
+        }
+    }
+
+    fn listed(&self, path: &str) -> Option<&String> {
+        self.paths.iter().find(|p| same_path(p, path, self.windows))
+    }
+
     pub fn entries(&self) -> &[String] {
         &self.paths
     }
 
     pub fn add(&mut self, path: impl Into<String>, opened_ms: Option<i64>) {
-        let path = path.into();
+        let path = native_path(&path.into(), self.windows);
         if path.is_empty() {
             return;
         }
-        self.paths.retain(|p| p != &path);
+        self.remove(&path);
         self.paths.insert(0, path.clone());
         if let Some(ms) = opened_ms {
             self.opened.insert(path, ms);
-        } else {
-            self.opened.remove(&path);
         }
         if self.paths.len() > Self::CAPACITY {
             self.paths.truncate(Self::CAPACITY);
@@ -80,14 +100,12 @@ impl RecentFiles {
     }
 
     pub fn remove(&mut self, path: &str) -> bool {
-        self.opened.remove(path);
-        let before = self.paths.len();
-        self.paths.retain(|p| p != path);
-        self.paths.len() != before
+        let windows = self.windows;
+        self.prune(|p| same_path(p, path, windows))
     }
 
     pub fn opened(&self, path: &str) -> Option<i64> {
-        self.opened.get(path).copied()
+        self.opened.get(self.listed(path)?).copied()
     }
 
     pub fn opened_records(&self) -> Vec<String> {
@@ -112,8 +130,8 @@ impl RecentFiles {
             let Ok(ms) = ms_str.parse::<i64>() else {
                 continue;
             };
-            if self.paths.iter().any(|p| p == path) {
-                self.opened.insert(path.to_owned(), ms);
+            if let Some(listed) = self.listed(path).cloned() {
+                self.opened.entry(listed).or_insert(ms);
             }
         }
     }
@@ -288,5 +306,35 @@ mod tests {
             reloaded_projects.opened("/work/show-a"),
             Some(1_710_000_000_000)
         );
+    }
+
+    #[test]
+    fn spellings_of_one_windows_path_are_one_entry() {
+        let cases = [
+            (true, r"C:\sa\Ep 01.ass", "C:/sa/Ep 01.ass", true),
+            (true, r"C:\sa\ep 01.ass", r"c:\SA\Ep 01.ASS", true),
+            (true, r"C:\sa\Épisode.ass", "C:/sa/épisode.ass", true),
+            (true, r"C:\sa\show", r"\\?\C:\sa\show", true),
+            (true, r"\\nas\subs\a.ass", "//nas/subs/a.ass", true),
+            (true, r"\\nas\subs\a.ass", r"\\?\UNC\nas\subs\a.ass", true),
+            (true, r"C:\sa\a.ass", r"D:\sa\a.ass", false),
+            (true, r"C:\sa\a.ass", r"C:\sa\b\a.ass", false),
+            (false, "/sa/a.ass", "/sa/A.ass", false),
+            (false, "/sa/a.ass", r"/sa\a.ass", false),
+        ];
+        for (windows, newer, older, same) in cases {
+            let mut stored = RecentFiles::with_windows_paths(windows);
+            stored.set(vec![newer.to_owned(), older.to_owned()]);
+            stored.set_opened_records(&[format!("2 {newer}"), format!("1 {older}")]);
+            let mut added = RecentFiles::with_windows_paths(windows);
+            added.add(older, Some(1));
+            added.add(newer, Some(2));
+            assert_eq!(stored, added, "{newer} | {older}");
+            assert_eq!(added.entries()[0], newer);
+            assert_eq!(added.entries().len(), if same { 1 } else { 2 }, "{older}");
+            assert_eq!(added.opened(older), Some(if same { 2 } else { 1 }));
+            assert!(added.remove(older));
+            assert_eq!(added.entries().is_empty(), same, "{older}");
+        }
     }
 }
