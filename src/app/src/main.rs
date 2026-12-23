@@ -31,6 +31,7 @@ mod media_association;
 mod media_commands;
 mod media_tabs;
 mod motion_wiring;
+mod mux;
 mod node_mode;
 mod panels;
 mod project_garbage;
@@ -803,6 +804,7 @@ fn install_standard_globals(
     media_commands::register_media_commands(cx);
     audio_player::install_audio_player(cx);
     document_commands::register_document_commands(cx);
+    mux::register(cx);
     reference_wiring::install(cx);
     if !cx.has_global::<EditorFocusHandle>() {
         let focus = cx.new(|_| EditorFocusEntity::new());

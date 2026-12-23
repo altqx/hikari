@@ -11,7 +11,7 @@ use hikari_panel_video::{AspectChoice, VideoFrameSource as _};
 use hikari_settings::WindowId;
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionChanged, MediaSessionEntity,
-    Modality, active_theme, open_dialog_window,
+    Modality, active_theme, open_dialog_window, program_direction,
 };
 use hikari_theme::{IconBridge, ThemeMetrics};
 use hikari_video::view_model::{aspect_from_slider, aspect_label_number, aspect_slider_value};
@@ -218,7 +218,7 @@ impl AspectRatioWindow {
                 px(16.0),
                 roles.text(),
                 roles.accent(),
-                false,
+                program_direction(cx).is_rtl(),
                 window,
             )
         });
