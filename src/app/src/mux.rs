@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
 use futures::channel::oneshot;
-use gpui::{App, BorrowAppContext as _, Window};
+use gpui::{App, BorrowAppContext as _, SharedString, Window};
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::SubtitleDocument;
 use hikari_fonts::FontAttachment;
@@ -230,7 +230,11 @@ fn on_own_thread<T: Send + 'static>(
     result
 }
 
-fn chosen_folder(cx: &App) -> Option<PathBuf> {
+pub(crate) fn error_text(error: &MuxError, cx: &App) -> SharedString {
+    text::error(error, cx)
+}
+
+pub(crate) fn chosen_folder(cx: &App) -> Option<PathBuf> {
     let settings = cx.try_global::<SettingsHandle>()?;
     let folder = settings
         .0

@@ -108,6 +108,33 @@ matroska-chapter-starts-here-already = A chapter already starts at this frame.
 matroska-chapters-not-changed = Couldn’t change the chapters
 matroska-chapters-file-is-read-only = This file is read-only.
 matroska-chapters-cant-be-kept = A .hss file can’t hold this change.
+matroska-import-chapters = Import chapters
+matroska-import-chapter-file = Import chapter file…
+matroska-chapter-files = Chapter files
+matroska-chapters-from-the-video = From the video
+matroska-chapters-from-marked-lines = From Lines marked as chapters
+matroska-chapters-every-n-minutes = Every N minutes…
+matroska-chapters-minutes = Minutes apart
+matroska-chapters-names = Names
+matroska-chapters-names-help = { "{n}" } is the chapter’s number.
+matroska-chapters-add = Add
+matroska-chapters-not-read = Couldn’t read the chapters
+matroska-no-chapters-found = No chapters found
+matroska-chapters-already-here = Import chapters
+matroska-file-has-chapters =
+    { $count ->
+        [one] This file already has { $count } chapter.
+       *[other] This file already has { $count } chapters.
+    }
+matroska-chapters-keep-both = Keep both
+matroska-chapters-replace = Replace
+matroska-chapters-delete-marked-lines =
+    { $count ->
+        [one] The chapter is added. Delete the { $count } Line it came from?
+       *[other] The chapters are added. Delete the { $count } Lines they came from?
+    }
+matroska-delete-lines = Delete Lines
+matroska-keep-lines = Keep Lines
 
 matroska-mux-preset = Preset
 matroska-mux-preset-this-project = This project

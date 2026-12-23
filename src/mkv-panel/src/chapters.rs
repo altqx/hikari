@@ -78,8 +78,52 @@ pub fn add_chapter(chapters: &mut ChapterSet, start_ms: i64, name: String, langu
         displays: vec![named(name, language)],
         children: Vec::new(),
     });
-    atoms.sort_by_key(|atom| atom.start_ns);
     true
+}
+
+/// The chapters of `open` with those of `more`'s default edition added, except where one starts already.
+pub fn join_chapters(open: &ChapterSet, more: ChapterSet) -> ChapterSet {
+    let mut joined = open.clone();
+    let (Some(to), Some(from)) = (default_edition(open), default_edition(&more)) else {
+        return if open.is_empty() { more } else { joined };
+    };
+    let taken: BTreeSet<i64> = chapter_rows(open).iter().map(|row| row.start_ms).collect();
+    let atoms = &mut joined.editions[to].atoms;
+    let added = more
+        .editions
+        .into_iter()
+        .nth(from)
+        .unwrap_or_default()
+        .atoms;
+    atoms.extend(added.into_iter().filter(|atom| {
+        let start = i64::try_from(atom.start_ns / NS_PER_MS).unwrap_or(i64::MAX);
+        !taken.contains(&start)
+    }));
+    atoms.sort_by_key(|atom| atom.start_ns);
+    joined
+}
+
+/// Moves each chapter to the start that `start_of` gives for its millisecond.
+pub fn snap_starts(chapters: &mut ChapterSet, start_of: impl Fn(i64) -> Option<i64>) {
+    fn snap(atoms: &mut [ChapterAtom], start_of: &impl Fn(i64) -> Option<i64>) {
+        for atom in atoms {
+            let ms = i64::try_from(atom.start_ns / NS_PER_MS).unwrap_or(i64::MAX);
+            if let Some(start) = start_of(ms).and_then(|ms| u64::try_from(ms).ok()) {
+                atom.start_ns = start * NS_PER_MS;
+            }
+            snap(&mut atom.children, start_of);
+        }
+    }
+    for edition in &mut chapters.editions {
+        snap(&mut edition.atoms, &start_of);
+    }
+}
+
+fn sort_by_start(atoms: &mut [ChapterAtom]) {
+    atoms.sort_by_key(|atom| atom.start_ns);
+    for atom in atoms {
+        sort_by_start(&mut atom.children);
+    }
 }
 
 fn named(title: String, language: &str) -> ChapterDisplay {
@@ -170,6 +214,9 @@ pub fn change_chapters(
         change(&mut wanted);
         if wanted == before {
             return Ok(());
+        }
+        for edition in &mut wanted.editions {
+            sort_by_start(&mut edition.atoms);
         }
         let mut refused = None;
         let revision = session.revision();

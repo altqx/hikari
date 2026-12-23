@@ -1,6 +1,10 @@
+mod import;
+
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use gpui::{App, BorrowAppContext as _, Entity};
+use gpui::{App, BorrowAppContext as _, Entity, SharedString};
+use hikari_document::{Command, LineId};
 use hikari_i18n::FluentArgs;
 use hikari_mkv_panel::chapters::{
     ChaptersNotChanged, add_chapter, change_chapters, chapter_rows, chapters_in, names_language,
@@ -33,6 +37,7 @@ pub(crate) fn install(cx: &mut App) {
         });
         registry.set_availability(ADD_CHAPTER_COMMAND, can_add);
     });
+    import::install(cx);
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) else {
         return;
     };
@@ -65,41 +70,61 @@ fn session_in(window: WindowId, cx: &App) -> Option<Entity<DocumentSessionEntity
     workspace.0.read(cx).active_session_in(window)
 }
 
-fn can_add(cx: &App) -> CommandAvailability {
-    let Some(session) = session_in(media_window(cx), cx) else {
-        return CommandAvailability::Disabled(None);
-    };
-    if chapters_in(session.read(cx)).is_none() {
-        CommandAvailability::Disabled(Some("matroska-mux-chapters-need-hss"))
-    } else if needs_met(&[Need::Video], cx) {
-        CommandAvailability::Enabled
-    } else {
-        CommandAvailability::Disabled(Some("video-open-a-video-first"))
+fn tr(id: &str, cx: &App) -> SharedString {
+    let i18n = cx.try_global::<I18nHandle>();
+    let text = i18n.map(|i18n| i18n.0.read(cx).get(id).into_owned());
+    text.unwrap_or_default().into()
+}
+
+fn has_chapters_file(cx: &App) -> CommandAvailability {
+    match session_in(media_window(cx), cx) {
+        None => CommandAvailability::Disabled(None),
+        Some(session) if chapters_in(session.read(cx)).is_none() => {
+            CommandAvailability::Disabled(Some("matroska-mux-chapters-need-hss"))
+        }
+        Some(_) => CommandAvailability::Enabled,
     }
+}
+
+fn can_add(cx: &App) -> CommandAvailability {
+    let file = has_chapters_file(cx);
+    if file == CommandAvailability::Enabled && !needs_met(&[Need::Video], cx) {
+        return CommandAvailability::Disabled(Some("video-open-a-video-first"));
+    }
+    file
+}
+
+fn delete_lines(
+    session: &Entity<DocumentSessionEntity>,
+    name: &str,
+    lines: &[LineId],
+    cx: &mut App,
+) {
+    let lines: BTreeSet<LineId> = lines.iter().copied().collect();
+    session.update(cx, |session, cx| {
+        let still_here = |id: &LineId| session.document().line(*id).is_some();
+        let lines: BTreeSet<LineId> = lines.into_iter().filter(still_here).collect();
+        let (name, revision) = (name.as_bytes().to_vec(), session.revision());
+        let command = Command::new(name, revision, lines.clone(), false, |document| {
+            document.remove_lines_if(|line| lines.contains(&line.id)) > 0
+        });
+        if let Err(why) = session.run(command, cx) {
+            log_notice(cx, LogSeverity::Warning, "", format!("{why:?}"));
+        }
+    });
 }
 
 fn add_chapter_here(cx: &mut App) -> Result<Value, CommandError> {
     let session = session_in(media_window(cx), cx)
         .ok_or_else(|| CommandError::Execution("no open file".into()))?;
-    let i18n = cx.global::<I18nHandle>().0.clone();
     let ms = i64::from(position_ms(cx));
     let language = names_language(session.read(cx));
-    let (undo_name, taken) = {
-        let i18n = i18n.read(cx);
-        let text = |id: &str| i18n.get(id).into_owned();
-        (
-            text("matroska-add-chapter"),
-            text("matroska-chapter-starts-here-already"),
-        )
-    };
-    let number = i18n.read(cx).runtime();
-    let name_of = |number_of: usize| {
-        let mut args = FluentArgs::new();
-        args.set("arg1", number_of);
-        number.format("matroska-mux-chapter-number", &args)
-    };
+    let undo_name = tr("matroska-add-chapter", cx);
     let count = chapters_in(session.read(cx)).map_or(0, |set| chapter_rows(&set).len());
-    let name = name_of(count + 1);
+    let mut args = FluentArgs::new();
+    args.set("arg1", count + 1);
+    let i18n = cx.global::<I18nHandle>().0.read(cx).runtime();
+    let name = i18n.format("matroska-mux-chapter-number", &args);
     let mut added = false;
     let changed = change_chapters(
         &session,
@@ -110,6 +135,7 @@ fn add_chapter_here(cx: &mut App) -> Result<Value, CommandError> {
     match changed {
         Ok(()) if added => Ok(json!({ "ms": ms })),
         Ok(()) => {
+            let taken = tr("matroska-chapter-starts-here-already", cx);
             log_notice(cx, LogSeverity::Info, taken, "");
             Ok(Value::Null)
         }
