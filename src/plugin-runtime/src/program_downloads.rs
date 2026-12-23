@@ -411,7 +411,7 @@ fn entry_rel_path(dl: &ProgramDownload) -> Option<PathBuf> {
     }
 }
 
-fn mark_executable(path: &Path) -> Result<(), String> {
+pub(crate) fn mark_executable(path: &Path) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
