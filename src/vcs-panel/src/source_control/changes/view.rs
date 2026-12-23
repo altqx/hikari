@@ -467,7 +467,7 @@ impl ChangesView {
         let id = if is(|it| matches!(it, FileVersion::Binary { .. })) {
             "source-control-binary-file"
         } else if is(|it| matches!(it, FileVersion::TooLarge { .. })) {
-            "source-control-large-file"
+            "source-control-file-too-large"
         } else if shown.hunks.is_empty() {
             return Some(tr(cx, "source-control-no-differences"));
         } else {
