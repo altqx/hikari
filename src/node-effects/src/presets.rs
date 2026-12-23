@@ -607,7 +607,45 @@ const STRIPED_LETTERS: &str = r##"{"format": 1, "nodes": [
     {"from": "time.end", "to": "emit.end"}, {"from": "fade.tags", "to": "emit.tags"},
     {"from": "striped.drawing", "to": "emit.drawing"}]}"##;
 
-const PRESETS: [NodeGraphPreset; 18] = [
+const NOISE_FILL: &str = r##"{"format": 1, "nodes": [
+    {"id": "line", "type": "units.for_each", "fields": {"unit": "line"}},
+    {"id": "texture", "type": "textures.noise", "fields": {"size": 60}},
+    {"id": "contrast", "type": "textures.adjust", "fields": {"low": 0.3, "high": 0.7}},
+    {"id": "levels", "type": "units.texture_levels", "fields": {"colours": ["#5AB4FF", "#FFFFFF"], "padding": 4}},
+    {"id": "info", "type": "units.info"},
+    {"id": "colour", "type": "tags.tag", "fields": {"tag": "1c"}},
+    {"id": "an", "type": "tags.tag", "fields": {"tag": "an", "value": 5}},
+    {"id": "centre", "type": "values.point"},
+    {"id": "pos", "type": "tags.tag", "fields": {"tag": "pos"}},
+    {"id": "emit", "type": "output.emit"}],
+  "wires": [
+    {"from": "line.units", "to": "levels.units"}, {"from": "texture.texture", "to": "contrast.texture"},
+    {"from": "contrast.texture", "to": "levels.texture"},
+    {"from": "levels.clip", "to": "colour.before"}, {"from": "levels.colour", "to": "colour.colour"},
+    {"from": "colour.tags", "to": "an.before"},
+    {"from": "info.center", "to": "centre.x"}, {"from": "info.middle", "to": "centre.y"},
+    {"from": "an.tags", "to": "pos.before"}, {"from": "centre.point", "to": "pos.point"},
+    {"from": "levels.units", "to": "emit.units"}, {"from": "pos.tags", "to": "emit.tags"}]}"##;
+
+const STRIPED_TEXT: &str = r##"{"format": 1, "nodes": [
+    {"id": "line", "type": "units.for_each", "fields": {"unit": "line"}},
+    {"id": "texture", "type": "textures.pattern", "fields": {"shape": "stripes", "size": 16, "angle": 45}},
+    {"id": "levels", "type": "units.texture_levels", "fields": {"levels": 2, "colours": ["#FF7AC6", "#FFF0A8"], "padding": 4}},
+    {"id": "info", "type": "units.info"},
+    {"id": "colour", "type": "tags.tag", "fields": {"tag": "1c"}},
+    {"id": "an", "type": "tags.tag", "fields": {"tag": "an", "value": 5}},
+    {"id": "centre", "type": "values.point"},
+    {"id": "pos", "type": "tags.tag", "fields": {"tag": "pos"}},
+    {"id": "emit", "type": "output.emit"}],
+  "wires": [
+    {"from": "line.units", "to": "levels.units"}, {"from": "texture.texture", "to": "levels.texture"},
+    {"from": "levels.clip", "to": "colour.before"}, {"from": "levels.colour", "to": "colour.colour"},
+    {"from": "colour.tags", "to": "an.before"},
+    {"from": "info.center", "to": "centre.x"}, {"from": "info.middle", "to": "centre.y"},
+    {"from": "an.tags", "to": "pos.before"}, {"from": "centre.point", "to": "pos.point"},
+    {"from": "levels.units", "to": "emit.units"}, {"from": "pos.tags", "to": "emit.tags"}]}"##;
+
+const PRESETS: [NodeGraphPreset; 20] = [
     NodeGraphPreset {
         template_file: "01-classic-fill.ass",
         graph: CLASSIC_FILL,
@@ -698,9 +736,19 @@ const PRESETS: [NodeGraphPreset; 18] = [
         graph: STRIPED_LETTERS,
         example: "striped-letters",
     },
+    NodeGraphPreset {
+        template_file: "",
+        graph: NOISE_FILL,
+        example: "noise-fill",
+    },
+    NodeGraphPreset {
+        template_file: "",
+        graph: STRIPED_TEXT,
+        example: "striped-text",
+    },
 ];
 
-/// Returns all 18 built-in node-effect presets (10 KE3 karaoke templates + 8 advanced examples).
+/// Returns the built-in node-effect presets: the KE3 karaoke templates, then the examples.
 pub fn node_graph_presets() -> &'static [NodeGraphPreset] {
     &PRESETS
 }
