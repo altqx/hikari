@@ -59,7 +59,7 @@ pub use drivers::{
     format_ass_diff_for_terminal, install_gitattributes_and_drivers, install_local_drivers,
     run_git_diff_driver, run_git_merge_driver,
 };
-pub use engine::{GitEngine, in_repo};
+pub use engine::{GitEngine, GitPlace, in_repo};
 pub use env::{
     MIN_GIT_VERSION, clean_untrusted_env, filters_off_env, find_git_executable,
     guarded_untrusted_args, parse_git_version,

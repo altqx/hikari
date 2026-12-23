@@ -36,6 +36,8 @@ pub enum EventKind {
     Commit {
         commit: String,
         summary: String,
+        /// The site checked its signature.
+        is_verified: bool,
     },
     /// What GitLab says that somebody did.
     Note(String),
@@ -182,6 +184,11 @@ impl Discussion {
     }
 }
 
+fn is_verified_at_gitlab(signature: &Value) -> bool {
+    let status = signature["verificationStatus"].as_str();
+    matches!(status, Some("VERIFIED" | "VERIFIED_SYSTEM" | "VERIFIED_CA"))
+}
+
 const GITHUB_DISCUSSION: &str = "
 query($owner: String!, $name: String!, $number: Int!,
       $comments: String, $reviews: String, $threads: String) {
@@ -199,7 +206,7 @@ query($owner: String!, $name: String!, $number: Int!,
         nodes { author { login } body state submittedAt }
       }
       commits(last: 100) {
-        nodes { commit { oid messageHeadline committedDate author { name user { login } } } }
+        nodes { commit { oid messageHeadline committedDate signature { isValid } author { name user { login } } } }
       }
       reviewThreads(first: 100, after: $threads) {
         pageInfo { hasNextPage endCursor }
@@ -225,7 +232,7 @@ query($project: ID!, $number: String!, $after: String) {
       userPermissions { canMerge updateMergeRequest }
       diffRefs { baseSha startSha headSha }
       commitsWithoutMergeCommits(first: 100) {
-        nodes { sha title authorName authoredDate author { username } }
+        nodes { sha title authorName authoredDate author { username } signature { verificationStatus } }
       }
       discussions(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
@@ -565,6 +572,7 @@ impl<T: HttpTransport> RestHostClient<T> {
                 kind: EventKind::Commit {
                     commit: text(commit, "oid"),
                     summary: text(commit, "messageHeadline"),
+                    is_verified: commit["signature"]["isValid"] == true,
                 },
             }
         }));
@@ -638,6 +646,7 @@ impl<T: HttpTransport> RestHostClient<T> {
                 kind: EventKind::Commit {
                     commit: text(commit, "sha"),
                     summary: text(commit, "title"),
+                    is_verified: is_verified_at_gitlab(&commit["signature"]),
                 },
             }
         }));
@@ -728,6 +737,7 @@ impl<T: HttpTransport> RestHostClient<T> {
                 kind: EventKind::Commit {
                     commit: text(commit, "sha"),
                     summary: message.lines().next().unwrap_or_default().to_owned(),
+                    is_verified: commit["commit"]["verification"]["verified"] == true,
                 },
             }
         }));

@@ -24,6 +24,14 @@ use crate::types::{
     RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit, VcsFile, VcsPort, VcsRef, VcsRefs,
 };
 
+/// Where a Git program comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GitPlace {
+    /// HikariSub's own.
+    Bundled,
+    At(PathBuf),
+}
+
 const MOST_REFS: usize = 500;
 /// `git config --get…` and `git check-ignore` exit with 1 when nothing matches.
 const NO_CONFIG_MATCH: i32 = 1;
@@ -169,6 +177,17 @@ impl GitEngine {
         with_bundled.version = Some(version);
         *self = with_bundled;
         Ok(version)
+    }
+
+    /// Where the Git that runs is.
+    pub fn git_place(&self) -> Option<GitPlace> {
+        let program = self.resolve_program().ok()?;
+        let is_bundled = self.bundled.as_ref() == Some(&program);
+        Some(if is_bundled {
+            GitPlace::Bundled
+        } else {
+            GitPlace::At(program)
+        })
     }
 
     fn resolve_program(&self) -> Result<PathBuf, VcsFailure> {

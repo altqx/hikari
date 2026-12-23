@@ -5,7 +5,7 @@ use crate::engine::GitEngine;
 use crate::error::VcsFailure;
 use crate::hosts::client::RestHostClient;
 use crate::hosts::sign_in::HostSignIns;
-use crate::hosts::{HostInstance, HttpTransport, RemoteRepoRef, parse_remote_url};
+use crate::hosts::{HostInstance, HttpTransport, RemoteRepoRef, SignInMethod, parse_remote_url};
 use crate::prompts::SignInPrompt;
 
 /// The sites HikariSub knows and the user's sign-ins there, for every window and Git job.
@@ -142,6 +142,9 @@ pub enum AccountState {
     SignedOut,
     SignedIn {
         username: String,
+        method: SignInMethod,
+        /// Empty when the site didn't name them.
+        scopes: Vec<String>,
         /// The sign-in is lost when HikariSub closes.
         is_only_in_memory: bool,
     },
@@ -154,6 +157,8 @@ impl Hosts {
             Ok(None) => AccountState::SignedOut,
             Ok(Some(sign_in)) => AccountState::SignedIn {
                 username: sign_in.username,
+                method: sign_in.method,
+                scopes: sign_in.scopes,
                 is_only_in_memory: self.sign_ins.is_only_in_memory(&instance.host),
             },
             Err(failure) => AccountState::CannotRead(failure),
@@ -172,7 +177,7 @@ mod tests {
     use crate::engine::{TimeLimit, svec};
     use crate::hosts::accounts::TokenGrant;
     use crate::hosts::sign_in::{HostSignIn, Keep};
-    use crate::hosts::{HttpRequest, HttpResponse, SignInMethod};
+    use crate::hosts::{HostKind, HttpRequest, HttpResponse};
     use crate::types::TrustMode;
 
     struct NoNetwork;
@@ -188,6 +193,33 @@ mod tests {
     impl Drop for Folder {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_saved_site_keeps_its_own_app_and_a_sign_in_made_there() {
+        let saved = "gitlab https://git.example.org/api/v4 8f2a.app-id";
+        let site = HostInstance::read_saved(saved).unwrap();
+        assert_eq!(site.client_id.as_deref(), Some("8f2a.app-id"));
+        assert_eq!(site.saved(), saved);
+        assert_eq!(HostInstance::read_saved(&format!("{saved} more")), None);
+
+        let at = |kind, api_url, client_id| HostInstance::at(kind, api_url, client_id).unwrap();
+        let (api_url, app) = (&*site.api_url, Some("8f2a.app-id"));
+        let without_app = at(HostKind::GitLab, api_url, Some(" "));
+        assert_eq!(without_app.client_id, None);
+        assert_eq!(
+            HostInstance::at(HostKind::GitLab, api_url, Some("a b")),
+            None
+        );
+        assert!(site.keeps_sign_in_of(&without_app));
+        for changed in [
+            without_app,
+            at(HostKind::GitLab, api_url, Some("other")),
+            at(HostKind::GitLab, "https://git.example.org/v4", app),
+            at(HostKind::Forgejo, api_url, app),
+        ] {
+            assert!(!changed.keeps_sign_in_of(&site), "{changed:?}");
         }
     }
 

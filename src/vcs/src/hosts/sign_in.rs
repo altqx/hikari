@@ -25,6 +25,9 @@ pub struct HostSignIn {
     refresh_token: Option<String>,
     /// Seconds since 1970, or `None` for a token that stays valid.
     expires_at: Option<u64>,
+    /// The rights the site gave, if it said.
+    #[serde(default)]
+    pub scopes: Vec<String>,
 }
 
 impl fmt::Debug for HostSignIn {
@@ -45,6 +48,7 @@ impl HostSignIn {
             access_token: grant.access_token,
             refresh_token: grant.refresh_token,
             expires_at: grant.expires_in.map(|seconds| now() + seconds),
+            scopes: grant.scopes,
         }
     }
 
@@ -206,6 +210,9 @@ impl HostSignIns {
         let mut next = HostSignIn::new(stored.username.clone(), stored.method, grant);
         if next.refresh_token.is_none() {
             next.refresh_token.clone_from(&stored.refresh_token);
+        }
+        if next.scopes.is_empty() {
+            next.scopes.clone_from(&stored.scopes);
         }
         let keep = if self.is_only_in_memory(host) {
             Keep::UntilClosed
