@@ -15,7 +15,7 @@ use hikari_automation::script_file_name;
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
-use hikari_shell::controls::HkTooltip as _;
+use hikari_shell::controls::{BusyIcon, HkTooltip as _};
 use hikari_shell::{
     CommandRegistry, I18nEntity, LocaleChanged, PanelDescriptor, PanelRegistration, active_theme,
     colour_to_rgba,
@@ -742,7 +742,7 @@ impl AutomationPanelView {
                     .child(name.to_owned()),
             );
         if busy_here {
-            line = line.child(icon("run-busy", 14.0, roles.text(), window, cx));
+            line = line.child(BusyIcon::new(14.0));
         }
         if current || hovered {
             let (run_path, run_ordinal) = key.clone();
