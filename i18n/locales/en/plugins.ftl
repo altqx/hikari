@@ -58,6 +58,12 @@ plugins-change-git-repositories = Change the git repositories you have open: sta
 
 plugins-use-git-sites = Read pull requests with your account at the Git site, and comment, review, create and merge once you agree each time. It never gets your token: { $arg1 }
 
+plugins-git-question = { $plugin } asks to do this in Git. Plugins write what is below “Message”, “Title” and “Text” themselves.
+
+plugins-git-allow = Allow once
+
+plugins-git-deny = Don’t allow
+
 plugins-set-text-in-your-discord = Set text in your Discord status: { $arg1 }
 
 plugins-ask-you-for-a-folder-e5a4d263 = Ask you for a folder to read and write, { $arg1 }: { $arg2 }

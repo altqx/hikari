@@ -43,7 +43,7 @@ use crate::{ai_questions, background_open, file_bars, panels, projects};
 
 const ANY_WINDOW: WindowId = WindowId(0);
 
-struct AppAround;
+pub(crate) struct AppAround;
 
 impl SourceControlApp for AppAround {
     fn is_trusted(&self, folder: &Path, cx: &App) -> bool {

@@ -105,7 +105,8 @@ fn card_title(icon: &str, text: SharedString, window: &Window, cx: &App) -> Div 
 
 const ABOUT_HEIGHT: f32 = 160.0;
 
-fn git_question(operation: &str) -> Option<&'static str> {
+/// The question before a Git operation, as a Fluent id.
+pub fn git_question(operation: &str) -> Option<&'static str> {
     Some(match operation {
         "vcs.stage" => "agent-git-stage",
         "vcs.unstage" => "agent-git-unstage",
@@ -123,7 +124,8 @@ fn git_question(operation: &str) -> Option<&'static str> {
     })
 }
 
-fn about_name(what: &str) -> Option<&'static str> {
+/// What a row of a Git question is called, as a Fluent id.
+pub fn about_name(what: &str) -> Option<&'static str> {
     Some(match what {
         "repository" => "agent-git-about-repository",
         "branch" => "agent-git-about-branch",

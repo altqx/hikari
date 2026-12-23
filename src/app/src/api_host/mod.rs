@@ -7,6 +7,7 @@ mod media;
 mod packages;
 mod panels;
 mod plugin_calls;
+mod plugin_git;
 mod plugins;
 mod ports;
 mod slow;
@@ -66,6 +67,8 @@ pub(crate) use plugin_calls::{
     PluginAnswer, call_for_plugin, clear_marks_of_caller, end_open_group, forget_caller,
     marks_of_caller, subscribe_caller,
 };
+pub(crate) use plugin_git::call_slowly;
+use plugin_git::is_git_operation;
 use plugins::PluginsPort;
 pub(crate) use ports::project_list;
 use ports::{

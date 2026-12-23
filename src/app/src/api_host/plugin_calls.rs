@@ -23,7 +23,7 @@ use super::{AppApi, PluginReach, chosen_git, with_api_host, with_plugin_reach};
 pub(crate) enum PluginAnswer {
     Now(ApiResult),
     Later(Box<dyn FnOnce() -> ApiResult + Send>),
-    /// The call needs slow work of the app: make it again through [`super::call_api`].
+    /// The call needs slow work of the app: make it again through [`super::call_slowly`].
     Slow(Box<Caller>, Value),
 }
 
@@ -93,8 +93,11 @@ pub(crate) fn call_for_plugin(
     params: Value,
     cx: &mut App,
 ) -> PluginAnswer {
-    if operation.starts_with("vcs.") {
+    if matches!(operation, "vcs.refs" | "vcs.show") {
         return read_git(caller, operation.to_owned(), params, cx);
+    }
+    if is_git_operation(operation) {
+        return PluginAnswer::Slow(Box::new(caller), params);
     }
     if operation == "karaoke.align" {
         let why = "The user approves every run of an aligner, and a plugin can't ask for that.";

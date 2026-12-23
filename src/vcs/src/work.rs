@@ -217,6 +217,24 @@ impl GitWork {
         )
     }
 
+    pub fn is_at_site(&self) -> bool {
+        matches!(
+            self,
+            Self::PullRequests {} | Self::PullRequest { .. } | Self::CreatePullRequest { .. }
+        )
+    }
+
+    /// Whether it sends something out or loses something, whatever the repository's state is.
+    pub fn sends_or_loses(&self) -> bool {
+        matches!(
+            self,
+            Self::Push { .. }
+                | Self::CreatePullRequest { .. }
+                | Self::Discard { .. }
+                | Self::Commit { amend: true, .. }
+        )
+    }
+
     /// Whether it may write files that are open in a tab.
     pub fn changes_open_files(&self) -> bool {
         matches!(

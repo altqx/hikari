@@ -46,6 +46,8 @@ mod sub_agent;
 mod threads;
 mod timeline;
 
+pub use items::{about_name, git_question};
+
 use popups::{
     PopupAnchors, chip_remove_button, chooser_button, file_chip, mode_name_id, track_bounds,
 };
