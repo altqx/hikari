@@ -566,11 +566,10 @@ fn used_styles(lines: &[GeneratedAssLine], mut styles: Vec<StyleRecord>) -> Vec<
 fn read_by_graph(graph: &GraphBlock, blocks: &[HssBlock]) -> Digest32 {
     let only_style = parse_graph(&graph.body.join("\n"))
         .ok()
-        .filter(|body| body.target == GraphTarget::Karaoke && !body.all_styles)
-        .and(graph.style.as_ref());
+        .is_some_and(|body| body.target == GraphTarget::Karaoke && !body.all_styles);
     let read = blocks.iter().filter_map(|block| match block {
         HssBlock::Line(line)
-            if line.effect.is_empty() && only_style.is_some_and(|style| *style != line.style) =>
+            if line.effect.is_empty() && only_style && !graph.selects(&line.style) =>
         {
             Some(Vec::new())
         }
@@ -1259,7 +1258,7 @@ style: Song
             ("Glow, soft", "Glow", 2),
             ("50 ke", "50 k", 4),
             ("class: syl", "class: line", 4),
-            ("style: Sign\n> three", "style: Song\n> three", 5),
+            ("style: Sign\n> three", "style: Song\n> three", 4),
             ("60 Noto", "61 Noto", 7),
             ("seed: a2b3c4d5", "seed: b2b3c4d5", 7),
         ] {
