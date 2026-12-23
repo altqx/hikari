@@ -1,12 +1,11 @@
-//! Writes saves off the window's thread, and what has to wait until they are over.
-
 use std::collections::HashMap;
 use std::fs;
 use std::mem;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
@@ -19,7 +18,7 @@ use hikari_document::{
     document_with_save_extras,
 };
 use hikari_hss_session::{LocalPath, MovedPaths};
-use hikari_shell::{CommandError, TaskPoolGlobal, WorkspaceHandle};
+use hikari_shell::{CommandError, WorkspaceHandle, commit_pending_edits};
 use hikari_subtitle::SavePlace;
 use hikari_task_pool::TaskPool;
 use hikari_text_encoding::is_wide_text;
@@ -27,24 +26,56 @@ use serde_json::{Value, json};
 
 use crate::automation_plugins::formats::set_file_format;
 use crate::document_commands::{
-    SAVE_FAILED, SaveFailure, Saved, destination_of, save_target_of, tell_encoding_not_chosen,
-    tell_not_written, would_mix_encodings,
+    CHANGED_ON_DISK, SAVE_FAILED, SaveFailure, Saved, destination_of, save_target_of,
+    tell_encoding_not_chosen, tell_not_written, would_mix_encodings,
 };
 use crate::lifecycle::hss::{
     NotSaved, encode_for_save, tell_local_paths, tell_not_saved, tell_unreachable,
 };
-use crate::lifecycle::hss_saved::{AssCopy, NoAss, after_save};
+use crate::lifecycle::hss_saved::{AssCopy, NoAss, after_save, ass_beside};
 
 const GENERATOR_URL: &[u8] = b"https://github.com/altqx/hikari";
+const SAVE_THREADS: usize = 8;
 static NEXT_SAVE_PERMIT: AtomicU64 = AtomicU64::new(1);
 
 type Then = Box<dyn FnOnce(&mut App)>;
 
-/// The saves a step waits for.
+type Digest = [u8; 20];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Awaited {
     All,
     Of(Vec<DocumentId>),
+    Files(Vec<SaveTarget>),
+}
+
+/// Without it every save is over when it returns.
+#[derive(Clone)]
+struct SaveThreads(Arc<TaskPool>);
+
+impl Global for SaveThreads {}
+
+pub(crate) fn install_threads(cx: &mut App) {
+    let threads = Arc::new(TaskPool::new(SAVE_THREADS));
+    // MUST KILL: a dropped pool joins its threads, and one may hang on a dead network drive.
+    mem::forget(Arc::clone(&threads));
+    cx.set_global(SaveThreads(threads));
+}
+
+/// Finding a path's file asks its drive, which may hang, so each path is only asked about once.
+#[derive(Default)]
+struct KnownTargets(HashMap<PathBuf, SaveTarget>);
+
+impl Global for KnownTargets {}
+
+pub(crate) fn target_of(file: &Path, cx: &mut App) -> SaveTarget {
+    let known = &mut cx.default_global::<KnownTargets>().0;
+    if let Some(target) = known.get(file) {
+        return target.clone();
+    }
+    let target = SaveTarget::of(file);
+    known.insert(file.to_path_buf(), target.clone());
+    target
 }
 
 struct Asked {
@@ -58,7 +89,11 @@ struct Saves {
     queue: SaveQueue<Finished, Saved>,
     asked: Vec<Asked>,
     waiting: Vec<(Awaited, Then)>,
-    /// Without the app's pool every save is over when it returns.
+    /// How far each document was when its autosave took the place of a save that doesn't end.
+    given_up: HashMap<DocumentId, u64>,
+    written: HashMap<SaveTarget, u64>,
+    writes: u64,
+    ours: OurWrites,
     in_background: bool,
     _wake: Task<()>,
 }
@@ -68,9 +103,64 @@ impl Global for Saves {}
 impl Saves {
     fn is_over(&self, awaited: &Awaited) -> bool {
         match awaited {
-            Awaited::All => self.queue.is_idle(),
-            Awaited::Of(documents) => !documents.iter().any(|&id| self.queue.is_saving(id)),
+            Awaited::Files(files) => !files.iter().any(|file| self.queue.is_writing(file)),
+            Awaited::All | Awaited::Of(_) => self.awaited(awaited).is_empty(),
         }
+    }
+
+    fn awaited(&self, awaited: &Awaited) -> Vec<DocumentId> {
+        let mut saving: Vec<DocumentId> = self.queue.saving().collect();
+        saving.retain(|id| {
+            let is_wanted = match awaited {
+                Awaited::All => true,
+                Awaited::Of(documents) => documents.contains(id),
+                Awaited::Files(_) => false,
+            };
+            is_wanted && !self.given_up.contains_key(id)
+        });
+        saving.sort_unstable();
+        saving.dedup();
+        saving
+    }
+}
+
+/// What the saves of a document that aren't settled yet wrote last to each file.
+#[derive(Clone, Default)]
+struct OurWrites(Arc<Mutex<HashMap<(DocumentId, SaveTarget), Digest>>>);
+
+impl OurWrites {
+    fn with<R>(&self, f: impl FnOnce(&mut HashMap<(DocumentId, SaveTarget), Digest>) -> R) -> R {
+        f(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+pub(crate) fn digest(bytes: &[u8]) -> Digest {
+    sha1_smol::Sha1::from(bytes).digest().bytes()
+}
+
+/// What a save may find in the file it replaces.
+struct Expected {
+    document: DocumentId,
+    target: SaveTarget,
+    known: Option<Vec<u8>>,
+    follows_ours: bool,
+    ours: OurWrites,
+}
+
+impl Expected {
+    fn key(&self) -> (DocumentId, SaveTarget) {
+        (self.document, self.target.clone())
+    }
+
+    fn is_met_by(&self, found: Option<&[u8]>) -> bool {
+        let key = self.key();
+        let ours = self.ours.with(|ours| ours.get(&key).copied());
+        let ours = ours.filter(|_| self.follows_ours);
+        if self.known.is_none() && ours.is_none() {
+            return true;
+        }
+        self.known.is_some() && found == self.known.as_deref()
+            || ours.is_some() && found.map(digest) == ours
     }
 }
 
@@ -83,23 +173,28 @@ impl Global for SavesWritten {}
 pub(crate) struct StartedSave {
     pub(crate) number: u64,
     pub(crate) plan: SavePlan,
+    pub(crate) target: SaveTarget,
     /// The file the tab had when the save started.
     pub(crate) tab_file: Option<PathBuf>,
 }
 
 impl StartedSave {
-    /// Whether a save the user asked for later has written this one's file, or is about to.
-    pub(crate) fn later_one_has_its_file(&self, cx: &App) -> bool {
-        let target = SaveTarget::of(&self.plan.destination);
+    pub(crate) fn later_one_wrote_its_file(&self, cx: &App) -> bool {
+        self.later_saves(cx).any(|file| *file == self.target)
+    }
+
+    /// Lets `done` share the answer of a later save to this one's file; gives it back when none is under way.
+    pub(crate) fn join_later_one(&self, done: Saved, cx: &mut App) -> Option<Saved> {
+        let document = self.plan.document;
         let is_later = |asked: &Asked| {
-            asked.document == self.plan.document
-                && asked.target == target
-                && asked.number > self.number
+            asked.document == document && asked.target == self.target && asked.number > self.number
         };
-        self.later_saves(cx).any(|file| *file == target)
-            || cx
-                .try_global::<Saves>()
-                .is_some_and(|saves| saves.asked.iter().any(is_later))
+        match cx.has_global::<Saves>().then(|| cx.global_mut::<Saves>()) {
+            Some(saves) if saves.asked.iter().any(is_later) => {
+                saves.queue.join(document, &self.target, done)
+            }
+            _ => Some(done),
+        }
     }
 
     fn later_one_was_written(&self, cx: &App) -> bool {
@@ -137,10 +232,10 @@ pub(crate) enum Content {
     Plugin { format: String, bytes: Vec<u8> },
 }
 
-/// Everything a save needs off the window's thread.
 struct SaveWork {
     save: StartedSave,
     content: Content,
+    expected: Expected,
     known_bytes: Option<Vec<u8>>,
     keeps_earlier: bool,
     ass: Option<AssCopy>,
@@ -149,6 +244,7 @@ struct SaveWork {
 struct Finished {
     save: StartedSave,
     format: Option<String>,
+    found_target: SaveTarget,
     result: Result<Written, NotWritten>,
 }
 
@@ -156,6 +252,7 @@ struct Written {
     outcome: WriteOutcome,
     bytes: Vec<u8>,
     earlier: Option<Vec<u8>>,
+    time: Option<SystemTime>,
     hss: Option<HssWritten>,
 }
 
@@ -168,6 +265,7 @@ struct HssWritten {
 enum NotWritten {
     Hss(NotSaved, Box<SubtitleDocument>),
     EncodingNotChosen,
+    ChangedOnDisk,
     File(String),
 }
 
@@ -180,10 +278,32 @@ impl SaveWork {
             Content::Plugin { format, .. } => Some(format),
         };
         Finished {
+            found_target: SaveTarget::of(&self.save.plan.destination),
             save: self.save,
             format,
             result,
         }
+    }
+
+    fn write_file(&self, target: &Path, bytes: Vec<u8>) -> Result<Written, NotWritten> {
+        let found = fs::read(target).ok();
+        if !self.expected.is_met_by(found.as_deref()) {
+            return Err(NotWritten::ChangedOnDisk);
+        }
+        let outcome = match atomic_write(target, &bytes, None) {
+            Ok(outcome) if outcome.published() => outcome,
+            Ok(outcome) => return Err(NotWritten::File(format!("{outcome:?}"))),
+            Err(error) => return Err(NotWritten::File(format!("{error:?}"))),
+        };
+        let (key, wrote) = (self.expected.key(), digest(&bytes));
+        self.expected.ours.with(|ours| ours.insert(key, wrote));
+        Ok(Written {
+            outcome,
+            bytes,
+            earlier: found.filter(|_| self.keeps_earlier),
+            time: fs::metadata(target).and_then(|meta| meta.modified()).ok(),
+            hss: None,
+        })
     }
 
     fn write(&mut self) -> Result<Written, NotWritten> {
@@ -191,7 +311,8 @@ impl SaveWork {
         let target = save_target_of(&plan.destination)
             .map_err(|error| NotWritten::File(error.to_string()))?;
         if let Content::Plugin { bytes, .. } = &mut self.content {
-            return write_file(&target, mem::take(bytes), self.keeps_earlier);
+            let bytes = mem::take(bytes);
+            return self.write_file(&target, bytes);
         }
         let document = document_with_save_extras(plan)
             .unwrap_or_else(|| SubtitleDocument::new(plan.snapshot.parts.clone()));
@@ -203,11 +324,14 @@ impl SaveWork {
         match encode_for_save(&document, place) {
             Some(Err(why)) => Err(NotWritten::Hss(why, Box::new(document))),
             Some(Ok(save)) => {
-                let mut written = write_file(&target, save.bytes, self.keeps_earlier)?;
+                let mut written = self.write_file(&target, save.bytes)?;
                 written.hss = Some(HssWritten {
                     local_paths: save.local_paths,
                     moved: save.moved,
-                    ass: self.ass.as_ref().map(|ass| ass.write(&document)),
+                    ass: self.ass.as_ref().map(|ass| {
+                        catch_unwind(AssertUnwindSafe(|| ass.write(&document)))
+                            .unwrap_or(Err(NoAss::NotWritten))
+                    }),
                 });
                 Ok(written)
             }
@@ -217,23 +341,9 @@ impl SaveWork {
                 if would_mix_encodings(source, &bytes, self.known_bytes.as_deref()) {
                     return Err(NotWritten::EncodingNotChosen);
                 }
-                write_file(&target, bytes, self.keeps_earlier)
+                self.write_file(&target, bytes)
             }
         }
-    }
-}
-
-fn write_file(target: &Path, bytes: Vec<u8>, keeps_earlier: bool) -> Result<Written, NotWritten> {
-    let earlier = keeps_earlier.then(|| fs::read(target).ok()).flatten();
-    match atomic_write(target, &bytes, None) {
-        Ok(outcome) if outcome.published() => Ok(Written {
-            outcome,
-            bytes,
-            earlier,
-            hss: None,
-        }),
-        Ok(outcome) => Err(NotWritten::File(format!("{outcome:?}"))),
-        Err(error) => Err(NotWritten::File(format!("{error:?}"))),
     }
 }
 
@@ -271,7 +381,6 @@ fn completion_of(
     }
 }
 
-/// Whether the document took it: one that was closed or read again meanwhile doesn't.
 fn apply(completion: SaveCompletion, cx: &mut App) -> bool {
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.clone()) else {
         return false;
@@ -289,9 +398,8 @@ fn install(cx: &mut App) {
             cx.update(finish_ended);
         }
     });
-    let app_pool = cx.try_global::<TaskPoolGlobal>();
-    let app_pool = app_pool.map(|pool| Arc::clone(&pool.0));
-    let in_background = app_pool.is_some();
+    let threads = cx.try_global::<SaveThreads>().map(|t| Arc::clone(&t.0));
+    let in_background = threads.is_some();
     let on_ended: WakeFn = Arc::new(move || {
         let _ = tx.unbounded_send(());
     });
@@ -299,11 +407,15 @@ fn install(cx: &mut App) {
     let on_ended = (!cfg!(test)).then_some(on_ended);
     cx.set_global(Saves {
         queue: SaveQueue::new(
-            app_pool.unwrap_or_else(|| Arc::new(TaskPool::new(1))),
+            threads.unwrap_or_else(|| Arc::new(TaskPool::new(1))),
             on_ended,
         ),
         asked: Vec::new(),
         waiting: Vec::new(),
+        given_up: HashMap::new(),
+        written: HashMap::new(),
+        writes: 0,
+        ours: OurWrites::default(),
         in_background,
         _wake: wake,
     });
@@ -314,29 +426,46 @@ fn install(cx: &mut App) {
     .detach();
 }
 
-/// Writes `save` in the background; `done` runs once it is written or has failed.
 pub(crate) fn write_in_background(save: StartedSave, content: Content, done: Saved, cx: &mut App) {
     install(cx);
     let plan = &save.plan;
     let (document, destination, save_as) = (plan.document, plan.destination.clone(), plan.save_as);
-    let known_bytes = is_wide_text(&plan.snapshot.parts.source)
-        .then(|| cx.try_global::<WorkspaceHandle>())
-        .flatten()
-        .and_then(|ws| ws.0.read(cx).known_bytes(document).map(<[u8]>::to_vec));
-    let number = save.number;
+    let is_wide = is_wide_text(&plan.snapshot.parts.source);
+    let (number, target) = (save.number, save.target.clone());
+    let known = |cx: &App| {
+        let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+        workspace.known_bytes(document).map(<[u8]>::to_vec)
+    };
+    let owns = destination_of(document, None, cx)
+        .is_some_and(|file| file == destination || target_of(&file, cx) == target);
+    let saves = cx.global::<Saves>();
+    let expected = Expected {
+        document,
+        target: target.clone(),
+        known: owns.then(|| known(cx)).flatten(),
+        follows_ours: saves.queue.is_saving_to(document, &target),
+        ours: saves.ours.clone(),
+    };
+    let known_bytes = is_wide.then(|| known(cx)).flatten();
+    let ass = AssCopy::wanted(document, &destination, cx);
+    let mut targets = vec![target.clone()];
+    if let Some(ass) = &ass {
+        targets.push(target_of(&ass.path(), cx));
+    }
     let work = SaveWork {
-        ass: AssCopy::wanted(document, &destination, cx),
+        ass,
+        expected,
         keeps_earlier: crate::lifecycle::keeps_earlier_saves(cx),
         known_bytes,
         content,
         save,
     };
-    let target = SaveTarget::of(&destination);
     let saves = cx.global_mut::<Saves>();
     let in_background = saves.in_background;
     let ticket = saves.queue.ask(SaveJob {
         document,
         destination,
+        targets,
         save_as,
         work: Box::new(move || work.run()),
         waiter: done,
@@ -366,11 +495,14 @@ fn finish_ended(cx: &mut App) {
     }
 }
 
-/// Waits for every save, for an exit that can't be put off. Gives the documents that weren't saved.
+/// Waits for the saves that weren't given up, and gives the documents that weren't saved.
 pub(crate) fn drain(cx: &mut App) -> Vec<DocumentId> {
     let mut failed = Vec::new();
     while cx.has_global::<Saves>() {
-        let Some(ended) = cx.global_mut::<Saves>().queue.wait_for_next() else {
+        let Saves {
+            queue, given_up, ..
+        } = cx.global_mut::<Saves>();
+        let Some(ended) = queue.wait_for_next(|id| given_up.contains_key(&id)) else {
             break;
         };
         let document = ended.document;
@@ -399,12 +531,22 @@ fn finish(ended: EndedSave<Finished>, cx: &mut App) -> bool {
     };
     let saves = cx.global_mut::<Saves>();
     let waiters = saves.queue.settle(ticket);
-    let target = SaveTarget::of(&destination);
-    let newest = saves.asked.iter().find(|asked| asked.ticket == ticket);
-    let newest = newest.map_or(0, |asked| asked.number);
-    saves.asked.retain(|asked| {
-        asked.document != document || asked.target != target || asked.number > newest
-    });
+    let settled = saves.asked.iter().position(|asked| asked.ticket == ticket);
+    if let Some(at) = settled {
+        let settled = saves.asked.remove(at);
+        saves.asked.retain(|asked| {
+            asked.document != document
+                || asked.target != settled.target
+                || asked.number > settled.number
+        });
+    }
+    if !saves.queue.is_saving(document) {
+        saves.given_up.remove(&document);
+        saves
+            .ours
+            .with(|ours| ours.retain(|(id, _), _| *id != document));
+    }
+    crate::file_bars::check_external_change(cx);
     for done in waiters {
         done(answer.clone(), cx);
     }
@@ -423,8 +565,11 @@ fn apply_finished(finished: Finished, cx: &mut App) -> Result<Value, SaveFailure
     let Finished {
         save,
         format,
+        found_target,
         result,
     } = finished;
+    let known = &mut cx.default_global::<KnownTargets>().0;
+    known.insert(save.plan.destination.clone(), found_target);
     let id = save.plan.document;
     let file = save.plan.destination.clone();
     let written = match result {
@@ -439,18 +584,23 @@ fn apply_finished(finished: Finished, cx: &mut App) -> Result<Value, SaveFailure
     let StartedSave {
         number,
         plan,
+        target,
         tab_file,
     } = save;
     let save_as = plan.save_as;
     let completion = completion_of(plan, written.outcome, Some(written.bytes));
     if !is_copy && apply(completion, cx) {
-        crate::file_bars::saved(id, cx);
+        crate::file_bars::saved(id, written.time, cx);
     }
     let files = cx.default_global::<SavesWritten>().0.entry(id).or_default();
-    files.insert(SaveTarget::of(&file), number);
+    files.insert(target.clone(), number);
+    record_write(target, cx);
     crate::lifecycle::document_saved(id, &file, written.earlier, cx);
     set_file_format(&file, format, cx);
     if let Some(hss) = written.hss {
+        if hss.ass == Some(Ok(())) {
+            record_write(target_of(&ass_beside(&file), cx), cx);
+        }
         after_save(id, &file, tab_file.is_none(), hss.ass, cx);
         tell_local_paths(id, &file, hss.local_paths, cx);
         if let Some(moved) = hss.moved.filter(|_| save_as) {
@@ -467,6 +617,10 @@ fn tell_why(id: DocumentId, file: &Path, why: &NotWritten, cx: &mut App) -> Save
             SaveFailure::NotWritten(CommandError::Execution(text.to_string()))
         }
         NotWritten::EncodingNotChosen => tell_encoding_not_chosen(id, file, cx),
+        NotWritten::ChangedOnDisk => {
+            tell_not_written(id, file, CHANGED_ON_DISK, cx);
+            not_written(file, "it was changed on disk")
+        }
         NotWritten::File(error) => {
             tell_not_written(id, file, SAVE_FAILED, cx);
             not_written(file, error)
@@ -474,21 +628,86 @@ fn tell_why(id: DocumentId, file: &Path, why: &NotWritten, cx: &mut App) -> Save
     }
 }
 
-/// The file `id` will have once its saves are over.
 pub(crate) fn file_of(id: DocumentId, cx: &App) -> Option<PathBuf> {
     moving_to(id, cx).or_else(|| destination_of(id, None, cx))
 }
 
-/// Where a Save as that isn't over yet takes `id`.
 pub(crate) fn moving_to(id: DocumentId, cx: &App) -> Option<PathBuf> {
     let saves = cx.try_global::<Saves>()?;
     saves.queue.moving_to(id).map(Path::to_path_buf)
 }
 
-/// Whether a change of `file` on disk may be a save of ours that isn't over yet.
-pub(crate) fn is_writing(file: &Path, cx: &App) -> bool {
+pub(crate) fn is_writing(file: &Path, cx: &mut App) -> bool {
+    let target = target_of(file, cx);
     cx.try_global::<Saves>()
-        .is_some_and(|saves| saves.queue.is_writing(file))
+        .is_some_and(|saves| saves.queue.is_writing(&target))
+}
+
+fn record_write(target: SaveTarget, cx: &mut App) {
+    let saves = cx.global_mut::<Saves>();
+    saves.writes += 1;
+    saves.written.insert(target, saves.writes);
+}
+
+/// How many files saves have written so far, for [`was_written_since`].
+pub(crate) fn writes_so_far(cx: &App) -> u64 {
+    cx.try_global::<Saves>().map_or(0, |saves| saves.writes)
+}
+
+pub(crate) fn was_written_since(file: &Path, writes: u64, cx: &mut App) -> bool {
+    let target = target_of(file, cx);
+    cx.try_global::<Saves>().is_some_and(|saves| {
+        saves.queue.is_writing(&target) || saves.written.get(&target).is_some_and(|&at| at > writes)
+    })
+}
+
+pub(crate) fn once_written(file: &Path, then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    let target = target_of(file, cx);
+    after_saves(Awaited::Files(vec![target]), then, cx);
+}
+
+pub(crate) fn saving(awaited: &Awaited, cx: &App) -> Vec<DocumentId> {
+    cx.try_global::<Saves>()
+        .map_or_else(Vec::new, |saves| saves.awaited(awaited))
+}
+
+/// Stops waiting for `documents` and keeps their text as autosaves. Their saves go on.
+pub(crate) fn give_up(documents: &[DocumentId], cx: &mut App) {
+    commit_pending_edits(cx);
+    let mut waiters = Vec::new();
+    for &id in documents {
+        if !cx.has_global::<Saves>() || !cx.global::<Saves>().queue.is_saving(id) {
+            continue;
+        }
+        crate::lifecycle::keep_as_autosave(id, cx);
+        let version = version_of(id, cx).unwrap_or_default();
+        let saves = cx.global_mut::<Saves>();
+        saves.given_up.insert(id, version);
+        waiters.extend(saves.queue.take_waiters(id));
+    }
+    for done in waiters {
+        done(Err(SaveFailure::GivenUp), cx);
+    }
+    if cx.has_global::<Saves>() {
+        run_waiting(cx);
+    }
+}
+
+fn version_of(id: DocumentId, cx: &App) -> Option<u64> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    Some(workspace.session(id, cx)?.version())
+}
+
+pub(crate) fn is_given_up(id: DocumentId, cx: &App) -> bool {
+    cx.try_global::<Saves>()
+        .is_some_and(|saves| saves.given_up.contains_key(&id))
+}
+
+/// Whether the autosave of a document that was given up still holds all of its text.
+pub(crate) fn is_left_to_its_autosave(id: DocumentId, cx: &App) -> bool {
+    let saves = cx.try_global::<Saves>();
+    let version = saves.and_then(|saves| saves.given_up.get(&id).copied());
+    version.is_some() && version == version_of(id, cx)
 }
 
 pub(crate) fn are_over(awaited: &Awaited, cx: &App) -> bool {
@@ -496,7 +715,6 @@ pub(crate) fn are_over(awaited: &Awaited, cx: &App) -> bool {
         .is_none_or(|saves| saves.is_over(awaited))
 }
 
-/// Runs `then` once the awaited saves were written or have failed, at once when there are none.
 pub(crate) fn after_saves(awaited: Awaited, then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     if are_over(&awaited, cx) {
         then(cx);
@@ -522,11 +740,12 @@ fn run_waiting(cx: &mut App) {
 }
 
 pub(crate) fn quit_after_saves(cx: &mut App) {
+    crate::windows::begin_quit(cx);
     after_saves(Awaited::All, |cx| cx.quit(), cx);
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::RefCell;
     use std::collections::BTreeSet;
     use std::rc::Rc;
@@ -534,6 +753,7 @@ mod tests {
 
     use gpui::{AppContext as _, Entity, TestAppContext};
     use hikari_document::Command;
+    use hikari_settings::WindowId;
     use hikari_shell::{
         CommandRegistry, I18nEntity, I18nHandle, WorkspaceEntity, install_shell_globals,
         set_app_log_sink,
@@ -543,16 +763,16 @@ mod tests {
     use super::*;
     use crate::document_commands::save_and_then;
 
-    struct Desk {
-        folder: PathBuf,
-        workspace: Entity<WorkspaceEntity>,
-        answers: Rc<RefCell<Vec<(&'static str, bool)>>>,
-        start: Sender<()>,
+    pub(crate) struct Desk {
+        pub(crate) folder: PathBuf,
+        pub(crate) workspace: Entity<WorkspaceEntity>,
+        pub(crate) answers: Rc<RefCell<Vec<(&'static str, bool)>>>,
+        pub(crate) start: Sender<()>,
     }
 
     impl Desk {
         /// The first save only starts once `start` says so.
-        fn new(name: &str, cx: &mut App) -> Self {
+        pub(crate) fn new(name: &str, cx: &mut App) -> Self {
             install_shell_globals(cx);
             let i18n = cx.new(|_| I18nEntity::bundled());
             cx.set_global(I18nHandle(i18n));
@@ -568,7 +788,8 @@ mod tests {
             pool.submit(move || {
                 let _ = started.recv();
             });
-            cx.set_global(TaskPoolGlobal(pool));
+            cx.set_global(SaveThreads(pool));
+            crate::file_bars::install(cx);
             Self {
                 folder,
                 workspace,
@@ -577,11 +798,11 @@ mod tests {
             }
         }
 
-        fn open(&self, cx: &mut App) -> DocumentId {
+        pub(crate) fn open(&self, cx: &mut App) -> DocumentId {
             self.workspace.update(cx, |ws, cx| ws.create_new(cx))
         }
 
-        fn type_text(&self, id: DocumentId, text: &str, cx: &mut App) {
+        pub(crate) fn type_text(&self, id: DocumentId, text: &str, cx: &mut App) {
             let session = self.workspace.read(cx).session_entity(id).unwrap();
             session.update(cx, |doc, cx| {
                 let revision = doc.session().revision();
@@ -595,7 +816,13 @@ mod tests {
             });
         }
 
-        fn save(&self, id: DocumentId, name: &'static str, to: Option<&str>, cx: &mut App) {
+        pub(crate) fn save(
+            &self,
+            id: DocumentId,
+            name: &'static str,
+            to: Option<&str>,
+            cx: &mut App,
+        ) {
             let answers = Rc::clone(&self.answers);
             let done = move |saved: Result<Value, SaveFailure>, _: &mut App| {
                 answers.borrow_mut().push((name, saved.is_ok()));
@@ -604,15 +831,15 @@ mod tests {
             save_and_then(id, to, Box::new(done), cx);
         }
 
-        fn text(&self, name: &str) -> String {
+        pub(crate) fn text(&self, name: &str) -> String {
             fs::read_to_string(self.folder.join(name)).unwrap_or_default()
         }
 
-        fn file(&self, id: DocumentId, cx: &App) -> Option<PathBuf> {
+        pub(crate) fn file(&self, id: DocumentId, cx: &App) -> Option<PathBuf> {
             destination_of(id, None, cx)
         }
 
-        fn is_dirty(&self, id: DocumentId, cx: &App) -> bool {
+        pub(crate) fn is_dirty(&self, id: DocumentId, cx: &App) -> bool {
             self.workspace.read(cx).session(id, cx).unwrap().is_dirty()
         }
     }
@@ -699,6 +926,89 @@ mod tests {
             assert!(desk.is_dirty(typing, cx));
             assert_eq!(desk.file(failing, cx), None);
             assert!(desk.is_dirty(failing, cx), "the close asks and keeps it");
+        });
+    }
+
+    #[gpui::test]
+    fn a_save_that_waited_never_replaces_what_another_program_wrote(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let desk = Desk::new("foreign", cx);
+            let id = desk.open(cx);
+            let _ = desk.start.send(());
+            desk.save(id, "new", Some("a.ass"), cx);
+            drain(cx);
+            assert_eq!(desk.answers.take(), [("new", true)]);
+
+            let pool = Arc::clone(&cx.global::<SaveThreads>().0);
+            let (start, started) = channel::<()>();
+            pool.submit(move || {
+                let _ = started.recv();
+            });
+            desk.type_text(id, "first", cx);
+            desk.save(id, "first", None, cx);
+            desk.type_text(id, "second", cx);
+            desk.save(id, "second", None, cx);
+            fs::write(desk.folder.join("a.ass"), "theirs").unwrap();
+            start.send(()).unwrap();
+            drain(cx);
+            assert_eq!(desk.answers.take(), [("first", false), ("second", false)]);
+            assert_eq!(desk.text("a.ass"), "theirs");
+            assert!(desk.is_dirty(id, cx));
+            assert!(crate::file_bars::changed_on_disk(id, cx));
+        });
+    }
+
+    #[gpui::test]
+    fn a_close_without_a_save_that_hangs_keeps_the_text_as_an_autosave(cx: &mut TestAppContext) {
+        let (desk, id) = cx.update(|cx| {
+            let desk = Desk::new("hangs", cx);
+            crate::lifecycle::install_autosave(&desk.folder.join("user"), cx);
+            let id = desk.open(cx);
+            desk.type_text(id, "sent to a dead drive", cx);
+            desk.save(id, "hangs", Some("a.ass"), cx);
+            desk.type_text(id, "typed after that", cx);
+            assert_eq!(close_tab(cx)["unsaved"], 0);
+            give_up(&[id], cx);
+            assert_eq!(desk.answers.take(), [("hangs", false)]);
+            (desk, id)
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(desk.workspace.read(cx).session(id, cx).is_none());
+            assert!(drain(cx).is_empty(), "an exit doesn't wait for it either");
+            let kept = crate::lifecycle::autosaved_texts(cx);
+            assert_eq!(kept.len(), 1);
+            assert!(kept[0].contains("typed after that"));
+            desk.start.send(()).unwrap();
+        });
+    }
+
+    #[gpui::test]
+    fn a_reload_during_a_save_reads_what_the_save_wrote(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| gpui::Empty);
+        cx.update(|cx| {
+            let desk = Desk::new("reload", cx);
+            window
+                .update(cx, |_, window, cx| {
+                    hikari_shell::register_shell_window(window, cx)
+                })
+                .unwrap();
+            let id = desk.open(cx);
+            assert_eq!(desk.workspace.read(cx).window_of(id), Some(WindowId(0)));
+            desk.workspace.update(cx, |ws, cx| {
+                fs::write(desk.folder.join("a.ass"), "[Events]\n").unwrap();
+                ws.set_destination(id, Some(desk.folder.join("a.ass")), cx);
+            });
+            desk.type_text(id, "just saved", cx);
+            desk.save(id, "saved", None, cx);
+            CommandRegistry::dispatch_global("app.file_bars.reload", &Value::Null, None, cx)
+                .unwrap();
+            desk.start.send(()).unwrap();
+            drain(cx);
+            assert_eq!(desk.answers.take(), [("saved", true)]);
+            let session = desk.workspace.read(cx).session(id, cx).unwrap();
+            let first = session.document().lines().next().unwrap();
+            assert_eq!(first.text.as_slice(), b"just saved");
         });
     }
 }

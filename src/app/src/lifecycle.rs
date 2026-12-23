@@ -30,11 +30,14 @@ mod resolution_question;
 mod saving;
 pub(crate) mod session;
 mod star_prompt;
+mod still_saving;
 pub(crate) mod telemetry;
 mod updates_ui;
 mod view_close;
 
 pub(crate) use ass_conversion::{convert_for_save, video_frame_ms};
+#[cfg(test)]
+pub(crate) use autosave::autosaved_texts;
 pub(crate) use crash_window::ai_component_rolled_back;
 pub(crate) use dialog_window::{tr, tr_args};
 #[cfg(test)]
@@ -300,6 +303,15 @@ pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
 
 pub(crate) fn before_save(id: hikari_document::DocumentId, cx: &mut App) {
     saving::apply_script_info_on_save(id, cx);
+}
+
+#[cfg(test)]
+pub(crate) fn install_autosave(folder: &std::path::Path, cx: &mut App) {
+    autosave::install(Some(folder), cx);
+}
+
+pub(crate) fn keep_as_autosave(id: hikari_document::DocumentId, cx: &mut App) {
+    autosave::write_now(id, cx);
 }
 
 pub(crate) fn keeps_earlier_saves(cx: &App) -> bool {

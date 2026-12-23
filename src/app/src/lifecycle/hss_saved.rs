@@ -1,5 +1,3 @@
-//! What follows the save of a `.hss`: its `.ass` for players, or the one notice that they need it.
-
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,10 +19,9 @@ use serde_json::Value;
 
 use super::autosave::{keep_replaced_file, replaced_files};
 use super::dialog_window::{tr, tr_args};
+use crate::background_save::digest;
 use crate::document_commands::save_target_of;
 
-/// Call it once `id` was written to `file` as a `.hss`; `first_save` when it had no file before, `ass` when its
-/// `.ass` was wanted too.
 pub(crate) fn after_save(
     id: DocumentId,
     file: &Path,
@@ -59,11 +56,8 @@ pub(crate) enum NoAss {
     NotCompiled(CompileFailure),
 }
 
-type Digest = [u8; 20];
-
-/// What this run wrote last to each `.ass`, so that a file changed since then is kept before it is replaced.
 #[derive(Clone, Default)]
-struct WrittenAss(Arc<Mutex<HashMap<SaveTarget, Digest>>>);
+struct WrittenAss(Arc<Mutex<HashMap<SaveTarget, [u8; 20]>>>);
 
 impl Global for WrittenAss {}
 
@@ -79,11 +73,6 @@ impl WrittenAss {
     }
 }
 
-fn digest(bytes: &[u8]) -> Digest {
-    sha1_smol::Sha1::from(bytes).digest().bytes()
-}
-
-/// The `.ass` beside a saved `.hss`, ready to be made on any thread.
 pub(crate) struct AssCopy {
     file: PathBuf,
     written: WrittenAss,
@@ -91,7 +80,6 @@ pub(crate) struct AssCopy {
 }
 
 impl AssCopy {
-    /// `None` when the user doesn't want one beside the files of `id`.
     pub(crate) fn wanted(id: DocumentId, file: &Path, cx: &mut App) -> Option<Self> {
         let window = document_settings_window(id, cx);
         setting(ids::DOCUMENTS_ALSO_WRITE_ASS, window, cx).then(|| Self {
@@ -101,8 +89,12 @@ impl AssCopy {
         })
     }
 
+    pub(crate) fn path(&self) -> PathBuf {
+        ass_beside(&self.file)
+    }
+
     pub(crate) fn write(&self, document: &SubtitleDocument) -> Result<(), NoAss> {
-        let ass = self.file.with_extension("ass");
+        let ass = self.path();
         let before = match fs::read(&ass) {
             Ok(bytes) => Some(bytes),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -126,6 +118,10 @@ impl AssCopy {
         self.written.set(&target, &compiled.bytes);
         Ok(())
     }
+}
+
+pub(crate) fn ass_beside(hss: &Path) -> PathBuf {
+    hss.with_extension("ass")
 }
 
 fn is_compiled(ass: &[u8]) -> bool {
@@ -159,7 +155,6 @@ fn compile(
     )
 }
 
-/// The reason each document's last save made no `.ass`, so that the next saves don't repeat it.
 #[derive(Default)]
 struct Told(HashMap<DocumentId, SharedString>);
 
@@ -176,7 +171,7 @@ fn tell_ass(id: DocumentId, file: &Path, written: Result<(), NoAss>, cx: &mut Ap
         cx.default_global::<Told>().0.remove(&id);
         return;
     };
-    let ass = name_of(&file.with_extension("ass"));
+    let ass = name_of(&ass_beside(file));
     let (text, details) = match &why {
         NoAss::AnotherFile => (
             tr_args(cx, "hss-ass-is-another-file", &[("ass", ass.clone())]),

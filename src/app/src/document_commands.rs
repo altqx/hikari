@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use gpui::{App, BorrowAppContext as _, Window};
 use hikari_ass::{SaveOptions, encode_subtitle};
-use hikari_document::{Command, DocumentId, DocumentSession, LineId, SaveTarget};
+use hikari_document::{Command, DocumentId, DocumentSession, LineId};
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_settings::WindowId;
 use hikari_shell::{
@@ -19,7 +19,7 @@ use hikari_text_encoding::is_wide_text;
 use serde_json::{Value, json};
 
 use crate::automation_plugins::formats::{FileBytes, bytes_to_save, format_to_save};
-use crate::background_save::{Content, StartedSave, moving_to, write_in_background};
+use crate::background_save::{Content, StartedSave, moving_to, target_of, write_in_background};
 use crate::lifecycle::hss::settle_new_format;
 use crate::lifecycle::{tab_title, tr, tr_args};
 use crate::video_wiring::{live_video, open_subtitle_file, shown_script};
@@ -94,7 +94,7 @@ pub(crate) fn document_to_save(
 }
 
 pub(crate) const SAVE_FAILED: &str = "editor-save-failed-the-file-on";
-const CHANGED_ON_DISK: &str = "editor-the-file-changed-on-disk";
+pub(crate) const CHANGED_ON_DISK: &str = "editor-the-file-changed-on-disk";
 pub(crate) const ENCODING_NOT_CHOSEN: &str = "documents-not-saved-choose-the-encoding";
 const USED_BY_ANOTHER_TAB: &str = "editor-another-open-document-uses-that";
 
@@ -128,6 +128,8 @@ pub(crate) enum SaveFailure {
     NotConverted(CommandError),
     /// The file is as it was, and the user has been told why.
     NotWritten(CommandError),
+    /// The save still runs, and the document's autosave holds its text.
+    GivenUp,
 }
 
 impl From<SaveFailure> for CommandError {
@@ -136,11 +138,11 @@ impl From<SaveFailure> for CommandError {
             SaveFailure::Refused(err)
             | SaveFailure::NotConverted(err)
             | SaveFailure::NotWritten(err) => err,
+            SaveFailure::GivenUp => CommandError::Execution("the save was still running".into()),
         }
     }
 }
 
-/// Saves and waits for the file.
 #[cfg(test)]
 pub(crate) fn save_document(
     id: DocumentId,
@@ -154,7 +156,6 @@ pub(crate) fn save_document(
 
 type SaveResult = Result<Value, CommandError>;
 
-/// Saves `id` and tells the user when nothing was saved. The answer is there once the save is over.
 pub(crate) fn save_and_tell(
     id: DocumentId,
     save_as: Option<PathBuf>,
@@ -196,21 +197,31 @@ fn unsafe_to_write(
     ws: &gpui::Entity<WorkspaceEntity>,
     cx: &mut App,
 ) -> Option<&'static str> {
-    let target = SaveTarget::of(destination);
-    let is_target = |path: &Path| SaveTarget::of(path) == target;
-    let workspace = ws.read(cx);
-    let owns = |open: DocumentId| workspace.destination(open).is_some_and(is_target);
-    let will_own = |open: DocumentId| moving_to(open, cx).as_deref().is_some_and(is_target);
-    let owner = workspace
-        .open_documents()
-        .iter()
-        .copied()
-        .filter(|&open| owns(open) || will_own(open))
-        .min();
+    let target = target_of(destination, cx);
+    let open = ws.read(cx).open_documents().to_vec();
+    let files: Vec<_> = open
+        .into_iter()
+        .map(|open| {
+            let file = ws.read(cx).destination(open).map(Path::to_path_buf);
+            (open, file, moving_to(open, cx))
+        })
+        .collect();
+    let mut owns = false;
+    let mut owner = None;
+    for (open, file, moving) in files {
+        let mut has_target = |file: Option<PathBuf>| {
+            file.is_some_and(|file| file == destination || target_of(&file, cx) == target)
+        };
+        let has_file = has_target(file);
+        owns |= open == id && has_file;
+        if has_file || has_target(moving) {
+            owner = Some(owner.map_or(open, |owner: DocumentId| owner.min(open)));
+        }
+    }
     if owner.is_some_and(|owner| owner != id) {
         return Some(USED_BY_ANOTHER_TAB);
     }
-    (owns(id) && crate::file_bars::differs_on_disk(id, cx)).then_some(CHANGED_ON_DISK)
+    (owns && crate::file_bars::differs_on_disk(id, cx)).then_some(CHANGED_ON_DISK)
 }
 
 fn refuse_unsafe_write(
@@ -304,12 +315,14 @@ pub(crate) fn save_and_then(id: DocumentId, save_as: Option<PathBuf>, done: Save
     bytes_to_save(id, &format_id, &path, answered, cx);
 }
 
-/// Writes what the plugin made, unless a save that was asked for later has that file by now.
 fn write_plugin_save(save: StartedSave, content: Content, done: Saved, cx: &mut App) {
-    if save.later_one_has_its_file(cx) {
+    if save.later_one_wrote_its_file(cx) {
         done(Ok(json!({ "superseded": true })), cx);
         return;
     }
+    let Some(done) = save.join_later_one(done, cx) else {
+        return;
+    };
     let refused = workspace_entity(cx)
         .map_err(SaveFailure::Refused)
         .and_then(|ws| refuse_unsafe_write(save.plan.document, &save.plan.destination, &ws, cx));
@@ -362,9 +375,11 @@ fn start_save(
             )))
         })?;
     let number = NEXT_SAVE.fetch_add(1, Ordering::Relaxed);
+    let target = target_of(&plan.destination, cx);
     Ok(StartedSave {
         number,
         plan,
+        target,
         tab_file,
     })
 }

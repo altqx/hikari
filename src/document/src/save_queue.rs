@@ -13,6 +13,8 @@ pub struct SaveTicket(u64);
 pub struct SaveJob<R, W> {
     pub document: DocumentId,
     pub destination: PathBuf,
+    /// Every file `work` may write, the one at `destination` first.
+    pub targets: Vec<SaveTarget>,
     /// Whether the document moves to `destination`.
     pub save_as: bool,
     pub work: Box<dyn FnOnce() -> R + Send>,
@@ -35,12 +37,18 @@ struct Entry<R, W> {
     ticket: SaveTicket,
     document: DocumentId,
     destination: PathBuf,
-    target: SaveTarget,
+    targets: Vec<SaveTarget>,
     save_as: bool,
     /// `None` once it runs.
     work: Option<Box<dyn FnOnce() -> R + Send>>,
     ended: bool,
     waiters: Vec<W>,
+}
+
+impl<R, W> Entry<R, W> {
+    fn writes_any(&self, targets: &[SaveTarget]) -> bool {
+        self.targets.iter().any(|target| targets.contains(target))
+    }
 }
 
 /// Runs saves in the background, those of one document or to one file in the order the user asked for them.
@@ -93,17 +101,16 @@ impl<R: Send + 'static, W> SaveQueue<R, W> {
     /// Starts `job`, or lets it wait for the saves it must follow. A plain save takes the place of a plain save of
     /// the same document that still waits, and then answers for both; a Save as is always written.
     pub fn ask(&mut self, job: SaveJob<R, W>) -> SaveTicket {
-        let target = SaveTarget::of(&job.destination);
         let ticket = SaveTicket(self.next_ticket);
         self.next_ticket += 1;
         let last = self
             .entries
             .iter_mut()
-            .rfind(|e| e.document == job.document || e.target == target);
+            .rfind(|e| e.document == job.document || e.writes_any(&job.targets));
         if let Some(last) = last
             && last.work.is_some()
             && last.document == job.document
-            && last.target == target
+            && last.targets == job.targets
             && !last.save_as
             && !job.save_as
         {
@@ -116,7 +123,7 @@ impl<R: Send + 'static, W> SaveQueue<R, W> {
             ticket,
             document: job.document,
             destination: job.destination,
-            target,
+            targets: job.targets,
             save_as: job.save_as,
             work: Some(job.work),
             ended: false,
@@ -132,7 +139,7 @@ impl<R: Send + 'static, W> SaveQueue<R, W> {
             let entry = &mut rest[0];
             let follows = earlier
                 .iter()
-                .any(|e| e.document == entry.document || e.target == entry.target);
+                .any(|e| e.document == entry.document || e.writes_any(&entry.targets));
             if follows {
                 continue;
             }
@@ -158,14 +165,44 @@ impl<R: Send + 'static, W> SaveQueue<R, W> {
             .collect()
     }
 
-    /// Blocks until a running write ends, for an exit that can't be put off. `None` when none runs; what waits
-    /// starts only as the ended ones are settled.
-    pub fn wait_for_next(&mut self) -> Option<EndedSave<R>> {
-        if !self.entries.iter().any(|e| e.work.is_none() && !e.ended) {
-            return None;
+    /// Blocks until a running write ends, for an exit that can't be put off. `None` when none runs but those of
+    /// documents `left_behind`; what waits starts only as the ended ones are settled.
+    pub fn wait_for_next(
+        &mut self,
+        left_behind: impl Fn(DocumentId) -> bool,
+    ) -> Option<EndedSave<R>> {
+        let is_awaited = |e: &Entry<R, W>| e.work.is_none() && !e.ended && !left_behind(e.document);
+        while self.entries.iter().any(is_awaited) {
+            let (ticket, result) = self.ended.recv().ok()?;
+            if let Some(ended) = self.ended_save(ticket, result) {
+                return Some(ended);
+            }
         }
-        let (ticket, result) = self.ended.recv().ok()?;
-        self.ended_save(ticket, result)
+        None
+    }
+
+    /// Lets `waiter` share the answer of the newest save of `document` to `target`; gives it back when there is none.
+    pub fn join(&mut self, document: DocumentId, target: &SaveTarget, waiter: W) -> Option<W> {
+        let newest = self
+            .entries
+            .iter_mut()
+            .rfind(|e| e.document == document && e.targets.first() == Some(target));
+        match newest {
+            Some(entry) => {
+                entry.waiters.push(waiter);
+                None
+            }
+            None => Some(waiter),
+        }
+    }
+
+    /// Everyone who waits for a save of `document`, to be answered before it ends.
+    pub fn take_waiters(&mut self, document: DocumentId) -> Vec<W> {
+        let entries = self.entries.iter_mut();
+        entries
+            .filter(|e| e.document == document)
+            .flat_map(|e| std::mem::take(&mut e.waiters))
+            .collect()
     }
 
     fn ended_save(&mut self, ticket: SaveTicket, result: Option<R>) -> Option<EndedSave<R>> {
@@ -195,13 +232,20 @@ impl<R: Send + 'static, W> SaveQueue<R, W> {
         entry.waiters
     }
 
-    /// Whether a change of `path` on disk may be a save of ours that isn't settled yet.
-    pub fn is_writing(&self, path: &Path) -> bool {
-        if self.entries.is_empty() {
-            return false;
-        }
-        let target = SaveTarget::of(path);
-        self.entries.iter().any(|e| e.target == target)
+    /// Whether a change of `target` on disk may be a save of ours that isn't settled yet.
+    pub fn is_writing(&self, target: &SaveTarget) -> bool {
+        self.entries.iter().any(|e| e.targets.contains(target))
+    }
+
+    pub fn is_saving_to(&self, document: DocumentId, target: &SaveTarget) -> bool {
+        self.entries
+            .iter()
+            .any(|e| e.document == document && e.targets.contains(target))
+    }
+
+    /// The documents with a save that isn't settled yet, one for each save.
+    pub fn saving(&self) -> impl Iterator<Item = DocumentId> + '_ {
+        self.entries.iter().map(|e| e.document)
     }
 
     pub fn is_saving(&self, document: DocumentId) -> bool {

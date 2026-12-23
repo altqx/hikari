@@ -193,6 +193,10 @@ documents-save-the-changes-to-before-395937c7 = Save the changes to “{ $arg1 }
 
 documents-save-and-close = Save and close
 documents-closes-after-saving = This closes when the save has finished.
+documents-still-being-saved = { $files } is still being saved. The drive may not be answering.
+documents-close-anyway-keeps-autosave = If you close anyway, HikariSub keeps the text as an autosave. You can open it from Autosaves after the next start.
+documents-close-anyway = Close anyway
+documents-keep-waiting = Keep waiting
 
 documents-close-without-saving = Close without saving
 

@@ -41,6 +41,8 @@ use super::dialog_window::{
     accept, body_text, close, default_button, field_box, footer, hosted_view, open_hosted, palette,
     scroll_list, tr, tr_args, tr_count,
 };
+use crate::background_save::{drain, is_given_up};
+
 use super::local_time::{local, short_date, short_time};
 
 const DIALOG: &str = "autosaves";
@@ -65,7 +67,6 @@ struct Autosave {
 
 impl Global for Autosave {}
 
-/// What the pool does last to a document's autosaves. Each one starts after the one before it.
 enum Change {
     Write(Receiver<AutosaveResult>),
     Discard(Receiver<()>),
@@ -206,7 +207,9 @@ pub(crate) fn install(user_folder: Option<&Path>, cx: &mut App) {
     follow_limits(cx);
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         cx.subscribe(&workspace, |_, event: &WorkspaceChanged, cx| {
-            if let WorkspaceChanged::Closed(document) = event {
+            if let WorkspaceChanged::Closed(document) = event
+                && !is_given_up(*document, cx)
+            {
                 discard(*document, cx);
             }
         })
@@ -271,6 +274,16 @@ fn tick(cx: &mut App) {
     }
 }
 
+pub(super) fn write_now(id: DocumentId, cx: &mut App) {
+    if !cx.has_global::<Autosave>() {
+        return;
+    }
+    if let Some(change) = cx.global_mut::<Autosave>().changing.remove(&id) {
+        change.wait();
+    }
+    write_autosave(id, cx);
+}
+
 fn write_autosave(id: DocumentId, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
@@ -313,7 +326,6 @@ fn write_autosave(id: DocumentId, cx: &mut App) {
     show_status_message(tr(cx, "session-autosave"), STATUS_TIME, cx);
 }
 
-/// Whether `autosave.savedCopies` keeps the file a save replaces.
 pub(crate) fn keeps_earlier_saves(cx: &App) -> bool {
     cx.try_global::<Autosave>()
         .is_some_and(|state| state.saves.enabled())
@@ -406,8 +418,16 @@ fn discard(id: DocumentId, cx: &mut App) {
     state.changing.insert(id, Change::Discard(discarded));
 }
 
+fn is_unsaved(id: DocumentId, cx: &App) -> bool {
+    let workspace = cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.read(cx));
+    workspace
+        .and_then(|ws| ws.session(id, cx))
+        .is_some_and(|session| session.is_dirty())
+}
+
 fn quit(cx: &mut App) {
-    let not_saved = crate::background_save::drain(cx);
+    let not_saved = drain(cx);
+    let was_reviewed = crate::windows::is_quitting(cx);
     if !cx.has_global::<Autosave>() {
         return;
     }
@@ -415,8 +435,12 @@ fn quit(cx: &mut App) {
         .try_global::<WorkspaceHandle>()
         .map(|h| h.0.read(cx).open_documents().to_vec())
         .unwrap_or_default();
-    for id in open.into_iter().filter(|id| !not_saved.contains(id)) {
-        discard(id, cx);
+    for id in open {
+        let is_kept =
+            is_given_up(id, cx) || not_saved.contains(&id) || (!was_reviewed && is_unsaved(id, cx));
+        if !is_kept {
+            discard(id, cx);
+        }
     }
     cx.global_mut::<Autosave>().finish_changes();
     if let Some((file, path)) = cx.global_mut::<Autosave>().lock.take() {
@@ -1347,6 +1371,15 @@ fn register(cx: &mut App) {
             Ok(json!({ "document": target.0 }))
         });
     });
+}
+
+#[cfg(test)]
+pub(crate) fn autosaved_texts(cx: &mut App) -> Vec<String> {
+    let state = cx.global_mut::<Autosave>();
+    state.finish_changes();
+    let kept = state.store.bundles().into_iter();
+    kept.map(|kept| String::from_utf8_lossy(&kept.latest.bytes).into_owned())
+        .collect()
 }
 
 #[cfg(test)]

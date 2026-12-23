@@ -720,11 +720,13 @@ fn close_project(window: WindowId, cx: &mut App) -> Result<Value, CommandError> 
     activate(window, cx);
     after_review(
         move |cx| {
-            let tabs: Vec<TabId> = workspace(cx)
-                .map(|ws| ws.read(cx).tabs_in(window).collect())
-                .unwrap_or_default();
+            let tabs = move |cx: &App| {
+                workspace(cx)
+                    .map(|ws| ws.read(cx).tabs_in(window).collect())
+                    .unwrap_or_default()
+            };
             let finish = move |cx: &mut App| finish_close_project(window, cx);
-            review_tabs_then(&tabs, Wording::Open, finish, cx);
+            review_tabs_then(tabs, Wording::Open, finish, cx);
         },
         cx,
     );
