@@ -3836,6 +3836,8 @@ dependencies = [
  "hikari-fonts-ui",
  "hikari-grid-core",
  "hikari-hotkeys",
+ "hikari-hss",
+ "hikari-hss-session",
  "hikari-hunspell",
  "hikari-i18n",
  "hikari-keyframes",

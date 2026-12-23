@@ -57,7 +57,6 @@ pub struct CheckBox {
     disabled: bool,
     aria_label: Option<SharedString>,
     tooltip: Option<SharedString>,
-    aria_label: Option<SharedString>,
     focus: Option<FocusHandle>,
     focusable: bool,
     on_toggle: Option<ToggleHandler>,
@@ -79,7 +78,6 @@ impl CheckBox {
             disabled: false,
             aria_label: None,
             tooltip: None,
-            aria_label: None,
             focus: None,
             focusable: true,
             on_toggle: None,
@@ -133,12 +131,6 @@ impl CheckBox {
 
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
-        self
-    }
-
-    /// Names a check box whose label is drawn elsewhere.
-    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.aria_label = Some(label.into());
         self
     }
 

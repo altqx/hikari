@@ -546,7 +546,7 @@ impl DocumentSession {
         });
 
         let selected: Vec<LineId> = self.shared.selection().selected.iter().copied().collect();
-        let mut next = self.document().clone();
+        let mut next = self.history.document_to_edit();
         let mut changed = false;
         for id in selected {
             let Some(existing) = self.document().line(id) else {
@@ -704,7 +704,7 @@ impl DocumentSession {
         {
             return Err(CommandRefusal::UnknownLine);
         }
-        let mut working = self.document().clone();
+        let mut working = self.history.document_to_edit();
         if !(command.apply)(&mut working) {
             return Err(CommandRefusal::Invalid);
         }
@@ -1114,7 +1114,7 @@ impl DocumentSession {
         }
         record.edited = true;
         record.change_version = self.take_change_version();
-        let mut next = self.document().clone();
+        let mut next = self.history.document_to_edit();
         next.replace_line(SharedLine::new(record));
         self.push_state(next, name, amending, was_dirty);
         true

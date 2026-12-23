@@ -114,7 +114,12 @@ impl QuickPlace {
     }
 }
 
-pub(super) fn quick_panel(id: &'static str, width: f32, c: &ControlColours) -> Stateful<Div> {
+pub(super) fn quick_panel(
+    id: &'static str,
+    width: f32,
+    c: &ControlColours,
+    cx: &App,
+) -> Stateful<Div> {
     list_surface(c)
         .id(id)
         .occlude()

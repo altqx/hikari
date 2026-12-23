@@ -51,6 +51,8 @@ hikari-fonts = { path = "../fonts" }
 hikari-fonts-ui = { path = "../fonts-ui" }
 hikari-grid-core.workspace = true
 hikari-hotkeys.workspace = true
+hikari-hss.workspace = true
+hikari-hss-session = { path = "../hss-session" }
 hikari-hunspell = { path = "../hunspell" }
 hikari-keyframes.workspace = true
 hikari-subtitle.workspace = true

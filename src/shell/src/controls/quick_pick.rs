@@ -666,7 +666,9 @@ impl QuickPick {
             .when(top > height, |list| {
                 list.child(
                     div().absolute().top_0().right_0().h_full().child(
-                        ScrollBar::vertical("quickPickScrollBar", &self.scroll).thickness(2.0),
+                        ScrollBar::vertical("quickPickScrollBar", &self.scroll)
+                            .thickness(2.0)
+                            .always_on(),
                     ),
                 )
             })
@@ -770,7 +772,7 @@ impl Render for QuickPick {
             + if title.is_some() { TITLE } else { 0.0 }
             + if empty.is_some() { ROW } else { 0.0 }
             + if foot.is_some() { ROW } else { 0.0 };
-        let panel = quick_panel("quickPick", width, &c)
+        let panel = quick_panel("quickPick", width, &c, cx)
             .h(px(height))
             .key_context(CONTROL_SCOPE_CONTEXT)
             .on_action(cx.listener(|this, _: &FocusNext, window, cx| {
