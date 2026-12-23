@@ -33,6 +33,7 @@ pub use matroska::{
     MatroskaAttachmentInput, MatroskaFont, MatroskaFontTab, MatroskaFontTabStatus,
     MatroskaFontsSaved, fonts_from_mkv_enabled, is_font_mimetype, is_mkv_extension, matroska_fonts,
     matroska_fonts_from_attachments, read_matroska_fonts, save_matroska_fonts,
+    usable_matroska_fonts,
 };
 pub use output::{
     FolderCollectorOutput, INCOMPLETE_LABEL, ZipCollectorOutput, existing_files, is_taken,

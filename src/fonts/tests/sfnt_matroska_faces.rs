@@ -13,7 +13,7 @@ use hikari_fonts::{
     SessionFonts, SystemFace, fonts_from_mkv_enabled, is_font_mimetype, is_mkv_extension,
     matroska_fonts, memory_fonts, reload_subtitle_fonts, save_matroska_fonts, sha256_bytes,
 };
-use hikari_seams::{MemoryFontSource, TextMeasurePort, TextMeasureStyle};
+use hikari_seams::{MemoryFont, MemoryFontSource, TextMeasurePort, TextMeasureStyle};
 
 use common::{fixture_base_ttf, fixture_collection_ttc, fixture_refresh_ttf, repo_root};
 
@@ -241,9 +241,16 @@ fn mkv_sfnt_and_collection_mimetypes_and_session_fonts_dedup() {
 
     let mut session = SessionFonts::new();
     assert_eq!(session.generation(), 0);
-    assert!(session.set_mkv_fonts(&extracted));
+    let video = || -> Arc<[MemoryFont]> {
+        let fonts = extracted.iter().map(|font| FontAttachment {
+            name: font.name.clone(),
+            bytes: Arc::clone(&font.data),
+        });
+        memory_fonts(fonts, MemoryFontSource::MkvAttachment).into()
+    };
+    assert!(session.set_video_fonts(video()));
     assert_eq!(session.generation(), 1);
-    assert!(!session.set_mkv_fonts(&extracted));
+    assert!(!session.set_video_fonts(video()));
     assert_eq!(session.generation(), 1);
 
     // Duplicate bytes in external folder are SHA-256 deduplicated without adding a second MemoryFont.
@@ -263,7 +270,7 @@ fn mkv_sfnt_and_collection_mimetypes_and_session_fonts_dedup() {
     assert_eq!(snap.memory_fonts[0].sha256, sha256_bytes(&ttf));
     assert_eq!(snap.memory_fonts[0].source, MemoryFontSource::MkvAttachment);
 
-    assert!(session.clear_mkv_fonts());
+    assert!(session.set_video_fonts(Arc::from([])));
     assert_eq!(session.generation(), 2);
     assert_eq!(session.snapshot().memory_fonts.len(), 1);
     assert_eq!(

@@ -13,6 +13,7 @@ pub mod from_subtitles_view;
 pub mod picker;
 mod project_fonts;
 mod tiered_catalogs;
+mod video_fonts;
 mod widgets;
 
 use std::path::PathBuf;

@@ -44,6 +44,7 @@ use serde_json::json;
 use crate::background_open::load_options;
 use crate::lifecycle::dialog_window::{tr, tr_args};
 use crate::media_tabs::{media_path, video_asked, video_shown};
+use crate::tab_media::tab_videos;
 use crate::video_open::VideoAudio;
 use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot, SubtitleDrawing};
 use crate::windows::video_fullscreen;
@@ -92,7 +93,10 @@ fn sync_fonts(
         });
     let folders = cx
         .try_global::<FontCatalogsHandle>()
-        .map(|catalogs| catalogs.0.read(cx).folder_font_leases(window, cx))
+        .map(|catalogs| {
+            let document = document.map(|(id, _)| id);
+            catalogs.0.read(cx).font_leases(window, document, cx)
+        })
         .unwrap_or_default();
     let key = FontsKey {
         document: document.map(|(id, _)| id),
@@ -262,6 +266,18 @@ fn follow_edits(
     )
 }
 
+/// Tells the font catalogues which video each tab has, so its subtitles can use the video's fonts.
+fn share_tab_videos(cx: &mut App) {
+    let catalogs = cx.try_global::<FontCatalogsHandle>().map(|h| h.0.clone());
+    let workspace = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone());
+    let (Some(catalogs), Some(workspace)) = (catalogs, workspace) else {
+        return;
+    };
+    let shown = workspace.read(cx).active_document();
+    let videos = tab_videos(cx);
+    catalogs.update(cx, |catalogs, cx| catalogs.set_videos(videos, shown, cx));
+}
+
 /// Installs [`LiveVideoHandle`], [`VideoFrameSourceHandle`], and owned subtitle sync subscriptions.
 pub fn install_video_wiring(
     cx: &mut App,
@@ -329,6 +345,10 @@ pub fn install_video_wiring(
         );
     }
 
+    if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        subscriptions.push(cx.observe(&workspace, |_, cx| share_tab_videos(cx)));
+    }
+
     let fonts_changed: Rc<RefCell<Option<Subscription>>> = Rc::default();
     let (dedupe_fonts, source_fonts) = (Arc::clone(&dedupe), Arc::clone(&source));
     subscriptions.push(cx.observe_global::<FontCatalogsHandle>(move |cx| {
@@ -340,6 +360,7 @@ pub fn install_video_wiring(
             }
         });
         *fonts_changed.borrow_mut() = Some(subscription);
+        share_tab_videos(cx);
     }));
 
     sync_active_subtitles(&dedupe, &source, false, cx);

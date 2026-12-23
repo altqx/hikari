@@ -85,6 +85,9 @@ pub fn is_font_mimetype(mimetype: &[u8]) -> bool {
             | b"font/otf"
             | b"font/sfnt"
             | b"font/collection"
+            | b"application/font-sfnt"
+            | b"application/x-font-otf"
+            | b"application/x-font-ttf"
             | b"application/x-truetype-font"
             | b"application/vnd.ms-opentype"
     )
@@ -165,6 +168,24 @@ pub fn read_matroska_fonts(
     path: &Path,
     limits: AttachmentReadLimits,
 ) -> Result<Vec<MatroskaFont>, MatroskaError> {
+    read_fonts(reader, path, limits, false)
+}
+
+/// Like [`read_matroska_fonts`], but leaves out fonts that are too large or can't be read.
+pub fn usable_matroska_fonts(
+    reader: &dyn AttachmentReader,
+    path: &Path,
+    limits: AttachmentReadLimits,
+) -> Vec<MatroskaFont> {
+    read_fonts(reader, path, limits, true).unwrap_or_default()
+}
+
+fn read_fonts(
+    reader: &dyn AttachmentReader,
+    path: &Path,
+    limits: AttachmentReadLimits,
+    skip_unreadable: bool,
+) -> Result<Vec<MatroskaFont>, MatroskaError> {
     let metas = reader.list(path)?;
     let mut fonts = Vec::new();
     let mut remaining_bytes = limits.max_total_bytes;
@@ -183,7 +204,10 @@ pub fn read_matroska_fonts(
             max_total_bytes: remaining_bytes,
             max_attachments: 1,
         };
-        let blob = reader.read_attachment(path, uid, item_limits)?;
+        let blob = match reader.read_attachment(path, uid, item_limits) {
+            Err(_) if skip_unreadable => continue,
+            read => read?,
+        };
         remaining_bytes = remaining_bytes.saturating_sub(blob.data.len());
         let input = MatroskaAttachmentInput::from(blob);
         fonts.push(MatroskaFont {
