@@ -1,5 +1,5 @@
 use std::io::Read;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use hikari_updates::{FetchError, LocalFileTransport, UpdateTransport, download_deadline_ms};
@@ -22,7 +22,7 @@ pub(crate) enum Conditional {
 
 /// HTTPS transport for the GitHub release feed: every redirect hop must stay on a release host.
 pub(crate) struct HttpsUpdateTransport {
-    agent: ureq::Agent,
+    agent: LazyLock<ureq::Agent>,
     user_agent: String,
     progress: Option<ProgressSink>,
     cancel: Option<CancelCheck>,
@@ -37,7 +37,7 @@ impl HttpsUpdateTransport {
         test_feed: Option<String>,
     ) -> Self {
         Self {
-            agent: release_agent(),
+            agent: LazyLock::new(release_agent),
             user_agent: format!("HikariSub/{version}"),
             progress,
             cancel: None,

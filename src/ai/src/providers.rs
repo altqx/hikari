@@ -567,7 +567,7 @@ pub fn external_agent_of(model: &ModelRef) -> Option<&str> {
         .filter(|name| !name.is_empty())
 }
 
-fn save_error_of(error: KeyError) -> SaveError {
+pub(crate) fn save_error_of(error: KeyError) -> SaveError {
     match error {
         KeyError::Unavailable => SaveError::KeychainUnavailable,
         KeyError::Denied => SaveError::KeychainDenied,
@@ -651,9 +651,18 @@ impl<C: ConfigStore, K: KeyStore> Providers<C, K> {
                 .write(&provider.id, secret)
                 .map_err(save_error_of)?;
         }
+        let provider_id = provider.id.clone();
+        let existed = self.config.provider(&provider_id).is_some();
+        let placed = self.place(provider, key);
+        if placed.is_err() && new_key.is_some() && !existed {
+            let _ = self.keys.remove(&provider_id);
+        }
+        placed
+    }
 
+    /// Saves `provider` in the config; the caller has already written `key` to the key store.
+    pub(crate) fn place(&mut self, provider: Provider, key: Option<&str>) -> Result<(), SaveError> {
         let mut next = self.config.clone();
-        let existed = self.config.provider(&provider.id).is_some();
         let provider_id = provider.id.clone();
         let first_model = provider.models.first().map(|m| m.id.clone());
         if let Some(existing) = next.providers.iter_mut().find(|p| p.id == provider_id) {
@@ -667,23 +676,40 @@ impl<C: ConfigStore, K: KeyStore> Providers<C, K> {
             next.roles
                 .insert(Role::Chat, ModelRef::new(provider_id.clone(), model_id));
         }
-
         if !self.commit(next) {
-            if new_key.is_some() && !existed {
-                let _ = self.keys.remove(&provider_id);
-            }
             return Err(SaveError::Config);
         }
-
-        if let Some(secret) = new_key {
-            self.key_cache.insert(provider_id, secret.to_owned());
-        } else if key.is_some() {
-            self.key_cache.remove(&provider_id);
+        match key {
+            Some(secret) if !secret.is_empty() => self.remember_key(&provider_id, secret),
+            Some(_) => {
+                self.key_cache.remove(&provider_id);
+            }
+            None => {}
         }
         Ok(())
     }
 
+    pub(crate) fn remember_key(&mut self, provider_id: &str, key: &str) {
+        if self.config.provider(provider_id).is_some() {
+            self.key_cache
+                .insert(provider_id.to_owned(), key.to_owned());
+        }
+    }
+
+    pub(crate) fn has_cached_key(&self, provider_id: &str) -> bool {
+        self.key_cache.contains_key(provider_id)
+    }
+
     pub fn remove(&mut self, provider_id: &str) -> Result<(), SaveError> {
+        self.forget(provider_id)?;
+        match self.keys.remove(provider_id) {
+            Ok(()) | Err(KeyError::NotFound) => Ok(()),
+            Err(err) => Err(save_error_of(err)),
+        }
+    }
+
+    /// Drops the provider and its roles; the caller removes its key from the key store.
+    pub(crate) fn forget(&mut self, provider_id: &str) -> Result<(), SaveError> {
         let mut next = self.config.clone();
         next.providers.retain(|p| p.id != provider_id);
         next.roles
@@ -692,10 +718,7 @@ impl<C: ConfigStore, K: KeyStore> Providers<C, K> {
             return Err(SaveError::Config);
         }
         self.key_cache.remove(provider_id);
-        match self.keys.remove(provider_id) {
-            Ok(()) | Err(KeyError::NotFound) => Ok(()),
-            Err(err) => Err(save_error_of(err)),
-        }
+        Ok(())
     }
 
     pub fn sign_out(&mut self, provider_id: &str) -> Result<(), SaveError> {
@@ -706,6 +729,11 @@ impl<C: ConfigStore, K: KeyStore> Providers<C, K> {
             Ok(()) | Err(KeyError::NotFound) => {}
             Err(err) => return Err(save_error_of(err)),
         }
+        self.mark_signed_out(provider_id)
+    }
+
+    /// Clears the sign-in mark; the caller has already removed the key from the key store.
+    pub(crate) fn mark_signed_out(&mut self, provider_id: &str) -> Result<(), SaveError> {
         self.key_cache.remove(provider_id);
         let mut next = self.config.clone();
         let Some(entry) = next.providers.iter_mut().find(|p| p.id == provider_id) else {
