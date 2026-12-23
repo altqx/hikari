@@ -22,8 +22,9 @@ use hikari_shell::controls::{
     paint_fold_arrow,
 };
 use hikari_shell::{
-    CommandRegistry, I18nEntity, KeymapChanged, KeymapHandle, LocaleChanged, PanelDescriptor,
-    PanelRegistration, active_theme, colour_to_rgba,
+    CommandRegistry, I18nEntity, KeymapChanged, KeymapHandle, LocaleChanged,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
+    program_direction,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -410,6 +411,7 @@ impl AutomationPanelView {
     }
 
     fn render_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let dir = program_direction(cx);
         let rt = self.runtime.read(cx);
         let run_count = rt.progress().runs().count();
         let can_rerun = rt.can_rerun();
@@ -473,7 +475,7 @@ impl AutomationPanelView {
             });
         div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(4.0))
             .pt(px(8.0))
@@ -483,6 +485,8 @@ impl AutomationPanelView {
                     .flex_1()
                     .min_w_0()
                     .h(px(ThemeMetrics::CONTROL_HEIGHT))
+                    .flex()
+                    .flex_row_for(dir)
                     .child(div().size_full().max_w(tabs_width).child(tabs)),
             )
             .child(load)
@@ -521,15 +525,16 @@ impl AutomationPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
+        let dir = program_direction(cx);
         let state = script.state;
         let busy = matches!(state, ScriptRowState::Running | ScriptRowState::Loading);
         let mut header = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(4.0))
-            .pl(px(if in_document { 28.0 } else { 20.0 }))
-            .pr(px(8.0))
+            .ps_for(dir, px(if in_document { 28.0 } else { 20.0 }))
+            .pe_for(dir, px(8.0))
             .pt(px(4.0));
         if !in_document && !script.built_in {
             let path = script.path.clone();
@@ -570,6 +575,7 @@ impl AutomationPanelView {
             .text_ellipsis()
             .font_weight(gpui::FontWeight::BOLD)
             .text_color(colour_to_rgba(title_colour))
+            .text_align_by(&script.name)
             .child(script.name.clone());
         if !script.description.is_empty() {
             title = title.hk_tooltip(SharedString::from(script.description.clone()));
@@ -658,10 +664,11 @@ impl AutomationPanelView {
             };
             column = column.child(
                 div()
-                    .pl(px(28.0))
-                    .pr(px(12.0))
+                    .ps_for(dir, px(28.0))
+                    .pe_for(dir, px(12.0))
                     .text_size(small_px(window, 2.0))
                     .text_color(colour_to_rgba(roles.danger()))
+                    .text_align_by(&shown)
                     .child(shown),
             );
             if long || full {
@@ -669,7 +676,7 @@ impl AutomationPanelView {
                 column = column.child(
                     div()
                         .id(("fullError", index))
-                        .ml(px(24.0))
+                        .ms_for(dir, px(24.0))
                         .px(px(4.0))
                         .py(px(2.0))
                         .cursor_pointer()
@@ -705,6 +712,7 @@ impl AutomationPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
+        let dir = program_direction(cx);
         let rt = self.runtime.read(cx);
         let runnable = ready && !rt.running();
         let busy_here = rt.running_macro() == Some((path, ordinal));
@@ -724,8 +732,8 @@ impl AutomationPanelView {
             .relative()
             .flex()
             .flex_col()
-            .pl(px(40.0))
-            .pr(px(8.0))
+            .ps_for(dir, px(40.0))
+            .pe_for(dir, px(8.0))
             .child(menu_anchor(&self.anchors, index));
         if current {
             row = row.bg(select).child(
@@ -753,7 +761,7 @@ impl AutomationPanelView {
         };
         let mut line = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(6.0))
             .min_h(px(28.0))
@@ -765,6 +773,7 @@ impl AutomationPanelView {
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .text_color(colour_to_rgba(label_colour))
+                    .text_align_by(name)
                     .child(name.to_owned()),
             );
         if busy_here {
@@ -784,7 +793,7 @@ impl AutomationPanelView {
                     }),
             );
         }
-        line = line.children(self.render_keys(index, path, ordinal, window, cx));
+        line = line.child(self.render_keys(index, path, ordinal, window, cx));
         row = row
             .child(line)
             .children(self.render_keys_note(&shortcut, window, cx));
@@ -837,6 +846,7 @@ impl AutomationPanelView {
 
     fn render_scripts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let roles = active_theme(cx).roles;
+        let dir = program_direction(cx);
         let muted = colour_to_rgba(roles.muted());
         let (rows, script_count) = self.rows(cx);
         let mut body = div().flex().flex_col().flex_1().min_h_0();
@@ -865,7 +875,7 @@ impl AutomationPanelView {
                                 .a11y_button(load_label.clone())
                                 .hk_tooltip(self.tr("automation-load-an-automation-script", cx))
                                 .flex()
-                                .flex_row()
+                                .flex_row_for(dir)
                                 .items_center()
                                 .gap(px(6.0))
                                 .h(px(ThemeMetrics::CONTROL_HEIGHT + 4.0))
@@ -886,7 +896,7 @@ impl AutomationPanelView {
                                 .id("scriptsEmptyRecommended")
                                 .a11y_button(recommended.clone())
                                 .flex()
-                                .flex_row()
+                                .flex_row_for(dir)
                                 .items_center()
                                 .gap(px(6.0))
                                 .p(px(2.0))
@@ -1058,6 +1068,7 @@ fn section_row(
     cx: &App,
 ) -> Stateful<Div> {
     let roles = active_theme(cx).roles;
+    let dir = program_direction(cx);
     let text = colour_to_rgba(roles.text());
     div()
         .id(id)
@@ -1067,7 +1078,7 @@ fn section_row(
         .px(px(12.0))
         .pt(px(6.0))
         .flex()
-        .flex_row()
+        .flex_row_for(dir)
         .items_center()
         .gap(px(4.0))
         .cursor_pointer()

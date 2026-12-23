@@ -16,7 +16,8 @@ use hikari_automation_ui::{AutomationRuntime, AutomationRuntimeHandle, PackageSt
 use hikari_settings::UserFolder;
 use hikari_shell::controls::{Button, FooterRole};
 use hikari_shell::{
-    DialogContent, DialogWindowSpec, I18nHandle, Modality, hotkey_id_of, hotkey_label,
+    DialogContent, DialogWindowSpec, I18nHandle, LocaleDirectionExt as _, Modality, hotkey_id_of,
+    hotkey_label, program_direction,
 };
 
 use super::dialog_window::{
@@ -171,6 +172,7 @@ impl ResetNotice {
         div()
             .mt(px(2.0))
             .flex()
+            .flex_row_for(program_direction(cx))
             .items_start()
             .gap(px(6.0))
             .children(
@@ -227,7 +229,7 @@ impl ResetNotice {
                 self.reset
                     .moved
                     .iter()
-                    .map(|entry| div().truncate().child(entry.clone())),
+                    .map(|entry| div().truncate().text_align_by(entry).child(entry.clone())),
             )
             .child(heading("automation-backup", cx).mt(px(6.0)))
             .child(backup)
@@ -259,6 +261,7 @@ impl Render for ResetNotice {
         body_text(
             div()
                 .w(px(TEXT_WIDTH))
+                .text_align_for(program_direction(cx))
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
