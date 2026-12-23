@@ -10,6 +10,7 @@ use crate::script::{
     edits_translation as script_edits_translation, end_ms, line_style as script_line_style,
     line_text as script_line_text, start_ms, text_size as script_text_size, zeroit,
 };
+use crate::script_resolution::script_resolution;
 use crate::style::{StyleValues, decode_colour, decode_styles};
 use crate::timebase::LegacyTimebase;
 use crate::tools::{
@@ -832,6 +833,28 @@ pub struct Context<'a> {
 }
 
 impl<'a> Context<'a> {
+    /// The script on its own at `time_ms`, with no video window and nothing being edited.
+    pub fn of_document(
+        document: &'a SubtitleDocument,
+        time_ms: i32,
+        measure: Option<&'a dyn TextMeasurePort>,
+    ) -> Self {
+        let script = script_resolution(document);
+        Self {
+            document: Some(document),
+            styles: decode_styles(document),
+            width: script.width,
+            height: script.height,
+            time_ms,
+            timebase: LegacyTimebase::default(),
+            measure,
+            ignore_filtered: false,
+            active: None,
+            editor_text: String::new(),
+            editor_is_translation: false,
+        }
+    }
+
     pub fn from_host(host: &'a dyn VisualHost, with_styles: bool) -> Self {
         let session = host.session();
         let mut styles = Vec::new();

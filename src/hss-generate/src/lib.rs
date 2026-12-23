@@ -13,9 +13,12 @@ use hikari_hss::{
     GeneratorProvider, GraphBlock, HssBlock, HssId, KaraokeBlock, MotionBlock, TemplateBlock,
 };
 use hikari_motion_data::FrameTimes;
+use hikari_seams::TextMeasurePort;
+use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use gradient::{gradient_spec, settled_gradient, write_gradient};
 pub use scratch::{generated_line, source_document};
 
 /// `None` when this version can't run the block at all.
@@ -43,11 +46,22 @@ pub enum LuaPermission {
     Denied,
 }
 
+/// Measures text in the user's fonts and the file's own. Without one, a tool that needs a size fails.
+#[derive(Clone, Default)]
+pub struct Measure(pub Option<Arc<dyn TextMeasurePort>>);
+
+impl fmt::Debug for Measure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Measure").field(&self.0.is_some()).finish()
+    }
+}
+
 /// What the generators read besides the file.
 #[derive(Debug, Clone, Default)]
 pub struct Inputs {
     pub frame_times: Option<FrameTimes>,
     pub video_size: Option<(u32, u32)>,
+    pub measure: Measure,
     pub lua: LuaPermission,
     pub stop: Stop,
 }

@@ -4310,7 +4310,9 @@ dependencies = [
  "hikari-document",
  "hikari-hss",
  "hikari-motion-data",
+ "hikari-seams",
  "hikari-subtitle",
+ "hikari-visual-tools",
 ]
 
 [[package]]
