@@ -12,7 +12,7 @@ use crate::time::{canonical_ass_colour, extract_episode_from_filename, parse_hss
 use crate::tool_info::{qc_note_of, srv3_of};
 use hikari_ass::{KARA_FROM_KEY, load_ass};
 use hikari_subtitle::{
-    AttachmentKind, Extradata, GroupMarker, LineFields, Record, SectionKind, StyleRecord,
+    AttachmentKind, Extradata, GroupMarker, LineFields, Record, Section, SectionKind, StyleRecord,
     TextEncoding, names_windows_device,
 };
 use sha2::{Digest, Sha256};
@@ -219,13 +219,13 @@ pub fn import_ass(
                     if let Record::Style(st) = rec {
                         let name = String::from_utf8_lossy(&st.name).into_owned();
                         if !seen_styles.insert(name.clone()) {
+                            styles.retain(|style| style.name != name);
                             diagnostics.push(HssDiagnostic {
                                 severity: HssSeverity::Warning,
                                 kind: HssDiagnosticKind::DuplicateStyle { name },
                                 pos: HssPosition::default(),
                                 excerpt: String::new(),
                             });
-                            continue;
                         }
                         styles.push(StyleBlock::from_ass_style_record(st));
                     }
@@ -303,27 +303,7 @@ pub fn import_ass(
                             video_ar_value = parse_hss_number(&v);
                         }
                     }
-                } else if hdr.starts_with('[') && hdr.ends_with(']') {
-                    let mut body = vec![hdr];
-                    for rec in section.records.iter() {
-                        match rec {
-                            Record::Opaque(o) => {
-                                let raw = opaque_bytes(o, &loaded.document.source);
-                                let text = String::from_utf8_lossy(raw).into_owned();
-                                if !text.is_empty() {
-                                    body.push(text);
-                                }
-                            }
-                            Record::Property(p) => {
-                                body.push(format!(
-                                    "{}: {}",
-                                    String::from_utf8_lossy(&p.key),
-                                    String::from_utf8_lossy(&p.value)
-                                ));
-                            }
-                            _ => {}
-                        }
-                    }
+                } else if let Some(body) = section_body(section, &loaded.document.source) {
                     ass_block.sections.push(body);
                 }
             }
@@ -554,6 +534,28 @@ pub fn import_ass(
         attachments,
         diagnostics,
     })
+}
+
+/// The `section:` lines that keep an unknown section, or `None` when its header has no brackets.
+pub fn section_body<L: Clone>(section: &Section<L>, source: &[u8]) -> Option<Vec<String>> {
+    let header = String::from_utf8_lossy(&section.header).trim().to_owned();
+    if !header.starts_with('[') || !header.ends_with(']') {
+        return None;
+    }
+    let mut body = vec![header];
+    body.extend(section.records.iter().filter_map(|record| {
+        let text = match record {
+            Record::Opaque(o) => String::from_utf8_lossy(opaque_bytes(o, source)).into_owned(),
+            Record::Property(p) => format!(
+                "{}: {}",
+                String::from_utf8_lossy(&p.key),
+                String::from_utf8_lossy(&p.value)
+            ),
+            _ => return None,
+        };
+        (!text.is_empty()).then_some(text)
+    }));
+    Some(body)
 }
 
 fn next_unique_id(used: &mut HashSet<HssId>) -> Result<HssId, IdError> {
