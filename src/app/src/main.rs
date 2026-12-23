@@ -97,7 +97,7 @@ use hikari_ai_ui::{
     AiSettingsTargets, new_ai_settings_store, register_ai_commands,
 };
 use hikari_audio_core::SharedAudioPeaks;
-use hikari_automation::{LuaNodeHelper, LuaNodeHelperOptions};
+use hikari_automation::{AutomationReset, LuaNodeHelper, LuaNodeHelperOptions};
 use hikari_automation_ui::{AutomationCommandsGlobal, register_automation_commands};
 use hikari_dock::{DockLabels, DockWorkspace};
 use hikari_editor::{ScreenSamplerFactoryGlobal, bind_ass_input_keys, register_editor_panel};
@@ -1597,9 +1597,11 @@ fn run() -> ExitCode {
     }
 
     let moved_in = interactive.then(earlier_folders::move_in);
-    let automation_reset = interactive
-        .then(|| lifecycle::automation_reset::reset(&located_folder, &app_version()))
-        .unwrap_or_default();
+    let automation_reset = if interactive {
+        lifecycle::automation_reset::reset(&located_folder, &app_version())
+    } else {
+        AutomationReset::default()
+    };
     let seed_from = interactive.then(hikari_settings_import::program_folder);
     let seeded_automation = seed_from
         .as_deref()
