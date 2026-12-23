@@ -7,11 +7,12 @@ use std::time::Duration;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, ElementId, FontWeight,
     HighlightStyle, Image, ImageFormat, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Rgba, SharedString, StyledText, TextLayout, Window, anchored, deferred, div,
-    img, point, prelude::*, px, rgb,
+    Pixels, Point, Rgba, SharedString, StyledText, Window, anchored, deferred, div, img, point,
+    prelude::*, px, rgb,
 };
 use hikari_ai::cited_answer::{CitationSpan, CitedSegment, cited_segments};
 use hikari_ai::search_suggestions::parse_search_suggestions;
+use hikari_shell::controls::{TextSelection, text_index_at};
 use hikari_shell::{ContextMenuSpec, MenuItem, active_theme, colour_to_rgba};
 use hikari_theme::{ThemeMetrics, ThemeType, TypeRole, UiFontStyled};
 use serde_json::Value;
@@ -44,14 +45,7 @@ impl AnswerText {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct AnswerSelection {
     item: usize,
-    anchor: usize,
-    head: usize,
-}
-
-impl AnswerSelection {
-    fn range(&self) -> Range<usize> {
-        self.anchor.min(self.head)..self.anchor.max(self.head)
-    }
+    span: TextSelection,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -147,22 +141,6 @@ pub(super) fn answer_text(item: &Value, streaming: bool) -> AnswerText {
     AnswerText { text, chips }
 }
 
-fn word_at(text: &str, ix: usize) -> Range<usize> {
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
-    let ix = ix.min(text.len());
-    let start = text[..ix]
-        .char_indices()
-        .rev()
-        .take_while(|(_, c)| is_word(*c))
-        .last()
-        .map_or(ix, |(i, _)| i);
-    let end = text[ix..]
-        .char_indices()
-        .find(|(_, c)| !is_word(*c))
-        .map_or(text.len(), |(i, _)| ix + i);
-    start..end
-}
-
 fn merged(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     ranges.retain(|r| r.start < r.end);
     ranges.sort_by_key(|r| r.start);
@@ -174,12 +152,6 @@ fn merged(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
         }
     }
     out
-}
-
-fn position_ix(layout: &TextLayout, at: Point<Pixels>) -> usize {
-    match layout.index_for_position(at) {
-        Ok(ix) | Err(ix) => ix,
-    }
 }
 
 impl AgentPanelView {
@@ -198,8 +170,7 @@ impl AgentPanelView {
         let Some(answer) = self.answer_text_for(selection.item) else {
             return false;
         };
-        let range = selection.range();
-        let Some(text) = answer.text.get(range).filter(|t| !t.is_empty()) else {
+        let Some(text) = selection.span.of(&answer.text) else {
             return false;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
@@ -216,7 +187,7 @@ impl AgentPanelView {
         let can_copy = self
             .answer
             .selection
-            .is_some_and(|s| s.item == item && s.anchor != s.head);
+            .is_some_and(|s| s.item == item && !s.span.is_empty());
         let rows = vec![
             MenuItem::literal(COPY, tr_cx(cx, "main-window-copy"))
                 .icon("edit-copy")
@@ -253,8 +224,7 @@ impl AgentPanelView {
         };
         self.answer.selection = Some(AnswerSelection {
             item,
-            anchor: 0,
-            head: answer.text.len(),
+            span: TextSelection::all(&answer.text),
         });
         cx.notify();
         true
@@ -296,7 +266,7 @@ impl AgentPanelView {
         let select: Rgba = colour_to_rgba(roles.select());
         let mut ranges: Vec<Range<usize>> = answer.chips.iter().map(|(r, _)| r.clone()).collect();
         if let Some(selection) = self.answer.selection.filter(|s| s.item == index) {
-            ranges.push(selection.range());
+            ranges.push(selection.span.range());
         }
         let highlight = HighlightStyle {
             background_color: Some(select.into()),
@@ -335,21 +305,20 @@ impl AgentPanelView {
                         this.answer.pressed_chip = Some((index, number));
                         return;
                     }
-                    let ix = position_ix(&down_layout, event.position);
-                    let range = match event.click_count {
-                        2 => word_at(&down_answer.text, ix),
-                        n if n >= 3 => 0..down_answer.text.len(),
-                        _ => ix..ix,
-                    };
-                    let extend = event.modifiers.shift
-                        && this.answer.selection.is_some_and(|s| s.item == index);
-                    this.answer.selection = Some(match this.answer.selection {
-                        Some(s) if extend => AnswerSelection { head: ix, ..s },
-                        _ => AnswerSelection {
-                            item: index,
-                            anchor: range.start,
-                            head: range.end,
-                        },
+                    let ix = text_index_at(&down_layout, event.position);
+                    let extended = this
+                        .answer
+                        .selection
+                        .filter(|s| event.modifiers.shift && s.item == index)
+                        .map(|s| s.span);
+                    this.answer.selection = Some(AnswerSelection {
+                        item: index,
+                        span: TextSelection::pressed(
+                            &down_answer.text,
+                            ix,
+                            event.click_count,
+                            extended,
+                        ),
                     });
                     this.answer.dragging = event.click_count == 1;
                     cx.notify();
@@ -357,12 +326,11 @@ impl AgentPanelView {
             )
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
                 if this.answer.dragging && event.pressed_button == Some(MouseButton::Left) {
-                    let ix = position_ix(&move_layout, event.position);
+                    let ix = text_index_at(&move_layout, event.position);
                     if let Some(selection) = this.answer.selection.as_mut()
                         && selection.item == index
-                        && selection.head != ix
                     {
-                        selection.head = ix;
+                        selection.span = selection.span.dragged_to(ix);
                         cx.notify();
                     }
                     return;

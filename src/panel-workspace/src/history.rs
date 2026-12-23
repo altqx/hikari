@@ -1,15 +1,15 @@
 use gpui::{
-    App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, KeyDownEvent, Render, ScrollHandle, SharedString, Subscription, Window, accesskit,
-    div, prelude::*, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, FontWeight, KeyDownEvent, ListAlignment, ListState, Render, SharedString,
+    Subscription, Window, accesskit, div, list, prelude::*, px,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_document::HistoryStep;
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
-use hikari_shell::controls::Button;
+use hikari_shell::controls::{Button, ScrollBar, follow_rows, reveal_row, theme_icon, tinted_icon};
 use hikari_shell::{
-    DocumentSessionChanged, DocumentSessionEntity, I18nEntity, LocaleChanged,
+    AiStepsHandle, DocumentSessionChanged, DocumentSessionEntity, I18nEntity, LocaleChanged,
     LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, WindowDocumentChanged,
     WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px, panel_window,
 };
@@ -22,6 +22,14 @@ const SPACING: f32 = 8.0;
 const ROW_HEIGHT: f32 = 26.0;
 const INDEX_WIDTH: f32 = 22.0;
 const CURRENT_STRIPE: f32 = 3.0;
+const CHECKPOINT_HEIGHT: f32 = 20.0;
+const CHECKPOINT_ICON: f32 = 12.0;
+const AI_ICON: f32 = 14.0;
+
+struct AiStep {
+    name: SharedString,
+    before_turn: Option<SharedString>,
+}
 
 pub struct HistoryPanelView {
     workspace: Entity<WorkspaceEntity>,
@@ -29,11 +37,12 @@ pub struct HistoryPanelView {
     active_session: Option<Entity<DocumentSessionEntity>>,
     i18n: Entity<I18nEntity>,
     focus_handle: FocusHandle,
-    scroll: ScrollHandle,
+    rows: ListState,
     steps: Vec<HistoryStep>,
     current_step: usize,
     selected_step: usize,
     _workspace_sub: Subscription,
+    _ai_steps_sub: Option<Subscription>,
     _session_sub: Option<Subscription>,
     _i18n_sub: Subscription,
 }
@@ -64,6 +73,10 @@ impl HistoryPanelView {
         let i18n_sub = cx.subscribe(&i18n, |_this, _i18n, _: &LocaleChanged, cx| {
             cx.notify();
         });
+        let ai_steps_sub = cx
+            .try_global::<AiStepsHandle>()
+            .map(|handle| handle.0.clone())
+            .map(|steps| cx.observe(&steps, |_, _, cx| cx.notify()));
         let initial_session = workspace.read(cx).active_session_in(window);
         let mut view = Self {
             workspace,
@@ -71,11 +84,12 @@ impl HistoryPanelView {
             active_session: None,
             i18n,
             focus_handle: cx.focus_handle(),
-            scroll: ScrollHandle::new(),
+            rows: ListState::new(0, ListAlignment::Top, px(200.0)),
             steps: Vec::new(),
             current_step: 0,
             selected_step: 0,
             _workspace_sub: workspace_sub,
+            _ai_steps_sub: ai_steps_sub,
             _session_sub: None,
             _i18n_sub: i18n_sub,
         };
@@ -120,7 +134,7 @@ impl HistoryPanelView {
     pub fn select_step(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.steps.len() && self.selected_step != index {
             self.selected_step = index;
-            self.scroll.scroll_to_item(index);
+            reveal_row(&self.rows, index);
             cx.notify();
         }
     }
@@ -171,16 +185,17 @@ impl HistoryPanelView {
     }
 
     fn sync_from_session(&mut self, cx: &mut Context<Self>) {
-        if let Some(session) = &self.active_session {
-            let entity = session.read(cx);
-            self.steps = entity.history_steps();
-            self.current_step = entity.session().history_cursor();
-        } else {
-            self.steps.clear();
-            self.current_step = 0;
-        }
+        let (steps, current_step) = match &self.active_session {
+            Some(session) => {
+                let entity = session.read(cx);
+                (entity.history_steps(), entity.session().history_cursor())
+            }
+            None => (Vec::new(), 0),
+        };
+        follow_rows(&self.rows, &mut self.steps, &steps, px(ROW_HEIGHT));
+        self.current_step = current_step;
         self.selected_step = self.current_step.min(self.steps.len().saturating_sub(1));
-        self.scroll.scroll_to_item(self.selected_step);
+        reveal_row(&self.rows, self.selected_step);
         cx.notify();
     }
 
@@ -207,6 +222,22 @@ impl HistoryPanelView {
             .format("main-window-steps-steps-after-the-current", &args)
     }
 
+    fn step_ai(&self, step: &HistoryStep, cx: &App) -> Option<AiStep> {
+        let document = self.workspace.read(cx).active_in(self.window)?;
+        let steps = cx.try_global::<AiStepsHandle>()?.0.read(cx).of(document)?;
+        let turn = *steps.get(&step.content)?;
+        let i18n = self.i18n.read(cx);
+        let before_turn = turn.map(|number| {
+            let mut args = FluentArgs::new();
+            args.set("arg1", number);
+            i18n.runtime().format("review-before-turn", &args).into()
+        });
+        Some(AiStep {
+            name: i18n.get("review-ai-change").into_owned().into(),
+            before_turn,
+        })
+    }
+
     fn touched_label(&self, step: &HistoryStep, cx: &App) -> Option<String> {
         let runtime = self.i18n.read(cx).runtime();
         let mut args = FluentArgs::new();
@@ -226,14 +257,14 @@ impl HistoryPanelView {
     fn spoken_step(
         &self,
         name: &str,
-        touched: Option<&str>,
+        notes: [Option<&str>; 2],
         current: bool,
         cx: &App,
     ) -> SharedString {
-        let label = match touched {
-            Some(touched) => format!("{name}, {touched}"),
-            None => name.to_owned(),
-        };
+        let label = notes
+            .into_iter()
+            .flatten()
+            .fold(name.to_owned(), |label, note| format!("{label}, {note}"));
         if !current {
             return label.into();
         }
@@ -260,13 +291,11 @@ impl HistoryPanelView {
         cx.stop_propagation();
     }
 
-    fn render_step(
-        &self,
-        index: usize,
-        step: &HistoryStep,
-        list_focused: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn render_step(&self, index: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(step) = self.steps.get(index) else {
+            return div().into_any_element();
+        };
+        let list_focused = self.focus_handle.is_focused(window);
         let roles = active_theme(cx).roles;
         let dir = self.i18n.read(cx).direction();
         let current = index == self.current_step;
@@ -284,50 +313,85 @@ impl HistoryPanelView {
         let hover = colour_to_rgba(roles.hover());
         let name = SharedString::from(String::from_utf8_lossy(&step.name).into_owned());
         let touched = self.touched_label(step, cx).map(SharedString::from);
+        let ai = self.step_ai(step, cx);
+        let ai_name = ai.as_ref().map(|ai| ai.name.clone());
+        let ai_icon = ai
+            .is_some()
+            .then(|| theme_icon("ai-assistant", AI_ICON, !undone, window, cx));
+        let checkpoint = ai.and_then(|ai| ai.before_turn).map(|before_turn| {
+            div()
+                .flex()
+                .flex_row_for(dir)
+                .items_center()
+                .gap(px(6.0))
+                .h(px(CHECKPOINT_HEIGHT))
+                .type_role(TypeRole::SMALL, cx)
+                .text_color(colour_to_rgba(roles.muted()))
+                .child(tinted_icon(
+                    "checkpoint",
+                    CHECKPOINT_ICON,
+                    roles.muted(),
+                    roles.muted(),
+                    window,
+                    cx,
+                ))
+                .child(div().flex_none().child(before_turn))
+                .child(div().flex_1().h(px(1.0)).bg(colour_to_rgba(roles.line())))
+        });
 
         let mut row = div()
             .id(("history-step", index))
             .role(accesskit::Role::ListItem)
-            .aria_label(self.spoken_step(&name, touched.as_deref(), current, cx))
+            .aria_label(self.spoken_step(
+                &name,
+                [touched.as_deref(), ai_name.as_deref()],
+                current,
+                cx,
+            ))
             .aria_selected(highlighted)
             .when(highlighted, |row| row.aria_active_descendant())
             .relative()
-            .flex()
-            .flex_row_for(dir)
-            .items_center()
-            .gap(px(SPACING))
-            .h(px(ROW_HEIGHT))
             .px(px(8.0))
             .flex_none()
             .w_full()
             .border_1()
             .border_color(gpui::transparent_black())
+            .children(checkpoint)
             .child(
                 div()
-                    .w(px(INDEX_WIDTH))
-                    .flex_none()
                     .flex()
-                    .justify_end_for(dir)
-                    .text_color(ink(roles.muted()))
-                    .child(SharedString::from((index + 1).to_string())),
+                    .flex_row_for(dir)
+                    .items_center()
+                    .gap(px(SPACING))
+                    .h(px(ROW_HEIGHT - 2.0))
+                    .child(
+                        div()
+                            .w(px(INDEX_WIDTH))
+                            .flex_none()
+                            .flex()
+                            .justify_end_for(dir)
+                            .text_color(ink(roles.muted()))
+                            .child(SharedString::from((index + 1).to_string())),
+                    )
+                    .children(ai_icon)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_color(ink(roles.text()))
+                            .child(name),
+                    )
+                    .children(touched.map(|label| {
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .text_color(ink(touched_ink))
+                            .child(label)
+                    })),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_color(ink(roles.text()))
-                    .child(name),
-            )
-            .children(touched.map(|label| {
-                div()
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .text_color(ink(touched_ink))
-                    .child(label)
-            }))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.select_step(index, cx);
                 window.focus(&this.focus_handle, cx);
@@ -353,7 +417,7 @@ impl HistoryPanelView {
         if highlighted && list_focused {
             row = row.border_color(colour_to_rgba(roles.focus()));
         }
-        row
+        row.into_any_element()
     }
 }
 
@@ -370,16 +434,9 @@ impl Panel for HistoryPanelView {
 }
 
 impl Render for HistoryPanelView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
         let dir = self.i18n.read(cx).direction();
-        let list_focused = self.focus_handle.is_focused(window);
-        let rows: Vec<_> = self
-            .steps
-            .iter()
-            .enumerate()
-            .map(|(index, step)| self.render_step(index, step, list_focused, cx))
-            .collect();
         let document_name = self.document_name(cx).map(SharedString::from);
         let count = SharedString::from(self.count_label(cx));
         let can_go = !self.steps.is_empty() && !self.on_current_step();
@@ -426,6 +483,7 @@ impl Render for HistoryPanelView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
+                    .relative()
                     .p(px(1.0))
                     .border_1()
                     .border_color(colour_to_rgba(roles.line()))
@@ -440,12 +498,17 @@ impl Render for HistoryPanelView {
                                     .into_owned(),
                             )
                             .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .flex()
-                            .flex_col()
-                            .children(rows),
-                    ),
+                            .child(
+                                list(
+                                    self.rows.clone(),
+                                    cx.processor(|this, index: usize, window, cx| {
+                                        this.render_step(index, window, cx)
+                                    }),
+                                )
+                                .size_full(),
+                            ),
+                    )
+                    .child(ScrollBar::vertical("historyScrollBar", &self.rows).at_edge()),
             )
             .child(div().flex().flex_row_for(dir).child(go))
     }
