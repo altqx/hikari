@@ -1379,7 +1379,7 @@ impl AllTagsWindow {
                                     .collect(),
                                 change,
                             )
-                            .wraps_labels(column_mode)
+                            .when(column_mode, SegmentedButtons::wraps_labels)
                             .aria_label(translate(cx, "visual-tools-starts-on"))
                             .disabled(!enabled)
                             .on_activate(cx.processor(

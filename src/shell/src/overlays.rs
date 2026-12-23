@@ -2687,10 +2687,9 @@ pub type ContextMenuHandler = Rc<dyn Fn(&str, &JsonValue, &mut Window, &mut gpui
 
 #[derive(Clone)]
 pub struct ContextMenuSpec {
-    pub anchor: Point<Pixels>,
+    pub anchor: MenuAnchor,
     pub items: Vec<MenuItem>,
-    /// Hang the menu below these bounds (⋯ buttons, the Menu key at a row) instead of at `anchor`.
-    pub anchor_bounds: Option<Bounds<Pixels>>,
+    pub first_row_highlighted: bool,
     pub on_activate: Option<ContextMenuHandler>,
 }
 
@@ -2699,7 +2698,6 @@ impl std::fmt::Debug for ContextMenuSpec {
         f.debug_struct("ContextMenuSpec")
             .field("anchor", &self.anchor)
             .field("items", &self.items)
-            .field("anchor_bounds", &self.anchor_bounds)
             .field("on_activate", &self.on_activate.is_some())
             .finish()
     }
@@ -2708,15 +2706,32 @@ impl std::fmt::Debug for ContextMenuSpec {
 impl ContextMenuSpec {
     pub fn new(anchor: Point<Pixels>, items: Vec<MenuItem>) -> Self {
         Self {
-            anchor,
+            anchor: MenuAnchor::Point(anchor),
             items,
-            anchor_bounds: None,
+            first_row_highlighted: false,
             on_activate: None,
         }
     }
 
     pub fn below(mut self, bounds: Bounds<Pixels>) -> Self {
-        self.anchor_bounds = Some(bounds);
+        self.anchor = MenuAnchor::Below(bounds);
+        self
+    }
+
+    /// Opens upwards from its bottom-left corner at the anchor point given to [`Self::new`].
+    pub fn upwards(mut self, max_width: Pixels, max_rows: usize) -> Self {
+        if let MenuAnchor::Point(at) = self.anchor {
+            self.anchor = MenuAnchor::Above {
+                at,
+                max_width,
+                max_rows,
+            };
+        }
+        self
+    }
+
+    pub fn highlight_first_row(mut self) -> Self {
+        self.first_row_highlighted = true;
         self
     }
 
@@ -2785,7 +2800,7 @@ impl ContextMenuHost {
     pub fn is_open_below(&self, trigger: Bounds<Pixels>) -> bool {
         self.active
             .as_ref()
-            .is_some_and(|menu| menu.anchor_bounds == Some(trigger))
+            .is_some_and(|menu| menu.anchor == MenuAnchor::Below(trigger))
     }
 
     pub fn highlighted_item(&self) -> Option<usize> {
@@ -2814,15 +2829,23 @@ impl ContextMenuHost {
     }
 
     pub fn open(&mut self, spec: ContextMenuSpec, cx: &mut Context<Self>) {
+        let height = px(spec.items.len().max(1) as f32 * MENU_ROW_HEIGHT + 4.0);
         let approx = Bounds {
-            origin: spec.anchor_bounds.map_or(spec.anchor, |b| b.bottom_left()),
+            origin: match spec.anchor {
+                MenuAnchor::Point(at) => at,
+                MenuAnchor::Below(bounds) => bounds.bottom_left(),
+                MenuAnchor::Above { at, .. } => at - point(px(0.0), height),
+            },
             size: Size {
                 width: px(220.0),
-                height: px(spec.items.len().max(1) as f32 * MENU_ROW_HEIGHT + 4.0),
+                height,
             },
         };
-        self.active = Some(spec);
         self.nav = MenuNav::opened();
+        if spec.first_row_highlighted {
+            self.nav.highlight_first(&spec.items, cx);
+        }
+        self.active = Some(spec);
         if self.occlusion_id.is_some() {
             update_global_occlusion(self.occlusion_id, OcclusionRegion::Rect(approx), cx);
         } else {
@@ -3068,9 +3091,7 @@ impl Render for ContextMenuHost {
         let popups = render_menu_popups(
             MenuPopupProps {
                 root: &spec.items,
-                anchor: spec
-                    .anchor_bounds
-                    .map_or(MenuAnchor::Point(spec.anchor), MenuAnchor::Below),
+                anchor: spec.anchor,
                 a11y_name: name,
                 id_prefix: "hikari-ctx",
                 keymap: &keymap,

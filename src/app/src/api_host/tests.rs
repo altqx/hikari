@@ -3,11 +3,16 @@ use std::{env, fs, process};
 
 use gpui::{AppContext as _, TestAppContext};
 use hikari_ai::ApiCaller;
+use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiSettingsStore};
+use hikari_ai::review_controller::ReviewController;
+use hikari_ai_ui::review::AiReviewHub;
 use hikari_api::{Caller, errors};
 use hikari_ass::load_ass;
 use hikari_document::{DocumentTime, DraftChange, StagedOpen, SubtitleDocument};
 use hikari_seams::{MarkColour, RowMarkKind};
-use hikari_settings::{Defaults, SettingType, UserFolderEnv, WindowId, find_setting};
+use hikari_settings::{
+    Defaults, MemoryStorage, SettingType, UserFolderEnv, WindowId, find_setting, ids,
+};
 use hikari_shell::{
     CommandRegistry, ProblemsEntity, ProblemsHandle, SettingsEntity, SettingsHandle,
     WorkspaceEntity, WorkspaceHandle,
@@ -113,6 +118,81 @@ fn document_apply_is_one_undo_step_announced_once(cx: &mut TestAppContext) {
     });
     assert_eq!(texts, vec![b"Updated".to_vec(), b"Second".to_vec()]);
     assert_eq!(steps_after, steps_before + 1);
+}
+
+#[gpui::test]
+fn an_agents_edit_waits_in_the_review_under_its_name(cx: &mut TestAppContext) {
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    let document = workspace.update(cx, |ws, cx| {
+        ws.create_unsaved(SubtitleDocument::new(load_ass(SAMPLE_ASS).document), cx)
+    });
+    let review = cx.update(|cx| {
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        let mut settings = AiSettingsStore::new(MemoryStorage::default());
+        settings.set(ids::AI_OFF, false).expect("switch AI on");
+        let features = AiFeatures::new(Arc::new(Mutex::new(settings)), AiFeaturePorts::default());
+        AiReviewHub::install(Arc::new(ReviewController::new()), features, cx)
+    });
+    let _host = cx.update(|cx| install_api_host(None, cx));
+    let agent = Caller {
+        id: "mcp:claude".to_owned(),
+        label: "Claude Code".to_owned(),
+        reviewed: true,
+        ..Caller::default()
+    };
+    let state = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            let session = workspace.read(cx).session(document, cx).expect("session");
+            let line = session.document().lines().next().expect("line");
+            let steps = session.history_steps().len();
+            let waiting = review.read(cx).waiting_in(document);
+            (line.id, line.text.clone(), steps, waiting)
+        })
+    };
+    let edit = |text: &str, cx: &mut TestAppContext| {
+        let (line, ..) = state(cx);
+        let revision = cx.read(|cx| workspace.read(cx).session(document, cx).unwrap().revision());
+        let params = json!({
+            "revision": revision,
+            "name": "Fix wording",
+            "edits": [{ "op": "set_line", "line": line.0, "fields": { "text": text } }]
+        });
+        cx.update(|cx| {
+            with_api_host(cx, |api, host| {
+                api.call(host, &agent, "document.apply", &params)
+            })
+        })
+        .expect("the edit applies at once");
+        cx.run_until_parked();
+    };
+    let (_, _, before, _) = state(cx);
+
+    edit("Kept", cx);
+    let callers = cx.read(|cx| {
+        let controller = review.read(cx).controller();
+        controller.with_review(|review| {
+            let changes = review.changes(document);
+            changes.iter().map(|c| c.caller.clone()).collect::<Vec<_>>()
+        })
+    });
+    assert_eq!(callers, ["Claude Code"]);
+    let (_, text, applied, waiting) = state(cx);
+    assert_eq!(
+        (text.as_slice(), applied, waiting),
+        (&b"Kept"[..], before + 1, 1)
+    );
+
+    review.update(cx, |review, cx| review.keep(None, None, cx));
+    let (_, text, kept, waiting) = state(cx);
+    assert_eq!((text.as_slice(), kept, waiting), (&b"Kept"[..], applied, 0));
+
+    edit("Undone", cx);
+    assert!(review.update(cx, |review, cx| review.undo(None, None, false, cx)));
+    let (_, text, undone, waiting) = state(cx);
+    assert_eq!(
+        (text.as_slice(), undone, waiting),
+        (&b"Kept"[..], applied + 2, 0)
+    );
 }
 
 #[gpui::test]

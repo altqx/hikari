@@ -1155,7 +1155,7 @@ impl ShapesWindow {
         let mode = usize::try_from(self.edition.current().mode).unwrap_or(0);
         let segments = SegmentedButtons::new("shape-mode", modes, mode)
             .aria_label(translate(cx, "visual-tools-scale-from-the-cursor"))
-            .wraps_labels(column_mode)
+            .when(column_mode, SegmentedButtons::wraps_labels)
             .disabled(read_only)
             .on_activate(cx.processor(|this, mode: usize, _, cx| this.set_mode(mode as i32, cx)));
 

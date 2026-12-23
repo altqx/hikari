@@ -1184,3 +1184,9 @@ main-window-friday = Friday
 main-window-saturday = Saturday
 
 main-window-long-date = { $weekday }, { $month } { $day }, { $year }
+
+# $error is the system's reason, in its own words.
+main-window-could-not-open-its-window =
+    HikariSub could not open its window.
+
+    { $error }

@@ -325,7 +325,7 @@ impl<S: TextMenuInput> TextMenu<S> {
         menu
     }
 
-    pub(crate) fn is_open(&self, cx: &App) -> bool {
+    pub fn is_open(&self, cx: &App) -> bool {
         self.state
             .read(cx)
             .shown_in

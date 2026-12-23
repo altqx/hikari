@@ -352,9 +352,9 @@ impl SegmentedButtons {
         self
     }
 
-    /// Qt's `wrapsLabels`: fills its parent, with labels on up to two lines.
-    pub fn wraps_labels(mut self, wraps: bool) -> Self {
-        self.wraps_labels = wraps;
+    /// Lets the strip get narrower than its labels, which then break over two lines.
+    pub fn wraps_labels(mut self) -> Self {
+        self.wraps_labels = true;
         self
     }
 
@@ -389,7 +389,7 @@ impl RenderOnce for SegmentedButtons {
             .flex_row_for(dir)
             .map(|strip| {
                 if self.wraps_labels {
-                    strip.w_full().min_h(px(CONTROL_HEIGHT)).items_stretch()
+                    strip.w_full().min_h(px(CONTROL_HEIGHT))
                 } else {
                     strip.size_full()
                 }
@@ -426,14 +426,12 @@ impl RenderOnce for SegmentedButtons {
                 .justify_center()
                 .gap(px(6.0))
                 .bg(base.map_or_else(transparent, rgba))
-                .text_color(rgba(if enabled { c.text } else { c.disabled }))
-                .map(|cell| {
-                    if self.wraps_labels {
-                        cell.min_w_0().py(px(3.0)).text_center()
-                    } else {
-                        cell.px(px(10.0)).whitespace_nowrap()
-                    }
-                });
+                .text_color(rgba(if enabled { c.text } else { c.disabled }));
+            cell = if self.wraps_labels {
+                cell.min_w_0().py(px(3.0))
+            } else {
+                cell.px(px(10.0)).whitespace_nowrap()
+            };
             let (leftmost, rightmost) = if dir.is_rtl() {
                 (index + 1 == count, index == 0)
             } else {
@@ -471,7 +469,13 @@ impl RenderOnce for SegmentedButtons {
                 cell = cell.child(icon);
             }
             cell = if self.wraps_labels {
-                cell.child(div().w_full().line_clamp(2).child(segment.text.clone()))
+                cell.child(
+                    div()
+                        .min_w_0()
+                        .text_center()
+                        .line_clamp(2)
+                        .child(segment.text.clone()),
+                )
             } else {
                 cell.child(segment.text.clone())
             };
@@ -502,7 +506,7 @@ impl RenderOnce for SegmentedButtons {
             .relative()
             .map(|frame| {
                 if self.wraps_labels {
-                    frame.w_full()
+                    frame.min_h(px(CONTROL_HEIGHT)).min_w_0()
                 } else {
                     frame.h(px(CONTROL_HEIGHT)).min_w(px(least_width))
                 }
@@ -515,32 +519,31 @@ impl RenderOnce for SegmentedButtons {
 /// qt-final's cell width: the label at its wider weight, normal or semibold, plus 20, plus the
 /// icon and its 6 px spacing.
 fn segment_width(segment: &Segment, window: &Window) -> f32 {
-    let style = window.text_style();
-    let size = style.font_size.to_pixels(window.rem_size());
-    let width = |weight: FontWeight| {
-        let mut font = style.font();
-        font.weight = weight;
-        let run = TextRun {
-            len: segment.text.len(),
-            font,
-            ..Default::default()
-        };
-        f32::from(
-            window
-                .text_system()
-                .shape_line(segment.text.clone(), size, &[run], None)
-                .width,
-        )
-    };
-    let label = width(FontWeight::NORMAL)
-        .max(width(FontWeight::SEMIBOLD))
-        .ceil();
+    let width = |weight| label_width(&segment.text, weight, window);
+    let label = width(FontWeight::NORMAL).max(width(FontWeight::SEMIBOLD));
     let icon = if segment.icon.is_some() {
         16.0 + 6.0
     } else {
         0.0
     };
     label + 20.0 + icon
+}
+
+/// The whole pixels `text` takes in the window's current text style, at `weight`.
+pub(crate) fn label_width(text: &SharedString, weight: FontWeight, window: &Window) -> f32 {
+    let style = window.text_style();
+    let size = style.font_size.to_pixels(window.rem_size());
+    let mut font = style.font();
+    font.weight = weight;
+    let run = TextRun {
+        len: text.len(),
+        font,
+        ..Default::default()
+    };
+    let shaped = window
+        .text_system()
+        .shape_line(text.clone(), size, &[run], None);
+    f32::from(shaped.width).ceil()
 }
 
 /// One tab of a [`TabBar`].

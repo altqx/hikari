@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::ops::Range;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use hikari_plugin_protocol::manifest::Manifest;
 use hikari_seams::CredentialStore;
@@ -13,6 +14,57 @@ pub struct SecretChange {
     pub setting: String,
 }
 
+/// Hides plugin secrets in text for the Log. A secret stays hidden until the app closes.
+#[derive(Clone, Default)]
+pub struct SecretMask(Arc<RwLock<Vec<String>>>);
+
+impl SecretMask {
+    /// Shorter secrets are left alone: hiding them would garble ordinary text.
+    const SHORTEST: usize = 6;
+    const SHOWN: &str = "•••";
+
+    pub(crate) fn hide(&self, secret: &str) {
+        let mut hidden = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        for part in std::iter::once(secret).chain(secret.lines()) {
+            let part = part.trim();
+            let long_enough = part.chars().count() >= Self::SHORTEST;
+            if long_enough && !hidden.iter().any(|known| known == part) {
+                hidden.push(part.to_owned());
+            }
+        }
+    }
+
+    pub fn masked(&self, text: &str) -> String {
+        let hidden = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        let found = hidden.iter().flat_map(|secret| text.match_indices(secret));
+        let mut found: Vec<Range<usize>> = found.map(|(at, s)| at..at + s.len()).collect();
+        found.sort_by_key(|range| range.start);
+        let (mut out, mut told) = (String::new(), 0);
+        for range in found {
+            if range.start >= told {
+                out.push_str(&text[told..range.start]);
+                out.push_str(Self::SHOWN);
+            }
+            told = told.max(range.end);
+        }
+        out.push_str(&text[told..]);
+        out
+    }
+
+    /// How many bytes at the end of `text` are a secret, or as much of one as there is yet.
+    pub(crate) fn begun_at_end(&self, text: &[u8]) -> usize {
+        let hidden = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        let begun = |secret: &String| {
+            let starts = (1..=secret.len()).rev();
+            starts
+                .map(|len| &secret.as_bytes()[..len])
+                .find(|start| text.ends_with(start))
+                .map_or(0, <[u8]>::len)
+        };
+        hidden.iter().map(begun).max().unwrap_or(0)
+    }
+}
+
 /// Per-plugin secret manager backed by `hikari_seams::CredentialStore`.
 pub struct PluginSecrets {
     store: Arc<dyn CredentialStore>,
@@ -20,6 +72,7 @@ pub struct PluginSecrets {
     values: HashMap<(String, String), Option<String>>,
     changes: Vec<SecretChange>,
     write_failures: Vec<(String, String, String)>,
+    mask: SecretMask,
 }
 
 impl PluginSecrets {
@@ -30,7 +83,12 @@ impl PluginSecrets {
             values: HashMap::new(),
             changes: Vec::new(),
             write_failures: Vec::new(),
+            mask: SecretMask::default(),
         }
+    }
+
+    pub fn mask(&self) -> SecretMask {
+        self.mask.clone()
     }
 
     pub fn keychain_name(plugin_id: &str, setting: &str) -> String {
@@ -69,7 +127,8 @@ impl PluginSecrets {
             }
             let account = Self::keychain_name_with_prefix(prefix, &setting.id);
             let value = self.store.read(CREDENTIAL_SERVICE, &account).ok().flatten();
-            if value.is_some() {
+            if let Some(secret) = &value {
+                self.mask.hide(secret);
                 self.changes.push(SecretChange {
                     plugin_id: manifest.id.clone(),
                     setting: setting.id.clone(),
@@ -126,6 +185,10 @@ impl PluginSecrets {
             _ => return Err("secret settings must be text or null".to_owned()),
         };
 
+        if let Some(secret) = &next {
+            self.mask.hide(secret);
+        }
+
         let key = (plugin_id.to_owned(), setting.to_owned());
         let account = Self::keychain_name_with_prefix(prefix, setting);
         let previous = self.values.get(&key).cloned().flatten();
@@ -166,5 +229,38 @@ impl PluginSecrets {
             self.loaded.remove(&key);
             self.values.remove(&key);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_secrets_of_six_characters_or_more_are_hidden_wherever_they_stand() {
+        let mask = SecretMask::default();
+        for secret in [
+            "",
+            "12345",
+            "123456",
+            "key-abc",
+            "abc-key-abcdef",
+            "first line\nab\nlast line\n",
+        ] {
+            mask.hide(secret);
+        }
+        let cases = [
+            ("12345 stays", "12345 stays"),
+            ("pin=1234567", "pin=•••7"),
+            ("key-abc, key-abc-key-abcdef!", "•••, •••!"),
+            ("ab first line", "ab •••"),
+            ("日本語 last line日", "日本語 •••日"),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(mask.masked(text), expected);
+        }
+        assert_eq!(mask.begun_at_end(b"a long line abc-key-a"), 9);
+        assert_eq!(mask.begun_at_end(b"a long line key-abc"), 7);
+        assert_eq!(mask.begun_at_end(b"nothing"), 0);
     }
 }

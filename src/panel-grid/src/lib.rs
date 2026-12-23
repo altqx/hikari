@@ -14,6 +14,7 @@ mod run_marks;
 pub mod settings;
 mod tab_scroll;
 pub mod view;
+mod wheel;
 
 pub use a11y::{GridTableSource, format_grid_panel_description};
 pub use cache::{DEFAULT_SHAPE_CACHE_CAPACITY, ShapeCache, ShapeKey};
