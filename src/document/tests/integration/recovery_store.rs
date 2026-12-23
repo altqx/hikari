@@ -40,6 +40,7 @@ fn content(text: &str, written_ms: u64) -> RecoveryContent {
         draft_row: None,
         draft: None,
         frame_rate: None,
+        files: Vec::new(),
     }
 }
 

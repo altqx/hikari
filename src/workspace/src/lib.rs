@@ -16,6 +16,7 @@ pub mod project_file;
 pub mod project_keys;
 pub mod quick_pick;
 mod recent_files;
+mod saved_path;
 mod session_file;
 pub mod side_bars;
 pub mod toml_file;
@@ -57,6 +58,7 @@ pub use project::{
 pub use recent_files::{
     OpenKind, RECENT_FILES_CAPACITY, RecentFiles, RecentKind, is_missing_local_file, open_kind_of,
 };
+pub use saved_path::{behind_drive, native_path, same_path};
 pub use session_file::{
     Session, SessionTab, decode_session_bytes, parse_session, session_closed, write_legacy_session,
 };

@@ -6,6 +6,7 @@ use std::sync::{Arc, LazyLock};
 use crate::banners::{self, BannerStrip};
 use crate::lifecycle::Wording;
 use crate::panels::{current_preset, current_saved_layout, layout_rows};
+use crate::translation_question::TranslationQuestion;
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle,
     Focusable as _, Global, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
@@ -13,6 +14,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
     WindowControlArea, accesskit, canvas, div, img, prelude::FluentBuilder as _, px,
 };
+use hikari_ai_ui::{AiReviewHub, ReviewHubChanged};
 use hikari_dock::{CenterOverlay, DockWorkspace, set_tab_focus_marker};
 use hikari_i18n::FluentArgs;
 use hikari_panel_explorer::{
@@ -21,7 +23,7 @@ use hikari_panel_explorer::{
 };
 use hikari_panel_home::{
     GettingStartedOutcome, GettingStartedSetup, HomeEvent, HomePageView, SAMPLE_FRAME_HEIGHT,
-    SAMPLE_FRAME_WIDTH, open_getting_started,
+    SAMPLE_FRAME_WIDTH, open_getting_started, open_settings_import,
 };
 use hikari_panel_tabs::{DocumentTabBar, DocumentTabBarEvent};
 use hikari_settings::{OutputDeviceChoice, UserFolder, UserFolderEnv, WindowId, ids};
@@ -33,8 +35,8 @@ use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogHost, I18nHandle,
     KeymapHandle, LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent,
     MenuBarHost, SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, ViewTabId,
-    WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba, icon_tool_button,
-    keep_shell_keys_reachable, text_tooltip, type_role_size,
+    WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba, command_window,
+    icon_tool_button, keep_shell_keys_reachable, shell_window_handle, text_tooltip, type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
@@ -107,9 +109,33 @@ fn register_chrome_commands(cx: &mut App) {
             open_setting("new.styleCatalog", window, cx);
             Ok(Value::Null)
         });
+        reg.register_handler("GLOBAL_MOVE_TAB_TO_WINDOW", |_, window, cx| {
+            let (shell, handle) = command_window(window.as_deref(), cx)
+                .and_then(|shell| Some((shell, shell_window_handle(shell, cx)?)))
+                .ok_or_else(|| CommandError::Execution("no main window".into()))?;
+            cx.defer(move |cx| {
+                handle
+                    .update(cx, |root, _, cx| {
+                        if let Ok(root) = root.downcast::<crate::ShellWindow>() {
+                            let chrome = root.read(cx).chrome.clone();
+                            chrome.update(cx, |chrome, cx| chrome.open_move_tab_menu(shell, cx));
+                        }
+                    })
+                    .ok();
+            });
+            Ok(Value::Null)
+        });
         reg.register_handler("GLOBAL_GETTING_STARTED", |_, window, cx| {
             let window = window.ok_or_else(|| CommandError::Execution("no window".into()))?;
             show_getting_started(false, window, cx);
+            Ok(Value::Null)
+        });
+        reg.register_handler("GLOBAL_IMPORT_LEGACY_SETTINGS", |args, window, cx| {
+            let window = window.ok_or_else(|| CommandError::Execution("no window".into()))?;
+            let folder = UserFolder::locate(&UserFolderEnv::current(false, None));
+            let renderers = crate::sample_frame::SampleRenderers::discover().names();
+            let roll_back = args["rollBack"] == true;
+            open_settings_import(folder.root(), &renderers, roll_back, window, cx);
             Ok(Value::Null)
         });
     });
@@ -119,7 +145,7 @@ fn register_chrome_commands(cx: &mut App) {
 fn style_catalogue_item(cx: &App) -> MenuItem {
     let catalogue = cx
         .try_global::<SettingsHandle>()
-        .map(|s| s.0.read(cx).text(ids::NEW_STYLE_CATALOG, WindowId(0)))
+        .map(|s| s.0.read(cx).text(ids::NEW_STYLE_CATALOG, WindowId::YOURS))
         .unwrap_or_default();
     let i18n = cx.global::<I18nHandle>().0.read(cx);
     let label = if catalogue.is_empty() {
@@ -303,6 +329,7 @@ pub struct WindowChrome {
     center: Option<Center>,
     custom: bool,
     switcher_bounds: Rc<Cell<Bounds<Pixels>>>,
+    translation_question: Entity<TranslationQuestion>,
     lead_bounds: Rc<Cell<Bounds<Pixels>>>,
     tail_bounds: Rc<Cell<Bounds<Pixels>>>,
     title_stops: Vec<TitleStop>,
@@ -386,6 +413,13 @@ impl WindowChrome {
             }),
             cx.observe(&menu_bar, |_, _, cx| cx.notify()),
         ];
+        if let Some(hub) = AiReviewHub::global(cx) {
+            subscriptions.push(cx.subscribe(&hub, |this, hub, _: &ReviewHubChanged, cx| {
+                let reviews = crate::ai_review::tab_reviews(&hub, cx);
+                this.tabs
+                    .update(cx, |tabs, cx| tabs.set_reviews(reviews, cx));
+            }));
+        }
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             subscriptions.push(cx.subscribe_in(
                 &ws,
@@ -404,6 +438,7 @@ impl WindowChrome {
             }
             cx.notify();
         }));
+        let switcher_bounds = Rc::new(Cell::new(Bounds::default()));
         Self {
             dock,
             menu_bar,
@@ -414,7 +449,8 @@ impl WindowChrome {
             strip,
             center: None,
             custom: draws_own_frame(window, cx),
-            switcher_bounds: Rc::default(),
+            translation_question: TranslationQuestion::new(Rc::clone(&switcher_bounds), cx),
+            switcher_bounds,
             lead_bounds: Rc::default(),
             tail_bounds: Rc::default(),
             title_stops: Vec::new(),
@@ -518,6 +554,23 @@ impl WindowChrome {
                     window.defer(cx, move |window, cx| window.focus(&focus, cx));
                 }
             }
+        }
+    }
+
+    fn open_move_tab_menu(&mut self, shell: WindowId, cx: &mut Context<Self>) {
+        let current = cx
+            .try_global::<WorkspaceHandle>()
+            .and_then(|ws| ws.0.read(cx).current_tab(shell));
+        let Some((tab, bounds)) =
+            current.and_then(|tab| Some((tab, self.tabs.read(cx).tab_bounds(tab)?)))
+        else {
+            return;
+        };
+        let rows = crate::tab_menu::other_window_rows(tab, cx);
+        if !rows.is_empty() {
+            let spec = ContextMenuSpec::new(bounds.bottom_left(), rows);
+            self.context_menu
+                .update(cx, |menu, cx| menu.open_anchored(spec, bounds, cx));
         }
     }
 
@@ -1008,6 +1061,7 @@ impl Render for WindowChrome {
             .when(!self.custom && rtl, |d| d.mr(px(2.0)))
             .child(div().flex_none().h_full().child(self.menu_bar.clone()))
             .child(self.render_switcher(is_current(TitleStop::Switcher), window, cx))
+            .child(div().absolute().child(self.translation_question.clone()))
             .child(Self::command_tool(
                 "node-effects-toggle",
                 "node-editor",
@@ -1076,7 +1130,7 @@ impl Render for WindowChrome {
             .relative()
             .role(accesskit::Role::TitleBar)
             .aria_label(if custom {
-                crate::projects::window_title(WindowId(0), cx)
+                crate::windows::title_of(window, cx)
             } else {
                 cx.global::<I18nHandle>()
                     .0
@@ -1279,5 +1333,58 @@ mod tests {
             Ok(())
         })
         .expect("Quick Open opens");
+    }
+
+    #[test]
+    fn move_tab_to_window_moves_the_tab_of_the_window_it_was_run_in() {
+        run_headless_no_gpu(|session| async move {
+            session.update(|cx| {
+                let plugins = PluginRuntimeGlobal::new(None);
+                let services = build_service_registry(&plugins, None);
+                install_standard_globals(cx, None, services, plugins);
+            });
+            let workspace = session.update(|cx| cx.global::<WorkspaceHandle>().0.clone());
+            let new_tab = |shell| {
+                session.update(|cx| workspace.update(cx, |ws, cx| ws.create_new_in(shell, cx)))
+            };
+            let open = || {
+                session.open_window(viewport(1280, 800), |window, cx| {
+                    cx.new(|cx| ShellWindow::new(window, cx))
+                })
+            };
+            let menu_opens = |shown| {
+                session.draw_window(shown)?;
+                session.update_window(shown, |_, window, cx| {
+                    let command = "GLOBAL_MOVE_TAB_TO_WINDOW";
+                    CommandRegistry::dispatch_global(command, &Value::Null, Some(window), cx)
+                        .expect("runs");
+                })?;
+                session.update_window(shown, |root, _, cx| {
+                    let shell = root.downcast::<ShellWindow>().ok().unwrap();
+                    shell.read(cx).context_menu.read(cx).is_open()
+                })
+            };
+            let (first, second) = (WindowId(0), WindowId(1));
+            let shown = open().await?;
+            let tab = new_tab(first);
+            assert!(!menu_opens(shown)?, "there is no other window");
+
+            open().await?;
+            let other = new_tab(second);
+            session.update(|cx| workspace.update(cx, |ws, cx| ws.activate_window(second, cx)));
+            assert!(menu_opens(shown)?);
+            for key in ["down", "enter"] {
+                session.draw_window(shown)?;
+                let key = Keystroke::parse(key).unwrap();
+                session.update_window(shown, |_, window, cx| window.dispatch_keystroke(key, cx))?;
+            }
+            session.update(|cx| {
+                let ws = workspace.read(cx);
+                assert_eq!(ws.window_of(tab), Some(second));
+                assert_eq!(ws.window_of(other), Some(second));
+            });
+            Ok(())
+        })
+        .expect("the shell opens");
     }
 }

@@ -2589,6 +2589,7 @@ impl FileLayoutCoordinator {
             draft_row: None,
             draft: None,
             frame_rate: None,
+            files: Vec::new(),
         };
         let key = format!("tab-{tab_id}");
         recovery

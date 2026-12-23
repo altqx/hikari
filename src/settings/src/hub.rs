@@ -179,6 +179,20 @@ impl Hub {
         crate::schema::project_may_set(setting, win.trusted) && project.read(setting).is_some()
     }
 
+    /// Whether `window`'s Project sets `id`, which it may not until its folder is trusted.
+    pub fn waits_for_trust(&self, id: &str, window: WindowId) -> bool {
+        let (Some(setting), Some(window)) = (find_setting(id), self.layers.windows.get(&window))
+        else {
+            return false;
+        };
+        setting.projectable()
+            && !crate::schema::project_may_set(setting, window.trusted)
+            && window
+                .project
+                .as_ref()
+                .is_some_and(|project| project.read(setting).is_some())
+    }
+
     /// Stores the user's `value` converted to the setting's type.
     pub fn set(&mut self, id: &str, value: impl Into<SettingValue>) -> Result<(), SetError> {
         let setting = writable(id)?;

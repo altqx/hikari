@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use crate::saved_path::native_path;
+
 pub const PROJECT_FOLDER: &str = ".hikari";
 
 /// Finds the nearest ancestor folder containing a `.hikari/` directory, starting from `file`'s parent.
@@ -32,7 +34,9 @@ pub fn project_name(root: &Path) -> String {
 
 fn normalize_path(path: &str, windows: bool) -> String {
     let mut s = if windows {
-        path.replace('/', "\\").to_ascii_lowercase()
+        native_path(path, true)
+            .replace('/', "\\")
+            .to_ascii_lowercase()
     } else {
         path.to_owned()
     };

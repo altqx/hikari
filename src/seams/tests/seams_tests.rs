@@ -9,7 +9,7 @@ use hikari_seams::{
     EditorFocusChannel, FontDiagnostic, FontEnvironment, FontFaceInfo, FontQuery, FontResolver,
     GlyphOutlinePort, GlyphStyle, JoinType, LineComparisonMarks, LuaNodeExecutor, MediaTimeline,
     MemoryFont, MemoryFontSource, MorphAnalyzer, MorphToken, NodeCall, NodeFailure,
-    NodePluginDescriptor, NodePluginProvider, NodePortSpec, NodePortType, NodeRows, NodeValue,
+    NodePluginListing, NodePluginProvider, NodePortSpec, NodePortType, NodeRows, NodeValue,
     PlaybackClock, PlaybackRangeUs, Point2D, ProblemFix, ProblemMarker, ProblemMarkersSnapshot,
     ProblemMarkersStore, ProblemSeverity, Rect2D, RegexCompileError, RegexEngine, RegexFlags,
     RegexMatch, RegexMatchError, RowMark, RowMarkKind, RowMarksStore, SERVICE_SLOTS, ServiceError,
@@ -84,7 +84,8 @@ fn media_timeline_maps_cfr_vfr_and_keyframes() {
     assert!(timeline.generation() > gen0);
     assert!(timeline.has_exact_timebase());
     assert_eq!(timeline.keyframes(), &[0, 48, 96]);
-    assert_eq!(timeline.keyframes_ms().len(), 3);
+    assert_eq!(timeline.keyframes_ms()[..], [0, 2_002, 4_004]);
+    assert_eq!(timeline.keyframe_snap_ms()[..], [0, 1_986, 3_988]);
     assert_eq!(timeline.nearest_keyframe(50, -1), Some(48));
     assert_eq!(timeline.nearest_keyframe(50, 1), Some(96));
     assert_eq!(timeline.nearest_keyframe(50, 0), Some(48));
@@ -92,6 +93,11 @@ fn media_timeline_maps_cfr_vfr_and_keyframes() {
     assert_eq!(timeline.ms_at_frame(24), Some(1_001));
     assert_eq!(timeline.frame_at_ms(1_001), Some(24));
     assert_eq!(timeline.frame_at_ms_for(1_001, true), Some(23));
+
+    let mut audio_only = MediaTimeline::new();
+    audio_only.set_keyframes(vec![24]);
+    assert_eq!(audio_only.keyframes_ms()[..], [1_000]);
+    assert_eq!(audio_only.keyframe_snap_ms()[..], [970]);
 
     let vfr = Timecodes::vfr(vec![0, 42, 83, 125, 200], 41.7);
     timeline.set_timecodes(vfr);
@@ -466,8 +472,8 @@ impl TextMeasurePort for StubTextMeasure {
 
 struct StubNodePlugins;
 impl NodePluginProvider for StubNodePlugins {
-    fn list_nodes(&self) -> Vec<NodePluginDescriptor> {
-        Vec::new()
+    fn list_nodes(&self) -> NodePluginListing {
+        NodePluginListing::default()
     }
     fn generation(&self) -> u64 {
         1
@@ -597,5 +603,5 @@ fn keyframes_get_times_and_snap_points_without_a_video() {
         timeline.keyframes_ms().to_vec(),
         [0, 1000, 10_009, 1_367_073]
     );
-    assert_eq!(timeline.keyframe_snap_ms(), [-20, 970, 9980, 1_367_050]);
+    assert_eq!(timeline.keyframe_snap_ms()[..], [-20, 970, 9980, 1_367_050]);
 }

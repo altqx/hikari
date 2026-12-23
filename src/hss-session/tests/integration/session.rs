@@ -1,8 +1,11 @@
 use crate::{MemoryIncludes, encode, fixtures, line_of, open, replace};
-use hikari_document::{Command, DocumentSession, SubtitleDocument};
+use hikari_document::{Command, DocumentSession, Selection, SubtitleDocument};
+use hikari_grid_core::filtering::{hide_selected_lines, toggle_hidden_block, turn_off_filtering};
 use hikari_hss::{HssBlock, parse_hss};
-use hikari_hss_session::{HssBinding, HssSaveRefusal, LockReason, UnsupportedEdit, open_hss};
-use hikari_subtitle::SharedLine;
+use hikari_hss_session::{
+    HssBinding, HssEditError, HssSaveRefusal, LockReason, UnsupportedEdit, edit_hss, open_hss,
+};
+use hikari_subtitle::{Line, LineVisibility, SharedLine};
 use std::collections::{BTreeSet, HashMap};
 
 fn lf_without_bom(bytes: &[u8]) -> Vec<u8> {
@@ -166,6 +169,36 @@ fn locked_lines_refuse_to_save_instead_of_dropping_edits() {
 }
 
 #[test]
+fn filtering_hides_locked_lines_and_a_save_leaves_that_out() {
+    let includes = MemoryIncludes(HashMap::from([("op.hss", OP)]));
+    let mut session = DocumentSession::new(open(LOCKED, &includes), false);
+    let ids = ["b2b3c4d5", "r6m2q4za"].map(|id| line_of(session.document(), id, 0).id);
+    session.set_selection(Selection {
+        selected: BTreeSet::from(ids),
+        ..Selection::single(ids[0])
+    });
+    let shown = |session: &DocumentSession| {
+        ids.map(|id| session.document().line(id).unwrap().visibility == LineVisibility::Visible)
+    };
+
+    hide_selected_lines(&mut session, None).unwrap();
+    assert_eq!(shown(&session), [false, false]);
+    assert_eq!(encode(session.document()).unwrap().bytes, LOCKED.as_bytes());
+    turn_off_filtering(&mut session).unwrap();
+    assert_eq!(shown(&session), [true, true]);
+    assert_eq!(encode(session.document()).unwrap().bytes, LOCKED.as_bytes());
+
+    session.set_selection(Selection::single(
+        line_of(session.document(), "k3m5x2qa", 0).id,
+    ));
+    hide_selected_lines(&mut session, None).unwrap();
+    let hidden = encode(session.document()).unwrap().bytes;
+    assert!(String::from_utf8_lossy(&hidden).contains("hidden\n"));
+    toggle_hidden_block(&mut session, 0).unwrap();
+    assert_eq!(encode(session.document()).unwrap().bytes, hidden);
+}
+
+#[test]
 fn undo_after_a_save_brings_back_what_the_document_cant_show() {
     let source = std::fs::read(fixtures().join("valid-all-blocks.hss")).unwrap();
     let mut session = DocumentSession::from_loaded(open_hss(&source, None));
@@ -201,4 +234,106 @@ fn undo_after_a_save_brings_back_what_the_document_cant_show() {
     assert!(session.redo());
     assert_eq!(encode(session.document()).unwrap().bytes, added.as_bytes());
     assert!(new_id.is_some_and(|id| added.contains(id.as_str())));
+}
+
+#[test]
+fn a_line_added_after_undoing_a_saved_one_gets_an_id_of_its_own() {
+    let source = std::fs::read(fixtures().join("compile-basic.hss")).unwrap();
+    let mut session = DocumentSession::from_loaded(open_hss(&source, None));
+    let add = |session: &mut DocumentSession, text: &str| {
+        let mut line = Line::clone(session.document().lines().next().unwrap());
+        line.text = text.as_bytes().to_vec();
+        line.set_group_markers(Vec::new(), false);
+        let mut added = None;
+        let revision = session.revision();
+        let command = Command::new("Add", revision, BTreeSet::new(), true, |doc| {
+            let last = doc.lines().last().unwrap().id;
+            added = doc.insert_line_after(last, &SharedLine::new(line));
+            added.is_some()
+        });
+        session.run(command).unwrap();
+        added.unwrap()
+    };
+    let saved_id = |session: &DocumentSession, line| {
+        encode(session.document()).unwrap();
+        HssBinding::of(session.document()).unwrap().hss_id(line)
+    };
+
+    let first = add(&mut session, "First");
+    let first_id = saved_id(&session, first);
+    assert!(session.undo());
+    let second = add(&mut session, "Second");
+    assert_ne!(saved_id(&session, second), first_id);
+}
+
+#[test]
+fn chapter_edits_undo_with_the_line_edits_around_them() {
+    let source = "HikariSub Source 1
+
+[style Default]
+font: 72 Gandhi Sans
+
+[chapter e4t7k2qa] 0
+name: Intro
+
+@k3m5x2qa 1 2
+style: Default
+> One
+
+[chapter m2k7d4qa] 10
+name: Part A
+";
+    let none = MemoryIncludes(HashMap::new());
+    let mut session = DocumentSession::new(open(source, &none), false);
+    let edit = |hss: &mut hikari_hss::HssDocument| -> Result<(), ()> {
+        hss.blocks
+            .retain(|block| block.id().is_none_or(|id| id.as_str() != "e4t7k2qa"));
+        for block in &mut hss.blocks {
+            if let HssBlock::Chapter(chapter) = block {
+                chapter.name = Some("Part B".to_owned());
+            }
+        }
+        Ok(())
+    };
+    let run = |session: &mut DocumentSession, apply: &dyn Fn(&mut SubtitleDocument) -> bool| {
+        let revision = session.revision();
+        let command = Command::new("Edit", revision, BTreeSet::new(), true, |doc: &mut _| {
+            apply(doc)
+        });
+        session.run(command).unwrap();
+    };
+    run(&mut session, &|doc| edit_hss(doc, edit).is_ok());
+    run(&mut session, &|doc| {
+        let mut line = line_of(doc, "k3m5x2qa", 0);
+        line.text = b"Two".to_vec();
+        doc.replace_line(SharedLine::new(line))
+    });
+    let edited = source
+        .replace("[chapter e4t7k2qa] 0\nname: Intro\n\n", "")
+        .replace("Part A", "Part B")
+        .replace("One", "Two");
+    let saved = |session: &DocumentSession| {
+        String::from_utf8(encode(session.document()).unwrap().bytes).unwrap()
+    };
+    assert_eq!(saved(&session), edited);
+    assert!(session.undo() && session.undo());
+    assert_eq!(saved(&session), source);
+    assert!(session.redo() && session.redo());
+    assert_eq!(saved(&session), edited);
+
+    let mut doc = session.document().clone();
+    let refused = edit_hss(&mut doc, |hss| -> Result<(), ()> {
+        hss.blocks
+            .retain(|block| !matches!(block, HssBlock::Line(_)));
+        Ok(())
+    });
+    assert_eq!(refused, Err(HssEditError::OtherBlocks));
+    assert_eq!(
+        edit_hss(&mut doc, |hss| {
+            hss.blocks.clear();
+            Err("no")
+        }),
+        Err(HssEditError::Edit("no"))
+    );
+    assert_eq!(encode(&doc).unwrap().bytes, edited.as_bytes());
 }
