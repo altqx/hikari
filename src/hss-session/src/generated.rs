@@ -1,7 +1,12 @@
 use crate::binding::HssBinding;
+use crate::project::effective_styles;
 use crate::rows::GeneratedLines;
+use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
-use hikari_hss::{GeneratedAssLine, GeneratorFailure, HssBlock, HssId};
+use hikari_hss::{
+    CompileOptions, GeneratedAssLine, GeneratorFailure, HssBlock, HssDocument, HssId,
+    NoopGeneratorProvider, compile_to_ass,
+};
 use hikari_subtitle::{
     Chunked, IntField, Line, LineId, Record, SectionKind, SharedLine, TimeField,
 };
@@ -82,8 +87,40 @@ impl HssBinding {
     }
 }
 
-/// `document` as the picture shows it: with its generated Lines where a compile puts them. For
-/// showing only, never to edit or save.
+impl HssBinding {
+    /// What the file's `.ass` holds before its first Line: Script Info, styles, and the Comment Lines of its
+    /// templates and graphs.
+    pub fn before_lines(&self) -> Option<SubtitleDocument> {
+        let comes_first = |block: &&HssBlock| {
+            matches!(
+                block,
+                HssBlock::Template(_) | HssBlock::Graph(_) | HssBlock::Ass(_)
+            )
+        };
+        let included = self.included.iter().flat_map(|included| &included.blocks);
+        let blocks = included.map(|(block, _)| block).chain(&self.hss.blocks);
+        let styles = effective_styles(&self.hss, self.included.as_ref());
+        let styles = styles.into_iter().map(HssBlock::Style);
+        let mut header = self.hss.header.clone();
+        header.includes.clear();
+        let head = HssDocument {
+            header,
+            blocks: styles.chain(blocks.filter(comes_first).cloned()).collect(),
+            ..HssDocument::new(self.hss.header.seed.clone()?)
+        };
+        let options = CompileOptions {
+            include_sources_for_aegisub: true,
+            ..CompileOptions::default()
+        };
+        let compiled = compile_to_ass(&head, None, &NoopGeneratorProvider, &options).ok()?;
+        Some(SubtitleDocument::new(
+            load_ass(&compiled.ass_bytes).document,
+        ))
+    }
+}
+
+/// `document` as the picture shows it: with its generated Lines where a compile puts them, each
+/// with its source in `generated_from`. For showing only, never to edit or save.
 pub fn with_generated_lines(document: &SubtitleDocument, view: &GeneratedView) -> SubtitleDocument {
     let Some(binding) = HssBinding::of(document).filter(|_| !view.lines.is_empty()) else {
         return document.clone();
@@ -97,17 +134,19 @@ pub fn with_generated_lines(document: &SubtitleDocument, view: &GeneratedView) -
         parts.sections.update_records(section, |records| {
             let mut shown = Vec::with_capacity(records.len());
             let mut after: Option<(HssId, &[GeneratedAssLine])> = None;
+            let mut source_line = LineId(0);
             for record in records.iter() {
-                let source = match record {
-                    Record::Line(line) => binding.hss_id(line.id),
-                    _ => None,
+                let record_line = match record {
+                    Record::Line(line) => line.id,
+                    _ => LineId(0),
                 };
+                let source = binding.hss_id(record_line);
                 if after
                     .as_ref()
                     .is_some_and(|(id, _)| Some(id) != source.as_ref())
                     && let Some((_, lines)) = after.take()
                 {
-                    push_generated(&mut shown, lines, &mut next);
+                    push_generated(&mut shown, lines, source_line, &mut next);
                 }
                 let made = source.and_then(|id| Some((view.lines.get(&id)?.as_slice(), id)));
                 let Some((made, id)) = made else {
@@ -117,7 +156,8 @@ pub fn with_generated_lines(document: &SubtitleDocument, view: &GeneratedView) -
                 if after.is_none() {
                     let own = view.before_own.get(&id).copied().unwrap_or(made.len());
                     let (before, rest) = made.split_at(own.min(made.len()));
-                    push_generated(&mut shown, before, &mut next);
+                    source_line = record_line;
+                    push_generated(&mut shown, before, source_line, &mut next);
                     after = Some((id.clone(), rest));
                 }
                 if view.before_own.contains_key(&id) {
@@ -125,7 +165,7 @@ pub fn with_generated_lines(document: &SubtitleDocument, view: &GeneratedView) -
                 }
             }
             if let Some((_, lines)) = after {
-                push_generated(&mut shown, lines, &mut next);
+                push_generated(&mut shown, lines, source_line, &mut next);
             }
             *records = Chunked::from(shown);
             records.len()
@@ -135,9 +175,17 @@ pub fn with_generated_lines(document: &SubtitleDocument, view: &GeneratedView) -
     SubtitleDocument::new(parts)
 }
 
-fn push_generated(shown: &mut Vec<Record<SharedLine>>, lines: &[GeneratedAssLine], next: &mut u64) {
+fn push_generated(
+    shown: &mut Vec<Record<SharedLine>>,
+    lines: &[GeneratedAssLine],
+    source: LineId,
+    next: &mut u64,
+) {
     shown.extend(lines.iter().map(|made| {
-        let line = shown_line(made, LineId(*next));
+        let line = Line {
+            generated_from: source,
+            ..shown_line(made, LineId(*next))
+        };
         *next += 1;
         Record::Line(SharedLine::new(line))
     }));

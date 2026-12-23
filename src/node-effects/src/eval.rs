@@ -31,7 +31,7 @@ use crate::graph::{
     generated_effect, graph_name_of, is_generated_by, is_graph_name, node_field, node_ports,
     resolve_line_refs_with,
 };
-use crate::graph_blocks::block_id;
+use crate::graph_blocks::{block_id, runs_its_own_graphs};
 use crate::karaoke_layout::{
     ExtentsCache, LaidLine, Layout, LineOptions, MacroDialogueLine, Resolution, StyleColour,
     StyleInfo, Unit, lacks_script_resolution, layout_resolution_doc, stamp_script_resolution,
@@ -147,6 +147,8 @@ pub struct NodeEffectOptions<'a> {
     pub sources: Option<BTreeSet<LineId>>,
     /// Further seeds for single source Lines.
     pub line_seeds: BTreeMap<LineId, u64>,
+    /// What stands before the Lines, when the Document itself doesn't hold all of it.
+    pub before_lines: Option<&'a SubtitleDocument>,
     pub trust_lua: bool,
     pub new_document: bool,
     pub threads: usize,
@@ -165,6 +167,7 @@ impl Default for NodeEffectOptions<'_> {
             video: None,
             sources: None,
             line_seeds: BTreeMap::new(),
+            before_lines: None,
             trust_lua: false,
             new_document: false,
             threads: 1,
@@ -3975,9 +3978,13 @@ pub fn graph_candidates<'a>(
     style: &str,
     graph: &NodeGraph,
 ) -> Vec<&'a Line> {
+    let comments_make_nothing = runs_its_own_graphs(document);
     document
         .lines()
         .filter(|l| {
+            if comments_make_nothing && l.comment {
+                return false;
+            }
             if graph.target == GraphTarget::Lines {
                 is_typesetting_source(l)
             } else {
@@ -4224,7 +4231,8 @@ pub fn run_node_effect(
     }
     let mut info_count = 0usize;
     let mut style_count = 0usize;
-    for section in &document.parts().sections {
+    let head = options.before_lines.unwrap_or(document);
+    for section in &head.parts().sections {
         for rec in section.records.iter() {
             if section.kind == SectionKind::ScriptInfo && matches!(rec, Record::Property(_)) {
                 info_count += 1;
@@ -4235,7 +4243,10 @@ pub fn run_node_effect(
         }
     }
     let mut li = (info_count + style_count + layout.furigana_styles_added()) as f64;
-    let kara_ok = is_kara_ok_document(document, options.new_document);
+    li += options
+        .before_lines
+        .map_or(0, |before| before.lines().count()) as f64;
+    let kara_ok = is_kara_ok_document(head, options.new_document);
 
     let mut lines: Vec<LaidLine> = Vec::new();
     let mut layout_problems: Vec<Vec<String>> = Vec::new();

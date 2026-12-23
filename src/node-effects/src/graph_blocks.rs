@@ -176,18 +176,28 @@ impl<'a> BlockSeeds<'a> {
     }
 }
 
-/// The seeds of a run of the graph at `line` on `sources`: the graph's own, and one for each source. `None` where
-/// the Document isn't a `.hss`.
-pub fn seeds_in_document(
+/// What a run on an open `.hss` needs to make the Lines the file itself makes.
+#[derive(Clone)]
+pub struct FileRun {
+    pub seed: i64,
+    pub line_seeds: BTreeMap<LineId, u64>,
+    pub before_lines: Option<SubtitleDocument>,
+}
+
+/// `None` where the Document isn't a `.hss`. `seed` is the one in the settings of the graph at `line`.
+pub fn file_run(
     document: &SubtitleDocument,
     line: LineId,
-    settings: i64,
+    seed: i64,
     sources: impl IntoIterator<Item = LineId>,
-) -> Option<(i64, BTreeMap<LineId, u64>)> {
+) -> Option<FileRun> {
     let binding = HssBinding::of(document)?;
     let block = graph_block(document, line)?;
     let seeds = BlockSeeds::new(block, binding.hss().header.seed.as_ref()?);
     let of_source = |source| Some((source, seeds.of_source(&binding.id_for(source).ok()?)));
-    let of_sources = sources.into_iter().filter_map(of_source);
-    Some((seeds.of_graph(settings), of_sources.collect()))
+    Some(FileRun {
+        seed: seeds.of_graph(seed),
+        line_seeds: sources.into_iter().filter_map(of_source).collect(),
+        before_lines: binding.before_lines(),
+    })
 }

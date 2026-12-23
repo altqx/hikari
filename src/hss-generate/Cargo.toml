@@ -19,5 +19,8 @@ hikari-node-effects = { path = "../node-effects" }
 hikari-seams.workspace = true
 hikari-subtitle.workspace = true
 
+[dev-dependencies]
+hikari-hss-session = { path = "../hss-session" }
+
 [lints]
 workspace = true

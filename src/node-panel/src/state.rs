@@ -810,10 +810,15 @@ impl NodeEffects {
         };
         self.shown_on_video = shown;
         let effects = cx.weak_entity();
+        let own = session.downgrade();
         let change: VideoChange = Rc::new(move |document, cx| {
             effects
                 .upgrade()
-                .and_then(|effects| effects.read(cx).controller.video_document(document))
+                .zip(own.upgrade())
+                .and_then(|(effects, own)| {
+                    let own = own.read(cx).document();
+                    effects.read(cx).controller.video_document(document, own)
+                })
                 .unwrap_or_else(|| document.clone())
         });
         show_on_video(PreviewSource::NodeEffects(window), &session, change, cx);

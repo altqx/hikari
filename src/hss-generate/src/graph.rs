@@ -142,6 +142,7 @@ fn run(
         line_seeds,
         trust_lua: inputs.lua == LuaPermission::Allowed,
         threads: 0,
+        cache: services.graph_cache.as_deref(),
         progress: Some(&progress),
         ..NodeEffectOptions::default()
     };
@@ -169,7 +170,10 @@ mod tests {
         CompileError, CompileOptions, CompiledAss, GeneratorFailure, HssId, compile_to_ass,
         derive_line_seed, parse_hss,
     };
-    use hikari_node_effects::{NodeEffectOptions, parse_graph, run_node_effect};
+    use hikari_hss_session::open_hss;
+    use hikari_node_effects::{
+        NodeEffectOptions, document_graphs, file_run, parse_graph, run_node_effect,
+    };
     use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
     use std::sync::Arc;
 
@@ -281,6 +285,32 @@ mod tests {
         let both = texts(&compiled(&source, LuaPermission::Denied).expect("compiles"));
         assert_eq!(both[2..], alone[..]);
         assert_ne!(both[..2], alone[..], "a twin with another id draws its own");
+    }
+
+    #[test]
+    fn a_preview_in_the_document_draws_what_the_file_makes() {
+        let graph = SPARKLES.replace("SCOPE", "line");
+        let template = "[template t5w7r2ba]\nclass: line\nstyle: Plain\ntemplater: karaok\nbody:\n  x\n\n";
+        let lines = karaoke("p7d4n2ce", "1") + &karaoke("p7d4n2cf", "2");
+        let source = file(&graph, &(template.to_owned() + &lines));
+        let made = compiled(&source, LuaPermission::Denied).expect("it compiles");
+
+        let document = SubtitleDocument::new(open_hss(source.as_bytes(), None).document);
+        let stored = document_graphs(&document).remove(0);
+        let mut graph = stored.graph.expect("it reads");
+        let sources = document.lines().map(|line| line.id);
+        let run = file_run(&document, stored.line, graph.seed, sources).expect("a .hss");
+        graph.seed = run.seed;
+        let options = NodeEffectOptions {
+            measure: Some(&Boxes),
+            line_seeds: run.line_seeds,
+            before_lines: run.before_lines.as_ref(),
+            ..NodeEffectOptions::default()
+        };
+        let shown = run_node_effect(&document, &stored.name, &stored.style, &graph, options);
+        let shown = shown.lines.iter().map(|line| line.text.clone());
+        let made = made.document.lines().map(|line| line.text.clone());
+        assert_eq!(made.collect::<Vec<_>>(), shown.collect::<Vec<_>>());
     }
 
     #[test]

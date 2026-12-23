@@ -52,7 +52,7 @@ pub use graph::{
     resolve_line_refs_with,
 };
 pub use graph_blocks::{
-    BlockSeeds, graph_block_line, graph_source, line_ref_in, runs_its_own_graphs, seeds_in_document,
+    BlockSeeds, file_run, graph_block_line, graph_source, line_ref_in, runs_its_own_graphs,
 };
 pub use library::{
     InsertOrigin, NODE_GRAPH_FOLDER, NodeGraphLibrary, plugin_graph_problem,

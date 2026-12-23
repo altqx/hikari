@@ -42,7 +42,7 @@ Schemas use a subset of JSON Schema 2020-12: `type`, `properties`, `required`, `
 | `effects.edit` | read | Edits a graph in steps (`add`, `connect`, `disconnect`, `remove`, `set`) and gives the new graph with its problems; the Document doesn't change. |
 | `effects.preview` | read | Runs a graph on the karaoke Lines and gives the Lines it would write; Lua nodes don't run. |
 | `effects.save` | write | A graph into a new graph Line, or in place of one, as one undo step. |
-| `effects.apply` | write | A graph Line's generated Lines, as the editor's Apply writes them, as one undo step; Lua nodes don't run. |
+| `effects.apply` | write | A graph Line's generated Lines, as the editor's Apply writes them, as one undo step; Lua nodes don't run. Refused with reason `applies_itself` for a `.hss`, which makes them itself. |
 | `plugins.list`, `plugins.manifest` | read | The installed plugins with their tier and commands, and one plugin's `hikari-plugin.json`. |
 | `vcs.refs`, `vcs.show` | read | Plugins with `vcs.read` only: the branches, tags and recent commits of the git repository holding a Document, and the Document's file at a ref, read-only ([Git](plugins.md#git)). |
 | `vcs.status`, `vcs.diff`, `vcs.log`, `vcs.line_history` | read | AI threads, MCP agents and plugins with `vcs.read`: a repository's state, its changes per Line, its commits and one Line's history. Files on the `ai.exclude` list are left out and counted, or refused when they are named, for plugins too. |
