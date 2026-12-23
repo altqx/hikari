@@ -46,6 +46,6 @@ pub use map::{
     read_hotkey_lines_for_platform, read_hotkey_lines_raw,
 };
 pub use scripts::{
-    CommandsByKind, CustomShortcutKind, RegisteredMacroCommand, RegisteredPluginCommand,
-    SavedScriptBinding, ScriptCommandEntry, ScriptShortcutRegistry,
+    CommandsByKind, CustomShortcutKind, LegacyScriptImport, RegisteredMacroCommand,
+    RegisteredPluginCommand, SavedScriptBinding, ScriptCommandEntry, ScriptShortcutRegistry,
 };

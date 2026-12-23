@@ -6,6 +6,7 @@ mod control_specs;
 pub mod dialog;
 mod file_notices;
 mod landing;
+mod legacy_section;
 mod menus;
 mod output_devices;
 mod own_rows;

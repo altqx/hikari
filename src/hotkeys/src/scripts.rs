@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::accel::{accel_of_portable, display_shortcut, qt_keys_of_accel, same_chord};
+use crate::accel::{
+    accel_of_portable, display_shortcut, parse_legacy_script_hotkeys, qt_keys_of_accel, same_chord,
+};
 use crate::ids::{HotkeyWindow, hotkey_actions, hotkey_name, is_plugin_command, is_retired_hotkey};
 use crate::list::natural_cmp;
 use crate::map::HotkeyMap;
@@ -62,6 +64,16 @@ pub struct CommandsByKind {
     pub hotkeys: Vec<String>,
     pub macros: Vec<String>,
     pub plugin_commands: Vec<String>,
+}
+
+/// What importing the script shortcuts of a legacy `Hotkeys.txt` did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LegacyScriptImport {
+    pub added: usize,
+    /// Scripts that already had keys, which stay.
+    pub kept: usize,
+    /// `name (keys)` of the scripts whose keys another script has.
+    pub skipped: Vec<String>,
 }
 
 /// Shared L0 registry for macro and plugin shortcuts, default-key conflict checks, and clear tombstones.
@@ -127,6 +139,34 @@ impl ScriptShortcutRegistry {
                 shortcut: normalized,
             },
         );
+    }
+
+    /// Adds the script shortcuts of the legacy `Hotkeys.txt` text `text` that are free.
+    pub fn import_legacy(&mut self, text: &str) -> LegacyScriptImport {
+        let mut done = LegacyScriptImport::default();
+        for binding in parse_legacy_script_hotkeys(text) {
+            let name = binding.legacy_name;
+            if self
+                .saved
+                .get(&name)
+                .is_some_and(|s| !s.shortcut.is_empty())
+            {
+                done.kept += 1;
+                continue;
+            }
+            let accel = normalize_shortcut(&binding.keys);
+            if accel.is_empty() {
+                continue;
+            }
+            let mut saved = self.saved.values();
+            if saved.any(|s| same_chord(&normalize_shortcut(&s.shortcut), &accel)) {
+                done.skipped.push(format!("{name} ({})", binding.keys));
+                continue;
+            }
+            self.set_keys(&name, HotkeyWindow::Global, &accel);
+            done.added += 1;
+        }
+        done
     }
 
     /// Explicitly clears `id`, storing an empty-shortcut tombstone so a plugin default stays cleared across reloads.

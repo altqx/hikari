@@ -4925,6 +4925,7 @@ dependencies = [
  "hikari-i18n",
  "hikari-package-info",
  "hikari-settings",
+ "hikari-settings-import",
  "hikari-shell",
  "hikari-telemetry",
  "hikari-theme",

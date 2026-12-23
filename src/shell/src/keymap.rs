@@ -25,10 +25,10 @@ pub use hikari_hotkeys::{
     FIRST_SCRIPT_HOTKEY_ID, GLOBAL_CLOSE_WINDOW_ID, GLOBAL_FIRST_ID, GLOBAL_ORDER, GRID_FIRST_ID,
     GRID_ORDER, HOTKEY_ACTIONS, HOTKEY_FTL_IDS, HOTKEY_NAMES, HOTKEY_SYMBOLS_BY_ID, HOTKEY_WINDOWS,
     HotkeyActionDef, HotkeyBinding, HotkeyCapture, HotkeyDefaultDef, HotkeyKey, HotkeyWindow,
-    LegacyMacroBinding, MAIN_DEFAULTS, NODE_GRAPH_FIRST_ID, NODE_GRAPH_LAST_ID, NODE_GRAPH_ORDER,
-    ScriptCommandEntry, VIDEO_ORDER, VIDEO_PLAY_PAUSE_ID, accel_of_portable, alias_of_legacy_name,
-    audio_default_hotkeys, display_shortcut, hotkey_actions, hotkey_ftl_id, hotkey_id_of,
-    hotkey_name, hotkey_symbol, hotkey_window_of, is_ai_command, is_ai_command_id,
+    LegacyMacroBinding, LegacyScriptImport, MAIN_DEFAULTS, NODE_GRAPH_FIRST_ID, NODE_GRAPH_LAST_ID,
+    NODE_GRAPH_ORDER, ScriptCommandEntry, VIDEO_ORDER, VIDEO_PLAY_PAUSE_ID, accel_of_portable,
+    alias_of_legacy_name, audio_default_hotkeys, display_shortcut, hotkey_actions, hotkey_ftl_id,
+    hotkey_id_of, hotkey_name, hotkey_symbol, hotkey_window_of, is_ai_command, is_ai_command_id,
     is_retired_hotkey, legacy_name_of, main_default_hotkeys, parse_legacy_script_hotkeys,
     portable_keys, shown_keys,
 };
@@ -946,6 +946,22 @@ impl KeymapEntity {
         self.sync_script_bindings_into_keymap();
         self.persist_scripts(cx);
         self.emit_changed(cx);
+    }
+
+    /// Adds and saves the free script shortcuts of a legacy `Hotkeys.txt`.
+    pub fn import_legacy_script_shortcuts(
+        &mut self,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> LegacyScriptImport {
+        let done = self.scripts.import_legacy(text);
+        if done.added > 0 {
+            self.scripts.resolve(&self.hotkey_map);
+            self.sync_script_bindings_into_keymap();
+            self.persist_scripts(cx);
+            self.emit_changed(cx);
+        }
+        done
     }
 
     /// Explicitly clears a macro or plugin shortcut (storing a clear tombstone for plugin defaults).
