@@ -141,10 +141,11 @@ use hikari_shell::{
     I18nHandle, InlineOverlayHandle, InlineOverlayHost, Keymap, KeymapHandle, LocaleChanged,
     MediaSessionEntity, MediaSessionHandle, MenuBarHost, PanelRegistrationStore, ProblemsEntity,
     ProblemsHandle, QuickInputHost, ServiceRegistryGlobal, SettingsEntity, SettingsHandle,
-    SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle, SheetHost, StatusBarHandle,
-    StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost, WindowDocumentChanged, WindowRequest,
-    WorkspaceEntity, WorkspaceHandle, active_theme, check_stored_shortcuts, colour_to_rgba,
-    default_menu_bar, install_shell_globals, launch_files, register_shell_window, set_window_value,
+    SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle, SheetHost, StatusBarHost,
+    TaskPoolGlobal, ToastHandle, ToastHost, WindowDocumentChanged, WindowRequest, WorkspaceEntity,
+    WorkspaceHandle, active_theme, check_stored_shortcuts, colour_to_rgba, default_menu_bar,
+    install_shell_globals, install_status_bar, launch_files, register_shell_window,
+    set_window_value,
 };
 use hikari_spelling::{
     SharedSpellChecker, SpellChecker, legacy_spelling_text, merge_dictionary_folder,
@@ -933,10 +934,6 @@ fn install_standard_globals(
     }
 
     let i18n = cx.global::<I18nHandle>().0.clone();
-    if !cx.has_global::<StatusBarHandle>() {
-        let status_bar = cx.new(|_| StatusBarHost::new(i18n.clone()));
-        cx.set_global(StatusBarHandle(status_bar));
-    }
     if !cx.has_global::<ToastHandle>() {
         let toasts = cx.new(|_| ToastHost::new(i18n));
         cx.set_global(ToastHandle(toasts));
@@ -1241,14 +1238,10 @@ struct ShellWindow {
     node_mode: node_mode::NodeModeHost,
 }
 
-fn grid_description(
-    i18n: &Entity<I18nEntity>,
-    shell_window: WindowId,
-    cx: &App,
-) -> gpui::SharedString {
+fn grid_description(window: WindowId, i18n: &Entity<I18nEntity>, cx: &App) -> gpui::SharedString {
     let filename = cx.try_global::<WorkspaceHandle>().and_then(|ws| {
         let ws = ws.0.read(cx);
-        let doc_id = ws.active_in(shell_window)?;
+        let doc_id = ws.active_in(window)?;
         ws.destination(doc_id)
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
@@ -1273,7 +1266,8 @@ impl ShellWindow {
         })
         .detach();
         let i18n = cx.global::<I18nHandle>().0.clone();
-        let status_bar = cx.global::<StatusBarHandle>().0.clone();
+        let status_bar = cx.new(|_| StatusBarHost::new(i18n.clone()));
+        install_status_bar(shell_window, status_bar.clone(), cx);
         let toasts = cx.global::<ToastHandle>().0.clone();
         let inline_overlay = cx.global::<InlineOverlayHandle>().0.clone();
         inline_overlay.update(cx, |host, _| host.bind_window(win_id));
@@ -1304,7 +1298,7 @@ impl ShellWindow {
         });
 
         let dock = panels::build_dock(&i18n, &context_menu, window, cx);
-        let initial_grid_desc = grid_description(&i18n, shell_window, cx);
+        let initial_grid_desc = grid_description(shell_window, &i18n, cx);
         dock.update(cx, |dock, cx| {
             dock.set_panel_description(PANEL_GRID, initial_grid_desc, cx);
         });
@@ -1317,7 +1311,7 @@ impl ShellWindow {
         install_video_resize_sink(resize_sink, cx);
         audio_wiring::bind_audio_dock(&dock, cx);
         lifecycle::telemetry::follow_dock(&dock, cx);
-        assistant_wiring::bind_original_sync(cx);
+        assistant_wiring::bind_original_sync(shell_window, cx);
         cx.set_global(hikari_tools_ui::ShownLines(
             hikari_panel_grid::grid_action_lines,
         ));
@@ -1333,7 +1327,7 @@ impl ShellWindow {
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
             let labels = DockLabels::from_i18n(i18n.read(cx).runtime());
-            let grid_desc = grid_description(&i18n, shell_window, cx);
+            let grid_desc = grid_description(shell_window, &i18n, cx);
             let rtl = event.right_to_left;
             dock_for_i18n.update(cx, |dock, cx| {
                 dock.set_labels(labels, cx);
@@ -1355,7 +1349,7 @@ impl ShellWindow {
                         if event.window != shell_window {
                             return;
                         }
-                        let grid_desc = grid_description(&i18n_for_ws, shell_window, cx);
+                        let grid_desc = grid_description(shell_window, &i18n_for_ws, cx);
                         dock_for_ws.update(cx, |dock, cx| {
                             dock.set_panel_description(PANEL_GRID, grid_desc, cx);
                         });
@@ -2047,7 +2041,6 @@ mod tests {
                 assert!(hikari_spelling_ui::is_spelling_ui_registered(cx));
                 assert!(cx.has_global::<FontCatalogsHandle>());
                 assert!(cx.has_global::<hikari_fonts_ui::FontCollectorHandle>());
-                assert!(cx.has_global::<StatusBarHandle>());
                 assert!(cx.has_global::<ToastHandle>());
                 assert!(cx.has_global::<InlineOverlayHandle>());
                 assert!(cx.has_global::<hikari_shell::OverlayOcclusionHandle>());

@@ -9,7 +9,7 @@ use hikari_ai::agent_controller::AgentController;
 use hikari_automation_ui::PANEL_TEMPLATE_EDITOR;
 use hikari_document::DocumentId;
 use hikari_fonts_ui::{CollectorStage, FontCollectorHandle};
-use hikari_node_panel::NodeEffectsHandle;
+use hikari_node_panel::NodeEffects;
 use hikari_panel_video::active_video_panel;
 use hikari_plugins_ui::PluginRuntimeGlobal;
 use hikari_presence::{
@@ -303,9 +303,7 @@ fn activities(shell: Option<AnyWindowHandle>, cx: &mut App) -> BTreeSet<Activity
         dock.as_ref()
             .is_some_and(|dock| dock.read(cx).is_panel_shown(panel, cx))
     };
-    let effects = cx
-        .try_global::<NodeEffectsHandle>()
-        .is_some_and(|effects| effects.0.read(cx).mode_on());
+    let effects = NodeEffects::active(cx).is_some_and(|effects| effects.read(cx).mode_on());
     if effects || shown(PANEL_TEMPLATE_EDITOR) {
         going.insert(Activity::Effects);
     }

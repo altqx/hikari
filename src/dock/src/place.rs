@@ -9,7 +9,6 @@ use crate::panel::{
     DockArea, DockAreaState, DockPanelEntry, DockPlacement, InsertTarget, PaneTree, PanelCatalog,
     PanelInfo, PanelState,
 };
-use crate::workspace::SPLIT_HANDLE_WIDTH;
 
 /// Where a panel was docked, told by the panels around it, so it can go back there after it
 /// floated or closed.
@@ -290,7 +289,7 @@ pub(crate) fn docked_rect(
     for split in place.splits.iter().rev() {
         let before = split.sizes.get(..split.index)?;
         let extent = px(*split.sizes.get(split.index)?);
-        let offset = px(before.iter().map(|size| size + SPLIT_HANDLE_WIDTH).sum());
+        let offset = px(before.iter().sum());
         if split.vertical {
             rect.origin.y += offset;
             rect.size.height = extent;
@@ -435,11 +434,11 @@ mod tests {
             ..Default::default()
         };
         let place = PanelPlace::of(&saved, "Video").expect("docked");
-        let middle = Bounds::new(point(px(0.0), px(30.0)), size(px(1201.0), px(701.0)));
+        let middle = Bounds::new(point(px(0.0), px(30.0)), size(px(1200.0), px(700.0)));
         assert_eq!(
             docked_rect(&saved, middle, "Editor"),
             Some(Bounds::new(
-                point(px(701.0), px(30.0)),
+                point(px(700.0), px(30.0)),
                 size(px(500.0), px(400.0))
             ))
         );

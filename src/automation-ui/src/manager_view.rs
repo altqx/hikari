@@ -11,12 +11,13 @@ use gpui::{
     FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render,
     ScrollHandle, SharedString, Stateful, Subscription, Window, div, prelude::*, px,
 };
+use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::ControlA11yExt;
 use hikari_automation::script_file_name;
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
-use hikari_shell::controls::{BusyIcon, HkTooltip as _};
+use hikari_shell::controls::{BusyIcon, HkTooltip as _, TextField};
 use hikari_shell::{
     CommandRegistry, I18nEntity, LocaleChanged, PanelDescriptor, PanelRegistration, active_theme,
     colour_to_rgba,
@@ -26,9 +27,7 @@ use hikari_theme::ThemeMetrics;
 use crate::macro_keys;
 use crate::panel::{AutomationPanelController, PANEL_AUTOMATION, ScriptRow, ScriptRowState};
 use crate::runtime::{AutomationRuntime, AutomationRuntimeEvent, AutomationRuntimeHandle};
-use crate::widgets::{
-    TextField, TextFieldEvent, checkbox, chevron, icon, icon_tool_button, segmented, small_px,
-};
+use crate::widgets::{checkbox, chevron, icon, icon_tool_button, segmented, small_px};
 use listed_rows::HeldBack;
 use recommended::{RecommendedEvent, RecommendedView};
 use recorder::Recording;
@@ -77,7 +76,7 @@ pub struct AutomationPanelView {
     i18n: Entity<I18nEntity>,
     view: ManagerView,
     shell_window: WindowId,
-    filter: Entity<TextField>,
+    filter: Entity<InputState>,
     folded: BTreeSet<&'static str>,
     current: Option<(String, usize)>,
     hovered: Option<(String, usize)>,
@@ -119,23 +118,35 @@ impl AutomationPanelView {
     pub fn new(
         runtime: Entity<AutomationRuntime>,
         i18n: Entity<I18nEntity>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let filter_hint =
-            SharedString::from(i18n.read(cx).get("automation-filter-macros").into_owned());
-        let filter = cx.new(|cx| TextField::new(filter_hint, cx));
+        let hint = |i18n: &Entity<I18nEntity>, cx: &App| {
+            SharedString::from(i18n.read(cx).get("automation-filter-macros").into_owned())
+        };
+        let shown = hint(&i18n, cx);
+        let filter = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(shown)
+                .clean_on_escape()
+        });
         let subs = vec![
             cx.subscribe(&runtime, |_, _, _: &AutomationRuntimeEvent, cx| cx.notify()),
             cx.observe(&runtime, |_, _, cx| cx.notify()),
-            cx.subscribe(&i18n, |this, i18n, _: &LocaleChanged, cx| {
-                let hint =
-                    SharedString::from(i18n.read(cx).get("automation-filter-macros").into_owned());
-                this.filter.update(cx, |f, _| f.set_placeholder(hint));
-                cx.notify();
-            }),
-            cx.subscribe(&filter, |this, _, event: &TextFieldEvent, cx| match event {
-                TextFieldEvent::Down => this.step(1, cx),
-                TextFieldEvent::Edited(_) | TextFieldEvent::Escape => cx.notify(),
+            cx.subscribe_in(
+                &i18n,
+                window,
+                move |this, i18n, _: &LocaleChanged, window, cx| {
+                    let hint = hint(i18n, cx);
+                    this.filter
+                        .update(cx, |filter, cx| filter.set_placeholder(hint, window, cx));
+                    cx.notify();
+                },
+            ),
+            cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
             }),
         ];
         let mut folded = BTreeSet::new();
@@ -208,7 +219,7 @@ impl AutomationPanelView {
 
     fn rows(&self, cx: &App) -> (Vec<Row>, usize) {
         let (controller, membership) = self.model(cx);
-        let filter = self.filter.read(cx).text().trim().to_lowercase();
+        let filter = self.filter.read(cx).value().trim().to_lowercase();
         let matches = |text: &str| filter.is_empty() || text.to_lowercase().contains(&filter);
         let mut out = Vec::new();
         for (key, title_id, in_document) in [
@@ -299,10 +310,11 @@ impl AutomationPanelView {
 
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
         let (rows, _) = self.rows(cx);
-        let macros: Vec<(String, usize)> = rows
+        let macros: Vec<(usize, (String, usize))> = rows
             .iter()
-            .filter_map(|r| match r {
-                Row::Macro { path, ordinal, .. } => Some((path.clone(), *ordinal)),
+            .enumerate()
+            .filter_map(|(row, r)| match r {
+                Row::Macro { path, ordinal, .. } => Some((row, (path.clone(), *ordinal))),
                 _ => None,
             })
             .collect();
@@ -312,13 +324,15 @@ impl AutomationPanelView {
         let at = self
             .current
             .as_ref()
-            .and_then(|c| macros.iter().position(|m| m == c));
+            .and_then(|c| macros.iter().position(|(_, m)| m == c));
         let next = match at {
             None if by > 0 => 0,
             None => macros.len() - 1,
             Some(i) => (i as isize + by).clamp(0, macros.len() as isize - 1) as usize,
         };
-        self.current = Some(macros[next].clone());
+        let (row, current) = macros[next].clone();
+        self.current = Some(current);
+        self.scroll.scroll_to_item(row);
         cx.notify();
     }
 
@@ -340,6 +354,12 @@ impl AutomationPanelView {
                     return;
                 };
                 self.run_macro(&path, ordinal, cx);
+            }
+            "f2" => {
+                let Some((path, ordinal)) = self.current.clone() else {
+                    return;
+                };
+                self.record(&path, ordinal, window, cx);
             }
             "menu" => {
                 let Some((path, ordinal)) = self.current.clone() else {
@@ -768,12 +788,30 @@ impl AutomationPanelView {
         .into_any_element()
     }
 
+    fn render_filter(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let to_list = cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            if event.keystroke.key == "down" && !event.keystroke.modifiers.modified() {
+                window.focus(&this.focus, cx);
+                cx.stop_propagation();
+            }
+        });
+        div().p(px(8.0)).capture_key_down(to_list).child(
+            TextField::new("automationFilter", &self.filter)
+                .aria_label(self.tr("automation-filter-macros", cx)),
+        )
+    }
+
+    fn clear_filter(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter
+            .update(cx, |filter, cx| filter.set_value("", window, cx));
+    }
+
     fn render_scripts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let roles = active_theme(cx).roles;
         let muted = colour_to_rgba(roles.muted());
         let (rows, script_count) = self.rows(cx);
         let mut body = div().flex().flex_col().flex_1().min_h_0();
-        body = body.child(div().p(px(8.0)).child(self.filter.clone()));
+        body = body.child(self.render_filter(cx));
         body = body.children(self.render_offer(cx));
         if script_count == 0 && rows.is_empty() {
             let load_label = self.tr("automation-load-script", cx);
@@ -919,7 +957,7 @@ impl AutomationPanelView {
 
     fn show_script(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.show_view(ManagerView::Scripts, cx);
-        self.filter.update(cx, |filter, cx| filter.clear(cx));
+        self.clear_filter(window, cx);
         self.folded.remove("autoload");
         let (rows, _) = self.rows(cx);
         let first = rows.iter().enumerate().find_map(|(index, row)| match row {
@@ -1106,13 +1144,13 @@ impl PanelRegistration for AutomationPanelRegistration {
     fn build_entry(
         &self,
         i18n: &Entity<I18nEntity>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> DockPanelEntry {
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
         let runtime = cx.global::<AutomationRuntimeHandle>().0.clone();
         let i18n = i18n.clone();
-        let entity = cx.new(|cx| AutomationPanelView::new(runtime, i18n, cx));
+        let entity = cx.new(|cx| AutomationPanelView::new(runtime, i18n, window, cx));
         DockPanelEntry::new(meta, entity)
     }
 }

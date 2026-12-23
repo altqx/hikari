@@ -11,7 +11,9 @@ use hikari_dock::{DockWorkspace, DockWorkspaceEvent};
 use hikari_settings::{
     Defaults, SettingDefinition, SettingValue, Settings, SettingsStorage, UserFolder, WindowId,
 };
-use hikari_shell::{CommandVia, SettingsChanged, SettingsHandle, on_command_use};
+use hikari_shell::{
+    CommandVia, SettingsChanged, SettingsHandle, active_shell_window, on_command_use,
+};
 use hikari_telemetry::{
     Analytics, AnalyticsConfig, BatchRequest, BatchResponse, BatchTransport, StartFacts,
     do_not_track,
@@ -304,7 +306,7 @@ pub(crate) fn follow_dock(dock: &Entity<DockWorkspace>, cx: &mut App) {
 }
 
 fn layout_name(cx: &App) -> String {
-    match crate::panels::current_saved_layout(cx) {
+    match crate::panels::current_saved_layout(active_shell_window(cx), cx) {
         Some(_) => "saved".to_owned(),
         None => crate::panels::base_preset(cx).to_ascii_lowercase(),
     }

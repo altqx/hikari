@@ -189,10 +189,13 @@ pub(super) fn publish_title(cx: &mut App) {
     };
     let title = dock_title(&file, i18n.read(cx));
     let name = pane_name(&file, i18n.read(cx));
-    if let Some(dock) = crate::panels::dock(cx) {
-        dock.update(cx, |dock, cx| {
-            dock.set_panel_title(PANEL_REFERENCE, title, cx);
-            dock.set_pane_name(PANEL_REFERENCE, name, cx);
-        });
+    for window in crate::panels::windows(cx) {
+        if let Some(dock) = crate::panels::dock(window, cx) {
+            let (title, name) = (title.clone(), name.clone());
+            dock.update(cx, |dock, cx| {
+                dock.set_panel_title(PANEL_REFERENCE, title, cx);
+                dock.set_pane_name(PANEL_REFERENCE, name, cx);
+            });
+        }
     }
 }

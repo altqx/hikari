@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use gpui::App;
@@ -7,7 +7,8 @@ use hikari_plugins_ui::{
     ManagedPluginSnapshot, PluginRuntimeGlobal, on_plugins_changed, package_file,
 };
 use hikari_shell::{
-    PluginContent, PluginContentFile, PluginDictionaryFiles, PluginTextSnippet, set_plugin_content,
+    PluginContent, PluginContentFile, PluginDictionaryFiles, PluginLayoutFile, PluginTextSnippet,
+    set_plugin_content,
 };
 
 /// Shows what the plugins that are on bring in the app's own lists, now and whenever they change.
@@ -68,6 +69,14 @@ fn content_of(plugins: &[ManagedPluginSnapshot]) -> PluginContent {
             })
         });
         content.dictionaries.extend(dictionaries);
+        let layouts = manifest.layouts.iter().map(|layout| PluginLayoutFile {
+            plugin_name: plugin.name.clone(),
+            title: layout.title.clone(),
+            folder: root.to_owned(),
+            file: PathBuf::from(&layout.path),
+            changed: package_file(root, &layout.path).and_then(|file| written_at(&file)),
+        });
+        content.layouts.extend(layouts);
         let snippets = manifest.snippets.iter().map(|snippet| PluginTextSnippet {
             plugin: plugin.id.clone(),
             plugin_name: plugin.name.clone(),
@@ -95,7 +104,8 @@ mod tests {
         "id": "org.example.pack", "name": "Pack", "version": "1.0.0", "api": 1, "authors": ["Ana"],
         "contributes": {
             "styles": [{"id": "signs", "title": "Signs", "path": "signs.sty"}],
-            "graphs": [{"id": "burst", "title": "Burst", "path": "burst.json"}]
+            "graphs": [{"id": "burst", "title": "Burst", "path": "burst.json"}],
+            "layouts": [{"id": "desk", "title": "Desk", "path": "desk.json"}]
         }
     }"#;
 
@@ -124,6 +134,8 @@ mod tests {
         let content = content_of(&plugins);
         assert_eq!(content.style_catalogues[0].file, package.join("signs.sty"));
         assert!(content.node_graphs.is_empty(), "a link leaves the package");
+        let layout = &content.layouts[0];
+        assert_eq!(layout.folder.join(&layout.file), package.join("desk.json"));
 
         let updated = fs::File::options()
             .write(true)

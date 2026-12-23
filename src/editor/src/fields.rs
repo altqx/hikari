@@ -531,11 +531,14 @@ impl InspectorSlot {
         }
     }
 
-    fn has_text_field(self) -> bool {
-        matches!(
-            self,
-            Self::Start | Self::End | Self::Duration | Self::Layer | Self::Margins
-        )
+    fn height(self, heights: InspectorHeights) -> f32 {
+        match self {
+            Self::Start | Self::End | Self::Duration | Self::Layer | Self::Margins => {
+                heights.text_field
+            }
+            Self::Actor | Self::Effect => heights.value_box,
+            Self::Style | Self::Comment => INSPECTOR_CONTROL_HEIGHT,
+        }
     }
 }
 
@@ -543,6 +546,22 @@ const SLOT_SPACING: f32 = 6.0;
 const ROW_SPACING: f32 = 6.0;
 pub const INSPECTOR_CONTROL_HEIGHT: f32 = 24.0;
 pub const INSPECTOR_CHROME_X: f32 = 16.0;
+
+/// Heights that follow the program font.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InspectorHeights {
+    pub text_field: f32,
+    pub value_box: f32,
+}
+
+impl Default for InspectorHeights {
+    fn default() -> Self {
+        Self {
+            text_field: INSPECTOR_CONTROL_HEIGHT,
+            value_box: INSPECTOR_CONTROL_HEIGHT,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SlotPlacement {
@@ -624,7 +643,7 @@ impl InspectorLayout {
     /// Lays out the inspector for `available_width` with each slot's measured minimum width.
     pub fn compute_with(
         available_width: f32,
-        text_field_height: f32,
+        heights: InspectorHeights,
         smallest: impl Fn(InspectorSlot) -> f32,
     ) -> Self {
         let wide_minimum = rows_minimum(WIDE_ROWS, &smallest);
@@ -646,11 +665,10 @@ impl InspectorLayout {
         let mut placements = Vec::with_capacity(9);
         let mut y = 0.0;
         for (row_idx, row) in rows.iter().enumerate() {
-            let row_height = if row.iter().any(|slot| slot.has_text_field()) {
-                text_field_height
-            } else {
-                INSPECTOR_CONTROL_HEIGHT
-            };
+            let row_height = row
+                .iter()
+                .map(|slot| slot.height(heights))
+                .fold(INSPECTOR_CONTROL_HEIGHT, f32::max);
             let min_sum: f32 = row.iter().map(|&s| smallest(s)).sum();
             let gaps = (row.len().saturating_sub(1) as f32) * SLOT_SPACING;
             let extra = (row_width - min_sum - gaps).max(0.0);
