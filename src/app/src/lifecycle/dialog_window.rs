@@ -11,7 +11,7 @@ use hikari_shell::controls::{
     self, Button, CheckBox, FooterRole, LinkButton, ScrollBar, footer_order,
 };
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, active_theme,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, LocaleChanged, active_theme,
     is_user_guide_key, open_dialog_window,
 };
 use hikari_theme::{Colour, IconBridge, UiFont};
@@ -131,6 +131,12 @@ pub(crate) fn is_open(id: &str, cx: &App) -> bool {
             || d.hosted
                 .get(id)
                 .is_some_and(|entry| entry.handle.is_open(cx))
+    })
+}
+
+pub(crate) fn any_open(cx: &App) -> bool {
+    cx.try_global::<OpenDialogs>().is_some_and(|d| {
+        !d.windows.is_empty() || d.hosted.values().any(|entry| entry.handle.is_open(cx))
     })
 }
 
@@ -298,6 +304,21 @@ pub(crate) fn open_dialog<V: Render + 'static>(
         if opened.await.is_err() {
             let _ = cx.update(|cx| cx.default_global::<OpenDialogs>().opening.remove(id));
         }
+    })
+    .detach();
+}
+
+pub(crate) fn retitle_with_language<V: 'static>(
+    title: impl Fn(&App) -> SharedString + 'static,
+    window: &Window,
+    cx: &mut Context<V>,
+) {
+    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    cx.subscribe_in(&i18n, window, move |_, _, _: &LocaleChanged, window, cx| {
+        window.set_window_title(&title(cx));
+        cx.notify();
     })
     .detach();
 }
@@ -565,19 +586,15 @@ pub(crate) fn scroll_list(
     end_margin: f32,
     rows: Vec<AnyElement>,
 ) -> Div {
-    container
-        .relative()
-        .child(
-            div()
-                .id(id)
-                .absolute()
-                .inset_0()
-                .overflow_y_scroll()
-                .track_scroll(scroll)
-                .py(px(end_margin))
-                .children(rows),
-        )
-        .child(div().absolute().top_0().right_0().h_full().child(bar))
+    let list = div()
+        .id(id)
+        .absolute()
+        .inset_0()
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .py(px(end_margin))
+        .children(rows);
+    controls::scroll_area(container, list, bar)
 }
 
 pub(crate) fn field_box(cx: &App) -> Div {

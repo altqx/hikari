@@ -498,6 +498,18 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: Some("options-number-of-tab-name-characters"),
     },
     CatalogueRow {
+        setting: "documents.newFormat",
+        section: "general.saving",
+        label_ftl: "options-new-documents-save-as",
+        description_ftl: Some("options-opened-file-keeps-its-format"),
+    },
+    CatalogueRow {
+        setting: "documents.alsoWriteAss",
+        section: "general.saving",
+        label_ftl: "options-also-write-an-ass-file",
+        description_ftl: Some("options-ass-is-written-beside-the-hss"),
+    },
+    CatalogueRow {
         setting: "autosave.maxFiles",
         section: "general.saving",
         label_ftl: "options-autosave-files-kept",
@@ -540,16 +552,16 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: None,
     },
     CatalogueRow {
-        setting: "editor.showAsItWas",
-        section: "lineEditor.display",
-        label_ftl: "options-show-the-line-as-it",
-        description_ftl: Some("options-above-the-text-with-what"),
-    },
-    CatalogueRow {
         setting: "editor.timesToFramesSwitch",
         section: "lineEditor.display",
         label_ftl: "options-show-video-frames-instead-of",
         description_ftl: Some("options-in-the-line-editor-and"),
+    },
+    CatalogueRow {
+        setting: "editor.showAsItWas",
+        section: "lineEditor.display",
+        label_ftl: "options-show-the-line-as-it",
+        description_ftl: Some("options-above-the-text-with-what"),
     },
     CatalogueRow {
         setting: "editor.dontGoToNextLineOnTimesEdit",
@@ -828,12 +840,6 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: None,
     },
     CatalogueRow {
-        setting: "video.zoomPercent",
-        section: "video.view",
-        label_ftl: "options-start-zoom",
-        description_ftl: None,
-    },
-    CatalogueRow {
         setting: "video.scrollAction",
         section: "video.view",
         label_ftl: "options-wheel-on-the-video",
@@ -849,6 +855,12 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         setting: "video.shiftScrollAction",
         section: "video.view",
         label_ftl: "options-shift-wheel-on-the-video",
+        description_ftl: None,
+    },
+    CatalogueRow {
+        setting: "video.zoomPercent",
+        section: "video.view",
+        label_ftl: "options-start-zoom",
         description_ftl: None,
     },
     CatalogueRow {
@@ -894,18 +906,6 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: None,
     },
     CatalogueRow {
-        setting: "video.untaggedMatrixWarning",
-        section: "video.scriptResolution",
-        label_ftl: "options-warn-when-the-video-has-00a40865",
-        description_ftl: None,
-    },
-    CatalogueRow {
-        setting: "video.hdrWarning",
-        section: "video.scriptResolution",
-        label_ftl: "options-warn-when-the-video-has-9c878c26",
-        description_ftl: None,
-    },
-    CatalogueRow {
         setting: "video.missingMatrix",
         section: "video.scriptResolution",
         label_ftl: "options-no-ycbcr-matrix-in-the",
@@ -927,6 +927,18 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         setting: "video.layoutResMismatch",
         section: "video.scriptResolution",
         label_ftl: "options-a-different-layout-resolution-from",
+        description_ftl: None,
+    },
+    CatalogueRow {
+        setting: "video.untaggedMatrixWarning",
+        section: "video.scriptResolution",
+        label_ftl: "options-warn-when-the-video-has-00a40865",
+        description_ftl: None,
+    },
+    CatalogueRow {
+        setting: "video.hdrWarning",
+        section: "video.scriptResolution",
+        label_ftl: "options-warn-when-the-video-has-9c878c26",
         description_ftl: None,
     },
     CatalogueRow {
@@ -1694,13 +1706,15 @@ pub fn search_catalogue<'a, S: AsRef<str>>(
         ..CatalogueSearchResult::default()
     };
 
-    let mut record = |setting: Option<&str>, section: &str, page: &str| {
+    let mut record = |setting: Option<&str>, section: Option<&str>, page: &str| {
         if let Some(id) = setting
             && !id.is_empty()
         {
             result.settings.insert(id.to_owned());
         }
-        *result.sections.entry(section.to_owned()).or_insert(0) += 1;
+        if let Some(section) = section {
+            *result.sections.entry(section.to_owned()).or_insert(0) += 1;
+        }
         *result.pages.entry(page.to_owned()).or_insert(0) += 1;
         result.count += 1;
     };
@@ -1744,7 +1758,7 @@ pub fn search_catalogue<'a, S: AsRef<str>>(
                     page_name.as_ref(),
                 ],
             ) {
-                record(Some(row.setting), row.section, page.id);
+                record(Some(row.setting), Some(row.section), page.id);
             }
         }
 
@@ -1770,7 +1784,20 @@ pub fn search_catalogue<'a, S: AsRef<str>>(
                 &query.words,
                 &[sec_title.as_ref(), sec_kw.as_ref(), page_name.as_ref()],
             ) {
-                record(None, section.id, page.id);
+                record(None, Some(section.id), page.id);
+            }
+        }
+
+        for page in CATALOGUE_PAGES {
+            let has_sections = CATALOGUE_SECTIONS
+                .iter()
+                .any(|section| page_id_of_section(section.id) == page.id);
+            if !has_sections
+                && !query.modified
+                && !project
+                && fields_match(&query.words, &[translate(page.name_ftl).as_ref()])
+            {
+                record(None, None, page.id);
             }
         }
     }
@@ -1802,7 +1829,7 @@ pub fn search_catalogue<'a, S: AsRef<str>>(
             ],
         ) {
             let section = format!("plugins.{}", entry.plugin);
-            record(Some(&entry.setting), &section, "plugins");
+            record(Some(&entry.setting), Some(&section), "plugins");
         }
     }
 

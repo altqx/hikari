@@ -6,26 +6,30 @@ use std::rc::Rc;
 use gpui::{
     AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, EventEmitter,
     FocusHandle, Focusable, Global, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    SharedString, Styled as _, Subscription, Window, div, px, size,
+    SharedString, Styled as _, Subscription, Task, Window, div, px, size,
 };
+use gpui_component::input::InputState;
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
 use hikari_settings::{
     CATALOGUE_PAGES, CATALOGUE_ROWS, CatalogueSearchResult, PluginCatalogueRow, SetError,
-    SettingLink, SettingValue, WindowId, apply_notice_ftl, catalogue_description, catalogue_label,
-    catalogue_page_of, catalogue_projectable, catalogue_section_of, find_setting, ids,
-    options_page_of_id, parse_setting_link, search_catalogue,
+    SettingLink, SettingValue, WindowId, catalogue_description, catalogue_label,
+    catalogue_projectable, ids, options_page_of_id, parse_setting_link, search_catalogue,
 };
+use hikari_shell::keymap_data::HotkeyFilterMode;
 use hikari_shell::{
     AppLinkRouter, CommandDescriptor, CommandRegistry, HotkeyWindow, I18nEntity, KeymapHandle,
-    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, SettingsChanged, SettingsEntity,
-    SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistry, SettingsPageState,
-    SettingsTab,
+    LocaleDirectionExt as _, MessageHost, PanelDescriptor, PanelRegistration, SettingsChanged,
+    SettingsEntity, SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistry,
+    SettingsPageState, SettingsTab,
 };
 use serde_json::json;
 
 use crate::catalogue_text;
+use crate::column::{Anchor, ColumnScroll};
+use crate::landing::{Flash, RowFocus};
+use crate::legacy_section::LegacySettings;
 use crate::project_ai_keys::ProjectKeysPage;
 use crate::renderers::subtitle_renderers;
 use crate::shortcuts_page::ShortcutsPageView;
@@ -80,8 +84,6 @@ pub struct VisibleSettingRow {
     pub value: SettingValue,
     pub is_modified: bool,
     pub projectable: bool,
-    pub next_open_notice: bool,
-    pub apply_notice_ftl: Option<&'static str>,
 }
 
 fn is_known_settings_page(page_id: &str, cx: &App) -> bool {
@@ -96,24 +98,44 @@ fn is_known_settings_page(page_id: &str, cx: &App) -> bool {
 /// Interactive Settings panel with `#1658` fixed-geometry sidebar, search, Yours/Project scope,
 /// external `SettingsPageRegistration` hosting, and `#1698` live `SettingsEntity` bindings.
 pub struct SettingsPanelView {
-    focus_handle: FocusHandle,
+    pub(crate) focus_handle: FocusHandle,
+    pub(crate) tree_scroll: ScrollHandle,
+    pub(crate) tree_node_in_view: Option<usize>,
     pub(crate) settings: Entity<SettingsEntity>,
     pub(crate) i18n: Entity<I18nEntity>,
     pub(crate) page_state: Entity<SettingsPageState>,
     pub(crate) shell_window: WindowId,
     external_views: HashMap<SettingsPageId, AnyView>,
+    pub(crate) section_views: HashMap<String, AnyView>,
     pub(crate) active_page: String,
     pub(crate) active_section: Option<String>,
-    expanded_pages: BTreeSet<String>,
+    pub(crate) expanded_pages: BTreeSet<String>,
     pub(crate) hovered_row: Option<String>,
     pub(crate) inputs: HashMap<String, crate::qt_page::RowInput>,
     pub(crate) input_subscriptions: Vec<Subscription>,
-    pub(crate) content_scroll: ScrollHandle,
+    pub(crate) appearance: Option<crate::appearance_page::AppearanceViews>,
+    pub(crate) discord: Option<crate::discord_page::DiscordViews>,
+    pub(crate) style_choices: Option<crate::own_rows::StyleChoices>,
+    pub(crate) output_devices: crate::output_devices::OutputDevices,
+    pub(crate) messages: Entity<MessageHost>,
+    pub(crate) column: ColumnScroll,
+    pub(crate) row_focus: HashMap<String, RowFocus>,
+    pub(crate) open_row_menu: Option<String>,
+    pub(crate) flash: Option<Flash>,
+    pub(crate) search_text_due: Option<String>,
+    pub(crate) search_announcement: Option<Task<()>>,
+    pub(crate) text_save: Option<Task<()>>,
+    pub(crate) search_field: Option<Entity<InputState>>,
+    pub(crate) landing_note: Option<SharedString>,
     pub(crate) project_keys: Option<ProjectKeysPage>,
+    pub(crate) legacy: Option<LegacySettings>,
     search_query: String,
     search_result: Option<CatalogueSearchResult>,
     plugin_rows: Vec<PluginCatalogueRow>,
     shortcuts_page: Option<Entity<ShortcutsPageView>>,
+    shortcuts_shown: Option<HotkeyFilterMode>,
+    /// The settings that differ from their default, as of this frame.
+    pub(crate) modified: BTreeSet<&'static str>,
     last_row_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     last_label_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     _subscriptions: Vec<Subscription>,
@@ -141,7 +163,7 @@ impl SettingsPanelView {
             focus_setting: None,
         });
 
-        let mut subscriptions = Vec::new();
+        let mut subscriptions = vec![Self::follow_output_devices(cx)];
         subscriptions.push(
             cx.subscribe(&settings, |this, _, _event: &SettingsChanged, cx| {
                 if !this.search_query.is_empty() {
@@ -176,33 +198,54 @@ impl SettingsPanelView {
             "general".to_owned()
         };
 
+        let messages = cx.new(|cx| MessageHost::new(i18n.clone(), cx));
         let mut expanded_pages = BTreeSet::new();
         expanded_pages.insert(initial_page.clone());
 
         let mut view = Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_stop(true),
+            tree_scroll: ScrollHandle::new(),
+            tree_node_in_view: None,
             settings,
             i18n,
             page_state,
             shell_window: hikari_shell::active_settings_window(cx),
             external_views: HashMap::new(),
+            section_views: HashMap::new(),
             active_page: initial_page,
             active_section: None,
             expanded_pages,
             hovered_row: None,
             inputs: HashMap::new(),
             input_subscriptions: Vec::new(),
-            content_scroll: ScrollHandle::new(),
+            appearance: None,
+            discord: None,
+            style_choices: None,
+            output_devices: crate::output_devices::OutputDevices::default(),
+            messages,
+            column: ColumnScroll::default(),
+            row_focus: HashMap::new(),
+            open_row_menu: None,
+            flash: None,
+            search_text_due: None,
+            search_announcement: None,
+            text_save: None,
+            search_field: None,
+            landing_note: None,
             project_keys: None,
+            legacy: None,
             search_query: String::new(),
             search_result: None,
             plugin_rows: Vec::new(),
             shortcuts_page: None,
+            shortcuts_shown: None,
+            modified: BTreeSet::new(),
             last_row_bounds: Rc::new(RefCell::new(HashMap::new())),
             last_label_bounds: Rc::new(RefCell::new(HashMap::new())),
             _subscriptions: subscriptions,
         };
 
+        view.sync_project_scope(cx);
         let pending = cx
             .try_global::<SettingsLinkTarget>()
             .and_then(|target| target.pending.clone());
@@ -212,7 +255,9 @@ impl SettingsPanelView {
                 cx.update_global::<SettingsLinkTarget, _>(|target, _| target.pending = None);
             }
         }
-        view.sync_project_scope(cx);
+        if view.column.wanted_row().is_none() {
+            view.column.go_to(Anchor::Page(view.active_page.clone()));
+        }
         view
     }
 
@@ -267,6 +312,10 @@ impl SettingsPanelView {
         self.search_result.as_ref()
     }
 
+    pub(crate) fn plugin_rows(&self) -> &[PluginCatalogueRow] {
+        &self.plugin_rows
+    }
+
     pub fn set_plugin_rows(&mut self, rows: Vec<PluginCatalogueRow>, cx: &mut Context<Self>) {
         self.plugin_rows = rows;
         if !self.search_query.is_empty() {
@@ -300,8 +349,9 @@ impl SettingsPanelView {
             })
         {
             self.active_page = first_page;
-            self.active_section = None;
         }
+        self.column.go_to(Anchor::Page(self.active_page.clone()));
+        self.active_section = None;
         cx.notify();
     }
 
@@ -317,6 +367,7 @@ impl SettingsPanelView {
         } else {
             self.recompute_search(&query, cx);
         }
+        self.announce_search_result(cx);
         cx.notify();
     }
 
@@ -330,7 +381,7 @@ impl SettingsPanelView {
             state.focus_setting = None;
             cx.notify();
         });
-        self.scroll_to_active_section(cx);
+        self.column.go_to(Anchor::Page(page_id.to_owned()));
         cx.notify();
     }
 
@@ -347,11 +398,17 @@ impl SettingsPanelView {
             state.focus_setting = None;
             cx.notify();
         });
-        self.scroll_to_active_section(cx);
+        let external = self.tab(cx) == SettingsTab::Yours
+            && self.external_page_of_section(section_id, cx).is_some();
+        self.column.go_to(if external {
+            Anchor::Page(page_id)
+        } else {
+            Anchor::Section(section_id.to_owned())
+        });
         cx.notify();
     }
 
-    fn persist_active_page(&self, page_id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn persist_active_page(&self, page_id: &str, cx: &mut Context<Self>) {
         if !is_known_settings_page(page_id, cx) {
             return;
         }
@@ -382,44 +439,6 @@ impl SettingsPanelView {
             self.hovered_row = row_id;
             cx.notify();
         }
-    }
-
-    /// Navigates to the scope, page, section, and setting named by a parsed `hikarisub://settings` link.
-    pub fn open_link(&mut self, link: &SettingLink, cx: &mut Context<Self>) {
-        let target_tab = if link.project {
-            SettingsTab::Project
-        } else {
-            SettingsTab::Yours
-        };
-        self.set_tab(target_tab, cx);
-        if link.setting.is_empty() {
-            return;
-        }
-
-        let section = catalogue_section_of(&link.setting);
-        let page = catalogue_page_of(&link.setting);
-        if !page.is_empty() {
-            self.active_page = page.to_owned();
-            self.active_section = if section.is_empty() {
-                None
-            } else {
-                Some(section.to_owned())
-            };
-            self.expanded_pages.insert(page.to_owned());
-        } else if let Some((ext_page, ext_sec)) = self.find_external_setting(&link.setting, cx) {
-            self.active_page = ext_page.clone();
-            self.active_section = Some(ext_sec.clone());
-            self.expanded_pages.insert(ext_page);
-        }
-
-        let focus_section = self.active_section.clone();
-        let focus_setting = Some(link.setting.clone());
-        self.page_state.update(cx, |state, cx| {
-            state.focus_section = focus_section;
-            state.focus_setting = focus_setting;
-            cx.notify();
-        });
-        cx.notify();
     }
 
     pub fn set_setting(
@@ -553,14 +572,24 @@ impl SettingsPanelView {
 
     /// Built-in setting rows of `page_id` shown for the current scope and search.
     pub fn visible_rows_for_page(&self, page_id: &str, cx: &App) -> Vec<VisibleSettingRow> {
+        self.rows_of_page(page_id, &self.modified_now(cx), cx)
+    }
+
+    pub(crate) fn modified_now(&self, cx: &App) -> BTreeSet<&'static str> {
+        let changed = self.settings.read(cx).modified_setting_ids(WindowId::YOURS);
+        changed.into_iter().collect()
+    }
+
+    pub(crate) fn rows_of_page(
+        &self,
+        page_id: &str,
+        modified: &BTreeSet<&'static str>,
+        cx: &App,
+    ) -> Vec<VisibleSettingRow> {
         let tab = self.page_state.read(cx).tab;
         let i18n = self.i18n.read(cx);
         let tr = |id: &'static str| catalogue_text(i18n.runtime(), id);
         let settings = self.settings.read(cx);
-        let modified: BTreeSet<&'static str> = settings
-            .modified_setting_ids(WindowId::YOURS)
-            .into_iter()
-            .collect();
 
         let mut rows = Vec::new();
         for row in CATALOGUE_ROWS {
@@ -576,10 +605,11 @@ impl SettingsPanelView {
             {
                 continue;
             }
-            if row.setting == ids::VIDEO_SUBTITLE_PROVIDER && subtitle_renderers(cx).len() < 2 {
+            if !self.row_offered(row.setting)
+                || (row.setting == ids::VIDEO_SUBTITLE_PROVIDER && subtitle_renderers(cx).len() < 2)
+            {
                 continue;
             }
-            let notice = apply_notice_ftl(row.setting);
             rows.push(VisibleSettingRow {
                 id: row.setting.to_owned(),
                 section: row.section.to_owned(),
@@ -588,16 +618,20 @@ impl SettingsPanelView {
                 value: settings.value(row.setting, WindowId::YOURS),
                 is_modified: modified.contains(row.setting),
                 projectable: proj,
-                next_open_notice: notice.is_some(),
-                apply_notice_ftl: notice,
             });
         }
 
         rows
     }
 
-    /// Opens the file the current page's settings live in with the system's handler.
-    pub fn open_settings_file(&self, cx: &mut Context<Self>) {
+    /// Opens the file the shown tab writes, or the one `setting` comes from.
+    pub fn open_settings_file(&self, setting: Option<&str>, cx: &mut Context<Self>) {
+        if self.tab(cx) == SettingsTab::Project {
+            if let Some(file) = self.project_settings_file(setting, cx) {
+                cx.open_with_system(&file);
+            }
+            return;
+        }
         let which = if self.active_page == "hotkeys" {
             hikari_settings::SettingsFile::Hotkeys
         } else {
@@ -625,12 +659,24 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> Entity<ShortcutsPageView> {
         let i18n = self.i18n.clone();
-        self.shortcuts_page
+        let page = self
+            .shortcuts_page
             .get_or_insert_with(|| cx.new(|cx| ShortcutsPageView::new(i18n, window, cx)))
-            .clone()
+            .clone();
+        if let Some(mode) = self.shortcuts_shown.take() {
+            page.update(cx, |page, cx| page.set_filter(mode, cx));
+        }
+        page
     }
 
-    fn external_page_metas(&self, cx: &App) -> Vec<SettingsPageMeta> {
+    /// Opens the Shortcuts page with only the shortcuts of `mode` listed.
+    pub fn show_shortcuts(&mut self, mode: HotkeyFilterMode, cx: &mut Context<Self>) {
+        self.set_tab(SettingsTab::Yours, cx);
+        self.shortcuts_shown = Some(mode);
+        self.select_page("hotkeys", cx);
+    }
+
+    pub(crate) fn external_page_metas(&self, cx: &App) -> Vec<SettingsPageMeta> {
         cx.try_global::<SettingsPageRegistry>()
             .map(|reg| reg.list_live(cx))
             .unwrap_or_default()
@@ -643,7 +689,11 @@ impl SettingsPanelView {
             .map(|page| page.id.as_str().to_owned())
     }
 
-    fn find_external_setting(&self, setting_id: &str, cx: &App) -> Option<(String, String)> {
+    pub(crate) fn find_external_setting(
+        &self,
+        setting_id: &str,
+        cx: &App,
+    ) -> Option<(String, String)> {
         for page in self.external_page_metas(cx) {
             for sec in page.sections {
                 if sec.setting_ids.iter().any(|id| id.as_ref() == setting_id) {
@@ -671,7 +721,16 @@ impl SettingsPanelView {
                 if project && !ext.supports_project_tab {
                     continue;
                 }
+                let page_id = ext.id.as_str();
                 let page_title = i18n.runtime().get(ext.title_ftl.as_ref()).to_lowercase();
+                if ext.sections.is_empty()
+                    && !res.modified
+                    && !res.pages.contains_key(page_id)
+                    && lower_words.iter().all(|word| page_title.contains(word))
+                {
+                    res.pages.insert(page_id.to_owned(), 1);
+                    res.count += 1;
+                }
                 for sec in &ext.sections {
                     if project && !sec.project {
                         continue;
@@ -682,31 +741,52 @@ impl SettingsPanelView {
                         .as_ref()
                         .map(|k| i18n.runtime().get(k.as_ref()).to_lowercase())
                         .unwrap_or_default();
+                    let matches = |setting: &str| {
+                        lower_words.iter().all(|w| {
+                            setting.contains(w)
+                                || sec_title.contains(w)
+                                || sec_kw.contains(w)
+                                || page_title.contains(w)
+                        })
+                    };
+                    let mut hits = 0;
+                    let mut new_hits = 0;
                     for sid in &sec.setting_ids {
                         if res.settings.contains(sid.as_ref()) {
+                            hits += 1;
                             continue;
                         }
                         if res.modified && !changed.iter().any(|c| *c == sid.as_ref()) {
                             continue;
                         }
-                        let sid_lower = sid.to_lowercase();
-                        let matched = lower_words.iter().all(|w| {
-                            sid_lower.contains(w)
-                                || sec_title.contains(w)
-                                || sec_kw.contains(w)
-                                || page_title.contains(w)
-                        });
-                        if matched {
+                        if matches(&sid.to_lowercase()) {
                             res.settings.insert(sid.as_ref().to_owned());
-                            *res.sections.entry(sec.id.as_ref().to_owned()).or_insert(0) += 1;
-                            *res.pages.entry(ext.id.as_str().to_owned()).or_insert(0) += 1;
-                            res.count += 1;
+                            hits += 1;
+                            new_hits += 1;
                         }
+                    }
+                    if sec.setting_ids.is_empty() && !res.modified && matches("") {
+                        hits = 1;
+                        new_hits = usize::from(!res.pages.contains_key(page_id));
+                    }
+                    if hits > 0 {
+                        res.sections.insert(sec.id.as_ref().to_owned(), hits);
+                    }
+                    if new_hits > 0 {
+                        *res.pages.entry(page_id.to_owned()).or_insert(0) += new_hits;
+                        res.count += new_hits;
                     }
                 }
             }
         }
         self.search_result = Some(res);
+    }
+
+    pub(crate) fn has_external_view(&self, page_id: &SettingsPageId, cx: &App) -> bool {
+        self.external_views.contains_key(page_id)
+            || cx
+                .try_global::<SettingsPageRegistry>()
+                .is_some_and(|registry| registry.contains(page_id))
     }
 
     pub(crate) fn ensure_external_view(
@@ -753,12 +833,15 @@ impl Panel for SettingsPanelView {
 impl Render for SettingsPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dir = self.i18n.read(cx).direction();
+        self.follow_scroll(cx);
         div()
             .flex()
             .flex_row_for(dir)
+            .text_align_for(dir)
             .size_full()
             .child(self.render_qt_sidebar(window, cx))
-            .child(self.render_qt_content(window, cx))
+            .child(self.render_column(window, cx))
+            .child(self.question_box(cx))
     }
 }
 
@@ -800,7 +883,9 @@ pub fn register_settings_ui(cx: &mut App) -> Subscription {
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
         hikari_shell::install_settings_file_sync(settings, cx);
     }
-    crate::file_notices::post_settings_file_problems(cx);
+    crate::open_notices::note_removed_rules(cx);
+    crate::file_notices::report_settings_files(cx);
+    crate::output_devices::watch_output_devices(cx);
 
     if cx.has_global::<AppLinkRouter>() {
         cx.update_global::<AppLinkRouter, _>(|router, _| {
@@ -808,12 +893,6 @@ pub fn register_settings_ui(cx: &mut App) -> Subscription {
                 let Some(link) = parse_setting_link(&parsed.raw) else {
                     return false;
                 };
-                if !link.setting.is_empty()
-                    && find_setting(&link.setting).is_none()
-                    && !link.setting.starts_with("plugin.")
-                {
-                    return false;
-                }
                 crate::dialog::open_settings_dialog(Some(link), cx);
                 true
             });

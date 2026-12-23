@@ -330,7 +330,7 @@ pub struct FontDiagnostic {
 pub trait SubtitleRenderer: Send + 'static {
     fn configure(&mut self, cfg: &SubtitleRenderConfig) -> Result<(), ServiceError>;
 
-    fn add_memory_font(&mut self, name: &str, bytes: &[u8]);
+    fn add_memory_font(&mut self, name: &str, bytes: &Arc<[u8]>);
 
     fn clear_memory_fonts(&mut self);
 
@@ -377,7 +377,7 @@ impl SubtitleRenderer for NoopSubtitleRenderer {
         Ok(())
     }
 
-    fn add_memory_font(&mut self, _name: &str, _bytes: &[u8]) {}
+    fn add_memory_font(&mut self, _name: &str, _bytes: &Arc<[u8]>) {}
 
     fn clear_memory_fonts(&mut self) {}
 
@@ -640,6 +640,7 @@ pub enum MemoryFontSource {
     ExternalDirectory,
     DocumentAttachment,
     MkvAttachment,
+    ProjectFolder,
 }
 
 /// Immutable, SHA-256-deduplicated font payload shared between B7, B3 (`SubtitleRenderer`), and B9.

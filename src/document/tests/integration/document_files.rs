@@ -4,12 +4,12 @@ use std::rc::Rc;
 
 use hikari_ass::lyrics_import::{LyricsProblem, LyricsProblemKind};
 use hikari_document::document_files::{
-    DeferredSave, DocumentFiles, FileReadPort, HIKARI_LAYOUT_KEY, NewFileStyles, OpenError,
-    ProjectGarbageEdit, ReadError, aegisub_decimal, aspect_garbage, select_saved_active_line,
+    DeferredSave, DocumentFiles, FileReadPort, NewFileStyles, OpenError, ProjectGarbageEdit,
+    ReadError, aegisub_decimal, aspect_garbage, select_saved_active_line,
 };
 use hikari_document::{
-    ACTIVE_LINE_KEY, DestinationKey, DocumentId, DocumentSession, FilePort, PermitId, SaveRefusal,
-    Selection, SubtitleFormat, WriteOutcome,
+    ACTIVE_LINE_KEY, DestinationKey, DocumentId, DocumentSession, FilePort, LAYOUT_KEY, PermitId,
+    SaveRefusal, Selection, SubtitleFormat, WriteOutcome,
 };
 use hikari_subtitle::{LineId, decode_style, decode_styles};
 
@@ -536,7 +536,7 @@ fn save_writes_the_layout_into_the_hikari_section() {
             .session(doc)
             .unwrap()
             .document()
-            .hikari_property(HIKARI_LAYOUT_KEY)
+            .hikari_property(LAYOUT_KEY)
             .is_none()
     );
 
@@ -553,7 +553,7 @@ fn save_writes_the_layout_into_the_hikari_section() {
             .session(doc)
             .unwrap()
             .document()
-            .hikari_property(HIKARI_LAYOUT_KEY),
+            .hikari_property(LAYOUT_KEY),
         Some(b"QUJD".as_slice())
     );
     assert_eq!(fx.service.session(doc).unwrap().history_size(), steps);
@@ -584,7 +584,7 @@ fn save_writes_the_layout_into_the_hikari_section() {
             .session(reopened)
             .unwrap()
             .document()
-            .hikari_property(HIKARI_LAYOUT_KEY),
+            .hikari_property(LAYOUT_KEY),
         Some(b"TEFTVA==".as_slice())
     );
 }

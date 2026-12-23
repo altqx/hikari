@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use super::tap::{TapPalette, render_keycap};
 use super::tap_menu::SPEEDS;
-use super::{AudioMenu, AudioPanelPlayer, AudioPanelView, SCROLLBAR_THICKNESS, active_audio_panel};
+use super::{AudioMenu, AudioPanelView, SCROLLBAR_THICKNESS, active_audio_panel};
 use crate::buttons;
 
 const CMD_LINK: &str = "audio.link_sliders";
@@ -353,7 +353,7 @@ impl Render for LevelMenuRow {
     }
 }
 
-fn measured(face: impl IntoElement, bounds: Rc<Cell<Option<Bounds<Pixels>>>>) -> Div {
+pub(super) fn measured(face: impl IntoElement, bounds: Rc<Cell<Option<Bounds<Pixels>>>>) -> Div {
     div()
         .flex_shrink_0()
         .on_children_prepainted(move |children, _, _| bounds.set(children.first().copied()))
@@ -693,7 +693,7 @@ impl AudioPanelView {
         cx.notify();
     }
 
-    fn set_volume(&mut self, value: i32, cx: &mut Context<Self>) {
+    pub(super) fn set_volume(&mut self, value: i32, cx: &mut Context<Self>) {
         self.audio_settings.volume = value;
         self.store_level(ids::AUDIO_VOLUME, value, cx);
         if self.audio_settings.link {
@@ -703,7 +703,7 @@ impl AudioPanelView {
         cx.notify();
     }
 
-    fn set_linked(&mut self, linked: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_linked(&mut self, linked: bool, cx: &mut Context<Self>) {
         self.audio_settings.link = linked;
         if linked {
             let volume = self.audio_settings.vertical_zoom.clamp(1, 100);
@@ -717,8 +717,8 @@ impl AudioPanelView {
 
     pub(super) fn push_volume(&mut self, cx: &App) {
         self.playback_volume = self.audio_settings.playback_volume();
-        if let Some(player) = cx.try_global::<AudioPanelPlayer>() {
-            player.0.set_volume(self.playback_volume);
+        if let Some(player) = self.player(cx) {
+            player.set_volume(self.playback_volume);
         }
     }
 

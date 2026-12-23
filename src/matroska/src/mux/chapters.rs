@@ -233,7 +233,8 @@ fn bad_text(e: impl std::fmt::Display) -> MuxError {
 }
 
 /// Writes the chapter file `mkvmerge --chapters` takes. An MKVToolNix before
-/// [`EDITION_NAMES_MIN_VERSION`] refuses a file with edition names, so those are left out for it.
+/// [`EDITION_NAMES_MIN_VERSION`] refuses a file with edition names, so those are left out for it. Every
+/// version refuses an edition without chapters, so that is left out too.
 pub fn write_chapters_xml(
     chapters: &ChapterSet,
     version: MkvToolNixVersion,
@@ -248,7 +249,8 @@ pub fn write_chapters_xml(
         .write_event(Event::Start(BytesStart::new("Chapters")))
         .map_err(err)?;
 
-    for ed in &chapters.editions {
+    let with_chapters = chapters.editions.iter().filter(|ed| !ed.atoms.is_empty());
+    for ed in with_chapters {
         writer
             .write_event(Event::Start(BytesStart::new("EditionEntry")))
             .map_err(err)?;

@@ -15,10 +15,7 @@ pub mod stage;
 pub mod transport;
 pub mod view;
 
-pub use commands::{
-    ActiveVideoPanelHandle, active_video_panel, register_video_commands, set_active_video_panel,
-    video_loaded, video_panel_in,
-};
+pub use commands::{active_video_panel, register_video_commands, video_loaded, video_panel_in};
 pub use context_menu::{
     RecentMenuFile, VideoContextMenuInputs, VideoContextMenuItem, VideoContextMenuModel,
     VideoFilterEntry, build_video_context_menu,
@@ -39,7 +36,9 @@ pub use hikari_video::properties::{
     apply_video_open_auto_actions, evaluate_video_open_checks, resolutions_same_shape,
 };
 pub use hud::{TransportIconDescriptor, build_transport_icons, format_video_timecode};
-pub use snapshot::{SnapshotPixels, VideoSnapshot, VideoSnapshotMode};
+pub use snapshot::{
+    SnapshotPicture, SnapshotPixels, UnsavedSnapshot, VideoSnapshot, VideoSnapshotMode,
+};
 pub use source::{
     DummyVideoFrameSource, SUBTITLE_SURFACE_ID, VIDEO_SURFACE_ID, VideoFrameSource,
     VideoFrameSourceHandle, VideoMatrixChoice, VideoSourceMeta, install_video_frame_source,

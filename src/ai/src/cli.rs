@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -16,12 +16,17 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wait_timeout::ChildExt;
 
 pub const VERSION_TIMEOUT_MS: u64 = 10_000;
+/// `claude update` prints nothing while it downloads about 300 MB, and killing it then leaves a
+/// broken program.
+pub const UPDATE_TIMEOUT_MS: u64 = 30 * 60 * 1000;
 pub const LATEST_TIMEOUT_MS: u64 = 15_000;
 pub const SHIM_RESOLVE_TIMEOUT_MS: u32 = 3_000;
 pub const LATEST_MAX_AGE_SECS: i64 = 24 * 60 * 60;
 pub const LATEST_MAX_ANSWER_BYTES: usize = 1 << 20;
 pub const UPDATE_DEFAULT_TIMEOUT_MS: u64 = 30 * 60 * 1000;
 const OUTPUT_TAIL_BYTES: usize = 4096;
+#[cfg(unix)]
+const KILL_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AgentInstallMethod {
@@ -753,13 +758,21 @@ pub fn agent_version(path: &str, timeout_ms: u64) -> String {
     version_in(&String::from_utf8_lossy(&bytes))
 }
 
-pub fn probe_agent_cli(agent: &str, dirs: &[&str]) -> (Option<AgentCli>, String) {
+/// Finds `agent` and asks it for its version, unless `refused` says its program may not run.
+pub fn probe_agent_cli(
+    agent: &str,
+    dirs: &[&str],
+    refused: impl FnOnce(&str) -> bool,
+) -> (Option<AgentCli>, String) {
     let results = scan_agents(dirs, &[agent], SHIM_RESOLVE_TIMEOUT_MS);
     let Some(entry) = results.into_iter().next() else {
         return (None, String::new());
     };
     if entry.path.is_empty() {
         return (None, entry.unresolved_shim);
+    }
+    if refused(&entry.path) {
+        return (None, String::new());
     }
     let real = if entry.real_path.is_empty() {
         canonical_path(&entry.path)
@@ -1047,13 +1060,27 @@ fn tail_append(buf: &mut Vec<u8>, chunk: &[u8]) {
     }
 }
 
+/// Ends an update. A package manager that is asked to stop first puts the old version back.
+fn end_update(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        use rustix::process::{Pid, Signal, kill_process};
+        let asked = kill_process(Pid::from_child(child), Signal::TERM);
+        if asked.is_ok() && matches!(child.wait_timeout(KILL_GRACE), Ok(Some(_))) {
+            return;
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 pub fn start_agent_update(
     install: AgentInstall,
     cli_path: String,
     before: String,
     timeout_ms: u64,
+    cancel: Arc<AtomicBool>,
 ) -> AgentUpdateHandle {
-    let cancel = Arc::new(AtomicBool::new(false));
     let running = Arc::new(AtomicBool::new(true));
     let cancel_worker = Arc::clone(&cancel);
     let running_worker = Arc::clone(&running);
@@ -1115,8 +1142,7 @@ pub fn start_agent_update(
         let exit_status = loop {
             if cancel_worker.load(AtomicOrdering::Acquire) {
                 cancelled = true;
-                let _ = child.kill();
-                let _ = child.wait();
+                end_update(&mut child);
                 break None;
             }
             match child.try_wait() {
@@ -1124,8 +1150,7 @@ pub fn start_agent_update(
                 Ok(None) => {
                     if Instant::now() >= deadline {
                         timed_out = true;
-                        let _ = child.kill();
-                        let _ = child.wait();
+                        end_update(&mut child);
                         break None;
                     }
                     thread::sleep(Duration::from_millis(10));
@@ -1216,6 +1241,31 @@ mod tests {
             windows,
             find_tool: Some(Box::new(|name, _| format!("/tools/{name}"))),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cancelled_update_may_put_the_old_version_back() {
+        let dir = TempDir::new("cancel");
+        let (updating, restored) = (dir.0.join("updating"), dir.0.join("restored"));
+        let made = Command::new("mkfifo").arg(&updating).status().unwrap();
+        assert!(made.success());
+        let script =
+            "trap 'touch \"$2\"; exit 1' TERM; echo > \"$1\"; while :; do sleep 0.05; done";
+        let arguments = ["-c", script, "sh"].map(str::to_owned).into_iter();
+        let files = [&updating, &restored].map(|file| file.to_string_lossy().into_owned());
+        let install = AgentInstall {
+            program: "/bin/sh".to_owned(),
+            arguments: arguments.chain(files).collect(),
+            ..AgentInstall::default()
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&cancel);
+        let update = start_agent_update(install, String::new(), String::new(), 60_000, stop);
+        fs::read(&updating).unwrap();
+        cancel.store(true, AtomicOrdering::Release);
+        assert_eq!(update.wait().outcome, AgentUpdateOutcome::Cancelled);
+        assert!(restored.exists());
     }
 
     #[test]

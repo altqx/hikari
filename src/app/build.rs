@@ -14,6 +14,7 @@ const ICON_FILES: &[&str] = &[
     "HikariSub_srt.ico",
     "HikariSub_sub.ico",
     "HikariSub_txt.ico",
+    "HikariSub_hss.ico",
 ];
 
 fn rc_path(path: &Path) -> String {
@@ -42,6 +43,7 @@ IDI_FILETYPE_SSA ICON "{dir}/HikariSub_ssa.ico"
 IDI_FILETYPE_SRT ICON "{dir}/HikariSub_srt.ico"
 IDI_FILETYPE_SUB ICON "{dir}/HikariSub_sub.ico"
 IDI_FILETYPE_TXT ICON "{dir}/HikariSub_txt.ico"
+IDI_FILETYPE_HSS ICON "{dir}/HikariSub_hss.ico"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION     {major},{minor},{patch},0

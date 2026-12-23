@@ -6,8 +6,8 @@ use hikari_document::{
     Command, DocumentSession, DraftProblem, LineId, Selection, SubtitleDocument,
 };
 use hikari_editor_core::{
-    EditorProblem, EditorTextRole, LineEditorState, MarginSlot, TYPING_BURST_GAP_MS, TagButtonType,
-    TagColour, TimeFieldRole, to_utf8, to_utf16,
+    EditorProblem, EditorTextRole, LineEditorState, MapRefusal, MarginSlot, TYPING_BURST_GAP_MS,
+    TagButtonType, TagColour, TimeFieldRole, to_utf8, to_utf16,
 };
 use hikari_subtitle::LineVisibility;
 
@@ -72,21 +72,14 @@ fn typing_burst_folds_commits_within_one_second() {
     editor.reload_from_session(&session);
     let steps_before = session.history_size();
 
-    let t0 = Instant::now();
-    assert!(editor.text_edited(&mut session, "a", 1));
-    assert!(editor.commit_typing(&mut session, t0));
-    assert_eq!(session.history_size(), steps_before + 1);
-
-    assert!(editor.text_edited(&mut session, "ab", 2));
-    assert!(editor.commit_typing(&mut session, t0 + Duration::from_millis(200)));
-    assert_eq!(session.history_size(), steps_before + 1);
-
-    assert!(editor.text_edited(&mut session, "abc", 3));
-    assert!(editor.commit_typing(
-        &mut session,
-        t0 + Duration::from_millis(TYPING_BURST_GAP_MS + 500)
-    ));
-    assert_eq!(session.history_size(), steps_before + 2);
+    let start = Instant::now();
+    let gap = TYPING_BURST_GAP_MS;
+    for (text, typed_ms, steps) in [("a", 0, 1), ("ab", gap, 1), ("abc", 2 * gap + 1, 2)] {
+        editor.note_typed(start + Duration::from_millis(typed_ms));
+        assert!(editor.text_edited(&mut session, text, text.len()));
+        assert!(editor.commit_typing(&mut session));
+        assert_eq!(session.history_size(), steps_before + steps, "{text}");
+    }
 }
 
 #[test]
@@ -103,6 +96,14 @@ fn hidden_tags_mode_preserves_overrides_during_edits() {
         "{\\i1}hello{\\i0} there"
     );
     assert_eq!(editor.text(), "hello there");
+
+    assert!(!editor.text_edited(&mut session, "hello {there", 7));
+    assert_eq!(editor.text(), "hello there");
+    assert_eq!(editor.attempted(), "hello {there");
+    assert_eq!(
+        editor.problem(),
+        EditorProblem::ProtectedSpanEdit(MapRefusal::AssSyntax)
+    );
 }
 
 #[test]

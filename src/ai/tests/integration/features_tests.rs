@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 
-use hikari_ai::broker::acp_agent;
+use crate::mcp_clients_tests::start_mcp_server;
+use hikari_ai::broker::{AGENT_START, AgentSpec, custom_acp_agent};
 use hikari_ai::cli::find_agent_cli;
 use hikari_ai::features::{AcpAgent, AiFeaturePorts, AiFeatures, AiMcp, AiSettingsStore};
+use hikari_ai::mcp_clients::McpServerEntry;
 use hikari_ai::mcp_server::{McpBridgeClient, read_mcp_endpoint};
 use hikari_ai::providers::{
     Config, ConfigStore, KeyError, KeyStore, ModelRef, Preset, Role, preset_provider,
@@ -16,7 +18,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 
@@ -219,31 +223,91 @@ fn acp_agents_found_and_users_own_added_again_when_list_changes() {
         "my-acp" => Some(PathBuf::from("/usr/local/bin/my-acp")),
         _ => None,
     }));
-    ports.acp_spec = Some(Arc::new(|agent, _lease| {
-        Some(acp_agent(
+    let folder = dir.join("agent");
+    ports.acp_spec = Some(Arc::new(move |agent, _lease| {
+        Some(custom_acp_agent(
             &agent.program,
-            PathBuf::from("/tmp/acp-state"),
-            PathBuf::from("/tmp/acp-work"),
+            Vec::new(),
+            &folder,
             "hikarisub",
-            false,
         ))
     }));
-    let ai = AiFeatures::new(settings, ports);
+    let ai = AiFeatures::new(Arc::clone(&settings), ports);
     assert!(ai.sidecar_for_action().is_some());
     assert!(ai.agent_broker().unwrap().has_spec("acp:opencode"));
     assert!(!ai.agent_broker().unwrap().has_spec("acp:custom-1"));
 
-    ai.set_custom_agents(&[AcpAgent {
+    let unknown = r#"{"id":"from a newer version","run":"x"}"#.to_owned();
+    let stored = Arc::clone(&settings);
+    let stored = || stored.lock().unwrap().list(setting_ids::AI_AGENTS_CUSTOM);
+    let rows = vec![unknown.clone()];
+    let set = settings
+        .lock()
+        .unwrap()
+        .set(setting_ids::AI_AGENTS_CUSTOM, rows);
+    set.unwrap();
+    ai.save_custom_agent(&AcpAgent {
         id: "custom-1".to_owned(),
         name: "My ACP".to_owned(),
         command: "my-acp".to_owned(),
-        arguments: String::new(),
-        program: String::new(),
-    }]);
+        ..AcpAgent::default()
+    });
     assert!(ai.agent_broker().unwrap().has_spec("acp:custom-1"));
-    ai.set_custom_agents(&[]);
+    assert_eq!(stored().len(), 2);
+    ai.remove_custom_agent("custom-1");
+    assert_eq!(stored(), [unknown]);
     assert!(!ai.agent_broker().unwrap().has_spec("acp:custom-1"));
     assert!(ai.agent_broker().unwrap().has_spec("acp:opencode"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn signing_out_or_quitting_ends_the_agents_and_takes_back_what_they_were_lent() {
+    let dir = temp_dir("close");
+    let settings = new_settings();
+    settings
+        .lock()
+        .unwrap()
+        .set(setting_ids::AI_OFF, false)
+        .unwrap();
+    let returned = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&returned);
+    let mut ports = base_ports(&dir, Arc::new(Counts::default()), true);
+    ports.agents = Some(Arc::new(move |broker, _| {
+        let counted = Arc::clone(&counted);
+        let spec = AgentSpec {
+            program: PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar")),
+            arguments: vec!["agent".to_owned()],
+            after: Some(Arc::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+            })),
+            ..AgentSpec::default()
+        };
+        broker.register("signed-in", spec);
+    }));
+    let ai = AiFeatures::new(settings, ports);
+    assert!(ai.sidecar_for_action().is_some());
+    let broker = ai.agent_broker().unwrap();
+    let sign_out = |ai: &AiFeatures| ai.end_agent("signed-in");
+    for (times, end) in [
+        (1, &sign_out as &dyn Fn(&AiFeatures)),
+        (2, &AiFeatures::close as &dyn Fn(&AiFeatures)),
+    ] {
+        let (started, start) = channel();
+        broker.call(
+            AGENT_START,
+            &json!({ "process": times, "agent": "signed-in" }),
+            Box::new(move |answer| started.send(answer).unwrap()),
+        );
+        start.recv().unwrap().unwrap();
+        assert_eq!(broker.running_count(), 1);
+
+        end(&ai);
+
+        assert_eq!(broker.running_count(), 0);
+        assert_eq!(returned.load(Ordering::SeqCst), times);
+    }
+    assert!(ai.agent_broker().is_none());
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -403,5 +467,36 @@ fn panel_finds_agent_where_external_agents_finds_it() {
     let ai = AiFeatures::new(settings, ports);
     assert!(ai.agent_found("claude"));
     assert!(!ai.agent_found("codex"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_users_own_mcp_servers_start_in_the_home_folder() {
+    let dir = temp_dir("mcp-home");
+    let settings = new_settings();
+    let server = McpServerEntry {
+        id: "own".to_owned(),
+        name: "Own".to_owned(),
+        command: env!("CARGO_BIN_EXE_fake_ai_sidecar").to_owned(),
+        arguments: vec!["agent".to_owned()],
+        ..McpServerEntry::default()
+    };
+    {
+        let mut settings = settings.lock().unwrap();
+        settings.set(setting_ids::AI_OFF, false).unwrap();
+        let rows = vec![server.to_json().to_string()];
+        settings.set(setting_ids::AI_MCP_SERVERS, rows).unwrap();
+    }
+    let mut ports = base_ports(&dir, Arc::default(), true);
+    ports.working_dir = None;
+    let ai = AiFeatures::new(settings, ports);
+    ai.mcp_clients().unwrap().set_servers(ai.mcp_servers());
+    assert!(ai.sidecar_for_action().is_some());
+    let (started, printed) = start_mcp_server(&ai.agent_broker().unwrap(), "own", &[]);
+    started.unwrap();
+    let told = printed.recv_timeout(Duration::from_secs(20)).unwrap();
+    let folder = told["started"]["folder"].as_str().unwrap();
+    let home = std::env::home_dir().unwrap();
+    assert_eq!(Path::new(folder), home.canonicalize().unwrap());
     let _ = fs::remove_dir_all(&dir);
 }

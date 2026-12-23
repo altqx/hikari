@@ -16,18 +16,12 @@ const SHOWN_KEY: &str = "starPrompt.shown";
 const SNOOZED_UNTIL_KEY: &str = "starPrompt.snoozedUntil";
 const STARRED_KEY: &str = "starPrompt.starred";
 
-/// Input event forwarded from the UI shell into [`StarPrompt::handle_input`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InputEventKind {
-    KeyPress,
-    Other,
-}
-
 /// Configuration and injectable environment for [`StarPrompt`].
 pub struct StarPromptConfig {
     pub now_ms: Box<dyn Fn() -> i64>,
     pub editing: Box<dyn Fn() -> bool>,
-    pub open_url: Box<dyn FnMut(&str) -> bool>,
+    /// The local ISO date of a time in epoch milliseconds.
+    pub today: Box<dyn Fn(i64) -> String>,
     pub tick_ms: i64,
     pub min_days: i64,
     pub min_editing_seconds: i64,
@@ -43,7 +37,7 @@ impl Default for StarPromptConfig {
         Self {
             now_ms: Box::new(system_now_ms),
             editing: Box::new(|| true),
-            open_url: Box::new(|_| false),
+            today: Box::new(|ms| format_iso_date(ms / 1000)),
             tick_ms: 60 * 1000,
             min_days: 5,
             min_editing_seconds: 3 * 60 * 60,
@@ -93,12 +87,6 @@ impl<S: SettingsStorage> StarPrompt<S> {
 
     pub fn key_pressed(&mut self) {
         self.last_key_ms = Some((self.config.now_ms)());
-    }
-
-    pub fn handle_input(&mut self, event: InputEventKind) {
-        if event == InputEventKind::KeyPress {
-            self.key_pressed();
-        }
     }
 
     pub fn finished(&self) -> bool {
@@ -169,14 +157,13 @@ impl<S: SettingsStorage> StarPrompt<S> {
         true
     }
 
-    /// Opens the repository URL and marks the prompt finished permanently.
+    /// Marks the prompt finished for good; the caller opens [`REPOSITORY_URL`].
     pub fn star<T: BatchTransport>(&mut self, analytics: &mut Analytics<S, T>) {
         let _ = self
             .settings
             .borrow_mut()
             .set(STARRED_KEY, SettingValue::Bool(true));
         analytics.capture("star_prompt_clicked", Map::new());
-        (self.config.open_url)(REPOSITORY_URL);
     }
 
     pub fn save_editing(&mut self) {
@@ -202,7 +189,7 @@ impl<S: SettingsStorage> StarPrompt<S> {
     }
 
     fn count_day(&mut self) {
-        let today = format_iso_date((self.config.now_ms)() / 1000);
+        let today = (self.config.today)((self.config.now_ms)());
         let prev = self.settings.borrow().text(LAST_DAY_KEY);
         if prev == today {
             return;
@@ -231,4 +218,75 @@ fn format_iso_date(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     let (year, month, day) = civil_from_days(days);
     format!("{year:04}-{month:02}-{day:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use hikari_settings::MemoryStorage;
+
+    use super::*;
+    use crate::analytics::{AnalyticsConfig, BatchRequest, BatchResponse};
+
+    const MINUTE: i64 = 60 * 1000;
+    const DAY: i64 = 24 * 60 * MINUTE;
+
+    struct NoTransport;
+
+    impl BatchTransport for NoTransport {
+        fn post(&mut self, _request: BatchRequest) -> BatchResponse {
+            BatchResponse::TransportError
+        }
+    }
+
+    #[test]
+    fn it_shows_after_real_use_twice_at_most_and_never_after_a_star() {
+        for star_the_first_time in [false, true] {
+            let settings = Rc::new(RefCell::new(Settings::new(MemoryStorage::default())));
+            let mut analytics = Analytics::new(
+                Rc::clone(&settings),
+                AnalyticsConfig::default(),
+                NoTransport,
+            );
+            let clock = Rc::new(Cell::new(20_000 * DAY));
+            let mut shown = Vec::new();
+            for day in 0..80 {
+                let now = Rc::clone(&clock);
+                let mut prompt = StarPrompt::new(
+                    Rc::clone(&settings),
+                    StarPromptConfig {
+                        now_ms: Box::new(move || now.get()),
+                        ..StarPromptConfig::default()
+                    },
+                );
+                let opened = clock.get();
+                for minute in 1..=40 {
+                    clock.set(opened + minute * MINUTE);
+                    if !prompt.tick() {
+                        continue;
+                    }
+                    assert!(!prompt.offer(&mut analytics, true, false, false));
+                    assert!(!prompt.offer(&mut analytics, false, true, false));
+                    assert!(!prompt.offer(&mut analytics, false, false, true));
+                    prompt.key_pressed();
+                    assert!(!prompt.offer(&mut analytics, false, false, false));
+                    clock.set(clock.get() + 10_000);
+                    assert!(prompt.offer(&mut analytics, false, false, false));
+                    shown.push((day, minute));
+                    if star_the_first_time {
+                        prompt.star(&mut analytics);
+                    }
+                }
+                drop(prompt);
+                clock.set(opened + DAY);
+            }
+            let expected: &[_] = if star_the_first_time {
+                &[(4, 20)]
+            } else {
+                &[(4, 20), (34, 21)]
+            };
+            assert_eq!(shown, expected);
+        }
+    }
 }

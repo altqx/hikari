@@ -70,6 +70,7 @@ struct Extraction {
     row: usize,
     name: String,
     target: Option<PathBuf>,
+    may_replace: bool,
 }
 
 fn tr(cx: &App, id: &str) -> String {
@@ -164,7 +165,7 @@ fn elide_middle(text: &str, width: Pixels, window: &Window, cx: &App) -> SharedS
     shortened(low).into()
 }
 
-fn start_folder(role: FileDialogRole, shell: WindowId, cx: &App) -> PathBuf {
+pub(crate) fn start_folder(role: FileDialogRole, shell: WindowId, cx: &App) -> PathBuf {
     let memory = cx
         .try_global::<LastDirMemory>()
         .cloned()
@@ -200,7 +201,7 @@ pub fn open_attachments_window(window: &mut Window, cx: &mut App) {
         open.raise(cx);
         return;
     }
-    let mut spec = DialogWindowSpec::new("attachments", tr(cx, "attachments-attachments-67eef1e3"));
+    let mut spec = DialogWindowSpec::titled("attachments", "attachments-attachments-67eef1e3");
     spec.resizable = true;
     spec.initial_focus = Some(view.read(cx).focus.clone());
     let closing = view.downgrade();
@@ -240,13 +241,7 @@ impl AttachmentsWindow {
                     }
                 },
             ),
-            cx.observe(&i18n, |this, _, cx| {
-                if let Some(dialog) = this.dialog.clone() {
-                    let title = tr(cx, "attachments-attachments-67eef1e3");
-                    cx.defer(move |cx| dialog.set_title(title, cx));
-                }
-                cx.notify();
-            }),
+            cx.observe(&i18n, |_, _, cx| cx.notify()),
             cx.on_window_closed(move |cx, _| {
                 if !is_shell_window_open(shell, cx) {
                     let windows = cx.default_global::<AttachmentsWindows>();
@@ -528,7 +523,13 @@ impl AttachmentsWindow {
                     Box::new(move |outcome, cx| {
                         if let FileDialogOutcome::Selected(mut paths) = outcome {
                             let target = paths.pop();
-                            let queue = vec![Extraction { row, name, target }];
+                            let system_dialog_asked = true;
+                            let queue = vec![Extraction {
+                                row,
+                                name,
+                                target,
+                                may_replace: system_dialog_asked,
+                            }];
                             this.update(cx, |this, cx| {
                                 this.extract_all(document, queue, Vec::new(), cx);
                             })
@@ -569,6 +570,7 @@ impl AttachmentsWindow {
                                     session.read(cx).session(),
                                     row,
                                 ),
+                                may_replace: false,
                             })
                             .collect();
                         this.update(cx, |this, cx| {
@@ -612,7 +614,7 @@ impl AttachmentsWindow {
     ) {
         while !queue.is_empty() {
             let next = queue.remove(0);
-            match Self::write(document, &next, false, cx) {
+            match Self::write(document, &next, next.may_replace, cx) {
                 ExtractOutcome::Written => {}
                 ExtractOutcome::Failed => failed.push(next.name),
                 ExtractOutcome::Exists => {
@@ -872,13 +874,7 @@ impl Render for AttachmentsWindow {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .children(items);
-        let bar = div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .right_0()
-            .w(px(ScrollBar::THICKNESS + 4.0))
-            .child(ScrollBar::vertical("attachments-scroll", &self.scroll));
+        let bar = ScrollBar::vertical("attachments-scroll", &self.scroll).at_edge();
         div()
             .size_full()
             .flex()

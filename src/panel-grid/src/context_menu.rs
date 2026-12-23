@@ -1,5 +1,5 @@
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_shell::{LiteralMenuItem, MenuItem};
+use hikari_shell::{GRID_AI_SUBMENU, LiteralMenuItem, MenuItem};
 
 pub const TOGGLE_SETTING: &str = "grid.menu.toggleSetting";
 pub const SET_SETTING: &str = "grid.menu.setSetting";
@@ -288,9 +288,11 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
             "position-align-and-distribute",
             "position-align-and-distribute",
             vec![
+                M::heading("position-relative-to"),
                 align_radio("options-active-line", false),
                 align_radio("position-video-frame", true),
                 M::Separator,
+                M::heading("position-align"),
                 M::command("GLOBAL_ALIGN_LEFT_EDGES", "position-left-edges"),
                 M::command("GLOBAL_ALIGN_CENTRES", "position-centres"),
                 M::command("GLOBAL_ALIGN_RIGHT_EDGES", "position-right-edges"),
@@ -299,9 +301,16 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
                 M::command("GLOBAL_ALIGN_MIDDLES", "position-middles"),
                 M::command("GLOBAL_ALIGN_BOTTOM_EDGES", "position-bottom-edges"),
                 M::Separator,
+                M::heading("position-distribute"),
                 M::command("GLOBAL_DISTRIBUTE_HORIZONTALLY", "position-horizontally"),
                 M::command("GLOBAL_DISTRIBUTE_VERTICALLY", "position-vertically"),
             ],
+        ),
+        M::Separator,
+        M::submenu(
+            GRID_AI_SUBMENU,
+            "inline-ai-ai-actions",
+            vec![M::command("GLOBAL_AI_ACTIONS", "inline-ai-ai-actions")],
         ),
         M::Separator,
         M::command(

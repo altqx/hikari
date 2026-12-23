@@ -30,10 +30,12 @@ vcpkg = [
 futures.workspace = true
 gpui.workspace = true
 hikari-a11y.workspace = true
+hikari-agent-catalog.workspace = true
 hikari-ai = { path = "../ai" }
 hikari-ai-ui = { path = "../ai-ui" }
 hikari-api = { path = "../api" }
 hikari-ass.workspace = true
+hikari-base64.workspace = true
 hikari-crash-report = { path = "../crash-report" }
 hikari-audio-core.workspace = true
 hikari-audio-output.workspace = true
@@ -45,6 +47,7 @@ hikari-document.workspace = true
 gpui-component.workspace = true
 hikari-editor = { path = "../editor" }
 hikari-export = { path = "../export" }
+hikari-external-aligner = { path = "../external-aligner" }
 hikari-ffms2 = { path = "../ffms2" }
 hikari-font-sys = { path = "../font-sys" }
 hikari-fonts = { path = "../fonts" }
@@ -52,6 +55,8 @@ hikari-fonts-ui = { path = "../fonts-ui" }
 hikari-grid-core.workspace = true
 hikari-hotkeys.workspace = true
 hikari-hss.workspace = true
+hikari-hss-compile = { path = "../hss-compile" }
+hikari-hss-mux = { path = "../hss-mux" }
 hikari-hss-session = { path = "../hss-session" }
 hikari-hunspell = { path = "../hunspell" }
 hikari-keyframes.workspace = true
@@ -60,8 +65,10 @@ hikari-vsfiltermod = { path = "../vsfiltermod" }
 hikari-i18n.workspace = true
 hikari-minisign = { path = "../minisign" }
 hikari-libass = { path = "../libass" }
+hikari-lua-protocol.workspace = true
 hikari-matroska = { path = "../matroska" }
 hikari-mecab = { path = "../mecab" }
+hikari-media-helper.workspace = true
 hikari-mkv-panel = { path = "../mkv-panel" }
 hikari-net-sys = { path = "../net-sys" }
 hikari-node-effects = { path = "../node-effects" }
@@ -81,6 +88,7 @@ hikari-perf.workspace = true
 hikari-plugin-protocol.workspace = true
 hikari-plugin-runtime = { path = "../plugin-runtime" }
 hikari-plugins-ui = { path = "../plugins-ui" }
+hikari-presence.workspace = true
 hikari-seams.workspace = true
 hikari-settings.workspace = true
 hikari-settings-ui.workspace = true

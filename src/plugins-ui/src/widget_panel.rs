@@ -1,0 +1,245 @@
+use std::borrow::Cow;
+use std::rc::Rc;
+
+use gpui::{
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Render,
+    ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px, size,
+};
+use hikari_dock::{
+    BasePanel, DockPanelEntry, DockPanelMeta, DockPlacement, Panel, PanelEvent, PanelState,
+};
+use hikari_plugin_protocol::{DEFAULT_PANEL_ICON, PanelArea};
+use hikari_shell::controls::{BODY_TEXT, ControlColours, ScrollBar, rgba};
+use hikari_shell::{
+    I18nEntity, PanelDescriptor, PanelRegistration, active_theme, file_drop_area, panel_padding_px,
+};
+use hikari_theme::IconBridge;
+
+use crate::panels::{PanelStatus, ShownMark, drop_files, panel_status, send_panel_event};
+use crate::processes::{PanelDrawn, PluginsChanged, plugins_watch};
+use crate::runtime::{DeclarativePanelState, PluginRuntimeGlobal};
+use crate::stand_in::stand_in;
+use crate::surface::PluginSurface;
+use crate::surface::values::flag;
+
+fn panel_placement(area: PanelArea) -> DockPlacement {
+    match area {
+        PanelArea::Left => DockPlacement::Left,
+        PanelArea::Right => DockPlacement::Right,
+        PanelArea::Bottom => DockPlacement::Bottom,
+        PanelArea::Top | PanelArea::Center | PanelArea::Floating => DockPlacement::Right,
+    }
+}
+
+/// A dock panel that draws the widget tree its plugin renders, or says why there is none.
+pub struct PluginWidgetPanelView {
+    spec: DeclarativePanelState,
+    plugin_name: String,
+    status: PanelStatus,
+    surface: Entity<PluginSurface>,
+    takes_files: bool,
+    scroll: ScrollHandle,
+    focus_handle: FocusHandle,
+    _watches: Vec<Subscription>,
+}
+
+impl EventEmitter<PanelEvent> for PluginWidgetPanelView {}
+
+impl PluginWidgetPanelView {
+    pub fn new(spec: DeclarativePanelState, cx: &mut Context<Self>) -> Self {
+        let dock = spec.dock_id.clone();
+        let send = Rc::new(move |event, cx: &mut App| send_panel_event(&dock, event, cx));
+        let root = cx.try_global::<PluginRuntimeGlobal>().and_then(|rt| {
+            rt.with_state(|st| {
+                let plugin = st.plugins.get(&spec.plugin_id)?;
+                Some(plugin.package_root.clone())
+            })
+        });
+        let surface = cx.new(|_| PluginSurface::new(root.unwrap_or_default(), send));
+        let mut watches = Vec::new();
+        if let Some(watch) = plugins_watch(cx) {
+            watches.push(cx.subscribe(&watch, |this, _, _: &PluginsChanged, cx| this.refresh(cx)));
+            watches.push(cx.subscribe(&watch, |this, _, drawn: &PanelDrawn, cx| {
+                if drawn.dock == this.spec.dock_id {
+                    this.refresh(cx);
+                }
+            }));
+        }
+        let mut this = Self {
+            plugin_name: String::new(),
+            status: PanelStatus::Missing,
+            surface,
+            takes_files: false,
+            scroll: ScrollHandle::new(),
+            focus_handle: cx.focus_handle(),
+            _watches: watches,
+            spec,
+        };
+        this.refresh(cx);
+        this
+    }
+
+    pub fn spec(&self) -> &DeclarativePanelState {
+        &self.spec
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.status = panel_status(&self.spec.plugin_id, &self.spec.panel_id, cx);
+        let live = cx.try_global::<PluginRuntimeGlobal>().map(|rt| {
+            rt.with_state(|st| {
+                let plugin = st.plugins.get(&self.spec.plugin_id);
+                let panel = st.widget_panels.get(&self.spec.dock_id);
+                (
+                    plugin.map(|p| (p.name.clone(), p.package_root.clone())),
+                    panel.cloned(),
+                )
+            })
+        });
+        let (plugin, panel) = live.unwrap_or_default();
+        if let Some(panel) = panel {
+            self.spec = panel;
+        } else {
+            self.spec.tree = None;
+        }
+        let tree = self.spec.tree.clone();
+        self.takes_files = tree.as_deref().is_some_and(|tree| flag(tree, "drop"));
+        self.surface.update(cx, |surface, cx| {
+            if let Some((name, root)) = plugin {
+                self.plugin_name = name;
+                surface.set_package_root(root);
+            }
+            surface.set_tree(tree, cx);
+        });
+        cx.notify();
+    }
+}
+
+impl Focusable for PluginWidgetPanelView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl BasePanel for PluginWidgetPanelView {
+    fn panel_name(&self) -> &'static str {
+        "plugin-widget"
+    }
+
+    fn dump(&self, _cx: &App) -> PanelState {
+        PanelState::new(self.spec.dock_id.clone())
+    }
+}
+
+impl Panel for PluginWidgetPanelView {
+    fn title(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = active_theme(cx);
+        let roles = &theme.roles;
+        let icon = IconBridge::try_global(cx).and_then(|bridge| {
+            [self.spec.icon_role.as_str(), DEFAULT_PANEL_ICON]
+                .into_iter()
+                .find_map(|role| {
+                    bridge.icon_element(role, px(16.0), roles.text(), roles.accent(), false, window)
+                })
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .children(icon)
+            .child(SharedString::from(self.spec.title.clone()))
+    }
+}
+
+impl Render for PluginWidgetPanelView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let dock = self.spec.dock_id.clone();
+        window.use_keyed_state("shown", cx, |_, cx| ShownMark::new(&dock, cx));
+        let root = div()
+            .id(SharedString::from(self.spec.dock_id.clone()))
+            .relative()
+            .size_full()
+            .bg(rgba(c.panel))
+            .text_color(rgba(c.text))
+            .text_size(px(BODY_TEXT))
+            .track_focus(&self.focus_handle);
+        if self.status != PanelStatus::Running {
+            return root.child(stand_in(
+                &self.status,
+                &self.spec.plugin_id,
+                &self.plugin_name,
+                &self.spec.title,
+                window,
+                cx,
+            ));
+        }
+        root.child(
+            div()
+                .id("scroll")
+                .size_full()
+                .flex()
+                .flex_col()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .p(panel_padding_px())
+                .child(self.surface.clone()),
+        )
+        .child(ScrollBar::vertical("bar", &self.scroll))
+        .when(self.takes_files, |root| {
+            let plugin = self.spec.plugin_id.clone();
+            root.child(file_drop_area(window, cx, move |paths, _, cx| {
+                drop_files(&dock, &plugin, paths, cx);
+            }))
+        })
+    }
+}
+
+/// Builds a plugin's widget panel when the dock first needs it.
+pub struct PluginWidgetPanelRegistration {
+    spec: DeclarativePanelState,
+}
+
+impl PluginWidgetPanelRegistration {
+    pub fn new(spec: DeclarativePanelState) -> Self {
+        Self { spec }
+    }
+}
+
+impl PanelRegistration for PluginWidgetPanelRegistration {
+    fn descriptor(&self) -> PanelDescriptor {
+        let (min_w, min_h) = self.spec.minimum_size;
+        PanelDescriptor {
+            icon: Some(Cow::Owned(self.spec.icon_role.clone())),
+            preferred_placement: panel_placement(self.spec.area),
+            minimum_body_hint: size(px(min_w as f32), px(min_h as f32)),
+            allowed_in_sidebar: true,
+            show_in_view_menu: true,
+            ..PanelDescriptor::new(
+                Cow::Owned(self.spec.dock_id.clone()),
+                Cow::Borrowed("plugins-panel"),
+            )
+        }
+    }
+
+    fn build_entry(
+        &self,
+        _i18n: &Entity<I18nEntity>,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> DockPanelEntry {
+        let (min_w, min_h) = self.spec.minimum_size;
+        let meta = DockPanelMeta {
+            name: self.spec.dock_id.clone(),
+            title: SharedString::from(self.spec.title.clone()),
+            icon: Some(SharedString::from(self.spec.icon_role.clone())),
+            min_size: size(px(min_w as f32), px(min_h as f32)),
+            closable: true,
+            floatable: true,
+            allowed_in_sidebar: true,
+            preferred_placement: panel_placement(self.spec.area),
+        };
+        let spec = self.spec.clone();
+        let entity = cx.new(|cx| PluginWidgetPanelView::new(spec, cx));
+        DockPanelEntry::new(meta, entity)
+    }
+}

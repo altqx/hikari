@@ -7,7 +7,8 @@ use hikari_subtitle::{
 };
 use std::collections::BTreeSet;
 
-fn translation_mode_on(document: &SubtitleDocument) -> bool {
+/// Whether each line of `document` holds an original and its translation (`TLMode: Yes`).
+pub fn translation_mode_on(document: &SubtitleDocument) -> bool {
     document.script_info(b"TLMode") == Some(b"Yes")
 }
 
@@ -66,7 +67,9 @@ pub fn turn_off_translation_mode(session: &mut DocumentSession) -> Result<(), Co
         .document()
         .lines()
         .filter(|line| {
-            !line.translation.is_empty() || line.unconfirmed || line.original_span.is_some()
+            let translated =
+                !line.translation.is_empty() || line.unconfirmed || line.original_span.is_some();
+            translated && session.line_lock(line.id).is_none()
         })
         .map(|line| line.id)
         .collect();
@@ -131,7 +134,7 @@ pub fn toggle_unconfirmed(session: &mut DocumentSession) -> Result<(), CommandRe
     let revision = session.revision();
     let change_version = session.next_change_version();
     let lines_for_apply = lines.clone();
-    session.run(Command {
+    session.run_on_unlocked(Command {
         name: b"Mark unconfirmed".to_vec(),
         expected_revision: revision,
         touches: lines,
@@ -244,7 +247,16 @@ pub fn paste_translation(
     }
     let revision = session.revision();
     let change_version = session.next_change_version();
-    session.run(Command {
+    let appended: Vec<SharedLine> = appended
+        .into_iter()
+        .map(|line| {
+            SharedLine::new(Line {
+                change_version,
+                ..line
+            })
+        })
+        .collect();
+    session.run_on_unlocked(Command {
         name: b"Pasting translation".to_vec(),
         expected_revision: revision,
         touches: touched,
@@ -262,11 +274,8 @@ pub fn paste_translation(
                     return false;
                 }
             }
-            for mut line in appended {
-                line.change_version = change_version;
-                if d.append_line(&SharedLine::new(line)).is_none() {
-                    return false;
-                }
+            if !appended.is_empty() && d.append_lines(&appended).is_none() {
+                return false;
             }
             turn_on_translation_mode(d) && d.set_script_info(b"TLMode Showtl", b"Yes".to_vec())
         },

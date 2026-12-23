@@ -595,10 +595,6 @@ main-window-don-t-ask-again = Don’t ask again
 
 main-window-details = Details
 
-main-window-expanded = Expanded
-
-main-window-collapsed = Collapsed
-
 main-window-copy-details = Copy details
 
 main-window-notices = Notices
@@ -731,6 +727,22 @@ main-window-item-s-stayed-where-they =
        *[other] { $count } items stayed where they were, because the user folder already had them.
     }
 
+main-window-earlier-settings-came-late = Your earlier settings came after new ones were saved, so they are not used. To use them, quit HikariSub and delete settings.toml in { $arg1 }.
+
+main-window-earlier-settings-not-moved = HikariSub keeps its settings in { $arg1 }. An earlier version’s settings are still in { $arg2 }: to use them, quit HikariSub, copy hikari.ini from there and delete settings.toml here.
+
+main-window-items-could-not-be-moved =
+    { $count ->
+        [one] { $count } item could not be moved. HikariSub tries it again at the next start.
+       *[other] { $count } items could not be moved. HikariSub tries them again at the next start.
+    }
+
+main-window-linked-scripts-stayed =
+    { $count ->
+        [one] A script folder is a link to another place, so it was not moved.
+       *[other] { $count } script folders are links to other places, so they were not moved.
+    }
+
 main-window-the-old-dependencycontrol-stayed-behind = The old DependencyControl stayed behind: HikariSub brings a newer one.
 
 main-window-moved-from = Moved from: { $arg1 }
@@ -740,6 +752,8 @@ main-window-not-moved = Not moved: { $arg1 }
 main-window-left-behind = Left behind: { $arg1 }
 
 main-window-this-portable-copy-keeps-its = This portable copy keeps its settings in { $arg1 }. An earlier version’s settings are still in { $arg2 }: to use them, quit HikariSub, copy hikari.ini from there and delete settings.toml here.
+
+main-window-this-portable-copy-found-others = This portable copy keeps its settings in { $arg1 }. There are other settings in { $arg2 }, saved by an installed copy or by an earlier version of this portable copy. Nothing was copied: to use them here, quit HikariSub and copy the files you want.
 
 main-window-kept-your-changed-the-new = Kept your changed { $arg1 }; the new bundled version was not copied over it.
 
@@ -1184,3 +1198,9 @@ main-window-friday = Friday
 main-window-saturday = Saturday
 
 main-window-long-date = { $weekday }, { $month } { $day }, { $year }
+
+# $error is the system's reason, in its own words.
+main-window-could-not-open-its-window =
+    HikariSub could not open its window.
+
+    { $error }

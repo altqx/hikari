@@ -1,39 +1,69 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task, WeakEntity};
-use hikari_automation::{
-    AutomationManager, BUILTIN_KARAOKE_TEMPLATER, DialogReply, RunLineLevel, RunOutcome,
-    ScriptHostEvent, ServiceHandler, apply_macro_result, automation_folders,
-    choose_autoload_scripts, is_builtin_script, macro_snapshot_of, script_file_name,
-    snapshot_for_macro,
+use gpui::{
+    App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task, WeakEntity,
 };
-use hikari_document::SessionSerial;
+use hikari_automation::{
+    AutomationManager, BUILTIN_KARAOKE_TEMPLATER, BehindDrive, DialogHandler, DialogReply,
+    MacroRef, RecommendedScriptSpec, Resolution, RunLineLevel, RunOutcome, ScriptHostEvent,
+    ServiceHandler, ServiceReply, automation_folders, choose_autoload_scripts, is_builtin_script,
+    macro_snapshot_of, script_file_name,
+};
+use hikari_document::{DocumentId, SessionSerial};
 use hikari_helper_framing::MAX_PAYLOAD;
 use hikari_lua_protocol::{
-    DialogRequest, DialogResult, MacroCheck, MacroCheckVerdict, MacroSnapshot, ScriptState,
-    ScriptStatus,
+    DialogRequest, DialogResult, HostServiceRequest, MacroCheck, MacroCheckVerdict, MacroSnapshot,
+    ScriptState, ScriptStatus,
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandCaller, DocumentSessionEntity, I18nEntity, I18nHandle, SettingsHandle,
-    SharedSessionHandle, WorkspaceHandle, document_project,
+    CommandCaller, DocumentSessionEntity, I18nEntity, I18nHandle, SettingsChanged, SettingsHandle,
+    SharedSessionHandle, WorkspaceHandle, active_settings_window, document_project,
 };
 
 use crate::dialog_memory::{
     ScriptDialogMemory, cancel_answer, dialog_memory_key, last_dialog_answer, safe_prefill,
 };
-use crate::progress::{AutomationProgressController, MacroFinishKind, ProgressCardState};
-use crate::repeat::{AutomationRepeatController, DialogReplayDecision, RecordedDialogAnswer};
+use crate::packages::ScriptPackages;
+use crate::progress::AutomationProgressController;
+use crate::repeat::{
+    AutomationRepeatController, DialogReplayDecision, GivenAnswers, RecordedDialogAnswer,
+};
+use crate::resolution_ui::ResolutionDialogHandle;
 use crate::script_dialog::{
     DialogShownOptions, ScriptDialogController, ScriptDialogHandle, ScriptDialogViewEvent,
     open_script_dialog,
 };
+
+mod approved_script;
+mod editor;
+mod listed;
+mod media;
+mod packages;
+mod requested;
+mod runs;
+mod services;
+
+use approved_script::ApprovedRun;
+pub use approved_script::{ApprovedScript, ApprovedScriptEnd, ScriptNotStarted};
+pub use editor::edit_script;
+pub(crate) use editor::{edit_in_set_editor, show_unapproved};
+use listed::Listed;
+pub use listed::{AskedAbout, ScriptAnswer, ScriptQuestion};
+pub use media::{FrameReply, MacroMediaHandle, MacroMediaSource, MediaPlace};
+use packages::ActiveTask;
+use requested::add_to_log;
+pub use requested::{FinishedRun, MacroOutcome, MacroRequest, NotStarted};
+pub use services::MediaAnswers;
+use services::{ServiceMemory, is_measuring};
 
 const CARD_TICK: Duration = Duration::from_millis(250);
 const MACRO_CHECK_BUDGET: Duration = Duration::from_millis(500);
@@ -71,6 +101,7 @@ pub struct AutomationRuntimeConfig {
     pub helper_path: PathBuf,
     pub shipped_dir: PathBuf,
     pub user_dir: Option<PathBuf>,
+    pub behind_drive: Option<BehindDrive>,
 }
 
 impl AutomationRuntimeConfig {
@@ -89,6 +120,7 @@ impl AutomationRuntimeConfig {
             helper_path,
             shipped_dir,
             user_dir,
+            behind_drive: None,
         }
     }
 
@@ -101,37 +133,56 @@ impl AutomationRuntimeConfig {
         automation_folders(&self.shipped_dir.to_string_lossy(), &user, cfg!(windows))
     }
 
+    fn compile_cache(&self) -> Option<String> {
+        let user = self.user_dir.as_ref()?;
+        let cache = user.join("cache").join("lua");
+        Some(cache.to_string_lossy().into_owned())
+    }
+
     pub fn include_dirs(&self) -> String {
         self.folders().include.join("\n")
     }
+}
 
-    pub fn autoload_scripts(&self) -> Vec<String> {
-        let listings: Vec<(String, Vec<String>)> = self
-            .folders()
-            .autoload
-            .into_iter()
-            .map(|folder| {
-                let mut names: Vec<String> = std::fs::read_dir(&folder)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-                    .filter_map(|e| e.file_name().into_string().ok())
-                    .collect();
-                names.sort();
-                (folder, names)
-            })
-            .collect();
-        choose_autoload_scripts(&listings, cfg!(windows))
+#[derive(Debug, Clone, PartialEq)]
+pub enum AutomationRuntimeEvent {
+    Changed,
+    /// [`AutomationRuntime::question`] has a new question for the user.
+    Ask,
+    RunFinished(Rc<FinishedRun>),
+    Installed(&'static RecommendedScriptSpec),
+    Notice(MacroNotice),
+}
+
+/// Something the user is told: an error in a message box, anything else in a passing notice.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MacroNotice {
+    pub error: bool,
+    pub title: String,
+    pub text: String,
+    pub details: Option<String>,
+    /// A script to open in the editor.
+    pub edit: Option<String>,
+}
+
+/// How the user started a macro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RunOrigin {
+    Menu,
+    Shortcut,
+    LastScript,
+}
+
+impl RunOrigin {
+    fn notice_title(self) -> &'static str {
+        match self {
+            Self::LastScript => LAST_SCRIPT_TITLE,
+            Self::Menu | Self::Shortcut => "automation-automation",
+        }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AutomationRuntimeEvent {
-    Changed,
-    RunFinished { ok: bool, message: String },
-    Notice { error: bool, message: String },
-}
+const LAST_SCRIPT_TITLE: &str = "main-window-run-the-last-loaded-script";
 
 struct ActiveRun {
     session: WeakEntity<DocumentSessionEntity>,
@@ -139,34 +190,95 @@ struct ActiveRun {
     path: String,
     ordinal: usize,
     macro_name: String,
+    origin: RunOrigin,
+    document: Option<DocumentId>,
+    log: String,
+    answers: Option<GivenAnswers>,
     project_root: Option<PathBuf>,
     dialogs: Arc<Mutex<Vec<RecordedDialogAnswer>>>,
     replaying: bool,
     replay_changed: bool,
     cancelled_at_dialog: Arc<AtomicBool>,
+    serial: SessionSerial,
+    /// What must agree before the macro runs, and how many of them have.
+    validations: Vec<MacroRef>,
+    step: usize,
+    /// The script at work now: one that validates, or the macro's own.
+    active: String,
+    resolution: Option<Resolution>,
+    declined: bool,
 }
 
 enum Wake {
     Events,
     Dialog(DialogRequest, DialogReply),
+    Service(HostServiceRequest, ServiceReply),
+    /// From the install or uninstall with this run id.
+    Task(i32, ScriptHostEvent),
+}
+
+/// How a script's helper reaches the runtime.
+struct Asks {
+    wakes: mpsc::UnboundedSender<Wake>,
+    dialog: DialogHandler,
+    service: ServiceHandler,
+}
+
+impl Asks {
+    fn new(wakes: mpsc::UnboundedSender<Wake>, services: Option<ServiceHandler>) -> Self {
+        let (dialog_tx, service_tx) = (wakes.clone(), wakes.clone());
+        Self {
+            wakes,
+            dialog: Arc::new(move |request, reply| {
+                let _ = dialog_tx.unbounded_send(Wake::Dialog(request, reply));
+            }),
+            service: Arc::new(move |request, reply| match &services {
+                Some(measure) if is_measuring(request.service) => measure(request, reply),
+                _ => {
+                    let _ = service_tx.unbounded_send(Wake::Service(request, reply));
+                }
+            }),
+        }
+    }
+}
+
+async fn let_the_window_draw() {
+    let mut waited = false;
+    std::future::poll_fn(|cx| {
+        if std::mem::replace(&mut waited, true) {
+            return Poll::Ready(());
+        }
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    })
+    .await;
 }
 
 /// Owns the loaded Lua scripts, runs macros against the active document and shows their dialogs.
 pub struct AutomationRuntime {
     config: AutomationRuntimeConfig,
+    recording: Option<(String, usize)>,
+    wanted_run: Option<i32>,
+    wanted_script: Option<String>,
     manager: AutomationManager,
     scripts: Vec<ScriptStatus>,
-    document_scripts: Vec<String>,
+    listed: Listed,
     run: Option<ActiveRun>,
+    approved: Option<ApprovedRun>,
+    task: Option<ActiveTask>,
+    packages: ScriptPackages,
+    asks: Asks,
     last_macro: Option<(String, usize)>,
     repeat: AutomationRepeatController,
-    last_loaded: Option<String>,
     last_message: String,
     progress: AutomationProgressController,
     dialog: Option<ScriptDialogHandle>,
+    resolution_dialog: Option<ResolutionDialogHandle>,
+    services: ServiceMemory,
     card_tick: Option<(Instant, Task<()>)>,
     checks: BTreeMap<String, MacroChecks>,
     _pump: Task<()>,
+    _trace_setting: Option<Subscription>,
 }
 
 impl EventEmitter<AutomationRuntimeEvent> for AutomationRuntime {}
@@ -184,44 +296,78 @@ impl AutomationRuntime {
     ) -> Self {
         let (tx, mut rx) = mpsc::unbounded::<Wake>();
         let mut manager = AutomationManager::new(&config.helper_path, config.include_dirs());
-        let observer_tx = tx.clone();
+        let events_wait = Arc::new(AtomicBool::new(false));
+        let (observer_tx, observed) = (tx.clone(), Arc::clone(&events_wait));
         manager.set_observer(Arc::new(move || {
-            let _ = observer_tx.unbounded_send(Wake::Events);
+            if !observed.swap(true, Ordering::AcqRel) {
+                let _ = observer_tx.unbounded_send(Wake::Events);
+            }
         }));
-        let dialog_tx = tx;
-        manager.set_dialog_handler(Some(Arc::new(move |request, reply| {
-            let _ = dialog_tx.unbounded_send(Wake::Dialog(request, reply));
-        })));
-        manager.set_service_handler(services);
-        if let Some(user) = &config.user_dir {
-            manager.set_compile_cache(user.join("cache").join("lua").to_string_lossy());
+        let asks = Asks::new(tx, services);
+        manager.set_dialog_handler(Some(Arc::clone(&asks.dialog)));
+        manager.set_service_handler(Some(Arc::clone(&asks.service)));
+        read_trace_level(&mut manager, cx);
+        let trace_setting = cx.try_global::<SettingsHandle>().map(|s| s.0.clone());
+        let trace_setting = trace_setting.map(|settings| {
+            cx.subscribe(
+                &settings,
+                |rt: &mut Self, _, event: &SettingsChanged, cx| {
+                    if event.full_reload || event.changed_ids.contains(&ids::AUTOMATION_TRACE_LEVEL)
+                    {
+                        read_trace_level(&mut rt.manager, cx);
+                        rt.refresh(cx);
+                    }
+                },
+            )
+        });
+        for folder in config.folders().made {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        let listed = Listed::new(&config, &mut manager);
+        if let Some(cache) = config.compile_cache() {
+            manager.set_compile_cache(cache);
         }
         let pump = cx.spawn(async move |this, cx| {
             while let Some(wake) = rx.next().await {
                 let alive = this.update(cx, |rt, cx| match wake {
-                    Wake::Events => rt.pump(cx),
+                    Wake::Events => {
+                        events_wait.swap(false, Ordering::AcqRel);
+                        rt.pump(cx);
+                    }
                     Wake::Dialog(request, reply) => rt.present_dialog(request, reply, cx),
+                    Wake::Service(request, reply) => rt.serve(&request, reply, cx),
+                    Wake::Task(run, event) => rt.task_event(run, event, cx),
                 });
                 if alive.is_err() {
                     break;
                 }
+                let_the_window_draw().await;
             }
         });
         Self {
             config,
             manager,
             scripts: Vec::new(),
-            document_scripts: Vec::new(),
+            listed,
             run: None,
+            approved: None,
+            task: None,
+            packages: ScriptPackages::default(),
+            asks,
+            recording: None,
+            wanted_run: None,
+            wanted_script: None,
             last_macro: None,
             repeat: AutomationRepeatController::new(),
-            last_loaded: None,
             last_message: String::new(),
             progress: AutomationProgressController::new(),
             dialog: None,
+            resolution_dialog: None,
+            services: ServiceMemory::default(),
             card_tick: None,
             checks: BTreeMap::new(),
             _pump: pump,
+            _trace_setting: trace_setting,
         }
     }
 
@@ -230,7 +376,7 @@ impl AutomationRuntime {
     }
 
     pub fn is_document_script(&self, path: &str) -> bool {
-        self.document_scripts.iter().any(|p| p == path)
+        self.listed.document.scripts().iter().any(|p| p == path)
     }
 
     pub fn progress(&self) -> &AutomationProgressController {
@@ -241,8 +387,9 @@ impl AutomationRuntime {
         &mut self.progress
     }
 
+    /// Whether a macro, or a recommended script's install or uninstall, is at work.
     pub fn running(&self) -> bool {
-        self.run.is_some()
+        self.run.is_some() || self.task.is_some()
     }
 
     pub fn running_macro(&self) -> Option<(&str, usize)> {
@@ -295,60 +442,43 @@ impl AutomationRuntime {
             .any(|off| names_match(off, name))
     }
 
-    pub fn autoload_paths(&self) -> Vec<String> {
-        self.config.autoload_scripts()
-    }
-
-    pub fn autoload(&mut self, cx: &mut Context<Self>) {
-        self.manager.load(BUILTIN_KARAOKE_TEMPLATER);
-        for script in self.config.autoload_scripts() {
-            if self.autoload_enabled(&script, cx) {
-                self.manager.load(&script);
-            }
-        }
-        self.refresh(cx);
-    }
-
-    /// Loads the autoload folders again. For an API caller new and changed scripts stay out, since
-    /// the user hasn't let them run.
-    pub fn reload_autoload(&mut self, caller: CommandCaller, cx: &mut Context<Self>) {
-        if self.running() {
-            return;
-        }
-        let mut left_out = Vec::new();
-        if !self.manager.reload(BUILTIN_KARAOKE_TEMPLATER)
-            && self.manager.host(BUILTIN_KARAOKE_TEMPLATER).is_none()
-        {
-            self.manager.load(BUILTIN_KARAOKE_TEMPLATER);
-        }
-        for script in self.config.autoload_scripts() {
-            if !self.autoload_enabled(&script, cx) {
-                continue;
-            }
-            if caller == CommandCaller::Api && !self.may_run_for_api(&script) {
-                left_out.push(script_file_name(&script).to_owned());
-            } else if self.manager.host(&script).is_some() {
-                self.manager.reload(&script);
-            } else {
-                self.manager.load(&script);
-            }
-        }
-        if !left_out.is_empty() {
-            cx.emit(AutomationRuntimeEvent::Notice {
-                error: false,
-                message: tr_args(
-                    cx,
-                    "automation-new-or-changed-scripts-not-loaded",
-                    &[("arg1", left_out.join(", "))],
-                ),
-            });
-        }
-        self.refresh(cx);
-    }
-
     /// Whether a plugin or AI agent may run `path`: it is loaded, and its file hasn't changed since.
     pub fn may_run_for_api(&self, path: &str) -> bool {
         self.manager.unchanged_since_load(path)
+    }
+
+    pub(crate) fn registry(&mut self) -> &hikari_automation::AutomationRegistry {
+        self.manager.registry()
+    }
+
+    /// Asks the panel to record a shortcut in the row of this macro.
+    pub(crate) fn ask_recording(&mut self, path: &str, ordinal: usize, cx: &mut Context<Self>) {
+        self.recording = Some((path.to_owned(), ordinal));
+        cx.notify();
+    }
+
+    /// Asks the panel to show a run's log.
+    pub(crate) fn ask_run(&mut self, run: i32, cx: &mut Context<Self>) {
+        self.wanted_run = Some(run);
+        cx.notify();
+    }
+
+    /// Asks the panel to show a script's macros.
+    pub(crate) fn ask_script(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.wanted_script = Some(path.to_owned());
+        cx.notify();
+    }
+
+    pub(crate) fn take_wanted_script(&mut self) -> Option<String> {
+        self.wanted_script.take()
+    }
+
+    pub(crate) fn take_wanted_run(&mut self) -> Option<i32> {
+        self.wanted_run.take()
+    }
+
+    pub(crate) fn take_recording(&mut self) -> Option<(String, usize)> {
+        self.recording.take()
     }
 
     pub fn last_macro_script(&self) -> Option<String> {
@@ -359,42 +489,12 @@ impl AutomationRuntime {
         self.repeat.last_run().map(|run| run.script_path.clone())
     }
 
-    pub fn last_loaded_script(&self) -> Option<String> {
-        self.last_loaded.clone()
-    }
-
-    /// Loads a script picked by the user; it belongs to the open document rather than autoload.
-    pub fn load_script(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let path = path.to_string_lossy().into_owned();
-        if self.manager.host(&path).is_some() {
-            self.manager.reload(&path);
-        } else {
-            self.manager.load(&path);
-        }
-        if !self.config.autoload_scripts().contains(&path) && !self.is_document_script(&path) {
-            self.document_scripts.push(path.clone());
-        }
-        self.last_loaded = Some(path.clone());
-        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) {
-            settings.update(cx, |s, cx| {
-                let _ = s.set(ids::AUTOMATION_LAST_SCRIPT, path.clone(), cx);
-            });
-        }
-        self.refresh(cx);
-    }
-
-    pub fn reload(&mut self, path: &str, cx: &mut Context<Self>) -> bool {
-        let ok = self.manager.reload(path);
-        self.refresh(cx);
-        ok
-    }
-
     pub fn unload(&mut self, path: &str, cx: &mut Context<Self>) {
         if is_builtin_script(path) || self.running_macro().is_some_and(|(p, _)| p == path) {
             return;
         }
         self.manager.unload(path);
-        self.document_scripts.retain(|p| p != path);
+        self.listed.document.remove(path);
         self.refresh(cx);
     }
 
@@ -418,27 +518,12 @@ impl AutomationRuntime {
             });
         }
         if enabled && self.manager.host(path).is_none() {
+            self.note_caller(path, CommandCaller::current(cx));
             self.manager.load(path);
         } else if !enabled && self.manager.host(path).is_some() {
             self.manager.unload(path);
         }
         self.refresh(cx);
-    }
-
-    pub fn run_last_loaded(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(path) = self.last_loaded.clone() else {
-            cx.emit(AutomationRuntimeEvent::Notice {
-                error: false,
-                message: tr(cx, "automation-this-subtitle-file-does-not"),
-            });
-            return false;
-        };
-        let ready = self
-            .scripts
-            .iter()
-            .find(|s| s.path == path)
-            .is_some_and(|s| s.state == ScriptState::Ready && !s.info.macros.is_empty());
-        ready && self.run(&path, 0, cx)
     }
 
     pub fn rerun_last(&mut self, cx: &mut Context<Self>) -> bool {
@@ -450,7 +535,17 @@ impl AutomationRuntime {
 
     /// Starts `ordinal` of `path` on the active document; its edits apply when the helper finishes.
     pub fn run(&mut self, path: &str, ordinal: usize, cx: &mut Context<Self>) -> bool {
-        self.start(path, ordinal, false, cx)
+        self.start(path, ordinal, RunOrigin::Menu, false, cx)
+    }
+
+    /// [`run`](Self::run) for a shortcut, which can't show beforehand that the macro refuses this document.
+    pub(crate) fn run_from_shortcut(
+        &mut self,
+        path: &str,
+        ordinal: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.start(path, ordinal, RunOrigin::Shortcut, false, cx)
     }
 
     pub fn can_repeat(&self) -> bool {
@@ -488,7 +583,7 @@ impl AutomationRuntime {
             cx.emit(AutomationRuntimeEvent::Changed);
             return false;
         };
-        if !self.start(&last.script_path, ordinal, true, cx) {
+        if !self.start(&last.script_path, ordinal, RunOrigin::Menu, true, cx) {
             return false;
         }
         self.progress.log_output(
@@ -498,87 +593,18 @@ impl AutomationRuntime {
         true
     }
 
-    fn start(
-        &mut self,
-        path: &str,
-        ordinal: usize,
-        replaying: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.running() || self.manager.busy() {
-            return false;
-        }
-        let Some(macro_name) = self.macro_name(path, ordinal) else {
-            return false;
-        };
-        let Some(session) = cx
-            .try_global::<SharedSessionHandle>()
-            .and_then(|h| h.0.read(cx).active_session())
-        else {
-            self.last_message = tr(cx, "automation-open-a-document-to-run");
-            cx.emit(AutomationRuntimeEvent::Changed);
-            return false;
-        };
-        let snapshot = session.update(cx, |entity, cx| {
-            entity.update_session(cx, snapshot_for_macro)
-        });
-        let Ok(snapshot) = snapshot else {
-            self.last_message = tr(cx, "automation-the-line-being-edited-can");
-            cx.emit(AutomationRuntimeEvent::Changed);
-            return false;
-        };
-        let Ok(ordinal_i32) = i32::try_from(ordinal) else {
-            return false;
-        };
-        if !self.manager.run(path, ordinal_i32, &snapshot, true) {
-            if let Some(size) = self.manager.host(path).and_then(|h| h.refused_size()) {
-                self.last_message = tr_args(
-                    cx,
-                    "automation-can-t-run-on-this-44f0c9a8",
-                    &[
-                        ("arg1", macro_name),
-                        ("arg2", megabytes(size)),
-                        ("arg3", limit_megabytes()),
-                    ],
-                );
-                cx.emit(AutomationRuntimeEvent::Notice {
-                    error: true,
-                    message: self.last_message.clone(),
-                });
-            }
-            return false;
-        }
-        let document = self.document_title(cx);
-        self.progress
-            .begin_run(&macro_name, script_file_name(path), &document);
-        self.last_message.clear();
-        self.last_macro = Some((path.to_owned(), ordinal));
-        self.run = Some(ActiveRun {
-            session: session.downgrade(),
-            snapshot,
-            path: path.to_owned(),
-            ordinal,
-            macro_name,
-            project_root: active_project_root(cx),
-            dialogs: Arc::new(Mutex::new(Vec::new())),
-            replaying,
-            replay_changed: false,
-            cancelled_at_dialog: Arc::new(AtomicBool::new(false)),
-        });
-        self.start_card_clock(cx);
-        self.refresh(cx);
-        true
-    }
-
     pub fn cancel_run(&mut self, cx: &mut Context<Self>) {
-        if self.run.is_none() {
+        if !self.running() {
             return;
         }
         self.progress.cancel_run();
         if let Some(dialog) = self.dialog.take() {
             dialog.cancel(cx);
         }
-        self.manager.cancel();
+        match &self.task {
+            Some(task) => task.host().cancel(),
+            None => self.manager.cancel(),
+        }
         cx.emit(AutomationRuntimeEvent::Changed);
         cx.notify();
     }
@@ -617,7 +643,7 @@ impl AutomationRuntime {
                     if rt.progress.card_state() != before {
                         cx.notify();
                     }
-                    rt.run.is_some()
+                    rt.running()
                 });
                 if !matches!(keep, Ok(true)) {
                     break;
@@ -635,18 +661,7 @@ impl AutomationRuntime {
         if !has_document {
             return;
         }
-        if !self.running() {
-            let changed: Vec<String> = self
-                .scripts
-                .iter()
-                .map(|s| s.path.clone())
-                .filter(|p| self.manager.modified_since_load(p))
-                .collect();
-            for path in changed {
-                self.manager.reload(&path);
-            }
-            self.scripts = self.manager.scripts();
-        }
+        self.read_scripts_for_menu(cx);
         self.start_checks(cx);
     }
 
@@ -809,106 +824,65 @@ impl AutomationRuntime {
 
     fn pump(&mut self, cx: &mut Context<Self>) {
         let mut finished = None;
-        for (path, event) in self.manager.drain_events() {
+        let events = self.manager.drain_events();
+        let only_said = events.iter().all(|(_, event)| {
+            matches!(
+                event,
+                ScriptHostEvent::Logged { .. }
+                    | ScriptHostEvent::Progress(_)
+                    | ScriptHostEvent::Task(_)
+                    | ScriptHostEvent::Title(_)
+            )
+        });
+        for (path, event) in events {
             match event {
                 ScriptHostEvent::Logged { text, level } => {
-                    if self.run.is_some() {
+                    if let Some(run) = self.run.as_mut() {
+                        add_to_log(&mut run.log, &text);
                         self.progress
                             .log_output(&text, RunLineLevel::from_raw(level));
                     }
                 }
                 ScriptHostEvent::Progress(p) => self.progress.set_progress(p),
                 ScriptHostEvent::Task(t) => self.progress.set_task(&t),
+                ScriptHostEvent::Title(title) => self.progress.set_title(&title),
+                ScriptHostEvent::MacroStarted => {
+                    if self
+                        .run
+                        .as_ref()
+                        .is_some_and(|run| run.active == run.path && run.path == path)
+                    {
+                        self.progress.macro_started();
+                    }
+                }
                 ScriptHostEvent::DialogWithdrawn => self.close_dialog(cx),
+                ScriptHostEvent::FileRefused(file) => self.file_refused(&path, file),
+                ScriptHostEvent::Loaded => self.ended(&path, false, cx),
+                ScriptHostEvent::LoadFailed(_) => self.ended(&path, true, cx),
+                ScriptHostEvent::ServicesWithdrawn => self.withdraw_services(cx),
                 ScriptHostEvent::CheckFinished => self.take_checks(&path, cx),
                 ScriptHostEvent::Finished { outcome, message }
-                    if self.run.as_ref().is_some_and(|r| r.path == path) =>
+                    if self.run.as_ref().is_some_and(|r| r.active == path) =>
                 {
+                    self.ended(&path, outcome == RunOutcome::Failed, cx);
                     finished = Some((outcome, message));
                 }
                 _ => {}
             }
         }
-        if let Some((outcome, message)) = finished {
-            self.finish(outcome, message, cx);
-        }
-        self.refresh(cx);
-    }
-
-    fn finish(&mut self, outcome: RunOutcome, message: String, cx: &mut Context<Self>) {
-        let Some(run) = self.run.take() else {
+        if only_said {
+            cx.notify();
             return;
-        };
-        self.card_tick = None;
-        self.close_dialog(cx);
-        let session = run.session.upgrade();
-        let (kind, text) = match outcome {
-            RunOutcome::Ok => {
-                let result = self.manager.host(&run.path).and_then(|h| h.last_result());
-                match (session, result) {
-                    (Some(session), Some(result)) => {
-                        let applied = session.update(cx, |entity, cx| {
-                            entity.update_session(cx, |s| {
-                                apply_macro_result(s, &run.snapshot, &result, &run.macro_name, "")
-                            })
-                        });
-                        match applied {
-                            Ok(()) => (MacroFinishKind::Applied, String::new()),
-                            Err(_) => (
-                                MacroFinishKind::Failed,
-                                tr(cx, "automation-the-macro-s-changes-could"),
-                            ),
-                        }
-                    }
-                    (None, _) => (MacroFinishKind::DocumentClosed, String::new()),
-                    (Some(_), None) => (
-                        MacroFinishKind::Failed,
-                        tr(cx, "automation-the-macro-s-changes-could"),
-                    ),
-                }
-            }
-            RunOutcome::Failed => (MacroFinishKind::Failed, message),
-            RunOutcome::Cancelled => (MacroFinishKind::Cancelled, String::new()),
-            RunOutcome::NotValid => (MacroFinishKind::ValidationRefused, String::new()),
-            RunOutcome::HelperLost => (
-                MacroFinishKind::Failed,
-                tr(cx, "automation-the-script-s-helper-ended"),
-            ),
-            RunOutcome::ForceStopped => (
-                MacroFinishKind::Failed,
-                tr(cx, "automation-the-macro-was-force-stopped"),
-            ),
-        };
-        let ok = kind == MacroFinishKind::Applied;
-        if matches!(outcome, RunOutcome::Ok | RunOutcome::Failed)
-            && !run.cancelled_at_dialog.load(Ordering::SeqCst)
-        {
-            let dialogs =
-                std::mem::take(&mut *run.dialogs.lock().unwrap_or_else(PoisonError::into_inner));
-            let alias = format!("{}:{}", script_file_name(&run.path), run.ordinal);
-            self.repeat.record_completed_run(
-                run.path.clone(),
-                run.ordinal,
-                run.macro_name.clone(),
-                alias,
-                dialogs,
-                false,
-            );
         }
-        self.progress.finish_run(kind, &text);
-        self.last_message = text.clone();
-        cx.emit(AutomationRuntimeEvent::RunFinished { ok, message: text });
-        if ok && self.progress.card_state() == ProgressCardState::Applied {
-            self.schedule_card_dismiss(cx);
+        if let Some((outcome, message)) = finished {
+            self.step_finished(outcome, message, cx);
         }
-    }
-
-    fn schedule_card_dismiss(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(4)).await;
-            let _ = this.update(cx, |rt, cx| rt.dismiss_card(cx));
-        })
-        .detach();
+        self.scripts = self.manager.scripts();
+        self.drop_builtin_clashes(cx);
+        self.continue_run_last(cx);
+        self.continue_approved_script(cx);
+        self.start_next_package(cx);
+        self.refresh(cx);
     }
 
     fn present_dialog(
@@ -918,39 +892,57 @@ impl AutomationRuntime {
         cx: &mut Context<Self>,
     ) {
         self.close_dialog(cx);
+        if self.task.is_some() {
+            return self.present_task_dialog(request, reply, cx);
+        }
         let Some(run) = self.run.as_mut() else {
             reply(hikari_lua_protocol::initial_dialog_result(&request));
             return;
         };
         let title = run.macro_name.clone();
         let source = run.path.clone();
-        let step = run
-            .dialogs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len();
-        let key = dialog_memory_key(&source, &request);
+        let script = run.active.clone();
+        let dialogs = Arc::clone(&run.dialogs);
+        let step = dialogs.lock().unwrap_or_else(PoisonError::into_inner).len();
+        let cancelled = Arc::clone(&run.cancelled_at_dialog);
+        let asked = request.clone();
+        let record = move |result: DialogResult| {
+            if cancel_answer(&asked, result.pressed) {
+                cancelled.store(true, Ordering::SeqCst);
+            }
+            let answer = RecordedDialogAnswer::from_answer(&script, asked, result);
+            let mut dialogs = dialogs.lock().unwrap_or_else(PoisonError::into_inner);
+            dialogs.push(answer);
+        };
+        let key = dialog_memory_key(&run.active, &request);
         let memory = ScriptDialogMemory::from_live(run.project_root.as_deref(), cx);
         let last = memory.as_ref().and_then(|m| m.last_answer(&key));
         let mut shown = DialogShownOptions {
             memory_key: key.clone(),
             ..DialogShownOptions::default()
         };
-        if run.replaying {
+        if let Some(answers) = &run.answers {
+            match answers.answer(step, &key, &request) {
+                DialogReplayDecision::AutoReply(result) => {
+                    record(result.clone());
+                    reply(result);
+                    return;
+                }
+                DialogReplayDecision::ShowDialog {
+                    prefill, notice, ..
+                } => {
+                    shown.values = Some(prefill);
+                    shown.notice = notice;
+                }
+            }
+        } else if run.replaying {
             match self
                 .repeat
                 .replay_step(step, run.replay_changed, last.as_ref(), &request)
             {
                 DialogReplayDecision::AutoReply(result) => {
                     remember_answer(&key, &request, &result, cx);
-                    run.dialogs
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push(RecordedDialogAnswer::from_answer(
-                            &source,
-                            request,
-                            result.clone(),
-                        ));
+                    record(result.clone());
                     reply(result);
                     return;
                 }
@@ -967,27 +959,25 @@ impl AutomationRuntime {
         } else if memory.as_ref().is_some_and(|m| m.fill_last_answers()) {
             shown.values = last.map(|last| safe_prefill(&request, &last));
         }
-        let dialogs = Arc::clone(&run.dialogs);
-        let cancelled = Arc::clone(&run.cancelled_at_dialog);
-        let recorded_request = request.clone();
-        let recorded_source = source.clone();
         let reply: DialogReply = Box::new(move |result| {
-            if cancel_answer(&recorded_request, result.pressed) {
-                cancelled.store(true, Ordering::SeqCst);
-            }
-            dialogs.lock().unwrap_or_else(PoisonError::into_inner).push(
-                RecordedDialogAnswer::from_answer(
-                    &recorded_source,
-                    recorded_request,
-                    result.clone(),
-                ),
-            );
+            record(result.clone());
             reply(result);
         });
         let mut controller = ScriptDialogController::new();
         let geometry_source = format!("{source}\n{title}");
         controller.set_memory(memory);
         controller.present(title, request.clone(), reply, geometry_source, shown);
+        let remember =
+            move |result: &DialogResult, cx: &mut App| remember_answer(&key, &request, result, cx);
+        self.open_dialog(controller, remember, cx);
+    }
+
+    fn open_dialog(
+        &mut self,
+        controller: ScriptDialogController,
+        answered: impl Fn(&DialogResult, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         self.progress.enter_dialog();
         let i18n = match cx.try_global::<I18nHandle>() {
             Some(handle) => handle.0.clone(),
@@ -1004,13 +994,13 @@ impl AutomationRuntime {
                 };
                 cx.subscribe(&handle.view, move |rt, _, event, cx| {
                     let ScriptDialogViewEvent::Finished(result) = event;
-                    remember_answer(&key, &request, result, cx);
+                    answered(result, cx);
                     rt.dialog = None;
                     rt.progress.leave_dialog();
                     cx.notify();
                 })
                 .detach();
-                if rt.run.is_some() {
+                if rt.running() {
                     rt.dialog = Some(handle);
                 } else {
                     handle.withdraw(cx);
@@ -1028,9 +1018,18 @@ impl AutomationRuntime {
         dialog.withdraw(cx);
     }
 
-    pub fn shutdown(&mut self) {
+    pub fn shutdown(&mut self, cx: &mut Context<Self>) {
+        self.drop_task();
         let _ = self.manager.shutdown(2_000);
+        self.release_document(cx);
     }
+}
+
+fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+    cx.try_global::<SharedSessionHandle>()?
+        .0
+        .read(cx)
+        .active_session()
 }
 
 fn active_project_root(cx: &App) -> Option<PathBuf> {
@@ -1085,18 +1084,12 @@ fn tr(cx: &App, id: &str) -> String {
         .unwrap_or_else(|| hikari_i18n::I18n::bundled().get(id).into_owned())
 }
 
-/// Opens `path` in the editor named by `automation.scriptEditor`, or the system's default app.
-pub fn edit_script(path: &str, cx: &mut App) {
-    let editor = cx
-        .try_global::<SettingsHandle>()
-        .map(|s| {
-            s.0.read(cx)
-                .text(ids::AUTOMATION_SCRIPT_EDITOR, WindowId(0))
-        })
-        .unwrap_or_default();
-    if editor.trim().is_empty() {
-        cx.open_with_system(Path::new(path));
-    } else {
-        let _ = std::process::Command::new(editor.trim()).arg(path).spawn();
+fn read_trace_level(manager: &mut AutomationManager, cx: &App) {
+    if let Some(settings) = cx.try_global::<SettingsHandle>() {
+        let level = settings
+            .0
+            .read(cx)
+            .integer(ids::AUTOMATION_TRACE_LEVEL, WindowId(0));
+        manager.set_trace_level(i32::try_from(level).unwrap_or(i32::MAX));
     }
 }

@@ -505,6 +505,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-package-info"
+version = "0.1.0"
+
+[[package]]
 name = "hikari-peak-pyramid"
 version = "0.1.0"
 
@@ -521,6 +525,7 @@ name = "hikari-settings"
 version = "0.1.0"
 dependencies = [
  "hikari-hotkeys",
+ "hikari-package-info",
  "serde_json",
  "sha2",
  "toml",

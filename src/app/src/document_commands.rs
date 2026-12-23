@@ -1,29 +1,81 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use gpui::{App, BorrowAppContext as _, Window};
-use hikari_ass::{encode_subtitle, with_generator_comment};
+use gpui::{App, BorrowAppContext as _, Global, Window};
+use hikari_ass::{SaveOptions, encode_subtitle, with_generator_comment};
+use hikari_document::document_files::edited_keys;
 use hikari_document::{
     Command, DocumentId, DocumentSession, LineId, PermitId, SaveCompletion, SavePlan, SaveTarget,
-    SubtitleDocument, SubtitleFormat, atomic_write, document_with_save_extras,
+    SubtitleDocument, SubtitleFormat, WriteOutcome, atomic_write, document_with_save_extras,
 };
+use hikari_hss_session::{LocalPath, MovedPaths};
 use hikari_panel_video::VideoFrameSource as _;
+use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, I18nHandle, LogNoticeRequest, LogSeverity,
-    Need, WorkspaceEntity, WorkspaceHandle, command_window, post_notice,
+    Need, TypingStep, WorkspaceEntity, WorkspaceHandle, command_window, post_notice, step_typing,
 };
+use hikari_subtitle::SavePlace;
+use hikari_text_encoding::is_wide_text;
 use serde_json::{Value, json};
 
-use crate::lifecycle::hss::{encode_for_save, tell_local_paths, tell_not_saved};
-use crate::video_wiring::{LiveVideoHandle, open_subtitle_file, shown_script};
+use crate::automation_plugins::formats::{
+    FileBytes, bytes_to_save, format_to_save, set_file_format,
+};
+use crate::lifecycle::hss::{
+    encode_for_save, settle_new_format, tell_local_paths, tell_not_saved, tell_unreachable,
+};
+use crate::lifecycle::hss_saved::after_save;
+use crate::lifecycle::{tab_title, tr, tr_args};
+use crate::video_wiring::{live_video, open_subtitle_file, shown_script};
 
 const GENERATOR_URL: &[u8] = b"https://github.com/altqx/hikari";
 const MAX_DUPLICATE_COUNT: usize = 5_000;
 static NEXT_SAVE_PERMIT: AtomicU64 = AtomicU64::new(1);
+static NEXT_SAVE: AtomicU64 = AtomicU64::new(1);
+
+/// The newest save of each document that was written, for each file it went to.
+#[derive(Default)]
+struct SavesWritten(HashMap<DocumentId, HashMap<SaveTarget, u64>>);
+
+impl Global for SavesWritten {}
+
+struct StartedSave {
+    number: u64,
+    plan: SavePlan,
+    /// The file the tab had when the save started.
+    tab_file: Option<PathBuf>,
+}
+
+impl StartedSave {
+    fn later_one_wrote_its_file(&self, cx: &App) -> bool {
+        self.later_saves(cx)
+            .any(|file| *file == SaveTarget::of(&self.plan.destination))
+    }
+
+    fn later_one_was_written(&self, cx: &App) -> bool {
+        self.later_saves(cx).next().is_some()
+    }
+
+    fn later_saves<'a>(&self, cx: &'a App) -> impl Iterator<Item = &'a SaveTarget> + use<'a> {
+        let number = self.number;
+        cx.try_global::<SavesWritten>()
+            .and_then(|written| written.0.get(&self.plan.document))
+            .into_iter()
+            .flatten()
+            .filter(move |(_, newest)| **newest > number)
+            .map(|(file, _)| file)
+    }
+
+    /// Whether the tab got another file meanwhile, so that this save only leaves a copy.
+    fn tab_moved_on(&self, cx: &App) -> bool {
+        let now = destination_of(self.plan.document, None, cx);
+        now != self.tab_file
+    }
+}
 
 fn encode_save_plan(plan: &SavePlan, document: &SubtitleDocument) -> Vec<u8> {
     let mut bytes = encode_subtitle(document.parts(), plan.options);
@@ -44,7 +96,7 @@ fn encode_save_plan(plan: &SavePlan, document: &SubtitleDocument) -> Vec<u8> {
 const MAX_LINKS: usize = 40;
 
 /// The file a save to `path` writes: symlinks are followed, so the link itself stays.
-fn save_target_of(path: &Path) -> Result<PathBuf, CommandError> {
+pub(crate) fn save_target_of(path: &Path) -> Result<PathBuf, CommandError> {
     let mut target = path.to_path_buf();
     for _ in 0..MAX_LINKS {
         let Ok(link) = fs::read_link(&target) else {
@@ -109,6 +161,7 @@ pub(crate) fn document_to_save(
 
 const SAVE_FAILED: &str = "editor-save-failed-the-file-on";
 const CHANGED_ON_DISK: &str = "editor-the-file-changed-on-disk";
+pub(crate) const ENCODING_NOT_CHOSEN: &str = "documents-not-saved-choose-the-encoding";
 const USED_BY_ANOTHER_TAB: &str = "editor-another-open-document-uses-that";
 
 pub(crate) fn save_failed_notice(title: &str, cx: &App) -> LogNoticeRequest {
@@ -129,14 +182,15 @@ fn tell_not_written(document: DocumentId, destination: &Path, why: &str, cx: &mu
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let mut notice = not_saved_notice(&title, why, cx).details(destination.display().to_string());
-    notice.window = workspace_entity(cx)
-        .ok()
-        .and_then(|ws| ws.read(cx).window_of(document));
+    notice.window = window_of(document, cx);
     post_notice(cx, notice);
 }
 
 pub(crate) enum SaveFailure {
+    /// Nothing was written, and the user doesn't know yet.
     Refused(CommandError),
+    /// The document couldn't become ASS, and the user has been told why.
+    NotConverted(CommandError),
     /// The file is as it was, and the user has been told why.
     NotWritten(CommandError),
 }
@@ -144,17 +198,41 @@ pub(crate) enum SaveFailure {
 impl From<SaveFailure> for CommandError {
     fn from(failure: SaveFailure) -> Self {
         match failure {
-            SaveFailure::Refused(err) | SaveFailure::NotWritten(err) => err,
+            SaveFailure::Refused(err)
+            | SaveFailure::NotConverted(err)
+            | SaveFailure::NotWritten(err) => err,
         }
     }
 }
 
+/// Saves as [`try_save_document`] does and tells the user when nothing was saved.
 pub(crate) fn save_document(
     id: DocumentId,
     save_as: Option<PathBuf>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    try_save_document(id, save_as, cx).map_err(CommandError::from)
+    let saved = try_save_document(id, save_as, cx);
+    if let Err(SaveFailure::Refused(_)) = saved {
+        tell_refused(id, cx);
+    }
+    saved.map_err(CommandError::from)
+}
+
+pub(crate) fn tell_refused(id: DocumentId, cx: &mut App) {
+    let name = tab_title(id, cx);
+    let text = tr_args(
+        cx,
+        "documents-could-not-be-saved-d32f0e79",
+        &[("arg1", name)],
+    );
+    let mut notice =
+        LogNoticeRequest::new(LogSeverity::Error, tr(cx, "documents-save-b54d7141"), text);
+    notice.window = window_of(id, cx);
+    post_notice(cx, notice);
+}
+
+fn window_of(id: DocumentId, cx: &App) -> Option<hikari_settings::WindowId> {
+    workspace_entity(cx).ok()?.read(cx).window_of(id)
 }
 
 /// Why a save must leave `destination` alone: another tab has that file, or it isn't what this tab read or saved last.
@@ -179,58 +257,48 @@ fn unsafe_to_write(
     (owner == Some(id) && crate::file_bars::differs_on_disk(id, cx)).then_some(CHANGED_ON_DISK)
 }
 
-/// Writes `id` to its destination, or to `save_as`, and marks the document saved.
-pub(crate) fn try_save_document(
+fn refuse_unsafe_write(
     id: DocumentId,
-    save_as: Option<PathBuf>,
+    destination: &Path,
+    ws: &gpui::Entity<WorkspaceEntity>,
     cx: &mut App,
-) -> Result<Value, SaveFailure> {
-    let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
-    let destination = save_as
-        .clone()
-        .or_else(|| ws.read(cx).destination(id).map(Path::to_path_buf));
-    if let Some(destination) = destination {
-        if let Some(why) = unsafe_to_write(id, &destination, &ws, cx) {
-            tell_not_written(id, &destination, why, cx);
-            return Err(SaveFailure::NotWritten(CommandError::Execution(format!(
-                "nothing was written to {}: {why}",
-                destination.display()
-            ))));
-        }
-        crate::lifecycle::convert_for_save(id, &destination, cx).map_err(SaveFailure::Refused)?;
-    }
-    crate::lifecycle::before_save(id, cx);
-    let plan = ws
-        .update(cx, |w, cx| w.prepare_save(id, save_as, None, cx))
-        .map_err(|err| {
-            SaveFailure::Refused(CommandError::Execution(format!(
-                "cannot save document: {err:?}"
-            )))
-        })?;
-    let target = save_target_of(&plan.destination).map_err(SaveFailure::Refused)?;
-    let document = document_with_save_extras(&plan)
-        .unwrap_or_else(|| SubtitleDocument::new(plan.snapshot.parts.clone()));
-    let (bytes, local_paths) = match encode_for_save(&document, &target) {
-        Some(Err(why)) => {
-            let text = tell_not_saved(id, &document, &plan.destination, &why, cx);
-            return Err(SaveFailure::NotWritten(CommandError::Execution(
-                text.to_string(),
-            )));
-        }
-        Some(Ok(save)) => (save.bytes, save.local_paths),
-        None => (encode_save_plan(&plan, &document), Vec::new()),
+) -> Result<(), SaveFailure> {
+    let Some(why) = unsafe_to_write(id, destination, ws, cx) else {
+        return Ok(());
     };
-    let previous = crate::lifecycle::earlier_save_source(&plan.destination, cx);
-    let outcome = atomic_write(&target, &bytes, None).map_err(|err| {
-        tell_not_written(id, &plan.destination, SAVE_FAILED, cx);
-        SaveFailure::NotWritten(CommandError::Execution(format!(
-            "failed to save {}: {err:?}",
-            plan.destination.display()
-        )))
-    })?;
-    let byte_count = bytes.len();
-    let dest_display = plan.destination.display().to_string();
-    let completion = SaveCompletion {
+    tell_not_written(id, destination, why, cx);
+    Err(SaveFailure::NotWritten(CommandError::Execution(format!(
+        "nothing was written to {}: {why}",
+        destination.display()
+    ))))
+}
+
+fn would_mix_encodings(source: &[u8], written: &[u8], known: Option<&[u8]>) -> bool {
+    is_wide_text(source) && (known.is_none() || written != source)
+}
+
+pub(crate) fn mixes_encodings(id: DocumentId, cx: &App) -> bool {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
+        return false;
+    };
+    let Some(session) = ws.session(id, cx) else {
+        return false;
+    };
+    let parts = session.document().parts();
+    is_wide_text(&parts.source)
+        && would_mix_encodings(
+            &parts.source,
+            &encode_subtitle(parts, SaveOptions::default()),
+            ws.known_bytes(id),
+        )
+}
+
+fn completion_of(
+    plan: SavePlan,
+    outcome: WriteOutcome,
+    written_bytes: Option<Vec<u8>>,
+) -> SaveCompletion {
+    SaveCompletion {
         permit: PermitId(NEXT_SAVE_PERMIT.fetch_add(1, Ordering::Relaxed)),
         document: plan.document,
         generation: plan.generation,
@@ -238,28 +306,292 @@ pub(crate) fn try_save_document(
         destination: plan.destination,
         save_as: plan.save_as,
         outcome,
-        written_bytes: Some(bytes),
+        written_bytes,
         previous_bytes: None,
         active_line: plan.active_line,
         layout: plan.layout,
         error: None,
+    }
+}
+
+fn record_failed_save(plan: SavePlan, cx: &mut App) {
+    if let Ok(ws) = workspace_entity(cx) {
+        let failed = completion_of(plan, WriteOutcome::Failed, None);
+        ws.update(cx, |w, cx| w.apply_save_completion(failed, cx));
+    }
+}
+
+fn target_of(plan: &SavePlan, cx: &mut App) -> Result<PathBuf, SaveFailure> {
+    save_target_of(&plan.destination).map_err(|err| {
+        tell_not_written(plan.document, &plan.destination, SAVE_FAILED, cx);
+        SaveFailure::NotWritten(err)
+    })
+}
+
+/// Writes `id` to its destination, or to `save_as`, and marks the document saved.
+fn try_save_document(
+    id: DocumentId,
+    save_as: Option<PathBuf>,
+    cx: &mut App,
+) -> Result<Value, SaveFailure> {
+    let save = start_save(id, save_as, cx)?;
+    let encoded = target_of(&save.plan, cx).and_then(|_target| encode_own_format(&save.plan, cx));
+    let OwnFile {
+        bytes,
+        local_paths,
+        moved,
+    } = match encoded {
+        Ok(encoded) => encoded,
+        Err(failure) => {
+            record_failed_save(save.plan, cx);
+            return Err(failure);
+        }
     };
-    let saved_to = completion.destination.clone();
-    ws.update(cx, |w, cx| w.apply_save_completion(completion, cx));
-    crate::file_bars::saved(id, cx);
+    let path = save.plan.destination.clone();
+    let save_as = save.plan.save_as;
+    let first_save = save.tab_file.is_none();
+    let saved = write_save(save, bytes, cx)?;
+    set_file_format(&path, None, cx);
+    after_save(id, &path, first_save, cx);
+    tell_local_paths(id, &path, local_paths, cx);
+    if let Some(moved) = moved.filter(|_| save_as) {
+        tell_unreachable(id, &path, moved, cx);
+    }
+    Ok(saved)
+}
+
+/// A file as HikariSub writes it, with the paths a `.hss` file leaves out or can no longer reach.
+struct OwnFile {
+    bytes: Vec<u8>,
+    local_paths: Vec<LocalPath>,
+    moved: Option<MovedPaths>,
+}
+
+fn encode_own_format(plan: &SavePlan, cx: &mut App) -> Result<OwnFile, SaveFailure> {
+    let id = plan.document;
+    let document = document_with_save_extras(plan)
+        .unwrap_or_else(|| SubtitleDocument::new(plan.snapshot.parts.clone()));
+    let placed_media = edited_keys(&plan.project_garbage);
+    let place = SavePlace {
+        file: &plan.destination,
+        placed_media: &placed_media,
+    };
+    match encode_for_save(&document, place) {
+        Some(Err(why)) => {
+            let text = tell_not_saved(id, &document, &plan.destination, &why, cx);
+            return Err(SaveFailure::NotWritten(CommandError::Execution(
+                text.to_string(),
+            )));
+        }
+        Some(Ok(save)) => {
+            return Ok(OwnFile {
+                bytes: save.bytes,
+                local_paths: save.local_paths,
+                moved: save.moved,
+            });
+        }
+        None => {}
+    }
+    let bytes = encode_save_plan(plan, &document);
+    let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
+    let source = &plan.snapshot.parts.source;
+    if would_mix_encodings(source, &bytes, ws.read(cx).known_bytes(id)) {
+        return Err(tell_encoding_not_chosen(plan, cx));
+    }
+    Ok(OwnFile {
+        bytes,
+        local_paths: Vec::new(),
+        moved: None,
+    })
+}
+
+fn tell_encoding_not_chosen(plan: &SavePlan, cx: &mut App) -> SaveFailure {
+    tell_not_written(plan.document, &plan.destination, ENCODING_NOT_CHOSEN, cx);
+    SaveFailure::NotWritten(CommandError::Execution(format!(
+        "nothing was written to {}: its encoding was not chosen",
+        plan.destination.display()
+    )))
+}
+
+fn destination_of(id: DocumentId, save_as: Option<&Path>, cx: &App) -> Option<PathBuf> {
+    let ws = workspace_entity(cx).ok()?;
+    let destination = save_as.or_else(|| ws.read(cx).destination(id));
+    destination.map(Path::to_path_buf)
+}
+
+pub(crate) fn is_saved_by_plugin(id: DocumentId, save_as: Option<&Path>, cx: &App) -> bool {
+    destination_of(id, save_as, cx)
+        .is_some_and(|path| format_to_save(id, &path, save_as.is_some(), cx).is_some())
+}
+
+pub(crate) type Saved = Box<dyn FnOnce(Result<Value, SaveFailure>, &mut App)>;
+
+/// Saves `id`. A file of a plugin's format is written once the plugin has answered; `done` runs then.
+pub(crate) fn save_and_then(id: DocumentId, save_as: Option<PathBuf>, done: Saved, cx: &mut App) {
+    let format = destination_of(id, save_as.as_deref(), cx)
+        .and_then(|path| format_to_save(id, &path, save_as.is_some(), cx));
+    let Some(format) = format else {
+        let saved = try_save_document(id, save_as, cx);
+        done(saved, cx);
+        return;
+    };
+    let save = match start_save(id, save_as, cx) {
+        Ok(save) => save,
+        Err(failure) => {
+            done(Err(failure), cx);
+            return;
+        }
+    };
+    if is_wide_text(&save.plan.snapshot.parts.source) {
+        let failure = tell_encoding_not_chosen(&save.plan, cx);
+        record_failed_save(save.plan, cx);
+        done(Err(failure), cx);
+        return;
+    }
+    let path = save.plan.destination.clone();
+    let format_id = format.clone();
+    let answered: FileBytes = Box::new(move |bytes, cx| {
+        let saved = match bytes {
+            Ok(bytes) => write_plugin_save(save, format, bytes, cx),
+            Err(why) => {
+                let failure = tell_plugin_failed(&save.plan, &why, cx);
+                if !save.later_one_was_written(cx) {
+                    record_failed_save(save.plan, cx);
+                }
+                Err(failure)
+            }
+        };
+        done(saved, cx);
+    });
+    bytes_to_save(id, &format_id, &path, answered, cx);
+}
+
+/// Writes what the plugin made, unless a save that was asked for later has written that file by now.
+fn write_plugin_save(
+    save: StartedSave,
+    format: String,
+    bytes: Vec<u8>,
+    cx: &mut App,
+) -> Result<Value, SaveFailure> {
+    let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
+    if save.later_one_wrote_its_file(cx) {
+        return Ok(json!({ "superseded": true }));
+    }
+    let path = save.plan.destination.clone();
+    if let Err(failure) = refuse_unsafe_write(save.plan.document, &path, &ws, cx) {
+        if !save.later_one_was_written(cx) {
+            record_failed_save(save.plan, cx);
+        }
+        return Err(failure);
+    }
+    let saved = write_save(save, bytes, cx)?;
+    set_file_format(&path, Some(format), cx);
+    Ok(saved)
+}
+
+fn tell_plugin_failed(plan: &SavePlan, why: &str, cx: &mut App) -> SaveFailure {
+    let name = plan.destination.file_name().unwrap_or_default();
+    let args = [
+        ("arg1", name.to_string_lossy().into_owned()),
+        ("arg2", why.to_owned()),
+    ];
+    let text = tr_args(cx, "documents-could-not-be-saved-4243307c", &args);
+    let title = tr(cx, "documents-save-b54d7141");
+    let mut notice = LogNoticeRequest::new(LogSeverity::Error, title, text.clone());
+    notice.window = window_of(plan.document, cx);
+    post_notice(cx, notice);
+    SaveFailure::NotWritten(CommandError::Execution(text.to_string()))
+}
+
+fn start_save(
+    id: DocumentId,
+    save_as: Option<PathBuf>,
+    cx: &mut App,
+) -> Result<StartedSave, SaveFailure> {
+    let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
+    let tab_file = destination_of(id, None, cx);
+    if let Some(destination) = destination_of(id, save_as.as_deref(), cx) {
+        refuse_unsafe_write(id, &destination, &ws, cx)?;
+        settle_new_format(id, &destination, cx).map_err(|err| {
+            SaveFailure::Refused(CommandError::Execution(format!(
+                "cannot make a .hss: {err:?}"
+            )))
+        })?;
+        crate::lifecycle::convert_for_save(id, &destination, cx)?;
+    }
+    crate::lifecycle::before_save(id, cx);
+    let layout = crate::panels::tab_layouts::layout_for_file(id, cx);
+    let plan = ws
+        .update(cx, |w, cx| w.prepare_save(id, save_as, layout, cx))
+        .map_err(|err| {
+            SaveFailure::Refused(CommandError::Execution(format!(
+                "cannot save document: {err:?}"
+            )))
+        })?;
+    let number = NEXT_SAVE.fetch_add(1, Ordering::Relaxed);
+    Ok(StartedSave {
+        number,
+        plan,
+        tab_file,
+    })
+}
+
+fn write_save(save: StartedSave, bytes: Vec<u8>, cx: &mut App) -> Result<Value, SaveFailure> {
+    let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
+    let is_copy = save.tab_moved_on(cx);
+    let StartedSave { number, plan, .. } = save;
+    let id = plan.document;
+    let target = match target_of(&plan, cx) {
+        Ok(target) => target,
+        Err(failure) => {
+            if !is_copy {
+                record_failed_save(plan, cx);
+            }
+            return Err(failure);
+        }
+    };
+    let previous = crate::lifecycle::earlier_save_source(&plan.destination, cx);
+    let written = atomic_write(&target, &bytes, None);
+    let byte_count = bytes.len();
+    let dest_display = plan.destination.display().to_string();
+    let saved_to = plan.destination.clone();
+    let outcome = *written.as_ref().unwrap_or(&WriteOutcome::Failed);
+    if !is_copy {
+        let completion = completion_of(plan, outcome, Some(bytes));
+        ws.update(cx, |w, cx| w.apply_save_completion(completion, cx));
+    }
+    if let Err(err) = written {
+        tell_not_written(id, &saved_to, SAVE_FAILED, cx);
+        return Err(SaveFailure::NotWritten(CommandError::Execution(format!(
+            "failed to save {dest_display}: {err:?}"
+        ))));
+    }
+    let files = cx.default_global::<SavesWritten>().0.entry(id).or_default();
+    files.insert(SaveTarget::of(&saved_to), number);
+    if !is_copy {
+        crate::file_bars::saved(id, cx);
+    }
     crate::lifecycle::document_saved(id, &saved_to, previous, cx);
-    tell_local_paths(id, &saved_to, local_paths, cx);
     Ok(json!({
         "bytes": byte_count,
         "path": dest_display,
     }))
 }
 
-fn switch_tab(step: isize, cx: &mut App) -> Result<Value, CommandError> {
+fn window_for_tabs(window: Option<&Window>, cx: &mut App) -> Result<WindowId, CommandError> {
+    command_window(window, cx)
+        .ok_or_else(|| CommandError::Execution("the command came from no shell window".into()))
+}
+
+fn switch_tab(step: isize, window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> {
+    let window = window_for_tabs(window, cx)?;
     let ws = workspace_entity(cx)?;
     let (tabs, current) = {
         let ws = ws.read(cx);
-        (ws.tabs().to_vec(), ws.current_tab(ws.active_window()))
+        (
+            ws.tabs_in(window).collect::<Vec<_>>(),
+            ws.current_tab(window),
+        )
     };
     if tabs.is_empty() {
         return Err(CommandError::Execution("no open tabs".into()));
@@ -278,10 +610,15 @@ fn switch_tab(step: isize, cx: &mut App) -> Result<Value, CommandError> {
     }))
 }
 
-fn close_active_tab(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
+fn close_active_tab(
+    args: &Value,
+    window: Option<&Window>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
+    let window = window_for_tabs(window, cx)?;
     let active = workspace_entity(cx)?
         .read(cx)
-        .active_document()
+        .active_in(window)
         .ok_or_else(|| CommandError::Execution("no active tab to close".into()))?;
     close_tab(active, args.get("close_video").and_then(Value::as_bool), cx)
 }
@@ -299,8 +636,7 @@ fn close_tab(
     let closed = ws.update(cx, |w, cx| w.close(active, cx));
     let remaining = ws.read(cx).open_documents().len();
     let close_video = close_video.unwrap_or(remaining == 0);
-    if close_video && let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0))
-    {
+    if close_video && let Some(live) = live_video(cx) {
         live.close(Instant::now());
     }
     Ok(json!({
@@ -310,14 +646,23 @@ fn close_tab(
     }))
 }
 
-fn undo_or_redo(is_undo: bool, cx: &mut App) -> Result<Value, CommandError> {
+fn undo_or_redo(
+    step: TypingStep,
+    window: Option<&mut Window>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
     let ws = workspace_entity(cx)?;
     let session = ws
         .read(cx)
         .active_session_entity()
         .ok_or_else(|| CommandError::Execution("no active document session".into()))?;
+    let typed = window.is_some_and(|window| step_typing(&session, step, window, cx));
     let (applied, can_undo, can_redo) = session.update(cx, |s, cx| {
-        let applied = if is_undo { s.undo(cx) } else { s.redo(cx) };
+        let applied = typed
+            || match step {
+                TypingStep::Undo => s.undo(cx),
+                TypingStep::Redo => s.redo(cx),
+            };
         (applied, s.can_undo(), s.can_redo())
     });
     Ok(json!({
@@ -403,7 +748,7 @@ fn duplicate_lines(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
 }
 
 fn sync_live_video_draft(cx: &App) -> bool {
-    let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) else {
+    let Some(live) = live_video(cx) else {
         return false;
     };
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
@@ -527,15 +872,21 @@ pub fn register_document_commands(cx: &mut App) {
         reg.register_handler("GLOBAL_SAVE_SUBS", |_args, window, cx| {
             crate::lifecycle::save_active(window.as_deref(), cx)
         });
-        reg.register_handler("GLOBAL_NEXT_TAB", |_args, _window, cx| switch_tab(1, cx));
-        reg.register_handler("GLOBAL_PREVIOUS_TAB", |_args, _window, cx| {
-            switch_tab(-1, cx)
+        reg.register_handler("GLOBAL_NEXT_TAB", |_args, window, cx| {
+            switch_tab(1, window.as_deref(), cx)
         });
-        reg.register_handler("GLOBAL_CLOSE_TAB", |args, _window, cx| {
-            close_active_tab(args, cx)
+        reg.register_handler("GLOBAL_PREVIOUS_TAB", |_args, window, cx| {
+            switch_tab(-1, window.as_deref(), cx)
         });
-        reg.register_handler("GLOBAL_UNDO", |_args, _window, cx| undo_or_redo(true, cx));
-        reg.register_handler("GLOBAL_REDO", |_args, _window, cx| undo_or_redo(false, cx));
+        reg.register_handler("GLOBAL_CLOSE_TAB", |args, window, cx| {
+            close_active_tab(args, window.as_deref(), cx)
+        });
+        reg.register_handler("GLOBAL_UNDO", |_args, window, cx| {
+            undo_or_redo(TypingStep::Undo, window, cx)
+        });
+        reg.register_handler("GLOBAL_REDO", |_args, window, cx| {
+            undo_or_redo(TypingStep::Redo, window, cx)
+        });
         reg.register_handler("GLOBAL_UNDO_TO_LAST_SAVE", |_args, _window, cx| {
             undo_to_last_save(cx)
         });
@@ -548,9 +899,9 @@ pub fn register_document_commands(cx: &mut App) {
                 None => CommandAvailability::Disabled(None),
             }
         });
-        for id in ["GLOBAL_SAVE_SUBS", "GLOBAL_UNDO", "GLOBAL_REDO"] {
-            reg.set_needs(id, &[Need::Document]);
-        }
+        reg.set_needs("GLOBAL_SAVE_SUBS", &[Need::EditableDocument]);
+        reg.set_needs("GLOBAL_UNDO", &[Need::Document]);
+        reg.set_needs("GLOBAL_REDO", &[Need::Document]);
         reg.register_handler("grid.duplicate_bulk", |args, _window, cx| {
             duplicate_lines(args, cx)
         });
@@ -573,10 +924,11 @@ pub fn register_document_commands(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::background_open::load_options;
     use gpui::{AppContext as _, TestAppContext};
-    use hikari_ass::load_ass;
-    use hikari_document::{Selection, SubtitleDocument};
-    use hikari_settings::{Defaults, SettingValue, WindowId, ids};
+    use hikari_ass::{load_ass, load_subtitle};
+    use hikari_document::{Selection, SubtitleDocument, load_subtitle_file_sync};
+    use hikari_settings::{Defaults, SettingValue, ids};
     use hikari_shell::{
         I18nEntity, OpenProject, ProjectsHandle, SettingsEntity, SettingsHandle, WorkspaceEntity,
         install_shell_globals, put_project_setting, register_shell_window, set_app_log_sink,
@@ -776,6 +1128,144 @@ mod tests {
             assert!(save_document(ids[0], Some(spelled), cx).is_err());
             assert_eq!(fs::read(&two).unwrap(), before);
             save_document(ids[0], Some(tmp.join("three.ass")), cx).unwrap();
+        });
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[gpui::test]
+    fn a_plugin_save_that_ends_after_a_later_one_is_dropped(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hikari-late-save-{}", std::process::id()));
+        fs::create_dir_all(&folder).expect("create temp dir");
+        let file = folder.join("show.stl");
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            let document = ws.update(cx, |ws, cx| ws.create_unsaved(sample_doc("text"), cx));
+            let start = |cx: &mut App| {
+                start_save(document, Some(file.clone()), cx)
+                    .ok()
+                    .expect("the save starts")
+            };
+            let (first, second) = (start(cx), start(cx));
+            let plugin_answers = |save, bytes: &str, cx: &mut App| {
+                write_plugin_save(save, "plugin:x/stl".into(), bytes.into(), cx)
+                    .ok()
+                    .expect("the save ends without an error")
+            };
+
+            let written = plugin_answers(second, "second", cx);
+            assert_eq!(written["bytes"], 6);
+            let late = plugin_answers(first, "first", cx);
+            assert_eq!(late, json!({ "superseded": true }));
+            assert_eq!(fs::read(&file).expect("read"), b"second");
+            assert_eq!(ws.read(cx).known_bytes(document), Some(&b"second"[..]));
+
+            let slow = start(cx);
+            let script = folder.join("show.ass");
+            save_document(document, Some(script.clone()), cx).expect("saves");
+            assert_eq!(plugin_answers(slow, "third", cx)["bytes"], 5);
+            assert_eq!(fs::read(&file).expect("read"), b"third");
+            assert_eq!(ws.read(cx).destination(document), Some(script.as_path()));
+            let written = fs::read(&script).expect("read");
+            assert_eq!(ws.read(cx).known_bytes(document), Some(&written[..]));
+        });
+        fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    #[gpui::test]
+    fn a_save_before_the_encoding_is_chosen_never_damages_the_file(cx: &mut TestAppContext) {
+        const TIMES: &str = "1\r\n00:00:01,000 --> 00:00:02,000\r\n";
+        const NEXT: &str = "\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\nplain\r\n";
+        const ASS: &str = "[Script Info]\r\nActive Line: 0\r\n\r\n\
+            [Aegisub Project Garbage]\r\nActive Line: 0\r\n\r\n[Events]\r\n";
+        const DIALOGUE: &str = "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,";
+        let accented = |text: &str| text.chars().map(|c| c as u8).collect::<Vec<u8>>();
+        let utf_16 = |text: &str, bom: &str, unit: fn(u16) -> [u8; 2]| {
+            let text = format!("{bom}{text}");
+            text.encode_utf16().flat_map(unit).collect::<Vec<u8>>()
+        };
+        let ass = format!("{ASS}{DIALOGUE}caf\u{e9}\r\n{DIALOGUE}plain");
+        let srt = format!("{TIMES}caf\u{e9}{NEXT}");
+        let mostly_japanese = format!("{TIMES}{}{NEXT}", "日本語の字幕".repeat(60));
+        let japanese: &[u8] = b"\x82\xb1\x82\xf1\x82\xc9\x82\xbf\x82\xcd";
+        let shift_jis = |text: &[u8]| [TIMES.as_bytes(), text, NEXT.as_bytes()].concat();
+        let bom = "\u{feff}";
+        let utf_32: Vec<u8> = format!("{bom}{ass}")
+            .chars()
+            .flat_map(|c| u32::from(c).to_be_bytes())
+            .collect();
+        let cases = [
+            (
+                "jp.srt",
+                shift_jis(japanese),
+                Some(shift_jis(&[b"abc\r\n".as_slice(), japanese].concat())),
+            ),
+            (
+                "accents.ass",
+                accented(&ass),
+                Some(accented(&ass.replace("plain", "abc"))),
+            ),
+            ("le.ass", utf_16(&ass, bom, u16::to_le_bytes), None),
+            ("be.ass", utf_16(&ass, bom, u16::to_be_bytes), None),
+            ("no-bom.ass", utf_16(&ass, "", u16::to_le_bytes), None),
+            ("le.srt", utf_16(&srt, bom, u16::to_le_bytes), None),
+            (
+                "no-bom.srt",
+                utf_16(&mostly_japanese, "", u16::to_le_bytes),
+                None,
+            ),
+            ("utf32.ass", utf_32, None),
+        ];
+        let tmp = std::env::temp_dir().join(format!("hikari-save-encoding-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).expect("create temp dir");
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            crate::file_bars::install(cx);
+            for (name, bytes, edited) in cases {
+                let path = tmp.join(name);
+                let copy = tmp.join(format!("copy-of-{name}"));
+                fs::write(&path, &bytes).unwrap();
+                let staged = load_subtitle_file_sync(&path, None, &load_options()).unwrap();
+                let id = ws
+                    .update(cx, |ws, cx| ws.activate_staged(staged, cx))
+                    .unwrap();
+
+                save_document(id, None, cx).unwrap();
+                assert_eq!(fs::read(&path).unwrap(), bytes, "{name} saved unedited");
+
+                if edited.is_none() {
+                    let as_ass = tmp.join(format!("unedited-{name}.ass"));
+                    save_document(id, Some(as_ass.clone()), cx).unwrap();
+                    assert_eq!(fs::read(&as_ass).unwrap(), bytes, "{name} as .ass");
+                    save_document(id, Some(path.clone()), cx).unwrap();
+                }
+
+                let session = ws.read(cx).session_entity(id).unwrap();
+                session.update(cx, |s, cx| {
+                    let line = s.document().lines().next().expect("a row").id;
+                    assert!(s.edit_draft_text(line, b"abc".to_vec(), cx));
+                });
+                assert_eq!(save_document(id, None, cx).is_ok(), edited.is_some());
+                let refused = edited.is_none();
+                assert_eq!(fs::read(&path).unwrap(), edited.unwrap_or(bytes), "{name}");
+                if !refused {
+                    continue;
+                }
+                assert!(save_document(id, Some(copy.clone()), cx).is_err());
+                let parts = session.read(cx).document().parts().clone();
+                let recovered =
+                    load_subtitle(&encode_subtitle(&parts, SaveOptions::default()), "ass")
+                        .expect("a recovered copy opens");
+                let recovered = ws.update(cx, |ws, cx| {
+                    ws.create_unsaved(SubtitleDocument::new(recovered.document), cx)
+                });
+                assert!(save_document(recovered, Some(copy.clone()), cx).is_err());
+                assert!(!copy.exists(), "{name} saved as a copy");
+            }
         });
         let _ = fs::remove_dir_all(&tmp);
     }

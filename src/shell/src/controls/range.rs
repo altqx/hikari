@@ -2,20 +2,26 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, Context, DispatchPhase, Div, ElementId, FocusHandle, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderOnce,
-    ScrollDelta, ScrollEvent, SharedString, Stateful, Task, Window, accesskit, canvas, div, point,
-    prelude::*, px, size,
+    App, Bounds, ContentMask, Context, DispatchPhase, Div, ElementId, FocusHandle, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels,
+    Point, RenderOnce, ScrollDelta, ScrollEvent, SharedString, Stateful, Task, Window, accesskit,
+    canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, relative, size,
 };
+use hikari_theme::Colour;
 
 use super::focus::{control_focus, tab_focused};
-use super::style::{ControlColours, focus_outline, rgba, with_opacity};
+use super::style::{
+    CONTROL_HEIGHT, ControlColours, darker, focus_outline, lighter, rgba, with_opacity,
+};
+use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
 
 pub type ValueHandler = Rc<dyn Fn(f64, &mut Window, &mut App)>;
 
 const HANDLE: f32 = 12.0;
 const HANDLE_PRESSED: f32 = 14.0;
 const GROOVE: f32 = 3.0;
+const VERTICAL_WIDTH: f32 = 20.0;
+const FUSION_TOP_SHADOW: Colour = Colour::from_rgba(0, 0, 0, 18);
 
 #[derive(Default)]
 struct Drag {
@@ -48,14 +54,18 @@ pub(crate) fn window_drag_listeners(
 
 /// The value at `x` along a horizontal slider of `bounds`, snapped to `step`.
 pub fn slider_value_at(x: Pixels, bounds: Bounds<Pixels>, min: f64, max: f64, step: f64) -> f64 {
-    let travel = f32::from(bounds.size.width) - HANDLE;
-    let along = f32::from(x - bounds.origin.x) - HANDLE / 2.0;
-    let fraction = if travel > 0.0 {
+    let fraction = slider_fraction(x - bounds.origin.x, bounds.size.width);
+    snap(min + fraction * (max - min), min, max, step)
+}
+
+fn slider_fraction(along: Pixels, length: Pixels) -> f64 {
+    let travel = f32::from(length) - HANDLE;
+    let along = f32::from(along) - HANDLE / 2.0;
+    if travel > 0.0 {
         f64::from((along / travel).clamp(0.0, 1.0))
     } else {
         0.0
-    };
-    snap(min + fraction * (max - min), min, max, step)
+    }
 }
 
 fn snap(value: f64, min: f64, max: f64, step: f64) -> f64 {
@@ -119,9 +129,9 @@ pub(super) fn requested_number(data: Option<&accesskit::ActionData>) -> Option<f
     .filter(|number| number.is_finite())
 }
 
-/// qt-final's horizontal `Slider`: a 3 px groove filled with accent up to a 12 px round
-/// handle that grows to 14 px while pressed and gets a hover halo. The wheel only moves it
-/// when [`Slider::wheel`] is set, as with Qt's `wheelEnabled`.
+/// qt-final's `Slider`: a 3 px groove filled with accent up to a 12 px round handle that grows
+/// to 14 px while pressed and gets a hover halo. The wheel only moves it when [`Slider::wheel`]
+/// is set, as with Qt's `wheelEnabled`.
 #[derive(IntoElement)]
 pub struct Slider {
     id: ElementId,
@@ -131,6 +141,8 @@ pub struct Slider {
     step: f64,
     disabled: bool,
     wheel: bool,
+    vertical: bool,
+    focusable: bool,
     label: SharedString,
     focus: Option<FocusHandle>,
     on_change: Option<ValueHandler>,
@@ -146,6 +158,8 @@ impl Slider {
             step: 0.0,
             disabled: false,
             wheel: false,
+            vertical: false,
+            focusable: true,
             label: SharedString::default(),
             focus: None,
             on_change: None,
@@ -154,6 +168,18 @@ impl Slider {
 
     pub fn step(mut self, step: f64) -> Self {
         self.step = step;
+        self
+    }
+
+    /// Stands the slider upright, `min` at the bottom; its flex row stretches it to full height.
+    pub fn vertical(mut self) -> Self {
+        self.vertical = true;
+        self
+    }
+
+    /// Leaves the keyboard focus where it is, as Qt's `Qt.NoFocus`.
+    pub fn no_focus(mut self) -> Self {
+        self.focusable = false;
         self
     }
 
@@ -191,7 +217,8 @@ impl RenderOnce for Slider {
             window.use_keyed_state(ElementId::from((self.id.clone(), "drag")), cx, |_, _| {
                 Drag::default()
             });
-        let focus = enabled.then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
+        let focus = (enabled && self.focusable)
+            .then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
         let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
         let pressed = enabled && drag.read(cx).pressed;
         let span = self.max - self.min;
@@ -213,9 +240,22 @@ impl RenderOnce for Slider {
 
         let group: SharedString = format!("hikari-slider-{:?}", self.id).into();
         let halo = c.hover;
+        let vertical = self.vertical;
+        let thickness = if vertical {
+            VERTICAL_WIDTH
+        } else {
+            HANDLE_PRESSED
+        };
+        let across = |size: f32| px((thickness - size) / 2.0);
         let mut knob = div()
             .absolute()
-            .top(px((HANDLE_PRESSED - handle) / 2.0))
+            .map(|knob| {
+                if vertical {
+                    knob.left(across(handle))
+                } else {
+                    knob.top(across(handle))
+                }
+            })
             .size(px(handle))
             .rounded_full()
             .bg(rgba(if enabled { c.text } else { c.disabled }))
@@ -243,34 +283,44 @@ impl RenderOnce for Slider {
             knob = knob.child(focus_outline(0.0, 1.0, &c).rounded_full());
         }
 
+        let fill = enabled.then(|| {
+            let fill = div()
+                .absolute()
+                .left_0()
+                .bottom_0()
+                .rounded(px(GROOVE / 2.0))
+                .bg(rgba(c.accent));
+            if vertical {
+                fill.w_full().h(gpui::relative(position))
+            } else {
+                fill.h_full().w(gpui::relative(position))
+            }
+        });
+        let groove = div()
+            .absolute()
+            .rounded(px(GROOVE / 2.0))
+            .bg(rgba(groove_colour))
+            .children(fill);
+        let groove = if vertical {
+            groove.top_0().bottom_0().left(across(GROOVE)).w(px(GROOVE))
+        } else {
+            groove.left_0().right_0().top(across(GROOVE)).h(px(GROOVE))
+        };
+
         let recorder = drag.clone();
         let mut root = div()
             .id(self.id.clone())
             .group(group)
             .aria_label(self.label.clone())
             .relative()
-            .h(px(HANDLE_PRESSED))
-            .min_w(px(HANDLE_PRESSED))
-            .flex_1()
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(px((HANDLE_PRESSED - GROOVE) / 2.0))
-                    .h(px(GROOVE))
-                    .rounded(px(GROOVE / 2.0))
-                    .bg(rgba(groove_colour))
-                    .when(enabled, |groove| {
-                        groove.child(
-                            div()
-                                .h_full()
-                                .w(gpui::relative(position))
-                                .rounded(px(GROOVE / 2.0))
-                                .bg(rgba(c.accent)),
-                        )
-                    }),
-            )
+            .map(|root| {
+                if vertical {
+                    root.w(px(thickness)).flex_shrink_0()
+                } else {
+                    root.h(px(thickness)).min_w(px(HANDLE_PRESSED)).flex_1()
+                }
+            })
+            .child(groove)
             .child(
                 canvas(
                     move |bounds, _, cx| recorder.update(cx, |d, _| d.bounds = Some(bounds)),
@@ -279,16 +329,20 @@ impl RenderOnce for Slider {
                 .absolute()
                 .size_full(),
             );
-        let knob_left = gpui::relative(position);
-        root = root.child(
-            div()
-                .absolute()
-                .top_0()
+        let travel = div().absolute().top_0().left_0();
+        root = root.child(if vertical {
+            travel.right_0().bottom(px(handle)).child(
+                div()
+                    .absolute()
+                    .top(gpui::relative(1.0 - position))
+                    .child(knob),
+            )
+        } else {
+            travel
                 .bottom_0()
-                .left(px(0.0))
                 .right(px(handle))
-                .child(div().absolute().left(knob_left).child(knob)),
-        );
+                .child(div().absolute().left(gpui::relative(position)).child(knob))
+        });
         if let Some(focus) = &focus {
             root = root.track_focus(focus);
         }
@@ -298,6 +352,14 @@ impl RenderOnce for Slider {
             return root;
         };
 
+        let value_at = move |at: Point<Pixels>, bounds: Bounds<Pixels>| {
+            if vertical {
+                let fraction = slider_fraction(bounds.bottom() - at.y, bounds.size.height);
+                snap(min + fraction * (max - min), min, max, step)
+            } else {
+                slider_value_at(at.x, bounds, min, max, step)
+            }
+        };
         let press = drag.clone();
         let press_handler = Rc::clone(&handler);
         root = root.on_mouse_down(
@@ -306,11 +368,7 @@ impl RenderOnce for Slider {
                 let bounds = press.read(cx).bounds;
                 press.update(cx, |d, _| d.pressed = true);
                 if let Some(bounds) = bounds {
-                    press_handler(
-                        slider_value_at(event.position.x, bounds, min, max, step),
-                        window,
-                        cx,
-                    );
+                    press_handler(value_at(event.position, bounds), window, cx);
                 }
                 window.refresh();
             },
@@ -321,8 +379,7 @@ impl RenderOnce for Slider {
             move |position, window, cx| {
                 let drag = moving.read(cx);
                 if let Some(bounds) = drag.bounds.filter(|_| drag.pressed) {
-                    let value = slider_value_at(position.x, bounds, min, max, step);
-                    move_handler(value, window, cx);
+                    move_handler(value_at(position, bounds), window, cx);
                 }
             },
             move |window, cx| {
@@ -365,15 +422,25 @@ impl RenderOnce for Slider {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ProgressLook {
+    Flat,
+    Fusion,
+}
+
 /// qt-final's run progress bar: a raised track with a 1 px line border and an accent fill;
-/// `None` slides a 30 % block across it every 1.2 s.
+/// `None` slides a 30 % block across it every 1.2 s. [`ProgressBar::fusion`] gives Qt's own look.
 #[derive(IntoElement)]
 pub struct ProgressBar {
     id: ElementId,
     aria_label: Option<SharedString>,
     fraction: Option<f32>,
     height: f32,
+    look: ProgressLook,
 }
+
+const BUSY_TURN: f32 = 1.2;
+const BUSY_ARC_STEPS: usize = 16;
 
 impl ProgressBar {
     pub fn new(id: impl Into<ElementId>, fraction: Option<f32>) -> Self {
@@ -382,7 +449,16 @@ impl ProgressBar {
             aria_label: None,
             fraction: fraction.map(|f| f.clamp(0.0, 1.0)),
             height: 6.0,
+            look: ProgressLook::Flat,
         }
+    }
+
+    /// The Fusion style's `ProgressBar`, for the places where qt-final left it as it is: 24 px
+    /// high with an accent gradient; `None` moves slanted bands across a full bar.
+    pub fn fusion(mut self) -> Self {
+        self.height = CONTROL_HEIGHT;
+        self.look = ProgressLook::Fusion;
+        self
     }
 
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
@@ -398,49 +474,164 @@ impl ProgressBar {
 
 impl RenderOnce for ProgressBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = ControlColours::active(cx);
-        let mut track = div()
+        if self.fraction.is_none() {
+            window.request_animation_frame();
+        }
+        let track = div()
             .id(self.id)
             .role(accesskit::Role::ProgressIndicator)
             .aria_min_numeric_value(0.0)
             .aria_max_numeric_value(1.0)
+            .when_some(self.fraction, |track, fraction| {
+                track.aria_numeric_value(f64::from(fraction))
+            })
+            .when_some(self.aria_label, |track, label| track.aria_label(label))
             .relative()
-            .h(px(self.height))
-            .min_w(px(60.0))
-            .rounded(px(1.0))
-            .bg(rgba(c.raised))
-            .border_1()
-            .border_color(rgba(c.line))
-            .overflow_hidden();
-        if let Some(label) = self.aria_label {
-            track = track.aria_label(label);
+            .h(px(self.height));
+        match self.look {
+            ProgressLook::Flat => flat_progress(track, self.fraction, cx),
+            ProgressLook::Fusion => fusion_progress(track, self.fraction, cx),
         }
-        match self.fraction {
-            Some(fraction) => {
-                track = track.aria_numeric_value(f64::from(fraction)).child(
-                    div()
-                        .h_full()
-                        .w(gpui::relative(fraction))
-                        .bg(rgba(c.accent)),
-                );
-            }
-            None => {
-                let period = Duration::from_millis(1200).as_secs_f32();
-                let t = (animation_clock() % period) / period;
-                window.request_animation_frame();
-                track = track.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .w(gpui::relative(0.3))
-                        .left(gpui::relative(-0.3 + 1.3 * t))
-                        .bg(rgba(c.accent)),
-                );
-            }
-        }
-        track
     }
+}
+
+/// qt-final's turning `run-busy` icon.
+#[derive(IntoElement)]
+pub struct BusyIcon {
+    size: f32,
+}
+
+impl BusyIcon {
+    pub fn new(size: f32) -> Self {
+        Self { size }
+    }
+}
+
+impl RenderOnce for BusyIcon {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let colours = [(rgba(c.text), 0.75), (rgba(c.accent), 0.25)];
+        let turned = animation_phase(BUSY_TURN);
+        window.request_animation_frame();
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
+                let unit = bounds.size.width / 16.0;
+                let at = |turn: f32| {
+                    let angle = turn * std::f32::consts::TAU;
+                    bounds.center() + point(unit * 6.5 * angle.cos(), unit * 6.5 * angle.sin())
+                };
+                let mut from = turned;
+                for (colour, share) in colours {
+                    let mut arc = PathBuilder::stroke(unit);
+                    arc.move_to(at(from));
+                    for step in 1..=BUSY_ARC_STEPS {
+                        arc.line_to(at(from + share * step as f32 / BUSY_ARC_STEPS as f32));
+                    }
+                    from += share;
+                    if let Ok(path) = arc.build() {
+                        window.paint_path(path, colour);
+                    }
+                }
+            },
+        )
+        .size(px(self.size))
+        .flex_shrink_0()
+    }
+}
+
+fn flat_progress(track: Stateful<Div>, fraction: Option<f32>, cx: &App) -> Stateful<Div> {
+    let c = ControlColours::active(cx);
+    let fill = div().bg(rgba(c.accent));
+    track
+        .min_w(px(60.0))
+        .rounded(px(1.0))
+        .bg(rgba(c.raised))
+        .border_1()
+        .border_color(rgba(c.line))
+        .overflow_hidden()
+        .child(match fraction {
+            Some(fraction) => fill.h_full().w(relative(fraction)),
+            None => fill
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(relative(0.3))
+                .left(relative(-0.3 + 1.3 * animation_phase(1.2))),
+        })
+}
+
+/// Qt turns the bar by 180 degrees in right-to-left languages, so its gradient turns over too.
+fn fusion_progress(track: Stateful<Div>, fraction: Option<f32>, cx: &App) -> Stateful<Div> {
+    let c = ControlColours::active(cx);
+    let rtl = program_direction(cx).is_rtl();
+    let light = lighter(c.accent, 1.2);
+    let part = || div().absolute().top_0().rounded(px(2.0)).border_1();
+    let filled = fraction.unwrap_or(1.0);
+    track
+        .w_full()
+        .child(
+            part()
+                .size_full()
+                .bg(rgba(c.field))
+                .border_color(rgba(darker(c.panel, 1.4)))
+                .child(div().w_full().h(px(1.0)).bg(rgba(FUSION_TOP_SHADOW))),
+        )
+        .when(filled > 0.0, |bar| {
+            bar.child(
+                part()
+                    .map(|fill| if rtl { fill.right_0() } else { fill.left_0() })
+                    .h_full()
+                    .w(relative(filled))
+                    .border_color(rgba(darker(c.accent, 1.4)))
+                    .bg(linear_gradient(
+                        if rtl { 0.0 } else { 180.0 },
+                        linear_color_stop(rgba(light), 0.0),
+                        linear_color_stop(rgba(c.accent), 1.0),
+                    ))
+                    .when(fraction.is_none(), |fill| {
+                        fill.child(fusion_bands(with_opacity(light, 160.0 / 255.0), rtl))
+                    }),
+            )
+        })
+}
+
+/// The slanted bands of Fusion's 31 px wide `progressmask.png`, moving by one picture every 750 ms.
+fn fusion_bands(colour: Colour, rtl: bool) -> impl IntoElement {
+    const PERIOD: f32 = 31.0;
+    const TOP: [f32; 2] = [7.0, 29.0];
+    const SLANT: f32 = 18.0;
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (width, height) = (f32::from(bounds.size.width), bounds.size.height);
+            let at = |x: f32, y: Pixels| {
+                let x = if rtl { width - x } else { x };
+                point(bounds.origin.x + px(x), bounds.origin.y + y)
+            };
+            let start = (animation_phase(0.75) - 1.0) * PERIOD;
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                for band in 0..=(width / PERIOD) as usize + 2 {
+                    let [left, right] = TOP.map(|x| start + band as f32 * PERIOD + x);
+                    let mut path = PathBuilder::fill();
+                    path.move_to(at(left, px(0.0)));
+                    path.line_to(at(right, px(0.0)));
+                    path.line_to(at(right - SLANT, height));
+                    path.line_to(at(left - SLANT, height));
+                    path.close();
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, rgba(colour));
+                    }
+                }
+            });
+        },
+    )
+    .size_full()
+}
+
+/// How far an endless animation of `seconds` is, from 0 to 1.
+fn animation_phase(seconds: f32) -> f32 {
+    (animation_clock() % seconds) / seconds
 }
 
 fn animation_clock() -> f32 {
@@ -482,11 +673,72 @@ pub enum ScrollBarStyle {
     Grid,
 }
 
-/// A vertical scroll bar for a `gpui::ScrollHandle`, painted and dragged the way Qt did.
+/// What a [`ScrollBar`] scrolls.
+#[derive(Clone)]
+pub enum Scrolled {
+    Content(gpui::ScrollHandle),
+    List(gpui::ListState),
+}
+
+impl From<&gpui::ScrollHandle> for Scrolled {
+    fn from(handle: &gpui::ScrollHandle) -> Self {
+        Self::Content(handle.clone())
+    }
+}
+
+impl From<&gpui::ListState> for Scrolled {
+    fn from(list: &gpui::ListState) -> Self {
+        Self::List(list.clone())
+    }
+}
+
+impl Scrolled {
+    fn viewport_height(&self) -> f32 {
+        f32::from(match self {
+            Self::Content(handle) => handle.bounds().size.height,
+            Self::List(list) => list.viewport_bounds().size.height,
+        })
+    }
+
+    fn hidden_height(&self) -> f32 {
+        f32::from(match self {
+            Self::Content(handle) => handle.max_offset().y,
+            Self::List(list) => list.max_offset_for_scrollbar().y,
+        })
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        match self {
+            Self::Content(handle) => handle.offset(),
+            Self::List(list) => list.scroll_px_offset_for_scrollbar(),
+        }
+    }
+
+    fn set_offset(&self, offset: Point<Pixels>) {
+        match self {
+            Self::Content(handle) => handle.set_offset(offset),
+            Self::List(list) => list.set_offset_from_scrollbar(offset),
+        }
+    }
+
+    fn drag_started(&self) {
+        if let Self::List(list) = self {
+            list.scrollbar_drag_started();
+        }
+    }
+
+    fn drag_ended(&self) {
+        if let Self::List(list) = self {
+            list.scrollbar_drag_ended();
+        }
+    }
+}
+
+/// A vertical scroll bar, painted and dragged the way Qt did.
 #[derive(IntoElement)]
 pub struct ScrollBar {
     id: ElementId,
-    handle: gpui::ScrollHandle,
+    handle: Scrolled,
     style: ScrollBarStyle,
     thickness: f32,
     always_on: bool,
@@ -544,13 +796,9 @@ struct ThumbGeometry {
     viewport: f32,
 }
 
-fn thumb_geometry(
-    handle: &gpui::ScrollHandle,
-    track: Bounds<Pixels>,
-    minimum: f32,
-) -> Option<ThumbGeometry> {
-    let viewport = f32::from(handle.bounds().size.height);
-    let content = viewport + f32::from(handle.max_offset().y);
+fn thumb_geometry(handle: &Scrolled, track: Bounds<Pixels>, minimum: f32) -> Option<ThumbGeometry> {
+    let viewport = handle.viewport_height();
+    let content = viewport + handle.hidden_height();
     if content <= viewport + 0.5 {
         return None;
     }
@@ -573,10 +821,10 @@ fn thumb_geometry(
 impl ScrollBar {
     pub const THICKNESS: f32 = 6.0;
 
-    pub fn vertical(id: impl Into<ElementId>, handle: &gpui::ScrollHandle) -> Self {
+    pub fn vertical(id: impl Into<ElementId>, scrolled: impl Into<Scrolled>) -> Self {
         Self {
             id: id.into(),
-            handle: handle.clone(),
+            handle: scrolled.into(),
             style: ScrollBarStyle::Fusion,
             thickness: Self::THICKNESS,
             always_on: false,
@@ -599,12 +847,42 @@ impl ScrollBar {
         self.style = style;
         self
     }
+
+    /// Lays the bar over the edge of the relative container it is put in.
+    pub fn at_edge(self) -> EdgeScrollBar {
+        EdgeScrollBar(self)
+    }
+
+    fn fades(&self) -> bool {
+        self.style == ScrollBarStyle::Fusion && !self.always_on
+    }
+}
+
+/// A [`ScrollBar`] over the edge where a line ends, as QML's attached `ScrollBar.vertical`.
+#[derive(IntoElement)]
+pub struct EdgeScrollBar(ScrollBar);
+
+impl RenderOnce for EdgeScrollBar {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .end_for(program_direction(cx), px(0.0))
+            .child(self.0)
+    }
+}
+
+/// Puts `list` into `area` with `bar` at its edge.
+pub fn scroll_area(area: gpui::Div, list: impl IntoElement, bar: ScrollBar) -> gpui::Div {
+    area.relative().child(list).child(bar.at_edge())
 }
 
 impl RenderOnce for ScrollBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
         let thickness = self.thickness;
+        let fades = self.fades();
         let drag = window.use_keyed_state(self.id.clone(), cx, |_, _| ScrollDrag::default());
         let pad = match self.style {
             ScrollBarStyle::Fusion => 2.0,
@@ -652,6 +930,9 @@ impl RenderOnce for ScrollBar {
                                 .corner_radii(gpui::Corners::all(px(thickness / 2.0))),
                         );
                     }
+                    if !fades {
+                        return;
+                    }
                     window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
                         if phase != DispatchPhase::Capture {
                             return;
@@ -680,7 +961,11 @@ impl RenderOnce for ScrollBar {
                 let hovered = *hovered;
                 hover.update(cx, |d, cx| {
                     d.hovered = hovered;
-                    d.fade_later(cx);
+                    if fades {
+                        d.fade_later(cx);
+                    } else {
+                        cx.notify();
+                    }
                 });
             });
         if self.style == ScrollBarStyle::Grid {
@@ -708,6 +993,7 @@ impl RenderOnce for ScrollBar {
                     g.length / 2.0
                 };
                 press.update(cx, |d, _| d.grab = Some(grab));
+                handle.drag_started();
                 scroll_to(&handle, y - grab, track, g.length, g.content, g.viewport);
                 window.refresh();
                 cx.stop_propagation();
@@ -715,6 +1001,7 @@ impl RenderOnce for ScrollBar {
         );
         let moving = drag.clone();
         let handle = self.handle;
+        let dropped = handle.clone();
         bar = bar.child(window_drag_listeners(
             move |position, window, cx| {
                 let state = moving.read(cx);
@@ -729,7 +1016,10 @@ impl RenderOnce for ScrollBar {
             move |window, cx| {
                 drag.update(cx, |d, cx| {
                     if d.grab.take().is_some() {
-                        d.fade_later(cx);
+                        dropped.drag_ended();
+                        if fades {
+                            d.fade_later(cx);
+                        }
                         window.refresh();
                     }
                 });
@@ -740,7 +1030,7 @@ impl RenderOnce for ScrollBar {
 }
 
 fn scroll_to(
-    handle: &gpui::ScrollHandle,
+    handle: &Scrolled,
     thumb_top: f32,
     track: Bounds<Pixels>,
     length: f32,
@@ -822,6 +1112,39 @@ mod tests {
         cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(elsewhere, MouseButton::Left, Modifiers::default());
         assert_eq!(view.read_with(cx, |view, _| view.0), 80.0);
+    }
+
+    struct UprightSlider(f64);
+
+    impl Render for UprightSlider {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let view = cx.entity();
+            let slider = Slider::new("slider", self.0, 100.0, 0.0)
+                .vertical()
+                .step(1.0)
+                .on_change(move |value, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.0 = value;
+                        cx.notify();
+                    });
+                });
+            div()
+                .size_full()
+                .child(div().flex().h(px(112.0)).child(slider))
+        }
+    }
+
+    #[gpui::test]
+    fn an_upright_slider_grows_towards_its_top(cx: &mut TestAppContext) {
+        cx.update(ensure_theme_initialized);
+        let (view, cx) = cx.add_window_view(|_, _| UprightSlider(50.0));
+        cx.run_until_parked();
+        for (y, expected) in [(6.0, 0.0), (31.0, 25.0), (106.0, 100.0)] {
+            let at = point(px(10.0), px(y));
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+            assert_eq!(view.read_with(cx, |view, _| view.0), expected, "y {y}");
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        }
     }
 
     #[gpui::test]

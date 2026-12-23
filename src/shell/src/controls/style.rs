@@ -14,6 +14,11 @@ pub const POPUP_RADIUS: f32 = 6.0;
 pub const INDICATOR: f32 = 14.0;
 pub const LABEL_SPACING: f32 = 6.0;
 
+/// Qt's body text: the program font's size.
+pub fn body_text(cx: &App) -> Pixels {
+    UiFont::current(cx).size
+}
+
 /// Height of one line of control text, Qt's `QFontMetrics::height()`.
 pub fn label_height(_window: &Window, cx: &App) -> f32 {
     f32::from(UiFont::label_height(cx))
@@ -51,6 +56,7 @@ pub struct ControlColours {
     pub text: Colour,
     pub muted: Colour,
     pub line: Colour,
+    pub background: Colour,
     pub panel: Colour,
     pub raised: Colour,
     pub field: Colour,
@@ -75,6 +81,7 @@ impl ControlColours {
             text: r.text(),
             muted: r.muted(),
             line: r.line(),
+            background: r.background(),
             panel: r.panel(),
             raised: r.raised(),
             field: r.field(),
@@ -146,6 +153,76 @@ pub fn darker(colour: Colour, factor: f32) -> Colour {
     let scale = value / max;
     let to = |c: f32| (c * scale * 255.0).round().clamp(0.0, 255.0) as u8;
     Colour::from_rgba(to(r), to(g), to(b), colour.a())
+}
+
+/// Fusion's `highlightedOutline` for the accent: 25 % darker, or lightness 160 while brighter.
+pub(crate) fn highlighted_outline(accent: Colour) -> Colour {
+    const LIGHTNESS: f32 = 160.0;
+    let dark = darker(accent, 1.25);
+    let channels = [dark.r(), dark.g(), dark.b()].map(f32::from);
+    let max = channels.into_iter().fold(0.0, f32::max);
+    let min = channels.into_iter().fold(255.0, f32::min);
+    if max <= LIGHTNESS {
+        return dark;
+    }
+    let saturation = (max - min) / max;
+    let reach = (255.0 - LIGHTNESS) * saturation;
+    let [r, g, b] = channels.map(|c| {
+        let hue = if max > min {
+            (c - min) / (max - min)
+        } else {
+            0.5
+        };
+        (LIGHTNESS + reach * (2.0 * hue - 1.0)).round() as u8
+    });
+    Colour::from_rgba(r, g, b, dark.a())
+}
+
+/// Fusion's `buttonColor` for a pressed `button`, which its list rows also show while pressed.
+pub fn pressed_button_colour(button: Colour) -> Colour {
+    let [r, g, b] = [button.r(), button.g(), button.b()].map(i32::from);
+    let grey = (r * 11 + g * 16 + b * 5) / 32;
+    let lighter = 100 + ((180 - grey) / 6).max(1);
+    let lit = darker(button, 100.0 / lighter as f32);
+    let max = lit.r().max(lit.g()).max(lit.b());
+    let paler = |c: u8| max - (f32::from(max - c) * 0.75).round() as u8;
+    darker(
+        Colour::from_rgba(paler(lit.r()), paler(lit.g()), paler(lit.b()), button.a()),
+        1.1,
+    )
+}
+
+/// Fusion's `buttonOutline`.
+pub(crate) fn button_outline(colours: &ControlColours, highlighted: bool, enabled: bool) -> Colour {
+    if !enabled {
+        darker(darker(colours.panel, 1.4), 1.0 / 1.15)
+    } else if highlighted {
+        highlighted_outline(colours.accent)
+    } else {
+        darker(colours.panel, 1.4)
+    }
+}
+
+/// Qt's `QColor::lighter(factor * 100)`: multiplies the HSV value by `factor`, and takes what goes
+/// over the top off the saturation.
+pub fn lighter(colour: Colour, factor: f32) -> Colour {
+    let channels = [colour.r(), colour.g(), colour.b()].map(|c| f32::from(c) / 255.0);
+    let max = channels.into_iter().fold(0.0, f32::max);
+    let min = channels.into_iter().fold(1.0, f32::min);
+    if max <= 0.0 {
+        return colour;
+    }
+    let value = max * factor;
+    let saturation = ((max - min) / max - (value - 1.0).max(0.0)).max(0.0);
+    let [r, g, b] = channels.map(|c| {
+        let away = if max > min {
+            (max - c) / (max - min)
+        } else {
+            0.0
+        };
+        (value.min(1.0) * (1.0 - saturation * away) * 255.0).round() as u8
+    });
+    Colour::from_rgba(r, g, b, colour.a())
 }
 
 /// qt-final's `FocusFrame`: a 1 px outline just outside a control whose own border is `border` wide.
@@ -228,11 +305,21 @@ pub fn paint_chevron(window: &mut Window, bounds: Bounds<Pixels>, up: bool, colo
     );
 }
 
-/// qt-final's check box tick, drawn in the 14 px indicator at `origin`.
-pub fn paint_check_mark(window: &mut Window, origin: Point<Pixels>, colour: Rgba) {
-    let at = |x: f32, y: f32| point(origin.x + px(x), origin.y + px(y));
-    stroke(window, at(3.16, 6.21), at(6.34, 9.39), 1.6, colour);
-    stroke(window, at(6.03, 9.86), at(11.17, 3.74), 1.6, colour);
+/// The arrow of a list section that folds, in a 12 px square at `origin`.
+pub fn paint_fold_arrow(window: &mut Window, origin: Point<Pixels>, folded: bool, colour: Rgba) {
+    let at = |x: f32, y: f32| {
+        let (x, y) = if folded { (y, 12.0 - x) } else { (x, y) };
+        point(origin.x + px(x), origin.y + px(y))
+    };
+    stroke(window, at(3.0, 4.5), at(6.0, 7.5), 1.25, colour);
+    stroke(window, at(6.0, 7.5), at(9.0, 4.5), 1.25, colour);
+}
+
+/// qt-final's check box tick, drawn `zoom` times its size in the 14 px indicator at `origin`.
+pub fn paint_check_mark(window: &mut Window, origin: Point<Pixels>, zoom: f32, colour: Rgba) {
+    let at = |x: f32, y: f32| point(origin.x + px(x * zoom), origin.y + px(y * zoom));
+    stroke(window, at(3.16, 6.21), at(6.34, 9.39), 1.6 * zoom, colour);
+    stroke(window, at(6.03, 9.86), at(11.17, 3.74), 1.6 * zoom, colour);
 }
 
 #[cfg(test)]

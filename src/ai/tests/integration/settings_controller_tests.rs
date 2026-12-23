@@ -6,8 +6,10 @@ use hikari_ai::features::{
     AiFeaturePorts, AiFeatures, AiMcp, AiMcpServers, AiSettingsStore, DynKeyStore, McpServerForm,
 };
 use hikari_ai::mcp_clients::{McpSecrets, mcp_secret_entry};
+use hikari_ai::model_picker::ModelPickerRequest;
 use hikari_ai::providers::{
-    Capabilities, Config, ConfigStore, KeyError, KeyStore, Model, Preset, Role, preset_provider,
+    Capabilities, Config, ConfigStore, KeyError, KeyStore, Model, Preset, Role, SearchService,
+    preset_provider,
 };
 use hikari_ai::settings_controller::{AiSettingsController, ProviderForm};
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
@@ -22,10 +24,11 @@ use hikari_settings::{MemoryStorage, ids as setting_ids};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 use url::Url;
@@ -51,6 +54,12 @@ fn new_settings() -> Arc<Mutex<AiSettingsStore>> {
 struct KeychainState {
     keys: BTreeMap<String, String>,
     fail_with: Option<KeyError>,
+    prompt: Option<Prompt>,
+}
+
+struct Prompt {
+    shown: mpsc::Sender<()>,
+    answered: mpsc::Receiver<()>,
 }
 
 struct SharedMemKeys {
@@ -67,6 +76,11 @@ impl KeyStore for SharedMemKeys {
     }
 
     fn write(&mut self, provider_id: &str, secret: &str) -> Result<(), KeyError> {
+        let prompt = self.state.lock().unwrap().prompt.take();
+        if let Some(prompt) = prompt {
+            prompt.shown.send(()).unwrap();
+            prompt.answered.recv().unwrap();
+        }
         let mut st = self.state.lock().unwrap();
         if let Some(err) = st.fail_with {
             return Err(err);
@@ -429,6 +443,7 @@ struct Env {
     settings: Arc<Mutex<AiSettingsStore>>,
     keys: Arc<Mutex<KeychainState>>,
     channel: Arc<FakeChannel>,
+    http: Arc<FakeSignInHttp>,
     ai: AiFeatures,
     ctrl: AiSettingsController,
 }
@@ -445,7 +460,8 @@ impl Env {
         let keys = Arc::new(Mutex::new(KeychainState::default()));
         let cfg = Arc::new(Mutex::new(Config::default()));
         let channel = Arc::new(FakeChannel::new());
-        let sh_c = Arc::new(FakeSignInHttp::new("ok"));
+        let http = Arc::new(FakeSignInHttp::new("ok"));
+        let sh_c = Arc::clone(&http);
 
         let k_c = Arc::clone(&keys);
         let c_c = Arc::clone(&cfg);
@@ -504,6 +520,7 @@ impl Env {
             settings,
             keys,
             channel,
+            http,
             ai,
             ctrl,
         }
@@ -525,6 +542,55 @@ fn gemini_form(key: &str) -> ProviderForm {
         wire: String::new(),
         key: key.to_owned(),
     }
+}
+
+#[test]
+fn signing_out_of_codex_ends_it_unless_the_keychain_refuses() {
+    let env = Env::new("sign-out", false);
+    let ended = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&ended);
+    env.ai.on_agent_ending(Arc::new(move |agent| {
+        seen.lock().unwrap().push(agent.to_owned())
+    }));
+
+    env.keys.lock().unwrap().fail_with = Some(KeyError::Denied);
+    env.ctrl.sign_out_codex();
+    assert_eq!(env.ctrl.codex().error, "keychain");
+    assert!(ended.lock().unwrap().is_empty());
+
+    env.keys.lock().unwrap().fail_with = None;
+    env.ctrl.sign_out_codex();
+    assert_eq!(env.ctrl.codex().signed_in, Some(false));
+    assert_eq!(*ended.lock().unwrap(), ["codex"]);
+}
+
+#[test]
+fn a_cancelled_codex_sign_in_leaves_nothing_and_one_openai_ended_says_so() {
+    let env = Env::new("codex-ends", false);
+    let set_mode = |mode: &str| mode.clone_into(&mut env.http.mode.lock().unwrap());
+    set_mode("hang-device");
+    let (changed, changes) = mpsc::channel();
+    env.ctrl
+        .on_changed(Arc::new(move || changed.send(()).is_ok()));
+    env.ctrl.sign_in_codex_in_background(false);
+    while env.ctrl.codex().state != "code" {
+        changes.recv_timeout(Duration::from_secs(20)).unwrap();
+    }
+    assert_eq!(env.ctrl.codex().user_code, "ABCD-1234");
+    env.ctrl.cancel_sign_in();
+    let cancelled = env.ctrl.codex();
+    assert_eq!((&*cancelled.state, &*cancelled.error), ("", ""));
+    assert_eq!(cancelled.signed_in, None);
+
+    set_mode("ok");
+    let email = env.ctrl.sign_in_codex_device().unwrap();
+    assert_eq!(email, "user@example.com");
+    assert_eq!(env.ctrl.codex().signed_in, Some(true));
+
+    set_mode("refuse-refresh");
+    env.ctrl.check_codex();
+    let ended = env.ctrl.codex();
+    assert_eq!((ended.signed_in, &*ended.error), (Some(false), "expired"));
 }
 
 #[test]
@@ -634,10 +700,25 @@ fn role_picker_lists_only_providers_models_and_vision_only_vision_capable() {
         .unwrap()
         .add(p, "sk-1")
         .unwrap();
-    assert_eq!(e.ctrl.role_options(Role::Chat).len(), 2);
-    let vis = e.ctrl.role_options(Role::Vision);
-    assert_eq!(vis.len(), 1);
-    assert_eq!(vis[0].model_id, "with-vision");
+    let offered = |role, empty_choice: Option<&str>| {
+        let request = ModelPickerRequest {
+            empty_choice: empty_choice.map(str::to_owned),
+            ..ModelPickerRequest::default()
+        };
+        let items = e.ctrl.role_picker_items(role, request);
+        items
+            .into_iter()
+            .filter_map(|item| item.value)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        offered(Role::Chat, None),
+        ["or\ttext-only", "or\twith-vision"]
+    );
+    assert_eq!(
+        offered(Role::Vision, Some("Same as chat")),
+        ["", "or\twith-vision"]
+    );
 }
 
 #[test]
@@ -722,13 +803,132 @@ fn first_provider_downloads_component_once_size_shown() {
     let e = Env::new("first-dl", false);
     e.channel.publish("1.0.0");
     e.ctrl.open_draft();
-    let dl = e.ctrl.download();
-    assert!(dl.needed);
-    assert!(dl.size > 0);
+    assert!(e.ctrl.download().needed);
+    assert!(e.ai.take_describe_request());
     let tested = e.ctrl.test_draft(&gemini_form("sk-gem"));
     assert_eq!(tested.state, "ok");
     assert!(!e.ctrl.download().needed);
     assert!(e.ctrl.components().installed);
+}
+
+fn open_router_form(name: &str) -> ProviderForm {
+    ProviderForm {
+        preset: "openrouter".to_owned(),
+        name: name.to_owned(),
+        ..ProviderForm::default()
+    }
+}
+
+fn pages_opened_by(ctrl: &AiSettingsController) -> mpsc::Receiver<Url> {
+    let (tx, rx) = mpsc::channel();
+    ctrl.set_open_url(Arc::new(move |url| tx.send(url.clone()).unwrap()));
+    rx
+}
+
+fn callback_of(page: &Url) -> Url {
+    let (_, callback) = page
+        .query_pairs()
+        .find(|(name, _)| name == "callback_url")
+        .unwrap();
+    Url::parse(&callback).unwrap()
+}
+
+fn answer_in_browser(callback: &Url) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", callback.port().unwrap())).unwrap();
+    write!(stream, "GET {}?code=c1 HTTP/1.1\r\n\r\n", callback.path()).unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    reply
+}
+
+#[test]
+fn open_router_sign_in_saves_the_form_with_its_key_only_in_the_keychain() {
+    let e = Env::new("or-sign-in", true);
+    let pages = pages_opened_by(&e.ctrl);
+    let ctrl = e.ctrl.clone();
+    let sign_in = thread::spawn(move || ctrl.sign_in_draft(&open_router_form("My router")));
+    let callback = callback_of(&pages.recv().unwrap());
+    assert!(answer_in_browser(&callback).contains("You're signed in"));
+    sign_in.join().unwrap();
+
+    let rows = e.ctrl.providers();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "My router");
+    assert!(rows[0].signed_in);
+    let id = rows[0].id.clone();
+    assert_eq!(e.keys.lock().unwrap().keys[&id], "sk-or-v1-signed");
+    let config = format!("{:?}", e.ai.providers().unwrap().lock().unwrap().config());
+    assert!(!config.contains("sk-or-v1-signed"));
+
+    assert!(!e.ctrl.lacks_key(&id));
+    e.ctrl.sign_out_provider(&id).unwrap();
+    assert!(e.ctrl.lacks_key(&id));
+    assert!(e.keys.lock().unwrap().keys.is_empty());
+    assert!(!e.ctrl.providers()[0].signed_in);
+
+    *e.http.mode.lock().unwrap() = "refuse-openrouter".to_owned();
+    let ctrl = e.ctrl.clone();
+    let refused = thread::spawn(move || ctrl.sign_in_draft(&open_router_form("Other")));
+    answer_in_browser(&callback_of(&pages.recv().unwrap()));
+    refused.join().unwrap();
+    let draft = e.ctrl.draft();
+    assert_eq!((&*draft.error, &*draft.detail), ("signIn", "denied"));
+    assert_eq!(e.ctrl.providers().len(), 1);
+}
+
+/// Parallel tests can hold a closed port for a moment, by starting a helper or listening on it.
+fn stops_listening(port: u16) -> bool {
+    (0..500).any(|_| {
+        let refused = TcpStream::connect(("127.0.0.1", port)).is_err();
+        if !refused {
+            thread::sleep(Duration::from_millis(10));
+        }
+        refused
+    })
+}
+
+#[test]
+fn closing_the_form_or_turning_ai_off_ends_the_sign_in_and_its_listener() {
+    let turn_off = |e: &Env| {
+        e.settings
+            .lock()
+            .unwrap()
+            .set(setting_ids::AI_OFF, true)
+            .unwrap();
+        e.ai.sync_setting(setting_ids::AI_OFF);
+    };
+    let stops: [&dyn Fn(&Env); 3] = [
+        &|e| e.ctrl.close_draft(),
+        &|e| e.ctrl.cancel_sign_in(),
+        &turn_off,
+    ];
+    for stop in stops {
+        let e = Env::new("or-stop", true);
+        let pages = pages_opened_by(&e.ctrl);
+        let ctrl = e.ctrl.clone();
+        let sign_in = thread::spawn(move || ctrl.sign_in_draft(&open_router_form("Router")));
+        let callback = callback_of(&pages.recv().unwrap());
+        stop(&e);
+        sign_in.join().unwrap();
+        assert!(stops_listening(callback.port().unwrap()));
+        assert!(e.keys.lock().unwrap().keys.is_empty());
+        assert_eq!(e.ctrl.draft().state, "");
+    }
+}
+
+#[test]
+fn a_keychain_prompt_leaves_the_provider_list_usable() {
+    let e = Env::new("keychain-prompt", true);
+    let (shown, is_shown) = mpsc::channel();
+    let (answer, answered) = mpsc::channel();
+    e.keys.lock().unwrap().prompt = Some(Prompt { shown, answered });
+    let ctrl = e.ctrl.clone();
+    let save = thread::spawn(move || ctrl.save_draft(&gemini_form("sk-gem")));
+    is_shown.recv().unwrap();
+    let usable = e.ai.providers().unwrap().try_lock().is_ok();
+    answer.send(()).unwrap();
+    assert_eq!(save.join().unwrap(), Ok("gemini".to_owned()));
+    assert!(usable);
 }
 
 #[test]
@@ -782,6 +982,95 @@ fn mcp_server_saved_without_secrets_which_go_to_keychain() {
         parsed.environment.get("API_TOKEN").map(String::as_str),
         Some("super-secret")
     );
+}
+
+#[test]
+fn a_running_component_learns_of_every_change_to_an_mcp_server() {
+    let e = Env::new("mcp-announce", true);
+    let servers = AiMcpServers::new(Arc::clone(&e.settings), e.ai.clone());
+    let form = |id: &str| McpServerForm {
+        id: id.to_owned(),
+        name: "Docs".to_owned(),
+        transport: "http".to_owned(),
+        url: "https://example.com/mcp".to_owned(),
+        bearer: "made-up-token".to_owned(),
+        ..McpServerForm::default()
+    };
+    let (changed, news) = std::sync::mpsc::channel();
+    e.ai.on_mcp_servers_changed(Arc::new(move || {
+        let _ = changed.send(());
+    }));
+    let revision_seen = || {
+        news.recv_timeout(Duration::from_secs(10)).unwrap();
+        let status = servers.servers()[0].status.clone().unwrap();
+        assert_eq!(status.state, "ready");
+        status.tools
+    };
+
+    let id = servers.save(form("")).unwrap();
+    let host = e.ai.ensure_sidecar().unwrap();
+    host.request("providers_seen", Value::Null, Box::new(|_| {}));
+    assert_eq!(revision_seen(), 1);
+    servers.save(form(&id)).unwrap();
+    assert_eq!(revision_seen(), 2);
+}
+
+#[test]
+fn a_search_key_is_saved_once_its_service_accepts_it_or_when_added_anyway() {
+    let e = Env::new("search-keys", true);
+    e.ctrl.save_draft(&gemini_form("sk-gem")).unwrap();
+    let choose = |service: &str| {
+        let mut settings = e.settings.lock().unwrap();
+        settings.set(setting_ids::AI_WEB_SEARCH, true).unwrap();
+        settings
+            .set(setting_ids::AI_SEARCH_SERVICE, service.to_owned())
+            .unwrap();
+    };
+    let saved_in = || {
+        let keychain = e.keys.lock().unwrap();
+        let mut keys: Vec<_> = keychain.keys.values().cloned().collect();
+        keys.retain(|key| key != "sk-gem");
+        keys
+    };
+    let used = || e.ai.requests().unwrap().search_service();
+
+    choose("brave");
+    e.ctrl.check_search_key("brave").wait();
+    assert!(!e.ctrl.search().has_key);
+    e.ctrl.save_search_key("brave", " bv-1 ").wait();
+    let shown = e.ctrl.search();
+    assert_eq!((&*shown.state, shown.has_key), ("ok", true));
+    assert_eq!(saved_in(), ["bv-1"]);
+    assert_eq!(used(), Some(SearchService::Brave));
+    e.ctrl.remove_search_key("brave").wait();
+    assert_eq!((saved_in().len(), used()), (0, None));
+
+    choose("exa");
+    e.ctrl.save_search_key("exa", "exa-1").wait();
+    let refused = e.ctrl.search();
+    assert_eq!(
+        (&*refused.error, refused.http_status),
+        ("unauthorized", 401)
+    );
+    assert!(refused.can_add_anyway && !refused.has_key);
+    assert!(saved_in().is_empty());
+    e.ctrl.add_search_key_anyway("exa", "exa-1").wait();
+    let added = e.ctrl.search();
+    assert_eq!((&*added.error, added.has_key), ("unauthorized", true));
+    assert!(added.saved_keys > refused.saved_keys);
+    assert_eq!(saved_in(), ["exa-1"]);
+}
+
+#[test]
+fn a_search_test_whose_service_was_changed_saves_nothing() {
+    let e = Env::new("search-switch", true);
+    e.ctrl.save_draft(&gemini_form("sk-gem")).unwrap();
+    let test = e.ctrl.save_search_key("brave", "bv-1");
+    e.ctrl.check_search_key("tavily").wait();
+    e.ctrl.check_search_key("brave").wait();
+    test.wait();
+    assert_eq!(e.ctrl.search().state, "");
+    assert_eq!(e.keys.lock().unwrap().keys.len(), 1);
 }
 
 #[test]

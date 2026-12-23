@@ -50,7 +50,7 @@ fn quadrants(w: u32, h: u32) -> Arc<PresenterFrame> {
 
 fn libass_overlay(width: i32, height: i32) -> Arc<OverlayFrame> {
     let font_path = repo_root().join("tests/fixtures/libass-fork/forktest-sym0020.ttf");
-    let font_bytes = Arc::new(fs::read(&font_path).expect("read test font"));
+    let font_bytes: Arc<[u8]> = fs::read(&font_path).expect("read test font").into();
     let script = format!(
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 96\nPlayResY: 64\n\n\
          [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, \

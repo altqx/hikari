@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use hikari_settings::{MANIFEST_NAME, OldAppFolders, UserFolder, UserFolderEnv};
+use hikari_settings::{MANIFEST_NAME, OldAppFolders, SeedReport, UserFolder, UserFolderEnv};
 use sha2::{Digest, Sha256};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -71,6 +71,12 @@ fn bundle(program: &Path, files: &[(&str, &[u8])]) {
         manifest.push_str(&format!("{} {rel}\n", sha256_hex(bytes)));
     }
     write_file(&program.join(MANIFEST_NAME), manifest.as_bytes());
+}
+
+fn seed(folder: &UserFolder, program: &Path) -> SeedReport {
+    folder
+        .seed_automation(program)
+        .and(folder.seed_dictionaries(program))
 }
 
 fn entries(root: &Path) -> Vec<String> {
@@ -142,7 +148,7 @@ fn seeding_copies_updates_and_keeps() {
     let dic = "Dictionary/en_US.dic";
     bundle(program.path(), &[(a, b"a 1"), (b, b"b 1"), (dic, b"dic 1")]);
 
-    let r = folder.seed(program.path());
+    let r = seed(&folder, program.path());
     assert_eq!(
         r.copied,
         vec![
@@ -163,7 +169,7 @@ fn seeding_copies_updates_and_keeps() {
 
     fs::remove_file(user.join("automation/include/l0/b.moon")).unwrap();
     write_file(&user.join("automation/autoload/a.lua"), b"mine");
-    let r = folder.seed(program.path());
+    let r = seed(&folder, program.path());
     assert_eq!(r.copied, vec!["automation/include/l0/b.moon"]);
     assert!(r.updated.is_empty() && r.kept.is_empty());
     assert_eq!(
@@ -172,7 +178,7 @@ fn seeding_copies_updates_and_keeps() {
     );
 
     bundle(program.path(), &[(a, b"a 2"), (b, b"b 2"), (dic, b"dic 2")]);
-    let r = folder.seed(program.path());
+    let r = seed(&folder, program.path());
     assert!(r.copied.is_empty());
     assert_eq!(
         r.updated,
@@ -192,20 +198,87 @@ fn seeding_copies_updates_and_keeps() {
         b"dic 2"
     );
 
-    let r = folder.seed(program.path());
+    let r = seed(&folder, program.path());
     assert!(r.copied.is_empty() && r.updated.is_empty() && r.kept.is_empty());
 
     write_file(&user.join("automation/autoload/a.lua"), b"a 3");
     bundle(program.path(), &[(a, b"a 3"), (b, b"b 2"), (dic, b"dic 2")]);
-    let r = folder.seed(program.path());
+    let r = seed(&folder, program.path());
     assert!(r.copied.is_empty() && r.updated.is_empty() && r.kept.is_empty());
     bundle(program.path(), &[(a, b"a 4"), (b, b"b 2"), (dic, b"dic 2")]);
-    let r = folder.seed(program.path());
+    let r = seed(&folder, program.path());
     assert_eq!(r.updated, vec!["automation/autoload/a.lua"]);
     assert_eq!(
         fs::read(user.join("automation/autoload/a.lua")).unwrap(),
         b"a 4"
     );
+}
+
+#[test]
+fn an_update_from_the_qt_app_replaces_untouched_files_and_keeps_changed_ones() {
+    let program = TempDir::new("beta6-prog");
+    let user = TempDir::new("beta6-user");
+    let folder = UserFolder::new(user.path().to_path_buf(), user.join("cache"));
+    let mut record = format!("{} *\n", sha256_hex(b"the listing of beta.6"));
+    for (rel, bundled, now) in [
+        ("automation/autoload/untouched.lua", "old", "old"),
+        ("automation/autoload/changed.lua", "old", "mine"),
+        ("automation/include/dropped.lua", "old", "old"),
+        ("automation/include/dropped-changed.lua", "old", "mine"),
+        ("dictionaries/en_US.dic", "old", "old"),
+        ("dictionaries/de_DE.dic", "old", "old"),
+    ] {
+        write_file(&user.join(rel), now.as_bytes());
+        record.push_str(&format!("{} {rel}\n", sha256_hex(bundled.as_bytes())));
+    }
+    write_file(&user.join("automation/autoload/own.lua"), b"own");
+    write_file(&user.join(".bundled-files"), record.as_bytes());
+    bundle(
+        program.path(),
+        &[
+            ("Automation/automation/Autoload/untouched.lua", b"new"),
+            ("Automation/automation/Autoload/changed.lua", b"new"),
+            ("Dictionary/en_US.dic", b"new"),
+        ],
+    );
+    let read = |rel: &str| fs::read_to_string(user.join(rel)).ok();
+
+    let scripts = folder.seed_automation(program.path());
+    assert_eq!(scripts.updated, vec!["automation/autoload/untouched.lua"]);
+    assert_eq!(scripts.kept, vec!["automation/autoload/changed.lua"]);
+    assert_eq!(scripts.removed, vec!["automation/include/dropped.lua"]);
+    assert!(scripts.copied.is_empty() && scripts.failed.is_empty());
+    assert_eq!(
+        read("automation/autoload/changed.lua").as_deref(),
+        Some("mine")
+    );
+    assert_eq!(
+        read("automation/include/dropped-changed.lua").as_deref(),
+        Some("mine")
+    );
+    assert_eq!(read("automation/autoload/own.lua").as_deref(), Some("own"));
+    assert_eq!(read("dictionaries/de_DE.dic").as_deref(), Some("old"));
+
+    let dictionaries = folder.seed_dictionaries(program.path());
+    assert_eq!(dictionaries.updated, vec!["dictionaries/en_US.dic"]);
+    assert_eq!(dictionaries.removed, vec!["dictionaries/de_DE.dic"]);
+    assert_eq!(seed(&folder, program.path()), SeedReport::default());
+}
+
+#[test]
+fn a_listing_without_dictionaries_leaves_the_seeded_ones() {
+    let program = TempDir::new("no-dic-prog");
+    let user = TempDir::new("no-dic-user");
+    let folder = UserFolder::new(user.path().to_path_buf(), user.join("cache"));
+    let script = "Automation/automation/Autoload/a.lua";
+    bundle(
+        program.path(),
+        &[(script, b"1"), ("Dictionary/en_US.dic", b"1")],
+    );
+    seed(&folder, program.path());
+    bundle(program.path(), &[(script, b"2")]);
+    assert!(seed(&folder, program.path()).removed.is_empty());
+    assert!(user.join("dictionaries/en_US.dic").exists());
 }
 
 #[test]
@@ -227,7 +300,7 @@ fn a_large_read_only_bundled_file_seeds_whole() {
     ro.set_readonly(true);
     fs::set_permissions(&bundled, ro).unwrap();
 
-    let r = folder.seed(program.path());
+    let r = seed(&folder, program.path());
     fs::set_permissions(&bundled, orig_perms).unwrap();
     assert_eq!(r.copied, vec!["dictionaries/en_GB.dic"]);
     let seeded = user.join("dictionaries/en_GB.dic");
@@ -246,7 +319,7 @@ fn a_failed_update_is_retried() {
         let folder = UserFolder::new(user.path().to_path_buf(), user.join("cache"));
         let a = "Automation/automation/Include/BM/BadMutex/a.so";
         bundle(program.path(), &[(a, b"a 1")]);
-        assert_eq!(folder.seed(program.path()).copied.len(), 1);
+        assert_eq!(seed(&folder, program.path()).copied.len(), 1);
         bundle(program.path(), &[(a, b"a 2")]);
 
         let locked = user.join("automation/include/BM/BadMutex");
@@ -258,10 +331,10 @@ fn a_failed_update_is_retried() {
             let _ = fs::set_permissions(&locked, orig);
             return;
         }
-        let r = folder.seed(program.path());
+        let r = seed(&folder, program.path());
         fs::set_permissions(&locked, orig).unwrap();
         assert_eq!(r.failed, vec!["automation/include/BM/BadMutex/a.so"]);
-        let r = folder.seed(program.path());
+        let r = seed(&folder, program.path());
         assert_eq!(r.updated, vec!["automation/include/BM/BadMutex/a.so"]);
         assert_eq!(
             fs::read(user.join("automation/include/BM/BadMutex/a.so")).unwrap(),
@@ -280,11 +353,42 @@ fn a_user_folder_with_settings_is_recorded_as_moved_into() {
     let old = OldAppFolders {
         config: Some(config.clone()),
         data: None,
+        ..Default::default()
     };
-    assert!(folder.move_in(&old, false).from.is_empty());
+    let first = folder.move_in(&old, false);
+    assert!(first.from.is_empty());
+    assert_eq!(first.earlier_settings, Some(config.clone()));
     fs::remove_file(folder.settings_file()).unwrap();
     assert!(folder.move_in(&old, false).from.is_empty());
     assert_eq!(fs::read(config.join("hikari.ini")).unwrap(), b"older");
+}
+
+#[test]
+fn a_new_portable_copy_names_the_normal_profile_once_and_changes_neither() {
+    let home = TempDir::new("portable-other-profile");
+    let program = home.join("program");
+    let env = UserFolderEnv {
+        portable: true,
+        program_folder: Some(program.clone()),
+        xdg_config_home: Some(home.join("config").to_string_lossy().into_owned()),
+        xdg_data_home: Some(home.join("data").to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    let profile = home.join("config").join("hikarisub");
+    write_file(&profile.join("settings.toml"), b"theirs");
+    let folder = UserFolder::locate(&env);
+    let old = OldAppFolders::of(&env);
+
+    let first = folder.move_in(&old, true);
+    assert_eq!(first.normal_profile, Some(profile.clone()));
+    assert!(first.from.is_empty());
+    assert_eq!(
+        entries(folder.root()),
+        vec![".old-folders", ".settings.lock"]
+    );
+    assert_eq!(entries(&profile), vec!["settings.toml"]);
+    assert_eq!(fs::read(profile.join("settings.toml")).unwrap(), b"theirs");
+    assert_eq!(folder.move_in(&old, true).normal_profile, None);
 }
 
 #[test]
@@ -361,8 +465,68 @@ fn windows_left_overs_are_named_old() {
     );
     assert_eq!(
         entries(clean.root()),
-        vec![".old-folders", "recovery", "recovery/s.json"]
+        vec![
+            ".old-folders",
+            ".settings.lock",
+            "recovery",
+            "recovery/s.json"
+        ]
     );
+}
+
+#[test]
+fn an_interrupted_move_is_finished_by_one_of_two_copies_and_retries_what_failed() {
+    let home = TempDir::new("interrupted");
+    let env = UserFolderEnv {
+        windows: true,
+        app_data: Some(home.join("Roaming").to_string_lossy().into_owned()),
+        local_app_data: Some(home.join("Local").to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    let folder = UserFolder::locate(&env);
+    let old = OldAppFolders::of(&env);
+    let config = old.config.clone().unwrap();
+    let root = folder.root();
+    let read = |path: PathBuf| fs::read_to_string(path).ok();
+
+    write_file(&root.join(".old-folders-started"), b"");
+    write_file(&root.join("hikari.ini"), b"moved before");
+    write_file(&root.join("dictionaries/user.dic.hikari-part"), b"ha");
+    write_file(&config.join("Dictionary/user.dic"), b"half");
+    write_file(&config.join("FontCatalogs1.txt"), b"fonts");
+    write_file(&root.join("catalogs"), b"in the way");
+    write_file(&config.join("layouts.json"), b"old layouts");
+    write_file(&root.join("presets/layouts.json"), b"new layouts");
+    write_file(&root.join("old-HikariSub/Recovery/s.json"), b"session");
+
+    let reports = std::thread::scope(|scope| {
+        let copies = [(); 2].map(|()| scope.spawn(|| folder.move_in(&old, false)));
+        copies.map(|copy| copy.join().unwrap())
+    });
+    assert!(reports.iter().any(|report| report.any_moved));
+    assert_eq!(read(root.join("hikari.ini")).unwrap(), "moved before");
+    assert_eq!(read(root.join("dictionaries/user.dic")).unwrap(), "half");
+    assert_eq!(read(root.join("recovery/s.json")).unwrap(), "session");
+    assert_eq!(
+        read(root.join("presets/layouts.json")).unwrap(),
+        "new layouts"
+    );
+    assert_eq!(read(config.join("layouts.json")).unwrap(), "old layouts");
+    assert_eq!(read(config.join("FontCatalogs1.txt")).unwrap(), "fonts");
+    assert!(!root.join(".old-folders").exists());
+
+    write_file(&folder.settings_file(), b"saved since");
+    fs::remove_file(root.join("presets/layouts.json")).unwrap();
+    fs::remove_file(root.join("catalogs")).unwrap();
+    let retried = folder.move_in(&old, false);
+    assert!(retried.any_moved && retried.failed.is_empty() && retried.left_over.is_empty());
+    assert_eq!(
+        read(root.join("catalogs/FontCatalogs1.txt")).unwrap(),
+        "fonts"
+    );
+    assert_eq!(read(config.join("layouts.json")).unwrap(), "old layouts");
+    assert!(root.join(".old-folders").exists());
+    assert!(!root.join(".old-folders-started").exists());
 }
 
 #[test]
@@ -389,7 +553,7 @@ fn tampered_seed_record_and_oversized_manifest_cannot_escape_user_folder() {
     );
 
     let folder = UserFolder::new(user_root.clone(), sandbox.join("cache"));
-    let report = folder.seed(program.path());
+    let report = seed(&folder, program.path());
     assert_eq!(report.copied, vec!["automation/autoload/ok.lua"]);
     assert!(report.removed.is_empty());
     assert_eq!(fs::read(&outside).unwrap(), b"do not delete");
@@ -405,13 +569,13 @@ fn tampered_seed_record_and_oversized_manifest_cannot_escape_user_folder() {
         &huge_prog.join(MANIFEST_NAME),
         &vec![b'a'; 1024 * 1024 + 64],
     );
-    let huge_report = folder.seed(huge_prog.path());
+    let huge_report = seed(&folder, huge_prog.path());
     assert!(huge_report.copied.is_empty());
     assert!(huge_report.removed.is_empty());
 }
 
 #[test]
-fn move_in_refuses_symlinks_pointing_outside_and_caps_depth() {
+fn move_in_moves_links_without_touching_what_they_point_to_and_caps_depth() {
     let sandbox = TempDir::new("move-safety");
 
     #[cfg(unix)]
@@ -421,12 +585,13 @@ fn move_in_refuses_symlinks_pointing_outside_and_caps_depth() {
         let data = sandbox.join("old-data");
         fs::create_dir_all(&config).unwrap();
         fs::create_dir_all(&data).unwrap();
-        write_file(&config.join("hikari.ini"), b"ok");
+        write_file(&sandbox.join("dotfiles/hikari.ini"), b"ok");
+        symlink("../dotfiles/hikari.ini", config.join("hikari.ini")).unwrap();
         let outside = sandbox.join("outside");
         write_file(&outside.join("secret.txt"), b"keep outside");
         write_file(&outside.join("dir/nested.txt"), b"keep dir");
         symlink(outside.join("secret.txt"), config.join("link-file.txt")).unwrap();
-        symlink(outside.join("dir"), config.join("link-dir")).unwrap();
+        symlink("../outside/dir", config.join("link-dir")).unwrap();
         symlink(outside.join("dir"), data.join("Automation")).unwrap();
 
         let folder = UserFolder::new(sandbox.join("user"), sandbox.join("cache"));
@@ -434,14 +599,22 @@ fn move_in_refuses_symlinks_pointing_outside_and_caps_depth() {
             &OldAppFolders {
                 config: Some(config.clone()),
                 data: Some(data.clone()),
+                ..Default::default()
             },
             false,
         );
-        assert!(report.left_over.contains(&config.join("link-file.txt")));
-        assert!(report.left_over.contains(&config.join("link-dir")));
-        assert!(report.left_over.contains(&data.join("Automation")));
-        assert!(!folder.root().join("link-file.txt").exists());
-        assert!(!folder.root().join("link-dir").exists());
+        assert_eq!(report.linked_scripts, vec![data.join("Automation")]);
+        let linked = ["hikari.ini", "link-file.txt"].map(|name| config.join(name));
+        assert_eq!(report.left_over, linked);
+        assert!(report.failed.is_empty());
+        let copy = folder.root().join("link-file.txt");
+        assert!(fs::symlink_metadata(&copy).unwrap().is_file());
+        assert_eq!(fs::read(&copy).unwrap(), b"keep outside");
+        assert!(fs::symlink_metadata(config.join("link-dir")).is_err());
+        assert_eq!(
+            fs::canonicalize(folder.root().join("link-dir")).unwrap(),
+            fs::canonicalize(outside.join("dir")).unwrap()
+        );
         assert!(!folder.root().join("Automation").exists());
         assert_eq!(
             fs::read(outside.join("secret.txt")).unwrap(),
@@ -451,7 +624,20 @@ fn move_in_refuses_symlinks_pointing_outside_and_caps_depth() {
             fs::read(outside.join("dir/nested.txt")).unwrap(),
             b"keep dir"
         );
-        assert_eq!(fs::read(folder.root().join("hikari.ini")).unwrap(), b"ok");
+        let ini = folder.root().join("hikari.ini");
+        assert!(fs::symlink_metadata(&ini).unwrap().is_file());
+        assert_eq!(fs::read(&ini).unwrap(), b"ok");
+
+        let full = UserFolder::new(sandbox.join("full"), sandbox.join("cache"));
+        write_file(&sandbox.join("full"), b"no folder can be made here");
+        let nothing_moved = full.move_in(
+            &OldAppFolders {
+                config: Some(config.clone()),
+                ..Default::default()
+            },
+            false,
+        );
+        assert_eq!(nothing_moved.failed, vec![config.clone()]);
     }
 
     let deep_root = sandbox.join("deep-config");
@@ -470,8 +656,9 @@ fn move_in_refuses_symlinks_pointing_outside_and_caps_depth() {
         &OldAppFolders {
             config: Some(deep_root),
             data: None,
+            ..Default::default()
         },
         false,
     );
-    assert!(!deep_report.left_over.is_empty());
+    assert!(!deep_report.failed.is_empty());
 }

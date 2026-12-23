@@ -1,7 +1,9 @@
 use gpui::{App, Global, SharedString};
 use hikari_i18n::{FluentArgs, I18n};
+use hikari_settings::WindowId;
 
-use crate::status_bar::set_status_text;
+use crate::shell_windows::active_shell_window;
+use crate::status_bar::set_status_text_in;
 
 const MENU_HELP: &[(&str, &str, &str)] = &[
     ("EDIT_SET_UP_AGENT", "agent-shows-the-agent-panel-where", ""),
@@ -740,6 +742,7 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "main-window-shows-replaces-or-hides-tags",
         "",
     ),
+    ("review-re-view", "review-keeps-or-undoes-the-ai", ""),
     (
         "session.restore.0",
         "main-window-starts-with-no-files-open",
@@ -771,25 +774,31 @@ pub fn menu_help_text(key: &str, i18n: &I18n) -> Option<SharedString> {
     Some(SharedString::from(text))
 }
 
-/// Help of the menu row under the pointer, `None` while the pointer is on no row.
+/// Help of the menu row under the pointer and the window that shows it, `None` while the pointer
+/// is on no row.
 #[derive(Default)]
-struct MenuHelp(Option<SharedString>);
+struct MenuHelp(Option<(WindowId, SharedString)>);
 
 impl Global for MenuHelp {}
 
 /// Shows the help of the row the pointer moved to in the status bar, `None` when it left the rows.
-pub(crate) fn show_menu_help(help: Option<SharedString>, cx: &mut App) {
-    let current = cx.default_global::<MenuHelp>();
-    if current.0 == help {
+pub fn show_menu_help(help: Option<SharedString>, cx: &mut App) {
+    let shown = cx.default_global::<MenuHelp>().0.as_ref();
+    if shown.map(|(_, text)| text) == help.as_ref() {
         return;
     }
-    current.0.clone_from(&help);
-    set_status_text(help.unwrap_or_default(), cx);
+    clear_menu_help(cx);
+    if let Some(help) = help {
+        let window = active_shell_window(cx);
+        set_status_text_in(window, help.clone(), cx);
+        cx.set_global(MenuHelp(Some((window, help))));
+    }
 }
 
 pub(crate) fn clear_menu_help(cx: &mut App) {
-    cx.default_global::<MenuHelp>().0 = None;
-    set_status_text(SharedString::default(), cx);
+    let shown = cx.default_global::<MenuHelp>().0.take();
+    let window = shown.map_or_else(|| active_shell_window(cx), |(window, _)| window);
+    set_status_text_in(window, SharedString::default(), cx);
 }
 
 #[cfg(test)]

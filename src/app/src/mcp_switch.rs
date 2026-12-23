@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use hikari_ai::mcp_bridge::{MCP_TOKEN_VARIABLE, relay_http, relay_local};
 use hikari_ai::mcp_server::{McpEndpoint, mcp_endpoint_file, read_mcp_endpoint};
-use hikari_settings::{UserFolder, UserFolderEnv};
+use hikari_settings::UserFolder;
 
 /// `--mcp` and the private channel of the agent session that started it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -36,17 +36,9 @@ impl McpSwitch {
                 ..
             } => relay_http(&url, &token, stdin(), stdout()),
             Self {
-                channel: Some(socket),
+                channel: Some(name),
                 ..
-            } => relay_local(
-                &McpEndpoint {
-                    socket,
-                    token,
-                    port: 0,
-                },
-                stdin(),
-                stdout(),
-            ),
+            } => relay_channel(name, token),
             _ => relay_local(&running_app(), stdin(), stdout()),
         };
         match relayed {
@@ -59,7 +51,24 @@ impl McpSwitch {
     }
 }
 
+#[cfg(windows)]
+fn relay_channel(name: String, token: String) -> Result<(), String> {
+    let app = hikari_os_hooks::connect_agent_pipe(&name)
+        .map_err(|_| hikari_ai::mcp_server::NOT_LISTENING_MESSAGE)?;
+    hikari_ai::mcp_bridge::relay_pipe(Box::new(app), &token, stdin(), stdout())
+}
+
+#[cfg(not(windows))]
+fn relay_channel(name: String, token: String) -> Result<(), String> {
+    let channel = McpEndpoint {
+        socket: name,
+        token,
+        port: 0,
+    };
+    relay_local(&channel, stdin(), stdout())
+}
+
 fn running_app() -> McpEndpoint {
-    let folder = UserFolder::locate(&UserFolderEnv::current(false, None));
+    let folder = UserFolder::current();
     read_mcp_endpoint(&mcp_endpoint_file(folder.root())).unwrap_or_default()
 }

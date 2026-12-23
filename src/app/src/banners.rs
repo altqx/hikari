@@ -1,23 +1,28 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::{
     AnyElement, App, BorrowAppContext as _, ClickEvent, Context, Global, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, WeakEntity, Window, div,
+    px,
 };
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_panel_home::{ContinueAction, ContinueShows, HomeContinue};
-use hikari_panel_tabs::DocumentTabBar;
+use hikari_settings::WindowId;
+use hikari_shell::controls::ProgressBar;
 use hikari_shell::{
     BarCommand, CommandRegistry, I18nHandle, InlineBarAction, InlineBarParts, InlineBarSeverity,
-    InlineBarSpec, LocaleChanged, OnBarClose, PushButtonKind, WorkspaceHandle, inline_bar,
-    inline_bar_order, inline_bars, register_inline_bar_source, shell_window_of,
+    InlineBarSpec, LocaleChanged, OnBarClose, PushButtonKind, WorkspaceHandle, active_theme,
+    colour_to_rgba, inline_bar, inline_bar_order, inline_bars, register_inline_bar_source,
+    shell_window_of,
 };
 use serde_json::Value;
 
 const STARTUP_OFFER: &str = "app.startup_offer";
+/// Only the first window offers the restore, as in qt-final.
+const OFFERS_THE_RESTORE: WindowId = WindowId(0);
 const LAST_SESSION: &str = "app.last_session";
 const PROJECT_LAST_TABS: &str = "project.last_tabs";
 const LOAD_LAST_SESSION: &str = "GLOBAL_LOAD_LAST_SESSION";
@@ -34,13 +39,20 @@ const QUERY_BARS: [(u32, &str); 2] = [
     ),
 ];
 
-struct StartupOffer {
+/// What each window's bars and Home card show.
+struct WindowBars {
+    windows: HashMap<WindowId, Shown>,
+    changes: Arc<AtomicU64>,
+}
+
+#[derive(Default)]
+struct Shown {
     offer: Option<Value>,
     session_names: Vec<String>,
     project: Option<(String, Vec<String>)>,
     query_bars: HashMap<&'static str, Vec<InlineBarSpec>>,
     active_document: Option<DocumentId>,
-    stale: Arc<AtomicBool>,
+    changes: u64,
 }
 
 fn is_query(id: &str) -> bool {
@@ -48,92 +60,103 @@ fn is_query(id: &str) -> bool {
         || QUERY_BARS.iter().any(|(_, query)| *query == id)
 }
 
-impl Global for StartupOffer {}
+impl Global for WindowBars {}
 
 pub fn install(cx: &mut App) {
-    let stale = Arc::new(AtomicBool::new(true));
-    let flag = Arc::clone(&stale);
+    if cx.has_global::<WindowBars>() {
+        return;
+    }
+    let changes = Arc::new(AtomicU64::new(1));
+    let count = Arc::clone(&changes);
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.add_observer(move |id, _, _| {
             if !is_query(id) {
-                flag.store(true, Ordering::Relaxed);
+                count.fetch_add(1, Ordering::Relaxed);
             }
         });
+        reg.register_handler(BARS_CHANGED, |_, _, cx| {
+            changed(cx);
+            Ok(Value::Null)
+        });
     });
-    cx.set_global(StartupOffer {
-        offer: None,
-        session_names: Vec::new(),
-        project: None,
-        query_bars: HashMap::new(),
-        active_document: None,
-        stale,
+    cx.set_global(WindowBars {
+        windows: HashMap::new(),
+        changes,
     });
-    register_inline_bar_source(inline_bar_order::STARTUP_OFFER, |_, cx| startup_bar(cx), cx);
+    register_inline_bar_source(inline_bar_order::STARTUP_OFFER, startup_bar, cx);
     for (order, query) in QUERY_BARS {
         register_inline_bar_source(
             order,
-            move |_, cx| {
-                cx.try_global::<StartupOffer>()
-                    .and_then(|state| state.query_bars.get(query).cloned())
+            move |window, cx| {
+                shown(window, cx)
+                    .and_then(|shown| shown.query_bars.get(query).cloned())
                     .unwrap_or_default()
             },
             cx,
         );
     }
-    cx.update_global::<CommandRegistry, _>(|reg, _| {
-        reg.register_handler(BARS_CHANGED, |_, _, cx| {
-            cx.refresh_windows();
-            Ok(Value::Null)
-        });
-    });
+}
+
+fn shown(window: WindowId, cx: &App) -> Option<&Shown> {
+    cx.try_global::<WindowBars>()?.windows.get(&window)
+}
+
+fn has_tabs(window: WindowId, cx: &App) -> bool {
+    cx.try_global::<WorkspaceHandle>()
+        .is_some_and(|ws| ws.0.read(cx).tabs_in(window).next().is_some())
+}
+
+/// Draws the bars and the Home card of every window again.
+pub(crate) fn changed(cx: &mut App) {
+    if let Some(bars) = cx.try_global::<WindowBars>() {
+        bars.changes.fetch_add(1, Ordering::Relaxed);
+    }
+    cx.refresh_windows();
 }
 
 /// Asks for the startup offer again after any command ran, since restoring, dismissing or
 /// opening documents can end it. On Home it also reads the last session and project tabs.
 pub fn refresh_startup_offer(window: &mut Window, cx: &mut App) {
-    let Some(state) = cx.try_global::<StartupOffer>() else {
+    let (Some(shell), Some(bars)) = (
+        shell_window_of(window.window_handle().window_id(), cx),
+        cx.try_global::<WindowBars>(),
+    ) else {
         return;
     };
+    let changes = bars.changes.load(Ordering::Relaxed);
     let active_document = cx
         .try_global::<WorkspaceHandle>()
         .and_then(|ws| ws.0.read(cx).active_document());
-    let switched = active_document != state.active_document;
-    if !state.stale.swap(false, Ordering::Relaxed) && !switched {
+    let is_current =
+        |shown: &Shown| shown.changes == changes && shown.active_document == active_document;
+    if bars.windows.get(&shell).is_some_and(is_current) {
         return;
     }
-    let query_bars = QUERY_BARS
-        .iter()
-        .map(|&(_, query)| {
-            let bars = CommandRegistry::dispatch_global(query, &Value::Null, Some(window), cx)
-                .map(|v| query_bar_specs(query, &v))
-                .unwrap_or_default();
-            (query, bars)
-        })
-        .collect();
-    let offer = CommandRegistry::dispatch_global(STARTUP_OFFER, &Value::Null, Some(window), cx)
-        .ok()
-        .filter(|offer| !offer.is_null());
-    let on_home = !DocumentTabBar::shown(cx);
-    let (session_names, project) = if on_home {
-        let session =
-            CommandRegistry::dispatch_global(LAST_SESSION, &Value::Null, Some(window), cx)
-                .map(|v| strings(&v["names"]))
-                .unwrap_or_default();
-        let project =
-            CommandRegistry::dispatch_global(PROJECT_LAST_TABS, &Value::Null, Some(window), cx)
-                .ok()
-                .map(|v| (text(&v, "project"), strings(&v["names"])))
-                .filter(|(name, tabs)| !name.is_empty() && !tabs.is_empty());
-        (session, project)
-    } else {
-        (Vec::new(), None)
+    let on_home = !has_tabs(shell, cx);
+    let mut ask = |query: &str| {
+        CommandRegistry::dispatch_global(query, &Value::Null, Some(&mut *window), cx)
+            .unwrap_or_default()
     };
-    let state = cx.global_mut::<StartupOffer>();
-    state.offer = offer;
-    state.session_names = session_names;
-    state.project = project;
-    state.query_bars = query_bars;
-    state.active_document = active_document;
+    let mut shown = Shown {
+        active_document,
+        changes,
+        ..Shown::default()
+    };
+    for (_, query) in QUERY_BARS {
+        let bars = query_bar_specs(query, &ask(query));
+        shown.query_bars.insert(query, bars);
+    }
+    if shell == OFFERS_THE_RESTORE {
+        shown.offer = Some(ask(STARTUP_OFFER)).filter(|offer| !offer.is_null());
+    }
+    if on_home {
+        shown.session_names = strings(&ask(LAST_SESSION)["names"]);
+        let project = ask(PROJECT_LAST_TABS);
+        shown.project = Some((text(&project, "project"), strings(&project["names"])))
+            .filter(|(name, tabs)| !name.is_empty() && !tabs.is_empty());
+    }
+    let windows = &mut cx.global_mut::<WindowBars>().windows;
+    windows.insert(shell, shown);
 }
 
 fn query_bar_specs(query: &str, value: &Value) -> Vec<InlineBarSpec> {
@@ -156,6 +179,7 @@ fn query_bar_specs(query: &str, value: &Value) -> Vec<InlineBarSpec> {
             },
             icon_role: bar["icon_role"].as_str().map(str::to_owned),
             text: text(bar, "text"),
+            progress: None,
             actions: bar["actions"]
                 .as_array()
                 .into_iter()
@@ -201,10 +225,6 @@ fn strings(list: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn offer(cx: &App) -> Option<&Value> {
-    cx.try_global::<StartupOffer>()?.offer.as_ref()
-}
-
 fn text(offer: &Value, key: &str) -> String {
     offer[key].as_str().unwrap_or_default().to_owned()
 }
@@ -221,11 +241,11 @@ fn autosave_count(offer: &Value) -> u64 {
     offer["autosave_count"].as_u64().unwrap_or(0)
 }
 
-fn startup_bar(cx: &App) -> Vec<InlineBarSpec> {
-    let Some(offer) = offer(cx) else {
+fn startup_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
+    let Some(offer) = shown(window, cx).and_then(|shown| shown.offer.as_ref()) else {
         return Vec::new();
     };
-    if !DocumentTabBar::shown(cx) {
+    if !has_tabs(window, cx) {
         return Vec::new();
     }
     let crash = is_crash(offer);
@@ -262,6 +282,7 @@ fn startup_bar(cx: &App) -> Vec<InlineBarSpec> {
         },
         icon_role: None,
         text: text(offer, "bar_text"),
+        progress: None,
         actions,
         close: command(offer, "dismiss_command"),
     }]
@@ -295,9 +316,11 @@ fn documents_text(names: &[String], cx: &App) -> String {
 }
 
 /// qt-final's `HomeContinueCard` for a crash or "ask" startup offer.
-pub fn home_continue(cx: &App) -> Option<HomeContinue> {
-    let Some(offer) = offer(cx) else {
-        return resume_continue(cx);
+pub fn home_continue(window: &Window, cx: &App) -> Option<HomeContinue> {
+    let shell = shell_window_of(window.window_handle().window_id(), cx)?;
+    let shown = shown(shell, cx)?;
+    let Some(offer) = &shown.offer else {
+        return resume_continue(shown, cx);
     };
     let tr = |id: &str| cx.global::<I18nHandle>().0.read(cx).get(id).into_owned();
     let crash = is_crash(offer);
@@ -362,8 +385,7 @@ pub fn home_continue(cx: &App) -> Option<HomeContinue> {
 }
 
 /// qt-final's `HomeContinueCard` without an offer: the project's last tabs, else the last session.
-fn resume_continue(cx: &App) -> Option<HomeContinue> {
-    let state = cx.try_global::<StartupOffer>()?;
+fn resume_continue(state: &Shown, cx: &App) -> Option<HomeContinue> {
     let i18n = cx.global::<I18nHandle>().0.read(cx);
     let restore_session = |label: &str, kind| {
         ContinueAction::Button(InlineBarAction {
@@ -451,20 +473,27 @@ fn render_bar(
     window: &Window,
     cx: &App,
 ) -> AnyElement {
-    let actions = spec
-        .actions
-        .iter()
-        .enumerate()
-        .map(|(i, action)| {
-            let id = SharedString::from(format!("{}-action-{i}", spec.key));
-            let command = action.command.clone();
-            let strip = strip.clone();
-            action
-                .button(id)
-                .on_click(move |_, window, cx| run(&command, &strip, window, cx))
-                .into_any_element()
-        })
-        .collect();
+    let progress = spec.progress.iter().flat_map(|progress| {
+        let bar = ProgressBar::new("inline-bar-progress", Some(progress.fraction));
+        let muted = colour_to_rgba(active_theme(cx).roles.muted());
+        [
+            div().w(px(180.0)).child(bar).into_any_element(),
+            div()
+                .text_color(muted)
+                .child(progress.note.clone())
+                .into_any_element(),
+        ]
+    });
+    let buttons = spec.actions.iter().enumerate().map(|(i, action)| {
+        let id = SharedString::from(format!("{}-action-{i}", spec.key));
+        let command = action.command.clone();
+        let strip = strip.clone();
+        action
+            .button(id)
+            .on_click(move |_, window, cx| run(&command, &strip, window, cx))
+            .into_any_element()
+    });
+    let actions = progress.chain(buttons).collect();
     let on_close = spec.close.map(|command| {
         let strip = strip.clone();
         Box::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -484,4 +513,37 @@ fn render_bar(
         cx,
     )
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::windows::tests::shell_window;
+    use gpui::{AppContext as _, TestAppContext};
+    use hikari_shell::{WorkspaceEntity, install_shell_globals};
+    use serde_json::json;
+
+    #[gpui::test]
+    fn a_second_window_adds_no_bar_and_only_the_first_offers_the_restore(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            ws.update(cx, |ws, cx| ws.create_new(cx));
+            cx.set_global(WorkspaceHandle(ws));
+            cx.update_global::<CommandRegistry, _>(|reg, _| {
+                reg.register_handler(STARTUP_OFFER, |_, _, _| Ok(json!({ "kind": "crash" })));
+            });
+        });
+        let windows = [shell_window(cx), shell_window(cx)];
+        let bars = windows.map(|window| {
+            let bars = window.update(cx, |_, window, cx| {
+                install(cx);
+                refresh_startup_offer(window, cx);
+                let shell = shell_window_of(window.window_handle().window_id(), cx);
+                inline_bars(shell.expect("a shell window"), cx)
+            });
+            bars.expect("open").len()
+        });
+        assert_eq!(bars, [1, 0]);
+    }
 }

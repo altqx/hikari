@@ -5,12 +5,11 @@ pub mod log;
 pub mod popups;
 pub mod project_tiers;
 pub mod project_windows;
-pub mod tab_layouts;
 pub mod windows;
 
 pub use history::{HistoryPanelRegistration, HistoryPanelView, PANEL_HISTORY};
 pub use log::{
-    AppLog, LogClock, LogController, LogEntry, LogEvent, LogNotice, LogPanelRegistration,
+    AppLog, LogClock, LogController, LogEntry, LogEvent, LogMask, LogNotice, LogPanelRegistration,
     LogPanelView, LogSender, LogSeverity, MAX_LOG_ENTRIES, MAX_UNSHOWN_NOTICES, PANEL_LOG, app_log,
 };
 pub use popups::{
@@ -40,11 +39,6 @@ pub use project_windows::{
     extension_for_export_format, is_folder_trusted, nearest_project_root,
     normalize_legacy_export_format, project_display_name, read_project_session_json,
     write_project_session_json,
-};
-pub use tab_layouts::{
-    PRESET_EDITING, PRESET_TIMING, PRESET_TRANSLATION, PRESET_TYPESETTING, PanelPlacementState,
-    SessionTabLayoutRecord, TabLayoutSessionController, TabLayoutsBar, TabRestoreReport,
-    UnusableTabLayoutReason,
 };
 pub use windows::{
     ApiPanelState, CloseKind, FontCheckReport, FontCheckRow, MultiWindowSessionFile, OverlayMark,

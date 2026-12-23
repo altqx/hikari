@@ -2,7 +2,7 @@ use crate::ahead::{Answer, DecodeAhead, Decoded, FrameStamps, Limits, PictureMem
 use crate::decoder::{Ffms2VideoDecoder, kind_to_pixel_format};
 use crate::media::MediaError;
 use crate::playback::{Device, Stream};
-use hikari_seams::{Timecodes, VideoMetadata};
+use hikari_seams::{MediaIndex, Timecodes, VideoMetadata};
 use hikari_video::frame::{
     ChromaLocation, ColorPrimaries, ColorRange, ColorSpace, ColorTransfer, CpuPlanes, FramePool,
     FrameStorage, PictureLender, PixelFormat, PlaneBuffer, VideoDecodeError, VideoDecoder,
@@ -185,6 +185,10 @@ impl VideoDecoder for PlayingDecoder {
 
     fn keyframes(&self) -> &[i64] {
         self.exact.keyframes()
+    }
+
+    fn index(&self) -> Option<&MediaIndex> {
+        self.exact.index()
     }
 
     fn decode_frame(

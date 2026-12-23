@@ -1,6 +1,8 @@
 //! Controls shared by every panel and dialog, each drawn like its `qt-final` `src/ui/style` counterpart.
 
+mod busy_ring;
 mod button;
+mod choice_list;
 mod date_picker;
 mod field;
 mod focus;
@@ -12,28 +14,32 @@ mod quick_pick;
 mod range;
 mod style;
 mod surface;
+mod switch;
 mod tier_chip;
 mod tier_save;
 mod tier_transfer;
 mod toggle;
 mod tooltip;
 
+pub use busy_ring::busy_ring;
 pub use button::{
-    Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, icon_element,
+    Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, ToolFill, icon_element,
+    theme_icon, tinted_icon,
 };
+pub use choice_list::{ChoiceDetail, ChoiceSearch};
 pub use date_picker::{
     DatePicker, DatePickerEvent, DateShortcut, first_weekday, format_date, local_today, month_grid,
     parse_date, short_date_pattern,
 };
 pub use field::{
     ComboBox, ComboPopupList, ComboTier, DismissHandler, EditableComboBox, FieldAlign, FieldInput,
-    FieldLook, SelectHandler, SpinBox, SpinBoxEvent, TextArea, TextField, field_frame, int_input,
-    number_format, padded_text_area, spin_box_height,
+    FieldLook, SelectHandler, SpinBox, SpinBoxEvent, TEXT_AREA_WRAP_ROOM, TextArea, TextField,
+    field_frame, int_input, number_format, padded_text_area, spin_box_height,
 };
 pub use focus::{
     CONTROL_SCOPE_CONTEXT, ControlKeysBound, FocusNext, FocusPrevious, bind_control_keys,
-    control_focus, control_scope, focus_as_tab, mark_focused_as_tab, pressable, tab_focused,
-    tab_key_focused,
+    control_focus, control_scope, drawn_radio, focus_as_tab, forget_tab_focus, mark_focused_as_tab,
+    pressable, tab_focused, tab_key_focused,
 };
 pub(crate) use focus::{
     is_space_click, note_push_button, push_button_focused, space_activates, space_held,
@@ -42,17 +48,18 @@ pub use gallery::{CONTROL_GALLERY_ENV, ControlGallery, open_control_gallery};
 pub use input_box::{InputBox, InputBoxEvent, InputBoxOptions};
 pub(crate) use popover::popover_is_open;
 pub use popover::{Popover, PopoverHandler};
-pub use quick_frame::{QuickPlace, replace_open};
+pub use quick_frame::QuickPlace;
 pub use quick_pick::{QuickPick, QuickPickEvent, QuickPickOptions};
 pub(crate) use range::window_drag_listeners;
 pub use range::{
-    ProgressBar, ScrollBar, ScrollBarStyle, Slider, ValueHandler, accessible_slider, scroll_thumb,
-    slider_value_at,
+    BusyIcon, EdgeScrollBar, ProgressBar, ScrollBar, ScrollBarStyle, Scrolled, Slider,
+    ValueHandler, accessible_slider, scroll_area, scroll_thumb, slider_value_at,
 };
 pub use style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS,
-    RADIUS, button_height, darker, focus_outline, label_height, over, paint_check_mark,
-    paint_chevron, popover_shadow, qt_uniform_cells, rgba, with_opacity,
+    RADIUS, body_text, button_height, darker, focus_outline, label_height, over, paint_check_mark,
+    paint_chevron, paint_fold_arrow, popover_shadow, pressed_button_colour, qt_uniform_cells, rgba,
+    with_opacity,
 };
 pub use surface::{
     DialogCard, FieldError, FooterLayout, FooterRole, GroupBox, footer_order, footer_order_in,
@@ -61,8 +68,9 @@ pub use surface::{
 pub use tier_chip::TierChip;
 pub use tier_save::{TierHandler, TierSaveArrow, TierSaveButton, TierSaveMenu};
 pub use tier_transfer::{TierTransfer, tier_transfer_items, tier_transfer_menu};
+pub(crate) use toggle::label_width;
 pub use toggle::{
     CheckBox, CheckState, IndexHandler, RadioButton, Segment, SegmentedButtons, Tab, TabBar,
     ToggleHandler,
 };
-pub use tooltip::{HkTooltip, TOOLTIP_DELAY, ToolTip, tooltip_body, with_tooltip};
+pub use tooltip::{HkTooltip, TOOLTIP_DELAY, tooltip_body, with_tooltip, with_tooltip_content};

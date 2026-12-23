@@ -8,6 +8,8 @@ hss-not-saved-file = Not saved: { $file } couldn’t be written. The .hss file o
 
 hss-path-not-in-file = These paths can’t be written in a .hss file, so other people won’t get them:
 
+hss-files-out-of-reach = From its new folder, the .hss file can’t reach these files, so what they hold will be missing when it’s opened again:
+
 hss-lost-included-line = Line { $line } comes from an included file, so it can’t be changed or removed here.
 
 hss-lost-karaoke-line = Line { $line } belongs to a karaoke block, so it can’t be changed here.
@@ -36,3 +38,23 @@ hss-lost-more = { $count ->
     [one] and { $count } more
    *[other] and { $count } more
 }
+
+hss-locked-lines = An included file or a karaoke block holds these lines, so they stay as they are:
+
+hss-saved = Saved { $file }
+
+hss-players-cant-open-hss = Players can’t open .hss files.
+
+hss-export-as = Export as…
+
+hss-always-write-an-ass = Always write an .ass too
+
+hss-saved-without-ass = Saved { $file }, but not { $ass }
+
+hss-ass-is-another-file = { $ass } wasn’t made from a .hss file, so it stays as it is. Rename or move it to have an .ass written here.
+
+hss-ass-not-written = { $ass } couldn’t be written. If there was one before, it is unchanged.
+
+hss-ass-has-generated-lines = It has templates, graphs or effects that HikariSub can’t turn into lines yet.
+
+hss-ass-not-made = The file has a problem in line { $line } of { $file }.

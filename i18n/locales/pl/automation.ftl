@@ -337,10 +337,6 @@ automation-this-subtitle-file-wants-to =
 
 automation-scripts-can-read-change-and = Skrypty mogą odczytywać, zmieniać i usuwać Twoje pliki. Wczytuj je tylko wtedy, gdy ufasz źródłu tego pliku napisów.
 
-automation-always-trust-scripts-in-this = Zawsze ufaj skryptom w tym folderze
-
-automation-always-trust-scripts-in-these = Zawsze ufaj skryptom w tych folderach
-
 automation-don-t-load = Nie wczytuj
 
 automation-select-a-script-editor = Wybierz edytor skryptów

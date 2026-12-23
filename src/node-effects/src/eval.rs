@@ -13,7 +13,7 @@ use hikari_seams::{
 };
 use hikari_shape::{CombineOp, Point, combine, read_drawing, write_drawing};
 use hikari_subtitle::{
-    DocumentTime, IntField, Line, LineId, Record, SectionKind, SharedLine, TimeField,
+    Arranged, DocumentTime, IntField, Line, LineId, Record, SectionKind, SharedLine, TimeField,
 };
 use serde_json::Value;
 
@@ -1363,10 +1363,13 @@ struct Generated {
 }
 
 fn line_from_macro(d: &MacroDialogueLine) -> Line {
-    let start_us = d.start_ms.saturating_mul(1000);
-    let end_us = d.end_ms.saturating_mul(1000);
-    let start_time = DocumentTime::from_microseconds(start_us);
-    let end_time = DocumentTime::from_microseconds(end_us);
+    let time_of = |ms: i64| {
+        let ms = ms.max(0);
+        TimeField {
+            lexeme: ass_time_text(ms).into_bytes(),
+            value: DocumentTime::from_microseconds(ms.saturating_mul(1000)),
+        }
+    };
     Line {
         id: LineId(0),
         comment: d.comment,
@@ -1374,14 +1377,8 @@ fn line_from_macro(d: &MacroDialogueLine) -> Line {
             lexeme: d.layer.to_string().into_bytes(),
             value: i64::from(d.layer),
         },
-        start: TimeField {
-            lexeme: ass_time_text(d.start_ms).into_bytes(),
-            value: start_time,
-        },
-        end: TimeField {
-            lexeme: ass_time_text(d.end_ms).into_bytes(),
-            value: end_time,
-        },
+        start: time_of(d.start_ms),
+        end: time_of(d.end_ms),
         style: d.style.as_bytes().to_vec(),
         actor: d.actor.as_bytes().to_vec(),
         margin_left: IntField {
@@ -1635,20 +1632,23 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 self.line_memo[slot] = Some(v.clone());
             }
         }
+        self.trace_value(node, port, &v);
+        v
+    }
+
+    fn trace_value(&mut self, node: usize, port: usize, v: &NodeValue) {
+        let n = &self.c.nodes[node];
         if let Some(trace) = self.trace.as_deref_mut()
             && port < n.ports.outputs.len()
+            && !matches!(v, NodeValue::Tags(t) if t.text.contains(MOVE_SENTINEL))
         {
-            let skip = matches!(&v, NodeValue::Tags(t) if t.text.contains(MOVE_SENTINEL));
-            if !skip {
-                trace
-                    .values
-                    .entry(n.graph.id.clone())
-                    .or_default()
-                    .entry(n.ports.outputs[port].name.clone())
-                    .or_insert_with(|| v.clone());
-            }
+            trace
+                .values
+                .entry(n.graph.id.clone())
+                .or_default()
+                .entry(n.ports.outputs[port].name.clone())
+                .or_insert_with(|| v.clone());
         }
-        v
     }
 
     fn check_expansion_budget(&mut self, node: usize, current: usize, adding: usize) -> bool {
@@ -3678,6 +3678,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
                 return false;
             }
             for (k, val) in row.into_iter().enumerate() {
+                self.trace_value(node, k, &val);
                 memos[i][first_slot + k] = Some(val);
             }
         }
@@ -4266,6 +4267,7 @@ pub fn run_node_effect(
                 eval.emit(k, &mut out);
                 if let (Some(cache), Some(kstr)) = (options.cache, &key)
                     && eval.problems.out.len() == before_probs
+                    && !is_stopped()
                     && let Ok(mut guard) = cache.lines.lock()
                 {
                     guard.insert(
@@ -4424,16 +4426,18 @@ fn apply_typesetting(document: &mut SubtitleDocument, run: &NodeEffectRun) -> bo
     for fields in &run.styles {
         document.append_style(fields.clone());
     }
-    let mut last_of: BTreeMap<LineId, LineId> = BTreeMap::new();
+    let mut new_after: BTreeMap<LineId, Vec<Arranged<SharedLine>>> = BTreeMap::new();
     for line in &run.lines {
-        let after = last_of
-            .get(&line.generated_from)
-            .copied()
-            .unwrap_or(line.generated_from);
-        let Some(id) = document.insert_line_after(after, &SharedLine::new(line.clone())) else {
-            return false;
-        };
-        last_of.insert(line.generated_from, id);
+        let new = Arranged::New(SharedLine::new(line.clone()));
+        new_after.entry(line.generated_from).or_default().push(new);
+    }
+    let mut order = Vec::new();
+    for l in document.lines() {
+        order.push(Arranged::Keep(l.id));
+        order.extend(new_after.remove(&l.id).into_iter().flatten());
+    }
+    if !new_after.is_empty() || !document.arrange_lines(order) {
+        return false;
     }
     document.remove_lines_if(|l| old.contains(&l.id));
     document.update_lines(|l| {
@@ -4495,15 +4499,13 @@ fn apply_run_lines(
     for fields in &run.styles {
         document.append_style(fields.clone());
     }
-    for line in &run.lines {
-        let shared = SharedLine::new(line.clone());
-        let inserted = match anchor {
-            Some(a) => document.insert_line_before(a, &shared),
-            None => document.append_line(&shared),
-        };
-        if inserted.is_none() {
-            return false;
-        }
+    let lines: Vec<_> = run.lines.iter().cloned().map(SharedLine::new).collect();
+    let inserted = match anchor {
+        Some(a) => document.insert_lines_before(a, &lines),
+        None => document.append_lines(&lines).is_some(),
+    };
+    if !inserted && !lines.is_empty() {
+        return false;
     }
     document.remove_lines_if(|l| old.contains(&l.id));
     document.update_lines(|l| {

@@ -3,14 +3,15 @@
 use std::collections::HashMap;
 
 use gpui::{App, AppContext as _, Subscription, TestAppContext};
-use hikari_settings::{Defaults, SettingValue, ids};
+use hikari_settings::{Defaults, SettingValue, WindowId, apply_notice_ftl, ids};
 use hikari_settings_ui::{SettingsPanelView, SystemColorScheme, install_settings_live_sync};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, DialogControl, DialogHost, DialogMemoryStore,
     DialogRequest, DialogResult, DialogSpec, DialogValue, HotkeyWindow, I18nEntity, I18nHandle,
     KeyDispatchContext, Keymap, SettingsEntity, SettingsHandle, ShellPreferences, StatusAlignment,
-    StatusBarHandle, StatusBarHost, ToastHandle, ToastHost, ToastLevel, WorkspaceEntity,
-    WorkspaceHandle, install_shell_globals, parse_accel, toggle_status_bar_item_visibility,
+    StatusBarHost, ToastHandle, ToastHost, ToastLevel, WorkspaceEntity, WorkspaceHandle,
+    install_shell_globals, install_status_bar, parse_accel, status_bar_in,
+    toggle_status_bar_item_visibility,
 };
 use hikari_theme::{IconBridge, PluginIconTheme};
 use serde_json::Value;
@@ -27,7 +28,7 @@ fn setup_live_env(cx: &mut App) -> Subscription {
     cx.set_global(I18nHandle(i18n));
     cx.set_global(WorkspaceHandle(workspace));
     cx.set_global(ToastHandle(toasts));
-    cx.set_global(StatusBarHandle(status_bar));
+    install_status_bar(WindowId(0), status_bar, cx);
     install_settings_live_sync(cx)
 }
 
@@ -286,7 +287,7 @@ fn shell_preferences_numpad_title_bar_and_fit_video_apply_live(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn settings_panel_uses_apply_notice_ftl_from_audit_table(cx: &mut TestAppContext) {
+fn rows_say_when_their_change_waits_for_the_next_open(cx: &mut TestAppContext) {
     let _sub = cx.update(setup_live_env);
     let settings = cx.read(|cx| cx.global::<SettingsHandle>().0.clone());
     let i18n = cx.read(|cx| cx.global::<I18nHandle>().0.clone());
@@ -294,21 +295,28 @@ fn settings_panel_uses_apply_notice_ftl_from_audit_table(cx: &mut TestAppContext
     panel.update(cx, |view, cx| {
         view.select_page("audio", cx);
     });
-    let rows = cx.read(|cx| panel.read(cx).visible_rows_for_active_page(cx));
-    let delay_row = rows.iter().find(|r| r.id == ids::AUDIO_DELAY).unwrap();
-    assert!(delay_row.next_open_notice);
-    assert_eq!(
-        delay_row.apply_notice_ftl,
-        Some("options-applies-when-the-audio-opens")
-    );
-    let volume_row = rows.iter().find(|r| r.id == ids::AUDIO_AUTO_FOCUS).unwrap();
-    assert!(!volume_row.next_open_notice);
-    assert_eq!(volume_row.apply_notice_ftl, None);
+    let mut rows = cx.read(|cx| panel.read(cx).visible_rows_for_active_page(cx));
 
     panel.update(cx, |view, cx| {
         view.select_page("video", cx);
     });
     let video_rows = cx.read(|cx| panel.read(cx).visible_rows_for_active_page(cx));
+    rows.extend(video_rows.iter().cloned());
+    let waiting: Vec<_> = rows
+        .iter()
+        .filter_map(|row| Some((row, apply_notice_ftl(&row.id)?)))
+        .collect();
+    assert!(waiting.iter().any(|(row, _)| row.id == ids::AUDIO_DELAY));
+    for (row, notice) in waiting {
+        let notice = cx.read(|cx| {
+            cx.global::<I18nHandle>()
+                .0
+                .read(cx)
+                .get(notice)
+                .into_owned()
+        });
+        assert!(row.description.contains(&notice), "{}", row.id);
+    }
     assert!(video_rows.iter().any(|r| r.id == ids::VIDEO_ZOOM_PERCENT));
     assert!(
         video_rows
@@ -332,7 +340,7 @@ fn status_bar_hidden_items_and_settings_page_apply_and_persist(cx: &mut TestAppC
     let _sub = cx.update(setup_live_env);
     let settings = cx.read(|cx| cx.global::<SettingsHandle>().0.clone());
     let i18n = cx.read(|cx| cx.global::<I18nHandle>().0.clone());
-    let status_bar = cx.read(|cx| cx.global::<StatusBarHandle>().0.clone());
+    let status_bar = cx.read(|cx| status_bar_in(WindowId(0), cx).unwrap());
 
     status_bar.update(cx, |host, cx| {
         host.set_segment("cps", "15 CPS", None, StatusAlignment::Right, cx);
@@ -378,8 +386,7 @@ fn status_bar_hidden_items_and_settings_page_apply_and_persist(cx: &mut TestAppC
         view.select_page("audio", cx);
     });
     assert_eq!(
-        settings.read_with(cx, |s, _| s
-            .text(ids::WORKSPACE_SETTINGS_PAGE, hikari_settings::WindowId(0))),
+        settings.read_with(cx, |s, _| s.text(ids::WORKSPACE_SETTINGS_PAGE, WindowId(0))),
         "audio"
     );
 

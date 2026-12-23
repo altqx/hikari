@@ -18,8 +18,8 @@ use hikari_shell::controls::{
 };
 use hikari_shell::keymap_data::{
     FIRST_SCRIPT_HOTKEY_ID, HiddenBlockState, Hotkey, HotkeyAnswer, HotkeyFilterMode, HotkeyKey,
-    HotkeyMap, HotkeySourceFilter, PLUGIN_COMMAND_PREFIX, default_hotkeys, hotkey_names,
-    is_plugin_command,
+    HotkeyMap, HotkeySourceFilter, MacroProblem, PLUGIN_COMMAND_PREFIX, default_hotkeys,
+    hotkey_names, is_plugin_command,
 };
 use hikari_shell::{
     HotkeyCaptureConflict, HotkeyCaptureMode, HotkeyCapturePopup, HotkeyCaptureRequest,
@@ -179,7 +179,12 @@ impl LiveShortcuts {
                     id: entry.id,
                     script: entry.group_label,
                     title: entry.title,
-                    problem: entry.taken_default_note.unwrap_or_default(),
+                    problem: entry.taken_default.map_or_else(String::new, |taken| {
+                        let mut args = FluentArgs::new();
+                        args.set("arg1", taken.keys);
+                        args.set("arg2", taken.owner);
+                        i18n.runtime().format("plugins-is-taken-by", &args)
+                    }),
                 }
             };
             live.add(name, entry.window, entry.accel);
@@ -206,7 +211,11 @@ impl LiveShortcuts {
                 script,
                 title: saved_titles.get(&saved.id).cloned().unwrap_or_default(),
                 problem: i18n
-                    .get("automation-no-loaded-script-has-this")
+                    .get(
+                        registry
+                            .macro_problem(&saved.id)
+                            .map_or("automation-no-loaded-script-has-this", MacroProblem::ftl_id),
+                    )
                     .into_owned(),
                 id: saved.id,
             };
@@ -744,17 +753,7 @@ impl ShortcutsPageView {
                 )
                 .track_scroll(&self.scroll),
             )
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .child(ScrollBar::vertical(
-                        "hotkeyScroll",
-                        self.scroll.base_handle(),
-                    )),
-            )
+            .child(ScrollBar::vertical("hotkeyScroll", self.scroll.base_handle()).at_edge())
     }
 
     /// The "+" of a row lies across its lower edge, so the next item draws it and stays below it.

@@ -22,6 +22,8 @@ matroska-time-elapsed = Time elapsed: { $arg1 }
 
 matroska-indexing-error-occurred = Indexing error occurred: { $arg1 }
 
+matroska-the-media-helper-stopped = The media helper isn’t running. If this happens again, reinstall HikariSub.
+
 matroska-mux-queue-title = Mux queue
 matroska-mux-chapters-title = Chapters
 matroska-mux-window-title = Mux to MKV
@@ -32,9 +34,7 @@ matroska-mux-step-subtitles = Subtitles
 matroska-mux-step-chapters = Chapters
 matroska-mux-step-output = Output
 matroska-mux-browse = Browse…
-matroska-mux-add-subtitles = Add subtitles…
 matroska-mux-add-files = Add files…
-matroska-mux-add-attachment = Add attachment…
 matroska-mux-export-recipe = Export recipe…
 matroska-mux-save-template = Save as template…
 matroska-mux-add-to-queue = Add to queue
@@ -99,7 +99,31 @@ matroska-mux-batch-summary = { $arg1 }: { $arg2 } queued · { $arg3 } up to date
 
 matroska-mux-chapter-number = Chapter { $arg1 }
 
+matroska-mux-preset = Preset
 matroska-mux-preset-this-project = This project
+matroska-mux-preset-default = Default
+matroska-mux-preset-yours = Yours
+matroska-mux-preset-of-yours = { $name } (yours)
+matroska-mux-preset-options-left-out = This project isn’t trusted, so the preset’s additional options were left out.
+matroska-mux-preset-output-left-out = This project isn’t trusted, so the preset can’t save outside the project folder.
+matroska-mux-preset-unreadable = Couldn’t read the preset “{ $name }”: { $reason }
+matroska-mux-hss-error = Can’t mux { $file }: there is an error in line { $line }.
+matroska-mux-hss-named-file = Can’t mux { $file }: a file that line { $line } names can’t be used.
+matroska-mux-hss-not-saveable = Can’t mux { $file }: a .hss file can’t hold some of the changes. Save it to see which.
+matroska-mux-hss-included-chapters-left-out = An included file has chapters. They aren’t added.
+matroska-mux-hss-effects-left-out =
+    { $count ->
+        [one] { $count } effect in this file doesn’t run here, so its lines are left out.
+       *[other] { $count } effects in this file don’t run here, so their lines are left out.
+    }
+matroska-mux-template-replace = Replace “{ $name }”
+matroska-mux-template-new = New template
+matroska-mux-template-name = Name
+matroska-mux-template-place = Save in
+matroska-mux-template-save = Save
+matroska-mux-template-name-taken = There is already a preset with this name.
+matroska-mux-template-bad-name = This name can’t be used for a file.
+matroska-mux-template-not-saved = Couldn’t save the template: { $reason }
 
 matroska-mux-no-video-selected = No video selected
 

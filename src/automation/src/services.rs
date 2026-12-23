@@ -1,7 +1,7 @@
 use crate::decode_path::{AutomationPathContext, decode_automation_path};
 use crate::extents_cache::TextMeasurePort;
 use crate::frame_times::AegisubFrameTimes;
-use crate::frequency_peaks::{AudioPcmSource, legacy_frequency_peaks};
+use crate::frequency_peaks::{AudioPcmSource, FrequencyPeaks, legacy_frequency_peaks};
 use crate::script_resolution::Resolution;
 use hikari_lua_protocol::{HostService, HostServiceReply, HostServiceRequest};
 use std::cell::RefCell;
@@ -23,35 +23,42 @@ pub struct VideoFrame {
     pub bgra: Vec<u8>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProjectProperties {
     pub video_frame_shown: i64,
     pub audio_file: String,
     pub video_file: String,
-    pub keyframes_file: String,
-    pub timecodes_file: String,
-    pub video_zoom: f64,
+    pub video_setup: VideoSetup,
 }
 
-impl Default for ProjectProperties {
+#[derive(Debug, Clone, PartialEq)]
+pub struct VideoSetup {
+    pub keyframes_file: String,
+    pub timecodes_file: String,
+    pub zoom: f64,
+}
+
+impl Default for VideoSetup {
     fn default() -> Self {
         Self {
-            video_frame_shown: 0,
-            audio_file: String::new(),
-            video_file: String::new(),
             keyframes_file: String::new(),
             timecodes_file: String::new(),
-            video_zoom: 1.0,
+            zoom: 1.0,
         }
     }
 }
 
-/// Optional audio source for `FrequencyPeaks`: `None` without audio, `Some(None)` while opening.
-pub enum PeakAudio<'a> {
+/// The sound `FrequencyPeaks` measures.
+#[derive(Clone, Default)]
+pub enum PeakAudio {
+    #[default]
     None,
+    /// The audio is still being opened.
     Opening,
-    Ready(&'a dyn AudioPcmSource),
+    Ready(Arc<dyn AudioPcmSource>),
 }
+
+pub type PeakWork = Box<dyn FnOnce() -> FrequencyPeaks + Send>;
 
 pub trait MacroMediaPort {
     fn frame_from_ms(&self, ms: i64) -> Option<i64>;
@@ -68,8 +75,12 @@ pub trait MacroMediaPort {
     fn audio_selection(&self) -> Option<(i64, i64)>;
     fn project(&self) -> Option<ProjectProperties>;
     fn file_name(&self) -> Option<String>;
-    fn peak_audio(&self) -> PeakAudio<'_> {
+    fn peak_audio(&self) -> PeakAudio {
         PeakAudio::None
+    }
+    /// Does `work`, which can take seconds for a long range, and hands on what it finds.
+    fn measure_peaks(&mut self, work: PeakWork, reply: Box<dyn FnOnce(FrequencyPeaks)>) {
+        reply(work());
     }
 }
 
@@ -190,6 +201,17 @@ struct RouterState {
     frames: Vec<HeldFrame>,
 }
 
+/// What a router keeps between requests: open questions and the last frames.
+#[derive(Clone, Default)]
+pub struct RouterMemory(Rc<RefCell<RouterState>>);
+
+impl RouterMemory {
+    /// Forgets the frames; an answer to a question that is still open is then ignored.
+    pub fn withdraw(&self) {
+        *self.0.borrow_mut() = RouterState::default();
+    }
+}
+
 type PathContextFn<'a> = Box<dyn Fn() -> AutomationPathContext + 'a>;
 type TranslateFn<'a> = Box<dyn Fn(&str) -> String + 'a>;
 
@@ -236,6 +258,10 @@ fn strings_reply(values: Vec<String>) -> HostServiceReply {
 
 impl<'a> AutomationServiceRouter<'a> {
     pub fn new() -> Self {
+        Self::with_memory(&RouterMemory::default())
+    }
+
+    pub fn with_memory(memory: &RouterMemory) -> Self {
         Self {
             media: None,
             clipboard: None,
@@ -246,7 +272,7 @@ impl<'a> AutomationServiceRouter<'a> {
             glyphs: None,
             paths: None,
             translate: None,
-            state: Rc::new(RefCell::new(RouterState::default())),
+            state: Rc::clone(&memory.0),
         }
     }
 
@@ -396,13 +422,10 @@ impl<'a> AutomationServiceRouter<'a> {
                     return;
                 };
                 let mut out = integers_reply(vec![v.video_frame_shown]);
-                out.strings = vec![
-                    v.audio_file,
-                    v.video_file,
-                    v.keyframes_file,
-                    v.timecodes_file,
-                ];
-                out.numbers = vec![v.video_zoom];
+                out.strings = vec![v.audio_file, v.video_file];
+                out.strings
+                    .extend([v.video_setup.keyframes_file, v.video_setup.timecodes_file]);
+                out.numbers.push(v.video_setup.zoom);
                 reply(out);
             }
             HostService::FileName => {
@@ -582,7 +605,7 @@ impl<'a> AutomationServiceRouter<'a> {
                 None => reply(HostServiceReply::unavailable()),
             },
             HostService::FrequencyPeaks => {
-                let Some(media) = self.media.as_deref() else {
+                let Some(media) = self.media.as_deref_mut() else {
                     reply(HostServiceReply::unavailable());
                     return;
                 };
@@ -590,23 +613,32 @@ impl<'a> AutomationServiceRouter<'a> {
                     PeakAudio::None => reply(HostServiceReply::unavailable()),
                     PeakAudio::Opening => reply(integers_reply(vec![1])),
                     PeakAudio::Ready(audio) => {
-                        let mut out = integers_reply(vec![0]);
-                        let start = integer(request, 0);
-                        let end = integer(request, 1);
-                        if start >= 0 && end >= 0 && start < end {
-                            let peaks = legacy_frequency_peaks(
-                                audio,
+                        let [start, end] = [0, 1].map(|at| integer(request, at));
+                        let [lowest, highest, peek] =
+                            [2, 3, 4].map(|at| integer(request, at) as i32);
+                        if start < 0 || end < 0 || start >= end {
+                            return reply(integers_reply(vec![0]));
+                        }
+                        let work = move || {
+                            legacy_frequency_peaks(
+                                audio.as_ref(),
                                 start,
                                 end,
-                                integer(request, 2) as i32,
-                                integer(request, 3) as i32,
-                                integer(request, 4) as i32,
-                            );
-                            out.integers.extend(peaks.times.into_iter().map(i64::from));
-                            out.numbers
-                                .extend(peaks.intensities.into_iter().map(f64::from));
-                        }
-                        reply(out);
+                                lowest,
+                                highest,
+                                peek,
+                            )
+                        };
+                        media.measure_peaks(
+                            Box::new(work),
+                            Box::new(move |peaks| {
+                                let mut out = integers_reply(vec![0]);
+                                out.integers.extend(peaks.times.into_iter().map(i64::from));
+                                out.numbers
+                                    .extend(peaks.intensities.into_iter().map(f64::from));
+                                reply(out);
+                            }),
+                        );
                     }
                 }
             }

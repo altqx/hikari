@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyView, AnyWindowHandle, AvailableSpace, Bounds, Context, Entity, EventEmitter,
-    FocusHandle, Global, Modifiers, MouseButton, Pixels, Point, Render, SharedString, Size,
-    Subscription, TitlebarOptions, WeakEntity, WeakFocusHandle, Window, WindowBounds, WindowId,
-    WindowKind, WindowOptions, accesskit, canvas, div, point, prelude::*, px, size,
+    AnyElement, AnyView, AnyWindowHandle, App, AvailableSpace, Bounds, Context, Entity,
+    EventEmitter, FocusHandle, Global, Modifiers, MouseButton, Pixels, Point, Render, SharedString,
+    Size, Subscription, TitlebarOptions, WeakEntity, WeakFocusHandle, Window, WindowBounds,
+    WindowId, WindowKind, WindowOptions, accesskit, canvas, div, point, prelude::*, px, size,
 };
 use hikari_a11y::{ControlA11yExt, LiveRegion};
 use hikari_settings::{SettingValue, WindowId as SettingsWindowId, ids};
@@ -17,7 +17,8 @@ use hikari_theme::{ThemeMetrics, UiFontStyled as _};
 use serde_json::Value as JsonValue;
 
 use crate::adapters::{I18nEntity, LocaleChanged, SettingsEntity};
-use crate::commands::CommandRegistry;
+use crate::app_log::{LogSeverity, log_line};
+use crate::commands::{CommandRegistry, CommandVia, note_command_use};
 use crate::controls::{
     Button, ButtonKind, ControlColours, DialogCard, FooterRole, ProgressBar, ToolButton,
     control_scope, focus_as_tab, footer_order, push_button_focused, rgba, toast_surface,
@@ -36,7 +37,7 @@ use crate::menu_help::clear_menu_help;
 use crate::menu_hosts::register_context_menu;
 use crate::menu_popup::{
     MENU_ROW_HEIGHT, MenuAnchor, MenuKeyOutcome, MenuNav, MenuPopupHost, MenuPopupProps, RowAction,
-    capture_shortcut, command_id_of, literal_args, render_menu_popups, row_action,
+    capture_shortcut, command_id_of, flip_toggle, literal_args, render_menu_popups, row_action,
 };
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
@@ -702,6 +703,9 @@ pub enum Modality {
 
 pub type DialogAction = Rc<dyn Fn(&mut Window, &mut gpui::App)>;
 
+/// Whether a dialog may close now.
+pub type AdmitClose = Rc<dyn Fn(&mut gpui::App) -> bool>;
+
 /// qt-final's `DialogWindow` properties for [`open_dialog_window`].
 #[derive(Clone)]
 pub struct DialogWindowSpec {
@@ -710,6 +714,8 @@ pub struct DialogWindowSpec {
     /// The guide page the title bar's Help button opens, when there is one; `dialog_id` if unset.
     pub guide_id: Option<String>,
     pub title: SharedString,
+    /// The Fluent id of a title that follows the language; shown instead of `title`.
+    pub title_ftl: Option<&'static str>,
     pub modality: Modality,
     pub resizable: bool,
     pub closable: bool,
@@ -731,6 +737,10 @@ pub struct DialogWindowSpec {
     pub on_accept: Option<DialogAction>,
     /// Escape, the close button and the window manager's close, when `closable`.
     pub on_reject: Option<DialogAction>,
+    /// Asked before `on_reject`; `false` keeps the dialog open, as qt-final's `close.accepted = false`.
+    /// It runs while the [`DialogHost`] is borrowed: only decide here, and open a question or use
+    /// the dialog's handle from `cx.defer`.
+    pub admit_close: Option<AdmitClose>,
 }
 
 impl DialogWindowSpec {
@@ -739,6 +749,7 @@ impl DialogWindowSpec {
             dialog_id: dialog_id.into(),
             guide_id: None,
             title: title.into(),
+            title_ftl: None,
             modality: Modality::None,
             resizable: false,
             closable: true,
@@ -754,6 +765,15 @@ impl DialogWindowSpec {
             on_enter: None,
             on_accept: None,
             on_reject: None,
+            admit_close: None,
+        }
+    }
+
+    /// A dialog whose title follows a language switch while it is open.
+    pub fn titled(dialog_id: impl Into<String>, title_ftl: &'static str) -> Self {
+        Self {
+            title_ftl: Some(title_ftl),
+            ..Self::new(dialog_id, "")
         }
     }
 }
@@ -964,6 +984,7 @@ impl DialogWindowHandle {
             };
             if let DialogBody::View { spec, .. } = &mut host.stack[index].body {
                 spec.title = title.into();
+                spec.title_ftl = None;
                 cx.notify();
             }
         });
@@ -1127,6 +1148,13 @@ impl DialogHost {
         let Some(index) = self.position(serial) else {
             return false;
         };
+        if let (Outcome::Reject, DialogBody::View { spec, .. }) =
+            (&outcome, &self.stack[index].body)
+            && let Some(admit_close) = spec.admit_close.clone()
+            && !admit_close(cx)
+        {
+            return false;
+        }
         let dialog = self.stack.remove(index);
         let id = dialog.id().to_owned();
         if let Some(window) = dialog.window {
@@ -1200,18 +1228,23 @@ impl DialogHost {
 
     pub fn dismiss_escape(&mut self, cx: &mut Context<Self>) -> bool {
         match self.stack.last() {
-            Some(top) if top.facts().closable => self.finish(top.serial, Outcome::Reject, cx),
+            Some(top) if top.facts().closable => {
+                self.finish(top.serial, Outcome::Reject, cx);
+                true
+            }
             _ => false,
         }
     }
 
     fn title(&self, index: usize, cx: &gpui::App) -> SharedString {
-        match &self.stack[index].body {
-            DialogBody::Spec { spec, .. } => {
-                SharedString::from(self.i18n.read(cx).get(spec.title_ftl.as_ref()).into_owned())
-            }
-            DialogBody::View { spec, .. } => spec.title.clone(),
-        }
+        let title_ftl = match &self.stack[index].body {
+            DialogBody::Spec { spec, .. } => spec.title_ftl.as_ref(),
+            DialogBody::View { spec, .. } => match spec.title_ftl {
+                Some(title_ftl) => title_ftl,
+                None => return spec.title.clone(),
+            },
+        };
+        SharedString::from(self.i18n.read(cx).get(title_ftl).into_owned())
     }
 
     fn card(
@@ -1707,13 +1740,13 @@ fn dialog_window_options(
         }),
         kind: match facts.modality {
             Modality::None => WindowKind::Floating,
-            // MUST KILL: gpui has no application modality, so this blocks only the opener
             Modality::Window | Modality::Application => WindowKind::Dialog,
         },
         is_resizable: facts.resizable,
         is_minimizable: false,
         window_min_size: facts.resizable.then_some(placed.minimum),
         window_decorations: Some(frame.decorations()),
+        application_modal: facts.modality == Modality::Application,
         ..Default::default()
     }
 }
@@ -1771,11 +1804,16 @@ fn open_dialog_window_for(
             .try_global::<KeymapHandle>()
             .map_or_else(Keymap::with_defaults, |k| k.0.read(cx).keymap().clone());
         let context_menu = cx.new(|_| ContextMenuHost::new(i18n, keymap));
-        cx.new(|_| DialogWindow {
+        cx.new(|cx| DialogWindow {
             host: view_host,
             serial,
             title,
             context_menu,
+            _focus_lost: cx.on_focus_lost(window, |_, window, cx| {
+                if let Some(nearest) = window.focus_lost_restore_target(cx) {
+                    window.focus(&nearest, cx);
+                }
+            }),
         })
     });
     when_open(opened, cx, move |opened, cx| match opened {
@@ -1799,6 +1837,7 @@ struct DialogWindow {
     serial: u64,
     title: SharedString,
     context_menu: Entity<ContextMenuHost>,
+    _focus_lost: Subscription,
 }
 
 impl Render for DialogWindow {
@@ -1832,7 +1871,9 @@ impl Render for DialogHost {
         }
         self.opener = Some(window.window_handle());
         let host = cx.entity().downgrade();
-        cx.default_global::<DialogHosts>().0.insert(win_id, host);
+        let hosts = &mut cx.default_global::<DialogHosts>().0;
+        hosts.retain(|_, host| host.upgrade().is_some());
+        hosts.insert(win_id, host);
         let layer = div().id("hikari-dialog-layer");
         if self.stack.is_empty() {
             return layer;
@@ -2076,7 +2117,14 @@ struct NewToast {
     progress: Option<f32>,
     persistent: bool,
     ttl: Option<Duration>,
+    logged: Logged,
     actions: Vec<ToastButton>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Logged {
+    No,
+    Yes { details: Option<i32> },
 }
 
 pub struct ToastItem {
@@ -2087,6 +2135,8 @@ pub struct ToastItem {
     pub progress: Option<f32>,
     /// A progress toast stays until it is dismissed, even while it has no bar.
     pub persistent: bool,
+    /// The Log entry its Details button opens.
+    pub details: Option<i32>,
     pub actions: Vec<ToastButton>,
     pub expires_at: Option<Instant>,
     focus: FocusHandle,
@@ -2096,13 +2146,24 @@ impl ToastItem {
     fn fades(&self) -> bool {
         matches!(self.level, ToastLevel::Info | ToastLevel::Success) && !self.persistent
     }
+
+    fn spoken(&self) -> SharedString {
+        if self.text.is_empty() {
+            self.message.clone()
+        } else {
+            format!("{}: {}", self.message, self.text).into()
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToastHostEvent {
     Shown(u64),
     Dismissed(u64),
-    OpenLogRequested,
+    /// The Log should open, at `entry` when a notice's details are wanted.
+    OpenLogRequested {
+        entry: Option<i32>,
+    },
 }
 
 /// Bounded stack of transient toast notifications styled from `hikari-theme`.
@@ -2115,7 +2176,15 @@ pub struct ToastHost {
     hovered: Option<u64>,
     closed: Vec<FocusHandle>,
     focus_outside: Option<WeakFocusHandle>,
+    pinned: Vec<PinnedCard>,
     _i18n_sub: Option<Subscription>,
+}
+
+struct PinnedCard {
+    order: u32,
+    view: AnyView,
+    is_shown: Box<dyn Fn(&gpui::App) -> bool>,
+    _changes: Subscription,
 }
 
 impl EventEmitter<ToastHostEvent> for ToastHost {}
@@ -2131,8 +2200,33 @@ impl ToastHost {
             hovered: None,
             closed: Vec::new(),
             focus_outside: None,
+            pinned: Vec::new(),
             _i18n_sub: None,
         }
+    }
+
+    /// Keeps `view` below the notices while `is_shown`, as the cards in qt-final's `ToastStack`;
+    /// the lowest `order` is on top. Turning notices off doesn't hide it.
+    pub fn pin<V: Render>(
+        &mut self,
+        order: u32,
+        view: Entity<V>,
+        is_shown: impl Fn(&V) -> bool + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let watched = view.downgrade();
+        self.pinned.push(PinnedCard {
+            order,
+            _changes: cx.observe(&view, |_, _, cx| cx.notify()),
+            view: view.into(),
+            is_shown: Box::new(move |cx| {
+                watched
+                    .upgrade()
+                    .is_some_and(|view| is_shown(view.read(cx)))
+            }),
+        });
+        self.pinned.sort_by_key(|card| card.order);
+        cx.notify();
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -2193,6 +2287,7 @@ impl ToastHost {
                 progress: None,
                 persistent: false,
                 ttl,
+                logged: Logged::No,
                 actions: single_button(action_label_ftl, action),
             },
             cx,
@@ -2228,7 +2323,32 @@ impl ToastHost {
                 progress: None,
                 persistent: false,
                 ttl: None,
+                logged: Logged::No,
                 actions,
+            },
+            cx,
+        )
+    }
+
+    /// Pushes a notice the Log holds already. `details` is its entry when it has more to say.
+    pub fn push_logged(
+        &mut self,
+        level: ToastLevel,
+        title: impl Into<SharedString>,
+        text: impl Into<SharedString>,
+        details: Option<i32>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        self.push_item(
+            NewToast {
+                level,
+                message: title.into(),
+                text: text.into(),
+                progress: None,
+                persistent: false,
+                ttl: None,
+                logged: Logged::Yes { details },
+                actions: Vec::new(),
             },
             cx,
         )
@@ -2252,6 +2372,7 @@ impl ToastHost {
                 progress: sanitize_progress(progress),
                 persistent: true,
                 ttl: None,
+                logged: Logged::No,
                 actions: single_button(action_label_ftl, action),
             },
             cx,
@@ -2276,6 +2397,15 @@ impl ToastHost {
     }
 
     fn push_item(&mut self, toast: NewToast, cx: &mut Context<Self>) -> u64 {
+        let details = match toast.logged {
+            Logged::Yes { details } => details,
+            Logged::No => {
+                if !toast.persistent {
+                    log_toast(&toast, cx);
+                }
+                None
+            }
+        };
         if !self.enabled
             || cx
                 .try_global::<ShellPreferences>()
@@ -2307,6 +2437,7 @@ impl ToastHost {
             text: toast.text,
             progress: toast.progress,
             persistent: toast.persistent,
+            details,
             actions: toast.actions,
             expires_at,
             focus: cx.focus_handle(),
@@ -2374,8 +2505,14 @@ impl ToastHost {
 
     pub fn open_log_from_more(&mut self, cx: &mut Context<Self>) {
         self.folded = 0;
-        cx.emit(ToastHostEvent::OpenLogRequested);
+        cx.emit(ToastHostEvent::OpenLogRequested { entry: None });
         cx.notify();
+    }
+
+    pub fn open_details(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(entry) = self.toast(id).and_then(|toast| toast.details) {
+            cx.emit(ToastHostEvent::OpenLogRequested { entry: Some(entry) });
+        }
     }
 
     pub fn prune_expired(&mut self, now: Instant, cx: &mut Context<Self>) -> usize {
@@ -2398,7 +2535,7 @@ impl ToastHost {
         self.trigger(id, 0, cx)
     }
 
-    /// Presses the notice's `index`th action: runs it and dismisses the notice.
+    /// Presses the notice's `index`th action: dismisses the notice, then runs the action, which may post notices itself.
     pub fn trigger(&mut self, id: u64, index: usize, cx: &mut Context<Self>) -> bool {
         let Some(pos) = self.toasts.iter().position(|t| t.id == id) else {
             return false;
@@ -2408,11 +2545,25 @@ impl ToastHost {
             .get(index)
             .and_then(|button| button.action.clone());
         self.close_at(pos, cx);
-        if let Some(cb) = action {
-            cb(cx);
+        if let Some(action) = action {
+            cx.defer(move |cx| action(cx));
         }
         true
     }
+}
+
+fn log_toast(toast: &NewToast, cx: &mut App) {
+    let severity = match toast.level {
+        ToastLevel::Info | ToastLevel::Success => LogSeverity::Info,
+        ToastLevel::Warning => LogSeverity::Warning,
+        ToastLevel::Error => LogSeverity::Error,
+    };
+    let (title, text) = if toast.text.is_empty() {
+        ("", &*toast.message)
+    } else {
+        (&*toast.message, &*toast.text)
+    };
+    log_line(cx, severity, title, text);
 }
 
 impl Render for ToastHost {
@@ -2429,16 +2580,22 @@ impl Render for ToastHost {
             .iter()
             .rev()
             .find(|t| matches!(t.level, ToastLevel::Info | ToastLevel::Success))
-            .map(|t| t.message.clone())
+            .map(ToastItem::spoken)
             .unwrap_or_default();
         let latest_assertive = self
             .toasts
             .iter()
             .rev()
             .find(|t| matches!(t.level, ToastLevel::Warning | ToastLevel::Error))
-            .map(|t| t.message.clone())
+            .map(ToastItem::spoken)
             .unwrap_or_default();
-        if self.toasts.is_empty() && self.folded == 0 {
+        let pinned: Vec<AnyView> = self
+            .pinned
+            .iter()
+            .filter(|card| (card.is_shown)(cx))
+            .map(|card| card.view.clone())
+            .collect();
+        if self.toasts.is_empty() && self.folded == 0 && pinned.is_empty() {
             return div()
                 .child(LiveRegion::polite(
                     "hikari-toast-live-polite",
@@ -2453,7 +2610,7 @@ impl Render for ToastHost {
         let mut stack = div()
             .absolute()
             .bottom(px(
-                ThemeMetrics::STATUS_BAR_HEIGHT + ThemeMetrics::SPACING[2]
+                crate::status_bar::status_bar_height(cx) + ThemeMetrics::SPACING[2]
             ))
             .w(px(TOAST_WIDTH))
             .flex()
@@ -2475,6 +2632,8 @@ impl Render for ToastHost {
 
         let dismiss_label: SharedString =
             SharedString::from(self.i18n.read(cx).get("main-window-dismiss").into_owned());
+        let details_label: SharedString =
+            SharedString::from(self.i18n.read(cx).get("main-window-details").into_owned());
         let entity = cx.entity();
 
         for toast in self.toasts.iter().rev() {
@@ -2504,11 +2663,13 @@ impl Render for ToastHost {
                 .child(
                     div()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_align_by(&toast.message)
                         .child(toast.message.clone()),
                 );
             if !toast.text.is_empty() {
                 content = content.child(
                     div()
+                        .text_align_by(&toast.text)
                         .text_color(rgba(colours.muted))
                         .child(toast.text.clone()),
                 );
@@ -2519,7 +2680,17 @@ impl Render for ToastHost {
                     Some(frac),
                 )));
             }
-            if !action_labels.is_empty() {
+            if toast.details.is_some() || !action_labels.is_empty() {
+                let details = toast.details.map(|_| {
+                    let opener = entity.clone();
+                    Button::new(("hikari-toast-details", id as usize), details_label.clone())
+                        .flat()
+                        .icon("log")
+                        .min_width(0.0)
+                        .on_click(move |_, _, cx| {
+                            opener.update(cx, |this, cx| this.open_details(id, cx));
+                        })
+                });
                 let row = action_labels.into_iter().enumerate().map(|(index, label)| {
                     let actor = entity.clone();
                     Button::new(
@@ -2543,6 +2714,7 @@ impl Render for ToastHost {
                         .flex()
                         .flex_row()
                         .gap(px(4.0))
+                        .children(details)
                         .children(row),
                 );
             }
@@ -2557,7 +2729,7 @@ impl Render for ToastHost {
                 .track_focus(&toast.focus)
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .role(card_role)
-                .aria_label(toast.message.clone())
+                .aria_label(toast.spoken())
                 .w_full()
                 .pt(px(10.0))
                 .pb(px(10.0))
@@ -2647,7 +2819,7 @@ impl Render for ToastHost {
             );
         }
 
-        stack
+        stack.children(pinned)
     }
 }
 
@@ -2735,6 +2907,11 @@ impl ContextMenuSpec {
         self
     }
 
+    pub fn below_right(mut self, bounds: Bounds<Pixels>) -> Self {
+        self.anchor = MenuAnchor::BelowRight(bounds);
+        self
+    }
+
     pub fn on_activate(
         mut self,
         handler: impl Fn(&str, &JsonValue, &mut Window, &mut gpui::App) -> bool + 'static,
@@ -2798,9 +2975,10 @@ impl ContextMenuHost {
 
     /// Whether the open menu hangs below the button at `trigger`.
     pub fn is_open_below(&self, trigger: Bounds<Pixels>) -> bool {
+        let below = [MenuAnchor::Below(trigger), MenuAnchor::BelowRight(trigger)];
         self.active
             .as_ref()
-            .is_some_and(|menu| menu.anchor == MenuAnchor::Below(trigger))
+            .is_some_and(|menu| below.contains(&menu.anchor))
     }
 
     pub fn highlighted_item(&self) -> Option<usize> {
@@ -2829,17 +3007,16 @@ impl ContextMenuHost {
     }
 
     pub fn open(&mut self, spec: ContextMenuSpec, cx: &mut Context<Self>) {
+        let width = px(220.0);
         let height = px(spec.items.len().max(1) as f32 * MENU_ROW_HEIGHT + 4.0);
         let approx = Bounds {
             origin: match spec.anchor {
                 MenuAnchor::Point(at) => at,
                 MenuAnchor::Below(bounds) => bounds.bottom_left(),
+                MenuAnchor::BelowRight(bounds) => bounds.bottom_right() - point(width, px(0.0)),
                 MenuAnchor::Above { at, .. } => at - point(px(0.0), height),
             },
-            size: Size {
-                width: px(220.0),
-                height,
-            },
+            size: Size { width, height },
         };
         self.nav = MenuNav::opened();
         if spec.first_row_highlighted {
@@ -3002,6 +3179,9 @@ impl ContextMenuHost {
             }
             RowAction::Run { keep_open: true } => {
                 self.run(command_id, literal_args(&item), false, window, cx);
+                if let Some(active) = self.active.as_mut() {
+                    flip_toggle(&mut active.items, &item);
+                }
                 cx.notify();
             }
             _ => self.trigger(command_id, literal_args(&item), window, cx),
@@ -3031,6 +3211,7 @@ impl ContextMenuHost {
             self.close(cx);
         }
         cx.emit(ContextMenuEvent::CommandTriggered(command_id.clone()));
+        note_command_use(&command_id, CommandVia::Pointer, cx);
         let handled = handler.is_some_and(|h| h(&command_id, &args, window, cx));
         if !handled && !command_id.is_empty() {
             let _ = CommandRegistry::dispatch_global(&command_id, &args, Some(window), cx);

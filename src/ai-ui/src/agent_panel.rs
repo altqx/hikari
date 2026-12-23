@@ -9,33 +9,39 @@ use gpui::{
     App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
     Pixels, Point, Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px, relative, size,
+    Styled as _, Subscription, Task, Window, accesskit, div, prelude::FluentBuilder as _, px,
+    relative, size,
 };
 use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, Textarea, TextareaState};
-use hikari_ai::agent_controller::{AgentController, AttachedDoc, OpenThreadView, ThreadListItem};
-use hikari_ai::model_picker::{ModelPickerRow, ModelPickerRowKind};
+use hikari_ai::agent_controller::{
+    AgentController, AgentPickerText, AttachedDoc, OpenThreadView, ThreadListItem,
+};
+use hikari_ai::model_picker::ModelPickerItem;
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{BODY_TEXT, ControlColours, focus_outline, tab_focused};
-use hikari_shell::qt_controls::{
-    icon as qt_icon, primary_button, qt_darker, tinted_icon, tool_button,
+use hikari_shell::controls::{
+    BODY_TEXT, Button, ButtonKind, ControlColours, ToolButton, ToolFill, focus_outline,
+    tab_focused, theme_icon, with_tooltip,
 };
 use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nEntity,
     I18nHandle, LastDirMemory, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, PanelRegistration, SaveFileRequest, SettingsChanged, SettingsHandle,
+    PanelDescriptor, PanelRegistration, SaveFileRequest, SettingsChanged, SettingsHandle, TextMenu,
     ToastHandle, ToastLevel, active_theme, colour_to_rgba,
 };
 use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled};
 use serde_json::Value;
 
+use crate::model_picker::{ModelPickerEvent, ModelPickerView, model_picker_texts};
 use crate::{tr_bundled, tr_cx, tr_fmt_bundled, tr_fmt_cx};
 
 mod answer;
+mod component;
 mod controller_events;
 mod items;
 mod menus;
 mod popups;
+mod sub_agent;
 mod threads;
 mod timeline;
 
@@ -195,9 +201,7 @@ pub struct AgentPanelView {
     renaming_thread: Option<String>,
     rename: Entity<InputState>,
     confirm_delete_thread: Option<(String, String)>,
-    model_picker_open: bool,
-    model_search: Entity<InputState>,
-    model_picker_current: usize,
+    model_picker: Entity<ModelPickerView>,
     timeline_scroll: ScrollHandle,
     timeline_count: usize,
     timeline_thread: String,
@@ -212,6 +216,7 @@ pub struct AgentPanelView {
     proposal_focus: FocusHandle,
     proposal_wants_focus: bool,
     open_settings_cb: Option<OpenSettingsCb>,
+    download: component::ComponentDownload,
     _controller_events: Task<()>,
     _i18n_sub: Option<Subscription>,
     _settings_sub: Option<Subscription>,
@@ -253,8 +258,18 @@ impl AgentPanelView {
                 .auto_grow(1, AGENT_COMPOSER_MAX_LINES)
                 .submit_on_enter(true)
         });
-        let [thread_search, rename, model_search, reply] =
+        let [thread_search, rename, reply] =
             std::array::from_fn(|_| cx.new(|cx| InputState::new(window, cx)));
+        let model_picker = {
+            let controller = controller.clone();
+            cx.new(|cx| {
+                ModelPickerView::new(
+                    Rc::new(move |filter, cx| picker_items(&controller, filter, cx)),
+                    window,
+                    cx,
+                )
+            })
+        };
         let focus_handle = cx.focus_handle();
         let _field_subs = [
             cx.on_focus(&focus_handle, window, |this, window, cx| {
@@ -275,19 +290,7 @@ impl AgentPanelView {
                     }
                 },
             ),
-            cx.subscribe_in(
-                &model_search,
-                window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => {
-                        this.model_picker_current =
-                            this.first_picker_item(0, true, cx).unwrap_or(0);
-                        cx.notify();
-                    }
-                    InputEvent::PressEnter { .. } => this.choose_picker_row(window, cx),
-                    InputEvent::Focus | InputEvent::Blur => {}
-                },
-            ),
+            cx.subscribe_in(&model_picker, window, Self::on_model_picker_event),
             cx.subscribe_in(&reply, window, |this, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. })
                     && let Some(ask) = this.replying
@@ -297,6 +300,7 @@ impl AgentPanelView {
             }),
         ];
         let _controller_events = controller_events::follow(&controller, window, cx);
+        let download = component::ComponentDownload::new(controller.features());
         Self {
             focus_handle,
             controller,
@@ -307,9 +311,7 @@ impl AgentPanelView {
             renaming_thread: None,
             rename,
             confirm_delete_thread: None,
-            model_picker_open: false,
-            model_search,
-            model_picker_current: 0,
+            model_picker,
             timeline_scroll: ScrollHandle::new(),
             timeline_count: 0,
             timeline_thread: String::new(),
@@ -324,6 +326,7 @@ impl AgentPanelView {
             proposal_focus: cx.focus_handle(),
             proposal_wants_focus: false,
             open_settings_cb: None,
+            download,
             _controller_events,
             _i18n_sub,
             _settings_sub,
@@ -406,7 +409,7 @@ impl AgentPanelView {
                 }
             }
             InputEvent::Focus => self.answer.blur(),
-            InputEvent::PressEnter { shift: false, .. } if !self.model_picker_open => {
+            InputEvent::PressEnter { shift: false, .. } => {
                 self.send_composer(window, cx);
             }
             InputEvent::PressEnter { .. } | InputEvent::Blur => {}
@@ -420,15 +423,11 @@ impl AgentPanelView {
             || self.confirm_delete_thread.take().is_some()
             || self.replying.take().is_some()
         {
-            self.focus_composer(window, cx);
+            self.focus_panel(window, cx);
             return true;
         }
         if self.answer.close_popups() {
             cx.notify();
-            return true;
-        }
-        if std::mem::take(&mut self.model_picker_open) {
-            self.focus_composer(window, cx);
             return true;
         }
         if self.composer_focused(window, cx) && self.controller.thread().is_some_and(|t| t.running)
@@ -445,11 +444,18 @@ impl AgentPanelView {
             }
             return true;
         }
+        if self.in_sub_agent() {
+            self.show_parent_thread(window, cx);
+            return true;
+        }
         false
     }
 
     fn focus_field(&self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.on() || !self.controller.ready() {
+            return;
+        }
+        if self.in_sub_agent() && !self.threads_list_open {
             return;
         }
         let field = if self.threads_list_open {
@@ -462,8 +468,7 @@ impl AgentPanelView {
 
     fn toggle_threads_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.threads_list_open = !self.threads_list_open;
-        self.focus_field(window, cx);
-        cx.notify();
+        self.focus_panel(window, cx);
     }
 
     pub fn is_threads_list_open(&self) -> bool {
@@ -493,7 +498,7 @@ impl AgentPanelView {
         }
         if let Some(id) = self.renaming_thread.take() {
             self.controller.rename(&id, &title);
-            self.focus_composer(window, cx);
+            self.focus_panel(window, cx);
         }
     }
 
@@ -501,7 +506,7 @@ impl AgentPanelView {
         let text = self.reply.read(cx).value();
         self.controller.answer(ask, answer, &text);
         self.replying = None;
-        self.focus_composer(window, cx);
+        self.focus_panel(window, cx);
     }
 
     pub fn request_delete_thread(&mut self, id: &str, title: &str, cx: &mut Context<Self>) {
@@ -527,15 +532,44 @@ impl AgentPanelView {
     }
 
     fn open_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.model_picker_open = true;
-        clear(&self.model_search, window, cx);
-        self.model_search
-            .update(cx, |search, cx| search.focus(window, cx));
         for agent in self.controller.agents() {
             self.controller.load_agent_models(&agent.agent);
         }
-        self.model_picker_current = self.first_picker_item(0, true, cx).unwrap_or(0);
-        cx.notify();
+        let (button, panel) = (self.anchors.model.get(), self.anchors.panel.get());
+        self.model_picker
+            .update(cx, |picker, cx| picker.open_at(button, panel, window, cx));
+        self.refresh_model_picker(cx);
+    }
+
+    fn refresh_model_picker(&self, cx: &mut Context<Self>) {
+        let busy = self.controller.agent_models_loading();
+        self.model_picker.update(cx, |picker, cx| {
+            picker.set_busy(busy, cx);
+            picker.refresh(cx);
+        });
+    }
+
+    fn on_model_picker_event(
+        &mut self,
+        _: &Entity<ModelPickerView>,
+        event: &ModelPickerEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ModelPickerEvent::Chosen(value) => {
+                self.choose_model(value, cx);
+                self.focus_composer(window, cx);
+            }
+            ModelPickerEvent::ActionRequested { action, key } if action == "retry" => {
+                self.controller.retry_agent_models(key);
+            }
+            ModelPickerEvent::ActionRequested { action, key } => {
+                let page = if key.is_empty() { action } else { key };
+                self.open_settings(page, hikari_settings::ids::AI_AGENT_MODELS, window, cx);
+            }
+            ModelPickerEvent::Cancelled => {}
+        }
     }
 
     pub fn current_mode(&self) -> String {
@@ -587,72 +621,7 @@ impl AgentPanelView {
             self.controller.new_thread();
         }
         self.controller.set_model(value);
-        self.model_picker_open = false;
         cx.notify();
-    }
-
-    fn first_picker_item(&self, from: usize, forward: bool, cx: &App) -> Option<usize> {
-        let rows = self.model_picker_rows(cx);
-        let selectable =
-            |i: &usize| rows[*i].kind == ModelPickerRowKind::Item && rows[*i].item.is_some();
-        if forward {
-            (from..rows.len()).find(selectable)
-        } else {
-            (0..=from.min(rows.len().saturating_sub(1)))
-                .rev()
-                .find(selectable)
-        }
-    }
-
-    fn move_picker_current(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let next = if forward {
-            self.first_picker_item(self.model_picker_current + 1, true, cx)
-        } else {
-            self.model_picker_current
-                .checked_sub(1)
-                .and_then(|from| self.first_picker_item(from, false, cx))
-        };
-        if let Some(next) = next {
-            self.model_picker_current = next;
-            cx.notify();
-        }
-    }
-
-    fn choose_picker_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(item) = self
-            .model_picker_rows(cx)
-            .into_iter()
-            .nth(self.model_picker_current)
-            .and_then(|row| row.item)
-        else {
-            return;
-        };
-        if item
-            .disabled
-            .as_deref()
-            .is_some_and(|d| !d.trim().is_empty())
-        {
-            return;
-        }
-        match item.action.as_deref() {
-            Some("retry") => {
-                self.controller
-                    .retry_agent_models(item.key.as_deref().unwrap_or_default());
-                cx.notify();
-            }
-            Some(action) => {
-                self.model_picker_open = false;
-                let page = item.key.as_deref().unwrap_or(action).to_owned();
-                self.open_settings(&page, hikari_settings::ids::AI_AGENT_MODELS, window, cx);
-                cx.notify();
-            }
-            None => {
-                if let Some(value) = item.value {
-                    self.choose_model(&value, cx);
-                    self.focus_composer(window, cx);
-                }
-            }
-        }
     }
 
     fn open_settings(&self, page: &str, setting: &str, window: &mut Window, cx: &mut App) {
@@ -721,6 +690,12 @@ impl AgentPanelView {
         );
     }
 
+    fn focus_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+        self.focus_field(window, cx);
+        cx.notify();
+    }
+
     fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.composer
             .update(cx, |composer, cx| composer.focus(window, cx));
@@ -736,7 +711,7 @@ impl AgentPanelView {
             self.confirm_full_access(false, window, cx);
             true
         } else if key == "enter" && self.confirm_delete_thread.take().is_some() {
-            self.focus_composer(window, cx);
+            self.focus_panel(window, cx);
             true
         } else {
             mods.control
@@ -750,21 +725,6 @@ impl AgentPanelView {
         if handled {
             cx.stop_propagation();
         }
-    }
-
-    pub fn is_model_picker_open(&self) -> bool {
-        self.model_picker_open
-    }
-
-    pub fn model_picker_rows(&self, cx: &App) -> Vec<ModelPickerRow> {
-        let current = self
-            .controller
-            .thread()
-            .map(|t| t.model)
-            .filter(|m| !m.is_empty())
-            .unwrap_or_else(|| self.controller.default_model());
-        self.controller
-            .picker_items(&current, &self.model_search.read(cx).value())
     }
 
     pub fn toggle_details(&mut self, ask_id: u64, cx: &mut Context<Self>) {
@@ -781,7 +741,7 @@ impl AgentPanelView {
     fn send_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value();
         let text = text.trim();
-        if text.is_empty() || !self.controller.ready() {
+        if text.is_empty() || !self.controller.ready() || self.in_sub_agent() {
             return;
         }
         if !self.run_slash_command(text, window, cx) {
@@ -808,7 +768,6 @@ impl AgentPanelView {
         for (field, text) in [
             (&self.thread_search, "agent-search-threads"),
             (&self.rename, "agent-thread-name"),
-            (&self.model_search, "agent-search-models"),
             (&self.reply, "agent-what-should-it-do-instead"),
         ] {
             let text = tr_cx(cx, text);
@@ -846,6 +805,7 @@ impl Render for AgentPanelView {
         let ready = self.controller.ready();
 
         let open_thread = self.controller.thread();
+        let in_sub_agent = open_thread.as_ref().is_some_and(|t| t.child.is_some());
         let mode = self.current_mode();
         let title_text = if self.threads_list_open {
             tr_cx(cx, "agent-threads")
@@ -874,18 +834,15 @@ impl Render for AgentPanelView {
             .items_center()
             .gap(px(4.0))
             .px(px(4.0))
-            .children(ready.then(|| {
-                tool_button(
-                    "agentThreadsButton",
-                    "history",
-                    self.threads_list_open,
-                    true,
-                    window,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.toggle_threads_list(window, cx);
-                }))
+            .when(ready && in_sub_agent && !self.threads_list_open, |d| {
+                d.child(self.render_parent_button(cx))
+            })
+            .children((ready && !in_sub_agent).then(|| {
+                ToolButton::new("agentThreadsButton", "history", tr_cx(cx, "agent-threads"))
+                    .checked(self.threads_list_open)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.toggle_threads_list(window, cx);
+                    }))
             }))
             .child(
                 div()
@@ -907,37 +864,35 @@ impl Render for AgentPanelView {
                     ))
                 },
             )
-            .when(ready && !self.threads_list_open, |d| {
+            .when(ready && !self.threads_list_open && !in_sub_agent, |d| {
                 let has_thread = open_thread.is_some();
                 d.child(
                     div()
                         .relative()
                         .child(track_bounds(&self.anchors, |a| &a.thread_menu))
                         .child(
-                            tool_button(
+                            ToolButton::new(
                                 "agentThreadMenuButton",
                                 "panel-menu",
-                                false,
-                                has_thread,
-                                window,
-                                cx,
+                                tr_cx(cx, "workspace-more-options"),
                             )
-                            .when(has_thread, |b| {
-                                b.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            .disabled(!has_thread)
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, window, cx| {
                                     this.open_thread_menu(window, cx);
-                                }))
-                            }),
+                                },
+                            )),
                         ),
                 )
             })
             .children(ready.then(|| {
-                tool_button("agentNewThread", "add", false, true, window, cx).on_click(cx.listener(
-                    |this, _: &ClickEvent, window, cx| {
+                ToolButton::new("agentNewThread", "add", tr_cx(cx, "agent-new-thread")).on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.controller.new_thread();
                         this.threads_list_open = false;
                         this.focus_composer(window, cx);
-                    },
-                ))
+                    }),
+                )
             }));
 
         let body = if !ready {
@@ -950,11 +905,11 @@ impl Render for AgentPanelView {
         let ready_timeline = !self.threads_list_open && ready;
         let compact_offer = open_thread
             .as_ref()
-            .filter(|_| ready_timeline)
+            .filter(|_| ready_timeline && !in_sub_agent)
             .and_then(|t| self.render_compact_offer(t, window, cx));
         let queued = open_thread
             .as_ref()
-            .filter(|_| ready_timeline)
+            .filter(|_| ready_timeline && !in_sub_agent)
             .and_then(|t| self.render_queued(t, window, cx));
         let meter = (ready_timeline && self.controller.cost_meter())
             .then(|| {
@@ -963,6 +918,20 @@ impl Render for AgentPanelView {
                     .map(|t| self.render_meter(t, window, cx))
             })
             .flatten();
+
+        let component_strip = self.render_component_strip(window, cx);
+        let sub_agent = open_thread
+            .as_ref()
+            .filter(|_| ready_timeline)
+            .and_then(|thread| Some((thread, thread.child.as_ref()?)));
+        let sub_agent_banner =
+            sub_agent.map(|(_, child)| self.render_sub_agent_banner(child, window, cx));
+        let sub_agent_footer =
+            sub_agent.map(|(thread, child)| self.render_sub_agent_footer(thread, child, cx));
+        let project_instructions = open_thread
+            .as_ref()
+            .is_some_and(|t| ready_timeline && t.project_instructions)
+            .then(|| self.render_project_instructions(window, cx));
 
         let active_title = self.controller.active_title();
         let show_chips = !active_title.is_empty() || !attached.is_empty();
@@ -990,13 +959,15 @@ impl Render for AgentPanelView {
                     cx,
                 )
                 .pr(px(2.0))
-                .child(chip_remove_button(window, cx).on_click(cx.listener(
-                    move |this, _: &ClickEvent, window, cx| {
-                        this.focus_composer(window, cx);
-                        this.controller.detach(doc_id);
-                        cx.notify();
-                    },
-                ))),
+                .child(
+                    chip_remove_button(&chip.title, window, cx).on_click(cx.listener(
+                        move |this, _: &ClickEvent, window, cx| {
+                            this.focus_composer(window, cx);
+                            this.controller.detach(doc_id);
+                            cx.notify();
+                        },
+                    )),
+                ),
             );
         }
         if hidden_chips > 0 {
@@ -1005,6 +976,8 @@ impl Render for AgentPanelView {
             chips_row = chips_row.child(
                 div()
                     .id("agentMoreFiles")
+                    .role(accesskit::Role::Button)
+                    .aria_label(tr_fmt_cx(cx, "agent-more-attached-file-s", &args))
                     .h(px(ThemeMetrics::SMALL_CONTROL_HEIGHT))
                     .px(px(6.0))
                     .flex()
@@ -1023,7 +996,8 @@ impl Render for AgentPanelView {
         }
 
         let composer_focus = self.composer.read(cx).focus_handle(cx);
-        let composer_focused = composer_focus.is_focused(window);
+        let composer_menu = TextMenu::new(&self.composer, window, cx);
+        let composer_focused = composer_focus.is_focused(window) && !composer_menu.is_open(cx);
         let composer_border = if composer_focused {
             colour_to_rgba(roles.accent())
         } else {
@@ -1034,7 +1008,6 @@ impl Render for AgentPanelView {
         let has_text = ready && !self.composer.read(cx).value().trim().is_empty();
         let stops = running && !has_text;
         let send_enabled = running || has_text;
-        let send_filled = !stops && send_enabled;
         let composer_ink = if ready {
             roles.text()
         } else {
@@ -1052,48 +1025,22 @@ impl Render for AgentPanelView {
                 colour_to_rgba(roles.on_accent()),
             )
             .text_color(colour_to_rgba(composer_ink));
-        let (send_ink, send_accent) = if send_filled {
-            (roles.on_accent(), roles.on_accent())
-        } else if send_enabled {
-            (roles.text(), roles.accent())
+        let send = if stops {
+            ToolButton::new("agentStop", "media-stop", tr_cx(cx, "agent-stop"))
+                .fill(ToolFill::Raised)
         } else {
-            (roles.disabled(), roles.disabled())
+            ToolButton::new("agentSend", "ai-send", tr_cx(cx, "agent-send")).fill(ToolFill::Accent)
         };
-        let send_down = colour_to_rgba(qt_darker(roles.accent(), 1.15));
-        let send = div()
-            .id(if stops { "agentStop" } else { "agentSend" })
-            .flex_none()
-            .size(px(ThemeMetrics::CONTROL_HEIGHT))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(ThemeMetrics::RADIUS))
-            .when(send_filled, |d| {
-                d.bg(colour_to_rgba(roles.accent()))
-                    .active(move |s| s.bg(send_down))
-            })
-            .when(stops, |d| {
-                d.bg(colour_to_rgba(roles.raised()))
-                    .border_1()
-                    .border_color(colour_to_rgba(roles.control()))
-            })
-            .when(send_enabled, |d| d.cursor_pointer())
-            .child(tinted_icon(
-                if stops { "media-stop" } else { "ai-send" },
-                16.0,
-                send_ink,
-                send_accent,
-                window,
-                cx,
-            ))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+        let send = send.disabled(!send_enabled).on_click(cx.listener(
+            move |this, _: &ClickEvent, window, cx| {
                 if stops {
                     this.controller.stop();
                     cx.notify();
                 } else {
                     this.send_composer(window, cx);
                 }
-            }));
+            },
+        ));
 
         let mode_ink = if !ready {
             colour_to_rgba(roles.disabled())
@@ -1102,28 +1049,31 @@ impl Render for AgentPanelView {
         } else {
             colour_to_rgba(roles.text())
         };
+        let model = SharedString::from(self.model_button_label());
         let button_row = div()
             .flex()
             .flex_row_for(dir)
             .items_center()
             .gap(px(4.0))
             .child(
-                tool_button("agentAttach", "attach", false, can_attach, window, cx).when(
-                    can_attach,
-                    |d| {
-                        d.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.open_attach_menu(false, window, cx);
-                        }))
-                    },
-                ),
+                ToolButton::new("agentAttach", "attach", tr_cx(cx, "agent-attach-a-file"))
+                    .disabled(!can_attach)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_attach_menu(false, window, cx);
+                    })),
             )
             .child(
-                chooser_button(
-                    "agentModelButton",
-                    SharedString::from(self.model_button_label()),
-                    colour_to_rgba(composer_ink),
-                    window,
-                    cx,
+                with_tooltip(
+                    chooser_button(
+                        "agentModelButton",
+                        model.clone(),
+                        colour_to_rgba(composer_ink),
+                        window,
+                        cx,
+                    )
+                    .aria_label(tr_cx(cx, "agent-model"))
+                    .aria_description(model),
+                    Some(tr_cx(cx, "agent-model")),
                 )
                 .child(track_bounds(&self.anchors, |a| &a.model))
                 .when(ready, |d| {
@@ -1150,6 +1100,15 @@ impl Render for AgentPanelView {
             .child(div().flex_1())
             .child(send);
 
+        let mut composer = div()
+            .id("agentComposer")
+            .when(running, |d| {
+                d.key_context(hikari_shell::TAKES_ESCAPE_KEY_CONTEXT)
+            })
+            .child(composer_field);
+        if ready {
+            composer = composer_menu.attach(composer, cx);
+        }
         let composer_box = div()
             .id("agentComposerBox")
             .relative()
@@ -1163,12 +1122,13 @@ impl Render for AgentPanelView {
             .bg(colour_to_rgba(roles.field()))
             .border_1()
             .border_color(composer_border)
-            .when(tab_focused(&composer_focus, window, cx), |d| {
-                d.child(focus_outline(AGENT_COMPOSER_RADIUS_PX, 1.0, &colours))
-            })
+            .when(
+                composer_focused && tab_focused(&composer_focus, window, cx),
+                |d| d.child(focus_outline(AGENT_COMPOSER_RADIUS_PX, 1.0, &colours)),
+            )
             .child(track_bounds(&self.anchors, |a| &a.composer))
             .when(show_chips, |d| d.child(chips_row))
-            .child(div().id("agentComposer").child(composer_field))
+            .child(composer)
             .child(button_row);
 
         let full_access_prompt = self.full_access_prompt;
@@ -1191,14 +1151,18 @@ impl Render for AgentPanelView {
             .text_color(colour_to_rgba(roles.text()))
             .child(track_bounds(&self.anchors, |a| &a.panel))
             .child(header)
+            .children(component_strip)
+            .children(sub_agent_banner)
+            .children(project_instructions)
             .child(body)
             .children(compact_offer)
             .children(queued)
             .children(meter)
-            .when(!ready || !self.threads_list_open, |d| d.child(composer_box))
-            .when(self.model_picker_open, |d| {
-                d.child(self.render_model_picker(window, cx))
+            .children(sub_agent_footer)
+            .when(!ready || !(self.threads_list_open || in_sub_agent), |d| {
+                d.child(composer_box)
             })
+            .child(self.model_picker.clone())
             .when(self.renaming_thread.is_some(), |d| {
                 d.child(self.render_rename_prompt(window, cx))
             })
@@ -1213,25 +1177,46 @@ impl Render for AgentPanelView {
     }
 }
 
+fn picker_items(controller: &AgentController, filter: &str, cx: &App) -> Vec<ModelPickerItem> {
+    let current = controller
+        .thread()
+        .map(|t| t.model)
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| controller.default_model());
+    controller.picker_items(&current, filter, model_picker_texts(cx), &|text| {
+        picker_text(text, cx)
+    })
+}
+
+fn picker_text(text: AgentPickerText<'_>, cx: &App) -> String {
+    let (id, name) = match text {
+        AgentPickerText::SignInWith(name) => ("agent-sign-in-with", name),
+        AgentPickerText::AddKeyFor(name) => ("agent-add-a-key-for", name),
+        AgentPickerText::AgentRefused => ("agent-this-agent-can-t-start", ""),
+        AgentPickerText::NoComponent => ("agent-ai-component-isn-t-ready", ""),
+        AgentPickerText::TimedOut => ("agent-it-took-longer-than-30", ""),
+        AgentPickerText::NoList => ("agent-the-agent-sent-no-list", ""),
+    };
+    let mut args = FluentArgs::new();
+    args.set("arg1", name);
+    tr_fmt_cx(cx, id, &args).to_string()
+}
+
 fn clear(field: &Entity<InputState>, window: &mut Window, cx: &mut App) {
     field.update(cx, |field, cx| field.set_value("", window, cx));
 }
 
 fn render_ai_off_card(window: &Window, cx: &mut Context<AgentPanelView>) -> impl IntoElement {
     let roles = active_theme(cx).roles;
-    let turn_on = primary_button(
-        "agentTurnOnAi",
-        tr_cx(cx, "agent-turn-on-ai-9c04d45d"),
-        true,
-        cx,
-    )
-    .on_click(|_, _window, cx| {
-        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-            settings.update(cx, |settings, cx| {
-                let _ = settings.set(hikari_settings::ids::AI_OFF, false, cx);
-            });
-        }
-    });
+    let turn_on = Button::new("agentTurnOnAi", tr_cx(cx, "agent-turn-on-ai-9c04d45d"))
+        .kind(ButtonKind::Highlighted)
+        .on_click(|_, _window, cx| {
+            if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+                settings.update(cx, |settings, cx| {
+                    let _ = settings.set(hikari_settings::ids::AI_OFF, false, cx);
+                });
+            }
+        });
     div()
         .id("agentPanelOff")
         .size_full()
@@ -1255,7 +1240,7 @@ fn render_ai_off_card(window: &Window, cx: &mut Context<AgentPanelView>) -> impl
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child(qt_icon("ai-assistant", 14.0, true, window, cx))
+                        .child(theme_icon("ai-assistant", 14.0, true, window, cx))
                         .child(
                             div()
                                 .flex_1()

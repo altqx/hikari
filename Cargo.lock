@@ -3025,7 +3025,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.6#c62fe3c0366a8a99feccf8e3bec87075638221b5"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.7#12a388fe45adcce45f81002245f57a09886e4b5e"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3066,7 +3066,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.6#c62fe3c0366a8a99feccf8e3bec87075638221b5"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.7#12a388fe45adcce45f81002245f57a09886e4b5e"
 dependencies = [
  "anyhow",
  "core-text",
@@ -3113,7 +3113,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.6#c62fe3c0366a8a99feccf8e3bec87075638221b5"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.7#12a388fe45adcce45f81002245f57a09886e4b5e"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -3124,7 +3124,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit-assets"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.6#c62fe3c0366a8a99feccf8e3bec87075638221b5"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.7#12a388fe45adcce45f81002245f57a09886e4b5e"
 dependencies = [
  "anyhow",
  "gpui",
@@ -3735,6 +3735,7 @@ dependencies = [
  "hikari-ass",
  "hikari-base64",
  "hikari-document",
+ "hikari-hotkeys",
  "hikari-line-measures",
  "hikari-net-sys",
  "hikari-perf",
@@ -3764,9 +3765,12 @@ dependencies = [
  "gpui-component",
  "hikari-a11y",
  "hikari-ai",
+ "hikari-api",
  "hikari-ass",
+ "hikari-base64",
  "hikari-dock",
  "hikari-document",
+ "hikari-editor-core",
  "hikari-i18n",
  "hikari-icon-cache",
  "hikari-seams",
@@ -3778,6 +3782,7 @@ dependencies = [
  "hikari-workspace",
  "jiff 1.1.1",
  "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -3815,6 +3820,7 @@ dependencies = [
  "gpui-component",
  "gpui_platform",
  "hikari-a11y",
+ "hikari-agent-catalog",
  "hikari-ai",
  "hikari-ai-ui",
  "hikari-api",
@@ -3824,12 +3830,14 @@ dependencies = [
  "hikari-audio-panel",
  "hikari-automation",
  "hikari-automation-ui",
+ "hikari-base64",
  "hikari-crash-report",
  "hikari-dock",
  "hikari-document",
  "hikari-editor",
  "hikari-editor-core",
  "hikari-export",
+ "hikari-external-aligner",
  "hikari-ffms2",
  "hikari-font-sys",
  "hikari-fonts",
@@ -3837,13 +3845,17 @@ dependencies = [
  "hikari-grid-core",
  "hikari-hotkeys",
  "hikari-hss",
+ "hikari-hss-compile",
+ "hikari-hss-mux",
  "hikari-hss-session",
  "hikari-hunspell",
  "hikari-i18n",
  "hikari-keyframes",
  "hikari-libass",
+ "hikari-lua-protocol",
  "hikari-matroska",
  "hikari-mecab",
+ "hikari-media-helper",
  "hikari-minisign",
  "hikari-mkv-panel",
  "hikari-net-sys",
@@ -3864,6 +3876,7 @@ dependencies = [
  "hikari-plugin-protocol",
  "hikari-plugin-runtime",
  "hikari-plugins-ui",
+ "hikari-presence",
  "hikari-seams",
  "hikari-settings",
  "hikari-settings-import",
@@ -3990,6 +4003,7 @@ dependencies = [
  "hikari-settings",
  "hikari-subtitle",
  "hikari-tools",
+ "jiff 1.1.1",
  "serde_json",
  "sha2 0.11.3",
  "unicode-segmentation",
@@ -4124,7 +4138,6 @@ dependencies = [
  "hikari-ass",
  "hikari-audio-output",
  "hikari-helper-framing",
- "hikari-helper-host",
  "hikari-helper-messages",
  "hikari-icon-cache",
  "hikari-libass",
@@ -4195,6 +4208,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-theme",
  "hikari-workspace",
+ "notify",
  "serde_json",
 ]
 
@@ -4215,6 +4229,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-hss",
  "hikari-line-measures",
  "hikari-override-tags",
  "hikari-subtitle",
@@ -4276,6 +4291,7 @@ dependencies = [
  "hikari-export",
  "hikari-hss",
  "hikari-hss-session",
+ "hikari-subtitle",
  "sha2 0.11.3",
 ]
 
@@ -4533,7 +4549,9 @@ dependencies = [
 name = "hikari-node-panel"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.4",
  "gpui",
+ "gpui-component",
  "gpui_platform",
  "hikari-ass",
  "hikari-automation",
@@ -4573,7 +4591,6 @@ dependencies = [
  "hikari-plugin-protocol",
  "hikari-plugin-runtime",
  "hikari-seams",
- "interprocess",
  "libc",
  "minidumper",
  "oo7",
@@ -4599,18 +4616,18 @@ version = "0.1.0"
 name = "hikari-panel-explorer"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "gpui-component",
- "hikari-ass",
  "hikari-dock",
  "hikari-document",
  "hikari-i18n",
  "hikari-settings",
  "hikari-shell",
- "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
  "hikari-workspace",
+ "notify",
  "serde_json",
  "toml 1.2.3+spec-1.1.0",
 ]
@@ -4628,6 +4645,8 @@ dependencies = [
  "hikari-document",
  "hikari-editor-core",
  "hikari-grid-core",
+ "hikari-hss",
+ "hikari-hss-session",
  "hikari-i18n",
  "hikari-perf",
  "hikari-seams",
@@ -4714,14 +4733,12 @@ dependencies = [
  "hikari-ass",
  "hikari-document",
  "hikari-i18n",
- "hikari-seams",
  "hikari-settings",
  "hikari-shell",
  "hikari-subtitle",
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
- "hikari-tools",
  "hikari-workspace",
  "serde",
  "serde_json",
@@ -4744,6 +4761,7 @@ dependencies = [
  "hikari-video",
  "hikari-video-panel-fit",
  "hikari-visual-tools",
+ "hikari-workspace",
  "image",
  "serde_json",
 ]
@@ -4797,13 +4815,18 @@ dependencies = [
 name = "hikari-plugin-host"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.4",
  "hikari-api",
+ "hikari-ass",
  "hikari-base64",
+ "hikari-document",
  "hikari-helper-framing",
+ "hikari-i18n",
  "hikari-os-hooks",
  "hikari-plugin-host-sys",
  "hikari-plugin-protocol",
  "hikari-plugin-runtime",
+ "hikari-vcs",
  "serde",
  "serde_json",
  "wasmtime",
@@ -4837,6 +4860,7 @@ dependencies = [
  "hikari-api",
  "hikari-base64",
  "hikari-helper-framing",
+ "hikari-i18n",
  "hikari-minisign",
  "hikari-net-sys",
  "hikari-plugin-protocol",
@@ -4858,16 +4882,25 @@ dependencies = [
  "gpui-component",
  "hikari-base64",
  "hikari-dock",
+ "hikari-document",
+ "hikari-editor-core",
+ "hikari-helper-framing",
  "hikari-hotkeys",
  "hikari-i18n",
  "hikari-minisign",
  "hikari-plugin-protocol",
  "hikari-plugin-runtime",
  "hikari-seams",
+ "hikari-settings",
  "hikari-shell",
  "hikari-theme",
+ "hikari-workspace",
+ "image",
+ "notify",
  "ring",
+ "serde",
  "serde_json",
+ "svgtypes",
 ]
 
 [[package]]
@@ -4894,6 +4927,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-hotkeys",
  "hikari-i18n",
+ "hikari-package-info",
  "serde_json",
  "sha2 0.11.3",
  "toml 1.2.3+spec-1.1.0",
@@ -4913,13 +4947,19 @@ dependencies = [
 name = "hikari-settings-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "gpui-component",
+ "hikari-a11y",
  "hikari-dock",
  "hikari-i18n",
+ "hikari-package-info",
  "hikari-settings",
+ "hikari-settings-import",
  "hikari-shell",
+ "hikari-telemetry",
  "hikari-theme",
+ "hikari-tools",
  "hikari-video",
  "hikari-workspace",
  "serde_json",
@@ -4948,19 +4988,24 @@ dependencies = [
  "hikari-editor-core",
  "hikari-fonts",
  "hikari-hotkeys",
+ "hikari-hss-session",
  "hikari-i18n",
  "hikari-perf",
  "hikari-seams",
  "hikari-settings",
+ "hikari-subtitle",
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-theme",
  "hikari-workspace",
+ "image",
  "jiff 1.1.1",
  "notify",
  "serde",
  "serde_json",
+ "smallvec",
  "sys-locale",
+ "unicode-bidi",
 ]
 
 [[package]]
@@ -5089,7 +5134,6 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
- "hikari-export",
  "hikari-keyframes",
  "hikari-override-tags",
  "hikari-perf",
@@ -5110,25 +5154,29 @@ dependencies = [
  "gpui-component",
  "hikari-a11y",
  "hikari-ass",
+ "hikari-audio-core",
  "hikari-dock",
  "hikari-document",
  "hikari-editor-core",
  "hikari-export",
+ "hikari-grid-core",
+ "hikari-hss",
+ "hikari-hss-session",
  "hikari-i18n",
  "hikari-line-measures",
+ "hikari-matroska",
  "hikari-node-effects",
  "hikari-seams",
  "hikari-settings",
  "hikari-shell",
  "hikari-subtitle",
  "hikari-text-encoding",
+ "hikari-text-services",
  "hikari-theme",
  "hikari-tools",
  "hikari-workspace",
- "image",
  "regex",
  "serde_json",
- "smallvec",
  "unicode-segmentation",
 ]
 
@@ -5212,6 +5260,7 @@ name = "hikari-visual-overlay"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-a11y",
  "hikari-ass",
  "hikari-document",
@@ -5337,6 +5386,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-hss",
  "hikari-settings",
  "hikari-subtitle",
  "hikari-task-pool",

@@ -3,7 +3,7 @@
 use crate::recording_launcher::RecordingLauncher;
 use hikari_ai::sandbox::{Sandbox, SandboxLauncher, SandboxProfile};
 use hikari_ai::sidecar_host::*;
-use hikari_ai::{AiApiHost, ApiCaller, ApiError};
+use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, StillWaiting};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -331,5 +331,59 @@ fn sidecar_sandboxed_keeps_tmp_in_work_folder_and_dies_with_host() {
     };
     assert_eq!(*launcher.started.lock().unwrap(), vec![profile]);
     assert!(wait_pid_gone(pid, Duration::from_secs(3)));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[derive(Default)]
+struct SlowApiHost {
+    asked: Mutex<Vec<(StillWaiting, ApiReply)>>,
+}
+
+impl AiApiHost for SlowApiHost {
+    fn call(&self, _: &ApiCaller, _: &str, _: Value) -> Result<Value, ApiError> {
+        panic!("the sidecar's reader must not wait for a call");
+    }
+
+    fn submit_while(
+        &self,
+        _: &ApiCaller,
+        _: &str,
+        _: Value,
+        waiting: StillWaiting,
+        done: ApiReply,
+    ) {
+        self.asked.lock().expect("asked").push((waiting, done));
+    }
+
+    fn api_reference(&self) -> Value {
+        json!({ "version": 1, "operations": [], "nodes": [] })
+    }
+}
+
+#[test]
+fn a_slow_call_holds_up_no_other_message_and_can_be_cancelled() {
+    let dir = temp_dir("slow-call");
+    let api = Arc::new(SlowApiHost::default());
+    let hikari: Arc<dyn AiApiHost> = api.clone();
+    let caller = ApiCaller::new("ai", "AI", false);
+    let host = AiSidecarHost::new(base_options(&dir), Some(hikari), caller);
+    let (tx, answered) = std::sync::mpsc::channel();
+    host.request(
+        "api",
+        json!({ "operation": "video.frames", "params": {} }),
+        Box::new(move |answer| tx.send(answer).expect("the test waits")),
+    );
+    let ask = |method: &str, params| host.request_sync(method, params, Duration::from_secs(5));
+    assert!(ask("echo", json!(1)).is_ok());
+    let (waiting, done) = api.asked.lock().expect("asked").pop().expect("the call");
+    assert!(waiting());
+
+    let cancel = json!({ "method": "$/cancel_request", "payload": { "requestId": 10_000 } });
+    assert!(ask("notify", cancel).is_ok());
+    let answer = answered.recv_timeout(Duration::from_secs(5));
+    assert!(!waiting());
+    done(Ok(json!("too late")));
+    assert!(answer.expect("the cancelled call").is_err());
+    host.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }

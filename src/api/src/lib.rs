@@ -43,7 +43,7 @@ pub use folder_skills::{
     FolderSkills, MAX_SKILL_DEPTH, MAX_SKILL_FILES, MAX_SKILL_MD_BYTES, MAX_SKILLS, SKILL_FILE,
     SkillFolder, SkillHost, SkillOrigin, SkillReport, SkillTiers, is_skill_name,
 };
-pub use formats::{all_formats, built_in_formats, document_from_import};
+pub use formats::{DocumentCopy, all_formats, built_in_formats, document_from_import};
 pub use guarded_places::AppPlaces;
 pub use hikari_node_effects::NODE_GRAPH_FOLDER;
 pub use hikari_tools::problems::{
@@ -57,12 +57,13 @@ pub use host::{
     KaraokeTemplaterHost, KeyframesHost, LuaRun, LuaScript, LuaStart, MacroInfo, MacroRequest,
     MacroStart, MediaHost, OperationDelegate, OverlayFrame, PanelHost, PanelState, PixelRect,
     PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun, PluginState, PresenceHost,
-    ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState, RenderHost, ScaffoldedPlugin,
-    SettingInfo, SettingRefusal, SettingsHost, SmallFrames, StagedFile, StatusItemChange,
-    StatusItemSet, TemplatePreviewOutcome, TranslationHost, TypesetHost, VideoFrameData,
-    VideoFrameRequest, WorkspaceDocument,
+    ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState, RenderHost, SettingInfo,
+    SettingRefusal, SettingsHost, SmallFrames, StagedFile, StatusItemChange, StatusItemSet,
+    TemplatePreviewOutcome, TranslationHost, TypesetHost, VideoFrameData, VideoFrameRequest,
+    WorkspaceDocument,
 };
 pub use marks::{MOST_MARKS_PER_DOCUMENT, RowMark, RowMarks, ShownMark};
+pub use media_ops::composite_overlay;
 pub use nodes::{NodeCatalogue, NodePort, NodeType, node_catalogue};
 pub use ordered_json::OrderedJson;
 pub use reference::{
@@ -80,3 +81,4 @@ pub use skill_check::{
     MAX_SKILL_DESCRIPTION, SkillCheck, SkillProblem, SkillText, check_skill, parse_skill,
 };
 pub use undo_groups::{UndoGroupBegin, UndoGroups};
+pub use vcs_ops::project_of_call;

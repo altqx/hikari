@@ -13,6 +13,9 @@ pub struct ThemeTokens {
     pub muted: String,
     pub accent: String,
     pub border: String,
+    pub field: String,
+    pub warning: String,
+    pub danger: String,
 }
 
 impl ThemeTokens {
@@ -25,6 +28,9 @@ impl ThemeTokens {
             muted: "#9aa3b2".to_string(),
             accent: "#6aa6ff".to_string(),
             border: "#343846".to_string(),
+            field: "#1c1e26".to_string(),
+            warning: "#e5b567".to_string(),
+            danger: "#e06c75".to_string(),
         }
     }
 
@@ -37,6 +43,9 @@ impl ThemeTokens {
             muted: "#5f6675".to_string(),
             accent: "#2563eb".to_string(),
             border: "#d6dae3".to_string(),
+            field: "#ffffff".to_string(),
+            warning: "#9a6700".to_string(),
+            danger: "#c4314b".to_string(),
         }
     }
 }
@@ -47,6 +56,7 @@ pub struct InitPayload {
     pub panel_id: String,
     pub locale: String,
     pub theme: ThemeTokens,
+    pub settings: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +95,12 @@ pub enum IpcEnvelope {
     PanelMessage {
         #[serde(default)]
         payload: Value,
+    },
+    SetSetting {
+        id: Option<Value>,
+        setting: String,
+        #[serde(default)]
+        value: Value,
     },
     PageOpened,
     ViewFailed,
@@ -129,10 +145,12 @@ pub fn build_init_script(payload: &InitPayload) -> String {
     format!(
         r#"(function() {{
   const init = {encoded};
-  let nextId = 1;
+  const idsOfThisLoad = Date.now() * 1000;
+  let nextId = idsOfThisLoad;
   const pending = new Map();
   const themeListeners = new Set();
   const localeListeners = new Set();
+  const settingsListeners = new Set();
   const messageListeners = new Set();
 
   function applyCssVars(t) {{
@@ -144,6 +162,9 @@ pub fn build_init_script(payload: &InitPayload) -> String {
     root.style.setProperty('--hikari-muted', t.muted);
     root.style.setProperty('--hikari-accent', t.accent);
     root.style.setProperty('--hikari-border', t.border);
+    root.style.setProperty('--hikari-field', t.field);
+    root.style.setProperty('--hikari-warning', t.warning);
+    root.style.setProperty('--hikari-danger', t.danger);
     root.dataset.hikariTheme = t.dark ? 'dark' : 'light';
   }}
 
@@ -151,17 +172,29 @@ pub fn build_init_script(payload: &InitPayload) -> String {
     window.ipc.postMessage(JSON.stringify(envelope));
   }}
 
+  function ask(request) {{
+    return new Promise((resolve, reject) => {{
+      const id = nextId++;
+      pending.set(id, {{ resolve, reject }});
+      post({{ ...request, id }});
+    }});
+  }}
+
   const api = {{
     pluginId: init.plugin_id,
     panelId: init.panel_id,
     locale: init.locale,
     theme: Object.freeze({{ ...init.theme }}),
+    settings: Object.freeze({{ ...init.settings }}),
     call(method, params) {{
-      return new Promise((resolve, reject) => {{
-        const id = nextId++;
-        pending.set(id, {{ resolve, reject }});
-        post({{ kind: 'rpc', id, method: String(method), params: params ?? null }});
-      }});
+      return ask({{ kind: 'rpc', method: String(method), params: params ?? {{}} }});
+    }},
+    setSetting(setting, value) {{
+      return ask({{ kind: 'set_setting', setting: String(setting), value: value ?? null }});
+    }},
+    onSettings(fn) {{
+      settingsListeners.add(fn);
+      return () => settingsListeners.delete(fn);
     }},
     onTheme(fn) {{
       themeListeners.add(fn);
@@ -185,7 +218,10 @@ pub fn build_init_script(payload: &InitPayload) -> String {
       const entry = pending.get(reply.id);
       if (!entry) return;
       pending.delete(reply.id);
-      if (reply.error) entry.reject(reply.error);
+      if (reply.error) {{
+        const {{ kind, message, data }} = reply.error;
+        entry.reject(Object.assign(new Error(message), {{ code: kind, data }}));
+      }}
       else entry.resolve(reply.result);
     }},
     configurable: false,
@@ -209,6 +245,17 @@ pub fn build_init_script(payload: &InitPayload) -> String {
       api.locale = String(nextLocale);
       for (const fn of localeListeners) {{
         try {{ fn(api.locale); }} catch (_) {{}}
+      }}
+    }},
+    configurable: false,
+    writable: false,
+  }});
+
+  Object.defineProperty(window, '__hikariSettings', {{
+    value(next) {{
+      api.settings = Object.freeze({{ ...next }});
+      for (const fn of settingsListeners) {{
+        try {{ fn(api.settings); }} catch (_) {{}}
       }}
     }},
     configurable: false,
@@ -329,6 +376,11 @@ pub fn locale_push_script(locale: &str) -> String {
     format!("window.__hikariLocale({encoded});")
 }
 
+pub fn settings_push_script(settings: &Value) -> String {
+    let encoded = serde_json::to_string(settings).expect("settings serialize");
+    format!("window.__hikariSettings({encoded});")
+}
+
 pub fn panel_message_push_script(payload: &Value) -> String {
     let encoded = serde_json::to_string(payload).expect("panel message serializes");
     format!("window.__hikariMessage({encoded});")
@@ -347,6 +399,7 @@ mod tests {
             panel_id: "board".into(),
             locale: "ja-JP".into(),
             theme: ThemeTokens::dark_default(),
+            settings: json!({}),
         });
         assert!(script.contains("\"locale\":\"ja-JP\""));
         assert!(script.contains("#181920"));
@@ -380,7 +433,7 @@ mod tests {
         let reply = RpcResponse::err(Some(json!(2)), PluginRpcError::permission_denied("denied"));
         let js = reply_script(&reply);
         assert!(js.starts_with("window.__hikariReply("));
-        assert!(js.contains("permission_denied"));
+        assert!(js.contains("not_granted"));
 
         assert!(theme_push_script(&ThemeTokens::light_default()).contains("#2563eb"));
         assert_eq!(

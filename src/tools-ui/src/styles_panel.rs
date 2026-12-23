@@ -1,39 +1,50 @@
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollHandle, SharedString, Styled as _,
-    Subscription, Window, accesskit, canvas, div, prelude::*, px,
+    App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels,
+    Render, ScrollHandle, SharedString, Styled as _, Subscription, Window, accesskit, canvas, div,
+    prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use hikari_document::{Command, Selection};
 use hikari_settings::{WindowId, ids};
-use hikari_shell::controls::{ScrollBar, TextField, focus_as_tab, tab_focused};
+use hikari_shell::controls::{ScrollBar, TextField, ToolButton, focus_as_tab, tab_focused};
 use hikari_shell::{
-    ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, I18nEntity,
-    LocaleChanged, SettingsChanged, SettingsEntity, UiFontStyled as _, WorkspaceEntity,
-    active_theme, colour_to_rgba,
+    ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, EmptyStateView,
+    I18nEntity, LocaleChanged, LocaleDirectionExt as _, SettingsChanged, SettingsEntity,
+    ShowFocusedContextMenu, UiFontStyled as _, WorkspaceEntity, active_theme, colour_to_rgba,
+    program_direction,
 };
 use hikari_subtitle::{LineId, StyleValues};
 use hikari_tools::style_manager::{document_styles, set_document_styles};
 use serde_json::json;
 
 use crate::style_manager_panel::STYLE_MANAGER_PANEL_NAME;
+use crate::style_manager_window::StyleManagerEditing;
 use crate::style_row::{RowData, RowMarks, StyleRowOptions, missing_font, style_row};
+use crate::styles_panel_actions::MenuPlace;
+
+const STEP_TOGGLE_MIN_WIDTH: f32 = 160.0;
 
 pub struct StylesPanelView {
     focus_handle: FocusHandle,
     list_focus: FocusHandle,
     list_scroll: ScrollHandle,
     workspace: Entity<WorkspaceEntity>,
-    i18n: Entity<I18nEntity>,
+    pub(crate) i18n: Entity<I18nEntity>,
     filter_input: Entity<InputState>,
     filter_placeholder: SharedString,
     filter_text: String,
     preview_text: String,
-    rows: Vec<RowData>,
-    available: bool,
+    pub(crate) rows: Vec<RowData>,
+    pub(crate) available: bool,
+    pub(crate) stepping: bool,
+    pub(crate) more_bounds: Rc<Cell<Bounds<Pixels>>>,
+    filter_row_width: Rc<Cell<f32>>,
     has_selected_lines: bool,
     active_line_style: Option<Vec<u8>>,
     chosen_at: Option<usize>,
@@ -94,6 +105,7 @@ impl StylesPanelView {
                     }
                 },
             ),
+            cx.observe_global::<StyleManagerEditing>(|_, cx| cx.notify()),
             cx.on_focus(&list_focus, window, |this, _window, cx| {
                 if this.chosen_row().is_none()
                     && let Some(first) = this.shown_row_indices().into_iter().next()
@@ -115,6 +127,9 @@ impl StylesPanelView {
             preview_text,
             rows: Vec::new(),
             available: false,
+            stepping: false,
+            more_bounds: Rc::default(),
+            filter_row_width: Rc::default(),
             has_selected_lines: false,
             active_line_style: None,
             chosen_at: None,
@@ -131,10 +146,6 @@ impl StylesPanelView {
             && !self.chosen_name.trim().is_empty()
             && self.available
             && self.has_selected_lines
-    }
-
-    pub fn can_change_chosen(&self) -> bool {
-        self.chosen_row().is_some()
     }
 
     pub fn chosen_row(&self) -> Option<usize> {
@@ -173,16 +184,22 @@ impl StylesPanelView {
                 }
                 let rev = session.revision();
                 let target_ids = ids.clone();
-                let _ = session.run(Command::new("Apply style", rev, ids, false, move |doc| {
-                    doc.update_lines(|line| {
-                        if !target_ids.contains(&line.id) {
-                            return None;
-                        }
-                        let mut next = (**line).clone();
-                        next.style = style_bytes.clone();
-                        Some(next.into())
-                    }) > 0
-                }));
+                let _ = session.run_on_unlocked(Command::new(
+                    "Apply style",
+                    rev,
+                    ids,
+                    false,
+                    move |doc| {
+                        doc.update_lines(|line| {
+                            if !target_ids.contains(&line.id) {
+                                return None;
+                            }
+                            let mut next = (**line).clone();
+                            next.style = style_bytes.clone();
+                            Some(next.into())
+                        }) > 0
+                    },
+                ));
             });
         });
         self.reload(false, cx);
@@ -259,11 +276,11 @@ impl StylesPanelView {
         self.reload(false, cx);
     }
 
-    fn t(&self, key: &str, cx: &App) -> SharedString {
+    pub(crate) fn t(&self, key: &str, cx: &App) -> SharedString {
         SharedString::from(self.i18n.read(cx).get(key).into_owned())
     }
 
-    fn active_session(&self, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+    pub(crate) fn active_session(&self, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
         self.workspace.read(cx).active_session_entity()
     }
 
@@ -366,7 +383,7 @@ impl StylesPanelView {
         }
     }
 
-    fn clear_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn clear_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.filter_text.clear();
         self.filter_input
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -426,11 +443,15 @@ impl StylesPanelView {
         let shown = self.shown_row_indices();
         match ks.key.as_str() {
             "enter" => {
-                self.apply_chosen(cx);
+                if self.stepping && ks.modifiers.shift {
+                    self.step_back(cx);
+                } else {
+                    self.apply_from_list(window, cx);
+                }
                 cx.stop_propagation();
             }
             "delete" => {
-                if self.can_change_chosen() {
+                if self.can_change(cx) {
                     self.remove_chosen(cx);
                 }
                 cx.stop_propagation();
@@ -550,10 +571,15 @@ impl Panel for StylesPanelView {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         SharedString::from(self.i18n.read(cx).get("styles-styles").into_owned())
     }
+
+    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        Some(self.header_tools(cx))
+    }
 }
 
 impl Render for StylesPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = program_direction(cx);
         let placeholder = self.t("styles-filter", cx);
         if self.filter_placeholder != placeholder {
             self.filter_placeholder = placeholder.clone();
@@ -563,17 +589,61 @@ impl Render for StylesPanelView {
         }
 
         let roles = active_theme(cx).roles;
+        let width = self.filter_row_width.clone();
         let filter_row = div()
+            .relative()
             .w_full()
             .flex_none()
-            .capture_key_down(cx.listener(Self::handle_filter_key_down))
+            .flex()
+            .flex_row_for(dir)
+            .items_center()
+            .gap(px(2.0))
             .child(
-                TextField::new("stylesFilter", &self.filter_input)
-                    .aria_label(self.t("styles-filter-styles", cx)),
+                canvas(
+                    move |bounds, window, _| {
+                        let next = f32::from(bounds.size.width);
+                        let before = width.replace(next);
+                        if (before >= STEP_TOGGLE_MIN_WIDTH) != (next >= STEP_TOGGLE_MIN_WIDTH) {
+                            window.on_next_frame(|window, _| window.refresh());
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .capture_key_down(cx.listener(Self::handle_filter_key_down))
+                    .child(
+                        TextField::new("stylesFilter", &self.filter_input)
+                            .aria_label(self.t("styles-filter-styles", cx)),
+                    ),
+            )
+            .when(
+                self.filter_row_width.get() >= STEP_TOGGLE_MIN_WIDTH,
+                |row| {
+                    row.child(
+                        ToolButton::new(
+                            "stylesStep",
+                            "style-apply",
+                            self.t("styles-step-through-lines", cx),
+                        )
+                        .side(24.0)
+                        .tip(self.t("styles-step-through-lines-enter-applies", cx))
+                        .checked(self.stepping)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.stepping = !this.stepping;
+                            cx.notify();
+                        })),
+                    )
+                },
             );
 
         let shown = self.shown_row_indices();
-        let mut root = div()
+        let root = div()
             .id("stylesPanel")
             .track_focus(&self.focus_handle)
             .flex()
@@ -581,6 +651,7 @@ impl Render for StylesPanelView {
             .size_full()
             .gap(px(4.0))
             .ui_font(cx)
+            .text_align_for(dir)
             .bg(colour_to_rgba(roles.field()))
             .text_color(colour_to_rgba(roles.text()))
             .child(filter_row);
@@ -596,9 +667,9 @@ impl Render for StylesPanelView {
             return root.child(
                 div()
                     .id("stylesEmpty")
-                    .p(px(6.0))
-                    .text_color(colour_to_rgba(roles.muted()))
-                    .child(self.t(empty_key, cx)),
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(EmptyStateView::new(self.t(empty_key, cx)).with_icon("styles")),
             );
         }
 
@@ -620,10 +691,16 @@ impl Render for StylesPanelView {
                 this.choose_row(row_index, cx);
                 window.focus(&this.list_focus, cx);
                 if event.click_count() >= 2 {
-                    this.apply_chosen(cx);
+                    this.apply_from_list(window, cx);
                 }
             });
-            row_elements.push(style_row(
+            let on_menu = cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.choose_row(row_index, cx);
+                window.focus(&this.list_focus, cx);
+                this.open_row_menu(MenuPlace::Pointer(event.position), window, cx);
+            });
+            let element = style_row(
                 StyleRowOptions {
                     id,
                     row,
@@ -635,7 +712,14 @@ impl Render for StylesPanelView {
                 on_click,
                 window,
                 cx,
-            ));
+            );
+            row_elements.push(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .on_mouse_down(MouseButton::Right, on_menu)
+                    .child(element),
+            );
         }
 
         let overflows = f32::from(self.list_scroll.max_offset().y) > 0.5;
@@ -673,22 +757,29 @@ impl Render for StylesPanelView {
                     .flex()
                     .flex_col()
                     .on_key_down(cx.listener(Self::handle_list_key_down))
+                    .on_action(cx.listener(|this, _: &ShowFocusedContextMenu, window, cx| {
+                        let at = this.chosen_row().and_then(|row| {
+                            let shown = this.shown_row_indices();
+                            let place = shown.iter().position(|&other| other == row)?;
+                            this.list_scroll.bounds_for_item(place)
+                        });
+                        if let Some(bounds) = at {
+                            this.open_row_menu(MenuPlace::Below(bounds), window, cx);
+                        }
+                    }))
                     .children(row_elements),
             )
             .child(scroll_watch)
-            .when(overflows, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right_0()
-                        .child(scroll_bar),
-                )
-            });
+            .when(overflows, |d| d.child(scroll_bar.at_edge()));
 
-        root = root.child(list);
-        root
+        root.child(list).children(self.step_foot(cx).map(|foot| {
+            div()
+                .id("stylesStepFoot")
+                .flex_none()
+                .m(px(6.0))
+                .text_color(colour_to_rgba(roles.muted()))
+                .child(foot)
+        }))
     }
 }
 

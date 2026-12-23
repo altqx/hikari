@@ -4,14 +4,11 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, FontWeight, Rgba, SharedString,
-    Stateful, Window, canvas, div, prelude::*, px, relative,
+    Stateful, Window, accesskit, canvas, div, prelude::*, px, relative,
 };
 use hikari_ai::agent_controller::OpenThreadView;
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::Button;
-use hikari_shell::qt_controls::{
-    button as qt_button, flat_button, icon as qt_icon, icon_text_button, tool_button,
-};
+use hikari_shell::controls::{Button, ButtonKind, ToolButton, theme_icon, tinted_icon};
 use hikari_shell::{CommandRegistry, active_theme, colour_to_rgba};
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFontStyled};
 use jiff::Timestamp;
@@ -68,6 +65,8 @@ pub(super) fn link_button(
     let roles = active_theme(cx).roles;
     div()
         .id(id)
+        .role(accesskit::Role::Link)
+        .aria_label(label.clone())
         .group("agent-link")
         .flex_none()
         .min_w_0()
@@ -77,7 +76,7 @@ pub(super) fn link_button(
         .gap(px(6.0))
         .cursor_pointer()
         .text_color(colour_to_rgba(roles.accent()))
-        .child(hikari_shell::qt_controls::tinted_icon(
+        .child(tinted_icon(
             icon,
             14.0,
             roles.accent(),
@@ -139,7 +138,7 @@ impl AgentPanelView {
             .items_center()
             .justify_center()
             .gap(px(12.0))
-            .child(qt_icon("ai-assistant", 32.0, true, window, cx))
+            .child(theme_icon("ai-assistant", 32.0, true, window, cx))
             .child(line("agent-add-a-provider-to-use").font_weight(FontWeight::SEMIBOLD))
             .child(line("agent-hikarisub-has-no-ai-server").text_color(muted))
             .child(
@@ -152,6 +151,40 @@ impl AgentPanelView {
             )
             .child(line("agent-nothing-is-sent-until-you").text_color(muted))
             .into_any_element()
+    }
+
+    pub(super) fn render_project_instructions(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let muted = colour_to_rgba(active_theme(cx).roles.muted());
+        div()
+            .id("agentProjectInstructions")
+            .flex_none()
+            .mt(px(4.0))
+            .mx(px(8.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(theme_icon("notice-info", 14.0, true, window, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .type_role(TypeRole::SMALL, cx)
+                    .text_color(muted)
+                    .child(tr_cx(cx, "agent-this-project-s-agents-md")),
+            )
+            .child(
+                Button::new("agentOpenProjectInstructions", tr_cx(cx, "agent-open"))
+                    .flat()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, _| {
+                        this.controller.open_project_instructions();
+                    })),
+            )
     }
 
     pub(super) fn render_timeline(
@@ -271,7 +304,10 @@ impl AgentPanelView {
                 meta.push_str(&short_time(ms));
             }
             let turn = item.get("turn").and_then(Value::as_i64).unwrap_or(0);
-            let restore = (turn > 0 && self.restore_checkpoint_cb.is_some()).then(|| {
+            let restore = (turn > 0
+                && self.restore_checkpoint_cb.is_some()
+                && !self.in_sub_agent())
+            .then(|| {
                 link_button(
                     ("agentRestore", index),
                     "checkpoint",
@@ -339,7 +375,7 @@ impl AgentPanelView {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(hikari_shell::qt_controls::tinted_icon(
+                    .child(tinted_icon(
                         "citations",
                         14.0,
                         roles.muted(),
@@ -472,7 +508,7 @@ impl AgentPanelView {
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .child(qt_icon("run-applied", 14.0, true, window, cx))
+                    .child(theme_icon("run-applied", 14.0, true, window, cx))
                     .child(
                         div()
                             .flex_1()
@@ -533,7 +569,7 @@ impl AgentPanelView {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(hikari_shell::qt_controls::tinted_icon(
+                    .child(tinted_icon(
                         "notice-warning",
                         14.0,
                         roles.warning(),
@@ -562,27 +598,18 @@ impl AgentPanelView {
                     .flex()
                     .gap(px(6.0))
                     .child(
-                        icon_text_button(
-                            "agentOfferCompact",
-                            "compact",
-                            tr_cx(cx, "agent-compact-thread"),
-                            true,
-                            window,
-                            cx,
-                        )
-                        .on_click(cx.listener(
-                            |this, _: &ClickEvent, _, cx| {
+                        Button::new("agentOfferCompact", tr_cx(cx, "agent-compact-thread"))
+                            .icon("compact")
+                            .kind(ButtonKind::Highlighted)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.controller.compact("");
                                 cx.notify();
-                            },
-                        )),
+                            })),
                     )
                     .child(
-                        qt_button(
+                        Button::new(
                             "agentOfferSummaryThread",
                             tr_cx(cx, "agent-new-thread-from-summary"),
-                            true,
-                            cx,
                         )
                         .on_click(cx.listener(
                             |this, _: &ClickEvent, _, cx| {
@@ -630,7 +657,7 @@ impl AgentPanelView {
                 .bg(colour_to_rgba(roles.raised()))
                 .border_1()
                 .border_color(colour_to_rgba(roles.line()))
-                .child(qt_icon("history", 14.0, true, window, cx))
+                .child(theme_icon("history", 14.0, true, window, cx))
                 .child(
                     div()
                         .flex_1()
@@ -641,19 +668,16 @@ impl AgentPanelView {
                         .child(queued),
                 )
                 .child(
-                    flat_button("agentSteerNow", tr_cx(cx, "agent-steer-now"), cx)
-                        .when(!thread.running, |d| {
-                            d.text_color(colour_to_rgba(roles.disabled()))
-                        })
-                        .when(thread.running, |d| {
-                            d.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.controller.steer();
-                                cx.notify();
-                            }))
-                        }),
+                    Button::new("agentSteerNow", tr_cx(cx, "agent-steer-now"))
+                        .flat()
+                        .disabled(!thread.running)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.controller.steer();
+                            cx.notify();
+                        })),
                 )
                 .child(
-                    tool_button("agentQueuedEdit", "edit", false, true, window, cx).on_click(
+                    ToolButton::new("agentQueuedEdit", "edit", tr_cx(cx, "agent-edit")).on_click(
                         cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.set_composer_text(edit_text.clone(), window, cx);
                             this.controller.set_queued("");
@@ -662,12 +686,15 @@ impl AgentPanelView {
                     ),
                 )
                 .child(
-                    tool_button("agentQueuedRemove", "clear", false, true, window, cx).on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.controller.set_queued("");
-                            cx.notify();
-                        }),
-                    ),
+                    ToolButton::new(
+                        "agentQueuedRemove",
+                        "clear",
+                        tr_cx(cx, "agent-remove-8cc8aa74"),
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.controller.set_queued("");
+                        cx.notify();
+                    })),
                 )
                 .into_any_element(),
         )
@@ -748,7 +775,7 @@ impl AgentPanelView {
                 )
             })
             .when(hot, |d| {
-                d.child(hikari_shell::qt_controls::tinted_icon(
+                d.child(tinted_icon(
                     "notice-warning",
                     14.0,
                     roles.warning(),

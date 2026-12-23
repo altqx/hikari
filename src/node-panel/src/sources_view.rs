@@ -1,23 +1,31 @@
-use std::cell::Cell;
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, Pixels, ScrollHandle,
-    SharedString, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, ScrollStrategy, SharedString,
+    Subscription, UniformListScrollHandle, Window, accesskit, div, prelude::*, px, uniform_list,
 };
+use gpui_component::input::InputEvent;
 use hikari_dock::{BasePanel, Panel, PanelEvent};
-use hikari_shell::{LineLoop, MediaSessionHandle};
+use hikari_shell::controls::{
+    CheckBox, ComboBox, Segment, SegmentedButtons, TextField, control_scope,
+};
+use hikari_shell::{
+    HeaderTool, HeaderTools, LineLoop, active_shell_window, header_row, shell_window_of,
+};
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{UiFont, UiFontStyled as _};
 
 use crate::controller::SourceLineRow;
+use crate::field_inputs::{FieldInputs, FieldText};
 use crate::state::{NodeEffects, NodeEffectsEvent};
 use crate::text::{dispatch_global_key, tr, tr_args, tr_count};
-use crate::widgets::{
-    BorderPx as _, CONTROL_HEIGHT, Menu, MenuKey, Pal, RADIUS, TextInput, TextKey, alpha,
-    bounds_probe, button, combo, icon, menu_popup, text_field, tool_button,
-};
+use crate::widgets::{Pal, alpha, button, icon};
+
+const ROW_HEIGHT: f32 = 32.0;
 
 pub const PANEL_NODE_SOURCES: &str = "NodeSources";
 
@@ -33,98 +41,139 @@ pub fn line_time(ms: i64) -> String {
     )
 }
 
+#[derive(Default, PartialEq)]
+struct RowFilter {
+    text: String,
+    style: String,
+    chosen_only: bool,
+}
+
+impl RowFilter {
+    fn takes(&self, row: &SourceLineRow) -> bool {
+        (self.style.is_empty() || row.style == self.style)
+            && (!self.chosen_only || row.chosen)
+            && (self.text.is_empty()
+                || row.text.to_lowercase().contains(&self.text)
+                || row.actor.to_lowercase().contains(&self.text)
+                || line_time(row.start_ms).contains(&self.text))
+    }
+}
+
+struct SourceRows {
+    filter: RowFilter,
+    all: Rc<[SourceLineRow]>,
+    styles: Rc<[String]>,
+    shown: Rc<[SourceLineRow]>,
+}
+
+fn styles_of(rows: &[SourceLineRow]) -> Rc<[String]> {
+    let mut seen = HashSet::new();
+    rows.iter()
+        .filter(|row| seen.insert(row.style.as_str()))
+        .map(|row| row.style.clone())
+        .collect()
+}
+
 /// The Source lines panel: the run's preview lines and the karaoke lines a graph applies to
 /// (`NodeSourceLines.qml`).
 pub struct NodeSourcesView {
     effects: Entity<NodeEffects>,
     focus: FocusHandle,
-    filter: TextInput,
-    filter_focused: bool,
+    header: HeaderTools,
+    filter: String,
+    fields: FieldInputs<()>,
     style_filter: String,
     chosen_only: bool,
     anchor_row: Option<usize>,
+    rows: RefCell<Option<Rc<SourceRows>>>,
     line_loop: LineLoop,
-    menu: Option<Menu>,
-    style_box: Rc<Cell<Bounds<Pixels>>>,
-    list_scroll: ScrollHandle,
-    preview_scroll: ScrollHandle,
+    list_scroll: UniformListScrollHandle,
+    preview_scroll: UniformListScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for NodeSourcesView {}
 
 impl NodeSourcesView {
-    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let effects = NodeEffects::global(cx);
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let effects = NodeEffects::of(window, cx);
+        let shell = shell_window_of(window.window_handle().window_id(), cx)
+            .unwrap_or_else(|| active_shell_window(cx));
+        let line_loop = LineLoop::new(shell);
         let mut subscriptions =
             vec![
                 cx.subscribe(&effects, |this, _, event: &NodeEffectsEvent, cx| {
                     if *event == NodeEffectsEvent::Changed {
+                        this.rows.take();
                         this.follow_loop(cx);
                         cx.notify();
                     }
                 }),
             ];
-        if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
-            let mut seen = (LineLoop::has_video(cx), LineLoop::is_looping(cx));
-            subscriptions.push(cx.observe(&media, move |_, _, cx| {
-                let now = (LineLoop::has_video(cx), LineLoop::is_looping(cx));
-                if std::mem::replace(&mut seen, now) != now {
-                    cx.notify();
-                }
-            }));
-        }
+        subscriptions.push(cx.observe(&effects, |this, _, _| {
+            this.rows.take();
+        }));
+        subscriptions.extend(line_loop.redraw_on_change(cx));
         Self {
             effects,
             focus: cx.focus_handle(),
-            filter: TextInput::new(""),
-            filter_focused: false,
+            header: HeaderTools::default(),
+            filter: String::new(),
+            fields: FieldInputs::default(),
             style_filter: String::new(),
             chosen_only: false,
             anchor_row: None,
-            line_loop: LineLoop::default(),
-            menu: None,
-            style_box: Rc::default(),
-            list_scroll: ScrollHandle::new(),
-            preview_scroll: ScrollHandle::new(),
+            rows: RefCell::default(),
+            line_loop,
+            list_scroll: UniformListScrollHandle::new(),
+            preview_scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
         }
     }
 
-    fn all_rows(&self, cx: &App) -> Vec<SourceLineRow> {
-        let e = self.effects.read(cx);
-        e.document(cx)
-            .map(|d| e.controller().sources(d))
-            .unwrap_or_default()
-    }
-
-    fn styles(rows: &[SourceLineRow]) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        for r in rows {
-            if !out.contains(&r.style) {
-                out.push(r.style.clone());
-            }
+    fn rows(&self, cx: &App) -> Rc<SourceRows> {
+        let filter = RowFilter {
+            text: self.filter.trim().to_lowercase(),
+            style: self.style_filter.clone(),
+            chosen_only: self.chosen_only,
+        };
+        let mut known = self.rows.borrow_mut();
+        if let Some(rows) = known.as_ref().filter(|rows| rows.filter == filter) {
+            return Rc::clone(rows);
         }
-        out
-    }
-
-    fn rows(&self, cx: &App) -> Vec<SourceLineRow> {
-        let q = self.filter.trimmed().to_lowercase();
-        self.all_rows(cx)
-            .into_iter()
-            .filter(|r| {
-                (self.style_filter.is_empty() || r.style == self.style_filter)
-                    && (!self.chosen_only || r.chosen)
-                    && (q.is_empty()
-                        || r.text.to_lowercase().contains(&q)
-                        || r.actor.to_lowercase().contains(&q)
-                        || line_time(r.start_ms).contains(&q))
-            })
-            .collect()
+        let (all, styles) = match known.as_ref() {
+            Some(rows) => (Rc::clone(&rows.all), Rc::clone(&rows.styles)),
+            None => {
+                let e = self.effects.read(cx);
+                let all: Rc<[SourceLineRow]> = e
+                    .document(cx)
+                    .map(|document| e.controller().sources(document))
+                    .unwrap_or_default()
+                    .into();
+                let styles = styles_of(&all);
+                (all, styles)
+            }
+        };
+        let shown = if filter == RowFilter::default() {
+            Rc::clone(&all)
+        } else {
+            all.iter()
+                .filter(|row| filter.takes(row))
+                .cloned()
+                .collect()
+        };
+        let rows = Rc::new(SourceRows {
+            filter,
+            all,
+            styles,
+            shown,
+        });
+        *known = Some(Rc::clone(&rows));
+        rows
     }
 
     fn pick(&mut self, row: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
-        let rows = self.rows(cx);
+        let rows = Rc::clone(&self.rows(cx).shown);
         let Some(id) = rows.get(row).map(|r| r.line) else {
             return;
         };
@@ -149,20 +198,23 @@ impl NodeSourcesView {
             vec![id]
         };
         self.effects.update(cx, |e, cx| {
-            e.with_document(cx, |c, s| {
+            e.with_document(cx, |c, _| {
                 c.set_source_selection(&selection);
-                c.set_source(id, s);
+                c.set_source(id);
             });
         });
-        self.list_scroll.scroll_to_item(row);
+        self.list_scroll
+            .scroll_to_item(row, ScrollStrategy::Nearest);
     }
 
     fn tick_current(&mut self, cx: &mut Context<Self>) {
         let source = self.effects.read(cx).controller().source();
         let picked: Vec<SourceLineRow> = self
             .rows(cx)
-            .into_iter()
+            .shown
+            .iter()
             .filter(|r| r.selected || Some(r.line) == source)
+            .cloned()
             .collect();
         if picked.is_empty() {
             return;
@@ -197,35 +249,16 @@ impl NodeSourcesView {
 
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
-        if let Some(m) = self.menu.as_mut() {
-            match m.handle_key(ks) {
-                MenuKey::Close => self.menu = None,
-                MenuKey::Pick(id) => {
-                    self.menu = None;
-                    self.pick_style(&id, cx);
-                }
-                MenuKey::Handled => {}
+        if self.fields.typing(window, cx) {
+            if dispatch_global_key(ks, true, window, cx) {
+                cx.stop_propagation();
             }
-            cx.stop_propagation();
-            cx.notify();
             return;
         }
-        if self.filter_focused {
-            match self.filter.handle_key_with_clipboard(ks, cx) {
-                TextKey::Cancel | TextKey::Accept => self.filter_focused = false,
-                TextKey::Ignored => {
-                    if dispatch_global_key(ks, window, cx) {
-                        cx.stop_propagation();
-                    }
-                    return;
-                }
-                _ => {}
-            }
-            cx.stop_propagation();
-            cx.notify();
+        if matches!(ks.key.as_str(), "up" | "down" | "space") && !self.focus.is_focused(window) {
             return;
         }
-        let rows = self.rows(cx);
+        let rows = Rc::clone(&self.rows(cx).shown);
         let source = self.effects.read(cx).controller().source();
         let current = rows.iter().position(|r| Some(r.line) == source);
         match ks.key.as_str() {
@@ -242,7 +275,7 @@ impl NodeSourcesView {
             }
             "space" => self.tick_current(cx),
             _ => {
-                if !dispatch_global_key(ks, window, cx) {
+                if !dispatch_global_key(ks, false, window, cx) {
                     return;
                 }
             }
@@ -251,67 +284,226 @@ impl NodeSourcesView {
         cx.notify();
     }
 
-    fn pick_style(&mut self, id: &str, cx: &mut Context<Self>) {
-        let styles = Self::styles(&self.all_rows(cx));
-        self.style_filter = match id.parse::<usize>() {
-            Ok(0) | Err(_) => String::new(),
-            Ok(i) => styles.get(i - 1).cloned().unwrap_or_default(),
-        };
+    fn filter_event(&mut self, _: &(), event: &InputEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if matches!(event, InputEvent::Change) {
+            self.filter = self.fields.text(&(), cx).unwrap_or_default();
+            cx.notify();
+        }
+    }
+
+    fn pick_style(&mut self, index: usize, cx: &mut Context<Self>) {
+        let styles = Rc::clone(&self.rows(cx).styles);
+        self.style_filter = index
+            .checked_sub(1)
+            .and_then(|i| styles.get(i).cloned())
+            .unwrap_or_default();
         cx.notify();
     }
 
-    fn render_header(&self, pal: &Pal, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn header_tools(&self, cx: &mut Context<Self>) -> [HeaderTool; 2] {
         let c = self.effects.read(cx).controller();
         let preview_on = c.preview_on_video();
-        let can_loop = LineLoop::has_video(cx) && c.source().is_some();
-        let looping = LineLoop::is_looping(cx);
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(2.0))
-            .child(
-                tool_button(
-                    "node-preview-on-video",
-                    "show",
-                    None,
-                    true,
-                    preview_on,
-                    pal,
-                    window,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.effects.update(cx, |e, cx| {
+        let can_loop = self.line_loop.has_video(cx) && c.source().is_some();
+        let looping = self.line_loop.is_looping(cx);
+        let effects = self.effects.downgrade();
+        let view = cx.weak_entity();
+        [
+            HeaderTool::new(
+                "node-preview-on-video",
+                tr(cx, "node-effects-preview-on-the-video"),
+                move |_, cx| {
+                    let _ = effects.update(cx, |e, cx| {
                         e.controller_mut(cx).set_preview_on_video(!preview_on);
                         e.request(NodeEffectsEvent::Changed, cx);
                     });
-                })),
+                },
             )
-            .child(
-                tool_button(
-                    "node-loop",
-                    "loop",
-                    None,
-                    can_loop,
-                    looping,
-                    pal,
-                    window,
-                    cx,
+            .icon("show")
+            .checked(preview_on),
+            HeaderTool::new(
+                "node-loop",
+                tr(cx, "node-effects-loop-the-line"),
+                move |_, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        if looping {
+                            this.line_loop.stop(cx);
+                        } else {
+                            this.loop_source(cx);
+                        }
+                        cx.notify();
+                    });
+                },
+            )
+            .icon("loop")
+            .checked(looping)
+            .enabled(can_loop),
+        ]
+    }
+
+    fn preview_rows(&self, range: Range<usize>, cx: &App) -> Vec<impl IntoElement + use<>> {
+        let pal = &Pal::of(cx);
+        let lines = self.effects.read(cx).controller().preview_lines();
+        let shown = lines.get(range.clone()).unwrap_or_default();
+        range
+            .zip(shown)
+            .map(|(i, l)| {
+                div()
+                    .id(("node-preview-line", i))
+                    .w_full()
+                    .flex_shrink_0()
+                    .h(UiFont::label_height(cx))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .ml(px(6.0))
+                            .w(px(20.0))
+                            .text_right()
+                            .text_color(pal.muted)
+                            .child(SharedString::from(l.layer.value.to_string())),
+                    )
+                    .child(
+                        div()
+                            .mono_font(cx)
+                            .text_color(pal.muted)
+                            .child(SharedString::from(line_time(
+                                l.start.value.microseconds() / 1000,
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .mr(px(6.0))
+                            .mono_font(cx)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(SharedString::from(
+                                String::from_utf8_lossy(&l.text).into_owned(),
+                            )),
+                    )
+            })
+            .collect()
+    }
+
+    fn source_row(
+        &self,
+        i: usize,
+        r: &SourceLineRow,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let pal = &Pal::of(cx);
+        let c = self.effects.read(cx).controller();
+        let (source, editable) = (c.source(), c.editable());
+        let current = Some(r.line) == source;
+        let raised = pal.raised;
+        let line = r.line;
+        let chosen = r.chosen;
+        let tick = cx.listener(move |this, on: &bool, _, cx| {
+            this.effects.update(cx, |e, cx| {
+                e.with_document(cx, |c, s| c.set_chosen(&[line], *on, s));
+            });
+        });
+        let mut row = div()
+            .id(("node-source", i))
+            .role(accesskit::Role::ListItem)
+            .aria_label(tr_args(
+                cx,
+                "node-effects-line-e77fc286",
+                &[&r.number.to_string(), &r.text],
+            ))
+            .aria_selected(r.selected)
+            .aria_toggled(chosen.into())
+            .relative()
+            .w_full()
+            .flex_shrink_0()
+            .h(px(ROW_HEIGHT))
+            .px(px(10.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(10.0))
+            .when(current, |d| d.bg(pal.select))
+            .when(!current && r.selected, |d| d.bg(alpha(pal.select, 0.5)))
+            .when(!current && !r.selected, move |d| {
+                d.hover(move |s| s.bg(raised))
+            });
+        if current {
+            row = row.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .w(px(3.0))
+                    .h_full()
+                    .bg(pal.accent),
+            );
+        }
+        row.child(
+            div()
+                .flex_shrink_0()
+                .child(
+                    CheckBox::new(("node-source-tick", i), "")
+                        .aria_label(tr_args(
+                            cx,
+                            "node-effects-line-1024d166",
+                            &[&r.number.to_string()],
+                        ))
+                        .checked(chosen)
+                        .disabled(!editable)
+                        .no_focus()
+                        .on_toggle(move |on, window, cx| tick(&on, window, cx)),
                 )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    if !can_loop {
-                        return;
-                    }
-                    if looping {
-                        this.line_loop.stop(cx);
-                    } else {
-                        this.loop_source(cx);
-                    }
-                    cx.notify();
-                })),
-            )
-            .into_any_element()
+                .when(editable, |d| {
+                    d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                }),
+        )
+        .child(
+            div()
+                .w(px(28.0))
+                .flex_shrink_0()
+                .text_right()
+                .mono_font(cx)
+                .text_color(pal.muted)
+                .child(SharedString::from(r.number.to_string())),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .mono_font(cx)
+                .text_color(pal.muted)
+                .child(SharedString::from(line_time(r.start_ms))),
+        )
+        .child(
+            div()
+                .w(px(72.0))
+                .flex_shrink_0()
+                .text_color(pal.muted)
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(SharedString::from(r.style.clone())),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(SharedString::from(r.text.clone())),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                window.focus(&this.focus, cx);
+                this.pick(i, ev.modifiers, cx);
+                cx.notify();
+            }),
+        )
     }
 
     #[allow(clippy::too_many_lines)]
@@ -342,7 +534,7 @@ impl NodeSourcesView {
         let has_source = c.source().is_some();
         let trusted = c.trusted();
         let kept = c.preview_kept();
-        let preview_lines = c.preview_lines();
+        let preview_count = c.preview_lines().len();
         let preview_ms = c.preview_ms();
         let resolution = c.preview_resolution().filter(|r| r.width > 0);
         let typesetting = c.typesetting();
@@ -354,10 +546,9 @@ impl NodeSourcesView {
         let can_grid = c.can_use_grid_selection();
         let all_styles = c.all_styles();
         let style = c.style();
-        let all_rows = self.all_rows(cx);
-        let styles = Self::styles(&all_rows);
-        let rows = self.rows(cx);
-        let source = c.source();
+        let listed = self.rows(cx);
+        let (all_rows, styles) = (&listed.all, &listed.styles);
+        let rows = Rc::clone(&listed.shown);
 
         let line_count = |n: usize| {
             if n == 1 {
@@ -377,6 +568,7 @@ impl NodeSourcesView {
         };
         let mut head = div()
             .w_full()
+            .flex_shrink_0()
             .flex()
             .flex_row()
             .items_center()
@@ -418,7 +610,7 @@ impl NodeSourcesView {
                         "node-effects-kept-from-the-last-run",
                     ))),
             );
-        } else if !preview_lines.is_empty() {
+        } else if preview_count > 0 {
             let ms = if preview_ms < 10.0 {
                 format!("{preview_ms:.1}")
             } else {
@@ -429,7 +621,7 @@ impl NodeSourcesView {
                     .text_color(pal.muted)
                     .child(SharedString::from(format!(
                         "{} · {}",
-                        line_count(preview_lines.len()),
+                        line_count(preview_count),
                         tr_args(cx, "node-effects-ms-128e54c8", &[&ms])
                     ))),
             );
@@ -441,7 +633,7 @@ impl NodeSourcesView {
             .flex_col()
             .gap(px(6.0))
             .child(head);
-        if preview_lines.is_empty() {
+        if preview_count == 0 {
             let text = if !has_source && typesetting {
                 tr(cx, "node-effects-no-lines-to-preview-on")
             } else if !has_source {
@@ -464,57 +656,20 @@ impl NodeSourcesView {
                     .child(SharedString::from(text)),
             );
         } else {
-            let mut list = div()
-                .id("node-preview-lines")
-                .w_full()
-                .flex()
-                .flex_col()
-                .overflow_y_scroll()
-                .track_scroll(&self.preview_scroll);
-            for (i, l) in preview_lines.iter().enumerate() {
-                list =
-                    list.child(
-                        div()
-                            .id(("node-preview-line", i))
-                            .w_full()
-                            .flex_shrink_0()
-                            .h(UiFont::label_height(cx))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .ml(px(6.0))
-                                    .w(px(20.0))
-                                    .text_right()
-                                    .text_color(pal.muted)
-                                    .child(SharedString::from(l.layer.value.to_string())),
-                            )
-                            .child(div().mono_font(cx).text_color(pal.muted).child(
-                                SharedString::from(line_time(l.start.value.microseconds() / 1000)),
-                            ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .mr(px(6.0))
-                                    .mono_font(cx)
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .child(SharedString::from(
-                                        String::from_utf8_lossy(&l.text).into_owned(),
-                                    )),
-                            ),
-                    );
-            }
-            let height = (preview_lines.len() as f32 * 20.0).min(120.0) + 2.0;
-            preview = preview.child(
+            let list = uniform_list(
+                "node-preview-lines",
+                preview_count,
+                cx.processor(|this, range: Range<usize>, _, cx| this.preview_rows(range, cx)),
+            )
+            .track_scroll(&self.preview_scroll);
+            let row = f32::from(UiFont::label_height(cx));
+            let height = |rows: usize| (rows as f32 * row).min(120.0) + 2.0;
+            let least = px(height(preview_count.min(2)));
+            preview = preview.min_h(least + px(row + 26.0)).child(
                 div()
                     .w_full()
-                    .h(px(height))
-                    .p(px(1.0))
+                    .h(px(height(preview_count)))
+                    .min_h(least)
                     .bg(pal.field)
                     .border_1()
                     .border_color(pal.line)
@@ -599,6 +754,18 @@ impl NodeSourcesView {
                     ),
             );
         }
+        let filter_text = tr(cx, "node-effects-text-actor-or-time");
+        let filter = self.fields.line(
+            &(),
+            FieldText {
+                text: self.filter.clone(),
+                placeholder: filter_text.clone(),
+                scrub: None,
+            },
+            Self::filter_event,
+            window,
+            cx,
+        );
         let mut filters = div().w_full().flex().flex_row().items_center().gap(px(6.0));
         if styles.len() > 1 {
             let shown = if self.style_filter.is_empty() {
@@ -606,74 +773,47 @@ impl NodeSourcesView {
             } else {
                 self.style_filter.clone()
             };
-            let mut items = vec![tr(cx, "node-effects-all-styles-47cacef4")];
-            items.extend(styles.iter().cloned());
-            let current = if self.style_filter.is_empty() {
-                0
-            } else {
-                styles
-                    .iter()
-                    .position(|s| *s == self.style_filter)
-                    .map_or(0, |i| i + 1)
-            };
-            let style_box = self.style_box.clone();
+            let mut items = vec![tr(cx, "node-effects-all-styles-47cacef4").into()];
+            items.extend(styles.iter().cloned().map(SharedString::from));
+            let current = styles
+                .iter()
+                .position(|s| *s == self.style_filter)
+                .map_or(0, |i| i + 1);
+            let pick = cx.listener(|this, i: &usize, _, cx| this.pick_style(*i, cx));
             filters = filters.child(
-                div()
-                    .relative()
-                    .child(bounds_probe(self.style_box.clone()))
-                    .child(
-                        combo(
-                            "node-source-style",
-                            shown,
-                            120.0,
-                            true,
-                            self.menu.is_some(),
-                            pal,
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.menu = Some(Menu::combo_list(
-                                    "source-style",
-                                    items.iter().cloned(),
-                                    style_box.get(),
-                                    Some(current),
-                                ));
-                                cx.notify();
-                            }),
-                        ),
-                    ),
+                div().w(px(120.0)).flex_shrink_0().child(
+                    ComboBox::new("node-source-style", items, Some(current))
+                        .display_text(shown)
+                        .aria_label(tr(cx, "node-effects-style"))
+                        .on_select(move |i, window, cx| pick(&i, window, cx)),
+                ),
             );
         }
+        let show = cx.listener(|this, i: &usize, _, cx| {
+            this.chosen_only = *i == 1;
+            cx.notify();
+        });
         filters = filters
             .child(
-                div().flex_1().min_w_0().child(
-                    text_field(
-                        "node-source-filter",
-                        &self.filter,
-                        self.filter_focused,
-                        &tr(cx, "node-effects-text-actor-or-time"),
-                        pal,
-                    )
-                    .w_full()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.filter_focused = true;
-                            window.focus(&this.focus, cx);
-                            cx.notify();
-                        }),
-                    ),
-                ),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(TextField::new("node-source-filter", &filter).aria_label(filter_text)),
             )
-            .child(segmented(
-                &[tr(cx, "node-effects-all"), tr(cx, "node-effects-chosen")],
-                usize::from(self.chosen_only),
-                pal,
-                cx,
-            ));
+            .child(
+                div().flex_shrink_0().child(
+                    SegmentedButtons::new(
+                        "node-source-shown",
+                        vec![
+                            Segment::new(tr(cx, "node-effects-all")),
+                            Segment::new(tr(cx, "node-effects-chosen")),
+                        ],
+                        usize::from(self.chosen_only),
+                    )
+                    .aria_label(tr(cx, "node-effects-show"))
+                    .on_activate(move |i, window, cx| show(&i, window, cx)),
+                ),
+            );
         sources_head = sources_head.child(filters);
         let choose_all = if self.style_filter.is_empty() {
             tr(cx, "node-effects-choose-all-766aaa84")
@@ -740,142 +880,27 @@ impl NodeSourcesView {
                 ),
         );
 
-        let mut list = div()
+        let least_height = px(rows.len().min(3) as f32 * ROW_HEIGHT);
+        let list = div()
             .id("node-source-list")
+            .role(accesskit::Role::List)
+            .aria_label(tr(cx, "node-effects-source-lines"))
             .w_full()
             .flex_1()
-            .min_h(px((rows.len().min(3) as f32) * 28.0))
-            .flex()
-            .flex_col()
-            .overflow_y_scroll()
-            .track_scroll(&self.list_scroll);
-        for (i, r) in rows.iter().enumerate() {
-            let current = Some(r.line) == source;
-            let raised = pal.raised;
-            let line = r.line;
-            let chosen = r.chosen;
-            let mut row = div()
-                .id(("node-source", i))
-                .relative()
-                .w_full()
-                .flex_shrink_0()
-                .h(px(28.0))
-                .px(px(10.0))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(10.0))
-                .when(current, |d| d.bg(pal.select))
-                .when(!current && r.selected, |d| d.bg(alpha(pal.select, 0.5)))
-                .when(!current && !r.selected, move |d| {
-                    d.hover(move |s| s.bg(raised))
-                });
-            if current {
-                row = row.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .w(px(3.0))
-                        .h_full()
-                        .bg(pal.accent),
-                );
-            }
-            row = row
-                .child(
-                    div()
-                        .id(("node-source-tick", i))
-                        .size(px(16.0))
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(3.0))
-                        .border_1()
-                        .border_color(if !editable {
-                            pal.disabled
-                        } else if chosen {
-                            pal.accent
-                        } else {
-                            pal.control
-                        })
-                        .bg(if chosen && editable {
-                            pal.accent
-                        } else {
-                            pal.field
-                        })
-                        .when(chosen, |d| {
-                            d.child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(if editable {
-                                        pal.on_accent
-                                    } else {
-                                        pal.disabled
-                                    })
-                                    .child("✓"),
-                            )
-                        })
-                        .when(editable, |d| {
-                            d.cursor_pointer().on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    this.effects.update(cx, |e, cx| {
-                                        e.with_document(cx, |c, s| {
-                                            c.set_chosen(&[line], !chosen, s)
-                                        });
-                                    });
-                                }),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .w(px(28.0))
-                        .flex_shrink_0()
-                        .text_right()
-                        .mono_font(cx)
-                        .text_color(pal.muted)
-                        .child(SharedString::from(r.number.to_string())),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .mono_font(cx)
-                        .text_color(pal.muted)
-                        .child(SharedString::from(line_time(r.start_ms))),
-                )
-                .child(
-                    div()
-                        .w(px(72.0))
-                        .flex_shrink_0()
-                        .text_color(pal.muted)
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(SharedString::from(r.style.clone())),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(SharedString::from(r.text.clone())),
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                        window.focus(&this.focus, cx);
-                        this.filter_focused = false;
-                        this.pick(i, ev.modifiers, cx);
-                        cx.notify();
+            .min_h(least_height)
+            .child(
+                uniform_list(
+                    "node-source-rows",
+                    rows.len(),
+                    cx.processor(move |this, range: Range<usize>, _, cx| {
+                        range
+                            .filter_map(|i| Some(this.source_row(i, rows.get(i)?, cx)))
+                            .collect()
                     }),
-                );
-            list = list.child(row);
-        }
+                )
+                .size_full()
+                .track_scroll(&self.list_scroll),
+            );
 
         div()
             .size_full()
@@ -887,50 +912,6 @@ impl NodeSourcesView {
             .child(list)
             .into_any_element()
     }
-}
-
-fn segmented(
-    choices: &[String],
-    current: usize,
-    pal: &Pal,
-    cx: &mut Context<NodeSourcesView>,
-) -> AnyElement {
-    let n = choices.len();
-    let mut group = div()
-        .h(px(CONTROL_HEIGHT))
-        .flex_shrink_0()
-        .flex()
-        .flex_row()
-        .rounded(px(RADIUS))
-        .border_px(px(1.0))
-        .border_color(pal.control);
-    for (i, t) in choices.iter().enumerate() {
-        let checked = current == i;
-        let raised = pal.raised;
-        group = group.child(
-            div()
-                .id(("node-source-shown", i))
-                .h_full()
-                .px(px(10.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .whitespace_nowrap()
-                .when(i > 0, |d| d.border_l_1().border_color(pal.control))
-                .when(i == 0, |d| d.rounded_l(px(RADIUS - 1.0)))
-                .when(i + 1 == n, |d| d.rounded_r(px(RADIUS - 1.0)))
-                .when(checked, |d| d.bg(pal.select))
-                .when(!checked, move |d| {
-                    d.hover(move |s| s.bg(alpha(raised, 0.6))).cursor_pointer()
-                })
-                .child(SharedString::from(t.clone()))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.chosen_only = i == 1;
-                    cx.notify();
-                })),
-        );
-    }
-    group.into_any_element()
 }
 
 impl Focusable for NodeSourcesView {
@@ -949,8 +930,10 @@ impl Panel for NodeSourcesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        let pal = Pal::of(cx);
-        Some(self.render_header(&pal, window, cx))
+        let tools = self.header_tools(cx);
+        let row = header_row().children(tools.iter().map(HeaderTool::button));
+        self.header
+            .fit(PANEL_NODE_SOURCES, tools.into(), row, window, cx)
     }
 }
 
@@ -964,35 +947,107 @@ impl Render for NodeSourcesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = Pal::of(cx);
         let body = self.render_body(&pal, window, cx);
-        let mut root = div()
+        self.fields.drop_undrawn(&self.focus, window, cx);
+        control_scope(div())
             .id("node-sources")
             .size_full()
             .bg(pal.panel)
             .text_color(pal.text)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                    if this.filter_focused {
-                        this.filter_focused = false;
-                        cx.notify();
-                    }
-                }),
-            )
-            .child(body);
-        if let Some(m) = &self.menu {
-            root = root.child(menu_popup(
-                m,
-                &pal,
-                window,
-                cx,
-                |v: &mut Self| &mut v.menu,
-                |this, id, _, cx| {
-                    this.pick_style(id, cx);
-                },
-            ));
-        }
-        root
+            .child(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use gpui::{TestAppContext, WindowHandle};
+    use hikari_ass::load_ass;
+    use hikari_document::{DraftChange, SubtitleDocument};
+    use hikari_settings::WindowId;
+    use hikari_shell::{
+        MediaSessionEntity, MediaSessionHandle, VideoRequest, WorkspaceEntity, WorkspaceHandle,
+        media_session_in, register_shell_window,
+    };
+    use hikari_subtitle::DocumentTime;
+
+    use super::*;
+
+    #[gpui::test]
+    fn a_loop_follows_only_the_line_of_its_own_window(cx: &mut TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            let media = cx.new(|_| MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(media));
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+        });
+        let activate = |shell, cx: &mut TestAppContext| {
+            workspace.update(cx, |w, cx| w.activate_window(shell, cx));
+            cx.run_until_parked();
+        };
+        let [(first_panel, first), (panel, second)] = [0, 1].map(|_| {
+            let mut shell = WindowId(0);
+            let panel: WindowHandle<NodeSourcesView> = cx.add_window(|window, cx| {
+                shell = register_shell_window(window, cx);
+                NodeSourcesView::new(window, cx)
+            });
+            let effects = panel
+                .read_with(cx, |view, _| view.effects.clone())
+                .expect("open");
+            let song = load_ass(
+                b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                  Dialogue: 0,0:00:01.00,0:00:09.00,Default,,0,0,0,,{\\k50}ki{\\k50}ra\n",
+            );
+            let document = SubtitleDocument::new(song.document);
+            workspace.update(cx, |w, cx| w.create_unsaved_in(shell, document, cx));
+            activate(shell, cx);
+            let added = effects.update(cx, |e, cx| e.edit(cx, |c, doc| c.new_graph(doc)));
+            assert_eq!(added, Some(true));
+            (panel, shell)
+        });
+        let move_start_to =
+            |panel: WindowHandle<NodeSourcesView>, start_ms: i64, cx: &mut TestAppContext| {
+                let effects = panel
+                    .read_with(cx, |view, _| view.effects.clone())
+                    .expect("open");
+                let change = DraftChange {
+                    start: Some(DocumentTime::from_microseconds(start_ms * 1_000)),
+                    ..DraftChange::default()
+                };
+                let moved = effects.update(cx, |e, cx| {
+                    let line = e.controller().source().expect("a source line");
+                    e.edit(cx, |_, doc| {
+                        doc.edit_draft(line, &change) && doc.commit_draft()
+                    })
+                });
+                assert_eq!(moved, Some(true));
+                cx.run_until_parked();
+            };
+        let media = cx.update(|cx| media_session_in(second, cx)).expect("open");
+        let asked: Rc<RefCell<Vec<VideoRequest>>> = Rc::default();
+        let seen = Rc::clone(&asked);
+        let _sub = cx.update(|cx| {
+            cx.subscribe(&media, move |_, request: &VideoRequest, _| {
+                seen.borrow_mut().push(*request);
+            })
+        });
+        let loop_from = |start_ms| VideoRequest::LoopSpan {
+            start_ms,
+            end_ms: 9_000,
+        };
+
+        panel
+            .update(cx, |view, _, cx| view.loop_source(cx))
+            .expect("open");
+        media.update(cx, |media, cx| media.set_video_loops(true, cx));
+        move_start_to(panel, 3_000, cx);
+        assert_eq!(asked.take(), [loop_from(1_000), loop_from(3_000)]);
+
+        activate(first, cx);
+        move_start_to(first_panel, 4_000, cx);
+        assert_eq!(asked.take(), []);
     }
 }

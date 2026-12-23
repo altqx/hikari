@@ -15,7 +15,10 @@ use hikari_i18n::I18n;
 use hikari_theme::{IconBridge, ResolvedTheme, TypeRole, UiFont, UiFontStyled as _};
 
 use crate::adapters::I18nEntity;
+use crate::command_needs::needs_met;
 use crate::commands::{CommandAvailability, CommandRegistry, MenuRowExtras};
+use crate::controls::with_tooltip;
+use crate::dynamic_menu::SubmenuClosed;
 use crate::i18n_layout::LayoutDirection;
 use crate::keymap::{Keymap, KeymapHandle, open_button_shortcut_gesture, open_shortcut_gesture};
 use crate::menu_bar::{
@@ -32,6 +35,7 @@ const ITEM_SPACING: f32 = 6.0;
 const INDICATOR_SIZE: f32 = 14.0;
 const ICON_SIZE: f32 = 16.0;
 const ARROW_SLOT: f32 = 20.0;
+const ARROW_OPACITY: f32 = 0.72;
 const KEYS_GAP: f32 = 24.0;
 const SEPARATOR_HEIGHT: f32 = 3.0;
 const SEPARATOR_INSET: f32 = 5.0;
@@ -44,10 +48,12 @@ const BACKDROP_PRIORITY: usize = 10;
 /// Where the root popup of a menu opens.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MenuAnchor {
-    /// Top-left at a window point; flips above the point when it does not fit below.
+    /// Top-left corner at a window point.
     Point(Point<Pixels>),
-    /// Hangs from the bottom edge of `Bounds` (menu bar titles, ⋯ buttons).
+    /// Hangs from the bottom edge of `Bounds`, left edges aligned.
     Below(Bounds<Pixels>),
+    /// Hangs from the bottom edge of `Bounds`, right edges aligned.
+    BelowRight(Bounds<Pixels>),
     /// Bottom-left at `at`; rows past `max_rows` scroll.
     Above {
         at: Point<Pixels>,
@@ -67,7 +73,9 @@ impl MenuAnchor {
                 max_width,
                 px(max_rows as f32 * MENU_ROW_HEIGHT + 2.0).min(viewport_height),
             ),
-            Self::Point(_) | Self::Below(_) => size(px(POPUP_MAX_WIDTH + 2.0), viewport_height),
+            Self::Point(_) | Self::Below(_) | Self::BelowRight(_) => {
+                size(px(POPUP_MAX_WIDTH + 2.0), viewport_height)
+            }
         }
     }
 }
@@ -81,6 +89,27 @@ pub struct MenuNav {
     guard_pending: bool,
     geometry: Rc<RefCell<MenuGeometry>>,
     filled: Option<Vec<usize>>,
+    revision: Option<usize>,
+    watched: Vec<WatchedSubmenu>,
+}
+
+struct WatchedSubmenu {
+    level: usize,
+    closed: SubmenuClosed,
+}
+
+impl Drop for WatchedSubmenu {
+    fn drop(&mut self) {
+        (self.closed)();
+    }
+}
+
+impl std::fmt::Debug for WatchedSubmenu {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WatchedSubmenu")
+            .field("level", &self.level)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -117,23 +146,39 @@ impl MenuNav {
             guard_pending: true,
             geometry: Rc::default(),
             filled: None,
+            revision: None,
+            watched: Vec::new(),
         }
+    }
+
+    pub(crate) fn take_refresh(&mut self, revision: usize) -> bool {
+        self.revision
+            .replace(revision)
+            .is_some_and(|filled| filled != revision)
     }
 
     pub(crate) fn take_unfilled_level(&mut self) -> Option<usize> {
         let first = match &self.filled {
             None => 0,
             Some(filled) => {
-                filled
+                let first = filled
                     .iter()
                     .zip(&self.path)
                     .take_while(|(a, b)| a == b)
                     .count()
-                    + 1
+                    + 1;
+                self.watched.retain(|submenu| submenu.level < first);
+                first
             }
         };
         self.filled = Some(self.path.clone());
         (first <= self.path.len()).then_some(first)
+    }
+
+    pub(crate) fn call_when_closed(&mut self, level: usize, closed: SubmenuClosed) {
+        if self.watched.iter().all(|submenu| submenu.level != level) {
+            self.watched.push(WatchedSubmenu { level, closed });
+        }
     }
 
     pub(crate) fn retain_valid(&mut self, root: &[MenuItem], cx: &App) {
@@ -152,6 +197,7 @@ impl MenuNav {
         }
         self.path.truncate(depth);
         self.levels.truncate(depth + 1);
+        self.watched.retain(|submenu| submenu.level <= depth);
         self.filled = None;
         for level in 0..self.levels.len() {
             if let Some(level_rows) = level_items(root, &self.path[..level]) {
@@ -571,12 +617,16 @@ pub fn row_state(item: &MenuItem, cx: &App) -> MenuRowState {
         MenuItem::Submenu {
             items,
             enabled,
+            needs,
             checked,
             ..
         } => {
-            let open = !items.is_empty() && enabled.unwrap_or(true);
+            let open = !items.is_empty() && enabled.unwrap_or(true) && needs_met(needs, cx);
+            let hidden = |item: &MenuItem| {
+                matches!(item, MenuItem::Separator) || !row_state(item, cx).visible
+            };
             MenuRowState {
-                visible: true,
+                visible: items.is_empty() || !items.iter().all(hidden),
                 enabled: open,
                 selectable: open,
                 check: checked.map_or(MenuCheck::None, MenuCheck::Check),
@@ -780,48 +830,29 @@ pub fn render_menu_popups<V: MenuPopupHost>(
         .resize(nav.path.len() + 1, None);
     let mut items = props.root;
     for level in 0..=nav.path.len() {
+        let largest = if level == 0 {
+            props.anchor.largest_popup(viewport.height)
+        } else {
+            size(px(POPUP_MAX_WIDTH + 2.0), viewport.height)
+        };
         let popup = render_level(
             &props,
             &painter,
             items,
             level,
-            if level == 0 {
-                props.anchor.largest_popup(viewport.height)
-            } else {
-                size(px(POPUP_MAX_WIDTH + 2.0), viewport.height)
-            },
+            size(largest.width.min(viewport.width), largest.height),
             nav,
             rows_out,
             &geometry,
             cx,
         );
         let placed = if level == 0 {
-            let rtl = props.direction.is_rtl();
-            let hung_from = if rtl {
-                Anchor::TopRight
-            } else {
-                Anchor::TopLeft
-            };
             match props.anchor {
-                MenuAnchor::Point(at) => anchored()
-                    .attach(
-                        Bounds {
-                            origin: at,
-                            size: Default::default(),
-                        },
-                        Anchor::BottomRight,
-                    )
-                    .anchor(hung_from),
-                MenuAnchor::Below(title) => anchored()
-                    .attach(
-                        title,
-                        if rtl {
-                            Anchor::BottomRight
-                        } else {
-                            Anchor::BottomLeft
-                        },
-                    )
-                    .anchor(hung_from),
+                MenuAnchor::Point(at) => anchored().position(at),
+                MenuAnchor::Below(bounds) => anchored().position(bounds.bottom_left()),
+                MenuAnchor::BelowRight(bounds) => anchored()
+                    .position(bounds.bottom_right())
+                    .anchor(Anchor::TopRight),
                 MenuAnchor::Above { at, .. } => anchored().position(at).anchor(Anchor::BottomLeft),
             }
         } else {
@@ -925,6 +956,7 @@ struct RowContent {
     strong: bool,
     danger: bool,
     help: Option<SharedString>,
+    tooltip: Option<SharedString>,
     description: Option<SharedString>,
 }
 
@@ -946,6 +978,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 danger: false,
                 description: None,
                 help: menu_help_text(command_id, i18n),
+                tooltip: None,
             })
         }
         MenuItem::Literal(lit) => {
@@ -958,6 +991,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 strong,
                 danger,
                 help,
+                tooltip,
                 description,
                 ..
             } = lit.as_ref();
@@ -979,6 +1013,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 danger: *danger,
                 description: description.clone(),
                 help: help.clone().or_else(|| menu_help_text(command_id, i18n)),
+                tooltip: tooltip.clone(),
             })
         }
         MenuItem::Submenu {
@@ -1001,6 +1036,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 danger: false,
                 description: None,
                 help: menu_help_text(label_ftl, i18n),
+                tooltip: None,
             })
         }
         MenuItem::LabelOnly { label_ftl } => {
@@ -1016,6 +1052,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 danger: false,
                 description: None,
                 help: None,
+                tooltip: None,
             })
         }
         MenuItem::Heading { .. } | MenuItem::Separator | MenuItem::View(_) => None,
@@ -1331,8 +1368,7 @@ fn render_row<V: MenuPopupHost>(
         line = line.flex_row_reverse();
     }
     line = line
-        .child(indicator(state, lit, painter))
-        .child(space(ITEM_SPACING))
+        .child(space(INDICATOR_SIZE + ITEM_SPACING))
         .child(icon_slot(
             content.icon.as_ref(),
             state.enabled,
@@ -1389,26 +1425,41 @@ fn render_row<V: MenuPopupHost>(
             },
         ));
     }
-    row = row.py(px(ITEM_PADDING)).child(line);
+    let mark = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .child(indicator(state, lit, painter));
+    row = row.py(px(ITEM_PADDING)).child(line).child(if rtl {
+        mark.right(px(ITEM_PADDING))
+    } else {
+        mark.left(px(ITEM_PADDING))
+    });
 
-    let wraps = content.reason.is_none();
+    let keeps_popup_width = content.reason.is_some();
     if let Some(under) = content.reason.clone().or(content.description.clone()) {
         let lead = ITEM_PADDING + INDICATOR_SIZE + ICON_SIZE + 2.0 * ITEM_SPACING;
-        let mut under = div()
+        let trail = if is_submenu {
+            ITEM_PADDING + ITEM_SPACING + ARROW_SLOT
+        } else {
+            ITEM_PADDING
+        };
+        let under = div()
+            .when(keeps_popup_width, |under| under.w(px(0.0)).min_w_full())
             .type_role(TypeRole::NOTE, cx)
             .text_color(if lit {
                 on_accent
             } else {
                 painter.colour(|r| r.muted())
             })
-            .when(!wraps, |under| under.whitespace_nowrap())
             .child(under);
-        under = if rtl {
-            under.pr(px(lead)).pl(px(ITEM_PADDING))
+        row = row.child(if rtl {
+            under.text_right().pl(px(trail)).pr(px(lead))
         } else {
-            under.pl(px(lead)).pr(px(ITEM_PADDING))
-        };
-        row = row.child(under);
+            under.pl(px(lead)).pr(px(trail))
+        });
     }
 
     let captured = geometry.clone();
@@ -1426,14 +1477,15 @@ fn render_row<V: MenuPopupHost>(
     );
 
     let help = content.help.clone().unwrap_or_default();
-    row.on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
-        hover_row(this, level, idx, ev.position, cx);
-        show_menu_help(Some(help.clone()), cx);
-    }))
-    .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
-        click_row(this, level, idx, ev.modifiers(), window, cx);
-    }))
-    .into_any_element()
+    with_tooltip(row, content.tooltip)
+        .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
+            hover_row(this, level, idx, ev.position, cx);
+            show_menu_help(Some(help.clone()), cx);
+        }))
+        .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+            click_row(this, level, idx, ev.modifiers(), window, cx);
+        }))
+        .into_any_element()
 }
 
 fn indicator(state: &MenuRowState, lit: bool, painter: &RowPainter<'_>) -> AnyElement {
@@ -1547,6 +1599,7 @@ fn icon_slot(
 fn submenu_arrow(rtl: bool, colour: Rgba) -> AnyElement {
     div()
         .flex_none()
+        .opacity(ARROW_OPACITY)
         .w(px(ARROW_SLOT))
         .h_full()
         .child(
@@ -1649,6 +1702,24 @@ pub(crate) fn capture_shortcut(
         }
         _ => {}
     }
+}
+
+/// Turns the clicked [`LiteralMenuItem::toggle`](crate::LiteralMenuItem::toggle) row on or off.
+pub(crate) fn flip_toggle(items: &mut [MenuItem], clicked: &MenuItem) -> bool {
+    items.iter_mut().any(|item| {
+        if item == clicked {
+            if let MenuItem::Literal(lit) = item
+                && lit.toggles
+            {
+                lit.checked = lit.checked.map(|on| !on);
+            }
+            return true;
+        }
+        match item {
+            MenuItem::Submenu { items, .. } => flip_toggle(items, clicked),
+            _ => false,
+        }
+    })
 }
 
 pub(crate) fn command_id_of(item: &MenuItem) -> Option<&str> {

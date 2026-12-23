@@ -23,16 +23,21 @@ hikari-document.workspace = true
 hikari-editor-core = { path = "../editor-core" }
 hikari-fonts = { path = "../fonts" }
 hikari-hotkeys.workspace = true
+hikari-hss-session = { path = "../hss-session" }
 hikari-i18n.workspace = true
 hikari-seams.workspace = true
 hikari-settings.workspace = true
+hikari-subtitle.workspace = true
 hikari-task-pool.workspace = true
 hikari-theme.workspace = true
 hikari-workspace = { path = "../workspace" }
+image.workspace = true
 notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+smallvec.workspace = true
 sys-locale.workspace = true
+unicode-bidi.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

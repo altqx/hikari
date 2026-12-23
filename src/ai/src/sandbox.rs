@@ -10,8 +10,8 @@ use std::time::Duration;
 use wait_timeout::ChildExt;
 
 pub use hikari_seams::{
-    ProcessHandle, ProcessStart, Sandbox, SandboxCoverage, SandboxLauncher, SandboxProfile,
-    StartedProcess,
+    AgentPipe, PipeConnection, ProcessHandle, ProcessStart, Sandbox, SandboxCoverage,
+    SandboxLauncher, SandboxProfile, StartedProcess,
 };
 
 struct Unconfined {

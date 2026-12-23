@@ -9,32 +9,41 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Global, IntoElement,
     ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
 };
-use hikari_document::{Command, DocumentId, SubtitleDocument};
+use hikari_document::{Command, DocumentId, SubtitleDocument, SubtitleFormat};
+use hikari_hss_session::HSS_EXTENSION;
 use hikari_settings::ids;
 use hikari_shell::controls::FooterRole;
 use hikari_shell::{
     CommandError, CommandRegistry, DialogContent, DialogWindowSpec, FileDialogOutcome,
-    FileDialogRole, FileDialogService, FileFilter, LastDirMemory, MediaSessionHandle, Modality,
-    SaveAnswer, SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle,
-    all_files_filter, document_settings_window,
+    FileDialogRole, FileDialogService, FileFilter, LastDirMemory, Modality, SaveAnswer,
+    SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, all_files_filter,
+    document_settings_window, media_session_in, shell_window_handle,
 };
 use hikari_tools::script_properties::{ScriptInfoChange, script_info_changes};
 use hikari_workspace::needs_save_dialog_for_video_name;
 use serde_json::{Value, json};
 
 use super::ass_conversion::{
-    self, ending_in, format_of, native_extension, own_extension, save_target,
+    self, ending_in, format_of, has_extension, native_extension, own_extension, save_target,
+    with_extension_added,
 };
 use super::dialog_window::{
     accept, body_text, check_box, close, default_button, footer, open_hosted, palette,
     plain_button, tr, tr_args,
 };
-use super::file_menu::{Unsaved, edited_documents, save_failed};
+use super::file_menu::{Unsaved, edited_documents};
+use super::hss::{NewFormat, new_format};
 use super::message_box::{DefaultButton, Message, Severity, ask};
-use crate::document_commands::{SaveFailure, document_to_save, save_document, try_save_document};
+use crate::automation_plugins::formats::{self, document_format, format_to_save, writable_format};
+use crate::document_commands::{
+    ENCODING_NOT_CHOSEN, SaveFailure, document_to_save, is_saved_by_plugin, mixes_encodings,
+    save_and_then, save_document, tell_refused,
+};
+use crate::file_bars::choose_encoding;
 
 const DISK_QUESTION: &str = "diskSaveQuestion";
 const READ_ONLY_QUESTION: &str = "readOnlyQuestion";
+const ENCODING_QUESTION: &str = "saveEncodingQuestion";
 const SCRIPT_INFO_ON_SAVE: &str = "scriptInfoOnSave";
 
 pub(super) type Then = Box<dyn FnOnce(&mut App)>;
@@ -140,7 +149,7 @@ fn accept_files_on_disk(ids: Vec<DocumentId>, cx: &mut App) -> bool {
     false
 }
 
-pub(super) fn tab_title(id: DocumentId, cx: &App) -> String {
+pub(crate) fn tab_title(id: DocumentId, cx: &App) -> String {
     cx.try_global::<WorkspaceHandle>()
         .and_then(|h| h.0.read(cx).name(id))
         .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
@@ -159,6 +168,41 @@ pub(super) fn warn_read_only(name: String, answered: Answered, cx: &mut App) {
         destructive: false,
     };
     ask(question, answered, cx);
+}
+
+pub(super) fn ask_for_encoding(id: DocumentId, done: SaveAnswer, cx: &mut App) {
+    let own_window = cx.try_global::<WorkspaceHandle>().and_then(|h| {
+        let ws = h.0.read(cx);
+        let shell = ws.window_of(id)?;
+        let shown = ws.active_document() == Some(id) && ws.destination(id).is_some();
+        shell_window_handle(shell, cx).filter(|_| shown)
+    });
+    let (accept, reject) = if own_window.is_some() {
+        ("documents-other-encoding", Some(tr(cx, "documents-cancel")))
+    } else {
+        ("documents-ok", None)
+    };
+    let message = Message {
+        id: ENCODING_QUESTION,
+        severity: Severity::Warning,
+        title: tab_title(id, cx).into(),
+        text: tr(cx, ENCODING_NOT_CHOSEN),
+        detail: Vec::new(),
+        accept: tr(cx, accept),
+        reject,
+        default: DefaultButton::Accept,
+        destructive: false,
+    };
+    ask(
+        message,
+        Box::new(move |accepted, cx| {
+            done(false, cx);
+            if let Some(window) = own_window.filter(|_| accepted) {
+                let _ = window.update(cx, |_, window, cx| choose_encoding(window, cx));
+            }
+        }),
+        cx,
+    );
 }
 
 pub(super) fn read_only(path: &std::path::Path) -> bool {
@@ -184,11 +228,14 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
         done(None, cx);
         return;
     };
-    let native = native_extension(id, cx);
-    let extension = native.unwrap_or_else(|| own_extension(format));
+    let own = writable_format(id, cx);
+    let extension = native_extension(id, cx)
+        .or(own.as_ref().map(|own| own.extension()))
+        .unwrap_or_else(|| own_extension(format))
+        .to_owned();
     let base = video_to_name_after(id, cx).or_else(|| {
         cx.try_global::<WorkspaceHandle>()
-            .and_then(|h| h.0.read(cx).source_file(id).map(PathBuf::from))
+            .and_then(|h| h.0.read(cx).suggested_path(id).map(PathBuf::from))
     });
     let label = tab_title(id, cx);
     let suggested = base
@@ -208,7 +255,7 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
     let request = SaveFileRequest {
         role: FileDialogRole::Subtitles,
         prompt_ftl: Cow::Borrowed("documents-save-as-15999272"),
-        filters: save_filters(extension),
+        filters: save_filters(id, format, cx),
         suggested_name: Some(format!("{suggested}.{extension}")),
         default_extension: None,
         initial_dir: None,
@@ -232,10 +279,7 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
                     m.remember_chosen(FileDialogRole::Subtitles, &path, false)
                 });
             }
-            let target = match native {
-                Some(extension) => ending_in(path.clone(), extension),
-                None => save_target(format, path.clone()),
-            };
+            let target = completed_target(id, format, path.clone(), cx);
             confirm_replacing(
                 target != path && target.exists(),
                 target,
@@ -246,19 +290,54 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
     );
 }
 
-fn save_filters(own: &'static str) -> Vec<FileFilter> {
+/// `path` with the extension of the format it is saved in.
+fn completed_target(id: DocumentId, format: SubtitleFormat, path: PathBuf, cx: &App) -> PathBuf {
+    let names_a_new_file = ["ass", HSS_EXTENSION]
+        .iter()
+        .any(|extension| has_extension(&path, extension));
+    if names_a_new_file && new_format(id, cx).is_some() {
+        return path;
+    }
+    if format_to_save(id, &path, true, cx).is_some() {
+        return path;
+    }
+    if let Some(native) = native_extension(id, cx) {
+        return ending_in(path, native);
+    }
+    match writable_format(id, cx) {
+        Some(own) if !has_extension(&path, "ass") => with_extension_added(path, own.extension()),
+        _ => save_target(format, path),
+    }
+}
+
+fn save_filters(id: DocumentId, format: SubtitleFormat, cx: &App) -> Vec<FileFilter> {
+    let (own_format, others) = formats::save_filters(id, cx);
+    let new = new_format(id, cx);
+    let native = native_extension(id, cx);
+    let own = native.unwrap_or_else(|| own_extension(format));
     let own_patterns: &[&str] = if own == "txt" {
         &["txt", "sub"]
     } else {
         &[own]
     };
-    let mut filters = vec![FileFilter::new(
-        "documents-subtitle-file",
-        own_patterns.iter().copied(),
-    )];
-    if own != "ass" {
+    let offers_ass = match native {
+        Some(_) => new.is_some(),
+        None => own_format.is_some() || own != "ass",
+    };
+    let own_filter = own_format.unwrap_or_else(|| {
+        FileFilter::new("documents-subtitle-file", own_patterns.iter().copied())
+    });
+    let mut filters = vec![own_filter];
+    if offers_ass {
         filters.push(FileFilter::new("documents-ass-subtitles-ass", ["ass"]));
     }
+    if new == Some(NewFormat::Ass) {
+        filters.push(FileFilter::new(
+            "documents-hikarisub-source-hss",
+            [HSS_EXTENSION],
+        ));
+    }
+    filters.extend(others);
     filters.push(all_files_filter());
     filters
 }
@@ -325,6 +404,10 @@ fn confirm_conversion(id: DocumentId, target: Option<PathBuf>, done: Picked, cx:
 }
 
 pub(super) fn save_as(id: DocumentId, done: SaveAnswer, cx: &mut App) {
+    if mixes_encodings(id, cx) {
+        ask_for_encoding(id, done, cx);
+        return;
+    }
     pick_save_path(
         id,
         Box::new(move |path, cx| {
@@ -366,7 +449,7 @@ fn either(accepted: impl FnOnce(SaveAnswer, &mut App) + 'static, done: SaveAnswe
 }
 
 fn save_after_script_info(id: DocumentId, path: Option<PathBuf>, done: SaveAnswer, cx: &mut App) {
-    let (save, cancelled) = either(move |done, cx| done(save_to(id, path, cx), cx), done);
+    let (save, cancelled) = either(move |done, cx| save_to(id, path, done, cx), done);
     confirm_script_info(vec![id], save, cancelled, cx);
 }
 
@@ -397,13 +480,14 @@ fn video_to_name_after(id: DocumentId, cx: &App) -> Option<PathBuf> {
         .try_global::<WorkspaceHandle>()?
         .0
         .read(cx)
-        .active_document()
+        .active_in(window)
         == Some(id);
     if !on || !shown {
         return None;
     }
-    let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
-    media.timeline().video_path().map(Path::to_path_buf)
+    let media = media_session_in(window, cx)?;
+    let video = media.read(cx).timeline().video_path();
+    video.map(Path::to_path_buf)
 }
 
 fn needs_dialog(id: DocumentId, cx: &App) -> bool {
@@ -412,18 +496,25 @@ fn needs_dialog(id: DocumentId, cx: &App) -> bool {
         .try_global::<WorkspaceHandle>()
         .and_then(|ws| ws.0.read(cx).destination(id));
     needs_save_dialog_for_video_name(video.is_some(), destination, video.as_deref())
+        || (document_format(id, cx).is_some() && writable_format(id, cx).is_none())
 }
 
-fn save_to(id: DocumentId, path: Option<PathBuf>, cx: &mut App) -> bool {
-    let saved = try_save_document(id, path, cx);
-    if let Err(SaveFailure::Refused(err)) = &saved {
-        save_failed(err, cx);
-    }
-    saved.is_ok()
+fn save_to(id: DocumentId, path: Option<PathBuf>, done: SaveAnswer, cx: &mut App) {
+    let saved = move |saved: Result<Value, SaveFailure>, cx: &mut App| {
+        if let Err(SaveFailure::Refused(_)) = saved {
+            tell_refused(id, cx);
+        }
+        let saved = saved
+            .map_err(CommandError::from)
+            .inspect_err(|err| eprintln!("saving {id:?}: {err}"));
+        done(saved.is_ok(), cx);
+    };
+    save_and_then(id, path, Box::new(saved), cx);
 }
 
 #[derive(Clone, Copy)]
 enum FirstQuestion {
+    Encoding,
     Path,
     ReadOnly,
     OverDisk,
@@ -431,7 +522,9 @@ enum FirstQuestion {
 }
 
 fn first_question(id: DocumentId, cx: &mut App) -> Option<FirstQuestion> {
-    if needs_dialog(id, cx) {
+    if mixes_encodings(id, cx) {
+        Some(FirstQuestion::Encoding)
+    } else if needs_dialog(id, cx) {
         Some(FirstQuestion::Path)
     } else if destination_read_only(id, cx) {
         Some(FirstQuestion::ReadOnly)
@@ -446,6 +539,7 @@ fn first_question(id: DocumentId, cx: &mut App) -> Option<FirstQuestion> {
 
 fn ask_then_save(id: DocumentId, question: FirstQuestion, done: SaveAnswer, cx: &mut App) {
     match question {
+        FirstQuestion::Encoding => ask_for_encoding(id, done, cx),
         FirstQuestion::Path => save_as(id, done, cx),
         FirstQuestion::ReadOnly => {
             let name = tab_title(id, cx);
@@ -466,7 +560,7 @@ fn ask_then_save(id: DocumentId, question: FirstQuestion, done: SaveAnswer, cx: 
 pub(super) fn save_then(id: DocumentId, done: SaveAnswer, cx: &mut App) {
     match first_question(id, cx) {
         Some(question) => ask_then_save(id, question, done, cx),
-        None => done(save_to(id, None, cx), cx),
+        None => save_to(id, None, done, cx),
     }
 }
 
@@ -477,8 +571,14 @@ pub(crate) fn save_active(window: Option<&Window>, cx: &mut App) -> Result<Value
         return Ok(match question {
             FirstQuestion::Path => json!({ "picker": true }),
             FirstQuestion::ReadOnly => json!({ "read_only": true }),
-            FirstQuestion::OverDisk | FirstQuestion::ScriptInfo => json!({ "question": true }),
+            FirstQuestion::Encoding | FirstQuestion::OverDisk | FirstQuestion::ScriptInfo => {
+                json!({ "question": true })
+            }
         });
+    }
+    if is_saved_by_plugin(id, None, cx) {
+        save_to(id, None, Box::new(|_, _| {}), cx);
+        return Ok(json!({ "waiting": true }));
     }
     save_document(id, None, cx)
 }
@@ -509,7 +609,7 @@ pub(super) fn save_all(cx: &mut App) -> Value {
                 } else if asks_script_info(doc.id, cx) {
                     later.push((doc, Later::ScriptInfo));
                 } else {
-                    save_to(doc.id, None, cx);
+                    save_to(doc.id, None, Box::new(|_, _| {}), cx);
                 }
             }
             save_next(later, cx);

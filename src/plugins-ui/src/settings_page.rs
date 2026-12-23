@@ -10,9 +10,9 @@ use gpui::{
 use gpui_component::Sizable as _;
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 use hikari_i18n::FluentArgs;
-use hikari_plugin_protocol::manifest::{Setting, SettingType};
+use hikari_plugin_protocol::manifest::{Manifest, Setting, SettingType};
 use hikari_plugin_protocol::project_plugins::projectable;
-use hikari_plugin_runtime::secrets::PluginSecrets;
+use hikari_plugin_runtime::secrets::{PluginSecrets, SecretOwner};
 use hikari_shell::controls::{
     BODY_TEXT, Button, CONTROL_HEIGHT, CheckBox, ComboBox, ControlColours, FieldLook, TextField,
     ToolButton, field_frame,
@@ -214,11 +214,12 @@ impl PluginsSettingsPageView {
         let query = self.state.read(cx).search_query.trim().to_lowercase();
         let mut out = Vec::new();
         for plugin in plugins {
+            let owner = SecretOwner::new(&plugin.id, plugin.is_dev);
             if let Some(secrets) = &secrets {
                 secrets
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .load(&plugin.manifest);
+                    .load(&owner, &plugin.manifest);
             }
             let project = self.project_values(&plugin.id, cx);
             let mut settings: Vec<&Setting> = plugin
@@ -241,7 +242,7 @@ impl PluginsSettingsPageView {
                         .and_then(|s| {
                             s.lock()
                                 .unwrap_or_else(PoisonError::into_inner)
-                                .text(&plugin.id, &setting.id)
+                                .text(&owner, &setting.id)
                                 .map(|t| Value::String(t.to_owned()))
                         })
                         .unwrap_or(Value::Null)
@@ -424,7 +425,14 @@ impl PluginsSettingsPageView {
                 });
                 self.synced.insert(key.to_owned(), text.to_owned());
             }
-            state.update(cx, |s, cx| s.set_masked(masked, window, cx));
+            state.update(cx, |s, cx| {
+                s.set_masked(masked, window, cx);
+                if let Some(text) = placeholder
+                    && *s.presentation().placeholder() != text
+                {
+                    s.set_placeholder(text, window, cx);
+                }
+            });
             return state;
         }
         let state = cx.new(|cx| {
@@ -1032,20 +1040,20 @@ pub fn set_plugin_setting(
     let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
         return Ok(());
     };
-    let secret = rt.with_state(|st| {
-        st.plugins
-            .get(plugin)
-            .and_then(|p| p.manifest.settings.iter().find(|s| s.id == setting))
-            .is_some_and(Setting::secret)
+    let secret_of = rt.with_state(|st| {
+        let plugin = st.plugins.get(plugin)?;
+        let declared = plugin.manifest.settings.iter().find(|s| s.id == setting)?;
+        let owner = SecretOwner::new(&plugin.id, plugin.is_dev);
+        declared.secret().then_some(owner)
     });
-    if secret {
+    if let Some(owner) = secret_of {
         let Some(secrets) = plugin_secrets(cx) else {
             return Ok(());
         };
         return secrets
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .set(plugin, setting, &value);
+            .set(&owner, setting, &value);
     }
     let user_dir = rt.with_state(|st| st.user_dir.clone());
     if let Some(installer) = PluginManagerController::new(user_dir, PLUGIN_API_VERSION).installer()
@@ -1085,6 +1093,31 @@ impl SettingsPageRegistration for PluginsSettingsPageRegistration {
         cx: &mut App,
     ) -> AnyView {
         cx.new(|cx| PluginsSettingsPageView::new(state, cx)).into()
+    }
+
+    fn live_sections(&self, cx: &App) -> Option<Vec<SettingsSectionMeta>> {
+        let rt = cx.try_global::<PluginRuntimeGlobal>()?;
+        let mut plugins: Vec<_> = rt.with_state(|st| {
+            st.plugins
+                .values()
+                .filter(|plugin| !plugin.manifest.settings.is_empty())
+                .map(|plugin| (plugin.name.clone(), plugin.manifest.clone()))
+                .collect()
+        });
+        plugins.sort_by_key(|(name, _)| name.to_lowercase());
+        let section = |(name, manifest): (String, Manifest)| SettingsSectionMeta {
+            id: format!("plugins.{}", manifest.id).into(),
+            title_ftl: "plugins-plugins".into(),
+            literal_title: Some(name.into()),
+            keywords_ftl: None,
+            project: manifest.settings.iter().any(projectable),
+            setting_ids: manifest
+                .settings
+                .iter()
+                .map(|setting| format!("plugin.{}.{}", manifest.id, setting.id).into())
+                .collect(),
+        };
+        Some(plugins.into_iter().map(section).collect())
     }
 
     fn has_project_content(&self, cx: &App) -> bool {

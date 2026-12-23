@@ -130,8 +130,10 @@ pub struct FontFamilyBoxView {
     state: FontFamilyBoxState,
     input: Entity<InputState>,
     label: Option<SharedString>,
+    description: SharedString,
     width: Option<Pixels>,
     font: Option<(SharedString, f32)>,
+    height: f32,
     disabled: bool,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     scroll: UniformListScrollHandle,
@@ -151,8 +153,10 @@ impl FontFamilyBoxView {
             state: FontFamilyBoxState::new(families),
             input,
             label: None,
+            description: SharedString::default(),
             width: Some(px(260.0)),
             font: None,
+            height: CONTROL_HEIGHT,
             disabled: false,
             bounds: Rc::new(Cell::new(Bounds::default())),
             scroll: UniformListScrollHandle::new(),
@@ -176,12 +180,21 @@ impl FontFamilyBoxView {
         self
     }
 
+    pub fn set_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.label = Some(label.into());
+        cx.notify();
+    }
+
     pub fn state(&self) -> &FontFamilyBoxState {
         &self.state
     }
 
     pub fn set_font(&mut self, family: impl Into<SharedString>, size: f32) {
         self.font = Some((family.into(), size));
+    }
+
+    pub fn set_height(&mut self, height: f32) {
+        self.height = height;
     }
 
     pub fn set_disabled(&mut self, disabled: bool) {
@@ -191,6 +204,10 @@ impl FontFamilyBoxView {
     pub fn set_families(&mut self, families: Vec<String>, cx: &mut Context<Self>) {
         self.state.filter.set_families(families);
         cx.notify();
+    }
+
+    pub fn set_description(&mut self, description: String) {
+        self.description = description.into();
     }
 
     pub fn set_placeholder(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -292,25 +309,39 @@ impl FontFamilyBoxView {
 
     fn arrow(&self, c: &ControlColours, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let hover = rgba(c.hover);
+        let name = cx
+            .try_global::<I18nHandle>()
+            .map(|i18n| i18n.0.read(cx).get("fonts-show-fonts").into_owned())
+            .unwrap_or_default();
         let icon = IconBridge::try_global(cx).and_then(|bridge| {
             bridge.icon_element("chevron-down", px(12.0), c.muted, c.muted, false, window)
         });
         div()
             .id("font-family-box-arrow")
-            .size(px(CONTROL_HEIGHT - 2.0))
+            .role(accesskit::Role::Button)
+            .aria_label(name)
+            .aria_expanded(self.state.popup_open)
+            .size(px(self.height - 2.0))
             .flex()
             .items_center()
             .justify_center()
             .rounded(px(4.0))
             .when(self.state.popup_open, |el| el.bg(rgba(c.pressed)))
             .when(!self.disabled, |el| {
-                el.hover(move |s| s.bg(hover)).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        this.toggle(window, cx);
-                        cx.stop_propagation();
-                    }),
-                )
+                el.hover(move |s| s.bg(hover))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            this.toggle(window, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_a11y_action(accesskit::Action::Click, {
+                        let this = cx.entity().downgrade();
+                        move |_, window, cx| {
+                            let _ = this.update(cx, |this, cx| this.toggle(window, cx));
+                        }
+                    })
             })
             .children(icon)
     }
@@ -435,7 +466,9 @@ impl Render for FontFamilyBoxView {
         let c = ControlColours::active(cx);
         let mut field = TextField::new("font-family-box", &self.input)
             .disabled(self.disabled)
-            .trailing(self.arrow(&c, window, cx), CONTROL_HEIGHT);
+            .aria_description(self.description.clone())
+            .height(self.height)
+            .trailing(self.arrow(&c, window, cx), self.height);
         if let Some((family, size)) = self.font.clone() {
             field = field.font(family, size);
         }

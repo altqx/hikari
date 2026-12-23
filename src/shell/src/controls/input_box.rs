@@ -207,7 +207,7 @@ impl InputBox {
         }
         let ink = match severity {
             None => c.muted,
-            Some(NoticeSeverity::Info) => c.text,
+            Some(NoticeSeverity::Info | NoticeSeverity::Question) => c.text,
             Some(NoticeSeverity::Warning) => c.warning,
             Some(NoticeSeverity::Error) => c.danger,
         };
@@ -230,7 +230,7 @@ impl InputBox {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_align_for(program_direction(cx))
+                        .text_align_by(line)
                         .child(SharedString::from(line.clone())),
                 ),
         )
@@ -289,7 +289,7 @@ impl Render for InputBox {
             trailing: show,
         }
         .render(&c, window, cx);
-        let panel = quick_panel("inputBox", width, &c)
+        let panel = quick_panel("inputBox", width, &c, cx)
             .capture_key_down(cx.listener(Self::key_down))
             .on_mouse_down_out(cx.listener(|this, _, window, cx| this.cancel(window, cx)))
             .children(title)

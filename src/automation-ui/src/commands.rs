@@ -1,17 +1,19 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{App, BorrowAppContext as _, Global};
+use gpui::{App, BorrowAppContext as _, Entity, Global, Window};
 use hikari_automation::{
     AutomationMacroExecutor, MacroRunSummary, MacroSelector, SharedLuaTrust, is_builtin_script,
 };
 use hikari_document::DocumentSession;
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, ServiceRegistryGlobal, SharedSessionHandle,
+    CommandAvailability, CommandError, CommandRegistry, DocumentSessionEntity,
+    ServiceRegistryGlobal, SharedSessionHandle, WorkspaceHandle, command_window,
     commit_pending_edits, lua_trust,
 };
 use serde_json::{Value, json};
 
+use crate::template_panel::register_template_panel;
 use crate::template_state::set_up_template_editor;
 
 pub const COMMAND_AUTOMATION_RUN_MACRO: &str = "automation.run_macro";
@@ -35,12 +37,14 @@ fn summary_to_json(summary: &MacroRunSummary) -> Value {
     })
 }
 
-fn active_session(
+fn document_for(
     command_id: &str,
-    cx: &App,
-) -> Result<gpui::Entity<hikari_shell::DocumentSessionEntity>, CommandError> {
-    cx.try_global::<SharedSessionHandle>()
-        .and_then(|handle| handle.0.read(cx).active_session())
+    window: Option<&Window>,
+    cx: &mut App,
+) -> Result<Entity<DocumentSessionEntity>, CommandError> {
+    command_window(window, cx)
+        .zip(cx.try_global::<WorkspaceHandle>())
+        .and_then(|(window, workspace)| workspace.0.read(cx).active_session_in(window))
         .ok_or_else(|| CommandError::Execution(format!("{command_id} requires an active document")))
 }
 
@@ -79,7 +83,11 @@ fn apply_template(
         .map_err(|err| CommandError::Execution(err.to_string()))
 }
 
-fn dispatch_run_macro(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
+fn dispatch_run_macro(
+    args: &Value,
+    window: Option<&Window>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
     let script = args
         .get("script")
         .and_then(Value::as_str)
@@ -111,7 +119,7 @@ fn dispatch_run_macro(args: &Value, cx: &mut App) -> Result<Value, CommandError>
             CommandError::Execution("automation commands runtime is not installed".to_owned())
         })?;
     commit_pending_edits(cx);
-    let session = active_session(COMMAND_AUTOMATION_RUN_MACRO, cx)?;
+    let session = document_for(COMMAND_AUTOMATION_RUN_MACRO, window, cx)?;
     let trust = lua_trust(cx);
     if runs_templater {
         check_templater_may_run(&trust, session.read(cx).session())?;
@@ -126,7 +134,11 @@ fn dispatch_run_macro(args: &Value, cx: &mut App) -> Result<Value, CommandError>
     Ok(summary_to_json(&summary))
 }
 
-fn dispatch_apply_template(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
+fn dispatch_apply_template(
+    args: &Value,
+    window: Option<&Window>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
     let (executor, default_templater) = cx
         .try_global::<AutomationCommandsGlobal>()
         .map(|g| (Arc::clone(&g.executor), g.default_templater.clone()))
@@ -146,7 +158,7 @@ fn dispatch_apply_template(args: &Value, cx: &mut App) -> Result<Value, CommandE
         })?,
     };
     commit_pending_edits(cx);
-    let session = active_session(COMMAND_KARAOKE_APPLY_TEMPLATE, cx)?;
+    let session = document_for(COMMAND_KARAOKE_APPLY_TEMPLATE, window, cx)?;
     let trust = lua_trust(cx);
     let summary = session.update(cx, |entity, cx| {
         entity.update_session(cx, |doc_session| {
@@ -174,6 +186,7 @@ pub fn register_automation_commands(
         })
         .unwrap_or((None, None));
     set_up_template_editor(helper_path.clone(), shared_include.clone(), cx);
+    register_template_panel(cx);
     let executor = Arc::new(
         AutomationMacroExecutor::new(helper_path, shared_include)
             .with_text_measure(text_measure)
@@ -194,11 +207,11 @@ pub fn register_automation_commands(
         return;
     }
     cx.update_global::<CommandRegistry, _>(|registry, _| {
-        registry.register_handler(COMMAND_AUTOMATION_RUN_MACRO, |args, _window, cx| {
-            dispatch_run_macro(args, cx)
+        registry.register_handler(COMMAND_AUTOMATION_RUN_MACRO, |args, window, cx| {
+            dispatch_run_macro(args, window.as_deref(), cx)
         });
-        registry.register_handler(COMMAND_KARAOKE_APPLY_TEMPLATE, |args, _window, cx| {
-            dispatch_apply_template(args, cx)
+        registry.register_handler(COMMAND_KARAOKE_APPLY_TEMPLATE, |args, window, cx| {
+            dispatch_apply_template(args, window.as_deref(), cx)
         });
         let active_doc = |cx: &App| {
             let has_doc = cx

@@ -1,18 +1,19 @@
 use std::path::{Path, PathBuf};
 
-use gpui::{App, BorrowAppContext as _, Global, Window};
+use gpui::{App, BorrowAppContext as _, Window};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     AUDIO_EXTENSIONS, AppLinkRouter, CommandError, CommandRegistry, ForwardedLaunchQueue,
     I18nHandle, SettingsHandle, ToastHandle, ToastLevel, WindowRequest, WorkspaceHandle,
-    command_window, is_video_extension, parse_app_link,
+    command_window, is_video_extension,
 };
 use hikari_text_services::collate;
 use hikari_workspace::{OpenEntryPoint, OpenKind, find_same_named_file, open_kind_of};
 use serde_json::{Value, json};
 
 use crate::audio_wiring::decode_in_background;
+use crate::automation_plugins::formats::plugin_extensions;
 use crate::background_open::{
     OpenPlace, OpenTarget, VideoToOpen, open_subtitles, shows_untouched_tab,
 };
@@ -20,6 +21,7 @@ use crate::media_commands::open_dropped_keyframes;
 use crate::media_tabs::{audio_asked, follow_current_tab, media_path};
 use crate::tab_media::tab_media_paths;
 use crate::video_open::{VideoAudio, open_video_then};
+use crate::window_media::{default_window_state, for_window, set_window_state};
 
 const OPEN_VIDEO_FILE: &str = "app.open_video_file";
 const LOAD_SCRIPT: &str = "GLOBAL_AUTOMATION_LOAD_SCRIPT";
@@ -110,6 +112,12 @@ fn toast_cannot_open(path: &Path, cx: &mut App) {
     });
 }
 
+fn make_current(shell: WindowId, cx: &mut App) {
+    if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        ws.update(cx, |w, cx| w.activate_window(shell, cx));
+    }
+}
+
 /// Runs a command in the window `shell`, which it makes the active one for commands that ask.
 fn dispatch_in(
     shell: WindowId,
@@ -117,9 +125,7 @@ fn dispatch_in(
     args: &Value,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-        ws.update(cx, |w, cx| w.activate_window(shell, cx));
-    }
+    make_current(shell, cx);
     match crate::windows::handle_of(shell, cx) {
         Some(handle) => handle
             .update(cx, |_, window, cx| {
@@ -145,8 +151,6 @@ fn starts_full_screen(shell: WindowId, cx: &App) -> bool {
 #[derive(Default)]
 struct KeyframesAtHome(Option<PathBuf>);
 
-impl Global for KeyframesAtHome {}
-
 /// Opens `path` as video, or as audio when it can only be that. From Home, in a new document.
 pub(crate) fn open_video(path: PathBuf, full_screen: bool, shell: WindowId, cx: &mut App) {
     if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
@@ -158,7 +162,7 @@ pub(crate) fn open_video(path: PathBuf, full_screen: bool, shell: WindowId, cx: 
             }
         });
         follow_current_tab(cx);
-        if let Some(keyframes) = cx.default_global::<KeyframesAtHome>().0.take()
+        if let Some(keyframes) = default_window_state::<KeyframesAtHome>(cx).0.take()
             && at_home
         {
             open_dropped_keyframes(keyframes, cx);
@@ -182,12 +186,14 @@ fn open_keyframes(path: PathBuf, shell: WindowId, cx: &mut App) {
     let at_home = cx
         .try_global::<WorkspaceHandle>()
         .is_some_and(|h| h.0.read(cx).active_in(shell).is_none());
-    if at_home {
-        cx.set_global(KeyframesAtHome(Some(path)));
-    } else {
-        follow_current_tab(cx);
-        open_dropped_keyframes(path, cx);
-    }
+    for_window(shell, cx, |cx| {
+        if at_home {
+            set_window_state(KeyframesAtHome(Some(path)), cx);
+        } else {
+            follow_current_tab(cx);
+            open_dropped_keyframes(path, cx);
+        }
+    });
 }
 
 fn notice_unreadable_video(cx: &mut App) {
@@ -272,10 +278,15 @@ fn ask_and_open_video(path: PathBuf, shell: WindowId, cx: &mut App) {
 
 /// Opens the file chosen in File › Open subtitles, as qt-final's `openChosenSubtitles`.
 pub(crate) fn open_chosen_subtitles(path: PathBuf, shell: WindowId, cx: &mut App) {
-    if path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("ogm"))
-    {
+    let has_extension = |wanted| {
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(wanted))
+    };
+    if has_extension("mkv") {
+        hikari_tools_ui::begin_mkv_import(path, shell, cx);
+        return;
+    }
+    if has_extension("ogm") {
         ask_and_open_video(path, shell, cx);
         return;
     }
@@ -416,7 +427,7 @@ pub fn open_dropped(paths: &[PathBuf], window: &mut Window, cx: &mut App) {
     let Some(shell) = command_window(Some(window), cx) else {
         return;
     };
-    let plan = plan_open(paths.to_vec(), &[]);
+    let plan = plan_open(paths.to_vec(), &plugin_extensions(cx));
     cx.defer(move |cx| run_plan(plan, Origin::Drop, shell, cx));
 }
 
@@ -427,12 +438,10 @@ fn route_link(link: &str, shell: WindowId, cx: &mut App) {
     if !routed {
         return;
     }
+    make_current(shell, cx);
     let router = cx.remove_global::<AppLinkRouter>();
-    let handled = router.route(link, cx);
+    router.route(link, cx);
     cx.set_global(router);
-    if handled && parse_app_link(link).is_some_and(|parsed| parsed.host == "settings") {
-        let _ = dispatch_in(shell, "GLOBAL_SETTINGS", &json!({}), cx);
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -447,6 +456,7 @@ pub fn open_queued(into: Queued, window: &mut Window, cx: &mut App) {
         .try_global::<ForwardedLaunchQueue>()
         .is_none_or(ForwardedLaunchQueue::is_empty)
     {
+        cx.defer(crate::launch_handover::kept_files_opened);
         return;
     }
     let Some(shell) = command_window(Some(window), cx) else {
@@ -464,7 +474,7 @@ pub fn open_queued(into: Queued, window: &mut Window, cx: &mut App) {
         .filter(|file| !Path::new(file).is_dir())
         .collect();
     let origin = Origin::Launch(request);
-    let mut plans = plan_forwarded(paths, &[]);
+    let mut plans = plan_forwarded(paths, &plugin_extensions(cx));
     if let [OpenPlan::Subtitles(_)] = plans[..] {
         run_plan(plans.remove(0), origin, shell, cx);
     }
@@ -490,6 +500,7 @@ pub fn open_queued(into: Queued, window: &mut Window, cx: &mut App) {
         if drained.pick_folder {
             let _ = dispatch_in(shell, "GLOBAL_OPEN_FOLDER", &json!({}), cx);
         }
+        cx.defer(crate::launch_handover::kept_files_opened);
     });
 }
 
@@ -533,6 +544,10 @@ mod tests {
         assert_eq!(
             plan_open(vec![p("a.ass")], &[]),
             OpenPlan::Subtitles(p("a.ass"))
+        );
+        assert_eq!(
+            plan_open(vec![p("a.hss")], &[]),
+            OpenPlan::Subtitles(p("a.hss"))
         );
         assert_eq!(
             plan_open(vec![p("A.SRT")], &[]),

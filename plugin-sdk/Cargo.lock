@@ -65,6 +65,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-plugin-first-plugin"
+version = "0.1.0"
+dependencies = [
+ "hikari-plugin-api",
+]
+
+[[package]]
 name = "hikari-plugin-git-line-marks"
 version = "0.1.0"
 dependencies = [

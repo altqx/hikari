@@ -55,18 +55,12 @@ fn rect_json(r: PixelRect) -> Value {
 
 pub(crate) fn with_only_line(document: &SubtitleDocument, line_id: LineId) -> SubtitleDocument {
     let mut only = document.clone();
-    let to_remove: Vec<LineId> = only
-        .lines()
-        .map(|l| l.id)
-        .filter(|&id| id != line_id)
-        .collect();
-    for id in to_remove {
-        only.remove_line(id);
-    }
+    only.remove_lines_if(|line| line.id != line_id);
     only
 }
 
-pub(crate) fn composite_overlay(overlay: &OverlayFrame, bgra: &mut [u8], width: u32, height: u32) {
+/// Draws a premultiplied overlay over a picture of the same size.
+pub fn composite_overlay(overlay: &OverlayFrame, bgra: &mut [u8], width: u32, height: u32) {
     let w = width as usize;
     let h = height as usize;
     let Some(row_bytes) = w.checked_mul(4) else {
@@ -317,13 +311,15 @@ fn decoded(
                 && i32::try_from(picture.height).is_ok_and(|h| h > 0)
                 && whole.is_some_and(|bytes| picture.bgra.len() >= bytes)
         })
-        .ok_or_else(|| {
-            Box::new(ApiError::with_data(
-                errors::UNAVAILABLE,
-                format!("Frame {index} could not be decoded."),
-                json!({ "frame": index }),
-            ))
-        })
+        .ok_or_else(|| not_decoded(index))
+}
+
+fn not_decoded(frame: u64) -> Box<ApiError> {
+    Box::new(ApiError::with_data(
+        errors::UNAVAILABLE,
+        format!("Frame {frame} could not be decoded."),
+        json!({ "frame": frame }),
+    ))
 }
 
 fn ass_colour(r: u8, g: u8, b: u8) -> String {
@@ -729,7 +725,8 @@ pub(crate) fn op_video_frames(host: &mut ApiHost<'_>, params: &Value) -> ApiResu
         max_edge,
         luma,
     };
-    if !subtitles && let Some(small) = media.small_frames(request) {
+    if let Some(small) = media.small_frames(request, subtitles) {
+        let small = small.map_err(not_decoded)?;
         let frames: Vec<Value> = small
             .pixels
             .iter()

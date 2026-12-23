@@ -5,14 +5,16 @@ use std::sync::Arc;
 use gpui::{
     App, BorderStyle, BorrowAppContext as _, Bounds, ContentMask, CursorStyle, Element, ElementId,
     GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, LayoutId, Pixels, Rgba, Style,
-    VideoFrameData, Window, fill, outline, point, px, relative, size,
+    VideoFrameData, WeakEntity, Window, fill, outline, point, px, relative, size,
 };
 use hikari_seams::{Point2D, Rect2D, VideoViewport};
-use hikari_shell::{VideoOverlayRegistry, WorkspaceHandle};
+use hikari_settings::WindowId;
+use hikari_shell::{VideoOverlayRegistry, shown_session};
 use hikari_video_panel_fit::Size as FitSize;
 use hikari_visual_tools::{Resolution, SourceGeometry, VideoView, ZoomModel, script_resolution};
 
 use crate::source::{SUBTITLE_SURFACE_ID, VIDEO_SURFACE_ID, VideoFrameSource, VideoSourceMeta};
+use crate::view::VideoPanelView;
 
 /// Paint and routing counters recorded by [`VideoStageElement`] for deterministic tests.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -42,8 +44,10 @@ pub(crate) struct StageShared {
     pub viewport: VideoViewport,
     pub last_pointer: Point2D,
     pub last_stage_size: Option<FitSize>,
-    pub pending_snap_stage: Option<FitSize>,
+    pub fit_wanted: bool,
+    pub wanted_notches: f64,
     pub suppress_next_snap: bool,
+    pub fitted_stage: Option<FitSize>,
     pub stats: StagePaintStats,
     pub view: VideoView,
     pub zoom_cursor: Option<CursorStyle>,
@@ -52,6 +56,10 @@ pub(crate) struct StageShared {
 }
 
 impl StageShared {
+    pub fn wants_resize(&self) -> bool {
+        self.fit_wanted || self.wanted_notches != 0.0
+    }
+
     fn follow_layout(
         &mut self,
         geometry: Option<SourceGeometry>,
@@ -207,12 +215,14 @@ pub fn compute_fitted_image_rect(
     Rect2D::new(x, y, width, height)
 }
 
-fn active_script_resolution(cx: &App) -> Option<Resolution> {
-    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    Some(script_resolution(workspace.active_session(cx)?.document()))
+fn shown_script_resolution(shell: WindowId, cx: &App) -> Option<Resolution> {
+    let session = shown_session(shell, cx)?.read(cx).session();
+    Some(script_resolution(session.document()))
 }
 
 pub(crate) struct StagePaintInput {
+    pub shell: WindowId,
+    pub view: WeakEntity<VideoPanelView>,
     pub shared: Rc<RefCell<StageShared>>,
     pub matte: Rgba,
     pub meta: Option<VideoSourceMeta>,
@@ -320,7 +330,7 @@ impl VideoStageElement {
             if shared.suppress_next_snap {
                 shared.suppress_next_snap = false;
             } else {
-                shared.pending_snap_stage = stage_size;
+                shared.fit_wanted = true;
             }
         }
         (viewport, changed, stage_size)
@@ -371,14 +381,23 @@ impl Element for VideoStageElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        let (viewport, viewport_changed, _) =
-            self.update_viewport(bounds, window.scale_factor(), active_script_resolution(cx));
+        let (viewport, viewport_changed, _) = self.update_viewport(
+            bounds,
+            window.scale_factor(),
+            shown_script_resolution(self.input.shell, cx),
+        );
+        if self.input.shared.borrow().wants_resize() {
+            let view = self.input.view.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = view.update(cx, |view, cx| view.resize_from_drawn_stage(window, cx));
+            });
+        }
 
         let pointer = self.input.shared.borrow().last_pointer;
         let (cursor, hides_cursor) = if let Some(reg) = cx.try_global::<VideoOverlayRegistry>() {
             (
-                reg.cursor(pointer, &viewport),
-                reg.hides_cursor(pointer, &viewport),
+                reg.cursor(pointer, &viewport, window, cx),
+                reg.hides_cursor(pointer, &viewport, window, cx),
             )
         } else {
             (CursorStyle::Arrow, false)

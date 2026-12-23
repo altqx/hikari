@@ -22,6 +22,7 @@ use hikari_theme::{Colour, HikariTheme, ThemeMetrics};
 use crate::group_header::{HeaderState, header_tabs, render_group_header};
 use crate::header::DOCK_HEADER_HEIGHT;
 use crate::panel::{PANEL_BODY_MARGIN, PanelCatalog};
+use crate::pointer::pointer_tracker;
 use crate::sidebars::SIDEBAR_STRIP_HEIGHT;
 
 /// Resolved Quiet visual tokens used by HikariSub's docking chrome, floating headers, and side bars.
@@ -133,6 +134,7 @@ pub(crate) struct DockA11yShared {
     pub(crate) catalog: PanelCatalog,
     pub(crate) labels: RefCell<DockLabels>,
     pub(crate) open_menu_panel: RefCell<Option<String>>,
+    pub(crate) pane_names: RefCell<HashMap<String, SharedString>>,
     pub(crate) panel_descriptions: RefCell<HashMap<String, SharedString>>,
     pub(crate) header: Rc<HeaderState>,
 }
@@ -143,6 +145,7 @@ impl DockA11yShared {
             catalog,
             labels: RefCell::new(labels),
             open_menu_panel: RefCell::new(None),
+            pane_names: RefCell::new(HashMap::new()),
             panel_descriptions: RefCell::new(HashMap::new()),
             header: Rc::new(HeaderState::default()),
         }
@@ -154,6 +157,14 @@ impl DockA11yShared {
             .get(name)
             .map(|entry| entry.title())
             .unwrap_or_else(|| name.into())
+    }
+
+    fn pane_name(&self, panel: &Arc<dyn BasePanelView>, cx: &App) -> SharedString {
+        self.pane_names
+            .borrow()
+            .get(panel.panel_name(cx))
+            .cloned()
+            .unwrap_or_else(|| self.panel_title(panel, cx))
     }
 
     fn panel_description(&self, panel_name: &str) -> Option<SharedString> {
@@ -231,8 +242,9 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
             return frame;
         };
         let name = panel.panel_name(cx);
-        let title = self.a11y.panel_title(panel, cx);
-        let mut frame = frame.role(accesskit::Role::Pane).aria_label(title);
+        let mut frame = frame
+            .role(accesskit::Role::Pane)
+            .aria_label(self.a11y.pane_name(panel, cx));
         if let Some(desc) = self.a11y.panel_description(name) {
             frame = frame.aria_description(desc);
         }
@@ -245,11 +257,14 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
         _window: &mut Window,
         cx: &mut App,
     ) -> Stateful<Div> {
-        let focus = group.active_panel().map(|panel| panel.focus_handle(cx));
+        let panel = group
+            .active_panel()
+            .map(|panel| (panel.focus_handle(cx), panel.panel_name(cx).to_owned()));
         div()
             .id("tab-group-content")
-            .when_some(focus, |body, focus| {
+            .when_some(panel, |body, (focus, name)| {
                 body.track_focus(&focus.tab_stop(false))
+                    .child(pointer_tracker(name))
             })
             .p(px(PANEL_BODY_MARGIN))
             .bg(DockPalette::from_app(cx).field)

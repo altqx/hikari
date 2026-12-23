@@ -300,7 +300,7 @@ impl StylesPanelController {
         let target_ids = ids.clone();
         let style_bytes = name.into_bytes();
         let ok = session
-            .run(Command::new("Apply style", rev, ids, false, move |doc| {
+            .run_on_unlocked(Command::new("Apply style", rev, ids, false, move |doc| {
                 doc.update_lines(|line| {
                     if !target_ids.contains(&line.id) {
                         return None;

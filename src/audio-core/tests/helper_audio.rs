@@ -3,15 +3,17 @@ use std::fs::{self};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
 use hikari_audio_core::helper_client::{HelperAudioClient, IndexedFrame};
 use hikari_audio_core::port::{
     AudioBlock, AudioFailure, AudioInfo, BlockRead, DisplayAudioOpened, DisplayAudioPort,
-    IndexRequest, MediaProbe, SampleFormat, SourceError, SourceTimeline,
+    IndexRequest, MediaProbe, OpenedCallback, ProbedCallback, ProgressCallback, ReadCallback,
+    SampleFormat, SourceError, SourceTimeline,
 };
+use hikari_audio_core::{AudioBox, AudioBoxState, AudioCacheSettings, LogLevel};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -580,6 +582,39 @@ fn audio_fixture_ranges_end_at_the_source() {
     assert_eq!(empty.count, 0);
 }
 
+type AudioReply = Result<AudioBlock, SourceError>;
+
+/// Reads whose replies cannot arrive until the returned sender is dropped.
+fn reads_behind_a_held_reply(
+    client: &HelperAudioClient,
+) -> (mpsc::Sender<()>, Vec<mpsc::Receiver<AudioReply>>) {
+    let (arrived, first_reply) = mpsc::channel();
+    let (release, held) = mpsc::channel::<()>();
+    client.audio(
+        0,
+        4,
+        Box::new(move |reply| {
+            let _ = arrived.send(reply);
+            let _ = held.recv();
+        }),
+    );
+    first_reply.recv_timeout(TIMEOUT).unwrap().unwrap();
+    let reads = (0..16)
+        .map(|_| {
+            let (tx, rx) = mpsc::channel();
+            client.audio(
+                0,
+                48_000,
+                Box::new(move |reply| {
+                    let _ = tx.send(reply);
+                }),
+            );
+            rx
+        })
+        .collect();
+    (release, reads)
+}
+
 #[test]
 fn audio_fixture_cancelled_and_superseded_ranges_never_deliver_samples() {
     let Some((helper, fixtures)) = require_env() else {
@@ -589,43 +624,16 @@ fn audio_fixture_cancelled_and_superseded_ranges_never_deliver_samples() {
     let t = open_sync(&client, &fixture(&fixtures, "audio")).unwrap();
     open_audio_sync(&client, t.first_audio_track).unwrap();
 
-    let mut cancelled_rxs = Vec::new();
-    for _ in 0..16 {
-        let (tx, rx) = mpsc::channel();
-        client.audio(
-            0,
-            48_000,
-            Box::new(move |r| {
-                let _ = tx.send(r);
-            }),
-        );
-        cancelled_rxs.push(rx);
-    }
+    let (release, reads) = reads_behind_a_held_reply(&client);
     client.cancel_reads();
-    let mut saw_cancelled = false;
-    for rx in cancelled_rxs {
-        match rx.recv_timeout(TIMEOUT).unwrap() {
-            Ok(_) => assert!(!saw_cancelled, "delivered samples after cancellation"),
-            Err(err) => {
-                assert_eq!(err, SourceError::Cancelled);
-                saw_cancelled = true;
-            }
-        }
+    drop(release);
+    for read in reads {
+        let reply = read.recv_timeout(TIMEOUT).unwrap();
+        assert_eq!(reply.unwrap_err(), SourceError::Cancelled);
     }
-    assert!(saw_cancelled);
+    audio_sync(&client, 0, 4).unwrap();
 
-    let mut stale_rxs = Vec::new();
-    for _ in 0..16 {
-        let (tx, rx) = mpsc::channel();
-        client.audio(
-            0,
-            48_000,
-            Box::new(move |r| {
-                let _ = tx.send(r);
-            }),
-        );
-        stale_rxs.push(rx);
-    }
+    let (release, reads) = reads_behind_a_held_reply(&client);
     let (tx_reopen, rx_reopen) = mpsc::channel();
     client.open(
         &fixture(&fixtures, "audio"),
@@ -634,17 +642,11 @@ fn audio_fixture_cancelled_and_superseded_ranges_never_deliver_samples() {
             let _ = tx_reopen.send(r);
         }),
     );
-    let mut saw_stale = false;
-    for rx in stale_rxs {
-        match rx.recv_timeout(TIMEOUT).unwrap() {
-            Ok(_) => assert!(!saw_stale, "delivered samples after open superseded reads"),
-            Err(err) => {
-                assert_eq!(err, SourceError::Stale);
-                saw_stale = true;
-            }
-        }
+    drop(release);
+    for read in reads {
+        let reply = read.recv_timeout(TIMEOUT).unwrap();
+        assert_eq!(reply.unwrap_err(), SourceError::Stale);
     }
-    assert!(saw_stale);
     rx_reopen.recv_timeout(TIMEOUT).unwrap().unwrap();
     assert_eq!(audio_sync(&client, 0, 4).unwrap_err(), SourceError::NotOpen);
 }
@@ -825,4 +827,113 @@ fn display_audio_fixture_the_box_reads_the_videos_index_in_its_own_helper() {
     assert!(Path::new(&other_file).exists());
     source.stop();
     box_client.stop();
+}
+
+/// Ends the helper process at the first read.
+struct HelperThatEnds {
+    client: HelperAudioClient,
+    ended: AtomicBool,
+}
+
+impl DisplayAudioPort for HelperThatEnds {
+    fn probe(&self, path: &str, done: ProbedCallback) {
+        self.client.probe(path, done);
+    }
+
+    fn open_display_audio(
+        &self,
+        path: &str,
+        track: i32,
+        index_file: &str,
+        progress: ProgressCallback,
+        done: OpenedCallback,
+    ) {
+        self.client
+            .open_display_audio(path, track, index_file, progress, done);
+    }
+
+    fn display_audio(&self, read: BlockRead, done: ReadCallback) {
+        if !self.ended.swap(true, Ordering::SeqCst) {
+            let pid = self
+                .client
+                .helper_pid()
+                .expect("running helper")
+                .to_string();
+            let mut end = if cfg!(windows) {
+                let mut end = Command::new("taskkill");
+                end.args(["/F", "/PID", &pid]);
+                end
+            } else {
+                let mut end = Command::new("kill");
+                end.args(["-9", &pid]);
+                end
+            };
+            assert!(end.stdout(Stdio::null()).status().unwrap().success());
+        }
+        self.client.display_audio(read, done);
+    }
+
+    fn cancel_display(&self) {
+        self.client.cancel_display();
+    }
+
+    fn close_display(&self) {
+        self.client.close_display();
+    }
+}
+
+#[test]
+fn audio_opens_again_after_its_helper_ended_while_reading() {
+    let Some((helper, fixtures)) = require_env() else {
+        return;
+    };
+    let folder = TempFolder::new("ended");
+    let path = folder.copy(&fixtures, "tracks");
+    let audio_box = AudioBox::new(Arc::new(HelperThatEnds {
+        client: HelperAudioClient::new(helper),
+        ended: AtomicBool::new(false),
+    }));
+    let settings = AudioCacheSettings {
+        cache_dir: folder.dir.join("AudioCache"),
+        index_dir: folder.dir.join("Indices"),
+        ..AudioCacheSettings::default()
+    };
+    audio_box.set_settings(Some(Arc::new(move || settings.clone())));
+    let messages = Arc::new(Mutex::new(Vec::new()));
+    let shown = Arc::clone(&messages);
+    audio_box.set_log(Some(Arc::new(move |text, level| {
+        if level == LogLevel::Shown {
+            shown.lock().unwrap().push(text.to_owned());
+        }
+    })));
+    let (changed, changes) = mpsc::channel();
+    audio_box.set_observer(Some(Arc::new(move || {
+        let _ = changed.send(());
+    })));
+    let open = || {
+        audio_box.open(&path);
+        while matches!(
+            audio_box.state(),
+            AudioBoxState::Opening | AudioBoxState::Loading
+        ) {
+            changes.recv_timeout(TIMEOUT).expect("audio box timeout");
+        }
+    };
+
+    open();
+    assert_eq!(audio_box.state(), AudioBoxState::Closed);
+    assert_eq!(audio_box.error(), Some(SourceError::HelperLost));
+    assert_eq!(
+        *messages.lock().unwrap(),
+        [format!("Cannot open audio {path}")]
+    );
+
+    open();
+    assert_eq!(audio_box.state(), AudioBoxState::Ready);
+    assert!(!audio_box.cache_reused());
+    let audio = audio_box.audio().unwrap();
+    assert_eq!(audio.sample_count(), 96_256);
+    let mut frame = vec![0i16; audio.channels() as usize];
+    audio.read_frames(1000, 1, &mut frame);
+    assert_eq!(frame[0], 1000);
 }

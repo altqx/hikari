@@ -12,22 +12,28 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{FooterRole, ScrollBar, Segment, SegmentedButtons};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality,
-    Need, SettingsHandle, TabId, ToastHandle, ToastLevel, ViewTabId, WorkspaceHandle,
-    apply_unapplied_work, command_window, commit_pending_edits, discard_unapplied_work,
-    has_unapplied_work, next_shell_window, set_save_document, shell_window_of,
+    Need, SettingsHandle, TabId, ViewTabId, WorkspaceHandle, apply_unapplied_work, command_window,
+    commit_pending_edits, discard_unapplied_work, has_unapplied_work, next_shell_window,
+    set_save_document, shell_window_of,
 };
 use hikari_tools_ui::{translation_mode_on, turn_off_translation_mode_of};
 use serde_json::{Value, json};
 
+use super::ai_files::ask_about_ai_files;
 use super::dialog_window::{
-    BODY_TEXT_PX, body_text, danger_button, default_button, field_box, footer, icon, open_hosted,
+    BODY_TEXT_PX, body_text, danger_button, default_button, field_box, footer, open_hosted,
     palette, plain_button, scroll_list, tr, tr_args, tr_count,
 };
+use super::message_box::{Severity, message_body};
 use super::saving::{
-    confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as, save_then, tab_title,
+    ask_for_encoding, confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as,
+    save_then, tab_title,
 };
 use super::view_close;
-use crate::document_commands::{SaveFailure, close_document, document_to_save, try_save_document};
+use crate::document_commands::{
+    SaveFailure, close_document, document_to_save, is_saved_by_plugin, mixes_encodings,
+    save_and_then,
+};
 use crate::tab_media::carry_tab_media;
 
 const QUESTION: &str = "closeQuestion";
@@ -327,38 +333,77 @@ fn shown_document(window: Option<&Window>, cx: &mut App) -> Result<DocumentId, C
         .ok_or_else(|| CommandError::Execution("no active document to close".into()))
 }
 
-pub(super) fn save_failed(err: &CommandError, cx: &mut App) {
-    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-        let message = err.to_string();
-        toasts.update(cx, |host, cx| {
-            host.push(ToastLevel::Error, message, None, cx);
-        });
-    }
-}
+type ChosenSaved = Box<dyn FnOnce(Result<(), SharedString>, &mut App)>;
 
 /// Saves the chosen documents; `Err` is qt-final's text for why none may close.
-fn save_chosen(choices: &[Choice], cx: &mut App) -> Result<(), SharedString> {
-    let mut kept = Vec::new();
-    for choice in choices.iter().filter(|c| c.save) {
-        if !apply_unapplied_work(choice.doc.id, cx) {
-            return Err(tr(cx, "documents-a-document-could-not-be"));
-        }
-        match try_save_document(choice.doc.id, choice.path.clone(), cx) {
+fn save_chosen(choices: &[Choice], done: ChosenSaved, cx: &mut App) {
+    let chosen: Vec<Choice> = choices.iter().filter(|c| c.save).cloned().collect();
+    save_next_chosen(chosen.into_iter(), Vec::new(), done, cx);
+}
+
+fn save_next_chosen(
+    mut chosen: std::vec::IntoIter<Choice>,
+    mut kept: Vec<String>,
+    done: ChosenSaved,
+    cx: &mut App,
+) {
+    let Some(Choice { doc, path, .. }) = chosen.next() else {
+        let saved = if kept.is_empty() {
+            Ok(())
+        } else {
+            let kept = [("arg1", kept.join(", "))];
+            Err(tr_args(
+                cx,
+                "documents-not-closed-because-saving-failed",
+                &kept,
+            ))
+        };
+        done(saved, cx);
+        return;
+    };
+    if !apply_unapplied_work(doc.id, cx) {
+        let why = tr(cx, "documents-a-document-could-not-be");
+        done(Err(why), cx);
+        return;
+    }
+    let saved = move |saved: Result<Value, SaveFailure>, cx: &mut App| {
+        match saved {
             Ok(_) => {}
-            Err(SaveFailure::Refused(_)) => {
-                return Err(tr(cx, "documents-a-document-could-not-be"));
+            Err(SaveFailure::Refused(_) | SaveFailure::NotConverted(_)) => {
+                let why = tr(cx, "documents-a-document-could-not-be");
+                done(Err(why), cx);
+                return;
             }
-            Err(SaveFailure::NotWritten(_)) => kept.push(choice.doc.title.clone()),
+            Err(SaveFailure::NotWritten(_)) => kept.push(doc.title),
         }
-    }
-    if kept.is_empty() {
-        return Ok(());
-    }
-    Err(tr_args(
-        cx,
-        "documents-not-closed-because-saving-failed",
-        &[("arg1", kept.join(", "))],
-    ))
+        save_next_chosen(chosen, kept, done, cx);
+    };
+    save_and_then(doc.id, path, Box::new(saved), cx);
+}
+
+/// Whether saving `choices` waits for a plugin, so that the user can edit on meanwhile.
+fn waits_for_plugins(choices: &[Choice], cx: &App) -> bool {
+    choices
+        .iter()
+        .any(|c| c.save && is_saved_by_plugin(c.doc.id, c.path.as_deref(), cx))
+}
+
+/// What `kind` would lose although the user chose to save.
+fn edited_while_saving(kind: CloseKind, choices: &[Choice], cx: &mut App) -> Vec<Unsaved> {
+    let mut edited = unsaved_documents(cx);
+    let workspace = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx));
+    edited.retain(|doc| {
+        let choice = choices.iter().find(|choice| choice.doc.id == doc.id);
+        match (choice, kind) {
+            (Some(choice), _) => choice.save,
+            (None, CloseKind::Quit | CloseKind::Session) => true,
+            (None, CloseKind::Window(window)) => {
+                workspace.and_then(|ws| ws.window_of(doc.id)) == Some(window)
+            }
+            (None, _) => false,
+        }
+    });
+    edited
 }
 
 fn close_without_saving(
@@ -379,14 +424,18 @@ fn finish_close(kind: CloseKind, cx: &mut App) {
         match kind {
             CloseKind::Tab(id) => {
                 if let Err(err) = close_document(id, cx) {
-                    save_failed(&err, cx);
+                    eprintln!("closing tab {id:?}: {err}");
                 }
             }
             CloseKind::New(id) => replace_with_new(id, cx),
             CloseKind::Session => super::session::apply_pending(cx),
             CloseKind::Window(shell) => discard_window(shell, cx),
             CloseKind::Command(_) => run_pending_step(cx),
-            CloseKind::Quit => super::updates_ui::quit(cx),
+            CloseKind::Quit => {
+                crate::windows::begin_quit(cx);
+                super::updates_ui::quit(cx);
+                return;
+            }
         }
         run_waiting(cx);
     });
@@ -419,7 +468,7 @@ pub(crate) fn is_quit_review_open(cx: &App) -> bool {
         || hosted_view::<CloseReview>(REVIEW, cx).map(|v| v.read(cx).kind) == Some(CloseKind::Quit)
 }
 
-fn cancel_close(cx: &mut App) {
+pub(super) fn cancel_close(cx: &mut App) {
     crate::launch_handover::quit_cancelled(cx);
     if cx.has_global::<PendingStep>() {
         cx.remove_global::<PendingStep>();
@@ -470,7 +519,36 @@ fn cancel_unless_reviewing(cx: &mut App) {
     }
 }
 
+fn close_saved(kind: CloseKind, choices: &[Choice], waited: bool, cx: &mut App) {
+    let edited = if waited {
+        edited_while_saving(kind, choices, cx)
+    } else {
+        Vec::new()
+    };
+    if edited.is_empty() {
+        let dropped = choices.iter().filter(|c| !c.save).map(|c| c.doc.id);
+        close_without_saving(kind, dropped, cx);
+    } else {
+        super::dialog_window::accept(REVIEW, cx);
+        cx.defer(move |cx| review(kind, edited, cx));
+    }
+}
+
+/// Ends the close with the question Save asks about a file whose encoding hasn't been chosen.
+fn ask_for_encoding_instead(id: DocumentId, cx: &mut App) {
+    super::dialog_window::accept(REVIEW, cx);
+    if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        ws.update(cx, |ws, cx| ws.set_active(id, cx));
+    }
+    ask_for_encoding(id, Box::new(|_, cx| cancel_close(cx)), cx);
+}
+
 fn resolve(kind: CloseKind, choices: Vec<Choice>, cx: &mut App) {
+    let mut saving = choices.iter().filter(|c| c.save).map(|c| c.doc.id);
+    if let Some(id) = saving.find(|&id| mixes_encodings(id, cx)) {
+        ask_for_encoding_instead(id, cx);
+        return;
+    }
     let single = (choices.len() == 1).then(|| choices[0].doc.clone());
     pick_untitled(
         choices,
@@ -501,12 +579,14 @@ fn resolve(kind: CloseKind, choices: Vec<Choice>, cx: &mut App) {
                 Box::new(move |cx| {
                     confirm_script_info(
                         saving,
-                        Box::new(move |cx| match save_chosen(&choices, cx) {
-                            Ok(()) => {
-                                let dropped = choices.iter().filter(|c| !c.save).map(|c| c.doc.id);
-                                close_without_saving(kind, dropped, cx);
-                            }
-                            Err(problem) => show_problem(kind, choices, problem, cx),
+                        Box::new(move |cx| {
+                            let listed = choices.clone();
+                            let waited = waits_for_plugins(&choices, cx);
+                            let saved = move |saved, cx: &mut App| match saved {
+                                Ok(()) => close_saved(kind, &choices, waited, cx),
+                                Err(problem) => show_problem(kind, choices, problem, cx),
+                            };
+                            save_chosen(&listed, Box::new(saved), cx);
                         }),
                         Box::new(cancel_unless_reviewing),
                         cx,
@@ -541,40 +621,9 @@ fn answer_save(question: &WeakEntity<CloseQuestion>, cx: &mut App) {
 
 impl Render for CloseQuestion {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx);
-        let w = words(self.kind, 1, &self.doc.title, cx);
-        let mut row = div().flex().gap(px(16.0)).w(px(420.0)).mt(px(8.0));
-        if let Some(glyph) = icon(
-            "notice-warning",
-            32.0,
-            p.raw_warning,
-            p.raw_warning,
-            window,
-            cx,
-        ) {
-            row = row.child(div().flex_none().child(glyph));
-        }
-        body_text(
-            row.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .mt(px(4.0))
-                    .flex_1()
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(w.one),
-                    )
-                    .child(
-                        div()
-                            .text_color(p.muted)
-                            .child(tr(cx, "documents-changes-you-don-t-save")),
-                    ),
-            ),
-        )
+        let text = words(self.kind, 1, &self.doc.title, cx).one;
+        let detail = vec![tr(cx, "documents-changes-you-don-t-save")];
+        message_body(Severity::Warning, text, detail, window, cx)
     }
 }
 
@@ -716,6 +765,11 @@ impl CloseReview {
             ],
             usize::from(!choice.save),
         )
+        .aria_label(tr_args(
+            cx,
+            "documents-save-f3589bd0",
+            &[("arg1", choice.doc.title.clone())],
+        ))
         .on_activate(move |segment, _, cx| {
             if let Some(this) = weak.upgrade() {
                 this.update(cx, |this, cx| {
@@ -985,6 +1039,9 @@ pub(super) fn review_then_load_session(cx: &mut App) {
 }
 
 fn request_close(kind: CloseKind, cx: &mut App) -> Value {
+    if kind == CloseKind::Quit && ask_about_ai_files(cx) {
+        return json!({ "asks_ai_files": true });
+    }
     let views = view_close::view_tabs(None, cx);
     if view_close::any_changed(&views, cx) {
         ask_views(
@@ -1039,6 +1096,9 @@ pub(crate) fn admit_window_close(closing: gpui::WindowId, cx: &mut App) -> bool 
         };
         Some(shell)
     } else {
+        if ask_about_ai_files(cx) {
+            return false;
+        }
         None
     };
     let kind = shell.map_or(CloseKind::Quit, CloseKind::Window);
@@ -1345,6 +1405,44 @@ mod tests {
             );
         });
         std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    #[gpui::test]
+    fn tab_commands_stay_in_their_window(cx: &mut TestAppContext) {
+        let ws = cx.update(|cx| {
+            install_shell_globals(cx);
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            crate::document_commands::register_document_commands(cx);
+            register(cx);
+            ws
+        });
+        let [first, second] = std::array::from_fn(|_| crate::windows::tests::shell_window(cx));
+        let [one, two] =
+            cx.update(|cx| [first, second].map(|w| shell_window_of(w.window_id(), cx)));
+        let (one, two) = (one.expect("first"), two.expect("second"));
+        let [_, b, c] = cx.update(|cx| {
+            ws.update(cx, |ws, cx| {
+                let documents = [one, two, two].map(|window| ws.create_new_in(window, cx));
+                ws.set_active(documents[0], cx);
+                documents
+            })
+        });
+
+        for expected in [b, c, b] {
+            second
+                .update(cx, |_, window, cx| {
+                    CommandRegistry::dispatch_global(
+                        "GLOBAL_NEXT_TAB",
+                        &Value::Null,
+                        Some(window),
+                        cx,
+                    )
+                    .expect("next tab");
+                })
+                .expect("window");
+            ws.read_with(cx, |ws, _| assert_eq!(ws.active_in(two), Some(expected)));
+        }
     }
 
     #[gpui::test]

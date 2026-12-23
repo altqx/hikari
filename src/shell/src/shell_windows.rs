@@ -8,6 +8,7 @@ use hikari_settings::WindowId;
 
 use crate::adapters::SharedSessionEntity;
 use crate::seams_adapters::{MediaSessionEntity, MediaSessionHandle, WorkspaceHandle};
+use crate::status_bar::forget_status_bar;
 
 #[derive(Default)]
 struct ShellWindows {
@@ -18,6 +19,7 @@ struct ShellWindows {
     shells: HashMap<GpuiWindowId, WindowId>,
     reported: HashSet<GpuiWindowId>,
     shared_sessions: HashMap<WindowId, Entity<SharedSessionEntity>>,
+    media: HashMap<WindowId, Entity<MediaSessionEntity>>,
 }
 
 impl Global for ShellWindows {}
@@ -36,7 +38,35 @@ pub fn register_shell_window(window: &mut Window, cx: &mut App) -> WindowId {
     windows.open.insert(id);
     windows.owners.insert(gpui_id, id);
     windows.shells.insert(gpui_id, id);
+    if let Some(active) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+        let media = if id == active_shell_window(cx) {
+            active
+        } else {
+            cx.new(|_| MediaSessionEntity::new())
+        };
+        let windows = cx.default_global::<ShellWindows>();
+        windows.media.insert(id, media);
+    }
     id
+}
+
+/// The number [`active_shell_window`] gives, for `observe_global`.
+pub struct ActiveShellWindow(pub WindowId);
+
+impl Global for ActiveShellWindow {}
+
+/// The window [`crate::WorkspaceEntity::active_window`] names, also for code that runs while the
+/// workspace is being updated.
+pub fn active_shell_window(cx: &App) -> WindowId {
+    cx.try_global::<ActiveShellWindow>()
+        .map_or(WindowId(0), |active| active.0)
+}
+
+pub(crate) fn publish_active_window(window: WindowId, cx: &mut App) {
+    cx.set_global(ActiveShellWindow(window));
+    if let Some(media) = media_session_in(window, cx) {
+        cx.set_global(MediaSessionHandle(media));
+    }
 }
 
 /// Makes `child`, a dialog or another window opened from `owner`, belong to `owner`'s shell window.
@@ -57,6 +87,13 @@ pub fn shell_window_of(window: GpuiWindowId, cx: &App) -> Option<WindowId> {
     })
 }
 
+pub(crate) fn main_window_of(shell: WindowId, cx: &App) -> Option<GpuiWindowId> {
+    let shells = &cx.try_global::<ShellWindows>()?.shells;
+    shells
+        .iter()
+        .find_map(|(&window, &id)| (id == shell).then_some(window))
+}
+
 /// The main window with the number `shell`.
 pub fn shell_window_handle(shell: WindowId, cx: &App) -> Option<AnyWindowHandle> {
     let shells = &cx.try_global::<ShellWindows>()?.shells;
@@ -69,12 +106,7 @@ pub fn shell_window_handle(shell: WindowId, cx: &App) -> Option<AnyWindowHandle>
 /// from no window. A window that belongs to no shell window gives `None`, never the active one.
 pub fn command_window(window: Option<&Window>, cx: &mut App) -> Option<WindowId> {
     let Some(window) = window else {
-        return Some(
-            cx.try_global::<WorkspaceHandle>()
-                .map_or(WindowId(0), |workspace| {
-                    workspace.0.read(cx).active_window()
-                }),
-        );
+        return Some(active_shell_window(cx));
     };
     let id = window.window_handle().window_id();
     let shell = shell_window_of(id, cx);
@@ -82,6 +114,16 @@ pub fn command_window(window: Option<&Window>, cx: &mut App) -> Option<WindowId>
         eprintln!("a command came from {id:?}, which belongs to no shell window");
     }
     shell
+}
+
+/// The shell window whose dock holds a panel that is being built in `window`.
+pub fn panel_window(window: &Window, cx: &App) -> WindowId {
+    shell_window_of(window.window_handle().window_id(), cx).unwrap_or_else(|| {
+        cx.try_global::<WorkspaceHandle>()
+            .map_or(WindowId(0), |workspace| {
+                workspace.0.read(cx).active_window()
+            })
+    })
 }
 
 /// Whether `window` is still open, for work that finishes after its window may have closed.
@@ -112,15 +154,16 @@ pub fn shared_session(window: WindowId, cx: &mut App) -> Option<Entity<SharedSes
     Some(shared)
 }
 
-/// The frame, times, timecodes, keyframes, clock and preview of `window`'s video. `None` once the
-/// window has closed.
-// MUST KILL: every window gets the one app-wide record until media is per window (#2340)
+/// The frame, times, timecodes, keyframes and clock of `window`'s video. `None` once the
+/// window has closed. [`MediaSessionHandle`] is the active window's.
 pub fn media_session_in(window: WindowId, cx: &App) -> Option<Entity<MediaSessionEntity>> {
-    let open = cx
-        .try_global::<ShellWindows>()
-        .is_none_or(|windows| windows.next == 0 || windows.open.contains(&window));
-    let media = cx.try_global::<MediaSessionHandle>().filter(|_| open)?;
-    Some(media.0.clone())
+    let windows = cx.try_global::<ShellWindows>();
+    if let Some(media) = windows.and_then(|windows| windows.media.get(&window)) {
+        return Some(media.clone());
+    }
+    let open = windows.is_none_or(|windows| windows.next == 0 || windows.open.contains(&window));
+    let active = cx.try_global::<MediaSessionHandle>()?;
+    (open && window == active_shell_window(cx)).then(|| active.0.clone())
 }
 
 struct WindowPanels<V>(Vec<(GpuiWindowId, WeakEntity<V>)>);
@@ -148,6 +191,15 @@ pub fn panel_in<V: 'static>(window: WindowId, cx: &App) -> Option<Entity<V>> {
         .find_map(|(_, panel)| panel.upgrade())
 }
 
+/// The shell window `panel` was built for.
+pub fn window_of_panel<V: 'static>(panel: &Entity<V>, cx: &App) -> Option<WindowId> {
+    let panels = &cx.try_global::<WindowPanels<V>>()?.0;
+    let (built_for, _) = panels
+        .iter()
+        .find(|(_, known)| known.entity_id() == panel.entity_id())?;
+    shell_window_of(*built_for, cx)
+}
+
 /// The open shell window that takes over when `closing` closes; `closing` itself if it is the last.
 pub fn next_shell_window(closing: WindowId, cx: &App) -> WindowId {
     cx.try_global::<ShellWindows>()
@@ -173,6 +225,8 @@ fn forget_window(cx: &mut App, closed: GpuiWindowId) {
     };
     windows.open.remove(&shell);
     windows.shared_sessions.remove(&shell);
+    windows.media.remove(&shell);
+    forget_status_bar(shell, cx);
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) {
         let active = workspace.read(cx).active_window();
         if !is_shell_window_open(active, cx) {
@@ -192,6 +246,8 @@ mod tests {
 
     use super::*;
     use crate::WorkspaceEntity;
+    use crate::seams_adapters::MediaSessionChanged;
+    use crate::video_preview::{PreviewSource, VideoChange, hide_from_video, show_on_video};
 
     #[gpui::test]
     fn panels_hear_of_an_edit_and_of_another_tab_with_the_same_selection(cx: &mut TestAppContext) {
@@ -295,6 +351,45 @@ mod tests {
             assert!(!is_shell_window_open(WindowId(1), cx));
             assert_eq!(command_window(None, cx), Some(WindowId(0)));
         });
+    }
+
+    #[gpui::test]
+    fn a_preview_redraws_the_video_of_its_own_window_whichever_is_active(cx: &mut TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| {
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            let media = cx.new(|_| MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(media));
+        });
+        let redrawn: Rc<RefCell<Vec<u32>>> = Rc::default();
+        for number in [0, 1] {
+            let window = cx.add_window(|_, _| Empty);
+            let shell = window.update(cx, |_, window, cx| register_shell_window(window, cx));
+            assert_eq!(shell.expect("open"), WindowId(number));
+            let record = Rc::clone(&redrawn);
+            cx.update(|cx| {
+                let media = media_session_in(WindowId(number), cx).expect("media");
+                cx.subscribe(&media, move |_, event: &MediaSessionChanged, _| {
+                    if event.preview_changed {
+                        record.borrow_mut().push(number);
+                    }
+                })
+                .detach();
+            });
+        }
+        let session = workspace.update(cx, |workspace, cx| {
+            let document = workspace.create_new_in(WindowId(0), cx);
+            workspace.create_new_in(WindowId(1), cx);
+            workspace.activate_window(WindowId(0), cx);
+            workspace.session_entity(document).expect("session")
+        });
+
+        let unchanged: VideoChange = Rc::new(|document, _| document.clone());
+        cx.update(|cx| show_on_video(PreviewSource::Layers(WindowId(0)), &session, unchanged, cx));
+        workspace.update(cx, |w, cx| w.activate_window(WindowId(1), cx));
+        cx.update(|cx| hide_from_video(PreviewSource::Layers(WindowId(0)), cx));
+        cx.run_until_parked();
+        assert_eq!(*redrawn.borrow(), [0, 0]);
     }
 
     #[gpui::test]

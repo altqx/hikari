@@ -1,19 +1,17 @@
 use std::borrow::Cow;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight, SharedString, Stateful,
-    Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight, KeyDownEvent, SharedString,
+    Window, accesskit, div, prelude::*, px,
 };
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{ControlColours, TextField, focus_outline, tab_focused};
-use hikari_shell::qt_controls::{
-    button as qt_button, danger_button, flat_button, icon as qt_icon, icon_text_button,
-    primary_button, tinted_icon,
-};
+use hikari_shell::controls::{Button, ButtonKind, TextField, theme_icon, tinted_icon};
 use hikari_shell::{CommandRegistry, active_theme, colour_to_rgba};
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFont, UiFontStyled};
 use serde_json::Value;
 
+use super::component::{ComponentResult, progress_text};
+use super::sub_agent::scope_text;
 use super::threads::chip;
 use super::timeline::{card, link_button, money_text, token_text};
 use super::{AgentPanelView, clear};
@@ -95,7 +93,7 @@ fn card_title(icon: &str, text: SharedString, window: &Window, cx: &App) -> Div 
         .flex()
         .items_center()
         .gap(px(8.0))
-        .child(qt_icon(icon, 14.0, true, window, cx))
+        .child(theme_icon(icon, 14.0, true, window, cx))
         .child(
             div()
                 .flex_1()
@@ -149,30 +147,32 @@ impl AgentPanelView {
         ask: u64,
         answer: &'static str,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let base = if highlighted {
-            primary_button(id, label, true, cx)
+    ) -> Button {
+        let kind = if highlighted {
+            ButtonKind::Highlighted
         } else {
-            qt_button(id, label, true, cx)
+            ButtonKind::Normal
         };
-        base.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            this.controller.answer(ask, answer, "");
-            if this.replying.take().is_some() {
-                this.focus_composer(window, cx);
-            }
-            cx.notify();
-        }))
+        Button::new(id, label).kind(kind).on_click(cx.listener(
+            move |this, _: &ClickEvent, window, cx| {
+                this.controller.answer(ask, answer, "");
+                if this.replying.take().is_some() {
+                    this.focus_composer(window, cx);
+                }
+                cx.notify();
+            },
+        ))
     }
 
-    fn tell_button(&self, id: &'static str, ask: u64, cx: &mut Context<Self>) -> Stateful<Div> {
-        flat_button(id, tr_cx(cx, "agent-tell-the-agent-instead"), cx).on_click(cx.listener(
-            move |this, _: &ClickEvent, window, cx| {
+    fn tell_button(&self, id: &'static str, ask: u64, cx: &mut Context<Self>) -> Button {
+        Button::new(id, tr_cx(cx, "agent-tell-the-agent-instead"))
+            .flat()
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.replying = Some(ask);
                 clear(&this.reply, window, cx);
                 this.reply.update(cx, |reply, cx| reply.focus(window, cx));
                 cx.notify();
-            },
-        ))
+            }))
     }
 
     fn reply_row(
@@ -194,11 +194,11 @@ impl AgentPanelView {
                 ),
             )
             .child(
-                qt_button(("agentReplySend", ask as usize), action_label, true, cx).on_click(
-                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                Button::new(("agentReplySend", ask as usize), action_label).on_click(cx.listener(
+                    move |this, _: &ClickEvent, window, cx| {
                         this.send_reply(ask, answer, window, cx);
-                    }),
-                ),
+                    },
+                )),
             )
     }
 
@@ -410,7 +410,7 @@ impl AgentPanelView {
                             this.toggle_expanded(index, tag, cx);
                         }))
                 })
-                .child(qt_icon(icon, 14.0, true, window, cx))
+                .child(theme_icon(icon, 14.0, true, window, cx))
                 .child(
                     div()
                         .flex_1()
@@ -421,7 +421,7 @@ impl AgentPanelView {
                         .child(SharedString::from(text)),
                 )
                 .when(has_urls, |d| {
-                    d.child(qt_icon(
+                    d.child(theme_icon(
                         if open {
                             "chevron-down"
                         } else {
@@ -599,7 +599,7 @@ impl AgentPanelView {
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.toggle_expanded(index, TAG_TOOL, cx);
                     }))
-                    .child(qt_icon(icon, 14.0, true, window, cx))
+                    .child(theme_icon(icon, 14.0, true, window, cx))
                     .child(
                         div()
                             .flex_1()
@@ -613,7 +613,7 @@ impl AgentPanelView {
                             }))
                             .child(SharedString::from(tool.to_owned())),
                     )
-                    .child(qt_icon(
+                    .child(theme_icon(
                         if open {
                             "chevron-down"
                         } else {
@@ -686,7 +686,11 @@ impl AgentPanelView {
         } else {
             roles.disabled()
         };
-        let mut proposal = card(("agentProposal", index), edge, cx);
+        let mut spoken = args1(s(item, "name"));
+        spoken.set("count", rows.len() as i64);
+        let mut proposal = card(("agentProposal", index), edge, cx)
+            .role(accesskit::Role::Group)
+            .aria_label(tr_fmt_cx(cx, "agent-proposal-lines", &spoken));
         if !open && !stale {
             let key = match status {
                 "retried" => "agent-sent-back-to-the-agent",
@@ -795,21 +799,10 @@ impl AgentPanelView {
                     cx,
                 )
                 .when(self.newest_open_proposal() == Some(index), |apply| {
-                    apply.relative().track_focus(&self.proposal_focus).when(
-                        tab_focused(&self.proposal_focus, window, cx),
-                        |apply| {
-                            let colours = ControlColours::active(cx);
-                            apply.child(focus_outline(ThemeMetrics::RADIUS, 1.0, &colours))
-                        },
-                    )
+                    apply.track_focus(&self.proposal_focus)
                 })
             } else {
-                qt_button(
-                    ("agentProposalApply", index),
-                    tr_cx(cx, "agent-apply"),
-                    false,
-                    cx,
-                )
+                Button::new(("agentProposalApply", index), tr_cx(cx, "agent-apply")).disabled(true)
             });
             if stale {
                 buttons = buttons.child(self.answer_button(
@@ -1184,7 +1177,7 @@ impl AgentPanelView {
                         .flex()
                         .items_start()
                         .gap(px(6.0))
-                        .child(qt_icon(
+                        .child(theme_icon(
                             if installed {
                                 "karaoke-check"
                             } else {
@@ -1255,7 +1248,7 @@ impl AgentPanelView {
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .child(qt_icon(
+                .child(theme_icon(
                     if running { "run-busy" } else { "run-script" },
                     14.0,
                     true,
@@ -1275,11 +1268,9 @@ impl AgentPanelView {
                 )
                 .when(running, |d| {
                     d.child(
-                        qt_button(
+                        Button::new(
                             ("agentScriptForceStop", index),
                             tr_cx(cx, "agent-force-stop"),
-                            true,
-                            cx,
                         )
                         .on_click(cx.listener(
                             |this, _: &ClickEvent, _, _| {
@@ -1382,7 +1373,7 @@ impl AgentPanelView {
                         .flex()
                         .items_center()
                         .gap(px(6.0))
-                        .child(qt_icon(
+                        .child(theme_icon(
                             if installed {
                                 "plugin-installed"
                             } else {
@@ -1487,7 +1478,7 @@ impl AgentPanelView {
                     .flex()
                     .items_start()
                     .gap(px(6.0))
-                    .child(qt_icon(icon, 14.0, true, window, cx))
+                    .child(theme_icon(icon, 14.0, true, window, cx))
                     .child(wrap_label(
                         text,
                         if danger {
@@ -1518,7 +1509,7 @@ impl AgentPanelView {
                     .flex()
                     .items_start()
                     .gap(px(6.0))
-                    .child(qt_icon("notice-info", 14.0, true, window, cx))
+                    .child(theme_icon("notice-info", 14.0, true, window, cx))
                     .child(wrap_label(
                         permission.as_str().unwrap_or("").to_owned(),
                         roles.text(),
@@ -1597,12 +1588,12 @@ impl AgentPanelView {
                     },
                 );
                 buttons = buttons.child(
-                    danger_button(("agentInstallRisky", index), label, cx).on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| {
+                    Button::new(("agentInstallRisky", index), label)
+                        .danger()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.controller.answer(ask, "allowOnce", "");
                             cx.notify();
-                        },
-                    )),
+                        })),
                 );
             } else {
                 buttons = buttons.child(self.answer_button(
@@ -1689,7 +1680,7 @@ impl AgentPanelView {
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                         this.toggle_expanded(index, TAG_COMPACTION, cx);
                                     }))
-                                    .child(qt_icon(
+                                    .child(theme_icon(
                                         if open {
                                             "chevron-down"
                                         } else {
@@ -1786,6 +1777,9 @@ impl AgentPanelView {
             "nothingToCompact" => tr_cx(cx, "agent-there-s-nothing-to-compact"),
             "searchUsedUp" => tr_fmt_cx(cx, "agent-has-no-searches-left", &args1(service.clone())),
             "searchKey" => tr_fmt_cx(cx, "agent-refused-hikarisub-s-key", &args1(service.clone())),
+            _ if self.download.result == ComponentResult::Ready => {
+                tr_cx(cx, "agent-ai-component-is-ready")
+            }
             _ => tr_cx(cx, "agent-ai-component-isn-t-ready"),
         };
         let detail = s(item, "detail");
@@ -1799,7 +1793,15 @@ impl AgentPanelView {
             "compactFailed" => {
                 tr_fmt_cx(cx, "agent-the-summary-request-failed-twice", &args1(detail))
             }
-            "noSidecar" => tr_cx(cx, "agent-agents-need-the-ai-component"),
+            "noSidecar" if self.download.active => progress_text(self.controller.features(), cx),
+            "noSidecar" => tr_cx(
+                cx,
+                match self.download.result {
+                    ComponentResult::Ready => "agent-the-ai-component-is-ready",
+                    ComponentResult::Failed => "agent-the-ai-component-didn-t",
+                    ComponentResult::None => "agent-agents-need-the-ai-component",
+                },
+            ),
             "notOffered" if detail == "project" => tr_cx(cx, "agent-not-offered-its-command-is"),
             "notOffered" if detail == "channel" => tr_cx(cx, "agent-not-offered-hikarisub-can-t"),
             "notOffered" => tr_cx(cx, "agent-not-offered-this-system-can"),
@@ -1824,12 +1826,11 @@ impl AgentPanelView {
             if kind == "cap" && !is_child {
                 let raised = money_text(cap.max(cost) + self.controller.thread_cap());
                 buttons = buttons.child(
-                    primary_button(
+                    Button::new(
                         ("agentRaiseCap", index),
                         tr_fmt_cx(cx, "agent-raise-to-and-continue", &args1(raised)),
-                        true,
-                        cx,
                     )
+                    .kind(ButtonKind::Highlighted)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.controller.raise_cap();
                         let text = tr_cx(cx, "agent-continue");
@@ -1840,40 +1841,28 @@ impl AgentPanelView {
             }
             if matches!(kind, "lost" | "failed") && !is_child {
                 buttons = buttons.child(
-                    primary_button(
-                        ("agentRetry", index),
-                        tr_cx(cx, "agent-retry-the-turn"),
-                        true,
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.controller.retry();
-                        cx.notify();
-                    })),
+                    Button::new(("agentRetry", index), tr_cx(cx, "agent-retry-the-turn"))
+                        .kind(ButtonKind::Highlighted)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.controller.retry();
+                            cx.notify();
+                        })),
                 );
             }
             if kind == "compactFailed" {
                 buttons = buttons
                     .child(
-                        primary_button(
-                            ("agentRetryCompact", index),
-                            tr_cx(cx, "agent-retry"),
-                            true,
-                            cx,
-                        )
-                        .on_click(cx.listener(
-                            |this, _: &ClickEvent, _, cx| {
+                        Button::new(("agentRetryCompact", index), tr_cx(cx, "agent-retry"))
+                            .kind(ButtonKind::Highlighted)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.controller.compact("");
                                 cx.notify();
-                            },
-                        )),
+                            })),
                     )
                     .child(
-                        qt_button(
+                        Button::new(
                             ("agentSummaryThread", index),
                             tr_cx(cx, "agent-new-thread-from-summary"),
-                            true,
-                            cx,
                         )
                         .on_click(cx.listener(
                             |this, _: &ClickEvent, _, cx| {
@@ -1885,30 +1874,37 @@ impl AgentPanelView {
             }
             if kind == "lost" {
                 buttons = buttons.child(
-                    qt_button(
-                        ("agentShowLog", index),
-                        tr_cx(cx, "agent-show-the-log"),
-                        true,
-                        cx,
+                    Button::new(("agentShowLog", index), tr_cx(cx, "agent-show-the-log")).on_click(
+                        |_, window, cx| {
+                            let _ = CommandRegistry::dispatch_global(
+                                "GLOBAL_SHOW_LOG",
+                                &Value::Null,
+                                Some(window),
+                                cx,
+                            );
+                        },
+                    ),
+                );
+            }
+            if kind == "noSidecar"
+                && !self.download.active
+                && self.download.result != ComponentResult::Ready
+            {
+                buttons = buttons.child(
+                    Button::new(
+                        ("agentGetComponent", index),
+                        tr_cx(cx, "agent-get-the-ai-component"),
                     )
-                    .on_click(|_, window, cx| {
-                        let _ = CommandRegistry::dispatch_global(
-                            "GLOBAL_SHOW_LOG",
-                            &Value::Null,
-                            Some(window),
-                            cx,
-                        );
-                    }),
+                    .kind(ButtonKind::Highlighted)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.get_component(cx))),
                 );
             }
             if matches!(kind, "dailyCap" | "noModel" | "noSidecar" | "notOffered") || search_failed
             {
                 buttons = buttons.child(
-                    qt_button(
+                    Button::new(
                         ("agentOpenAiSettings", index),
                         tr_cx(cx, "agent-open-settings-ai"),
-                        true,
-                        cx,
                     )
                     .on_click(cx.listener(
                         |this, _: &ClickEvent, window, cx| {
@@ -1966,20 +1962,12 @@ impl AgentPanelView {
                 ))
                 .when(running > 0, |d| {
                     d.child(
-                        icon_text_button(
-                            ("agentStopChildren", index),
-                            "media-stop",
-                            tr_cx(cx, "agent-stop-all"),
-                            false,
-                            window,
-                            cx,
-                        )
-                        .on_click(cx.listener(
-                            |this, _: &ClickEvent, _, cx| {
+                        Button::new(("agentStopChildren", index), tr_cx(cx, "agent-stop-all"))
+                            .icon("media-stop")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.controller.stop_children();
                                 cx.notify();
-                            },
-                        )),
+                            })),
                     )
                 }),
         );
@@ -1995,14 +1983,15 @@ impl AgentPanelView {
             };
             let (state, tint) = self.task_state(kid, cx);
             let document = s(kid, "document");
-            let lines = arr(kid, "lines").len();
-            let scope = if lines > 0 {
-                let mut args = args1(document);
-                args.set("count", lines as i64);
-                tr_fmt_cx(cx, "agent-line-s", &args).to_string()
-            } else {
-                document.to_owned()
-            };
+            let scope = scope_text(document, arr(kid, "lines").len(), cx).to_string();
+            let title = SharedString::from(s(kid, "title").to_owned());
+            let spoken = tr_fmt_cx(
+                cx,
+                "agent-sub-agent-f0d97283",
+                &args2(title.to_string(), state.to_string()),
+            );
+            let opened = id.clone();
+            let focus = colour_to_rgba(roles.focus());
             let rest = [s(kid, "target").to_owned(), scope]
                 .into_iter()
                 .filter(|t| !t.is_empty())
@@ -2010,6 +1999,20 @@ impl AgentPanelView {
                 .join(" · ");
             tasks = tasks.child(
                 div()
+                    .id(ElementId::NamedInteger(
+                        format!("agentTask_{index}").into(),
+                        n as u64,
+                    ))
+                    .role(accesskit::Role::Group)
+                    .aria_label(spoken)
+                    .tab_index(0)
+                    .focus_visible(move |s| s.border_color(focus))
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "enter" {
+                            this.show_thread(&opened, window, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
                     .w_full()
                     .px(px(6.0))
                     .py(px(4.0))
@@ -2036,7 +2039,7 @@ impl AgentPanelView {
                                     .text_ellipsis()
                                     .whitespace_nowrap()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(SharedString::from(s(kid, "title").to_owned())),
+                                    .child(title),
                             )
                             .child(
                                 div()
@@ -2044,33 +2047,30 @@ impl AgentPanelView {
                                     .child(SharedString::from(cost)),
                             )
                             .child(
-                                qt_button(
+                                Button::new(
                                     ElementId::NamedInteger(
                                         format!("agentOpenTask_{index}").into(),
                                         n as u64,
                                     ),
                                     tr_cx(cx, "agent-open"),
-                                    true,
-                                    cx,
                                 )
+                                .no_focus()
                                 .on_click(cx.listener(
-                                    move |this, _: &ClickEvent, _, cx| {
-                                        this.controller.open(&id);
-                                        cx.notify();
+                                    move |this, _: &ClickEvent, window, cx| {
+                                        this.show_thread(&id, window, cx);
                                     },
                                 )),
                             )
                             .when(live, |d| {
                                 d.child(
-                                    qt_button(
+                                    Button::new(
                                         ElementId::NamedInteger(
                                             format!("agentStopTask_{index}").into(),
                                             n as u64,
                                         ),
                                         tr_cx(cx, "agent-stop"),
-                                        true,
-                                        cx,
                                     )
+                                    .no_focus()
                                     .on_click(cx.listener(
                                         move |this, _: &ClickEvent, _, cx| {
                                             this.controller.stop_child(&stop_id);

@@ -17,13 +17,22 @@ const TEXT: f32 = 11.0;
 pub struct TierChip {
     id: ElementId,
     i18n: Entity<I18nEntity>,
-    tier: Tier,
+    tier: Option<Tier>,
     disabled: bool,
     on_accent: bool,
 }
 
 impl TierChip {
     pub fn new(id: impl Into<ElementId>, i18n: &Entity<I18nEntity>, tier: Tier) -> Self {
+        Self::of(id, i18n, Some(tier))
+    }
+
+    /// Names what comes with HikariSub, such as a built-in skill.
+    pub fn built_in(id: impl Into<ElementId>, i18n: &Entity<I18nEntity>) -> Self {
+        Self::of(id, i18n, None)
+    }
+
+    fn of(id: impl Into<ElementId>, i18n: &Entity<I18nEntity>, tier: Option<Tier>) -> Self {
         Self {
             id: id.into(),
             i18n: i18n.clone(),
@@ -49,11 +58,12 @@ impl RenderOnce for TierChip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
         let (role, key) = match self.tier {
-            Tier::Project => ("project", "main-window-project"),
-            Tier::Mine => ("mine", "main-window-yours"),
+            Some(Tier::Project) => ("project", "main-window-project"),
+            Some(Tier::Mine) => ("mine", "main-window-yours"),
+            None => ("builtin-script", "options-built-in-5ab392f7"),
         };
         let text = self.i18n.read(cx).get(key).into_owned();
-        let project = self.tier == Tier::Project;
+        let project = self.tier == Some(Tier::Project);
         let (border, ink, icon_ink, icon_accent) = if self.disabled {
             (c.disabled, c.disabled, c.disabled, c.disabled)
         } else if self.on_accent {

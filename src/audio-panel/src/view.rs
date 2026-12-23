@@ -8,17 +8,18 @@ use gpui::{
     App, Bounds, ClickEvent, Context, CursorStyle, Div, Entity, EntityId, EventEmitter,
     FocusHandle, Focusable, Global, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Render, RenderImage, ScrollEvent, SharedString, Stateful,
-    Subscription, WeakEntity, Window, canvas, div, prelude::*, px,
+    Subscription, WeakEntity, Window, accesskit, canvas, div, prelude::*, px,
 };
 use hikari_audio_core::{
     AudioAdjacent, AudioCommitRequest, AudioDisplayOptions, AudioKaraoke, AudioKaraokeMarks,
     AudioLineSpan, AudioLiveSettings, AudioMarks, AudioTiming, AudioTimingOptions,
     AudioTimingSelection, AudioVideoFrame, AudioView, DisplayAudio, KaraokeCharClass, KaraokeLine,
-    KaraokeMousePort, KaraokeTap, PlayMode, PlayRange, STOP_AFTER_END_SAMPLES, SpectrumCurve,
-    TimingKeysEverywhere, WaveformColumns, audio_cursor, audio_scale_from_slider, audio_scene,
-    commit_audio_times, follow_cursor, karaoke_overlay, karaoke_syllables_played, legacy_add_lead,
-    legacy_inactive_lines, legacy_karaoke_zoom, legacy_key_from_position, legacy_play_range,
-    legacy_play_request, legacy_waveform, line_selection_with_duration, touches_audio_setting,
+    KaraokeMousePort, KaraokeTap, PlayMode, PlayRange, SPECTRUM_DOUBLE_LENGTH,
+    STOP_AFTER_END_SAMPLES, SpectrumCurve, TimingKeysEverywhere, WaveformColumns, audio_cursor,
+    audio_scale_from_slider, audio_scene, commit_audio_times, follow_cursor, karaoke_overlay,
+    karaoke_syllables_played, legacy_add_lead, legacy_inactive_lines, legacy_karaoke_zoom,
+    legacy_key_from_position, legacy_play_range, legacy_play_request, legacy_waveform,
+    line_selection_with_duration, touches_audio_setting,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelState};
 use hikari_document::{DocumentId, DocumentSession, Line, LineId, Selection, SessionDiff};
@@ -28,10 +29,11 @@ use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::line_advance::note_line_advanced;
 use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuEvent, ContextMenuSpec, EmptyStateView, HotkeyWindow,
-    I18nEntity, I18nHandle, KeymapChanged, KeymapHandle, LocaleChanged, MenuItem, SettingsChanged,
-    SettingsEntity, SettingsHandle, SharedSessionHandle, ShownLines, WorkspaceHandle, active_theme,
-    colour_to_rgba, context_menu_for, open_button_shortcut_gesture, panel_in, show_context_menu,
-    shown_keys, shown_lines,
+    I18nEntity, I18nHandle, KeymapChanged, KeymapHandle, LocaleChanged, MenuItem, PlayingWindow,
+    SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, ShownLines,
+    WorkspaceHandle, active_shell_window, active_theme, colour_to_rgba, context_menu_for,
+    is_playback_taken, open_button_shortcut_gesture, panel_in, shared_session, show_context_menu,
+    shown_keys, shown_lines, shown_session, take_playback, window_of_panel, window_or_app_value,
 };
 use hikari_theme::ThemeRole;
 
@@ -44,17 +46,24 @@ use crate::spectrum_tiles::{
     MAX_CACHED_TILES, SPECTRUM_TILE_WIDTH, SpectrumTileCache, SpectrumTileKey,
 };
 
+mod back_to_line;
+mod button_row;
 mod level_menus;
 mod mouse;
 mod onsets;
+mod panel_menus;
+mod slider_column;
 mod tap;
 mod tap_calibration;
 mod tap_menu;
 
 pub use level_menus::output_devices_changed;
 
+use button_row::{PLAY_AROUNDS, RowFold};
+
 const TIMELINE_HEIGHT: i32 = 22;
 const SCROLLBAR_THICKNESS: i32 = 12;
+const SPECTRUM_READ_AHEAD: i64 = SPECTRUM_DOUBLE_LENGTH as i64;
 const CHROME_HEIGHT: f32 = buttons::ROW_HEIGHT + 2.0 + SCROLL_TRACK_HEIGHT + 4.0;
 const SCROLL_TRACK_HEIGHT: f32 = 6.0;
 const SCROLL_HOTKEY_STEP: i64 = 50;
@@ -90,8 +99,18 @@ pub(crate) fn other_panels_pass(
         && (!typing || m.control || m.alt || m.platform)
 }
 
+/// Audio that is still being opened.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AudioLoading {
+    /// How much of the file is indexed, in percent.
+    Indexing(i64),
+    /// How much of the sound is read, from 0 to 1.
+    Reading(f32),
+}
+
 #[derive(Clone)]
 pub struct AudioPanelShared {
+    pub loading: Arc<Mutex<Option<AudioLoading>>>,
     pub clock: Arc<Mutex<PlaybackClock>>,
     pub timeline: Arc<Mutex<MediaTimeline>>,
     pub session: Option<Arc<Mutex<DocumentSession>>>,
@@ -109,6 +128,7 @@ pub struct ShownVideo {
 impl Default for AudioPanelShared {
     fn default() -> Self {
         Self {
+            loading: Arc::default(),
             clock: Arc::new(Mutex::new(PlaybackClock::default())),
             timeline: Arc::new(Mutex::new(MediaTimeline::default())),
             session: None,
@@ -123,46 +143,15 @@ enum AudioMenu {
     Commit,
     Karaoke,
     Tap,
+    More,
     Zoom,
     Output,
+    Customise,
 }
 
 const CMD_AUTO_COMMIT: &str = "audio.auto_commit";
 const CMD_NEXT_LINE_ON_COMMIT: &str = "audio.next_line_on_commit";
 
-const PLAY_AROUNDS: [(&str, &str, &str); 7] = [
-    (
-        "AUDIO_PLAY_500MS_BEFORE",
-        "play-before-start",
-        "audio-play-500-ms-before-the",
-    ),
-    (
-        "AUDIO_PLAY_500MS_FIRST",
-        "play-after-start",
-        "audio-play-the-first-500-ms",
-    ),
-    (
-        "AUDIO_PLAY_500MS_LAST",
-        "play-before-end",
-        "audio-play-the-last-500-ms",
-    ),
-    (
-        "AUDIO_PLAY_500MS_AFTER",
-        "play-after-end",
-        "audio-play-500-ms-after-the",
-    ),
-    ("AUDIO_PLAY_TO_END", "play-to-end", "audio-play-to-the-end"),
-    (
-        "AUDIO_PLAY_BEFORE_MARK",
-        "play-before-mark",
-        "audio-play-before-the-mark",
-    ),
-    (
-        "AUDIO_PLAY_AFTER_MARK",
-        "play-after-mark",
-        "audio-play-after-the-mark",
-    ),
-];
 const PLAY_AROUND_MARKS_FROM: usize = 5;
 
 /// The app's sound output. Every call returns at once; the device is opened off the UI thread.
@@ -227,22 +216,14 @@ const MIN_WAVEFORM_HEIGHT: f32 = 64.0;
 const SCROLLBAR_HEIGHT: f32 = 6.0;
 const SCROLLBAR_GAP: f32 = 4.0;
 
-/// qt-final's folded button row: transport with the play-around split, the tail, and More.
-fn folded_row_width(zoom_button_width: f32) -> f32 {
-    let b = buttons::BUTTON_SIZE;
-    let split = b + buttons::CHEVRON_WIDTH;
-    let gap = buttons::GROUP_GAP;
-    let spacing = buttons::ROW_SPACING;
-    let transport = [b, b, b, b, b, gap, split, gap, b, b, split];
-    let transport_width = transport.iter().sum::<f32>() + (transport.len() - 1) as f32 * spacing;
-    let tail_width = gap + zoom_button_width + 2.0 * b + 3.0 * spacing;
-    transport_width + tail_width + b + 3.0 * spacing
-}
-
+/// The active window's Audio panel, or the last used one when that was built for no window.
 pub fn active_audio_panel(cx: &App) -> Option<Entity<AudioPanelView>> {
-    cx.try_global::<ActiveAudioPanel>()
-        .and_then(|slot| slot.0.as_ref())
-        .and_then(WeakEntity::upgrade)
+    audio_panel_in(active_shell_window(cx), cx).or_else(|| {
+        cx.try_global::<ActiveAudioPanel>()
+            .and_then(|slot| slot.0.as_ref())
+            .and_then(WeakEntity::upgrade)
+            .filter(|panel| window_of_panel(panel, cx).is_none())
+    })
 }
 
 /// The Audio panel of the shell window `window`, shown or not.
@@ -269,6 +250,7 @@ fn clear_active_audio_panel(entity_id: EntityId, cx: &mut App) {
 }
 
 pub struct AudioPanelView {
+    shell: WindowId,
     shared: AudioPanelShared,
     i18n: Entity<I18nEntity>,
     focus_handle: FocusHandle,
@@ -305,6 +287,9 @@ pub struct AudioPanelView {
     tap_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     zoom_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     output_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    more_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    customise_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    row_fold: RowFold,
     menu_window: Option<gpui::AnyWindowHandle>,
     speaker_wheel_rest: f32,
     zoom_wheel_rest: f32,
@@ -324,6 +309,7 @@ pub struct AudioPanelView {
     scroll_drag: Option<f32>,
     _i18n_sub: Subscription,
     _release_sub: Subscription,
+    _playing_sub: Subscription,
     _settings_sub: Option<Subscription>,
     _session_sub: Option<Subscription>,
     _keymap_sub: Option<Subscription>,
@@ -378,14 +364,21 @@ impl AudioPanelView {
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
             .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
-        Self::with_i18n(shared, i18n, cx)
+        Self::in_window(WindowId(0), shared, i18n, cx)
     }
 
-    pub fn with_i18n(
+    /// A panel for the shell window `shell`, whichever window is active.
+    pub fn in_window(
+        shell: WindowId,
         shared: AudioPanelShared,
         i18n: Entity<I18nEntity>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let _playing_sub = cx.observe_global::<PlayingWindow>(|this, cx| {
+            if is_playback_taken(this.shell, cx) {
+                this.give_up_playback(cx);
+            }
+        });
         let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| {
             cx.notify();
         });
@@ -402,6 +395,7 @@ impl AudioPanelView {
             clear_active_audio_panel(entity_id, cx);
         });
         let mut panel = Self {
+            shell,
             shared,
             i18n,
             focus_handle: cx.focus_handle(),
@@ -438,6 +432,9 @@ impl AudioPanelView {
             tap_face_bounds: Rc::default(),
             zoom_face_bounds: Rc::default(),
             output_face_bounds: Rc::default(),
+            more_face_bounds: Rc::default(),
+            customise_face_bounds: Rc::default(),
+            row_fold: RowFold::default(),
             menu_window: None,
             speaker_wheel_rest: 0.0,
             zoom_wheel_rest: 0.0,
@@ -457,6 +454,7 @@ impl AudioPanelView {
             scroll_drag: None,
             _i18n_sub,
             _release_sub,
+            _playing_sub,
             _settings_sub: None,
             _session_sub: None,
             _keymap_sub: None,
@@ -469,9 +467,8 @@ impl AudioPanelView {
             hidden_lines: HashSet::new(),
             hidden_lines_stale: true,
         };
-        panel._session_sub = cx
-            .try_global::<SharedSessionHandle>()
-            .map(|h| h.0.clone())
+        panel._session_sub = shared_session(shell, cx)
+            .or_else(|| cx.try_global::<SharedSessionHandle>().map(|h| h.0.clone()))
             .map(|shared| {
                 cx.subscribe(&shared, |this, _, diff: &SessionDiff, cx| {
                     if diff.document || diff.selection {
@@ -577,8 +574,8 @@ impl AudioPanelView {
             && let Ok(mut clock) = self.shared.clock.lock()
         {
             clock.set_rate(self.audio_settings.playback_rate(), Instant::now());
-            if let Some(player) = cx.try_global::<AudioPanelPlayer>() {
-                player.0.set_speed(self.audio_settings.playback_rate());
+            if let Some(player) = self.player(cx) {
+                player.set_speed(self.audio_settings.playback_rate());
             }
         }
         if initial
@@ -644,10 +641,7 @@ impl AudioPanelView {
         if !self.audio_settings.sync_video {
             return;
         }
-        if let Some(video) = cx
-            .try_global::<AudioPanelVideoHandle>()
-            .map(|h| h.0.clone())
-        {
+        if let Some(video) = self.video(cx) {
             cx.defer(move |cx| video.follow_ms(ms as i32, cx));
         }
     }
@@ -662,6 +656,12 @@ impl AudioPanelView {
             self.shown_video = shown;
             cx.notify();
         }
+    }
+
+    /// All of the open audio is read now.
+    pub fn audio_loaded(&mut self, cx: &mut Context<Self>) {
+        self.find_onsets(cx);
+        cx.notify();
     }
 
     pub fn set_audio(&mut self, audio: Option<Arc<DisplayAudio>>, cx: &mut Context<Self>) {
@@ -845,12 +845,17 @@ impl AudioPanelView {
         &mut self.karaoke
     }
 
+    /// The mark set on the waveform, if there is one.
+    pub fn mark_ms(&self) -> Option<i32> {
+        self.timing.has_mark().then(|| self.timing.mark_ms())
+    }
+
     pub fn view_state(&self) -> &AudioView {
         &self.view
     }
 
     pub fn play_mode(&mut self, mode: PlayMode, cx: &mut Context<Self>) -> bool {
-        let mark = self.timing.has_mark().then(|| self.timing.mark_ms());
+        let mark = self.mark_ms();
         let (start, end) = match mode {
             PlayMode::Line | PlayMode::BeforeMark | PlayMode::AfterMark => {
                 (self.selection_start_ms, self.selection_end_ms)
@@ -931,19 +936,16 @@ impl AudioPanelView {
         if self.output_play.is_none() || self.plays_to_end || self.view.sample_rate() <= 0 {
             return;
         }
-        let Some(player) = cx.try_global::<AudioPanelPlayer>() else {
+        let Some(player) = self.player(cx) else {
             return;
         };
-        player.0.set_end(end_sample);
+        player.set_end(end_sample);
         let end_ms = end_sample * 1000 / i64::from(self.view.sample_rate());
         self.output_end_ms = Some(end_ms);
     }
 
     fn pause_video(&self, cx: &mut Context<Self>) -> bool {
-        let Some(video) = cx
-            .try_global::<AudioPanelVideoHandle>()
-            .map(|h| h.0.clone())
-        else {
+        let Some(video) = self.video(cx) else {
             return false;
         };
         let playing = video.is_playing(cx);
@@ -975,12 +977,29 @@ impl AudioPanelView {
         }
     }
 
+    fn player(&self, cx: &App) -> Option<Arc<dyn AudioOutputControl>> {
+        window_or_app_value::<AudioPanelPlayer>(self.shell, cx).map(|player| Arc::clone(&player.0))
+    }
+
+    fn video(&self, cx: &App) -> Option<Rc<dyn AudioPanelVideo>> {
+        window_or_app_value::<AudioPanelVideoHandle>(self.shell, cx).map(|video| video.0.clone())
+    }
+
+    fn give_up_playback(&mut self, cx: &mut Context<Self>) {
+        if self.is_clock_playing() || self.output_play.is_some() {
+            self.stop_playback(cx);
+        }
+        if self.tap.calibration_play.is_some() {
+            self.stop_calibration(cx);
+        }
+    }
+
     pub fn stop_playback(&mut self, cx: &mut Context<Self>) {
         if let Some(play) = self.output_play.take()
-            && let Some(player) = cx.try_global::<AudioPanelPlayer>()
-            && player.0.current_play() == Some(play)
+            && let Some(player) = self.player(cx)
+            && player.current_play() == Some(play)
         {
-            player.0.stop();
+            player.stop();
         }
         let now = Instant::now();
         if let Ok(mut clock) = self.shared.clock.lock() {
@@ -989,33 +1008,9 @@ impl AudioPanelView {
         cx.notify();
     }
 
-    fn min_body_reporter(
-        &self,
-        cx: &App,
-    ) -> impl Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + 'static {
-        let reported = Rc::clone(&self.reported_min_body_width);
-        let sink = cx.try_global::<AudioMinBodySink>().cloned();
-        move |tail, window, cx| {
-            let (Some(sink), Some(zoom)) = (sink.clone(), tail.first()) else {
-                return;
-            };
-            let width = folded_row_width(f32::from(zoom.size.width));
-            if (width - reported.get()).abs() < 0.5 {
-                return;
-            }
-            reported.set(width);
-            let height =
-                MIN_WAVEFORM_HEIGHT + SCROLLBAR_HEIGHT + SCROLLBAR_GAP + buttons::ROW_HEIGHT;
-            let body = gpui::size(px(width), px(height));
-            window.defer(cx, move |window, cx| (sink.0)(body, window, cx));
-        }
-    }
-
-    fn play_through_output(&mut self, range: PlayRange, cx: &App) {
-        let Some(player) = cx
-            .try_global::<AudioPanelPlayer>()
-            .map(|p| Arc::clone(&p.0))
-        else {
+    fn play_through_output(&mut self, range: PlayRange, cx: &mut Context<Self>) {
+        take_playback(self.shell, cx);
+        let Some(player) = self.player(cx) else {
             return;
         };
         let speed = self.shared.clock.lock().map_or(1.0, |clock| clock.rate());
@@ -1035,7 +1030,7 @@ impl AudioPanelView {
         let Some(play) = self.output_play else {
             return;
         };
-        let Some(player) = cx.try_global::<AudioPanelPlayer>() else {
+        let Some(player) = self.player(cx) else {
             return;
         };
         let now = Instant::now();
@@ -1047,14 +1042,14 @@ impl AudioPanelView {
             .last_play_range
             .map(|range| range.start * 1000 / rate)
             .filter(|start| (clock.anchor_ms() - start).abs() <= 1);
-        let heard_ms = player.0.position_ms().or(waiting_at);
+        let heard_ms = player.position_ms().or(waiting_at);
         let past_end = heard_ms
             .zip(self.output_end_ms)
             .is_some_and(|(heard, end)| heard > end + STOP_AFTER_END_SAMPLES * 1000 / rate);
         if past_end {
-            player.0.stop();
+            player.stop();
         }
-        if past_end || player.0.current_play() != Some(play) {
+        if past_end || player.current_play() != Some(play) {
             self.output_play = None;
             clock.pause(now);
             if let Some(end_ms) = self.output_end_ms.take() {
@@ -1288,9 +1283,8 @@ impl AudioPanelView {
                 .lock()
                 .is_ok_and(|session| session.selection().selected.len() > 1);
         }
-        cx.try_global::<WorkspaceHandle>()
-            .and_then(|workspace| workspace.0.read(cx).active_session(cx))
-            .is_some_and(|session| session.selection().selected.len() > 1)
+        shown_session(self.shell, cx)
+            .is_some_and(|session| session.read(cx).session().selection().selected.len() > 1)
     }
 
     fn write_session<R>(
@@ -1301,15 +1295,15 @@ impl AudioPanelView {
         if let Some(session) = self.shared.session.as_ref() {
             return session.lock().ok().map(|mut session| f(&mut session));
         }
-        let entity = cx
-            .try_global::<WorkspaceHandle>()?
-            .0
-            .read(cx)
-            .active_session_entity()?;
+        let entity = shown_session(self.shell, cx)?;
         Some(entity.update(cx, |entity, cx| entity.update_session(cx, f)))
     }
 
+    // MUST KILL: the grid tells only the active window's lines
     fn refresh_hidden_lines(&mut self, cx: &App) {
+        if self.shell != active_shell_window(cx) {
+            return;
+        }
         self.hidden_lines_stale = false;
         let hidden = match shown_lines(cx) {
             None => HashSet::new(),
@@ -1333,9 +1327,7 @@ impl AudioPanelView {
         if let Some(session) = self.shared.session.as_ref() {
             return session.lock().map_or_else(|_| Vec::new(), |s| ids(&s));
         }
-        cx.try_global::<WorkspaceHandle>()
-            .and_then(|h| h.0.read(cx).active_session_entity())
-            .map_or_else(Vec::new, |entity| ids(entity.read(cx).session()))
+        shown_session(self.shell, cx).map_or_else(Vec::new, |entity| ids(entity.read(cx).session()))
     }
 
     fn refresh_live_session(&mut self, cx: &App) {
@@ -1346,10 +1338,10 @@ impl AudioPanelView {
             active_idx: -1,
             ..LiveSession::default()
         };
-        let workspace = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx));
-        live.document = workspace.and_then(|workspace| workspace.active_document());
-        let entity = workspace.and_then(|workspace| workspace.active_session_entity());
-        if let Some(entity) = entity {
+        live.document = cx
+            .try_global::<WorkspaceHandle>()
+            .and_then(|workspace| workspace.0.read(cx).active_in(self.shell));
+        if let Some(entity) = shown_session(self.shell, cx) {
             let session = entity.read(cx).session();
             live.active_id = session.selection().active;
             live.seen = live
@@ -1714,6 +1706,45 @@ impl AudioPanelView {
         }
     }
 
+    /// Covers the part of the waveform whose sound is not read yet.
+    fn render_still_loading(
+        &self,
+        audio: &DisplayAudio,
+        loading: Option<AudioLoading>,
+        spectrum_end: Option<f32>,
+        cx: &App,
+    ) -> Option<Div> {
+        let samples = i64::from(self.view.samples().max(1));
+        let first = self.view.position_sample();
+        if audio.is_decoded(first, i64::from(self.view.width()) * samples) {
+            return None;
+        }
+        let left =
+            spectrum_end.unwrap_or_else(|| ((audio.decoded() - first).max(0) / samples) as f32);
+        let percent = match loading {
+            Some(AudioLoading::Reading(progress)) => (progress * 100.0) as i32,
+            _ => 0,
+        };
+        let theme = active_theme(cx);
+        let mut cover = theme.roles.get(ThemeRole::Panel).to_gpui_rgba();
+        cover.a = 0.85;
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .left(px(left))
+                .h(px(self.view.height() as f32))
+                .flex()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .bg(cover)
+                .text_color(theme.roles.get(ThemeRole::Muted).to_gpui_rgba())
+                .child(self.tr2("audio-loading-audio", &percent.to_string(), "", cx)),
+        )
+    }
+
     fn prepare_visible_spectrum_tiles(
         &mut self,
         audio: &DisplayAudio,
@@ -1740,6 +1771,9 @@ impl AudioPanelView {
                 samples_per_px: spp,
                 tile_index: ti,
             };
+            if !audio.is_decoded(ti * tile_span, tile_span + SPECTRUM_READ_AHEAD) {
+                break;
+            }
             if let Some(img) = self.spectrum_tiles.get_or_render(key, audio, window) {
                 let tile_start = ti * tile_span;
                 let rel_x = ((tile_start - start_sample) as f64 / f64::from(spp)) as f32;
@@ -1897,6 +1931,9 @@ impl Render for AudioPanelView {
             self.refresh_hidden_lines(cx);
         }
         let (spans, active_idx) = self.session_line_spans();
+        let out_of_view = self
+            .line_out_of_view(active_idx, spans.len())
+            .filter(|_| !playing && video_ms.is_none());
         let inactive =
             legacy_inactive_lines(self.display_options.inactive_lines, &spans, active_idx);
         let video_frame = self.current_video_frame();
@@ -1960,14 +1997,32 @@ impl Render for AudioPanelView {
 
         let panel_bg = theme.roles.get(ThemeRole::Panel).to_gpui_rgba();
         let has_audio = audio.is_some();
-        let no_audio_text = (!has_audio).then(|| {
-            SharedString::from(self.i18n.read(cx).get("audio-no-audio-open").into_owned())
+        let loading = self.shared.loading.lock().map_or(None, |loading| *loading);
+        let spectrum_end = self.spectrum_mode.then(|| {
+            visible_tiles
+                .last()
+                .map_or(0.0, |(left, width, _)| left + width)
+        });
+        let still_loading = audio
+            .as_deref()
+            .and_then(|audio| self.render_still_loading(audio, loading, spectrum_end, cx));
+        let no_audio_text = (!has_audio).then(|| match loading {
+            Some(AudioLoading::Indexing(percent)) => {
+                self.tr2("audio-indexing-video", &percent.to_string(), "", cx)
+            }
+            _ => self.tr("audio-no-audio-open", cx),
         });
         let mut body = div()
             .id("audio-display")
+            .when(has_audio, |body| {
+                body.role(accesskit::Role::Image)
+                    .aria_label(self.tr("audio-audio-display", cx))
+                    .aria_description(self.audio_file_name())
+            })
             .relative()
             .flex_1()
             .min_h_0()
+            .overflow_hidden()
             .w_full()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
@@ -2009,7 +2064,9 @@ impl Render for AudioPanelView {
                 )
                 .size_full(),
             )
-            .children(self.render_tap_lane(window, cx));
+            .children(still_loading)
+            .children(self.render_tap_lane(window, cx))
+            .children(out_of_view.map(|side| self.render_back_to_line(side, window, cx)));
         if let Some(empty_title) = no_audio_text {
             body = body.child(
                 div()
@@ -2020,7 +2077,7 @@ impl Render for AudioPanelView {
             );
         }
 
-        let mut root = div()
+        let root = div()
             .id("hikari-audio-panel")
             .key_context(hikari_shell::AUDIO_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
@@ -2033,16 +2090,29 @@ impl Render for AudioPanelView {
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| this.on_wheel(event, cx)))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::tap_key_up))
-            .children(self.render_tap_bar(window, cx))
-            .child(body);
-        if has_audio {
-            let ink = buttons::Ink::from_app(cx);
-            root = root
-                .child(self.render_scroll_track(&ink, cx))
-                .child(self.render_button_row(&ink, window, cx))
-                .child(self.scroll_drag_tracker(cx));
+            .children(self.render_tap_bar(window, cx));
+        if !has_audio {
+            return root.child(body);
         }
-        root
+        let ink = buttons::Ink::from_app(cx);
+        let display = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(body)
+            .child(self.render_scroll_track(&ink, cx));
+        root.child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_row()
+                .child(display)
+                .children(self.render_slider_column(&ink, window, cx)),
+        )
+        .child(self.render_button_row(cx))
+        .child(self.scroll_drag_tracker(cx))
     }
 }
 
@@ -2147,6 +2217,15 @@ impl AudioPanelView {
         .size_0()
     }
 
+    fn audio_file_name(&self) -> String {
+        let timeline = self.shared.timeline.lock().ok();
+        timeline
+            .as_ref()
+            .and_then(|timeline| timeline.audio_path()?.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
     fn tr(&self, id: &str, cx: &App) -> SharedString {
         SharedString::from(self.i18n.read(cx).get(id).into_owned())
     }
@@ -2199,14 +2278,6 @@ impl AudioPanelView {
             tip.push_str(&self.tr("audio-ctrl-click-to-set-a", cx));
         }
         SharedString::from(tip)
-    }
-
-    fn play_around_choice(&self) -> (&'static str, &'static str, &'static str) {
-        PLAY_AROUNDS
-            .iter()
-            .copied()
-            .find(|(symbol, _, _)| *symbol == self.audio_settings.play_around)
-            .unwrap_or(PLAY_AROUNDS[0])
     }
 
     fn register_commit_option_commands(&self, cx: &mut Context<Self>) {
@@ -2298,6 +2369,8 @@ impl AudioPanelView {
             AudioMenu::Tap => Rc::clone(&self.tap_face_bounds),
             AudioMenu::Zoom => Rc::clone(&self.zoom_face_bounds),
             AudioMenu::Output => Rc::clone(&self.output_face_bounds),
+            AudioMenu::More => Rc::clone(&self.more_face_bounds),
+            AudioMenu::Customise => Rc::clone(&self.customise_face_bounds),
         }
     }
 
@@ -2306,21 +2379,15 @@ impl AudioPanelView {
             AudioMenu::Zoom => self.zoom_menu_rows(cx),
             AudioMenu::Output => self.output_menu_rows(true, cx),
             AudioMenu::PlayAround => {
-                let chosen = self.play_around_choice().0;
+                let chosen = self.play_around_choice().symbol;
                 let mut items = Vec::with_capacity(PLAY_AROUNDS.len() + 1);
-                for (idx, (symbol, icon, ftl)) in PLAY_AROUNDS.into_iter().enumerate() {
+                for (idx, play) in PLAY_AROUNDS.iter().enumerate() {
                     if idx == PLAY_AROUND_MARKS_FROM {
                         items.push(MenuItem::Separator);
                     }
-                    let mut row = MenuItem::literal(symbol, self.tr(ftl, cx))
-                        .icon(icon)
-                        .enabled(true)
-                        .radio(symbol == chosen)
-                        .gesture(HotkeyWindow::Audio, false);
-                    if let Some(key) = self.audio_key_text(symbol, None, cx) {
-                        row = row.shortcut(key);
-                    }
-                    items.push(MenuItem::from(row));
+                    items.push(MenuItem::from(
+                        self.play_row(play, cx).radio(play.symbol == chosen),
+                    ));
                 }
                 items
             }
@@ -2337,45 +2404,13 @@ impl AudioPanelView {
                 vec![
                     MenuItem::from(apply),
                     MenuItem::Separator,
-                    MenuItem::from(
-                        MenuItem::literal(
-                            CMD_AUTO_COMMIT,
-                            self.tr("audio-apply-changes-automatically", cx),
-                        )
-                        .icon("auto-commit"),
-                    ),
-                    MenuItem::from(
-                        MenuItem::literal(
-                            CMD_NEXT_LINE_ON_COMMIT,
-                            self.tr("audio-go-to-the-next-line", cx),
-                        )
-                        .icon("next-after-commit"),
-                    ),
+                    self.auto_commit_row(cx),
+                    self.next_line_row(cx),
                 ]
             }
-            AudioMenu::Karaoke => {
-                let mut split = MenuItem::literal(
-                    "AUDIO_KARAOKE_SPLIT",
-                    self.tr("audio-split-syllable-at-the-cursor", cx),
-                )
-                .icon("karaoke-split")
-                .enabled(true)
-                .gesture(HotkeyWindow::Audio, false);
-                if let Some(key) = self.audio_key_text("AUDIO_KARAOKE_SPLIT", None, cx) {
-                    split = split.shortcut(key);
-                }
-                let mut kf = MenuItem::literal(
-                    "AUDIO_KARAOKE_KF",
-                    self.tr2("audio-switch-long-syllables-between-and", "\\k", "\\kf", cx),
-                )
-                .icon("karaoke")
-                .enabled(true)
-                .gesture(HotkeyWindow::Audio, false);
-                if let Some(key) = self.audio_key_text("AUDIO_KARAOKE_KF", None, cx) {
-                    kf = kf.shortcut(key);
-                }
-                vec![MenuItem::from(split), MenuItem::from(kf)]
-            }
+            AudioMenu::Karaoke => self.syllable_rows(cx),
+            AudioMenu::More => self.more_menu_rows(cx),
+            AudioMenu::Customise => self.customise_menu_rows(cx),
             AudioMenu::Tap => self.tap_menu_rows(cx),
         }
     }
@@ -2402,10 +2437,10 @@ impl AudioPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if menu == AudioMenu::Commit {
+        if matches!(menu, AudioMenu::Commit | AudioMenu::More) {
             self.register_commit_option_commands(cx);
         }
-        if menu == AudioMenu::Tap {
+        if matches!(menu, AudioMenu::Tap | AudioMenu::More) {
             self.register_tap_commands(cx);
         }
         self.ensure_context_menu_sub(window, cx);
@@ -2438,6 +2473,16 @@ impl AudioPanelView {
                     }
                     AudioMenu::Zoom | AudioMenu::Output => entity
                         .update(cx, |this, cx| this.run_level_menu_row(symbol, args, cx))
+                        .unwrap_or(false),
+                    AudioMenu::More => entity
+                        .update(cx, |this, cx| {
+                            this.run_more_menu_row(symbol, args, window, cx)
+                        })
+                        .unwrap_or(false),
+                    AudioMenu::Customise => entity
+                        .update(cx, |this, cx| {
+                            this.run_customise_menu_row(symbol, args, window, cx)
+                        })
                         .unwrap_or(false),
                     AudioMenu::Tap => entity
                         .update(cx, |this, cx| {
@@ -2526,358 +2571,5 @@ impl AudioPanelView {
                 let _ = settings.set(id, SettingValue::Bool(value), cx);
             });
         }
-    }
-
-    fn render_button_row(
-        &mut self,
-        ink: &buttons::Ink,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let karaoke = self.karaoke_mode;
-        let spectrum = self.spectrum_mode;
-        let auto_scroll = self.display_options.auto_scroll;
-        let sync_video = self.audio_settings.sync_video;
-        let speech = self.audio_settings.spectrum_curve == SpectrumCurve::Speech;
-        let play_around = self.play_around_choice();
-        let shows_play_around = self.shows_panel_control("playAround");
-
-        let mut transport = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(buttons::ROW_SPACING))
-            .child(self.action_button(
-                "audio-previous",
-                "audio-previous-line",
-                "audio-play-the-previous-line",
-                "AUDIO_PREVIOUS",
-                Some("AUDIO_PREVIOUS_ALT"),
-                ink,
-                window,
-                cx,
-            ))
-            .child(self.action_button(
-                "audio-play",
-                "audio-play",
-                "audio-play-the-current-syllable-line",
-                "AUDIO_PLAY",
-                Some("AUDIO_PLAY_ALT"),
-                ink,
-                window,
-                cx,
-            ))
-            .child(self.action_button(
-                "audio-play-line",
-                "play-line",
-                "audio-play-the-current-line",
-                "AUDIO_PLAY_LINE",
-                Some("AUDIO_PLAY_LINE_ALT"),
-                ink,
-                window,
-                cx,
-            ))
-            .child(self.action_button(
-                "audio-stop",
-                "media-stop",
-                "audio-stop-playback",
-                "AUDIO_STOP",
-                None,
-                ink,
-                window,
-                cx,
-            ))
-            .child(self.action_button(
-                "audio-next",
-                "audio-next-line",
-                "audio-play-the-next-line",
-                "AUDIO_NEXT",
-                Some("AUDIO_NEXT_ALT"),
-                ink,
-                window,
-                cx,
-            ))
-            .child(buttons::gap());
-        if shows_play_around {
-            transport = transport
-                .child(self.split_button(
-                    self.action_button(
-                        "audio-play-around",
-                        play_around.1,
-                        play_around.2,
-                        play_around.0,
-                        None,
-                        ink,
-                        window,
-                        cx,
-                    ),
-                    AudioMenu::PlayAround,
-                    "audio-play-around-arrow",
-                    self.tr("audio-play-around", cx),
-                    ink,
-                    window,
-                    cx,
-                ))
-                .child(buttons::gap());
-        }
-        let transport = transport
-            .child(self.action_button(
-                "audio-lead-in",
-                "lead-in",
-                "audio-add-lead-in-to-the",
-                "AUDIO_LEAD_IN",
-                None,
-                ink,
-                window,
-                cx,
-            ))
-            .child(self.action_button(
-                "audio-lead-out",
-                "lead-out",
-                "audio-add-lead-out-to-the",
-                "AUDIO_LEAD_OUT",
-                None,
-                ink,
-                window,
-                cx,
-            ))
-            .child(
-                self.split_button(
-                    self.action_button(
-                        "audio-commit",
-                        "commit",
-                        "audio-apply-changes",
-                        "AUDIO_COMMIT",
-                        Some("AUDIO_COMMIT_ALT"),
-                        ink,
-                        window,
-                        cx,
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .right(px(1.0))
-                            .bottom(px(1.0))
-                            .flex()
-                            .flex_row()
-                            .gap(px(1.0))
-                            .when(self.audio_settings.auto_commit, |marks| {
-                                marks.child(buttons::commit_mark("A", ink))
-                            })
-                            .when(self.audio_settings.next_line_on_commit, |marks| {
-                                marks.child(buttons::commit_mark("\u{2193}", ink))
-                            }),
-                    ),
-                    AudioMenu::Commit,
-                    "audio-commit-arrow",
-                    self.tr("audio-options-for-applying-changes", cx),
-                    ink,
-                    window,
-                    cx,
-                ),
-            );
-
-        let line_seg = buttons::segment(
-            "audio-line-mode",
-            "audio-line-mode",
-            self.tr("audio-line-timing", cx),
-            !karaoke,
-            false,
-            ink,
-            window,
-            cx,
-        )
-        .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-            this.set_karaoke_mode(false, cx);
-        }));
-        let karaoke_seg = buttons::segment(
-            "audio-karaoke",
-            "karaoke",
-            self.tr("audio-karaoke", cx),
-            karaoke,
-            true,
-            ink,
-            window,
-            cx,
-        )
-        .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-            this.set_karaoke_mode(true, cx);
-        }));
-        let wave_seg = buttons::segment(
-            "audio-waveform-mode",
-            "audio-waveform",
-            self.tr("audio-waveform", cx),
-            !spectrum,
-            false,
-            ink,
-            window,
-            cx,
-        )
-        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-            this.set_bool_setting(ids::AUDIO_SPECTRUM_ON, false, cx);
-            this.set_spectrum_mode(false, cx);
-            window.focus(&this.focus_handle, cx);
-        }));
-        let spectrum_seg = buttons::segment(
-            "audio-spectrum-mode",
-            "spectrum",
-            self.tr("audio-spectrum", cx),
-            spectrum,
-            true,
-            ink,
-            window,
-            cx,
-        )
-        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-            this.set_bool_setting(ids::AUDIO_SPECTRUM_ON, true, cx);
-            this.set_spectrum_mode(true, cx);
-            window.focus(&this.focus_handle, cx);
-        }));
-
-        let mut switches = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(buttons::ROW_SPACING))
-            .child(
-                buttons::switch_frame(ink)
-                    .child(line_seg)
-                    .child(karaoke_seg),
-            );
-        if karaoke {
-            let split_mode = self.audio_settings.karaoke_split_mode;
-            let auto_split_tip = self.tr("audio-auto-split", cx);
-            let face = buttons::button(
-                "audio-karaoke-split",
-                "karaoke-split",
-                auto_split_tip.clone(),
-                auto_split_tip,
-                split_mode,
-                ink,
-                window,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                this.set_bool_setting(ids::AUDIO_KARAOKE_SPLIT_MODE, !split_mode, cx);
-            }));
-            switches = switches.child(self.split_button(
-                face,
-                AudioMenu::Karaoke,
-                "audio-karaoke-split-arrow",
-                self.tr("audio-syllable-commands", cx),
-                ink,
-                window,
-                cx,
-            ));
-            switches = switches.child(self.render_tap_button(ink, window, cx));
-        }
-        let auto_scroll_tip = self.tr("audio-auto-scroll", cx);
-        let sync_video_tip = self.tr("audio-sync-with-video", cx);
-        let speech_tip = self.tr("audio-speech-spectrum", cx);
-        switches = switches
-            .child(
-                buttons::switch_frame(ink)
-                    .child(wave_seg)
-                    .child(spectrum_seg),
-            )
-            .child(buttons::gap())
-            .child(
-                buttons::button(
-                    "audio-auto-scroll",
-                    "auto-scroll",
-                    auto_scroll_tip.clone(),
-                    auto_scroll_tip,
-                    auto_scroll,
-                    ink,
-                    window,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.set_bool_setting(ids::AUDIO_AUTO_SCROLL, !auto_scroll, cx);
-                    window.focus(&this.focus_handle, cx);
-                })),
-            )
-            .child(
-                buttons::button(
-                    "audio-sync-video",
-                    "audio-video-sync",
-                    sync_video_tip.clone(),
-                    sync_video_tip,
-                    sync_video,
-                    ink,
-                    window,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                    this.set_bool_setting(ids::AUDIO_SYNC_VIDEO, !sync_video, cx);
-                })),
-            )
-            .child(
-                buttons::button(
-                    "audio-spectrum-nonlinear",
-                    "spectrum-nonlinear",
-                    speech_tip.clone(),
-                    speech_tip,
-                    speech,
-                    ink,
-                    window,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    let next = if speech { 0 } else { 1 };
-                    if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-                        settings.update(cx, |settings, cx| {
-                            let _ = settings.set(
-                                ids::AUDIO_SPECTRUM_CURVE,
-                                SettingValue::Int(next),
-                                cx,
-                            );
-                        });
-                    }
-                    this.audio_settings.spectrum_curve = if speech {
-                        SpectrumCurve::Linear
-                    } else {
-                        SpectrumCurve::Speech
-                    };
-                    window.focus(&this.focus_handle, cx);
-                    cx.notify();
-                })),
-            );
-
-        let customise_tip = self.tr("audio-more-options", cx);
-        let tail = div()
-            .on_children_prepainted(self.min_body_reporter(cx))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(buttons::ROW_SPACING))
-            .child(self.render_zoom_button(ink, window, cx))
-            .child(self.render_output_button(ink, window, cx))
-            .child(buttons::button(
-                "audio-customise",
-                "settings",
-                customise_tip.clone(),
-                customise_tip,
-                false,
-                ink,
-                window,
-                cx,
-            ));
-
-        div()
-            .id("audio-buttons")
-            .flex_shrink_0()
-            .w_full()
-            .h(px(buttons::ROW_HEIGHT))
-            .mb(px(2.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(buttons::ROW_SPACING))
-            .overflow_hidden()
-            .child(transport)
-            .child(div().flex_1())
-            .child(switches)
-            .child(tail)
     }
 }

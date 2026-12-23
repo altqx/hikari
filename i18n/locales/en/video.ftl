@@ -284,10 +284,6 @@ video-the-keyframes-file-could-not = The keyframes file could not be written.
 
 video-invalid-fps-value = Invalid FPS value.
 
-video-the-file-is-not-a =
-    The file is not a valid video file or is corrupted,
-    or codecs or a splitter may be missing
-
 video-no-video-open = No video open
 
 video-opening-dummy-video = Opening dummy video…
@@ -566,3 +562,9 @@ video-100 = 100 %
 
 # A zoom level in the video zoom readout's menu
 video-200 = 200 %
+
+# $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
+video-subtitle-renderer-not-installed = The subtitle renderer { $name } is not installed; libass is used.
+
+# $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
+video-subtitle-renderer-not-loaded = The subtitle renderer { $name } could not be loaded; libass is used.

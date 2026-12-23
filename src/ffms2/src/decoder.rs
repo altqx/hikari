@@ -1,17 +1,18 @@
 use crate::IndexFileOf;
 use crate::ahead::Limits;
-use crate::index_file::{first_audio_track, read_or_index};
+use crate::index_file::{first_audio_track, read_current, read_or_index};
 use crate::media::{Index, Indexer, MediaError, VideoSource, init, pixel_format};
 use crate::playing::{PlayingDecoder, hardware_devices};
 use crate::sys;
 use crate::yuv_simd::{RawVideoFrame, video_frame_to_bgra};
-use hikari_seams::{Timecodes, VideoMetadata};
+use hikari_seams::{MediaIndex, Timecodes, VideoMetadata};
 use hikari_video::frame::{
     ChromaLocation, ColorPrimaries, ColorRange, ColorSpace, ColorTransfer, CpuPlanes, FramePool,
     FrameStorage, IndexedFrame, PictureLender, PixelFormat, PlaneBuffer, VideoDecodeError,
     VideoDecoder, VideoDecoderFactory, VideoFrame, VideoOpenStage, borrow_memory,
 };
-use std::path::Path;
+use hikari_video::index_helper::IndexHelper;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -37,6 +38,7 @@ pub struct Ffms2VideoDecoder {
     pts_us: Vec<i64>,
     keyframes: Vec<i64>,
     mode: OutputMode,
+    index: Option<MediaIndex>,
     track: i32,
     raw_pts: Vec<i64>,
     lender: Option<Arc<dyn PictureLender>>,
@@ -190,6 +192,7 @@ impl Ffms2VideoDecoder {
             pts_us,
             keyframes,
             mode: OutputMode::NativePlanar,
+            index: None,
             track,
             raw_pts,
             lender: None,
@@ -373,6 +376,10 @@ impl VideoDecoder for Ffms2VideoDecoder {
         &self.timecodes
     }
 
+    fn index(&self) -> Option<&MediaIndex> {
+        self.index.as_ref()
+    }
+
     fn keyframes(&self) -> &[i64] {
         &self.keyframes
     }
@@ -470,17 +477,53 @@ impl VideoDecoder for Ffms2VideoDecoder {
 #[derive(Clone, Default)]
 pub struct Ffms2DecoderFactory {
     threads: i32,
+    media_helper: Option<PathBuf>,
     index_file: Option<IndexFileOf>,
     hardware: Arc<AtomicBool>,
 }
 
 impl Ffms2DecoderFactory {
-    pub fn new(threads: i32, index_file: Option<IndexFileOf>) -> Self {
+    /// Without `media_helper`, videos are indexed in this process.
+    pub fn new(
+        threads: i32,
+        media_helper: Option<PathBuf>,
+        index_file: Option<IndexFileOf>,
+    ) -> Self {
         Self {
             threads,
+            media_helper,
             index_file,
             hardware: Arc::default(),
         }
+    }
+
+    fn open_through_helper(
+        &self,
+        helper: &Path,
+        path: &Path,
+        progress: &mut dyn FnMut(i64, i64) -> bool,
+    ) -> Result<Ffms2VideoDecoder, VideoDecodeError> {
+        init();
+        let mut current = None;
+        let index = IndexHelper::new(helper).index(
+            path,
+            &|track| self.index_file.as_ref().map(|name| name(path, track)),
+            &mut |file| {
+                current = read_current(path, file);
+                current.is_some()
+            },
+            progress,
+        )?;
+        let path_bytes = path.as_os_str().as_encoded_bytes();
+        let read = match current {
+            Some(read) => read,
+            None => Index::read(index.file().as_os_str().as_encoded_bytes())
+                .and_then(|read| read.belongs_to(path_bytes).map(|()| read))
+                .map_err(open_err(VideoOpenStage::Indexing))?,
+        };
+        let mut decoder = Ffms2VideoDecoder::open_with_index(path_bytes, &read, self.threads)?;
+        decoder.index = Some(index);
+        Ok(decoder)
     }
 
     /// Whether videos opened from now on play through the graphics card's decoder.
@@ -499,12 +542,15 @@ impl VideoDecoderFactory for Ffms2DecoderFactory {
         path: &Path,
         progress: &mut dyn FnMut(i64, i64) -> bool,
     ) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
-        let exact = Ffms2VideoDecoder::open_indexed(
-            path,
-            self.threads,
-            self.index_file.as_ref(),
-            progress,
-        )?;
+        let exact = match &self.media_helper {
+            Some(helper) => self.open_through_helper(helper, path, progress)?,
+            None => Ffms2VideoDecoder::open_indexed(
+                path,
+                self.threads,
+                self.index_file.as_ref(),
+                progress,
+            )?,
+        };
         if !self.hardware.load(Ordering::Relaxed) {
             return Ok(Box::new(exact));
         }

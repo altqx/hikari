@@ -1,21 +1,35 @@
 #![forbid(unsafe_code)]
 
+mod appearance_page;
 mod catalogue_text;
+mod column;
 mod control_specs;
 pub mod dialog;
+mod discord_page;
 mod file_notices;
+mod landing;
+mod legacy_section;
+mod menus;
+mod open_notices;
+mod output_devices;
+mod own_rows;
+mod page_tree;
 pub mod panel;
 mod project_ai_keys;
 mod project_pages;
 mod qt_page;
+mod questions;
 mod renderers;
+mod section_views;
 pub mod shortcuts;
 pub mod shortcuts_page;
 pub mod sidebar;
 pub mod sync;
+mod typed_fields;
 
 pub use catalogue_text::catalogue_text;
-pub use dialog::{open_settings_dialog, open_settings_page};
+pub use dialog::{open_settings_dialog, open_settings_page, open_shortcut_settings};
+pub use discord_page::{DiscordPreview, DiscordSettingsHost};
 pub use panel::{
     SETTINGS_COMMAND_ID, SETTINGS_LINK_HOST, SETTINGS_PANEL_NAME, SettingsLinkTarget,
     SettingsPanelRegistration, SettingsPanelView, VisibleSettingRow, register_settings_ui,

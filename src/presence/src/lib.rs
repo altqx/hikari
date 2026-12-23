@@ -5,16 +5,12 @@ pub mod ipc;
 pub mod presence;
 
 pub use activity::{
-    ACTIVITY_ORDER, Activity, Choices, DETAILS_SETTING, PROJECT_SETTING, ProjectChoice,
-    ProjectChoiceKind, SHOW_SETTING, STATE_SETTING, Scene, activity_from_key, activity_key,
-    activity_label, compose, episode_in, link_url_valid, preset_label, shown_activity,
+    Activity, Choices, PresenceTexts, ProjectChoice, ProjectChoiceKind, Scene, WORKSPACE_PRESETS,
+    compose, link_url_valid,
 };
-pub use ipc::{
-    DiscordIpc, IpcConnection, IpcMessage, IpcTransport, LocalSocketTransport, MAX_PAYLOAD, Opcode,
-    ReadStatus, decode, default_candidates, encode,
-};
+pub use ipc::{IpcConnection, IpcTransport, LocalSocketTransport};
 pub use presence::{
-    DEFAULT_CLIENT_ID, DiscordPresence, PresenceConfig, SITE_URL, TabState, WorkspacePresenceState,
+    DiscordPresence, PresenceConfig, PresenceOptions, SITE_URL, TabState, WorkspaceState,
 };
 
 pub(crate) fn uuid_v4() -> String {

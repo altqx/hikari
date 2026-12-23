@@ -30,6 +30,8 @@ documents-reopen-as = Reopen as { $arg1 }
 
 documents-other-encoding = Other encoding…
 
+documents-not-saved-choose-the-encoding = Nothing was saved. The encoding of this file hasn’t been chosen yet, and adding your changes would damage it. Reopen the file with its encoding first. That drops the changes you made here.
+
 documents-convert-to-ass-before-saving = Convert “{ $arg1 }” to ASS before saving it?
 
 documents-convert-to-ass = Convert to ASS
@@ -60,7 +62,7 @@ documents-text-files-txt = Text files (*.txt)
 
 documents-open-subtitles = Open subtitles
 
-documents-subtitles-ass-ssa-srt-sub = Subtitles (*.ass *.ssa *.srt *.sub *.txt *.mpl)
+documents-subtitles-ass-ssa-srt-sub = Subtitles (*.hss *.ass *.ssa *.srt *.sub *.txt *.mpl)
 
 documents-word-timed-lyrics-lrc-krc = Word-timed lyrics (*.lrc *.krc *.qrc *.ttml)
 
@@ -137,6 +139,8 @@ documents-could-not-be-saved-d32f0e79 = { $arg1 } could not be saved.
 documents-could-not-open-nothing-was = Could not open { $arg1 }; nothing was changed.
 
 documents-ass-subtitles-ass = ASS subtitles (*.ass)
+
+documents-hikarisub-source-hss = HikariSub Source (*.hss)
 
 documents-reload-subtitles = Reload subtitles
 

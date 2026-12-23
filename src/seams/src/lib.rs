@@ -3,6 +3,7 @@
 pub mod clock;
 pub mod confined_start;
 pub mod editor;
+pub mod media_index;
 pub mod problems;
 pub mod sandbox;
 pub mod services;
@@ -12,14 +13,15 @@ pub mod viewport;
 pub use clock::{PlaybackClock, PlaybackRangeUs};
 pub use confined_start::{StartRefusal, passed_on_environment, start_confined, start_host};
 pub use editor::{EditorField, EditorFocusChannel, EditorFocusRequest, TextOffsetSpace};
+pub use media_index::MediaIndex;
 pub use problems::{
     ComparisonSnapshot, LineComparisonMarks, MarkColour, ProblemCounts, ProblemFix, ProblemMarker,
     ProblemMarkersSnapshot, ProblemMarkersStore, ProblemSeverity, RowMark, RowMarkKind,
     RowMarksSnapshot, RowMarksStore,
 };
 pub use sandbox::{
-    ProcessHandle, ProcessStart, Sandbox, SandboxCoverage, SandboxLauncher, SandboxProfile,
-    StartedProcess,
+    AgentPipe, PipeConnection, ProcessHandle, ProcessStart, Sandbox, SandboxCoverage,
+    SandboxLauncher, SandboxProfile, StartedProcess,
 };
 pub use services::{
     AudioPeakBuckets, AudioPeaksError, AudioPeaksPort, BlockedNodePlugin, CombineOp, CompiledRegex,

@@ -13,7 +13,8 @@ use hikari_i18n::I18n;
 use hikari_theme::{ResolvedTheme, ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
 
 use crate::adapters::{I18nEntity, LocaleChanged};
-use crate::commands::CommandRegistry;
+use crate::command_needs::Need;
+use crate::commands::{CommandRegistry, CommandVia, note_command_use};
 use crate::controls::{HkTooltip as _, icon_element};
 use crate::dynamic_menu::fill_open_submenus;
 use crate::i18n_layout::LocaleDirectionExt as _;
@@ -114,14 +115,16 @@ pub enum MenuItem {
     Heading {
         label_ftl: Cow<'static, str>,
     },
-    /// `icon` overrides the label's icon role; `enabled: Some(false)` greys the row and keeps it shut;
-    /// `checked` draws a check like a checkable row. A submenu with no rows is always disabled.
+    /// `icon` overrides the label's icon role; `enabled: Some(false)` or an unmet `needs` greys the
+    /// row and keeps it shut; `checked` draws a check like a checkable row. A submenu with no rows is
+    /// always disabled.
     Submenu {
         id: Cow<'static, str>,
         label_ftl: Cow<'static, str>,
         items: Vec<MenuItem>,
         icon: Option<SharedString>,
         enabled: Option<bool>,
+        needs: &'static [Need],
         checked: Option<bool>,
         detail: Option<SharedString>,
     },
@@ -196,6 +199,7 @@ impl MenuItem {
             items,
             icon: None,
             enabled: None,
+            needs: &[],
             checked: None,
             detail: None,
         }
@@ -225,6 +229,14 @@ impl MenuItem {
         self
     }
 
+    /// Sets what a submenu row needs before it can open; other rows are returned unchanged.
+    pub fn submenu_needs(mut self, on: &'static [Need]) -> Self {
+        if let Self::Submenu { needs, .. } = &mut self {
+            *needs = on;
+        }
+        self
+    }
+
     /// Shows a submenu row as a checkable row in state `on`; other rows are returned unchanged.
     pub fn submenu_checked(mut self, on: bool) -> Self {
         if let Self::Submenu { checked, .. } = &mut self {
@@ -249,10 +261,12 @@ pub struct LiteralMenuItem {
     pub strong: bool,
     pub danger: bool,
     pub help: Option<SharedString>,
+    pub tooltip: Option<SharedString>,
     pub description: Option<SharedString>,
     /// Shift+click captures a shortcut in this hotkey window; `true` adds Ctrl+click for the second hotkey.
     pub gesture: Option<(HotkeyWindow, bool)>,
     pub closes_menu: bool,
+    pub toggles: bool,
 }
 
 impl LiteralMenuItem {
@@ -270,14 +284,21 @@ impl LiteralMenuItem {
             strong: false,
             danger: false,
             help: None,
+            tooltip: None,
             description: None,
             gesture: None,
             closes_menu: false,
+            toggles: false,
         }
     }
 
     pub fn help(mut self, help: impl Into<SharedString>) -> Self {
         self.help = Some(help.into());
+        self
+    }
+
+    pub fn tooltip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tip.into());
         self
     }
 
@@ -309,6 +330,13 @@ impl LiteralMenuItem {
 
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = Some(checked);
+        self
+    }
+
+    /// A check row whose own click turns it on or off while the context menu stays open.
+    pub fn toggle(mut self, checked: bool) -> Self {
+        self.checked = Some(checked);
+        self.toggles = true;
         self
     }
 
@@ -459,6 +487,13 @@ impl MenuContributions {
             .entry(menu_id.to_owned())
             .or_default()
             .insert(section.to_owned(), items);
+    }
+
+    /// The rows other crates append to `menu_id`, for a menu built when it opens.
+    pub fn rows(menu_id: &str, cx: &App) -> Vec<MenuItem> {
+        cx.try_global::<Self>()
+            .map(|contributions| contributions.items(menu_id))
+            .unwrap_or_default()
     }
 
     pub fn items(&self, menu_id: &str) -> Vec<MenuItem> {
@@ -988,6 +1023,7 @@ impl MenuBarHost {
     ) {
         self.dismiss(cx);
         cx.emit(MenuBarEvent::CommandTriggered(command_id.clone()));
+        note_command_use(&command_id, CommandVia::Pointer, cx);
         let _ = CommandRegistry::dispatch_global(&command_id, &args, Some(window), cx);
     }
 
@@ -1014,6 +1050,7 @@ impl MenuBarHost {
             }
             RowAction::Run { keep_open: true } => {
                 cx.emit(MenuBarEvent::CommandTriggered(command_id.clone()));
+                note_command_use(&command_id, CommandVia::Pointer, cx);
                 let _ = CommandRegistry::dispatch_global(
                     &command_id,
                     &literal_args(&item),
@@ -1413,6 +1450,9 @@ impl Render for MenuBarHost {
                 ),
                 None => (self.more_bounds.get(), Some(self.more_label(cx))),
             };
+            let hangs_from_title = self
+                .open_menu_index()
+                .is_some_and(|index| index < self.unfolded);
             let anchor = anchor.unwrap_or(Bounds {
                 origin: Point {
                     x: px(0.0),
@@ -1428,7 +1468,11 @@ impl Render for MenuBarHost {
             let popups = render_menu_popups(
                 MenuPopupProps {
                     root: &items,
-                    anchor: MenuAnchor::Below(anchor),
+                    anchor: if dir.is_rtl() && hangs_from_title {
+                        MenuAnchor::BelowRight(anchor)
+                    } else {
+                        MenuAnchor::Below(anchor)
+                    },
                     a11y_name: a11y_name.unwrap_or_default(),
                     id_prefix: "hikari-menu",
                     keymap: &keymap,

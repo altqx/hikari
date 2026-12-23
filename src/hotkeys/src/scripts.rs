@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::accel::{accel_of_portable, display_shortcut, qt_keys_of_accel, same_chord};
+use crate::accel::{
+    accel_of_portable, display_shortcut, parse_legacy_script_hotkeys, qt_keys_of_accel, same_chord,
+};
 use crate::ids::{HotkeyWindow, hotkey_actions, hotkey_name, is_plugin_command, is_retired_hotkey};
 use crate::list::natural_cmp;
 use crate::map::HotkeyMap;
@@ -34,6 +36,36 @@ pub struct RegisteredMacroCommand {
     pub id: String,
     pub title: String,
     pub script_name: String,
+    pub script_sha256: String,
+}
+
+/// Why a saved macro shortcut runs nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacroProblem {
+    NotAMacro,
+    MissingScript,
+    SeveralScripts,
+    NoSuchMacro,
+    Changed,
+}
+
+impl MacroProblem {
+    pub const fn ftl_id(self) -> &'static str {
+        match self {
+            Self::NotAMacro => "automation-not-a-macro-shortcut",
+            Self::MissingScript => "automation-no-loaded-script-has-this",
+            Self::SeveralScripts => "automation-several-loaded-scripts-have-this-0670bcf4",
+            Self::NoSuchMacro => "automation-the-script-has-no-such",
+            Self::Changed => "automation-the-script-or-its-macro",
+        }
+    }
+}
+
+/// A macro whose saved shortcut runs nothing, with the macro a new shortcut would be saved for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnusableMacro {
+    pub problem: MacroProblem,
+    pub current: Option<RegisteredMacroCommand>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,7 +86,14 @@ pub struct ScriptCommandEntry {
     pub display_shortcut: String,
     pub allows_window_choice: bool,
     pub missing: bool,
-    pub taken_default_note: Option<String>,
+    pub taken_default: Option<TakenDefault>,
+}
+
+/// The keys a plugin command asks for, which `owner` already uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakenDefault {
+    pub keys: String,
+    pub owner: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -64,14 +103,25 @@ pub struct CommandsByKind {
     pub plugin_commands: Vec<String>,
 }
 
+/// What importing the script shortcuts of a legacy `Hotkeys.txt` did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LegacyScriptImport {
+    pub added: usize,
+    /// Scripts that already had keys, which stay.
+    pub kept: usize,
+    /// `name (keys)` of the scripts whose keys another script has.
+    pub skipped: Vec<String>,
+}
+
 /// Shared L0 registry for macro and plugin shortcuts, default-key conflict checks, and clear tombstones.
 #[derive(Debug, Clone, Default)]
 pub struct ScriptShortcutRegistry {
     plugins: BTreeMap<String, RegisteredPluginCommand>,
     macros: BTreeMap<String, RegisteredMacroCommand>,
+    unusable: BTreeMap<String, UnusableMacro>,
     saved: BTreeMap<String, SavedScriptBinding>,
     active: BTreeMap<String, (HotkeyWindow, String)>,
-    taken_defaults: BTreeMap<String, String>,
+    taken_defaults: BTreeMap<String, TakenDefault>,
 }
 
 impl ScriptShortcutRegistry {
@@ -92,6 +142,41 @@ impl ScriptShortcutRegistry {
 
     pub fn register_macro(&mut self, cmd: RegisteredMacroCommand) {
         self.macros.insert(cmd.id.clone(), cmd);
+    }
+
+    /// Replaces the loaded macros and the unusable saved ones; `false` when nothing changed.
+    pub fn set_macros(
+        &mut self,
+        macros: impl IntoIterator<Item = RegisteredMacroCommand>,
+        unusable: BTreeMap<String, UnusableMacro>,
+    ) -> bool {
+        let macros = macros.into_iter().map(|m| (m.id.clone(), m)).collect();
+        let changed = self.macros != macros || self.unusable != unusable;
+        self.macros = macros;
+        self.unusable = unusable;
+        changed
+    }
+
+    /// The loaded macro that a shortcut saved for `id` now would run.
+    pub fn macro_command(&self, id: &str) -> Option<&RegisteredMacroCommand> {
+        let held_back = || self.unusable.get(id)?.current.as_ref();
+        self.macros.get(id).or_else(held_back)
+    }
+
+    /// Why the saved shortcut of macro `id` runs nothing; `None` when it works or none is saved.
+    pub fn macro_problem(&self, id: &str) -> Option<MacroProblem> {
+        if is_plugin_command(id) || self.macros.contains_key(id) || !self.saved.contains_key(id) {
+            return None;
+        }
+        let known = self.unusable.get(id).map(|unusable| unusable.problem);
+        Some(known.unwrap_or(MacroProblem::MissingScript))
+    }
+
+    pub fn title_of(&self, id: &str) -> Option<&str> {
+        let title = self.macros.get(id).map(|m| &m.title);
+        title
+            .or_else(|| self.plugins.get(id).map(|p| &p.title))
+            .map(String::as_str)
     }
 
     pub fn unregister_macro(&mut self, id: &str) {
@@ -129,20 +214,45 @@ impl ScriptShortcutRegistry {
         );
     }
 
-    /// Explicitly clears `id`, storing an empty-shortcut tombstone so a plugin default stays cleared across reloads.
+    /// Adds the script shortcuts of the legacy `Hotkeys.txt` text `text` that are free.
+    pub fn import_legacy(&mut self, text: &str) -> LegacyScriptImport {
+        let mut done = LegacyScriptImport::default();
+        for binding in parse_legacy_script_hotkeys(text) {
+            let name = binding.legacy_name;
+            if self
+                .saved
+                .get(&name)
+                .is_some_and(|s| !s.shortcut.is_empty())
+            {
+                done.kept += 1;
+                continue;
+            }
+            let accel = normalize_shortcut(&binding.keys);
+            if accel.is_empty() {
+                continue;
+            }
+            let mut saved = self.saved.values();
+            if saved.any(|s| same_chord(&normalize_shortcut(&s.shortcut), &accel)) {
+                done.skipped.push(format!("{name} ({})", binding.keys));
+                continue;
+            }
+            self.set_keys(&name, HotkeyWindow::Global, &accel);
+            done.added += 1;
+        }
+        done
+    }
+
+    /// Clears `id`. A plugin command keeps an empty-shortcut tombstone, so its default stays cleared across reloads.
     pub fn clear_keys(&mut self, id: &str) {
-        let window = if is_plugin_command(id) {
-            HotkeyWindow::Global
-        } else {
-            self.saved
-                .get(id)
-                .map_or(HotkeyWindow::Global, |s| s.window)
-        };
+        if !is_plugin_command(id) {
+            self.saved.remove(id);
+            return;
+        }
         self.saved.insert(
             id.to_owned(),
             SavedScriptBinding {
                 id: id.to_owned(),
-                window,
+                window: HotkeyWindow::Global,
                 shortcut: String::new(),
             },
         );
@@ -195,14 +305,16 @@ impl ScriptShortcutRegistry {
                 .iter()
                 .find(|(accel, _)| same_chord(accel, &default_accel))
             {
-                let shown_key = display_shortcut(&default_accel);
-                self.taken_defaults
-                    .insert(id.clone(), format!("{shown_key} is taken by {owner}"));
+                let taken = TakenDefault {
+                    keys: display_shortcut(&default_accel),
+                    owner: owner.clone(),
+                };
+                self.taken_defaults.insert(id.clone(), taken);
                 continue;
             }
             self.active
                 .insert(id.clone(), (HotkeyWindow::Global, default_accel.clone()));
-            taken.push((default_accel, plugin.title.clone()));
+            taken.push((default_accel, plugin.plugin_name.clone()));
         }
     }
 
@@ -214,7 +326,7 @@ impl ScriptShortcutRegistry {
         &self.active
     }
 
-    pub fn taken_defaults(&self) -> &BTreeMap<String, String> {
+    pub fn taken_defaults(&self) -> &BTreeMap<String, TakenDefault> {
         &self.taken_defaults
     }
 
@@ -241,7 +353,7 @@ impl ScriptShortcutRegistry {
                 display_shortcut: display,
                 allows_window_choice: true,
                 missing: false,
-                taken_default_note: None,
+                taken_default: None,
             });
         }
 
@@ -263,7 +375,7 @@ impl ScriptShortcutRegistry {
                 display_shortcut: display,
                 allows_window_choice: false,
                 missing: false,
-                taken_default_note: self.taken_defaults.get(id).cloned(),
+                taken_default: self.taken_defaults.get(id).cloned(),
             });
         }
 
@@ -283,7 +395,7 @@ impl ScriptShortcutRegistry {
                 display_shortcut: display,
                 allows_window_choice: false,
                 missing: true,
-                taken_default_note: None,
+                taken_default: None,
             });
         }
 

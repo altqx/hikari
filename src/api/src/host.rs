@@ -113,7 +113,10 @@ pub struct ProjectState {
 }
 
 pub trait ProjectHost {
+    /// The Project of the main window used last.
     fn project(&self) -> Option<ProjectState>;
+    /// The Project of the main window that has `document` open.
+    fn project_of(&self, document: DocumentId) -> Option<ProjectState>;
     fn ai_exclude(&self, project_root: &str) -> Vec<String>;
 }
 
@@ -190,12 +193,6 @@ pub struct PluginFile {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ScaffoldedPlugin {
-    pub folder: String,
-    pub package: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginReview {
     pub id: String,
     pub name: String,
@@ -221,9 +218,6 @@ pub trait PluginHost {
     fn run(&mut self, plugin: &str, command: &str, via: &str) -> PluginRun;
     /// `plugin` is the plugin's id, without the caller id's `plugin:`.
     fn set_status_item(&mut self, plugin: &str, change: &StatusItemChange) -> StatusItemSet;
-    /// Replaces the plugin's folder in the AI plugins folder with the files and packs them.
-    fn scaffold(&mut self, plugin: &str, files: &[PluginFile]) -> Result<ScaffoldedPlugin, String>;
-    fn scaffolded_package(&self, plugin: &str) -> Option<String>;
     fn review(&mut self, package: &str) -> Result<PluginReview, String>;
     fn install(&mut self, package: &str, digest: &str) -> Result<PluginReview, String>;
 }
@@ -338,6 +332,8 @@ pub enum MacroStart {
     NoDocument,
     Ambiguous,
     Disabled,
+    /// The script's file changed since the user let it run.
+    NotApproved,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -367,7 +363,16 @@ pub struct LuaRun {
 
 pub trait AutomationHost {
     fn macros(&self) -> Vec<MacroInfo>;
+    /// Runs a macro to its end.
     fn run_macro(&mut self, request: MacroRequest) -> Result<LuaRun, MacroStart>;
+    /// Starts a macro without waiting for its end.
+    fn start_macro(&mut self, request: MacroRequest) -> Result<(), MacroStart> {
+        self.run_macro(request).map(|_| ())
+    }
+    /// Whether this call's macro ran already, so that only its answer is left to give.
+    fn has_run_macro(&self) -> bool {
+        false
+    }
     fn run_script(&mut self, _script: LuaScript) -> Result<LuaRun, LuaStart> {
         Err(LuaStart::NotSaved)
     }
@@ -380,6 +385,13 @@ pub struct VideoFrameRequest {
     pub stride: u64,
     pub max_edge: u32,
     pub luma: bool,
+}
+
+impl VideoFrameRequest {
+    pub fn frames(self) -> impl Iterator<Item = u64> {
+        let step = usize::try_from(self.stride.max(1)).unwrap_or(usize::MAX);
+        (self.from..=self.to).step_by(step)
+    }
 }
 
 /// A decoded picture: `width * 4` BGRA bytes per row, top row first.
@@ -467,8 +479,12 @@ pub trait MediaHost {
         None
     }
     fn frame_bgra(&mut self, frame: u64, with_subtitles: bool) -> Option<VideoFrameData>;
-    /// Frames without subtitles, shrunk where they are decoded; `None` when not offered or one failed.
-    fn small_frames(&mut self, _req: VideoFrameRequest) -> Option<SmallFrames> {
+    /// Frames shrunk where they are decoded, or the first frame that couldn't be; `None` when not offered.
+    fn small_frames(
+        &mut self,
+        _request: VideoFrameRequest,
+        _with_subtitles: bool,
+    ) -> Option<Result<SmallFrames, u64>> {
         None
     }
     fn audio_open(&self) -> bool {

@@ -21,7 +21,8 @@ use hikari_shell::{
     EditorFocusEntity, EditorFocusHandle, I18nEntity, I18nHandle, InlineOverlayHandle,
     InlineOverlayHost, MediaSessionEntity, MediaSessionHandle, ProblemsEntity, ProblemsHandle,
     ServiceRegistryGlobal, SettingsEntity, SettingsHandle, SharedSessionEntity,
-    SharedSessionHandle, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
+    SharedSessionHandle, TypingStep, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
+    step_typing,
 };
 
 const EPISODE_ASS: &str = "\
@@ -151,7 +152,7 @@ fn mount_grid_and_editor<'a>(
 
     let (root, vcx) = cx.add_window_view(|window, cx| {
         let i18n = cx.global::<I18nHandle>().0.clone();
-        let grid_panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
+        let grid_panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
         let editor = cx.new(|cx| EditorPanel::new(i18n.clone(), window, cx));
         WorkspaceHost { grid_panel, editor }
     });
@@ -320,6 +321,28 @@ fn draft_lines_show_live_in_the_grid(cx: &mut TestAppContext) {
         assert_eq!(line0.text.as_slice(), b"first");
         assert_eq!(session.change_state(line0), ChangeState::Unchanged);
     });
+
+    let mut typing_steps = |step: TypingStep| {
+        let shown = [(); 2].map(|()| {
+            vcx.update(|window, cx| {
+                let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+                let session = ws.active_session_entity().expect("active session");
+                assert!(step_typing(&session, step, window, cx));
+            });
+            vcx.run_until_parked();
+            vcx.update(|_, cx| editor.read(cx).state().text().to_owned())
+        });
+        let size = vcx.update(|window, cx| {
+            let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+            let session = ws.active_session_entity().expect("active session");
+            assert!(!step_typing(&session, step, window, cx));
+            session.read(cx).session().history_size()
+        });
+        assert_eq!(size, steps);
+        shown
+    };
+    assert_eq!(typing_steps(TypingStep::Undo), ["first!", "first"]);
+    assert_eq!(typing_steps(TypingStep::Redo), ["first!", "first!?"]);
 
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
@@ -497,7 +520,7 @@ fn editor_workflow_edit_commit_undo_redo_save_and_reopen(cx: &mut TestAppContext
         "only the edited line changed on disk"
     );
     let tail = &saved[expected.len()..];
-    assert_eq!(tail, b"\r\n[Hikari]\r\nlayout=SGVsbG8=\r\n");
+    assert_eq!(tail, b"\r\n[Hikari]\r\nLayout=SGVsbG8=\r\n");
 
     let reopened = load_ass_file_sync(&copy, None).expect("reopen saved file");
     let first_line = reopened

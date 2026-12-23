@@ -730,6 +730,13 @@ impl AgentThreads {
             .unwrap_or(0.0)
     }
 
+    pub fn spend(&self, dollars: f64) {
+        let day = self.today_iso();
+        if let Some(store) = &self.state.store {
+            store.lock().expect("store").spend(&day, dollars);
+        }
+    }
+
     pub fn create(&self) -> String {
         let defaults = self.defaults();
         let project = self
@@ -2789,7 +2796,18 @@ impl AgentThreads {
                 .as_ref()
                 .and_then(|a| a.write_target(&caller, p))
         };
-        let risk = always_ask(operation, params, write_target, &safe_refs, &thread.project);
+        let holds_code_or_settings = |path: &str| {
+            let api = self.state.wiring.api.as_ref();
+            api.is_none_or(|api| api.holds_code_or_settings(path))
+        };
+        let risk = always_ask(
+            operation,
+            params,
+            write_target,
+            &holds_code_or_settings,
+            &safe_refs,
+            &thread.project,
+        );
         let allowed = thread.allowed.contains(&allowance_key(operation, params));
         match decide(thread.mode, operation, risk.risk != Risk::None, allowed) {
             Decision::Run => self.admit_call(&thread.id, operation, params, false, admit),

@@ -379,16 +379,16 @@ pub fn template_preview_document(
     }
 
     out.remove_lines_if(|line| goes(line));
-    for line in preview {
-        if !line.comment && over(line, window) {
-            let shared = SharedLine::new(line.clone());
-            if let Some(target) = before {
-                out.insert_line_before(target, &shared);
-            } else {
-                out.append_line(&shared);
-            }
-        }
-    }
+    let shown: Vec<_> = preview
+        .iter()
+        .filter(|line| !line.comment && over(line, window))
+        .cloned()
+        .map(SharedLine::new)
+        .collect();
+    match before {
+        Some(target) => out.insert_lines_before(target, &shown),
+        None => out.append_lines(&shown).is_some(),
+    };
     out
 }
 

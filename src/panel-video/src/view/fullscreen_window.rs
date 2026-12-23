@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui::{
     Global, WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, point, rgba,
 };
-use hikari_shell::{ContextMenuEvent, ContextMenuHost, adopt_window};
+use hikari_shell::{ContextMenuEvent, ContextMenuHost, DialogHost, adopt_window};
 use hikari_theme::UiFontStyled as _;
 
 use super::*;
@@ -58,6 +58,7 @@ pub struct VideoFullscreenRoot {
     panel: Entity<VideoPanelView>,
     focus_handle: FocusHandle,
     context_menu: Entity<ContextMenuHost>,
+    dialogs: Entity<DialogHost>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -112,6 +113,7 @@ pub fn video_fullscreen_root(
         .try_global::<KeymapHandle>()
         .map(|h| h.0.read(cx).keymap().clone())
         .unwrap_or_else(Keymap::with_defaults);
+    let dialogs = cx.new(|_| DialogHost::new(i18n.clone()));
     let context_menu = cx.new(|_| {
         let mut host = ContextMenuHost::new(i18n, keymap);
         host.bind_window(win_id);
@@ -165,6 +167,7 @@ pub fn video_fullscreen_root(
             panel,
             focus_handle,
             context_menu,
+            dialogs,
             _subscriptions: subscriptions,
         }
     })
@@ -220,6 +223,7 @@ impl Render for VideoFullscreenRoot {
             })
             .child(content)
             .child(self.context_menu.clone())
+            .child(self.dialogs.clone())
             .children(hikari_shell::question_layer(window, cx))
     }
 }
@@ -466,7 +470,7 @@ impl VideoPanelView {
         if !self.fullscreen {
             return root;
         }
-        self.stage.borrow_mut().pending_snap_stage = None;
+        self.stage.borrow_mut().fit_wanted = false;
         self.schedule_vsync_tick(window, cx);
 
         let pal = TransportPalette::from_app(cx);
@@ -476,6 +480,7 @@ impl VideoPanelView {
 
         let mut stage_wrap = self
             .render_stage_wrap(&pal, has_video, cx)
+            .children(self.render_seeking(cx))
             .children(self.render_undecodable_frame(window, cx))
             .children(self.render_fullscreen_progress(window, cx));
         let hint = self.render_fullscreen_hint(cx);
@@ -539,8 +544,8 @@ mod tests {
     use gpui::{Keystroke, TestAppContext};
     use hikari_settings::Defaults;
     use hikari_shell::{
-        I18nHandle, SettingsEntity, WorkspaceEntity, install_shell_globals, register_shell_window,
-        route_shell_keys, shell_window_of,
+        I18nHandle, SettingsEntity, WorkspaceEntity, command_window, dialog_host_for,
+        install_shell_globals, register_shell_window, route_shell_keys, shell_window_of,
     };
 
     use super::*;
@@ -564,8 +569,9 @@ mod tests {
             cx.set_global(SettingsHandle(settings));
             cx.new(|_| I18nEntity::bundled())
         });
-        let (root, vcx) =
-            cx.add_window_view(|_, cx| DockedPanel(cx.new(|cx| VideoPanelView::new(i18n, cx))));
+        let (root, vcx) = cx.add_window_view(|_, cx| {
+            DockedPanel(cx.new(|cx| VideoPanelView::new(hikari_settings::WindowId(0), i18n, cx)))
+        });
         let view = root.read_with(vcx, |root, _| root.0.clone());
         let (panel, seek_bar, bar_mode) = view.update(vcx, |v, cx| {
             let _ = v.set_dummy_video(1280, 720, cx);
@@ -596,10 +602,12 @@ mod tests {
             cx.set_global(SettingsHandle(settings));
             cx.set_global(I18nHandle(i18n.clone()));
             let workspace = cx.new(|_| WorkspaceEntity::new());
-            cx.set_global(WorkspaceHandle(workspace));
+            cx.set_global(hikari_shell::WorkspaceHandle(workspace));
             i18n
         });
-        let (view, vcx) = cx.add_window_view(|_window, cx| VideoPanelView::new(i18n, cx));
+        let (view, vcx) = cx.add_window_view(|_window, cx| {
+            VideoPanelView::new(hikari_settings::WindowId(0), i18n, cx)
+        });
         let shell_window = vcx.update(register_shell_window);
 
         let opened_calls: Rc<RefCell<Vec<(i32, WindowId)>>> = Rc::default();
@@ -670,6 +678,11 @@ mod tests {
             vcx.update(|_, cx| shell_window_of(fs_handle.window_id(), cx)),
             Some(shell_window)
         );
+        let commands_act_on = fs_handle
+            .update(vcx, |_, win, cx| command_window(Some(win), cx))
+            .expect("full-screen window");
+        assert_eq!(commands_act_on, Some(shell_window));
+        assert!(vcx.update(|_, cx| dialog_host_for(fs_handle.window_id(), cx).is_some()));
 
         vcx.executor()
             .advance_clock(Duration::from_millis(FULLSCREEN_BAR_IDLE_MS));

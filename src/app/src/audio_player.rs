@@ -6,23 +6,25 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use gpui::{App, BorrowAppContext, Global, Subscription};
+use gpui::{App, BorrowAppContext, Global, Subscription, Task};
 use hikari_audio_core::{AudioBoxPlayer, DisplayAudio};
 use hikari_audio_output::{
-    AudioOutputPort, CpalOutput, OutputDeviceChoice, OutputDeviceChoiceKind, SystemOutputDevice,
-    output_device_choices, resolve_output_route,
+    AudioOutputPort, CpalOutput, OutputDeviceChoice, OutputDeviceChoiceKind, OutputRoute,
+    RouteChange, SystemOutputDevice, connected_outputs, is_same_device, output_device_choices,
+    resolve_output_route, route_change,
 };
-use hikari_audio_panel::{AudioOutputControl, AudioPanelPlayer, active_audio_panel};
+use hikari_audio_panel::{AudioOutputControl, AudioPanelPlayer};
 use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandError, CommandRegistry, I18nHandle, LogSeverity, SettingsChanged, SettingsHandle,
-    log_notice,
+    active_shell_window, log_notice, window_value, windows_with_value,
 };
 use serde_json::{Value, json};
 
 use crate::audio_wiring::AppAudioHandle;
 use crate::video_wiring::LiveVideoHandle;
+use crate::window_media::{for_window, set_window_state, window_audio_panel, window_state};
 
 /// Plays a short tone on one output device, then returns to the configured one.
 /// Args: `{"device": <row of AUDIO_OUTPUT_CHOICES> | "<device name>"}`; `""` and row 0 are the
@@ -42,12 +44,14 @@ const TEST_SOUND_AMPLITUDE: f64 = 10_000.0;
 const POSITION_POLL: Duration = Duration::from_millis(5);
 const SOUND_STARTS_WITHIN: Duration = Duration::from_secs(1);
 const SILENT_DEVICE_LIMIT: Duration = Duration::from_secs(3);
+const DEVICE_POLL: Duration = Duration::from_secs(1);
 
 const IDLE: u8 = 0;
 const STARTING: u8 = 1;
 const PLAYING: u8 = 2;
 
 type Job = Box<dyn FnOnce(&AudioBoxPlayer) + Send>;
+type AudioSlot = Arc<Mutex<Option<Arc<DisplayAudio>>>>;
 
 #[derive(Clone, Copy)]
 struct Heard {
@@ -59,7 +63,7 @@ struct Heard {
 struct Sound {
     generation: u64,
     started: bool,
-    last_heard: Instant,
+    device_worked: Instant,
 }
 
 struct ControlShared {
@@ -73,10 +77,16 @@ struct ControlShared {
 pub struct AudioControl {
     jobs: Mutex<Sender<Job>>,
     shared: Arc<ControlShared>,
+    /// The audio of the window that played last.
+    heard_audio: Arc<Mutex<AudioSlot>>,
 }
 
 impl AudioControl {
-    fn spawn(player: AudioBoxPlayer, device_lost: UnboundedSender<()>) -> Arc<Self> {
+    fn spawn(
+        player: AudioBoxPlayer,
+        heard_audio: Arc<Mutex<AudioSlot>>,
+        device_lost: UnboundedSender<()>,
+    ) -> Arc<Self> {
         let (jobs, rx) = mpsc::channel::<Job>();
         let shared = Arc::new(ControlShared {
             state: AtomicU8::new(IDLE),
@@ -91,7 +101,7 @@ impl AudioControl {
                 let mut sound = Sound {
                     generation: 0,
                     started: false,
-                    last_heard: Instant::now(),
+                    device_worked: Instant::now(),
                 };
                 loop {
                     match rx.recv_timeout(POSITION_POLL) {
@@ -113,6 +123,7 @@ impl AudioControl {
         Arc::new(Self {
             jobs: Mutex::new(jobs),
             shared,
+            heard_audio,
         })
     }
 
@@ -164,15 +175,16 @@ fn publish_position(player: &AudioBoxPlayer, shared: &ControlShared, sound: &mut
         *sound = Sound {
             generation,
             started: false,
-            last_heard: now,
+            device_worked: now,
         };
     }
     let heard = player.heard_position();
-    if heard.is_some() {
-        sound.started = true;
-        sound.last_heard = now;
+    let waiting = player.waits_for_audio();
+    if heard.is_some() || waiting {
+        sound.started |= heard.is_some();
+        sound.device_worked = now;
     }
-    let silent = now.duration_since(sound.last_heard);
+    let silent = now.duration_since(sound.device_worked);
     if silent > SILENT_DEVICE_LIMIT {
         player.stop();
         let _ = shared
@@ -180,7 +192,7 @@ fn publish_position(player: &AudioBoxPlayer, shared: &ControlShared, sound: &mut
             .compare_exchange(PLAYING, IDLE, Ordering::AcqRel, Ordering::Acquire);
         return;
     }
-    let starting = !sound.started && silent < SOUND_STARTS_WITHIN;
+    let starting = !sound.started && !waiting && silent < SOUND_STARTS_WITHIN;
     let position = heard.or_else(|| starting.then(|| player.position()));
     if let Ok(mut slot) = shared.heard.lock() {
         *slot = position.map(|samples| Heard {
@@ -191,13 +203,17 @@ fn publish_position(player: &AudioBoxPlayer, shared: &ControlShared, sound: &mut
     }
 }
 
-impl AudioOutputControl for AudioControl {
-    fn play(&self, start_sample: i64, sample_count: i64, volume: f64, speed: f64) -> u64 {
+impl AudioControl {
+    fn play(&self, audio: &AudioSlot, (start, count): (i64, i64), volume: f64, speed: f64) -> u64 {
         let generation = self.begin();
+        let (audio, heard_audio) = (Arc::clone(audio), Arc::clone(&self.heard_audio));
         self.run_started(generation, move |player| {
+            if let Ok(mut heard) = heard_audio.lock() {
+                *heard = audio;
+            }
             player.set_volume(volume);
             player.set_speed(speed);
-            player.play(start_sample, sample_count);
+            player.play(start, count);
         });
         generation
     }
@@ -209,6 +225,10 @@ impl AudioOutputControl for AudioControl {
             player.play_clip(Some(clip));
         });
         generation
+    }
+
+    fn last_play(&self) -> u64 {
+        self.shared.generation.load(Ordering::Acquire)
     }
 
     fn stop(&self) {
@@ -230,8 +250,7 @@ impl AudioOutputControl for AudioControl {
     }
 
     fn current_play(&self) -> Option<u64> {
-        (self.shared.state.load(Ordering::Acquire) != IDLE)
-            .then(|| self.shared.generation.load(Ordering::Acquire))
+        (self.shared.state.load(Ordering::Acquire) != IDLE).then(|| self.last_play())
     }
 
     fn position_ms(&self) -> Option<i64> {
@@ -244,11 +263,74 @@ impl AudioOutputControl for AudioControl {
     }
 }
 
+/// A shell window's use of the one sound output: it plays its own audio, and what another window
+/// plays is neither its to stop nor its position.
+struct WindowSound {
+    control: Arc<AudioControl>,
+    audio: AudioSlot,
+    own_play: AtomicU64,
+}
+
+impl WindowSound {
+    fn started(&self, play: u64) -> u64 {
+        self.own_play.store(play, Ordering::Release);
+        play
+    }
+
+    fn is_heard(&self) -> bool {
+        self.control.last_play() == self.own_play.load(Ordering::Acquire)
+    }
+}
+
+impl AudioOutputControl for WindowSound {
+    fn play(&self, start_sample: i64, sample_count: i64, volume: f64, speed: f64) -> u64 {
+        let samples = (start_sample, sample_count);
+        self.started(self.control.play(&self.audio, samples, volume, speed))
+    }
+
+    fn play_clip(&self, clip: Arc<DisplayAudio>, volume: f64) -> u64 {
+        self.started(self.control.play_clip(clip, volume))
+    }
+
+    fn stop(&self) {
+        if self.is_heard() {
+            self.control.stop();
+        }
+    }
+
+    fn set_end(&self, end_sample: i64) {
+        if self.is_heard() {
+            self.control.set_end(end_sample);
+        }
+    }
+
+    fn set_speed(&self, speed: f64) {
+        if self.is_heard() {
+            self.control.set_speed(speed);
+        }
+    }
+
+    fn set_volume(&self, volume: f64) {
+        if self.is_heard() {
+            self.control.set_volume(volume);
+        }
+    }
+
+    fn current_play(&self) -> Option<u64> {
+        self.control.current_play().filter(|_| self.is_heard())
+    }
+
+    fn position_ms(&self) -> Option<i64> {
+        self.control.position_ms().filter(|_| self.is_heard())
+    }
+}
+
 struct AudioOutputState {
     control: Arc<AudioControl>,
     devices: Option<Vec<SystemOutputDevice>>,
     listing: bool,
-    reports_lost_device: bool,
+    route: Option<OutputRoute>,
+    watch: Option<Task<()>>,
     test_sounds: u64,
     _settings: Option<Subscription>,
 }
@@ -259,24 +341,19 @@ pub fn install_audio_player(cx: &mut App) {
     if cx.has_global::<AudioOutputState>() {
         return;
     }
-    let audio = cx
-        .try_global::<AppAudioHandle>()
-        .map(|h| Arc::clone(&h.shared.audio))
-        .unwrap_or_default();
-    let player_audio = Arc::clone(&audio);
+    let heard_audio: Arc<Mutex<AudioSlot>> = Arc::default();
+    let player_audio = Arc::clone(&heard_audio);
     let player = AudioBoxPlayer::from_factory(
         || -> Box<dyn AudioOutputPort + Send> { Box::new(CpalOutput::default()) },
-        move || player_audio.lock().ok().and_then(|slot| slot.clone()),
+        move || {
+            let window_audio = Arc::clone(&*player_audio.lock().ok()?);
+            window_audio.lock().ok()?.clone()
+        },
     );
     player.set_output_device(configured_device_name(cx));
+    player.set_mono(plays_mono(cx));
     let (device_lost, lost_devices) = unbounded();
-    let control = AudioControl::spawn(player, device_lost);
-    if let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) {
-        live.attach_audio_output(Arc::clone(&control) as Arc<dyn AudioOutputControl>, audio);
-    }
-    cx.set_global(AudioPanelPlayer(
-        Arc::clone(&control) as Arc<dyn AudioOutputControl>
-    ));
+    let control = AudioControl::spawn(player, heard_audio, device_lost);
     let settings = cx
         .try_global::<SettingsHandle>()
         .map(|h| h.0.clone())
@@ -285,12 +362,17 @@ pub fn install_audio_player(cx: &mut App) {
                 let device_changed = event.changed_ids.iter().any(|id| {
                     *id == ids::AUDIO_OUTPUT_DEVICE || *id == ids::AUDIO_OUTPUT_DEVICE_NAME
                 });
+                if event.full_reload || event.changed_ids.contains(&ids::AUDIO_PLAY_MONO) {
+                    let mono = plays_mono(cx);
+                    control_of(cx).send(move |player| player.set_mono(mono));
+                }
                 if event.full_reload || device_changed {
                     let name = configured_device_name(cx);
                     control_of(cx).send(move |player| {
                         player.set_output_device(name);
                         player.switch_output();
                     });
+                    watch_chosen_device(cx);
                 }
             })
         });
@@ -298,39 +380,117 @@ pub fn install_audio_player(cx: &mut App) {
         control,
         devices: None,
         listing: false,
-        reports_lost_device: false,
+        route: None,
+        watch: None,
         test_sounds: 0,
         _settings: settings,
     });
-    report_lost_devices(lost_devices, cx);
+    add_window_sound(cx);
+    watch_chosen_device(cx);
+    list_devices_after_a_loss(lost_devices, cx);
     register_output_commands(cx);
 }
 
-fn report_lost_devices(mut lost_devices: UnboundedReceiver<()>, cx: &mut App) {
+/// Lets the window's video and Audio panel play its audio, once there is an output.
+pub(crate) fn add_window_sound(cx: &mut App) {
+    let Some(state) = cx.try_global::<AudioOutputState>() else {
+        return;
+    };
+    let audio = window_state::<AppAudioHandle>(cx)
+        .map(|h| Arc::clone(&h.shared.audio))
+        .unwrap_or_default();
+    let sound = Arc::new(WindowSound {
+        control: Arc::clone(&state.control),
+        audio: Arc::clone(&audio),
+        own_play: AtomicU64::new(0),
+    });
+    if let Some(live) = window_state::<LiveVideoHandle>(cx) {
+        live.0
+            .attach_audio_output(Arc::clone(&sound) as Arc<dyn AudioOutputControl>, audio);
+    }
+    set_window_state(
+        AudioPanelPlayer(Arc::clone(&sound) as Arc<dyn AudioOutputControl>),
+        cx,
+    );
+    set_window_state(sound, cx);
+    publish_window_sound(cx);
+}
+
+/// Stops what a closed window was playing.
+pub(crate) fn silence(window: WindowId, cx: &App) {
+    if let Some(sound) = window_value::<Arc<WindowSound>>(window, cx) {
+        sound.stop();
+    }
+}
+
+/// Makes the active window's sound the one Audio panels built for no window play with.
+pub(crate) fn publish_window_sound(cx: &mut App) {
+    let sound = window_value::<Arc<WindowSound>>(active_shell_window(cx), cx).map(Arc::clone);
+    if let Some(sound) = sound {
+        cx.set_global(AudioPanelPlayer(sound));
+    }
+}
+
+fn watch_chosen_device(cx: &mut App) {
+    let chosen = configured_device_id(cx);
+    let watch = (!chosen.is_empty()).then(|| {
+        cx.spawn(async move |cx| {
+            let mut seen = None;
+            let mut list_again = false;
+            loop {
+                let connected = cx
+                    .background_executor()
+                    .spawn(async { connected_outputs() })
+                    .await;
+                let changed = seen.as_ref() != Some(&connected);
+                if (changed || list_again) && cx.update(list_devices_in_background) {
+                    seen = Some(connected);
+                    list_again = changed;
+                }
+                cx.background_executor().timer(DEVICE_POLL).await;
+            }
+        })
+    });
+    let state = cx.global_mut::<AudioOutputState>();
+    state.route = state
+        .devices
+        .as_deref()
+        .map(|devices| resolve_output_route(devices, &chosen));
+    state.watch = watch;
+}
+
+fn follow_chosen_device(cx: &mut App) {
+    let chosen = configured_device_id(cx);
+    let state = cx.global_mut::<AudioOutputState>();
+    let route = resolve_output_route(state.devices.as_deref().unwrap_or_default(), &chosen);
+    let Some(before) = state.route.replace(route.clone()) else {
+        return;
+    };
+    let Some(change) = route_change(&before, &route) else {
+        return;
+    };
+    let connected = change == RouteChange::ChosenBack;
+    control_of(cx).send(move |player| {
+        if player.uses_chosen_device() != connected {
+            player.switch_output();
+        }
+    });
+    if !connected {
+        notice_lost_device(route, cx);
+    }
+}
+
+fn list_devices_after_a_loss(mut lost_devices: UnboundedReceiver<()>, cx: &mut App) {
     cx.spawn(async move |cx| {
         while lost_devices.next().await.is_some() {
-            cx.update(|cx| {
-                cx.global_mut::<AudioOutputState>().reports_lost_device = true;
-                list_devices_in_background(cx);
-            });
+            cx.update(list_devices_in_background);
         }
     })
     .detach();
 }
 
-fn notice_lost_device(cx: &mut App) {
-    let chosen = configured_device_id(cx);
-    let route = resolve_output_route(
-        cx.global::<AudioOutputState>()
-            .devices
-            .as_deref()
-            .unwrap_or_default(),
-        &chosen,
-    );
+fn notice_lost_device(route: OutputRoute, cx: &mut App) {
     let none_left = route.device_id.is_empty();
-    if chosen.is_empty() || !(route.follows_default || none_left) {
-        return;
-    }
     let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
         return;
     };
@@ -385,6 +545,11 @@ fn control_of(cx: &App) -> Arc<AudioControl> {
     Arc::clone(&cx.global::<AudioOutputState>().control)
 }
 
+fn plays_mono(cx: &App) -> bool {
+    cx.try_global::<SettingsHandle>()
+        .is_some_and(|h| h.0.read(cx).boolean(ids::AUDIO_PLAY_MONO, WindowId(0)))
+}
+
 fn configured_device_name(cx: &App) -> String {
     cx.try_global::<SettingsHandle>()
         .map(|h| {
@@ -407,12 +572,13 @@ fn device_name_of(choice: &OutputDeviceChoice) -> String {
     }
 }
 
-fn list_devices_in_background(cx: &mut App) {
+/// Returns whether a new listing started.
+fn list_devices_in_background(cx: &mut App) -> bool {
     let Some(state) = cx.try_global::<AudioOutputState>() else {
-        return;
+        return false;
     };
     if state.listing {
-        return;
+        return false;
     }
     cx.global_mut::<AudioOutputState>().listing = true;
     let (sender, receiver) = futures::channel::oneshot::channel();
@@ -432,7 +598,7 @@ fn list_devices_in_background(cx: &mut App) {
         });
     if spawned.is_err() {
         cx.global_mut::<AudioOutputState>().listing = false;
-        return;
+        return false;
     }
     cx.spawn(async move |cx| {
         let devices = receiver.await.unwrap_or_default();
@@ -441,18 +607,16 @@ fn list_devices_in_background(cx: &mut App) {
             state.listing = false;
             let changed = state.devices.as_ref() != Some(&devices);
             state.devices = Some(devices);
-            let lost = std::mem::take(&mut state.reports_lost_device);
             if changed {
                 let _ =
                     CommandRegistry::dispatch_global(AUDIO_OUTPUTS_CHANGED, &Value::Null, None, cx);
                 hikari_audio_panel::output_devices_changed(cx);
             }
-            if lost {
-                notice_lost_device(cx);
-            }
+            follow_chosen_device(cx);
         });
     })
     .detach();
+    true
 }
 
 fn output_choices(cx: &App) -> Option<Vec<OutputDeviceChoice>> {
@@ -475,7 +639,10 @@ fn output_choices_value(refresh: bool, cx: &mut App) -> Value {
         return json!({ "looking": true });
     };
     let chosen = configured_device_id(cx);
-    let index = choices.iter().position(|c| c.id == chosen).unwrap_or(0);
+    let index = choices
+        .iter()
+        .position(|c| is_same_device(&c.id, &chosen))
+        .unwrap_or(0);
     let saved_name = configured_device_name(cx);
     let labels: Vec<String> = choices.iter().map(|c| device_label(c, cx)).collect();
     let ids: Vec<&str> = choices.iter().map(|c| c.id.as_str()).collect();
@@ -531,8 +698,12 @@ pub fn play_test_sound(device_name: String, cx: &mut App) {
     if !cx.has_global::<AudioOutputState>() {
         return;
     }
-    if let Some(panel) = active_audio_panel(cx) {
-        panel.update(cx, |view, cx| view.stop_playback(cx));
+    for window in windows_with_value::<AppAudioHandle>(cx) {
+        for_window(window, cx, |cx| {
+            if let Some(panel) = window_audio_panel(cx) {
+                panel.update(cx, |view, cx| view.stop_playback(cx));
+            }
+        });
     }
     let control = control_of(cx);
     let configured = configured_device_name(cx);

@@ -74,8 +74,9 @@ pub use kanji_timer::{
 pub use kanji_timer_controller::{
     DictionaryFactory, KanjiDetailFurigana, KanjiGroupFurigana, KanjiGroupKind, KanjiPairRow,
     KanjiPairWindow, KanjiResultToken, KanjiSelectionDetail, KanjiTimerController,
-    KanjiTimerProblem, KanjiWindowGroup, KanjiWindowSyllable, SETTING_KANJI_TIMER_FURIGANA,
-    SETTING_KANJI_TIMER_MULTI, SETTING_KANJI_TIMER_SUGGEST, SHOWN_GROUPS,
+    KanjiTimerOptions, KanjiTimerProblem, KanjiWindowGroup, KanjiWindowSyllable,
+    SETTING_KANJI_TIMER_FURIGANA, SETTING_KANJI_TIMER_MULTI, SETTING_KANJI_TIMER_SUGGEST,
+    SHOWN_GROUPS,
 };
 pub use karaoke_check_controller::{
     KaraokeCheckReport, KaraokeCheckRow, check_session_karaoke, show_karaoke_line,
@@ -111,8 +112,8 @@ pub use port::{
 };
 pub use scene::{
     AudioDisplayOptions, AudioImage, AudioMarks, AudioShape, AudioShapeAlign, AudioShapeFont,
-    AudioShapeKind, KARAOKE_ROW_HEIGHT, KaraokeOverlayFn, audio_cursor, audio_progress_scene,
-    audio_scene, legacy_ass_time, legacy_dashes,
+    AudioShapeKind, KARAOKE_ROW_HEIGHT, KaraokeOverlayFn, audio_cursor, audio_scene,
+    legacy_ass_time, legacy_dashes,
 };
 pub use spectrum::{
     AudioSpectrum, FrequencyPeaks, SPECTRUM_BACKGROUND_DEFAULT, SPECTRUM_DOUBLE_LENGTH,

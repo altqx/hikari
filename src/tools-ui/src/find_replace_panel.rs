@@ -1,36 +1,61 @@
 use gpui_component::input::{InputEvent, InputState};
-use hikari_shell::controls::{Button, CheckBox, Segment, SegmentedButtons, TextField};
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io::Read as _;
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
-use gpui::prelude::*;
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString,
-    Subscription, Window, div, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, Global, IntoElement, Pixels, SharedString, Size, Subscription, Task, Window, px,
+    size,
 };
+use hikari_a11y::AnnouncementHostHandle;
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
 use hikari_document::{DocumentId, DocumentSession, LineId, Selection};
-use hikari_i18n::{FluentArgs, FluentValue, I18n};
+use hikari_i18n::FluentArgs;
 use hikari_seams::{EditorField, NoopRegexEngine, RegexEngine, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    DocumentSessionEntity, EditorFocusEntity, EditorFocusHandle, I18nEntity, LocaleChanged,
-    PanelDescriptor, PanelRegistration, ServiceRegistryGlobal, SettingsChanged, SettingsEntity,
-    SettingsHandle, ToastHandle, ToastLevel, TypeRole, UiFontStyled as _, WorkspaceEntity,
-    WorkspaceHandle, active_theme, colour_to_rgba,
+    ActiveDocumentChanged, ChooseStylesEvent, ChooseStylesPopover, DocumentSessionChanged,
+    DocumentSessionEntity, EditorFocusEntity, EditorFocusHandle, FileDialogOutcome, FileDialogRole,
+    FileDialogService, I18nEntity, LineSelection, LineText, LocaleChanged, LogNoticeRequest,
+    LogSeverity, OpenFolderRequest, PanelDescriptor, PanelRegistration, SearchHits,
+    ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, WorkspaceEntity,
+    WorkspaceHandle, dialog_host_for, line_selection, post_notice, set_search_hits,
+    shell_window_of, show_line_in_grid,
 };
+use hikari_subtitle::{LineVisibility, decode_styles};
 use hikari_tools::find_replace::{
-    FindAnswer, FindCount, FindField, FindLines, FindLog, FindLogKind, FindQuestion,
-    FindQuestionInfo, FindRecent, FindReplace, FindReplaceHost, FindReplaceSettings, FindResult,
+    FileWrite, FindAnswer, FindCount, FindField, FindLines, FindLog, FindLogKind, FindQuestion,
+    FindQuestionKind, FindRecent, FindReplace, FindReplaceHost, FindReplaceSettings, FindResult,
     FindScope, find_replace_from_options, find_replace_options,
 };
 use hikari_tools::find_replace::{FindInText, FindMatchAt};
+use hikari_workspace::{LegacyDirFlags, legacy_dir};
 use serde_json::json;
+
+use crate::find_files::{FindFiles, is_regular_file};
+use crate::find_questions::{message_notice, question_dialog};
+
+mod results;
+mod view;
+
+use results::ResultsList;
+
+/// Runs with the opened document, or `None` when the file wasn't opened.
+pub type OpenedFound = Box<dyn FnOnce(Option<DocumentId>, &mut App)>;
+
+/// How the app opens a file from the results list for a window.
+pub struct OpenFoundFile(pub fn(PathBuf, WindowId, OpenedFound, &mut App));
+
+impl Global for OpenFoundFile {}
+
+const COUNT_DELAY: Duration = Duration::from_millis(150);
 
 pub const FIND_PANEL_NAME: &str = "search";
 pub const SEARCH_COMMAND_ID: &str = "GLOBAL_SEARCH";
@@ -38,41 +63,14 @@ pub const FIND_REPLACE_COMMAND_ID: &str = "GLOBAL_FIND_REPLACE";
 pub const FIND_NEXT_COMMAND_ID: &str = "GLOBAL_FIND_NEXT";
 pub const FIND_PREVIOUS_COMMAND_ID: &str = "GLOBAL_FIND_PREVIOUS";
 
-pub fn format_find_question(q: &FindQuestion) -> String {
-    crate::with_bundled_i18n(|rt| format_find_question_with(q, rt))
-}
-
-pub fn format_find_question_with(q: &FindQuestion, i18n: &I18n) -> String {
-    match q.info {
-        FindQuestionInfo::NotFound => {
-            let arg = String::from_utf8_lossy(&q.argument);
-            let mut args = FluentArgs::new();
-            args.set("arg1", FluentValue::from(arg.as_ref()));
-            i18n.format("search-could-not-find", &args)
-        }
-        FindQuestionInfo::Replaced => {
-            let arg = String::from_utf8_lossy(&q.argument);
-            let mut args = FluentArgs::new();
-            args.set("arg1", FluentValue::from(arg.as_ref()));
-            i18n.format("search-replaced-times", &args)
-        }
-        FindQuestionInfo::InvalidPath => {
-            let folder = String::from_utf8_lossy(&q.folder);
-            let mut args = FluentArgs::new();
-            args.set("arg1", FluentValue::from(folder.as_ref()));
-            i18n.format("search-the-search-folder-does-not", &args)
-        }
-        FindQuestionInfo::None => String::from_utf8_lossy(&q.text).into_owned(),
-    }
-}
-
-fn editor_field_of_role(role: i32) -> EditorField {
+fn editor_field_of_role(role: i32, translating: bool) -> Option<EditorField> {
     match role {
-        0 => EditorField::Translation,
-        1 => EditorField::Text,
-        2 => EditorField::Actor,
-        3 => EditorField::Effect,
-        _ => EditorField::Style,
+        0 => Some(EditorField::Text),
+        1 if translating => Some(EditorField::Translation),
+        1 => Some(EditorField::Text),
+        2 => Some(EditorField::Actor),
+        3 => Some(EditorField::Effect),
+        _ => None,
     }
 }
 
@@ -80,9 +78,8 @@ struct PendingShowLine {
     document: DocumentId,
     line: LineId,
     keep_selection: bool,
-    role: i32,
-    start: usize,
-    end: usize,
+    field: Option<EditorField>,
+    utf16: Range<usize>,
 }
 
 struct ReadOnlyFindHost<'a> {
@@ -183,7 +180,11 @@ impl FindReplaceHost for ReadOnlyFindHost<'_> {
         false
     }
 
-    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> bool {
+    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> FileWrite {
+        FileWrite::Failed
+    }
+
+    fn rewriting_damages(&mut self, _path: &[u8]) -> bool {
         false
     }
 
@@ -194,24 +195,49 @@ impl FindReplaceHost for ReadOnlyFindHost<'_> {
 
 struct WorkspaceFindHost {
     current: Option<DocumentId>,
+    reference: Option<DocumentId>,
     order: Vec<DocumentId>,
     names: BTreeMap<DocumentId, Vec<u8>>,
+    destinations: Vec<(DocumentId, PathBuf)>,
     sessions: BTreeMap<DocumentId, DocumentSession>,
     dirty: BTreeSet<DocumentId>,
+    shown_in_current: Option<HashSet<LineId>>,
+    hidden_lines_count: bool,
+    files: FindFiles,
+    shows: Vec<PendingShowLine>,
+    outcome: FindOutcome,
+}
+
+#[derive(Default)]
+struct FindOutcome {
     questions: Vec<FindQuestion>,
     logs: Vec<FindLog>,
-    shows: Vec<PendingShowLine>,
     recent_updated: bool,
-    auto_answer: Option<FindAnswer>,
+    finished: bool,
+    open: Option<PathBuf>,
 }
 
 impl WorkspaceFindHost {
-    fn take_from_workspace(
-        workspace: &Entity<WorkspaceEntity>,
-        auto_answer: Option<FindAnswer>,
-        cx: &mut App,
-    ) -> Self {
-        let (current, order, names, entities) = {
+    fn take_from_workspace(workspace: &Entity<WorkspaceEntity>, cx: &mut App) -> Self {
+        let destinations = {
+            let ws = workspace.read(cx);
+            ws.documents()
+                .into_iter()
+                .filter_map(|id| Some((id, ws.destination(id)?.to_path_buf())))
+                .collect()
+        };
+        let hidden_lines_count = cx.try_global::<SettingsHandle>().is_some_and(|settings| {
+            settings
+                .0
+                .read(cx)
+                .boolean(ids::GRID_IGNORE_FILTERING, WindowId(0))
+        });
+        let shown_in_current = if hidden_lines_count {
+            None
+        } else {
+            crate::shown_lines(cx)
+        };
+        let (current, reference, order, names, entities) = {
             let ws = workspace.read(cx);
             let current = ws.active_document();
             let order = ws.open_documents().to_vec();
@@ -229,7 +255,7 @@ impl WorkspaceFindHost {
                     entities.push((id, ent));
                 }
             }
-            (current, order, names, entities)
+            (current, ws.reference(), order, names, entities)
         };
         let mut sessions = BTreeMap::new();
         for (id, ent) in entities {
@@ -242,15 +268,17 @@ impl WorkspaceFindHost {
         }
         Self {
             current,
+            reference,
             order,
             names,
+            destinations,
             sessions,
             dirty: BTreeSet::new(),
-            questions: Vec::new(),
-            logs: Vec::new(),
+            shown_in_current,
+            hidden_lines_count,
+            files: FindFiles::new(replace_backup_folder(cx)),
             shows: Vec::new(),
-            recent_updated: false,
-            auto_answer,
+            outcome: FindOutcome::default(),
         }
     }
 
@@ -259,7 +287,7 @@ impl WorkspaceFindHost {
         workspace: &Entity<WorkspaceEntity>,
         editor_focus: &Entity<EditorFocusEntity>,
         cx: &mut App,
-    ) -> (Vec<FindQuestion>, Vec<FindLog>, bool) {
+    ) -> FindOutcome {
         for (id, session) in self.sessions {
             if let Some(entity) = workspace.read(cx).session_entity(id) {
                 entity.update(cx, |doc, cx| {
@@ -288,19 +316,14 @@ impl WorkspaceFindHost {
                     );
                 });
             }
-            editor_focus.update(cx, |focus, cx| {
-                focus.request(
-                    Some(show.line),
-                    editor_field_of_role(show.role),
-                    Some(show.start..show.end),
-                    TextOffsetSpace::RawUtf16,
-                    false,
-                    true,
-                    cx,
-                );
-            });
+            show_line_in_grid(show.document, show.line, cx);
+            if let Some(field) = show.field {
+                editor_focus.update(cx, |focus, cx| {
+                    focus.select_only(None, field, Some(show.utf16), TextOffsetSpace::RawUtf16, cx);
+                });
+            }
         }
-        (self.questions, self.logs, self.recent_updated)
+        self.outcome
     }
 }
 
@@ -326,21 +349,39 @@ impl FindReplaceHost for WorkspaceFindHost {
         self.sessions.get_mut(&id)
     }
 
-    fn ask(&mut self, question: FindQuestion, expects_answer: bool) -> Option<FindAnswer> {
-        self.questions.push(question);
-        if expects_answer {
-            Some(self.auto_answer.unwrap_or(FindAnswer::Ok))
-        } else {
-            None
+    fn is_protected(&self, id: DocumentId) -> bool {
+        self.reference == Some(id) || self.session(id).is_some_and(DocumentSession::is_protected)
+    }
+
+    fn ask(&mut self, question: FindQuestion, _expects_answer: bool) -> Option<FindAnswer> {
+        self.outcome.questions.push(question);
+        None
+    }
+
+    fn action_line_visible(&self, id: DocumentId, line: LineId) -> bool {
+        if self.hidden_lines_count {
+            return true;
+        }
+        match &self.shown_in_current {
+            Some(shown) if self.current == Some(id) => shown.contains(&line),
+            _ => self
+                .sessions
+                .get(&id)
+                .and_then(|session| session.document().line(line))
+                .is_none_or(|line| line.visibility != LineVisibility::Hidden),
         }
     }
 
+    fn finished(&mut self) {
+        self.outcome.finished = true;
+    }
+
     fn log_line(&mut self, line: FindLog) {
-        self.logs.push(line);
+        self.outcome.logs.push(line);
     }
 
     fn recent_added(&mut self, _settings: &FindReplaceSettings) {
-        self.recent_updated = true;
+        self.outcome.recent_updated = true;
     }
 
     fn show_line(
@@ -352,13 +393,16 @@ impl FindReplaceHost for WorkspaceFindHost {
         start: usize,
         end: usize,
     ) {
+        let translating = self
+            .sessions
+            .get(&document)
+            .is_some_and(|session| session.document().script_info(b"TLMode") == Some(b"Yes"));
         self.shows.push(PendingShowLine {
             document,
             line,
             keep_selection,
-            role,
-            start,
-            end,
+            field: editor_field_of_role(role, translating),
+            utf16: start..end,
         });
     }
 
@@ -373,134 +417,165 @@ impl FindReplaceHost for WorkspaceFindHost {
         subfolders: bool,
         hidden: bool,
     ) -> Option<Vec<Vec<u8>>> {
-        let root = PathBuf::from(String::from_utf8_lossy(folder).into_owned());
-        let meta = fs::symlink_metadata(&root).ok()?;
-        if meta.file_type().is_symlink() || !meta.is_dir() {
-            return None;
-        }
-        let exts: Vec<String> = String::from_utf8_lossy(filter)
-            .split([';', ',', ' '])
-            .filter_map(|part| {
-                let t = part.trim().trim_start_matches('*').trim_start_matches('.');
-                (!t.is_empty()).then(|| t.to_ascii_lowercase())
-            })
-            .collect();
-        let mut out = Vec::new();
-        collect_folder_files(&root, &exts, subfolders, hidden, 0, &mut out);
-        out.sort();
-        Some(out)
+        let shown = if hidden {
+            LegacyDirFlags::HIDDEN
+        } else {
+            LegacyDirFlags::default()
+        };
+        let listing = FolderListing {
+            pattern: String::from_utf8_lossy(filter).trim_start().to_owned(),
+            shown,
+            subfolders,
+        };
+        let root = path_of(folder);
+        root.is_dir().then(|| {
+            let mut files = Vec::new();
+            listing.collect(&root, 0, &mut files);
+            files
+        })
     }
 
     fn read_file(&mut self, path: &[u8]) -> Option<Vec<u16>> {
-        let p = PathBuf::from(String::from_utf8_lossy(path).into_owned());
-        let bytes = read_regular_file_bounded(&p)?;
-        let text = String::from_utf8(bytes).ok()?;
-        Some(text.encode_utf16().collect())
+        Some(self.files.read(&path_of(path))?.encode_utf16().collect())
     }
 
     fn file_exists(&mut self, path: &[u8]) -> bool {
-        let p = PathBuf::from(String::from_utf8_lossy(path).into_owned());
-        fs::symlink_metadata(&p)
-            .ok()
-            .is_some_and(|meta| !meta.file_type().is_symlink() && meta.is_file())
+        is_regular_file(&path_of(path))
     }
 
     fn backup_file(&mut self, path: &[u8]) -> bool {
-        let p = PathBuf::from(String::from_utf8_lossy(path).into_owned());
-        let backup = p.with_extension("bak");
-        if is_symlink_path(&backup) {
-            return false;
-        }
-        let Some(bytes) = read_regular_file_bounded(&p) else {
-            return false;
-        };
-        fs::write(&backup, bytes).is_ok()
+        self.files.back_up(&path_of(path))
     }
 
-    fn write_file(&mut self, path: &[u8], text: &[u16]) -> bool {
-        let p = PathBuf::from(String::from_utf8_lossy(path).into_owned());
-        if let Ok(meta) = fs::symlink_metadata(&p)
-            && (meta.file_type().is_symlink() || meta.is_dir())
-        {
-            return false;
-        }
-        let content = String::from_utf16_lossy(text);
-        fs::write(&p, content).is_ok()
+    fn write_file(&mut self, path: &[u8], text: &[u16]) -> FileWrite {
+        self.files
+            .write(&path_of(path), &String::from_utf16_lossy(text))
     }
 
-    fn open_file(&mut self, _path: &[u8]) -> Option<Option<DocumentId>> {
-        Some(None)
+    fn rewriting_damages(&mut self, path: &[u8]) -> bool {
+        self.files.rewriting_damages(&path_of(path))
+    }
+
+    fn read_native(&mut self, path: &[u8]) -> Option<DocumentSession> {
+        self.files.read_native(&path_of(path))
+    }
+
+    fn write_native(&mut self, path: &[u8], document: &DocumentSession) -> bool {
+        self.files.write_native(&path_of(path), document.document())
+    }
+
+    fn open_file(&mut self, path: &[u8]) -> Option<Option<DocumentId>> {
+        let path = path_of(path);
+        let wanted = path.canonicalize().ok();
+        let shown_in = wanted.and_then(|wanted| {
+            self.destinations
+                .iter()
+                .find(|(_, open)| open.canonicalize().is_ok_and(|open| open == wanted))
+        });
+        if let Some(&(document, _)) = shown_in {
+            return Some(Some(document));
+        }
+        self.outcome.open = Some(path);
+        None
     }
 }
 
 const MAX_SEARCH_DEPTH: usize = 64;
 const MAX_SEARCH_FILES: usize = 50_000;
-const MAX_SEARCH_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
-fn is_symlink_path(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .ok()
-        .is_some_and(|meta| meta.file_type().is_symlink())
+fn path_of(bytes: &[u8]) -> PathBuf {
+    PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
 }
 
-fn read_regular_file_bounded(path: &Path) -> Option<Vec<u8>> {
-    let meta = fs::symlink_metadata(path).ok()?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return None;
-    }
-    let file = fs::File::open(path).ok()?;
-    let mut buf = Vec::new();
-    file.take(MAX_SEARCH_FILE_BYTES + 1)
-        .read_to_end(&mut buf)
-        .ok()?;
-    if buf.len() as u64 > MAX_SEARCH_FILE_BYTES {
-        return None;
-    }
-    Some(buf)
+fn replace_backup_folder(cx: &App) -> Option<PathBuf> {
+    let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
+    Some(
+        settings
+            .settings_file_path()?
+            .with_file_name("ReplaceBackup"),
+    )
 }
 
-fn collect_folder_files(
-    dir: &Path,
-    exts: &[String],
-    subfolders: bool,
-    hidden: bool,
-    depth: usize,
-    out: &mut Vec<Vec<u8>>,
-) {
-    if depth > MAX_SEARCH_DEPTH || out.len() >= MAX_SEARCH_FILES {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
+fn log_notice(log: &FindLog, cx: &App) -> Option<LogNoticeRequest> {
+    let (severity, title, text) = match log.kind {
+        FindLogKind::InvalidRegex => (
+            LogSeverity::Error,
+            "search-find",
+            "search-invalid-regular-expression",
+        ),
+        FindLogKind::MatchError => (
+            LogSeverity::Warning,
+            "search-find",
+            "search-failed-to-find-match-for",
+        ),
+        FindLogKind::LineEdited => (
+            LogSeverity::Warning,
+            "search-find",
+            "search-line-cannot-be-replaced-because",
+        ),
+        FindLogKind::CannotBackUp => (LogSeverity::Warning, "search-find", "search-cannot-back-up"),
+        FindLogKind::CannotKeepBytes => (
+            LogSeverity::Error,
+            "search-replace-in-files-0680b145",
+            "search-file-has-bytes-it-would-lose",
+        ),
+        FindLogKind::SavedAsUtf8 => (
+            LogSeverity::Warning,
+            "search-replace-in-files-0680b145",
+            "search-file-saved-as-utf-8",
+        ),
+        FindLogKind::CannotWrite => (
+            LogSeverity::Error,
+            "search-replace-in-files-0680b145",
+            "search-cannot-write-file-it-was",
+        ),
+        FindLogKind::LinesLocked => (
+            LogSeverity::Warning,
+            "search-replace-in-files-0680b145",
+            "search-lines-locked",
+        ),
+        FindLogKind::ReplaceHidden => return None,
     };
-    for entry in entries.flatten() {
-        if out.len() >= MAX_SEARCH_FILES {
+    let mut args = FluentArgs::new();
+    args.set("arg1", String::from_utf8_lossy(&log.first).into_owned());
+    args.set("arg2", String::from_utf8_lossy(&log.second).into_owned());
+    Some(crate::with_app_i18n(cx, |i18n| {
+        LogNoticeRequest::new(severity, i18n.get(title), i18n.format(text, &args))
+    }))
+}
+
+struct FolderListing {
+    pattern: String,
+    shown: LegacyDirFlags,
+    subfolders: bool,
+}
+
+impl FolderListing {
+    fn entries(&self, folder: &Path, pattern: &str, kind: LegacyDirFlags) -> Vec<PathBuf> {
+        let mut entries =
+            legacy_dir::entries(folder, pattern, kind | self.shown).unwrap_or_default();
+        entries.retain(|path| !path.is_symlink());
+        entries.sort_by_cached_key(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().to_lowercase())
+        });
+        entries
+    }
+
+    fn collect(&self, folder: &Path, depth: usize, files: &mut Vec<Vec<u8>>) {
+        if depth > MAX_SEARCH_DEPTH {
             return;
         }
-        let Ok(ft) = entry.file_type() else {
-            continue;
-        };
-        if ft.is_symlink() {
-            continue;
-        }
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !hidden && name.starts_with('.') {
-            continue;
-        }
-        if ft.is_dir() {
-            if subfolders {
-                collect_folder_files(&path, exts, subfolders, hidden, depth + 1, out);
+        if self.subfolders {
+            for subfolder in self.entries(folder, "", LegacyDirFlags::DIRS) {
+                self.collect(&subfolder, depth + 1, files);
             }
-        } else if ft.is_file() {
-            let matches = exts.is_empty()
-                || path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| exts.iter().any(|want| want.eq_ignore_ascii_case(e)));
-            if matches {
-                out.push(path.to_string_lossy().into_owned().into_bytes());
+        }
+        for file in self.entries(folder, &self.pattern, LegacyDirFlags::FILES) {
+            if files.len() >= MAX_SEARCH_FILES {
+                return;
             }
+            files.push(file.to_string_lossy().into_owned().into_bytes());
         }
     }
 }
@@ -545,11 +620,24 @@ fn affects_find_replace(event: &SettingsChanged) -> bool {
         })
 }
 
+#[derive(Clone)]
+struct Fields {
+    find: Entity<InputState>,
+    replace: Entity<InputState>,
+    folder: Entity<InputState>,
+    filters: Entity<InputState>,
+}
+
+#[derive(Clone, Copy)]
+enum RecentField {
+    Find,
+    Replace,
+}
+
 /// Interactive L3 GPUI Find & Replace sidebar panel backed by `hikari_tools::find_replace::FindReplace`
 /// and `ServiceRegistryGlobal::regex_engine()`.
 pub struct FindReplacePanelView {
     focus_handle: FocusHandle,
-    find_focus_handle: FocusHandle,
     workspace: Entity<WorkspaceEntity>,
     settings: Entity<SettingsEntity>,
     i18n: Entity<I18nEntity>,
@@ -557,23 +645,33 @@ pub struct FindReplacePanelView {
 
     engine: FindReplace,
     opts: FindReplaceSettings,
-    open: bool,
     options_shown: bool,
-    results_pane_visible: bool,
-    find_focused: bool,
-    folder_focused: bool,
-    filters_focused: bool,
+    opened: bool,
+    results_closed: bool,
+    results_list: ResultsList,
+    size: Size<Pixels>,
+    texts_are_old: bool,
+    recent_at: [Option<usize>; 2],
+    styles_chooser: Option<Entity<ChooseStylesPopover>>,
+    styles_anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
+    _styles_sub: Option<Subscription>,
     pattern_error: String,
     count: FindCount,
-    questions: Vec<String>,
-    info_log_count: usize,
-    error_log_count: usize,
-    auto_answer: Option<FindAnswer>,
+    count_is_old: bool,
+    count_wait: Option<Task<()>>,
+    host_window: Option<AnyWindowHandle>,
+    focus_in: Option<(AnyWindowHandle, Subscription)>,
+    found_selection: Option<LineSelection>,
+    // MUST KILL: set by a question, makes the next activation keep the Find text
+    skip_activation: bool,
     pending_self_writes: usize,
-    fields: Option<(Entity<InputState>, Entity<InputState>)>,
+    fields: Option<Fields>,
     field_subs: Vec<Subscription>,
     _i18n_sub: Subscription,
     _settings_sub: Subscription,
+    _hits_sub: Subscription,
+    _document_sub: Subscription,
+    _session_sub: Option<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for FindReplacePanelView {}
@@ -604,7 +702,7 @@ impl FindReplacePanelView {
             let recent = find_recent_from_settings(store);
             (opts, recent)
         };
-        let mut engine = FindReplace::new(regex_engine, None);
+        let mut engine = FindReplace::new(regex_engine);
         engine.set_recent(recent);
         let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify());
         let _settings_sub = cx.subscribe(&settings, |this, entity, event: &SettingsChanged, cx| {
@@ -619,36 +717,85 @@ impl FindReplacePanelView {
             this.refresh_probe(cx);
             cx.notify();
         });
-        Self {
+        let _document_sub = cx.subscribe(&workspace, |this, _, _: &ActiveDocumentChanged, cx| {
+            this.engine.reset();
+            this.follow_document(cx);
+        });
+        let mut this = Self {
             focus_handle: cx.focus_handle(),
-            find_focus_handle: cx.focus_handle(),
             workspace,
             settings,
             i18n,
             editor_focus,
             engine,
             opts,
-            open: false,
             options_shown: false,
-            results_pane_visible: false,
-            find_focused: false,
-            folder_focused: false,
-            filters_focused: false,
+            opened: false,
+            results_closed: false,
+            results_list: ResultsList::new(cx),
+            size: Size::default(),
+            texts_are_old: false,
+            recent_at: [None; 2],
+            styles_chooser: None,
+            styles_anchor: Rc::default(),
+            _styles_sub: None,
             pattern_error: String::new(),
-            count: FindCount {
-                total: 0,
-                current: 0,
-            },
-            questions: Vec::new(),
-            info_log_count: 0,
-            error_log_count: 0,
-            auto_answer: Some(FindAnswer::Ok),
+            count: FindCount::default(),
+            count_is_old: false,
+            count_wait: None,
+            host_window: None,
+            focus_in: None,
+            found_selection: None,
+            skip_activation: false,
             pending_self_writes: 0,
             fields: None,
             field_subs: Vec::new(),
             _i18n_sub,
             _settings_sub,
+            _hits_sub: cx.on_release(|_, cx| set_search_hits(None, cx)),
+            _document_sub,
+            _session_sub: None,
+        };
+        this.follow_document(cx);
+        this
+    }
+
+    /// Asks its questions over `window`, the shell window that holds the panel.
+    pub fn in_window(mut self, window: AnyWindowHandle) -> Self {
+        self.host_window = Some(window);
+        self
+    }
+
+    fn follow_document(&mut self, cx: &mut Context<Self>) {
+        self._session_sub = self
+            .workspace
+            .read(cx)
+            .active_session_entity()
+            .map(|session| {
+                cx.subscribe(&session, |this, _, _: &DocumentSessionChanged, cx| {
+                    this.recount_soon(cx);
+                })
+            });
+        self.recount_soon(cx);
+    }
+
+    fn recount_soon(&mut self, cx: &mut Context<Self>) {
+        self.count_is_old = true;
+        self.count_wait = None;
+        cx.notify();
+    }
+
+    fn recount_while_shown(&mut self, cx: &mut Context<Self>) {
+        if !self.count_is_old || self.count_wait.is_some() {
+            return;
         }
+        self.count_wait = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COUNT_DELAY).await;
+            let _ = this.update(cx, |this, cx| {
+                this.refresh_probe(cx);
+                cx.notify();
+            });
+        }));
     }
 
     fn sync_from_settings(&mut self, settings: &SettingsEntity, event: &SettingsChanged) {
@@ -673,18 +820,6 @@ impl FindReplacePanelView {
         self.engine.recent()
     }
 
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
-    pub fn find_focus_handle(&self) -> &FocusHandle {
-        &self.find_focus_handle
-    }
-
-    pub fn find_focused(&self) -> bool {
-        self.find_focused
-    }
-
     pub fn replace_shown(&self) -> bool {
         self.opts.replace_shown
     }
@@ -694,7 +829,7 @@ impl FindReplacePanelView {
     }
 
     pub fn results_pane_visible(&self) -> bool {
-        self.results_pane_visible && self.engine.results_shown()
+        self.engine.results_shown() && !self.results_closed
     }
 
     pub fn settings(&self) -> &FindReplaceSettings {
@@ -709,281 +844,315 @@ impl FindReplacePanelView {
         String::from_utf8_lossy(&self.opts.replace).into_owned()
     }
 
-    pub fn folder_text(&self) -> String {
-        String::from_utf8_lossy(&self.opts.folder).into_owned()
-    }
-
-    pub fn filters_text(&self) -> String {
-        String::from_utf8_lossy(&self.opts.filters).into_owned()
-    }
-
-    pub fn pattern_error(&self) -> &str {
-        &self.pattern_error
-    }
-
-    pub fn pattern_error_visible(&self) -> bool {
-        !self.pattern_error.is_empty()
-    }
-
     pub fn find_enabled(&self) -> bool {
-        !self.opts.find.is_empty() && self.pattern_error.is_empty()
+        !self.opts.find.is_empty() && self.pattern_error.is_empty() && !self.engine.busy()
     }
 
-    pub fn count_text(&self) -> String {
-        crate::with_bundled_i18n(|rt| self.count_text_with(rt))
+    /// Whether a question is waiting for its answer.
+    pub fn busy(&self) -> bool {
+        self.engine.busy()
     }
 
-    pub fn count_text_with(&self, i18n: &I18n) -> String {
-        if self.count.total == 0 {
-            i18n.get("search-no-matches").into_owned()
+    fn count_text(&self, cx: &App) -> SharedString {
+        let i18n = self.i18n.read(cx).runtime();
+        if self.opts.find.is_empty() || self.opts.scope == FindScope::Folder {
+            SharedString::default()
+        } else if !self.pattern_error.is_empty() || self.count.total == 0 {
+            i18n.get("search-no-matches").into_owned().into()
         } else if self.count.current > 0 {
             let mut args = FluentArgs::new();
-            args.set("arg1", FluentValue::from(self.count.current as i64));
-            args.set("arg2", FluentValue::from(self.count.total as i64));
-            i18n.format("search-of", &args)
+            args.set("arg1", self.count.current as i64);
+            args.set("arg2", self.count.total as i64);
+            i18n.format("search-of", &args).into()
         } else {
             let mut args = FluentArgs::new();
-            args.set("count", FluentValue::from(self.count.total as i64));
-            i18n.format("search-match-es", &args)
+            args.set("count", self.count.total as i64);
+            i18n.format("search-match-es", &args).into()
         }
     }
 
-    pub fn count_a11y_name(&self) -> String {
-        crate::with_bundled_i18n(|rt| self.count_a11y_name_with(rt))
+    fn spoken_count(&self, cx: &App) -> SharedString {
+        if self.count.current == 0 || !self.pattern_error.is_empty() {
+            return self.count_text(cx);
+        }
+        let mut args = FluentArgs::new();
+        args.set("arg1", self.count.current as i64);
+        args.set("count", self.count.total as i64);
+        self.i18n
+            .read(cx)
+            .format("search-of-match-es", &args)
+            .into()
     }
 
-    pub fn count_a11y_name_with(&self, i18n: &I18n) -> String {
-        if self.count.total > 0 && self.count.current > 0 {
-            let mut args = FluentArgs::new();
-            args.set("arg1", FluentValue::from(self.count.current as i64));
-            args.set("count", FluentValue::from(self.count.total as i64));
-            i18n.format("search-of-match-es", &args)
-        } else {
-            self.count_text_with(i18n)
-        }
-    }
-
-    pub fn non_default_option_chips(&self) -> Vec<&'static str> {
-        let mut chips = Vec::new();
-        match self.opts.field {
-            FindField::Text => {}
-            FindField::Style => chips.push("Style"),
-            FindField::Actor => chips.push("Actor"),
-            FindField::Effect => chips.push("Effect"),
-        }
-        if self.opts.lines == FindLines::Selected {
-            chips.push("Selected lines");
-        }
-        if self.opts.include_comments {
-            chips.push("Comments too");
-        }
-        if !self.opts.styles.is_empty() {
-            chips.push("Styles");
-        }
-        chips
-    }
-
-    pub fn non_default_option_chips_with(&self, i18n: &I18n) -> Vec<String> {
-        let mut chips = Vec::new();
-        match self.opts.field {
-            FindField::Text => {}
-            FindField::Style => chips.push(i18n.get("search-style").into_owned()),
-            FindField::Actor => chips.push(i18n.get("search-actor").into_owned()),
-            FindField::Effect => chips.push(i18n.get("search-effect").into_owned()),
-        }
-        if self.opts.lines == FindLines::Selected {
-            chips.push(i18n.get("search-selected-lines").into_owned());
-        }
-        if self.opts.include_comments {
-            chips.push(i18n.get("search-comments-too").into_owned());
-        }
-        if !self.opts.styles.is_empty() {
-            chips.push(i18n.get("search-styles").into_owned());
-        }
-        chips
-    }
-
-    pub fn option_chips_visible(&self) -> bool {
-        !self.options_shown && !self.non_default_option_chips().is_empty()
-    }
-
-    pub fn folder_controls_visible(&self) -> bool {
-        self.options_shown && self.opts.scope == FindScope::Folder
-    }
-
-    pub fn lines_controls_visible(&self) -> bool {
-        self.options_shown && self.opts.scope != FindScope::Folder
+    fn style_names(&self) -> Vec<String> {
+        String::from_utf8_lossy(&self.opts.styles)
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect()
     }
 
     pub fn results(&self) -> &[FindResult] {
         self.engine.results()
     }
 
-    pub fn results_summary(&self) -> String {
-        crate::with_bundled_i18n(|rt| self.results_summary_with(rt))
-    }
-
-    pub fn results_summary_with(&self, i18n: &I18n) -> String {
-        let matches = self.engine.results().iter().filter(|r| !r.header).count();
-        let unique_lines: BTreeSet<(Option<DocumentId>, usize)> = self
-            .engine
-            .results()
-            .iter()
-            .filter(|r| !r.header)
-            .map(|r| (r.document, r.id_line))
-            .collect();
-        let mut match_args = FluentArgs::new();
-        match_args.set("count", FluentValue::from(matches as i64));
-        let matches_text = i18n.format("search-match-es", &match_args);
-        let mut line_args = FluentArgs::new();
-        line_args.set("arg1", FluentValue::from(matches_text));
-        line_args.set("count", FluentValue::from(unique_lines.len() as i64));
-        i18n.format("search-in-line-s", &line_args)
-    }
-
-    pub fn checked_results_count(&self) -> usize {
-        self.engine
-            .results()
-            .iter()
-            .filter(|r| !r.header && r.checked)
-            .count()
-    }
-
-    pub fn replace_checked_label(&self) -> String {
-        crate::with_bundled_i18n(|rt| self.replace_checked_label_with(rt))
-    }
-
-    pub fn replace_checked_label_with(&self, i18n: &I18n) -> String {
-        let mut args = FluentArgs::new();
-        args.set(
-            "count",
-            FluentValue::from(self.checked_results_count() as i64),
-        );
-        i18n.format("search-replace-checked", &args)
-    }
-
-    pub fn can_replace_checked(&self) -> bool {
-        self.engine.can_replace_checked() && self.checked_results_count() > 0
-    }
-
-    pub fn questions(&self) -> &[String] {
-        &self.questions
-    }
-
-    pub fn info_log_count(&self) -> usize {
-        self.info_log_count
-    }
-
-    pub fn error_log_count(&self) -> usize {
-        self.error_log_count
-    }
-
-    pub fn set_auto_answer(&mut self, answer: Option<FindAnswer>) {
-        self.auto_answer = answer;
-    }
-
-    pub fn open_find(
-        &mut self,
-        with_replace: bool,
-        selected_text: Option<&str>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.open && self.find_focused && self.opts.replace_shown == with_replace {
-            self.open = false;
-            self.find_focused = false;
-            cx.notify();
-            return;
-        }
-        self.open = true;
+    pub fn open_find(&mut self, with_replace: bool, cx: &mut Context<Self>) {
         if with_replace {
             self.opts.replace_shown = true;
         }
-        if let Some(sel) = selected_text
-            && !sel.is_empty()
-        {
-            self.opts.find = sel.as_bytes().to_vec();
-            self.engine.selection_adopted();
+        if !std::mem::replace(&mut self.opened, true) {
+            self.fill_in_last_search();
         }
-        self.find_focused = true;
-        self.refresh_probe(cx);
+        self.results_closed = false;
+        self.adopt_selection(cx);
+        self.recount_soon(cx);
+    }
+
+    fn fill_in_last_search(&mut self) {
+        let recent = self.engine.recent();
+        let last = |list: &[Vec<u8>]| list.first().cloned().unwrap_or_default();
+        self.opts.find = last(&recent.finds);
+        self.opts.replace = last(&recent.replacements);
+        self.opts.filters = last(&recent.filters);
+        self.opts.folder = last(&recent.paths);
+    }
+
+    fn shell_window(&self, cx: &App) -> WindowId {
+        self.host_window
+            .and_then(|window| shell_window_of(window.window_id(), cx))
+            .unwrap_or(WindowId(0))
+    }
+
+    fn editor_selection(&self, cx: &App) -> Option<LineSelection> {
+        let window = self.shell_window(cx);
+        [LineText::Edited, LineText::Original]
+            .into_iter()
+            .filter_map(|text| line_selection(window, text, cx))
+            .find(|selection| !selection.shown_utf16.is_empty())
+    }
+
+    fn adopt_selection(&mut self, cx: &App) {
+        let Some(selection) = self.editor_selection(cx) else {
+            return;
+        };
+        if self.found_selection.as_ref() == Some(&selection) {
+            return;
+        }
+        self.engine.selection_adopted();
+        if selection.shown_text.to_lowercase() != self.find_text().to_lowercase() {
+            self.opts.find = selection.shown_text.into_bytes();
+        }
+    }
+
+    fn follow_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown_in = window.window_handle();
+        if matches!(&self.focus_in, Some((followed, _)) if *followed == shown_in) {
+            return;
+        }
+        let focus_in = cx.on_focus_in(&self.focus_handle, window, Self::activated);
+        self.focus_in = Some((shown_in, focus_in));
+    }
+
+    fn activated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.skip_activation) {
+            return;
+        }
+        self.adopt_selection(cx);
+        self.show_texts(window, cx);
+        self.recount_soon(cx);
+    }
+
+    fn show_texts(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(fields) = &self.fields else {
+            return;
+        };
+        for (field, text) in [
+            (&fields.find, &self.opts.find),
+            (&fields.replace, &self.opts.replace),
+            (&fields.folder, &self.opts.folder),
+            (&fields.filters, &self.opts.filters),
+        ] {
+            let text = String::from_utf8_lossy(text).into_owned();
+            if field.read(cx).value() != text.as_str() {
+                field.update(cx, |field, cx| field.set_value(text, window, cx));
+            }
+        }
+    }
+
+    fn fields(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Fields {
+        if let Some(fields) = &self.fields {
+            return fields.clone();
+        }
+        let mut field = |placeholder: Option<&str>,
+                         typed: fn(&mut Self, &str, &mut Context<Self>)| {
+            let placeholder = placeholder
+                .map(|key| self.i18n.read(cx).get(key).into_owned())
+                .unwrap_or_default();
+            let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+            self.field_subs.push(cx.subscribe(
+                &state,
+                move |this, field, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let text = field.read(cx).value().to_string();
+                        typed(this, &text, cx);
+                    }
+                },
+            ));
+            state
+        };
+        let fields = Fields {
+            find: field(Some("search-find"), |this, text, cx| {
+                this.recent_at = [None; 2];
+                this.set_find_text(text, cx);
+            }),
+            replace: field(Some("search-replace-with"), |this, text, cx| {
+                this.recent_at = [None; 2];
+                this.set_replace_text(text, cx);
+            }),
+            folder: field(None, Self::set_folder),
+            filters: field(None, Self::set_filters),
+        };
+        self.fields = Some(fields.clone());
+        self.show_texts(window, cx);
+        fields
+    }
+
+    fn has_focus(&self, field: RecentField, window: &Window, cx: &App) -> bool {
+        self.fields.as_ref().is_some_and(|fields| {
+            let state = match field {
+                RecentField::Find => &fields.find,
+                RecentField::Replace => &fields.replace,
+            };
+            state.read(cx).focus_handle(cx).is_focused(window)
+        })
+    }
+
+    fn step_recent(
+        &mut self,
+        field: RecentField,
+        older: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let recent = self.engine.recent();
+        let (list, text) = match field {
+            RecentField::Find => (&recent.finds, &mut self.opts.find),
+            RecentField::Replace => (&recent.replacements, &mut self.opts.replace),
+        };
+        let at = &mut self.recent_at[field as usize];
+        *at = match (*at, older) {
+            (None, false) | (Some(0), false) => None,
+            (None, true) => Some(0),
+            (Some(at), true) => Some(at + 1),
+            (Some(at), false) => Some(at - 1),
+        };
+        if let Some(last) = list.len().checked_sub(1) {
+            *at = at.map(|at| at.min(last));
+        } else {
+            *at = None;
+        }
+        if let Some(entry) = at.and_then(|at| list.get(at)) {
+            text.clone_from(entry);
+            self.show_texts(window, cx);
+            self.recount_soon(cx);
+        }
+    }
+
+    fn choose_styles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.workspace.read(cx).active_session_entity() else {
+            return;
+        };
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        let (names, counts) = {
+            let document = session.read(cx).document();
+            let names: Vec<String> = decode_styles(document)
+                .iter()
+                .map(|style| text(&style.name))
+                .collect();
+            let mut counts: BTreeMap<String, usize> =
+                names.iter().map(|name| (name.clone(), 0)).collect();
+            for line in document.lines() {
+                *counts.entry(text(&line.style)).or_default() += 1;
+            }
+            (names, counts)
+        };
+        let checked = self.style_names();
+        let chooser = match self.styles_chooser.clone() {
+            Some(chooser) => chooser,
+            None => {
+                let i18n = self.i18n.clone();
+                let chooser = cx.new(|cx| ChooseStylesPopover::new(i18n, window, cx));
+                self._styles_sub = Some(cx.subscribe(
+                    &chooser,
+                    |this, _, event: &ChooseStylesEvent, cx| {
+                        let (ChooseStylesEvent::Changed(names)
+                        | ChooseStylesEvent::Reverted(names)
+                        | ChooseStylesEvent::Acted(names)) = event;
+                        this.set_styles_filter(&names.join(","), cx);
+                    },
+                ));
+                self.styles_chooser = Some(chooser.clone());
+                chooser
+            }
+        };
+        let anchor = self.styles_anchor.get();
+        chooser.update(cx, |chooser, cx| {
+            chooser.open_for(anchor, names, checked, counts, None, window, cx);
+        });
         cx.notify();
     }
 
-    fn ensure_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.fields.is_some() {
+    fn choose_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(service) = cx.try_global::<FileDialogService>() else {
             return;
-        }
-        let (find_label, replace_label) = {
-            let r = self.i18n.read(cx);
-            (
-                r.get("search-find").into_owned(),
-                r.get("search-replace-with").into_owned(),
-            )
         };
-        let find_text = self.find_text();
-        let replace_text = self.replace_text();
-        let find = cx.new(|cx| {
-            InputState::new(window, cx)
-                .default_value(find_text)
-                .placeholder(find_label)
-        });
-        let replace = cx.new(|cx| {
-            InputState::new(window, cx)
-                .default_value(replace_text)
-                .placeholder(replace_label)
-        });
-        self.field_subs = vec![
-            cx.subscribe_in(
-                &find,
-                window,
-                |this, field, event: &InputEvent, _window, cx| match event {
-                    InputEvent::Change => {
-                        let text = field.read(cx).value().to_string();
-                        this.set_find_text(&text, cx);
-                    }
-                    InputEvent::PressEnter { .. } => this.find_next(cx),
-                    InputEvent::Focus | InputEvent::Blur => {}
-                },
-            ),
-            cx.subscribe_in(
-                &replace,
-                window,
-                |this, field, event: &InputEvent, _window, cx| match event {
-                    InputEvent::Change => {
-                        let text = field.read(cx).value().to_string();
-                        this.set_replace_text(&text, cx);
-                    }
-                    InputEvent::PressEnter { .. } => this.replace(cx),
-                    InputEvent::Focus | InputEvent::Blur => {}
-                },
-            ),
-        ];
-        self.fields = Some((find, replace));
+        let backend = Arc::clone(service.backend());
+        self.skip_activation = true;
+        let typed = path_of(&self.opts.folder);
+        let initial = if typed.is_dir() {
+            typed
+        } else {
+            std::env::current_dir().unwrap_or_default()
+        };
+        let title = "search-choose-folder-59b82299";
+        let prompt = self.i18n.read(cx).get(title).into_owned();
+        let panel = cx.weak_entity();
+        backend.open_folders(
+            OpenFolderRequest {
+                role: FileDialogRole::Custom("findFolder"),
+                prompt_ftl: title.into(),
+                multiple: false,
+                initial_dir: Some(initial.clone()),
+            },
+            initial,
+            prompt.into(),
+            cx,
+            Box::new(move |outcome, cx| {
+                if let FileDialogOutcome::Selected(paths) = outcome
+                    && let Some(folder) = paths.first()
+                {
+                    let _ = panel.update(cx, |this, cx| {
+                        this.set_folder(&folder.to_string_lossy(), cx);
+                        this.texts_are_old = true;
+                    });
+                }
+            }),
+        );
     }
 
     pub fn focus_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ensure_fields(window, cx);
-        let text = self.find_text();
-        if let Some((find, _)) = self.fields.clone() {
-            find.update(cx, |field, cx| {
-                if field.value() != text.as_str() {
-                    field.set_value(text, window, cx);
-                }
-                field.focus(window, cx);
-                field.select_all(window, cx);
-            });
-        }
-    }
-
-    pub fn escape_focus(&mut self, cx: &mut Context<Self>) {
-        self.find_focused = false;
-        cx.notify();
+        let find = self.fields(window, cx).find;
+        self.show_texts(window, cx);
+        find.update(cx, |field, cx| {
+            field.focus(window, cx);
+            field.select_all(window, cx);
+        });
     }
 
     pub fn set_find_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.opts.find = text.as_bytes().to_vec();
-        self.refresh_probe(cx);
-        cx.notify();
+        self.recount_soon(cx);
     }
 
     pub fn set_replace_text(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -993,8 +1162,7 @@ impl FindReplacePanelView {
 
     pub fn set_regex(&mut self, regex: bool, cx: &mut Context<Self>) {
         self.opts.regex = regex;
-        self.refresh_probe(cx);
-        cx.notify();
+        self.recount_soon(cx);
     }
 
     pub fn toggle_regex(&mut self, cx: &mut Context<Self>) {
@@ -1003,8 +1171,7 @@ impl FindReplacePanelView {
 
     pub fn set_match_case(&mut self, match_case: bool, cx: &mut Context<Self>) {
         self.opts.match_case = match_case;
-        self.refresh_probe(cx);
-        cx.notify();
+        self.recount_soon(cx);
     }
 
     pub fn toggle_match_case(&mut self, cx: &mut Context<Self>) {
@@ -1013,31 +1180,28 @@ impl FindReplacePanelView {
 
     pub fn set_field(&mut self, field: FindField, cx: &mut Context<Self>) {
         self.opts.field = field;
-        self.refresh_probe(cx);
-        cx.notify();
+        self.recount_soon(cx);
     }
 
     pub fn set_lines(&mut self, lines: FindLines, cx: &mut Context<Self>) {
         self.opts.lines = lines;
-        self.refresh_probe(cx);
-        cx.notify();
+        self.engine.reset();
+        self.recount_soon(cx);
     }
 
     pub fn set_include_comments(&mut self, include: bool, cx: &mut Context<Self>) {
         self.opts.include_comments = include;
-        self.refresh_probe(cx);
-        cx.notify();
+        self.recount_soon(cx);
     }
 
     pub fn set_scope(&mut self, scope: FindScope, cx: &mut Context<Self>) {
         self.opts.scope = scope;
-        cx.notify();
+        self.recount_soon(cx);
     }
 
     pub fn set_styles_filter(&mut self, styles: &str, cx: &mut Context<Self>) {
         self.opts.styles = styles.as_bytes().to_vec();
-        self.refresh_probe(cx);
-        cx.notify();
+        self.recount_soon(cx);
     }
 
     pub fn toggle_options(&mut self, cx: &mut Context<Self>) {
@@ -1045,34 +1209,69 @@ impl FindReplacePanelView {
         cx.notify();
     }
 
-    pub fn click_folder_arrow_and_type(&mut self, typed: &str, cx: &mut Context<Self>) {
-        self.folder_focused = true;
-        self.opts.folder.extend_from_slice(typed.as_bytes());
+    fn set_in_text(&mut self, in_text: FindInText, cx: &mut Context<Self>) {
+        self.opts.in_text = in_text;
+        self.recount_soon(cx);
+    }
+
+    fn set_match_at(&mut self, match_at: FindMatchAt, cx: &mut Context<Self>) {
+        self.opts.match_at = match_at;
+        self.recount_soon(cx);
+    }
+
+    pub fn set_subfolders(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.opts.subfolders = on;
         cx.notify();
     }
 
-    pub fn click_filters_arrow_and_type(&mut self, typed: &str, cx: &mut Context<Self>) {
-        self.filters_focused = true;
-        self.opts.filters.extend_from_slice(typed.as_bytes());
+    fn set_hidden_folders(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.opts.hidden_folders = on;
+        cx.notify();
+    }
+
+    pub fn set_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+        self.opts.folder = folder.as_bytes().to_vec();
+        cx.notify();
+    }
+
+    pub fn set_filters(&mut self, filters: &str, cx: &mut Context<Self>) {
+        self.opts.filters = filters.as_bytes().to_vec();
         cx.notify();
     }
 
     pub fn close_results(&mut self, cx: &mut Context<Self>) {
-        self.results_pane_visible = false;
+        self.results_closed = true;
         cx.notify();
     }
 
+    fn publish_hits(&mut self, cx: &mut Context<Self>) {
+        let lines = std::mem::take(&mut self.count.lines);
+        let document = self.workspace.read(cx).active_document();
+        let hits = document
+            .filter(|_| !lines.is_empty())
+            .map(|document| SearchHits { document, lines });
+        set_search_hits(hits, cx);
+    }
+
     pub fn refresh_probe(&mut self, cx: &mut Context<Self>) {
+        self.count_is_old = false;
+        self.count_wait = None;
+        let before = self.spoken_count(cx);
         let mut host = ReadOnlyFindHost::from_workspace(self.workspace.read(cx), cx);
         self.pattern_error = self.engine.pattern_error(&mut host, &self.opts);
         self.count = if self.pattern_error.is_empty() {
             self.engine.count(&mut host, &self.opts)
         } else {
-            FindCount {
-                total: 0,
-                current: 0,
-            }
+            FindCount::default()
         };
+        self.publish_hits(cx);
+        let now = self.spoken_count(cx);
+        if now != before
+            && let Some(announcements) = cx.try_global::<AnnouncementHostHandle>()
+        {
+            let announcements = announcements.0.clone();
+            announcements.update(cx, |host, cx| host.announce_polite(now, cx));
+        }
     }
 
     fn run_with_host(
@@ -1080,197 +1279,195 @@ impl FindReplacePanelView {
         cx: &mut Context<Self>,
         op: impl FnOnce(&mut FindReplace, &mut WorkspaceFindHost, &FindReplaceSettings),
     ) {
-        let mut host =
-            WorkspaceFindHost::take_from_workspace(&self.workspace, self.auto_answer, cx);
+        let mut host = WorkspaceFindHost::take_from_workspace(&self.workspace, cx);
         let opts = self.opts.clone();
         op(&mut self.engine, &mut host, &opts);
-        let (questions, logs, recent_updated) =
-            host.flush_to_workspace(&self.workspace, &self.editor_focus, cx);
-        for q in questions {
-            let formatted = format_find_question_with(&q, self.i18n.read(cx).runtime());
-            if q.info == FindQuestionInfo::NotFound {
-                self.info_log_count += 1;
-                if let Some(toast) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-                    toast.update(cx, |t, cx| {
-                        t.push(ToastLevel::Info, formatted.clone(), None, cx);
-                    });
-                }
-            }
-            self.questions.push(formatted);
+        let showed_a_match = !host.shows.is_empty();
+        let outcome = host.flush_to_workspace(&self.workspace, &self.editor_focus, cx);
+        if showed_a_match {
+            self.remember_found_selection(cx);
         }
-        for log in logs {
-            match log.kind {
-                FindLogKind::InvalidRegex | FindLogKind::MatchError | FindLogKind::CannotBackUp => {
-                    self.error_log_count += 1
-                }
-                FindLogKind::LineEdited | FindLogKind::ReplaceHidden => self.info_log_count += 1,
+        if outcome.finished {
+            self.opts.styles = self.engine.window().styles.clone();
+        }
+        let window = self.shell_window(cx);
+        for log in &outcome.logs {
+            if let Some(notice) = log_notice(log, cx) {
+                post_notice(cx, notice.window(window));
             }
         }
-        if recent_updated {
+        for question in outcome.questions {
+            if question.kind == FindQuestionKind::Message {
+                let notice = message_notice(&question, self.i18n.read(cx).runtime());
+                post_notice(cx, notice.window(window));
+            } else {
+                self.ask(&question, cx);
+            }
+        }
+        if outcome.recent_updated {
             self.persist_recent(cx);
+        }
+        if let Some(path) = outcome.open {
+            self.open_found_file(path, window, cx);
         }
         self.refresh_probe(cx);
         cx.notify();
     }
 
-    fn persist_recent(&mut self, cx: &mut Context<Self>) {
-        let recent = self.engine.recent();
-        let finds: Vec<String> = recent
-            .finds
-            .iter()
-            .map(|b| String::from_utf8_lossy(b).into_owned())
-            .collect();
-        let replaces: Vec<String> = recent
-            .replacements
-            .iter()
-            .map(|b| String::from_utf8_lossy(b).into_owned())
-            .collect();
-        let filters: Vec<String> = recent
-            .filters
-            .iter()
-            .map(|b| String::from_utf8_lossy(b).into_owned())
-            .collect();
-        let paths: Vec<String> = recent
-            .paths
-            .iter()
-            .map(|b| String::from_utf8_lossy(b).into_owned())
-            .collect();
+    fn open_found_file(&self, path: PathBuf, window: WindowId, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let then: OpenedFound = Box::new(move |document, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.run_with_host(cx, |engine, host, _| {
+                    engine.complete_open_file(host, document);
+                });
+            });
+        });
+        let open = cx.try_global::<OpenFoundFile>().map(|open| open.0);
+        cx.defer(move |cx| match open {
+            Some(open) => open(path, window, then, cx),
+            None => then(None, cx),
+        });
+    }
+
+    fn remember_found_selection(&self, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.found_selection = this.editor_selection(cx);
+            });
+        });
+    }
+
+    fn ask(&mut self, question: &FindQuestion, cx: &mut Context<Self>) {
+        let Some(window) = self.host_window else {
+            return;
+        };
+        self.skip_activation = true;
+        let this = cx.weak_entity();
+        let Some(dialogs) = dialog_host_for(window.window_id(), cx) else {
+            cx.defer(move |cx| {
+                let _ = this.update(cx, |this, cx| this.answer(FindAnswer::Cancel, cx));
+            });
+            return;
+        };
+        let question =
+            question_dialog(question, self.i18n.read(cx).runtime(), move |answer, cx| {
+                cx.defer(move |cx| {
+                    let _ = this.update(cx, |this, cx| this.answer(answer, cx));
+                });
+            });
+        dialogs.update(cx, |dialogs, cx| dialogs.open(question, cx));
+    }
+
+    /// Answers the question that keeps the panel [`Self::busy`].
+    pub fn answer(&mut self, answer: FindAnswer, cx: &mut Context<Self>) {
+        self.run_with_host(cx, |engine, host, _| engine.answer(host, answer));
+    }
+
+    fn save_options(&mut self, cx: &mut Context<Self>) {
         let bits = i64::from(find_replace_options(&self.opts));
         let styles = String::from_utf8_lossy(&self.opts.styles).into_owned();
-        let prev = self.pending_self_writes;
-        self.pending_self_writes = prev.saturating_add(1);
-        let ok = self
+        self.write_settings(
+            vec![
+                (ids::FIND_OPTIONS, SettingValue::Int(bits)),
+                (ids::FIND_STYLES, SettingValue::Text(styles)),
+            ],
+            cx,
+        );
+    }
+
+    fn write_settings(
+        &mut self,
+        values: Vec<(&'static str, SettingValue)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending_self_writes += 1;
+        let written = self
             .settings
-            .update(cx, |s, cx| {
-                s.apply_batch(
-                    [
-                        (ids::FIND_OPTIONS, SettingValue::Int(bits)),
-                        (ids::FIND_STYLES, SettingValue::Text(styles)),
-                        (ids::FIND_RECENT_FINDS, SettingValue::List(finds)),
-                        (ids::FIND_RECENT_REPLACEMENTS, SettingValue::List(replaces)),
-                        (
-                            ids::FIND_IN_SUBS_RECENT_FILTERS,
-                            SettingValue::List(filters),
-                        ),
-                        (ids::FIND_IN_SUBS_RECENT_PATHS, SettingValue::List(paths)),
-                    ],
-                    cx,
-                )
-            })
-            .is_ok();
-        if !ok && self.pending_self_writes > prev {
-            self.pending_self_writes = self.pending_self_writes.saturating_sub(1);
+            .update(cx, |settings, cx| settings.apply_batch(values, cx));
+        if written.is_err() {
+            self.pending_self_writes -= 1;
         }
     }
 
-    pub fn find(&mut self, cx: &mut Context<Self>) {
-        if !self.find_enabled() {
+    /// Runs a search as the panel's buttons do, unless a question waits or the pattern is wrong.
+    fn run(
+        &mut self,
+        cx: &mut Context<Self>,
+        op: impl FnOnce(&mut FindReplace, &mut WorkspaceFindHost, &FindReplaceSettings),
+    ) {
+        if self.engine.busy() || !self.pattern_error.is_empty() {
             return;
         }
-        self.run_with_host(cx, |engine, host, opts| engine.find(host, opts));
+        self.save_options(cx);
+        self.run_with_host(cx, op);
     }
 
-    pub fn find_next(&mut self, cx: &mut Context<Self>) {
-        if !self.find_enabled() {
-            return;
-        }
+    fn persist_recent(&mut self, cx: &mut Context<Self>) {
+        let texts = |list: &[Vec<u8>]| {
+            SettingValue::List(
+                list.iter()
+                    .map(|entry| String::from_utf8_lossy(entry).into_owned())
+                    .collect(),
+            )
+        };
+        let recent = self.engine.recent();
+        let values = vec![
+            (ids::FIND_RECENT_FINDS, texts(&recent.finds)),
+            (ids::FIND_RECENT_REPLACEMENTS, texts(&recent.replacements)),
+            (ids::FIND_IN_SUBS_RECENT_FILTERS, texts(&recent.filters)),
+            (ids::FIND_IN_SUBS_RECENT_PATHS, texts(&recent.paths)),
+        ];
+        self.write_settings(values, cx);
+    }
+
+    /// Finds the next match of the last search, from Edit > Find next.
+    pub fn find_next_again(&mut self, cx: &mut Context<Self>) {
         self.run_with_host(cx, |engine, host, _| engine.find_next(host));
     }
 
-    pub fn find_previous(&mut self, cx: &mut Context<Self>) {
-        if !self.find_enabled() {
-            return;
+    /// Finds the previous match of the last search, from Edit > Find previous.
+    pub fn find_previous_again(&mut self, cx: &mut Context<Self>) {
+        self.run_with_host(cx, |engine, host, _| engine.find_previous_again(host));
+    }
+
+    pub fn find_next(&mut self, cx: &mut Context<Self>) {
+        if self.opts.scope == FindScope::Folder {
+            self.find_all(cx);
+        } else {
+            self.run(cx, |engine, host, opts| engine.find(host, opts));
         }
-        self.run_with_host(cx, |engine, host, opts| engine.find_previous(host, opts));
+    }
+
+    pub fn find_previous(&mut self, cx: &mut Context<Self>) {
+        if self.opts.scope != FindScope::Folder {
+            self.run(cx, |engine, host, opts| engine.find_previous(host, opts));
+        }
     }
 
     pub fn find_all(&mut self, cx: &mut Context<Self>) {
-        if !self.find_enabled() {
-            return;
-        }
-        self.run_with_host(cx, |engine, host, opts| match opts.scope {
+        self.results_closed = false;
+        self.run(cx, |engine, host, opts| match opts.scope {
             FindScope::Document => engine.find_all_in_current(host, opts),
             FindScope::OpenDocuments => engine.find_in_all_opened(host, opts),
             FindScope::Folder => engine.find_in_files(host, opts),
         });
-        if self.engine.results_shown() {
-            self.results_pane_visible = true;
-            cx.notify();
-        }
-    }
-
-    pub fn focus_chain_order(&self, wide: bool) -> Vec<&'static str> {
-        let mut order = vec![
-            "findReplaceToggle",
-            "findText",
-            "findMatchCase",
-            "findRegex",
-            "findPreviousButton",
-            "findButton",
-            "findAllButton",
-            "findOptionsButton",
-        ];
-        if self.opts.replace_shown {
-            order.push("findReplaceText");
-            order.push("replaceNextButton");
-            order.push("replaceAllButton");
-        }
-        if self.options_shown {
-            order.push(if wide {
-                "findScopeDocument"
-            } else {
-                "findScopeList"
-            });
-        }
-        order
-    }
-
-    pub fn replace_toggle_a11y_name(&self, cx: &App) -> String {
-        self.i18n.read(cx).get("search-show-replace").into_owned()
-    }
-
-    pub fn match_case_a11y_name(&self, cx: &App) -> String {
-        self.i18n.read(cx).get("search-match-case").into_owned()
-    }
-
-    pub fn regex_a11y_name(&self, cx: &App) -> String {
-        self.i18n
-            .read(cx)
-            .get("search-regular-expression")
-            .into_owned()
     }
 
     pub fn replace(&mut self, cx: &mut Context<Self>) {
-        if !self.find_enabled() {
-            return;
+        if self.opts.scope == FindScope::Folder {
+            self.replace_all(cx);
+        } else {
+            self.run(cx, |engine, host, opts| engine.replace(host, opts));
         }
-        self.run_with_host(cx, |engine, host, opts| engine.replace(host, opts));
     }
 
     pub fn replace_all(&mut self, cx: &mut Context<Self>) {
-        if !self.find_enabled() {
-            return;
-        }
-        self.run_with_host(cx, |engine, host, opts| match opts.scope {
+        self.run(cx, |engine, host, opts| match opts.scope {
             FindScope::Document => engine.replace_all(host, opts),
             FindScope::OpenDocuments => engine.replace_in_all_opened(host, opts),
             FindScope::Folder => engine.replace_in_files(host, opts),
-        });
-    }
-
-    pub fn show_result(&mut self, row: usize, cx: &mut Context<Self>) {
-        self.run_with_host(cx, |engine, host, _| engine.show_result(host, row));
-    }
-
-    pub fn toggle_result(&mut self, row: usize, cx: &mut Context<Self>) {
-        self.engine.toggle_checked(row);
-        cx.notify();
-    }
-
-    pub fn replace_checked(&mut self, cx: &mut Context<Self>) {
-        let replacement = self.opts.replace.clone();
-        self.run_with_host(cx, |engine, host, _| {
-            engine.replace_checked(host, &replacement);
         });
     }
 }
@@ -1296,516 +1493,6 @@ impl Panel for FindReplacePanelView {
     }
 }
 
-impl Render for FindReplacePanelView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.ensure_fields(window, cx);
-        let (find_field, replace_field) = self.fields.clone().expect("fields built above");
-        let roles = active_theme(cx).roles;
-        let (t, count_text) = {
-            let r = self.i18n.read(cx);
-            let keys = [
-                "search-find",
-                "search-replace-with",
-                "search-show-replace",
-                "search-hide-replace",
-                "search-match-case",
-                "search-regular-expression",
-                "search-find-previous",
-                "search-find-next",
-                "search-find-all",
-                "search-options",
-                "search-replace",
-                "search-replace-all",
-                "search-no-matches",
-                "search-field",
-                "search-lines",
-                "search-in-text",
-                "search-match-at",
-                "search-include-comments",
-                "search-text-a0c30920",
-                "search-style",
-                "search-actor",
-                "search-effect",
-                "search-all",
-                "search-selected",
-                "search-from-selected",
-                "search-all-text",
-                "search-outside-tags",
-                "search-inside-tags",
-                "search-anywhere",
-                "search-start",
-                "search-end",
-                "search-close-results",
-            ];
-            let map: BTreeMap<&'static str, SharedString> = keys
-                .into_iter()
-                .map(|k| (k, SharedString::from(r.get(k).into_owned())))
-                .collect();
-            (map, self.count_text_with(r.runtime()))
-        };
-        let get = |k: &str| t.get(k).cloned().unwrap_or_default();
-        let muted = colour_to_rgba(roles.muted());
-        let danger = colour_to_rgba(roles.danger());
-        let hover = colour_to_rgba(roles.hover());
-        let pressed = colour_to_rgba(roles.pressed());
-        let select = colour_to_rgba(roles.select());
-        let text_colour = colour_to_rgba(roles.text());
-        let tool =
-            |id: &'static str, icon_role: &'static str, label: SharedString, checked: bool| {
-                div()
-                    .id(id)
-                    .role(gpui::accesskit::Role::Button)
-                    .aria_label(label)
-                    .size(px(24.0))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.0))
-                    .when(checked, |d| d.bg(pressed))
-                    .hover(move |s| s.bg(hover))
-                    .cursor_pointer()
-                    .child(crate::qt_controls::icon(icon_role, 16.0, roles.text()))
-            };
-        let toggle = |id: &'static str, text: &'static str, label: SharedString, on: bool| {
-            div()
-                .id(id)
-                .role(gpui::accesskit::Role::CheckBox)
-                .aria_label(label)
-                .h(px(18.0))
-                .px(px(3.0))
-                .flex()
-                .items_center()
-                .rounded(px(3.0))
-                .text_size(crate::qt_controls::role_px(TypeRole::CAPTION, cx))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(if on { text_colour } else { muted })
-                .when(on, |d| d.bg(select))
-                .hover(move |s| s.bg(hover))
-                .cursor_pointer()
-                .child(text)
-        };
-        let replace_shown = self.opts.replace_shown;
-        let fold = div()
-            .id("findReplaceToggle")
-            .role(gpui::accesskit::Role::Button)
-            .aria_label(if replace_shown {
-                get("search-hide-replace")
-            } else {
-                get("search-show-replace")
-            })
-            .w(px(22.0))
-            .h(px(24.0))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .rounded(px(4.0))
-            .hover(move |s| s.bg(hover))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.opts.replace_shown = !this.opts.replace_shown;
-                cx.notify();
-            }))
-            .child(crate::qt_controls::icon(
-                if replace_shown {
-                    "chevron-down"
-                } else {
-                    "chevron-right"
-                },
-                16.0,
-                roles.text(),
-            ));
-        let find_toggles = div()
-            .flex()
-            .flex_row()
-            .gap(px(2.0))
-            .child(
-                toggle(
-                    "findMatchCase",
-                    "Aa",
-                    get("search-match-case"),
-                    self.opts.match_case,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_match_case(cx))),
-            )
-            .child(
-                toggle(
-                    "findRegex",
-                    ".*",
-                    get("search-regular-expression"),
-                    self.opts.regex,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_regex(cx))),
-            );
-        let mut find_tf = TextField::new("findInput", &find_field)
-            .aria_label(get("search-find"))
-            .error(!self.pattern_error.is_empty())
-            .trailing(find_toggles, 48.0);
-        if self.opts.regex {
-            find_tf = find_tf.font(
-                crate::qt_controls::mono_font_family(cx),
-                hikari_shell::UiFont::current(cx).size.into(),
-            );
-        }
-        let find_box = div().flex_1().min_w(px(120.0)).child(find_tf);
-        let no_matches = count_text == get("search-no-matches").as_ref();
-        let buttons = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_end()
-            .gap(px(2.0))
-            .child(
-                div()
-                    .min_w(px(64.0))
-                    .flex()
-                    .justify_center()
-                    .text_color(if no_matches { danger } else { muted })
-                    .child(count_text),
-            )
-            .child(
-                tool(
-                    "findPreviousButton",
-                    "match-previous",
-                    get("search-find-previous"),
-                    false,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.find_previous(cx))),
-            )
-            .child(
-                tool("findButton", "match-next", get("search-find-next"), false)
-                    .on_click(cx.listener(|this, _, _, cx| this.find_next(cx))),
-            )
-            .child(
-                tool(
-                    "findAllButton",
-                    "find-in-files",
-                    get("search-find-all"),
-                    false,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.find_all(cx))),
-            )
-            .child(
-                tool(
-                    "findOptionsButton",
-                    "filter",
-                    get("search-options"),
-                    self.options_shown,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_options(cx))),
-            );
-        let row = |left: Option<gpui::AnyElement>, right: gpui::AnyElement| {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(4.0))
-                .child(div().w(px(22.0)).flex_none().children(left))
-                .child(right)
-        };
-        let mut controls = div()
-            .flex()
-            .flex_col()
-            .gap(px(4.0))
-            .p(px(8.0))
-            .child(row(
-                Some(fold.into_any_element()),
-                find_box.into_any_element(),
-            ))
-            .child(row(None, div().flex_1().child(buttons).into_any_element()));
-        if !self.pattern_error.is_empty() {
-            controls = controls.child(row(
-                None,
-                div()
-                    .flex_1()
-                    .text_color(danger)
-                    .child(self.pattern_error.clone())
-                    .into_any_element(),
-            ));
-        }
-        if replace_shown {
-            let mut replace_tf = TextField::new("replaceInput", &replace_field)
-                .aria_label(get("search-replace-with"));
-            if self.opts.regex {
-                replace_tf = replace_tf.font(
-                    crate::qt_controls::mono_font_family(cx),
-                    hikari_shell::UiFont::current(cx).size.into(),
-                );
-            }
-            controls = controls
-                .child(row(
-                    None,
-                    div().flex_1().child(replace_tf).into_any_element(),
-                ))
-                .child(row(
-                    None,
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_row()
-                        .justify_end()
-                        .gap(px(4.0))
-                        .child(
-                            Button::new("replaceNextButton", get("search-replace"))
-                                .disabled(!self.find_enabled())
-                                .on_click(cx.listener(|this, _, _, cx| this.replace(cx))),
-                        )
-                        .child(
-                            Button::new("replaceAllButton", get("search-replace-all"))
-                                .disabled(!self.find_enabled())
-                                .on_click(cx.listener(|this, _, _, cx| this.replace_all(cx))),
-                        )
-                        .into_any_element(),
-                ));
-        }
-        if self.options_shown {
-            let weak = cx.entity().downgrade();
-            let seg = |id: &'static str,
-                       labels: Vec<SharedString>,
-                       current: usize,
-                       set: fn(&mut Self, usize, &mut Context<Self>)| {
-                let weak = weak.clone();
-                let segments = labels.into_iter().map(Segment::new).collect();
-                div().flex().flex_col().child(
-                    SegmentedButtons::new(id, segments, current).on_activate(move |i, _, cx| {
-                        let _ = weak.update(cx, |this, cx| set(this, i, cx));
-                    }),
-                )
-            };
-            let option = |label: SharedString, control: gpui::AnyElement| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .text_color(muted)
-                            .text_size(crate::qt_controls::role_px(TypeRole::SMALL, cx))
-                            .child(label),
-                    )
-                    .child(control)
-            };
-            const FIELDS: [FindField; 4] = [
-                FindField::Text,
-                FindField::Style,
-                FindField::Actor,
-                FindField::Effect,
-            ];
-            const LINES: [FindLines; 3] = [
-                FindLines::All,
-                FindLines::Selected,
-                FindLines::FromSelection,
-            ];
-            const IN_TEXT: [FindInText; 3] = [
-                FindInText::All,
-                FindInText::OutsideTags,
-                FindInText::InsideTags,
-            ];
-            const MATCH_AT: [FindMatchAt; 3] =
-                [FindMatchAt::Anywhere, FindMatchAt::Start, FindMatchAt::End];
-            let pos = |v: usize| v;
-            let options = div()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .pl(px(26.0))
-                .child(option(
-                    get("search-field"),
-                    seg(
-                        "findField",
-                        vec![
-                            get("search-text-a0c30920"),
-                            get("search-style"),
-                            get("search-actor"),
-                            get("search-effect"),
-                        ],
-                        pos(FIELDS
-                            .iter()
-                            .position(|f| *f == self.opts.field)
-                            .unwrap_or(0)),
-                        |this, i, cx| this.set_field(FIELDS[i], cx),
-                    )
-                    .into_any_element(),
-                ))
-                .child(option(
-                    get("search-lines"),
-                    seg(
-                        "findLines",
-                        vec![
-                            get("search-all"),
-                            get("search-selected"),
-                            get("search-from-selected"),
-                        ],
-                        LINES
-                            .iter()
-                            .position(|l| *l == self.opts.lines)
-                            .unwrap_or(0),
-                        |this, i, cx| this.set_lines(LINES[i], cx),
-                    )
-                    .into_any_element(),
-                ))
-                .child(option(
-                    get("search-in-text"),
-                    seg(
-                        "findInText",
-                        vec![
-                            get("search-all-text"),
-                            get("search-outside-tags"),
-                            get("search-inside-tags"),
-                        ],
-                        IN_TEXT
-                            .iter()
-                            .position(|v| *v == self.opts.in_text)
-                            .unwrap_or(0),
-                        |this, i, cx| {
-                            this.opts.in_text = IN_TEXT[i];
-                            this.refresh_probe(cx);
-                            cx.notify();
-                        },
-                    )
-                    .into_any_element(),
-                ))
-                .child(option(
-                    get("search-match-at"),
-                    seg(
-                        "findMatchAt",
-                        vec![
-                            get("search-anywhere"),
-                            get("search-start"),
-                            get("search-end"),
-                        ],
-                        MATCH_AT
-                            .iter()
-                            .position(|v| *v == self.opts.match_at)
-                            .unwrap_or(0),
-                        |this, i, cx| {
-                            this.opts.match_at = MATCH_AT[i];
-                            this.refresh_probe(cx);
-                            cx.notify();
-                        },
-                    )
-                    .into_any_element(),
-                ))
-                .child(
-                    CheckBox::new("findIncludeComments", get("search-include-comments"))
-                        .checked(self.opts.include_comments)
-                        .on_toggle(move |on, _, cx| {
-                            let _ = weak.update(cx, |this, cx| this.set_include_comments(on, cx));
-                        }),
-                );
-            controls = controls.child(options);
-        }
-        let mut root = div()
-            .id("search-tool")
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                let key = &event.keystroke;
-                if key.key == "enter"
-                    && !key.modifiers.modified()
-                    && this.focus_handle.is_focused(window)
-                {
-                    cx.stop_propagation();
-                    this.find_next(cx);
-                }
-            }))
-            .flex()
-            .flex_col()
-            .size_full()
-            .ui_font(cx)
-            .bg(colour_to_rgba(roles.field()))
-            .text_color(text_colour)
-            .child(controls);
-        if self.results_pane_visible {
-            let summary = self.results_summary_with(self.i18n.read(cx).runtime());
-            let results: Vec<(usize, FindResult)> =
-                self.results().iter().cloned().enumerate().collect();
-            let mut list = div()
-                .id("findResultsList")
-                .flex_1()
-                .min_h(px(0.0))
-                .overflow_y_scroll()
-                .flex()
-                .flex_col();
-            for (i, r) in results {
-                if !r.header && !r.visible {
-                    continue;
-                }
-                let text = String::from_utf16_lossy(&r.text);
-                if r.header {
-                    list = list.child(
-                        div()
-                            .h(px(22.0))
-                            .px(px(8.0))
-                            .flex()
-                            .items_center()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(text),
-                    );
-                } else {
-                    let weak = cx.entity().downgrade();
-                    list = list.child(
-                        div()
-                            .id(("findResult", i))
-                            .h(px(22.0))
-                            .px(px(8.0))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(4.0))
-                            .hover(move |s| s.bg(hover))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| this.show_result(i, cx)))
-                            .child(
-                                CheckBox::new(("findResultCheck", i), "")
-                                    .checked(r.checked)
-                                    .on_toggle(move |_, _, cx| {
-                                        let _ =
-                                            weak.update(cx, |this, cx| this.toggle_result(i, cx));
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .w(px(40.0))
-                                    .text_color(muted)
-                                    .child(format!("{}", r.key_line + 1)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(text),
-                            ),
-                    );
-                }
-            }
-            root = root
-                .child(div().h(px(1.0)).w_full().bg(colour_to_rgba(roles.line())))
-                .child(
-                    div()
-                        .h(px(28.0))
-                        .px(px(8.0))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .child(div().flex_1().text_color(muted).child(summary))
-                        .child(
-                            tool(
-                                "findResultsClose",
-                                "window-close",
-                                get("search-close-results"),
-                                false,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.close_results(cx))),
-                        ),
-                )
-                .child(list);
-        }
-        root
-    }
-}
-
 pub struct FindReplacePanelRegistration;
 
 impl PanelRegistration for FindReplacePanelRegistration {
@@ -1822,9 +1509,10 @@ impl PanelRegistration for FindReplacePanelRegistration {
     fn build_entry(
         &self,
         i18n: &Entity<I18nEntity>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> DockPanelEntry {
+        let host_window = window.window_handle();
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
         let settings = cx.global::<SettingsHandle>().0.clone();
         let editor_focus = cx
@@ -1834,6 +1522,7 @@ impl PanelRegistration for FindReplacePanelRegistration {
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
         let entity = cx.new(|cx| {
             FindReplacePanelView::new(workspace, settings, i18n.clone(), editor_focus, cx)
+                .in_window(host_window)
         });
         DockPanelEntry::new(meta, entity)
     }
@@ -1844,4 +1533,104 @@ pub fn active_document_entity(
     cx: &App,
 ) -> Option<Entity<DocumentSessionEntity>> {
     workspace.read(cx).active_session_entity()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    const EPISODE: &str = "HikariSub Source 1
+include: op.hss
+
+[style One]
+font: 72 Gandhi Sans
+
+@k3m5x2qa 1 2
+style: One
+speaker: One
+> One by One
+
+[karaoke r6m2q4za] 5 8
+style: One
+~ 0 One
+";
+    const OPENING: &str = "HikariSub Source 1
+
+@b2b3c4d5 0 1
+style: One
+> One
+";
+
+    #[test]
+    fn a_search_in_files_changes_only_the_line_text_of_a_hss() {
+        let root = std::env::temp_dir().join(format!("hikari-hss-find-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let folder = root.join("project");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("ep.hss"), EPISODE).unwrap();
+        fs::write(folder.join("op.hss"), OPENING).unwrap();
+        let read = |name: &str| fs::read_to_string(folder.join(name)).unwrap();
+        let backups = root.join("ReplaceBackup");
+        let mut host = WorkspaceFindHost {
+            current: None,
+            reference: None,
+            order: Vec::new(),
+            names: BTreeMap::new(),
+            destinations: Vec::new(),
+            sessions: BTreeMap::new(),
+            dirty: BTreeSet::new(),
+            shown_in_current: None,
+            hidden_lines_count: false,
+            files: FindFiles::new(Some(backups.clone())),
+            shows: Vec::new(),
+            outcome: FindOutcome::default(),
+        };
+        let mut engine = FindReplace::new(Arc::new(NoopRegexEngine));
+        let window = |replace: &str| FindReplaceSettings {
+            find: b"One".to_vec(),
+            replace: replace.as_bytes().to_vec(),
+            replace_shown: true,
+            folder: folder.to_string_lossy().into_owned().into_bytes(),
+            ..FindReplaceSettings::default()
+        };
+
+        engine.find_in_files(&mut host, &window(""));
+        let found: Vec<(bool, usize)> = engine
+            .results()
+            .iter()
+            .map(|r| (r.header, r.key_line))
+            .collect();
+        let in_episode = [(true, 0), (false, 1), (false, 1), (false, 2)];
+        assert_eq!(found[..4], in_episode);
+        assert_eq!(found[4..], [(true, 0), (false, 0)]);
+
+        engine.replace_checked(&mut host, b"Two");
+        let changed = EPISODE.replace("One by One", "Two by Two");
+        assert_eq!(read("ep.hss"), changed);
+        assert_eq!(read("op.hss"), OPENING.replace("> One", "> Two"));
+        assert_eq!(
+            fs::read(backups.join("ep.hss")).unwrap(),
+            EPISODE.as_bytes()
+        );
+        let locked = |log: &&FindLog| log.kind == FindLogKind::LinesLocked;
+        assert_eq!(host.outcome.logs.iter().filter(locked).count(), 1);
+
+        fs::write(folder.join("ep.hss"), EPISODE).unwrap();
+        engine.replace_in_files(&mut host, &window("Three"));
+        engine.answer(&mut host, FindAnswer::Yes);
+        let changed = EPISODE.replace("One by One", "Three by Three");
+        assert_eq!(read("ep.hss"), changed);
+
+        let not_a_folder = root.join("file");
+        fs::write(&not_a_folder, "").unwrap();
+        host.files = FindFiles::new(Some(not_a_folder));
+        fs::write(folder.join("ep.hss"), EPISODE).unwrap();
+        engine.replace_in_files(&mut host, &window("Four"));
+        engine.answer(&mut host, FindAnswer::Yes);
+        assert_eq!(read("ep.hss"), EPISODE);
+        let kept = |log: &FindLog| log.kind == FindLogKind::CannotBackUp;
+        assert!(host.outcome.logs.iter().any(kept));
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

@@ -1,3 +1,4 @@
+use crate::command_arguments::command_arguments_risk;
 use hikari_settings::find_setting;
 use hikari_settings::migrations::RENAMED_SETTINGS;
 use serde_json::{Value, json};
@@ -316,6 +317,7 @@ pub fn always_ask<F>(
     operation: &str,
     params: &Value,
     write_target: F,
+    holds_code_or_settings: &dyn Fn(&str) -> bool,
     safe_folders: &[&str],
     project: &str,
 ) -> RiskCheck
@@ -383,7 +385,18 @@ where
                 reason: "It runs a plugin's command.".to_owned(),
             };
         }
-        return named(RISKY_COMMANDS, command);
+        if command.starts_with("macro:") {
+            return RiskCheck {
+                risk: Risk::Programs,
+                reason: RUNS_SCRIPT.to_owned(),
+            };
+        }
+        let named = named(RISKY_COMMANDS, command);
+        return if named.risk == Risk::None {
+            command_arguments_risk(params, safe_folders, holds_code_or_settings)
+        } else {
+            named
+        };
     }
     if operation == "plugins.run" {
         return RiskCheck {
@@ -597,7 +610,7 @@ mod tests {
     }
 
     fn risk_of(operation: &str, params: Value) -> Risk {
-        always_ask(operation, &params, write_target, SAFE, "").risk
+        always_ask(operation, &params, write_target, &|_| false, SAFE, "").risk
     }
 
     fn command_risk(command: &str) -> Risk {
@@ -751,6 +764,7 @@ mod tests {
             "GLOBAL_AUTOMATION_RELOAD_AUTOLOAD",
             "automation.run_macro",
             "karaoke.apply_template",
+            "macro:fade.lua:0",
             "plugin.x.run",
         ] {
             assert_eq!(command_risk(cmd), Risk::Programs, "{cmd}");

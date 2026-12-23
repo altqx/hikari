@@ -190,6 +190,7 @@ unsafe extern "C" fn create_child_trampoline<B: WebViewBackend + Default + 'stat
         let cfg = unsafe { *config };
         let plugin_id = decode_utf8(cfg.plugin_id, "plugin_id")?;
         let plugin_root = decode_path(cfg.plugin_root, "plugin_root")?;
+        let data_folder = decode_path(cfg.data_folder, "data_folder")?;
         let init_script = decode_utf8(cfg.init_script, "init_script")?;
         let initial_url = decode_utf8(cfg.initial_url, "initial_url")?;
 
@@ -218,6 +219,7 @@ unsafe extern "C" fn create_child_trampoline<B: WebViewBackend + Default + 'stat
             initial_url,
             initial_bounds: to_logical_rect(cfg.initial_bounds),
             https_scheme: cfg.https_scheme != 0,
+            data_folder,
         };
         let ipc_guard = Arc::clone(&cb_guard);
         let nav_guard = Arc::clone(&cb_guard);

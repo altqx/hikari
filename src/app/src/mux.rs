@@ -5,26 +5,36 @@ use std::thread;
 
 use futures::channel::oneshot;
 use gpui::{App, BorrowAppContext as _, Window};
-use hikari_ass::{SaveOptions, encode_ass};
+use hikari_ass::{SaveOptions, encode_ass, load_ass};
+use hikari_document::SubtitleDocument;
 use hikari_fonts::FontAttachment;
-use hikari_matroska::mux::recipes::{AddedSubtitle, MuxInputs, MuxPreset, build_plan_from_preset};
+use hikari_matroska::mux::chapters::write_chapters_xml;
+use hikari_matroska::mux::presets::stays_inside;
+use hikari_matroska::mux::recipes::{AddedSubtitle, MuxInputs, build_plan_from_preset};
 use hikari_matroska::mux::{
-    MkvToolNixTools, MuxError, MuxPlan, MuxSource, OutputTokens, deterministic_seed,
-    expand_output_pattern, find_mkvtoolnix, read_source,
+    MkvToolNixTools, MkvToolNixVersion, MuxError, MuxPlan, MuxSource, OutputTokens,
+    deterministic_seed, expand_output_pattern, find_mkvtoolnix, read_source,
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandError, CommandRegistry, Need, SettingsHandle, WorkspaceHandle, command_window,
+    CommandError, CommandRegistry, LogNoticeRequest, LogSeverity, Need, SettingsHandle,
+    WorkspaceHandle, command_window, post_notice,
 };
 use hikari_subtitle::{AttachmentKind, Document, SharedLine, attachment_bytes, attachments};
-use serde_json::json;
+use serde_json::{Value, json};
 
-use crate::video_wiring::LiveVideoHandle;
+use crate::video_wiring::live_video;
+use crate::window_media::for_window;
 
 mod fonts;
+mod hss;
+mod presets;
+mod template;
 mod text;
 mod window;
 
+use hss::FromHss;
+use presets::{AllowedPreset, PresetList};
 use window::MuxWindow;
 
 const COMMAND: &str = "GLOBAL_MUX_TO_MKV";
@@ -35,26 +45,31 @@ pub(crate) fn register(cx: &mut App) {
         return;
     }
     cx.update_global::<CommandRegistry, _>(|reg, _| {
-        reg.register_handler(COMMAND, |_, window, cx| {
-            let script = Script::of_active_document(window.as_deref(), cx)?;
-            let video = cx
-                .try_global::<LiveVideoHandle>()
-                .and_then(|live| live.0.path());
-            MuxWindow::open(script, video, cx);
+        reg.register_handler(COMMAND, |args, window, cx| {
+            let script = match args.get("subtitles").and_then(Value::as_str) {
+                Some(exported) => Script::of_file(Path::new(exported))?,
+                None => Script::of_active_document(window.as_deref(), cx)?,
+            };
+            let shell_window = command_window(window.as_deref(), cx);
+            let video = shell_window
+                .and_then(|shell| for_window(shell, cx, |cx| live_video(cx)?.path()).flatten());
+            let presets = PresetList::for_window(shell_window, cx);
+            MuxWindow::open(script, presets, video, cx);
             Ok(json!({ "opened": true }))
         });
         reg.set_needs(COMMAND, &[Need::Document]);
     });
 }
 
-/// The Document as it was when the window opened, unsaved edits included, written as ASS. The
-/// fonts attached to it are apart, because an MKV holds each font once for all its tracks.
+/// A copy of the Document as it was when the window opened, unsaved edits included, or of an
+/// exported file. Its attached fonts are apart: an MKV holds each font once for all its tracks.
 struct Script {
     folder: PathBuf,
     ass: PathBuf,
     fonts: Vec<FontAttachment>,
     title: String,
     document: Option<PathBuf>,
+    hss: Option<FromHss>,
 }
 
 impl Script {
@@ -73,7 +88,7 @@ impl Script {
         let session = workspace
             .session(id, cx)
             .ok_or_else(|| refused("the document has no session"))?;
-        let subtitles = Document::new(session.parts().clone());
+        let open = session.document().clone();
         let document = workspace.destination(id).map(Path::to_path_buf);
         let title = document
             .as_deref()
@@ -81,8 +96,45 @@ impl Script {
             .map(|name| name.to_string_lossy().into_owned())
             .or_else(|| workspace.title(id).map(str::to_owned))
             .unwrap_or_default();
-        Self::write(subtitles, title, document)
-            .map_err(|e| CommandError::Execution(format!("could not write the subtitles: {e}")))
+        if !hss::is_hss(&open) {
+            let subtitles = Document::new(open.parts().clone());
+            return Self::write(subtitles, title, document).map_err(not_copied);
+        }
+        Self::of_hss(&open, title.clone(), document).map_err(|why| match why {
+            NotCopied::Io(error) => not_copied(error),
+            NotCopied::Hss(why) => {
+                let text = text::not_compiled(&why, &title, cx);
+                let mut notice = LogNoticeRequest::new(LogSeverity::Error, title, text.clone());
+                notice.window = Some(shell_window);
+                post_notice(cx, notice);
+                refused(&text)
+            }
+        })
+    }
+
+    fn of_hss(
+        open: &SubtitleDocument,
+        title: String,
+        document: Option<PathBuf>,
+    ) -> Result<Self, NotCopied> {
+        let unsaved = || std::env::temp_dir().join("untitled.hss");
+        let file = document.clone().unwrap_or_else(unsaved);
+        let (ass, from_hss) = hss::compile(open, &file).map_err(NotCopied::Hss)?;
+        let compiled = Document::new(load_ass(&ass).document);
+        let mut script = Self::write(compiled, title, document).map_err(NotCopied::Io)?;
+        script.hss = Some(from_hss);
+        Ok(script)
+    }
+
+    fn of_file(file: &Path) -> Result<Self, CommandError> {
+        let bytes = fs::read(file).map_err(not_copied)?;
+        let title = file.file_name().unwrap_or_default().to_string_lossy();
+        Self::write(
+            Document::new(load_ass(&bytes).document),
+            title.into_owned(),
+            Some(file.to_path_buf()),
+        )
+        .map_err(not_copied)
     }
 
     fn write(
@@ -104,9 +156,24 @@ impl Script {
             fonts,
             title,
             document,
+            hss: None,
         };
         fs::write(&script.ass, bytes)?;
         Ok(script)
+    }
+
+    /// Writes the script's own chapters for this MKVToolNix. `None` when it has none.
+    fn write_chapters(&self, version: MkvToolNixVersion) -> Result<Option<PathBuf>, MuxError> {
+        let Some(hss) = self.hss.as_ref().filter(|hss| !hss.chapters.is_empty()) else {
+            return Ok(None);
+        };
+        let xml = write_chapters_xml(&hss.chapters, version)?;
+        let file = self.folder.join("chapters.xml");
+        fs::write(&file, xml).map_err(|error| MuxError::NotWritable {
+            file: file.clone(),
+            reason: error.to_string(),
+        })?;
+        Ok(Some(file))
     }
 
     fn stem(&self) -> String {
@@ -124,6 +191,15 @@ impl Drop for Script {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.folder);
     }
+}
+
+enum NotCopied {
+    Io(std::io::Error),
+    Hss(hss::NotCompiled),
+}
+
+fn not_copied(error: std::io::Error) -> CommandError {
+    CommandError::Execution(format!("could not copy the subtitles: {error}"))
 }
 
 fn attached_fonts(subtitles: &Document<SharedLine>) -> Vec<FontAttachment> {
@@ -167,46 +243,94 @@ fn find_tools(folder: Option<&Path>) -> Result<MkvToolNixTools, MuxError> {
     find_mkvtoolnix(folder, None)
 }
 
-/// A read video and the plan that muxes it with the script.
-struct Prepared {
+/// A read video and what the name parts of its output and title stand for.
+struct Video {
+    file: PathBuf,
     source: MuxSource,
-    plan: MuxPlan,
+    tokens: OutputTokens,
+    hss_chapters: Option<PathBuf>,
 }
 
-fn prepare(tools: &MkvToolNixTools, video: &Path, script: &Script) -> Result<Prepared, MuxError> {
-    let source = read_source(tools, video, None)?;
+fn read_video(tools: &MkvToolNixTools, file: PathBuf, script: &Script) -> Result<Video, MuxError> {
+    let source = read_source(tools, &file, None)?;
+    let hss = script.hss.as_ref();
     let tokens = OutputTokens {
-        video: stem_of(video),
+        video: stem_of(&file),
         hss: script.stem(),
+        episode: hss.map(|hss| hss.episode.clone()).unwrap_or_default(),
+        title: hss.map(|hss| hss.title.clone()).unwrap_or_default(),
+        lang: hss.map(|hss| hss.language.clone()).unwrap_or_default(),
         height: source
             .video_height()
             .map(|height| height.to_string())
             .unwrap_or_default(),
-        ..OutputTokens::default()
+        crc32: None,
     };
-    let output = script
-        .output_folder(video)
-        .join(expand_output_pattern(DEFAULT_OUTPUT, &tokens)?);
+    Ok(Video {
+        file,
+        source,
+        tokens,
+        hss_chapters: script.write_chapters(tools.version)?,
+    })
+}
+
+/// What an untrusted Project's preset asked for and didn't get.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct LeftOut {
+    options: bool,
+    output: bool,
+}
+
+fn plan_with(
+    allowed: AllowedPreset,
+    video: &Video,
+    script: &Script,
+) -> Result<(MuxPlan, LeftOut), MuxError> {
+    let AllowedPreset {
+        mut preset,
+        confined_to,
+    } = allowed;
+    let folder = script.output_folder(&video.file);
+    let place = |pattern: &str| {
+        let name = expand_output_pattern(pattern, &video.tokens)?;
+        Ok::<_, MuxError>(folder.join(name))
+    };
+    let mut left_out = LeftOut::default();
+    let mut output = place(preset.output.as_deref().unwrap_or(DEFAULT_OUTPUT))?;
+    if let Some(project) = confined_to {
+        left_out.options = !std::mem::take(&mut preset.options).is_empty();
+        if preset.output.is_some() && !stays_inside(&output, &project) {
+            left_out.output = true;
+            output = place(DEFAULT_OUTPUT)?;
+        }
+    }
+    let hss = script.hss.as_ref();
+    let language = hss.map(|hss| hss.language.as_str());
     let subtitle = AddedSubtitle {
         file: &script.ass,
         name: None,
-        language: None,
+        language: language.filter(|language| !language.is_empty()),
     };
     let inputs = MuxInputs {
-        source_file: video,
-        source: &source,
+        source_file: &video.file,
+        source: &video.source,
         subtitles: &[subtitle],
-        hss_chapters: None,
-        tokens: &tokens,
+        hss_chapters: video.hss_chapters.as_deref(),
+        tokens: &video.tokens,
     };
-    let mut plan = build_plan_from_preset(&MuxPreset::default(), inputs, output)?;
-    plan.deterministic_seed = Some(deterministic_seed(&script.title, &tokens.episode));
-    Ok(Prepared { source, plan })
+    let mut plan = build_plan_from_preset(&preset, inputs, output)?;
+    let seed = hss.and_then(|hss| hss.seed.as_deref());
+    let seed = deterministic_seed(seed.unwrap_or(&script.title), &video.tokens.episode);
+    plan.deterministic_seed = Some(seed);
+    Ok((plan, left_out))
 }
 
 #[cfg(test)]
 mod tests {
-    use hikari_ass::load_ass;
+    use hikari_hss_session::open_hss_file;
+    use hikari_matroska::mux::chapters::{ChapterAtom, parse_chapters_xml};
+    use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
+    use hikari_matroska::mux::recipes::MuxPreset;
 
     use super::*;
 
@@ -228,5 +352,119 @@ mod tests {
         assert_eq!(*saved.fonts[0].bytes, [0, 0, 0]);
         drop(saved);
         assert!(!written.exists());
+
+        let exported = unsaved.folder.join("exported.ass");
+        fs::write(&exported, [b"\xef\xbb\xbf", &text[..]].concat()).unwrap();
+        let of_file = Script::of_file(&exported).unwrap();
+        assert_eq!(of_file.title, "exported.ass");
+        assert_eq!(of_file.output_folder(video), unsaved.folder);
+        assert_eq!(of_file.fonts[0].name, "a_0.ttf");
+        drop(of_file);
+        assert!(exported.exists());
+    }
+
+    #[test]
+    fn a_hss_is_muxed_compiled_and_with_its_own_chapters() {
+        let folder = std::env::temp_dir().join(format!("hikari-mux-hss-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let included = "HikariSub Source 1\n\n[style Sign]\nfont: 50 Arial\n\n\
+            @bbbbbbbb 1 2\nstyle: Sign\n> Shared\n\n[chapter cccccccc] 1\nname: Theirs\n";
+        fs::write(folder.join("signs.hss"), included).unwrap();
+        let file = folder.join("ep04.hss");
+        let source = "HikariSub Source 1\nseed: q4m7d2xa\ntitle: Show\nepisode: 4\nlanguage: pl\n\
+            include: signs.hss 0:10.000\n\n[style Default]\nfont: 72 Arial\n\n\
+            @aaaaaaaa 1 2\nstyle: Default\n> Own\n\n\
+            [edition eeeeeeee]\nname: Main\n\n[edition ffffffff]\nname: Empty\n\n\
+            [chapter dddddddd] 3:00\nname: Part A\n\n[chapter gggggggg] 1:30\nname: Opening\n\
+            name.ja: オープニング\n\n[chapter hhhhhhhh] 1:40\nname: Verse\nparent: gggggggg\n";
+        let open = open_hss_file(source.as_bytes(), &file, Some(&folder)).document;
+        let script = Script::of_hss(&Document::new(open), "ep04.hss".into(), Some(file.clone()));
+        let script = script.ok().unwrap();
+        let ass = String::from_utf8(fs::read(&script.ass).unwrap()).unwrap();
+        assert!(ass.contains("0:00:01.00,0:00:02.00,Default") && ass.contains(",Own"));
+        assert!(ass.contains("0:00:11.00,0:00:12.00,Sign") && ass.contains(",Shared"));
+
+        let hss = script.hss.as_ref().unwrap();
+        assert_eq!((hss.language.as_str(), hss.episode.as_str()), ("pl", "4"));
+        assert_eq!(hss.seed.as_deref(), Some("q4m7d2xa"));
+        assert!(hss.included_chapters_left_out);
+        assert_eq!(hss::chapter_count(&hss.chapters), 3);
+
+        let written = script
+            .write_chapters(MkvToolNixVersion::new(104, 0))
+            .unwrap()
+            .unwrap();
+        let written = parse_chapters_xml(&fs::read(written).unwrap()).unwrap();
+        assert_eq!(written.editions.len(), 1);
+        let [opening, part_a] = &written.editions[0].atoms[..] else {
+            panic!("{written:?}");
+        };
+        let names = |chapter: &ChapterAtom| {
+            let names = chapter.displays.iter();
+            names
+                .map(|name| format!("{} {}", name.language_bcp47, name.title))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(opening), ["pl Opening", "ja オープニング"]);
+        assert_eq!(names(&opening.children[0]), ["pl Verse"]);
+        assert_eq!(
+            (names(part_a), part_a.start_ns),
+            (vec!["pl Part A".into()], 180_000_000_000)
+        );
+
+        fs::remove_file(folder.join("signs.hss")).unwrap();
+        let open = open_hss_file(source.as_bytes(), &file, Some(&folder)).document;
+        let refused = Script::of_hss(&Document::new(open), "ep04.hss".into(), Some(file.clone()));
+        assert!(matches!(
+            refused,
+            Err(NotCopied::Hss(hss::NotCompiled::NamedFile { line: 6, .. }))
+        ));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn an_untrusted_project_gets_no_options_and_no_output_elsewhere() {
+        let folder = std::env::temp_dir().join(format!("hikari-mux-trust-{}", std::process::id()));
+        fs::create_dir_all(folder.join("subs")).unwrap();
+        let source = br#"{"container": {"type": "Matroska", "properties": {}},
+            "tracks": [{"id": 0, "type": "video", "codec": "AVC", "properties": {}}]}"#;
+        let video = Video {
+            file: folder.join("ep04.mkv"),
+            source: parse_mkvmerge_identify_json(source).unwrap(),
+            tokens: OutputTokens {
+                video: "ep04".into(),
+                ..OutputTokens::default()
+            },
+            hss_chapters: None,
+        };
+        let document = Some(folder.join("subs/ep04.ass"));
+        let script = Document::new(load_ass(b"").document);
+        let script = Script::write(script, "ep04.ass".into(), document).unwrap();
+        let plan = |output: &str, confined_to: Option<&PathBuf>| {
+            let preset = MuxPreset {
+                output: Some(output.into()),
+                options: "--attach-file /etc/passwd".into(),
+                ..MuxPreset::default()
+            };
+            let confined_to = confined_to.cloned();
+            let allowed = AllowedPreset {
+                preset,
+                confined_to,
+            };
+            plan_with(allowed, &video, &script).unwrap()
+        };
+        let away = "../../{video}.mkv";
+        let (free, left_out) = plan(away, None);
+        assert_eq!(free.output_path, folder.join("subs").join("../../ep04.mkv"));
+        assert_eq!(free.additional_options.len(), 2);
+        assert_eq!(left_out, LeftOut::default());
+        let (kept, left_out) = plan(away, Some(&folder));
+        assert_eq!(kept.output_path, folder.join("subs/mux/ep04.mkv"));
+        assert!(kept.additional_options.is_empty());
+        assert!(left_out.options && left_out.output);
+        let (inside, left_out) = plan("../{video}.mkv", Some(&folder));
+        assert_eq!(inside.output_path, folder.join("subs").join("../ep04.mkv"));
+        assert!(!left_out.output);
+        fs::remove_dir_all(folder).unwrap();
     }
 }

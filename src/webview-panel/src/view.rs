@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -7,8 +8,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, ClipboardItem, Context, Entity,
-    EntityId, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, ClipboardItem, Context,
+    Entity, EntityId, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     Keystroke, Modifiers, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render,
     RenderImage, SharedString, Styled as _, Subscription, Task, Window, canvas, div, img, px, size,
 };
@@ -16,21 +17,24 @@ use hikari_dock::{
     BasePanel, DockPanelEntry, DockPanelMeta, Panel, PanelEvent, PanelInfo, PanelState,
 };
 use hikari_i18n::FluentArgs;
-use hikari_plugin_protocol::{PluginApiBridge, PluginLifecycleEvent, WebViewPanelSpec};
+use hikari_plugin_protocol::{
+    PluginApiBridge, PluginLifecycleEvent, PluginRpcError, WebViewPanelSpec,
+};
 use hikari_shell::{
     CommandRegistry, EmptyStateView, HotkeyWindow, I18nEntity, KeymapHandle, LocaleChanged,
     OverlayOcclusion, OverlayOcclusionEvent, OverlayOcclusionHandle, PanelDescriptor,
     PanelRegistration, active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_webview_core::{
-    DisplaySupport, ForwardedShortcut, LoadedPanelsLedger, LogicalRect, PanelLifecycleState,
-    SessionEvent, ViewRequest, WebViewBackend, WebViewCallbacks, WebViewHandle,
-    WebViewPanelSession, WebViewStart, current_os_release, detect_support,
+    DisplaySupport, ForwardedShortcut, LoadedPanelsLedger, LogicalRect, PageQuestion,
+    PanelLifecycleState, SessionEvent, ViewRequest, WebViewBackend, WebViewCallbacks,
+    WebViewHandle, WebViewPanelSession, WebViewStart, current_os_release, detect_support,
     xwayland_relaunch_command,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Value, json};
 
+use crate::page_plugin::{PageAnswer, PagePlugin, note_panel, page_plugin};
 use crate::{
     WebViewRuntime, panel_placement, resolve_panel_icon, snapshot_to_render_image,
     theme_tokens_from_resolved,
@@ -67,9 +71,10 @@ fn command_for_page_key(shortcut: &ForwardedShortcut, cx: &App) -> Option<String
 
 async fn engine_started(
     backend: &dyn WebViewBackend,
+    data_folder: &Path,
     cx: &mut AsyncApp,
 ) -> Result<Option<Box<dyn WebViewStart>>, String> {
-    let Some(mut start) = backend.begin_start() else {
+    let Some(mut start) = backend.begin_start(data_folder) else {
         return Ok(None);
     };
     while !start.poll()? {
@@ -114,7 +119,7 @@ pub struct WebViewPanelView {
     blocked_navigations: Arc<AtomicUsize>,
     blocked_popups: Arc<AtomicUsize>,
     shortcuts_forwarded: Vec<ForwardedShortcut>,
-    panel_messages: Vec<Value>,
+    stand_in: Option<AnyView>,
     occlusion_entity: Option<Entity<OverlayOcclusion>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -219,7 +224,8 @@ impl WebViewPanelView {
         })
         .detach();
 
-        Self {
+        note_panel(cx.weak_entity(), cx);
+        let mut this = Self {
             focus_handle: cx.focus_handle(),
             i18n,
             window: gpui::Window::window_handle(window),
@@ -244,10 +250,12 @@ impl WebViewPanelView {
             blocked_navigations: Arc::new(AtomicUsize::new(0)),
             blocked_popups: Arc::new(AtomicUsize::new(0)),
             shortcuts_forwarded: Vec::new(),
-            panel_messages: Vec::new(),
+            stand_in: None,
             occlusion_entity,
             _subscriptions: subscriptions,
-        }
+        };
+        this.follow_plugin(cx);
+        this
     }
 
     pub fn lifecycle_state(&self) -> &PanelLifecycleState {
@@ -292,10 +300,6 @@ impl WebViewPanelView {
 
     pub fn forwarded_shortcuts(&self) -> &[ForwardedShortcut] {
         &self.shortcuts_forwarded
-    }
-
-    pub fn panel_messages(&self) -> &[Value] {
-        &self.panel_messages
     }
 
     pub fn icon_valid(&self, window: &Window, cx: &App) -> bool {
@@ -354,16 +358,16 @@ impl WebViewPanelView {
         let Some(parent) = Self::raw_parent_or_synthetic(window, self.session.support()) else {
             return;
         };
-        let Some((backend, bridge)) = cx
-            .try_global::<WebViewRuntime>()
-            .map(|rt| (Arc::clone(&rt.backend), Arc::clone(&rt.bridge)))
-        else {
+        let Some(runtime) = cx.try_global::<WebViewRuntime>() else {
             return;
         };
+        let backend = Arc::clone(&runtime.backend);
+        let bridge = Arc::clone(&runtime.bridge);
+        let data_folder = runtime.data_folder.clone();
         let bounds = to_logical_rect(bounds);
-        let Some(request) = self
-            .session
-            .request_view(bounds, backend.as_ref(), bridge.as_ref())
+        let Some(request) =
+            self.session
+                .request_view(bounds, backend.as_ref(), &data_folder, bridge.as_ref())
         else {
             if !self.session.is_opening() {
                 cx.notify();
@@ -372,7 +376,7 @@ impl WebViewPanelView {
         };
         let callbacks = self.make_callbacks(request.number());
         self.creating = Some(cx.spawn(async move |this, cx| {
-            let started = engine_started(backend.as_ref(), cx).await;
+            let started = engine_started(backend.as_ref(), &data_folder, cx).await;
             let wanted = this.read_with(cx, |view, _| view.session.wants(&request));
             if !matches!(wanted, Ok(true)) {
                 return;
@@ -462,8 +466,66 @@ impl WebViewPanelView {
         cx.notify();
     }
 
-    pub fn push_panel_message(&mut self, payload: &Value) {
-        self.session.push_panel_message(payload);
+    pub(crate) fn take_post(&mut self, dock_id: &str, data: &Value) -> bool {
+        let loaded = self.session.spec().dock_id == dock_id && self.session.has_handle();
+        if loaded {
+            self.session.push_panel_message(data);
+        }
+        loaded
+    }
+
+    pub(crate) fn follow_plugin(&mut self, cx: &mut Context<Self>) {
+        let Some(plugin) = page_plugin(cx) else {
+            return;
+        };
+        let spec = self.session.spec().clone();
+        let current = plugin.current(&spec.dock_id, cx).filter(|now| *now != spec);
+        let had_stand_in = self.stand_in.is_some();
+        self.stand_in = plugin.stand_in(&spec, cx);
+        let event = match (&self.stand_in, &current) {
+            (Some(_), _) if had_stand_in || self.is_held() => None,
+            (Some(_), _) => Some(PluginLifecycleEvent::Stopped),
+            (None, _) if had_stand_in => Some(PluginLifecycleEvent::Ready),
+            (None, Some(now)) => Some(PluginLifecycleEvent::Reloaded {
+                version: now.version.clone(),
+            }),
+            (None, None) => None,
+        };
+        if let Some(event) = event {
+            self.on_plugin_event(&event, current, None, cx);
+        }
+        let settings = plugin.settings(&spec.plugin_id, cx);
+        self.session.push_settings(settings);
+        cx.notify();
+    }
+
+    fn answers(&self, question: PageQuestion, cx: &Context<Self>) -> PageAnswer {
+        let panel = cx.weak_entity();
+        Box::new(move |answer, cx| {
+            let _ = panel.update(cx, |panel, _| panel.session.answer(question, answer));
+        })
+    }
+
+    fn ask_plugin(
+        &mut self,
+        question: PageQuestion,
+        ask: impl FnOnce(&dyn PagePlugin, &str, PageAnswer, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(plugin) = page_plugin(cx) else {
+            let missing = PluginRpcError::refused("unavailable", "HikariSub offers no API here");
+            return self.session.answer(question, Err(missing));
+        };
+        let answer = self.answers(question, cx);
+        let asker = self.session.spec().plugin_id.clone();
+        cx.defer(move |cx| ask(plugin.as_ref(), &asker, answer, cx));
+    }
+
+    fn send_to_plugin(&self, data: Value, cx: &mut Context<Self>) {
+        if let Some(plugin) = page_plugin(cx) {
+            let spec = self.session.spec().clone();
+            cx.defer(move |cx| plugin.send(&spec, data, cx));
+        }
     }
 
     fn teardown(&mut self, cx: &mut App) {
@@ -652,9 +714,30 @@ impl WebViewPanelView {
                         self.run_shortcut(&sc, cx);
                         self.shortcuts_forwarded.push(sc);
                     }
-                    SessionEvent::PanelMessage(payload) => {
-                        self.panel_messages.push(payload);
-                    }
+                    SessionEvent::PanelMessage(data) => self.send_to_plugin(data, cx),
+                    SessionEvent::Call {
+                        question,
+                        operation,
+                        params,
+                    } => self.ask_plugin(
+                        question,
+                        move |plugin, asker, answer, cx| {
+                            plugin.call(asker, &operation, params, answer, cx);
+                        },
+                        cx,
+                    ),
+                    SessionEvent::SetSetting {
+                        question,
+                        setting,
+                        value,
+                    } => self.ask_plugin(
+                        question,
+                        move |plugin, asker, answer, cx| {
+                            let kept = plugin.set_setting(asker, &setting, value, cx);
+                            answer(kept.map(|()| Value::Null), cx);
+                        },
+                        cx,
+                    ),
                     SessionEvent::LimitsChecked(false) => self.refuse_without_limits(cx),
                     SessionEvent::LimitsChecked(true) => self.open_checked_page(cx),
                     SessionEvent::ViewFailed => {
@@ -981,6 +1064,14 @@ impl Render for WebViewPanelView {
         self.session
             .push_theme(theme_tokens_from_resolved(&resolved_theme));
 
+        if let Some(plugin) = page_plugin(cx) {
+            let spec = self.session.spec().clone();
+            window.use_keyed_state("shown", cx, move |_, cx| plugin.panel_shown(&spec, cx));
+        }
+        if let Some(stand_in) = self.stand_in.clone() {
+            return div().size_full().child(stand_in);
+        }
+
         let pending = self.pending_show_bounds.borrow_mut().take();
         if self.shows_page()
             && let Some(bounds) = pending
@@ -1108,9 +1199,13 @@ fn to_logical_rect(bounds: Bounds<Pixels>) -> LogicalRect {
 
 #[cfg(test)]
 mod tests {
+    use std::any::Any;
+    use std::cell::Cell;
+
     use super::*;
+    use crate::{PagePluginHandle, follow_page_plugins, post_to_page};
     use gpui::{TestAppContext, VisualTestContext};
-    use hikari_plugin_protocol::{PanelArea, PluginRpcError, TrustTier};
+    use hikari_plugin_protocol::{PanelArea, TrustTier};
     use hikari_shell::{covers_web_views, cuts_into_web_views, install_shell_globals};
     use hikari_webview_core::{FakeWebViewBackend, LimitsProof, WebViewCreateConfig};
 
@@ -1148,11 +1243,7 @@ mod tests {
 
     struct NoApi;
 
-    impl PluginApiBridge for NoApi {
-        fn dispatch_rpc(&self, _: &str, method: &str, _: Value) -> Result<Value, PluginRpcError> {
-            Err(PluginRpcError::unknown_operation(method))
-        }
-    }
+    impl PluginApiBridge for NoApi {}
 
     struct Popup;
 
@@ -1216,6 +1307,7 @@ mod tests {
             backend.clone(),
             Arc::new(NoApi),
             root.join("plugin-panels.json"),
+            root.join("web-view"),
         );
         cx.update(|cx| {
             install_shell_globals(cx);
@@ -1314,6 +1406,116 @@ mod tests {
         assert!(!panel.read_with(cx, |panel, _| panel.has_live_webview()));
 
         panel.update(cx, |panel, cx| panel.close_panel(cx));
+        APP.set(None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[derive(Default)]
+    struct Board {
+        asked: RefCell<Vec<String>>,
+        stopped: Cell<bool>,
+    }
+
+    impl PagePlugin for Board {
+        fn panel_shown(&self, _: &WebViewPanelSpec, _: &mut App) -> Box<dyn Any> {
+            Box::new(())
+        }
+
+        fn stand_in(&self, _: &WebViewPanelSpec, cx: &mut App) -> Option<AnyView> {
+            self.stopped.get().then(|| cx.new(|_| Popup).into())
+        }
+
+        fn current(&self, _: &str, _: &App) -> Option<WebViewPanelSpec> {
+            None
+        }
+
+        fn settings(&self, _: &str, _: &App) -> Value {
+            json!({ "stopped": self.stopped.get() })
+        }
+
+        fn call(&self, plugin: &str, name: &str, _: Value, answer: PageAnswer, cx: &mut App) {
+            self.asked.borrow_mut().push(format!("{plugin} {name}"));
+            answer(Err(PluginRpcError::unknown_operation(name)), cx);
+        }
+
+        fn send(&self, panel: &WebViewPanelSpec, data: Value, _: &mut App) {
+            let sent = format!("{} {data}", panel.panel_id);
+            self.asked.borrow_mut().push(sent);
+        }
+
+        fn set_setting(
+            &self,
+            plugin: &str,
+            name: &str,
+            value: Value,
+            _: &mut App,
+        ) -> Result<(), PluginRpcError> {
+            let kept = format!("{plugin} {name}={value}");
+            self.asked.borrow_mut().push(kept);
+            Ok(())
+        }
+    }
+
+    #[gpui::test]
+    fn a_page_talks_with_its_plugin_and_goes_when_the_plugin_stops(cx: &mut TestAppContext) {
+        let plugin = Rc::new(Board::default());
+        cx.update(|cx| cx.set_global(PagePluginHandle(plugin.clone())));
+        let OpenedBoard {
+            backend, root, cx, ..
+        } = open_board("panel-plugin", cx);
+        let tell = |cx: &mut VisualTestContext, view: usize, messages: &[&str]| {
+            for &message in messages {
+                backend.0.emit_ipc(view, message);
+                next_tick(cx);
+            }
+        };
+        next_tick(cx);
+        tell(
+            cx,
+            0,
+            &[
+                r#"{"kind":"limits_checked","contained":true}"#,
+                r#"{"kind":"page_opened"}"#,
+                r#"{"kind":"rpc","id":1,"method":"lines.list"}"#,
+                r#"{"kind":"panel_message","payload":"hi"}"#,
+                r#"{"kind":"set_setting","id":2,"setting":"size","value":3}"#,
+            ],
+        );
+        assert_eq!(
+            plugin.asked.borrow()[..],
+            [
+                "com.example.board lines.list",
+                "board \"hi\"",
+                "com.example.board size=3"
+            ]
+        );
+        let scripts = |view: usize| {
+            let records = backend.0.records();
+            let page = records[view].lock().unwrap();
+            page.scripts.clone()
+        };
+        let answers = scripts(0);
+        let answers = &answers[answers.len() - 2..];
+        assert!(answers[0].contains("unknown_operation"));
+        assert!(answers[1].contains(r#""id":2,"result":null"#));
+
+        let dock = "plugin:com.example.board/board";
+        assert!(!cx.update(|_, cx| post_to_page("plugin:com.example.board/other", &json!(1), cx)));
+        assert!(cx.update(|_, cx| post_to_page(dock, &json!(1), cx)));
+        assert_eq!(scripts(0).last().unwrap(), "window.__hikariMessage(1);");
+
+        plugin.stopped.set(true);
+        cx.update(|_, cx| follow_page_plugins(cx));
+        next_tick(cx);
+        assert!(backend.0.records()[0].lock().unwrap().closed);
+        assert!(!cx.update(|_, cx| post_to_page(dock, &json!(2), cx)));
+
+        plugin.stopped.set(false);
+        cx.update(|_, cx| follow_page_plugins(cx));
+        for _ in 0..4 {
+            next_tick(cx);
+        }
+        assert_eq!(backend.0.records().len(), 2);
         APP.set(None);
         let _ = std::fs::remove_dir_all(&root);
     }

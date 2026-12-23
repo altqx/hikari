@@ -1,23 +1,23 @@
 use gpui::{
     App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, KeyDownEvent, Render, ScrollHandle, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    FontWeight, KeyDownEvent, Render, ScrollHandle, SharedString, Subscription, Window, accesskit,
+    div, prelude::*, px,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_document::HistoryStep;
 use hikari_i18n::FluentArgs;
-use hikari_shell::qt_controls::primary_button;
+use hikari_settings::WindowId;
+use hikari_shell::controls::Button;
 use hikari_shell::{
-    ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, I18nEntity,
-    LocaleChanged, LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, WorkspaceEntity,
-    WorkspaceHandle, active_theme, colour_to_rgba,
+    DocumentSessionChanged, DocumentSessionEntity, I18nEntity, LocaleChanged,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, WindowDocumentChanged,
+    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px, panel_window,
 };
 use hikari_theme::{TypeRole, UiFontStyled};
 use std::borrow::Cow;
 
 pub const PANEL_HISTORY: &str = "History";
 
-const MARGIN: f32 = 12.0;
 const SPACING: f32 = 8.0;
 const ROW_HEIGHT: f32 = 26.0;
 const INDEX_WIDTH: f32 = 22.0;
@@ -25,6 +25,7 @@ const CURRENT_STRIPE: f32 = 3.0;
 
 pub struct HistoryPanelView {
     workspace: Entity<WorkspaceEntity>,
+    window: WindowId,
     active_session: Option<Entity<DocumentSessionEntity>>,
     i18n: Entity<I18nEntity>,
     focus_handle: FocusHandle,
@@ -48,21 +49,25 @@ impl Focusable for HistoryPanelView {
 impl HistoryPanelView {
     pub fn new(
         workspace: Entity<WorkspaceEntity>,
+        window: WindowId,
         i18n: Entity<I18nEntity>,
         cx: &mut Context<Self>,
     ) -> Self {
         let workspace_sub = cx.subscribe(
             &workspace,
-            |this, _ws, event: &ActiveDocumentChanged, cx| {
-                this.bind_session(event.session.clone(), cx);
+            move |this, _ws, event: &WindowDocumentChanged, cx| {
+                if event.window == window {
+                    this.bind_session(event.session.clone(), cx);
+                }
             },
         );
         let i18n_sub = cx.subscribe(&i18n, |_this, _i18n, _: &LocaleChanged, cx| {
             cx.notify();
         });
-        let initial_session = workspace.read(cx).active_session_entity();
+        let initial_session = workspace.read(cx).active_session_in(window);
         let mut view = Self {
             workspace,
+            window,
             active_session: None,
             i18n,
             focus_handle: cx.focus_handle(),
@@ -181,7 +186,7 @@ impl HistoryPanelView {
 
     fn document_name(&self, cx: &App) -> Option<String> {
         let workspace = self.workspace.read(cx);
-        let id = workspace.active_document()?;
+        let id = workspace.active_in(self.window)?;
         Some(
             workspace
                 .destination(id)
@@ -216,6 +221,29 @@ impl HistoryPanelView {
                 Some(runtime.format("main-window-lines", &args))
             }
         }
+    }
+
+    fn spoken_step(
+        &self,
+        name: &str,
+        touched: Option<&str>,
+        current: bool,
+        cx: &App,
+    ) -> SharedString {
+        let label = match touched {
+            Some(touched) => format!("{name}, {touched}"),
+            None => name.to_owned(),
+        };
+        if !current {
+            return label.into();
+        }
+        let mut args = FluentArgs::new();
+        args.set("arg1", label);
+        self.i18n
+            .read(cx)
+            .runtime()
+            .format("main-window-current-d91717a9", &args)
+            .into()
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -259,6 +287,10 @@ impl HistoryPanelView {
 
         let mut row = div()
             .id(("history-step", index))
+            .role(accesskit::Role::ListItem)
+            .aria_label(self.spoken_step(&name, touched.as_deref(), current, cx))
+            .aria_selected(highlighted)
+            .when(highlighted, |row| row.aria_active_descendant())
             .relative()
             .flex()
             .flex_row_for(dir)
@@ -275,7 +307,7 @@ impl HistoryPanelView {
                     .w(px(INDEX_WIDTH))
                     .flex_none()
                     .flex()
-                    .justify_end()
+                    .justify_end_for(dir)
                     .text_color(ink(roles.muted()))
                     .child(SharedString::from((index + 1).to_string())),
             )
@@ -340,6 +372,7 @@ impl Panel for HistoryPanelView {
 impl Render for HistoryPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
+        let dir = self.i18n.read(cx).direction();
         let list_focused = self.focus_handle.is_focused(window);
         let rows: Vec<_> = self
             .steps
@@ -350,17 +383,15 @@ impl Render for HistoryPanelView {
         let document_name = self.document_name(cx).map(SharedString::from);
         let count = SharedString::from(self.count_label(cx));
         let can_go = !self.steps.is_empty() && !self.on_current_step();
-        let go = primary_button(
+        let go = Button::new(
             "hikari-history-go",
             SharedString::from(self.go_to_step_label(cx)),
-            can_go,
-            cx,
         )
-        .when(can_go, |button| {
-            button.on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.go_to_selected_step(cx);
-            }))
-        });
+        .primary()
+        .disabled(!can_go)
+        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+            this.go_to_selected_step(cx);
+        }));
 
         div()
             .id("hikari-history-panel")
@@ -368,11 +399,12 @@ impl Render for HistoryPanelView {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .size_full()
-            .p(px(MARGIN))
+            .p(panel_padding_px())
             .type_role(TypeRole::BODY, cx)
             .flex()
             .flex_col()
             .gap(px(SPACING))
+            .text_align_for(dir)
             .text_color(colour_to_rgba(roles.text()))
             .children(document_name.map(|name| {
                 div()
@@ -400,6 +432,13 @@ impl Render for HistoryPanelView {
                     .child(
                         div()
                             .id("hikari-history-list")
+                            .role(accesskit::Role::List)
+                            .aria_label(
+                                self.i18n
+                                    .read(cx)
+                                    .get("main-window-history-ad218f7e")
+                                    .into_owned(),
+                            )
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
@@ -408,7 +447,7 @@ impl Render for HistoryPanelView {
                             .children(rows),
                     ),
             )
-            .child(div().flex().child(go))
+            .child(div().flex().flex_row_for(dir).child(go))
     }
 }
 
@@ -426,13 +465,72 @@ impl PanelRegistration for HistoryPanelRegistration {
     fn build_entry(
         &self,
         i18n: &Entity<I18nEntity>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> DockPanelEntry {
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
         let i18n = i18n.clone();
-        let entity = cx.new(|cx| HistoryPanelView::new(workspace, i18n, cx));
+        let window = panel_window(window, cx);
+        let entity = cx.new(|cx| HistoryPanelView::new(workspace, window, i18n, cx));
         DockPanelEntry::new(meta, entity)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{App, AppContext as _, Entity};
+    use hikari_settings::WindowId;
+    use hikari_shell::{I18nEntity, WorkspaceEntity, install_shell_globals};
+
+    use super::HistoryPanelView;
+
+    const FIRST: WindowId = WindowId(0);
+    const SECOND: WindowId = WindowId(1);
+
+    fn commit_text(workspace: &Entity<WorkspaceEntity>, window: WindowId, cx: &mut App) {
+        let session = workspace.read(cx).active_session_in(window).expect("tab");
+        session.update(cx, |session, cx| {
+            let line = session.document().lines().next().expect("line").id;
+            session.edit_draft_text(line, b"changed".to_vec(), cx);
+            assert!(session.commit_draft(cx));
+        });
+    }
+
+    #[test]
+    fn a_windows_history_goes_back_in_its_own_document_only() {
+        hikari_test_support::run_headless(|session| async move {
+            let (workspace, history) = session.update(|cx| {
+                install_shell_globals(cx);
+                let workspace = cx.new(|_| WorkspaceEntity::new());
+                workspace.update(cx, |w, cx| {
+                    w.create_new_in(FIRST, cx);
+                    w.create_new_in(SECOND, cx);
+                    w.activate_window(SECOND, cx);
+                });
+                let i18n = cx.new(|_| I18nEntity::bundled());
+                let history =
+                    cx.new(|cx| HistoryPanelView::new(workspace.clone(), FIRST, i18n, cx));
+                (workspace, history)
+            });
+            session.update(|cx| {
+                commit_text(&workspace, FIRST, cx);
+                commit_text(&workspace, SECOND, cx);
+            });
+            session.update(|cx| {
+                history.update(cx, |history, cx| {
+                    history.select_previous(cx);
+                    assert!(history.go_to_selected_step(cx));
+                });
+                let edited = |window| {
+                    let tab = workspace.read(cx).active_session_in(window).expect("tab");
+                    tab.read(cx).session().history_cursor() > 0
+                };
+                assert!(!edited(FIRST));
+                assert!(edited(SECOND));
+            });
+            Ok(())
+        })
+        .expect("headless history");
     }
 }

@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use hikari_document::{CommandRefusal, DocumentSession};
-use hikari_settings::{SettingValue, Settings, SettingsStorage};
 use hikari_subtitle::decode_styles;
 
 use crate::kana::{is_kana, romaji_to_hiragana};
@@ -17,6 +16,24 @@ pub const SHOWN_GROUPS: usize = 60;
 pub const SETTING_KANJI_TIMER_SUGGEST: &str = "audio.kanjiTimerSuggest";
 pub const SETTING_KANJI_TIMER_MULTI: &str = "audio.kanjiTimerMulti";
 pub const SETTING_KANJI_TIMER_FURIGANA: &str = "audio.kanjiTimerFurigana";
+
+/// The switches in the Kanji timer window, each kept in its `audio.kanjiTimer*` setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KanjiTimerOptions {
+    pub suggest: bool,
+    pub multi: bool,
+    pub furigana: bool,
+}
+
+impl Default for KanjiTimerOptions {
+    fn default() -> Self {
+        Self {
+            suggest: true,
+            multi: false,
+            furigana: false,
+        }
+    }
+}
 
 pub type DictionaryFactory = Arc<dyn Fn() -> Option<OwnedReadingAnalyzer> + Send + Sync>;
 
@@ -99,6 +116,7 @@ pub struct KanjiResultToken {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KanjiPairWindow {
+    pub times: String,
     pub duration_cs: i32,
     pub groups: Vec<KanjiWindowGroup>,
     pub earlier: usize,
@@ -142,11 +160,40 @@ fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
         .contains(&needle.to_ascii_lowercase())
 }
 
+fn ass_time(ms: i32) -> String {
+    let cs = ms.max(0) / 10;
+    format!(
+        "{}:{:02}:{:02}.{:02}",
+        cs / 360_000,
+        cs / 6000 % 60,
+        cs / 100 % 60,
+        cs % 100
+    )
+}
+
 fn pending_count(timer: &KanjiTimer) -> usize {
     timer.pending().len() + timer.pending_skips().len()
 }
 
+fn read_timer_lines(timer: &mut KanjiTimer, styles: [&String; 2], session: &DocumentSession) {
+    let [romaji, kanji] = styles.map(|style| style.as_bytes());
+    let (romaji, kanji) = kanji_timer_lines(session.document(), romaji, kanji);
+    timer.set_lines(romaji, kanji);
+}
+
+fn write_pending(
+    timer: &mut KanjiTimer,
+    styles: [&String; 2],
+    session: &mut DocumentSession,
+) -> Result<(), CommandRefusal> {
+    apply_kanji_timer(timer, session)?;
+    timer.applied();
+    read_timer_lines(timer, styles, session);
+    Ok(())
+}
+
 pub struct KanjiTimerController {
+    options: KanjiTimerOptions,
     open: bool,
     document_id: u64,
     styles: Vec<String>,
@@ -169,6 +216,7 @@ impl Default for KanjiTimerController {
 impl KanjiTimerController {
     pub fn new(dictionary_factory: Option<DictionaryFactory>) -> Self {
         Self {
+            options: KanjiTimerOptions::default(),
             open: false,
             document_id: 0,
             styles: Vec::new(),
@@ -187,74 +235,42 @@ impl KanjiTimerController {
         self.open
     }
 
-    pub fn open<S: SettingsStorage>(
-        &mut self,
-        document_id: u64,
-        session: &DocumentSession,
-        settings: &Settings<S>,
-    ) {
+    pub fn open(&mut self, document_id: u64, session: &DocumentSession) {
         self.open = true;
-        self.read_lines(document_id, session, settings);
+        self.read_lines(document_id, session);
     }
 
     pub fn close(&mut self) {
         self.open = false;
     }
 
-    pub fn document_edited<S: SettingsStorage>(
-        &mut self,
-        document_id: u64,
-        session: &DocumentSession,
-        settings: &Settings<S>,
-    ) {
+    pub fn document_edited(&mut self, document_id: u64, session: &DocumentSession) {
         if !self.open {
             return;
         }
-        self.read_lines(document_id, session, settings);
+        self.read_lines(document_id, session);
     }
 
-    pub fn suggest<S: SettingsStorage>(&self, settings: &Settings<S>) -> bool {
-        settings.boolean(SETTING_KANJI_TIMER_SUGGEST)
+    pub fn options(&self) -> KanjiTimerOptions {
+        self.options
     }
 
-    pub fn set_suggest<S: SettingsStorage>(&mut self, on: bool, settings: &mut Settings<S>) {
-        if on == self.suggest(settings) {
+    pub fn set_options(&mut self, options: KanjiTimerOptions) {
+        if options == self.options {
             return;
         }
-        let _ = settings.set(SETTING_KANJI_TIMER_SUGGEST, SettingValue::Bool(on));
-        if let Some(timer) = &mut self.timer {
-            timer.set_suggest(on);
+        let suggest_changed = options.suggest != self.options.suggest;
+        self.options = options;
+        if let Some(timer) = &mut self.timer
+            && suggest_changed
+        {
+            timer.set_suggest(options.suggest);
         }
+        self.configure_active_timer();
     }
 
-    pub fn multi<S: SettingsStorage>(&self, settings: &Settings<S>) -> bool {
-        settings.boolean(SETTING_KANJI_TIMER_MULTI)
-    }
-
-    pub fn set_multi<S: SettingsStorage>(&mut self, on: bool, settings: &mut Settings<S>) {
-        if on == self.multi(settings) {
-            return;
-        }
-        let _ = settings.set(SETTING_KANJI_TIMER_MULTI, SettingValue::Bool(on));
-        if let Some(timer) = &mut self.timer {
-            timer.set_multi(on);
-        }
-    }
-
-    pub fn furigana<S: SettingsStorage>(&self, settings: &Settings<S>) -> bool {
-        settings.boolean(SETTING_KANJI_TIMER_FURIGANA)
-    }
-
-    pub fn set_furigana<S: SettingsStorage>(&mut self, on: bool, settings: &mut Settings<S>) {
-        if on == self.furigana(settings) {
-            return;
-        }
-        let _ = settings.set(SETTING_KANJI_TIMER_FURIGANA, SettingValue::Bool(on));
-        self.configure_active_timer(settings);
-    }
-
-    pub fn no_dictionary<S: SettingsStorage>(&self, settings: &Settings<S>) -> bool {
-        self.furigana(settings) && self.dictionary_loaded && self.dictionary.is_none()
+    pub fn no_dictionary(&self) -> bool {
+        self.options.furigana && self.dictionary_loaded && self.dictionary.is_none()
     }
 
     pub fn styles(&self) -> &[String] {
@@ -273,13 +289,12 @@ impl KanjiTimerController {
         self.problem
     }
 
-    pub fn set_styles<S: SettingsStorage>(
+    pub fn set_styles(
         &mut self,
         romaji: &str,
         kanji: &str,
         document_id: u64,
         session: &DocumentSession,
-        settings: &Settings<S>,
     ) {
         if romaji == self.romaji_style && kanji == self.kanji_style {
             return;
@@ -287,7 +302,7 @@ impl KanjiTimerController {
         self.romaji_style = romaji.to_owned();
         self.kanji_style = kanji.to_owned();
         self.timer = None;
-        self.read_lines(document_id, session, settings);
+        self.read_lines(document_id, session);
     }
 
     fn ensure_dictionary_loaded(&mut self) {
@@ -301,9 +316,10 @@ impl KanjiTimerController {
             .and_then(|factory| factory());
     }
 
-    fn configure_active_timer<S: SettingsStorage>(&mut self, settings: &Settings<S>) {
-        let multi = self.multi(settings);
-        let furigana = self.furigana(settings);
+    fn configure_active_timer(&mut self) {
+        let KanjiTimerOptions {
+            multi, furigana, ..
+        } = self.options;
         if furigana {
             self.ensure_dictionary_loaded();
         }
@@ -376,12 +392,7 @@ impl KanjiTimerController {
         }
     }
 
-    fn read_lines<S: SettingsStorage>(
-        &mut self,
-        document_id: u64,
-        session: &DocumentSession,
-        settings: &Settings<S>,
-    ) {
+    fn read_lines(&mut self, document_id: u64, session: &DocumentSession) {
         if document_id != self.document_id {
             if self.document_id != 0 {
                 self.kept.insert(
@@ -401,7 +412,7 @@ impl KanjiTimerController {
                 self.timer = kept.timer;
                 self.romaji_style = kept.romaji_style;
                 self.kanji_style = kept.kanji_style;
-                let suggest = self.suggest(settings);
+                let suggest = self.options.suggest;
                 if let Some(timer) = &mut self.timer
                     && timer.suggest() != suggest
                 {
@@ -441,10 +452,10 @@ impl KanjiTimerController {
         }
         if self.timer.is_none() {
             let mut timer = KanjiTimer::new(KaraokeCharClass::unicode());
-            timer.set_suggest(self.suggest(settings));
+            timer.set_suggest(self.options.suggest);
             self.timer = Some(timer);
         }
-        self.configure_active_timer(settings);
+        self.configure_active_timer();
         if let Some(timer) = &mut self.timer {
             timer.set_lines(romaji, kanji);
         }
@@ -701,6 +712,11 @@ impl KanjiTimerController {
         });
 
         Some(KanjiPairWindow {
+            times: format!(
+                "{} \u{2013} {}",
+                ass_time(romaji_line.start_ms),
+                ass_time(romaji_line.end_ms)
+            ),
             duration_cs: (romaji_line.end_ms - romaji_line.start_ms) / 10,
             groups,
             earlier: shown_from,
@@ -814,34 +830,76 @@ impl KanjiTimerController {
         document_id: u64,
         session: &mut DocumentSession,
     ) -> Result<bool, CommandRefusal> {
-        let Some(timer) = &mut self.timer else {
-            return Ok(false);
-        };
         if document_id != self.document_id {
             return Ok(false);
         }
+        let Some(timer) = &mut self.timer else {
+            return Ok(false);
+        };
         if !timer.has_pending() {
             return Ok(true);
         }
-        apply_kanji_timer(timer, session)?;
-        timer.applied();
-        let (romaji, kanji) = kanji_timer_lines(
-            session.document(),
-            self.romaji_style.as_bytes(),
-            self.kanji_style.as_bytes(),
-        );
-        timer.set_lines(romaji, kanji);
+        let styles = [&self.romaji_style, &self.kanji_style];
+        write_pending(timer, styles, session)?;
         Ok(true)
     }
 
-    pub fn discard<S: SettingsStorage>(
+    pub fn discard(&mut self, document_id: u64, session: &DocumentSession) {
+        self.timer = None;
+        self.read_lines(document_id, session);
+    }
+
+    fn kept_or_current(&self, document_id: u64) -> Option<&KanjiTimer> {
+        if document_id == self.document_id {
+            return self.timer.as_ref();
+        }
+        self.kept.get(&document_id)?.timer.as_ref()
+    }
+
+    /// Lines of `document_id` that are done but not in its subtitles yet, open window or not.
+    pub fn pending_for(&self, document_id: u64) -> usize {
+        self.kept_or_current(document_id).map_or(0, pending_count)
+    }
+
+    /// Writes `document_id`'s pending timing before a save on close.
+    pub fn apply_to(
         &mut self,
         document_id: u64,
-        session: &DocumentSession,
-        settings: &Settings<S>,
-    ) {
-        self.timer = None;
-        self.read_lines(document_id, session, settings);
+        session: &mut DocumentSession,
+    ) -> Result<(), CommandRefusal> {
+        if document_id == self.document_id {
+            self.read_lines(document_id, session);
+            return if self.pending() == 0 {
+                Ok(())
+            } else {
+                self.apply(document_id, session).map(|_| ())
+            };
+        }
+        let Some(kept) = self.kept.get_mut(&document_id) else {
+            return Ok(());
+        };
+        let Some(timer) = &mut kept.timer else {
+            return Ok(());
+        };
+        let styles = [&kept.romaji_style, &kept.kanji_style];
+        read_timer_lines(timer, styles, session);
+        if timer.has_pending() {
+            write_pending(timer, styles, session)?;
+        }
+        Ok(())
+    }
+
+    /// Drops what is kept for a closed document.
+    pub fn forget(&mut self, document_id: u64) {
+        self.kept.remove(&document_id);
+        if document_id == self.document_id {
+            self.document_id = 0;
+            self.timer = None;
+            self.styles.clear();
+            self.romaji_style.clear();
+            self.kanji_style.clear();
+            self.problem = KanjiTimerProblem::NoStyles;
+        }
     }
 }
 
@@ -849,7 +907,6 @@ impl KanjiTimerController {
 mod tests {
     use hikari_ass::load_ass;
     use hikari_document::SubtitleDocument;
-    use hikari_settings::MemoryStorage;
 
     use super::*;
 
@@ -867,20 +924,28 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Kanji,,0,0,0,,\u{98a8}\n";
             SubtitleDocument::new(load_ass(ass.as_bytes()).document),
             false,
         );
-        let mut settings = Settings::new(MemoryStorage::default());
         let mut ctrl = KanjiTimerController::new(None);
-        ctrl.open(1, &session, &settings);
+        ctrl.open(1, &session);
         assert_eq!(ctrl.problem(), KanjiTimerProblem::None);
         assert_eq!(ctrl.romaji_style(), "Romaji");
         assert_eq!(ctrl.kanji_style(), "Kanji");
-        assert!(!ctrl.no_dictionary(&settings));
-        ctrl.set_furigana(true, &mut settings);
-        assert!(ctrl.no_dictionary(&settings));
-        ctrl.set_furigana(false, &mut settings);
+        assert!(!ctrl.no_dictionary());
+        let furigana = KanjiTimerOptions {
+            furigana: true,
+            ..KanjiTimerOptions::default()
+        };
+        ctrl.set_options(furigana);
+        assert!(ctrl.no_dictionary());
+        ctrl.set_options(KanjiTimerOptions::default());
 
         assert!(ctrl.accept_line());
         assert_eq!(ctrl.pending(), 1);
-        assert!(ctrl.apply(1, &mut session).expect("apply"));
+        let other = DocumentSession::new_empty_ass();
+        ctrl.document_edited(2, &other);
+        assert_eq!((ctrl.pending(), ctrl.pending_for(1)), (0, 1));
+        ctrl.apply_to(1, &mut session).expect("apply the other tab");
+        assert_eq!(ctrl.pending_for(1), 0);
+        ctrl.document_edited(1, &session);
         let kanji_line = session
             .document()
             .lines()

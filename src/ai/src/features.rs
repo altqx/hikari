@@ -1,8 +1,11 @@
-use crate::broker::{ANTIGRAVITY_SECRET, AgentBroker, AgentSpec, TokenFileLease};
-use crate::cli::{
-    AgentCatalog, AgentCli, AgentInstall, AgentUpdateOutcome, canonical_agent_path,
-    start_agent_update,
+use crate::broker::{
+    ANTIGRAVITY_SECRET, AgentBroker, AgentSpec, AntigravitySignIn, TokenFileLease,
 };
+use crate::cli::{
+    AgentCatalog, AgentCli, AgentInstall, AgentUpdateOutcome, UPDATE_TIMEOUT_MS,
+    canonical_agent_path, start_agent_update,
+};
+use crate::command_line::{joined_command, split_command};
 use crate::http_relay::{HttpRelay, with_registry_targets, with_search_targets};
 use crate::mcp_clients::{
     McpClients, McpSecrets, McpServerEntry, McpServerStatus, McpTransport, PluginStartFn,
@@ -26,7 +29,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 pub const OPENCODE_AGENT_ID: &str = "opencode";
@@ -425,6 +428,13 @@ pub struct ComponentSnapshot {
     pub checked_at: Option<SystemTime>,
 }
 
+/// A file a sign-in is lent in, and the check its folder must pass first.
+#[derive(Clone)]
+pub struct PrivateTokenFile {
+    pub path: PathBuf,
+    pub can_privatize: crate::signin::PrivacyCheck,
+}
+
 impl ComponentSnapshot {
     /// The `ai_*_version` properties of usage data and crash reports; empty without a component.
     pub fn version_properties(&self) -> Map<String, Value> {
@@ -457,7 +467,7 @@ pub struct AiFeaturePorts {
     pub agents: Option<AgentsBinder>,
     pub acp_cli: Option<AcpCliFinder>,
     pub acp_spec: Option<AcpSpecBuilder>,
-    pub antigravity_token_file: Option<PathBuf>,
+    pub antigravity_token: Option<PrivateTokenFile>,
     pub sign_in: Option<SignInFactory>,
     pub agent_on_path: Option<AgentOnPathFn>,
     pub find_agent: Option<FindAgentFn>,
@@ -467,7 +477,10 @@ pub struct AiFeaturePorts {
     pub file_sandbox_missing: Option<SandboxCoverageFn>,
     pub sandbox_launcher: Option<Arc<dyn SandboxLauncher>>,
     pub tools_channel_problem: Option<ToolsChannelCheckFn>,
+    /// Whether agents other than Claude run with Windows' low rights.
+    pub low_rights: bool,
     pub codex_auth_path: Option<PathBuf>,
+    /// Where the user's own MCP servers start. Without one, in the home folder.
     pub working_dir: Option<PathBuf>,
     pub use_catalog: bool,
     pub timing: AiTiming,
@@ -565,6 +578,15 @@ fn lost_verdict(
     (crashes.len() >= 2).then_some("crashed")
 }
 
+/// Whether `program`, with its links followed, is in one of `folders`.
+pub fn is_inside(program: &str, folders: &[PathBuf]) -> bool {
+    let program = canonical_agent_path(program);
+    folders.iter().any(|folder| {
+        let folder = canonical_agent_path(&folder.to_string_lossy());
+        !folder.is_empty() && (program == folder || program.starts_with(&format!("{folder}/")))
+    })
+}
+
 struct Live {
     keys: Arc<Mutex<DynKeyStore>>,
     updater: Option<Arc<Mutex<AiSidecarUpdater>>>,
@@ -591,17 +613,18 @@ struct Live {
 #[derive(Default)]
 struct AgentCache {
     valid: bool,
+    searched: bool,
     found: HashMap<String, bool>,
     custom: Vec<AcpAgent>,
     acp: Vec<AcpAgent>,
     refused_in_projects: BTreeSet<String>,
     file_sandbox_problem: Option<String>,
     tools_channel_problem: Option<String>,
-    tools_channel_checked: bool,
 }
 
 type BusySourceFn = Arc<dyn Fn() -> bool + Send + Sync>;
 pub type RolledBackCb = Arc<dyn Fn(&str, &str) + Send + Sync>;
+pub type AgentEndingCb = Arc<dyn Fn(&str) + Send + Sync>;
 
 struct FeaturesInner {
     live: Option<Live>,
@@ -622,11 +645,14 @@ struct FeaturesInner {
     on_components_changed: Vec<Arc<dyn Fn() + Send + Sync>>,
     on_rolled_back: Vec<RolledBackCb>,
     on_agents_changed: Vec<Arc<dyn Fn() + Send + Sync>>,
+    on_agent_ending: Vec<AgentEndingCb>,
+    on_mcp_servers_changed: Vec<Arc<dyn Fn() + Send + Sync>>,
 }
 
 struct FeaturesState {
     settings: Arc<Mutex<AiSettingsStore>>,
     ports: AiFeaturePorts,
+    web_search_applied: Mutex<u64>,
     inner: Mutex<FeaturesInner>,
 }
 
@@ -636,7 +662,27 @@ pub struct AiFeatures {
     state: Arc<FeaturesState>,
 }
 
+/// Reference to [`AiFeatures`] for callbacks that the features themselves keep.
+#[derive(Clone)]
+pub struct WeakAiFeatures(Weak<FeaturesState>);
+
+impl WeakAiFeatures {
+    pub fn upgrade(&self) -> Option<AiFeatures> {
+        self.0.upgrade().map(|state| AiFeatures { state })
+    }
+}
+
+fn custom_agent_at(rows: &[String], id: &str) -> Option<usize> {
+    rows.iter().position(|row| {
+        serde_json::from_str::<Value>(row).is_ok_and(|row| row["id"].as_str() == Some(id))
+    })
+}
+
 impl AiFeatures {
+    pub fn downgrade(&self) -> WeakAiFeatures {
+        WeakAiFeatures(Arc::downgrade(&self.state))
+    }
+
     /// Turns AI on, and returns `true`, for a profile that never chose and has a provider or the AI component.
     #[must_use]
     pub fn settle_off_default(settings: &mut AiSettingsStore, ports: &AiFeaturePorts) -> bool {
@@ -660,6 +706,7 @@ impl AiFeatures {
             state: Arc::new(FeaturesState {
                 settings,
                 ports,
+                web_search_applied: Mutex::new(0),
                 inner: Mutex::new(FeaturesInner {
                     live: None,
                     check_requested: false,
@@ -679,6 +726,8 @@ impl AiFeatures {
                     on_components_changed: Vec::new(),
                     on_rolled_back: Vec::new(),
                     on_agents_changed: Vec::new(),
+                    on_agent_ending: Vec::new(),
+                    on_mcp_servers_changed: Vec::new(),
                 }),
             }),
         };
@@ -739,6 +788,42 @@ impl AiFeatures {
             .push(cb);
     }
 
+    pub fn on_agent_ending(&self, cb: AgentEndingCb) {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .on_agent_ending
+            .push(cb);
+    }
+
+    /// Ends the chats and every process of `agent`, as after signing out of it.
+    pub fn end_agent(&self, agent: &str) {
+        let cbs = self
+            .state
+            .inner
+            .lock()
+            .expect("features")
+            .on_agent_ending
+            .clone();
+        for cb in cbs {
+            cb(agent);
+        }
+        if let Some(broker) = self.agent_broker() {
+            broker.kill_agent(agent);
+        }
+    }
+
+    /// Calls `cb` after a change to the plugins' MCP servers or to the status of any server.
+    pub fn on_mcp_servers_changed(&self, cb: Arc<dyn Fn() + Send + Sync>) {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .on_mcp_servers_changed
+            .push(cb);
+    }
+
     /// Re-evaluates all `ai.*` settings (call after mutating [`Settings`]).
     pub fn sync_setting(&self, id: &str) {
         match id {
@@ -755,18 +840,16 @@ impl AiFeatures {
                 }
             }
             setting_ids::AI_WEB_SEARCH | setting_ids::AI_SEARCH_SERVICE => {
-                self.apply_web_search();
+                self.apply_web_search_in_background();
             }
             setting_ids::AI_AGENTS_CUSTOM => {
                 self.rebuild_agent_cache();
                 self.sync_acp_agents();
                 self.emit_agents_changed();
+                self.search_catalog();
             }
             setting_ids::AI_MCP_SERVERS | setting_ids::AI_MCP_PLUGIN_SERVERS => {
-                let servers = self.mcp_servers();
-                if let Some(ref live) = self.state.inner.lock().expect("features").live {
-                    live.mcp.set_servers(servers);
-                }
+                self.apply_mcp_servers();
             }
             setting_ids::AI_AUTO_UPDATE => {
                 if self.auto_update() {
@@ -789,20 +872,14 @@ impl AiFeatures {
             return;
         }
         if wanted {
-            let keys = Arc::new(Mutex::new(DynKeyStore(
-                self.state
-                    .ports
-                    .key_store
-                    .as_ref()
-                    .map(|f| f())
-                    .unwrap_or_else(|| Box::new(NullKeyStore)),
-            )));
-            let antigravity = self.state.ports.antigravity_token_file.as_ref().map(|p| {
+            let keys = self.new_key_store();
+            let antigravity = self.state.ports.antigravity_token.as_ref().map(|token| {
                 Arc::new(TokenFileLease::new(
                     Arc::clone(&keys),
                     ANTIGRAVITY_SECRET,
-                    p,
+                    &token.path,
                     "Sign in with Google for Antigravity in Settings first",
+                    Arc::clone(&token.can_privatize),
                 ))
             });
             let configs = DynConfigStore(
@@ -840,7 +917,8 @@ impl AiFeatures {
                 .ports
                 .working_dir
                 .clone()
-                .unwrap_or_else(std::env::temp_dir);
+                .or_else(std::env::home_dir)
+                .unwrap_or_default();
             let mcp = Arc::new(McpClients::new(
                 Arc::new(Mutex::new(SharedKeyStore(Arc::clone(&keys)))),
                 work_dir,
@@ -856,7 +934,13 @@ impl AiFeatures {
             if let Some(ps) = plugin_start {
                 mcp.set_plugin_start(ps);
             }
-            mcp.set_servers(self.mcp_servers());
+            let status_state = Arc::downgrade(&self.state);
+            mcp.on_status_changed(Arc::new(move || {
+                if let Some(state) = status_state.upgrade() {
+                    AiFeatures { state }.emit_mcp_servers_changed();
+                }
+            }));
+            mcp.set_servers_in_background(self.mcp_servers());
 
             let req_search = Arc::clone(&requests);
             let npm_registry =
@@ -921,7 +1005,8 @@ impl AiFeatures {
                     inner.check_requested = true;
                 }
             }
-            self.apply_web_search();
+            self.apply_web_search_in_background();
+            self.search_catalog();
         } else {
             let old_host = {
                 let mut inner = self.state.inner.lock().expect("features");
@@ -1003,6 +1088,21 @@ impl AiFeatures {
             .map(|l| Arc::clone(&l.mcp))
     }
 
+    /// The key store everything uses while AI is on, or a new one while it is off.
+    pub fn key_store(&self) -> Arc<Mutex<DynKeyStore>> {
+        let inner = self.state.inner.lock().expect("features");
+        match &inner.live {
+            Some(live) => Arc::clone(&live.keys),
+            None => self.new_key_store(),
+        }
+    }
+
+    fn new_key_store(&self) -> Arc<Mutex<DynKeyStore>> {
+        let store = self.state.ports.key_store.as_ref().map(|make| make());
+        let store = store.unwrap_or_else(|| Box::new(NullKeyStore));
+        Arc::new(Mutex::new(DynKeyStore(store)))
+    }
+
     pub fn sign_in(&self) -> Option<Arc<AiSignIn<DynKeyStore>>> {
         self.state
             .inner
@@ -1074,10 +1174,14 @@ impl AiFeatures {
             }
         };
         if changed {
-            let merged = self.mcp_servers();
-            if let Some(ref live) = self.state.inner.lock().expect("features").live {
-                live.mcp.set_servers(merged);
-            }
+            self.apply_mcp_servers();
+            self.emit_mcp_servers_changed();
+        }
+    }
+
+    fn apply_mcp_servers(&self) {
+        if let Some(clients) = self.mcp_clients() {
+            clients.set_servers_in_background(self.mcp_servers());
         }
     }
 
@@ -1139,7 +1243,21 @@ impl AiFeatures {
         out
     }
 
+    /// Turns web search on or off at once and adds its service when that key has been read, which
+    /// waits for a keychain prompt.
     pub fn apply_web_search(&self) {
+        if let Some(read_key) = self.start_web_search() {
+            read_key();
+        }
+    }
+
+    fn apply_web_search_in_background(&self) {
+        if let Some(read_key) = self.start_web_search() {
+            std::thread::spawn(read_key);
+        }
+    }
+
+    fn start_web_search(&self) -> Option<impl FnOnce() + Send + 'static> {
         let (on, service_id) = {
             let s = self.state.settings.lock().expect("settings");
             (
@@ -1147,26 +1265,26 @@ impl AiFeatures {
                 s.text(setting_ids::AI_SEARCH_SERVICE),
             )
         };
-        let service = search_service_from_id(&service_id);
         let (requests, search_keys) = {
             let inner = self.state.inner.lock().expect("features");
-            let Some(ref live) = inner.live else {
-                return;
-            };
+            let live = inner.live.as_ref()?;
             (Arc::clone(&live.requests), Arc::clone(&live.search_keys))
         };
-        if !on {
-            requests.set_web_search(false, None);
-            return;
-        }
-        let chosen = service.filter(|svc| {
-            search_keys
-                .lock()
-                .expect("search keys")
-                .read(*svc)
-                .is_some()
-        });
-        requests.set_web_search(true, chosen);
+        let applied = {
+            let mut applied = self.state.web_search_applied.lock().expect("web search");
+            *applied += 1;
+            requests.set_web_search(on, None);
+            *applied
+        };
+        let service = search_service_from_id(&service_id).filter(|_| on)?;
+        let state = Arc::clone(&self.state);
+        Some(move || {
+            let key = search_keys.lock().expect("search keys").read(service);
+            let latest = state.web_search_applied.lock().expect("web search");
+            if key.is_some() && *latest == applied {
+                requests.set_web_search(true, Some(service));
+            }
+        })
     }
 
     pub fn add_busy_source(&self, source: BusySourceFn) -> u64 {
@@ -1350,9 +1468,7 @@ impl AiFeatures {
                 host.shutdown();
                 return None;
             };
-            let broker = Arc::new(AgentBroker::with_launcher(
-                self.state.ports.sandbox_launcher.clone(),
-            ));
+            let broker = Arc::new(AgentBroker::new(self.state.ports.sandbox_launcher.clone()));
             live.agents = Some(Arc::clone(&broker));
             live.host_version = install.version.clone();
             live.host_ready = false;
@@ -1373,6 +1489,7 @@ impl AiFeatures {
         {
             relay.attach(h);
             mcp.attach(h);
+            mcp.use_broker(&broker);
             broker.attach(h);
             self.watch_host(h, install.version);
         }
@@ -1419,7 +1536,11 @@ impl AiFeatures {
                 }
             };
             if matched {
-                AiFeatures { state }.emit_components_changed();
+                let features = AiFeatures { state };
+                if let Some(clients) = features.mcp_clients() {
+                    clients.host_ready();
+                }
+                features.emit_components_changed();
             }
         }));
 
@@ -1727,18 +1848,31 @@ impl AiFeatures {
         true
     }
 
+    /// Ends every agent, so each gives back what it was lent, then the sidecar. Call it when the app quits.
+    pub fn close(&self) {
+        let live = self.state.inner.lock().expect("features").live.take();
+        let Some(live) = live else {
+            return;
+        };
+        if let Some(agents) = live.agents {
+            agents.kill_all();
+        }
+        if let Some(host) = live.host {
+            host.shutdown();
+        }
+    }
+
     pub fn replace_host(&self) {
         let old = {
             let mut inner = self.state.inner.lock().expect("features");
-            inner.live.as_mut().and_then(|l| {
+            inner.live.as_mut().map(|l| {
                 l.host_ready = false;
                 l.host_version.clear();
-                l.agents = None;
-                l.host.take()
+                (l.host.take(), l.agents.take())
             })
         };
-        if let Some(h) = old {
-            h.shutdown();
+        if let Some((Some(host), _agents)) = old {
+            host.shutdown();
         }
     }
 
@@ -1859,25 +1993,35 @@ impl AiFeatures {
             .clone()
     }
 
-    pub fn set_custom_agents(&self, agents: &[AcpAgent]) {
-        let entries: Vec<String> = agents
-            .iter()
-            .map(|a| {
-                serde_json::to_string(&json!({
-                    "id": a.id,
-                    "name": a.name,
-                    "command": a.command,
-                    "arguments": a.arguments,
-                }))
-                .unwrap_or_default()
-            })
-            .collect();
-        let _ = self
-            .state
-            .settings
-            .lock()
-            .expect("settings")
-            .set(setting_ids::AI_AGENTS_CUSTOM, entries);
+    /// Adds `agent`, or replaces the one with its id in place.
+    pub fn save_custom_agent(&self, agent: &AcpAgent) {
+        let row = json!({
+            "id": agent.id,
+            "name": agent.name,
+            "command": agent.command,
+            "arguments": agent.arguments,
+        })
+        .to_string();
+        self.change_custom_agents(|rows| match custom_agent_at(rows, &agent.id) {
+            Some(at) => rows[at] = row,
+            None => rows.push(row),
+        });
+    }
+
+    pub fn remove_custom_agent(&self, id: &str) {
+        self.change_custom_agents(|rows| {
+            if let Some(at) = custom_agent_at(rows, id) {
+                rows.remove(at);
+            }
+        });
+    }
+
+    fn change_custom_agents(&self, change: impl FnOnce(&mut Vec<String>)) {
+        let mut settings = self.state.settings.lock().expect("settings");
+        let mut rows = settings.list(setting_ids::AI_AGENTS_CUSTOM);
+        change(&mut rows);
+        let _ = settings.set(setting_ids::AI_AGENTS_CUSTOM, rows);
+        drop(settings);
         self.sync_setting(setting_ids::AI_AGENTS_CUSTOM);
     }
 
@@ -1912,16 +2056,29 @@ impl AiFeatures {
     }
 
     pub fn refresh_agents(&self) {
+        if self.search_catalog() {
+            return;
+        }
         self.rebuild_agent_cache();
         self.sync_acp_agents();
         self.emit_agents_changed();
+    }
+
+    /// Drops the agents whose program is inside a Project folder that is now open, and offers them
+    /// again once it's closed.
+    pub fn projects_changed(&self) {
+        let offered = self.acp_agents();
+        self.rebuild_agent_cache();
+        if self.acp_agents() != offered {
+            self.sync_acp_agents();
+            self.emit_agents_changed();
+        }
     }
 
     pub fn acp_refusal(&self, program: &str) -> String {
         if program.is_empty() {
             return String::new();
         }
-        let canon_prog = canonical_agent_path(program);
         let roots = self
             .state
             .inner
@@ -1931,14 +2088,8 @@ impl AiFeatures {
             .as_ref()
             .map(|f| f())
             .unwrap_or_default();
-        for root in roots {
-            let root_str = root.to_string_lossy();
-            let canon_root = canonical_agent_path(&root_str);
-            if !canon_root.is_empty()
-                && (canon_prog == canon_root || canon_prog.starts_with(&format!("{canon_root}/")))
-            {
-                return "Custom agent executable is inside an open Project folder.".to_owned();
-            }
+        if is_inside(program, &roots) {
+            return "Custom agent executable is inside an open Project folder.".to_owned();
         }
         String::new()
     }
@@ -1949,41 +2100,72 @@ impl AiFeatures {
         if agent == "claude" {
             return String::new();
         }
-        if let Some(ref sb_fn) = self.state.ports.file_sandbox_missing {
-            let problem = {
-                let mut inner = self.state.inner.lock().expect("features");
-                if inner.cache.file_sandbox_problem.is_none() {
-                    let missing = sb_fn();
-                    inner.cache.file_sandbox_problem = Some(if missing.is_empty() {
-                        String::new()
-                    } else {
-                        missing.join(", ")
-                    });
-                }
-                inner.cache.file_sandbox_problem.clone().unwrap_or_default()
-            };
-            if !problem.is_empty() {
-                return problem;
-            }
+        let problem = self.file_sandbox_problem();
+        if problem.is_empty() {
+            self.tools_channel_problem()
+        } else {
+            problem
         }
-        if let Some(ref ch_fn) = self.state.ports.tools_channel_problem {
-            let problem = {
-                let mut inner = self.state.inner.lock().expect("features");
-                if !inner.cache.tools_channel_checked {
-                    inner.cache.tools_channel_checked = true;
-                    inner.cache.tools_channel_problem = Some(ch_fn());
-                }
-                inner
-                    .cache
-                    .tools_channel_problem
-                    .clone()
-                    .unwrap_or_default()
-            };
-            if !problem.is_empty() {
-                return problem;
-            }
+    }
+
+    /// Why `agent` isn't offered: `sandbox`, `channel`, or empty when it is.
+    pub fn agent_refusal_kind(&self, agent: &str) -> &'static str {
+        if agent == "claude" {
+            ""
+        } else if !self.file_sandbox_problem().is_empty() {
+            "sandbox"
+        } else if !self.tools_channel_problem().is_empty() {
+            "channel"
+        } else {
+            ""
         }
-        String::new()
+    }
+
+    /// As [`Self::agent_refusal_kind`] for a custom agent's program, with `project` for one inside
+    /// an open Project.
+    pub fn program_refusal_kind(&self, program: &str) -> &'static str {
+        match self.agent_refusal_kind("acp:custom") {
+            "" if !self.acp_refusal(program).is_empty() => "project",
+            kind => kind,
+        }
+    }
+
+    pub fn runs_with_low_rights(&self, agent: &str) -> bool {
+        agent != "claude" && self.state.ports.low_rights
+    }
+
+    fn file_sandbox_problem(&self) -> String {
+        let Some(missing) = &self.state.ports.file_sandbox_missing else {
+            return String::new();
+        };
+        let mut inner = self.state.inner.lock().expect("features");
+        let problem = &mut inner.cache.file_sandbox_problem;
+        problem.get_or_insert_with(|| missing().join(", ")).clone()
+    }
+
+    fn tools_channel_problem(&self) -> String {
+        let Some(problem_of) = &self.state.ports.tools_channel_problem else {
+            return String::new();
+        };
+        let mut inner = self.state.inner.lock().expect("features");
+        let problem = &mut inner.cache.tools_channel_problem;
+        problem.get_or_insert_with(|| problem_of()).clone()
+    }
+
+    /// Google's sign-in for Antigravity, or `None` when it isn't installed or not offered.
+    pub fn antigravity_sign_in(&self) -> Option<AntigravitySignIn<DynKeyStore>> {
+        if !self.agent_refusal(ANTIGRAVITY_AGENT_ID).is_empty() {
+            return None;
+        }
+        let mut agents = self.acp_agents().into_iter();
+        let antigravity = agents.find(|agent| agent.id == ANTIGRAVITY_AGENT_ID)?;
+        let spec = self.state.ports.acp_spec.as_ref()?(&antigravity, None)?;
+        let lease = {
+            let inner = self.state.inner.lock().expect("features");
+            inner.live.as_ref()?.antigravity.clone()?
+        };
+        let launcher = self.state.ports.sandbox_launcher.clone();
+        Some(AntigravitySignIn::new(spec, launcher, lease))
     }
 
     pub fn offered_agents(&self) -> Vec<String> {
@@ -2003,10 +2185,30 @@ impl AiFeatures {
     }
 
     fn ensure_agent_cache(&self) {
-        if self.state.inner.lock().expect("features").cache.valid {
-            return;
+        let searched = {
+            let inner = self.state.inner.lock().expect("features");
+            if inner.cache.valid {
+                return;
+            }
+            inner.cache.searched
+        };
+        if !searched {
+            self.search_catalog();
         }
         self.rebuild_agent_cache();
+    }
+
+    /// Where `command` was found: in the catalogue, which searches in the background, or by `search`.
+    fn found_program(&self, command: &str, search: impl FnOnce() -> Option<PathBuf>) -> String {
+        {
+            let inner = self.state.inner.lock().expect("features");
+            if let Some(catalog) = &inner.catalog {
+                return catalog.path(command);
+            }
+        }
+        search().map_or_else(String::new, |program| {
+            program.to_string_lossy().into_owned()
+        })
     }
 
     fn rebuild_agent_cache(&self) {
@@ -2017,38 +2219,31 @@ impl AiFeatures {
 
         if let Some(ref on_path) = self.state.ports.agent_on_path {
             for name in ["claude", "codex"] {
-                found.insert(name.to_owned(), on_path(name));
+                let program = self.found_program(name, || on_path(name).then(|| name.into()));
+                let offered = !program.is_empty() && self.acp_refusal(&program).is_empty();
+                found.insert(name.to_owned(), offered);
             }
         }
         if let Some(ref finder) = self.state.ports.acp_cli {
-            for (id, name, cli) in [
+            let builtin = [
                 (OPENCODE_AGENT_ID, "OpenCode", "opencode"),
                 (ANTIGRAVITY_AGENT_ID, "Antigravity", "agy"),
-            ] {
-                if let Some(prog) = finder(cli) {
-                    let prog_str = prog.to_string_lossy().into_owned();
-                    if self.acp_refusal(&prog_str).is_empty() {
-                        acp.push(AcpAgent {
-                            id: id.to_owned(),
-                            name: name.to_owned(),
-                            command: cli.to_owned(),
-                            arguments: String::new(),
-                            program: prog_str,
-                        });
-                    } else {
-                        refused_in_projects.insert(id.to_owned());
-                    }
+            ]
+            .map(|(id, name, command)| AcpAgent {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                command: command.to_owned(),
+                ..AcpAgent::default()
+            });
+            for mut agent in builtin.into_iter().chain(custom.iter().cloned()) {
+                agent.program = self.found_program(&agent.command, || finder(&agent.command));
+                if agent.program.is_empty() {
+                    continue;
                 }
-            }
-            for mut agent in custom.clone() {
-                if let Some(prog) = finder(&agent.command) {
-                    let prog_str = prog.to_string_lossy().into_owned();
-                    agent.program = prog_str.clone();
-                    if self.acp_refusal(&prog_str).is_empty() {
-                        acp.push(agent);
-                    } else {
-                        refused_in_projects.insert(agent.id.clone());
-                    }
+                if self.acp_refusal(&agent.program).is_empty() {
+                    acp.push(agent);
+                } else {
+                    refused_in_projects.insert(agent.id);
                 }
             }
         }
@@ -2059,6 +2254,33 @@ impl AiFeatures {
         inner.cache.acp = acp;
         inner.cache.refused_in_projects = refused_in_projects;
         inner.cache.valid = true;
+    }
+
+    /// Searches for the agents' programs again in the background. `false` without a catalogue.
+    fn search_catalog(&self) -> bool {
+        let mut commands: Vec<String> = ["claude", "codex", "opencode", "agy"]
+            .map(str::to_owned)
+            .into();
+        for custom in self.parse_custom_agent_specs() {
+            if !commands.contains(&custom.command) {
+                commands.push(custom.command);
+            }
+        }
+        let state = Arc::downgrade(&self.state);
+        let mut inner = self.state.inner.lock().expect("features");
+        inner.cache.searched = true;
+        let Some(catalog) = &inner.catalog else {
+            return false;
+        };
+        catalog.refresh(commands, Vec::new(), move || {
+            if let Some(state) = state.upgrade() {
+                let features = Self { state };
+                features.rebuild_agent_cache();
+                features.sync_acp_agents();
+                features.emit_agents_changed();
+            }
+        });
+        true
     }
 
     fn sync_acp_agents(&self) {
@@ -2107,6 +2329,19 @@ impl AiFeatures {
             .lock()
             .expect("features")
             .on_components_changed
+            .clone();
+        for cb in cbs {
+            cb();
+        }
+    }
+
+    fn emit_mcp_servers_changed(&self) {
+        let cbs = self
+            .state
+            .inner
+            .lock()
+            .expect("features")
+            .on_mcp_servers_changed
             .clone();
         for cb in cbs {
             cb();
@@ -2398,6 +2633,7 @@ impl Drop for AiMcp {
 pub struct AiMcpServers {
     settings: Arc<Mutex<AiSettingsStore>>,
     ai: AiFeatures,
+    changing: Mutex<()>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -2423,7 +2659,16 @@ pub struct McpServerRow {
     pub url: String,
     pub trusted: bool,
     pub approved: BTreeSet<String>,
+    pub tools: Vec<McpToolRow>,
     pub status: Option<McpServerStatus>,
+}
+
+/// A tool a server listed, and whether calling it asks first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpToolRow {
+    pub name: String,
+    pub read_only: bool,
+    pub always_asks: bool,
 }
 
 fn parse_env_lines(text: &str) -> Result<BTreeMap<String, String>, ()> {
@@ -2448,64 +2693,70 @@ fn parse_env_lines(text: &str) -> Result<BTreeMap<String, String>, ()> {
     Ok(env)
 }
 
+fn listed_tools<K: KeyStore + Send + 'static>(
+    clients: &McpClients<K>,
+    server: &str,
+) -> Vec<McpToolRow> {
+    let tools = clients.tools(server).into_iter();
+    tools
+        .map(|name| {
+            let hints = clients.hints(server, &name).unwrap_or_default();
+            McpToolRow {
+                name,
+                read_only: hints.read_only,
+                always_asks: !hints.read_only && hints.destructive,
+            }
+        })
+        .collect()
+}
+
 impl AiMcpServers {
     pub fn new(settings: Arc<Mutex<AiSettingsStore>>, ai: AiFeatures) -> Self {
-        Self { settings, ai }
+        Self {
+            settings,
+            ai,
+            changing: Mutex::new(()),
+        }
     }
 
     pub fn servers(&self) -> Vec<McpServerRow> {
-        let mut out = Vec::new();
         let clients = self.ai.mcp_clients();
-        for s in self.entries() {
-            let status = clients.as_ref().and_then(|c| c.status(&s.id));
-            let cmd = if s.arguments.is_empty() {
-                s.command.clone()
-            } else {
-                format!("{} {}", s.command, s.arguments.join(" "))
-            };
-            out.push(McpServerRow {
-                id: s.id.clone(),
-                plugin: String::new(),
-                on: true,
-                name: s.name,
-                transport: match s.transport {
-                    McpTransport::Http => "http",
-                    McpTransport::Stdio => "stdio",
-                }
-                .to_owned(),
-                command: cmd,
-                url: s.url,
-                trusted: s.trusted,
-                approved: s.approved,
-                status,
-            });
-        }
         let chosen = self.choices();
-        for p in self.ai.plugin_mcp_servers() {
-            let choice = chosen.iter().find(|c| c.id == p.id);
-            let status = clients.as_ref().and_then(|c| c.status(&p.id));
-            out.push(McpServerRow {
-                id: p.id,
-                plugin: p.plugin,
-                on: choice.is_some(),
-                name: p.name,
-                transport: match p.transport {
-                    McpTransport::Http => "http",
-                    McpTransport::Stdio => "stdio",
+        let own = self.entries().into_iter().map(|server| (server, true));
+        let from_plugins = self.ai.plugin_mcp_servers().into_iter().map(|mut server| {
+            let choice = chosen.iter().find(|c| c.id == server.id);
+            server.trusted = choice.is_some_and(|c| c.trusted);
+            server.approved = choice.map(|c| c.approved.clone()).unwrap_or_default();
+            (server, choice.is_some())
+        });
+        own.chain(from_plugins)
+            .map(|(server, on)| {
+                let clients = clients.as_deref();
+                let command = if server.plugin.is_empty() && server.transport == McpTransport::Stdio
+                {
+                    joined_command(&server.command, &server.arguments)
+                } else {
+                    String::new()
+                };
+                McpServerRow {
+                    tools: clients.map_or_else(Vec::new, |c| listed_tools(c, &server.id)),
+                    status: clients.and_then(|c| c.status(&server.id)),
+                    id: server.id,
+                    plugin: server.plugin,
+                    on,
+                    name: server.name,
+                    transport: server.transport.id().to_owned(),
+                    command,
+                    url: server.url,
+                    trusted: server.trusted,
+                    approved: server.approved,
                 }
-                .to_owned(),
-                command: String::new(),
-                url: p.url,
-                trusted: choice.is_some_and(|c| c.trusted),
-                approved: choice.map(|c| c.approved.clone()).unwrap_or_default(),
-                status,
-            });
-        }
-        out
+            })
+            .collect()
     }
 
     /// Saves a server form; returns `Ok(server_id)` or `Err(field_name)` (`"name"`, `"command"`,
-    /// `"url"`, `"environment"`, or `"keychain"`).
+    /// `"url"`, `"environment"`, or `"keychain"`). Waits for the keychain when there are secrets.
     pub fn save(&self, form: McpServerForm) -> Result<String, &'static str> {
         let name = form.name.trim();
         if name.is_empty() {
@@ -2520,7 +2771,7 @@ impl AiMcpServers {
         let mut arguments = Vec::new();
         let mut url_out = String::new();
         if transport == "stdio" {
-            let parts: Vec<String> = form.command.split_whitespace().map(str::to_owned).collect();
+            let parts = split_command(&form.command);
             if parts.is_empty() {
                 return Err("command");
             }
@@ -2541,14 +2792,13 @@ impl AiMcpServers {
         let env_map = parse_env_lines(&form.environment).map_err(|_| "environment")?;
         let bearer = form.bearer.trim();
 
-        let mut servers = self.entries();
-        let existing_idx = (!form.id.is_empty())
-            .then(|| servers.iter().position(|s| s.id == form.id))
-            .flatten();
-        let mut entry = if let Some(idx) = existing_idx {
-            let mut e = servers[idx].clone();
-            e.revision += 1;
-            e
+        let servers = self.entries();
+        let existing = servers.iter().find(|s| s.id == form.id);
+        let mut entry = if let Some(existing) = existing {
+            McpServerEntry {
+                revision: existing.revision + 1,
+                ..existing.clone()
+            }
         } else {
             McpServerEntry {
                 id: new_mcp_server_id(name, &servers),
@@ -2589,19 +2839,16 @@ impl AiMcpServers {
         }
 
         let id = entry.id.clone();
-        if let Some(idx) = existing_idx {
-            servers[idx] = entry;
-        } else {
-            servers.push(entry);
-        }
-        self.store(&servers);
+        self.change_servers(|servers| match servers.iter_mut().find(|s| s.id == id) {
+            Some(saved) => *saved = entry,
+            None => servers.push(entry),
+        });
         Ok(id)
     }
 
+    /// Removes a server and its secrets. Waits for the keychain.
     pub fn remove(&self, id: &str) {
-        let mut servers = self.entries();
-        servers.retain(|s| s.id != id);
-        self.store(&servers);
+        self.change_servers(|servers| servers.retain(|s| s.id != id));
         if let Some(keys) = self.ai.keys() {
             let _ = keys.lock().expect("keys").remove(&mcp_secret_entry(id));
         }
@@ -2609,57 +2856,67 @@ impl AiMcpServers {
 
     pub fn set_on(&self, id: &str, on: bool) {
         let available = self.ai.plugin_mcp_servers();
-        let found = available.iter().find(|s| s.id == id);
-        let mut chosen = self.choices();
-        let before = chosen.len();
-        chosen.retain(|c| c.id != id);
-        let removed = chosen.len() != before;
-        if on && let Some(srv) = found {
-            chosen.push(McpServerEntry {
-                id: srv.id.clone(),
-                plugin: srv.plugin.clone(),
-                ..McpServerEntry::default()
-            });
-        } else if !removed {
-            return;
-        }
-        self.store_choices(&chosen);
+        let server = available.into_iter().find(|s| s.id == id);
+        self.change_choices(|chosen| {
+            chosen.retain(|c| c.id != id);
+            if let Some(server) = server.filter(|_| on) {
+                chosen.push(McpServerEntry {
+                    id: server.id,
+                    plugin: server.plugin,
+                    ..McpServerEntry::default()
+                });
+            }
+        });
     }
 
     pub fn set_trusted(&self, id: &str, trusted: bool) {
-        if self.change_choice(id, |c| c.trusted = trusted) {
-            return;
-        }
-        let mut servers = self.entries();
-        for s in &mut servers {
-            if s.id == id {
-                s.trusted = trusted;
-            }
-        }
-        self.store(&servers);
+        self.change_server(id, |server| server.trusted = trusted);
     }
 
     pub fn set_approved(&self, id: &str, tool: &str, approved: bool) {
-        if self.change_choice(id, |c| {
+        self.change_server(id, |server| {
             if approved {
-                c.approved.insert(tool.to_owned());
+                server.approved.insert(tool.to_owned());
             } else {
-                c.approved.remove(tool);
+                server.approved.remove(tool);
             }
-        }) {
-            return;
+        });
+    }
+
+    fn change_server(&self, id: &str, change: impl FnOnce(&mut McpServerEntry)) {
+        let in_plugin = self.ai.plugin_mcp_servers().iter().any(|p| p.id == id);
+        let change = |servers: &mut Vec<McpServerEntry>| {
+            if let Some(server) = servers.iter_mut().find(|s| s.id == id) {
+                change(server);
+            }
+        };
+        if in_plugin {
+            self.change_choices(change);
+        } else {
+            self.change_servers(change);
         }
+    }
+
+    fn change_servers(&self, change: impl FnOnce(&mut Vec<McpServerEntry>)) {
+        let changing = self.changing.lock().expect("mcp servers");
         let mut servers = self.entries();
-        for s in &mut servers {
-            if s.id == id {
-                if approved {
-                    s.approved.insert(tool.to_owned());
-                } else {
-                    s.approved.remove(tool);
-                }
-            }
+        let before = servers.clone();
+        change(&mut servers);
+        if servers != before {
+            self.store(&servers);
         }
-        self.store(&servers);
+        drop(changing);
+    }
+
+    fn change_choices(&self, change: impl FnOnce(&mut Vec<McpServerEntry>)) {
+        let changing = self.changing.lock().expect("mcp servers");
+        let mut chosen = self.choices();
+        let before = chosen.clone();
+        change(&mut chosen);
+        if chosen != before {
+            self.store_choices(&chosen);
+        }
+        drop(changing);
     }
 
     fn entries(&self) -> Vec<McpServerEntry> {
@@ -2697,16 +2954,6 @@ impl AiMcpServers {
             .expect("settings")
             .set(setting_ids::AI_MCP_PLUGIN_SERVERS, rows);
         self.ai.sync_setting(setting_ids::AI_MCP_PLUGIN_SERVERS);
-    }
-
-    fn change_choice(&self, id: &str, mut f: impl FnMut(&mut McpServerEntry)) -> bool {
-        let mut chosen = self.choices();
-        if let Some(c) = chosen.iter_mut().find(|c| c.id == id) {
-            f(c);
-            self.store_choices(&chosen);
-            return true;
-        }
-        self.ai.plugin_mcp_servers().iter().any(|p| p.id == id)
     }
 }
 
@@ -2757,13 +3004,14 @@ pub fn update_agent_cli(
     install: &AgentInstall,
     current_path: &Path,
     current_version: &str,
-    _cancel: &AtomicBool,
+    cancel: &Arc<AtomicBool>,
 ) -> (AgentUpdateOutcome, String, String) {
     let handle = start_agent_update(
         install.clone(),
         current_path.to_string_lossy().into_owned(),
         current_version.to_owned(),
-        60_000,
+        UPDATE_TIMEOUT_MS,
+        Arc::clone(cancel),
     );
     let res = handle.wait();
     (res.outcome, res.version, res.last_line)

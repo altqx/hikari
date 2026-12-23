@@ -13,7 +13,8 @@ use hikari_settings::WindowId;
 use hikari_shell::{
     BarCommand, CommandError, CommandRegistry, I18nHandle, InlineBarAction, InlineBarSeverity,
     InlineBarSpec, PushButtonKind, ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle,
-    active_settings_window, inline_bar_order, register_inline_bar_source,
+    active_shell_window, command_dialog_host, command_window, inline_bar_order,
+    register_inline_bar_source,
 };
 use hikari_text_encoding::{encoding_label, reopen_encodings, suggested_encoding, utf8_from};
 use serde_json::{Value, json};
@@ -22,6 +23,7 @@ use crate::background_open::load_options;
 
 mod chooser;
 
+use crate::automation_plugins::formats::{document_format, import_candidates, import_file};
 use chooser::{Choice, ChoiceRow};
 
 const RELOAD: &str = "app.file_bars.reload";
@@ -32,22 +34,23 @@ const DISMISS_ENCODING: &str = "app.file_bars.dismiss_encoding";
 const CHANGED_ON_DISK: &str = "documents.changed_on_disk";
 const ACCEPT_FILE_ON_DISK: &str = "documents.accept_file_on_disk";
 
-struct Baseline {
-    bytes: Vec<u8>,
-    mtime: Option<SystemTime>,
-}
-
 /// qt-final's disk-change and encoding bars over the real workspace: the file each tab was
 /// read from, whether another program changed it since, and a non-UTF-8 encoding it looks like.
 #[derive(Default)]
 struct FileBars {
-    baselines: HashMap<DocumentId, Baseline>,
+    read_at: HashMap<DocumentId, Option<SystemTime>>,
     changed: BTreeSet<DocumentId>,
     removed: BTreeSet<DocumentId>,
     encodings: HashMap<DocumentId, String>,
 }
 
 impl Global for FileBars {}
+
+impl FileBars {
+    fn shown(&self) -> (BTreeSet<DocumentId>, HashMap<DocumentId, String>) {
+        (self.changed.clone(), self.encodings.clone())
+    }
+}
 
 fn mtime(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).ok()?.modified().ok()
@@ -72,14 +75,14 @@ fn warn(title: &str, body: &str, cx: &mut App) {
     }
 }
 
-fn active(cx: &App) -> Option<(DocumentId, PathBuf)> {
-    active_in(active_settings_window(cx), cx)
-}
-
-fn active_in(window: WindowId, cx: &App) -> Option<(DocumentId, PathBuf)> {
+fn shown_in(window: WindowId, cx: &App) -> Option<(DocumentId, PathBuf)> {
     let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
     let id = ws.active_in(window)?;
     Some((id, ws.destination(id)?.to_path_buf()))
+}
+
+fn target(window: Option<&Window>, cx: &mut App) -> Option<(DocumentId, PathBuf)> {
+    shown_in(command_window(window, cx)?, cx)
 }
 
 fn is_dirty(id: DocumentId, cx: &App) -> bool {
@@ -94,57 +97,67 @@ fn file_title(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn set_baseline(id: DocumentId, path: &Path, bytes: Vec<u8>, cx: &mut App) {
-    let mtime = mtime(path);
+fn update_bars<R>(cx: &mut App, change: impl FnOnce(&mut FileBars) -> R) -> R {
     let bars = cx.global_mut::<FileBars>();
-    bars.baselines.insert(id, Baseline { bytes, mtime });
-    bars.changed.remove(&id);
-    bars.removed.remove(&id);
+    let before = bars.shown();
+    let result = change(bars);
+    if bars.shown() != before {
+        crate::banners::changed(cx);
+    }
+    result
+}
+
+fn record_file_time(id: DocumentId, path: &Path, cx: &mut App) {
+    let mtime = mtime(path);
+    update_bars(cx, |bars| {
+        bars.read_at.insert(id, mtime);
+        bars.changed.remove(&id);
+        bars.removed.remove(&id);
+    });
 }
 
 fn remember(id: DocumentId, keep_encoding: bool, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let (bytes, path) = {
-        let ws = ws.read(cx);
-        (
-            ws.known_bytes(id).map(<[u8]>::to_vec),
-            ws.destination(id).map(Path::to_path_buf),
-        )
-    };
-    let (Some(bytes), Some(path)) = (bytes, path) else {
+    let ws = ws.read(cx);
+    let (Some(bytes), Some(path)) = (ws.known_bytes(id), ws.destination(id)) else {
         return;
     };
+    let path = path.to_path_buf();
     if !keep_encoding {
-        let suggestion = suggested_encoding(&bytes);
-        let encodings = &mut cx.global_mut::<FileBars>().encodings;
-        match suggestion {
-            Some(name) => encodings.insert(id, name),
-            None => encodings.remove(&id),
-        };
+        let always_utf8 = ws
+            .session(id, cx)
+            .is_some_and(|session| session.document().parts().native.is_some());
+        let is_text = document_format(id, cx).is_none();
+        let suggestion = suggested_encoding(bytes).filter(|_| is_text && !always_utf8);
+        update_bars(cx, |bars| match suggestion {
+            Some(name) => bars.encodings.insert(id, name),
+            None => bars.encodings.remove(&id),
+        });
     }
-    set_baseline(id, &path, bytes, cx);
+    record_file_time(id, &path, cx);
 }
 
 fn on_workspace(change: &WorkspaceChanged, cx: &mut App) {
     match change {
         WorkspaceChanged::Opened(id) => remember(*id, false, cx),
         WorkspaceChanged::Saved(id) => remember(*id, true, cx),
-        WorkspaceChanged::Closed(id) => {
-            let bars = cx.global_mut::<FileBars>();
-            bars.baselines.remove(id);
+        WorkspaceChanged::Closed(id) => update_bars(cx, |bars| {
+            bars.read_at.remove(id);
             bars.changed.remove(id);
             bars.removed.remove(id);
             bars.encodings.remove(id);
-        }
+        }),
         WorkspaceChanged::Reference(Some(id)) => {
-            if !cx.global::<FileBars>().baselines.contains_key(id) {
+            if !cx.global::<FileBars>().read_at.contains_key(id) {
                 remember(*id, false, cx);
             }
         }
         WorkspaceChanged::Activated(_) => check_external_change(cx),
-        WorkspaceChanged::Reference(None) | WorkspaceChanged::TabLabelsChanged => {}
+        WorkspaceChanged::Reference(None)
+        | WorkspaceChanged::Replaced { .. }
+        | WorkspaceChanged::TabLabelsChanged => {}
     }
 }
 
@@ -159,29 +172,30 @@ fn mark_unsaved(id: DocumentId, cx: &mut App) {
 
 /// Qt's `checkExternalChange`: run when the window becomes active and when a tab is shown.
 pub fn check_external_change(cx: &mut App) {
-    let Some((id, path)) = active(cx) else {
+    let Some((id, path)) = shown_in(active_shell_window(cx), cx) else {
         return;
     };
-    if !cx.global::<FileBars>().baselines.contains_key(&id) {
+    let Some(&known) = cx.global::<FileBars>().read_at.get(&id) else {
         return;
-    }
+    };
     if !path.exists() {
-        if cx.global_mut::<FileBars>().removed.insert(id) {
+        if update_bars(cx, |bars| bars.removed.insert(id)) {
             mark_unsaved(id, cx);
         }
+        return;
+    }
+    update_bars(cx, |bars| bars.removed.remove(&id));
+    if mtime(&path) == known {
         return;
     }
     let Ok(bytes) = fs::read(&path) else {
         return;
     };
-    let bars = cx.global_mut::<FileBars>();
-    bars.removed.remove(&id);
-    let unchanged = bars
-        .baselines
-        .get(&id)
-        .is_some_and(|known| known.bytes == bytes && known.mtime == mtime(&path));
-    if !unchanged {
-        bars.changed.insert(id);
+    let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+    if ws.known_bytes(id) == Some(bytes.as_slice()) {
+        record_file_time(id, &path, cx);
+    } else {
+        update_bars(cx, |bars| bars.changed.insert(id));
     }
 }
 
@@ -194,7 +208,7 @@ fn severity(dirty: bool) -> InlineBarSeverity {
 }
 
 fn disk_change_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
-    let Some((id, path)) = active_in(window, cx) else {
+    let Some((id, path)) = shown_in(window, cx) else {
         return Vec::new();
     };
     if !changed_on_disk(id, cx) {
@@ -210,43 +224,45 @@ fn disk_change_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
         &[("arg1", &file_title(&path))],
         cx,
     );
+    let reload = InlineBarAction {
+        icon_role: Some("refresh".into()),
+        label: tr("documents-reload", cx),
+        kind: PushButtonKind::Normal,
+        enabled: true,
+        command: BarCommand::new(RELOAD),
+    };
+    let compare = InlineBarAction {
+        icon_role: Some("compare".into()),
+        label: tr("documents-compare", cx),
+        kind: PushButtonKind::Normal,
+        enabled: true,
+        command: BarCommand::new(crate::comparison::COMPARE_WITH_FILE_ON_DISK),
+    };
+    let keep_mine = InlineBarAction {
+        icon_role: None,
+        label: tr("documents-keep-mine", cx),
+        kind: PushButtonKind::Normal,
+        enabled: true,
+        command: BarCommand::new(KEEP_MINE),
+    };
+    let is_text = document_format(id, cx).is_none();
+    let actions = [Some(reload), is_text.then_some(compare), Some(keep_mine)];
     vec![InlineBarSpec {
         key: "disk-change-bar".into(),
         severity: severity(dirty),
         icon_role: None,
         text,
-        actions: vec![
-            InlineBarAction {
-                icon_role: Some("refresh".into()),
-                label: tr("documents-reload", cx),
-                kind: PushButtonKind::Normal,
-                enabled: true,
-                command: BarCommand::new(RELOAD),
-            },
-            InlineBarAction {
-                icon_role: Some("compare".into()),
-                label: tr("documents-compare", cx),
-                kind: PushButtonKind::Normal,
-                enabled: true,
-                command: BarCommand::new(crate::comparison::COMPARE_WITH_FILE_ON_DISK),
-            },
-            InlineBarAction {
-                icon_role: None,
-                label: tr("documents-keep-mine", cx),
-                kind: PushButtonKind::Normal,
-                enabled: true,
-                command: BarCommand::new(KEEP_MINE),
-            },
-        ],
+        progress: None,
+        actions: actions.into_iter().flatten().collect(),
         close: None,
     }]
 }
 
 fn encoding_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
-    if !DocumentTabBar::shown(cx) {
+    if !DocumentTabBar::shown(window, cx) {
         return Vec::new();
     }
-    let Some((id, path)) = active_in(window, cx) else {
+    let Some((id, path)) = shown_in(window, cx) else {
         return Vec::new();
     };
     let Some(name) = cx.global::<FileBars>().encodings.get(&id) else {
@@ -268,6 +284,7 @@ fn encoding_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
         severity: severity(dirty),
         icon_role: None,
         text,
+        progress: None,
         actions: vec![
             InlineBarAction {
                 icon_role: Some("refresh".into()),
@@ -305,19 +322,38 @@ fn activate(staged: StagedOpen, cx: &mut App) -> Result<DocumentId, LoadError> {
     ws.update(cx, |ws, cx| ws.activate_staged(staged, cx))
 }
 
-fn reload(cx: &mut App) -> Result<Value, CommandError> {
-    let Some((id, path)) = active(cx) else {
+fn reload(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> {
+    let Some((id, path)) = target(window, cx) else {
         return Ok(Value::Null);
     };
-    let staged = reload_target(id, cx)
+    let target = reload_target(id, cx);
+    if document_format(id, cx).is_some() {
+        let read = move |file: Result<StagedOpen, String>, cx: &mut App| {
+            let file = file.ok().zip(target);
+            let staged = file.map(|(staged, target)| StagedOpen {
+                replaces: Some(target),
+                ..staged
+            });
+            show_reloaded(id, staged, cx);
+        };
+        let candidates = import_candidates(&path, cx);
+        import_file(path, candidates, None, Box::new(read), cx);
+        return Ok(Value::Null);
+    }
+    let staged = target
         .and_then(|target| load_subtitle_file_sync(&path, Some(target), &load_options()).ok());
+    show_reloaded(id, staged, cx);
+    Ok(Value::Null)
+}
+
+fn show_reloaded(id: DocumentId, staged: Option<StagedOpen>, cx: &mut App) {
     let Some(staged) = staged else {
         warn(
             "documents-reload-subtitles",
             "documents-could-not-reload-the-subtitles",
             cx,
         );
-        return Ok(Value::Null);
+        return;
     };
     if let Err(err) = activate(staged, cx) {
         let body = if err == LoadError::StaleTarget {
@@ -326,10 +362,9 @@ fn reload(cx: &mut App) -> Result<Value, CommandError> {
             "documents-could-not-reload-the-subtitles"
         };
         warn("documents-reload-subtitles", body, cx);
-        return Ok(Value::Null);
+        return;
     }
     remember(id, false, cx);
-    Ok(Value::Null)
 }
 
 /// Compares the tab's file with what the tab read or saved last, and shows the disk-change bar when it differs. A missing
@@ -347,7 +382,7 @@ pub fn differs_on_disk(id: DocumentId, cx: &mut App) -> bool {
     let on_disk = fs::read(path).ok();
     let differs = on_disk.as_deref() != Some(known);
     if differs && on_disk.is_some() && cx.has_global::<FileBars>() {
-        cx.global_mut::<FileBars>().changed.insert(id);
+        update_bars(cx, |bars| bars.changed.insert(id));
     }
     differs
 }
@@ -377,8 +412,8 @@ pub fn accept_file_on_disk(id: DocumentId, cx: &mut App) -> bool {
     let Ok(bytes) = fs::read(&path) else {
         return false;
     };
-    ws.update(cx, |ws, _| ws.set_known_bytes(id, bytes.clone()));
-    set_baseline(id, &path, bytes, cx);
+    ws.update(cx, |ws, _| ws.set_known_bytes(id, bytes));
+    record_file_time(id, &path, cx);
     true
 }
 
@@ -389,8 +424,8 @@ fn document_arg(args: &Value) -> Result<DocumentId, CommandError> {
         .ok_or_else(|| CommandError::Execution("missing \"document\"".into()))
 }
 
-fn keep_mine(cx: &mut App) -> Result<Value, CommandError> {
-    let Some((id, _)) = active(cx) else {
+fn keep_mine(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> {
+    let Some((id, _)) = target(window, cx) else {
         return Ok(Value::Null);
     };
     if !accept_file_on_disk(id, cx) {
@@ -400,9 +435,13 @@ fn keep_mine(cx: &mut App) -> Result<Value, CommandError> {
 }
 
 /// Qt's `reopenWithEncoding`: read the file again as `encoding`; the tab then saves as UTF-8.
-fn reopen_with_encoding(encoding: &str, cx: &mut App) -> Result<Value, CommandError> {
+fn reopen_with_encoding(
+    encoding: &str,
+    window: Option<&Window>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
     const TITLE: &str = "documents-reopen-with-encoding";
-    let Some((id, path)) = active(cx) else {
+    let Some((id, path)) = target(window, cx) else {
         return Ok(Value::Null);
     };
     let Ok(raw) = fs::read(&path) else {
@@ -423,7 +462,7 @@ fn reopen_with_encoding(encoding: &str, cx: &mut App) -> Result<Value, CommandEr
     let staged = StagedOpen {
         path: path.clone(),
         loaded,
-        file_bytes: raw.clone(),
+        file_bytes: raw,
         replaces: Some(target),
     };
     if activate(staged, cx).is_err() {
@@ -431,18 +470,17 @@ fn reopen_with_encoding(encoding: &str, cx: &mut App) -> Result<Value, CommandEr
         return Ok(Value::Null);
     }
     mark_unsaved(id, cx);
-    set_baseline(id, &path, raw, cx);
-    cx.global_mut::<FileBars>().encodings.remove(&id);
+    record_file_time(id, &path, cx);
+    update_bars(cx, |bars| bars.encodings.remove(&id));
     Ok(Value::Null)
 }
 
-/// Qt's `chooseReopenEncoding`: every reopen encoding, the detected one first.
 /// Qt's `chooseReopenEncoding`: the detected encoding first, then the rest, in a list dialog.
-fn choose_encoding(window: &mut Window, cx: &mut App) {
-    let Some((id, _)) = active(cx) else {
+pub(crate) fn choose_encoding(window: &mut Window, cx: &mut App) {
+    let Some((id, _)) = target(Some(window), cx) else {
         return;
     };
-    let Some(dialogs) = crate::chrome::dialog_host(cx) else {
+    let Some(dialogs) = command_dialog_host(Some(window), cx) else {
         return;
     };
     let suggested = cx.global::<FileBars>().encodings.get(&id).and_then(|name| {
@@ -503,6 +541,9 @@ fn choose_encoding(window: &mut Window, cx: &mut App) {
 }
 
 pub fn install(cx: &mut App) {
+    if cx.has_global::<FileBars>() {
+        return;
+    }
     cx.set_global(FileBars::default());
     if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         cx.subscribe(&ws, |_, change: &WorkspaceChanged, cx| {
@@ -511,8 +552,8 @@ pub fn install(cx: &mut App) {
         .detach();
     }
     cx.update_global::<CommandRegistry, _>(|reg, _| {
-        reg.register_handler(RELOAD, |_, _, cx| reload(cx));
-        reg.register_handler(KEEP_MINE, |_, _, cx| keep_mine(cx));
+        reg.register_handler(RELOAD, |_, window, cx| reload(window.as_deref(), cx));
+        reg.register_handler(KEEP_MINE, |_, window, cx| keep_mine(window.as_deref(), cx));
         reg.register_handler(CHANGED_ON_DISK, |args, _, cx| {
             let id = document_arg(args)?;
             differs_on_disk(id, cx);
@@ -521,9 +562,9 @@ pub fn install(cx: &mut App) {
         reg.register_handler(ACCEPT_FILE_ON_DISK, |args, _, cx| {
             Ok(json!({ "ok": accept_file_on_disk(document_arg(args)?, cx) }))
         });
-        reg.register_handler(REOPEN_ENCODING, |args, _, cx| {
+        reg.register_handler(REOPEN_ENCODING, |args, window, cx| {
             let encoding = args["encoding"].as_str().unwrap_or_default().to_owned();
-            reopen_with_encoding(&encoding, cx)
+            reopen_with_encoding(&encoding, window.as_deref(), cx)
         });
         reg.register_handler(CHOOSE_ENCODING, |_, window, cx| {
             if let Some(window) = window {
@@ -531,9 +572,9 @@ pub fn install(cx: &mut App) {
             }
             Ok(Value::Null)
         });
-        reg.register_handler(DISMISS_ENCODING, |_, _, cx| {
-            if let Some((id, _)) = active(cx) {
-                cx.global_mut::<FileBars>().encodings.remove(&id);
+        reg.register_handler(DISMISS_ENCODING, |_, window, cx| {
+            if let Some((id, _)) = target(window.as_deref(), cx) {
+                update_bars(cx, |bars| bars.encodings.remove(&id));
             }
             Ok(Value::Null)
         });
@@ -545,6 +586,7 @@ pub fn install(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document_commands::mixes_encodings;
     use gpui::{AppContext as _, TestAppContext};
     use hikari_document::SubtitleFormat;
     use hikari_shell::{I18nEntity, WorkspaceEntity, install_shell_globals};
@@ -587,22 +629,43 @@ mod tests {
         let (format, before, _) = shown(cx);
         assert_eq!((format, before.len()), (SubtitleFormat::Srt, 1));
 
+        let set_time = |seconds| {
+            let file = fs::File::options().write(true).open(&path).expect("file");
+            let time = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+            file.set_modified(time).expect("time");
+        };
+        let noticed = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                check_external_change(cx);
+                changed_on_disk(id, cx)
+            })
+        };
+        set_time(1);
+        assert!(!noticed(cx));
         write("second");
+        set_time(2);
+        assert!(noticed(cx));
+        assert!(cx.update(|cx| accept_file_on_disk(id, cx)));
+        set_time(3);
+        assert!(!noticed(cx));
+        write("third");
+        set_time(4);
+        assert!(noticed(cx));
         run(RELOAD, Value::Null, cx);
         let (format, lines, dirty) = shown(cx);
         assert_eq!((format, dirty), (SubtitleFormat::Srt, false));
-        let expected = vec![(before[0].0, before[0].1, b"second".to_vec())];
+        let expected = vec![(before[0].0, before[0].1, b"third".to_vec())];
         assert_eq!(lines, expected);
 
         fs::remove_file(&path).expect("deletes");
         cx.update(check_external_change);
         assert_eq!(shown(cx), (SubtitleFormat::Srt, expected, true));
 
-        write("third");
+        write("fourth");
         run(REOPEN_ENCODING, json!({ "encoding": "windows-1252" }), cx);
         let (format, lines, _) = shown(cx);
         assert_eq!(format, SubtitleFormat::Srt);
-        assert_eq!(lines, [(before[0].0, before[0].1, b"third".to_vec())]);
+        assert_eq!(lines, [(before[0].0, before[0].1, b"fourth".to_vec())]);
 
         let imports: [(&str, &[u8], &str); 2] = [
             (
@@ -636,6 +699,35 @@ mod tests {
             run(REOPEN_ENCODING, json!({ "encoding": "Shift_JIS" }), cx);
             assert!(String::from_utf8_lossy(&first_line(cx).1).contains(text));
         }
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
+    fn an_encoding_is_never_asked_for_a_hss_file(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hk-hss-encoding-{}", std::process::id()));
+        fs::create_dir_all(&folder).expect("folder");
+        cx.update(|cx| {
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            install_shell_globals(cx);
+            cx.set_global(WorkspaceHandle(ws));
+            install(cx);
+            let utf16: Vec<u8> =
+                "\u{feff}HikariSub Source 1\n\n@k3m5x2qa 1 2\nstyle: Default\n> One\n"
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes)
+                    .collect();
+            let mut open = |name: &str| {
+                let path = folder.join(name);
+                fs::write(&path, &utf16).expect("writes");
+                let staged = load_subtitle_file_sync(&path, None, &load_options());
+                let id = activate(staged.expect("opens"), cx).expect("tab");
+                remember(id, false, cx);
+                let suggested = cx.global::<FileBars>().encodings.contains_key(&id);
+                (suggested, mixes_encodings(id, cx))
+            };
+            assert_eq!(open("one.hss"), (false, false));
+            assert!(open("one.ass").0);
+        });
         let _ = fs::remove_dir_all(&folder);
     }
 }

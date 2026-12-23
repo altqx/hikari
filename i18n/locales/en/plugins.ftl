@@ -316,6 +316,8 @@ plugins-hikarisub-keeps-it-to-these = HikariSub keeps it to these permissions, b
 
 plugins-remembered-folders = Remembered folders
 
+plugins-remembered-folder = { $arg1 }: { $arg2 }
+
 # A plugin's background job: the plugin's name, then what the job does
 plugins-text-c31e6138 = { $arg1 }: { $arg2 }
 
@@ -476,9 +478,13 @@ plugins-is-still-working = { $arg1 } is still working
 
 plugins-a-timer = A timer
 
+plugins-suggestions = Suggestions
+
 plugins-starting = Starting
 
 plugins-the-plugin-is-stopped-start = The plugin is stopped. Start it again in its details.
+
+plugins-has-too-much-to-do = The plugin has too much to do right now. Try again in a moment.
 
 plugins-runs-programs-that-come-with-253dd197 = Runs programs that come with it: { $arg1 }
 

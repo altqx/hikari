@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui::{Context, Task};
 use hikari_audio_core::detect_vocal_onsets;
-use hikari_shell::{StatusBarHandle, set_status_text, show_status_message};
+use hikari_shell::{active_shell_window, set_status_text, show_status_message, status_bar_in};
 
 use super::AudioPanelView;
 
@@ -60,9 +60,8 @@ impl AudioPanelView {
             set_status_text(finding, cx);
             return;
         }
-        let still_shown = cx
-            .try_global::<StatusBarHandle>()
-            .is_some_and(|bar| *bar.0.read(cx).status_text() == finding);
+        let still_shown = status_bar_in(active_shell_window(cx), cx)
+            .is_some_and(|bar| *bar.read(cx).status_text() == finding);
         if !still_shown {
             return;
         }
@@ -88,7 +87,7 @@ impl AudioPanelView {
             .lock()
             .ok()
             .and_then(|guard| guard.clone());
-        let Some(audio) = audio else {
+        let Some(audio) = audio.filter(|audio| audio.finished()) else {
             return;
         };
         let cancelled = Arc::new(AtomicBool::new(false));

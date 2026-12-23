@@ -1153,7 +1153,7 @@ pub fn run(
     let touches: BTreeSet<LineId> = changes.iter().map(|c| c.id).collect();
     let revision = session.revision();
     let change_version = session.next_change_version();
-    session.run(Command {
+    session.run_on_unlocked(Command {
         name: undo_name(command).to_vec(),
         expected_revision: revision,
         touches,
@@ -1219,7 +1219,7 @@ fn replace_shown_selected_text(
     let touches: BTreeSet<LineId> = updates.keys().copied().collect();
     let revision = session.revision();
     let change_version = session.next_change_version();
-    session.run(Command {
+    session.run_on_unlocked(Command {
         name: name.to_vec(),
         expected_revision: revision,
         touches,

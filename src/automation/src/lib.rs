@@ -28,6 +28,7 @@ pub mod manager;
 pub mod project_automation;
 pub mod registry;
 pub mod runs;
+pub mod script_approval;
 pub mod script_host;
 pub mod script_resolution;
 pub mod services;
@@ -35,10 +36,10 @@ pub mod template_preview;
 pub mod validation;
 
 pub use automation_reset::{
-    AUTOMATION_RESET_VERSION, AutomationReset, AutomationResetOutcome, BUNDLED_MANIFEST_NAME,
-    BackupScript, NATIVE_SCRIPTS, NativeScript, RECOMMENDED_SCRIPT_SPECS, RecommendedScriptSpec,
-    ReinstallPlan, ResetDate, SeedReport, automation_reset_due, native_scripts,
-    recommended_script_specs, reinstall_plan, reset_automation_folder, seed_bundled_automation,
+    AUTOMATION_RESET_VERSION, AutomationReset, AutomationResetOutcome, BackupScript,
+    NATIVE_SCRIPTS, NativeScript, RECOMMENDED_SCRIPT_SPECS, RecommendedScriptSpec, ReinstallPlan,
+    ResetDate, automation_reset_due, native_scripts, recommended_script_specs, reinstall_plan,
+    reset_automation_folder,
 };
 pub use compile_cache::{CompileCache, CompiledSource};
 pub use decode_path::{AutomationPathContext, decode_automation_path};
@@ -55,7 +56,8 @@ pub use extents_cache::{
     TextMeasurePort, TextMeasureStyle, parse_text_measure_style,
 };
 pub use folders::{
-    AutomationFolders, automation_folders, choose_autoload_scripts, script_in_folder,
+    AutomationFolders, BehindDrive, automation_folders, choose_autoload_scripts, folder_holding,
+    script_in_folder,
 };
 pub use frame_times::{AegisubFrameTimes, TIMECODES_DENOMINATOR, Timecodes};
 pub use frequency_peaks::{
@@ -68,11 +70,11 @@ pub use hotkeys::{
     MacroBinding, alias_of_legacy_name, legacy_name_of, parse_legacy_script_hotkeys, portable_keys,
 };
 pub use karaoke_presets::{KaraokePreset, KaraokePresetLine, read_karaoke_preset};
-pub use karaoke_preview_runner::{KaraokePreviewRunner, PreviewDone, ReadyChangedHandler};
-pub use karaoke_report::{
-    KaraokeReport, KaraokeReportTemplate, format_report_duration, karaoke_report_details,
-    karaoke_report_summary, read_karaoke_report,
+pub use karaoke_preview_runner::{
+    KaraokePreviewRunner, PreviewDone, ProgressHandler, ReadyChangedHandler, TemplaterDone,
+    TemplaterRun,
 };
+pub use karaoke_report::{KaraokeReport, KaraokeReportTemplate, read_karaoke_report};
 pub use karaoke_syllables::{KaraokeSyllable, karaoke_syllables};
 pub use language_servers::{
     CompletionItem, DiagnosticSeverity, HeldLanguageProblem, HoverText, LanguageField,
@@ -113,6 +115,10 @@ pub use runs::{
     AutomationRun, AutomationRunLine, AutomationRunLines, AutomationRuns, RunLineLevel,
     RunTimestamp,
 };
+pub use script_approval::{
+    AskedFile, LoadPermission, ScriptApprovals, content_sha256, guard_allows, guard_allows_native,
+    script_files_under,
+};
 pub use script_host::{
     DialogHandler, DialogReply, EventListener, LuaScriptHost, RunOutcome, ScriptHostEvent,
     ScriptHostState, ServiceHandler, ServiceReply,
@@ -128,8 +134,8 @@ pub use script_resolution::{
 pub use services::{
     AutomationServiceRouter, ClipboardPort, EditorPort, FilePickerMode, FilePickerPort,
     FilePickerRequest, GlyphOutline, GlyphOutlinePort, GlyphStyle, HelperTransport, MacroMediaPort,
-    PeakAudio, ProjectProperties, ScriptResolutionPort, ScriptResolutionRequest, VideoFrame,
-    VideoSize,
+    PeakAudio, PeakWork, ProjectProperties, RouterMemory, ScriptResolutionPort,
+    ScriptResolutionRequest, VideoFrame, VideoSetup, VideoSize,
 };
 pub use template_preview::{
     KaraokeTemplaterPort, PreviewRun, TemplateKind, TemplatePreviewWindow, is_generated_line,

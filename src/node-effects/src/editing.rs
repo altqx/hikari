@@ -1010,6 +1010,14 @@ pub fn edit_graph(
     graph: &NodeGraph,
 ) -> Result<(), CommandRefusal> {
     let text = graph_text(graph).into_bytes();
+    let unchanged = session.draft_line() != Some(graph_line_id)
+        && session
+            .document()
+            .line(graph_line_id)
+            .is_some_and(|line| graph_name_of(line).is_some() && line.text == text);
+    if unchanged {
+        return Ok(());
+    }
     run_on_graph_line(session, graph_line_id, "Edit graph", |doc| {
         let Some(existing) = doc.line(graph_line_id) else {
             return false;

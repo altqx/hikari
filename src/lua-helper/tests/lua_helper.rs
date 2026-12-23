@@ -2,9 +2,10 @@ mod common;
 
 use hikari_automation::{
     DialogReply, LuaScriptHost, RunOutcome, ScriptHostEvent, ScriptHostState, ServiceHandler,
+    content_sha256,
 };
 use hikari_lua_protocol::{
-    DialogRequest, DialogResult, DialogValue, MacroSnapshot, PROTOCOL_VERSION,
+    DialogRequest, DialogResult, DialogValue, MacroSnapshot, PROTOCOL_VERSION, ScriptGuard,
     initial_dialog_result,
 };
 use std::path::PathBuf;
@@ -186,6 +187,102 @@ fn incompatible_protocol_is_refused_before_any_script_runs() {
     let st = host.wait_loaded(Duration::from_secs(10));
     assert_eq!(st, ScriptHostState::LoadFailed);
     assert!(host.last_error().contains("protocol"));
+}
+
+#[test]
+fn a_guarded_script_loads_code_only_from_approved_files_and_free_folders() {
+    let folder = std::env::temp_dir().join(format!("hikari-guard-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("free")).unwrap();
+    let folder = std::fs::canonicalize(&folder).unwrap();
+    let at = |name: &str| {
+        let path = folder.join(name).to_string_lossy().replace('\\', "/");
+        path.trim_start_matches("//?/").to_owned()
+    };
+    let library = format!("native{}", std::env::consts::DLL_SUFFIX);
+    std::fs::write(folder.join(&library), "not a library").unwrap();
+    std::fs::write(folder.join("free").join(&library), "not a library").unwrap();
+
+    let load = |code: &str, approved: &[&str]| {
+        let main = format!("script_name = 'Guarded'\ninclude('karaskel.lua')\n{code}\n");
+        std::fs::write(folder.join("main.lua"), &main).unwrap();
+        let host = LuaScriptHost::new(helper_path(), at("main.lua"), include_dir(), 3);
+        let refused = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&refused);
+        host.set_listener(Arc::new(move |event| {
+            if let ScriptHostEvent::FileRefused(file) = event {
+                seen.lock().unwrap().push(file.sha256);
+            }
+        }));
+        host.set_compile_cache(at("cache"));
+        host.set_guard(Some(ScriptGuard {
+            free_folders: vec![include_dir(), at("free")],
+            approved: [main.as_str()]
+                .iter()
+                .chain(approved)
+                .map(|text| content_sha256(text.as_bytes()))
+                .collect(),
+        }));
+        host.load();
+        let state = host.wait_loaded(Duration::from_secs(10));
+        let refused = refused.lock().unwrap().clone();
+        (state, host.last_error(), refused)
+    };
+
+    let cases = [
+        ("beside.lua", "include('beside.lua')".to_owned()),
+        ("part.lua", "require('part')".to_owned()),
+        ("moony.moon", "require('moony')".to_owned()),
+        (
+            "other.moon",
+            format!("require('moonscript').dofile('{}')", at("other.moon")),
+        ),
+    ];
+    for (file, code) in &cases {
+        let approvals: [(&str, &[&str]); 3] =
+            [("x = 1", &["x = 1"]), ("x = 2", &["x = 1"]), ("x = 1", &[])];
+        for (written, approved) in approvals {
+            std::fs::write(folder.join(file), written).unwrap();
+            let (state, error, refused) = load(code, approved);
+            let allowed = approved.contains(&written);
+            assert_eq!(state == ScriptHostState::Ready, allowed, "{code}: {error}");
+            if !allowed {
+                assert!(error.contains(file), "{code}: {error}");
+                assert_eq!(refused, [content_sha256(written.as_bytes())], "{code}");
+            }
+        }
+    }
+
+    let cpath = |dir: &str| {
+        format!(
+            "package.cpath = '{}/?{}'",
+            at(dir),
+            std::env::consts::DLL_SUFFIX
+        )
+    };
+    let natives = [
+        (format!("{} require('native')", cpath(".")), true),
+        (format!("{} require('native.part')", cpath(".")), true),
+        (
+            format!("assert(package.loadlib('{}', 'open'))", at(&library)),
+            true,
+        ),
+        (format!("require('ffi').load('{}')", at(&library)), true),
+        (format!("{} require('native')", cpath("free")), false),
+    ];
+    for (code, refused) in &natives {
+        let (state, error, _) = load(code, &[]);
+        assert_eq!(state, ScriptHostState::LoadFailed, "{code}");
+        assert_eq!(
+            error.contains("native libraries run only"),
+            *refused,
+            "{code}: {error}"
+        );
+    }
+    for code in ["dofile('beside.lua')", "loadfile('beside.lua')"] {
+        assert_eq!(load(code, &[]).0, ScriptHostState::LoadFailed, "{code}");
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[test]

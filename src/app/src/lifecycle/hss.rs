@@ -1,20 +1,22 @@
 //! Opens, saves and recovers `.hss` files.
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Global, SharedString};
+use gpui::{App, Entity, Global, SharedString};
 use hikari_ass::{Loaded, load_subtitle};
-use hikari_document::{DocumentId, RecoveryContent, SubtitleDocument, atomic_write};
-use hikari_hss::{IncludeError, IncludeResolver};
+use hikari_document::{DocumentId, RecoveryContent, SessionEvent, SubtitleDocument, atomic_write};
+use hikari_hss::{IdError, IncludeError, IncludeResolver};
 use hikari_hss_session::{
     FsIncludeResolver, HSS_EXTENSION, HssBinding, HssSave, HssSaveRefusal, IncludeSource,
-    LocalPath, LockReason, NameOnDisk, UnsupportedEdit, open_hss, open_hss_file,
+    LocalPath, LockReason, MovedPaths, NameOnDisk, UnsupportedEdit, is_new_hss, new_hss, open_hss,
+    open_hss_file,
 };
-use hikari_shell::{LogNoticeRequest, LogSeverity, WorkspaceHandle, post_notice};
-use hikari_subtitle::LineId;
+use hikari_shell::{
+    DocumentSessionChanged, DocumentSessionEntity, LogNoticeRequest, LogSeverity, WorkspaceHandle,
+    post_notice,
+};
+use hikari_subtitle::{LineId, SavePlace, SubtitleFormat};
 use hikari_workspace::nearest_project_root;
 
 use super::dialog_window::{tr, tr_args, tr_count};
@@ -65,8 +67,51 @@ pub(super) fn load_recovered(content: &RecoveryContent) -> Option<Loaded> {
         root_path: root.as_deref().unwrap_or(&content.title),
         resolver: &resolver,
         unsaved: true,
+        folder: root.is_some().then(|| original.parent()).flatten(),
     };
     Some(open_hss(&content.bytes, Some(source)))
+}
+
+/// Makes a document without a file the `.hss` or the `.ass` that `destination` names.
+pub(crate) fn settle_new_format(
+    id: DocumentId,
+    destination: &Path,
+    cx: &mut App,
+) -> Result<(), IdError> {
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.read(cx)) else {
+        return Ok(());
+    };
+    let (None, Some(session)) = (workspace.destination(id), workspace.session_entity(id)) else {
+        return Ok(());
+    };
+    let wanted = destination.extension().and_then(|e| e.to_str());
+    let native = match (wanted.is_some_and(is_hss_extension), new_format(id, cx)) {
+        (true, Some(NewFormat::Ass)) => new_hss()?,
+        (false, Some(NewFormat::Hss)) => None,
+        _ => return Ok(()),
+    };
+    session.update(cx, |session, cx| session.set_native(native.as_ref(), cx));
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NewFormat {
+    Hss,
+    Ass,
+}
+
+/// What a document without a file saves as unless the user names the other one, or `None` when it has no choice.
+pub(crate) fn new_format(id: DocumentId, cx: &App) -> Option<NewFormat> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    if workspace.destination(id).is_some() {
+        return None;
+    }
+    let session = workspace.session_entity(id)?.read(cx);
+    if is_new_hss(session.document()) {
+        return Some(NewFormat::Hss);
+    }
+    let parts = session.parts();
+    (parts.format == SubtitleFormat::Ass && parts.native.is_none()).then_some(NewFormat::Ass)
 }
 
 /// Why a `.hss` save wrote nothing.
@@ -78,33 +123,34 @@ pub(crate) enum NotSaved {
     File(PathBuf),
 }
 
-/// The bytes a save of `document` to `target` writes there, or `None` when it isn't a `.hss` document. Its new fonts
-/// and graphics are written beside `target` first, so the file never names one that isn't there.
+/// The bytes a save of `document` to `place` writes there, or `None` when it isn't a `.hss` document. Its new fonts
+/// and graphics are written beside it first, so the file never names one that isn't there.
 pub(crate) fn encode_for_save(
     document: &SubtitleDocument,
-    target: &Path,
+    place: SavePlace<'_>,
 ) -> Option<Result<HssSave, NotSaved>> {
     let binding = HssBinding::of(document)?;
-    Some(encode_and_write_files(binding, document, target))
+    Some(encode_and_write_files(binding, document, place))
 }
 
 fn encode_and_write_files(
     binding: &HssBinding,
     document: &SubtitleDocument,
-    target: &Path,
+    place: SavePlace<'_>,
 ) -> Result<HssSave, NotSaved> {
+    let target = place.file;
     let extension = target.extension().and_then(|e| e.to_str());
     if !extension.is_some_and(is_hss_extension) {
         return Err(NotSaved::OtherFormat);
     }
     let folder = target.parent().unwrap_or(Path::new(""));
-    let on_disk = |path: &str, bytes: &[u8]| name_on_disk(&folder.join(path), bytes);
+    let on_disk = |path: &str, bytes: &[u8]| NameOnDisk::find(&folder.join(path), bytes);
     let save = binding
-        .encode_beside(document, &on_disk)
+        .encode_at(document, place, &on_disk)
         .map_err(NotSaved::Refused)?;
     for file in &save.added_files {
         let path = folder.join(&file.path);
-        let written = match name_on_disk(&path, &file.bytes) {
+        let written = match NameOnDisk::find(&path, &file.bytes) {
             NameOnDisk::SameBytes => true,
             NameOnDisk::Free => atomic_write(&path, &file.bytes, None).is_ok(),
             NameOnDisk::Taken => false,
@@ -114,16 +160,6 @@ fn encode_and_write_files(
         }
     }
     Ok(save)
-}
-
-fn name_on_disk(path: &Path, bytes: &[u8]) -> NameOnDisk {
-    match fs::read(path) {
-        Ok(held) if held == bytes => NameOnDisk::SameBytes,
-        Err(_) if fs::symlink_metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound) => {
-            NameOnDisk::Free
-        }
-        _ => NameOnDisk::Taken,
-    }
 }
 
 fn problem_text(
@@ -245,6 +281,47 @@ pub(crate) fn tell_not_saved(
     text
 }
 
+/// Names the Lines an edit left alone because an included file or a karaoke block holds them.
+pub(crate) fn install_lock_notices(cx: &mut App) {
+    cx.observe_new(|_: &mut DocumentSessionEntity, _, cx| {
+        cx.subscribe_self(|session, event: &DocumentSessionChanged, cx| {
+            let locked = event.events.iter().filter_map(|event| match event {
+                SessionEvent::LinesLocked { lines } => Some(lines),
+                _ => None,
+            });
+            let problems: Vec<UnsupportedEdit> = locked
+                .flatten()
+                .map(|locked| UnsupportedEdit::LockedLineEdited {
+                    line: locked.line,
+                    lock: locked.lock,
+                })
+                .collect();
+            if problems.is_empty() {
+                return;
+            }
+            let list = problem_list(&problems, session.document(), cx);
+            let session = cx.entity();
+            cx.defer(move |cx| tell_locked(&session, &list, cx));
+        })
+        .detach();
+    })
+    .detach();
+}
+
+fn tell_locked(session: &Entity<DocumentSessionEntity>, list: &[String], cx: &mut App) {
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.clone()) else {
+        return;
+    };
+    let workspace = workspace.read(cx);
+    let Some(id) = workspace.document_of(session) else {
+        return;
+    };
+    let target = workspace.destination(id).map(Path::to_path_buf);
+    let (text, details) = with_list(tr(cx, "hss-locked-lines"), list, cx);
+    let target = target.unwrap_or_default();
+    notify(id, &target, LogSeverity::Warning, text, details, cx);
+}
+
 #[derive(Default)]
 struct ToldPaths(HashMap<DocumentId, HashSet<String>>);
 
@@ -273,17 +350,33 @@ pub(crate) fn tell_local_paths(
     }
 }
 
+/// Names the files a save into another folder can't reach from there.
+pub(crate) fn tell_unreachable(id: DocumentId, target: &Path, moved: MovedPaths, cx: &mut App) {
+    let folder = FsIncludeResolver::new(target, nearest_project_root(target).as_deref());
+    let mut lost = moved.unreachable;
+    for path in moved.includes {
+        if !lost.contains(&path) && folder.load(&path).is_err() {
+            lost.push(path);
+        }
+    }
+    if !lost.is_empty() {
+        let (text, details) = with_list(tr(cx, "hss-files-out-of-reach"), &lost, cx);
+        notify(id, target, LogSeverity::Warning, text, details, cx);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::{AppContext as _, Entity, TestAppContext};
     use hikari_document::{AutosaveRequest, AutosaveStatus};
     use hikari_document::{RecoveryStore, load_subtitle_file_sync, start_background_autosave};
     use hikari_hss::attachment_file;
-    use hikari_settings::Defaults;
+    use hikari_settings::{Defaults, ids};
     use hikari_shell::{SettingsEntity, SettingsHandle, WorkspaceEntity, install_shell_globals};
     use hikari_subtitle::{AttachmentKind, Line, SharedLine, attached_files};
     use hikari_task_pool::TaskPool;
     use std::collections::BTreeSet;
+    use std::fs;
     use std::sync::Arc;
 
     use super::*;
@@ -346,6 +439,10 @@ style: Default
             });
         }
 
+        fn save_text(&self, cx: &App) -> Option<&'static str> {
+            self.workspace.read(cx).save_status_ftl(self.id, cx)
+        }
+
         fn dirty(&self, cx: &App) -> bool {
             self.workspace
                 .read(cx)
@@ -361,6 +458,13 @@ style: Default
         }
     }
 
+    fn place(file: &Path) -> SavePlace<'_> {
+        SavePlace {
+            file,
+            ..SavePlace::default()
+        }
+    }
+
     fn set_text(document: &mut SubtitleDocument, row: usize, text: &str) -> bool {
         let mut line = Line::clone(document.lines().nth(row).unwrap());
         line.text = text.as_bytes().to_vec();
@@ -372,15 +476,17 @@ style: Default
         cx.update(|cx| {
             let opened = Opened::episode("refused", cx);
             opened.edit(cx, |doc| set_text(doc, 1, "Two"));
-            opened.edit(cx, |doc| set_text(doc, 0, "Not mine"));
+            opened.edit(cx, |doc| doc.set_project_garbage(b"Odd", b"1".to_vec()));
             assert!(save_document(opened.id, None, cx).is_err());
             assert_eq!(opened.file(), EPISODE);
             assert!(opened.dirty(cx));
+            assert_eq!(opened.save_text(cx), Some("editor-save-failed-the-file-on"));
 
-            opened.edit(cx, |doc| set_text(doc, 0, "La la"));
+            opened.edit(cx, |doc| doc.remove_project_garbage(b"Odd"));
             save_document(opened.id, None, cx).unwrap();
             assert_eq!(opened.file(), EPISODE.replace("One", "Two"));
             assert!(!opened.dirty(cx));
+            assert_eq!(opened.save_text(cx), Some("editor-saved"));
             let other = opened.dir.join("ep04.ass");
             assert!(save_document(opened.id, Some(other.clone()), cx).is_err());
             assert!(!other.exists());
@@ -485,14 +591,133 @@ style: Default
             fs::write(&taken, b"someone else's").unwrap();
             let copy = opened.dir.join("copy.hss");
             for _ in 0..2 {
-                let save = encode_for_save(&document, &copy).unwrap().unwrap();
+                let save = encode_for_save(&document, place(&copy)).unwrap().unwrap();
                 let read = SubtitleDocument::new(load_hss(&save.bytes, &copy).document);
                 assert_eq!(attached_files(read.parts())[0].bytes, b"mine");
             }
             assert_eq!(fs::read(&taken).unwrap(), b"someone else's");
             assert!(document.remove_attachment(0));
-            let save = encode_for_save(&document, &copy).unwrap().unwrap();
+            let save = encode_for_save(&document, place(&copy)).unwrap().unwrap();
             assert!(!String::from_utf8(save.bytes).unwrap().contains("Sign"));
+        });
+    }
+
+    #[gpui::test]
+    fn a_new_document_becomes_the_format_it_is_first_saved_as(cx: &mut TestAppContext) {
+        let opened = cx.update(|cx| Opened::episode("new", cx));
+        cx.update(|cx| {
+            for (choice, format) in [(0_i64, NewFormat::Hss), (1, NewFormat::Ass)] {
+                let settings = cx.global::<SettingsHandle>().0.clone();
+                settings.update(cx, |settings, cx| {
+                    settings.set(ids::DOCUMENTS_NEW_FORMAT, choice, cx).unwrap();
+                });
+                for (name, header) in [
+                    ("new.ass", "[Script Info]"),
+                    ("new.hss", "HikariSub Source 1"),
+                ] {
+                    let id = opened.workspace.update(cx, |ws, cx| ws.create_new(cx));
+                    let opened = Opened {
+                        id,
+                        dir: opened.dir.join(format!("{choice}-{name}")),
+                        workspace: opened.workspace.clone(),
+                    };
+                    fs::create_dir_all(&opened.dir).unwrap();
+                    let path = opened.dir.join(name);
+                    let type_text = |text: &'static [u8], cx: &mut App| {
+                        opened.edit(cx, |doc| {
+                            let mut line = Line::clone(doc.lines().next().unwrap());
+                            line.text = text.to_vec();
+                            doc.replace_line(SharedLine::new(line))
+                        });
+                    };
+                    assert_eq!(new_format(id, cx), Some(format));
+                    type_text(b"One", cx);
+                    save_document(id, Some(path.clone()), cx).unwrap();
+                    let written = fs::read_to_string(&path).unwrap();
+                    assert!(
+                        written.trim_start_matches('\u{FEFF}').starts_with(header),
+                        "{name}"
+                    );
+                    assert!(written.contains("One"));
+                    assert_eq!(new_format(id, cx), None);
+
+                    type_text(b"Two", cx);
+                    save_document(id, None, cx).unwrap();
+                    assert!(fs::read_to_string(&path).unwrap().contains("Two"));
+                    let session = opened.workspace.read(cx).session_entity(id).unwrap();
+                    session.update(cx, |session, cx| assert!(session.undo(cx)));
+                    save_document(id, None, cx).unwrap();
+                    assert_eq!(fs::read_to_string(&path).unwrap(), written);
+                }
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn a_saved_hss_keeps_its_own_ass_up_to_date_and_leaves_another_one_alone(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let opened = Opened::episode("also-ass", cx);
+            let settings = cx.global::<SettingsHandle>().0.clone();
+            let turn_on = |cx: &mut App| {
+                settings.update(cx, |settings, cx| {
+                    settings
+                        .set(ids::DOCUMENTS_ALSO_WRITE_ASS, true, cx)
+                        .unwrap();
+                });
+            };
+            let ass = opened.dir.join("ep04.ass");
+            let type_text = |text: &'static [u8], cx: &mut App| {
+                opened.edit(cx, |doc| {
+                    let mut line = Line::clone(doc.lines().last().unwrap());
+                    line.text = text.to_vec();
+                    doc.replace_line(SharedLine::new(line))
+                });
+                save_document(opened.id, None, cx).unwrap();
+            };
+            type_text(b"Off", cx);
+            assert!(!ass.exists());
+
+            turn_on(cx);
+            fs::write(&ass, "[Script Info]\nTitle: mine\n").unwrap();
+            type_text(b"Kept", cx);
+            assert_eq!(fs::read(&ass).unwrap(), b"[Script Info]\nTitle: mine\n");
+            assert!(opened.file().contains("Kept"));
+
+            fs::remove_file(&ass).unwrap();
+            for text in [&b"First"[..], b"Second"] {
+                type_text(text, cx);
+                let written = fs::read_to_string(&ass).unwrap();
+                assert!(written.contains(std::str::from_utf8(text).unwrap()));
+                assert!(written.contains("La la"), "the included Line is in it");
+            }
+
+            let by_hand = format!("{}; by hand\n", fs::read_to_string(&ass).unwrap());
+            fs::write(&ass, &by_hand).unwrap();
+            type_text(b"No place to keep it", cx);
+            assert_eq!(fs::read_to_string(&ass).unwrap(), by_hand);
+
+            crate::lifecycle::autosave::install(Some(&opened.dir.join("user")), cx);
+            for text in [&b"Third"[..], b"Fourth"] {
+                type_text(text, cx);
+                let written = fs::read_to_string(&ass).unwrap();
+                assert!(written.contains(std::str::from_utf8(text).unwrap()));
+            }
+            let kept: Vec<Vec<u8>> = crate::lifecycle::autosave::replaced_files(cx)
+                .unwrap()
+                .bundles()
+                .into_iter()
+                .filter(|kept| kept.latest.title == "ep04.ass")
+                .flat_map(|kept| {
+                    let store = crate::lifecycle::autosave::replaced_files(cx).unwrap();
+                    let key = kept.key.clone();
+                    kept.generations
+                        .into_iter()
+                        .filter_map(move |at| Some(store.read(&key, at)?.bytes))
+                })
+                .collect();
+            assert_eq!(kept, [by_hand.into_bytes()], "only the edited file is kept");
         });
     }
 }

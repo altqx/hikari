@@ -5,7 +5,7 @@ use hikari_document::{
     ACTIVE_LINE_KEY, AutosaveRequest, AutosaveStatus, BackgroundLoadOptions, DocumentSession,
     DocumentStore, DraftChange, LAYOUT_KEY, LoadCompletion, LoadError, LoadPhase, RecoveryContent,
     RecoveryStore, SaveError, SaveRefusal, Selection, SubtitleFormat, WriteOutcome, atomic_write,
-    load_ass_file_sync, start_background_autosave, start_background_load,
+    load_ass_file_sync, load_subtitle_file_sync, start_background_autosave, start_background_load,
     start_background_load_with_options,
 };
 use hikari_task_pool::TaskPool;
@@ -204,7 +204,7 @@ fn document_store_save_save_as_external_change_and_edits_during_write() {
     let saved_bytes = fs::read(&path_a).unwrap();
     let saved_text = String::from_utf8_lossy(&saved_bytes);
     assert!(saved_text.contains("Active Line: 1"));
-    assert!(saved_text.contains("layout=v1-layout"));
+    assert!(saved_text.contains("Layout=v1-layout"));
     assert!(saved_text.contains("HikariSub v0.1.0-beta.7"));
 
     fs::write(&path_a, generate_ass(1)).unwrap();
@@ -636,5 +636,33 @@ fn background_load_dispatches_srt_lyrics_and_custom_import_hooks() {
             assert_eq!(cancel_handle.progress().phase, LoadPhase::Cancelled);
         }
         other => panic!("expected Cancelled after mid-hook cancel, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_ass_file_opens_in_the_format_its_text_has() {
+    let folder = TempDir::new("ass-text");
+    let path = folder.0.join("song.ass");
+    let ass_without_lines = Ok((SubtitleFormat::Ass, 0));
+    for (text, expected) in [
+        (
+            "1\n00:00:01,000 --> 00:00:02,500\nfirst\n\n",
+            Ok((SubtitleFormat::Srt, 1)),
+        ),
+        ("[Script Info]\nTitle: Empty\n", ass_without_lines.clone()),
+        ("[Events]\n", ass_without_lines.clone()),
+        ("", ass_without_lines.clone()),
+        ("\u{feff}\r\n", ass_without_lines),
+        ("shopping list\n", Err(LoadError::InvalidFormat)),
+        ("[remote]\nurl = here\n", Err(LoadError::InvalidFormat)),
+    ] {
+        fs::write(&path, text).unwrap();
+        let opened =
+            load_subtitle_file_sync(&path, None, &BackgroundLoadOptions::default()).map(|staged| {
+                let session = DocumentSession::from_loaded(staged.loaded);
+                let document = session.document();
+                (document.parts().format, document.lines().count())
+            });
+        assert_eq!(opened, expected, "{text:?}");
     }
 }

@@ -105,13 +105,24 @@ impl UiFont {
         }
     }
 
+    /// The line height of `size` monospace text.
+    pub fn mono_text_line_height(&self, size: Pixels, cx: &App) -> Pixels {
+        Self::font_height(&self.mono_family, size, cx)
+    }
+
+    pub fn text_line_height(&self, size: Pixels, cx: &App) -> Pixels {
+        Self::font_height(&self.family, size, cx)
+    }
+
     fn font_height(family: &SharedString, size: Pixels, cx: &App) -> Pixels {
         let text = cx.text_system();
         let id = text.resolve_font(&font(family.clone()));
         let ascent = f32::from(text.ascent(id, size));
         // GPUI's platform backends report descent below the baseline as a negative value.
         let descent = f32::from(text.descent(id, size)).abs();
-        px((ascent + descent).round())
+        // Qt adds the two in 1/64 px and rounds a text line's height up.
+        let sixty_fourths = ((ascent + descent) * 64.0).round();
+        px((sixty_fourths / 64.0).ceil())
     }
 
     pub fn resolve_family(family: SharedString, cx: &App) -> SharedString {
@@ -159,6 +170,15 @@ impl UiFont {
         )
     }
 
+    pub fn mono_role_line_height(&self, role: TypeRole, cx: &App) -> Pixels {
+        self.mono_text_line_height(self.role_size(role), cx)
+    }
+
+    /// Height of one line inside a text field, as Qt's `TextInput.contentHeight`.
+    pub fn field_text_height(&self, role: TypeRole, cx: &App) -> Pixels {
+        Self::font_height(&self.family, self.role_size(role), cx)
+    }
+
     pub fn install(family: SharedString, points: f32, cx: &mut App) {
         let next = Self::new(family, points, cx);
         cx.set_global(next);
@@ -177,6 +197,15 @@ pub trait UiFontStyled: Styled + Sized {
         let f = UiFont::current(cx);
         self.text_size(f.role_size(role))
             .line_height(f.role_line_height(role))
+            .font_weight(role.weight)
+    }
+
+    /// Like [`Self::type_role`], in the monospace font.
+    fn mono_role(self, role: TypeRole, cx: &App) -> Self {
+        let f = UiFont::current(cx);
+        self.text_size(f.role_size(role))
+            .line_height(f.mono_role_line_height(role, cx))
+            .font_family(f.mono_family)
             .font_weight(role.weight)
     }
 
@@ -224,7 +253,7 @@ mod tests {
             size: px(points_to_px(points)),
             line_height: px(18.0),
             mono_family: SharedString::new_static("DejaVu Sans Mono"),
-            mono_line_height: px(15.0),
+            mono_line_height: px(16.0),
         }
     }
 

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use hikari_document::document_files::{DocumentFiles, FileReadPort, HIKARI_LAYOUT_KEY};
+use hikari_document::document_files::{DocumentFiles, FileReadPort};
 use hikari_document::{DocumentId, FilePort, LAYOUT_KEY, SubtitleDocument};
 use hikari_settings::{Hub, Settings, SettingsStorage, WindowId, ids};
 
@@ -38,8 +38,7 @@ pub fn layout_to_embed_for_window(
 }
 
 fn read_hikari_layout(doc: &SubtitleDocument) -> Option<Vec<u8>> {
-    doc.hikari_property(HIKARI_LAYOUT_KEY)
-        .or_else(|| doc.hikari_property(LAYOUT_KEY))
+    doc.hikari_property(LAYOUT_KEY)
         .filter(|bytes| !bytes.is_empty())
         .map(|bytes| bytes.to_vec())
 }
@@ -148,10 +147,8 @@ mod tests {
     use std::rc::Rc;
 
     use hikari_ass::{load_ass, load_srt};
-    use hikari_document::document_files::{
-        DocumentFiles, FileReadPort, HIKARI_LAYOUT_KEY, ReadError,
-    };
-    use hikari_document::{DestinationKey, FilePort, PermitId, SubtitleDocument};
+    use hikari_document::document_files::{DocumentFiles, FileReadPort, ReadError};
+    use hikari_document::{DestinationKey, FilePort, LAYOUT_KEY, PermitId, SubtitleDocument};
     use hikari_settings::{Defaults, Hub, MemoryStorage, Settings, WindowId, ids};
 
     use super::{
@@ -221,7 +218,7 @@ mod tests {
         );
         let saved_on = SubtitleDocument::new(load_ass(&plan_on.bytes).document);
         assert_eq!(
-            saved_on.hikari_property(HIKARI_LAYOUT_KEY),
+            saved_on.hikari_property(LAYOUT_KEY),
             Some(b"base64-layout-payload".as_slice())
         );
         assert_eq!(
@@ -244,7 +241,7 @@ mod tests {
             .expect("prepare save with layout disabled");
         assert_eq!(plan_off.layout, None);
         let saved_off = SubtitleDocument::new(load_ass(&plan_off.bytes).document);
-        assert_eq!(saved_off.hikari_property(HIKARI_LAYOUT_KEY), None);
+        assert_eq!(saved_off.hikari_property(LAYOUT_KEY), None);
 
         let mut hub = Hub::new(Defaults::default());
         let window = WindowId(1);

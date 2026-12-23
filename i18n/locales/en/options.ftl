@@ -189,6 +189,18 @@ options-characters = characters
 
 options-saving-1f0e8abe = Saving
 
+options-new-documents-save-as = New documents save as
+
+options-opened-file-keeps-its-format = An opened file always keeps its own format.
+
+options-hikarisub-source-hss = HikariSub Source (*.hss)
+
+options-ass-subtitles-ass = ASS Subtitles (*.ass)
+
+options-also-write-an-ass-file = Also write an .ass file when saving a .hss
+
+options-ass-is-written-beside-the-hss = For players and other programs. The .ass is written beside the .hss.
+
 options-autosave-files-kept = Autosave files kept
 
 options-show-notices-as-toasts = Show notices as toasts
@@ -396,6 +408,8 @@ options-subtitles-on-video = Subtitles on video
 options-preview-subtitles-at = Preview subtitles at
 
 options-screen-size-draws-subtitles-at = Screen size draws subtitles at the size the picture takes on screen, so they stay sharp on large and high-DPI screens. The script’s layout is the same either way. Also used by the previews in the Style manager, the font picker and the Template editor.
+
+options-video-resolution-only-with = Video resolution only with this filter.
 
 options-video-resolution-as-encoded = Video resolution (as encoded)
 
@@ -1154,6 +1168,8 @@ options-add-9348a0c5 = Add { $arg1 }
 options-name = Name
 
 options-base-url = Base URL
+
+options-api = API
 
 options-gemini-api-key = Gemini API key
 

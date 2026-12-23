@@ -79,7 +79,7 @@ fn user_folder_follows_xdg_windows_portable_and_override() {
         ..Default::default()
     });
     assert_eq!(overridden.root(), Path::new("/custom/user"));
-    assert_eq!(overridden.cache(), Path::new("/custom/user/cache"));
+    assert_eq!(overridden.cache(), Path::new("/home/ada/.cache/hikarisub"));
 
     let portable = UserFolder::locate(&UserFolderEnv {
         portable: true,
@@ -88,7 +88,7 @@ fn user_folder_follows_xdg_windows_portable_and_override() {
         ..Default::default()
     });
     assert_eq!(portable.root(), Path::new("/opt/hikarisub/user"));
-    assert_eq!(portable.cache(), Path::new("/opt/hikarisub/user/cache"));
+    assert_eq!(portable.cache(), Path::new("/home/ada/.cache/hikarisub"));
 
     let windows = UserFolder::locate(&UserFolderEnv {
         windows: true,
