@@ -215,7 +215,11 @@ impl ResetNotice {
             })
             .children(scripts);
         div().relative().child(rows).when(overflows, |list| {
-            list.child(ScrollBar::vertical("automationResetScriptsBar", &self.scripts).always_on())
+            list.child(
+                ScrollBar::vertical("automationResetScriptsBar", &self.scripts)
+                    .always_on()
+                    .at_edge(),
+            )
         })
     }
 
