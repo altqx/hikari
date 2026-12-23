@@ -51,12 +51,12 @@ pub use conversion::{
     show_conversion_settings, show_conversion_settings_for_window,
 };
 pub use find_replace::{
-    CaseFold, FindAnswer, FindCount, FindField, FindInSubsHistory, FindInText, FindLines, FindLog,
+    FileWrite, FindAnswer, FindCount, FindField, FindInSubsHistory, FindInText, FindLines, FindLog,
     FindLogKind, FindMatchAt, FindQuestion, FindQuestionInfo, FindQuestionKind, FindRecent,
     FindReplace, FindReplaceHost, FindReplaceSettings, FindResult, FindScope,
     find_replace_from_options, find_replace_options, load_find_in_subs_history,
-    load_find_in_subs_history_for_window, record_find_in_subs_history, save_find_in_subs_recent,
-    save_find_in_subs_recent_for_hub, utf16_to_utf8_offset,
+    load_find_in_subs_history_for_window, record_find_in_subs_history, replace_keeps_file_bytes,
+    save_find_in_subs_recent, save_find_in_subs_recent_for_hub, utf16_to_utf8_offset,
 };
 pub use qc_notes::{
     QcNotesPreferences, filter_qc_notes, load_qc_notes_preferences,

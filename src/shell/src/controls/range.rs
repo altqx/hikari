@@ -620,6 +620,18 @@ impl Scrolled {
             Self::List(list) => list.set_offset_from_scrollbar(offset),
         }
     }
+
+    fn drag_started(&self) {
+        if let Self::List(list) = self {
+            list.scrollbar_drag_started();
+        }
+    }
+
+    fn drag_ended(&self) {
+        if let Self::List(list) = self {
+            list.scrollbar_drag_ended();
+        }
+    }
 }
 
 /// A vertical scroll bar, painted and dragged the way Qt did.
@@ -844,6 +856,7 @@ impl RenderOnce for ScrollBar {
                     g.length / 2.0
                 };
                 press.update(cx, |d, _| d.grab = Some(grab));
+                handle.drag_started();
                 scroll_to(&handle, y - grab, track, g.length, g.content, g.viewport);
                 window.refresh();
                 cx.stop_propagation();
@@ -851,6 +864,7 @@ impl RenderOnce for ScrollBar {
         );
         let moving = drag.clone();
         let handle = self.handle;
+        let dropped = handle.clone();
         bar = bar.child(window_drag_listeners(
             move |position, window, cx| {
                 let state = moving.read(cx);
@@ -865,6 +879,7 @@ impl RenderOnce for ScrollBar {
             move |window, cx| {
                 drag.update(cx, |d, cx| {
                     if d.grab.take().is_some() {
+                        dropped.drag_ended();
                         d.fade_later(cx);
                         window.refresh();
                     }
