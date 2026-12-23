@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use futures::channel::mpsc;
-use gpui::{App, AsyncApp, Entity};
+use gpui::{App, AppContext as _, AsyncApp, Entity};
 use hikari_vcs::hosts::discussion::{Discussion, EventKind};
 use hikari_vcs::hosts::overview::{Overview, PullRequestRow, ReviewState};
 use hikari_vcs::hosts::shared::Hosts;
