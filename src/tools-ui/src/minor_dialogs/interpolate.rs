@@ -3,14 +3,16 @@ use std::collections::BTreeMap;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, px,
+    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_document::{DocumentId, LineId};
 use hikari_i18n::FluentValue;
 use hikari_settings::WindowId;
-use hikari_shell::{DialogContent, DocumentSessionChanged};
+use hikari_shell::{
+    DialogContent, DocumentSessionChanged, LocaleDirectionExt as _, program_direction,
+};
 use hikari_theme::{TypeRole, UiFont, UiFontStyled as _};
 use hikari_tools::interpolate::{self, Change, Options, Plan, Problem, Skip};
 use hikari_tools::tag_lerp::{Kind, tag_spec};
@@ -19,8 +21,8 @@ use super::active_session;
 use hikari_shell::controls::HkTooltip as _;
 
 use super::kit::{
-    self, DialogBody, Palette, body_column, button, checkbox, input_text, label, list_frame,
-    new_input, notice, text_field, tr, tr_args,
+    self, DialogBody, Palette, body_column, button, checkbox, input_text, label, list_bar,
+    list_frame, mirrored_row, new_input, notice, text_field, tr, tr_args,
 };
 
 const DIALOG_ID: &str = "interpolateLines";
@@ -46,6 +48,7 @@ struct PlanView {
 struct InterpolateLinesWindow {
     shell: WindowId,
     focus: FocusHandle,
+    results_scroll: ScrollHandle,
     document: Option<DocumentId>,
     accel: Entity<InputState>,
     shortest: bool,
@@ -108,6 +111,7 @@ impl InterpolateLinesWindow {
         let mut this = Self {
             shell,
             focus: cx.focus_handle(),
+            results_scroll: ScrollHandle::new(),
             document: active.map(|(id, _)| id),
             accel,
             shortest: false,
@@ -233,9 +237,7 @@ impl InterpolateLinesWindow {
 
     fn value_label(value: String, colour: Option<Hsla>, muted: bool, cx: &App) -> AnyElement {
         let p = Palette::of(cx);
-        div()
-            .flex()
-            .flex_row()
+        mirrored_row(cx)
             .items_center()
             .gap(px(4.0))
             .min_w_0()
@@ -294,9 +296,7 @@ impl InterpolateLinesWindow {
                 .type_role(TypeRole::SMALL_STRONG, cx)
                 .child(text)
         };
-        let header = div()
-            .flex()
-            .flex_row()
+        let header = mirrored_row(cx)
             .gap(px(12.0))
             .child(div().w(px(18.0)).flex_none())
             .child(head(tr(cx, "interpolate-tag")).w(px(tag_col)).flex_none())
@@ -329,9 +329,7 @@ impl InterpolateLinesWindow {
                     .font_family(UiFont::mono_family(cx))
                     .text_color(if enabled { p.text } else { p.muted })
                     .child(tag_label);
-                let row = div()
-                    .flex()
-                    .flex_row()
+                let row = mirrored_row(cx)
                     .items_start()
                     .gap(px(12.0))
                     .child(toggle)
@@ -470,9 +468,7 @@ impl Render for InterpolateLinesWindow {
             ),
             _ => (None, false),
         };
-        let accel_row = div()
-            .flex()
-            .flex_row()
+        let accel_row = mirrored_row(cx)
             .items_center()
             .gap(px(10.0))
             .child(label(tr(cx, "interpolate-acceleration")))
@@ -524,13 +520,13 @@ impl Render for InterpolateLinesWindow {
                     div()
                         .id(("interpolateResult", i))
                         .flex()
-                        .flex_row()
+                        .flex_row_for(program_direction(cx))
                         .gap(px(10.0))
                         .child(
                             div()
                                 .w(px(32.0))
                                 .flex_none()
-                                .text_right()
+                                .text_align_for(program_direction(cx).flipped())
                                 .text_color(p.muted)
                                 .child(row.to_string()),
                         )
@@ -542,6 +538,7 @@ impl Render for InterpolateLinesWindow {
                                 .whitespace_nowrap()
                                 .overflow_hidden()
                                 .text_ellipsis()
+                                .text_align_by(text)
                                 .child(text.clone()),
                         )
                 });
@@ -555,13 +552,22 @@ impl Render for InterpolateLinesWindow {
                         .child(tr(cx, "interpolate-result")),
                 )
                 .child(
-                    list_frame(cx).h(px(120.0)).child(
-                        div()
-                            .id("interpolateLinesResults")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .children(rows),
-                    ),
+                    list_frame(cx)
+                        .h(px(120.0))
+                        .relative()
+                        .child(
+                            div()
+                                .id("interpolateLinesResults")
+                                .size_full()
+                                .track_scroll(&self.results_scroll)
+                                .overflow_y_scroll()
+                                .children(rows),
+                        )
+                        .child(list_bar(
+                            "interpolateLinesResultsBar",
+                            &self.results_scroll,
+                            cx,
+                        )),
                 )
         });
         let column = div()
@@ -584,6 +590,6 @@ impl Render for InterpolateLinesWindow {
             .w(px(self.body_width()))
             .flex()
             .flex_col()
-            .child(body_column().child(column))
+            .child(body_column(cx).child(column))
     }
 }
