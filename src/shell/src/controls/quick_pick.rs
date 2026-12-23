@@ -22,6 +22,7 @@ use super::style::{ControlColours, ICON, RADIUS, rgba};
 use super::toggle::CheckBox;
 use super::tooltip::HkTooltip as _;
 use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
+use crate::key_router::RECORDS_KEYS_CONTEXT;
 
 const ROW: f32 = 24.0;
 const HEADING: f32 = 20.0;
@@ -660,6 +661,7 @@ impl QuickPick {
                     .id("quickPickList")
                     .role(accesskit::Role::List)
                     .aria_label(self.accessible_name())
+                    .key_context(RECORDS_KEYS_CONTEXT)
                     .track_focus(&self.list_focus)
                     .size_full()
                     .overflow_y_scroll()

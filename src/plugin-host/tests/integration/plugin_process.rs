@@ -6,7 +6,8 @@ use hikari_plugin_host::session::{
     CommandInvocation, EventQueue, PluginSession, ProviderOutcome, ProviderQueue, ScriptError,
 };
 use hikari_plugin_host::wit::hikari::plugin::types::{ApiError, InitContext, Tier};
-use hikari_plugin_host::{DEFAULT_MEMORY_CAP_BYTES, HostCallbacks, PluginPermissions};
+use hikari_plugin_host::{HostCallbacks, PluginPermissions};
+use hikari_plugin_protocol::wire::MAX_PLUGIN_MEMORY_BYTES;
 use serde_json::{Value, json};
 
 type ApiAnswerFn = Box<dyn FnMut(&str, &Value) -> Result<Value, ApiError> + Send>;
@@ -88,7 +89,7 @@ fn a_command_runs_in_the_helper_and_calls_hikarisub() {
     let mut session = PluginSession::new(
         init_ctx("org.example.helper", Tier::Restricted),
         perms_with_commands(&["count"], false),
-        DEFAULT_MEMORY_CAP_BYTES,
+        MAX_PLUGIN_MEMORY_BYTES,
     );
     session
         .register_command(
@@ -208,7 +209,7 @@ fn only_declared_formats_take_a_handler() {
     let mut session = PluginSession::new(
         init_ctx("org.example.fmt", Tier::Restricted),
         perms,
-        DEFAULT_MEMORY_CAP_BYTES,
+        MAX_PLUGIN_MEMORY_BYTES,
     );
     assert!(session.register_format("custom-srt").is_ok());
     assert!(session.register_format("custom-srt").is_err());
