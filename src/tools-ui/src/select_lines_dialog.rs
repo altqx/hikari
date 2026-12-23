@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
     Focusable, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription,
-    Window, div, prelude::*, px, size,
+    Window, div, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_document::{DocumentId, LineId, Selection};
@@ -146,7 +146,8 @@ impl SelectLinesDialogView {
         let find_input = cx.new(|cx| InputState::new(window, cx));
         let i18n = cx
             .try_global::<I18nHandle>()
-            .map_or_else(|| cx.new(|_| I18nEntity::bundled()), |h| h.0.clone());
+            .map(|h| h.0.clone())
+            .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
         let styles = cx.new(|cx| ChooseStylesPopover::new(i18n, window, cx));
         let subs = vec![
             cx.subscribe_in(&styles, window, |this, _, event, window, cx| {
