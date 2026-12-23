@@ -611,7 +611,7 @@ A new download URL or hash for an existing program is not more, since the signed
   | `appearance.highContrastDarkTheme` | `highContrastDark` | `highContrastBlack` |
 
   While Follow system theme is on, the system's light or dark scheme picks the side. Whether the high-contrast pair or the ordinary pair is used comes from the chosen theme's type. Following never turns high contrast on or off; it moves between the two members of a pair, as it does today. Choosing a theme also makes it its type's member of the pair. If its side is not the system's, Follow system theme turns off, as choosing a theme by hand does today.
-- **When a theme goes.** When the plugin is turned off, uninstalled or revoked, a window showing one of its themes falls back to the built-in of the same type, and a pair setting that named it goes back to its default. Its `appearance.accents` and `appearance.colours` entries stay, so they come back with the theme.
+- **When a theme goes.** When the plugin is turned off, uninstalled or revoked, a window showing one of its themes falls back to the built-in of the same type, and a pair setting that named it goes back to its default. An icon theme in use falls back to HikariSub's own icons. A notice says which theme went and what is used instead. While the plugin updates, its themes stay. Its `appearance.accents` and `appearance.colours` entries stay, so they come back with the theme.
 
 **Icon themes** (#1222). Each `contributes.iconThemes` entry is `{id, title, path}`, where `path` is a package folder holding `<role>.svg` for every role in `src/ui/icons/manifest.json`. Settings › Appearance › Icons picks one, as `appearance.iconTheme` (`hikarisub` by default, or `plugin:<plugin id>/<theme id>`). HikariSub's own icons are the icon theme `hikarisub` in the app's resources (Q680). The same loader reads it, and like the built-in colour themes it isn't in the plugin manager. Each SVG:
 
@@ -619,7 +619,7 @@ A new download URL or hash for an existing program is not more, since the signed
 - has a `viewBox` of `0 0 16 16`;
 - draws in `currentColor` only, with an optional `<g id="accent">` layer that HikariSub paints in the accent. `fill`, `stroke`, `color`, `stop-color`, `flood-color` and `lighting-color`, as attributes or in `style`, take only `currentColor`, `none` or `inherit`, and a `<style>` element is refused.
 
-Other colours are refused, so the icons follow the theme and high contrast. A role that a later HikariSub adds shows the built-in icon until the theme covers it, and the plugin manager says how many roles the theme covers. Registry review checks the icons against the [icon grid](ux/icons.md).
+HikariSub checks each icon again when it loads the theme: one that breaks these rules, is larger than 64 KiB, or is a link is left out, and so is what goes past 4 MiB in one theme. Other colours are refused, so the icons follow the theme and high contrast. A role that a later HikariSub adds shows the built-in icon until the theme covers it, and the plugin manager says how many roles the theme covers. Registry review checks the icons against the [icon grid](ux/icons.md).
 
 **Own icons** (#1222). `contributes.icons` is a list of `{id, path}` SVGs with the same rules. `own:<id>` names one wherever an icon is asked for: a command's, panel's, status item's or widget's `icon`. Without an icon, a command shows the plugin's own `icon` in menus, or the `plugins` role.
 

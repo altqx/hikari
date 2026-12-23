@@ -43,12 +43,13 @@ fn icon_theme_and_ai_off_apply_live_to_globals(cx: &mut TestAppContext) {
             "save".to_owned(),
             b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect width=\"16\" height=\"16\"/></svg>".to_vec(),
         );
-        IconBridge::global(cx).install_plugin_theme(PluginIconTheme {
+        let theme = PluginIconTheme {
             id: "alt-icons".to_owned(),
             title: "Alt Icons".to_owned(),
             plugin: "test.plugin".to_owned(),
             icons,
-        });
+        };
+        IconBridge::global(cx).set_plugin_themes(vec![theme], |_| false);
     });
 
     let gen_before = cx.read(|cx| IconBridge::global(cx).generation());

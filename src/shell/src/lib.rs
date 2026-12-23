@@ -350,7 +350,8 @@ pub use text_menu::{
     with_text_menu,
 };
 pub use theme_bridge::{
-    active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme, theme_pair_setting,
+    active_theme, builtin_theme_title, colour_to_rgba, ensure_theme_initialized, set_active_theme,
+    theme_pair_setting,
 };
 pub use timing_keys::{TimingKeys, run_timing_key};
 pub use typing_history::{TypingStep, register_typing_history, step_typing};
