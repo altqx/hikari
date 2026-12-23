@@ -292,7 +292,7 @@ pub fn open_kind_of(path: &str, single: bool, extra_subtitles: &[String]) -> Ope
     }
     if matches!(
         ext.as_str(),
-        "ass" | "ssa" | "txt" | "srt" | "sub" | "lrc" | "vtt" | "srv3" | "ytt"
+        "hss" | "ass" | "ssa" | "txt" | "srt" | "sub" | "lrc" | "vtt" | "srv3" | "ytt"
     ) {
         return OpenKind::Subtitles;
     }
