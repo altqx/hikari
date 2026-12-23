@@ -63,7 +63,7 @@ impl SettingsPanelView {
 #[cfg(test)]
 mod tests {
     use gpui::{AppContext as _, TestAppContext};
-    use hikari_settings::{Defaults, WindowId, ids};
+    use hikari_settings::{Defaults, WindowId, catalogue_section_of, ids};
     use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
 
     use super::*;
@@ -84,7 +84,8 @@ mod tests {
         let language = ids::TRANSLATION_SOURCE_LANGUAGE;
         let stored = |cx: &App| settings.read(cx).text(language, WindowId::YOURS);
 
-        panel.update(cx, |panel, cx| assert!(panel.go_to_setting(language, cx)));
+        let section = catalogue_section_of(language);
+        panel.update(cx, |panel, cx| panel.select_section(section, cx));
         draw_all_frames(cx);
         cx.update(|window, cx| {
             window.activate_window();

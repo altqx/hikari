@@ -15,6 +15,7 @@ use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
 use futures::channel::oneshot;
 use gpui::{App, AppContext as _, Global};
+use hikari_ai::StillWaiting;
 use hikari_ai::sandbox::low_rights_helper_beside;
 use hikari_automation::{
     DiagnosticSeverity, HeldLanguageProblem, LanguageField, LanguageProblem, LanguageProblemsSink,
@@ -99,11 +100,26 @@ struct Shared {
     replaced: Mutex<BTreeSet<String>>,
     revision: AtomicU64,
     problem_sets: Mutex<BTreeMap<String, BTreeSet<String>>>,
+    stops: Mutex<BTreeMap<String, u64>>,
 }
 
 impl Shared {
     fn problems_changed(&self) {
         self.problems_dirty.store(true, Ordering::SeqCst);
+    }
+
+    fn count_stop(&self, plugin: &str) {
+        *lock(&self.stops).entry(plugin.to_owned()).or_default() += 1;
+    }
+
+    fn stops_of(&self, plugin: &str) -> u64 {
+        lock(&self.stops).get(plugin).copied().unwrap_or_default()
+    }
+
+    fn until_stopped(self: &Arc<Self>, plugin: &str) -> StillWaiting {
+        let (shared, plugin) = (Arc::clone(self), plugin.to_owned());
+        let stops = shared.stops_of(&plugin);
+        Arc::new(move || shared.stops_of(&plugin) == stops)
     }
 }
 

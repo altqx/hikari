@@ -161,6 +161,7 @@ impl PluginApi for AppPluginApi {
     }
 
     fn stopped(&self, plugin: &str, cx: &mut App) {
+        self.shared.count_stop(plugin);
         self.relay.cancel(plugin);
         clear_problems(&self.shared, plugin, &Value::Null);
         let caller = caller_id(plugin);
@@ -224,8 +225,9 @@ impl AppPluginApi {
             PluginAnswer::Later(work) => answer_later(answer, move || answer_of(work()), cx),
             PluginAnswer::Slow(caller, params) => {
                 let operation = operation.to_owned();
+                let waiting = self.shared.until_stopped(plugin);
                 cx.spawn(async move |cx| {
-                    let result = call_api(&caller, &operation, &params, cx).await;
+                    let result = call_api(&caller, &operation, &params, &waiting, cx).await;
                     cx.update(|cx| answer(&answer_of(result), cx));
                 })
                 .detach();
