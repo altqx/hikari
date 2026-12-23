@@ -35,6 +35,7 @@ use super::fonts::{
     FontCheck, FontCheckError, FontInputs, FontPlace, FontProof, FontTicks, MuxFont, check_fonts,
     is_ticked, unchecked,
 };
+use super::hashes::input_hash;
 use super::hss::chapter_count;
 use super::picks::{Choices, FilePicks, KeptIn, NotRemembered, PickedVideo};
 use super::presets::PresetList;
@@ -676,7 +677,7 @@ impl MuxWindow {
     }
 
     fn mux(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let plan = self.current_plan(cx);
+        let mut plan = self.current_plan(cx);
         let Some(tools) = self.tools.clone().filter(|_| self.can_mux(&plan, cx)) else {
             return;
         };
@@ -727,6 +728,7 @@ impl MuxWindow {
                 Some(proof) => proof.check(&tools, muxed, &cancel),
                 None => Ok(Vec::new()),
             };
+            plan.input_hash = Some(input_hash(&plan, &cancel)?);
             run_mkvmerge(
                 &tools,
                 &plan,
@@ -1443,7 +1445,7 @@ impl MuxWindow {
     }
 
     fn remember_box(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let label = match self.picks.as_ref()?.kept_in {
+        let label = match self.picks.as_ref()?.kept_in.as_ref()? {
             KeptIn::Hss(_) => tr_args(
                 cx,
                 "matroska-mux-remember-in-file",

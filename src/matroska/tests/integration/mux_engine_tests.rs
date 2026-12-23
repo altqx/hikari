@@ -514,6 +514,8 @@ fn verifier_propedit_queue_and_cli_work() {
     let mut again = plan.clone();
     again.tracks.last_mut().unwrap().source_file = recompiled.clone();
     again.output_path = tmp.path.join("moved/out.mkv");
+    let nameless = again.tracks.iter_mut().filter(|track| track.name.is_none());
+    nameless.for_each(|track| track.name = Some(String::new()));
     again.input_hash = Some(first.clone());
     assert_eq!(hash(&again), first);
     fs::write(&recompiled, b"[Script Info]\nTitle: Changed\n").unwrap();

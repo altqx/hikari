@@ -35,7 +35,8 @@ pub(super) enum PickedVideo {
 
 /// The choices kept for the file that is muxed.
 pub(super) struct FilePicks {
-    pub kept_in: KeptIn,
+    /// `None` for a saved file that isn't open.
+    pub kept_in: Option<KeptIn>,
     pub own: MuxPicks,
     /// What the series files that a `.hss` includes choose.
     pub series: MuxPicks,
@@ -72,13 +73,7 @@ impl FilePicks {
         project: Option<&OpenProject>,
         cx: &App,
     ) -> Result<Option<Self>, String> {
-        let folder = file.parent().map(Path::to_path_buf).unwrap_or_default();
         let project = project.filter(|project| file.starts_with(&project.root));
-        let confined_to = match project {
-            Some(project) if project.trusted => None,
-            Some(project) => Some(project.root.clone()),
-            None => Some(folder.clone()),
-        };
         let document = session.read(cx).document();
         let (kept_in, own, series) = if let Some(binding) = HssBinding::of(document) {
             let hss = binding.hss();
@@ -102,14 +97,40 @@ impl FilePicks {
             };
             (kept_in, own, MuxPicks::default())
         };
-        Ok(Some(Self {
+        Ok(Some(Self::new(file, project, Some(kept_in), own, series)))
+    }
+
+    /// The choices of a saved `.hss` in `project`.
+    pub(super) fn of_saved_hss(file: &Path, hss: &HssDocument, project: &OpenProject) -> Self {
+        let series = series_picks(hss, file);
+        Self::new(file, Some(project), None, picks_of(hss), series)
+    }
+
+    fn new(
+        file: &Path,
+        project: Option<&OpenProject>,
+        kept_in: Option<KeptIn>,
+        own: MuxPicks,
+        series: MuxPicks,
+    ) -> Self {
+        let folder = file.parent().map(Path::to_path_buf).unwrap_or_default();
+        let confined_to = match project {
+            Some(project) if project.trusted => None,
+            Some(project) => Some(project.root.clone()),
+            None => Some(folder.clone()),
+        };
+        Self {
             kept_in,
             own,
             series,
             confined_to,
             file: file.to_path_buf(),
             folder,
-        }))
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.own == MuxPicks::default() && self.series == MuxPicks::default()
     }
 
     pub(super) fn video(&self) -> Option<PickedVideo> {
@@ -167,8 +188,9 @@ impl FilePicks {
             return Ok(());
         }
         match &mut self.kept_in {
-            KeptIn::Hss(session) => store_in_hss(session, &now, undo_name, cx)?,
-            KeptIn::Project { root, file, table } => {
+            None => return Err(NotRemembered::FileClosed),
+            Some(KeptIn::Hss(session)) => store_in_hss(session, &now, undo_name, cx)?,
+            Some(KeptIn::Project { root, file, table }) => {
                 let new = now.over_table(table).map_err(NotRemembered::Choices)?;
                 let written = ProjectFile::open(&*root).set_mux_file(file, &new);
                 written.map_err(|why| match why {
@@ -186,7 +208,8 @@ impl FilePicks {
 impl FilePicks {
     /// Refuses when the file was saved elsewhere, or got other choices, since the window read them.
     fn refuse_changed_meanwhile(&self, cx: &App) -> Result<(), NotRemembered> {
-        let is_same = match &self.kept_in {
+        let kept_in = self.kept_in.as_ref().ok_or(NotRemembered::FileClosed)?;
+        let is_same = match kept_in {
             KeptIn::Project { root, file, table } => table_of(root, file) == *table,
             KeptIn::Hss(session) => {
                 let session = session.upgrade().ok_or(NotRemembered::FileClosed)?;

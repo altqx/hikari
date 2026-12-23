@@ -95,6 +95,17 @@ matroska-mux-fonts-substituted =
        *[other] { $count } fonts substituted
     }
 
+matroska-mux-needs-project = Open a project first
+matroska-mux-batch-looking = Looking for episodes…
+matroska-mux-batch-looking-at = Looking at { $file }…
+matroska-mux-batch-never-made = { $count } not muxed before
+matroska-mux-batch-not-queued = { $count } not queued, see the Log
+matroska-mux-episodes-not-queued = Some episodes were not queued
+matroska-mux-episodes-fonts-differ = Some episodes may look different: check their fonts in the Mux window
+matroska-mux-not-queued-no-video = No video. Mux it once in the Mux window to choose one.
+matroska-mux-not-queued-choices-left-out = Some of its mux choices can’t be used. Open it in the Mux window to see which.
+matroska-mux-not-queued-not-ours = HikariSub did not make { $file }, so it is not replaced.
+matroska-mux-not-queued-twice = A mux in the queue makes the same file.
 matroska-mux-batch-summary = { $arg1 }: { $arg2 } queued · { $arg3 } up to date, skipped
 
 matroska-mux-chapter-number = Chapter { $arg1 }

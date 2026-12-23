@@ -14,18 +14,22 @@ use hikari_matroska::mux::queue::{MuxJob, MuxJobState, MuxQueue, keep_files};
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::{MkvToolNixTools, MuxError, MuxMismatch, MuxPlan, read_source};
 use hikari_mkv_panel::{
-    MuxQueueAction, MuxQueueHandle, MuxQueuePanelRegistration, PANEL_MUX_QUEUE,
+    BatchNews, MUX_ALL_COMMAND, MUX_CHANGED_COMMAND, MuxQueueAction, MuxQueueHandle,
+    MuxQueuePanelRegistration, PANEL_MUX_QUEUE,
 };
+use hikari_panel_explorer::ProjectFileSearch;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandRegistry, HotkeyWindow, LogSeverity, MenuItem,
-    PanelRegistrationStore, SettingsChanged, SettingsHandle, command_window, log_notice,
-    register_panel_menu,
+    PanelRegistrationStore, SettingsChanged, SettingsHandle, active_project, command_window,
+    log_notice, register_panel_menu, window_project,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::batch::{Batch, Episodes, Looked, NotQueued, is_cancelled, is_hss};
 use super::fonts::{FontInputs, FontProof};
+use super::hashes::input_hash;
 use super::hss::FromHss;
 use super::presets::PresetList;
 use super::window::{MUX_WINDOW, MuxWindow, Start};
@@ -33,7 +37,7 @@ use super::{
     ASS_FILE, CountedMux, Script, chosen_folder, find_tools, fonts_in_folders, on_own_thread, text,
     window::font_service,
 };
-use crate::lifecycle::dialog_window::{self, tr, tr_args};
+use crate::lifecycle::dialog_window::{self, tr, tr_args, tr_count};
 use crate::panels;
 
 const CLEAR_FINISHED: &str = "muxQueue.clearFinished";
@@ -43,6 +47,7 @@ const MOST_AT_ONCE: i64 = 4;
 struct Runner {
     folder: PathBuf,
     running: HashMap<u64, Running>,
+    batch: Option<Arc<AtomicBool>>,
     quitting: bool,
 }
 
@@ -77,6 +82,7 @@ pub(crate) fn install(folder: PathBuf, cx: &mut App) {
     let runner = Runner {
         folder,
         running: HashMap::new(),
+        batch: None,
         quitting: false,
     };
     let loaded = MuxQueue::load(&runner.queue_file());
@@ -90,15 +96,19 @@ pub(crate) fn install(folder: PathBuf, cx: &mut App) {
         Err(why) => (MuxQueue::default(), Some(why)),
     };
     let queue = cx.new(|_| kept);
+    let batch = cx.new(|_| BatchNews::default());
     cx.set_global(MuxQueueHandle {
         queue: queue.clone(),
         act,
         log: read_log,
+        batch,
+        stop_batch,
     });
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
         panels.register(MuxQueuePanelRegistration);
     });
     register_clear_finished(cx);
+    register_batches(cx);
     cx.observe(&queue, |_, cx| {
         for window in panels::windows(cx) {
             if let Some(dock) = panels::dock(window, cx) {
@@ -120,6 +130,9 @@ pub(crate) fn install(folder: PathBuf, cx: &mut App) {
     cx.on_app_quit(|cx| {
         let runner = cx.global_mut::<Runner>();
         runner.quitting = true;
+        if let Some(batch) = &runner.batch {
+            batch.store(true, Ordering::SeqCst);
+        }
         let running = runner.running.drain().map(|(_, job)| {
             job.cancel.store(true, Ordering::SeqCst);
             job.ended
@@ -174,6 +187,187 @@ fn register_clear_finished(cx: &mut App) {
                 .into(),
         ]
     });
+}
+
+fn register_batches(cx: &mut App) {
+    let commands = [
+        (MUX_ALL_COMMAND, Episodes::All),
+        (MUX_CHANGED_COMMAND, Episodes::Changed),
+    ];
+    cx.update_global::<CommandRegistry, _>(|registry, _| {
+        for (id, episodes) in commands {
+            registry.register_handler(id, move |_, window, cx| {
+                let shell = command_window(window.as_deref(), cx);
+                look_at_episodes(episodes, shell, cx);
+                Ok(Value::Null)
+            });
+            registry.set_availability(id, |cx| {
+                if active_project(cx).is_none() {
+                    return CommandAvailability::Disabled(Some("matroska-mux-needs-project"));
+                }
+                match cx.try_global::<Runner>() {
+                    Some(runner) if runner.batch.is_none() => CommandAvailability::Enabled,
+                    _ => CommandAvailability::Disabled(None),
+                }
+            });
+        }
+    });
+}
+
+fn stop_batch(cx: &mut App) {
+    if let Some(batch) = &cx.global::<Runner>().batch {
+        batch.store(true, Ordering::SeqCst);
+    }
+}
+
+fn say(text: SharedString, running: bool, cx: &mut App) {
+    let news = cx.global::<MuxQueueHandle>().batch.clone();
+    news.update(cx, |news, cx| {
+        *news = BatchNews { text, running };
+        cx.notify();
+    });
+}
+
+enum Step {
+    LookingAt(String),
+    Looked(String, Result<Looked, NotQueued>),
+    NoTools(MuxError),
+}
+
+#[derive(Default)]
+struct Tally {
+    queued: usize,
+    up_to_date: usize,
+    never_made: usize,
+    not_queued: Vec<String>,
+    fonts_differ: Vec<String>,
+}
+
+/// Looks at every episode of the Project and queues the ones that need a mux.
+fn look_at_episodes(episodes: Episodes, shell: Option<WindowId>, cx: &mut App) {
+    let project = shell.and_then(|shell| window_project(shell, cx));
+    let (Some(project), None) = (project, &cx.global::<Runner>().batch) else {
+        return;
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    cx.global_mut::<Runner>().batch = Some(Arc::clone(&cancel));
+    let presets = PresetList::for_window(shell, cx);
+    let preset = presets.first().and_then(|id| presets.allowed(&id));
+    let preset = preset.unwrap_or_default();
+    let search = shell.and_then(|shell| ProjectFileSearch::new(shell, cx));
+    let tools_folder = chosen_folder(cx);
+    let fonts = font_service(cx).map(|service| (service, fonts_in_folders(cx)));
+    let (sender, mut steps) = mpsc::unbounded();
+    let stop = Arc::clone(&cancel);
+    std::thread::spawn(move || {
+        let tools = match find_tools(tools_folder.as_deref()) {
+            Ok(tools) => tools,
+            Err(why) => {
+                let _ = sender.unbounded_send(Step::NoTools(why));
+                return;
+            }
+        };
+        let batch = Batch {
+            episodes,
+            project,
+            preset,
+            tools,
+            fonts,
+        };
+        let files = search.map(ProjectFileSearch::run).unwrap_or_default();
+        for file in files
+            .into_iter()
+            .map(|file| file.path)
+            .filter(|file| is_hss(file))
+        {
+            if is_cancelled(&stop) {
+                return;
+            }
+            let name = file.file_name().unwrap_or_default();
+            let name = name.to_string_lossy().into_owned();
+            let _ = sender.unbounded_send(Step::LookingAt(name.clone()));
+            let looked = batch.look_at(&file, &stop);
+            let _ = sender.unbounded_send(Step::Looked(name, looked));
+        }
+    });
+    say(tr(cx, "matroska-mux-batch-looking"), true, cx);
+    cx.spawn(async move |cx| {
+        let mut tally = Tally::default();
+        while let Some(step) = steps.next().await {
+            let job = cx.update(|cx| take_step(step, &mut tally, cx));
+            if let Some((name, job)) = job {
+                let added = cx.update(|cx| add(*job, cx)).await;
+                if let Ok(Err(why)) = added {
+                    let why = cx.update(|cx| text::error(&why, cx));
+                    tally.not_queued.push(format!("{name}: {why}"));
+                } else {
+                    tally.queued += 1;
+                }
+            }
+        }
+        cx.update(|cx| {
+            cx.global_mut::<Runner>().batch = None;
+            end_batch(episodes, &tally, cx);
+        });
+    })
+    .detach();
+}
+
+fn take_step(step: Step, tally: &mut Tally, cx: &mut App) -> Option<(String, Box<NewJob>)> {
+    match step {
+        Step::LookingAt(file) => {
+            let text = tr_args(cx, "matroska-mux-batch-looking-at", &[("file", file)]);
+            say(text, true, cx);
+        }
+        Step::NoTools(why) => tally.not_queued.push(text::error(&why, cx).to_string()),
+        Step::Looked(name, Ok(Looked::ToMux { job, fonts_differ })) => {
+            if fonts_differ {
+                tally.fonts_differ.push(name.clone());
+            }
+            if !will_write(&job.plan.output_path, cx) {
+                return Some((name, job));
+            }
+            let why = tr(cx, "matroska-mux-not-queued-twice");
+            tally.not_queued.push(format!("{name}: {why}"));
+        }
+        Step::Looked(_, Ok(Looked::UpToDate)) => tally.up_to_date += 1,
+        Step::Looked(_, Ok(Looked::NeverMade)) => tally.never_made += 1,
+        Step::Looked(_, Ok(Looked::NoRecipe) | Err(NotQueued::Mux(MuxError::Cancelled))) => {}
+        Step::Looked(name, Err(why)) => {
+            let why = text::not_queued(&why, &name, cx);
+            tally.not_queued.push(format!("{name}: {why}"));
+        }
+    }
+    None
+}
+
+fn end_batch(episodes: Episodes, tally: &Tally, cx: &mut App) {
+    let command = match episodes {
+        Episodes::All => "hotkeys-mux-all-episodes",
+        Episodes::Changed => "hotkeys-mux-changed-episodes",
+    };
+    let args = [
+        ("arg1", tr(cx, command).to_string()),
+        ("arg2", tally.queued.to_string()),
+        ("arg3", tally.up_to_date.to_string()),
+    ];
+    let mut parts = vec![tr_args(cx, "matroska-mux-batch-summary", &args)];
+    let counts = [
+        ("matroska-mux-batch-never-made", tally.never_made),
+        ("matroska-mux-batch-not-queued", tally.not_queued.len()),
+    ];
+    for (id, count) in counts.into_iter().filter(|(_, count)| *count > 0) {
+        parts.push(tr_count(cx, id, count as i64, &[]));
+    }
+    say(parts.join(" · ").into(), false, cx);
+    let lists = [
+        ("matroska-mux-episodes-not-queued", &tally.not_queued),
+        ("matroska-mux-episodes-fonts-differ", &tally.fonts_differ),
+    ];
+    for (id, files) in lists.into_iter().filter(|(_, files)| !files.is_empty()) {
+        let title = tr(cx, id);
+        log_notice(cx, LogSeverity::Warning, title, files.join("\n"));
+    }
 }
 
 fn queue(cx: &App) -> Option<&Entity<MuxQueue>> {
@@ -291,7 +485,7 @@ fn start(id: u64, cx: &mut App) {
         job.state = MuxJobState::Running;
         Some((job.plan.clone(), job.may_replace))
     });
-    let Some((plan, may_replace)) = started.flatten() else {
+    let Some((mut plan, may_replace)) = started.flatten() else {
         return;
     };
     let cancel = Arc::new(AtomicBool::new(false));
@@ -317,6 +511,9 @@ fn start(id: u64, cx: &mut App) {
             }
         };
         let tools = find_tools(tools_folder.as_deref())?;
+        if plan.input_hash.is_none() {
+            plan.input_hash = Some(input_hash(&plan, &cancel)?);
+        }
         let prove = |muxed: &Path| match fonts {
             Some((service, in_folders)) => {
                 prove_fonts(&tools, &service, in_folders, &plan, &folder, muxed, &cancel)

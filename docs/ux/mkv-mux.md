@@ -177,7 +177,8 @@ Q925, Q928, Q938:
 - **Saved across restarts** in the User folder. A job that was running starts again as Pending.
 - **Header:** **Mux all** and **Mux changed**, the Mux all episodes and Mux changed episodes commands (Q928), then ⋯ with **Clear finished**, which removes every job that ended. A line under it says what the last run queued: "Mux changed episodes: 3 queued · 9 up to date, skipped".
   - **Mux all episodes** queues every `.hss` in the Project that has a recipe, its own or included. It skips outputs that are up to date.
-  - **Mux changed episodes** queues only the ones whose inputs changed since their output was made.
+  - **Mux changed episodes** queues only the ones whose inputs changed since their output was made. An episode without an output isn't queued.
+  - Both read the saved files. A file in the output's place that HikariSub didn't mux is never replaced. An episode without a video, or whose picked tracks are gone, isn't queued; the Log says why.
   - **Up to date** means the output exists and holds the same input hash. That hash is the SHA-256 of the resolved recipe and the content of every input: video, subtitles, fonts, chapter files. HikariSub writes it into the output's global tags as `HIKARISUB_MUX_INPUT`. Video hashes are cached in the user cache folder by path, size and modified time.
 
 ## Running a mux

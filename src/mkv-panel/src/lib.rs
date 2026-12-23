@@ -10,5 +10,6 @@ pub use chapters_view::{
     PANEL_CHAPTERS, SeekVideo, chapter_time, chapters_not_changed,
 };
 pub use queue_view::{
-    MuxQueueAction, MuxQueueHandle, MuxQueuePanelRegistration, MuxQueuePanelView, PANEL_MUX_QUEUE,
+    BatchNews, MUX_ALL_COMMAND, MUX_CHANGED_COMMAND, MuxQueueAction, MuxQueueHandle,
+    MuxQueuePanelRegistration, MuxQueuePanelView, PANEL_MUX_QUEUE,
 };

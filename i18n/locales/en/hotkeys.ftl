@@ -956,6 +956,8 @@ hotkeys-mux-to-mkv = Mux to MKV…
 hotkeys-chapters = Chapters
 hotkeys-convert-to-hss = Convert to .hss…
 hotkeys-mux-queue = Mux queue
+hotkeys-mux-all-episodes = Mux all episodes
+hotkeys-mux-changed-episodes = Mux changed episodes
 
 hotkeys-apply-the-audio-selection-and = Apply the audio selection and end the previous line there
 

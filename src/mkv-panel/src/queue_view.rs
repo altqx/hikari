@@ -12,12 +12,16 @@ use hikari_shell::controls::{
     Button, ProgressBar, ScrollBar, scroll_area, theme_icon, tinted_icon,
 };
 use hikari_shell::{
-    EmptyStateView, I18nEntity, LocaleChanged, LocaleDirectionExt as _, PanelDescriptor,
-    PanelRegistration, active_theme, colour_to_rgba, panel_padding_px,
+    CommandAvailability, CommandRegistry, EmptyStateView, I18nEntity, LocaleChanged,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
+    panel_padding_px,
 };
 use hikari_theme::{Colour, Roles, ThemeMetrics, TypeRole, UiFontStyled};
+use serde_json::Value;
 
 pub const PANEL_MUX_QUEUE: &str = "MuxQueue";
+pub const MUX_ALL_COMMAND: &str = "GLOBAL_MUX_ALL";
+pub const MUX_CHANGED_COMMAND: &str = "GLOBAL_MUX_CHANGED";
 
 const LONGEST_LOG: f32 = 240.0;
 const MOST_LOG_LINES: usize = 500;
@@ -30,12 +34,21 @@ pub enum MuxQueueAction {
     ShowInFolder,
 }
 
+/// How the last Mux all or Mux changed went, or how far it is.
+#[derive(Default)]
+pub struct BatchNews {
+    pub text: SharedString,
+    pub running: bool,
+}
+
 /// The app's Mux queue, which the panels of all windows show.
 pub struct MuxQueueHandle {
     pub queue: Entity<MuxQueue>,
     pub act: fn(MuxQueueAction, u64, &mut App),
     /// What mkvmerge and the check said in a job that ended.
     pub log: fn(u64, &App) -> String,
+    pub batch: Entity<BatchNews>,
+    pub stop_batch: fn(&mut App),
 }
 
 impl Global for MuxQueueHandle {}
@@ -48,12 +61,13 @@ struct ShownLog {
 /// The Mux queue panel (panel 22).
 pub struct MuxQueuePanelView {
     queue: Entity<MuxQueue>,
+    batch: Entity<BatchNews>,
     i18n: Entity<I18nEntity>,
     log: Option<ShownLog>,
     focus_handle: FocusHandle,
     scroll: ScrollHandle,
     log_scroll: ScrollHandle,
-    _subs: [Subscription; 2],
+    _subs: [Subscription; 3],
 }
 
 impl EventEmitter<PanelEvent> for MuxQueuePanelView {}
@@ -105,7 +119,12 @@ fn name_of(path: &Path) -> String {
 }
 
 impl MuxQueuePanelView {
-    fn new(queue: Entity<MuxQueue>, i18n: Entity<I18nEntity>, cx: &mut Context<Self>) -> Self {
+    fn new(
+        queue: Entity<MuxQueue>,
+        batch: Entity<BatchNews>,
+        i18n: Entity<I18nEntity>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let subs = [
             cx.observe(&queue, |this, queue, cx| {
                 let is_there = |log: &ShownLog| {
@@ -115,10 +134,12 @@ impl MuxQueuePanelView {
                 this.log = this.log.take().filter(is_there);
                 cx.notify();
             }),
+            cx.observe(&batch, |_, _, cx| cx.notify()),
             cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()),
         ];
         Self {
             queue,
+            batch,
             i18n,
             log: None,
             focus_handle: cx.focus_handle(),
@@ -176,6 +197,61 @@ impl MuxQueuePanelView {
             .on_click(move |_: &ClickEvent, _, cx| {
                 let _ = panel.update(cx, |this, cx| this.toggle_log(job, cx));
             })
+    }
+
+    fn header(&self, cx: &App) -> impl IntoElement {
+        let dir = self.i18n.read(cx).direction();
+        let gap = px(ThemeMetrics::SPACING[1]);
+        let batch = self.batch.read(cx);
+        let command = |id: &'static str, label: &str, icon: &'static str| {
+            let availability = cx
+                .try_global::<CommandRegistry>()
+                .map(|registry| registry.availability(id, cx));
+            let why_not = match availability {
+                Some(CommandAvailability::Disabled(why)) => why.map(|why| self.t(why, cx)),
+                _ => None,
+            };
+            let enabled = matches!(availability, Some(CommandAvailability::Enabled));
+            Button::new(id, self.t(label, cx))
+                .icon(icon)
+                .disabled(!enabled)
+                .when_some(why_not, |button, why| button.tooltip(why))
+                .on_click(move |_: &ClickEvent, window, cx| {
+                    let _ = CommandRegistry::dispatch_global(id, &Value::Null, Some(window), cx);
+                })
+        };
+        let row = || div().flex().flex_row_for(dir).items_center().gap(gap);
+        let stop = batch.running.then(|| {
+            Button::new("mux-batch-stop", self.t("matroska-cancel", cx))
+                .flat()
+                .on_click(|_: &ClickEvent, _, cx| {
+                    let stop = cx.try_global::<MuxQueueHandle>();
+                    if let Some(stop) = stop.map(|handle| handle.stop_batch) {
+                        stop(cx);
+                    }
+                })
+        });
+        let muted = colour_to_rgba(active_theme(cx).roles.muted());
+        let news = (!batch.text.is_empty()).then(|| {
+            let text = div().flex_1().min_w_0().text_color(muted);
+            row().child(text.child(batch.text.clone())).children(stop)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(gap)
+            .pb(gap)
+            .child(
+                row()
+                    .flex_wrap()
+                    .child(command(MUX_ALL_COMMAND, "matroska-mux-all", "mux-all"))
+                    .child(command(
+                        MUX_CHANGED_COMMAND,
+                        "matroska-mux-changed",
+                        "mux-changed",
+                    )),
+            )
+            .children(news)
     }
 
     fn row(&self, job: &MuxJob, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -331,6 +407,7 @@ impl Render for MuxQueuePanelView {
             .text_color(colour_to_rgba(roles.text()))
             .flex()
             .flex_col()
+            .child(self.header(cx))
             .child(body)
     }
 }
@@ -353,9 +430,10 @@ impl PanelRegistration for MuxQueuePanelRegistration {
         cx: &mut App,
     ) -> DockPanelEntry {
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
-        let queue = cx.global::<MuxQueueHandle>().queue.clone();
+        let handle = cx.global::<MuxQueueHandle>();
+        let (queue, batch) = (handle.queue.clone(), handle.batch.clone());
         let i18n = i18n.clone();
-        let entity = cx.new(|cx| MuxQueuePanelView::new(queue, i18n, cx));
+        let entity = cx.new(|cx| MuxQueuePanelView::new(queue, batch, i18n, cx));
         DockPanelEntry::new(meta, entity)
     }
 }

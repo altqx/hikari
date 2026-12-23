@@ -28,7 +28,9 @@ use serde_json::{Value, json};
 use crate::video_wiring::live_video;
 use crate::window_media::for_window;
 
+mod batch;
 mod fonts;
+mod hashes;
 mod hss;
 mod picks;
 mod presets;

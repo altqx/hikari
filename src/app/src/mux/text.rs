@@ -6,6 +6,7 @@ use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::runner::MuxRunOutcome;
 use hikari_matroska::mux::{MuxError, MuxMismatch, TrackFlag, TrackMismatch, TrackType};
 
+use super::batch::NotQueued;
 use super::fonts::FontCheckError;
 use super::hss::NotCompiled;
 use crate::lifecycle::dialog_window::{tr, tr_args};
@@ -162,6 +163,27 @@ fn flag(flag: TrackFlag) -> &'static str {
         TrackFlag::TextDescriptions => "matroska-mux-flag-text-descriptions",
         TrackFlag::Original => "matroska-mux-flag-original",
         TrackFlag::Commentary => "matroska-mux-flag-commentary",
+    }
+}
+
+/// Why an episode called `name` was not queued.
+pub(super) fn not_queued(why: &NotQueued, name: &str, cx: &App) -> SharedString {
+    match why {
+        NotQueued::NoVideo => tr(cx, "matroska-mux-not-queued-no-video"),
+        NotQueued::TracksGone(tracks) => tr_args(
+            cx,
+            "matroska-mux-error-picked-tracks-gone",
+            &[("tracks", tracks.join(", "))],
+        ),
+        NotQueued::ChoicesLeftOut => tr(cx, "matroska-mux-not-queued-choices-left-out"),
+        NotQueued::NotOurs(output) => tr_args(
+            cx,
+            "matroska-mux-not-queued-not-ours",
+            &[("file", self::name(output))],
+        ),
+        NotQueued::NotCompiled(why) => not_compiled(why, name, cx),
+        NotQueued::Mux(why) => error(why, cx),
+        NotQueued::Fonts(why) => font_error(why, cx),
     }
 }
 
