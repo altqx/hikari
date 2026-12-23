@@ -29,12 +29,17 @@ struct ShownLinesKey {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct MinimapCacheKey {
+struct MinimapLinesKey {
     lines: ShownLinesKey,
-    selection_gen: u64,
-    frame_gen: u64,
     external_gen: u64,
     bucket_count: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MinimapCacheKey {
+    lines: MinimapLinesKey,
+    selection_gen: u64,
+    frame_gen: u64,
 }
 
 /// Cached bucket projection for the Grid minimap scrollbar (#1667).
@@ -45,6 +50,7 @@ pub struct MinimapState {
     pub mode: ScrollbarMode,
     key: Option<MinimapCacheKey>,
     overlaps: Vec<bool>,
+    without_current: MinimapProjection,
     projection: MinimapProjection,
     external_gen: u64,
     external: MinimapExternalMarks,
@@ -134,22 +140,29 @@ impl MinimapState {
             filter_gen: filter.refilter_count(),
         };
         let key = MinimapCacheKey {
-            lines,
+            lines: MinimapLinesKey {
+                lines,
+                external_gen: self.external_gen,
+                bucket_count,
+            },
             selection_gen: model.selection_generation(),
             frame_gen,
-            external_gen: self.external_gen,
-            bucket_count,
         };
         if self.key == Some(key) {
             return false;
         }
-        if self.key.map(|key| key.lines) != Some(lines) {
+        if self.key.map(|key| key.lines.lines) != Some(lines) {
             self.overlaps = overlapping_rows(model, filter);
         }
-        self.projection =
-            MinimapProjection::build(model, filter, bucket_count, &self.external, &self.overlaps);
+        if self.key.map(|key| key.lines) != Some(key.lines) {
+            let (external, overlaps) = (&self.external, &self.overlaps);
+            self.without_current =
+                MinimapProjection::build(model, filter, bucket_count, external, overlaps);
+            self.rebuild_count += 1;
+        }
+        self.projection.clone_from(&self.without_current);
+        self.projection.mark_current(model, filter);
         self.key = Some(key);
-        self.rebuild_count += 1;
         true
     }
 
@@ -266,11 +279,11 @@ mod tests {
     use std::collections::HashMap;
 
     use hikari_ass::load_ass;
-    use hikari_document::{DocumentSession, DraftChange, SubtitleDocument};
+    use hikari_document::{DocumentSession, DraftChange, Selection, SubtitleDocument};
     use hikari_grid_core::{LineFilterModel, LineTableModel};
     use hikari_subtitle::DocumentTime;
 
-    use super::MinimapState;
+    use super::{MinimapBucket, MinimapState};
 
     #[test]
     fn draft_text_keystroke_does_not_rebuild_minimap_projection() {
@@ -350,5 +363,19 @@ mod tests {
             assert_eq!(minimap.ensure_synced(&model, &filter, 0, 200.0), rebuilds);
         }
         assert!(minimap.projection().buckets.iter().any(|b| b.has_qc_note));
+
+        let passes = minimap.rebuild_count();
+        let first = session.document().lines().next().unwrap().id;
+        let active = [first, second].map(|line| {
+            model.set_selection(Selection::single(line), None);
+            minimap.ensure_synced(&model, &filter, 0, 200.0);
+            let buckets = &minimap.projection().buckets;
+            let at = |has: fn(&MinimapBucket) -> bool| buckets.iter().position(has);
+            assert_eq!(at(|b| b.has_active), at(|b| b.has_selected));
+            assert_eq!(buckets.iter().filter(|b| b.has_active).count(), 1);
+            at(|b| b.has_active).unwrap()
+        });
+        assert!(active[0] < active[1]);
+        assert_eq!(minimap.rebuild_count(), passes, "a step reads no Lines");
     }
 }
