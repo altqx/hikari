@@ -40,3 +40,21 @@ hss-lost-more = { $count ->
 }
 
 hss-locked-lines = An included file or a karaoke block holds these lines, so they stay as they are:
+
+hss-saved = Saved { $file }
+
+hss-players-cant-open-hss = Players can’t open .hss files.
+
+hss-export-as = Export as…
+
+hss-always-write-an-ass = Always write an .ass too
+
+hss-saved-without-ass = Saved { $file }, but not { $ass }
+
+hss-ass-is-another-file = { $ass } wasn’t made from a .hss file, so it stays as it is. Rename or move it to have an .ass written here.
+
+hss-ass-not-written = { $ass } couldn’t be written. If there was one before, it is unchanged.
+
+hss-ass-has-generated-lines = It has templates, graphs or effects that HikariSub can’t turn into lines yet.
+
+hss-ass-not-made = The file has a problem in line { $line } of { $file }.

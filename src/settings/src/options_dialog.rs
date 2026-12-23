@@ -298,6 +298,8 @@ const BINDINGS: &[OptionsBinding] = &[
     OptionsBinding::number("grid.maxLines", Grid, 1, 20),
     OptionsBinding::simple("problems.reading", Check, Grid),
     OptionsBinding::number("autosave.savedCopies", General, 0, 100),
+    OptionsBinding::choice("documents.newFormat", General, 2),
+    OptionsBinding::simple("documents.alsoWriteAss", Check, General),
     OptionsBinding::choice("grid.tagsMode", Grid, 3),
     OptionsBinding::simple("grid.markCurrentFrame", Check, Grid),
     OptionsBinding::number("video.vectorClipSmoothing", Video, 0, 100),

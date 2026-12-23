@@ -498,6 +498,18 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: Some("options-number-of-tab-name-characters"),
     },
     CatalogueRow {
+        setting: "documents.newFormat",
+        section: "general.saving",
+        label_ftl: "options-new-documents-save-as",
+        description_ftl: Some("options-opened-file-keeps-its-format"),
+    },
+    CatalogueRow {
+        setting: "documents.alsoWriteAss",
+        section: "general.saving",
+        label_ftl: "options-also-write-an-ass-file",
+        description_ftl: Some("options-ass-is-written-beside-the-hss"),
+    },
+    CatalogueRow {
         setting: "autosave.maxFiles",
         section: "general.saving",
         label_ftl: "options-autosave-files-kept",
