@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{App, BorrowAppContext as _, Global, SharedString};
+use gpui::{App, BorrowAppContext as _, Global};
 use hikari_document::{Command, DocumentId, SaveTarget, SubtitleDocument, atomic_write};
 use hikari_hss::{HssDiagnostic, HssSeverity, IncludeError, IncludeSpec, ReadOnlyReason};
 use hikari_hss_session::{
@@ -19,25 +19,22 @@ use hikari_shell::{
     ToastHandle, ToastLevel, WorkspaceHandle, inline_bar_order, post_notice,
     register_inline_bar_source,
 };
+use hikari_tools_ui::{SHOW_PROBLEMS_COMMAND_ID, file_text};
 use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
 
 use super::dialog_window::{tr, tr_args, tr_count};
 use super::hss_finished;
 use super::hss_lua_bar::lua_bar;
-use super::hss_problem_text::{diagnostic_text, file_text};
-use super::message_box::{DefaultButton, Message, Severity, ask};
 use super::saving::pick_save_path;
 use crate::background_save::is_writing;
 use crate::document_commands::{document_to_save, window_of};
 
 const CHECK_FOR_UPDATES: &str = "GLOBAL_CHECK_FOR_UPDATES";
-pub(crate) const SHOW_PROBLEMS: &str = "app.hss.show_problems";
 const SAVE_COPY: &str = "app.hss.save_copy";
 const FIND_INCLUDE: &str = "app.hss.find_include";
 const REMOVE_INCLUDE: &str = "app.hss.remove_include";
 const CLOSE_INCLUDE: &str = "app.hss.close_include_bar";
-const LISTED_PROBLEMS: usize = 10;
 
 /// The included files whose bar the user closed, by the path in the file.
 #[derive(Default)]
@@ -104,7 +101,12 @@ fn read_only_bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
         let count = i64::try_from(errors(hss).len().max(1)).unwrap_or(i64::MAX);
         let text = tr_count(cx, "hss-bar-errors", count, &[file]);
         let label = "hss-bar-show-problems";
-        (InlineBarSeverity::Error, text, label, SHOW_PROBLEMS)
+        (
+            InlineBarSeverity::Error,
+            text,
+            label,
+            SHOW_PROBLEMS_COMMAND_ID,
+        )
     };
     let can_run = |command| {
         let commands = cx.global::<CommandRegistry>();
@@ -310,46 +312,6 @@ fn tell_not_changed(id: DocumentId, why: &NotChanged, cx: &mut App) {
     post_notice(cx, notice);
 }
 
-fn problem_rows(hss: &HssBinding, cx: &App) -> Vec<SharedString> {
-    let errors = errors(hss);
-    let mut rows: Vec<SharedString> = errors
-        .iter()
-        .take(LISTED_PROBLEMS)
-        .map(|error| {
-            let args = [
-                ("row", error.pos.line.max(1).to_string()),
-                ("column", error.pos.column.max(1).to_string()),
-                ("text", diagnostic_text(&error.kind, cx).to_string()),
-            ];
-            tr_args(cx, "hss-problem-row", &args)
-        })
-        .collect();
-    let more = errors.len().saturating_sub(LISTED_PROBLEMS);
-    if more > 0 {
-        let more = i64::try_from(more).unwrap_or(i64::MAX);
-        rows.push(tr_count(cx, "hss-lost-more", more, &[]));
-    }
-    rows
-}
-
-fn show_problems(id: DocumentId, cx: &mut App) {
-    let Some((bar, hss)) = read_only_bar(id, cx).zip(binding(id, cx)) else {
-        return;
-    };
-    let message = Message {
-        id: "hssProblems",
-        severity: Severity::Error,
-        title: title_of(id, cx).into(),
-        text: bar.text.into(),
-        detail: problem_rows(hss, cx),
-        accept: tr(cx, "documents-ok"),
-        reject: None,
-        default: DefaultButton::Accept,
-        destructive: false,
-    };
-    ask(message, Box::new(|_, _| {}), cx);
-}
-
 /// Writes the file as it was read to a place the user chooses. The tab stays as it is.
 pub(super) fn save_copy(id: DocumentId, done: SaveAnswer, cx: &mut App) {
     let picked = move |copy: Option<PathBuf>, cx: &mut App| match copy {
@@ -420,11 +382,6 @@ fn include_in(args: &Value) -> Result<String, CommandError> {
 pub(super) fn register(cx: &mut App) {
     super::hss_lua_bar::register(cx);
     cx.update_global::<CommandRegistry, _>(|reg, _| {
-        reg.register_handler(SHOW_PROBLEMS, |_, window, cx| {
-            let id = document_to_save(window.as_deref(), cx)?;
-            show_problems(id, cx);
-            Ok(Value::Null)
-        });
         reg.register_handler(SAVE_COPY, |_, window, cx| {
             let id = document_to_save(window.as_deref(), cx)?;
             save_copy(id, Box::new(|_, _| {}), cx);
@@ -518,8 +475,7 @@ mod tests {
             let id = open("ep04.hss", &conflict, cx);
             let (text, commands) = shown(id, cx).unwrap();
             assert!(text.contains("ep04.hss has"), "{text}");
-            assert_eq!(commands, [SHOW_PROBLEMS, SAVE_COPY]);
-            assert!(!problem_rows(binding(id, cx).unwrap(), cx).is_empty());
+            assert_eq!(commands, [SHOW_PROBLEMS_COMMAND_ID, SAVE_COPY]);
             assert_eq!(edit(id, &desk, cx), Err(CommandRefusal::ReadOnly));
             assert!(!desk.is_dirty(id, cx));
 

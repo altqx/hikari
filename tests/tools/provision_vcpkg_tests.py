@@ -166,6 +166,7 @@ class ProvisionVcpkgTests(unittest.TestCase):
                 "libass.a",
                 "libva.a",
                 "libluajit-5.1.a",
+                "libhikari-cmath.a",
                 "libhunspell-1.7.a",
                 "libClipper2.a",
                 "libmecab.a",

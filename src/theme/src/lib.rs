@@ -2,6 +2,7 @@
 
 pub mod assets;
 pub mod colour;
+pub mod colour_themes;
 pub mod gpui_adapter;
 pub mod icons;
 pub mod manager;
@@ -12,6 +13,9 @@ pub mod ui_font;
 
 pub use assets::{HikariAssets, IconManifest, IconMetadata, bundled_icon_svg};
 pub use colour::Colour;
+pub use colour_themes::{
+    ColourTheme, PluginColourThemes, ThemeName, colour_themes, effective_colour_theme,
+};
 pub use gpui_adapter::{
     ActiveHikariTheme, HikariTheme, apply_to_gpui, init, to_gpui_component_colors,
     to_gpui_component_mode, to_semantic_tokens,

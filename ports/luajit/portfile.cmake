@@ -8,6 +8,8 @@ vcpkg_from_github(
         msvcbuild.patch
         003-do-not-set-macosx-deployment-target.patch
         hikari-xload-fusion-across-calls.patch
+        hikari-exact-maths.patch
+        hikari-table-order.patch
 )
 
 vcpkg_cmake_get_vars(cmake_vars_file)
@@ -37,6 +39,8 @@ if(VCPKG_DETECTED_MSVC)
     # same on every other platform (L6-lua52-linux).
     vcpkg_replace_string("${SOURCE_PATH}/src/msvcbuild.bat" "/D_CRT_SECURE_NO_DEPRECATE"
         "/D_CRT_SECURE_NO_DEPRECATE /DLUAJIT_ENABLE_LUA52COMPAT /DLUAJIT_DISABLE_BUFFER")
+    vcpkg_replace_string("${SOURCE_PATH}/src/msvcbuild.bat" "luajit.obj %LJLIBNAME%"
+        "luajit.obj %LJLIBNAME% \"${CURRENT_INSTALLED_DIR}/lib/hikari-cmath.lib\"")
 
     vcpkg_install_nmake(SOURCE_PATH "${SOURCE_PATH}"
         PROJECT_NAME "${CMAKE_CURRENT_LIST_DIR}/Makefile.nmake"

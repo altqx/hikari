@@ -17,7 +17,7 @@ import notices  # noqa: E402
 
 REQUIRED_BINARIES = ("hikarisub", "hikari-media-helper", "hikari-plugin-host", "hikari-lua-helper")
 REQUIRED_VCPKG_LICENSES = (
-    *("hikari-ffms2", "ffmpeg", "zlib", "luajit", "pcre2", "clipper2", "curl", "openssl", "libva", "ffnvcodec"),
+    *("hikari-ffms2", "ffmpeg", "zlib", "luajit", "hikari-cmath", "pcre2", "clipper2", "curl", "openssl", "libva", "ffnvcodec"),
     *("hunspell", "libass", "freetype", "fribidi", "harfbuzz", "libpng", "bzip2", "brotli", "fontconfig", "expat"),
 )
 OPTIONAL_VCPKG_LICENSES = ("dav1d",)

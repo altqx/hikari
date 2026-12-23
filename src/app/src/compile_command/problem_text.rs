@@ -1,9 +1,9 @@
 use gpui::{App, SharedString};
 use hikari_hss::{HssDiagnosticKind, ReadOnlyReason};
 use hikari_hss_compile::ProblemKind;
+use hikari_tools_ui::{diagnostic_text, file_text, generator_text};
 
 use crate::lifecycle::dialog_window::{tr, tr_args};
-use crate::lifecycle::hss_problem_text::{diagnostic_text, file_text, generator_text};
 
 /// Whether the result lacks something that the target could have held.
 pub(super) fn is_warning(kind: &ProblemKind) -> bool {
