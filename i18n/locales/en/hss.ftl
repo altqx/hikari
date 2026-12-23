@@ -168,6 +168,8 @@ hss-copy-over-open = This file is open in a tab, so it wasn’t replaced. Choose
 
 hss-copy-not-written = The copy couldn’t be written. If there was a file with this name before, it is unchanged.
 
+hss-problem-include-cycle = Included files include each other.
+
 hss-problem-not-utf8 = This file isn’t UTF-8 text.
 
 hss-problem-too-large = This is larger than a .hss file can be.
@@ -234,6 +236,38 @@ hss-problem-script-path = An ASS file can’t name { $file }, so the script was 
 
 hss-problem-script-found = The script { $file } was found beside the file.
 
+hss-bar-no-include = { $file } can’t be found, so its lines and styles are missing here.
+
+hss-bar-include-unused = { $file } can’t be used, so its lines and styles are missing here. { $why }
+
+hss-bar-find-file = Find file…
+
+hss-bar-remove-include = Remove from this file
+
+hss-include-not-changed = Nothing was changed. { $why }
+
+hss-include-must-be-inside = Included files must be in the project folder.
+
+hss-include-stale = The document changed meanwhile. Try again.
+
+hss-step-find-include = Find an included file
+
+hss-step-remove-include = Remove an included file
+
+hss-problem-unreadable = This file can’t be read.
+
+hss-problem-no-file = There is no file { $file }.
+
+hss-problem-full-path = { $file } is a full path. A .hss names its files from its own folder.
+
+hss-problem-outside = { $file } is outside the project folder, so it isn’t read.
+
+hss-problem-not-a-file = { $file } isn’t a file.
+
+hss-problem-includes-too-large = The included files are too many or too large.
+
+hss-problem-id-in-two-files = { $first } and { $second } both have the id { $id }.
+
 hss-problem-row-and-column = Row { $row }, column { $column }
 
 hss-problem-in-line = in line { $line }
@@ -242,21 +276,7 @@ hss-problem-before-line = before line { $line }
 
 hss-problem-after-line = after line { $line }
 
-hss-problem-includes-not-read = The included files can’t be read before this file is saved.
-
-hss-problem-include-cycle = These files include each other: { $files }
-
-hss-problem-include-same-id = { $first } and { $second } both use the id { $id }.
-
-hss-problem-include-unreadable = An included file can’t be read.
-
-hss-problem-includes-too-large = The included files are too many or too large.
-
 hss-problem-include-has-error = { $file } has an error in row { $row }, column { $column }.
-
-hss-problem-file-not-found = { $file } can’t be found.
-
-hss-problem-file-outside-project = { $file } is outside the project folder.
 
 hss-problem-file-unreadable = { $file } can’t be read.
 

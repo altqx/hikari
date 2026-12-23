@@ -135,7 +135,7 @@ fn problems_of(binding: &HssBinding) -> Vec<FileProblem> {
         cause: FileProblemCause::Source(found.kind.clone()),
         place: place_of(&binding.hss.source, found.pos, wrong_text(&found.kind)),
     });
-    let includes = binding.include_problem().cloned();
+    let includes = binding.include_problems().iter().cloned();
     let includes = includes.map(|problem| whole_file(FileProblemCause::Include(problem)));
     let missing = binding.missing_files().iter().cloned();
     let missing = missing.map(|file| whole_file(FileProblemCause::MissingFile(file)));

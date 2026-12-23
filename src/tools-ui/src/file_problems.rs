@@ -5,17 +5,17 @@ use std::process::{Command, Stdio};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Styled as _, StyledText, div, px,
+    SharedString, Styled as _, StyledText, div, px,
 };
 use hikari_document::SubtitleDocument;
 use hikari_hss::{HssDiagnosticKind, HssSeverity, IncludeError};
-use hikari_hss_session::{
-    FilePlace, FileProblem, FileProblemCause, FileProblems, IncludeProblem, NearestLine,
-};
+use hikari_hss_session::{FilePlace, FileProblem, FileProblemCause, FileProblems, NearestLine};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_shell::controls::{ControlColours, RADIUS, rgba};
 use hikari_theme::{TypeRole, UiFont};
 use hikari_tools::problems::ProblemSeverity;
+
+use crate::with_app_i18n;
 
 pub(crate) const FILE_SOURCE: &str = "hss-file";
 const ROWS_AROUND: usize = 2;
@@ -43,11 +43,8 @@ fn said(i18n: &I18n, id: &str, args: Args<'_>) -> String {
 pub(crate) fn sentence(problem: &FileProblem, i18n: &I18n) -> String {
     let (id, args) = match &problem.cause {
         FileProblemCause::Source(kind) => source_sentence(kind),
-        FileProblemCause::Include(IncludeProblem::NoResolver) => {
-            ("hss-problem-includes-not-read", vec![])
-        }
-        FileProblemCause::Include(IncludeProblem::Failed(error)) => named_file_sentence("", error),
-        FileProblemCause::MissingFile(file) => named_file_sentence(&file.path, &file.error),
+        FileProblemCause::Include(file) => file_sentence(&file.path, &file.error),
+        FileProblemCause::MissingFile(file) => file_sentence(&file.path, &file.error),
     };
     said(i18n, id, args)
 }
@@ -118,7 +115,7 @@ fn source_sentence(kind: &HssDiagnosticKind) -> (&'static str, Args<'_>) {
         Kind::UnknownField { key: name }
         | Kind::UnknownFlag { flag: name }
         | Kind::UnknownBlockKind { kind: name } => ("hss-problem-unknown", one("name", name)),
-        Kind::IncludeCycle { chain } => cycle_sentence(chain),
+        Kind::IncludeCycle { .. } => ("hss-problem-include-cycle", vec![]),
         Kind::IncludePlayResMismatch { .. } => ("hss-problem-playres", vec![]),
         Kind::IncludeChaptersDropped { .. } => ("hss-problem-chapters-dropped", vec![]),
         Kind::ScriptPathDoesNotFitAss { path } => ("hss-problem-script-path", one("file", path)),
@@ -126,43 +123,45 @@ fn source_sentence(kind: &HssDiagnosticKind) -> (&'static str, Args<'_>) {
     }
 }
 
-fn cycle_sentence(chain: &[String]) -> (&'static str, Args<'static>) {
-    let files = FluentValue::from(chain.join(" → "));
-    ("hss-problem-include-cycle", vec![("files", files)])
-}
-
-fn same_id_sentence(id: &str, first: &str, second: &str) -> (&'static str, Args<'static>) {
-    let args = [("first", first), ("second", second), ("id", id)];
-    let args = args.map(|(name, value)| (name, FluentValue::from(value.to_owned())));
-    ("hss-problem-include-same-id", args.into())
-}
-
-fn named_file_sentence<'a>(path: &str, error: &IncludeError) -> (&'static str, Args<'a>) {
-    let file = |path: &str| vec![("file", FluentValue::from(path.to_owned()))];
+/// Why a file that a `.hss` names can't be used. `path` is its name there.
+fn file_sentence(path: &str, error: &IncludeError) -> (&'static str, Args<'static>) {
+    let one = |name, value: &str| vec![(name, FluentValue::from(value.to_owned()))];
+    let named = |id, held: &str| (id, one("file", if held.is_empty() { path } else { held }));
     match error {
-        IncludeError::NotFound(path) => ("hss-problem-file-not-found", file(path)),
-        IncludeError::OutsideProject(path) | IncludeError::AbsolutePathNotAllowed(path) => {
-            ("hss-problem-file-outside-project", file(path))
-        }
-        IncludeError::InvalidPath(path) => ("hss-problem-file-unreadable", file(path)),
-        IncludeError::Io(_) if path.is_empty() => ("hss-problem-include-unreadable", vec![]),
-        IncludeError::Io(_) => ("hss-problem-file-unreadable", file(path)),
-        IncludeError::Cycle(chain) => cycle_sentence(chain),
-        IncludeError::DepthLimitExceeded { .. }
-        | IncludeError::FileLimitExceeded { .. }
-        | IncludeError::ByteLimitExceeded { .. } => ("hss-problem-includes-too-large", vec![]),
+        IncludeError::NotFound(file) => named("hss-problem-no-file", file),
+        IncludeError::AbsolutePathNotAllowed(file) => named("hss-problem-full-path", file),
+        IncludeError::OutsideProject(file) => named("hss-problem-outside", file),
+        IncludeError::InvalidPath(file) => named("hss-problem-not-a-file", file),
+        IncludeError::Io(_) if path.is_empty() => ("hss-problem-unreadable", vec![]),
+        IncludeError::Io(_) => named("hss-problem-file-unreadable", path),
         IncludeError::UnreadableInclude { path, pos } => {
-            let mut args = file(path);
+            let mut args = one("file", path);
             args.push(("row", FluentValue::from(pos.line as i64)));
             args.push(("column", FluentValue::from(pos.column as i64)));
             ("hss-problem-include-has-error", args)
         }
+        IncludeError::Cycle(_) => ("hss-problem-include-cycle", vec![]),
+        IncludeError::DepthLimitExceeded { .. }
+        | IncludeError::FileLimitExceeded { .. }
+        | IncludeError::ByteLimitExceeded { .. } => ("hss-problem-includes-too-large", vec![]),
         IncludeError::DuplicateId {
             id,
             first_file,
             second_file,
         } => same_id_sentence(id.as_str(), first_file, second_file),
     }
+}
+
+fn same_id_sentence(id: &str, first: &str, second: &str) -> (&'static str, Args<'static>) {
+    let args = [("first", first), ("second", second), ("id", id)];
+    let args = args.map(|(name, value)| (name, FluentValue::from(value.to_owned())));
+    ("hss-problem-id-in-two-files", args.into())
+}
+
+/// Why a file that a `.hss` names can't be used, as one sentence.
+pub fn file_text(error: &IncludeError, cx: &App) -> SharedString {
+    let (id, args) = file_sentence("", error);
+    with_app_i18n(cx, |i18n| said(i18n, id, args)).into()
 }
 
 /// "Row 214, column 11 · before line 7".
