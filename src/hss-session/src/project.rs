@@ -37,8 +37,9 @@ pub(crate) enum OriginKind {
     Own {
         block: usize,
     },
+    /// `None` for a Line that wasn't karaoke in the opened file.
     Karaoke {
-        block: usize,
+        block: Option<usize>,
     },
     KaraokePart(KaraokePart),
     Included {
@@ -383,7 +384,7 @@ pub(crate) fn project(hss: &HssDocument, included: Option<&IncludedContent>) -> 
                 (&line.id, own, &line.group, &line.style)
             }
             HssBlock::Karaoke(kara) => {
-                let own = OriginKind::Karaoke { block: at };
+                let own = OriginKind::Karaoke { block: Some(at) };
                 (&kara.id, own, &kara.group, &kara.style)
             }
             _ => continue,

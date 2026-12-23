@@ -40,8 +40,8 @@ pub use audio_files::{
 pub use audio_karaoke::{
     AudioKaraoke, AudioKaraokeMarks, KaraokeLine, KaraokeMeasure, karaoke_grapheme_prefix,
     karaoke_keep_syllables, karaoke_keep_syllables_utf8, karaoke_label_measure, karaoke_letter_end,
-    karaoke_overlay, karaoke_shapes, karaoke_syllables_played, legacy_atoi, legacy_karaoke_zoom,
-    legacy_text_extent,
+    karaoke_overlay, karaoke_rows_height, karaoke_shapes, karaoke_syllables_played, legacy_atoi,
+    legacy_karaoke_zoom, legacy_text_extent,
 };
 pub use audio_settings::{
     AudioLiveSettings, DEFAULT_PLAY_AROUND_ACTION, MAX_AUDIO_PANEL_CONTROLS, TimingKeysEverywhere,
@@ -112,8 +112,8 @@ pub use port::{
 };
 pub use scene::{
     AudioDisplayOptions, AudioImage, AudioMarks, AudioShape, AudioShapeAlign, AudioShapeFont,
-    AudioShapeKind, KARAOKE_ROW_HEIGHT, KaraokeOverlayFn, audio_cursor, audio_scene,
-    legacy_ass_time, legacy_dashes,
+    AudioShapeKind, KARAOKE_ROW_HEIGHT, KaraokeOverlayFn, READINGS_ROW_HEIGHT, audio_cursor,
+    audio_scene, legacy_ass_time, legacy_dashes,
 };
 pub use spectrum::{
     AudioSpectrum, FrequencyPeaks, SPECTRUM_BACKGROUND_DEFAULT, SPECTRUM_DOUBLE_LENGTH,

@@ -81,7 +81,10 @@ impl AudioPanelView {
             self.tr2("audio-switch-long-syllables-between-and", "\\k", "\\kf", cx),
             cx,
         );
-        vec![MenuItem::from(split), MenuItem::from(kf)]
+        with_separators([
+            vec![MenuItem::from(split), MenuItem::from(kf)],
+            self.block_rows(cx),
+        ])
     }
 
     pub(super) fn more_menu_rows(&self, cx: &App) -> Vec<MenuItem> {
@@ -254,7 +257,10 @@ impl AudioPanelView {
             symbol if symbol.starts_with("AUDIO_") => {
                 self.dispatch_audio_action(symbol, cx);
             }
-            _ => return self.run_tap_menu_row(command, args, window, cx),
+            _ => {
+                return self.run_block_row(command, window, cx)
+                    || self.run_tap_menu_row(command, args, window, cx);
+            }
         }
         true
     }

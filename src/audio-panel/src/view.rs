@@ -26,6 +26,7 @@ use hikari_dock::{BasePanel, Panel, PanelEvent, PanelState};
 use hikari_document::{
     DocumentId, DocumentSession, Line, LineId, Selection, SessionDiff, SessionSerial,
 };
+use hikari_hss_session::HssBinding;
 use hikari_i18n::FluentArgs;
 use hikari_seams::{AudioMetadata, MediaTimeline, PlaybackClock};
 use hikari_settings::{SettingValue, WindowId, ids};
@@ -57,6 +58,7 @@ mod mouse;
 mod onsets;
 mod panel_menus;
 mod slider_column;
+mod syllable_edit;
 mod tap;
 mod tap_calibration;
 mod tap_menu;
@@ -276,6 +278,7 @@ pub struct AudioPanelView {
     last_key_action: Option<(String, Instant)>,
     previous_active_index: Option<i32>,
     karaoke: AudioKaraoke,
+    syllable_edit: Option<syllable_edit::SyllableEdit>,
     karaoke_tap: KaraokeTap,
     tap: tap::TapUi,
     karaoke_mode: bool,
@@ -346,6 +349,8 @@ struct LiveSession {
     active_id: Option<LineId>,
     active_span: Option<(i32, i32)>,
     active_text: Vec<u8>,
+    /// Whether the active line shows a karaoke block of a `.hss`.
+    is_block: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -525,6 +530,7 @@ impl AudioPanelView {
             last_key_action: None,
             previous_active_index: None,
             karaoke: AudioKaraoke::new(),
+            syllable_edit: None,
             karaoke_tap,
             tap: tap::TapUi::default(),
             karaoke_mode: false,
@@ -1274,6 +1280,7 @@ impl AudioPanelView {
         }
         let with_syllables = commit.karaoke && self.karaoke_mode && self.karaoke.count() > 0;
         let karaoke_text = with_syllables.then(|| self.committed_karaoke_text(cx));
+        let written = karaoke_text.clone();
         let request = AudioCommitRequest {
             start_ms: self.selection_start_ms,
             end_ms: self.selection_end_ms,
@@ -1303,6 +1310,15 @@ impl AudioPanelView {
         });
         self.refresh_live_session(cx);
         let outcome = outcome.flatten();
+        let shows_other_syllables = commit.save
+            && self.karaoke.readings_apart()
+            && written.is_some_and(|written| written != self.live.active_text);
+        if shows_other_syllables && outcome.as_ref().is_some_and(|out| out.next.is_none()) {
+            let current = self.karaoke.current();
+            self.reload_karaoke_from_active_line();
+            self.karaoke
+                .set_current(current.min(self.karaoke.count() - 1));
+        }
         if outcome.as_ref().is_some_and(|out| out.next.is_some()) {
             note_line_advanced(cx);
             self.load_active_line_timing();
@@ -1514,6 +1530,8 @@ impl AudioPanelView {
             if let Some(line) = active {
                 live.active_span = Some(span_ms(line));
                 live.active_text = karaoke_source(line).to_vec();
+                let block = HssBinding::of(session.document());
+                live.is_block = block.is_some_and(|hss| hss.karaoke_block(line.id).is_some());
             }
             let state = Some(DocumentState::of(session));
             live.spans = if self.live.spans_of == state {
@@ -1523,6 +1541,7 @@ impl AudioPanelView {
             };
             live.spans_of = state;
         }
+        self.karaoke.set_readings_apart(live.is_block);
         self.live = live;
     }
 
@@ -1763,6 +1782,10 @@ impl AudioPanelView {
             "AUDIO_KARAOKE_KF" => {
                 if !self.karaoke_mode || self.karaoke.count() <= 0 {
                     return false;
+                }
+                if self.karaoke.readings_apart() {
+                    self.switch_block_tag(cx);
+                    return true;
                 }
                 let start_ms = self.committed_start(cx);
                 let changed = self
@@ -2066,11 +2089,26 @@ impl Render for AudioPanelView {
         let karaoke_fn = if self.karaoke_mode && self.karaoke.count() > 0 {
             let played =
                 karaoke_syllables_played(self.karaoke.times(), playing.then_some(cursor_ms as f64));
+            let apart = self.karaoke.readings_apart();
             let marks = AudioKaraokeMarks {
                 times: self.karaoke.times().to_vec(),
                 stripped: (0..self.karaoke.count())
-                    .map(|i| self.karaoke.stripped(i))
+                    .map(|i| {
+                        if apart && self.karaoke.is_highlight(i) {
+                            Vec::new()
+                        } else {
+                            self.karaoke.sung(i)
+                        }
+                    })
                     .collect(),
+                readings: apart.then(|| {
+                    let readings = (0..self.karaoke.count()).map(|i| self.karaoke.reading(i));
+                    readings.map(Option::unwrap_or_default).collect()
+                }),
+                highlights: (0..self.karaoke.count())
+                    .map(|i| apart && self.karaoke.is_highlight(i))
+                    .collect(),
+                selected: self.karaoke.selected(),
                 current: self.karaoke.current(),
                 hover: self.karaoke.hover(),
                 character: self.karaoke.character(),
@@ -2133,7 +2171,7 @@ impl Render for AudioPanelView {
                     cx_pos,
                     true,
                     &options,
-                    self.karaoke_mode,
+                    self.karaoke_rows(),
                 ));
             }
         } else if let Some(hx) = self.pointer_line_x() {
@@ -2142,7 +2180,7 @@ impl Render for AudioPanelView {
                 hx,
                 false,
                 &options,
-                self.karaoke_mode,
+                self.karaoke_rows(),
             ));
         }
 
@@ -2215,7 +2253,8 @@ impl Render for AudioPanelView {
             )
             .children(still_loading)
             .children(self.render_tap_lane(window, cx))
-            .children(out_of_view.map(|side| self.render_back_to_line(side, window, cx)));
+            .children(out_of_view.map(|side| self.render_back_to_line(side, window, cx)))
+            .children(self.syllable_edit_popover(cx));
         if let Some(empty_title) = no_audio_text {
             body = body.child(
                 div()
@@ -2616,7 +2655,8 @@ impl AudioPanelView {
                     }
                     AudioMenu::Karaoke => {
                         let _ = entity.update(cx, |this, cx| {
-                            let _ = this.dispatch_audio_action(symbol, cx);
+                            let _ = this.run_block_row(symbol, window, cx)
+                                || this.dispatch_audio_action(symbol, cx);
                         });
                         true
                     }

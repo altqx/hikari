@@ -958,4 +958,55 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Kanji,,0,0,0,,\u{98a8}\n";
         assert_eq!(ctrl.pending(), 0);
         assert!(ctrl.pair_window().expect("window").result_tokens.len() <= 241);
     }
+
+    #[test]
+    fn a_hss_keeps_the_pairing_that_an_ass_gets_in_its_kanji_line() {
+        let styles = "[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Romaji,Arial,20\nStyle: Kanji,Arial,20\n\n";
+        let ass = format!(
+            "[Script Info]\nScriptType: v4.00+\n\n{styles}[Events]\n\
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+Dialogue: 0,0:00:01.00,0:00:03.00,Romaji,,0,0,0,,{{\\kf50}}ka{{\\kf50}}ze {{\\kf30}}no{{\\kf70}}ne\n\
+Dialogue: 0,0:00:01.00,0:00:03.00,Kanji,,0,0,0,,\u{98a8}\u{306e}\u{97f3}\n"
+        );
+        let hss = "HikariSub Source 1\nseed: a2b3c4d5\n\n[style Romaji]\nfont: 20 Arial\n\n[style Kanji]\nfont: 20 Arial\n\n\
+[karaoke r6m2q4za] 1 3\nstyle: Romaji\ntag: kf\n~ 0 ka\n~ 50 ze\n/\n~ 100 no\n~ 130 ne\n\n\
+@m2m2m2m2 1 3\nstyle: Kanji\n> \u{98a8}\u{306e}\u{97f3}\n";
+        let timed = |loaded: hikari_document::Loaded| {
+            let document = SubtitleDocument::new(loaded.document);
+            let mut session = DocumentSession::new(document, false);
+            let mut ctrl = KanjiTimerController::new(None);
+            ctrl.set_options(KanjiTimerOptions {
+                multi: true,
+                ..KanjiTimerOptions::default()
+            });
+            ctrl.open(1, &session);
+            assert!(ctrl.accept_line());
+            ctrl.apply(1, &mut session).expect("it applies");
+            let kanji = session.document().lines().find(|l| l.style == b"Kanji");
+            let text = String::from_utf8_lossy(&kanji.expect("kanji line").text).into_owned();
+            (text, session)
+        };
+        let (in_ass, _) = timed(load_ass(ass.as_bytes()));
+        let (in_hss, mut session) = timed(hikari_hss_session::open_hss(hss.as_bytes(), None));
+        assert!(in_ass.contains("{\\kf50}#"), "{in_ass}");
+        assert_eq!(in_hss, in_ass);
+
+        let saved = |session: &DocumentSession| {
+            let document = session.document();
+            let binding = hikari_hss_session::HssBinding::of(document).expect("a .hss");
+            String::from_utf8(binding.encode(document).expect("it saves").bytes).expect("UTF-8")
+        };
+        let written = saved(&session);
+        assert!(
+            written.contains("kanji-style: Kanji\nkanji:\n  1 \u{98a8}\n  1 #\n"),
+            "{written}"
+        );
+        assert!(!written.contains("@m2m2m2m2"));
+        let reopened =
+            SubtitleDocument::new(hikari_hss_session::open_hss(written.as_bytes(), None).document);
+        let kanji = reopened.lines().find(|l| l.style == b"Kanji");
+        assert_eq!(kanji.expect("kanji line").text, in_ass.as_bytes());
+        assert!(session.undo());
+        assert_eq!(saved(&session), hss);
+    }
 }

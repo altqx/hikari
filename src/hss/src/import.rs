@@ -1,7 +1,6 @@
 use crate::compile::{SOURCE_STAMP_KEY, ass_uu_decode, hex_lower};
 use crate::diagnostics::{HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity};
 use crate::id::{HssId, IdError};
-use crate::karaoke::karaoke_of_text;
 use crate::model::{
     AssBlock, AssExtraDataEntry, BlockMeta, CURRENT_VERSION, Collisions, GraphBlock, GroupBlock,
     HashedFile, HssBlock, HssDocument, HssHeader, KaraokeBlock, KaraokeTag, LineBlock, NoteBlock,
@@ -441,29 +440,17 @@ pub fn import_ass(
 
         if !options.generators_as_lines && (is_karaoke_dialogue || is_karaoke_comment) {
             let kid = next_unique_id(&mut used_ids)?;
-            let (tag, syllables) = karaoke_of_text(&text);
-            let kanji_skip = line.extra().any(|(k, _)| k == b"_hikari_kanji_skip");
             content_blocks.push(HssBlock::Karaoke(KaraokeBlock {
-                id: kid,
-                start: v.start,
-                end: v.end,
                 style,
                 layer: v.layer,
                 actor,
-                effect: String::new(),
                 margin_left: v.margin_left,
                 margin_right: v.margin_right,
                 margin_vertical: v.margin_vertical,
                 group: current_group,
                 comment: v.comment,
-                tag,
-                syllables,
-                kanji_style: None,
-                kanji: Vec::new(),
-                kanji_skip,
-                translation_style: None,
-                translation: None,
-                meta: BlockMeta::edited_default(),
+                kanji_skip: line.extra().any(|(k, _)| k == b"_hikari_kanji_skip"),
+                ..KaraokeBlock::from_source_text(kid, v.start, v.end, &text)
             }));
             continue;
         }

@@ -87,9 +87,11 @@ pub fn edit_hss<E>(
     for origin in changed.opened_origins_mut() {
         match &mut origin.kind {
             OriginKind::Own { block }
-            | OriginKind::Karaoke { block }
+            | OriginKind::Karaoke { block: Some(block) }
             | OriginKind::Group { block } => *block = places[&*block],
-            OriginKind::KaraokePart(_) | OriginKind::Included { .. } => {}
+            OriginKind::Karaoke { block: None }
+            | OriginKind::KaraokePart(_)
+            | OriginKind::Included { .. } => {}
         }
     }
     changed.hss = Arc::new(hss);
