@@ -241,6 +241,7 @@ pub(crate) fn style_row(
                 .whitespace_nowrap()
                 .overflow_hidden()
                 .text_ellipsis()
+                .text_align_by(&details)
                 .child(details),
         );
     if let Some(missing) = missing {
