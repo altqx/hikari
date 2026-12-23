@@ -6,8 +6,6 @@ use std::sync::Arc;
 use hikari_shape::Point;
 use hikari_subtitle::SubtitleFormat;
 
-use crate::editor::EditorField;
-
 /// Canonical names of every required service slot tracked by [`ServiceRegistry::missing`].
 pub const SERVICE_SLOTS: [&str; 12] = [
     "spell_checker",
@@ -1241,68 +1239,6 @@ impl CredentialStore for NoopCredentialStore {
     }
 }
 
-/// Completion item returned by [`EditorCompletionProvider`] for Edit box (B2) popups.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CompletionItem {
-    pub label: String,
-    pub insert_text: String,
-    pub detail: Option<String>,
-    pub replace_range: Range<usize>,
-}
-
-/// Hover tooltip payload returned by [`EditorCompletionProvider`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HoverInfo {
-    pub markdown: String,
-    pub range: Range<usize>,
-}
-
-/// Optional plugin-backed completion and hover seam decoupling Edit box (B2) from Plugins (B11).
-///
-/// Completion and hover queries may cross a plugin IPC boundary and block; call off the UI thread.
-pub trait EditorCompletionProvider: Send + Sync + 'static {
-    fn trigger_chars(&self, field: EditorField) -> &[char];
-
-    fn completions(
-        &self,
-        field: EditorField,
-        text: &str,
-        caret_utf8: usize,
-        trigger: Option<char>,
-    ) -> Vec<CompletionItem>;
-
-    fn has_hover(&self, field: EditorField) -> bool;
-
-    fn hover(&self, field: EditorField, text: &str, offset_utf8: usize) -> Option<HoverInfo>;
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NoopEditorCompletionProvider;
-
-impl EditorCompletionProvider for NoopEditorCompletionProvider {
-    fn trigger_chars(&self, _field: EditorField) -> &[char] {
-        &[]
-    }
-
-    fn completions(
-        &self,
-        _field: EditorField,
-        _text: &str,
-        _caret_utf8: usize,
-        _trigger: Option<char>,
-    ) -> Vec<CompletionItem> {
-        Vec::new()
-    }
-
-    fn has_hover(&self, _field: EditorField) -> bool {
-        false
-    }
-
-    fn hover(&self, _field: EditorField, _text: &str, _offset_utf8: usize) -> Option<HoverInfo> {
-        None
-    }
-}
-
 /// Process-wide container of L0-trait service slots populated by `hikari-app` (L4) with L1/L0 implementations.
 ///
 /// Defaults initialize every slot to a `Noop*` stub so L3 panels compile and run headless tests
@@ -1323,7 +1259,6 @@ pub struct ServiceRegistry {
     node_plugin_provider: Arc<dyn NodePluginProvider>,
     lua_node_executor: Arc<dyn LuaNodeExecutor>,
     credential_store: Arc<dyn CredentialStore>,
-    editor_completion: Arc<dyn EditorCompletionProvider>,
 }
 
 impl Default for ServiceRegistry {
@@ -1347,7 +1282,6 @@ impl ServiceRegistry {
             node_plugin_provider: Arc::new(NoopNodePluginProvider),
             lua_node_executor: Arc::new(NoopLuaNodeExecutor),
             credential_store: Arc::new(NoopCredentialStore),
-            editor_completion: Arc::new(NoopEditorCompletionProvider),
         }
     }
 
@@ -1465,11 +1399,6 @@ impl ServiceRegistry {
         self
     }
 
-    pub fn with_editor_completion(mut self, service: Arc<dyn EditorCompletionProvider>) -> Self {
-        self.editor_completion = service;
-        self
-    }
-
     pub fn set_spell_checker(&mut self, service: Arc<dyn SpellChecker>) {
         self.spell_checker = service;
     }
@@ -1518,10 +1447,6 @@ impl ServiceRegistry {
         self.credential_store = service;
     }
 
-    pub fn set_editor_completion(&mut self, service: Arc<dyn EditorCompletionProvider>) {
-        self.editor_completion = service;
-    }
-
     pub fn spell_checker(&self) -> &Arc<dyn SpellChecker> {
         &self.spell_checker
     }
@@ -1568,9 +1493,5 @@ impl ServiceRegistry {
 
     pub fn credential_store(&self) -> &Arc<dyn CredentialStore> {
         &self.credential_store
-    }
-
-    pub fn editor_completion(&self) -> &Arc<dyn EditorCompletionProvider> {
-        &self.editor_completion
     }
 }

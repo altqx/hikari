@@ -29,7 +29,8 @@ use hikari_shell::controls::{
 use hikari_shell::{
     CalendarDate, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
     LocaleChanged, LogNoticeRequest, LogSeverity, SettingsChanged, SettingsHandle, TaskPoolGlobal,
-    ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle, post_notice, show_status_message,
+    ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle, dialog_text_size, post_notice,
+    show_status_message,
 };
 use hikari_subtitle::{FrameRate, LineFields as _, Provenance};
 use hikari_task_pool::TaskPool;
@@ -1036,7 +1037,7 @@ impl AutosavesWindow {
                     .border_1()
                     .border_color(p.line)
                     .rounded(px(3.0))
-                    .text_size(px(11.0))
+                    .text_size(dialog_text_size(11.0, cx))
                     .text_color(p.muted)
                     .child(tag),
             );
@@ -1098,7 +1099,7 @@ impl AutosavesWindow {
                     .child(name)
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(dialog_text_size(12.0, cx))
                             .text_color(p.muted)
                             .text_ellipsis_middle()
                             .overflow_hidden()
@@ -1131,7 +1132,7 @@ impl AutosavesWindow {
             .bg(p.raised)
             .border_b_1()
             .border_color(p.line)
-            .text_size(px(12.0))
+            .text_size(dialog_text_size(12.0, cx))
             .text_color(p.muted)
             .child(div().flex_1().child(tr(cx, "session-document")))
             .child(div().w(px(110.0)).child(tr(cx, "session-saved")))

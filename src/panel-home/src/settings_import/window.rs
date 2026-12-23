@@ -17,7 +17,8 @@ use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, FileDialogOutcome, FileDialogRole,
     FileDialogService, I18nHandle, LastDirMemory, LocaleDirectionExt as _, MessageBoxSpec,
     MessageChoice, MessageChoiceRole, MessageHost, Modality, NoticeSeverity, OpenFolderRequest,
-    SettingsHandle, active_theme, colour_to_rgba, dialog_body, open_dialog_window, type_role_size,
+    SettingsHandle, active_theme, colour_to_rgba, dialog_body, dialog_text_size,
+    open_dialog_window,
 };
 
 use super::{ImportReview, importer, interpretation_row, problem_row, status_text, tr, tr_args};
@@ -622,7 +623,7 @@ fn heading(text: String, cx: &App) -> gpui::Stateful<gpui::Div> {
         .id("settings-import-heading")
         .role(Role::Heading)
         .aria_label(text.clone())
-        .text_size(type_role_size(14.0, cx))
+        .text_size(dialog_text_size(14.0, cx))
         .font_weight(FontWeight::SEMIBOLD)
         .child(text)
 }

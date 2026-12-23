@@ -858,6 +858,7 @@ impl AutomationRuntime {
                 }
                 ScriptHostEvent::DialogWithdrawn => self.close_dialog(cx),
                 ScriptHostEvent::FileRefused(file) => self.file_refused(&path, file),
+                ScriptHostEvent::ForceStopOffered => self.force_stop_offered_for(&path),
                 ScriptHostEvent::Loaded => self.ended(&path, false, cx),
                 ScriptHostEvent::LoadFailed(_) => self.ended(&path, true, cx),
                 ScriptHostEvent::ServicesWithdrawn => self.withdraw_services(cx),

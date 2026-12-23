@@ -1,5 +1,6 @@
 mod content;
 pub(crate) mod formats;
+mod line_suggestions;
 mod macro_media;
 mod plugin_content;
 mod plugin_programs;
@@ -98,6 +99,7 @@ pub(crate) fn install(
     plugin_programs::install(user_folder.map(Path::to_path_buf), transport, cx);
     content::install(cx);
     formats::install(cx);
+    line_suggestions::install(cx);
     web_pages::install(cx);
     window_projects::install(cx);
 }

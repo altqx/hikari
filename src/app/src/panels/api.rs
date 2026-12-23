@@ -1,8 +1,10 @@
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
 use hikari_dock::{DockEvent, DockWorkspace, DockWorkspaceEvent};
+use hikari_plugins_ui::plugin_panels;
 use hikari_shell::{
     LAYOUT_PRESETS, LayoutKind, LayoutStatus, PanelApi, PanelChanged, PanelEvents,
     PanelEventsHandle, PanelRegistrationStore, PanelStatus, active_shell_window,
@@ -11,7 +13,7 @@ use hikari_shell::{
 use super::saved::{qt_panel_name, rust_panel_name, same_name};
 use super::{
     apply_preset, apply_saved_layout, current_preset, current_saved_layout, dock, i18n,
-    in_shell_window, is_locked, panels,
+    in_shell_window, is_locked, is_plugin_panel, panels,
 };
 
 /// The panels the API names, in its order.
@@ -168,11 +170,17 @@ fn panels_of(workspace: &Entity<DockWorkspace>, cx: &mut App) -> Vec<PanelStatus
     }
     names.sort_by_key(|name| (api_place(name).unwrap_or(usize::MAX), name.clone()));
     let focused = focused_panel(workspace, &names, cx);
+    let offered = plugin_panels(cx).into_iter().filter(|panel| panel.is_shown);
+    let offered: BTreeSet<String> = offered.map(|panel| panel.dock_id).collect();
     let ws = workspace.read(cx);
     let floating = ws.floating_host().read(cx);
     names
         .iter()
         .filter_map(|name| {
+            let open = ws.is_panel_shown(name, cx);
+            if is_plugin_panel(name) && !open && !offered.contains(name) {
+                return None;
+            }
             let title = match ws.catalog().get(name) {
                 Some(entry) => entry.title(),
                 None => match ws.panel_meta(name) {
@@ -185,7 +193,6 @@ fn panels_of(workspace: &Entity<DockWorkspace>, cx: &mut App) -> Vec<PanelStatus
                     }
                 },
             };
-            let open = ws.is_panel_shown(name, cx);
             Some(PanelStatus {
                 panel: qt_panel_name(name).to_owned(),
                 in_api: api_place(name).is_some(),

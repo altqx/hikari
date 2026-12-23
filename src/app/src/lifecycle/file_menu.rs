@@ -15,16 +15,16 @@ use hikari_shell::controls::{FooterRole, ScrollBar, Segment, SegmentedButtons};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality,
     Need, SettingsHandle, TabId, ViewTabId, WorkspaceHandle, apply_unapplied_work, command_window,
-    commit_pending_edits, discard_unapplied_work, has_unapplied_work, next_shell_window,
-    set_save_document, shell_window_of,
+    commit_pending_edits, dialog_text_size, discard_unapplied_work, has_unapplied_work,
+    next_shell_window, set_save_document, shell_window_of,
 };
 use hikari_tools_ui::{translation_mode_on, turn_off_translation_mode_of};
 use serde_json::{Value, json};
 
 use super::ai_files::ask_about_ai_files;
 use super::dialog_window::{
-    BODY_TEXT_PX, body_text, danger_button, default_button, field_box, footer, open_hosted,
-    palette, plain_button, scroll_list, tr, tr_args, tr_count,
+    body_text, danger_button, default_button, field_box, footer, open_hosted, palette,
+    plain_button, scroll_list, tr, tr_args, tr_count,
 };
 use super::message_box::{Severity, message_body};
 use super::saving::{
@@ -865,7 +865,7 @@ impl CloseReview {
             .flex()
             .items_center()
             .rounded(px(4.0))
-            .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
+            .text_size(dialog_text_size(12.0, cx))
             .cursor_pointer()
             .hover(move |s| s.bg(p.hover))
             .child(tr(cx, "documents-choose-file"))
@@ -901,7 +901,7 @@ impl CloseReview {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis_middle()
-            .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
+            .text_size(dialog_text_size(12.0, cx))
             .text_color(p.muted)
             .when(pending, |s| s.italic())
             .child(folder);
@@ -989,7 +989,7 @@ impl Render for CloseReview {
                 .child(
                     div()
                         .mt(px(6.0))
-                        .text_size(px(14.0))
+                        .text_size(dialog_text_size(14.0, cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(question),
                 )
@@ -1013,7 +1013,7 @@ impl Render for CloseReview {
                 ))
                 .child(
                     div()
-                        .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
+                        .text_size(dialog_text_size(12.0, cx))
                         .text_color(p.muted)
                         .child(tr_args(
                             cx,

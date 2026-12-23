@@ -693,7 +693,6 @@ fn build_service_registry_with_audio(
         .with_credential_store(app_key_store(user_folder))
         .with_subtitle_renderer(Arc::new(LibassRendererFactory))
         .with_node_plugin_provider(plugin_runtime.node_plugin_provider())
-        .with_editor_completion(plugin_runtime.editor_completion_provider())
         .with_spell_checker(spell_adapter)
         .with_font_resolver(Arc::new(font_service))
         .with_text_measure(Arc::new(font_service.text_measure_port()))

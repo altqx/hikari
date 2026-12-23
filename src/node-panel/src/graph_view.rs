@@ -2676,7 +2676,10 @@ impl NodeGraphView {
             col = col.child(
                 div()
                     .flex()
+                    .max_w_full()
                     .flex_row()
+                    .flex_wrap()
+                    .justify_center()
                     .gap(px(8.0))
                     .child(
                         primary_button(

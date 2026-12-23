@@ -7,11 +7,12 @@ use gpui::{
     SharedString, Styled, Window, div, img, prelude::*, px,
 };
 use hikari_shell::controls::{ControlColours, ScrollBar, ToolButton, rgba};
-use hikari_shell::{DialogContent, DialogWindowSpec};
+use hikari_shell::{DialogContent, DialogWindowSpec, dialog_text_size};
+use hikari_theme::UiFont;
 
 use super::dialog_window::{
-    BODY_TEXT_PX, accept, body_text, default_button, field_box, link_button, open_hosted, palette,
-    scroll_list, section_label, tr, tr_args,
+    accept, body_text, default_button, field_box, link_button, open_hosted, palette, scroll_list,
+    section_label, tr, tr_args,
 };
 
 const APP_ICON_PNG: &[u8] =
@@ -75,7 +76,7 @@ impl Render for AboutDialog {
                     .flex_1()
                     .child(
                         div()
-                            .text_size(px(BODY_TEXT_PX * 18.0 / 13.0))
+                            .text_size(dialog_text_size(18.0, cx))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("HikariSub"),
                     )
@@ -101,7 +102,7 @@ impl Render for AboutDialog {
             .w(px(412.0))
             .pt(px(4.0))
             .text_color(p.muted)
-            .line_height(px(BODY_TEXT_PX * 1.3))
+            .line_height(UiFont::label_height(cx) * 1.1)
             .child(tr(cx, "main-window-hikarisub-is-free-software-under"));
         let report = Arc::clone(&self.on_report_issue);
         let links = div()
@@ -326,7 +327,7 @@ fn credit_row(
                 .child(
                     div()
                         .pb(px(4.0))
-                        .text_size(px(BODY_TEXT_PX * 11.0 / 13.0))
+                        .text_size(dialog_text_size(11.0, cx))
                         .child(licence),
                 ),
         )

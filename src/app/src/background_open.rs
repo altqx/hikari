@@ -1109,6 +1109,36 @@ mod tests {
     }
 
     #[gpui::test]
+    fn files_opened_together_each_offer_the_video_beside_them(cx: &mut gpui::TestAppContext) {
+        let dir = TempDir::new("offers");
+        let pool = Arc::new(TaskPool::new(1));
+        let workspace = cx.update(|cx| {
+            let (workspace, _) = install_with_media(&pool, cx);
+            crate::media_tabs::install_media_tabs(cx);
+            workspace
+        });
+        cx.update(|cx| {
+            for name in ["a", "b"] {
+                fs::write(dir.path().join(name).with_extension("mkv"), b"").unwrap();
+                let subtitles = dir.path().join(name).with_extension("ass");
+                fs::write(&subtitles, SAMPLE_ASS).unwrap();
+                workspace.update(cx, |ws, cx| {
+                    let document = ws.create_new(cx);
+                    ws.set_destination(document, Some(subtitles), cx);
+                });
+            }
+        });
+        let offered = cx.update(|cx| {
+            let documents = workspace.read(cx).open_documents().to_vec();
+            documents
+                .into_iter()
+                .map(|document| crate::media_association::is_offered_media(document, cx))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(offered, [true, true]);
+    }
+
+    #[gpui::test]
     fn files_get_their_videos_and_the_video_beside_them_is_offered(cx: &mut gpui::TestAppContext) {
         let dir = TempDir::new("videos");
         let subtitles = dir.path().join("a.ass");

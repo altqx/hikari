@@ -371,7 +371,13 @@ pub fn register_tab_menu_commands(cx: &mut App) {
             let tab = tab_arg(args)?;
             let window = window_arg(args)?;
             if is_shell_window_open(window, cx) {
-                workspace(cx)?.update(cx, |ws, cx| ws.move_tab(tab, window, usize::MAX, cx));
+                let left = workspace(cx)?.update(cx, |ws, cx| {
+                    let from = ws.tab_window(tab)?;
+                    ws.move_tab(tab, window, usize::MAX, cx).then_some(from)
+                });
+                if let Some(left) = left {
+                    cx.defer(move |cx| crate::windows::close_emptied(left, cx));
+                }
             }
             Ok(Value::Null)
         });
@@ -494,7 +500,8 @@ mod tests {
             (window, id)
         };
         let (_, first) = open_window(cx);
-        let document = workspace.update(cx, |ws, cx| ws.create_new_in(first, cx));
+        let [document, _] =
+            [(); 2].map(|_| workspace.update(cx, |ws, cx| ws.create_new_in(first, cx)));
         assert!(cx.update(|cx| window_rows(document, cx)).is_empty());
 
         let (second_window, _) = open_window(cx);
