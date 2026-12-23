@@ -10,7 +10,7 @@ use hikari_fonts::{FontAttachment, FontError, FontServicePort};
 use hikari_hss::{HssBlock, IncludeError};
 use hikari_hss_session::HssBinding;
 use hikari_matroska::mux::picks::PicksLeftOut;
-use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
+use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome};
 use hikari_matroska::mux::{MkvToolNixTools, MuxError, MuxPlan, output_place, read_input_hashes};
 use hikari_shell::OpenProject;
 use hikari_subtitle::Document;
@@ -21,6 +21,7 @@ use super::hss::NotCompiled;
 use super::picks::{FilePicks, PickedVideo};
 use super::presets::AllowedPreset;
 use super::queue::NewJob;
+use super::subset;
 use super::{
     LeftOut, NotAdded, NotCopied, Script, Video, open_saved_hss, plan_for_file, read_video, text,
     unreadable,
@@ -356,18 +357,8 @@ impl Ready {
         cancel: &AtomicBool,
         report: impl FnMut(&GuiMessage),
     ) -> Result<MuxRunOutcome, MuxError> {
-        let check_the_fonts = |muxed: &Path| match &self.proof {
-            Some(proof) => proof.check(tools, muxed, cancel),
-            None => Ok(Vec::new()),
-        };
-        run_mkvmerge(
-            tools,
-            &self.plan,
-            self.may_replace,
-            Some(cancel),
-            report,
-            check_the_fonts,
-        )
+        let (plan, proof) = (self.plan.clone(), self.proof.clone());
+        subset::run(tools, plan, proof, self.may_replace, cancel, report)
     }
 }
 

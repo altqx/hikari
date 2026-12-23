@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use hikari_ass::load_ass;
+use hikari_fonts::subset::{face_count, may_be_subset};
 use hikari_fonts::{
     CollectedFont, CollectorAction, CollectorDocument, FontAttachment, FontCollection,
     FontCollector, FontError, FontServiceEnvironment, FontServicePort, NoteKind, UsedFaceStatus,
@@ -23,26 +24,26 @@ const ASS_CODEC: &str = "SubStationAlpha";
 const MATROSKA: &str = "Matroska";
 
 /// An ASS track of the plan and its text, without fonts of its own.
-struct Text {
-    file: PathBuf,
-    id: u64,
-    script: Vec<u8>,
+pub(super) struct Text {
+    pub(super) file: PathBuf,
+    pub(super) id: u64,
+    pub(super) script: Vec<u8>,
 }
 
 impl Text {
-    fn is_of(&self, track: &MuxTrackPlan) -> bool {
+    pub(super) fn is_of(&self, track: &MuxTrackPlan) -> bool {
         track.source_track_id == self.id && track.source_file == self.file
     }
 }
 
-struct Font {
-    name: String,
-    sha256: String,
-    bytes: Arc<[u8]>,
+pub(super) struct Font {
+    pub(super) name: String,
+    pub(super) sha256: String,
+    pub(super) bytes: Arc<[u8]>,
 }
 
 impl Font {
-    fn new(name: String, bytes: Arc<[u8]>) -> Self {
+    pub(super) fn new(name: String, bytes: Arc<[u8]>) -> Self {
         Self {
             sha256: sha256_hex(&bytes),
             name,
@@ -63,10 +64,10 @@ impl Font {
 pub(super) struct FontInputs {
     texts: Vec<Text>,
     /// The fonts in the video, with their places in the plan's source attachments.
-    in_video: Vec<(usize, Font)>,
+    pub(super) in_video: Vec<(usize, Font)>,
     in_script: Vec<Font>,
     in_folders: Vec<FontAttachment>,
-    folder: PathBuf,
+    pub(super) folder: PathBuf,
 }
 
 impl FontInputs {
@@ -165,7 +166,7 @@ impl FontInputs {
             .collect()
     }
 
-    fn kept<'a>(&'a self, plan: &'a MuxPlan) -> impl Iterator<Item = &'a Text> {
+    pub(super) fn kept<'a>(&'a self, plan: &'a MuxPlan) -> impl Iterator<Item = &'a Text> {
         let is_kept = |text: &&Text| {
             let mut kept = plan.tracks.iter().filter(|track| track.keep);
             kept.any(|track| text.is_of(track))
@@ -255,6 +256,7 @@ pub(super) struct MuxFont {
     pub(super) used: bool,
     /// Its licence doesn't let it be embedded.
     pub(super) restricted: bool,
+    pub(super) can_be_subset: bool,
 }
 
 impl MuxFont {
@@ -474,6 +476,7 @@ fn listed(
             name: font.name.clone(),
             used: is_used && seen.insert(&font.sha256),
             restricted: embedding_restricted(&font.bytes),
+            can_be_subset: false,
         });
     }
     let in_video: BTreeSet<&str> = inputs
@@ -495,10 +498,15 @@ fn listed(
                 name: font.name.clone(),
                 used: is_used,
                 restricted: embedding_restricted(&font.bytes),
+                can_be_subset: can_be_subset(&font.bytes),
             });
         }
     }
     Ok(check)
+}
+
+fn can_be_subset(font: &[u8]) -> bool {
+    (0..face_count(font)).any(|face| may_be_subset(font, face))
 }
 
 fn written(font: &Font, folder: &Path) -> Result<PathBuf, FontCheckError> {
@@ -517,6 +525,7 @@ pub(super) fn unchecked(fonts: &[FontAttachment], folder: &Path) -> FontCheck {
         Some(MuxFont {
             place: FontPlace::New(file),
             restricted: embedding_restricted(&font.bytes),
+            can_be_subset: false,
             name: font.name,
             used: true,
         })
@@ -546,10 +555,12 @@ impl From<FontError> for FontCheckError {
 }
 
 /// Renders the kept ASS tracks again with only the fonts read back from the muxed file (Q944).
+#[derive(Clone)]
 pub(super) struct FontProof {
     pub(super) service: Arc<dyn FontServicePort>,
     pub(super) inputs: Arc<FontInputs>,
     pub(super) plan: MuxPlan,
+    pub(super) renamed: Vec<(PathBuf, u64, Vec<u8>)>,
 }
 
 impl FontProof {
@@ -565,6 +576,7 @@ impl FontProof {
             service: Arc::clone(service),
             inputs: Arc::clone(inputs),
             plan: plan.clone(),
+            renamed: Vec::new(),
         })
     }
 
@@ -582,7 +594,7 @@ impl FontProof {
         self.differences(&fonts, cancel)
     }
 
-    fn differences(
+    pub(super) fn differences(
         &self,
         fonts: &[Font],
         cancel: &AtomicBool,
@@ -602,6 +614,9 @@ impl FontProof {
             .collect();
         let mut mismatches = Vec::new();
         for text in self.inputs.kept(&self.plan) {
+            let mut renamed = self.renamed.iter();
+            let renamed = renamed.find(|(file, id, _)| *file == text.file && *id == text.id);
+            let muxed = renamed.map_or(&text.script, |(_, _, script)| script);
             let drawn = self
                 .service
                 .collect(&text.script, &environment, Some(cancel))
@@ -610,8 +625,7 @@ impl FontProof {
                         fonts: read_back.clone(),
                         ..before
                     };
-                    self.service
-                        .verify_reimport(&text.script, &with_its_own, "")
+                    self.service.verify_reimport(muxed, &with_its_own, "")
                 });
             let looks_the_same = match drawn {
                 Err(FontError::Cancelled) => return Err(MuxError::Cancelled),
@@ -632,6 +646,7 @@ mod tests {
     use hikari_font_sys::LibassFontService;
     use hikari_matroska::mux::SourceAttachmentPlan;
 
+    use super::super::subset::with_fonts;
     use super::*;
 
     const SCRIPT: &[u8] = b"[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\n\n\
@@ -646,6 +661,20 @@ Dialogue: 0,0:00:00.00,0:00:02.00,A,,0,0,0,,Abc\n";
         let file = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/attachments/HikariAttachedTest.ttf");
         Font::new("Test.ttf".to_owned(), fs::read(file).unwrap().into())
+    }
+
+    fn whole_font() -> Vec<u8> {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"));
+        fs::read(file.join("../../assets/fonts/dejavu/DejaVuSans.ttf")).unwrap()
+    }
+
+    fn without_the_right_to_subset(mut font: Vec<u8>) -> Vec<u8> {
+        const FS_TYPE: usize = 8;
+        let entry = font.windows(4).position(|tag| tag == b"OS/2").unwrap();
+        let start = font[entry + 8..entry + 12].try_into().unwrap();
+        let at = u32::from_be_bytes(start) as usize + FS_TYPE;
+        font[at..at + 2].copy_from_slice(&0x0100_u16.to_be_bytes());
+        font
     }
 
     fn bench(name: &str, in_video: Vec<Font>, in_script: Vec<Font>) -> (FontInputs, MuxPlan) {
@@ -741,5 +770,66 @@ Dialogue: 0,0:00:00.00,0:00:02.00,A,,0,0,0,,Abc\n";
         plan.tracks[1].keep = false;
         let check = check_fonts(service.as_ref(), &inputs, &plan, &never).unwrap();
         assert_eq!(check.used(), 0);
+    }
+
+    #[test]
+    fn a_subset_is_renamed_in_the_muxed_script_and_draws_the_same() {
+        if !hikari_font_sys::is_vcpkg_enabled() {
+            return;
+        }
+        let service: Arc<dyn FontServicePort> = Arc::new(LibassFontService::new());
+        let never = AtomicBool::new(false);
+        let script = String::from_utf8(SCRIPT.to_vec()).unwrap();
+        let script = script
+            .replace("HikariAttachedTest", "DejaVu Sans")
+            .replace("Abc", "office {\\fnDejaVu Sans}A\u{301}V \u{644}\u{627}");
+        let subset = |name: &str, font: Vec<u8>, in_the_video_too: bool| {
+            let font = Font::new("DejaVuSans.ttf".to_owned(), font.into());
+            let (mut inputs, mut plan) = bench(name, Vec::new(), vec![font]);
+            inputs.texts[0].script = script.clone().into_bytes();
+            if in_the_video_too {
+                let mut track = MuxTrackPlan::new("video.mkv", 1, TrackType::Subtitles, ASS_CODEC);
+                track.from_source = true;
+                plan.tracks.push(track);
+                inputs.texts.push(Text {
+                    file: "video.mkv".into(),
+                    id: 1,
+                    script: script.clone().into_bytes(),
+                });
+            }
+            plan.subset_fonts = true;
+            let check = check_fonts(service.as_ref(), &inputs, &plan, &never).unwrap();
+            check.apply(&FontTicks::new(), &mut plan);
+            assert_eq!(plan.attachments.len(), 1);
+            let ticks = FontTicks::new();
+            let proof = FontProof::new(&service, &Arc::new(inputs), &check, &ticks, &plan);
+            let can_be_subset = check.fonts[0].can_be_subset;
+            let with = with_fonts(plan.clone(), Some(proof.unwrap()), &never).unwrap();
+            (plan, with, can_be_subset)
+        };
+
+        let (plan, with, can_be_subset) = subset("subset", whole_font(), false);
+        assert!(can_be_subset && with.whole.is_empty());
+        assert_eq!(fs::read(&plan.attachments[0].path).unwrap(), whole_font());
+        let bytes = fs::read(&with.plan.attachments[0].path).unwrap();
+        assert!(bytes.len() < whole_font().len() / 10);
+        let family = hikari_fonts::sfnt::font_names(&bytes)[0].clone();
+        let muxed = fs::read_to_string(&with.plan.tracks[1].source_file).unwrap();
+        assert_eq!(muxed, script.replace("DejaVu Sans", &family));
+        assert_ne!(muxed, script);
+        let subset_font = Font::new("DejaVuSans.ttf".to_owned(), bytes.into());
+        let proof = with.proof.unwrap();
+        assert_eq!(proof.differences(&[subset_font], &never).unwrap(), []);
+        assert_eq!(proof.differences(&[], &never).unwrap().len(), 1);
+
+        let locked = without_the_right_to_subset(whole_font());
+        let (plan, with, can_be_subset) = subset("not-subset", locked, false);
+        assert!(!can_be_subset);
+        assert_eq!(with.whole, ["DejaVuSans.ttf"]);
+        assert_eq!(with.plan, plan);
+
+        let (plan, with, _) = subset("subset-for-two", whole_font(), true);
+        assert_eq!(with.whole, ["DejaVuSans.ttf"]);
+        assert_eq!(with.plan, plan);
     }
 }

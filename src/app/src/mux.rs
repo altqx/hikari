@@ -42,6 +42,7 @@ mod presets;
 mod queue;
 mod recipe;
 mod recipe_view;
+mod subset;
 mod template;
 mod text;
 mod tools_row;
