@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod attachments;
+mod bake;
 mod binding;
 mod blocks;
 mod convert;
@@ -20,11 +21,15 @@ mod project;
 mod reconcile;
 mod rows;
 mod save_as;
+mod shown_script;
 mod slow;
 mod styles;
 mod tool_info;
 
 pub use attachments::{AddedFile, MissingFile, NameOnDisk};
+pub use bake::{
+    Baked, GeneratedEditError, bake, bake_all, remove_effects, reroll, reroll_all, update_rules,
+};
 pub use binding::{
     HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, MovedPaths,
     UnsupportedEdit, open_hss, open_hss_file,
@@ -50,4 +55,5 @@ pub use rows::{
     infer_ass_rows,
 };
 pub use save_as::{HSS_EXTENSION, SaveAsOffer, SaveAsRefusal, hss_save_as_path, save_as_offer};
+pub use shown_script::ShownScript;
 pub use slow::{QuickerChange, QuickerWay, SlowSource, SourcesAlone, replace_block};

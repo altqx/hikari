@@ -135,6 +135,12 @@ video-full-screen = Full screen
 
 video-show-generated-lines = Show generated lines
 
+# A button beside “Show generated lines”: while it is held, the picture shows the lines the generated ones are made from, or the other way round
+video-hold-to-compare = Hold to compare
+
+# In a corner of the picture while it shows the lines that generated ones are made from
+video-source-lines = Source lines
+
 video-open-editor = Open editor
 
 video-open-video-2904ad10 = Open video

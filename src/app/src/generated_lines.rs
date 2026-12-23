@@ -15,15 +15,17 @@ use hikari_panel_video::VideoFrameSource;
 use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DocumentSessionChanged,
-    GeneratedLinesStore, SHOW_GENERATED_LINES, ServiceRegistryGlobal, ToastHandle, ToastLevel,
-    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, active_shell_window, generated_lines,
-    media_session_in, shell_window_of, shows_generated_lines,
+    GeneratedLinesStore, SHOW_GENERATED_LINES, ServiceRegistryGlobal, TOGGLE_GENERATED_IN_PICTURE,
+    ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
+    active_shell_window, generated_lines, media_session_in, shell_window_of, shows_generated_lines,
+    unseen_generated_sources,
 };
+use hikari_subtitle::LineId;
 use hikari_workspace::nearest_project_root;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::lifecycle::dialog_window::tr_count;
-use crate::video_wiring::live_video;
+use crate::video_wiring::{forget_script, live_video};
 use crate::window_media::media_window;
 
 const TYPING: Duration = Duration::from_millis(150);
@@ -100,6 +102,22 @@ fn register_switch(cx: &mut App) {
                 .update(cx, |store, cx| store.set_shown(document, shown, cx));
             Ok(json!({ "shown": shown }))
         });
+        registry.register_handler(TOGGLE_GENERATED_IN_PICTURE, move |args, window, cx| {
+            let refused = |why: &str| CommandError::Execution(why.to_owned());
+            let window = window
+                .and_then(|window| shell_window_of(window.window_handle().window_id(), cx))
+                .unwrap_or_else(|| active_shell_window(cx));
+            let document = of_window(window, cx)
+                .ok_or_else(|| refused("no block of this file makes lines"))?;
+            let source = source_of_line(document, &args["line"], cx)
+                .ok_or_else(|| refused("no such source line"))?;
+            let only = args["only"].as_bool().unwrap_or(false);
+            GeneratedLinesStore::global(cx).update(cx, |store, cx| match only {
+                true => store.toggle_only_in_picture(document, &source, cx),
+                false => store.toggle_in_picture(document, &source, cx),
+            });
+            Ok(json!({ "hidden": unseen_generated_sources(document, cx).contains(&source) }))
+        });
         registry.set_checked(SHOW_GENERATED_LINES, move |cx| {
             of_window(active_shell_window(cx), cx)
                 .is_some_and(|document| shows_generated_lines(document, cx))
@@ -111,6 +129,12 @@ fn register_switch(cx: &mut App) {
             }
         });
     });
+}
+
+fn source_of_line(document: DocumentId, line: &Value, cx: &App) -> Option<HssId> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let binding = HssBinding::of(workspace.session(document, cx)?.document())?;
+    binding.hss_id(LineId(line.as_u64()?))
 }
 
 fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
@@ -133,6 +157,7 @@ fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
         runs.sessions.remove(&id);
         runs.made.remove(&id);
         runs.media.remove(&id);
+        forget_script(id, cx);
         GeneratedLinesStore::global(cx).update(cx, |store, cx| store.close(id, cx));
     }
     for (id, session) in open {

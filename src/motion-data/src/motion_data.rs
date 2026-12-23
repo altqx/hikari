@@ -28,6 +28,12 @@ pub struct FrameTimes {
 }
 
 impl FrameTimes {
+    /// Everything that a frame's time is worked out from.
+    pub fn as_numbers(&self) -> impl Iterator<Item = i64> + '_ {
+        let ends = [self.numerator, self.last];
+        ends.into_iter().chain(self.starts.iter().copied())
+    }
+
     pub fn from_frame_starts(mut starts_ms: Vec<i64>) -> Option<Self> {
         if starts_ms.len() < 2
             || !starts_ms.windows(2).all(|w| w[0] <= w[1])

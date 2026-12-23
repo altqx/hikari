@@ -22,6 +22,7 @@ hikari-seams.workspace = true
 hikari-subtitle.workspace = true
 hikari-visual-tools.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 
 [lints]
 workspace = true

@@ -457,6 +457,7 @@ pub static SETTING_DEFINITIONS: &[SettingDefinition] = &[
     setting("autosave.savedCopies", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(3), Anyone),
     setting("documents.newFormat", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(0), Anyone),
     setting("documents.alsoWriteAss", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false), Anyone),
+    setting("documents.generatedLines", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(0), Anyone),
     setting("workspace.toldHssPlayers", "", SettingType::Bool, SettingScope::Workspace, SettingDisposition::Mapped, false, DefaultValue::Bool(false), Anyone),
     setting("workspace.offeredHss", "", SettingType::Bool, SettingScope::Workspace, SettingDisposition::Mapped, false, DefaultValue::Bool(false), Anyone),
     setting("workspace.quietSlowLines", "", SettingType::StringList, SettingScope::Workspace, SettingDisposition::Mapped, false, DefaultValue::List(&[]), Anyone),

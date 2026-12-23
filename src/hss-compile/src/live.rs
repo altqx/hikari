@@ -4,8 +4,8 @@ use crate::{
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
     CompileError, CompileRun, EffectBlock, GeneratedAssLine, GeneratorContext, GeneratorFailure,
-    GeneratorProvider, GraphBlock, HssBlock, HssId, KaraokeBlock, LineMaker, LiveBlocks, MadeFrom,
-    MotionBlock, SourceLines, TemplateBlock,
+    GeneratorProvider, GraphBlock, HssBlock, HssId, KaraokeBlock, LineMaker, LiveBlocks,
+    LiveSource, MadeFrom, MotionBlock, SourceLines, TemplateBlock,
 };
 use hikari_hss_session::{BlockFailure, GeneratedView, SourceState};
 use hikari_subtitle::StyleRecord;
@@ -53,7 +53,7 @@ impl LiveLines {
         tell: &mut dyn FnMut(&LiveLines),
     ) -> Result<Option<LiveLines>, CompileFailure> {
         let save = saved_as(document, job.file)?;
-        let files = SourceFiles::new(job, &save.added_files);
+        let files = SourceFiles::new(job.file, job.project, &save.added_files);
         let (parsed, _) = parse_source(job, &save.bytes)?;
         let options = compile_options(job);
         let refused = |error| CompileFailure::Refused {
@@ -70,28 +70,33 @@ impl LiveLines {
         let run = CompileRun::default();
         let maker = blocks.maker(&run, &options);
 
+        job.generators.outside_inputs(&blocks.file());
+
         let known = Known::new(&self.made, &blocks);
         let mut next = LiveLines::default();
-        let mut to_make: Vec<&HssBlock> = Vec::new();
+        let mut to_make: Vec<LiveSource<'_>> = Vec::new();
         for source in maker.sources() {
-            let Some(id) = source.id() else { continue };
-            if let Some(made) = known.unchanged(&maker, source) {
+            let id = source.id;
+            if let Some(made) = known.unchanged(&maker, &source) {
                 next.take(id, &self.view, self.view.sources[id].clone());
                 next.made.insert(id.clone(), made);
                 continue;
             }
             let before = self.view.lines.get(id).map(Vec::len).filter(|n| *n > 0);
-            let track = maker.own_makers(id).1.map(|motion| motion.track.len());
+            let track = source.bare.2.map(|motion| motion.track.len());
             let expected = track.or(before);
             next.take(id, &self.view, SourceState::Making { expected });
             to_make.push(source);
         }
         next.view.styles = Arc::clone(&self.view.styles);
         if to_make.is_empty() {
+            if next.view.sources.len() == self.view.sources.len() {
+                next.view = self.view.clone();
+            }
             return Ok(Some(next));
         }
-        let place = |source: &&HssBlock| {
-            let place = first.iter().position(|id| Some(id) == source.id());
+        let place = |source: &LiveSource<'_>| {
+            let place = first.iter().position(|id| id == source.id);
             place.unwrap_or(first.len())
         };
         to_make.sort_by_key(place);
@@ -99,9 +104,9 @@ impl LiveLines {
         tell(&next);
         let mut told = Instant::now();
         for source in to_make {
-            let Some(id) = source.id() else { continue };
+            let id = source.id;
             let each = EachAlone::new(job.generators);
-            let made = maker.make(source, &each);
+            let made = maker.make(&source, &each);
             let failures = each.failures();
             if failures
                 .iter()
@@ -111,7 +116,7 @@ impl LiveLines {
             }
             next.put(id, made.map_err(refused)?, failures);
             next.made
-                .insert(id.clone(), MadeSource::new(&maker, source, &blocks));
+                .insert(id.clone(), MadeSource::new(&source, &blocks));
             next.view.styles = Arc::new(newer_styles(run.added_styles(), &self.view.styles));
             if told.elapsed() >= BETWEEN_NEWS {
                 tell(&next);
@@ -159,17 +164,18 @@ fn newer_styles(mut styles: Vec<StyleRecord>, before: &[StyleRecord]) -> Vec<Sty
 }
 
 impl MadeSource {
-    fn new(maker: &LineMaker<'_>, source: &HssBlock, file: &Arc<LiveBlocks>) -> Self {
-        let (effect, motion) = source
-            .id()
-            .map(|id| maker.own_makers(id))
-            .unwrap_or_default();
+    fn new(source: &LiveSource<'_>, file: &Arc<LiveBlocks>) -> Self {
+        let (block, effect, motion) = source.bare;
         Self {
-            source: source.clone(),
+            source: block.clone(),
             effect: effect.cloned(),
             motion: motion.cloned(),
             file: Arc::clone(file),
         }
+    }
+
+    fn is_from(&self, source: &LiveSource<'_>) -> bool {
+        source.bare == (&self.source, self.effect.as_ref(), self.motion.as_ref())
     }
 }
 
@@ -213,9 +219,8 @@ impl<'a> Known<'a> {
         }
     }
 
-    fn unchanged(&self, maker: &LineMaker<'_>, source: &HssBlock) -> Option<MadeSource> {
-        let id = source.id()?;
-        let made = self.made.get(id)?;
+    fn unchanged(&self, maker: &LineMaker<'_>, source: &LiveSource<'_>) -> Option<MadeSource> {
+        let made = self.made.get(source.id)?;
         let version = self
             .versions
             .iter()
@@ -223,11 +228,7 @@ impl<'a> Known<'a> {
         let is_same = match maker.made_from(source) {
             MadeFrom::File => version.same_blocks,
             MadeFrom::Karaoke => version.same_karaoke,
-            MadeFrom::Source => {
-                version.same_setup
-                    && made.source == *source
-                    && maker.own_makers(id) == (made.effect.as_ref(), made.motion.as_ref())
-            }
+            MadeFrom::Source => version.same_setup && made.is_from(source),
         };
         is_same.then(|| MadeSource {
             file: Arc::clone(self.now),

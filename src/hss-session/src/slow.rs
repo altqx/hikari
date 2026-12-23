@@ -1,10 +1,10 @@
 use crate::binding::HssBinding;
 use crate::edit::{HssEditError, edit_hss};
-use crate::generated::{GeneratedView, push_generated};
+use crate::generated::{Composer, GeneratedView};
 use hikari_document::SubtitleDocument;
 use hikari_hss::{HssBlock, HssId};
 use hikari_subtitle::{Chunked, DocumentParts, Record, SectionKind, SharedLine};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// A change to a block that leaves the renderer less to draw.
 #[derive(Debug, Clone, PartialEq)]
@@ -80,16 +80,19 @@ pub fn replace_block(
     })
 }
 
+type LineRecord = Record<SharedLine>;
+
 /// The Lines that one source puts in the picture, without the rest of the Document's.
 pub struct SourcesAlone {
+    document: SubtitleDocument,
     without_lines: DocumentParts<SharedLine>,
-    own: HashMap<HssId, Vec<Record<SharedLine>>>,
+    own: HashMap<HssId, Vec<LineRecord>>,
 }
 
 impl SourcesAlone {
     pub fn of(document: &SubtitleDocument) -> Option<Self> {
         let binding = HssBinding::of(document)?;
-        let mut own: HashMap<HssId, Vec<Record<SharedLine>>> = HashMap::new();
+        let mut own: HashMap<HssId, Vec<LineRecord>> = HashMap::new();
         let mut without_lines = document.parts().clone();
         for section in 0..without_lines.sections.len() {
             if without_lines.sections[section].kind != SectionKind::Events {
@@ -98,40 +101,46 @@ impl SourcesAlone {
             without_lines.sections.update_records(section, |records| {
                 let mut rest = Vec::new();
                 for record in records.iter() {
-                    let Record::Line(line) = record else {
-                        rest.push(record.clone());
-                        continue;
-                    };
-                    if let Some(id) = binding.hss_id(line.id) {
-                        own.entry(id).or_default().push(record.clone());
+                    match record {
+                        Record::Line(line) => {
+                            if let Some(id) = binding.hss_id(line.id) {
+                                own.entry(id).or_default().push(record.clone());
+                            }
+                        }
+                        _ => rest.push(record.clone()),
                     }
                 }
                 *records = Chunked::from(rest);
                 records.len()
             });
         }
-        Some(Self { without_lines, own })
+        Some(Self {
+            document: document.clone(),
+            without_lines,
+            own,
+        })
     }
 
     pub fn shown(&self, view: &GeneratedView, source: &HssId) -> SubtitleDocument {
         let mut parts = self.without_lines.clone();
-        let mut next = parts.next_line_id;
-        let made = view.lines.get(source).map(Vec::as_slice).unwrap_or(&[]);
-        let own = view.before_own.get(source).copied();
-        let (before, after) = made.split_at(own.unwrap_or(made.len()).min(made.len()));
-        let events = |parts: &DocumentParts<SharedLine>| {
-            let mut sections = parts.sections.iter();
-            sections.position(|section| section.kind == SectionKind::Events)
+        let Some((binding, own)) = HssBinding::of(&self.document).zip(self.own.get(source)) else {
+            return SubtitleDocument::new(parts);
         };
-        if let Some(section) = events(&parts) {
-            parts.sections.update_records(section, |records| {
-                let mut shown: Vec<_> = records.iter().cloned().collect();
-                push_generated(&mut shown, before, &mut next);
-                if own.is_some() {
-                    shown.extend(self.own.get(source).into_iter().flatten().cloned());
-                }
-                push_generated(&mut shown, after, &mut next);
-                *records = Chunked::from(shown);
+        let composer = Composer {
+            binding,
+            view,
+            unseen: &BTreeSet::new(),
+        };
+        composer.add_styles(&mut parts);
+        let mut next = parts.next_line_id;
+        let own: Vec<&LineRecord> = own.iter().collect();
+        let lines = composer.shown(&own, None, None, &mut next);
+        let mut sections = parts.sections.iter();
+        let events = sections.position(|section| section.kind == SectionKind::Events);
+        if let Some(events) = events {
+            parts.sections.update_records(events, |records| {
+                let shown = records.iter().cloned().chain(lines);
+                *records = Chunked::from(shown.collect::<Vec<_>>());
                 records.len()
             });
         }

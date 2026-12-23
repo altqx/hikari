@@ -1,7 +1,8 @@
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global};
 use hikari_document::DocumentId;
+use hikari_hss::HssId;
 use hikari_hss_session::{GeneratedLines, GeneratedView, SourceState};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::WorkspaceHandle;
 
@@ -9,7 +10,11 @@ use crate::WorkspaceHandle;
 /// checked while they show, and disabled when no block makes Lines.
 pub const SHOW_GENERATED_LINES: &str = "GLOBAL_SHOW_GENERATED_LINES";
 
-/// `document` has other generated Lines, their state changed, or its tab now shows or hides them.
+/// Turns the generated Lines of one source off in the picture, or on again. Its arguments are
+/// `line`, the id of the source's Line, and `only`, which turns off those of all other sources.
+pub const TOGGLE_GENERATED_IN_PICTURE: &str = "hss.generated.toggle_in_picture";
+
+/// `document` has other generated Lines, their state changed, or its tab now shows or hides some.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GeneratedLinesChanged {
     pub document: DocumentId,
@@ -29,6 +34,33 @@ pub struct GeneratedLinesStore {
     views: HashMap<DocumentId, GeneratedView>,
     made_from: HashMap<DocumentId, u64>,
     switched_off: HashSet<DocumentId>,
+    unseen: HashMap<DocumentId, UnseenSources>,
+    compared: Option<DocumentId>,
+}
+
+/// The sources whose generated Lines a tab leaves out of the picture. It shows their own Lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnseenSources {
+    These(BTreeSet<HssId>),
+    AllBut(HssId),
+}
+
+impl Default for UnseenSources {
+    fn default() -> Self {
+        Self::These(BTreeSet::new())
+    }
+}
+
+impl UnseenSources {
+    fn of(&self, view: &GeneratedView) -> BTreeSet<HssId> {
+        match self {
+            Self::These(sources) => sources.clone(),
+            Self::AllBut(only) => {
+                let sources = view.sources.keys();
+                sources.filter(|source| *source != only).cloned().collect()
+            }
+        }
+    }
 }
 
 struct GeneratedLinesGlobal(Entity<GeneratedLinesStore>);
@@ -74,9 +106,71 @@ impl GeneratedLinesStore {
         }
     }
 
+    /// Turns the generated Lines of `source` off in the picture, or on again.
+    pub fn toggle_in_picture(
+        &mut self,
+        document: DocumentId,
+        source: &HssId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(view) = self.views.get(&document) else {
+            return;
+        };
+        let mut unseen = self.unseen.get(&document).cloned().unwrap_or_default();
+        let mut sources = unseen.of(view);
+        if !sources.remove(source) {
+            sources.insert(source.clone());
+        }
+        unseen = UnseenSources::These(sources);
+        self.set_unseen(document, unseen, cx);
+    }
+
+    /// Shows only the generated Lines of `source` in the picture, or those of all again.
+    pub fn toggle_only_in_picture(
+        &mut self,
+        document: DocumentId,
+        source: &HssId,
+        cx: &mut Context<Self>,
+    ) {
+        let only = UnseenSources::AllBut(source.clone());
+        let unseen = match self.unseen.get(&document) == Some(&only) {
+            true => UnseenSources::default(),
+            false => only,
+        };
+        self.set_unseen(document, unseen, cx);
+    }
+
+    pub fn set_unseen(
+        &mut self,
+        document: DocumentId,
+        unseen: UnseenSources,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.unseen.get(&document).cloned().unwrap_or_default();
+        if before == unseen {
+            return;
+        }
+        self.unseen.insert(document, unseen);
+        cx.emit(GeneratedLinesChanged { document });
+        cx.notify();
+    }
+
+    /// While `document` is compared, its picture shows what the switch has turned off.
+    pub fn compare(&mut self, compared: Option<DocumentId>, cx: &mut Context<Self>) {
+        let before = std::mem::replace(&mut self.compared, compared);
+        if before == compared {
+            return;
+        }
+        for document in before.into_iter().chain(compared) {
+            cx.emit(GeneratedLinesChanged { document });
+        }
+        cx.notify();
+    }
+
     pub fn close(&mut self, document: DocumentId, cx: &mut Context<Self>) {
         self.set(document, None, cx);
         self.switched_off.remove(&document);
+        self.unseen.remove(&document);
     }
 
     /// `None` takes the document's generated Lines away.
@@ -132,4 +226,28 @@ pub fn ready_generated_lines(document: DocumentId, cx: &App) -> GeneratedLines {
 pub fn shows_generated_lines(document: DocumentId, cx: &App) -> bool {
     cx.try_global::<GeneratedLinesGlobal>()
         .is_none_or(|store| !store.0.read(cx).switched_off.contains(&document))
+}
+
+/// As [`shows_generated_lines`], for the picture: the other view while the user compares them.
+pub fn picture_shows_generated_lines(document: DocumentId, cx: &App) -> bool {
+    let store = cx.try_global::<GeneratedLinesGlobal>();
+    let is_compared = store.is_some_and(|store| store.0.read(cx).compared == Some(document));
+    shows_generated_lines(document, cx) != is_compared
+}
+
+/// The sources whose generated Lines the tab leaves out of the picture while it shows the others.
+pub fn unseen_generated_sources(document: DocumentId, cx: &App) -> BTreeSet<HssId> {
+    let unseen = || {
+        let store = cx.try_global::<GeneratedLinesGlobal>()?.0.read(cx);
+        let view = store.views.get(&document)?;
+        Some(store.unseen.get(&document)?.of(view))
+    };
+    unseen().unwrap_or_default()
+}
+
+/// As the tab remembers it, for [`GeneratedLinesStore::set_unseen`].
+pub fn remembered_unseen_sources(document: DocumentId, cx: &App) -> UnseenSources {
+    cx.try_global::<GeneratedLinesGlobal>()
+        .and_then(|store| store.0.read(cx).unseen.get(&document).cloned())
+        .unwrap_or_default()
 }
