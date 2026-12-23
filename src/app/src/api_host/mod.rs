@@ -1,3 +1,4 @@
+mod automation;
 mod commands;
 mod effects;
 mod grid;
@@ -24,10 +25,11 @@ use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, api_errors};
 use hikari_ai_ui::review::AiReviewHub;
 use hikari_api::folder_skills::{SkillHost, SkillTiers};
 use hikari_api::{
-    AiReviewHost, Api, ApiError as HikariApiError, ApiHost, ApiResult, Caller, CommandHost,
-    DocumentHost, EventBus, FROZEN_REFERENCE_JSON, PanelHost, Registry, RowMarks, SettingsHost,
-    WorkspaceDocument, check_write_place,
+    AiReviewHost, Api, ApiError as HikariApiError, ApiHost, ApiResult, AutomationHost, Caller,
+    CommandHost, DocumentHost, EventBus, FROZEN_REFERENCE_JSON, PanelHost, Registry, RowMarks,
+    SettingsHost, WorkspaceDocument, check_write_place,
 };
+use hikari_automation_ui::AutomationRuntimeHandle;
 use hikari_document::{DocumentId, SessionGenerations};
 use hikari_i18n::I18n;
 use hikari_settings::UserFolderEnv;
@@ -43,6 +45,8 @@ use serde_json::Value;
 
 use crate::audio_wiring::AppAudioHandle;
 use crate::video_wiring::LiveVideoHandle;
+use automation::AutomationPort;
+pub(crate) use automation::watch_macros;
 use commands::{CommandsPort, RanCommands, watch_commands};
 use effects::EffectsPort;
 use grid::ShownInGrid;
@@ -53,7 +57,7 @@ pub(crate) use ports::app_places;
 use ports::{
     AppCell, DocumentsPort, FilesPort, ProjectPort, ReviewPort, SettingsPort, TranslationPort,
 };
-use slow::{SlowWork, Studio};
+use slow::{Done, SlowWork, Studio, Wanted};
 
 fn with_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
     match cx.try_global::<I18nHandle>() {
@@ -245,6 +249,7 @@ fn with_slow_work<R>(
     );
     let effects_port = EffectsPort { services, audio };
     let has_settings = cx.has_global::<SettingsHandle>();
+    let has_automation = cx.has_global::<AutomationRuntimeHandle>();
     let git = GitEngine::new();
 
     let out = {
@@ -259,6 +264,7 @@ fn with_slow_work<R>(
             after: Rc::clone(&after),
             events: api.event_bus(),
         };
+        let mut automation_port = has_automation.then_some(AutomationPort { cx: app, slow });
         let mut panels_port = PanelsPort::new(app, Rc::clone(&after));
         let mut settings_port = has_settings.then(|| SettingsPort {
             cx: app,
@@ -268,6 +274,9 @@ fn with_slow_work<R>(
             documents: open
                 .as_mut()
                 .map(|open| &mut open.port as &mut dyn DocumentHost),
+            automation: automation_port
+                .as_mut()
+                .map(|port| port as &mut dyn AutomationHost),
             commands: Some(&mut commands_port as &mut dyn CommandHost),
             panels: Some(&mut panels_port as &mut dyn PanelHost),
             settings: settings_port
@@ -553,7 +562,7 @@ fn holds_code_or_settings(path: &str, cx: &mut App) -> bool {
 
 const MOST_SLOW_STEPS: usize = 8;
 
-/// Runs an operation, doing the slow work it needs off the UI thread.
+/// Runs an operation, first getting what it waits for.
 pub(crate) async fn call_api(
     caller: &Caller,
     operation: &str,
@@ -574,16 +583,23 @@ pub(crate) async fn call_api(
         let Some(wanted) = missing else {
             break;
         };
-        let Some(studio) = cx.update(studio) else {
-            break;
-        };
-        let Ok(done) = studio.run(wanted.clone()).await else {
+        let Some(done) = do_wanted(wanted.clone(), cx).await else {
             break;
         };
         slow.borrow_mut().give(wanted, done);
         (result, missing) = call(cx);
     }
     result
+}
+
+async fn do_wanted(wanted: Wanted, cx: &mut AsyncApp) -> Option<Done> {
+    match wanted {
+        Wanted::Macro { request, wait } => {
+            Some(Done::Macro(automation::run_macro(request, wait, cx).await))
+        }
+        Wanted::Script(script) => Some(Done::Script(automation::run_script(script, cx).await)),
+        wanted => cx.update(studio)?.run(wanted).await.ok(),
+    }
 }
 
 fn studio(cx: &mut App) -> Option<Rc<Studio>> {

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -8,11 +8,15 @@ use gpui::{App, AsyncApp, Entity, Global, Subscription};
 use hikari_ai::AiApiHost;
 use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost};
 use hikari_ai::review_controller::ReviewController;
+use hikari_automation_ui::{AutomationRuntimeConfig, AutomationRuntimeHandle, edit_script};
 use hikari_shell::{
     ActiveDocumentChanged, I18nHandle, ProjectChanged, ProjectsHandle, WorkspaceChanged,
     WorkspaceEntity, WorkspaceHandle, active_project,
 };
+use serde_json::Value;
 
+use crate::agent_scripts::{script_needs, scripts_folder};
+use crate::automation_include_dir;
 use crate::project_key_providers::folder_id;
 
 #[derive(Default)]
@@ -22,9 +26,16 @@ struct WorkspaceSnapshot {
     project: Option<String>,
 }
 
+pub(crate) enum HostRequest {
+    OpenUrl(String),
+    EditScript(PathBuf),
+    ForceStopScript,
+}
+
 pub(crate) struct AppAgentWorkspaceHost {
     snapshot: RwLock<WorkspaceSnapshot>,
-    urls: UnboundedSender<String>,
+    requests: UnboundedSender<HostRequest>,
+    user_folder: Option<PathBuf>,
     api: Arc<dyn AiApiHost>,
     review: Arc<ReviewController>,
 }
@@ -33,15 +44,21 @@ impl AppAgentWorkspaceHost {
     pub(crate) fn new(
         api: Arc<dyn AiApiHost>,
         review: Arc<ReviewController>,
-    ) -> (Arc<Self>, UnboundedReceiver<String>) {
-        let (urls, rx) = unbounded();
+        user_folder: Option<&Path>,
+    ) -> (Arc<Self>, UnboundedReceiver<HostRequest>) {
+        let (requests, rx) = unbounded();
         let host = Arc::new(Self {
             snapshot: RwLock::new(WorkspaceSnapshot::default()),
-            urls,
+            requests,
+            user_folder: user_folder.map(Path::to_path_buf),
             api,
             review,
         });
         (host, rx)
+    }
+
+    fn request(&self, request: HostRequest) -> bool {
+        self.requests.unbounded_send(request).is_ok()
     }
 
     fn refresh(&self, workspace: &Entity<WorkspaceEntity>, controller: &AgentController, cx: &App) {
@@ -118,7 +135,32 @@ impl AgentWorkspaceHost for AppAgentWorkspaceHost {
 
     fn open_url(&self, url: &str) -> bool {
         let allowed = url.starts_with("https://") || url.starts_with("http://");
-        allowed && self.urls.unbounded_send(url.to_owned()).is_ok()
+        allowed && self.request(HostRequest::OpenUrl(url.to_owned()))
+    }
+
+    fn edit_script(&self, path: &Path) -> bool {
+        self.request(HostRequest::EditScript(path.to_path_buf()))
+    }
+
+    fn force_stop_script(&self) -> bool {
+        self.request(HostRequest::ForceStopScript)
+    }
+
+    fn scripts_folder(&self) -> Option<PathBuf> {
+        self.user_folder.as_deref().map(scripts_folder)
+    }
+
+    fn script_needs(&self, script: &str) -> Value {
+        let Some(user_folder) = &self.user_folder else {
+            return Value::Array(Vec::new());
+        };
+        let config = AutomationRuntimeConfig::from_include_dir(
+            PathBuf::new(),
+            &automation_include_dir(),
+            Some(user_folder.clone()),
+        );
+        let includes: Vec<_> = config.include_dirs().lines().map(PathBuf::from).collect();
+        script_needs(script, user_folder, &includes)
     }
 
     fn project_folder(&self) -> Option<String> {
@@ -133,6 +175,13 @@ impl AgentWorkspaceHost for AppAgentWorkspaceHost {
     }
 }
 
+fn force_stop_script(cx: &mut App) {
+    let runtime = cx.try_global::<AutomationRuntimeHandle>();
+    if let Some(runtime) = runtime.map(|runtime| runtime.0.clone()) {
+        runtime.update(cx, |runtime, _| runtime.force_stop_run());
+    }
+}
+
 struct AgentHostSync {
     _subs: Vec<Subscription>,
 }
@@ -142,7 +191,7 @@ impl Global for AgentHostSync {}
 pub(crate) fn bind_agent_host(
     host: Arc<AppAgentWorkspaceHost>,
     controller: AgentController,
-    mut urls: UnboundedReceiver<String>,
+    mut requests: UnboundedReceiver<HostRequest>,
     cx: &mut App,
 ) {
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) else {
@@ -169,8 +218,12 @@ pub(crate) fn bind_agent_host(
     }
     cx.set_global(AgentHostSync { _subs: subs });
     cx.spawn(async move |cx: &mut AsyncApp| {
-        while let Some(url) = urls.next().await {
-            cx.update(|cx| cx.open_url(&url));
+        while let Some(request) = requests.next().await {
+            cx.update(|cx| match request {
+                HostRequest::OpenUrl(url) => cx.open_url(&url),
+                HostRequest::EditScript(path) => edit_script(&path.to_string_lossy(), cx),
+                HostRequest::ForceStopScript => force_stop_script(cx),
+            });
         }
     })
     .detach();

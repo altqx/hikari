@@ -61,9 +61,9 @@ pub use repeat::{
     same_dialog_shape, shown_button_label,
 };
 pub use runtime::{
-    AskedAbout, AutomationRuntime, AutomationRuntimeConfig, AutomationRuntimeEvent,
-    AutomationRuntimeHandle, FinishedRun, MacroOutcome, MacroRequest, MediaAnswers, NotStarted,
-    ScriptAnswer, ScriptQuestion, edit_script,
+    ApprovedScript, ApprovedScriptEnd, AskedAbout, AutomationRuntime, AutomationRuntimeConfig,
+    AutomationRuntimeEvent, AutomationRuntimeHandle, FinishedRun, MacroOutcome, MacroRequest,
+    MediaAnswers, NotStarted, ScriptAnswer, ScriptNotStarted, ScriptQuestion, edit_script,
 };
 pub use script_dialog::{
     AegisubButtonReturn, AegisubDialogAnswer, ControlRowSpec, ControlState, DialogReply,

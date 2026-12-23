@@ -38,11 +38,14 @@ use crate::script_dialog::{
     open_script_dialog,
 };
 
+mod approved_script;
 mod listed;
 mod requested;
 mod runs;
 mod services;
 
+use approved_script::ApprovedRun;
+pub use approved_script::{ApprovedScript, ApprovedScriptEnd, ScriptNotStarted};
 use listed::Listed;
 pub use listed::{AskedAbout, ScriptAnswer, ScriptQuestion};
 use requested::add_to_log;
@@ -174,6 +177,7 @@ pub struct AutomationRuntime {
     scripts: Vec<ScriptStatus>,
     listed: Listed,
     run: Option<ActiveRun>,
+    approved: Option<ApprovedRun>,
     last_macro: Option<(String, usize)>,
     repeat: AutomationRepeatController,
     last_message: String,
@@ -240,6 +244,7 @@ impl AutomationRuntime {
             scripts: Vec::new(),
             listed,
             run: None,
+            approved: None,
             recording: None,
             wanted_run: None,
             last_macro: None,
@@ -726,6 +731,7 @@ impl AutomationRuntime {
         self.scripts = self.manager.scripts();
         self.drop_builtin_clashes(cx);
         self.continue_run_last(cx);
+        self.continue_approved_script(cx);
         self.refresh(cx);
     }
 

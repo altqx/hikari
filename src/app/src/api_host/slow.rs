@@ -5,8 +5,8 @@ use std::thread::JoinHandle;
 
 use futures::channel::oneshot;
 use hikari_api::{
-    AlignRequest, AlignResult, AlignedWord, OverlayFrame, PixelRect, SmallFrames, VideoFrameData,
-    VideoFrameRequest, composite_overlay,
+    AlignRequest, AlignResult, AlignedWord, LuaRun, LuaScript, LuaStart, MacroRequest, MacroStart,
+    OverlayFrame, PixelRect, SmallFrames, VideoFrameData, VideoFrameRequest, composite_overlay,
 };
 use hikari_audio_core::{DisplayAudio, detect_vocal_onsets};
 use hikari_external_aligner::{AlignJob, AlignOutcomeKind, AlignProgram, AudioSource, run_aligner};
@@ -71,7 +71,7 @@ pub(super) enum VideoWork {
     },
 }
 
-/// Work an operation needs done off the UI thread.
+/// Work an operation waits for: slow work off the UI thread, or a script that runs.
 #[derive(Clone)]
 pub(super) enum Wanted {
     Video(VideoWork),
@@ -80,16 +80,23 @@ pub(super) enum Wanted {
         request: AlignRequest,
         audio: Option<Arc<DisplayAudio>>,
     },
+    Macro {
+        request: MacroRequest,
+        wait: bool,
+    },
+    Script(LuaScript),
 }
 
 impl Wanted {
-    /// Whether `other`'s answer serves this too. The user approves each run of an aligner, so one
-    /// call never gets a second run, even when its Lines change meanwhile.
+    /// Whether `other`'s answer serves this too. One call never gets a second run of an aligner, a
+    /// macro or a script, whatever changes meanwhile.
     fn is_same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Video(work), Self::Video(other)) => work == other,
             (Self::Onsets(audio), Self::Onsets(other)) => Arc::ptr_eq(audio, other),
-            (Self::Align { .. }, Self::Align { .. }) => true,
+            (Self::Align { .. }, Self::Align { .. })
+            | (Self::Macro { .. }, Self::Macro { .. })
+            | (Self::Script(_), Self::Script(_)) => true,
             _ => false,
         }
     }
@@ -103,6 +110,8 @@ pub(super) enum Done {
     Overlay(Option<OverlayFrame>),
     Onsets(Option<Vec<i32>>),
     Align(AlignResult),
+    Macro(Result<LuaRun, MacroStart>),
+    Script(Result<LuaRun, LuaStart>),
 }
 
 /// Slow work for one API call: the call asks, stops at the first answer that isn't here yet, and
@@ -124,6 +133,11 @@ impl SlowWork {
         }
         self.missing = Some(wanted);
         None
+    }
+
+    pub(super) fn has_run_macro(&self) -> bool {
+        let mut done = self.done.iter();
+        done.any(|(_, done)| matches!(done, Done::Macro(Ok(_))))
     }
 
     pub(super) fn take_missing(&mut self) -> Option<Wanted> {
@@ -223,6 +237,7 @@ impl Studio {
                 aligners.retain(|aligner| !aligner.is_finished());
                 aligners.extend(started);
             }
+            Wanted::Macro { .. } | Wanted::Script(_) => {}
         }
         done
     }

@@ -68,6 +68,7 @@ pub(crate) fn install(
         )
     };
     register_automation_runtime(config, Arc::new(show_panel), cx);
+    crate::api_host::watch_macros(cx);
     let unsandboxed = !OsSandbox.system_coverage(false).complete();
     cx.set_global(PluginsUnsandboxed(unsandboxed));
     cx.set_global(PluginContentChecks(Rc::new(

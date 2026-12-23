@@ -5,6 +5,7 @@
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
 mod agent_host;
+mod agent_scripts;
 mod ai_agents;
 mod ai_channel;
 mod ai_ports;
@@ -488,7 +489,7 @@ fn install_ai_runtime(
     let mcp_servers = Arc::new(AiMcpServers::new(Arc::clone(&settings), features.clone()));
     let review = Arc::new(ReviewController::new());
     let (agent_host, agent_urls) =
-        agent_host::AppAgentWorkspaceHost::new(api_host, Arc::clone(&review));
+        agent_host::AppAgentWorkspaceHost::new(api_host, Arc::clone(&review), user_folder);
     let agent_controller = AgentController::new(
         features.clone(),
         Arc::clone(&settings),
