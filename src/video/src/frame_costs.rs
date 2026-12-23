@@ -62,7 +62,7 @@ pub fn missed_frames(costs_ms: &[f64], frame_ms: f64) -> usize {
     missed
 }
 
-/// How long each frame's subtitles take to draw, in milliseconds. It ends early after `most`, or
+/// How long the renderer says each frame's subtitles take, in milliseconds. It ends early after `most`, or
 /// when `stopped` says so.
 pub fn frame_costs(
     renderer: &mut dyn SubtitleRendererPort,
@@ -81,9 +81,7 @@ pub fn frame_costs(
         if stopped() || (started.elapsed() > most && !costs.is_empty()) {
             break;
         }
-        let drawing = Instant::now();
-        render_overlay(renderer, time, size)?;
-        costs.push(drawing.elapsed().as_secs_f64() * 1000.0);
+        costs.push(render_overlay(renderer, time, size)?.cost.milliseconds);
     }
     Ok(costs)
 }

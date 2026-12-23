@@ -428,6 +428,7 @@ pub const AUTOSAVE_SAVED_COPIES: &str = "autosave.savedCopies";
 pub const DOCUMENTS_ALSO_WRITE_ASS: &str = "documents.alsoWriteAss";
 pub const WORKSPACE_TOLD_HSS_PLAYERS: &str = "workspace.toldHssPlayers";
 pub const WORKSPACE_OFFERED_HSS: &str = "workspace.offeredHss";
+pub const WORKSPACE_QUIET_SLOW_LINES: &str = "workspace.quietSlowLines";
 pub const DOCUMENTS_NEW_FORMAT: &str = "documents.newFormat";
 pub const SCM_GIT_PATH: &str = "scm.gitPath";
 pub const SCM_FETCH_AUTOMATICALLY: &str = "scm.fetchAutomatically";
@@ -865,6 +866,7 @@ pub const ALL_IDS: &[&str] = &[
     DOCUMENTS_ALSO_WRITE_ASS,
     WORKSPACE_TOLD_HSS_PLAYERS,
     WORKSPACE_OFFERED_HSS,
+    WORKSPACE_QUIET_SLOW_LINES,
     SCM_GIT_PATH,
     SCM_FETCH_AUTOMATICALLY,
     SCM_NOTIFICATIONS,

@@ -183,6 +183,14 @@ struct SeamSubtitlePort {
     generation: u64,
 }
 
+/// A renderer that draws as the video's own does and shares nothing with it.
+pub(crate) fn separate_renderer(
+    factory: &dyn SubtitleRendererFactory,
+) -> Option<Box<dyn SubtitleRendererPort>> {
+    let renderer = factory.create().ok()?;
+    Some(Box::new(SeamSubtitlePort::new(renderer, Arc::default())))
+}
+
 impl SeamSubtitlePort {
     fn new(mut renderer: Box<dyn SubtitleRenderer>, pool: Arc<Mutex<SubtitlePoolState>>) -> Self {
         let (last_config, count_cost, frame_times) = {
@@ -1469,7 +1477,21 @@ impl LiveVideoFrameSource {
             .current_frame()
     }
 
-    #[cfg(test)]
+    pub(crate) fn subtitle_provider(&self) -> String {
+        let providers = self.subtitle_providers.lock();
+        let providers = providers.unwrap_or_else(|e| e.into_inner());
+        providers.active.clone()
+    }
+
+    /// The size the subtitles are drawn at, for the video that is open.
+    pub(crate) fn overlay_size(&self) -> Option<OverlaySize> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let meta = s.cached_meta.as_ref()?;
+        let at_screen_size = s.drawing.at_screen_size && s.uses_libass;
+        let screen = s.screen.filter(|_| at_screen_size);
+        Some(overlay_size_for(meta.width, meta.height, screen))
+    }
+
     pub(crate) fn is_playing(&self) -> bool {
         self.inner
             .lock()

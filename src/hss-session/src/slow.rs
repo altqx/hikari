@@ -63,6 +63,8 @@ pub struct SlowSource {
     pub budget_ms: f64,
     /// The changes that make it quicker, the quickest first.
     pub ways: Vec<QuickerWay>,
+    /// Whether other changes are still being tried.
+    pub is_trying: bool,
 }
 
 /// Puts `block` in the place of the one with its id. Run it in a Command.

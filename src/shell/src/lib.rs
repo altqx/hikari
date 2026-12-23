@@ -339,7 +339,8 @@ pub use shell_windows::{
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
 pub use slow_lines::{
     IGNORE_SLOW_LINES, SlowLinesChanged, SlowLinesStore, SlowSources, TRY_QUICKER_LINES,
-    TriedLinesChanged, slow_sources, tried_lines,
+    TriedLinesChanged, quicker_change_text, slow_line, slow_line_label, slow_line_menu,
+    slow_sources, tried_lines,
 };
 pub use status_actions::StatusAction;
 pub use status_bar::{

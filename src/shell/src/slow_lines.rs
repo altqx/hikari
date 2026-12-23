@@ -1,9 +1,14 @@
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global};
 use hikari_document::DocumentId;
-use hikari_hss::HssId;
-use hikari_hss_session::{GeneratedView, SlowSource};
+use hikari_hss::{HssId, format_hss_number};
+use hikari_hss_session::{GeneratedView, HssBinding, QuickerChange, QuickerWay, SlowSource};
+use hikari_i18n::{FluentArgs, I18n};
+use hikari_subtitle::LineId;
+use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+
+use crate::{I18nHandle, LiteralMenuItem, MenuItem, WorkspaceHandle};
 
 /// Shows a quicker way for a slow source in the picture, before anything is changed. Arguments:
 /// `line`, the source's id in the Document, and `way`, its place in [`SlowSource::ways`].
@@ -94,4 +99,125 @@ pub fn slow_sources(document: DocumentId, cx: &App) -> Arc<SlowSources> {
 pub fn tried_lines(document: DocumentId, cx: &App) -> Option<GeneratedView> {
     let store = cx.try_global::<SlowLinesGlobal>()?;
     store.0.read(cx).tried.get(&document).cloned()
+}
+
+/// What the source `line` is slow with, if it is.
+pub fn slow_line(document: DocumentId, line: LineId, cx: &App) -> Option<SlowSource> {
+    let slow = slow_sources(document, cx);
+    if slow.is_empty() {
+        return None;
+    }
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let binding = HssBinding::of(workspace.session(document, cx)?.document())?;
+    slow.get(&binding.hss_id(line)?).cloned()
+}
+
+/// "Slow to play: 2,400 lines"
+pub fn slow_line_label(slow: &SlowSource, cx: &App) -> String {
+    with_i18n(cx, |i18n| {
+        let mut args = FluentArgs::new();
+        args.set("count", slow.lines);
+        i18n.format("hss-slow-to-play", &args)
+    })
+}
+
+/// The change in the user's words: "Strips 10 wide instead of 5".
+pub fn quicker_change_text(change: &QuickerChange, cx: &App) -> String {
+    let mut args = FluentArgs::new();
+    let id = match change {
+        QuickerChange::StripWidth { from, to } | QuickerChange::MaskSpacing { from, to } => {
+            args.set("from", format_hss_number(*from));
+            args.set("to", format_hss_number(*to));
+            match change {
+                QuickerChange::StripWidth { .. } => "hss-quicker-strips",
+                _ => "hss-quicker-spacing",
+            }
+        }
+        QuickerChange::Glows { from, to } => {
+            args.set("from", *from);
+            args.set("to", *to);
+            "hss-quicker-glows"
+        }
+        QuickerChange::ShadowSteps { from, to } => {
+            args.set("to", *to);
+            match from {
+                Some(from) => {
+                    args.set("from", *from);
+                    "hss-quicker-shadow"
+                }
+                None => "hss-quicker-shadow-steps",
+            }
+        }
+        QuickerChange::Loops { name, from, to } => {
+            args.set("from", *from);
+            args.set("to", *to);
+            match name {
+                Some(name) => {
+                    args.set("name", name.clone());
+                    "hss-quicker-named-loop"
+                }
+                None => "hss-quicker-loop",
+            }
+        }
+        QuickerChange::Copies { node, from, to } => {
+            args.set("node", node.clone());
+            args.set("from", *from);
+            args.set("to", *to);
+            "hss-quicker-copies"
+        }
+    };
+    with_i18n(cx, |i18n| i18n.format(id, &args))
+}
+
+fn way_text(slow: &SlowSource, way: &QuickerWay, cx: &App) -> String {
+    let mut args = FluentArgs::new();
+    args.set("change", quicker_change_text(&way.change, cx));
+    args.set("ms", (slow.frame_ms - way.frame_ms).round().max(1.0));
+    with_i18n(cx, |i18n| i18n.format("hss-quicker-way", &args))
+}
+
+/// The rows for a slow source, or none: each change with the time it saves, and a way to be rid
+/// of the warning. For the Grid's menu and for a click on the warning.
+pub fn slow_line_menu(document: DocumentId, line: LineId, cx: &App) -> Vec<MenuItem> {
+    let Some(slow) = slow_line(document, line, cx) else {
+        return Vec::new();
+    };
+    let text = |id: &str| with_i18n(cx, |i18n| i18n.get(id).into_owned());
+    let mut rows: Vec<MenuItem> = Vec::new();
+    for (at, way) in slow.ways.iter().enumerate() {
+        let row = LiteralMenuItem::new(TRY_QUICKER_LINES, way_text(&slow, way, cx));
+        let args = json!({ "line": line.0, "way": at });
+        rows.push(row.args(args).enabled(true).into());
+    }
+    let note = match (slow.is_trying, slow.ways.is_empty()) {
+        (true, _) => Some("hss-slow-looking"),
+        (false, true) => Some("hss-slow-nothing-quicker"),
+        (false, false) => None,
+    };
+    rows.extend(note.map(|id| {
+        let row = LiteralMenuItem::new(TRY_QUICKER_LINES, text(id));
+        row.enabled(false).into()
+    }));
+    let ignore = LiteralMenuItem::new(IGNORE_SLOW_LINES, text("hss-slow-ignore"));
+    rows.push(MenuItem::Separator);
+    rows.push(ignore.args(json!({ "line": line.0 })).enabled(true).into());
+    let menu = MenuItem::submenu("hss-slow-lines", "hss-slow-menu", rows);
+    vec![
+        menu.submenu_detail(slow_line_detail(&slow, cx)),
+        MenuItem::Separator,
+    ]
+}
+
+fn slow_line_detail(slow: &SlowSource, cx: &App) -> String {
+    let mut args = FluentArgs::new();
+    args.set("ms", slow.frame_ms.round());
+    args.set("budget", slow.budget_ms.round());
+    with_i18n(cx, |i18n| i18n.format("hss-slow-detail", &args))
+}
+
+fn with_i18n<R>(cx: &App, read: impl FnOnce(&I18n) -> R) -> R {
+    match cx.try_global::<I18nHandle>() {
+        Some(i18n) => read(i18n.0.read(cx).runtime()),
+        None => read(&I18n::bundled()),
+    }
 }

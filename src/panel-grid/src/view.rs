@@ -43,8 +43,8 @@ use hikari_shell::{
     ShowFocusedContextMenu, ShownLines, WindowDocumentChanged, WindowSpelling, WorkspaceHandle,
     active_theme,
     controls::{ControlColours, TextField, ToolButton, rgba, tooltip_body},
-    note_command_use, shell_window_of, show_context_menu, shown_lines_changed, status_bar_in,
-    window_spell_checker,
+    note_command_use, shell_window_of, show_context_menu, shown_lines_changed, slow_line_menu,
+    status_bar_in, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, ThemeMetrics, UiFont, points_to_px};
@@ -1909,10 +1909,19 @@ impl GridView {
             }),
         };
         let selected = self.selected_count();
-        let mut items = self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles));
+        let mut items = self.slow_line_rows(cx);
+        items.extend(self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles)));
         items.extend(MenuContributions::rows("grid.context", cx));
         let spec = self.menu_spec(anchor, items, cx);
         show_context_menu(window, cx, spec);
+    }
+
+    fn slow_line_rows(&self, cx: &App) -> Vec<hikari_shell::MenuItem> {
+        let workspace = cx.try_global::<WorkspaceHandle>();
+        let document = workspace.and_then(|ws| ws.0.read(cx).active_in(self.window));
+        let shown = document.zip(self.model.selection().active);
+        let rows = shown.map(|(document, line)| slow_line_menu(document, line, cx));
+        rows.unwrap_or_default()
     }
 
     fn review_thread_on(line: LineId, cx: &App) -> Option<String> {

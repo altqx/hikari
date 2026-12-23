@@ -63,6 +63,7 @@ mod reference_wiring;
 mod sample_frame;
 mod secondary_panels;
 mod settings_start;
+mod slow_lines;
 mod source_control;
 mod system_appearance;
 mod tab_media;
@@ -883,6 +884,7 @@ fn install_standard_globals(
     window_media::install(cx);
     video_wiring::install_video_wiring(cx, decoders.clone(), subtitle_factory);
     generated_lines::install(cx);
+    slow_lines::install(cx);
     cx.set_global(hikari_tools_ui::hss_export::GeneratorInputs(
         generated_lines::inputs,
     ));

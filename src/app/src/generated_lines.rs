@@ -317,6 +317,20 @@ impl Work {
     }
 }
 
+/// What makes the Lines of `document`, a changed copy of the open one. It is slow.
+pub(crate) fn lines_of_copy(
+    id: DocumentId,
+    document: SubtitleDocument,
+    stop: Stop,
+    cx: &App,
+) -> Option<impl FnOnce() -> Option<GeneratedView> + Send + 'static> {
+    let work = Work {
+        document,
+        ..Work::of(id, stop, cx)?
+    };
+    Some(move || Some(work.run(&SoFar::default())?.view))
+}
+
 /// The sources the user has before them: the active Line, then those at the playhead.
 fn looked_at(id: DocumentId, document: &SubtitleDocument, cx: &App) -> Vec<HssId> {
     let Some(binding) = HssBinding::of(document) else {

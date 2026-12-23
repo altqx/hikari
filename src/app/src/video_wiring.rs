@@ -29,9 +29,9 @@ use hikari_settings_ui::{SubtitleRenderers, subtitle_renderers};
 use hikari_shell::{
     CommandError, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
     GeneratedLinesChanged, GeneratedLinesStore, LogNoticeRequest, LogSeverity, MediaSessionChanged,
-    SettingsChanged, SettingsHandle, WindowDocumentChanged, WorkspaceHandle, active_shell_window,
-    document_on_video, generated_lines, log_line, post_notice, shell_window_of,
-    shows_generated_lines, window_value,
+    SettingsChanged, SettingsHandle, SlowLinesStore, TriedLinesChanged, WindowDocumentChanged,
+    WorkspaceHandle, active_shell_window, document_on_video, generated_lines, log_line,
+    post_notice, shell_window_of, shows_generated_lines, tried_lines, window_value,
 };
 use hikari_subtitle::{
     AttachedFontsKey, DocumentParts, LineFields, attached_fonts, attached_fonts_key,
@@ -177,11 +177,14 @@ pub(crate) fn renderer_script<L: LineFields + Clone>(
     document: &DocumentParts<L>,
     cx: &App,
 ) -> Vec<u8> {
-    let options = SaveOptions {
+    encode_ass(document, renderer_options(cx))
+}
+
+pub(crate) fn renderer_options(cx: &App) -> SaveOptions {
+    SaveOptions {
         hide_original_on_video: setting(ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO, cx),
         renderer: true,
-    };
-    encode_ass(document, options)
+    }
 }
 
 fn typed_document(session: &DocumentSession, cx: &App) -> SubtitleDocument {
@@ -199,7 +202,7 @@ fn typed_document(session: &DocumentSession, cx: &App) -> SubtitleDocument {
 pub(crate) fn shown_script(id: DocumentId, session: &DocumentSession, cx: &App) -> Vec<u8> {
     let mut document = document_on_video(id, typed_document(session, cx), cx);
     if shows_generated_lines(id, cx)
-        && let Some(view) = generated_lines(id, cx)
+        && let Some(view) = tried_lines(id, cx).or_else(|| generated_lines(id, cx))
     {
         document = with_generated_lines(&document, &view);
     }
@@ -272,6 +275,16 @@ fn sync_edits(cx: &mut App) {
     }
 }
 
+fn sync_where_shown(document: DocumentId, cx: &mut App) {
+    for_every_window(cx, |cx| {
+        let shown = cx.try_global::<WorkspaceHandle>();
+        let shown = shown.and_then(|ws| ws.0.read(cx).active_in(media_window(cx)));
+        if shown == Some(document) {
+            sync_edits(cx);
+        }
+    });
+}
+
 fn follow_edits(
     session: Option<Entity<DocumentSessionEntity>>,
     cx: &mut App,
@@ -328,16 +341,13 @@ pub fn install_video_wiring(
     let generated = GeneratedLinesStore::global(cx);
     subscriptions.push(
         cx.subscribe(&generated, |_, event: &GeneratedLinesChanged, cx| {
-            let document = event.document;
-            for_every_window(cx, |cx| {
-                let shown = cx.try_global::<WorkspaceHandle>();
-                let shown = shown.and_then(|ws| ws.0.read(cx).active_in(media_window(cx)));
-                if shown == Some(document) {
-                    sync_edits(cx);
-                }
-            });
+            sync_where_shown(event.document, cx);
         }),
     );
+    let tried = SlowLinesStore::global(cx);
+    subscriptions.push(cx.subscribe(&tried, |_, event: &TriedLinesChanged, cx| {
+        sync_where_shown(event.document, cx);
+    }));
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         subscriptions.push(
             cx.subscribe(&workspace, |_, event: &WindowDocumentChanged, cx| {

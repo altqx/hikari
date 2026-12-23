@@ -256,7 +256,10 @@ steps: 6
                 let mut quicker = effects.clone();
                 quicker.blocks[at] = block;
                 let after = made(&quicker);
-                assert!(0 < after && after < before, "{change:?}: {before} to {after}");
+                assert!(
+                    0 < after && after < before,
+                    "{change:?}: {before} to {after}"
+                );
             }
         }
     }

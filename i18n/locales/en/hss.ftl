@@ -306,3 +306,67 @@ hss-effect-other-generator = Another effect already makes lines from one of thes
 hss-effect-not-a-line = Karaoke, included lines and group names can’t have an effect.
 
 hss-effect-not-saved = The effect can’t be added to this file.
+
+hss-slow-to-play = { $count ->
+    [one] Slow to play: { $count } line
+   *[other] Slow to play: { $count } lines
+}
+
+hss-slow-menu = Slow to play
+
+hss-slow-detail = { $ms } ms a frame, { $budget } available
+
+hss-slow-looking = Looking for quicker settings…
+
+hss-slow-nothing-quicker = No setting makes it quicker
+
+hss-slow-ignore = Don’t warn about this line
+
+hss-quicker-way = { $change }: { $ms } ms less a frame
+
+hss-quicker-strips = Strips { $to } wide instead of { $from }
+
+hss-quicker-spacing = Mask lines { $to } apart instead of { $from }
+
+hss-quicker-glows = { $to ->
+    [one] { $to } glow instead of { $from }
+   *[other] { $to } glows instead of { $from }
+}
+
+hss-quicker-shadow = { $to ->
+    [one] Shadow in { $to } step instead of { $from }
+   *[other] Shadow in { $to } steps instead of { $from }
+}
+
+hss-quicker-shadow-steps = { $to ->
+    [one] Shadow in { $to } step
+   *[other] Shadow in { $to } steps
+}
+
+hss-quicker-loop = { $to ->
+    [one] The template’s loop runs once instead of { $from } times
+   *[other] The template’s loop runs { $to } times instead of { $from }
+}
+
+hss-quicker-named-loop = { $to ->
+    [one] The loop “{ $name }” runs once instead of { $from } times
+   *[other] The loop “{ $name }” runs { $to } times instead of { $from }
+}
+
+hss-quicker-copies = { $to ->
+    [one] The node “{ $node }” makes { $to } copy instead of { $from }
+   *[other] The node “{ $node }” makes { $to } copies instead of { $from }
+}
+
+hss-quicker-bar = Preview: { $change }. A frame takes { $ms } ms instead of { $before } ms.
+
+hss-quicker-bar-others = { $count ->
+    [one] It also changes { $count } other source line.
+   *[other] It also changes { $count } other source lines.
+}
+
+hss-quicker-use = Use it
+
+hss-quicker-step = Make lines quicker to play
+
+hss-quicker-stale = The document changed meanwhile. Try again.
