@@ -1,14 +1,14 @@
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
-    CompileError, CompileOptions, GeneratedAssLine, GeneratorContext, HssBlock, HssDocument,
-    NoopGeneratorProvider, StyleBlock, TextDirection, compile_to_ass,
+    AssBlock, BlockMeta, CompileError, CompileOptions, GeneratedAssLine, GeneratorContext,
+    HssBlock, HssDocument, HssId, NoopGeneratorProvider, StyleBlock, TextDirection, compile_to_ass,
 };
 use hikari_subtitle::Line;
 
 /// `blocks` as the ASS Document an `.ass` tool would find them in: the file's Script Info and
-/// styles, karaoke, templates and graphs as Comment Lines, and no direction marks, which compile
-/// adds to the output.
+/// styles, the Lines' extradata, karaoke, templates and graphs as Comment Lines, and no direction
+/// marks, which compile adds to the output.
 pub fn source_document(
     blocks: impl IntoIterator<Item = HssBlock>,
     ctx: &GeneratorContext<'_>,
@@ -21,9 +21,28 @@ pub fn source_document(
             ..style.clone()
         })
     });
+    let mut blocks: Vec<HssBlock> = styles.chain(blocks).collect();
+    let ids: Vec<&HssId> = blocks.iter().filter_map(HssBlock::id).collect();
+    let every_data = ctx.doc.blocks.iter().filter_map(|block| match block {
+        HssBlock::Ass(ass) => Some(&ass.data),
+        _ => None,
+    });
+    let data: Vec<_> = every_data
+        .flatten()
+        .filter(|entry| ids.contains(&&entry.line_id))
+        .cloned()
+        .collect();
+    if !data.is_empty() {
+        blocks.push(HssBlock::Ass(AssBlock {
+            info: Vec::new(),
+            data,
+            sections: Vec::new(),
+            meta: BlockMeta::default(),
+        }));
+    }
     let document = HssDocument {
         header,
-        blocks: styles.chain(blocks).collect(),
+        blocks,
         ..ctx.doc.clone()
     };
     let options = CompileOptions {

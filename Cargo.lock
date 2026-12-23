@@ -4309,6 +4309,7 @@ dependencies = [
  "hikari-ass",
  "hikari-document",
  "hikari-hss",
+ "hikari-hss-session",
  "hikari-motion-data",
  "hikari-subtitle",
 ]
@@ -5300,6 +5301,7 @@ dependencies = [
  "hikari-ass",
  "hikari-document",
  "hikari-editor-core",
+ "hikari-hss-generate",
  "hikari-i18n",
  "hikari-motion-data",
  "hikari-seams",

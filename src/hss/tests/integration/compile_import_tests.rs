@@ -647,7 +647,7 @@ Dialogue: 0,0:00:14.00,0:00:16.00,Default,,0,0,0,,{=4=5}Folded line
 [Aegisub Extradata]
 Data: 1,_hikari_tm_order,e1;0123456789abcdef;2,1
 Data: 2,_aegi_perspective_ambient_plane,e0;0;1;0
-Data: 3,a-mo,e{\"uuid\"#3A\"u1\"#2C\"original\"#3A\"orig\"}
+Data: 3,a-mo,e{\"originalText\"#3A\"{\\\\i1}a\\\"b\"#2C\"uuid\"#3A\"u1\"}
 Data: 4,_aegi_folddata,e0;1;Act 1
 Data: 5,custom_key,ecustom#3Aval#2Cx
 
@@ -776,7 +776,7 @@ alpha=beta
             && l.run_order.as_deref() == Some("0123456789abcdef;2,1")
             && l.plane.as_deref() == Some("0;0;1;0")
             && l.motion_set.as_deref() == Some("u1")
-            && l.motion_original.as_deref() == Some("orig")
+            && l.motion_original.as_deref() == Some("{\\i1}a\"b")
     }));
     assert!(lines.iter().any(|l| {
         l.text == "Translated English"
