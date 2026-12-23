@@ -9,7 +9,7 @@ use hikari_hss_session::{
     GeneratedEditError, GeneratedView, HssBinding, SourceState, bake, bake_all, edit_hss,
     remove_effects, reroll, reroll_all,
 };
-use hikari_subtitle::{Line, LineId};
+use hikari_subtitle::{Line, LineId, Record, StyleRecord};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -378,4 +378,42 @@ fn a_karaoke_blocks_lines_follow_an_edit_of_it() {
     }
     assert!(session.undo());
     assert_eq!(saved(session.document()), before);
+}
+
+#[test]
+fn baked_lines_bring_the_styles_their_generator_made() {
+    let mut doc = open(SOURCE, &includes());
+    let (_, mut made) = compiled(&doc);
+    let source = id_of(&doc, "k3m5x2qa");
+    let style = |name: &str| {
+        let sections = doc.parts().sections.iter();
+        let mut records = sections.flat_map(|section| section.records.iter());
+        let found = records.find_map(|record| match record {
+            Record::Style(style) => Some(StyleRecord::clone(style)),
+            _ => None,
+        });
+        let mut style = found.unwrap();
+        style.name = name.into();
+        style.fields[0] = name.into();
+        style
+    };
+    made.styles = Arc::new(vec![
+        style("Default-furigana"),
+        style("Unused"),
+        style("Hebrew"),
+    ]);
+    for line in Arc::make_mut(&mut made.lines).values_mut().flatten() {
+        line.style = "Default-furigana".to_owned();
+    }
+    bake(&mut doc, &made, &[source]).unwrap();
+    let styles: Vec<String> = parse_hss(saved(&doc).as_bytes())
+        .document
+        .blocks
+        .into_iter()
+        .filter_map(|block| match block {
+            HssBlock::Style(style) => Some(style.name),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(styles, ["Default", "Graphed", "Hebrew", "Default-furigana"]);
 }

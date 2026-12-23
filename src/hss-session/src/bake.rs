@@ -1,7 +1,7 @@
 use crate::binding::HssBinding;
 use crate::edit::{HssEditError, edit_hss};
 use crate::effects::release_sources;
-use crate::generated::{GeneratedView, SourceState};
+use crate::generated::{GeneratedView, SourceState, add_used_styles};
 use crate::project::{OriginKind, int_field, shown_style_name, time_field};
 use crate::rows::GeneratedLines;
 use hikari_ass::KARA_FROM_KEY;
@@ -328,6 +328,8 @@ fn apply(
         release_sources(hss, &baked, |_| true);
         Ok(())
     })?;
+    let baked = plan.sources.iter().filter_map(|id| view.lines.get(id));
+    add_used_styles(document, &view.styles, baked.flatten());
     for source in replaced {
         if let Some(line) = document.line(source).filter(|line| !line.comment) {
             let mut line = Line::clone(line);
@@ -406,6 +408,7 @@ impl GeneratedView {
             before_own: Arc::new(before_own),
             sources: Arc::new(sources.collect()),
             lines: Arc::new(lines),
+            styles: Arc::default(),
         }
     }
 }

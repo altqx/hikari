@@ -28,8 +28,9 @@ How the Grid shows the [HikariSub Source File](../formats/hss.md)'s kinds of dat
 
 Typing in, pasting into or deleting a Generated Line doesn't change it. The shared bar under the tabs shows instead ([hss-app.md](hss-app.md#the-bars-3)):
 
-> Generated lines can't be edited. Bake them to turn them into ordinary lines. **Bake** · ×
+> This line is made from line 12. **Edit line 12** · **Change only this line** · **Bake into ordinary lines** · ×
 
+- **Edit line 12** makes the source the active Line and puts the caret in the Line editor. Enter on a generated Line does the same.
 - **Bake** bakes that source's whole output in one undo step (["Bake"](../formats/hss.md#generated-lines)) and then applies the keystroke.
 - The context menu on a generated run or its source has **Bake** too, and the Template editor's ⋯ has **Bake all**.
 - **Generated Lines update live.** In a `.hss` there's no Apply templates: output follows its sources, and the Template editor's header shows "Up to date" or the generator's progress.

@@ -240,7 +240,15 @@ hss-problem-script-found = The script { $file } was found beside the file.
 
 hss-generated-lines = Generated lines
 
-hss-bake-bar = Generated lines can’t be edited. Bake them to turn them into ordinary lines.
+# { $line } is the number of the source line
+hss-bake-bar = This line is made from line { $line }.
+
+hss-bake-bar-edit = Edit line { $line }
+
+# Keeps the line generated and stores the change beside its source
+hss-bake-bar-change = Change only this line
+
+hss-bake-bar-bake = Bake into ordinary lines
 
 hss-generated-bake = Bake
 
