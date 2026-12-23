@@ -100,7 +100,7 @@ impl AutomationPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.current = Some((path.to_owned(), ordinal));
+        self.current = Some(Current::Macro(path.to_owned(), ordinal));
         let id = macro_keys::shortcut_id(path, ordinal);
         let keys = macro_keys::keys_of(&id, cx).map(|(keys, _)| keys);
         let runnable = {

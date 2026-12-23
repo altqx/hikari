@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, EventEmitter,
     FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render,
-    ScrollHandle, SharedString, Stateful, Subscription, Window, div, prelude::*, px,
+    ScrollHandle, SharedString, Stateful, Subscription, Window, canvas, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::ControlA11yExt;
@@ -17,18 +17,21 @@ use hikari_automation::script_file_name;
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
-use hikari_shell::controls::{BusyIcon, HkTooltip as _, TextField};
+use hikari_shell::controls::{
+    BusyIcon, CheckBox, HkTooltip as _, ScrollBar, Segment, SegmentedButtons, TextField,
+    paint_fold_arrow,
+};
 use hikari_shell::{
-    CommandRegistry, I18nEntity, LocaleChanged, PanelDescriptor, PanelRegistration, active_theme,
-    colour_to_rgba,
+    CommandRegistry, I18nEntity, KeymapChanged, KeymapHandle, LocaleChanged, PanelDescriptor,
+    PanelRegistration, active_theme, colour_to_rgba,
 };
 use hikari_theme::ThemeMetrics;
 
 use crate::macro_keys;
 use crate::panel::{AutomationPanelController, PANEL_AUTOMATION, ScriptRow, ScriptRowState};
 use crate::runtime::{AutomationRuntime, AutomationRuntimeEvent, AutomationRuntimeHandle};
-use crate::widgets::{checkbox, chevron, icon, icon_tool_button, segmented, small_px};
-use listed_rows::HeldBack;
+use crate::widgets::{icon, icon_tool_button, small_px};
+use listed_rows::{HeldBack, MissingMacro};
 use recommended::{RecommendedEvent, RecommendedView};
 use recorder::Recording;
 use row_menu::{MenuAnchors, menu_anchor};
@@ -44,6 +47,13 @@ enum ManagerView {
     Scripts,
     Runs,
     Recommended,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Current {
+    Macro(String, usize),
+    /// A saved shortcut whose macro isn't loaded.
+    Missing(String),
 }
 
 #[derive(Debug, Clone)]
@@ -68,6 +78,7 @@ enum Row {
         path: String,
         why: HeldBack,
     },
+    Missing(MissingMacro),
 }
 
 /// The Automation panel: scripts and their macros, the runs log and recommended scripts.
@@ -78,7 +89,7 @@ pub struct AutomationPanelView {
     shell_window: WindowId,
     filter: Entity<InputState>,
     folded: BTreeSet<&'static str>,
-    current: Option<(String, usize)>,
+    current: Option<Current>,
     hovered: Option<(String, usize)>,
     full_errors: BTreeSet<String>,
     runs: Option<Entity<RunsView>>,
@@ -130,7 +141,7 @@ impl AutomationPanelView {
                 .placeholder(shown)
                 .clean_on_escape()
         });
-        let subs = vec![
+        let mut subs = vec![
             cx.subscribe(&runtime, |_, _, _: &AutomationRuntimeEvent, cx| cx.notify()),
             cx.observe(&runtime, |_, _, cx| cx.notify()),
             cx.subscribe_in(
@@ -149,6 +160,9 @@ impl AutomationPanelView {
                 }
             }),
         ];
+        if let Some(keymap) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) {
+            subs.push(cx.subscribe(&keymap, |_, _, _: &KeymapChanged, cx| cx.notify()));
+        }
         let mut folded = BTreeSet::new();
         folded.insert("missing");
         let panel = cx.weak_entity();
@@ -305,32 +319,47 @@ impl AutomationPanelView {
                 );
             }
         }
+        let mut missing = self.missing_macros(cx);
+        missing.retain(|found| matches(&found.name) || matches(&found.id));
+        if !missing.is_empty() {
+            out.push(Row::Section {
+                key: "missing",
+                title: self.tr("automation-shortcuts-for-missing-macros", cx),
+                count: missing.len(),
+            });
+            if !self.folded.contains("missing") {
+                out.extend(missing.into_iter().map(Row::Missing));
+            }
+        }
         (out, controller.scripts().len())
     }
 
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
         let (rows, _) = self.rows(cx);
-        let macros: Vec<(usize, (String, usize))> = rows
+        let stops: Vec<(usize, Current)> = rows
             .iter()
             .enumerate()
             .filter_map(|(row, r)| match r {
-                Row::Macro { path, ordinal, .. } => Some((row, (path.clone(), *ordinal))),
+                Row::Macro { path, ordinal, .. } => {
+                    Some((row, Current::Macro(path.clone(), *ordinal)))
+                }
+                Row::Missing(missing) => Some((row, Current::Missing(missing.id.clone()))),
                 _ => None,
             })
             .collect();
-        if macros.is_empty() {
+        if stops.is_empty() {
             return;
         }
         let at = self
             .current
             .as_ref()
-            .and_then(|c| macros.iter().position(|(_, m)| m == c));
+            .and_then(|c| stops.iter().position(|(_, stop)| stop == c));
         let next = match at {
             None if by > 0 => 0,
-            None => macros.len() - 1,
-            Some(i) => (i as isize + by).clamp(0, macros.len() as isize - 1) as usize,
+            None => stops.len() - 1,
+            Some(i) => (i as isize + by).clamp(0, stops.len() as isize - 1) as usize,
         };
-        let (row, current) = macros[next].clone();
+        let (row, current) = stops[next].clone();
         self.current = Some(current);
         self.scroll.scroll_to_item(row);
         cx.notify();
@@ -350,19 +379,19 @@ impl AutomationPanelView {
             "up" => self.step(-1, cx),
             "down" => self.step(1, cx),
             "enter" => {
-                let Some((path, ordinal)) = self.current.clone() else {
+                let Some(Current::Macro(path, ordinal)) = self.current.clone() else {
                     return;
                 };
                 self.run_macro(&path, ordinal, cx);
             }
             "f2" => {
-                let Some((path, ordinal)) = self.current.clone() else {
+                let Some(Current::Macro(path, ordinal)) = self.current.clone() else {
                     return;
                 };
                 self.record(&path, ordinal, window, cx);
             }
             "menu" => {
-                let Some((path, ordinal)) = self.current.clone() else {
+                let Some(Current::Macro(path, ordinal)) = self.current.clone() else {
                     return;
                 };
                 let (rows, _) = self.rows(cx);
@@ -406,11 +435,10 @@ impl AutomationPanelView {
             ManagerView::Recommended => 2,
         };
         let this = cx.entity().downgrade();
-        let tabs = segmented(
-            "automation-view",
-            &labels,
-            current,
-            move |index, _window, cx| {
+        let segments = labels.into_iter().map(Segment::new).collect();
+        let tabs = SegmentedButtons::new("automation-view", segments, current)
+            .shortens()
+            .on_activate(move |index, _, cx| {
                 let _ = this.update(cx, |this, cx| {
                     let view = match index {
                         0 => ManagerView::Scripts,
@@ -419,9 +447,8 @@ impl AutomationPanelView {
                     };
                     this.show_view(view, cx);
                 });
-            },
-            cx,
-        );
+            });
+        let tabs_width = px(tabs.least_width(window));
         let load = icon_tool_button("automation-load", "automation", true, window, cx)
             .a11y_button(self.tr("automation-load-script", cx))
             .hk_tooltip(self.tr("automation-load-script", cx))
@@ -451,8 +478,13 @@ impl AutomationPanelView {
             .gap(px(4.0))
             .pt(px(8.0))
             .px(px(8.0))
-            .child(tabs)
-            .child(div().flex_1())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(ThemeMetrics::CONTROL_HEIGHT))
+                    .child(div().size_full().max_w(tabs_width).child(tabs)),
+            )
             .child(load)
             .child(refresh)
             .child(rerun)
@@ -465,11 +497,12 @@ impl AutomationPanelView {
         key: &'static str,
         title: SharedString,
         count: usize,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let folded = self.folded.contains(key);
         let id = ("section", key.len() * 31 + key.as_bytes()[0] as usize);
-        section_row(id, title, count, folded, cx)
+        section_row(id, title, count, folded, window, cx)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 if !this.folded.remove(key) {
                     this.folded.insert(key);
@@ -501,23 +534,19 @@ impl AutomationPanelView {
         if !in_document && !script.built_in {
             let path = script.path.clone();
             let checked = state != ScriptRowState::Disabled;
-            let mut cb = checkbox(("enabled", index), checked, !busy, cx)
-                .a11y_checkbox(
-                    self.tr_args(
-                        "automation-load-at-start-8685c71c",
-                        &[("arg1", script.name.clone())],
-                        cx,
-                    ),
-                    checked,
-                )
-                .hk_tooltip(self.tr("automation-load-at-start-5b894005", cx));
-            if !busy {
-                let runtime = self.runtime.clone();
-                cb = cb.on_click(move |_, _, cx| {
-                    runtime.update(cx, |rt, cx| rt.set_autoload_enabled(&path, !checked, cx));
-                });
-            }
-            header = header.child(cb);
+            let runtime = self.runtime.clone();
+            let name = [("arg1", script.name.clone())];
+            header = header.child(
+                CheckBox::new(("enabled", index), "")
+                    .no_padding()
+                    .checked(checked)
+                    .disabled(busy)
+                    .aria_label(self.tr_args("automation-load-at-start-8685c71c", &name, cx))
+                    .tooltip(self.tr("automation-load-at-start-5b894005", cx))
+                    .on_toggle(move |on, _, cx| {
+                        runtime.update(cx, |rt, cx| rt.set_autoload_enabled(&path, on, cx));
+                    }),
+            );
         }
         if script.built_in {
             header = header.child(
@@ -680,7 +709,7 @@ impl AutomationPanelView {
         let runnable = ready && !rt.running();
         let busy_here = rt.running_macro() == Some((path, ordinal));
         let key = (path.to_owned(), ordinal);
-        let current = self.current.as_ref() == Some(&key);
+        let current = self.current.as_ref() == Some(&Current::Macro(key.0.clone(), key.1));
         let hovered = self.hovered.as_ref() == Some(&key);
         let select = colour_to_rgba(roles.select());
         let accent = colour_to_rgba(roles.accent());
@@ -771,7 +800,7 @@ impl AutomationPanelView {
             cx.notify();
         }))
         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-            this.current = Some(click_key.clone());
+            this.current = Some(Current::Macro(click_key.0.clone(), click_key.1));
             window.focus(&this.focus, cx);
             if event.click_count() >= 2 && runnable {
                 let (p, o) = click_key.clone();
@@ -899,7 +928,7 @@ impl AutomationPanelView {
         for (index, row) in rows.iter().enumerate() {
             let element = match row {
                 Row::Section { key, title, count } => {
-                    self.render_section(key, title.clone(), *count, cx)
+                    self.render_section(key, title.clone(), *count, window, cx)
                 }
                 Row::Script {
                     script,
@@ -915,6 +944,7 @@ impl AutomationPanelView {
                     self.render_macro(index, path, *ordinal, name, description, *ready, window, cx)
                 }
                 Row::HeldBack { path, why } => self.render_held_back(index, path, *why, window, cx),
+                Row::Missing(missing) => self.render_missing(index, missing, window, cx),
             };
             list = list.child(element);
         }
@@ -923,11 +953,15 @@ impl AutomationPanelView {
                 .id("automation-macros")
                 .role(gpui::accesskit::Role::List)
                 .aria_label(self.tr("automation-macros", cx))
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .child(list),
+                .child(list)
+                .when(self.scroll.max_offset().y > px(0.5), |macros| {
+                    macros.child(ScrollBar::vertical("macrosBar", &self.scroll).always_on())
+                }),
         )
         .into_any_element()
     }
@@ -967,7 +1001,7 @@ impl AutomationPanelView {
             _ => None,
         });
         if let Some((index, ordinal)) = first {
-            self.current = Some((path.to_owned(), ordinal));
+            self.current = Some(Current::Macro(path.to_owned(), ordinal));
             self.scroll.scroll_to_item(index);
             window.focus(&self.focus, cx);
         }
@@ -1016,6 +1050,7 @@ fn section_row(
     title: SharedString,
     count: usize,
     folded: bool,
+    window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
     let roles = active_theme(cx).roles;
@@ -1032,7 +1067,14 @@ fn section_row(
         .items_center()
         .gap(px(4.0))
         .cursor_pointer()
-        .child(chevron(folded, text.into()))
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| paint_fold_arrow(window, bounds.origin, folded, text),
+            )
+            .flex_none()
+            .size(px(12.0)),
+        )
         .child(
             div()
                 .font_weight(gpui::FontWeight::BOLD)
@@ -1041,7 +1083,7 @@ fn section_row(
         )
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(small_px(window, 2.0))
                 .text_color(colour_to_rgba(roles.muted()))
                 .child(count.to_string()),
         )
