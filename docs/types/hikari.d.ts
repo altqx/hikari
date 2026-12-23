@@ -53,6 +53,38 @@ export interface Line {
     includedFrom?: string | null;
 }
 
+/** The kind of a .hss block, by the word the file has for it; line is a Line. First in 0.1.0. */
+export type BlockKind = "style" | "group" | "line" | "karaoke" | "note" | "edition" | "chapter" | "template" | "graph" | "effect" | "motion" | "mux" | "mux-track" | "mux-attachment" | "plugin" | "ass";
+
+/** A .hss block's id, as the file has it. */
+export type BlockId = string;
+
+/** One item of a .hss block, by the name docs/formats/hss.md gives it, x- keys included. The keys >, ~, + and / are a text line, a syllable, a highlight and a word break. */
+export interface BlockField {
+    key: string;
+    /** As the file writes it, a body's lines joined with line feeds; true for a flag. */
+    value: string | boolean;
+}
+
+/** A block of an open .hss. Times are milliseconds. */
+export interface Block {
+    /** null for the kinds without one: style, mux, mux-track, mux-attachment, plugin and ass. */
+    id: BlockId | null;
+    kind: BlockKind;
+    /** The name of a style, group, graph or attachment, a track's key, a plugin's id or an effect's kind. */
+    name: string | null;
+    /** Of a line, karaoke, chapter or note. */
+    start: number | null;
+    /** Of a line or karaoke. */
+    end: number | null;
+    /** The Line a line, karaoke or group block shows in. */
+    line: LineId | null;
+    /** The file the block is included from, relative to the open .hss, or null. */
+    includedFrom: string | null;
+    /** In file order, without those at their default. Left out for an included file the caller may not read, and for a block with more than 4 MiB of them. */
+    fields?: BlockField[];
+}
+
 /** An ASS v4+ Style. Text fields hold the field's ASS text; colours are &HAABBGGRR. */
 export interface Style {
     name: string;
@@ -2467,6 +2499,27 @@ export interface HostsPullRequestCreateResult {
     url: string;
 }
 
+/** The params of `blocks.list`: The blocks of an open .hss as they are now, a page at a time; none for other formats. */
+export interface BlocksListParams {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Only blocks of these kinds. */
+    kinds?: BlockKind[];
+    /** Only the blocks with these ids. */
+    ids?: BlockId[];
+    offset?: number;
+    /** 1000 when omitted. A page also ends at 4 MiB of fields: go on at offset plus the number of blocks given. */
+    limit?: number;
+}
+
+/** The result of `blocks.list`. */
+export interface BlocksListResult {
+    revision: Revision;
+    /** How many blocks match, on all pages. */
+    total: number;
+    blocks: Block[];
+}
+
 /** Every Hikari API operation: a method of its own name, with its params and result. */
 export interface Operations {
     "documents.list": { params: DocumentsListParams; result: DocumentsListResult };
@@ -2580,6 +2633,7 @@ export interface Operations {
     "hosts.pull_requests": { params: HostsPullRequestsParams; result: HostsPullRequestsResult };
     "hosts.pull_request": { params: HostsPullRequestParams; result: HostsPullRequestResult };
     "hosts.pull_request_create": { params: HostsPullRequestCreateParams; result: HostsPullRequestCreateResult };
+    "blocks.list": { params: BlocksListParams; result: BlocksListResult };
 }
 
 /** The window the user works in opened or closed a Project, or the user moved to a window with another one. */

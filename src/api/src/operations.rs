@@ -6,6 +6,7 @@ use crate::application_ops::{
     op_project_info, op_settings_get, op_settings_list, op_settings_open, op_settings_set,
 };
 use crate::automation_ops::{op_automation_macros, op_automation_run, op_automation_run_macro};
+use crate::block_ops::op_blocks_list;
 use crate::document_ops::{
     op_documents_get, op_documents_list, op_info_list, op_lines_find, op_lines_get, op_lines_list,
     op_selection_get, op_styles_list,
@@ -65,6 +66,7 @@ pub(crate) fn dispatch_operation(
         OpKind::LinesList => op_lines_list(host, caller, params),
         OpKind::LinesGet => op_lines_get(host, caller, params),
         OpKind::LinesFind => op_lines_find(host, caller, params),
+        OpKind::BlocksList => op_blocks_list(api, host, caller, params),
         OpKind::StylesList => op_styles_list(host, caller, params),
         OpKind::InfoList => op_info_list(host, caller, params),
         OpKind::SelectionGet => op_selection_get(host, caller, params),

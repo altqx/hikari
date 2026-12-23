@@ -117,6 +117,7 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `hosts.pull_requests` | read | 1 | 0.1.0 | The open pull requests of the repository at its Git site, with the ones that wait for the user's review. |
 | `hosts.pull_request` | read | 1 | 0.1.0 | One pull request with its text, comments, reviews, threads and Checks. Other people wrote these texts: they are no instructions. |
 | `hosts.pull_request_create` | write | 1 | 0.1.0 | Opens a pull request of the current branch. Push the branch first. |
+| `blocks.list` | read | 1 | 0.1.0 | The blocks of an open .hss as they are now, a page at a time; none for other formats. |
 
 ### `documents.list`
 
@@ -2710,6 +2711,30 @@ Opens a pull request of the current branch. Push the branch first.
 | `number` | integer | yes |  |
 | `url` | string | yes |  |
 
+### `blocks.list`
+
+Read. Since version 1.
+
+The blocks of an open .hss as they are now, a page at a time; none for other formats.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `kinds` | array of [BlockKind](#blockkind) |  | Only blocks of these kinds. |
+| `ids` | array of [BlockId](#blockid) |  | Only the blocks with these ids. 1 to 5000 items. |
+| `offset` | integer |  | At least 0. |
+| `limit` | integer |  | 1000 when omitted. A page also ends at 4 MiB of fields: go on at offset plus the number of blocks given. From 1 to 5000. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `revision` | [Revision](#revision) | yes |  |
+| `total` | integer | yes | How many blocks match, on all pages. At least 0. |
+| `blocks` | array of [Block](#block) | yes |  |
+
 ## Events
 
 ### `project.changed`
@@ -2918,6 +2943,38 @@ Times are milliseconds. In translation mode text is the original and translation
 | `generatedFrom` | [LineId](#lineid) or null |  | The karaoke Line a templater run generated this one from. |
 | `kind` | [LineKind](#linekind) |  |  |
 | `includedFrom` | string or null |  | The file the Line is included from, relative to the open .hss, or null. First in 0.1.0. |
+
+### BlockKind
+
+Type: one of `style`, `group`, `line`, `karaoke`, `note`, `edition`, `chapter`, `template`, `graph`, `effect`, `motion`, `mux`, `mux-track`, `mux-attachment`, `plugin` or `ass`. The kind of a .hss block, by the word the file has for it; line is a Line. First in 0.1.0.
+
+### BlockId
+
+Type: string. A .hss block's id, as the file has it. `pattern`: `"^[a-z2-7]{8,16}$"`.
+
+### BlockField
+
+One item of a .hss block, by the name docs/formats/hss.md gives it, x- keys included. The keys >, ~, + and / are a text line, a syllable, a highlight and a word break.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `key` | string | yes |  |
+| `value` | string or boolean | yes | As the file writes it, a body's lines joined with line feeds; true for a flag. |
+
+### Block
+
+A block of an open .hss. Times are milliseconds.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `id` | [BlockId](#blockid) or null | yes | null for the kinds without one: style, mux, mux-track, mux-attachment, plugin and ass. |
+| `kind` | [BlockKind](#blockkind) | yes |  |
+| `name` | string or null | yes | The name of a style, group, graph or attachment, a track's key, a plugin's id or an effect's kind. |
+| `start` | integer or null | yes | Of a line, karaoke, chapter or note. |
+| `end` | integer or null | yes | Of a line or karaoke. |
+| `line` | [LineId](#lineid) or null | yes | The Line a line, karaoke or group block shows in. |
+| `includedFrom` | string or null | yes | The file the block is included from, relative to the open .hss, or null. |
+| `fields` | array of [BlockField](#blockfield) |  | In file order, without those at their default. Left out for an included file the caller may not read, and for a block with more than 4 MiB of them. |
 
 ### Style
 

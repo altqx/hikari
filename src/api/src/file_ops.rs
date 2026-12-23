@@ -124,6 +124,32 @@ impl<'a> KeptInFolder<'a> {
     }
 }
 
+/// Whether the caller could read `file` with files.read.
+pub(crate) fn may_read(api: &Api, host: &ApiHost<'_>, caller: &Caller, file: &Path) -> bool {
+    let Ok(real) = std::fs::canonicalize(file) else {
+        return false;
+    };
+    let grants = api.caller_grants(&caller.id);
+    let is_it = |path: &str| std::fs::canonicalize(path).is_ok_and(|path| path == real);
+    if (grants.into_iter().flat_map(|grants| &grants.files)).any(|granted| is_it(&granted.path)) {
+        return true;
+    }
+    let folders = grants.into_iter().flat_map(|grants| grants.folders.clone());
+    folders.chain(project_folder(host, caller)).any(|folder| {
+        std::fs::canonicalize(&folder.path).is_ok_and(|root| real.starts_with(root))
+            && KeptInFolder::new(host, caller, &folder).is_none_or(|kept| {
+                let named = file
+                    .parent()
+                    .and_then(|parent| std::fs::canonicalize(parent).ok());
+                let named = named
+                    .zip(file.file_name())
+                    .map(|(parent, name)| parent.join(name));
+                let named = named.unwrap_or_else(|| real.clone());
+                kept.check(&named.to_string_lossy(), &real, false).is_ok()
+            })
+    })
+}
+
 fn is_media_file(path: &str) -> bool {
     let Some((_, extension)) = path
         .rfind(['.', '/', '\\'])
