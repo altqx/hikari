@@ -37,7 +37,7 @@ use hikari_plugin_runtime::program_downloads::PluginProgramDownloads;
 use hikari_plugin_runtime::programs::{
     PluginProgramContext, PluginPrograms, ProgramError, ProgramEvent,
 };
-use hikari_plugin_runtime::secrets::PluginSecrets;
+use hikari_plugin_runtime::secrets::{PluginSecrets, SecretOwner};
 use hikari_plugins_ui::manager::PluginManagerController;
 use hikari_plugins_ui::{
     PluginApiFallback, PluginFileAccessHandle, PluginFilesGuard, PluginRuntimeGlobal,
@@ -560,6 +560,7 @@ fn active_project_plugins<'a>(tracked: &'a mut Tracked, cx: &App) -> Option<&'a 
 }
 
 fn effective_settings(
+    owner: &SecretOwner,
     manifest: &Manifest,
     stored: &Map<String, Value>,
     project: Option<&ProjectPlugins>,
@@ -574,8 +575,8 @@ fn effective_settings(
         return resolved;
     };
     let mut secrets = lock(secrets);
-    secrets.load(manifest);
-    secrets.fill(manifest, resolved)
+    secrets.load(owner, manifest);
+    secrets.fill(owner, manifest, resolved)
 }
 
 /// Ends the programs and language servers of a plugin whose files are about to change.
@@ -610,7 +611,7 @@ fn sync_plugins(
             .filter(|p| p.enabled)
             .map(|p| {
                 (
-                    p.id.clone(),
+                    SecretOwner::new(&p.id, p.is_dev),
                     p.version.clone(),
                     p.package_root.clone(),
                     p.manifest.clone(),
@@ -622,9 +623,10 @@ fn sync_plugins(
     let project = active_project_plugins(tracked, cx);
     let key: Vec<(String, String, PathBuf, Map<String, Value>)> = enabled
         .into_iter()
-        .map(|(id, version, root, manifest, stored)| {
-            let settings = effective_settings(&manifest, &stored, project, secrets.as_ref());
-            (id, version, root, settings)
+        .map(|(owner, version, root, manifest, stored)| {
+            let settings =
+                effective_settings(&owner, &manifest, &stored, project, secrets.as_ref());
+            (owner.plugin, version, root, settings)
         })
         .collect();
     let replaced = std::mem::take(&mut *lock(&global.shared.replaced));

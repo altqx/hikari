@@ -12,7 +12,7 @@ use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::manifest::{Manifest, Setting, SettingType};
 use hikari_plugin_protocol::project_plugins::projectable;
-use hikari_plugin_runtime::secrets::PluginSecrets;
+use hikari_plugin_runtime::secrets::{PluginSecrets, SecretOwner};
 use hikari_shell::controls::{
     BODY_TEXT, Button, CONTROL_HEIGHT, CheckBox, ComboBox, ControlColours, FieldLook, TextField,
     ToolButton, field_frame,
@@ -214,11 +214,12 @@ impl PluginsSettingsPageView {
         let query = self.state.read(cx).search_query.trim().to_lowercase();
         let mut out = Vec::new();
         for plugin in plugins {
+            let owner = SecretOwner::new(&plugin.id, plugin.is_dev);
             if let Some(secrets) = &secrets {
                 secrets
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .load(&plugin.manifest);
+                    .load(&owner, &plugin.manifest);
             }
             let project = self.project_values(&plugin.id, cx);
             let mut settings: Vec<&Setting> = plugin
@@ -241,7 +242,7 @@ impl PluginsSettingsPageView {
                         .and_then(|s| {
                             s.lock()
                                 .unwrap_or_else(PoisonError::into_inner)
-                                .text(&plugin.id, &setting.id)
+                                .text(&owner, &setting.id)
                                 .map(|t| Value::String(t.to_owned()))
                         })
                         .unwrap_or(Value::Null)
@@ -1039,20 +1040,20 @@ pub fn set_plugin_setting(
     let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
         return Ok(());
     };
-    let secret = rt.with_state(|st| {
-        st.plugins
-            .get(plugin)
-            .and_then(|p| p.manifest.settings.iter().find(|s| s.id == setting))
-            .is_some_and(Setting::secret)
+    let secret_of = rt.with_state(|st| {
+        let plugin = st.plugins.get(plugin)?;
+        let declared = plugin.manifest.settings.iter().find(|s| s.id == setting)?;
+        let owner = SecretOwner::new(&plugin.id, plugin.is_dev);
+        declared.secret().then_some(owner)
     });
-    if secret {
+    if let Some(owner) = secret_of {
         let Some(secrets) = plugin_secrets(cx) else {
             return Ok(());
         };
         return secrets
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .set(plugin, setting, &value);
+            .set(&owner, setting, &value);
     }
     let user_dir = rt.with_state(|st| st.user_dir.clone());
     if let Some(installer) = PluginManagerController::new(user_dir, PLUGIN_API_VERSION).installer()

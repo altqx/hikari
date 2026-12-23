@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use hikari_plugin_protocol::manifest::{Manifest, Setting, SettingType, TrustTier, parse_manifest};
 use hikari_plugin_runtime::registry_bridge::PluginRegistryBridge;
-use hikari_plugin_runtime::secrets::PluginSecrets;
+use hikari_plugin_runtime::secrets::{PluginSecrets, SecretOwner};
 use hikari_seams::{
     CredentialStore, EditorCompletionProvider, EditorField, NodePluginBlock, NodePluginListing,
     NodePluginProvider, NoopCredentialStore, ServiceError,
@@ -93,46 +93,70 @@ fn secret_manifest() -> Manifest {
     }
 }
 
+fn installed() -> SecretOwner {
+    SecretOwner::new("com.example.kf", false)
+}
+
+#[test]
+fn a_dev_plugin_and_the_installed_one_with_its_id_never_share_a_secret() {
+    let store = Arc::new(MemoryCredentialStore::default());
+    store.put("plugin/com.example.kf/token", "installed");
+    let mut secrets = PluginSecrets::new(Arc::clone(&store) as Arc<dyn CredentialStore>);
+    let (m, dev) = (secret_manifest(), SecretOwner::new("com.example.kf", true));
+    secrets.load(&installed(), &m);
+    secrets.load(&dev, &m);
+    assert_eq!(secrets.fill(&dev, &m, Map::new())["token"], Value::Null);
+
+    secrets.set(&dev, "token", &json!("of the dev")).unwrap();
+    assert_eq!(secrets.text(&installed(), "token"), Some("installed"));
+    let of_dev = || store.get_raw("plugin-dev/com.example.kf/token");
+    assert_eq!(of_dev().as_deref(), Some("of the dev"));
+
+    secrets.forget(&dev, &m);
+    assert_eq!(of_dev(), None);
+    assert_eq!(secrets.text(&installed(), "token"), Some("installed"));
+}
+
 #[test]
 fn loading_reads_each_secret_once_and_fills_the_values() {
     let store = Arc::new(MemoryCredentialStore::default());
     store.put("plugin/com.example.kf/token", "s3cret");
     let mut secrets = PluginSecrets::new(store);
     let m = secret_manifest();
-    secrets.load(&m);
+    secrets.load(&installed(), &m);
     assert_eq!(secrets.take_changes().len(), 1);
-    secrets.load(&m);
+    secrets.load(&installed(), &m);
     assert!(secrets.take_changes().is_empty());
 
     let mut base = Map::new();
     base.insert("size".to_owned(), json!(3));
-    let filled = secrets.fill(&m, base);
+    let filled = secrets.fill(&installed(), &m, base);
     assert_eq!(filled["size"], json!(3));
     assert_eq!(filled["token"], json!("s3cret"));
     assert_eq!(filled["key"], Value::Null);
-    assert_eq!(secrets.text("com.example.kf", "token"), Some("s3cret"));
-    assert_eq!(secrets.text("com.example.kf", "key"), None);
+    assert_eq!(secrets.text(&installed(), "token"), Some("s3cret"));
+    assert_eq!(secrets.text(&installed(), "key"), None);
 }
 
 #[test]
 fn setting_text_keeps_it_and_null_removes_it() {
     let store = Arc::new(MemoryCredentialStore::default());
     let mut secrets = PluginSecrets::new(Arc::clone(&store) as Arc<dyn CredentialStore>);
-    secrets.set("com.example.kf", "key", &json!("abc")).unwrap();
+    secrets.set(&installed(), "key", &json!("abc")).unwrap();
     assert_eq!(
         store.get_raw("plugin/com.example.kf/key").as_deref(),
         Some("abc")
     );
-    assert_eq!(secrets.text("com.example.kf", "key"), Some("abc"));
+    assert_eq!(secrets.text(&installed(), "key"), Some("abc"));
 
-    secrets.set("com.example.kf", "key", &Value::Null).unwrap();
+    secrets.set(&installed(), "key", &Value::Null).unwrap();
     assert_eq!(store.get_raw("plugin/com.example.kf/key"), None);
-    assert_eq!(secrets.text("com.example.kf", "key"), None);
+    assert_eq!(secrets.text(&installed(), "key"), None);
 
-    secrets.set("com.example.kf", "key", &json!("")).unwrap();
+    secrets.set(&installed(), "key", &json!("")).unwrap();
     assert!(secrets.take_write_failures().is_empty());
 
-    assert!(secrets.set("com.example.kf", "key", &json!(3)).is_err());
+    assert!(secrets.set(&installed(), "key", &json!(3)).is_err());
     assert_eq!(store.get_raw("plugin/com.example.kf/key"), None);
 }
 
@@ -141,20 +165,16 @@ fn a_refused_write_brings_the_old_value_back_and_the_log_shows_neither_value() {
     let store = Arc::new(MemoryCredentialStore::default());
     store.put("plugin/com.example.kf/token", "old-value");
     let mut secrets = PluginSecrets::new(Arc::clone(&store) as Arc<dyn CredentialStore>);
-    secrets.load(&secret_manifest());
+    secrets.load(&installed(), &secret_manifest());
     store.set_fail_writes(true);
-    assert!(
-        secrets
-            .set("com.example.kf", "token", &json!("new"))
-            .is_err()
-    );
-    assert_eq!(secrets.text("com.example.kf", "token"), Some("old-value"));
+    assert!(secrets.set(&installed(), "token", &json!("new")).is_err());
+    assert_eq!(secrets.text(&installed(), "token"), Some("old-value"));
     assert_eq!(secrets.take_write_failures().len(), 1);
 
     store.set_fail_writes(false);
     let new = json!("new-value");
-    secrets.set("com.example.kf", "token", &new).unwrap();
-    secrets.forget(&secret_manifest());
+    secrets.set(&installed(), "token", &new).unwrap();
+    secrets.forget(&installed(), &secret_manifest());
     let line = "had old-value, has new-value";
     assert_eq!(secrets.mask().masked(line), "had •••, has •••");
 }
@@ -163,11 +183,7 @@ fn a_refused_write_brings_the_old_value_back_and_the_log_shows_neither_value() {
 fn without_a_keychain_setting_is_refused() {
     let mut secrets = PluginSecrets::new(Arc::new(NoopCredentialStore));
     assert!(!secrets.has_keychain());
-    assert!(
-        secrets
-            .set("com.example.kf", "token", &json!("abc"))
-            .is_err()
-    );
+    assert!(secrets.set(&installed(), "token", &json!("abc")).is_err());
 }
 
 #[test]
@@ -177,10 +193,10 @@ fn forgetting_removes_every_secret_of_the_plugin() {
     store.put("plugin/com.example.kf/key", "b");
     let mut secrets = PluginSecrets::new(Arc::clone(&store) as Arc<dyn CredentialStore>);
     let m = secret_manifest();
-    secrets.load(&m);
-    secrets.forget(&m);
-    assert_eq!(secrets.text("com.example.kf", "token"), None);
-    assert_eq!(secrets.text("com.example.kf", "key"), None);
+    secrets.load(&installed(), &m);
+    secrets.forget(&installed(), &m);
+    assert_eq!(secrets.text(&installed(), "token"), None);
+    assert_eq!(secrets.text(&installed(), "key"), None);
     let removed = store.removed_list();
     assert!(removed.contains(&"plugin/com.example.kf/token".to_owned()));
     assert!(removed.contains(&"plugin/com.example.kf/key".to_owned()));

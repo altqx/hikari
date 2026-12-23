@@ -11,6 +11,7 @@ use hikari_plugin_protocol::text::{catalog_in_files, localize};
 use hikari_plugin_runtime::installer::{InstallRefusal, InstallReview, Installer};
 use hikari_plugin_runtime::package::{ContentFileChecks, Package};
 use hikari_plugin_runtime::package_file::{PackageReadError, read_package};
+use hikari_plugin_runtime::secrets::SecretOwner;
 use hikari_shell::{
     CommandError, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nHandle,
     MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity, OpenFileRequest,
@@ -530,13 +531,14 @@ fn uninstall(plugin: &str, remove_data: bool, is_dev: bool, cx: &mut App) {
     let id = plugin.to_owned();
     let change = move |installer: &Installer| {
         let manifest = installer.installed_manifest(&id).ok();
-        let prefix = installer.secret_prefix(&id);
+        let owner = installer.secret_owner(&id);
         installer.uninstall(&id, remove_data)?;
-        Ok(manifest.map(|manifest| (manifest, prefix)))
+        Ok(manifest.map(|manifest| (manifest, owner)))
     };
     let done =
-        move |removed: Result<Option<(Manifest, String)>, String>, cx: &mut App| match removed {
-            Ok(Some((manifest, prefix))) => forget_secrets(&manifest, &prefix, cx),
+        move |removed: Result<Option<(Manifest, SecretOwner)>, String>, cx: &mut App| match removed
+        {
+            Ok(Some((manifest, owner))) => forget_secrets(&owner, &manifest, cx),
             Ok(None) => {}
             Err(why) => {
                 let title = if is_dev {
@@ -550,12 +552,12 @@ fn uninstall(plugin: &str, remove_data: bool, is_dev: bool, cx: &mut App) {
     change_files(plugin, change, done, cx);
 }
 
-fn forget_secrets(manifest: &Manifest, prefix: &str, cx: &mut App) {
+fn forget_secrets(owner: &SecretOwner, manifest: &Manifest, cx: &mut App) {
     if let Some(secrets) = plugin_secrets(cx) {
         secrets
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .forget_with_prefix(manifest, prefix);
+            .forget(owner, manifest);
     }
 }
 

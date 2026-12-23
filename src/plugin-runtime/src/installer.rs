@@ -20,6 +20,7 @@ use crate::package::{
     read_plugin_folder, this_platform,
 };
 use crate::program_downloads::mark_executable;
+use crate::secrets::SecretOwner;
 use hikari_minisign::{PublicKey, Refusal, parse_public_key, verify};
 
 #[derive(Clone, Debug)]
@@ -380,13 +381,8 @@ impl Installer {
         }
     }
 
-    pub fn secret_prefix(&self, id: &str) -> String {
-        let prefix = if self.key_of(id).starts_with('.') {
-            "plugin-dev/"
-        } else {
-            "plugin/"
-        };
-        format!("{prefix}{id}/")
+    pub fn secret_owner(&self, id: &str) -> SecretOwner {
+        SecretOwner::new(id, self.key_of(id).starts_with(DEV_PREFIX))
     }
 
     pub fn previous_folder(&self, id: &str) -> PathBuf {
