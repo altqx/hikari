@@ -117,12 +117,13 @@ impl HssBinding {
                 _ => {}
             }
         }
-        let style = match source_block {
-            Some(HssBlock::Karaoke(k)) => &k.style,
-            Some(HssBlock::Line(l)) => &l.style,
+        let (style, is_karaoke) = match (self.karaoke.blocks.get(source), source_block) {
+            (Some(k), _) => (&k.style, true),
+            (None, Some(HssBlock::Karaoke(k))) => (&k.style, true),
+            (None, Some(HssBlock::Line(l))) => (&l.style, false),
             _ => return Generator::Unknown,
         };
-        if matches!(source_block, Some(HssBlock::Karaoke(_)))
+        if is_karaoke
             && let Some(template) = blocks.iter().find_map(|b| match b {
                 HssBlock::Template(t) if t.selects(style) => Some(t),
                 _ => None,
@@ -215,7 +216,7 @@ impl HssBinding {
         let mut pending: Option<(LineId, &HssId, usize)> = None;
         for line in document.lines() {
             let line: &Line = line;
-            let origin = self.origins.get(&line.id);
+            let origin = self.origin(line.id);
             if let Some((source, id, depth)) = pending
                 && origin.map(|origin| &origin.id) != Some(id)
             {

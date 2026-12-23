@@ -128,6 +128,14 @@ track:
   812.5 640.25 100 100 0
   813.75 640.5 100.2 100.2 -0.1
 
+# The first letter is hidden behind the lamp.
+[change c3p6m2qa]
+source: k3m5x2qa
+by: m2k7d4qa
+at: frame 2
+was-text: {\pos(813.75,640.5)}Where are you going?
+> {\pos(813.75,652)}Where are you going?
+
 [mux]
 source: ../raws/ep04.mkv
 output: mux/{video}.mkv

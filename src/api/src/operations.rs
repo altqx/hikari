@@ -16,6 +16,9 @@ use crate::effects_ops::{
     op_effects_save,
 };
 use crate::file_ops::{op_files_list, op_files_read, op_files_write};
+use crate::generated_ops::{
+    op_generated_bake, op_generated_remove, op_generated_reroll, op_generated_update_rules,
+};
 use crate::host::{ApiHost, DocumentHost};
 use crate::karaoke_ops::{
     op_karaoke_align, op_karaoke_apply_template, op_karaoke_check, op_karaoke_furigana,
@@ -67,6 +70,10 @@ pub(crate) fn dispatch_operation(
         OpKind::LinesGet => op_lines_get(host, caller, params),
         OpKind::LinesFind => op_lines_find(host, caller, params),
         OpKind::BlocksList => op_blocks_list(api, host, caller, params),
+        OpKind::GeneratedBake => op_generated_bake(api, host, caller, params),
+        OpKind::GeneratedRemove => op_generated_remove(api, host, caller, params),
+        OpKind::GeneratedReroll => op_generated_reroll(api, host, caller, params),
+        OpKind::GeneratedUpdateRules => op_generated_update_rules(api, host, caller, params),
         OpKind::StylesList => op_styles_list(host, caller, params),
         OpKind::InfoList => op_info_list(host, caller, params),
         OpKind::SelectionGet => op_selection_get(host, caller, params),

@@ -69,6 +69,25 @@ impl VideoPanelView {
             }))
     }
 
+    /// Says that the picture shows source Lines, so nobody takes their effects for lost.
+    pub(super) fn render_source_lines_label(&self, cx: &App) -> Option<Div> {
+        let document = self.document_with_generated_lines(cx)?;
+        if picture_shows_generated_lines(document, cx) {
+            return None;
+        }
+        let label = div()
+            .absolute()
+            .top(px(8.0))
+            .right(px(8.0))
+            .px(px(8.0))
+            .py(px(3.0))
+            .rounded(px(4.0))
+            .bg(rgba(0x1B1D_21CC))
+            .text_color(colour_to_rgba(STRIP_INK))
+            .child(self.t("video-source-lines", cx));
+        Some(label)
+    }
+
     pub(super) fn show_fullscreen_hint(&mut self, cx: &mut Context<Self>) {
         self.fullscreen_hint = FullscreenHint::Shown;
         self.fullscreen_hint_task = Some(cx.spawn(async move |this, cx| {

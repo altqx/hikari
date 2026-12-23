@@ -10,6 +10,7 @@ mod file_ops;
 pub mod folder;
 pub mod folder_skills;
 pub mod formats;
+mod generated_ops;
 pub mod guarded_places;
 pub mod host;
 mod karaoke_ops;

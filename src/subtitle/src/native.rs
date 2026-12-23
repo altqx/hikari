@@ -65,12 +65,37 @@ pub trait NativeFormat: Any + Send + Sync {
 
     fn lock_of(&self, line: LineId) -> Option<LockReason>;
 
+    /// Whether [`take_edits`](Self::take_edits) can write an edit of `line`, which has a lock, into what it shows.
+    fn takes_edits(&self, _line: LineId) -> bool {
+        false
+    }
+
+    /// Writes the edits of the touched Lines that show something else of the file into it, and shows them again.
+    /// Those it can't hold stay as they are, for [`locked_changes`](Self::locked_changes) to find.
+    fn take_edits(&self, _document: &mut Document<SharedLine>) {}
+
+    /// Makes `kanji`, a Line of its own, the kanji line of the karaoke Line `karaoke`.
+    fn join_kanji(
+        &self,
+        _document: &mut Document<SharedLine>,
+        _karaoke: LineId,
+        _kanji: LineId,
+    ) -> bool {
+        false
+    }
+
     /// The locked Lines that `after`, an edited copy of `before`, changed, removed or moved.
     fn locked_changes(
         &self,
         before: &Document<SharedLine>,
         after: &Document<SharedLine>,
     ) -> Vec<LockedLine>;
+
+    /// Brings what the format holds beside the Lines in line with `after`, an edited copy of `before`: nothing names
+    /// a Line that is gone, and a [copy](Document::mark_copy) has what its original has. `false` refuses the edit.
+    fn follow(&self, _before: &Document<SharedLine>, _after: &mut Document<SharedLine>) -> bool {
+        true
+    }
 }
 
 /// The [`NativeFormat`] of a Document. Every clone and undo step of the Document shares it.
