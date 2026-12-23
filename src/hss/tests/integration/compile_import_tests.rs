@@ -396,23 +396,24 @@ track:
         }));
     }
 
-    let readback = verify_compiled_ass(&doc, None, &compiled.ass_bytes, &opts).unwrap();
+    let readback = verify_compiled_ass(&doc, None, &compiled.ass_bytes, &provider, &opts).unwrap();
     match readback {
         CompiledAssReadBack::Valid {
             input_hash,
             output_hash,
-            lines_by_source,
+            generated,
         } => {
             assert_eq!(input_hash, compiled.input_hash);
             assert_eq!(output_hash, compiled.output_hash);
-            assert_eq!(lines_by_source.len(), 4);
-            assert_eq!(lines_by_source[&HssId::parse("k2b3c4d5").unwrap()].len(), 2);
+            assert_eq!(generated.lines.len(), 4);
+            assert_eq!(generated.lines[&HssId::parse("k2b3c4d5").unwrap()].len(), 2);
         }
         other => panic!("expected Valid read-back, got {other:?}"),
     }
 
     let edited_ass = ass_str.replace("Generated karaoke", "Hand edited karaoke");
-    let edited_rb = verify_compiled_ass(&doc, None, edited_ass.as_bytes(), &opts).unwrap();
+    let edited_rb =
+        verify_compiled_ass(&doc, None, edited_ass.as_bytes(), &provider, &opts).unwrap();
     assert!(matches!(
         edited_rb,
         CompiledAssReadBack::OutputEdited { .. }
@@ -422,7 +423,8 @@ track:
         app_version: "2.0.0-test",
         ..opts.clone()
     };
-    let mismatch_rb = verify_compiled_ass(&doc, None, &compiled.ass_bytes, &other_ver).unwrap();
+    let mismatch_rb =
+        verify_compiled_ass(&doc, None, &compiled.ass_bytes, &provider, &other_ver).unwrap();
     assert!(matches!(
         mismatch_rb,
         CompiledAssReadBack::InputMismatch { .. }
@@ -433,7 +435,8 @@ track:
         .filter(|l| !l.starts_with(SOURCE_STAMP_KEY))
         .collect::<Vec<_>>()
         .join("\n");
-    let missing_rb = verify_compiled_ass(&doc, None, stripped.as_bytes(), &opts).unwrap();
+    let missing_rb =
+        verify_compiled_ass(&doc, None, stripped.as_bytes(), &provider, &opts).unwrap();
     assert_eq!(missing_rb, CompiledAssReadBack::MissingStamp);
 
     let aegi_opts = CompileOptions {

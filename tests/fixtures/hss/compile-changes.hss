@@ -32,8 +32,8 @@ at: frame 2
 end: 0.05
 was-layer: 0
 layer: 3
-was-text: {\pos(110,100)\blur2}SHOP
-> {\pos(110,90)\blur2}SHOP
+was-text: {\fscx100\fscy100\bord2\shad2\pos(110,100)\blur2}SHOP
+> {\fscx100\fscy100\bord2\shad2\pos(110,90)\blur2}SHOP
 
 # The Line had \blur1 and the track was elsewhere then: only the colour is the user's.
 [change c3p6m2qb]

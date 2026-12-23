@@ -41,7 +41,8 @@ fn conformance_fixtures_open_as_documents_and_save_back_byte_for_byte() {
             }
             Err(HssSaveRefusal::ReadOnly(reasons)) => {
                 assert!(!reasons.is_empty());
-                assert!(path.ends_with("invalid-syntax.hss"), "{}", path.display());
+                let name = path.file_name().unwrap().to_string_lossy();
+                assert!(name.starts_with("invalid-"), "{name}");
             }
             Err(other) => panic!("{}: {other:?}", path.display()),
         }

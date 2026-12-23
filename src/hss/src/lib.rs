@@ -18,9 +18,9 @@ mod writer;
 
 pub use compile::{
     CompileError, CompileOptions, CompileRun, CompiledAss, CompiledAssReadBack, EFFECT_FROM_KEY,
-    GeneratedAssLine, GeneratorContext, GeneratorFailure, GeneratorProvider, LineSource,
-    NoopGeneratorProvider, SOURCE_STAMP_KEY, ass_uu_decode, ass_uu_encode, compile_to_ass,
-    verify_compiled_ass,
+    GeneratedAssLine, GeneratedOutput, GeneratorContext, GeneratorFailure, GeneratorFile,
+    GeneratorProvider, LineSource, NoopGeneratorProvider, SOURCE_STAMP_KEY, ass_uu_decode,
+    ass_uu_encode, compile_to_ass, decode_generated, encode_generated, verify_compiled_ass,
 };
 pub use diagnostics::{HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity, ReadOnlyReason};
 pub use fields::BlockField;

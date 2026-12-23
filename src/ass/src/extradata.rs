@@ -1,6 +1,6 @@
 use crate::text::{find_byte, trim, trim_left};
 use hikari_subtitle::{DocumentParts, Extradata, ExtradataEntry, Line, LineFields, LineId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub const KARA_SOURCE_KEY: &[u8] = b"_hikari_kara_source";
 pub const KARA_FROM_KEY: &[u8] = b"_hikari_kara_from";
@@ -204,39 +204,36 @@ pub fn plan_extradata<L: LineFields + Clone>(document: &DocumentParts<L>) -> Ext
             next = next.max(id.wrapping_add(1));
         }
     }
+    let by_id = extradata_by_id(table);
+    let mut by_value: HashMap<(&[u8], &[u8]), u32> = HashMap::new();
+    for entry in table {
+        let value = (&entry.data.key[..], &entry.data.value[..]);
+        by_value.entry(value).or_insert(entry.id);
+    }
     let mut plan = ExtradataPlan::default();
     for line in carrying {
         let v = line.view();
         if line.extra().next().is_none() && v.extradata_ids.is_empty() {
             continue;
         }
-        if same_extra(&resolve_extradata(table, v.extradata_ids), line.extra()) {
+        if same_extra(&resolve_extradata(&by_id, v.extradata_ids), line.extra()) {
             plan.ids.insert(v.id, v.extradata_ids.to_vec());
             continue;
         }
         let mut ids = BTreeSet::new();
         for (key, value) in line.extra() {
-            let named = |e: &&ExtradataEntry| e.data.key == key && e.data.value == value;
-            let known = table
-                .iter()
-                .find(named)
-                .or_else(|| plan.added.iter().find(named))
-                .map(|entry| entry.id);
-            let id = match known {
-                Some(id) => id,
-                None => {
-                    let id = next;
-                    plan.added.push(ExtradataEntry {
-                        id,
-                        data: Extradata {
-                            key: key.to_vec(),
-                            value: value.to_vec(),
-                        },
-                    });
-                    next = next.wrapping_add(1);
-                    id
-                }
-            };
+            let id = *by_value.entry((key, value)).or_insert_with(|| {
+                let id = next;
+                plan.added.push(ExtradataEntry {
+                    id,
+                    data: Extradata {
+                        key: key.to_vec(),
+                        value: value.to_vec(),
+                    },
+                });
+                next = next.wrapping_add(1);
+                id
+            });
             ids.insert(id);
         }
         plan.ids.insert(v.id, ids.into_iter().collect());
@@ -265,16 +262,19 @@ pub fn extradata_prefix(text: &[u8]) -> Option<(Vec<u32>, usize)> {
     Some((ids, pos + 1))
 }
 
+/// The entries by id; the first one counts when an id is there twice.
+pub fn extradata_by_id(table: &[ExtradataEntry]) -> HashMap<u32, &Extradata> {
+    let mut by_id = HashMap::with_capacity(table.len());
+    for entry in table {
+        by_id.entry(entry.id).or_insert(&entry.data);
+    }
+    by_id
+}
+
 /// The values `ids` name, in their order; unknown ids are skipped.
-pub fn resolve_extradata(table: &[ExtradataEntry], ids: &[u32]) -> Vec<Extradata> {
-    ids.iter()
-        .filter_map(|id| {
-            table
-                .iter()
-                .find(|entry| entry.id == *id)
-                .map(|entry| entry.data.clone())
-        })
-        .collect()
+pub fn resolve_extradata(by_id: &HashMap<u32, &Extradata>, ids: &[u32]) -> Vec<Extradata> {
+    let named = ids.iter().filter_map(|id| by_id.get(id));
+    named.map(|data| (*data).clone()).collect()
 }
 
 /// The last value for `key`.

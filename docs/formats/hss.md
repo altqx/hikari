@@ -847,7 +847,7 @@ A change of an included file's Line is made in that file, as any other edit of i
 
 With no cache entry, the app looks for the ASS that **Also write ASS on save** or the last Export wrote, whose path it remembers in the User folder (Q905):
 
-- **The input hash matches, and the output hash matches its generated Lines:** the app takes those Lines, split by their extradata links, and fills the cache with them. They have their changes in them, and no places. So a source that has a change doesn't fill the cache, and a source's Lines are made again before one of them can be changed.
+- **The input hash matches, and the output hash matches its generated Lines:** the app takes those Lines, split by their extradata links, and fills the cache with them. They have their changes in them, and no places. So a source that has a change doesn't fill the cache, its Lines are taken only while its `[change]` blocks are the same, and no change is laid over them again. A source's Lines are made again before one of them can be changed.
 - **The input hash differs:** it regenerates.
 - **The output hash differs** (someone edited the compiled Lines): a bar says so. Regenerating asks first, and **Bake the edits** is offered first.
 - **Settings › General › Saving › Generated Lines:** **Reuse cache and compiled output** (default) or **Always regenerate**.

@@ -4,6 +4,7 @@ use crate::model::{BlockMeta, HssBlock};
 use crate::text_merge::merge_text;
 use crate::time::{format_hss_number, parse_hss_number};
 use hikari_subtitle::DocumentTime;
+use serde::{Deserialize, Serialize};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -13,7 +14,7 @@ const NTH: &str = "nth";
 const TIME: &str = "time";
 
 /// A number in `at:`, kept in millionths.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct PlaceNumber(i64);
 
 impl PlaceNumber {
@@ -239,7 +240,7 @@ pub struct ChangeBlock {
 
 /// Where a generated Line is in what its block makes from one source, by "Places" in `docs/formats/hss.md`.
 /// It must not depend on the Lines of other sources or other blocks.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MadePlace {
     by: HssId,
     node: Option<String>,
@@ -247,14 +248,14 @@ pub struct MadePlace {
     unit: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 struct MadePart {
     word: String,
     name: Option<String>,
     covers: Covers,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 enum Covers {
     Nothing,
     Number(PlaceNumber),
