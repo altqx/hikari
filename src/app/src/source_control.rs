@@ -380,6 +380,12 @@ fn install_accounts(hosts: Hosts, cx: &mut App) -> Entity<Accounts> {
     accounts
 }
 
+/// The Git that the Windows package has beside the program.
+fn bundled_git() -> Option<PathBuf> {
+    let program = env::current_exe().ok().filter(|_| cfg!(windows))?;
+    Some(program.parent()?.join("git/cmd/git.exe"))
+}
+
 /// Installs the Source control panel and keeps it on the open project, documents and settings.
 pub(crate) fn install(
     credentials: Arc<dyn CredentialStore>,
@@ -388,6 +394,7 @@ pub(crate) fn install(
 ) {
     let mut git = GitEngine::new();
     git.set_git(git_path(cx));
+    git.set_bundled_git(bundled_git());
     let source_control = cx.new(|cx| SourceControl::new(Rc::new(AppAround), git, cx));
     let locks = user_folder.map_or_else(env::temp_dir, Path::to_path_buf);
     let sign_ins = HostSignIns::new(credentials, locks.join("sign-ins"));

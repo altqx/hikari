@@ -39,7 +39,7 @@ use hikari_shell::{
 };
 use hikari_tools_ui::{SharedProblemsChanged, shared_problems};
 use hikari_vcs::GitEngine;
-use hikari_vcs_panel::source_control::do_thread_work;
+use hikari_vcs_panel::source_control::{SourceControlHandle, do_thread_work};
 use hikari_video::frame::VideoDecoderFactory;
 use serde_json::Value;
 
@@ -120,6 +120,12 @@ impl AppApi {
 fn is_api_busy(cx: &App) -> bool {
     cx.try_global::<AppApi>()
         .is_none_or(|app_api| app_api.state.is_none())
+}
+
+/// The Git that Source control uses, without the trust that it gives folders.
+fn chosen_git(cx: &App) -> GitEngine {
+    let source_control = cx.try_global::<SourceControlHandle>();
+    source_control.map_or_else(GitEngine::new, |it| it.0.read(cx).untrusted_git())
 }
 
 struct GitPort<'a>(&'a RefCell<SlowWork>);
@@ -257,7 +263,7 @@ fn with_slow_work<R>(
     );
     let effects_port = EffectsPort { services, audio };
     let has_settings = cx.has_global::<SettingsHandle>();
-    let git = GitEngine::new();
+    let git = chosen_git(cx);
 
     let out = {
         let cx_cell = RefCell::new(&mut *cx);

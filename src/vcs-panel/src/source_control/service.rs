@@ -435,6 +435,12 @@ impl SourceControl {
         }
     }
 
+    pub fn untrusted_git(&self) -> GitEngine {
+        let mut engine = self.engine.clone();
+        engine.set_trust(TrustMode::Untrusted);
+        engine
+    }
+
     pub(crate) fn engine_for(&self, root: &Path, cx: &App) -> GitEngine {
         let mut engine = self.engine.clone();
         engine.set_trust(if self.app.is_trusted(root, cx) {
