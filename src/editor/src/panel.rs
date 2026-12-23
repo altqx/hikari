@@ -88,7 +88,7 @@ fn editor_options_from_entity(settings: &SettingsEntity, window: WindowId) -> Ed
     }
 }
 
-fn diff_caret_utf16(before: &str, after: &str, is_undo: bool) -> usize {
+fn caret_after_change(before: &str, after: &str) -> usize {
     let a: Vec<u16> = before.encode_utf16().collect();
     let b: Vec<u16> = after.encode_utf16().collect();
     let mut prefix = 0;
@@ -102,7 +102,7 @@ fn diff_caret_utf16(before: &str, after: &str, is_undo: bool) -> usize {
     {
         suffix += 1;
     }
-    if is_undo { prefix } else { b.len() - suffix }
+    b.len() - suffix
 }
 const TYPING_COMMIT_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
 
@@ -956,7 +956,7 @@ impl EditorPanel {
         let changed = before.into_iter().find_map(|(role, before)| {
             let after = shown(self, role, cx);
             (after != before).then(|| {
-                let caret = diff_caret_utf16(&before, &after, step == TypingStep::Undo);
+                let caret = caret_after_change(&before, &after);
                 (role, caret)
             })
         });

@@ -4101,6 +4101,7 @@ dependencies = [
  "hikari-theme",
  "serde_json",
  "smallvec",
+ "unicode-segmentation",
 ]
 
 [[package]]
