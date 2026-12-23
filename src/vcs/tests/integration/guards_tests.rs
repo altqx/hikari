@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::{fs, io};
 
 use hikari_vcs::{
-    FileStatus, GitEngine, LARGE_FILE_BYTES, LargeFile, RefName, StashedWork, TrustMode,
-    VcsProblem, branch_name_problem, find_git_executable, starter_gitignore,
+    FileStatus, GitEngine, LARGE_FILE_BYTES, LargeFile, RefName, StagedAgain, StashedWork,
+    TrustMode, VcsProblem, branch_name_problem, find_git_executable, starter_gitignore,
 };
 
 pub(crate) struct Repo {
@@ -317,11 +317,122 @@ fn changes_put_away_for_a_switch_come_back_and_an_older_stash_stays() {
     let fail = |git: &GitEngine| git.switch_branch(root, "no-such-branch");
     let (done, stashed) = git.with_changes_stashed(root, "Before switching", fail);
     assert!(done.is_err());
-    assert_eq!(stashed, StashedWork::PutBack);
+    assert_eq!(stashed, StashedWork::PutBack(StagedAgain::Yes));
     assert_eq!(repo.read("ep01.ass"), "mine");
     let stashes = git.stashes(root).unwrap();
     assert_eq!(stashes.len(), 1);
     assert!(stashes[0].message.ends_with("Karaoke"));
+}
+
+#[test]
+fn a_repository_inside_this_one_is_left_alone() {
+    let repo = Repo::new();
+    let (git, root) = (&repo.engine, &repo.root);
+    repo.write("ep01.ass", "base");
+    repo.commit(&["ep01.ass"]);
+    let inner = root.join("inner");
+    fs::create_dir_all(&inner).unwrap();
+    git.init(&inner, "main").unwrap();
+    fs::write(inner.join("own.ass"), "own").unwrap();
+    repo.write("ep01.ass", "edited");
+    repo.write("new.txt", "new");
+
+    let entries = git.status(root).unwrap().entries;
+    let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
+    assert_eq!(paths, ["ep01.ass", "new.txt"]);
+    assert_eq!(git.stage_all(root).unwrap().staged, paths);
+    git.unstage_files(root, &paths).unwrap();
+    let trashed = RefCell::new(Vec::new());
+    let trash = |path: &Path| {
+        trashed.borrow_mut().push(path.to_path_buf());
+        Ok(())
+    };
+    let all = ["ep01.ass", "new.txt", "inner/"];
+    git.discard(root, &all, &trash).unwrap();
+    assert_eq!(*trashed.borrow(), [root.join("new.txt")]);
+}
+
+#[test]
+fn what_was_staged_is_staged_again_after_a_switch() {
+    let repo = Repo::new();
+    let (git, root) = (&repo.engine, &repo.root);
+    repo.write("ep01.ass", "base\n");
+    repo.commit(&["ep01.ass"]);
+    git.create_branch(root, "signs", None).unwrap();
+    repo.write("ep01.ass", "staged\n");
+    git.stage_files(root, &["ep01.ass"]).unwrap();
+    repo.write("ep01.ass", "staged\nedited\n");
+    let switch = |git: &GitEngine| git.switch_branch(root, "signs");
+    let (done, stashed) = git.with_changes_stashed(root, "Before switching", switch);
+    let back = StashedWork::PutBack(StagedAgain::Yes);
+    assert_eq!((done, stashed), (Ok(()), back));
+    let entry = repo.entry("ep01.ass").unwrap();
+    assert_eq!((entry.index_status, entry.worktree_status), ('M', 'M'));
+    assert_eq!(repo.read("ep01.ass"), "staged\nedited\n");
+}
+
+#[test]
+fn a_stash_that_was_made_before_a_failure_is_told() {
+    let repo = Repo::new();
+    let (git, root) = (&repo.engine, &repo.root);
+    repo.write("ep01.ass", "base");
+    repo.commit(&["ep01.ass"]);
+    repo.write("ep01.ass", "mine");
+    fs::create_dir_all(root.join(".git/info")).unwrap();
+    fs::write(root.join(".git/info/attributes"), "*.ass filter=broken\n").unwrap();
+    for (key, value) in [("clean", "cat"), ("smudge", "false"), ("required", "true")] {
+        let key = format!("filter.broken.{key}");
+        git.config_set_local(root, &key, value).unwrap();
+    }
+    let never = |_: &GitEngine| -> Result<(), _> { panic!("the changes weren't put away") };
+    let (done, stashed) = git.with_changes_stashed(root, "Before switching", never);
+    assert!(done.is_err());
+    let is_told = matches!(stashed, StashedWork::StillStashed(_));
+    assert!(is_told, "{stashed:?}");
+    assert_eq!(git.stashes(root).unwrap().len(), 1);
+}
+
+#[test]
+fn commits_that_no_branch_has_are_counted_before_leaving_them() {
+    let repo = Repo::new();
+    let (git, root) = (&repo.engine, &repo.root);
+    repo.write("a.txt", "one");
+    repo.commit(&["a.txt"]);
+    repo.git(&["tag", "v1"]);
+    assert_eq!(git.commits_on_no_branch(root), Ok(0));
+    git.switch_to(root, RefName::Tag("v1")).unwrap();
+    assert_eq!(git.commits_on_no_branch(root), Ok(0));
+    repo.write("a.txt", "two");
+    repo.commit(&["a.txt"]);
+    assert_eq!(git.commits_on_no_branch(root), Ok(1));
+    git.create_branch(root, "kept", None).unwrap();
+    assert_eq!(git.commits_on_no_branch(root), Ok(0));
+}
+
+#[test]
+fn undoing_and_unstaging_reach_the_first_commit_and_a_renamed_file() {
+    let repo = Repo::new();
+    let (git, root) = (&repo.engine, &repo.root);
+    repo.write("a.ass", "The same text in both names\n");
+    repo.commit(&["a.ass"]);
+    git.undo_last_commit(root).unwrap();
+    assert_eq!(repo.entry("a.ass").unwrap().index_status, 'A');
+
+    git.commit(root, "Again", false).unwrap();
+    repo.git(&["mv", "a.ass", "b.ass"]);
+    assert_eq!(repo.entry("b.ass").unwrap().index_status, 'R');
+    git.unstage_files(root, &["b.ass"]).unwrap();
+    assert_eq!(repo.entry("a.ass").unwrap().index_status, '.');
+    assert_eq!(repo.entry("b.ass").unwrap().index_status, '?');
+}
+
+#[cfg(unix)]
+#[test]
+fn an_endless_gitattributes_is_not_read() {
+    let repo = Repo::new();
+    std::os::unix::fs::symlink("/dev/zero", repo.root.join(".gitattributes")).unwrap();
+    let drivers = hikari_vcs::check_driver_setup(&repo.engine, &repo.root).unwrap();
+    assert_eq!(drivers, hikari_vcs::DriverSetupStatus::NotConfigured);
 }
 
 #[test]

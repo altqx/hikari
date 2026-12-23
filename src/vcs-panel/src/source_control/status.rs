@@ -25,7 +25,7 @@ pub fn status_actions(
     if repo.trust == TrustMode::Untrusted {
         actions.push(StatusAction {
             icon: Some("untrusted"),
-            name: tr(cx, "source-control-untrusted-banner"),
+            name: tr_name(cx, "source-control-untrusted-banner", &repo.name()),
             is_warning: true,
             command: SHOW,
             ..StatusAction::default()

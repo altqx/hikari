@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
-use std::time::SystemTime;
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
 use std::{fs, str};
 
 use crate::attributes::write_line_end_rules;
-use crate::engine::{GitEngine, TimeLimit, check_output, svec};
+use crate::drivers::{ATTRIBUTES_FILE, attributes_text};
+use crate::engine::{GitEngine, TimeLimit, check_output, in_repo, svec};
 use crate::error::{VcsFailure, VcsProblem};
 use crate::types::{FileStatus, FileStatusKind};
 
@@ -62,6 +63,13 @@ pub struct IndexLock {
 }
 
 static WRITES: Mutex<BTreeMap<PathBuf, usize>> = Mutex::new(BTreeMap::new());
+static WRITE_ENDED: Condvar = Condvar::new();
+
+/// Waits until no work of ours that changes a repository runs, or for `most`. For quitting, so
+/// that changes put away for a switch come back.
+pub fn wait_for_running_writes(most: Duration) {
+    let _ = WRITE_ENDED.wait_timeout_while(writes(), most, |writes| !writes.is_empty());
+}
 
 /// Counts a Git process of ours that may hold the repository's index lock.
 pub(crate) struct RunningWrite {
@@ -83,6 +91,7 @@ impl Drop for RunningWrite {
             *count -= 1;
             if *count == 0 {
                 writes.remove(&self.repo);
+                WRITE_ENDED.notify_all();
             }
         }
     }
@@ -94,6 +103,11 @@ fn writes() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, usize>> {
 
 fn identity(repo: &Path) -> PathBuf {
     repo.canonicalize().unwrap_or_else(|_| repo.to_path_buf())
+}
+
+fn attribute_lines(repo: &Path) -> Vec<String> {
+    let text = attributes_text(repo).unwrap_or_default();
+    text.lines().map(str::to_owned).collect()
 }
 
 impl GitEngine {
@@ -230,9 +244,53 @@ impl GitEngine {
         if configured.exit_code != 0 {
             self.write(repo, &svec(&["lfs", "install", "--local"]))?;
         }
+        let had_changes = self.has_unstaged_change(repo, ATTRIBUTES_FILE)?;
+        let before = attribute_lines(repo);
         self.write(repo, &svec(&["lfs", "track", "--filename", "--", path]))?;
         self.unstage_files(repo, &[path])?;
-        self.stage_files(repo, &[".gitattributes", path])
+        if had_changes {
+            let mut now = attribute_lines(repo);
+            now.retain(|line| !before.contains(line));
+            self.stage_new_lines(repo, ATTRIBUTES_FILE, &now)?;
+            self.stage_files(repo, &[path])
+        } else {
+            self.stage_files(repo, &[ATTRIBUTES_FILE, path])
+        }
+    }
+
+    fn has_unstaged_change(&self, repo: &Path, path: &str) -> Result<bool, VcsFailure> {
+        let entries = self.status(repo)?.entries;
+        let mut same = entries.iter().filter(|entry| entry.path == path);
+        Ok(same.any(has_unstaged_change))
+    }
+
+    /// Adds `lines` to what is staged of the text file `path`, without its other changes.
+    fn stage_new_lines(&self, repo: &Path, path: &str, lines: &[String]) -> Result<(), VcsFailure> {
+        let args = svec(&["cat-file", "blob", &format!(":0:{path}")]);
+        let staged = self.run_trusted(repo, &args, b"", TimeLimit::Read)?;
+        let mut text = if staged.exit_code == 0 {
+            staged.stdout
+        } else {
+            Vec::new()
+        };
+        if text.last().is_some_and(|&last| last != b'\n') {
+            text.push(b'\n');
+        }
+        for line in lines {
+            text.extend_from_slice(line.as_bytes());
+            text.push(b'\n');
+        }
+        self.stage_blob(repo, path, "100644", &text).map(|_| ())
+    }
+
+    /// Whether a file on disk still has the marks Git puts around a conflict.
+    pub fn has_conflict_marks(&self, repo: &Path, path: &str) -> bool {
+        let text = fs::read(in_repo(repo, path)).unwrap_or_default();
+        let begins = |mark: &[u8]| {
+            text.split(|&b| b == b'\n')
+                .any(|line| line.starts_with(mark))
+        };
+        begins(b"<<<<<<< ") && begins(b">>>>>>> ")
     }
 
     /// Creates a repository in `dir`, with the default branch the user's Git gives (Q856).

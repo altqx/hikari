@@ -44,7 +44,7 @@ impl Default for GitLimits {
             write_timeout_ms: 600_000,
             network_stall_ms: 60_000,
             file_bytes: 16 << 20,
-            list_bytes: 1 << 20,
+            list_bytes: 32 << 20,
             error_bytes: 64 << 10,
         }
     }

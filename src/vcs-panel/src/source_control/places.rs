@@ -137,7 +137,7 @@ fn repository_around(folder: &Path) -> Option<Around> {
     })
 }
 
-fn is_too_wide(folder: &Path) -> bool {
+pub(super) fn is_too_wide(folder: &Path) -> bool {
     let home = env::home_dir().map(|home| real_path(&home));
     holds_a_home_or_drive(folder, home.as_deref())
 }

@@ -6,8 +6,8 @@ use hikari_settings::WindowId;
 use hikari_shell::{DialogSpec, LogSeverity, PickRequest, QuickPickItem, pick_from, show_dialog};
 use hikari_vcs::{
     ChangedPart, CommitAction, Compared, FileChange, FileMerge, GitEngine, HssDiffRow,
-    LARGE_FILE_BYTES, LargeFile, RefName, RequestedBranch, StashEntry, StashedWork, TextHunk,
-    VcsFailure, VcsProblem, starter_gitignore,
+    LARGE_FILE_BYTES, LargeFile, RefName, RequestedBranch, StagedAgain, StashEntry, StashedWork,
+    TextHunk, VcsFailure, VcsProblem, starter_gitignore,
 };
 
 use super::app::UnsavedDocument;
@@ -15,7 +15,7 @@ use super::changes::{ShownFile, show_changes};
 use super::clone::clone_repository;
 use super::flow::{Action, Flow, Stop, Where, ask, say, show_failure};
 use super::merge::{open_first_conflict, open_merge};
-use super::questions;
+use super::questions::{self, LargeFileWays};
 use super::rows::Section;
 use super::service::{Repository, SourceControl};
 use super::sync::{PUSH, push};
@@ -219,6 +219,24 @@ impl<'a> Actions<'a> {
         });
     }
 
+    pub fn mark_resolved(&self, path: String, window: &Window, cx: &mut App) {
+        let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
+            save_unsaved(flow, cx, Unsaved::In(&path)).await?;
+            let checked = path.clone();
+            let has_marks = flow
+                .job(cx, move |git, root| {
+                    Ok(git.has_conflict_marks(root, &checked))
+                })
+                .await?;
+            if has_marks {
+                ask(cx, |_, cx| questions::resolved_with_marks(&path, cx)).await?;
+            }
+            flow.job(cx, move |git, root| git.stage_files(root, &[&path]))
+                .await
+        };
+        Flow::start(self.within(), STAGE, window, cx, work);
+    }
+
     pub fn discard(&self, paths: Vec<String>, window: &Window, cx: &mut App) {
         if paths.is_empty() {
             return;
@@ -267,6 +285,7 @@ impl<'a> Actions<'a> {
         let stage_first = button.action == CommitAction::CommitAll;
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             if stage_first {
+                save_unsaved(flow, cx, Unsaved::All).await?;
                 stage_all(flow, cx).await?;
             }
             commit_staged(flow, cx, message, false).await?;
@@ -320,7 +339,7 @@ impl<'a> Actions<'a> {
     pub fn abort(&self, is_merge: bool, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             ask(cx, |_, cx| questions::abort(is_merge, cx)).await?;
-            save_unsaved(flow, cx, false).await?;
+            save_unsaved(flow, cx, Unsaved::All).await?;
             flow.job(cx, GitEngine::abort_operation).await
         };
         Flow::start(self.within(), ABORT, window, cx, work);
@@ -328,6 +347,7 @@ impl<'a> Actions<'a> {
 
     pub(super) fn switch_to(&self, target: PickedRef, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
+            keep_loose_commits(flow, cx).await?;
             change_files(flow, cx, move |git, root| {
                 git.switch_to(root, target.for_git())
             })
@@ -339,6 +359,7 @@ impl<'a> Actions<'a> {
     /// Switches to the pull request's branch, after fetching it.
     pub fn check_out_pull_request(&self, request: RequestedBranch, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
+            keep_loose_commits(flow, cx).await?;
             change_files(flow, cx, move |git, root| {
                 git.check_out_pull_request(root, &request)
             })
@@ -467,6 +488,9 @@ impl<'a> Actions<'a> {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             let title = "source-control-new-branch-title";
             let accept = "source-control-new-branch-now";
+            if from.is_some() {
+                keep_loose_commits(flow, cx).await?;
+            }
             let name = ask_branch_name(flow, cx, title, accept, "").await?;
             change_files(flow, cx, move |git, root| {
                 git.create_branch(root, &name, from.as_ref().map(PickedRef::for_git))?;
@@ -553,7 +577,7 @@ impl<'a> Actions<'a> {
 
     pub fn stash(&self, staged_only: bool, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
-            save_unsaved(flow, cx, false).await?;
+            save_unsaved(flow, cx, Unsaved::All).await?;
             flow.job(cx, move |git, root| git.stash_push(root, None, staged_only))
                 .await
         };
@@ -563,11 +587,14 @@ impl<'a> Actions<'a> {
     pub fn apply_stash(&self, stash: &StashEntry, pop: bool, window: &Window, cx: &mut App) {
         let commit = stash.commit.clone();
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
-            save_unsaved(flow, cx, false).await?;
-            flow.job(cx, move |git, root| {
-                git.stash_apply(root, stash_index(git, root, &commit)?, pop)
-            })
-            .await
+            save_unsaved(flow, cx, Unsaved::All).await?;
+            let staged = flow
+                .job(cx, move |git, root| {
+                    git.stash_apply(root, stash_index(git, root, &commit)?, pop)
+                })
+                .await?;
+            say_whether_staged(cx, staged);
+            Ok(())
         };
         Flow::start(self.within(), APPLY_STASH, window, cx, work);
     }
@@ -677,17 +704,28 @@ async fn commit_staged(
 }
 
 async fn settle_large_files(flow: &Flow, cx: &mut AsyncWindowContext) -> Result<(), Stop> {
-    let (files, has_lfs) = flow
+    let (files, ways) = flow
         .job(cx, |git, root| {
             let files = git.large_staged_files(root, LARGE_FILE_BYTES)?;
-            let has_lfs = !files.is_empty() && git.has_lfs(root);
-            Ok((files, has_lfs))
+            if files.is_empty() {
+                return Ok((files, LargeFileWays::default()));
+            }
+            let entries = git.status(root)?.entries;
+            let is_new = |file: &LargeFile| {
+                let mut entries = entries.iter();
+                entries.any(|entry| entry.path == file.path && entry.index_status == 'A')
+            };
+            let ways = LargeFileWays {
+                can_ignore: files.iter().all(is_new),
+                has_lfs: git.has_lfs(root),
+            };
+            Ok((files, ways))
         })
         .await?;
     if files.is_empty() {
         return Ok(());
     }
-    let answer = ask(cx, |_, cx| questions::large_files(&files, has_lfs, cx)).await?;
+    let answer = ask(cx, |_, cx| questions::large_files(&files, ways, cx)).await?;
     match &*answer {
         questions::IGNORE => {
             let is_left = flow
@@ -745,17 +783,53 @@ pub(super) fn unsaved_documents(
     unsaved.map_err(|_| Stop::ByUser)
 }
 
+fn say_whether_staged(cx: &mut AsyncWindowContext, staged: StagedAgain) {
+    match staged {
+        StagedAgain::Yes => {}
+        StagedAgain::No => say(cx, LogSeverity::Info, "source-control-not-staged-again"),
+    }
+}
+
+/// Offers a branch for commits that only a detached HEAD holds, before something leaves it.
+async fn keep_loose_commits(flow: &Flow, cx: &mut AsyncWindowContext) -> Result<(), Stop> {
+    let count = flow.job(cx, GitEngine::commits_on_no_branch).await?;
+    if count == 0 {
+        return Ok(());
+    }
+    let answer = ask(cx, |_, cx| questions::loose_commits(count, cx)).await?;
+    if answer != questions::NEW_BRANCH {
+        return Ok(());
+    }
+    let title = "source-control-new-branch-title";
+    let accept = "source-control-new-branch-now";
+    let name = ask_branch_name(flow, cx, title, accept, "").await?;
+    flow.job(cx, move |git, root| git.create_branch(root, &name, None))
+        .await
+}
+
+/// Which unsaved documents of the repository to ask about.
+enum Unsaved<'a> {
+    All,
+    /// All, with a stash as another way.
+    AllOrStash,
+    In(&'a str),
+}
+
 /// Saves the repository's unsaved documents if the user agrees. True when the changes should go
 /// into a stash meanwhile.
 async fn save_unsaved(
     flow: &Flow,
     cx: &mut AsyncWindowContext,
-    can_stash: bool,
+    which: Unsaved<'_>,
 ) -> Result<bool, Stop> {
+    let can_stash = matches!(which, Unsaved::AllOrStash);
     let app = flow
         .source_control
         .read_with(cx, |source_control, _| source_control.app());
-    let unsaved = unsaved_documents(flow, cx)?;
+    let mut unsaved = unsaved_documents(flow, cx)?;
+    if let Unsaved::In(path) = which {
+        unsaved.retain(|document| Path::new(&document.title) == Path::new(path));
+    }
     if unsaved.is_empty() {
         return Ok(false);
     }
@@ -774,7 +848,7 @@ pub(super) async fn change_files(
     cx: &mut AsyncWindowContext,
     work: impl FnOnce(&GitEngine, &Path) -> Result<(), VcsFailure> + Send + 'static,
 ) -> Result<(), Stop> {
-    if !save_unsaved(flow, cx, true).await? {
+    if !save_unsaved(flow, cx, Unsaved::AllOrStash).await? {
         return flow.job(cx, work).await;
     }
     let message = cx
@@ -785,11 +859,15 @@ pub(super) async fn change_files(
             Ok(git.with_changes_stashed(root, &message, |git| work(git, root)))
         })
         .await?;
-    if let StashedWork::StillStashed(failure) = stashed {
-        say(cx, LogSeverity::Warning, "source-control-still-stashed");
-        if failure.problem == VcsProblem::Conflict && result.is_ok() {
-            open_first_conflict(flow, cx).await;
+    match stashed {
+        StashedWork::StillStashed(failure) => {
+            say(cx, LogSeverity::Warning, "source-control-still-stashed");
+            if failure.problem == VcsProblem::Conflict && result.is_ok() {
+                open_first_conflict(flow, cx).await;
+            }
         }
+        StashedWork::PutBack(staged) => say_whether_staged(cx, staged),
+        StashedWork::Nothing => {}
     }
     Ok(result?)
 }
