@@ -98,6 +98,14 @@ impl ScriptApprovals {
         }
     }
 
+    fn in_project(&self, script: &str) -> bool {
+        let behind_drive = self.behind_drive.filter(|_| WINDOWS);
+        in_project(script)
+            || behind_drive
+                .and_then(|resolve| resolve(script, &self.trusted_folders))
+                .is_some_and(|script| in_project(&script))
+    }
+
     /// The rule for loading a script; every load goes through it.
     ///
     /// A script inside a Project runs only with approved content, because a pull or a sync can change
@@ -109,7 +117,9 @@ impl ScriptApprovals {
         if is_builtin_script(script) || within(&self.own_folders) {
             return LoadPermission::Free;
         }
-        if !in_project(script) && (self.picked.contains(script) || within(&self.trusted_folders)) {
+        if !self.in_project(script)
+            && (self.picked.contains(script) || within(&self.trusted_folders))
+        {
             return LoadPermission::Free;
         }
         if file_sha256(script).is_some_and(|sha256| self.approved(&sha256)) {
@@ -147,7 +157,7 @@ impl ScriptApprovals {
 
     pub fn pick(&mut self, script: &str) {
         self.picked.insert(script.to_owned());
-        if in_project(script)
+        if self.in_project(script)
             && let Some(sha256) = file_sha256(script)
         {
             self.session.insert(sha256);
