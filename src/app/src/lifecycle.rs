@@ -14,6 +14,7 @@ mod ass_conversion;
 pub(crate) mod automation_reset;
 mod autosave;
 pub(crate) mod change_generated;
+mod copy_effect;
 mod crash_window;
 pub(crate) mod dialog_window;
 #[cfg(target_os = "linux")]

@@ -72,6 +72,28 @@ pub fn release_sources(hss: &mut HssDocument, sources: &[HssId], of: impl Fn(&Hs
     });
 }
 
+/// Takes `sources` out of every effect and motion block, with the changes of their generated Lines, but for those of
+/// a block that `still_makes` picks. Gives how many changes went, for [`note_left_out`](crate::note_left_out).
+pub fn release_effects(
+    hss: &mut HssDocument,
+    sources: &[HssId],
+    still_makes: impl Fn(&HssBlock) -> bool,
+) -> usize {
+    let still: BTreeSet<HssId> = hss
+        .blocks
+        .iter()
+        .filter(|block| still_makes(block))
+        .filter_map(|block| block.id().cloned())
+        .collect();
+    release_sources(hss, sources, |_| true);
+    let before = hss.blocks.len();
+    hss.blocks.retain(|block| match block {
+        HssBlock::Change(change) => !sources.contains(&change.source) || still.contains(&change.by),
+        _ => true,
+    });
+    before - hss.blocks.len()
+}
+
 fn with_comments_of(items: &[ExtraItem], before: &[ExtraItem]) -> Vec<ExtraItem> {
     let mut before: Vec<&ExtraItem> = before.iter().collect();
     let mut comments_of = |key: &str| {
