@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyView, AnyWindowHandle, AvailableSpace, Bounds, Context, Entity, EventEmitter,
-    FocusHandle, Global, Modifiers, MouseButton, Pixels, Point, Render, SharedString, Size,
-    Subscription, TitlebarOptions, WeakEntity, WeakFocusHandle, Window, WindowBounds, WindowId,
-    WindowKind, WindowOptions, accesskit, canvas, div, point, prelude::*, px, size,
+    AnyElement, AnyView, AnyWindowHandle, App, AvailableSpace, Bounds, Context, Entity,
+    EventEmitter, FocusHandle, Global, Modifiers, MouseButton, Pixels, Point, Render, SharedString,
+    Size, Subscription, Task, TitlebarOptions, WeakEntity, WeakFocusHandle, Window, WindowBounds,
+    WindowId, WindowKind, WindowOptions, accesskit, canvas, div, point, prelude::*, px, size,
 };
 use hikari_a11y::{ControlA11yExt, LiveRegion};
 use hikari_settings::{SettingValue, WindowId as SettingsWindowId, ids};
@@ -17,6 +17,7 @@ use hikari_theme::{ThemeMetrics, UiFontStyled as _};
 use serde_json::Value as JsonValue;
 
 use crate::adapters::{I18nEntity, LocaleChanged, SettingsEntity};
+use crate::app_log::{LogSeverity, log_line};
 use crate::commands::{CommandRegistry, CommandVia, note_command_use};
 use crate::controls::{
     Button, ButtonKind, ControlColours, DialogCard, FooterRole, ProgressBar, ToolButton,
@@ -51,6 +52,7 @@ use crate::window_frame::{FrameMode, frame_mode, granted_frame, is_wayland, resi
 pub const MAX_TOASTS: usize = 3;
 /// How long an info toast stays before it fades, as in qt-final's `ToastStack`.
 pub const TOAST_FADE_AFTER: Duration = Duration::from_millis(5_000);
+const HELD_FADE_CHECK: Duration = Duration::from_millis(500);
 const TOAST_WIDTH: f32 = 360.0;
 pub const MAX_DIALOG_MEMORY: usize = 256;
 
@@ -1739,13 +1741,13 @@ fn dialog_window_options(
         }),
         kind: match facts.modality {
             Modality::None => WindowKind::Floating,
-            // MUST KILL: gpui has no application modality, so this blocks only the opener
             Modality::Window | Modality::Application => WindowKind::Dialog,
         },
         is_resizable: facts.resizable,
         is_minimizable: false,
         window_min_size: facts.resizable.then_some(placed.minimum),
         window_decorations: Some(frame.decorations()),
+        application_modal: facts.modality == Modality::Application,
         ..Default::default()
     }
 }
@@ -1870,7 +1872,9 @@ impl Render for DialogHost {
         }
         self.opener = Some(window.window_handle());
         let host = cx.entity().downgrade();
-        cx.default_global::<DialogHosts>().0.insert(win_id, host);
+        let hosts = &mut cx.default_global::<DialogHosts>().0;
+        hosts.retain(|_, host| host.upgrade().is_some());
+        hosts.insert(win_id, host);
         let layer = div().id("hikari-dialog-layer");
         if self.stack.is_empty() {
             return layer;
@@ -2114,7 +2118,14 @@ struct NewToast {
     progress: Option<f32>,
     persistent: bool,
     ttl: Option<Duration>,
+    logged: Logged,
     actions: Vec<ToastButton>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Logged {
+    No,
+    Yes { details: Option<i32> },
 }
 
 pub struct ToastItem {
@@ -2125,6 +2136,8 @@ pub struct ToastItem {
     pub progress: Option<f32>,
     /// A progress toast stays until it is dismissed, even while it has no bar.
     pub persistent: bool,
+    /// The Log entry its Details button opens.
+    pub details: Option<i32>,
     pub actions: Vec<ToastButton>,
     pub expires_at: Option<Instant>,
     focus: FocusHandle,
@@ -2134,13 +2147,24 @@ impl ToastItem {
     fn fades(&self) -> bool {
         matches!(self.level, ToastLevel::Info | ToastLevel::Success) && !self.persistent
     }
+
+    fn spoken(&self) -> SharedString {
+        if self.text.is_empty() {
+            self.message.clone()
+        } else {
+            format!("{}: {}", self.message, self.text).into()
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToastHostEvent {
     Shown(u64),
     Dismissed(u64),
-    OpenLogRequested,
+    /// The Log should open, at `entry` when a notice's details are wanted.
+    OpenLogRequested {
+        entry: Option<i32>,
+    },
 }
 
 /// Bounded stack of transient toast notifications styled from `hikari-theme`.
@@ -2151,6 +2175,8 @@ pub struct ToastHost {
     enabled: bool,
     folded: usize,
     hovered: Option<u64>,
+    drawn: bool,
+    fade: Option<Task<()>>,
     closed: Vec<FocusHandle>,
     focus_outside: Option<WeakFocusHandle>,
     pinned: Vec<PinnedCard>,
@@ -2175,6 +2201,8 @@ impl ToastHost {
             enabled: true,
             folded: 0,
             hovered: None,
+            drawn: false,
+            fade: None,
             closed: Vec::new(),
             focus_outside: None,
             pinned: Vec::new(),
@@ -2264,6 +2292,7 @@ impl ToastHost {
                 progress: None,
                 persistent: false,
                 ttl,
+                logged: Logged::No,
                 actions: single_button(action_label_ftl, action),
             },
             cx,
@@ -2299,7 +2328,32 @@ impl ToastHost {
                 progress: None,
                 persistent: false,
                 ttl: None,
+                logged: Logged::No,
                 actions,
+            },
+            cx,
+        )
+    }
+
+    /// Pushes a notice the Log holds already. `details` is its entry when it has more to say.
+    pub fn push_logged(
+        &mut self,
+        level: ToastLevel,
+        title: impl Into<SharedString>,
+        text: impl Into<SharedString>,
+        details: Option<i32>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        self.push_item(
+            NewToast {
+                level,
+                message: title.into(),
+                text: text.into(),
+                progress: None,
+                persistent: false,
+                ttl: None,
+                logged: Logged::Yes { details },
+                actions: Vec::new(),
             },
             cx,
         )
@@ -2323,6 +2377,7 @@ impl ToastHost {
                 progress: sanitize_progress(progress),
                 persistent: true,
                 ttl: None,
+                logged: Logged::No,
                 actions: single_button(action_label_ftl, action),
             },
             cx,
@@ -2347,6 +2402,15 @@ impl ToastHost {
     }
 
     fn push_item(&mut self, toast: NewToast, cx: &mut Context<Self>) -> u64 {
+        let details = match toast.logged {
+            Logged::Yes { details } => details,
+            Logged::No => {
+                if !toast.persistent {
+                    log_toast(&toast, cx);
+                }
+                None
+            }
+        };
         if !self.enabled
             || cx
                 .try_global::<ShellPreferences>()
@@ -2368,9 +2432,6 @@ impl ToastHost {
             && toast.ttl.is_none();
         let ttl = toast.ttl.or(fades.then_some(TOAST_FADE_AFTER));
         let expires_at = ttl.map(|d| Instant::now() + d);
-        if let Some(ttl) = ttl {
-            self.schedule_prune(ttl, cx);
-        }
         self.toasts.push_back(ToastItem {
             id,
             level: toast.level,
@@ -2378,10 +2439,12 @@ impl ToastHost {
             text: toast.text,
             progress: toast.progress,
             persistent: toast.persistent,
+            details,
             actions: toast.actions,
             expires_at,
             focus: cx.focus_handle(),
         });
+        self.schedule_prune(cx);
         cx.emit(ToastHostEvent::Shown(id));
         cx.notify();
         id
@@ -2415,12 +2478,29 @@ impl ToastHost {
         }
     }
 
-    fn schedule_prune(&self, after: Duration, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(after).await;
-            let _ = this.update(cx, |host, cx| host.prune_expired(Instant::now(), cx));
-        })
-        .detach();
+    fn fades_are_held(&self, cx: &App) -> bool {
+        !self.drawn || is_modal_dialog_open(cx)
+    }
+
+    fn schedule_prune(&mut self, cx: &mut Context<Self>) {
+        let next = self
+            .toasts
+            .iter()
+            .filter(|toast| self.hovered != Some(toast.id))
+            .filter_map(|toast| toast.expires_at)
+            .min();
+        self.fade = next.map(|next| {
+            let left = next.saturating_duration_since(Instant::now());
+            let after = if self.fades_are_held(cx) {
+                left.min(HELD_FADE_CHECK)
+            } else {
+                left
+            };
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(after).await;
+                let _ = this.update(cx, |host, cx| host.prune_expired(Instant::now(), cx));
+            })
+        });
     }
 
     pub fn folded(&self) -> usize {
@@ -2437,19 +2517,34 @@ impl ToastHost {
             && toast.expires_at.is_some()
         {
             toast.expires_at = Some(Instant::now() + TOAST_FADE_AFTER);
-            self.schedule_prune(TOAST_FADE_AFTER, cx);
         }
         self.hovered = id;
+        self.schedule_prune(cx);
         cx.notify();
     }
 
     pub fn open_log_from_more(&mut self, cx: &mut Context<Self>) {
         self.folded = 0;
-        cx.emit(ToastHostEvent::OpenLogRequested);
+        cx.emit(ToastHostEvent::OpenLogRequested { entry: None });
         cx.notify();
     }
 
+    pub fn open_details(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(entry) = self.toast(id).and_then(|toast| toast.details) {
+            cx.emit(ToastHostEvent::OpenLogRequested { entry: Some(entry) });
+        }
+    }
+
+    /// Closes the notices whose time is over. Before the first draw and under a modal dialog
+    /// nobody can read them, so their time starts again.
     pub fn prune_expired(&mut self, now: Instant, cx: &mut Context<Self>) -> usize {
+        if self.fades_are_held(cx) {
+            for expires_at in self.toasts.iter_mut().filter_map(|t| t.expires_at.as_mut()) {
+                *expires_at = now + TOAST_FADE_AFTER;
+            }
+            self.schedule_prune(cx);
+            return 0;
+        }
         let mut removed = 0;
         let mut idx = 0;
         while idx < self.toasts.len() {
@@ -2462,6 +2557,7 @@ impl ToastHost {
                 idx += 1;
             }
         }
+        self.schedule_prune(cx);
         removed
     }
 
@@ -2486,6 +2582,20 @@ impl ToastHost {
     }
 }
 
+fn log_toast(toast: &NewToast, cx: &mut App) {
+    let severity = match toast.level {
+        ToastLevel::Info | ToastLevel::Success => LogSeverity::Info,
+        ToastLevel::Warning => LogSeverity::Warning,
+        ToastLevel::Error => LogSeverity::Error,
+    };
+    let (title, text) = if toast.text.is_empty() {
+        ("", &*toast.message)
+    } else {
+        (&*toast.message, &*toast.text)
+    };
+    log_line(cx, severity, title, text);
+}
+
 impl Render for ToastHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self._i18n_sub.is_none() {
@@ -2493,6 +2603,7 @@ impl Render for ToastHost {
                 cx.notify();
             }));
         }
+        self.drawn = true;
         self.give_focus_back(window, cx);
         let dir = self.i18n.read(cx).direction();
         let latest_polite = self
@@ -2500,14 +2611,14 @@ impl Render for ToastHost {
             .iter()
             .rev()
             .find(|t| matches!(t.level, ToastLevel::Info | ToastLevel::Success))
-            .map(|t| t.message.clone())
+            .map(ToastItem::spoken)
             .unwrap_or_default();
         let latest_assertive = self
             .toasts
             .iter()
             .rev()
             .find(|t| matches!(t.level, ToastLevel::Warning | ToastLevel::Error))
-            .map(|t| t.message.clone())
+            .map(ToastItem::spoken)
             .unwrap_or_default();
         let pinned: Vec<AnyView> = self
             .pinned
@@ -2552,6 +2663,8 @@ impl Render for ToastHost {
 
         let dismiss_label: SharedString =
             SharedString::from(self.i18n.read(cx).get("main-window-dismiss").into_owned());
+        let details_label: SharedString =
+            SharedString::from(self.i18n.read(cx).get("main-window-details").into_owned());
         let entity = cx.entity();
 
         for toast in self.toasts.iter().rev() {
@@ -2598,7 +2711,17 @@ impl Render for ToastHost {
                     Some(frac),
                 )));
             }
-            if !action_labels.is_empty() {
+            if toast.details.is_some() || !action_labels.is_empty() {
+                let details = toast.details.map(|_| {
+                    let opener = entity.clone();
+                    Button::new(("hikari-toast-details", id as usize), details_label.clone())
+                        .flat()
+                        .icon("log")
+                        .min_width(0.0)
+                        .on_click(move |_, _, cx| {
+                            opener.update(cx, |this, cx| this.open_details(id, cx));
+                        })
+                });
                 let row = action_labels.into_iter().enumerate().map(|(index, label)| {
                     let actor = entity.clone();
                     Button::new(
@@ -2622,6 +2745,7 @@ impl Render for ToastHost {
                         .flex()
                         .flex_row()
                         .gap(px(4.0))
+                        .children(details)
                         .children(row),
                 );
             }
@@ -2636,7 +2760,7 @@ impl Render for ToastHost {
                 .track_focus(&toast.focus)
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .role(card_role)
-                .aria_label(toast.message.clone())
+                .aria_label(toast.spoken())
                 .w_full()
                 .pt(px(10.0))
                 .pb(px(10.0))

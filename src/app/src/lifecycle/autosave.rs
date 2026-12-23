@@ -18,7 +18,7 @@ use gpui_component::input::{InputEvent, InputState};
 use hikari_document::document_files::select_saved_active_line;
 use hikari_document::{
     AutosaveRequest, AutosaveResult, DocumentId, RecoveryContent, RecoveryEntry, RecoveryStore,
-    SubtitleDocument, start_background_autosave,
+    SaveError, SubtitleDocument, start_background_autosave,
 };
 use hikari_settings::{MemoryStorage, Settings, WindowId, ids};
 use hikari_settings_import::SettingsImportStore;
@@ -130,8 +130,11 @@ fn stores(dir: &Path, session: &str, cx: &App) -> (Arc<RecoveryStore>, Arc<Recov
     let max_files = setting(ids::AUTOSAVE_MAX_FILES, cx).clamp(2, 1_000_000) as usize;
     let copies = setting(ids::AUTOSAVE_SAVED_COPIES, cx).clamp(0, 100) as usize;
     let store = RecoveryStore::new(dir.to_path_buf(), session.to_owned(), max_files);
-    let saves = RecoveryStore::new(dir.join("saves"), "saves".into(), copies);
-    (Arc::new(store), Arc::new(saves))
+    (Arc::new(store), Arc::new(earlier_saves(dir, copies)))
+}
+
+fn earlier_saves(dir: &Path, copies: usize) -> RecoveryStore {
+    RecoveryStore::new(dir.join("saves"), "saves".into(), copies)
 }
 
 fn follow_limits(cx: &mut App) {
@@ -300,6 +303,40 @@ fn earlier_save_key(destination: &str) -> String {
     digest[..16].to_owned()
 }
 
+/// Where a file goes that is replaced without the user having asked for it: one copy at least, whatever
+/// `autosave.savedCopies` says.
+pub(super) fn replaced_files(cx: &App) -> Option<RecoveryStore> {
+    let state = cx.try_global::<Autosave>()?;
+    let copies = setting(ids::AUTOSAVE_SAVED_COPIES, cx).clamp(1, 100) as usize;
+    Some(earlier_saves(&state.dir, copies))
+}
+
+pub(super) fn keep_replaced_file(
+    store: &RecoveryStore,
+    file: &Path,
+    bytes: Vec<u8>,
+) -> Result<u64, SaveError> {
+    let original = file.to_string_lossy().into_owned();
+    let content = RecoveryContent {
+        extension: file
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default(),
+        title: file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        original_path: original.clone(),
+        written_ms: now_ms() as u64,
+        bytes,
+        draft_row: None,
+        draft: None,
+        frame_rate: None,
+        files: Vec::new(),
+    };
+    store.write(&earlier_save_key(&original), &content)
+}
+
 /// Qt's save completion: keep the replaced file as an earlier save, and drop the
 /// document's autosaves once it is clean.
 pub(crate) fn document_saved(
@@ -312,28 +349,10 @@ pub(crate) fn document_saved(
         return;
     };
     if let Some(bytes) = previous {
-        let original = destination.to_string_lossy().into_owned();
-        let content = RecoveryContent {
-            extension: destination
-                .extension()
-                .map(|e| e.to_string_lossy().to_lowercase())
-                .unwrap_or_default(),
-            title: destination
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            original_path: original.clone(),
-            written_ms: now_ms() as u64,
-            bytes,
-            draft_row: None,
-            draft: None,
-            frame_rate: None,
-            files: Vec::new(),
-        };
         let saves = Arc::clone(&state.saves);
-        let key = earlier_save_key(&original);
+        let destination = destination.to_path_buf();
         state.pool.submit(move || {
-            let _ = saves.write(&key, &content);
+            let _ = keep_replaced_file(&saves, &destination, bytes);
         });
     }
     let clean = cx

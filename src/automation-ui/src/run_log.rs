@@ -4,6 +4,7 @@ use hikari_automation::{AutomationRunLine, AutomationRuns, RunLineLevel};
 use hikari_shell::{
     LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba, program_direction,
 };
+use hikari_theme::UiFont;
 
 use crate::widgets::icon;
 
@@ -33,6 +34,7 @@ pub(crate) fn run_log_line(
         div()
             .font_family("monospace")
             .text_size(size)
+            .line_height(UiFont::current(cx).mono_text_line_height(size, cx))
             .font_weight(FontWeight::NORMAL)
     };
     let small = (size - px(1.0)).max(px(9.0));
@@ -59,7 +61,9 @@ pub(crate) fn run_log_line(
                 .into_any_element(),
         });
     let text = if hosts_own.is_some() {
-        div().text_size(size)
+        div()
+            .text_size(size)
+            .line_height(UiFont::current(cx).text_line_height(size, cx))
     } else {
         mono()
     };
@@ -71,6 +75,7 @@ pub(crate) fn run_log_line(
     div()
         .id(("run-log-line", index))
         .a11y_static_text(spoken)
+        .w_full()
         .flex()
         .flex_row_for(program_direction(cx))
         .text_align_for(LayoutDirection::from_rtl(reads_right_to_left(&line.text)))

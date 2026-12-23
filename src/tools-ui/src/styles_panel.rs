@@ -13,6 +13,7 @@ use hikari_dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use hikari_document::{Command, Selection};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{ScrollBar, TextField, ToolButton, focus_as_tab, tab_focused};
+use hikari_shell::font_checks::{FontFamiliesAnswered, FontFamilyChecksHandle};
 use hikari_shell::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, EmptyStateView,
     I18nEntity, LocaleChanged, LocaleDirectionExt as _, SettingsChanged, SettingsEntity,
@@ -78,7 +79,7 @@ impl StylesPanelView {
         let preview_text = settings
             .read(cx)
             .text(ids::STYLES_PREVIEW_TEXT, WindowId(0));
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()),
             cx.subscribe(&settings, |this, entity, event: &SettingsChanged, cx| {
                 if event.full_reload || event.changed_ids.contains(&ids::STYLES_PREVIEW_TEXT) {
@@ -114,6 +115,16 @@ impl StylesPanelView {
                 }
             }),
         ];
+        if let Some(checks) = cx
+            .try_global::<FontFamilyChecksHandle>()
+            .map(|c| c.0.clone())
+        {
+            subscriptions.push(
+                cx.subscribe(&checks, |this, _, _: &FontFamiliesAnswered, cx| {
+                    this.reload(false, cx);
+                }),
+            );
+        }
         let initial_session = workspace.read(cx).active_session_entity();
         let mut view = Self {
             focus_handle,

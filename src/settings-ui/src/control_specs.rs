@@ -216,6 +216,13 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
 
 const CHOICES: &[(&str, &[ChoiceLabel])] = &[
     (
+        "documents.newFormat",
+        &[
+            ChoiceLabel::Ftl("options-hikarisub-source-hss"),
+            ChoiceLabel::Ftl("options-ass-subtitles-ass"),
+        ],
+    ),
+    (
         "grammar.language",
         &[
             ChoiceLabel::Ftl("options-off"),
@@ -298,6 +305,13 @@ const CHOICES: &[(&str, &[ChoiceLabel])] = &[
             ChoiceLabel::Ftl("options-linear"),
             ChoiceLabel::Ftl("options-speech"),
             ChoiceLabel::Ftl("options-logarithmic"),
+        ],
+    ),
+    (
+        "grid.scrollBar",
+        &[
+            ChoiceLabel::Ftl("options-minimap"),
+            ChoiceLabel::Ftl("options-scroll-bar"),
         ],
     ),
     (

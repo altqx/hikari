@@ -5,7 +5,7 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
 use gpui::{App, AsyncApp, Global, Task};
-use hikari_plugin_protocol::permission_increase;
+use hikari_plugin_protocol::manifest::{Manifest, permission_increase};
 use hikari_plugin_protocol::registry::Source;
 use hikari_plugin_runtime::installer::{InstallRefusal, InstallReview, Installer};
 use hikari_shell::{LogSeverity, log_line};
@@ -62,7 +62,7 @@ pub(crate) fn watch_dev_plugins(cx: &mut App) {
             _watch: watch(id.clone(), folder.clone(), cx),
             folder,
             overrides: None,
-            problem: None,
+            problem: waits_for_review(&installer, &id).then_some(DevProblem::AsksForMore),
         });
         plugin.overrides = overridden.get(&id).map(|under| under.version.clone());
         loaded.insert(id, plugin);
@@ -75,6 +75,20 @@ pub(crate) fn set_dev_problem(plugin: &str, problem: Option<DevProblem>, cx: &mu
         plugin.problem = problem;
         cx.refresh_windows();
     }
+}
+
+/// Whether `manifest` asks for more than the user said yes to when the dev plugin was loaded.
+pub(crate) fn asks_for_more(installer: &Installer, plugin: &str, manifest: &Manifest) -> bool {
+    !installer
+        .accepted_manifest(plugin)
+        .is_ok_and(|accepted| !permission_increase(&accepted, manifest).any())
+}
+
+/// Whether the files in a dev plugin's folder ask for more than the user said yes to.
+pub(crate) fn waits_for_review(installer: &Installer, plugin: &str) -> bool {
+    installer
+        .installed_manifest(plugin)
+        .is_ok_and(|manifest| asks_for_more(installer, plugin, &manifest))
 }
 
 fn watch(plugin: String, folder: PathBuf, cx: &App) -> Task<()> {
@@ -145,14 +159,10 @@ fn review_change(
     if manifest.id != plugin {
         return Err(Held::OtherId(manifest.id.clone()));
     }
-    let is_accepted = installer
-        .accepted_manifest(plugin)
-        .is_ok_and(|accepted| !permission_increase(&accepted, manifest).any());
-    if is_accepted {
-        Ok(review)
-    } else {
-        Err(Held::AsksForMore)
+    if asks_for_more(installer, plugin, manifest) {
+        return Err(Held::AsksForMore);
     }
+    Ok(review)
 }
 
 async fn reload(plugin: &str, folder: &Path, cx: &mut AsyncApp) {
@@ -207,7 +217,7 @@ mod tests {
 
     use super::*;
     use crate::runtime::PluginRuntimeGlobal;
-    use crate::wiring::load_plugin;
+    use crate::wiring::{load_installed_plugins, set_plugin_enabled};
 
     const ID: &str = "org.example.hello";
 
@@ -231,7 +241,7 @@ mod tests {
             let installer = plugin_installer(cx).unwrap();
             let review = installer.review_dev(&folder).unwrap();
             installer.install_dev(&review, &folder).unwrap();
-            load_plugin(&rt, &installer, ID, cx);
+            load_installed_plugins(&rt, cx);
             let unwatched = DevPlugin {
                 folder: folder.clone(),
                 overrides: None,
@@ -273,6 +283,23 @@ mod tests {
 
         write(ID, "1.4.0", "");
         assert!(matches!(reload(cx), (version, None) if version == "1.4.0"));
+
+        write(
+            ID,
+            "1.5.0",
+            r#""network": {"hosts": ["example.org"], "reason": "Looks words up"}"#,
+        );
+        cx.update(|cx| {
+            load_installed_plugins(&rt, cx);
+            assert!(!rt.with_state(|st| st.runs(&st.plugins[ID])));
+            assert!(set_plugin_enabled(ID, true, cx).is_err());
+
+            let installer = plugin_installer(cx).unwrap();
+            let review = installer.review_dev(&folder).unwrap();
+            installer.install_dev(&review, &folder).unwrap();
+            load_installed_plugins(&rt, cx);
+            assert!(rt.with_state(|st| st.runs(&st.plugins[ID])));
+        });
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

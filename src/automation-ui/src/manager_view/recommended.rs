@@ -12,8 +12,9 @@ use hikari_shell::controls::{
     focus_outline, rgba, tab_focused,
 };
 use hikari_shell::{
-    ContextMenuSpec, I18nEntity, LocaleChanged, MenuItem, MessageBoxSpec, MessageChoice,
-    MessageChoiceRole, NoticeSeverity, ask_message, show_context_menu,
+    ContextMenuSpec, I18nEntity, LocaleChanged, LocaleDirectionExt as _, MenuItem, MessageBoxSpec,
+    MessageChoice, MessageChoiceRole, NoticeSeverity, ask_message, program_direction,
+    show_context_menu,
 };
 use serde_json::Value;
 
@@ -104,7 +105,7 @@ impl RecommendedView {
     }
 
     fn state(&self, script: &RecommendedScriptSpec, cx: &App) -> PackageState {
-        self.runtime.read(cx).packages().state(script)
+        self.runtime.read(cx).packages().state(script.namespace)
     }
 
     fn credit(&self, script: &RecommendedScriptSpec, cx: &App) -> String {
@@ -382,6 +383,7 @@ impl RecommendedView {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
         let failure = packages.failure(script.namespace)?;
         let run = failure.run;
         let details = LinkButton::new(
@@ -396,6 +398,7 @@ impl RecommendedView {
         Some(
             div()
                 .flex()
+                .flex_row_for(dir)
                 .items_center()
                 .gap(px(6.0))
                 .child(
@@ -404,6 +407,7 @@ impl RecommendedView {
                         .min_w_0()
                         .text_size(small_px(window, 1.0))
                         .text_color(rgba(c.danger))
+                        .text_align_by(&failure.reason)
                         .child(failure.reason.clone()),
                 )
                 .when(run > 0, |row| row.child(details))
@@ -419,6 +423,7 @@ impl RecommendedView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
         let chosen = self.chosen == Some(script.namespace);
         let runtime = self.runtime.read(cx);
         let file = runtime.package_file(script);
@@ -436,8 +441,10 @@ impl RecommendedView {
         };
         let state = self.tr(Self::state_words(self.state(script, cx)), cx);
         let line = self.tr(script.line_ftl_id, cx);
+        let credit = self.credit(script, cx);
         let head = div()
             .flex()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(6.0))
             .min_h(px(26.0))
@@ -449,6 +456,7 @@ impl RecommendedView {
                     .truncate()
                     .font_weight(FontWeight::BOLD)
                     .hk_tooltip(about)
+                    .text_align_by(script.name)
                     .child(script.name),
             )
             .children(self.render_state(index, script, window, cx));
@@ -463,8 +471,8 @@ impl RecommendedView {
             .flex()
             .flex_col()
             .gap(px(1.0))
-            .pl(px(20.0))
-            .pr(px(8.0))
+            .ps_for(dir, px(20.0))
+            .pe_for(dir, px(8.0))
             .pt(px(6.0))
             .pb(px(7.0))
             .map(|row| {
@@ -492,13 +500,14 @@ impl RecommendedView {
                 )
             })
             .child(head)
-            .child(div().pr(px(8.0)).child(line))
+            .child(div().pe_for(dir, px(8.0)).text_align_by(&line).child(line))
             .child(
                 div()
                     .truncate()
                     .text_size(small_px(window, 1.0))
                     .text_color(rgba(c.muted))
-                    .child(self.credit(script, cx)),
+                    .text_align_by(&credit)
+                    .child(credit),
             )
             .children(self.render_failure(index, runtime.packages(), script, window, cx))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -522,6 +531,7 @@ impl RecommendedView {
         index: usize,
         id: &'static str,
         count: usize,
+        window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
         let folded = self.folded.contains(id);
@@ -530,6 +540,7 @@ impl RecommendedView {
             self.tr(id, cx),
             count,
             folded,
+            window,
             cx,
         )
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -547,7 +558,7 @@ impl RecommendedView {
             .into_iter()
             .enumerate()
             .map(|(index, row)| match row {
-                Row::Group { id, count } => self.render_group(index, id, count, cx),
+                Row::Group { id, count } => self.render_group(index, id, count, window, cx),
                 Row::Script(script) => self.render_script(index, script, window, cx),
             })
             .collect();
@@ -574,7 +585,11 @@ impl RecommendedView {
                     .children(rows),
             )
             .when(overflows, |list| {
-                list.child(ScrollBar::vertical("recommendedBar", &self.scroll))
+                list.child(
+                    ScrollBar::vertical("recommendedBar", &self.scroll)
+                        .always_on()
+                        .at_edge(),
+                )
             })
             .when(
                 self.chosen.is_none() && tab_focused(&self.focus, window, cx),
@@ -587,6 +602,7 @@ impl RecommendedView {
 impl Render for RecommendedView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
         let rows = self.rows(cx);
         let list = if rows.is_empty() {
             div()
@@ -626,6 +642,7 @@ impl Render for RecommendedView {
                     .pb(px(2.0))
                     .text_size(small_px(window, 1.0))
                     .text_color(rgba(c.muted))
+                    .text_align_for(dir)
                     .child(self.tr("automation-installs-from-each-author-s", cx)),
             )
             .child(list)

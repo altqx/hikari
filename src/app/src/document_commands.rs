@@ -25,7 +25,10 @@ use serde_json::{Value, json};
 use crate::automation_plugins::formats::{
     FileBytes, bytes_to_save, format_to_save, set_file_format,
 };
-use crate::lifecycle::hss::{encode_for_save, tell_local_paths, tell_not_saved, tell_unreachable};
+use crate::lifecycle::hss::{
+    encode_for_save, settle_new_format, tell_local_paths, tell_not_saved, tell_unreachable,
+};
+use crate::lifecycle::hss_saved::after_save;
 use crate::lifecycle::{tab_title, tr, tr_args};
 use crate::video_wiring::{live_video, open_subtitle_file, shown_script};
 
@@ -93,7 +96,7 @@ fn encode_save_plan(plan: &SavePlan, document: &SubtitleDocument) -> Vec<u8> {
 const MAX_LINKS: usize = 40;
 
 /// The file a save to `path` writes: symlinks are followed, so the link itself stays.
-fn save_target_of(path: &Path) -> Result<PathBuf, CommandError> {
+pub(crate) fn save_target_of(path: &Path) -> Result<PathBuf, CommandError> {
     let mut target = path.to_path_buf();
     for _ in 0..MAX_LINKS {
         let Ok(link) = fs::read_link(&target) else {
@@ -274,20 +277,25 @@ fn would_mix_encodings(source: &[u8], written: &[u8], known: Option<&[u8]>) -> b
     is_wide_text(source) && (known.is_none() || written != source)
 }
 
-pub(crate) fn mixes_encodings(id: DocumentId, cx: &App) -> bool {
-    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
+/// Commits what is still being typed first, as the save does.
+pub(crate) fn mixes_encodings(id: DocumentId, cx: &mut App) -> bool {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return false;
     };
-    let Some(session) = ws.session(id, cx) else {
+    let Some(session) = ws.read(cx).session_entity(id) else {
         return false;
     };
-    let parts = session.document().parts();
-    is_wide_text(&parts.source)
-        && would_mix_encodings(
-            &parts.source,
-            &encode_subtitle(parts, SaveOptions::default()),
-            ws.known_bytes(id),
-        )
+    if !is_wide_text(&session.read(cx).document().parts().source) {
+        return false;
+    }
+    let Ok(snapshot) = session.update(cx, |session, cx| session.prepare_save_with_flush(cx)) else {
+        return false;
+    };
+    would_mix_encodings(
+        &snapshot.parts.source,
+        &encode_subtitle(&snapshot.parts, SaveOptions::default()),
+        ws.read(cx).known_bytes(id),
+    )
 }
 
 fn completion_of(
@@ -346,8 +354,10 @@ fn try_save_document(
     };
     let path = save.plan.destination.clone();
     let save_as = save.plan.save_as;
+    let first_save = save.tab_file.is_none();
     let saved = write_save(save, bytes, cx)?;
     set_file_format(&path, None, cx);
+    after_save(id, &path, first_save, cx);
     tell_local_paths(id, &path, local_paths, cx);
     if let Some(moved) = moved.filter(|_| save_as) {
         tell_unreachable(id, &path, moved, cx);
@@ -507,11 +517,17 @@ fn start_save(
     let tab_file = destination_of(id, None, cx);
     if let Some(destination) = destination_of(id, save_as.as_deref(), cx) {
         refuse_unsafe_write(id, &destination, &ws, cx)?;
+        settle_new_format(id, &destination, cx).map_err(|err| {
+            SaveFailure::Refused(CommandError::Execution(format!(
+                "cannot make a .hss: {err:?}"
+            )))
+        })?;
         crate::lifecycle::convert_for_save(id, &destination, cx)?;
     }
     crate::lifecycle::before_save(id, cx);
+    let layout = crate::panels::tab_layouts::layout_for_file(id, cx);
     let plan = ws
-        .update(cx, |w, cx| w.prepare_save(id, save_as, None, cx))
+        .update(cx, |w, cx| w.prepare_save(id, save_as, layout, cx))
         .map_err(|err| {
             SaveFailure::Refused(CommandError::Execution(format!(
                 "cannot save document: {err:?}"
@@ -1238,6 +1254,7 @@ mod tests {
                     let line = s.document().lines().next().expect("a row").id;
                     assert!(s.edit_draft_text(line, b"abc".to_vec(), cx));
                 });
+                assert_eq!(mixes_encodings(id, cx), edited.is_none(), "{name} asks");
                 assert_eq!(save_document(id, None, cx).is_ok(), edited.is_some());
                 let refused = edited.is_none();
                 assert_eq!(fs::read(&path).unwrap(), edited.unwrap_or(bytes), "{name}");

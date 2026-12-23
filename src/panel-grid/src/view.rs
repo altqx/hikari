@@ -40,9 +40,9 @@ use hikari_shell::{
     MediaSessionEntity, MediaSessionHandle, MenuContributions, PanelDescriptor, PanelRegistration,
     ProblemsChanged, ProblemsHandle, SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged,
     SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu, ShownLines,
-    StatusBarHandle, WindowDocumentChanged, WindowSpelling, WorkspaceHandle, active_theme,
+    WindowDocumentChanged, WindowSpelling, WorkspaceHandle, active_theme,
     controls::{TextField, tooltip_body},
-    note_command_use, shell_window_of, show_context_menu, shown_lines_changed,
+    note_command_use, shell_window_of, show_context_menu, shown_lines_changed, status_bar_in,
     window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
@@ -4112,10 +4112,7 @@ impl GridPanelView {
     }
 
     fn publish_selection_counts(&self, cx: &mut Context<Self>) {
-        if !self.in_active_window(cx) {
-            return;
-        }
-        let Some(status_bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
+        let Some(status_bar) = status_bar_in(self.window, cx) else {
             return;
         };
         let (selected, hidden) = {
@@ -4407,9 +4404,7 @@ impl GridPanelView {
                 _ => None,
             };
             if let Some(id) = clipboard {
-                if CommandRegistry::dispatch_global(id, &Value::Null, Some(window), cx).is_ok() {
-                    note_command_use(id, CommandVia::Key, cx);
-                }
+                run_after_key(id.to_owned(), window, cx);
                 cx.stop_propagation();
                 return;
             }
@@ -4432,11 +4427,18 @@ impl GridPanelView {
         {
             return;
         }
-        if CommandRegistry::dispatch_global(&action_id, &Value::Null, Some(window), cx).is_ok() {
-            note_command_use(&action_id, CommandVia::Key, cx);
-        }
+        run_after_key(action_id, window, cx);
         cx.stop_propagation();
     }
+}
+
+/// Runs `command` once the key's listener has let go of its panel, because a command may read every panel.
+fn run_after_key(command: String, window: &mut Window, cx: &mut App) {
+    window.defer(cx, move |window, cx| {
+        if CommandRegistry::dispatch_global(&command, &Value::Null, Some(window), cx).is_ok() {
+            note_command_use(&command, CommandVia::Key, cx);
+        }
+    });
 }
 
 impl Focusable for GridPanelView {

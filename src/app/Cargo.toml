@@ -35,6 +35,7 @@ hikari-ai = { path = "../ai" }
 hikari-ai-ui = { path = "../ai-ui" }
 hikari-api = { path = "../api" }
 hikari-ass.workspace = true
+hikari-base64.workspace = true
 hikari-crash-report = { path = "../crash-report" }
 hikari-audio-core.workspace = true
 hikari-audio-output.workspace = true
@@ -116,6 +117,7 @@ hikari-workspace = { path = "../workspace" }
 hikari-settings-import = { path = "../settings-import" }
 serde.workspace = true
 serde_json.workspace = true
+trash.workspace = true
 sha1_smol = "=1.0.1"
 sys-locale = "=0.3.2"
 icu_calendar = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }

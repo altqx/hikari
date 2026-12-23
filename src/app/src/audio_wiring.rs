@@ -28,8 +28,8 @@ use hikari_tools_ui::set_audio_mark;
 use serde_json::{Value, json};
 
 use crate::audio_open::{
-    AudioOpen, AudioSources, AudioStep, cache_settings, dismiss_track_question, open_and_wait,
-    open_in_background, share_in_background,
+    AudioOpen, AudioSources, AudioStep, TrackToOpen, cache_settings, dismiss_track_question,
+    open_and_wait, open_in_background, share_in_background,
 };
 use crate::media_tabs::{audio_of_video, audio_settled};
 use crate::panels::{PRESET_TIMING, current_preset};
@@ -45,6 +45,7 @@ const MAX_PEAK_BUCKETS: usize = 65_536;
 pub struct AppAudioHandle {
     pub shared: AudioPanelShared,
     pub path: Option<PathBuf>,
+    track: Option<i32>,
     modified: Option<SystemTime>,
     read_with: Option<ReadOptions>,
     opening: Option<AudioOpen>,
@@ -112,6 +113,7 @@ pub(crate) fn add_window_audio(shared: AudioPanelShared, cx: &mut App) {
         AppAudioHandle {
             shared,
             path: None,
+            track: None,
             modified: None,
             read_with: None,
             opening: None,
@@ -159,7 +161,10 @@ fn run_in_audio_panel(
     let Some(panel) = panel else {
         return false;
     };
-    let timing_layout = current_preset(cx).as_deref() == Some(PRESET_TIMING);
+    let timing_layout = shell_window_of(window.window_handle().window_id(), cx)
+        .and_then(|shell| current_preset(shell, cx))
+        .as_deref()
+        == Some(PRESET_TIMING);
     let action = panel
         .read(cx)
         .timing_key_action(&event.keystroke, typing, timing_layout, cx);
@@ -348,7 +353,9 @@ pub fn close_audio(cx: &mut App) {
         return;
     };
     handle.path = None;
+    handle.track = None;
     handle.unload();
+    crate::audio_player::silence(media_window(cx), cx);
     publish_peaks(None, cx);
     if let Some(media) = window_session(cx) {
         media.update(cx, |m, cx| m.update_timeline(|tl| tl.clear_audio(), cx));
@@ -417,7 +424,7 @@ pub fn open_audio_file(
 ) -> Result<AudioMetadata, String> {
     close_audio(cx);
     let audio = match audio_of_another_window(path, cx) {
-        Some(audio) => audio,
+        Some((audio, _)) => audio,
         None => {
             let (helper, settings) = open_settings(cx);
             open_and_wait(path, &helper, &settings)?
@@ -446,7 +453,7 @@ fn modified(path: &Path) -> Option<SystemTime> {
 
 /// The same file as read to its end for another window, unless it or the settings that change it
 /// are different now.
-fn audio_of_another_window(path: &Path, cx: &App) -> Option<Arc<DisplayAudio>> {
+fn audio_of_another_window(path: &Path, cx: &App) -> Option<(Arc<DisplayAudio>, i32)> {
     let modified = Some(modified(path)?);
     let read_with = Some(read_options(cx));
     windows_with_value::<AppAudioHandle>(cx)
@@ -455,8 +462,8 @@ fn audio_of_another_window(path: &Path, cx: &App) -> Option<Arc<DisplayAudio>> {
         .filter_map(|window| window_value::<AppAudioHandle>(window, cx))
         .filter(|other| other.path.as_deref() == Some(path) && other.modified == modified)
         .filter(|other| other.read_with == read_with)
-        .filter_map(AppAudioHandle::loaded)
-        .find(|audio| audio.finished())
+        .filter_map(|other| other.loaded().zip(other.track))
+        .find(|(audio, _)| audio.finished())
 }
 
 /// Closes the open audio and opens `path` in the main window's Audio panel, unless other audio is
@@ -468,22 +475,34 @@ pub fn open_audio_file_in_background(path: PathBuf, cx: &mut App) {
 /// Opens the audio of a video. A video without audio leaves none open.
 pub(crate) fn open_audio_of_video(video: &Path, cx: &mut App) {
     let audio = audio_of_video(&video.to_string_lossy());
-    decode_in_background(PathBuf::from(audio), |_| {}, cx);
+    let path = PathBuf::from(audio);
+    let track = index_of_shown_video(&path, cx).and_then(|index| index.audio_track());
+    let shared = audio_of_another_window(&path, cx)
+        .filter(|(_, shared)| track.is_none_or(|track| track == *shared));
+    show_when_read(path, chosen(track), shared, |_| {}, cx);
 }
 
-/// Reads `path` again, also when another window has it open.
+fn chosen(track: Option<i32>) -> TrackToOpen {
+    track.map_or(TrackToOpen::AskIfSeveral, TrackToOpen::Chosen)
+}
+
+/// Reads the open audio's track of `path` again, also when another window has it open.
 pub(crate) fn reload_audio_in_background(path: PathBuf, cx: &mut App) {
-    show_when_read(path, None, |_| {}, cx);
+    let track = window_state::<AppAudioHandle>(cx)
+        .and_then(|audio| audio.track)
+        .filter(|&track| track >= 0);
+    show_when_read(path, chosen(track), None, |_| {}, cx);
 }
 
 pub(crate) fn decode_in_background(path: PathBuf, on_failure: fn(&mut App), cx: &mut App) {
     let shared = audio_of_another_window(&path, cx);
-    show_when_read(path, shared, on_failure, cx);
+    show_when_read(path, TrackToOpen::AskIfSeveral, shared, on_failure, cx);
 }
 
 fn show_when_read(
     path: PathBuf,
-    shared: Option<Arc<DisplayAudio>>,
+    track: TrackToOpen,
+    shared: Option<(Arc<DisplayAudio>, i32)>,
     on_failure: fn(&mut App),
     cx: &mut App,
 ) {
@@ -505,13 +524,16 @@ fn show_when_read(
             }
             show_audio_loading(Some(AudioLoading::Reading(progress)), cx);
         }
-        AudioStep::Ready(audio) => {
+        AudioStep::Ready { audio, track } => {
             forget_audio_open(cx);
             show_audio_loading(None, cx);
             if installed {
                 audio_is_read(audio, cx);
             } else {
                 install_in_main_window(&path, &audio, cx);
+            }
+            if let Some(handle) = window_state_mut::<AppAudioHandle>(cx) {
+                handle.track = Some(track);
             }
         }
         AudioStep::Failed { declined } => {
@@ -526,11 +548,11 @@ fn show_when_read(
         for_window(window, cx, |cx| follow(step, cx));
     };
     let opening = match shared {
-        Some(audio) => share_in_background(audio, on_step, cx),
+        Some((audio, track)) => share_in_background(audio, track, on_step, cx),
         None => {
             let (helper, settings) = open_settings(cx);
             let index = index_of_shown_video(&source, cx);
-            open_in_background(&source, index, &helper, settings, on_step, cx)
+            open_in_background(&source, track, index, &helper, settings, on_step, cx)
         }
     };
     if let Some(handle) = window_state_mut::<AppAudioHandle>(cx) {
@@ -899,6 +921,7 @@ mod tests {
         cx.update(|cx| {
             for_window(shells[0], cx, |cx| {
                 install_loaded_audio(&path, read, None, cx).expect("the first window shows it");
+                window_state_mut::<AppAudioHandle>(cx).expect("audio").track = Some(0);
             });
         });
         let opened = cx.update(|cx| {

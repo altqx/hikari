@@ -1,2 +1,6 @@
-mod package_parity;
-mod runtime_parity;
+mod common;
+mod installer;
+mod marketplace;
+mod package;
+mod programs;
+mod runtime;

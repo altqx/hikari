@@ -1,12 +1,10 @@
-mod common;
-
 use std::fs;
 
-use common::{TempDir, TestSigner};
+use crate::common::{TempDir, TestSigner};
 use hikari_minisign::Refusal;
 use hikari_plugin_protocol::registry::FolderGrantRecord;
 use hikari_plugin_runtime::installer::{Change, InstallRefusalKind, Installer, PluginFolders};
-use hikari_plugin_runtime::package::{PackageFile, PackageProblemKind, this_platform};
+use hikari_plugin_runtime::package::{PackageFile, PackageProblemKind};
 use serde_json::json;
 
 fn make_installer(root: &TempDir) -> Installer {
@@ -90,7 +88,7 @@ fn only_the_programs_in_the_manifest_can_run_after_an_install() {
     let dir = TempDir::new("inst-programs");
     let inst = make_installer(&dir);
     let id = "com.example.hello";
-    let tool = json!({"id": "tool", "title": "Tool", "platforms": {this_platform(): {"path": "bin/tool"}}});
+    let tool = json!({"id": "tool", "title": "Tool", "platforms": {hikari_plugin_runtime::package::this_platform(): {"path": "bin/tool"}}});
     let extra = format!(
         r#", "permissions": {{"programs": "Runs it"}}, "contributes": {{"programs": [{tool}]}}"#
     );

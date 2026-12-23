@@ -830,16 +830,17 @@ pub fn render_menu_popups<V: MenuPopupHost>(
         .resize(nav.path.len() + 1, None);
     let mut items = props.root;
     for level in 0..=nav.path.len() {
+        let largest = if level == 0 {
+            props.anchor.largest_popup(viewport.height)
+        } else {
+            size(px(POPUP_MAX_WIDTH + 2.0), viewport.height)
+        };
         let popup = render_level(
             &props,
             &painter,
             items,
             level,
-            if level == 0 {
-                props.anchor.largest_popup(viewport.height)
-            } else {
-                size(px(POPUP_MAX_WIDTH + 2.0), viewport.height)
-            },
+            size(largest.width.min(viewport.width), largest.height),
             nav,
             rows_out,
             &geometry,
@@ -992,22 +993,26 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 help,
                 tooltip,
                 description,
+                hides_icon_and_shortcut,
                 ..
             } = lit.as_ref();
+            let shows_command = !hides_icon_and_shortcut && !command_id.is_empty();
             let parsed = parse_mnemonic(label);
             Some(RowContent {
                 reason: None,
                 label: SharedString::from(parsed.text.to_string()),
                 mnemonic: parsed.mnemonic_range,
                 keys: shortcut.clone().or_else(|| {
-                    (!command_id.is_empty())
+                    shows_command
                         .then(|| painter.shortcut(command_id))
                         .flatten()
                 }),
                 detail: detail.clone(),
-                icon: icon
-                    .clone()
-                    .or_else(|| menu_icon_role(command_id).map(SharedString::from)),
+                icon: icon.clone().or_else(|| {
+                    shows_command
+                        .then(|| menu_icon_role(command_id).map(SharedString::from))
+                        .flatten()
+                }),
                 strong: *strong,
                 danger: *danger,
                 description: description.clone(),
@@ -1424,13 +1429,13 @@ fn render_row<V: MenuPopupHost>(
             },
         ));
     }
-    let mark = div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .flex()
-        .items_center()
-        .child(indicator(state, lit, painter));
+    let mark = div().absolute().flex().items_center();
+    let mark = if matches!(state.check, MenuCheck::Radio(_)) {
+        mark.top(px(ITEM_PADDING)).h(px(text_or_icon))
+    } else {
+        mark.top_0().bottom_0()
+    };
+    let mark = mark.child(indicator(state, lit, painter));
     row = row.py(px(ITEM_PADDING)).child(line).child(if rtl {
         mark.right(px(ITEM_PADDING))
     } else {

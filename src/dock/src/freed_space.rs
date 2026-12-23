@@ -1,8 +1,6 @@
 use gpui::{App, Global, Pixels, px};
 use gpui_component::dock::{DockArea, DockPlacement, NodeId, PaneNode, PaneRef, PanelId};
 
-const SPLIT_HANDLE_WIDTH: f32 = 1.0;
-
 struct SpaceSharing(fn(&str) -> &'static [&'static str]);
 
 impl Global for SpaceSharing {}
@@ -72,7 +70,7 @@ fn give_to_neighbours(
     before: Option<bool>,
     after: Option<bool>,
 ) -> Vec<f32> {
-    let freed = sizes.remove(at) + SPLIT_HANDLE_WIDTH;
+    let freed = sizes.remove(at);
     let to_before = match (before, after) {
         (None, _) => 0.0,
         (_, None) | (Some(true), Some(false)) => freed,
@@ -96,12 +94,12 @@ mod tests {
     fn only_the_neighbours_take_the_space_of_a_panel_that_leaves() {
         let column = || vec![400.0, 100.0, 200.0, 50.0];
         for (at, before, after, left) in [
-            (0, None, Some(false), [501.0, 200.0, 50.0]),
-            (3, Some(false), None, [400.0, 100.0, 251.0]),
-            (1, Some(false), Some(false), [450.0, 251.0, 50.0]),
-            (1, Some(true), Some(true), [450.0, 251.0, 50.0]),
-            (1, Some(true), Some(false), [501.0, 200.0, 50.0]),
-            (1, Some(false), Some(true), [400.0, 301.0, 50.0]),
+            (0, None, Some(false), [500.0, 200.0, 50.0]),
+            (3, Some(false), None, [400.0, 100.0, 250.0]),
+            (1, Some(false), Some(false), [450.0, 250.0, 50.0]),
+            (1, Some(true), Some(true), [450.0, 250.0, 50.0]),
+            (1, Some(true), Some(false), [500.0, 200.0, 50.0]),
+            (1, Some(false), Some(true), [400.0, 300.0, 50.0]),
         ] {
             assert_eq!(give_to_neighbours(column(), at, before, after), left);
         }

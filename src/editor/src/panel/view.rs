@@ -28,7 +28,8 @@ mod suggestions;
 
 use super::EditorPanel;
 use crate::fields::{
-    DraggedField, EditorFocusField, InspectorSlot, InspectorStep, alignment_icon_role,
+    DraggedField, EditorFocusField, InspectorHeights, InspectorSlot, InspectorStep,
+    alignment_icon_role,
 };
 use crate::tag_buttons::visual_button_indices;
 use crate::tag_popup::LINES_PER_NOTCH;
@@ -329,9 +330,14 @@ fn check_mark(colour: Colour) -> impl IntoElement + use<> {
 
 const TEXT_FIELD_PADDING_Y: f32 = 3.0;
 
-pub(super) fn text_field_height(cx: &App) -> f32 {
-    let text = UiFont::current(cx).field_text_height(TypeRole::SMALL, cx);
-    ThemeMetrics::CONTROL_HEIGHT.max(f32::from(text) + 2.0 * TEXT_FIELD_PADDING_Y)
+pub(super) fn inspector_heights(cx: &App) -> InspectorHeights {
+    let font = UiFont::current(cx);
+    let small_text = f32::from(font.field_text_height(TypeRole::SMALL, cx));
+    let body_text = f32::from(font.line_height);
+    InspectorHeights {
+        text_field: ThemeMetrics::CONTROL_HEIGHT.max(small_text + 2.0 * TEXT_FIELD_PADDING_Y),
+        value_box: ThemeMetrics::CONTROL_HEIGHT.max(body_text),
+    }
 }
 
 #[derive(Clone, Copy)]

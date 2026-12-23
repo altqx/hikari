@@ -2,14 +2,15 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Decorations, DisplayId, Edges,
     ElementId, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
     MouseButton, ParentElement as _, Pixels, PlatformDisplay, Point, Render, SharedString, Size,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, Window,
-    WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, accesskit, div, point,
-    prelude::FluentBuilder as _, px, size,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, WeakEntity,
+    Window, WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, accesskit, div,
+    point, prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::dock::{DockEvent, DockLayout, InsertTarget, PaneNode, PaneRef, PanelId};
 use gpui_component::{Root, v_flex, window_paddings};
@@ -34,6 +35,8 @@ use crate::panel::{
     DockArea, DockAreaState, DockPanelEntry, DockPlacement, PanelCatalog, PanelInfo, PanelState,
     find_panel_placement, register_window_catalog, unregister_window_catalog,
 };
+use crate::pointer::report_moved_focus;
+use crate::separator::border_layer;
 
 /// Callback invoked when an unhandled key event reaches a floating panel window's root.
 ///
@@ -116,6 +119,46 @@ fn make_room_for_shadow(
     let least = with_shadow(Bounds::new(frame.origin, min_frame), window);
     window.set_min_size(Some(least.size));
     window.set_position(outer.origin);
+}
+
+fn frame_reached(window: AnyWindowHandle, wanted: WindowBounds, cx: &mut App) -> bool {
+    let WindowBounds::Windowed(wanted) = wanted else {
+        return true;
+    };
+    window
+        .update(cx, |_, window, _| {
+            let shown = frame_size(window);
+            (shown.width - wanted.size.width).abs() < px(1.0)
+                && (shown.height - wanted.size.height).abs() < px(1.0)
+        })
+        .unwrap_or(true)
+}
+
+fn wait_for_frame(
+    host: WeakEntity<FloatingHost>,
+    window: AnyWindowHandle,
+    wanted: WindowBounds,
+    cx: &mut App,
+) {
+    const STEP: Duration = Duration::from_millis(50);
+    const MOST_STEPS: usize = 20;
+    cx.spawn(async move |cx| {
+        for _ in 0..MOST_STEPS {
+            cx.background_executor().timer(STEP).await;
+            if cx.update(|cx| frame_reached(window, wanted, cx)) {
+                break;
+            }
+        }
+        cx.update(|cx| {
+            let _ = host.update(cx, |host, _| {
+                if let Some(record) = host.windows.get_mut(&window.window_id()) {
+                    record.growing = false;
+                }
+            });
+            let _ = window.update(cx, |_, window, _| window.refresh());
+        });
+    })
+    .detach();
 }
 
 /// The sides without a line of the kit's own, which it draws where it draws a shadow.
@@ -254,6 +297,7 @@ pub struct FloatingWindowRecord {
     panels: Vec<String>,
     group_count: usize,
     header: Rc<HeaderState>,
+    growing: bool,
 }
 
 enum FloatingAreaInit {
@@ -600,6 +644,7 @@ impl Render for FloatingWindowView {
             .size_full()
             .ui_font(cx)
             .text_color(palette.text)
+            .capture_any_mouse_down(report_moved_focus)
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let (handler, main_window, active_panel) = {
                     let state = host_for_key.read(cx);
@@ -624,7 +669,15 @@ impl Render for FloatingWindowView {
                     .when(unlined.left, |frame| frame.border_l(FRAME_LINE))
                     .border_color(palette.line)
                     .children(header)
-                    .child(div().flex_1().min_h_0().w_full().child(self.area.clone())),
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .child(self.area.clone())
+                            .children(border_layer(&self.area, &HashMap::new(), cx)),
+                    ),
             )
             .children(self.overlay.clone())
     }
@@ -800,26 +853,19 @@ impl FloatingHost {
         self.floating_group_panels(panel_name).len() == 1
     }
 
+    /// Whether the window `panel_name` floats in still grows to make room for its shadow.
+    pub fn is_growing(&self, panel_name: &str) -> bool {
+        self.floating_window(panel_name)
+            .and_then(|window| self.windows.get(&window.window_id()))
+            .is_some_and(|record| record.growing)
+    }
+
     pub fn floating_count(&self) -> usize {
         self.entries.len()
     }
 
     pub fn floating_window(&self, panel_name: &str) -> Option<AnyWindowHandle> {
         self.entries.get(panel_name).map(|entry| entry.window)
-    }
-
-    /// Brings floating `panel_name` to the front of its tabs.
-    pub(crate) fn select_tab(&self, panel_name: &str, cx: &mut App) {
-        let Some(entry) = self.entries.get(panel_name) else {
-            return;
-        };
-        let Some(record) = self.windows.get(&entry.window.window_id()) else {
-            return;
-        };
-        let (area, panel) = (record.area.clone(), entry.entry.panel_id(cx));
-        let _ = entry.window.update(cx, |_, window, cx| {
-            area.update(cx, |area, cx| area.select_panel(panel, window, cx));
-        });
     }
 
     pub fn floating_entry(&self, panel_name: &str) -> Option<&FloatingEntry> {
@@ -1232,6 +1278,7 @@ impl FloatingHost {
                         area_tab_group_count(area_ref),
                     )
                 };
+                let growing = !frame_reached(any_handle, bounds.to_gpui(), cx);
                 host.update(cx, |host, cx| {
                     host.windows.insert(
                         win_id,
@@ -1242,6 +1289,7 @@ impl FloatingHost {
                             panels: layout_panels,
                             group_count,
                             header,
+                            growing,
                         },
                     );
                     for (entry, last_placement) in panels {
@@ -1261,6 +1309,11 @@ impl FloatingHost {
                     }
                     cx.notify();
                 });
+                if growing {
+                    wait_for_frame(host.downgrade(), any_handle, bounds.to_gpui(), cx);
+                } else {
+                    let _ = any_handle.update(cx, |_, window, _| window.refresh());
+                }
             });
             Ok(any_handle)
         })

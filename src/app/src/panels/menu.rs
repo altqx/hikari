@@ -1,5 +1,6 @@
 use gpui::{AnyWindowHandle, App, Bounds, Pixels, Point, point, px};
 use hikari_plugins_ui::{plugin_panel_about, plugin_panel_menu, plugin_panel_missing};
+use hikari_settings::WindowId;
 use hikari_shell::menu_ids::{
     FLOATING_WINDOW_CLOSE, FLOATING_WINDOW_DOCK, PANEL_MENU_CLOSE, PANEL_MENU_FLOAT,
     PANEL_MENU_MOVE, PANEL_MENU_OUT_OF_SIDE_BAR, PANEL_MENU_SIDE_BAR_LEFT,
@@ -10,15 +11,15 @@ use hikari_shell::{
     ContextMenuSpec, MenuItem, panel_menu_handler, panel_menu_rows, show_context_menu,
 };
 
-use super::{Panels, dock, ids, in_main_window};
+use super::{dock, ids, in_shell_window, panels_mut};
 
-fn panel_menu_items(name: &str, cx: &mut App) -> Vec<MenuItem> {
+fn panel_menu_items(shell: WindowId, name: &str, cx: &mut App) -> Vec<MenuItem> {
     let mut items = panel_menu_rows(name, cx);
     items.extend(plugin_panel_menu(name, cx));
     if !items.is_empty() {
         items.push(MenuItem::Separator);
     }
-    items.extend(shared_menu_items(name, cx));
+    items.extend(shared_menu_items(shell, name, cx));
     items
 }
 
@@ -28,8 +29,8 @@ fn row(command: &'static str, label_ftl: &str, icon: &'static str, cx: &App) -> 
         .into()
 }
 
-fn shared_menu_items(name: &str, cx: &App) -> Vec<MenuItem> {
-    let Some(dock) = dock(cx) else {
+fn shared_menu_items(shell: WindowId, name: &str, cx: &App) -> Vec<MenuItem> {
+    let Some(dock) = dock(shell, cx) else {
         return Vec::new();
     };
     let dock = dock.read(cx);
@@ -127,6 +128,7 @@ fn shared_menu_items(name: &str, cx: &App) -> Vec<MenuItem> {
 }
 
 pub(super) fn open_panel_menu(
+    shell: WindowId,
     name: &str,
     window_menu: bool,
     anchor: Option<Point<Pixels>>,
@@ -141,17 +143,14 @@ pub(super) fn open_panel_menu(
             row(FLOATING_WINDOW_CLOSE, "workspace-close", "tab-close", cx),
         ]
     } else {
-        panel_menu_items(name, cx)
+        panel_menu_items(shell, name, cx)
     };
-    if !cx.has_global::<Panels>() {
-        return;
-    }
-    cx.global_mut::<Panels>().menu_target = Some(name.to_owned());
+    set_menu_target(shell, name, cx);
     let anchor = anchor.unwrap_or_else(|| point(px(0.0), px(0.0)));
     let target = name.to_owned();
     let panel_handler = (!window_menu).then(|| panel_menu_handler(name, cx));
     let spec = ContextMenuSpec::new(anchor, items).on_activate(move |row, args, window, cx| {
-        cx.global_mut::<Panels>().menu_target = Some(target.clone());
+        set_menu_target(shell, &target, cx);
         panel_handler
             .as_ref()
             .is_some_and(|run| run(row, args, window, cx))
@@ -164,8 +163,14 @@ pub(super) fn open_panel_menu(
         Some(handle) => cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, cx| show_context_menu(window, cx, spec));
         }),
-        None => in_main_window(cx, move |_, window, cx| {
+        None => in_shell_window(shell, cx, move |_, window, cx| {
             show_context_menu(window, cx, spec);
         }),
+    }
+}
+
+fn set_menu_target(shell: WindowId, name: &str, cx: &mut App) {
+    if let Some(panels) = panels_mut(shell, cx) {
+        panels.menu_target = Some(name.to_owned());
     }
 }

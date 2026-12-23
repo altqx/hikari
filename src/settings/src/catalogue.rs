@@ -498,6 +498,18 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: Some("options-number-of-tab-name-characters"),
     },
     CatalogueRow {
+        setting: "documents.newFormat",
+        section: "general.saving",
+        label_ftl: "options-new-documents-save-as",
+        description_ftl: Some("options-opened-file-keeps-its-format"),
+    },
+    CatalogueRow {
+        setting: "documents.alsoWriteAss",
+        section: "general.saving",
+        label_ftl: "options-also-write-an-ass-file",
+        description_ftl: Some("options-ass-is-written-beside-the-hss"),
+    },
+    CatalogueRow {
         setting: "autosave.maxFiles",
         section: "general.saving",
         label_ftl: "options-autosave-files-kept",
@@ -736,6 +748,12 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         section: "grid.display",
         label_ftl: "options-mark-lines-on-the-current",
         description_ftl: Some("options-tints-the-lines-that-show"),
+    },
+    CatalogueRow {
+        setting: "grid.scrollBar",
+        section: "grid.display",
+        label_ftl: "options-scroll-bar",
+        description_ftl: Some("options-the-minimap-shows-the-whole"),
     },
     CatalogueRow {
         setting: "video.fullscreenBarPosition",

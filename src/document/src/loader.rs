@@ -279,12 +279,13 @@ fn parse_loaded_bytes(
         if has_line(&loaded) {
             return Ok(loaded);
         }
-        let other = load_subtitle(bytes, "ass");
-        if has_unreadable_bytes(&loaded) {
-            return Ok(other.unwrap_or(loaded));
-        }
-        return match other {
-            Some(other) if other.document.format != SubtitleFormat::PlainText => Ok(other),
+        return match load_subtitle(bytes, "ass") {
+            Some(other)
+                if has_unreadable_bytes(&loaded)
+                    || other.document.format != SubtitleFormat::PlainText =>
+            {
+                Ok(other)
+            }
             _ if is_blank(bytes) || has_ass_section(&loaded) => Ok(loaded),
             _ => Err(LoadError::InvalidFormat),
         };

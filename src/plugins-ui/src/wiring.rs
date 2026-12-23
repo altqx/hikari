@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -6,18 +7,21 @@ use std::time::Duration;
 use gpui::{App, BorrowAppContext as _, Global};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
+use hikari_plugin_protocol::registry::Source;
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{ServiceCall, ServiceReply};
 use hikari_plugin_runtime::installer::Installer;
 use hikari_plugin_runtime::process::{ConfinedHostLauncher, HostLaunchConfig};
 use hikari_seams::MarkColour;
+use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, I18nHandle, MessageBoxSpec, ToastHandle, ToastLevel,
+    ActiveShellWindow, CommandAvailability, CommandRegistry, I18nHandle, MessageBoxSpec,
+    ToastHandle, ToastLevel,
 };
 use serde_json::{Value, json};
 
 use crate::commands::refresh_plugin_commands;
-use crate::dev_reload::watch_dev_plugins;
+use crate::dev_reload::{asks_for_more, waits_for_review, watch_dev_plugins};
 use crate::dialogs::serve_dialog;
 use crate::events::PluginEvents;
 use crate::files::serve_files;
@@ -33,7 +37,9 @@ use crate::processes::{
     take_edit_turn, tell_panel_drawn, tell_plugins_changed,
 };
 use crate::quick_input::{popup_operation, serve_popup};
-use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeGlobal, PluginRuntimeState};
+use crate::runtime::{
+    ManagedPluginSnapshot, PluginRuntimeGlobal, PluginRuntimeState, WindowProject,
+};
 use crate::settings_page::set_plugin_setting;
 use crate::status_items::{self, StatusItemOutcome};
 use crate::surface::values::text;
@@ -223,9 +229,11 @@ pub(crate) fn load_plugin(rt: &PluginRuntimeGlobal, installer: &Installer, id: &
     let previous_runs = installer
         .previous_manifest(id)
         .is_ok_and(|previous| !previous.has_only_old_code());
+    let is_held = installed.source == Source::Dev && asks_for_more(installer, id, &manifest);
     let mut snapshot =
         PluginRuntimeState::snapshot_from_installed(id, installed, manifest, data_dir);
     snapshot.take_choices(installed);
+    snapshot.waits_for_review = is_held;
     snapshot.last_error = old_code;
     snapshot.rollback_version = snapshot.rollback_version.filter(|_| previous_runs);
     rt.with_state_mut(|st, bridge| st.register_plugin(bridge, snapshot, root, launch));
@@ -239,12 +247,17 @@ pub fn set_plugin_enabled(plugin_id: &str, enabled: bool, cx: &mut App) -> Resul
     if rt.with_state(|st| st.plugins.contains_key(plugin_id)) {
         let installer = plugin_installer(cx)
             .ok_or_else(|| tr(cx, "plugins-plugins-need-a-user-folder", &[]))?;
-        let revoked = installer
-            .registry()?
-            .get(plugin_id)
-            .is_some_and(|plugin| plugin.revoked.is_some());
-        if enabled && revoked {
-            return Err(tr(cx, "plugins-the-marketplace-revoked-this-version", &[]));
+        if enabled {
+            let registry = installer.registry()?;
+            let installed = registry.get(plugin_id);
+            if installed.is_some_and(|plugin| plugin.revoked.is_some()) {
+                return Err(tr(cx, "plugins-the-marketplace-revoked-this-version", &[]));
+            }
+            if installed.is_some_and(|plugin| plugin.source == Source::Dev)
+                && waits_for_review(&installer, plugin_id)
+            {
+                return Err(tr(cx, "plugins-it-asks-for-more-than-f7459256", &[]));
+            }
         }
         installer.set_enabled(plugin_id, enabled)?;
     }
@@ -252,6 +265,22 @@ pub fn set_plugin_enabled(plugin_id: &str, enabled: bool, cx: &mut App) -> Resul
     rt.sync_plugin_shortcuts_to_keymap(plugin_id, cx);
     plugins_changed(cx);
     Ok(())
+}
+
+/// Takes over what the Projects of all main windows say about plugins.
+pub fn set_window_projects(windows: BTreeMap<WindowId, Option<WindowProject>>, cx: &mut App) {
+    let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
+        return;
+    };
+    let Some(changed) = rt.with_state_mut(|st, bridge| st.set_windows(bridge, windows)) else {
+        return;
+    };
+    for plugin in changed {
+        rt.sync_plugin_shortcuts_to_keymap(&plugin, cx);
+    }
+    plugins_changed(cx);
+    status_items::follow_windows(cx);
+    cx.refresh_windows();
 }
 
 /// Brings processes, icons, menus, [`PluginRuntimeGlobal`]'s observers and every `on_plugins_changed` listener in line
@@ -745,6 +774,8 @@ pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut
         }
         load_installed_plugins(&rt, cx);
         watch_dev_plugins(cx);
+        cx.observe_global::<ActiveShellWindow>(refresh_plugin_commands)
+            .detach();
     }
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|registry, _| {

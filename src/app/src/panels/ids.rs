@@ -14,6 +14,7 @@ pub(crate) use hikari_panel_grid::PANEL_GRID as GRID;
 pub(crate) use hikari_panel_video::PANEL_VIDEO as VIDEO;
 pub(crate) use hikari_panel_workspace::{PANEL_HISTORY as HISTORY, PANEL_LOG as LOG};
 pub(crate) use hikari_plugins_ui::PANEL_PLUGINS as PLUGINS;
+use hikari_shell::HotkeyWindow;
 pub(crate) use hikari_spelling_ui::SPELLCHECKER_PANEL_NAME as SPELLCHECKER;
 pub(crate) use hikari_tools_ui::{
     FIND_PANEL_NAME as SEARCH, PROBLEMS_PANEL_NAME as QC_NOTES, SHIFT_TIMES_PANEL_NAME as TIMING,
@@ -37,6 +38,7 @@ pub(crate) fn icon(panel: &str) -> &'static str {
         STYLES => "styles",
         QC_NOTES => "qc-notes",
         EXPLORER => "explorer",
+        SOURCE_CONTROL => "source-control",
         SPELLCHECKER => "spellchecker",
         LOG => "log",
         TEMPLATE => "template-editor",
@@ -66,8 +68,9 @@ pub(crate) fn side_bar_may_hold(panel: &str) -> bool {
 }
 
 pub(crate) const AI_SIDE_BAR: [&str; 2] = [AGENT, REVIEW];
-pub(crate) const TOOLS_SIDE_BAR: [&str; 8] = [
+pub(crate) const TOOLS_SIDE_BAR: [&str; 9] = [
     EXPLORER,
+    SOURCE_CONTROL,
     SEARCH,
     TIMING,
     POSTPROCESSOR,
@@ -77,12 +80,13 @@ pub(crate) const TOOLS_SIDE_BAR: [&str; 8] = [
     PLUGINS,
 ];
 
-pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 16] = [
+pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 17] = [
     (GRID, 240.0, 66.0),
     (REFERENCE, 240.0, 66.0),
     (LOG, 240.0, 76.0),
     (STYLES, 180.0, 120.0),
     (EXPLORER, 180.0, 160.0),
+    (SOURCE_CONTROL, 240.0, 240.0),
     (HISTORY, 220.0, 160.0),
     (TIMING, 280.0, 160.0),
     (POSTPROCESSOR, 280.0, 160.0),
@@ -112,3 +116,14 @@ pub(crate) const TAB_HEADER_PANELS: [&str; 12] = [
 ];
 
 pub(crate) const BOTTOM_DOCKS: [&str; 3] = [REFERENCE, SPELLCHECKER, LOG];
+
+pub(crate) fn shortcut_scope(panel: &str) -> Option<HotkeyWindow> {
+    match panel {
+        GRID => Some(HotkeyWindow::Grid),
+        EDITOR => Some(HotkeyWindow::Editor),
+        VIDEO => Some(HotkeyWindow::Video),
+        AUDIO => Some(HotkeyWindow::Audio),
+        NODE_GRAPH => Some(HotkeyWindow::NodeGraph),
+        _ => None,
+    }
+}

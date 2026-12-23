@@ -189,6 +189,18 @@ options-characters = characters
 
 options-saving-1f0e8abe = Saving
 
+options-new-documents-save-as = New documents save as
+
+options-opened-file-keeps-its-format = An opened file always keeps its own format.
+
+options-hikarisub-source-hss = HikariSub Source (*.hss)
+
+options-ass-subtitles-ass = ASS Subtitles (*.ass)
+
+options-also-write-an-ass-file = Also write an .ass file when saving a .hss
+
+options-ass-is-written-beside-the-hss = For players and other programs. The .ass is written beside the .hss.
+
 options-autosave-files-kept = Autosave files kept
 
 options-show-notices-as-toasts = Show notices as toasts
@@ -302,6 +314,12 @@ options-the-symbol-that-stands-for = The symbol that stands for each tag block w
 options-mark-lines-on-the-current = Mark lines on the current frame
 
 options-tints-the-lines-that-show = Tints the lines that show on the current video frame.
+
+options-scroll-bar = Scroll bar
+
+options-minimap = Minimap
+
+options-the-minimap-shows-the-whole = The minimap shows the whole file in miniature at the right edge of the Grid. In a narrow or very short Grid it’s a plain scroll bar.
 
 options-separated-by-semicolons-applies-when = Separated by semicolons. Applies when the audio opens again.
 

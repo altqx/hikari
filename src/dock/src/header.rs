@@ -158,6 +158,25 @@ pub struct GroupHeaderLayout {
     pub selected_index: usize,
 }
 
+impl GroupHeaderLayout {
+    /// Lines the tabs up from the right edge, for right-to-left. A tab looks the same inside.
+    pub fn mirror_tabs(&mut self, header_width: f32) {
+        if self.mode != HeaderMode::Tab {
+            return;
+        }
+        let in_tab = self
+            .tabs
+            .get(self.selected_index)
+            .map_or(0.0, |tab| self.menu_button_x - tab.x);
+        for tab in &mut self.tabs {
+            tab.x = header_width - tab.x - tab.width;
+        }
+        if let Some(tab) = self.tabs.get(self.selected_index) {
+            self.menu_button_x = tab.x + in_tab;
+        }
+    }
+}
+
 /// Computes the single-row dock group header layout matching HikariSub's tab/toolbar budget rules.
 pub fn compute_group_header_layout(
     tabs: &[TabMeasurement],
@@ -307,13 +326,15 @@ pub struct HeaderFocusResult {
     pub active_tab: usize,
 }
 
-/// Advances keyboard focus between tabs and the selected tab's `⋯` menu button.
+/// Advances keyboard focus between tabs and the selected tab's `⋯` menu button. In a right-to-left
+/// header the next tab is on the left.
 pub fn step_header_focus(
     mode: HeaderMode,
     tab_count: usize,
     active_tab: usize,
     current: HeaderFocusTarget,
     direction: HeaderFocusDirection,
+    rtl: bool,
 ) -> HeaderFocusResult {
     if tab_count == 0 || mode == HeaderMode::Title {
         return HeaderFocusResult {
@@ -322,55 +343,29 @@ pub fn step_header_focus(
         };
     }
     let active_tab = active_tab.min(tab_count - 1);
+    let stay = |focus| HeaderFocusResult { focus, active_tab };
+    let select = |ix| HeaderFocusResult {
+        focus: HeaderFocusTarget::Tab(ix),
+        active_tab: ix,
+    };
+    let beside = |ix: usize| {
+        let forward = (direction == HeaderFocusDirection::Right) != rtl;
+        let next = if forward {
+            Some(ix + 1)
+        } else {
+            ix.checked_sub(1)
+        };
+        next.filter(|ix| *ix < tab_count)
+    };
     match (current, direction) {
-        (HeaderFocusTarget::Tab(ix), HeaderFocusDirection::Right) => {
-            if ix == active_tab {
-                HeaderFocusResult {
-                    focus: HeaderFocusTarget::MenuButton,
-                    active_tab,
-                }
-            } else if ix + 1 < tab_count {
-                HeaderFocusResult {
-                    focus: HeaderFocusTarget::Tab(ix + 1),
-                    active_tab: ix + 1,
-                }
-            } else {
-                HeaderFocusResult {
-                    focus: HeaderFocusTarget::Tab(ix),
-                    active_tab,
-                }
-            }
+        (HeaderFocusTarget::Tab(ix), HeaderFocusDirection::Right) if ix == active_tab => {
+            stay(HeaderFocusTarget::MenuButton)
         }
-        (HeaderFocusTarget::Tab(ix), HeaderFocusDirection::Left) => {
-            if ix > 0 {
-                HeaderFocusResult {
-                    focus: HeaderFocusTarget::Tab(ix - 1),
-                    active_tab: ix - 1,
-                }
-            } else {
-                HeaderFocusResult {
-                    focus: HeaderFocusTarget::Tab(0),
-                    active_tab,
-                }
-            }
+        (HeaderFocusTarget::MenuButton, HeaderFocusDirection::Left) => {
+            stay(HeaderFocusTarget::Tab(active_tab))
         }
-        (HeaderFocusTarget::MenuButton, HeaderFocusDirection::Left) => HeaderFocusResult {
-            focus: HeaderFocusTarget::Tab(active_tab),
-            active_tab,
-        },
-        (HeaderFocusTarget::MenuButton, HeaderFocusDirection::Right) => {
-            if active_tab + 1 < tab_count {
-                HeaderFocusResult {
-                    focus: HeaderFocusTarget::Tab(active_tab + 1),
-                    active_tab: active_tab + 1,
-                }
-            } else {
-                HeaderFocusResult {
-                    focus: HeaderFocusTarget::MenuButton,
-                    active_tab,
-                }
-            }
-        }
+        (HeaderFocusTarget::Tab(ix), _) => beside(ix).map_or(stay(current), select),
+        (HeaderFocusTarget::MenuButton, _) => beside(active_tab).map_or(stay(current), select),
     }
 }
 
@@ -400,5 +395,41 @@ mod tests {
         assert_eq!(layout.tabs[0].icon.as_deref(), Some("file-keyframes"));
         assert_eq!(layout.tabs[1].icon.as_deref(), Some("rerun-macro"));
         assert!(layout.tabs[0].width > plain.natural_width(true));
+    }
+
+    #[test]
+    fn right_to_left_tabs_start_at_the_right_and_leave_the_toolbar_free() {
+        let tabs = [
+            TabMeasurement::new("video", "Video", 40.0),
+            TabMeasurement::new("grid", "Grid", 30.0),
+            TabMeasurement::new("log", "Log", 20.0),
+        ];
+        let descriptor = PanelHeaderDescriptor::with_toolbar(ToolbarSpec::new("tools", 60.0));
+        let ltr = compute_group_header_layout(&tabs, 1, &descriptor, 400.0);
+        let mut rtl = ltr.clone();
+        rtl.mirror_tabs(400.0);
+        assert!(rtl.toolbar_visible);
+        let end = |ix: usize| rtl.tabs[ix].x + rtl.tabs[ix].width;
+        assert_eq!(
+            (end(0), end(1), end(2)),
+            (400.0, rtl.tabs[0].x, rtl.tabs[1].x)
+        );
+        assert!(rtl.tabs[2].x > DOCK_MENU_INSET + rtl.toolbar_width);
+        assert_eq!(
+            rtl.menu_button_x - rtl.tabs[1].x,
+            ltr.menu_button_x - ltr.tabs[1].x
+        );
+
+        use HeaderFocusDirection::{Left, Right};
+        use HeaderFocusTarget::{MenuButton, Tab};
+        let step = |from, direction, rtl| {
+            step_header_focus(HeaderMode::Tab, 3, 1, from, direction, rtl).focus
+        };
+        assert_eq!(step(Tab(1), Left, false), Tab(0));
+        assert_eq!(step(Tab(1), Left, true), Tab(2));
+        assert_eq!(step(MenuButton, Right, false), Tab(2));
+        assert_eq!(step(MenuButton, Right, true), Tab(0));
+        assert_eq!(step(Tab(1), Right, true), MenuButton);
+        assert_eq!(step(Tab(2), Left, true), Tab(2));
     }
 }

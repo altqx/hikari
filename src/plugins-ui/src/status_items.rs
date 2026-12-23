@@ -1,8 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use gpui::{App, BorrowAppContext as _, Global};
 use hikari_plugin_protocol::manifest::StatusItem;
-use hikari_shell::{PluginStatusItem, PluginStatusTone, StatusBarHandle};
+use hikari_settings::WindowId;
+use hikari_shell::{PluginStatusItem, PluginStatusTone, set_plugin_status_items};
 use hikari_theme::plugin_icon_role;
 use serde_json::Value;
 
@@ -89,11 +90,12 @@ impl StatusItems {
         StatusItemOutcome::Set
     }
 
-    fn rows(&self) -> Vec<PluginStatusItem> {
+    fn rows(&self, absent_in: impl Fn(&str) -> BTreeSet<WindowId>) -> Vec<PluginStatusItem> {
         let mut plugins: Vec<_> = self.0.iter().collect();
         plugins.sort_by_cached_key(|(_, plugin)| plugin.name.to_lowercase());
         let mut rows = Vec::new();
         for (id, plugin) in plugins {
+            let absent_in = absent_in(id);
             rows.extend(plugin.items.iter().map(
                 |Status {
                      item,
@@ -111,6 +113,7 @@ impl StatusItems {
                         tone: *tone,
                         visible: *visible,
                         command: (!item.command.is_empty()).then(|| command_id(id, &item.command)),
+                        absent_in: absent_in.clone(),
                     }
                 },
             ));
@@ -121,13 +124,16 @@ impl StatusItems {
 
 fn update<R>(cx: &mut App, change: impl FnOnce(&mut StatusItems) -> R) -> R {
     cx.default_global::<StatusItems>();
-    let (out, rows) = cx.update_global::<StatusItems, _>(|items, _| {
+    let (out, rows) = cx.update_global::<StatusItems, _>(|items, cx| {
         let out = change(items);
-        (out, items.rows())
+        let absent_in = |plugin: &str| {
+            cx.try_global::<PluginRuntimeGlobal>()
+                .map(|rt| rt.with_state(|st| st.absent_in(plugin)))
+                .unwrap_or_default()
+        };
+        (out, items.rows(absent_in))
     });
-    if let Some(bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) {
-        bar.update(cx, |bar, cx| bar.set_plugin_items(rows, cx));
-    }
+    set_plugin_status_items(rows, cx);
     out
 }
 
@@ -142,6 +148,11 @@ pub(crate) fn show_status_items(plugin: &str, cx: &mut App) {
     if let Some((name, items)) = declared {
         update(cx, |shown| shown.show(plugin, name, items));
     }
+}
+
+/// Shows the items again in line with the windows each plugin is on in.
+pub(crate) fn follow_windows(cx: &mut App) {
+    update(cx, |_| ());
 }
 
 pub(crate) fn hide_status_items(plugin: &str, cx: &mut App) {

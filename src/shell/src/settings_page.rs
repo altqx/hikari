@@ -1,10 +1,11 @@
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyView, App, Entity, Global, Window};
+use gpui::{AnyView, App, Entity, Global, Pixels, Window};
 
 /// Stable identifier for a page registered in the Settings window.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -60,6 +61,10 @@ pub struct SettingsPageMeta {
     pub sections: Vec<SettingsSectionMeta>,
 }
 
+/// How far below the top of its page each section of a registered page was last drawn, by
+/// section id (`page.section`), so that the page list can scroll to it.
+pub type SectionTops = Rc<RefCell<HashMap<Cow<'static, str>, Pixels>>>;
+
 /// Shared state passed to each registered settings page builder.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SettingsPageState {
@@ -68,6 +73,7 @@ pub struct SettingsPageState {
     pub search_query: String,
     pub focus_section: Option<String>,
     pub focus_setting: Option<String>,
+    pub section_tops: SectionTops,
 }
 
 /// Registration contract implemented by L3 crates contributing a page to the Settings window.

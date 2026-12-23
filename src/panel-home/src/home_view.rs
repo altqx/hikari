@@ -560,14 +560,16 @@ impl HomePageView {
                     .group_active("home-tile", move |s| s.bg(pressed)),
             )
             .group("home-tile")
-            .child(line(div().relative()).children(icon(
-                role,
-                20.0,
-                icon_ink,
-                roles.accent(),
-                window,
-                cx,
-            )))
+            .child(
+                line(div().relative().flex().flex_row_for(direction(cx))).children(icon(
+                    role,
+                    20.0,
+                    icon_ink,
+                    roles.accent(),
+                    window,
+                    cx,
+                )),
+            )
             .child(
                 line(div().relative())
                     .w_full()

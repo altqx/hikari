@@ -1,42 +1,13 @@
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use hikari_automation::{
-    AutomationReset, AutomationResetOutcome, RecommendedScriptSpec, ReinstallPlan, native_scripts,
-    recommended_script_specs, script_file_name,
+    BackupScript, RecommendedScriptSpec, recommended_script_specs, script_file_name,
 };
-use hikari_i18n::{FluentArgs, I18n};
 
 const MAX_DEPCTRL_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
-
-thread_local! {
-    static PACKAGES_I18N: OnceCell<I18n> = const { OnceCell::new() };
-}
-
-fn tr(id: &str) -> String {
-    PACKAGES_I18N.with(|cell| cell.get_or_init(I18n::bundled).get(id).into_owned())
-}
-
-fn tr_1(id: &str, arg1: &str) -> String {
-    PACKAGES_I18N.with(|cell| {
-        let i18n = cell.get_or_init(I18n::bundled);
-        let mut args = FluentArgs::new();
-        args.set("arg1", arg1);
-        i18n.format(id, &args)
-    })
-}
-
-fn tr_count(id: &str, count: usize) -> String {
-    PACKAGES_I18N.with(|cell| {
-        let i18n = cell.get_or_init(I18n::bundled);
-        let mut args = FluentArgs::new();
-        args.set("count", count as i64);
-        i18n.format(id, &args)
-    })
-}
 
 /// The message id for why DependencyControl refused an install; `None` for a status without words.
 pub(crate) fn install_error(status: i32) -> Option<&'static str> {
@@ -125,7 +96,50 @@ pub(crate) fn is_file_of(script: &RecommendedScriptSpec, path: &str) -> bool {
     }
 }
 
-/// The recommended scripts: which are installed, and the installs and uninstalls still to run.
+/// A script that DependencyControl installs from its author's feed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PackageScript {
+    pub(crate) namespace: String,
+    pub(crate) name: String,
+    feed: String,
+    pub(crate) recommended: Option<&'static RecommendedScriptSpec>,
+}
+
+impl PackageScript {
+    pub(crate) fn is_in(&self, path: &str) -> bool {
+        match self.recommended {
+            Some(script) => is_file_of(script, path),
+            None => Path::new(path)
+                .file_stem()
+                .is_some_and(|stem| stem == self.namespace.as_str()),
+        }
+    }
+}
+
+impl From<&'static RecommendedScriptSpec> for PackageScript {
+    fn from(script: &'static RecommendedScriptSpec) -> Self {
+        Self {
+            namespace: script.namespace.to_owned(),
+            name: script.name.to_owned(),
+            feed: script.feed.to_owned(),
+            recommended: Some(script),
+        }
+    }
+}
+
+impl From<BackupScript> for PackageScript {
+    fn from(script: BackupScript) -> Self {
+        Self {
+            namespace: script.namespace,
+            name: script.name,
+            feed: script.feed,
+            recommended: None,
+        }
+    }
+}
+
+/// The recommended scripts and those to reinstall from a backup: which are installed, and the
+/// installs and uninstalls still to run.
 #[derive(Debug, Default)]
 pub struct ScriptPackages {
     records: BTreeSet<String>,
@@ -133,13 +147,28 @@ pub struct ScriptPackages {
     current: Option<PackageJob>,
     queue: VecDeque<PackageJob>,
     failures: BTreeMap<String, PackageFailure>,
+    backup: Vec<PackageScript>,
 }
 
 impl ScriptPackages {
-    pub fn script(namespace: &str) -> Option<&'static RecommendedScriptSpec> {
-        recommended_script_specs()
-            .iter()
+    pub(crate) fn script(&self, namespace: &str) -> Option<PackageScript> {
+        let mut backup = self.backup.iter();
+        if let Some(script) = backup.find(|script| script.namespace == namespace) {
+            return Some(script.clone());
+        }
+        let mut recommended = recommended_script_specs().iter();
+        recommended
             .find(|script| script.namespace == namespace)
+            .map(PackageScript::from)
+    }
+
+    /// Queues the scripts of a backup, from the feeds it names.
+    pub fn reinstall(&mut self, scripts: Vec<BackupScript>) {
+        self.backup = scripts.into_iter().map(PackageScript::from).collect();
+        let names: Vec<_> = self.backup.iter().map(|s| s.namespace.clone()).collect();
+        for namespace in names {
+            self.install(&namespace);
+        }
     }
 
     /// Takes DependencyControl's records and the scripts in the autoload folders.
@@ -148,8 +177,7 @@ impl ScriptPackages {
         self.files = files;
     }
 
-    pub fn state(&self, script: &RecommendedScriptSpec) -> PackageState {
-        let namespace = script.namespace;
+    pub fn state(&self, namespace: &str) -> PackageState {
         if let Some(job) = &self.current
             && job.namespace == namespace
         {
@@ -162,13 +190,18 @@ impl ScriptPackages {
             PackageState::Queued
         } else if self.records.contains(namespace) {
             PackageState::Installed
-        } else if self.files.iter().any(|file| is_file_of(script, file)) {
+        } else if self.is_in_a_folder(namespace) {
             PackageState::Manual
         } else if self.failures.contains_key(namespace) {
             PackageState::Failed
         } else {
             PackageState::Install
         }
+    }
+
+    fn is_in_a_folder(&self, namespace: &str) -> bool {
+        self.script(namespace)
+            .is_some_and(|script| self.files.iter().any(|file| script.is_in(file)))
     }
 
     pub fn failure(&self, namespace: &str) -> Option<&PackageFailure> {
@@ -195,7 +228,7 @@ impl ScriptPackages {
         kind: PackageJobKind,
         fits: impl Fn(PackageState) -> bool,
     ) -> bool {
-        if !Self::script(namespace).is_some_and(|script| fits(self.state(script))) {
+        if self.script(namespace).is_none() || !fits(self.state(namespace)) {
             return false;
         }
         self.failures.remove(namespace);
@@ -236,16 +269,12 @@ fn lua_string(text: &str) -> String {
 }
 
 /// The Lua script that has DependencyControl do `kind`; its only macro is named `title`.
-pub(crate) fn task_script(
-    kind: PackageJobKind,
-    script: &RecommendedScriptSpec,
-    title: &str,
-) -> String {
+pub(crate) fn task_script(kind: PackageJobKind, script: &PackageScript, title: &str) -> String {
     let title = lua_string(title);
-    let namespace = lua_string(script.namespace);
+    let namespace = lua_string(&script.namespace);
     let body = match kind {
         PackageJobKind::Install => {
-            let (name, feed) = (lua_string(script.name), lua_string(script.feed));
+            let (name, feed) = (lua_string(&script.name), lua_string(&script.feed));
             format!(
                 r#"    local record = {{namespace = {namespace}, name = {name}, feed = {feed}, virtual = true}}
     local task, status, detail = DepCtrl.updater:addTask(record, nil, nil, nil, nil,
@@ -293,170 +322,23 @@ pub(crate) fn task_status(message: &str) -> Option<&str> {
     (status == "unmanaged" || status == "locked" || status.parse::<i32>().is_ok()).then_some(status)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResetReinstallRow {
-    pub namespace: String,
-    pub name: String,
-    pub feed: String,
-    pub state: PackageState,
-}
-
-/// Controller for the one-time Automation folder reset notice popup.
-pub struct AutomationResetPopupController {
-    visible: bool,
-    title: String,
-    body: String,
-    backup_folder: PathBuf,
-    moved_files: Vec<String>,
-    native_replacements: Vec<String>,
-    reinstall_rows: Vec<ResetReinstallRow>,
-    failed: bool,
-}
-
-impl AutomationResetPopupController {
-    pub fn from_reset(reset: &AutomationReset, plan: Option<&ReinstallPlan>) -> Self {
-        match reset.outcome {
-            AutomationResetOutcome::None | AutomationResetOutcome::Cleared => Self {
-                visible: false,
-                title: String::new(),
-                body: String::new(),
-                backup_folder: PathBuf::new(),
-                moved_files: Vec::new(),
-                native_replacements: Vec::new(),
-                reinstall_rows: Vec::new(),
-                failed: false,
-            },
-            AutomationResetOutcome::Moved => {
-                let mut native_replacements = Vec::new();
-                for n in native_scripts() {
-                    let label = tr("automation-now-built-in");
-                    native_replacements.push(format!("{}: {}", n.namespace, label));
-                }
-                let moved_files: Vec<String> = if !reset.moved.is_empty() {
-                    reset.moved.clone()
-                } else {
-                    plan.map(|p| p.queued.iter().map(|s| s.name.clone()).collect())
-                        .unwrap_or_default()
-                };
-                let reinstall_rows: Vec<ResetReinstallRow> = plan
-                    .map(|p| {
-                        p.queued
-                            .iter()
-                            .map(|s| ResetReinstallRow {
-                                namespace: s.namespace.clone(),
-                                name: s.name.clone(),
-                                feed: s.feed.clone(),
-                                state: PackageState::Install,
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-
-                Self {
-                    visible: true,
-                    title: tr("automation-automation-folder-reset"),
-                    body: tr("automation-the-karaoke-templater-and-several"),
-                    backup_folder: reset.backup.clone(),
-                    moved_files,
-                    native_replacements,
-                    reinstall_rows,
-                    failed: false,
-                }
-            }
-            AutomationResetOutcome::Failed => Self {
-                visible: true,
-                title: tr("automation-automation-folder-not-reset"),
-                body: tr_1("automation-your-automation-folder-wasn-t", &reset.reason),
-                backup_folder: PathBuf::new(),
-                moved_files: Vec::new(),
-                native_replacements: Vec::new(),
-                reinstall_rows: Vec::new(),
-                failed: true,
-            },
-        }
-    }
-
-    pub fn is_visible(&self) -> bool {
-        self.visible
-    }
-
-    pub fn is_failed(&self) -> bool {
-        self.failed
-    }
-
-    pub fn title(&self) -> &str {
-        &self.title
-    }
-
-    pub fn body(&self) -> &str {
-        &self.body
-    }
-
-    pub fn backup_folder(&self) -> &Path {
-        &self.backup_folder
-    }
-
-    pub fn moved_files(&self) -> &[String] {
-        &self.moved_files
-    }
-
-    pub fn native_replacements(&self) -> &[String] {
-        &self.native_replacements
-    }
-
-    pub fn reinstall_rows(&self) -> &[ResetReinstallRow] {
-        &self.reinstall_rows
-    }
-
-    pub fn show_reinstall_button(&self) -> bool {
-        !self.failed && !self.reinstall_rows.is_empty()
-    }
-
-    pub fn reinstall_button_label(&self) -> String {
-        tr_count("automation-reinstall-script-s", self.reinstall_rows.len())
-    }
-
-    pub fn queue_reinstall(&mut self, packages: &mut ScriptPackages) -> usize {
-        let started = self
-            .reinstall_rows
-            .iter()
-            .filter(|row| packages.install(&row.namespace))
-            .count();
-        self.sync_from_packages(packages);
-        started
-    }
-
-    pub fn sync_from_packages(&mut self, packages: &ScriptPackages) {
-        for row in &mut self.reinstall_rows {
-            if let Some(script) = ScriptPackages::script(&row.namespace) {
-                row.state = packages.state(script);
-            }
-        }
-    }
-
-    pub fn dismiss(&mut self) {
-        self.visible = false;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn one_job_runs_at_a_time_and_a_failure_can_be_tried_again() {
-        let script = |namespace| ScriptPackages::script(namespace).unwrap();
-        let (signs, lines) = (script("arch.GitSigns"), script("arch.FocusLines"));
+        let (signs, lines) = ("arch.GitSigns", "arch.FocusLines");
         let mut packages = ScriptPackages::default();
         packages.set_found(vec![], vec!["/user/arch.RWTools.lua".to_owned()]);
-        assert_eq!(packages.state(script("arch.RWTools")), PackageState::Manual);
+        assert_eq!(packages.state("arch.RWTools"), PackageState::Manual);
         assert!(!packages.install("arch.RWTools"));
         assert!(!packages.uninstall("arch.RWTools"));
 
-        assert!(packages.install(signs.namespace));
-        assert!(!packages.install(signs.namespace));
-        assert!(packages.install(lines.namespace));
-        assert_eq!(packages.start_next().unwrap().namespace, signs.namespace);
+        assert!(packages.install(signs));
+        assert!(!packages.install(signs));
+        assert!(packages.install(lines));
+        assert_eq!(packages.start_next().unwrap().namespace, signs);
         assert_eq!(packages.start_next(), None);
         assert_eq!(packages.state(signs), PackageState::Installing);
         assert_eq!(packages.state(lines), PackageState::Queued);
@@ -466,13 +348,31 @@ mod tests {
             run: 1,
         }));
         assert_eq!(packages.state(signs), PackageState::Failed);
-        assert_eq!(packages.start_next().unwrap().namespace, lines.namespace);
+        assert_eq!(packages.start_next().unwrap().namespace, lines);
         packages.ended(None);
-        packages.set_found(vec![lines.namespace.to_owned()], vec![]);
+        packages.set_found(vec![lines.to_owned()], vec![]);
         assert_eq!(packages.state(lines), PackageState::Installed);
-        assert!(packages.uninstall(lines.namespace));
-        assert!(packages.install(signs.namespace));
-        assert_eq!(packages.failure(signs.namespace), None);
+        assert!(packages.uninstall(lines));
+        assert!(packages.install(signs));
+        assert_eq!(packages.failure(signs), None);
+    }
+
+    #[test]
+    fn a_backups_scripts_come_from_the_feeds_it_names() {
+        let mut packages = ScriptPackages::default();
+        packages.reinstall(vec![BackupScript {
+            namespace: "someone.Tool".to_owned(),
+            name: "Tool".to_owned(),
+            feed: "https://example.invalid/feed.json".to_owned(),
+        }]);
+        assert_eq!(packages.start_next().unwrap().namespace, "someone.Tool");
+        let script = packages.script("someone.Tool").unwrap();
+        let task = task_script(PackageJobKind::Install, &script, "Install");
+        assert!(task.contains("https://example.invalid/feed.json"));
+        packages.ended(None);
+        packages.set_found(vec![], vec!["/user/someone.Tool.moon".to_owned()]);
+        assert_eq!(packages.state("someone.Tool"), PackageState::Manual);
+        assert_eq!(packages.state("someone.Tools"), PackageState::Install);
     }
 
     #[test]

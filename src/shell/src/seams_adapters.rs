@@ -19,7 +19,6 @@ use crate::adapters::{I18nEntity, SettingsEntity, SharedSessionEntity, Workspace
 use crate::inline_overlay::InlineOverlayHost;
 use crate::occlusion::OverlayOcclusion;
 use crate::overlays::ToastHost;
-use crate::status_bar::StatusBarHost;
 use crate::video_preview::{PreviewSource, VideoChange, VideoPreviews};
 
 /// Event emitted by [`MediaSessionEntity`] when clock, timeline, preview, or memory fonts change.
@@ -79,6 +78,11 @@ impl MediaSessionEntity {
             video_loops: false,
             font_environment: FontEnvironment::default(),
         }
+    }
+
+    pub(crate) fn with_font_environment(mut self, fonts: FontEnvironment) -> Self {
+        self.font_environment = fonts;
+        self
     }
 
     pub fn clock(&self) -> &PlaybackClock {
@@ -663,11 +667,6 @@ global_entity_handle!(
     "Global handle to the application [`ProblemsEntity`].",
     ProblemsHandle,
     ProblemsEntity
-);
-global_entity_handle!(
-    "Global handle to the main window [`StatusBarHost`].",
-    StatusBarHandle,
-    StatusBarHost
 );
 global_entity_handle!(
     "Global handle to the main window [`ToastHost`].",

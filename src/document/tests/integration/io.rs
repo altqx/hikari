@@ -204,7 +204,7 @@ fn document_store_save_save_as_external_change_and_edits_during_write() {
     let saved_bytes = fs::read(&path_a).unwrap();
     let saved_text = String::from_utf8_lossy(&saved_bytes);
     assert!(saved_text.contains("Active Line: 1"));
-    assert!(saved_text.contains("layout=v1-layout"));
+    assert!(saved_text.contains("Layout=v1-layout"));
     assert!(saved_text.contains("HikariSub v0.1.0-beta.7"));
 
     fs::write(&path_a, generate_ass(1)).unwrap();
@@ -665,4 +665,8 @@ fn an_ass_file_opens_in_the_format_its_text_has() {
             });
         assert_eq!(opened, expected, "{text:?}");
     }
+
+    fs::write(&path, b"\xff\xd8\xff\xe0\n\x80\x81\n").unwrap();
+    let picture = load_subtitle_file_sync(&path, None, &BackgroundLoadOptions::default());
+    assert_eq!(picture.unwrap_err(), LoadError::InvalidFormat);
 }

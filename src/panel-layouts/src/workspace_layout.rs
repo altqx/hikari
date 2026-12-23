@@ -28,7 +28,6 @@ use crate::arrangement::{
 use crate::presets::{PRESET_EDITING, PRESET_TIMING, PRESET_TRANSLATION, PRESET_TYPESETTING};
 
 pub const SETTLED_SAVE_DELAY_MS: u64 = 2000;
-const LEGACY_LAYOUT_KEY: &[u8] = b"Layout";
 const MAX_SUBTITLE_READ_BYTES: usize = 64 * 1024 * 1024;
 
 /// State of a docked or floating tab group hosted inside [`DockHostModel`].
@@ -2375,15 +2374,13 @@ fn retired_hotkey_ftl(symbol: &str) -> Option<&'static str> {
     }
 }
 
-/// Reads the `[Hikari]` layout property from an ASS document (accepting both `"layout"` and legacy `"Layout"`).
+/// Reads the `[Hikari]` layout property from an ASS document.
 pub fn read_document_file_layout(doc: &SubtitleDocument) -> Option<Vec<u8>> {
-    doc.hikari_property(LAYOUT_KEY)
-        .or_else(|| doc.hikari_property(LEGACY_LAYOUT_KEY))
-        .map(|v| v.to_vec())
+    doc.hikari_property(LAYOUT_KEY).map(|v| v.to_vec())
 }
 
 /// Coordinates opening/saving subtitle files, sessions, autosaves, and recovery bundles with
-/// per-tab panel layouts (`[Hikari] layout=...` and `save_layout_in_file`).
+/// per-tab panel layouts (`[Hikari] Layout=...` and `save_layout_in_file`).
 pub struct FileLayoutCoordinator {
     pub layouts: WorkspaceLayoutController,
     pub save_layout_in_file: bool,

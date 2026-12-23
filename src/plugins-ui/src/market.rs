@@ -8,6 +8,7 @@ use std::time::Duration;
 use futures::channel::oneshot;
 use gpui::{App, AppContext as _, Context, Entity, Global, RenderImage, Subscription, Task};
 use hikari_i18n::I18n;
+use hikari_plugin_protocol::install_link_id;
 use hikari_plugin_protocol::registry::{Registry, Source};
 use hikari_plugin_runtime::installer::InstallReview;
 use hikari_plugin_runtime::marketplace::{
@@ -16,8 +17,8 @@ use hikari_plugin_runtime::marketplace::{
 use hikari_plugin_runtime::net::HttpTransport;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    I18nHandle, MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity, SettingsChanged,
-    SettingsHandle, ToastButton, ToastHandle, ToastLevel,
+    AppLinkRouter, I18nHandle, MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity,
+    SettingsChanged, SettingsHandle, ToastButton, ToastHandle, ToastLevel,
 };
 
 use crate::installing::{
@@ -37,6 +38,7 @@ use crate::wiring::{
 };
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const PLUGIN_LINK_HOST: &str = "plugin";
 const MEDIA_AT_ONCE: usize = 6;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -590,6 +592,16 @@ pub fn install_marketplace(transport: Arc<dyn HttpTransport>, cx: &mut App) {
     let client = MarketClient::hikarisub(transport, APP_VERSION);
     let market = cx.new(|cx| Marketplace::new(client, cx));
     cx.set_global(MarketplaceHandle(market));
+    if cx.has_global::<AppLinkRouter>() {
+        cx.global_mut::<AppLinkRouter>()
+            .register_host(PLUGIN_LINK_HOST, |link, cx| {
+                let Some(id) = install_link_id(&link.raw) else {
+                    return false;
+                };
+                follow_install_link(&id, cx);
+                true
+            });
+    }
 }
 
 /// Checks for updates from now on. For when the first window is up.

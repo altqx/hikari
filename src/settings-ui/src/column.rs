@@ -12,8 +12,8 @@ use hikari_i18n::FluentArgs;
 use hikari_settings::catalogue_section_of;
 use hikari_shell::controls::{ControlColours, LinkButton, rgba};
 use hikari_shell::{
-    InlineBarParts, InlineBarSeverity, LocaleDirectionExt as _, SettingsPageId, SettingsTab,
-    inline_bar, program_direction,
+    InlineBarParts, InlineBarSeverity, LocaleDirectionExt as _, SectionTops, SettingsPageId,
+    SettingsTab, inline_bar, program_direction,
 };
 
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
@@ -56,6 +56,7 @@ pub(crate) struct ColumnScroll {
     pub(crate) row_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     drawing: Option<Anchor>,
     rows: HashMap<String, Anchor>,
+    section_tops: SectionTops,
 }
 
 /// One child of the column in the last frame; `whole` is false for the empty box of a far one.
@@ -110,7 +111,7 @@ impl Item {
     }
 
     pub(crate) fn page(id: SettingsPageId) -> Self {
-        Self::plain(format!("view {}", id.as_str()), Content::Page(id))
+        Self::plain(view_name(id.as_str()), Content::Page(id))
     }
 
     fn plain(name: impl Into<String>, content: Content) -> Self {
@@ -142,6 +143,13 @@ struct Place {
 }
 
 impl ColumnScroll {
+    pub(crate) fn new(section_tops: SectionTops) -> Self {
+        Self {
+            section_tops,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn go_to(&mut self, target: Anchor) {
         self.row_bounds.set(None);
         self.target = Some(target);
@@ -169,6 +177,37 @@ impl ColumnScroll {
             .position(|drawn| drawn.anchor.as_ref() == Some(anchor))?;
         let item = self.handle.bounds_for_item(index)?;
         Some(item.top() - self.handle.bounds().top() - px(room_above(anchor)))
+    }
+
+    fn top_in_registered_page(&self, section: &str) -> Option<Pixels> {
+        let view = view_name(parent_page_of(section));
+        let index = self
+            .drawn
+            .iter()
+            .position(|drawn| drawn.whole && drawn.name == view)?;
+        let page = self.handle.bounds_for_item(index)?;
+        let top = *self.section_tops.borrow().get(section)?;
+        let above = px(room_above(&Anchor::Section(String::new())));
+        Some(page.top() + top - self.handle.bounds().top() - above)
+    }
+
+    /// The section of a registered page that starts last above `top`.
+    fn section_in_registered_page(
+        &self,
+        view: &Drawn,
+        page: Pixels,
+        top: Pixels,
+    ) -> Option<String> {
+        self.section_tops
+            .borrow()
+            .iter()
+            .filter(|(section, below)| {
+                view.whole
+                    && view.name == view_name(parent_page_of(section))
+                    && page + **below <= top
+            })
+            .max_by_key(|(_, below)| **below)
+            .map(|(section, _)| section.clone().into_owned())
     }
 
     /// Learns the heights of the last frame and keeps the view still when a part above it turned
@@ -225,7 +264,7 @@ impl ColumnScroll {
         if places[..index].iter().all(|place| place.known) {
             self.handle.set_offset(point(self.handle.offset().x, -top));
             self.moved_to = Some(top);
-            if !matches!(self.target, Some(Anchor::Row(_))) {
+            if self.target == items[index].anchor {
                 self.target = None;
                 self.landed = true;
             }
@@ -238,7 +277,10 @@ impl ColumnScroll {
             Anchor::Page(_) => return self.top_of(target),
             Anchor::Section(section) => {
                 let page = Anchor::Page(parent_page_of(section).to_owned());
-                return self.top_of(target).or_else(|| self.top_of(&page));
+                return self
+                    .top_of(target)
+                    .or_else(|| self.top_in_registered_page(section))
+                    .or_else(|| self.top_of(&page));
             }
             Anchor::Row(setting) => setting,
         };
@@ -273,13 +315,23 @@ impl ColumnScroll {
         Some(target)
     }
 
+    /// Marks the page in view again after the parts changed without a scroll.
+    pub(crate) fn follow_new_parts(&mut self) {
+        self.drawn.clear();
+        self.followed = Pixels::MAX;
+    }
+
     /// The page and section at the top of the view, when it was scrolled since the last call.
     fn scrolled_to(&mut self) -> Option<(String, Option<String>)> {
+        let only_measured = self.handle.bounds().size.height == px(0.0);
+        if only_measured {
+            return None;
+        }
         let offset = self.handle.offset().y;
         if let Some(top) = self.moved_to.take() {
             self.followed = -top.min(self.handle.max_offset().y).max(px(0.0));
         }
-        if self.target.is_some() || offset == self.followed {
+        if self.target.is_some() || self.drawn.is_empty() || offset == self.followed {
             return None;
         }
         self.followed = offset;
@@ -299,6 +351,15 @@ impl ColumnScroll {
                 {
                     at = Some((page.clone(), None));
                 }
+                None => {
+                    let section = self
+                        .handle
+                        .bounds_for_item(index)
+                        .and_then(|item| self.section_in_registered_page(drawn, item.top(), top));
+                    if let Some(section) = section {
+                        at = Some((parent_page_of(&section).to_owned(), Some(section)));
+                    }
+                }
                 _ => {}
             }
         }
@@ -317,6 +378,10 @@ fn heights_differ(handle: &ScrollHandle, expected: &[Option<Pixels>]) -> bool {
             .zip(handle.bounds_for_item(index))
             .is_some_and(|(expected, item)| (item.size.height - expected).abs() > px(0.5))
     })
+}
+
+fn view_name(page: &str) -> String {
+    format!("view {page}")
 }
 
 fn room_above(anchor: &Anchor) -> f32 {
@@ -406,6 +471,7 @@ impl SettingsPanelView {
                 whole,
             });
         }
+        let appeared = self.column.drawn.is_empty() && !drawn.is_empty();
         self.column.drawn = drawn;
         if self.column.target.is_some() && self.column.handle.bounds().size.height > px(0.0) {
             cx.on_next_frame(window, |this, window, cx| {
@@ -414,7 +480,7 @@ impl SettingsPanelView {
                 }
                 cx.notify();
             });
-        } else if guessed || self.column.target.is_some() {
+        } else if guessed || appeared || self.column.target.is_some() {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
         let rows = div()
@@ -714,9 +780,12 @@ impl SettingsPanelView {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, size};
+    use gpui::{AppContext as _, Entity, Render, TestAppContext, VisualTestContext, size};
     use hikari_settings::{Defaults, WindowId, ids};
-    use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
+    use hikari_shell::{
+        I18nEntity, SettingsEntity, SettingsPageMeta, SettingsPageRegistration,
+        SettingsPageRegistry, SettingsPageState, SettingsSectionMeta, ensure_theme_initialized,
+    };
 
     use super::*;
 
@@ -865,5 +934,91 @@ pub(crate) mod tests {
         panel.read_with(cx, |panel, _| {
             assert_eq!(panel.active_section(), Some("general.language"));
         });
+
+        for (query, page) in [("playback", "audio"), ("", "general")] {
+            panel.update(cx, |panel, cx| {
+                if !query.is_empty() {
+                    panel.select_section("audio.playback", cx);
+                }
+                panel.set_search_query(query, cx);
+            });
+            draw_all_frames(cx);
+            panel.read_with(cx, |panel, _| assert_eq!(panel.active_page(), page));
+        }
+    }
+
+    struct TallPage(Entity<SettingsPageState>);
+
+    impl Render for TallPage {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let tops = &self.0.read(cx).section_tops;
+            tops.borrow_mut()
+                .extend([("ai.models".into(), px(0.0)), ("ai.mcp".into(), px(900.0))]);
+            div().min_h(px(1800.0))
+        }
+    }
+
+    struct TallPageRegistration;
+
+    impl SettingsPageRegistration for TallPageRegistration {
+        fn meta(&self) -> SettingsPageMeta {
+            let section = |id: &'static str| SettingsSectionMeta {
+                id: id.into(),
+                title_ftl: "options-mcp".into(),
+                literal_title: None,
+                keywords_ftl: None,
+                project: false,
+                setting_ids: Vec::new(),
+            };
+            SettingsPageMeta {
+                id: SettingsPageId::new("ai"),
+                title_ftl: "options-ai".into(),
+                icon: None,
+                order: 0,
+                supports_project_tab: false,
+                sections: vec![section("ai.models"), section("ai.mcp")],
+            }
+        }
+
+        fn build(
+            &self,
+            state: Entity<SettingsPageState>,
+            _: &mut Window,
+            cx: &mut App,
+        ) -> gpui::AnyView {
+            cx.new(|_| TallPage(state)).into()
+        }
+    }
+
+    #[gpui::test]
+    fn the_page_list_reaches_the_sections_of_a_registered_page(cx: &mut TestAppContext) {
+        let settings = new_settings(cx);
+        cx.update(|cx| {
+            cx.default_global::<SettingsPageRegistry>()
+                .register(TallPageRegistration);
+        });
+        let (panel, cx) = open(settings, cx);
+        resize(960.0, 500.0, cx);
+        panel.update(cx, |panel, cx| panel.select_section("ai.mcp", cx));
+        draw_all_frames(cx);
+        let mcp = panel.read_with(cx, |panel, _| {
+            let page = Anchor::Page("ai".to_owned());
+            let offset = panel.column.handle.offset().y;
+            assert!(-offset > panel.column.top_of(&page).expect("drawn") + px(900.0));
+            assert_eq!(panel.active_section(), Some("ai.mcp"));
+            offset
+        });
+
+        for (up, section) in [(300.0, "ai.models"), (0.0, "ai.mcp")] {
+            panel.update(cx, |panel, cx| {
+                let at = point(px(0.0), mcp + px(up));
+                panel.column.handle.set_offset(at);
+                cx.notify();
+            });
+            draw_all_frames(cx);
+            panel.read_with(cx, |panel, _| {
+                assert_eq!(panel.active_section(), Some(section));
+            });
+        }
     }
 }

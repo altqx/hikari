@@ -7,6 +7,7 @@ pub mod document_files;
 mod draft;
 mod groups;
 mod loader;
+mod reload_selection;
 mod save_queue;
 mod session;
 mod state;
@@ -60,6 +61,6 @@ pub use write_coordinator::{
 pub use hikari_ass::{Loaded, SaveOptions};
 pub use hikari_subtitle::AttachmentKind;
 pub use hikari_subtitle::{
-    Document, DocumentParts, DocumentTime, History, Line, LineId, LinesTouched, SharedLine,
-    StepSelection, SubtitleFormat,
+    Document, DocumentParts, DocumentTime, History, Line, LineId, LinesTouched, NativeSource,
+    SharedLine, StepSelection, SubtitleFormat,
 };

@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{App, AsyncApp, BorrowAppContext as _, Global, Window};
+use hikari_automation::AutomationReset;
 use hikari_os_hooks::{HangWatchdog, HangWatchdogConfig};
 use hikari_shell::{CommandAvailability, CommandError, CommandRegistry, GuideSurface, open_guide};
 use hikari_updates::ExitAction;
@@ -10,12 +11,14 @@ use serde_json::{Value, json};
 
 mod ai_files;
 mod ass_conversion;
+pub(crate) mod automation_reset;
 mod autosave;
 mod crash_window;
 pub(crate) mod dialog_window;
 mod file_menu;
 mod help_dialogs;
 pub(crate) mod hss;
+pub(crate) mod hss_saved;
 mod line_groups;
 mod local_time;
 mod message_box;
@@ -58,6 +61,7 @@ pub(crate) struct LifecycleConfig {
     pub interactive: bool,
     pub health_launch: bool,
     pub started_with_paths: bool,
+    pub automation_reset: AutomationReset,
 }
 
 struct Lifecycle {
@@ -66,6 +70,7 @@ struct Lifecycle {
     health_launch: bool,
     watchdog: Option<Arc<HangWatchdog>>,
     started: bool,
+    automation_reset: AutomationReset,
 }
 
 impl Global for Lifecycle {}
@@ -260,6 +265,7 @@ pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
         health_launch: config.health_launch,
         watchdog,
         started: false,
+        automation_reset: config.automation_reset,
     });
     if config.interactive {
         UpdatesUi::install(config.version.clone(), cx);
@@ -327,11 +333,13 @@ pub(crate) fn first_frame(cx: &mut App) {
         watchdog.first_frame_shown();
     }
     let health = lifecycle.health_launch;
+    let reset = std::mem::take(&mut lifecycle.automation_reset);
     session::started(cx);
     if let Some(ui) = updates(cx) {
         ui.read(cx).start_up(health);
     }
     crash_window::started(cx);
+    automation_reset::show_when_idle(reset, cx);
 }
 
 /// Installing blocks the main thread, and may start HikariSub again before this process ends.

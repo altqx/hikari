@@ -8,6 +8,7 @@ use hikari_api::host::WorkspaceDocument;
 use hikari_api::{DocumentCopy, built_in_formats, document_from_import};
 use hikari_ass::Loaded;
 use hikari_document::{DocumentId, LineId, StagedOpen};
+use hikari_hss_session::is_new_hss;
 use hikari_plugins_ui::{
     FormatProblem, PluginFormat, export_through_plugin, import_through_plugin,
     once_plugins_may_start, plugin_formats,
@@ -108,7 +109,10 @@ fn extension_of(path: &Path) -> String {
 fn has_own_file_format(document: DocumentId, cx: &App) -> bool {
     cx.try_global::<WorkspaceHandle>()
         .and_then(|workspace| workspace.0.read(cx).session(document, cx))
-        .is_some_and(|session| session.document().parts().native.is_some())
+        .is_some_and(|session| {
+            let document = session.document();
+            document.parts().native.is_some() && !is_new_hss(document)
+        })
 }
 
 fn opens_without_plugins(extension: &str) -> bool {

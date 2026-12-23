@@ -4,7 +4,7 @@ use std::sync::{Arc, LazyLock};
 
 use crate::banners::{self, BannerStrip};
 use crate::lifecycle::{Wording, telemetry};
-use crate::panels::{current_preset, current_saved_layout, layout_rows};
+use crate::panels::{current_preset, current_saved_layout, edge_slot, is_locked, layout_rows};
 use crate::quick_open::{QuickOpen, store_recent_commands};
 use crate::translation_question::TranslationQuestion;
 use gpui::{
@@ -31,10 +31,10 @@ use hikari_shell::window_frame::{FrameMode, current_desktop, granted_frame, resi
 use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuHost, ContextMenuSpec, I18nHandle, KeymapHandle,
     LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent, MenuBarHost,
-    SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, ViewTabId, WorkspaceChanged,
-    WorkspaceHandle, active_theme, colour_to_rgba, command_window, icon_tool_button,
-    keep_shell_keys_reachable, note_window_panel, panel_in, shell_window_handle, text_tooltip,
-    type_role_size,
+    SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, VideoFullscreenControl,
+    VideoFullscreenRequest, ViewTabId, WorkspaceChanged, WorkspaceHandle, active_theme,
+    colour_to_rgba, command_window, icon_tool_button, keep_shell_keys_reachable, note_window_panel,
+    panel_in, shell_window_handle, text_tooltip, type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
@@ -83,7 +83,7 @@ fn sync_home_plugins(home: &Entity<HomePageView>, cx: &mut App) {
             marketplace,
             turned_on: listed
                 .values()
-                .filter(|plugin| plugin.enabled)
+                .filter(|plugin| plugin.is_switched_on())
                 .map(|plugin| plugin.name.clone())
                 .collect(),
             installed: listed.len(),
@@ -145,8 +145,8 @@ fn register_chrome_commands(cx: &mut App) {
             Ok(Value::Null)
         });
         reg.register_handler("GLOBAL_MOVE_TAB_TO_WINDOW", |_, window, cx| {
-            with_chrome(window.as_deref(), cx, |chrome, _, cx| {
-                chrome.update(cx, |chrome, cx| chrome.open_move_tab_menu(cx));
+            with_chrome(window.as_deref(), cx, |chrome, window, cx| {
+                chrome.update(cx, |chrome, cx| chrome.open_move_tab_menu(window, cx));
             })?;
             Ok(Value::Null)
         });
@@ -279,6 +279,9 @@ fn after_getting_started(outcome: GettingStartedOutcome, window: &mut Window, cx
                 a.getting_started_finished(&pages_changed.into_iter().collect::<Vec<_>>());
             });
             let preset = if layout == "fullScreen" {
+                if let Some(shell) = command_window(Some(window), cx) {
+                    crate::video_open::full_screen_on_first_video(shell, cx);
+                }
                 "Typesetting"
             } else {
                 layout
@@ -481,7 +484,7 @@ impl WindowChrome {
             strip,
             center: None,
             custom: draws_own_frame(window, cx),
-            translation_question: TranslationQuestion::new(Rc::clone(&switcher_bounds), cx),
+            translation_question: TranslationQuestion::new(Rc::clone(&switcher_bounds), shell, cx),
             switcher_bounds,
             lead_bounds: Rc::default(),
             tail_bounds: Rc::default(),
@@ -597,7 +600,7 @@ impl WindowChrome {
         }
     }
 
-    fn open_move_tab_menu(&mut self, cx: &mut Context<Self>) {
+    fn open_move_tab_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = cx
             .try_global::<WorkspaceHandle>()
             .and_then(|ws| ws.0.read(cx).current_tab(self.shell));
@@ -609,8 +612,13 @@ impl WindowChrome {
         let rows = crate::tab_menu::other_window_rows(tab, cx);
         if !rows.is_empty() {
             let spec = ContextMenuSpec::new(bounds.bottom_left(), rows);
-            self.context_menu
-                .update(cx, |menu, cx| menu.open_anchored(spec, bounds, cx));
+            let spec = if text_direction(cx).is_rtl() {
+                spec.below_right(bounds)
+            } else {
+                spec.below(bounds)
+            };
+            window.activate_window();
+            self.context_menu.update(cx, |menu, cx| menu.open(spec, cx));
         }
     }
 
@@ -620,18 +628,16 @@ impl WindowChrome {
         self.context_menu.update(cx, |menu, cx| menu.open(spec, cx));
     }
 
-    fn layout_label(cx: &App) -> (SharedString, bool) {
-        let reg = cx.global::<CommandRegistry>();
-        let locked = reg.is_checked("GLOBAL_TOGGLE_LOCK_LAYOUT", cx);
-        let label = current_saved_layout(cx).unwrap_or_else(|| {
-            let preset = current_preset(cx).unwrap_or_default();
+    fn layout_label(shell: WindowId, cx: &App) -> (SharedString, bool) {
+        let label = current_saved_layout(shell, cx).unwrap_or_else(|| {
+            let preset = current_preset(shell, cx).unwrap_or_default();
             let ftl = LAYOUT_PRESETS
                 .iter()
                 .find(|(name, _, _)| *name == preset)
                 .map_or(LAYOUT_PRESETS[0].2, |(_, _, ftl)| ftl);
             cx.global::<I18nHandle>().0.read(cx).get(ftl).into_owned()
         });
-        (label.into(), locked)
+        (label.into(), is_locked(shell, cx))
     }
 
     fn render_switcher(
@@ -642,7 +648,7 @@ impl WindowChrome {
     ) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
-        let (label, locked) = Self::layout_label(cx);
+        let (label, locked) = Self::layout_label(self.shell, cx);
         let open = self
             .context_menu
             .read(cx)
@@ -892,7 +898,7 @@ pub(crate) fn title_height(window: &Window, cx: &App) -> f32 {
 }
 
 fn show_quick_open(
-    prefix: &str,
+    prefix: &'static str,
     typed: &str,
     window: &mut Window,
     cx: &mut App,
@@ -901,21 +907,25 @@ fn show_quick_open(
     let shell = command_window(Some(window), cx).ok_or_else(not_open)?;
     let main = shell_window_handle(shell, cx).ok_or_else(not_open)?;
     let quick_open = panel_in::<QuickOpen>(shell, cx).ok_or_else(not_open)?;
-    let show = |window: &mut Window, cx: &mut App| {
+    let typed = typed.to_owned();
+    let show = move |window: &mut Window, cx: &mut App| {
         let title_height = title_height(window, cx);
         quick_open.update(cx, |quick_open, cx| {
-            quick_open.show(prefix, typed, title_height, window, cx);
+            quick_open.show(prefix, &typed, title_height, window, cx);
         });
     };
     if main == window.window_handle() {
         show(window, cx);
         return Ok(());
     }
-    main.update(cx, |_, window, cx| {
-        window.activate_window();
-        show(window, cx);
-    })
-    .map_err(|_| not_open())
+    VideoFullscreenControl::request(VideoFullscreenRequest::Leave, Some(window), cx);
+    cx.defer(move |cx| {
+        let _ = main.update(cx, |_, window, cx| {
+            window.activate_window();
+            show(window, cx);
+        });
+    });
+    Ok(())
 }
 
 /// Qt's `MainWindowEdges`: the boundary line and resize band around a custom-framed window.
@@ -993,9 +1003,7 @@ impl Render for WindowChrome {
         let has_document = cx
             .try_global::<WorkspaceHandle>()
             .is_some_and(|ws| ws.0.read(cx).active_in(self.shell).is_some());
-        let layout_locked = cx
-            .global::<CommandRegistry>()
-            .is_checked("GLOBAL_TOGGLE_LOCK_LAYOUT", cx);
+        let layout_locked = self.dock.read(cx).is_locked(cx);
         let node_enabled = node_checked || (has_document && !layout_locked);
         self.title_stops = [TitleStop::Switcher]
             .into_iter()
@@ -1043,9 +1051,9 @@ impl Render for WindowChrome {
                 cx,
             ))
             .child(record_bounds(&self.lead_bounds));
-        let reg = cx.global::<CommandRegistry>();
-        let left_open = reg.is_checked(LEFT_SIDE_BAR, cx);
-        let right_open = reg.is_checked(RIGHT_SIDE_BAR, cx);
+        let side_bars = self.dock.read(cx).sidebars();
+        let left_open = edge_slot(side_bars, true).open;
+        let right_open = edge_slot(side_bars, false).open;
         let trail = div()
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .flex()

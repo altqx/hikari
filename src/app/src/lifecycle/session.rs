@@ -28,13 +28,14 @@ use serde_json::{Value, json};
 
 use super::dialog_window::{tr, tr_args, tr_count};
 use super::message_box::{DefaultButton, Message, Severity, ask};
-use super::saving::read_only;
+use super::saving::{read_only, tab_title};
 use crate::automation_plugins::formats::{
     import_candidates, import_file, only_plugins_open, set_file_format,
 };
 use crate::background_open::{load_options, open_subtitles_filters};
 use crate::document_commands::save_failed_notice;
 use crate::media_tabs::reopen_tab_media;
+use crate::panels::tab_layouts::{set_tab_layout, tab_layout};
 use crate::tab_media::{MediaFile, TabMedia, shown_video_position, tab_media, update_tab_media};
 use crate::windows::{self, WindowPlace};
 
@@ -594,8 +595,7 @@ fn select_row(document: DocumentId, row: i64, cx: &mut App) {
     });
 }
 
-/// The open tabs, each starting from the record it was loaded with, so its layout, which this
-/// build doesn't apply yet, is written back as it was.
+/// The open tabs, each starting from the record it was loaded with.
 fn current_session(cx: &mut App) -> SessionJson {
     let windows = window_records(cx);
     let (program, carried, restored, unresolved) = cx
@@ -639,8 +639,8 @@ fn current_session(cx: &mut App) -> SessionJson {
         ws.open_documents().to_vec()
     };
     session.tabs = documents
-        .into_iter()
-        .map(|id| {
+        .iter()
+        .map(|&id| {
             let missing = missing_subtitles(id);
             let path = path_of(id);
             let mut tab = record(id);
@@ -664,6 +664,11 @@ fn current_session(cx: &mut App) -> SessionJson {
             tab
         })
         .collect();
+    for (tab, document) in session.tabs.iter_mut().zip(documents) {
+        if let Some(layout) = tab_layout(document, cx) {
+            tab.layout = Some(layout);
+        }
+    }
     keep_arrangement(&mut session, &restored);
     session
 }
@@ -690,6 +695,11 @@ fn save_last_session(closing: bool, cx: &mut App) {
     if write_session(&path, &session) {
         cx.global_mut::<SessionState>().had_tabs = had_tabs;
     }
+}
+
+/// Saves the session once the current update is over: it reads the panels, which may run this.
+fn save_last_session_soon(cx: &mut App) {
+    cx.defer(|cx| save_last_session(false, cx));
 }
 
 /// Qt's `lastSessionSummary().names`: what the last-session file holds right now.
@@ -820,6 +830,10 @@ fn replace_tabs(session: SessionJson, to_place: usize, cx: &mut App) {
             }
         };
         restore_media(id, &tab, cx);
+        if let Some(layout) = &tab.layout {
+            let title = tab_title(id, cx);
+            set_tab_layout(id, layout, Some(&title), cx);
+        }
         if tab.current && own_window.is_some() {
             current.push(id);
         }
@@ -867,7 +881,7 @@ fn replace_tabs(session: SessionJson, to_place: usize, cx: &mut App) {
             let _ = front.update(cx, |_, window, _| window.activate_window());
         });
     }
-    save_last_session(false, cx);
+    save_last_session_soon(cx);
 }
 
 fn media_exists(kind: &str, path: &str) -> bool {
@@ -982,7 +996,7 @@ fn open_with_plugins(document: DocumentId, cx: &mut App) -> bool {
             Ok(Some(_)) => {
                 select_row(document, entry.active_line, cx);
                 cx.global_mut::<SessionState>().unresolved.remove(row);
-                save_last_session(false, cx);
+                save_last_session_soon(cx);
             }
             Ok(None) => {}
             Err(problem) => restore_notice(problem.into(), cx),
@@ -1096,7 +1110,7 @@ fn retry_restore(row: usize, cx: &mut App) -> bool {
         reopen_tab_media(entry.document, file, cx);
     }
     cx.global_mut::<SessionState>().unresolved.remove(row);
-    save_last_session(false, cx);
+    save_last_session_soon(cx);
     crate::banners::changed(cx);
     true
 }
@@ -1650,7 +1664,7 @@ fn register(cx: &mut App) {
             {
                 cx.global_mut::<SessionState>().unresolved.remove(row);
                 crate::banners::changed(cx);
-                save_last_session(false, cx);
+                save_last_session_soon(cx);
             }
             Ok(Value::Null)
         });
@@ -1724,6 +1738,9 @@ pub(crate) fn install(
                 }
                 let first_window_has_tabs = ws.read(cx).tabs_in(WindowId(0)).next().is_some();
                 end_offer_off_home(first_window_has_tabs, cx);
+                if ws.read(cx).tabs().is_empty() && !cx.global::<SessionState>().had_tabs {
+                    return;
+                }
                 save_last_session(false, cx);
             })
             .detach();
@@ -1793,9 +1810,10 @@ pub(crate) fn started(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panels::ShellPanels;
     use crate::tab_media::tab_media_paths;
     use gpui::{AppContext as _, TestAppContext};
-    use hikari_shell::{ProjectsEntity, ProjectsHandle, WorkspaceEntity};
+    use hikari_shell::{I18nEntity, ProjectsEntity, ProjectsHandle, WorkspaceEntity};
 
     fn ids_only(id: &'static str, args: &[String]) -> String {
         format!("{id} {}", args.join(" "))
@@ -1912,6 +1930,7 @@ mod tests {
         let project = folder.join("project");
         std::fs::create_dir(&project).expect("project");
         let project = std::fs::canonicalize(project).expect("project");
+        let project = project.to_string_lossy().replacen(r"\\?\", "", 1);
         let gone = folder.join("gone");
         let windows = json!([{ "x": 1, "project": gone }, { "x": 2, "project": project }]);
         let stored = json!({ "version": 1, "windows": windows, "tabs": [
@@ -1992,7 +2011,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn each_tab_keeps_its_own_media_and_a_missing_file_keeps_its_place(cx: &mut TestAppContext) {
+    fn each_tab_keeps_its_own_media_and_layout_and_a_missing_file_keeps_its_place(
+        cx: &mut TestAppContext,
+    ) {
         let folder = user_folder("tab-media-session");
         let file = |name: &str| folder.join(name).to_string_lossy().into_owned();
         let subtitles = "[Script Info]\nTitle: Tab\n\n[Events]\n\
@@ -2008,7 +2029,8 @@ mod tests {
         let stored = json!({ "version": 1, "tabs": [
             { "subtitles": file("one.ass"), "active": true, "current": true, "activeLine": 1,
               "video": file("one.mkv"), "position": 1500, "audio": file("one.flac"),
-              "keyframes": file("one.key"), "scroll": 1 },
+              "keyframes": file("one.key"), "scroll": 1,
+              "layout": { "schema": 1, "preset": "Timing" } },
             { "subtitles": file("two.ass"), "video": file("gone.mkv"), "position": 4200,
               "timecodes": file("two.txt") },
             { "subtitles": "" },
@@ -2021,6 +2043,8 @@ mod tests {
             cx.set_global(WorkspaceHandle(workspace.clone()));
             cx.set_global(CommandRegistry::with_builtin_actions());
             install(Some(&folder), "test", false, cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(ShellPanels::new(i18n, None));
             load_last_session(cx).expect("load");
             workspace
         });
@@ -2049,6 +2073,19 @@ mod tests {
             let expected = read_json_session(stored.to_string().as_bytes(), &ids_only);
             let saved = read_session_at(&session, cx).expect("saved session");
             assert_eq!(saved.tabs, expected.expect("stored session").tabs);
+
+            let layouts = [one, two].map(|tab| tab_layout(tab, cx));
+            let timing = json!({ "schema": 1, "preset": "Timing" });
+            assert_eq!(
+                layouts,
+                [Some(timing), None],
+                "each tab gets its layout back"
+            );
+            let karaoke = json!({ "schema": 1, "preset": "Karaoke" });
+            set_tab_layout(one, &karaoke, None, cx);
+            save_last_session(false, cx);
+            let saved = read_session_at(&session, cx).expect("saved session");
+            assert_eq!(saved.tabs[0].layout, Some(karaoke));
 
             std::fs::write(folder.join("gone.mkv"), "").expect("the video comes back");
             assert!(retry_restore(0, cx));
@@ -2104,6 +2141,42 @@ mod tests {
         ] {
             assert_eq!(session_target(&named(chosen)), target, "{chosen}");
         }
+        std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    #[gpui::test]
+    fn a_window_opened_before_the_session_is_restored_stays_out_of_it(cx: &mut TestAppContext) {
+        let folder = user_folder("unanswered-session");
+        let file = folder.join(LAST_SESSION);
+        let stored = r#"{"version":1,"windows":[{}],"tabs":[{"subtitles":"/s/kept.ass"}]}"#;
+        std::fs::write(&file, stored).expect("session");
+        let workspace = cx.update(|cx| {
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            cx.set_global(CommandRegistry::with_builtin_actions());
+            install(Some(&folder), "test", false, cx);
+            workspace
+        });
+        let read = || std::fs::read_to_string(&file).expect("session");
+        for _ in 0..2 {
+            crate::windows::tests::shell_window(cx);
+        }
+        cx.update(|cx| {
+            let second = windows::shells(cx)[1];
+            workspace.update(cx, |ws, cx| {
+                ws.activate_window(second, cx);
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(read(), stored);
+
+        cx.update(|cx| workspace.update(cx, |ws, cx| ws.create_new(cx)));
+        cx.run_until_parked();
+        assert!(
+            !read().contains("kept.ass"),
+            "a new tab starts a new session"
+        );
         std::fs::remove_dir_all(&folder).expect("clean up");
     }
 

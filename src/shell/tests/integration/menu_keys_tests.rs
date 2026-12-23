@@ -19,11 +19,11 @@ use hikari_shell::{
     AppDialog, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogContent, DialogHost,
     DialogWindowSpec, GRID_KEY_CONTEXT, HotkeyCaptureHandle, HotkeyCaptureMode,
     HotkeyCaptureRequest, HotkeyWindow, I18nEntity, Keymap, KeymapHandle, LiteralMenuItem,
-    MenuBarHost, MenuBarModel, MenuItem, RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, ToastHost,
-    ToastLevel, TopMenu, dialog_window_handle, ensure_theme_initialized, escape_is_free,
-    focus_stays, hotkey_id_of, install_shell_globals, keep_shell_keys_reachable,
-    open_dialog_window, register_submenu_closed, register_submenu_provider, route_shell_keys,
-    show_dialog_window, update_context_menu,
+    MenuBarHost, MenuBarModel, MenuItem, MessageBoxSpec, MessageBoxView, RECORDS_KEYS_CONTEXT,
+    TEXT_INPUT_KEY_CONTEXT, ToastHost, ToastLevel, TopMenu, dialog_window_handle,
+    ensure_theme_initialized, escape_is_free, focus_stays, hotkey_id_of, install_shell_globals,
+    keep_shell_keys_reachable, open_dialog_window, register_submenu_closed,
+    register_submenu_provider, route_shell_keys, show_dialog_window, update_context_menu,
 };
 
 actions!(menu_keys_tests, [PanelDown]);
@@ -143,9 +143,7 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
             DockWorkspace::new(
                 "menu-keys-dock",
                 PanelCatalog::new(),
-                1,
                 |area, _, cx| WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx)),
-                WorkspaceEnvelope::new("Translation", Default::default()),
                 SideBarFrameState::with_defaults(&[], &[], 1200.0),
                 FloatingWindowConfig::default(),
                 window,
@@ -739,6 +737,41 @@ fn a_dialog_asked_for_twice_at_once_opens_once_and_closes(cx: &mut TestAppContex
     assert_eq!(vcx.windows().len(), 1);
 }
 
+struct AskingForm(Entity<MessageBoxView>);
+
+impl Render for AskingForm {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().child(self.0.clone())
+    }
+}
+
+impl DialogContent for AskingForm {}
+
+#[gpui::test]
+fn a_question_asked_before_its_dialog_has_a_window_opens_over_the_dialog(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ensure_theme_initialized(cx);
+        cx.set_global(CommandRegistry::with_builtin_actions());
+    });
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let hosted = i18n.clone();
+    let (_, vcx) = cx.add_window_view(|_, cx| DialogOpener(cx.new(|_| DialogHost::new(hosted))));
+    let question = vcx.new(|cx| MessageBoxView::new(i18n, cx));
+    vcx.update(|window, cx| {
+        let form = cx.new(|_| AskingForm(question.clone()));
+        let spec = DialogWindowSpec::new("settingsImport", "Import settings");
+        open_dialog_window(window, cx, form, spec).expect("the window has a dialog host");
+        question.update(cx, |question, cx| {
+            question.ask(MessageBoxSpec::default(), None, cx)
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(vcx.windows().len(), 3);
+    question.update(vcx, |question, cx| question.press_escape(cx));
+    vcx.run_until_parked();
+    assert_eq!(vcx.windows().len(), 2);
+}
+
 struct ClosingForm(Option<FocusHandle>);
 
 impl Render for ClosingForm {
@@ -910,6 +943,8 @@ fn the_pointer_takes_the_focus_only_from_a_text_field_nobody_uses(cx: &mut TestA
 
     vcx.deactivate_window();
     assert!(stays(vcx), "window in the background");
+    vcx.update(|window, _| window.activate_window());
+    assert!(stays(vcx), "back in the window");
 }
 
 #[gpui::test]
@@ -1203,4 +1238,55 @@ fn a_number_pad_key_with_a_shortcut_still_types_into_a_text_field(cx: &mut TestA
     vcx.simulate_keystrokes("numpad*");
     let typed = root.read_with(vcx, |root, cx| root.field.read(cx).value().to_string());
     assert_eq!((typed.as_str(), runs.load(Ordering::SeqCst)), ("*", 0));
+}
+
+struct Panels {
+    grid: FocusHandle,
+    list: FocusHandle,
+    field: FocusHandle,
+}
+
+impl Render for Panels {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let list = div()
+            .track_focus(&self.list)
+            .on_key_down(|_, _, cx| cx.stop_propagation());
+        route_shell_keys(div())
+            .child(div().key_context(GRID_KEY_CONTEXT).track_focus(&self.grid))
+            .child(list)
+            .child(
+                div()
+                    .key_context(TEXT_INPUT_KEY_CONTEXT)
+                    .track_focus(&self.field),
+            )
+    }
+}
+
+#[gpui::test]
+fn space_plays_the_video_from_a_panel_that_has_no_use_for_it(cx: &mut TestAppContext) {
+    let plays = Arc::new(AtomicUsize::new(0));
+    let played = plays.clone();
+    cx.update(|cx| {
+        install_shell_globals(cx);
+        let mut reg = CommandRegistry::with_builtin_actions();
+        reg.register_handler("VIDEO_PLAY_PAUSE", move |_, _, _| {
+            played.fetch_add(1, Ordering::SeqCst);
+            Ok(serde_json::Value::Null)
+        });
+        cx.set_global(reg);
+    });
+    let (root, vcx) = cx.add_window_view(|_, cx| Panels {
+        grid: cx.focus_handle(),
+        list: cx.focus_handle(),
+        field: cx.focus_handle(),
+    });
+    let [grid, list, field] = root.read_with(vcx, |panels, _| {
+        [&panels.grid, &panels.list, &panels.field].map(Clone::clone)
+    });
+    for (focus, expected) in [(grid, 1), (list, 0), (field, 0)] {
+        plays.store(0, Ordering::SeqCst);
+        vcx.update(|window, cx| window.focus(&focus, cx));
+        vcx.simulate_keystrokes("space");
+        assert_eq!(plays.load(Ordering::SeqCst), expected);
+    }
 }
