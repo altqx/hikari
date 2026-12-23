@@ -38,8 +38,9 @@ DEFAULT_HOST = "https://eu.posthog.com"
 MAIN_BINARIES = ("hikarisub.debug", "HikariSub.pdb", "hikarisub.pdb")
 DWARF_REDUCE = Path(os.environ.get("HIKARI_DWARF_REDUCE")
                     or Path(__file__).resolve().parent / "dwarf_reduce" / "target" / "release" / "dwarf-reduce")
-NOT_FOR_SYMBOLS = (".debug_loc", ".debug_loclists", ".debug_aranges", ".debug_macro", ".debug_names", ".gdb_index",
-                   ".debug_pubnames", ".debug_pubtypes", ".debug_gnu_pubnames", ".debug_gnu_pubtypes", ".debug_types")
+NOT_FOR_SYMBOLS = (".debug_loc", ".debug_loclists", ".debug_ranges", ".debug_aranges", ".debug_macro", ".debug_names",
+                   ".gdb_index", ".debug_pubnames", ".debug_pubtypes", ".debug_gnu_pubnames", ".debug_gnu_pubtypes",
+                   ".debug_types")
 
 
 def debug_id(guid, age=0):
@@ -144,10 +145,11 @@ def debug_data(path, dwarf_reduce=DWARF_REDUCE):
         subprocess.run(["objcopy", "--decompress-debug-sections", str(path), str(plain)], check=True)
         updated = []
         with plain.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
-            has_dwarf = ".debug_info" in elf_section_names(data)
-        if has_dwarf:
+            sections = elf_section_names(data)
+        if ".debug_info" in sections:
             subprocess.run([str(dwarf_reduce), str(plain), str(reduced)], check=True)
-            updated = [f"--update-section={section.name}={section}" for section in sorted(reduced.iterdir())]
+            updated = [f"--{'update' if section.name in sections else 'add'}-section={section.name}={section}"
+                       for section in sorted(reduced.iterdir())]
         removed = [f"--remove-section={name}" for name in NOT_FOR_SYMBOLS]
         subprocess.run(["objcopy", *updated, *removed, str(plain), str(out)], check=True)
         return out.read_bytes()

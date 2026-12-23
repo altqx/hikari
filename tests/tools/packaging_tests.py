@@ -241,7 +241,8 @@ class LinuxPackagingTests(unittest.TestCase):
                 "import struct, sys\n"
                 "hdr = struct.Struct('<4sIHHQQQ')\n"
                 "name = b'hikari-media-helper'\n"
-                "sys.stdout.buffer.write(hdr.pack(b'HKRI', len(name), 1, 1, 0, 0, 0) + name)\n"
+                f"version = {CHECK_HELPERS.protocol_version('media-protocol')}\n"
+                "sys.stdout.buffer.write(hdr.pack(b'HKRI', len(name), 1, version, 0, 0, 0) + name)\n"
                 "sys.stdout.buffer.flush()\n"
                 "data = sys.stdin.buffer.read(hdr.size)\n"
                 "magic, length, kind, *_ = hdr.unpack(data)\n"
@@ -274,7 +275,8 @@ class LinuxPackagingTests(unittest.TestCase):
                 "import struct, sys\n"
                 "hdr = struct.Struct('<4sIHHQQQ')\n"
                 "name = b'hikari-lua-helper'\n"
-                "sys.stdout.buffer.write(hdr.pack(b'HKRI', len(name), 1, 1, 0, 0, 0) + name)\n"
+                f"version = {CHECK_HELPERS.protocol_version('lua-protocol')}\n"
+                "sys.stdout.buffer.write(hdr.pack(b'HKRI', len(name), 1, version, 0, 0, 0) + name)\n"
                 "sys.stdout.buffer.flush()\n"
                 "data = sys.stdin.buffer.read(hdr.size)\n"
                 "magic, length, kind, *_ = hdr.unpack(data)\n"
@@ -303,9 +305,9 @@ class LinuxPackagingTests(unittest.TestCase):
 
             results = CHECK_HELPERS.check_helpers(root, helpers=("media", "plugin", "lua"), timeout=5.0)
             self.assertEqual(len(results), 5)
-            self.assertIn("hikari-media-helper: HELLO v1 / WELCOME OK", results[0])
+            self.assertRegex(results[0], r"^hikari-media-helper: HELLO v\d+ / WELCOME OK")
             self.assertIn("hikari-plugin-host: --serve shutdown handshake OK", results[1])
-            self.assertIn("hikari-lua-helper: HELLO v1 / WELCOME OK", results[2])
+            self.assertRegex(results[2], r"^hikari-lua-helper: HELLO v\d+ / WELCOME OK")
             self.assertIn("bundled-files.sha256 OK (1 scripts, 0 dictionary files, 1 native modules)", results[3])
 
             script.write_text("-- tampered\n", encoding="utf-8")
