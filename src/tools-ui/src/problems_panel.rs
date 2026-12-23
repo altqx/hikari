@@ -1926,7 +1926,7 @@ impl ProblemsPanelView {
     }
 
     fn select_line(&self, line: LineId, cx: &mut Context<Self>) {
-        let Some((_, session_entity)) = self.active_document(cx) else {
+        let Some((document, session_entity)) = self.active_document(cx) else {
             return;
         };
         session_entity.update(cx, |doc, cx| {
@@ -1940,6 +1940,7 @@ impl ProblemsPanelView {
                 cx,
             );
         });
+        show_line_in_grid(document, line, cx);
     }
 
     fn go_to_note(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
