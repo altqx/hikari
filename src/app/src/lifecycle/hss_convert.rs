@@ -28,6 +28,7 @@ use hikari_shell::{
     inline_bar_order, post_notice, register_inline_bar_source,
 };
 use hikari_subtitle::{SavePlace, SubtitleFormat};
+use hikari_vcs_panel::{commit_replacement, repository_to_commit};
 use serde_json::{Value, json};
 
 use super::ass_conversion::has_extension;
@@ -152,6 +153,8 @@ pub(super) fn convert(id: DocumentId, target: Option<PathBuf>, done: SaveAnswer,
         left_paths,
         conversion,
         delete: false,
+        commits: true,
+        repository: repository_to_commit(id, cx),
     };
     ask_to_convert(plan, done, cx);
 }
@@ -209,6 +212,9 @@ struct Plan {
     scripts: Vec<String>,
     left_paths: Vec<(&'static str, String)>,
     delete: bool,
+    commits: bool,
+    /// Where both changes can be committed together.
+    repository: Option<PathBuf>,
 }
 
 struct ConvertDialog {
@@ -224,6 +230,12 @@ struct Shown {
     left_behind: Vec<SharedString>,
     scripts: Vec<SharedString>,
     delete: SharedString,
+    commit: Option<SharedString>,
+}
+
+fn commit_message(source: &Path, target: &Path, cx: &App) -> String {
+    let names = [("hss", name_of(target)), ("ass", name_of(source))];
+    tr_args(cx, "hss-convert-commit-message", &names).to_string()
 }
 
 impl Shown {
@@ -264,6 +276,10 @@ impl Shown {
                 .collect(),
             scripts: plan.scripts.iter().map(SharedString::from).collect(),
             delete: tr_args(cx, "hss-convert-delete", &names[1..]),
+            commit: plan.repository.is_some().then(|| {
+                let message = commit_message(&plan.source, &plan.target, cx);
+                tr_args(cx, "hss-convert-commit", &[("message", message)])
+            }),
         }
     }
 }
@@ -367,8 +383,9 @@ impl Render for ConvertDialog {
         } else {
             &plan.left_behind
         };
-        let delete = self.asked.as_ref().is_some_and(|(plan, _)| plan.delete);
-        let this = cx.entity().downgrade();
+        let asked = self.asked.as_ref();
+        let (delete, commits) =
+            asked.map_or((false, false), |(plan, _)| (plan.delete, plan.commits));
         let mut body = div()
             .flex()
             .flex_col()
@@ -391,21 +408,34 @@ impl Render for ConvertDialog {
                         .child(tr(cx, "hss-convert-scripts-ask")),
                 );
         }
-        body_text(body.child(check_box(
+        let toggle = |change: fn(&mut Plan)| {
+            let this = cx.entity().downgrade();
+            move |_: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |dialog, cx| {
+                    if let Some((plan, _)) = &mut dialog.asked {
+                        change(plan);
+                    }
+                    cx.notify();
+                });
+            }
+        };
+        body = body.child(check_box(
             "hss-convert-delete",
             delete,
             plan.delete.clone(),
-            move |_, cx| {
-                if let Some(dialog) = this.upgrade() {
-                    dialog.update(cx, |dialog, cx| {
-                        if let Some((plan, _)) = &mut dialog.asked {
-                            plan.delete = !plan.delete;
-                        }
-                        cx.notify();
-                    });
-                }
-            },
-        )))
+            toggle(|plan| plan.delete = !plan.delete),
+        ));
+        if let Some(commit) = plan.commit.clone().filter(|_| delete) {
+            let on_toggle = toggle(|plan| plan.commits = !plan.commits);
+            body = body
+                .child(check_box("hss-convert-commit", commits, commit, on_toggle))
+                .child(
+                    div()
+                        .text_color(p.muted)
+                        .child(tr(cx, "hss-convert-commit-only")),
+                );
+        }
+        body_text(body)
     }
 }
 
@@ -571,18 +601,26 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
         only_new_file: !plan.may_replace,
         no_ass_copy: plan.delete,
     };
+    let repository = plan.repository.filter(|_| plan.delete && plan.commits);
     let (source, target, delete) = (plan.source, plan.target, plan.delete);
     let hss = target.clone();
     let written: SaveAnswer = Box::new(move |saved, cx| {
         let status = workspace.read(cx).last_save(id);
         let is_safe = status.and_then(|save| save.outcome) == Some(WriteOutcome::Written);
         if saved && delete && is_safe {
-            delete_ass(id, source, hss, known, cx);
+            let old = OldAss {
+                id,
+                ass: source,
+                hss,
+                known,
+                repository,
+            };
+            old.delete(cx);
         } else if saved {
             tell_converted(&hss, Some(&source), cx);
             if delete {
                 let text = tr_args(cx, "hss-convert-not-confirmed", &names);
-                tell(id, &source, LogSeverity::Warning, text, cx);
+                tell_not_deleted(id, &source, text, repository.is_some(), cx);
             }
         } else {
             let undo = move |cx: &mut App| {
@@ -612,28 +650,54 @@ fn trash_ass(ass: &Path, known: Option<&[u8]>) -> Result<(), NotDeleted> {
     trash::delete(ass).map_err(|_| NotDeleted::Failed)
 }
 
-fn delete_ass(id: DocumentId, ass: PathBuf, hss: PathBuf, known: Option<Vec<u8>>, cx: &mut App) {
-    let file = ass.clone();
-    let deleted = cx
-        .background_executor()
-        .spawn(async move { trash_ass(&file, known.as_deref()) });
-    cx.spawn(async move |cx| {
-        let deleted = deleted.await;
-        cx.update(|cx| {
-            let why = match deleted {
-                Ok(()) => {
-                    tell_converted(&hss, None, cx);
-                    return;
-                }
-                Err(NotDeleted::Changed) => "hss-convert-ass-changed",
-                Err(NotDeleted::Failed) => "hss-convert-ass-not-deleted",
-            };
-            tell_converted(&hss, Some(&ass), cx);
-            let text = tr_args(cx, why, &[("ass", name_of(&ass))]);
-            tell(id, &ass, LogSeverity::Warning, text, cx);
+/// The `.ass` that the user wants deleted now that `hss` is written.
+struct OldAss {
+    id: DocumentId,
+    ass: PathBuf,
+    hss: PathBuf,
+    known: Option<Vec<u8>>,
+    repository: Option<PathBuf>,
+}
+
+impl OldAss {
+    fn delete(self, cx: &mut App) {
+        let (file, known) = (self.ass.clone(), self.known.clone());
+        let deleted = cx
+            .background_executor()
+            .spawn(async move { trash_ass(&file, known.as_deref()) });
+        cx.spawn(async move |cx| {
+            let deleted = deleted.await;
+            cx.update(|cx| self.tell(deleted, cx));
         })
-    })
-    .detach();
+        .detach();
+    }
+
+    fn tell(self, deleted: Result<(), NotDeleted>, cx: &mut App) {
+        let why = match deleted {
+            Ok(()) => {
+                tell_converted(&self.hss, None, cx);
+                if let Some(repository) = self.repository {
+                    let message = commit_message(&self.ass, &self.hss, cx);
+                    commit_replacement(repository, self.ass, self.hss, message, cx);
+                }
+                return;
+            }
+            Err(NotDeleted::Changed) => "hss-convert-ass-changed",
+            Err(NotDeleted::Failed) => "hss-convert-ass-not-deleted",
+        };
+        tell_converted(&self.hss, Some(&self.ass), cx);
+        let text = tr_args(cx, why, &[("ass", name_of(&self.ass))]);
+        tell_not_deleted(self.id, &self.ass, text, self.repository.is_some(), cx);
+    }
+}
+
+fn tell_not_deleted(id: DocumentId, ass: &Path, why: SharedString, commits: bool, cx: &mut App) {
+    let text = if commits {
+        format!("{why} {}", tr(cx, "hss-convert-not-committed")).into()
+    } else {
+        why
+    };
+    tell(id, ass, LogSeverity::Warning, text, cx);
 }
 
 fn tell_converted(hss: &Path, kept: Option<&Path>, cx: &mut App) {
@@ -752,6 +816,8 @@ mod tests {
             scripts: Vec::new(),
             left_paths: Vec::new(),
             delete: false,
+            commits: false,
+            repository: None,
         }
     }
 

@@ -203,6 +203,11 @@ impl SideBar<'_> {
             && !self.groups.staged.is_empty()
     }
 
+    /// Whether single files can be committed without what else is staged.
+    pub fn can_commit_files(&self) -> bool {
+        self.can_write() && self.snapshot.operation.is_none() && self.groups.conflicts.is_empty()
+    }
+
     pub fn latest_stash(&self) -> Option<&StashEntry> {
         self.snapshot.stashes.first().filter(|_| self.can_write())
     }
