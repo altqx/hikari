@@ -7,7 +7,7 @@ use hikari_ass::{ass_line_text, load_ass};
 use hikari_document::SubtitleDocument;
 use hikari_node_effects::{
     NodeEffectOptions, NodeEffectProblem, NodeEffectRun, NodeValueTrace, document_graphs,
-    graph_text, parse_graph, run_document_graph, validate_graph,
+    graph_text, node_graph_presets, parse_graph, run_document_graph, validate_graph,
 };
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::LineFields;
@@ -371,6 +371,18 @@ fn a_run_shows_how_each_texture_node_looks_and_how_large_its_drawings_are() {
     let row = &source.rgb[..source.width];
     assert!(row.is_sorted() && row[0] < row[source.width - 1]);
     assert_eq!(source.drawing_bytes, None);
+}
+
+#[test]
+fn the_texture_presets_fill_each_line_once_per_level() {
+    for (example, levels) in [("noise-fill", 4), ("striped-text", 2)] {
+        let mut presets = node_graph_presets().iter();
+        let preset = presets.find(|p| p.example == example).unwrap();
+        let ran = run(preset.graph, 1);
+        assert!(ran.problems.is_empty(), "{example}: {:?}", ran.problems);
+        assert_eq!(ran.lines.len(), levels * ran.sources.len(), "{example}");
+        assert!(lines_of(&ran).iter().all(|line| line.contains("\\clip(")));
+    }
 }
 
 #[test]
