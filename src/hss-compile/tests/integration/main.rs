@@ -4,7 +4,7 @@ use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportOptions};
 use hikari_hss::{
     CompileError, GeneratedAssLine, GeneratorContext, GeneratorFailure, GeneratorProvider,
-    GraphBlock, HssBlock, HssDiagnosticKind, HssId, IncludeError, NoopGeneratorProvider,
+    GraphBlock, HssBlock, HssDiagnosticKind, IncludeError, NoopGeneratorProvider,
 };
 use hikari_hss_compile::{
     CompileFailure, CompileJob, Compiled, ProblemKind, Target, compile_document, compile_file,
@@ -167,13 +167,10 @@ fn an_ass_holds_the_includes_fonts_and_paths_from_its_own_folder() {
     ] {
         assert!(text.contains(wanted), "{wanted:?} isn't in {text}");
     }
+    let (file, output) = (project.0.join("ep/ep.hss"), project.0.join("out/ep.ass"));
     let nothing_ran = CompileJob {
         generators: &NoopGeneratorProvider,
-        ..project.job(
-            &project.0.join("ep/ep.hss"),
-            &project.0.join("out/ep.ass"),
-            ASS,
-        )
+        ..project.job(&file, &output, ASS)
     };
     let Err(CompileFailure::Refused { problems, .. }) = compile_file(&nothing_ran) else {
         panic!("a graph that nothing ran is left out");

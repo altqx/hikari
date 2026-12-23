@@ -3,7 +3,7 @@ use hikari_document::DocumentId;
 use hikari_hss_session::{GeneratedLines, GeneratedView, SourceState};
 use std::collections::HashMap;
 
-use crate::adapters::WorkspaceHandle;
+use crate::WorkspaceHandle;
 
 /// `document` has other generated Lines, or their state changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
