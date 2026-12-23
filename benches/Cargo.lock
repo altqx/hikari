@@ -738,6 +738,7 @@ dependencies = [
  "hikari-ass",
  "hikari-document",
  "hikari-grid-core",
+ "hikari-hss",
  "hikari-line-measures",
  "hikari-seams",
  "hikari-settings",

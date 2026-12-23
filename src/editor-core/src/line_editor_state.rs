@@ -1224,7 +1224,8 @@ impl LineEditorState {
 
     /// The active line's original as syllable text, when a `.hss` karaoke block shows it.
     fn syllables_of(&self, session: &DocumentSession, line: &Line) -> Option<SyllableText> {
-        if session.line_lock(line.id) != Some(LockReason::Karaoke) || !session.takes_edits(line.id)
+        if session.line_lock(line.id) != Some(LockReason::Karaoke)
+            || session.edit_lock(line.id).is_some()
         {
             return None;
         }
@@ -1514,8 +1515,7 @@ impl LineEditorState {
 
     fn sync_active_line_fields(&mut self, session: &DocumentSession) {
         let active = session.selection().active;
-        let locked = active.filter(|&line| !session.takes_edits(line));
-        self.line_lock = locked.and_then(|line| session.line_lock(line));
+        self.line_lock = active.and_then(|line| session.edit_lock(line));
         let Some(line) = self.active_record(session) else {
             self.has_line = false;
             self.syllables = None;

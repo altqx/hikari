@@ -1,3 +1,4 @@
+use crate::karaoke::read_karaoke_text;
 use crate::model::KaraokeSyllable;
 use crate::{HssId, KaraokeBlock};
 use hikari_subtitle::DocumentTime;
@@ -65,7 +66,20 @@ impl SyllableText {
 
     /// `text`, typed in place of the syllable text of `was`, for a Line from `start` to `end`. Each syllable of `was`
     /// that is still there keeps its time; a new one shares the time of the one it was split from by text length.
+    /// The karaoke text of a whole ASS Line, as it is pasted, brings its own times.
     pub fn typed(text: &str, was: TimedKaraoke, start: DocumentTime, end: DocumentTime) -> Self {
+        let pasted = read_karaoke_text(text);
+        if !pasted.tags.is_empty() {
+            let is_line = pasted
+                .pieces
+                .iter()
+                .all(|piece| piece.duration.is_some() && piece.text.matches('|').count() <= 1);
+            if is_line {
+                return Self::of(TimedKaraoke { text, start, end });
+            }
+            let untimed: String = pasted.pieces.into_iter().map(|it| it.text).collect();
+            return Self::typed(&untimed, was, start, end);
+        }
         let mut block = block_of(was);
         let typed = read(text);
         let mut kept = kept_syllables(
@@ -610,6 +624,15 @@ mod tests {
             typed(was, "kimi|no[の|na|wa"),
             typed(was, "kimi|no\\[の|na|wa")
         );
+    }
+
+    #[test]
+    fn pasted_karaoke_tags_give_syllables() {
+        let was = "{\\k80}ki{\\k120}ra";
+        let pasted = "{\\k50}ka{\\k150}ri|り";
+        assert_eq!(typed(was, pasted), pasted);
+        let between = "ki|{\\k5}no{\\k5}na|ra";
+        assert_eq!(typed(was, between), typed(was, "ki|nona|ra"));
     }
 
     #[test]
