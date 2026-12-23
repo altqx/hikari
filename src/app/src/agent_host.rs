@@ -268,7 +268,7 @@ mod tests {
     #[gpui::test]
     fn the_agent_follows_the_window_in_use_when_no_window_has_a_document(cx: &mut TestAppContext) {
         let (host, urls) =
-            AppAgentWorkspaceHost::new(Arc::new(NoApi), Arc::new(ReviewController::new()));
+            AppAgentWorkspaceHost::new(Arc::new(NoApi), Arc::new(ReviewController::new()), None);
         let second = WindowId(1);
         cx.update(|cx| {
             install_shell_globals(cx);
