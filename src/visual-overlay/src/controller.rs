@@ -16,8 +16,8 @@ use hikari_subtitle::{Line, LineId, SubtitleFormat};
 use hikari_visual_tools::{
     AllTagsSetting, Family, Key, LastChange, LineWarning, Overlay, PointF, Pointer, PointerButton,
     PointerKind, PointerShape, Renamed, Segment, SegmentEdit, ShapePreset, ToolOption, ToolValue,
-    ValueEdit, VideoView, VisualHost as _, VisualTool as LogicVisualTool, default_all_tags,
-    family_info, keys, line_warning, make_visual_tool, rail_order,
+    ValueEdit, VideoView, VisualHost as _, VisualTool as LogicVisualTool, copy_coordinates_text,
+    default_all_tags, family_info, keys, line_warning, make_visual_tool, rail_order,
 };
 use hikari_workspace::list_files::ListFile;
 use serde_json::Value;
@@ -1300,28 +1300,29 @@ impl VisualToolsController {
         used
     }
 
-    /// Copies the current video pointer's script coordinates (`x,y`) to the clipboard.
-    pub fn copy_coords(&mut self, cx: &mut Context<Self>) -> Option<String> {
-        let vals = self.values(cx);
-        let x = vals.iter().find(|v| v.name == "x").map(|v| v.text.as_str());
-        let y = vals.iter().find(|v| v.name == "y").map(|v| v.text.as_str());
-        let formatted = if let (Some(x), Some(y)) = (x, y)
-            && !x.is_empty()
-            && !y.is_empty()
-        {
-            format!("{x},{y}")
-        } else if let Some((px, py)) = self.last_pointer {
-            let script = self
-                .host
-                .view
-                .view_to_script(PointF::new(px as f32, py as f32));
-            format!("{},{}", script.x.round() as i32, script.y.round() as i32)
-        } else {
+    /// Copies the script position of the window point `at`, else of the pointer over the picture,
+    /// else of `cursor`.
+    pub fn copy_coords(
+        &mut self,
+        at: Option<Point2D>,
+        cursor: Option<Point2D>,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        self.sync_session(cx);
+        let view = &self.host.view;
+        if !self.host.has_video || !view.has_video() {
             return None;
-        };
-        cx.write_to_clipboard(ClipboardItem::new_string(formatted.clone()));
-        self.last_copied_coords = Some(formatted.clone());
-        Some(formatted)
+        }
+        let stage = self.viewport.stage_rect;
+        let on_stage = |p: Point2D| (view.to_device(p.x - stage.x), view.to_device(p.y - stage.y));
+        let (x, y) = at
+            .map(on_stage)
+            .or(self.last_pointer)
+            .or(cursor.map(on_stage))?;
+        let copied = copy_coordinates_text(view, x, y);
+        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+        self.last_copied_coords = Some(copied.clone());
+        Some(copied)
     }
 
     pub fn active_overlay(&mut self, viewport: &VideoViewport, cx: &mut Context<Self>) -> &Overlay {

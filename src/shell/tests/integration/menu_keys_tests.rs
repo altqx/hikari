@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    AppContext as _, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     KeyBinding, KeyDownEvent, Keystroke, Modifiers, MouseButton, ParentElement, Render, Styled,
     Subscription, TestAppContext, VisualTestContext, Window, actions, div, point, px, size,
 };
@@ -500,6 +500,23 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
         clicked.lock().unwrap().take()
     };
 
+    let in_the_corner = clicked.clone();
+    vcx.update(|window, cx| {
+        let spec = ContextMenuSpec::new(point(px(580.0), px(380.0)), (0..=2).map(row).collect())
+            .on_activate(move |id, _, _, _| {
+                *in_the_corner.lock().unwrap() = Some(id.to_owned());
+                true
+            });
+        hikari_shell::show_context_menu(window, cx, spec);
+    });
+    vcx.run_until_parked();
+    vcx.simulate_click(point(px(590.0), px(390.0)), Modifiers::default());
+    assert_eq!(
+        clicked.lock().unwrap().take().as_deref(),
+        Some("ROW_2"),
+        "a menu that doesn't fit slides back into the window instead of flipping"
+    );
+
     let (top, bottom) = (6.0, 394.0);
     assert_eq!(row_at(vcx, "down", top).as_deref(), Some("ROW_0"));
     assert_eq!(row_at(vcx, "end", bottom).as_deref(), Some("ROW_40"));
@@ -526,6 +543,30 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
     );
     vcx.simulate_click(on_first_row, Modifiers::default());
     assert_eq!(clicked.lock().unwrap().take().as_deref(), Some("ROW_0"));
+
+    i18n.update(vcx, |i18n, cx| i18n.set_pseudo(Pseudo::RightToLeft, cx));
+    let button = Bounds::new(point(px(200.0), px(80.0)), size(px(30.0), px(20.0)));
+    let at_button = || ContextMenuSpec::new(button.bottom_left(), vec![row(0)]);
+    for (spec, x) in [
+        (at_button(), 240.0),
+        (at_button().below(button), 240.0),
+        (at_button().below_right(button), 190.0),
+    ] {
+        let clicked_cb = clicked.clone();
+        let spec = spec.on_activate(move |id, _, _, _| {
+            *clicked_cb.lock().unwrap() = Some(id.to_owned());
+            true
+        });
+        vcx.update(|window, cx| hikari_shell::show_context_menu(window, cx, spec));
+        vcx.run_until_parked();
+        vcx.simulate_click(point(px(x), px(110.0)), Modifiers::default());
+        assert_eq!(
+            clicked.lock().unwrap().take().as_deref(),
+            Some("ROW_0"),
+            "right-to-left menu covers x {x}"
+        );
+        vcx.simulate_keystrokes("escape");
+    }
 }
 
 #[gpui::test]
@@ -1005,6 +1046,25 @@ fn a_recorded_key_press_is_stored_by_its_key_and_runs(cx: &mut TestAppContext) {
             press(vcx, reported, false);
             assert_eq!(runs.load(Ordering::SeqCst), before + 1, "main Enter");
         }
+    }
+
+    for (keystroke, window, on_numpad, expected) in [
+        ("alt-up", HotkeyWindow::Grid, false, true),
+        ("alt-up", HotkeyWindow::Grid, true, false),
+        ("ctrl-up", HotkeyWindow::Grid, true, true),
+    ] {
+        press(vcx, keystroke, on_numpad);
+        let found = vcx.update(|_, cx| {
+            let keymap = cx.global::<KeymapHandle>().0.read(cx).keymap();
+            let keystroke = Keystroke::parse(keystroke).unwrap();
+            keymap
+                .resolve_keystroke(window, &keystroke, false, false)
+                .is_some()
+        });
+        assert_eq!(
+            found, expected,
+            "{keystroke} on the number pad: {on_numpad}"
+        );
     }
 }
 
