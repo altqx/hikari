@@ -1,7 +1,7 @@
 use crate::session::{Command, DocumentSession, SubtitleDocument};
 use hikari_subtitle::{
     AttachmentKind, SubtitleFormat, attachment_bytes, attachment_name, attachments,
-    embedding_restricted,
+    embedding_restricted, names_windows_device,
 };
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
@@ -354,27 +354,6 @@ fn windows_file_name(name: &str) -> String {
     } else {
         trimmed.to_owned()
     }
-}
-
-fn names_windows_device(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or(name).trim_end();
-    let stem = stem.to_ascii_uppercase();
-    if matches!(
-        stem.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) {
-        return true;
-    }
-    let port = stem
-        .strip_prefix("COM")
-        .or_else(|| stem.strip_prefix("LPT"));
-    port.is_some_and(|number| {
-        let mut digits = number.chars();
-        matches!(
-            (digits.next(), digits.next()),
-            (Some('0'..='9' | '¹' | '²' | '³'), None)
-        )
-    })
 }
 
 /// Resolves a safe output path inside `folder` for the attachment at `row`.

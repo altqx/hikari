@@ -855,4 +855,10 @@ fn fonts_and_graphics_are_files_beside_the_hss() {
         save.added_files,
         [added(&renamed, b"other"), added("fonts/New.ttf", b"new")]
     );
+
+    let mut found = open(&source, &includes);
+    assert!(found.add_attachment(AttachmentKind::Font, b"gone.ttf", b"gone"));
+    let save = encode(&found).unwrap();
+    assert_eq!(String::from_utf8(save.bytes).unwrap(), source);
+    assert_eq!(save.added_files, [added("fonts/gone.ttf", b"gone")]);
 }
