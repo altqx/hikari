@@ -74,6 +74,14 @@ pub(super) fn filter_text(event: &KeyDownEvent) -> Option<&str> {
     typed(event).or_else(|| (event.keystroke.key == "space").then_some(" "))
 }
 
+/// For letters that joined the filter after the window got its size and before it opened.
+fn fit_when_shown(window: &Window, cx: &mut Context<DropdownList>) {
+    let this = cx.weak_entity();
+    window.on_next_frame(move |window, cx| {
+        let _ = this.update(cx, |this, cx| this.fit(window, cx));
+    });
+}
+
 fn matching(items: &[SharedString], filter: &str) -> Vec<usize> {
     let filter = filter.to_lowercase();
     (0..items.len())
@@ -121,6 +129,9 @@ impl DropdownList {
             None => focus.clone(),
         };
         window.focus(&first, cx);
+        if !filter.is_empty() {
+            fit_when_shown(window, cx);
+        }
         let scroll = UniformListScrollHandle::new();
         scroll.scroll_to_item(row, ScrollStrategy::Top);
         Self {
@@ -139,10 +150,14 @@ impl DropdownList {
         self.matches = matching(&self.content.items, filter);
         self.row = 0;
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.fit(window, cx);
+        cx.notify();
+    }
+
+    fn fit(&self, window: &mut Window, cx: &App) {
         if let Some(own) = (self.owner.upgrade()).and_then(|owner| owner.read(cx).list_window()) {
             own.fit(height_for(self.matches.len(), true, cx), window);
         }
-        cx.notify();
     }
 
     fn pick(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {

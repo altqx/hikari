@@ -1876,11 +1876,13 @@ mod tests {
                 .update(cx, |view, cx| view.focus_control(1, window, cx));
         });
         let before = in_dialog.windows();
-        let open_list = |cx: &mut VisualTestContext| {
-            cx.simulate_keystrokes("space");
-            cx.run_until_parked();
+        let list_of = |cx: &mut VisualTestContext| {
             let list = cx.windows().into_iter().find(|w| !before.contains(w));
             VisualTestContext::from_window(list.expect("the list has its own window"), cx)
+        };
+        let open_list = |cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes("space");
+            list_of(cx)
         };
         let picked = |cx: &mut VisualTestContext| {
             cx.run_until_parked();
@@ -1909,9 +1911,19 @@ mod tests {
         list.simulate_keystrokes("enter");
         assert_eq!(picked(&mut in_dialog), items[36]);
 
+        in_dialog.simulate_input("ber 5");
+        let mut list = list_of(&mut in_dialog);
+        let fitted = list.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.bounds().size.height
+        });
+        assert!(fitted < large.size.height / 2.0, "{fitted:?} for ten items");
+        list.simulate_keystrokes("enter");
+        assert_eq!(picked(&mut in_dialog), items[49]);
+
         let mut list = open_list(&mut in_dialog);
         list.simulate_keystrokes("down escape");
-        assert_eq!(picked(&mut in_dialog), items[36]);
+        assert_eq!(picked(&mut in_dialog), items[49]);
         assert!(in_dialog.update(|_, cx| dialog.window.is_open(cx)));
     }
 }

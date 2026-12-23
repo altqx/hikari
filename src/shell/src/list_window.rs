@@ -133,9 +133,7 @@ impl ListWindow {
     pub fn fit(&self, height: Pixels, window: &mut Window) {
         if let Some(mut spec) = self.spec.get() {
             spec.size.height = spec.size.height.min(height);
-            // X11 forgets the size of a window that isn't on the screen yet.
-            window.on_next_frame(move |window, _| resize_popup_window(window, &spec));
-            window.refresh();
+            resize_popup_window(window, &spec);
         }
     }
 
