@@ -951,6 +951,7 @@ mod tests {
                 c.set_templater(Some(Rc::new(RefCell::new(OneLineTemplater))));
                 c.set_shown(true, s);
                 assert!(c.insert_template("template syl", s));
+                c.trust_document(s);
             });
         });
         let previews = |cx: &mut TestAppContext| {
