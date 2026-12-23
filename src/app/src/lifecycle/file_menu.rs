@@ -522,7 +522,7 @@ fn finish_close(kind: CloseKind, cx: &mut App) {
             CloseKind::Command(_) => run_pending_step(cx),
             CloseKind::Quit => {
                 crate::windows::begin_quit(cx);
-                super::updates_ui::quit(cx);
+                super::quit(cx);
                 return;
             }
         }

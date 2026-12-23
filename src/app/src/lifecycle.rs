@@ -15,6 +15,8 @@ pub(crate) mod automation_reset;
 mod autosave;
 mod crash_window;
 pub(crate) mod dialog_window;
+#[cfg(target_os = "linux")]
+mod end_signals;
 mod file_menu;
 mod help_dialogs;
 pub(crate) mod hss;
@@ -53,7 +55,6 @@ pub(crate) use open_video_question::ask_open_both;
 pub(crate) use resolution_question::{Answer, Sizes, ask_resolution};
 pub(crate) use saving::{save_active, tab_title};
 pub(crate) use still_saving::offer_to_save_elsewhere;
-pub(crate) use updates_ui::quit;
 #[cfg(windows)]
 pub(crate) use updates_ui::windows_process_mode;
 use updates_ui::{UpdatesUi, WhatsNewDialog, updates};
@@ -86,6 +87,10 @@ struct Exit {
     action: ExitAction,
     update_restarts: bool,
 }
+
+struct AskedToQuit;
+
+impl Global for AskedToQuit {}
 
 static EXIT: Mutex<Option<Exit>> = Mutex::new(None);
 
@@ -255,6 +260,16 @@ fn register_commands(cx: &mut App) {
     });
 }
 
+pub(crate) fn keep_unsaved_first(cx: &App) {
+    autosave::keep_unsaved_first(cx);
+}
+
+/// Quits because the user asked for it, so a downloaded update may be installed.
+pub(crate) fn quit(cx: &mut App) {
+    cx.set_global(AskedToQuit);
+    updates_ui::quit(cx);
+}
+
 /// Installs updates, help commands, the hang watchdog and crash reports, as qt-final's `runWindow` did.
 pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
     hss::install_lock_notices(cx);
@@ -278,9 +293,12 @@ pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
         UpdatesUi::install(config.version.clone(), cx);
         updates_ui::register_bar_commands(cx);
         star_prompt::install(cx);
+        #[cfg(target_os = "linux")]
+        end_signals::install(cx);
         cx.on_app_quit(|cx| {
             prepare_to_install(cx);
-            let exit = updates(cx).map(|u| Exit {
+            let asked = cx.has_global::<AskedToQuit>();
+            let exit = updates(cx).filter(|_| asked).map(|u| Exit {
                 update_restarts: u.read(cx).installer.restart_requested,
                 action: u.read(cx).install_at_exit(),
             });
