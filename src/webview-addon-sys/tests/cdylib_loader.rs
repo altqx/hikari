@@ -108,6 +108,7 @@ pub struct HikariCreateConfigV1 {
     initial_bounds: HikariRect,
     https_scheme: u8,
     _reserved: [u8; 7],
+    data_folder: HikariSlice,
 }
 
 #[repr(C)]
@@ -202,7 +203,7 @@ unsafe extern "C" fn set_scale(_h: *mut c_void, _s: f32, _e: HikariErrSink) -> u
 static NAME: &[u8] = b"wry";
 static ABI: HikariWebViewAbiV1 = HikariWebViewAbiV1 {
     magic: 0x484B_5756,
-    abi_version: 1,
+    abi_version: 2,
     struct_size: size_of::<HikariWebViewAbiV1>() as u32,
     uses_https_scheme: 0,
     _reserved: [0; 3],
@@ -252,6 +253,7 @@ pub extern "C" fn hikari_webview_abi_v1() -> *const HikariWebViewAbiV1 { &ABI }
         initial_url: "hikari-plugin://demo/index.html".to_owned(),
         initial_bounds: LogicalRect::new(0.0, 0.0, 200.0, 100.0),
         https_scheme: false,
+        data_folder: PathBuf::from("/tmp/demo-data"),
     };
     let parent = RawWindowHandle::Xcb(XcbWindowHandle::new(NonZeroU32::new(1).unwrap()));
     let mut handle = backend
