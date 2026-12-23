@@ -370,7 +370,7 @@ pub const SYNTAX_ROLE_NAMES: [&str; SYNTAX_ROLE_COUNT] = [
     "drawingY",
 ];
 
-pub const PORT_KIND_COUNT: usize = 8;
+pub const PORT_KIND_COUNT: usize = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(usize)]
@@ -383,10 +383,11 @@ pub enum PortKind {
     Point = 5,
     Bool = 6,
     Drawing = 7,
+    Texture = 8,
 }
 
 pub const PORT_KIND_NAMES: [&str; PORT_KIND_COUNT] = [
-    "units", "tags", "number", "text", "colour", "point", "bool", "drawing",
+    "units", "tags", "number", "text", "colour", "point", "bool", "drawing", "texture",
 ];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
