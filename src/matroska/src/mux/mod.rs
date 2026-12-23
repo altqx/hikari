@@ -13,6 +13,7 @@ pub mod presets;
 pub mod queue;
 pub mod recipes;
 pub mod runner;
+pub mod split;
 mod tool;
 pub mod track_fields;
 
@@ -368,13 +369,40 @@ pub struct MuxPlan {
     pub subset_fonts: bool,
     pub webm_mode: bool,
     pub stop_after_video_ends: bool,
-    pub split_args: Vec<String>,
+    /// Where the output is split, as mkvmerge's `--split` takes it: `size:4G`.
+    pub split: Option<String>,
     pub additional_options: Vec<String>,
     /// Written into the file, so a later run can tell that its inputs didn't change (Q950).
     pub input_hash: Option<String>,
 }
 
 impl MuxPlan {
+    fn split_or_option(&self) -> Option<&str> {
+        let options = &self.additional_options;
+        let at = options.iter().position(|option| option == "--split");
+        let option = at.and_then(|at| options.get(at + 1));
+        self.split.as_ref().or(option).map(String::as_str)
+    }
+
+    /// Whether the output leaves out or divides what the video has.
+    pub(crate) fn is_cut(&self) -> bool {
+        self.split_or_option().is_some()
+    }
+
+    /// Whether mkvmerge numbers the files that it makes.
+    pub(crate) fn has_numbered_parts(&self) -> bool {
+        let split = self.split_or_option();
+        split.is_some_and(|split| !split::makes_one_file(split))
+    }
+
+    /// The first file that the mux makes.
+    pub fn first_output(&self) -> PathBuf {
+        match self.has_numbered_parts() {
+            true => runner::numbered(&self.output_path, 1),
+            false => self.output_path.clone(),
+        }
+    }
+
     /// The additional options as a user types them.
     pub fn additional_options_text(&self) -> String {
         recipes::join_shell_options(&self.additional_options)

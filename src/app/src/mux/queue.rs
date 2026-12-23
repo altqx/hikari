@@ -502,7 +502,7 @@ fn take_step(step: Step, tally: &mut Tally, cx: &mut App) -> Option<(String, New
             if ready.leaves_chapters_out() {
                 tally.chapters_left_out.push(name.clone());
             }
-            if !will_write(&ready.plan.output_path, cx) {
+            if !will_write(&ready.plan.first_output(), cx) {
                 return Some((name, (*ready).into()));
             }
             let why = tr(cx, "matroska-mux-not-queued-twice");
@@ -645,7 +645,7 @@ pub(super) fn add(job: NewJob, cx: &mut App) -> oneshot::Receiver<Result<(), Mux
         let confined = confined_to.map(|folder| Confined::new(&plan, folder));
         kept.map(|()| NewMuxJob {
             label,
-            place: output_place(&plan.output_path),
+            place: output_place(&plan.first_output()),
             plan,
             may_replace,
             replaces_only_muxed,
@@ -737,13 +737,12 @@ fn start(id: u64, cx: &mut App) {
             confined.check()?;
         }
         let tools = find_tools(tools_folder.as_deref())?;
+        let output = plan.first_output();
         if replaces_only_muxed
-            && plan.output_path.is_file()
-            && read_input_hashes(&tools, &plan.output_path, Some(&cancel))?.is_empty()
+            && output.is_file()
+            && read_input_hashes(&tools, &output, Some(&cancel))?.is_empty()
         {
-            return Err(MuxError::OutputExists {
-                file: plan.output_path,
-            });
+            return Err(MuxError::OutputExists { file: output });
         }
         plan.input_hash = Some(input_hash(&plan, &cancel)?);
         let place = folder.join("check");

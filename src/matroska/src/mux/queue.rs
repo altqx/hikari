@@ -253,7 +253,7 @@ impl MuxQueue {
             .collect();
         for job in &mut jobs {
             if job.place.as_os_str().is_empty() {
-                job.place = output_place(&job.plan.output_path);
+                job.place = output_place(&job.plan.first_output());
             }
         }
         let used = jobs.iter().map(|job| job.id).max().unwrap_or_default();

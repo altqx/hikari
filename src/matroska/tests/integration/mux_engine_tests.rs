@@ -12,11 +12,9 @@ use hikari_matroska::mux::presets::preset_from_plan;
 use hikari_matroska::mux::recipes::{
     AddedSubtitle, MuxInputs, MuxPreset, build_mkvmerge_options, build_plan_from_preset,
 };
-#[cfg(windows)]
-use hikari_matroska::mux::runner::run_mkvmerge;
 use hikari_matroska::mux::runner::{
     AttachmentEdit, GuiMessage, InPlaceTrackEdit, build_attachment_propedit_args,
-    build_header_propedit_args, edit_attachments_in_place, parse_gui_line,
+    build_header_propedit_args, edit_attachments_in_place, parse_gui_line, run_mkvmerge,
 };
 use hikari_matroska::mux::{
     ChapterSourceChoice, ENABLED_FLAG_MIN_VERSION, LEGACY_FONT_TYPES_MIN_VERSION,
@@ -684,4 +682,54 @@ fn an_output_that_is_an_input_in_another_case_is_refused() {
     let refused = run_mkvmerge(&tools, &plan, true, None, |_| {}, |_| Ok(Vec::new())).unwrap_err();
     assert_eq!(refused, MuxError::OutputReplacesInput);
     assert_eq!(fs::read(&source).unwrap(), b"SOURCE");
+}
+
+#[test]
+fn a_split_output_gets_every_part_or_none() {
+    let Ok(tools) = find_mkvtoolnix(None, None) else {
+        return;
+    };
+    let tmp = TempDir::new("split");
+    let video = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/playback/h264-open-gop.mkv");
+    let source = read_source(&tools, &video, None).unwrap();
+    let output = tmp.path.join("ep [{crc32}].mkv");
+    let inputs = MuxInputs {
+        source_file: &video,
+        source: &source,
+        subtitles: &[],
+        hss_chapters: None,
+        tokens: &tokens(),
+    };
+    let mut plan = build_plan_from_preset(&MuxPreset::default(), inputs, output).unwrap();
+    let mut names_of = |split: &str, name: &str| {
+        plan.split = Some(split.to_owned());
+        plan.output_path = tmp.path.join(split.split(':').next().unwrap()).join(name);
+        let folder = plan.output_path.parent().unwrap();
+        fs::create_dir_all(folder).unwrap();
+        let made = run_mkvmerge(&tools, &plan, false, None, |_| {}, |_| Ok(Vec::new())).unwrap();
+        assert_ne!(made.state(), MuxJobState::Failed, "{made:?}");
+        assert!(made.final_output.is_file());
+        let names = fs::read_dir(folder).unwrap().flatten();
+        let mut names: Vec<_> = names
+            .map(|entry| entry.file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        let again = run_mkvmerge(&tools, &plan, false, None, |_| {}, |_| Ok(Vec::new()));
+        let is_refused = matches!(again, Err(MuxError::OutputExists { .. }));
+        (names, plan.first_output(), is_refused)
+    };
+    let (names, first, is_refused) = names_of("frames:20", "ep.mkv");
+    assert_eq!(names, ["ep-001.mkv", "ep-002.mkv"]);
+    assert!(first.ends_with("ep-001.mkv") && is_refused);
+    let one_part = "parts:00:00:00-00:00:00.5,+00:00:01-00:00:02";
+    let (names, first, is_refused) = names_of(one_part, "ep.mkv");
+    assert_eq!(names, ["ep.mkv"]);
+    assert!(first.ends_with("ep.mkv") && is_refused);
+    let (names, ..) = names_of("timestamps:00:00:01", "ep [{crc32}].mkv");
+    let parts = names.iter().map(|name| name.rsplit_once("]-").unwrap());
+    let (sums, mut numbers): (Vec<_>, Vec<_>) = parts.unzip();
+    numbers.sort_unstable();
+    assert_eq!(numbers, ["001.mkv", "002.mkv"]);
+    assert_ne!(sums[0], sums[1]);
 }

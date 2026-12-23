@@ -409,9 +409,9 @@ fn show_plan(file: &Path, ready: &Ready, tools: &MkvToolNixTools, cx: &App) -> E
         "{}",
         format_command_line(&tools.mkvmerge.to_string_lossy(), &options)
     );
-    let output = &ready.plan.output_path;
+    let output = ready.plan.first_output();
     if !ready.may_replace && output.symlink_metadata().is_ok() {
-        return already_exists(file, output, cx);
+        return already_exists(file, &output, cx);
     }
     match fonts_differ {
         true => Ended::WithWarnings,

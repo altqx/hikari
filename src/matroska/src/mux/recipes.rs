@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::mux::error::refuse_redirected_messages;
+use crate::mux::split::split_parts;
 use crate::mux::{
     ChapterSourceChoice, ENABLED_FLAG_MIN_VERSION, LEGACY_FONT_TYPES_MIN_VERSION,
     MkvToolNixVersion, MuxError, MuxPlan, MuxSource, MuxTrackPlan, OutputTokens,
@@ -264,7 +265,12 @@ pub fn build_mkvmerge_options(
         needs(LEGACY_FONT_TYPES_MIN_VERSION)?;
         options.push_alone("--enable-legacy-font-mime-types");
     }
-    options.0.extend(plan.split_args.iter().cloned());
+    if let Some(split) = &plan.split {
+        split_parts(split).ok_or_else(|| MuxError::BadSplit {
+            split: split.clone(),
+        })?;
+        options.push("--split", split.clone());
+    }
     if let Some(tags) = &plan.global_tags_file {
         options.push_file("--global-tags", tags);
     }

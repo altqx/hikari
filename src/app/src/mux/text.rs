@@ -111,7 +111,9 @@ pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {
             "matroska-mux-error-unknown-name-part",
             &[("part", format!("{{{part}}}"))],
         ),
-        MuxError::SplittingUnsupported => tr(cx, "matroska-mux-error-no-splitting"),
+        MuxError::BadSplit { split } => {
+            with("matroska-mux-error-bad-split", &[("split", split.clone())])
+        }
         MuxError::MessagesRedirected => tr(cx, "matroska-mux-error-messages-redirected"),
         MuxError::UnknownTrackProperty { name } => with(
             "matroska-mux-error-unknown-track-property",
@@ -248,7 +250,6 @@ pub(super) fn left_out(preset: LeftOut, picks: &PicksLeftOut, cx: &App) -> Vec<S
             picks.output || picks.files,
             "matroska-mux-picks-files-left-out",
         ),
-        (picks.split, "matroska-mux-picks-split-left-out"),
     ];
     let mut notes: Vec<SharedString> = left_out
         .into_iter()

@@ -52,7 +52,7 @@ MKVToolNix's Multiplexer model, with every option (Q921, Q947):
   - Subtitles: character set;
   - Miscellaneous: cues and **Additional options** for this track.
 - **Tabs** under the tree and panel: **Output**, **Attachments** and **Chapters**.
-  - **Output:** destination, title, global tags file, segment info and segment UID, splitting (size, duration, timestamps, parts, frames, chapters), linking (previous and next UID), WebM mode, stop after the video ends, and **Additional mkvmerge options**, which the recipe keeps (Q947).
+  - **Output:** destination, title, global tags file, segment info and segment UID, splitting (size, duration, timestamps, parts, frames, chapters), linking (previous and next UID), WebM mode, stop after the video ends, and **Additional mkvmerge options**, which the recipe keeps (Q947). mkvmerge numbers the parts of a split output (`ep04-001.mkv`), the checks before and after the mux look at every part, and a template doesn't keep the split.
   - **Attachments:** "From the inputs" and "Added", each row with a tick, name, MIME type, description and size. **Add attachment…** takes any file but a `.hss`, which it refuses: "A .hss can't go in the MKV. Add it as subtitles to mux its compiled ASS." Fonts the [font check](#fonts) adds show the `tag-font` glyph and "for subtitles".
   - **Chapters:** the [chapter editor](#the-chapter-editor).
 - **Edit this file in place** is in the ⋯ menu ([Edit in place](#edit-in-place)).
