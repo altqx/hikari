@@ -298,6 +298,7 @@ fn maximize_after_resize(window: &Window, cx: &mut App) {
 
 struct OpenShellWindow {
     id: WindowId,
+    shell: Option<hikari_settings::WindowId>,
     handle: AnyWindowHandle,
     place: WindowPlace,
     placing: Option<WindowPlace>,
@@ -393,6 +394,10 @@ pub(crate) fn begin_quit(cx: &mut App) {
     cx.set_quit_mode(QuitMode::Explicit);
 }
 
+pub(crate) fn is_quitting(cx: &mut App) -> bool {
+    with_windows(cx, |windows| windows.quitting) == Some(true)
+}
+
 fn close_window(window: Option<&mut Window>, cx: &mut App) {
     let shell = |id: WindowId, cx: &App| {
         cx.try_global::<ShellWindows>()
@@ -438,8 +443,7 @@ pub(crate) fn handles(cx: &App) -> Vec<(hikari_settings::WindowId, AnyWindowHand
     cx.try_global::<ShellWindows>()
         .map_or_else(Vec::new, |windows| {
             let open = windows.open.iter();
-            open.filter_map(|w| Some((shell_window_of(w.id, cx)?, w.handle)))
-                .collect()
+            open.filter_map(|w| Some((w.shell?, w.handle))).collect()
         })
 }
 
@@ -484,9 +488,11 @@ pub(crate) fn title_of(window: &Window, cx: &App) -> String {
 fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
     let handle = window.window_handle();
+    let number = shell_window_of(id, cx);
     with_windows(cx, |windows| {
         windows.open.push(OpenShellWindow {
             id,
+            shell: number,
             handle,
             place,
             placing: None,
@@ -618,6 +624,11 @@ pub(crate) fn places(cx: &App) -> Vec<WindowPlace> {
         .unwrap_or_default()
 }
 
+/// The open shell windows, in the order of [`places`].
+pub(crate) fn shells(cx: &App) -> Vec<hikari_settings::WindowId> {
+    handles(cx).into_iter().map(|(shell, _)| shell).collect()
+}
+
 /// Qt's `placeShellWindow` for shell window `k` (0 = the first), if it is open.
 pub(crate) fn place_window(k: usize, place: WindowPlace, cx: &mut App) {
     let handle = cx
@@ -644,7 +655,7 @@ fn names_only_files(request: &ForwardedRequest) -> bool {
 /// Routes launches forwarded by a second process: `-n` with files opens them in a new window,
 /// everything else goes to the window used last, which comes to the front.
 pub(crate) fn take_forwarded(requests: Vec<ForwardedRequest>, cx: &mut App) {
-    let quitting = with_windows(cx, |windows| windows.quitting) == Some(true);
+    let quitting = is_quitting(cx);
     let mut into_new = false;
     let mut into_active = false;
     for request in requests {
@@ -731,10 +742,11 @@ pub(crate) mod tests {
         let handle: AnyWindowHandle = cx.add_window(|_, _| Empty).into();
         cx.update(|cx| {
             install(cx);
-            let _ = handle.update(cx, |_, window, cx| register_shell_window(window, cx));
+            let shell = handle.update(cx, |_, window, cx| register_shell_window(window, cx));
             with_windows(cx, |windows| {
                 windows.open.push(OpenShellWindow {
                     id: handle.window_id(),
+                    shell: shell.ok(),
                     handle,
                     place: WindowPlace::default(),
                     placing: None,

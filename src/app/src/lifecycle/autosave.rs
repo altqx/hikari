@@ -388,7 +388,7 @@ fn now_ms() -> i64 {
 
 /// Qt's `openRecovered`: the copy opens as a new unsaved tab named `title`, its uncommitted
 /// edit restored.
-fn open_recovered(content: &RecoveryContent, title: String, cx: &mut App) -> bool {
+fn open_recovered(kind: Kind, content: &RecoveryContent, title: String, cx: &mut App) -> bool {
     let Some(loaded) = super::hss::load_recovered(content) else {
         return false;
     };
@@ -408,6 +408,9 @@ fn open_recovered(content: &RecoveryContent, title: String, cx: &mut App) -> boo
     let id = ws.update(cx, |ws, cx| {
         let id = ws.create_unsaved(document, cx);
         ws.set_title(id, title, cx);
+        if kind == Kind::Save {
+            ws.set_known_bytes(id, content.bytes.clone());
+        }
         id
     });
     if let Some(entity) = ws.read(cx).session_entity(id) {
@@ -586,7 +589,7 @@ fn open_legacy(file: &Path, cx: &mut App) -> bool {
         files: Vec::new(),
     };
     let title = tr_args(cx, "session-recovered", &[("arg1", name)]).to_string();
-    open_recovered(&content, title, cx)
+    open_recovered(Kind::Legacy, &content, title, cx)
 }
 
 fn days_from_civil(y: i32, m: u8, d: u8) -> i64 {
@@ -856,6 +859,7 @@ impl AutosavesWindow {
         self.deleting = false;
         self.older_open = false;
         self.reload(cx);
+        crate::banners::changed(cx);
     }
 
     fn remove(&mut self, row: &Row, cx: &mut Context<Self>) {
@@ -867,6 +871,7 @@ impl AutosavesWindow {
             }
         }
         self.reload(cx);
+        crate::banners::changed(cx);
     }
 
     fn open_copy(&mut self, row: &Row, cx: &mut Context<Self>) {
@@ -891,7 +896,7 @@ impl AutosavesWindow {
                 return;
             };
             let title = tr_args(cx, format, &[("arg1", content.title.clone())]).to_string();
-            open_recovered(&content, title, cx)
+            open_recovered(row.kind, &content, title, cx)
         };
         if opened {
             accept(DIALOG, cx);

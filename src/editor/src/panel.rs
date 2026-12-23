@@ -27,10 +27,10 @@ use hikari_shell::{
     InlineAiHandle, KeymapChanged, KeymapHandle, LineSelection, LineSpan, LineText, LocaleChanged,
     MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
     PanelRegistrationStore, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
-    ShellPreferences, TextMenuAction, TextMenuCapabilities, WindowDocumentChanged, WindowGrammar,
-    WindowSpelling, WorkspaceHandle, active_theme, build_text_menu_rows, clipboard_has_text,
-    colour_to_rgba, menu_is_open, shared_session, shell_window_of, show_context_menu,
-    window_spell_checker,
+    ShellPreferences, TextMenuAction, TextMenuCapabilities, TypingStep, WindowDocumentChanged,
+    WindowGrammar, WindowSpelling, WorkspaceHandle, active_theme, build_text_menu_rows,
+    clipboard_has_text, colour_to_rgba, menu_is_open, register_typing_history, shared_session,
+    shell_window_of, show_context_menu, window_spell_checker,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
@@ -545,8 +545,37 @@ impl EditorPanel {
             });
             panel._subscriptions.push(sub_keymap);
         }
+        let this = cx.weak_entity();
+        register_typing_history(
+            move |session, step, window, cx| {
+                let step = |panel: &mut Self, cx: &mut Context<Self>| {
+                    panel.active_session.as_ref() == Some(session)
+                        && panel.step_typing(step, window, cx)
+                };
+                this.update(cx, step).ok()
+            },
+            cx,
+        );
 
         panel
+    }
+
+    fn step_typing(
+        &mut self,
+        step: TypingStep,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match step {
+            TypingStep::Undo => {
+                let has_draft = self
+                    .active_session
+                    .as_ref()
+                    .is_some_and(|s| s.read(cx).draft_line().is_some());
+                has_draft && !self.draft_undo.is_empty() && self.undo_in_editor(window, cx)
+            }
+            TypingStep::Redo => !self.draft_redo.is_empty() && self.redo_in_editor(window, cx),
+        }
     }
 
     pub fn state(&self) -> &LineEditorState {

@@ -15,7 +15,6 @@ pub mod protocol_channel;
 pub mod reveal;
 pub mod sandbox;
 pub mod screen_sampler;
-pub mod single_instance;
 pub mod single_instance_host;
 pub mod user_alone;
 pub mod win_update;
@@ -50,16 +49,12 @@ pub use sandbox::{
     SandboxOutput, own_profile_names, profile_name, system_coverage,
 };
 pub use screen_sampler::{NativeScreenSampler, PortalPickOutcome};
-pub use single_instance::{
-    AcquireOutcome, InstanceEndpoint, SingleInstancePayload, SingleInstanceServer, WakeFn,
-    acquire_if_free, acquire_or_forward, session_scope_key,
-};
 pub use single_instance_host::{
-    DecodeStatus, HANDOFF_ACK, HANDOFF_COMMIT, HANDOFF_MAGIC, HANDOFF_TAKEN, RawClientStream,
-    RawServerListener, RawServerStream, RequestCallback, SingleInstance, SingleInstanceLocation,
-    SingleInstanceRequest, SingleInstanceRole, SingleInstanceTimings, WindowRequest,
-    connect_raw_client, decode_request, encode_commit, encode_options_request, encode_request,
-    is_app_link, launch_files, save_handed_on, save_handed_on_at, take_handed_on,
+    DecodeStatus, HANDOFF_ACK, HANDOFF_COMMIT, HANDOFF_MAGIC, HANDOFF_TAKEN, HandedOn, KeptFiles,
+    RawClientStream, RawServerListener, RawServerStream, RequestCallback, SingleInstance,
+    SingleInstanceLocation, SingleInstanceRequest, SingleInstanceRole, SingleInstanceTimings,
+    WindowRequest, connect_raw_client, decode_request, encode_commit, encode_options_request,
+    encode_request, is_app_link, launch_files, save_handed_on, save_handed_on_at, take_handed_on,
 };
 pub use user_alone::{IntegrityLabel, is_for_user_alone, keep_for_user_alone, set_integrity_label};
 pub use win_update::{

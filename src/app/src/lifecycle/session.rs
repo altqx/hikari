@@ -19,7 +19,7 @@ use hikari_shell::{
     CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
     LastDirMemory, OpenFileRequest, SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel,
     WorkspaceHandle, audio_filters, keyframes_filters, post_notice, session_load_filters,
-    session_save_filters, subtitles_filters, timecodes_filters, video_filters,
+    session_save_filters, subtitles_filters, timecodes_filters, video_filters, window_project,
 };
 use hikari_video::sources::{is_dummy_video, parse_dummy_video};
 use hikari_workspace::{decode_session_bytes, parse_session};
@@ -423,6 +423,16 @@ fn with_place(record: &Value, place: &WindowPlace) -> Value {
     Value::Object(fields)
 }
 
+fn with_project(mut record: Value, root: Option<PathBuf>) -> Value {
+    if let Some(fields) = record.as_object_mut() {
+        match root {
+            Some(root) => fields.insert("project".into(), root.to_string_lossy().into()),
+            None => fields.remove("project"),
+        };
+    }
+    record
+}
+
 fn place_of(record: &Value) -> WindowPlace {
     let int = |key: &str| {
         record
@@ -450,10 +460,15 @@ fn window_records(cx: &App) -> Vec<Value> {
     if places.is_empty() {
         return carried;
     }
+    let shells = windows::shells(cx);
     places
         .iter()
         .enumerate()
-        .map(|(k, place)| with_place(carried.get(k).unwrap_or(&Value::Null), place))
+        .map(|(k, place)| {
+            let record = with_place(carried.get(k).unwrap_or(&Value::Null), place);
+            let project = shells.get(k).and_then(|&shell| window_project(shell, cx));
+            with_project(record, project.map(|p| p.root))
+        })
         .collect()
 }
 
@@ -501,6 +516,12 @@ fn keep_arrangement(session: &mut SessionJson, restored: &[Value]) {
     session
         .windows
         .extend(restored.iter().take(used).skip(open).cloned());
+}
+
+/// Whether the window `tab` was saved in isn't open, so that the tab shows in another one for now.
+fn waits_for_its_window(tab: &TabJson, open_windows: usize) -> bool {
+    tab.window
+        .is_some_and(|window| window >= open_windows.max(1) as u64)
 }
 
 fn forget_arrangement(tab: &mut TabJson) {
@@ -556,8 +577,8 @@ fn select_row(document: DocumentId, row: i64, cx: &mut App) {
     });
 }
 
-/// The open tabs, each starting from the record it was loaded with, so the fields this build doesn't
-/// apply yet (the layout and the window) are written back as they were.
+/// The open tabs, each starting from the record it was loaded with, so its layout, which this
+/// build doesn't apply yet, is written back as it was.
 fn current_session(cx: &mut App) -> SessionJson {
     let windows = window_records(cx);
     let (program, carried, restored, unresolved) = cx
@@ -581,19 +602,40 @@ fn current_session(cx: &mut App) -> SessionJson {
         return session;
     };
     let active = ws.last_document_in(ws.active_window());
-    session.tabs = ws
-        .open_documents()
-        .iter()
-        .map(|&id| {
-            let missing = unresolved
-                .iter()
-                .find(|u| u.document == id && u.kind == "subtitles");
-            let path = ws
-                .destination(id)
-                .map(Path::to_path_buf)
-                .or_else(|| missing.map(|u| PathBuf::from(&u.path)))
-                .unwrap_or_default();
-            let mut tab = carried.get(&path).cloned().unwrap_or_default();
+    let shells = windows::shells(cx);
+    let missing_subtitles = |id: DocumentId| {
+        unresolved
+            .iter()
+            .find(|u| u.document == id && u.kind == "subtitles")
+    };
+    let path_of = |id: DocumentId| {
+        ws.destination(id)
+            .map(Path::to_path_buf)
+            .or_else(|| missing_subtitles(id).map(|u| PathBuf::from(&u.path)))
+            .unwrap_or_default()
+    };
+    let record = |id: DocumentId| carried.get(&path_of(id)).cloned().unwrap_or_default();
+    let documents: Vec<DocumentId> = if shells.len() > 1 {
+        let in_windows = shells.iter().flat_map(|&shell| ws.documents_in(shell));
+        in_windows.collect()
+    } else {
+        ws.open_documents().to_vec()
+    };
+    session.tabs = documents
+        .into_iter()
+        .map(|id| {
+            let missing = missing_subtitles(id);
+            let path = path_of(id);
+            let mut tab = record(id);
+            let shell = ws.window_of(id);
+            let shown = shell.and_then(|shell| ws.last_document_in(shell));
+            if !waits_for_its_window(&tab, shells.len()) {
+                let k = shells.iter().position(|&open| Some(open) == shell);
+                tab.window = k.filter(|&k| k > 0).map(|k| k as u64);
+                if shown.is_some_and(|shown| !waits_for_its_window(&record(shown), shells.len())) {
+                    tab.current = shown == Some(id);
+                }
+            }
             save_media(id, &mut tab, &unresolved, cx);
             tab.active = Some(id) == active;
             tab.active_line = match missing {
@@ -650,6 +692,7 @@ fn end_offer_off_home(has_documents: bool, cx: &mut App) {
     let state = cx.global_mut::<SessionState>();
     if state.offer.is_some_and(|o| !o.keep_with_documents) {
         state.offer = None;
+        crate::banners::changed(cx);
     }
 }
 
@@ -668,6 +711,7 @@ fn load(session: SessionJson, cx: &mut App) -> Value {
                 keep_with_documents: true,
                 ..o
             });
+        crate::banners::changed(cx);
     }
     super::file_menu::review_then_load_session(cx);
     json!({ "tabs": tabs })
@@ -681,6 +725,29 @@ pub(super) fn apply_pending(cx: &mut App) {
     let Some(session) = cx.global_mut::<SessionState>().pending.take() else {
         return;
     };
+    let open_windows = windows::shells(cx).len().max(1);
+    let opening: Vec<_> = session
+        .windows
+        .iter()
+        .skip(open_windows)
+        .map(|record| windows::open_placed(place_of(record), cx))
+        .collect();
+    if opening.is_empty() {
+        replace_tabs(session, open_windows, cx);
+        return;
+    }
+    cx.spawn(async move |cx| {
+        for window in opening {
+            window.await.ok();
+        }
+        cx.update(|cx| replace_tabs(session, open_windows, cx));
+    })
+    .detach();
+}
+
+/// Closes every tab and opens the session's, each in its own window if that is open. The first
+/// `to_place` windows were open before and move to their saved places.
+fn replace_tabs(session: SessionJson, to_place: usize, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
@@ -690,20 +757,32 @@ pub(super) fn apply_pending(cx: &mut App) {
             ws.close_tab(tab, cx);
         }
     });
+    let mut shells = windows::shells(cx);
+    let surplus = shells.split_off(session.windows.len().max(1).min(shells.len()));
+    for &shell in &surplus {
+        crate::projects::forget_window(shell, cx);
+    }
+    cx.defer(move |cx| {
+        for shell in surplus {
+            windows::remove(shell, cx);
+        }
+    });
     let state = cx.global_mut::<SessionState>();
     state.unresolved.clear();
     state.carried.values_mut().for_each(forget_arrangement);
-    let open_windows = windows::places(cx).len().max(1);
-    let opening: Vec<_> = session
-        .windows
-        .iter()
-        .skip(open_windows)
-        .map(|record| windows::open_placed(place_of(record), cx))
-        .collect();
-    let first_place = session.windows.first().map(place_of);
-    cx.global_mut::<SessionState>().windows = session.windows;
-    let (mut active, mut last) = (None, None);
-    for tab in session.tabs {
+    state.windows.clone_from(&session.windows);
+    let (mut active, mut current, mut last) = (None, Vec::new(), None);
+    for mut tab in session.tabs {
+        if tab
+            .window
+            .is_some_and(|k| k >= session.windows.len() as u64)
+        {
+            forget_arrangement(&mut tab);
+        }
+        let own_window = shells.get(tab.window.unwrap_or(0) as usize);
+        if let Some(&shell) = own_window.or(shells.first()) {
+            ws.update(cx, |ws, cx| ws.activate_window(shell, cx));
+        }
         let path = PathBuf::from(&tab.subtitles);
         let opened = (!tab.subtitles.is_empty() && path.is_file())
             .then(|| open_staged(&path, None, cx))
@@ -722,6 +801,9 @@ pub(super) fn apply_pending(cx: &mut App) {
             }
         };
         restore_media(id, &tab, cx);
+        if tab.current && own_window.is_some() {
+            current.push(id);
+        }
         if tab.active {
             active = Some(id);
         }
@@ -730,29 +812,40 @@ pub(super) fn apply_pending(cx: &mut App) {
             cx.global_mut::<SessionState>().carried.insert(path, tab);
         }
     }
-    match active.or(last) {
-        Some(id) => {
-            ws.update(cx, |ws, cx| ws.set_active(id, cx));
-        }
-        None => {
-            ws.update(cx, |ws, cx| ws.create_new(cx));
-        }
+    for (k, &shell) in shells.iter().enumerate() {
+        let project = session.windows.get(k).and_then(|w| w["project"].as_str());
+        crate::projects::restore_project(shell, project.unwrap_or_default(), cx);
     }
-    if let Some(place) = first_place {
-        windows::place_window(0, place, cx);
-    }
-    unresolved_changed(cx);
-    if opening.is_empty() {
-        save_last_session(false, cx);
-        return;
-    }
-    cx.spawn(async move |cx| {
-        for window in opening {
-            window.await.ok();
+    ws.update(cx, |ws, cx| {
+        for id in current {
+            if let Some(shell) = ws.window_of(id) {
+                ws.set_active_in(shell, id, cx);
+            }
         }
-        cx.update(|cx| save_last_session(false, cx));
-    })
-    .detach();
+        match active.or(last) {
+            Some(id) => {
+                ws.set_active(id, cx);
+            }
+            None => {
+                if let Some(&first) = shells.first() {
+                    ws.activate_window(first, cx);
+                }
+                ws.create_new(cx);
+            }
+        }
+    });
+    for (k, record) in session.windows.iter().enumerate().take(to_place) {
+        windows::place_window(k, place_of(record), cx);
+    }
+    crate::banners::changed(cx);
+    if shells.len() > 1
+        && let Some(front) = windows::handle_of(ws.read(cx).active_window(), cx)
+    {
+        cx.defer(move |cx| {
+            let _ = front.update(cx, |_, window, _| window.activate_window());
+        });
+    }
+    save_last_session(false, cx);
 }
 
 fn media_exists(kind: &str, path: &str) -> bool {
@@ -818,10 +911,6 @@ fn open_staged(path: &Path, replaces: Option<ReloadTarget>, cx: &mut App) -> Opt
         ws.set_destination(id, Some(path.to_path_buf()), cx)
     });
     Some(id)
-}
-
-fn unresolved_changed(cx: &mut App) {
-    let _ = CommandRegistry::dispatch_global("app.inline_bars.changed", &Value::Null, None, cx);
 }
 
 fn restore_notice(text: SharedString, cx: &mut App) {
@@ -923,7 +1012,7 @@ fn retry_restore(row: usize, cx: &mut App) -> bool {
     }
     cx.global_mut::<SessionState>().unresolved.remove(row);
     save_last_session(false, cx);
-    unresolved_changed(cx);
+    crate::banners::changed(cx);
     true
 }
 
@@ -1440,6 +1529,7 @@ fn register(cx: &mut App) {
         reg.register_handler("app.startup_offer.dismiss", |_, _, cx| {
             if cx.has_global::<SessionState>() {
                 cx.global_mut::<SessionState>().offer = None;
+                crate::banners::changed(cx);
             }
             Ok(Value::Null)
         });
@@ -1474,6 +1564,7 @@ fn register(cx: &mut App) {
                 .is_some_and(|s| row < s.unresolved.len())
             {
                 cx.global_mut::<SessionState>().unresolved.remove(row);
+                crate::banners::changed(cx);
                 save_last_session(false, cx);
             }
             Ok(Value::Null)
@@ -1544,9 +1635,10 @@ pub(crate) fn install(
                 let before = unresolved.len();
                 unresolved.retain(|u| open.contains(&u.document));
                 if unresolved.len() != before {
-                    unresolved_changed(cx);
+                    crate::banners::changed(cx);
                 }
-                end_offer_off_home(!ws.read(cx).tabs().is_empty(), cx);
+                let first_window_has_tabs = ws.read(cx).tabs_in(WindowId(0)).next().is_some();
+                end_offer_off_home(first_window_has_tabs, cx);
                 save_last_session(false, cx);
             })
             .detach();
@@ -1618,7 +1710,7 @@ mod tests {
     use super::*;
     use crate::tab_media::tab_media_paths;
     use gpui::{AppContext as _, TestAppContext};
-    use hikari_shell::WorkspaceEntity;
+    use hikari_shell::{ProjectsEntity, ProjectsHandle, WorkspaceEntity};
 
     fn ids_only(id: &'static str, args: &[String]) -> String {
         format!("{id} {}", args.join(" "))
@@ -1722,6 +1814,95 @@ mod tests {
             ]
         );
         assert_eq!(Value::from(saved.windows), windows);
+        std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    #[gpui::test]
+    fn each_tab_comes_back_in_its_own_window(cx: &mut TestAppContext) {
+        let folder = user_folder("tabs-in-windows");
+        let paths = ["a.ass", "b.ass", "c.ass", "d.ass"].map(|name| folder.join(name));
+        for path in &paths {
+            std::fs::write(path, "[Script Info]\nTitle: Tab\n").expect("subtitles");
+        }
+        let project = folder.join("project");
+        std::fs::create_dir(&project).expect("project");
+        let project = std::fs::canonicalize(project).expect("project");
+        let gone = folder.join("gone");
+        let windows = json!([{ "x": 1, "project": gone }, { "x": 2, "project": project }]);
+        let stored = json!({ "version": 1, "windows": windows, "tabs": [
+            { "subtitles": &paths[0], "current": true },
+            { "subtitles": &paths[1] },
+            { "subtitles": &paths[2], "window": 1, "active": true, "current": true },
+            { "subtitles": &paths[3], "window": 1 },
+        ]});
+        let file = folder.join(LAST_SESSION);
+        std::fs::write(&file, stored.to_string()).expect("session");
+        let workspace = cx.update(|cx| {
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            cx.set_global(CommandRegistry::with_builtin_actions());
+            workspace
+        });
+        for _ in 0..2 {
+            crate::windows::tests::shell_window(cx);
+        }
+        cx.update(|cx| {
+            let projects = cx.new(|_| ProjectsEntity::new());
+            cx.set_global(ProjectsHandle(projects));
+            crate::projects::install(None, None, cx);
+            install(Some(&folder), "test", false, cx);
+            load_last_session(cx).expect("load");
+        });
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            let ws = workspace.read(cx);
+            let [first, second] = windows::shells(cx)[..] else {
+                panic!("two windows")
+            };
+            let names = |shell| -> Vec<_> {
+                ws.documents_in(shell)
+                    .filter_map(|id| ws.destination(id).map(Path::to_path_buf))
+                    .collect()
+            };
+            assert_eq!(names(first), paths[..2]);
+            assert_eq!(names(second), paths[2..]);
+            let shown = |shell| ws.active_in(shell).and_then(|id| ws.destination(id));
+            assert_eq!(shown(first), Some(paths[0].as_path()));
+            assert_eq!(shown(second), Some(paths[2].as_path()));
+            assert_eq!(ws.active_window(), second);
+
+            let [_, b] = ws.documents_in(first).collect::<Vec<_>>()[..] else {
+                panic!("two tabs")
+            };
+            workspace.update(cx, |ws, cx| ws.move_document(b, second, cx));
+            save_last_session(false, cx);
+            let saved = read_session_at(&file, cx).expect("saved session");
+            let projects: Vec<_> = saved.windows.iter().map(|w| w.get("project")).collect();
+            assert_eq!(projects, [None, Some(&json!(project))]);
+            let tabs: Vec<_> = saved
+                .tabs
+                .iter()
+                .map(|t| (Path::new(&t.subtitles), t.window, t.active, t.current))
+                .collect();
+            let [a, b, c, d] = paths.each_ref().map(PathBuf::as_path);
+            assert_eq!(
+                tabs,
+                [
+                    (a, None, false, true),
+                    (c, Some(1), false, false),
+                    (d, Some(1), false, false),
+                    (b, Some(1), true, true),
+                ]
+            );
+        });
+        for shell in cx.update(|cx| windows::shells(cx)) {
+            cx.update(|cx| windows::remove(shell, cx));
+            cx.run_until_parked();
+        }
+        cx.update(|cx| save_last_session(true, cx));
+        let closed = cx.update(|cx| read_session_at(&file, cx)).expect("saved");
+        assert_eq!(closed.windows[0]["project"], json!(project));
         std::fs::remove_dir_all(&folder).expect("clean up");
     }
 

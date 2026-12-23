@@ -98,10 +98,10 @@ use hikari_i18n::FluentArgs;
 use hikari_libass::LibassRendererFactory;
 use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
-    APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashError, CrashGuard, InstanceEndpoint,
-    NativeScreenSampler, OsSandbox, SingleInstancePayload, acquire_if_free, acquire_or_forward,
-    app_key_store, install_panic_record_hook, lua_node_sandbox, print_to_callers_terminal,
-    run_crash_monitor_server, session_scope_key, show_error_box,
+    APP_KEY_SERVICE, CRASH_MONITOR_FLAG, CrashError, CrashGuard, NativeScreenSampler, OsSandbox,
+    SingleInstance, SingleInstanceLocation, SingleInstanceRequest, app_key_store,
+    install_panic_record_hook, lua_node_sandbox, print_to_callers_terminal,
+    run_crash_monitor_server, show_error_box,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
@@ -399,14 +399,14 @@ impl Config {
         )
     }
 
-    fn to_payload(&self) -> SingleInstancePayload {
-        SingleInstancePayload {
+    fn to_request(&self) -> SingleInstanceRequest {
+        SingleInstanceRequest {
             files: self.files.clone(),
             activation_token: env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default(),
-            window_mode: match self.window_request {
-                WindowRequest::Default => String::new(),
-                WindowRequest::Current => "current".to_owned(),
-                WindowRequest::New => "new".to_owned(),
+            window: match self.window_request {
+                WindowRequest::Default => hikari_os_hooks::WindowRequest::Default,
+                WindowRequest::Current => hikari_os_hooks::WindowRequest::Reuse,
+                WindowRequest::New => hikari_os_hooks::WindowRequest::New,
             },
             pick_folder: self.pick_folder,
         }
@@ -969,17 +969,16 @@ fn install_standard_globals(
     }
 }
 
-fn payload_to_forwarded(payload: SingleInstancePayload) -> ForwardedRequest {
-    let window = match payload.window_mode.as_str() {
-        "current" => WindowRequest::Current,
-        "new" => WindowRequest::New,
-        _ => WindowRequest::Default,
-    };
+fn request_to_forwarded(request: SingleInstanceRequest) -> ForwardedRequest {
     ForwardedRequest {
-        files: payload.files,
-        activation_token: payload.activation_token,
-        window,
-        pick_folder: payload.pick_folder,
+        files: request.files,
+        activation_token: request.activation_token,
+        window: match request.window {
+            hikari_os_hooks::WindowRequest::Default => WindowRequest::Default,
+            hikari_os_hooks::WindowRequest::New => WindowRequest::New,
+            hikari_os_hooks::WindowRequest::Reuse => WindowRequest::Current,
+        },
+        pick_folder: request.pick_folder,
     }
 }
 
@@ -1297,10 +1296,10 @@ impl ShellWindow {
 
         let chrome = cx.new(|cx| {
             chrome::WindowChrome::new(
+                shell_window,
                 dock.clone(),
                 menu_bar,
                 context_menu.clone(),
-                dialogs.clone(),
                 app_version(),
                 window,
                 cx,
@@ -1359,6 +1358,14 @@ impl Render for ShellWindow {
         .children(lifecycle::ai_files_question(cx))
         .child(self.announcements.read(cx).render_regions())
         .children(chrome::window_edges(window, cx))
+    }
+}
+
+/// Installed and portable copies share one running app; a user folder set by hand stands alone.
+fn instance_location(user_folder: &Path) -> Option<SingleInstanceLocation> {
+    match UserFolderEnv::current(false, None).user_dir_override {
+        Some(_) => SingleInstance::for_session_and_folder(user_folder),
+        None => SingleInstance::for_session(),
     }
 }
 
@@ -1491,39 +1498,21 @@ fn run() -> ExitCode {
         &format!("process_start 0 wall={}", wall_ns()),
     );
 
-    let mut single_instance: Option<(
-        launch_handover::Handover,
-        futures::channel::mpsc::UnboundedReceiver<()>,
-    )> = None;
-    if interactive && !config.no_single_instance {
-        let ipc_dir = runtime_ipc_dir(&user_folder);
-        let scope = session_scope_key(&user_folder);
-        if let Ok(endpoint) = InstanceEndpoint::for_scope(&ipc_dir, &scope) {
-            let (wake_tx, wake_rx) = futures::channel::mpsc::unbounded();
-            let wake = Arc::new(move || {
-                let _ = wake_tx.unbounded_send(());
-            });
-            let cache = located_folder.cache().to_path_buf();
-            let handover = launch_handover::Handover::new(cache, endpoint.id());
-            handover.take_kept(&mut config.files);
-            let acquired = if config.health_file.is_some() {
-                acquire_if_free(endpoint, Some(wake))
-            } else {
-                match acquire_or_forward(endpoint, &config.to_payload(), Some(wake)) {
-                    Ok(AcquireOutcome::Forwarded) => return ExitCode::SUCCESS,
-                    Ok(AcquireOutcome::Primary(server)) => Ok(Some(server)),
-                    Err(err) => Err(err),
-                }
-            };
-            match acquired {
-                Ok(Some(server)) => {
-                    handover.listen(server);
-                    single_instance = Some((handover, wake_rx));
-                }
-                Ok(None) => {}
-                Err(err) => eprintln!("single-instance IPC unavailable: {err}"),
-            }
+    let mut handover = None;
+    let (wake_tx, mut wake_rx) = futures::channel::mpsc::unbounded();
+    if interactive
+        && !config.no_single_instance
+        && let Some(location) = instance_location(&user_folder)
+    {
+        let own = launch_handover::Handover::new(located_folder.cache(), location);
+        own.take_kept(&mut config.files);
+        let wake = Arc::new(move || {
+            let _ = wake_tx.unbounded_send(());
+        });
+        if own.forwards(&config.to_request(), config.health_file.is_none(), wake) {
+            return ExitCode::SUCCESS;
         }
+        handover = Some(own);
     }
 
     let seed_from = interactive.then(hikari_settings_import::program_folder);
@@ -1532,7 +1521,7 @@ fn run() -> ExitCode {
         .map(|program| located_folder.seed_automation(program))
         .unwrap_or_default();
     let (dictionaries_seeded, seeded_dictionaries) = oneshot::channel();
-    let handover = single_instance.as_ref().map(|(h, _)| h.clone());
+    let running = handover.clone();
     let (monitor_failed, monitor_failure) = oneshot::channel();
     let _crash_guard = if interactive {
         setup_crash_capture(&user_folder, monitor_failed)
@@ -1540,7 +1529,7 @@ fn run() -> ExitCode {
         None
     };
 
-    let initial_request = payload_to_forwarded(config.to_payload());
+    let initial_request = request_to_forwarded(config.to_request());
     let trace_path = config.trace_path.clone();
     let commands_path = config.commands_path.clone();
     let command_out_path = config.command_out_path.clone();
@@ -1578,7 +1567,7 @@ fn run() -> ExitCode {
                 });
             }
 
-            if let Some((handover, mut wake_rx)) = single_instance {
+            if let Some(handover) = running {
                 handover.install(cx);
                 cx.spawn(async move |cx: &mut AsyncApp| {
                     while wake_rx.next().await.is_some() {
@@ -1588,7 +1577,7 @@ fn run() -> ExitCode {
                         }
                         cx.update(|cx| {
                             windows::take_forwarded(
-                                incoming.into_iter().map(payload_to_forwarded).collect(),
+                                incoming.into_iter().map(request_to_forwarded).collect(),
                                 cx,
                             );
                         });
@@ -1607,6 +1596,7 @@ fn run() -> ExitCode {
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
                     lifecycle::telemetry::app_started(window, start.elapsed(), cx);
                     lifecycle::first_frame(cx);
+                    launch_handover::tell_given_up(cx);
                     load_dictionaries(
                         move || {
                             if let Some(folder) = &old_dictionaries_in {
@@ -1755,7 +1745,7 @@ fn run() -> ExitCode {
     if interactive && let Some(text) = failed.get() {
         show_error_box(windows::APP_NAME, text);
     }
-    lifecycle::exec_exit_action(handover.and_then(|h| h.start_again()));
+    lifecycle::exec_exit_action(handover.and_then(|h| h.close()));
     if failed.get().is_some() {
         ExitCode::FAILURE
     } else {
