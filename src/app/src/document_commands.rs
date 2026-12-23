@@ -9,7 +9,7 @@ use gpui::{App, BorrowAppContext as _, Window};
 use hikari_ass::{encode_subtitle, with_generator_comment};
 use hikari_document::{
     Command, DocumentId, DocumentSession, LineId, PermitId, SaveCompletion, SavePlan, SaveTarget,
-    SubtitleFormat, atomic_write, document_with_save_extras,
+    SubtitleFormat, WriteOutcome, atomic_write, document_with_save_extras,
 };
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_shell::{
@@ -212,13 +212,7 @@ pub(crate) fn try_save_document(
     let target = save_target_of(&plan.destination).map_err(SaveFailure::Refused)?;
     let bytes = encode_save_plan(&plan);
     let previous = crate::lifecycle::earlier_save_source(&plan.destination, cx);
-    let outcome = atomic_write(&target, &bytes, None).map_err(|err| {
-        tell_not_written(id, &plan.destination, SAVE_FAILED, cx);
-        SaveFailure::NotWritten(CommandError::Execution(format!(
-            "failed to save {}: {err:?}",
-            plan.destination.display()
-        )))
-    })?;
+    let written = atomic_write(&target, &bytes, None);
     let byte_count = bytes.len();
     let dest_display = plan.destination.display().to_string();
     let completion = SaveCompletion {
@@ -228,7 +222,7 @@ pub(crate) fn try_save_document(
         content: plan.snapshot.content,
         destination: plan.destination,
         save_as: plan.save_as,
-        outcome,
+        outcome: *written.as_ref().unwrap_or(&WriteOutcome::Failed),
         written_bytes: Some(bytes),
         previous_bytes: None,
         active_line: plan.active_line,
@@ -237,6 +231,12 @@ pub(crate) fn try_save_document(
     };
     let saved_to = completion.destination.clone();
     ws.update(cx, |w, cx| w.apply_save_completion(completion, cx));
+    if let Err(err) = written {
+        tell_not_written(id, &saved_to, SAVE_FAILED, cx);
+        return Err(SaveFailure::NotWritten(CommandError::Execution(format!(
+            "failed to save {dest_display}: {err:?}"
+        ))));
+    }
     crate::file_bars::saved(id, cx);
     crate::lifecycle::document_saved(id, &saved_to, previous, cx);
     Ok(json!({
