@@ -6,9 +6,9 @@ use std::time::Duration;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, EventEmitter,
     FocusHandle, Focusable, FontWeight, HighlightStyle, IntoElement, KeyDownEvent, MouseButton,
-    Pixels, Point, Render, ScrollHandle, SharedString, Size, Stateful, StyledText, Subscription,
-    TextRun, UnderlineStyle, Window, accesskit, anchored, canvas, deferred, div, fill, point,
-    prelude::*, px, size,
+    Pixels, Point, Render, ScrollHandle, SharedString, Size, StyledText, Subscription, TextRun,
+    UnderlineStyle, Window, accesskit, anchored, canvas, deferred, div, fill, point, prelude::*,
+    px, size,
 };
 use gpui_component::input::{
     Enter, Escape, IndentInline, InputEvent, InputState, MoveDown, MoveUp, TextDecoration,
@@ -36,8 +36,7 @@ use hikari_theme::{Colour, ResolvedTheme, SyntaxRole};
 use serde_json::{Value, json};
 
 use crate::template_editor::{
-    PANEL_TEMPLATE_EDITOR, PreviewLineRow, TEMPLATE_EDITOR_FOLD_WIDTH, TemplateEditorController,
-    TemplateListRow,
+    PANEL_TEMPLATE_EDITOR, TEMPLATE_EDITOR_FOLD_WIDTH, TemplateEditorController, TemplateListRow,
 };
 use crate::template_presets::{EffectParts, TemplateCompletion};
 use crate::template_state::{TemplateEditor, TemplateEditorEvent, TemplateRunProgress};
