@@ -63,6 +63,7 @@ pub struct Button {
     elide: bool,
     tooltip: Option<SharedString>,
     aria_label: Option<SharedString>,
+    aria_description: Option<SharedString>,
     focus: Option<FocusHandle>,
     tab_index: Option<isize>,
     focusable: bool,
@@ -86,6 +87,7 @@ impl Button {
             elide: false,
             tooltip: None,
             aria_label: None,
+            aria_description: None,
             focus: None,
             tab_index: None,
             focusable: true,
@@ -179,6 +181,11 @@ impl Button {
     /// The accessible name, where it says more than the visible label.
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.aria_label = Some(label.into());
+        self
+    }
+
+    pub fn aria_description(mut self, description: impl Into<SharedString>) -> Self {
+        self.aria_description = Some(description.into());
         self
     }
 
@@ -452,6 +459,9 @@ impl RenderOnce for Button {
                 Some(label) => label,
                 None if icon_only => self.tooltip.clone().unwrap_or_default(),
                 None => self.label.clone(),
+            })
+            .when_some(self.aria_description, |button, description| {
+                button.aria_description(description)
             })
             .h(px(if icon_only {
                 ICON + 6.0

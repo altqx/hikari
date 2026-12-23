@@ -205,16 +205,22 @@ impl SelectLinesDialogView {
             .position(|a| *a == self.opts.action)
             .unwrap_or(0);
         let weak = cx.entity().downgrade();
-        let fields_box = ComboBox::new("selectField", fields, Some(field)).on_select({
-            let weak = weak.clone();
-            move |i, _, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    this.set_field(FIELDS[i.min(FIELDS.len() - 1)], cx)
-                });
-            }
-        });
-        let actions_box =
-            ComboBox::new("selectAction", actions, Some(action)).on_select(move |i, _, cx| {
+        let name = |id: &str| with_app_i18n(cx, |i| i.get(id).into_owned());
+        let (field_name, action_name) =
+            (name("select-lines-in-field"), name("select-lines-action"));
+        let fields_box = ComboBox::new("selectField", fields, Some(field))
+            .aria_label(field_name)
+            .on_select({
+                let weak = weak.clone();
+                move |i, _, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.set_field(FIELDS[i.min(FIELDS.len() - 1)], cx)
+                    });
+                }
+            });
+        let actions_box = ComboBox::new("selectAction", actions, Some(action))
+            .aria_label(action_name)
+            .on_select(move |i, _, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     this.set_action(ACTIONS[i.min(ACTIONS.len() - 1)], cx)
                 });
@@ -753,6 +759,7 @@ impl Render for SelectLinesDialogView {
             ],
             if self.opts.with { 0 } else { 1 },
         )
+        .aria_label(t("select-lines-lines-with-or-without-the", cx))
         .on_activate({
             let weak = weak.clone();
             move |i, _, cx| {
@@ -835,6 +842,7 @@ impl Render for SelectLinesDialogView {
                     ],
                     match_index,
                 )
+                .aria_label(t("select-lines-match", cx))
                 .disabled(overlaps)
                 .on_activate({
                     let weak = weak.clone();
