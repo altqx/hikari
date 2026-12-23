@@ -320,7 +320,7 @@ pub trait GpuFrameLease: Send + Sync + fmt::Debug + 'static {
     fn download_cpu_planes(&self, pool: &mut FramePool) -> Result<CpuPlanes, VideoDecodeError>;
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CpuPlanes {
     pub planes: [Option<PlaneBuffer>; 3],
 }
@@ -496,6 +496,10 @@ impl FramePool {
         }
     }
 
+    pub(crate) fn take_all(&mut self) -> VecDeque<Vec<u8>> {
+        std::mem::take(&mut self.free)
+    }
+
     pub fn clear(&mut self) {
         self.free.clear();
     }
@@ -563,6 +567,22 @@ pub trait VideoDecoder: Send {
         frame: i64,
         pool: &mut FramePool,
     ) -> Result<VideoFrame, VideoDecodeError>;
+
+    /// [`Self::decode_frame`] for frames shown while playing, possibly from a faster decoder with the same pictures.
+    fn decode_playing_frame(
+        &mut self,
+        frame: i64,
+        pool: &mut FramePool,
+    ) -> Result<VideoFrame, VideoDecodeError> {
+        self.decode_frame(frame, pool)
+    }
+
+    fn playback_paused(&mut self) {}
+
+    /// Why playing went back to the slower decoder, told once.
+    fn take_fallback_reason(&mut self) -> Option<String> {
+        None
+    }
 
     fn decode_bgra(
         &mut self,

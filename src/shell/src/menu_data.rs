@@ -1,8 +1,5 @@
 use crate::menu_bar::{MenuBarModel, MenuItem, TopMenu};
 
-/// Edit's "Turn on AI…", shown while the AI is off.
-pub const TURN_ON_AI: &str = "ai.turn_on";
-
 /// Default HikariSub menu bar matching `qt-final`'s menu tree and Fluent message IDs.
 pub fn default_menu_bar() -> MenuBarModel {
     MenuBarModel::new(vec![
@@ -36,6 +33,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                 MenuItem::command("GLOBAL_SAVE_ALL_SUBS", "main-window-save-a-ll"),
                 MenuItem::command("GLOBAL_SAVE_TRANSLATION", "main-window-save-translation"),
                 MenuItem::command("GLOBAL_EXPORT_SUBS_AS", "main-window-export-as"),
+                MenuItem::command("GLOBAL_MUX_TO_MKV", "main-window-mux-to-mkv"),
                 MenuItem::command(
                     "GLOBAL_SAVE_WITH_VIDEO_NAME",
                     "main-window-name-new-files-after-the",
@@ -92,7 +90,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                 MenuItem::command("GLOBAL_UNDO_TO_LAST_SAVE", "main-window-undo-to-last-save"),
                 MenuItem::command("GLOBAL_HISTORY", "main-window-history-9809277b"),
                 MenuItem::Separator,
-                MenuItem::command(TURN_ON_AI, "agent-turn-on-ai-2d9447b4"),
+                MenuItem::command("EDIT_SET_UP_AGENT", "agent-turn-on-ai-2d9447b4"),
                 MenuItem::submenu(
                     "edit-review",
                     "review-re-view",

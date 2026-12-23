@@ -12,16 +12,16 @@ use gpui::{
 };
 use hikari_ai::cited_answer::{CitationSpan, CitedSegment, cited_segments};
 use hikari_ai::search_suggestions::parse_search_suggestions;
-use hikari_shell::qt_controls::icon as qt_icon;
-use hikari_shell::{active_theme, colour_to_rgba};
+use hikari_shell::{ContextMenuSpec, MenuItem, active_theme, colour_to_rgba};
 use hikari_theme::{ThemeMetrics, ThemeType, TypeRole, UiFontStyled};
 use serde_json::Value;
 
-use super::AgentPanelView;
-use super::popups::{menu_frame, menu_row, menu_separator};
 use super::timeline::link_button;
+use super::{AgentPanelView, menus};
 use crate::tr_cx;
 
+const COPY: &str = "copy";
+const SELECT_ALL: &str = "select-all";
 const HOVER_LEAVE: Duration = Duration::from_millis(300);
 const HOVER_MAX_WIDTH: f32 = 320.0;
 const HOVER_MARGIN: f32 = 8.0;
@@ -67,7 +67,6 @@ pub(super) struct AnswerState {
     dragging: bool,
     pressed_chip: Option<(usize, u64)>,
     focused: Option<usize>,
-    menu: Option<(usize, Point<Pixels>)>,
     hover: Option<CitationHover>,
     card_hovered: bool,
     leave_epoch: u64,
@@ -82,11 +81,8 @@ impl AnswerState {
     }
 
     pub(super) fn close_popups(&mut self) -> bool {
-        let open = self.menu.is_some() || self.hover.is_some();
-        self.menu = None;
-        self.hover = None;
         self.card_hovered = false;
-        open
+        self.hover.take().is_some()
     }
 
     pub(super) fn blur(&mut self) {
@@ -209,6 +205,44 @@ impl AgentPanelView {
         true
     }
 
+    fn open_answer_menu(
+        &mut self,
+        item: usize,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let can_copy = self
+            .answer
+            .selection
+            .is_some_and(|s| s.item == item && s.anchor != s.head);
+        let rows = vec![
+            MenuItem::literal(COPY, tr_cx(cx, "main-window-copy"))
+                .icon("edit-copy")
+                .shortcut("Ctrl+C")
+                .enabled(can_copy)
+                .into(),
+            MenuItem::Separator,
+            MenuItem::literal(SELECT_ALL, tr_cx(cx, "main-window-select-all"))
+                .icon("select-all")
+                .shortcut("Ctrl+A")
+                .enabled(true)
+                .into(),
+        ];
+        menus::open(
+            ContextMenuSpec::new(at, rows),
+            |this, action, _, cx| {
+                if action == COPY {
+                    this.copy_answer_selection(cx);
+                } else {
+                    this.select_all_answer(cx);
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
     pub(super) fn select_all_answer(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(item) = self.answer.focused else {
             return false;
@@ -292,7 +326,6 @@ impl AgentPanelView {
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus_handle, cx);
                     this.answer.focused = Some(index);
-                    this.answer.menu = None;
                     let hit = down_layout.index_for_position(event.position);
                     if let Ok(ix) = hit
                         && let Some(number) = down_answer.chip_at(ix)
@@ -401,7 +434,7 @@ impl AgentPanelView {
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus_handle, cx);
                     this.answer.focused = Some(index);
-                    this.answer.menu = Some((index, event.position));
+                    this.open_answer_menu(index, event.position, window, cx);
                     cx.stop_propagation();
                     cx.notify();
                 }),
@@ -474,6 +507,7 @@ impl AgentPanelView {
         let card = div()
             .id("agentCitationHover")
             .occlude()
+            .child(hikari_shell::covers_web_views())
             .w(width)
             .p(px(12.0))
             .flex()
@@ -549,76 +583,6 @@ impl AgentPanelView {
                     .position(hover.at)
                     .snap_to_window_with_margin(px(HOVER_MARGIN))
                     .child(card),
-            )
-            .with_priority(1)
-            .into_any_element(),
-        )
-    }
-
-    pub(super) fn render_answer_menu(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let (item, at) = self.answer.menu?;
-        let roles = active_theme(cx).roles;
-        let can_copy = self
-            .answer
-            .selection
-            .is_some_and(|s| s.item == item && s.anchor != s.head);
-        let shortcut = |text: &'static str| {
-            div()
-                .text_color(colour_to_rgba(roles.muted()))
-                .group_hover("agent-menu-row", |s| {
-                    s.text_color(colour_to_rgba(roles.on_accent()))
-                })
-                .child(text)
-        };
-        let copy = menu_row("agentAnswerCopy", can_copy, &roles)
-            .child(qt_icon("edit-copy", 16.0, can_copy, window, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .whitespace_nowrap()
-                    .child(tr_cx(cx, "main-window-copy")),
-            )
-            .child(shortcut("Ctrl+C"))
-            .when(can_copy, |d| {
-                d.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.copy_answer_selection(cx);
-                    this.answer.menu = None;
-                    cx.notify();
-                }))
-            });
-        let select_all = menu_row("agentAnswerSelectAll", true, &roles)
-            .child(qt_icon("select-all", 16.0, true, window, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .whitespace_nowrap()
-                    .child(tr_cx(cx, "main-window-select-all")),
-            )
-            .child(shortcut("Ctrl+A"))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.answer.focused = Some(item);
-                this.answer.menu = None;
-                this.select_all_answer(cx);
-            }));
-        let menu = menu_frame("agentAnswerMenu", &roles)
-            .min_w(px(200.0))
-            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                this.answer.menu = None;
-                cx.notify();
-            }))
-            .child(copy)
-            .child(menu_separator(&roles))
-            .child(select_all);
-        Some(
-            deferred(
-                anchored()
-                    .position(at)
-                    .snap_to_window_with_margin(px(HOVER_MARGIN))
-                    .child(menu),
             )
             .with_priority(1)
             .into_any_element(),

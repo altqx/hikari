@@ -4,6 +4,7 @@ use hikari_i18n::{FluentArgs, I18n};
 use crate::status_bar::set_status_text;
 
 const MENU_HELP: &[(&str, &str, &str)] = &[
+    ("EDIT_SET_UP_AGENT", "agent-shows-the-agent-panel-where", ""),
     ("GLOBAL_ABOUT", "main-window-shows-program-info", ""),
     (
         "GLOBAL_ADD_LEAD_IN",
@@ -270,6 +271,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
     (
         "GLOBAL_LOAD_LAST_SESSION",
         "main-window-loads-previously-loaded-files",
+        "",
+    ),
+    (
+        "GLOBAL_MUX_TO_MKV",
+        "main-window-puts-the-video-and-these",
         "",
     ),
     ("GLOBAL_NEXT_AI_CHANGE", "review-goes-to-the-next-line", ""),
@@ -643,6 +649,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "",
     ),
     (
+        "GLOBAL_TRANSLATION_MODE",
+        "translation-shows-and-saves-the-original",
+        "",
+    ),
+    (
         "GLOBAL_TYPESETTING_GRAPH",
         "node-effects-opens-node-effects-with-the",
         "",
@@ -674,7 +685,6 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "workspace-puts-the-side-bars-back",
         "",
     ),
-    ("ai.turn_on", "agent-shows-the-agent-panel-where", ""),
     (
         "app.open_user_folder",
         "main-window-opens-the-folder-that-holds",

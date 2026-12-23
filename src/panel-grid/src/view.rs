@@ -68,7 +68,8 @@ use crate::settings::{
     GridFilterChanged, GridPreferences, SplitEveryPreference, format_column_widths,
     format_split_every, touches_filter_setting,
 };
-use crate::tab_scroll::{grid_scroll_position, record_grid_scroll_position};
+use crate::tab_scroll::{GridTopRow, grid_scroll_position, record_grid_scroll_position};
+use crate::wheel::wheel_rows_distance;
 
 pub const PANEL_GRID: &str = "grid";
 
@@ -1851,12 +1852,10 @@ impl GridView {
     }
 
     fn on_scroll(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let step = px(self.layout.geometry.row_height * 3.0);
-        let delta = event.delta.pixel_delta(step);
-        let dx = -f32::from(delta.x);
-        let dy = -f32::from(delta.y);
-        if dx != 0.0 || dy != 0.0 {
-            self.wheel_scroll(dx, dy, cx);
+        let row_height = self.layout.geometry.row_height;
+        let dy = wheel_rows_distance(event.delta, event.modifiers.shift, row_height);
+        if dy != 0.0 {
+            self.wheel_scroll(0.0, dy, cx);
         }
     }
 
@@ -2911,7 +2910,7 @@ impl Element for SubtitleGridElement {
                 Bounds::new(point(px(ox), px(track_y)), size(px(vw), px(SCROLLBAR_ROOM)));
             window.paint_quad(fill(track_bounds, colour_to_hsla(palette.panel)));
             let cw = prepaint.content_width.max(1.0);
-            let thumb_w = ((vw / cw) * vw).clamp(24.0, vw);
+            let thumb_w = ((vw / cw) * vw).clamp(vw.min(24.0), vw);
             let max_x = (cw - vw).max(1.0);
             let thumb_x = ox + (prepaint.content_x / max_x).clamp(0.0, 1.0) * (vw - thumb_w);
             window.paint_quad(fill(
@@ -3259,7 +3258,11 @@ impl GridPanelView {
                 && !this.scroll_restore_pending
             {
                 let row = grid.read(cx).top_visible_row();
+                let moved = grid_scroll_position(doc, cx) != Some(row);
                 record_grid_scroll_position(doc, row, cx);
+                if moved && let Some(row) = grid.read(cx).filter.source_row(row) {
+                    cx.set_global(GridTopRow { document: doc, row });
+                }
             }
         }));
 
@@ -3696,6 +3699,18 @@ impl GridPanelView {
                 _ => {}
             },
         ));
+        self._subs.push(cx.subscribe_in(
+            &self.i18n,
+            window,
+            |this, i18n, _: &LocaleChanged, window, cx| {
+                let placeholder = i18n.read(cx).get("grid-filter").into_owned();
+                if let Some(input) = &this.filter_input {
+                    input.update(cx, |input, cx| {
+                        input.set_placeholder(placeholder, window, cx);
+                    });
+                }
+            },
+        ));
         self.filter_input = Some(input.clone());
         input
     }
@@ -3820,7 +3835,9 @@ impl GridPanelView {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.grid.read(cx).editing_group_description() {
+        let grid = self.grid.focus_handle(cx);
+        let in_ai_bar = !self.focus_handle.is_focused(window) && !grid.contains_focused(window, cx);
+        if in_ai_bar || self.grid.read(cx).editing_group_description() {
             return;
         }
         let ks = &event.keystroke;
@@ -3877,7 +3894,7 @@ impl Render for GridPanelView {
             .flex()
             .flex_col()
             .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_down))
+            .capture_key_down(cx.listener(Self::on_key_down))
             .children(self.ai_progress.clone())
             .child(div().flex_1().min_h_0().child(self.grid.clone()))
     }

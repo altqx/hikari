@@ -26,6 +26,7 @@ pub mod font_catalog_bar;
 pub mod font_family_box;
 pub mod fonts;
 pub mod guide;
+pub mod held_key;
 pub mod hotkey_capture;
 pub mod i18n_layout;
 pub mod inline_ai;
@@ -36,6 +37,7 @@ pub mod keymap;
 pub use hikari_hotkeys as keymap_data;
 pub mod launch;
 pub mod line_advance;
+pub mod line_loop;
 pub mod lua_trust;
 pub mod menu_bar;
 pub mod menu_data;
@@ -56,7 +58,7 @@ pub mod popup_kit;
 pub mod popup_window;
 pub mod preferences;
 pub mod projects;
-pub mod qt_controls;
+mod questions;
 pub mod quick_input;
 pub mod save_request;
 pub mod seams_adapters;
@@ -67,8 +69,11 @@ pub mod shown_lines;
 pub mod status_bar;
 pub mod text_menu;
 pub mod theme_bridge;
+pub mod timing_keys;
 pub mod unapplied_work;
+pub mod video_cover;
 pub mod video_overlay;
+mod video_preview;
 pub mod wheel_scroll;
 pub mod widgets;
 pub mod window_frame;
@@ -78,7 +83,8 @@ pub mod window_spelling;
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
     I18nEntity, LocaleChanged, ProjectGarbageSource, SettingsChanged, SettingsEntity,
-    SharedSessionEntity, TabText, WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity,
+    SharedSessionEntity, TabId, TabText, TabView, ViewTabId, ViewTabState, WindowDocumentChanged,
+    WorkspaceChanged, WorkspaceEntity, ask_view_to_close, open_view_tab,
 };
 pub use app_log::{
     LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
@@ -141,6 +147,7 @@ pub use guide::{
     GUIDE_HOME_PATH, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface, guide_links, guide_page,
     guide_surface_name, guide_url, has_guide_page, open_guide,
 };
+pub use held_key::{HeldKey, after_blur};
 pub use hikari_editor_core::TagColour;
 pub use hikari_theme::{
     DEFAULT_UI_FONT_FAMILY, DEFAULT_UI_FONT_POINTS, RoleScale, TypeRole, UiFont, UiFontRoot,
@@ -153,7 +160,7 @@ pub use hotkey_capture::{
 };
 pub use i18n_layout::{
     LayoutDirection, LocaleDirectionExt, assert_pseudo_localized, is_pseudo_localized,
-    program_direction,
+    program_direction, text_direction,
 };
 pub use inline_ai::{
     EDITOR_AI_MENU, EDITOR_AI_SUBMENU, EditedText, GRID_AI_MENU, GRID_AI_SUBMENU, InlineAi,
@@ -168,8 +175,9 @@ pub use inline_overlay::{
     InlineOverlaySpec, compute_inline_overlay_bounds,
 };
 pub use key_router::{
-    AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, GRID_KEY_CONTEXT, NODE_GRAPH_KEY_CONTEXT,
-    RECORDS_KEYS_CONTEXT, TAKES_ESCAPE_KEY_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT,
+    AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, FULLSCREEN_BAR_COMMAND, GRID_KEY_CONTEXT,
+    NODE_GRAPH_KEY_CONTEXT, OWN_ALT_LETTERS_CONTEXT, RECORDS_KEYS_CONTEXT,
+    TAKES_ESCAPE_KEY_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT,
     dispatch_floating_shortcut, escape_is_free, is_user_guide_key, keep_shell_keys_reachable,
     key_dispatch_context, menu_is_open, route_shell_keys,
 };
@@ -192,13 +200,14 @@ pub use launch::{
     format_crash_record, is_app_link, launch_files, parse_app_link, parse_crash_record,
     parse_file_url,
 };
+pub use line_loop::LineLoop;
 pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
 pub use menu_bar::{
     LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuContributions, MenuItem,
     MenuOpenHook, MenuOpenHooks, MenuRowColours, MenuView, ParsedLabel, RenderedMenuRow, TopMenu,
     menu_row_colours, parse_mnemonic,
 };
-pub use menu_data::{LAYOUT_PRESETS, TURN_ON_AI, default_menu_bar};
+pub use menu_data::{LAYOUT_PRESETS, default_menu_bar};
 pub use menu_help::menu_help_text;
 pub use menu_hosts::{
     MenuHosts, ShowFocusedContextMenu, context_menu_for, dialog_host_for, dismiss_menus,
@@ -208,8 +217,8 @@ pub use menu_icons::menu_icon_role;
 pub use menu_placement::{MENU_HOVER_MOTION_SLACK_PX, MenuHoverMotionGuard, fit_menu_origin};
 pub use menu_popup::{MenuAnchor, MenuCheck, MenuKeyOutcome, MenuNav, MenuRowState, row_state};
 pub use occlusion::{
-    DEFAULT_OCCLUSION_PREPARE_TIMEOUT, OcclusionId, OcclusionPrepareHook, OcclusionRegion,
-    OverlayOcclusion, OverlayOcclusionEvent, PrepareOutcome, PrepareToken,
+    OcclusionId, OcclusionRegion, OverlayOcclusion, OverlayOcclusionEvent, covers_web_views,
+    cuts_into_web_views,
 };
 pub use overlays::{
     ContextMenuEvent, ContextMenuHandler, ContextMenuHost, ContextMenuSpec, DialogAction,
@@ -262,6 +271,7 @@ pub use projects::{
     document_settings_window, load_project_tier, project_overrides, project_values,
     put_project_setting, set_project_trusted, window_project,
 };
+pub use questions::{ask_hidable, ask_question, question_layer, withdraw_question};
 pub use quick_input::{
     InputCheck, InputRequest, PickRequest, QuickInputHost, QuickPickItem, ask_for, dismiss_from,
     pick_from,
@@ -271,7 +281,7 @@ pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
     ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsHandle, SharedSessionHandle,
-    StatusBarHandle, TapTimingOn, TaskPoolGlobal, ToastHandle, WorkspaceHandle,
+    StatusBarHandle, TapTimingOn, TaskPoolGlobal, ToastHandle, VideoRequest, WorkspaceHandle,
 };
 pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
@@ -282,7 +292,7 @@ pub use settings_page::{
 pub use shell_windows::{
     adopt_window, command_window, is_shell_window_open, media_session_in, next_shell_window,
     note_window_panel, other_shell_windows, panel_in, register_shell_window, shared_session,
-    shell_window_of,
+    shell_window_handle, shell_window_of,
 };
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
 pub use status_bar::{
@@ -301,15 +311,20 @@ pub use text_menu::{
 pub use theme_bridge::{
     active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme, theme_pair_setting,
 };
+pub use timing_keys::{TimingKeys, run_timing_key};
 pub use unapplied_work::{
     UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,
     register_unapplied_work,
 };
+pub use video_cover::{CompareKey, VideoCover, VideoCoverHandle};
 pub use video_overlay::{
     FullscreenTypesettingChrome, PointPickCallback, PointPickRequest, VideoFullscreenControl,
     VideoFullscreenRequest, VideoFullscreenState, VideoOverlay, VideoOverlayOutcome,
     VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
     VideoToolChromeFactory, VisualTool,
+};
+pub use video_preview::{
+    PreviewSource, VideoChange, document_on_video, hide_from_video, show_on_video,
 };
 pub use wheel_scroll::{
     ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,
@@ -317,8 +332,7 @@ pub use wheel_scroll::{
 };
 pub use widgets::{
     BODY_TEXT_SIZE, InlineBarParts, InlineBarSeverity, OnBarClose, PushButtonKind, ToolButtonState,
-    check_box, icon_text_button, icon_tool_button, inline_bar, line_edit_key, line_field,
-    link_button, push_button, segmented_buttons, text_tooltip, tool_button_frame, type_role_size,
+    icon_tool_button, inline_bar, text_tooltip, tool_button_frame, type_role_size,
 };
 pub use window_frame::{
     AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, TitleBarHit,
@@ -331,7 +345,8 @@ pub use window_grammar::{
     ignore_grammar_group, line_grammar,
 };
 pub use window_spelling::{
-    WindowSpelling, add_spelling_word, spelling_changed, window_spell_checker,
+    WindowSpelling, add_spelling_word, dictionary_tier, remember_dictionary_tier, spelling_changed,
+    window_spell_checker,
 };
 
 use gpui::AppContext as _;
@@ -389,6 +404,7 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     if !cx.has_global::<controls::ControlKeysBound>() {
         controls::bind_control_keys(cx);
         hikari_dock::set_tab_focus_marker(controls::mark_focused_as_tab, cx);
+        hikari_dock::set_dock_tooltip(controls::HkTooltip::hk_tooltip, cx);
         cx.set_global(controls::ControlKeysBound);
         popup_kit::install_prompt_builder(cx);
         if cfg!(debug_assertions) && std::env::var_os(controls::CONTROL_GALLERY_ENV).is_some() {

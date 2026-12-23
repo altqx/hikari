@@ -29,7 +29,7 @@ fn takes_files(area: Div, on_files: OnFiles) -> Div {
 }
 
 fn drop_layer(on_files: OnFiles) -> Div {
-    takes_files(div().absolute().inset_0(), on_files)
+    takes_files(div().absolute().inset_0(), on_files).child(crate::covers_web_views())
 }
 
 /// Lets a window's root take files dropped anywhere on it, except on a [`file_drop_area`].

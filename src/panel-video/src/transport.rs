@@ -6,7 +6,7 @@ use gpui::{
     ParentElement as _, Pixels, Rgba, SharedString, Stateful, StatefulInteractiveElement as _,
     Styled as _, Window, canvas, div, px,
 };
-use hikari_shell::{active_theme, colour_to_rgba};
+use hikari_shell::{LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba};
 use hikari_theme::{Colour, IconBridge};
 
 pub const ICON_BUTTON_SIZE: f32 = 24.0;
@@ -119,31 +119,41 @@ pub fn tool_separator(pal: &TransportPalette) -> Div {
         .child(div().w(px(1.0)).h_full().bg(pal.line))
 }
 
+type DrawnSlider = (Bounds<Pixels>, LayoutDirection);
+
 /// Shared slider geometry recorded at paint time so pointer handlers can map x to a ratio.
 #[derive(Clone, Default)]
-pub struct SliderBounds(Rc<Cell<Option<Bounds<Pixels>>>>);
+pub struct SliderBounds(Rc<Cell<Option<DrawnSlider>>>);
 
 impl SliderBounds {
     #[cfg(test)]
     pub(crate) fn bounds(&self) -> Option<Bounds<Pixels>> {
-        self.0.get()
+        self.0.get().map(|(bounds, _)| bounds)
     }
 
     pub fn ratio_at(&self, x: Pixels) -> Option<f32> {
-        let b = self.0.get()?;
+        let (b, dir) = self.0.get()?;
         let width = f32::from(b.size.width) - HANDLE_SIZE;
         if width <= 0.0 {
             return Some(0.0);
         }
-        Some(((f32::from(x - b.origin.x) - HANDLE_SIZE / 2.0) / width).clamp(0.0, 1.0))
+        let from_left = ((f32::from(x - b.origin.x) - HANDLE_SIZE / 2.0) / width).clamp(0.0, 1.0);
+        Some(ratio_from_left(from_left, dir))
     }
 
-    fn recorder(&self) -> impl IntoElement {
+    fn recorder(&self, dir: LayoutDirection) -> impl IntoElement {
         let cell = Rc::clone(&self.0);
-        canvas(move |bounds, _, _| cell.set(Some(bounds)), |_, _, _, _| {})
-            .absolute()
-            .size_full()
+        canvas(
+            move |bounds, _, _| cell.set(Some((bounds, dir))),
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
     }
+}
+
+const fn ratio_from_left(ratio: f32, dir: LayoutDirection) -> f32 {
+    if dir.is_rtl() { 1.0 - ratio } else { ratio }
 }
 
 /// Qt `Slider` (Fusion, themed): 3 px groove in `line`, accent fill, 12 px handle (14 px pressed).
@@ -153,6 +163,7 @@ pub fn slider(
     enabled: bool,
     pressed: bool,
     bounds: &SliderBounds,
+    dir: LayoutDirection,
     pal: &TransportPalette,
 ) -> Stateful<Div> {
     let ratio = ratio.clamp(0.0, 1.0);
@@ -173,7 +184,7 @@ pub fn slider(
         colour_to_rgba(pal.disabled)
     };
     let hover = pal.hover;
-    let handle_left = gpui::relative(ratio);
+    let handle_left = gpui::relative(ratio_from_left(ratio, dir));
     let mut groove = div()
         .absolute()
         .left_0()
@@ -184,9 +195,10 @@ pub fn slider(
         .rounded(px(GROOVE_HEIGHT / 2.0))
         .bg(groove_colour);
     if enabled {
-        groove = groove.child(
+        groove = groove.flex().flex_row_for(dir).child(
             div()
                 .h_full()
+                .flex_shrink_0()
                 .w(gpui::relative(ratio))
                 .rounded(px(GROOVE_HEIGHT / 2.0))
                 .bg(pal.accent),
@@ -227,7 +239,7 @@ pub fn slider(
     div()
         .id(id)
         .relative()
-        .child(bounds.recorder())
+        .child(bounds.recorder(dir))
         .child(groove)
         .child(
             div()
@@ -238,4 +250,25 @@ pub fn slider(
                 .right(px(HANDLE_SIZE / 2.0))
                 .child(handle_el),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{point, size};
+
+    use super::*;
+
+    #[test]
+    fn a_right_to_left_slider_starts_at_its_right_end() {
+        let bounds = Bounds::new(point(px(20.0), px(0.0)), size(px(212.0), px(20.0)));
+        let slider = SliderBounds::default();
+        for (dir, at_left, at_quarter) in [
+            (LayoutDirection::Ltr, 0.0, 0.25),
+            (LayoutDirection::Rtl, 1.0, 0.75),
+        ] {
+            slider.0.set(Some((bounds, dir)));
+            assert_eq!(slider.ratio_at(px(0.0)), Some(at_left));
+            assert_eq!(slider.ratio_at(px(76.0)), Some(at_quarter));
+        }
+    }
 }

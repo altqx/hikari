@@ -1,5 +1,6 @@
 //! Controls shared by every panel and dialog, each drawn like its `qt-final` `src/ui/style` counterpart.
 
+mod busy_ring;
 mod button;
 mod date_picker;
 mod field;
@@ -18,8 +19,10 @@ mod tier_transfer;
 mod toggle;
 mod tooltip;
 
+pub use busy_ring::busy_ring;
 pub use button::{
-    Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, icon_element,
+    Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, ToolFill, icon_element,
+    theme_icon, tinted_icon,
 };
 pub use date_picker::{
     DatePicker, DatePickerEvent, DateShortcut, first_weekday, format_date, local_today, month_grid,
@@ -32,7 +35,8 @@ pub use field::{
 };
 pub use focus::{
     CONTROL_SCOPE_CONTEXT, ControlKeysBound, FocusNext, FocusPrevious, bind_control_keys,
-    control_focus, control_scope, focus_as_tab, mark_focused_as_tab, tab_focused, tab_key_focused,
+    control_focus, control_scope, focus_as_tab, mark_focused_as_tab, pressable, tab_focused,
+    tab_key_focused,
 };
 pub(crate) use focus::{
     is_space_click, note_push_button, push_button_focused, space_activates, space_held,
@@ -41,7 +45,7 @@ pub use gallery::{CONTROL_GALLERY_ENV, ControlGallery, open_control_gallery};
 pub use input_box::{InputBox, InputBoxEvent, InputBoxOptions};
 pub(crate) use popover::popover_is_open;
 pub use popover::{Popover, PopoverHandler};
-pub use quick_frame::QuickPlace;
+pub use quick_frame::{QuickPlace, replace_open};
 pub use quick_pick::{QuickPick, QuickPickEvent, QuickPickOptions};
 pub(crate) use range::window_drag_listeners;
 pub use range::{
@@ -55,11 +59,12 @@ pub use style::{
 };
 pub use surface::{
     DialogCard, FieldError, FooterLayout, FooterRole, GroupBox, footer_order, footer_order_in,
-    frame, list_surface, popover_surface, row_focus_frame,
+    frame, list_surface, popover_surface, row_focus_frame, toast_surface,
 };
 pub use tier_chip::TierChip;
 pub use tier_save::{TierHandler, TierSaveArrow, TierSaveButton, TierSaveMenu};
 pub use tier_transfer::{TierTransfer, tier_transfer_items, tier_transfer_menu};
+pub(crate) use toggle::label_width;
 pub use toggle::{
     CheckBox, CheckState, IndexHandler, RadioButton, Segment, SegmentedButtons, Tab, TabBar,
     ToggleHandler,

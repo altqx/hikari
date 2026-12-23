@@ -4,8 +4,7 @@ use gpui::App;
 use hikari_ai::agent_controller::AgentController;
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, EDITOR_AI_MENU,
-    GRID_AI_MENU, HotkeyWindow, TURN_ON_AI, WorkspaceHandle, hotkey_actions, is_ai_command,
-    show_panel,
+    GRID_AI_MENU, HotkeyWindow, WorkspaceHandle, hotkey_actions, is_ai_command, show_panel,
 };
 use serde_json::{Value, json};
 
@@ -160,9 +159,6 @@ pub fn register_ai_commands(
         HotkeyWindow::Global,
     ));
     registry.register_handler(CMD_INLINE_ACTION, |args, _, cx| run_row(args, cx));
-    registry.register(CommandDescriptor::custom(TURN_ON_AI, HotkeyWindow::Global));
-    registry.set_availability(TURN_ON_AI, move |_| on_or_hidden(!ai_on()));
-    registry.register_handler(TURN_ON_AI, |_, _, cx| Ok(show_ai_panel(PANEL_AGENT, cx)));
     registry.register_handler(CMD_REPEAT_AI_ACTION, |_, _, cx| {
         if let Some(layer) = InlineAiLayer::global(cx) {
             layer.update(cx, |l, cx| l.repeat(false, None, cx));

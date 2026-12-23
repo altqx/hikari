@@ -1,38 +1,42 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{App, Entity, EntityId};
-use hikari_ass::{SaveOptions, encode_ass};
-use hikari_document::{
-    Command, CommandRefusal, DocumentSession, InvalidCommitPolicy, Selection, SubtitleDocument,
-};
-use hikari_seams::{TextMeasurePort, VideoPreviewOverride};
+use gpui::{App, Entity};
+use hikari_document::{Command, CommandRefusal, DocumentSession, InvalidCommitPolicy, Selection};
+use hikari_seams::TextMeasurePort;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    DocumentSessionEntity, MediaSessionEntity, MediaSessionHandle, ServiceRegistryGlobal,
-    SettingsHandle, SharedSessionHandle, WorkspaceHandle, active_theme,
+    DocumentSessionEntity, MediaSessionHandle, PreviewSource, ServiceRegistryGlobal,
+    SettingsHandle, SharedSessionHandle, VideoChange, WorkspaceHandle, active_theme,
+    hide_from_video, show_on_video,
 };
 use hikari_subtitle::{Line, LineId, SharedLine, SubtitleFormat};
 use hikari_visual_tools::{
     AllTagsSetting, BatchPicker, Family, Gesture, HandleColours, LegacyTimebase, PointerShape,
-    ShapePreset, ToolNotice, VideoView, VisualHost, VisualTool as LogicVisualTool,
+    PreviewLines, ShapePreset, ToolNotice, VideoView, VisualHost, VisualTool as LogicVisualTool,
 };
 
 use crate::preset_lists::PresetList;
 
-pub(crate) struct CachedPreviewBase {
-    session_entity: EntityId,
-    document_gen: u64,
-    video_time_ms: i64,
-    playing: bool,
-    targets: Vec<LineId>,
-    doc: SubtitleDocument,
+pub(crate) fn line_texts(texts: Vec<(LineId, Vec<u8>)>) -> VideoChange {
+    Rc::new(move |document, _| {
+        let mut changed = document.clone();
+        for (id, text) in &texts {
+            if let Some(line) = document.line(*id) {
+                let mut line: Line = (**line).clone();
+                line.text.clone_from(text);
+                let _ = changed.replace_line(SharedLine::new(line));
+            }
+        }
+        changed
+    })
 }
 
 pub(crate) struct VisualHostState {
     pub view: VideoView,
     pub gesture: Option<Gesture>,
-    pub preview_base_cache: Option<CachedPreviewBase>,
     pub picker: BatchPicker,
     pub pointer_shape: PointerShape,
     pub handle_colours: HandleColours,
@@ -44,8 +48,8 @@ pub(crate) struct VisualHostState {
     pub font_reloads: u64,
     pub dirty_overlay: bool,
     pub dirty_preview: bool,
-    pub preview_revision: u64,
     pub preview_active: bool,
+    preview_lines: Rc<RefCell<PreviewLines>>,
     pub bells: u64,
     pub pending_notices: Vec<ToolNotice>,
     pub freehand_smoothing: BTreeMap<Family, i32>,
@@ -55,7 +59,6 @@ pub(crate) struct VisualHostState {
     pub hidden_lines_filter: Option<BTreeSet<LineId>>,
     pub ignore_filtered: bool,
     pub handle_scale: f32,
-    pub hide_original_on_video: bool,
     pub warnings_off: bool,
     pub blocked_refusal: Option<CommandRefusal>,
 }
@@ -65,7 +68,6 @@ impl Default for VisualHostState {
         Self {
             view: VideoView::default(),
             gesture: None,
-            preview_base_cache: None,
             picker: BatchPicker::default(),
             pointer_shape: PointerShape::Arrow,
             handle_colours: HandleColours::default(),
@@ -77,8 +79,8 @@ impl Default for VisualHostState {
             font_reloads: 0,
             dirty_overlay: true,
             dirty_preview: false,
-            preview_revision: 0,
             preview_active: false,
+            preview_lines: Rc::default(),
             bells: 0,
             pending_notices: Vec::new(),
             freehand_smoothing: BTreeMap::new(),
@@ -88,7 +90,6 @@ impl Default for VisualHostState {
             hidden_lines_filter: None,
             ignore_filtered: false,
             handle_scale: 1.0,
-            hide_original_on_video: false,
             warnings_off: false,
             blocked_refusal: None,
         }
@@ -167,8 +168,6 @@ impl VisualHostState {
                     .integer(ids::VIDEO_DRAWING_SMOOTHING, win)
                     .clamp(0, 100) as i32,
             );
-            self.hide_original_on_video =
-                settings.boolean(ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO, win);
         }
     }
 }
@@ -184,7 +183,6 @@ pub(crate) fn smoothing_setting_id(family: Family) -> Option<&'static str> {
 pub(crate) struct VisualHostBridge<'a> {
     pub state: &'a mut VisualHostState,
     session_entity: Option<Entity<DocumentSessionEntity>>,
-    media_entity: Option<Entity<MediaSessionEntity>>,
     text_measure: Option<Arc<dyn TextMeasurePort>>,
     cx: &'a mut App,
 }
@@ -193,7 +191,6 @@ impl<'a> VisualHostBridge<'a> {
     pub fn new(state: &'a mut VisualHostState, cx: &'a mut App) -> Self {
         state.sync_from_app(cx);
         let session_entity = editable_session_entity(cx);
-        let media_entity = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone());
         let text_measure = cx
             .try_global::<ServiceRegistryGlobal>()
             .map(|reg| Arc::clone(reg.text_measure()))
@@ -201,7 +198,6 @@ impl<'a> VisualHostBridge<'a> {
         Self {
             state,
             session_entity,
-            media_entity,
             text_measure,
             cx,
         }
@@ -209,102 +205,50 @@ impl<'a> VisualHostBridge<'a> {
 
     pub fn flush_preview(&mut self, tool: Option<&dyn LogicVisualTool>) {
         let extra_lines: Vec<Line> = tool.map(|t| t.preview_lines(self)).unwrap_or_default();
-        let hidden_lines: Vec<LineId> = tool.map(|t| t.hidden_lines(self)).unwrap_or_default();
+        let hidden_lines: BTreeSet<LineId> = tool
+            .map(|t| t.hidden_lines(self).into_iter().collect())
+            .unwrap_or_default();
         let has_tool_preview = !extra_lines.is_empty() || !hidden_lines.is_empty();
         if !self.state.dirty_preview && !has_tool_preview && !self.state.preview_active {
             return;
         }
         self.state.dirty_preview = false;
-        let Some(media_entity) = self.media_entity.clone() else {
-            return;
-        };
-        let Some(session_entity) = self.session_entity.as_ref() else {
-            if self.state.preview_active {
-                self.state.preview_active = false;
-                media_entity.update(self.cx, |media, mcx| {
-                    media.set_preview_override(VideoPreviewOverride::inactive(), mcx);
-                });
-            }
-            return;
-        };
-
-        let gesture_has_changes = self
+        let gesture = self
             .state
             .gesture
             .as_ref()
-            .is_some_and(Gesture::has_changes);
-
-        if gesture_has_changes || has_tool_preview {
-            let session_entity_id = session_entity.entity_id();
-            let mut preview_doc = if let Some(gesture) = self.state.gesture.as_ref()
-                && gesture.has_changes()
-            {
-                let document_gen = session_entity
-                    .read(self.cx)
-                    .session()
-                    .generations()
-                    .document;
-                let time_ms = self.state.video_time_ms;
-                let playing = self.state.playing;
-                let cache_hit = self.state.preview_base_cache.as_ref().is_some_and(|c| {
-                    c.session_entity == session_entity_id
-                        && c.document_gen == document_gen
-                        && c.video_time_ms == time_ms
-                        && c.playing == playing
-                        && c.targets.as_slice() == gesture.targets()
-                });
-                if !cache_hit {
-                    let base_doc = session_entity.read(self.cx).document();
-                    let filtered = gesture.preview_base(base_doc, time_ms, playing);
-                    self.state.preview_base_cache = Some(CachedPreviewBase {
-                        session_entity: session_entity_id,
-                        document_gen,
-                        video_time_ms: time_ms,
-                        playing,
-                        targets: gesture.targets().to_vec(),
-                        doc: filtered,
-                    });
+            .filter(|gesture| gesture.has_changes())
+            .cloned();
+        let session = self
+            .session_entity
+            .clone()
+            .filter(|_| gesture.is_some() || has_tool_preview);
+        let Some(session) = session else {
+            if std::mem::take(&mut self.state.preview_active) {
+                self.state.preview_lines.take();
+                hide_from_video(PreviewSource::VisualTool, self.cx);
+            }
+            return;
+        };
+        self.state.preview_active = true;
+        let (time_ms, playing) = (self.state.video_time_ms, self.state.playing);
+        let kept = Rc::clone(&self.state.preview_lines);
+        let change: VideoChange = Rc::new(move |document, _| {
+            let mut shown = match &gesture {
+                Some(gesture) => {
+                    gesture.preview(document, time_ms, playing, &mut kept.borrow_mut())
                 }
-                let cached = &self
-                    .state
-                    .preview_base_cache
-                    .as_ref()
-                    .expect("preview base cache populated")
-                    .doc;
-                gesture.preview_from_base(cached)
-            } else {
-                session_entity.read(self.cx).document().clone()
+                None => document.clone(),
             };
             if !hidden_lines.is_empty() {
-                let hidden_set: BTreeSet<LineId> = hidden_lines.into_iter().collect();
-                preview_doc.remove_lines_if(|line| hidden_set.contains(&line.id));
+                shown.remove_lines_if(|line| hidden_lines.contains(&line.id));
             }
-            for line in extra_lines {
-                let _ = preview_doc.append_line(&SharedLine::new(line));
+            for line in &extra_lines {
+                let _ = shown.append_line(&SharedLine::new(line.clone()));
             }
-            let bytes = encode_ass(
-                preview_doc.parts(),
-                SaveOptions {
-                    renderer: true,
-                    hide_original_on_video: self.state.hide_original_on_video,
-                },
-            );
-            self.state.preview_revision = self.state.preview_revision.wrapping_add(1);
-            self.state.preview_active = true;
-            let rev = self.state.preview_revision;
-            media_entity.update(self.cx, |media, mcx| {
-                media
-                    .set_preview_override(VideoPreviewOverride::active(Arc::from(bytes), rev), mcx);
-            });
-        } else {
-            self.state.preview_base_cache = None;
-            if self.state.preview_active {
-                self.state.preview_active = false;
-                media_entity.update(self.cx, |media, mcx| {
-                    media.set_preview_override(VideoPreviewOverride::inactive(), mcx);
-                });
-            }
-        }
+            shown
+        });
+        show_on_video(PreviewSource::VisualTool, &session, change, self.cx);
     }
 }
 

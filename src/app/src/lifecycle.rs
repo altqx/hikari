@@ -12,9 +12,10 @@ mod ai_files;
 mod ass_conversion;
 mod autosave;
 mod crash_window;
-mod dialog_window;
+pub(crate) mod dialog_window;
 mod file_menu;
 mod help_dialogs;
+pub(crate) mod hss;
 mod local_time;
 mod message_box;
 mod open_video_question;
@@ -24,19 +25,26 @@ mod report_issue;
 mod resolution_question;
 mod saving;
 pub(crate) mod session;
+pub(crate) mod telemetry;
 mod updates_ui;
+mod view_close;
 
 pub(crate) use ai_files::ai_files_question;
 pub(crate) use ass_conversion::convert_for_save;
+pub(crate) use crash_window::ai_component_rolled_back;
+pub(crate) use dialog_window::{tr, tr_args};
 #[cfg(test)]
 pub(crate) use file_menu::answer_review;
 pub(crate) use file_menu::{
-    Wording, admit_window_close, after_review, is_quit_review_open, review_then,
+    Wording, admit_window_close, after_review, is_quit_review_open, review_tabs_then, review_then,
 };
 use help_dialogs::{AboutDialog, CreditsDialog};
 pub(crate) use open_video_question::ask_open_both;
 pub(crate) use resolution_question::{Answer, Sizes, ask_resolution};
-pub(crate) use saving::save_active;
+pub(crate) use saving::{save_active, tab_title};
+pub(crate) use updates_ui::quit;
+#[cfg(windows)]
+pub(crate) use updates_ui::windows_process_mode;
 use updates_ui::{UpdatesUi, WhatsNewDialog, updates};
 
 use crate::launch_handover::StartAgain;
@@ -105,10 +113,11 @@ fn start_watchdog(record: PathBuf, version: String, cx: &mut App) -> Option<Arc<
     let tick = Duration::from_millis((config.tick_ms / 2).max(25) as u64);
     let recovered = crash_window::freeze_sink(cx);
     let watchdog = Arc::new(HangWatchdog::start(config, recovered));
-    let beating = Arc::clone(&watchdog);
+    let beating = Arc::downgrade(&watchdog);
     cx.spawn(async move |cx: &mut AsyncApp| {
-        loop {
-            beating.beat();
+        while let Some(watchdog) = beating.upgrade() {
+            watchdog.beat();
+            drop(watchdog);
             cx.background_executor().timer(tick).await;
         }
     })
@@ -248,6 +257,7 @@ pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
         UpdatesUi::install(config.version.clone(), cx);
         updates_ui::register_bar_commands(cx);
         cx.on_app_quit(|cx| {
+            prepare_to_install(cx);
             let exit = updates(cx).map(|u| Exit {
                 update_restarts: u.read(cx).installer.restart_requested,
                 action: u.read(cx).install_at_exit(),
@@ -312,6 +322,12 @@ pub(crate) fn first_frame(cx: &mut App) {
         ui.read(cx).start_up(health);
     }
     crash_window::started(cx);
+}
+
+/// Installing blocks the main thread, and may start HikariSub again before this process ends.
+fn prepare_to_install(cx: &mut App) {
+    drop(cx.global_mut::<Lifecycle>().watchdog.take());
+    crate::launch_handover::give_up_running_instance(cx);
 }
 
 /// Runs the installer's hand-off after the event loop: deb/rpm relaunch or a restarted AppImage.

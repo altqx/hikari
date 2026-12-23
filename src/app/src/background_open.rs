@@ -29,11 +29,12 @@ use hikari_workspace::{
 };
 use serde_json::json;
 
+use crate::lifecycle::hss::{is_hss_extension, load_hss};
 use crate::lifecycle::{Wording, after_review, review_then};
 use crate::media_association::offer_associations;
 use crate::media_tabs::give_tab_video;
 use crate::tab_media::{carry_tab_media, tab_media, tab_media_paths};
-use crate::video_wiring::{LiveVideoHandle, session_script};
+use crate::video_wiring::{LiveVideoHandle, shown_script};
 
 const ERROR_TOAST_TTL: Duration = Duration::from_secs(6);
 
@@ -349,12 +350,16 @@ fn task_pool(cx: &App) -> Arc<TaskPool> {
         .unwrap_or_else(|| Arc::new(TaskPool::new(2)))
 }
 
+/// How the app reads every file it opens as a subtitle document.
 pub(crate) fn load_options() -> BackgroundLoadOptions {
     BackgroundLoadOptions {
         lyrics_decoder: Some(Arc::new(|bytes| {
             lyrics_utf8(bytes, detect_lyrics_encoding(bytes))
         })),
-        import_hook: Some(Arc::new(|bytes, extension| {
+        import_hook: Some(Arc::new(|bytes, extension, path| {
+            if is_hss_extension(extension) {
+                return Some(Ok(load_hss(bytes, path)));
+            }
             is_srv3_extension(extension).then(|| {
                 ass_from_srv3(bytes)
                     .map(|ass| load_ass(&ass))
@@ -555,7 +560,7 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
         shown,
     ) && let Some(session) = ws.read(cx).session(id, cx)
     {
-        let _ = live.set_subtitles(session_script(session, cx));
+        let _ = live.set_subtitles(shown_script(id, session, cx));
     }
     if let Some(video) = staged.video.filter(|_| last.is_some()) {
         crate::file_io::open_video(video.path, video.full_screen, staged.window, cx);
@@ -764,7 +769,7 @@ mod tests {
             let svc = cx.global::<BackgroundOpenHandle>().0.clone();
             svc.update(cx, |s, _| {
                 s.set_load_options(BackgroundLoadOptions {
-                    import_hook: Some(Arc::new(move |_, ext| {
+                    import_hook: Some(Arc::new(move |_, ext, _| {
                         if ext != "ytt" {
                             return None;
                         }

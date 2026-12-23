@@ -220,6 +220,8 @@ main-window-import-lyrics = Import lyrics…
 main-window-writes-a-copy-of-the = Writes a copy of the document in another format
 
 main-window-export-as = &Export as…
+main-window-mux-to-mkv = &Mux to MKV…
+main-window-puts-the-video-and-these = Puts the video and these subtitles in one MKV file.
 
 main-window-opens-the-selected-autosave-from = Opens the selected autosave from the list
 
@@ -1182,3 +1184,9 @@ main-window-friday = Friday
 main-window-saturday = Saturday
 
 main-window-long-date = { $weekday }, { $month } { $day }, { $year }
+
+# $error is the system's reason, in its own words.
+main-window-could-not-open-its-window =
+    HikariSub could not open its window.
+
+    { $error }

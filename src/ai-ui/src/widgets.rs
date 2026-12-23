@@ -63,36 +63,6 @@ pub(crate) fn item_row(
     (row, focus)
 }
 
-/// Fusion's `ProgressBar`, which qt-final left as it is. `ProgressBar` in the shared controls is
-/// qt-final's own flat one.
-pub(crate) fn fusion_progress_bar(
-    name: impl Into<SharedString>,
-    done: usize,
-    total: usize,
-    cx: &App,
-) -> impl IntoElement {
-    let colours = ControlColours::active(cx);
-    let fraction = (done as f32 / total.max(1) as f32).clamp(0.0, 1.0);
-    div()
-        .id("progress")
-        .role(accesskit::Role::ProgressIndicator)
-        .aria_label(name)
-        .aria_min_numeric_value(0.0)
-        .aria_max_numeric_value(1.0)
-        .aria_numeric_value(f64::from(fraction))
-        .w_full()
-        .h(px(22.0))
-        .rounded(px(2.0))
-        .bg(colour_to_rgba(active_theme(cx).roles.background()))
-        .child(
-            div()
-                .h_full()
-                .w(gpui::relative(fraction))
-                .rounded(px(2.0))
-                .bg(rgba(colours.accent)),
-        )
-}
-
 /// A `Question` pane: raised fill, warning border, wrapped text over a row of buttons.
 pub(crate) fn question(text: SharedString, actions: Vec<AnyElement>, cx: &App) -> Div {
     let roles = active_theme(cx).roles;
