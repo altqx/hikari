@@ -42,9 +42,8 @@ use hikari_vcs::GitEngine;
 use hikari_video::frame::VideoDecoderFactory;
 use serde_json::Value;
 
-use crate::audio_wiring::AppAudioHandle;
+use crate::audio_wiring::shown_audio_peaks;
 use crate::video_wiring::live_video;
-use crate::window_media::window_state;
 use automation::watch_macros;
 use commands::{CommandsPort, RanCommands, watch_commands};
 use effects::EffectsPort;
@@ -228,8 +227,7 @@ fn with_slow_work<R>(
         .try_global::<ServiceRegistryGlobal>()
         .map(|services| services.0.clone());
     let video = live_video(cx).and_then(|live| OpenVideo::of(&live));
-    let audio = window_state::<AppAudioHandle>(cx)
-        .map(|handle| Arc::clone(&handle.peaks));
+    let audio = shown_audio_peaks(cx);
     let shown = open.as_ref().and_then(|open| {
         let session = open.port.sessions.get(&open.port.editing_target?)?;
         Some(session.document().clone())
