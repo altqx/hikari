@@ -2,7 +2,6 @@
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, BorrowAppContext as _, ClickEvent, Context, Entity,
@@ -43,6 +42,7 @@ const WIDEST_PICTURE: f32 = 360.0;
 const GAP: f32 = 12.0;
 
 /// What every try is compiled from, for other threads.
+#[derive(Clone)]
 struct Recipe {
     document: SubtitleDocument,
     reroll: Reroll,
@@ -95,7 +95,7 @@ fn why_not_made(failure: CompileFailure) -> GeneratorFailure {
 
 struct RerollWindow {
     open: Open,
-    recipe: Arc<Recipe>,
+    recipe: Recipe,
     pictures: Entity<LinePictures>,
     height: f32,
     seeds: Vec<HssId>,
@@ -126,13 +126,13 @@ fn open_window(open: Open, window: WindowId, cx: &mut App) -> bool {
     let size = script_resolution(&document);
     let side = |side: i32| u32::try_from(side).unwrap_or(1);
     let stage = Stage::of_window(window, (side(size.width), side(size.height)), cx);
-    let recipe = Arc::new(Recipe {
+    let recipe = Recipe {
         document,
         reroll,
         project: nearest_project_root(&file),
         file,
         generators: LineGenerators::of(open.id, cx),
-    });
+    };
     open_hosted(ID, cx, move |opener, cx| {
         let height = stage.height_for(PICTURE as u32) as f32;
         let width = (PICTURE * opener.scale_factor()).clamp(PICTURE, WIDEST_PICTURE);
@@ -174,7 +174,7 @@ impl RerollWindow {
         let seeds = self.seeds.iter().cloned().enumerate();
         self.pictures.update(cx, |pictures, cx| {
             for (at, seed) in seeds {
-                let recipe = Arc::clone(&self.recipe);
+                let recipe = self.recipe.clone();
                 let make: MakeScene = Box::new(move |stop| recipe.scene(&seed, stop));
                 pictures.order(at, make, cx);
             }
