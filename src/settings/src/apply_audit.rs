@@ -428,6 +428,7 @@ pub static SETTING_APPLY_AUDIT: &[SettingApplyAuditEntry] = &[
     entry("translation.targetLanguage", ApplyMode::Live { owner: "hikari-editor::panel" }),
     entry("translation.translator", ApplyMode::OnAction { owner: "hikari-ai::InlineAiController" }),
     entry("trust.folders", ApplyMode::OnAction { owner: "hikari-settings::hub" }),
+    entry("trust.hssLua", ApplyMode::OnAction { owner: "hikari-shell::hss_lua" }),
     entry("trust.scripts", ApplyMode::OnAction { owner: "hikari-automation-ui::runtime" }),
     entry("typesetting.layerOptions", ApplyMode::OnAction { owner: "hikari-visual-tools::layer_builders" }),
     entry("updater.autoCheck", ApplyMode::OnAction { owner: "hikari-updates::checker" }),

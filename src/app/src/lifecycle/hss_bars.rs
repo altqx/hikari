@@ -15,6 +15,7 @@ use hikari_shell::{
 use serde_json::{Value, json};
 
 use super::dialog_window::{tr, tr_args, tr_count};
+use super::hss_lua_bar::lua_bar;
 use super::hss_problem_text::diagnostic_text;
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use super::saving::pick_save_path;
@@ -117,7 +118,7 @@ fn bars(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
         .try_global::<WorkspaceHandle>()
         .and_then(|ws| ws.0.read(cx).active_in(window));
     shown
-        .and_then(|id| read_only_bar(id, cx))
+        .and_then(|id| read_only_bar(id, cx).or_else(|| lua_bar(id, cx)))
         .into_iter()
         .collect()
 }
@@ -223,6 +224,7 @@ fn tell_copied(id: DocumentId, copy: &Path, cx: &mut App) {
 }
 
 pub(super) fn register(cx: &mut App) {
+    super::hss_lua_bar::register(cx);
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler(SHOW_PROBLEMS, |_, window, cx| {
             let id = document_to_save(window.as_deref(), cx)?;

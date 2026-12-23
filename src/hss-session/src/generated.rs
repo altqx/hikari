@@ -66,11 +66,16 @@ impl GeneratedView {
 }
 
 impl HssBinding {
+    /// The included blocks, then the file's own, as a compile takes them.
+    pub fn blocks(&self) -> impl Iterator<Item = &HssBlock> {
+        let included = self.included.iter().flat_map(|included| &included.blocks);
+        let included = included.map(|(block, _)| block);
+        included.chain(&self.hss.blocks)
+    }
+
     /// Whether the file has a block that makes Lines.
     pub fn makes_lines(&self) -> bool {
-        let included = self.included.iter().flat_map(|included| &included.blocks);
-        let blocks = self.hss.blocks.iter();
-        blocks.chain(included.map(|(block, _)| block)).any(|block| {
+        self.blocks().any(|block| {
             matches!(
                 block,
                 HssBlock::Template(_)

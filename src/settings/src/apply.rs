@@ -20,6 +20,9 @@ pub const APPEARANCE_SETTINGS: &[&str] = &[
     ids::APPEARANCE_ICON_THEME,
 ];
 
+/// What the user trusts on this computer. Settings from elsewhere can only take from it.
+pub const GIVEN_HERE_ONLY: [&str; 2] = [ids::TRUST_FOLDERS, ids::TRUST_HSS_LUA];
+
 /// List settings carried directly by the Settings window snapshot.
 pub const EXTRA_DIALOG_SETTINGS: &[&str] = &[
     ids::NOTICES_HIDDEN_QUESTIONS,
@@ -122,22 +125,25 @@ pub fn apply_settings_batch(
         written.push(def.id);
     }
 
-    if let Some(value) = values.get("trust.folders")
-        && let SettingValue::List(mut list) = convert(value, SettingType::StringList)
-    {
-        let kept = hub.list("trust.folders", WindowId(0));
-        list.retain(|folder| kept.contains(folder));
-        if list != kept
-            && hub.set("trust.folders", list).is_ok()
-            && let Some(def) = find_setting("trust.folders")
+    for id in GIVEN_HERE_ONLY {
+        if let Some(value) = values.get(id)
+            && let SettingValue::List(mut list) = convert(value, SettingType::StringList)
         {
-            written.push(def.id);
+            let kept = hub.list(id, WindowId(0));
+            list.retain(|trusted| kept.contains(trusted));
+            if list != kept
+                && hub.set(id, list).is_ok()
+                && let Some(def) = find_setting(id)
+            {
+                written.push(def.id);
+            }
         }
     }
 
     for (id, value) in values {
         if APPEARANCE_SETTINGS.contains(&id.as_str())
             || EXTRA_DIALOG_SETTINGS.contains(&id.as_str())
+            || GIVEN_HERE_ONLY.contains(&id.as_str())
         {
             continue;
         }

@@ -367,6 +367,8 @@ pub const NODE_EFFECTS_EXPORT_FORMAT: &str = "nodeEffects.exportFormat";
 pub const GRAMMAR_LANGUAGE: &str = "grammar.language";
 pub const TRUST_FOLDERS: &str = "trust.folders";
 pub const TRUST_SCRIPTS: &str = "trust.scripts";
+/// The Lua in `.hss` files the user let run here: the code's name, a space and the file.
+pub const TRUST_HSS_LUA: &str = "trust.hssLua";
 pub const AI_MCP_SERVER: &str = "ai.mcp.server";
 pub const AI_MCP_HTTP: &str = "ai.mcp.http";
 pub const AI_MCP_SKILLS: &str = "ai.mcp.skills";
@@ -803,6 +805,7 @@ pub const ALL_IDS: &[&str] = &[
     GRAMMAR_LANGUAGE,
     TRUST_FOLDERS,
     TRUST_SCRIPTS,
+    TRUST_HSS_LUA,
     AI_MCP_SERVER,
     AI_MCP_HTTP,
     AI_MCP_SKILLS,
