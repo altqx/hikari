@@ -605,9 +605,11 @@ mod tests {
             ..TrackPicks::default()
         };
         let gone = ["source audio de", "source audio ja 3", "extra/more.mka#1"];
-        let mut picks = MuxPicks::default();
-        picks.track = ["source audio en", "this"].map(pick).into();
-        picks.track.extend(gone.map(pick));
+        let here = ["source audio en", "this"];
+        let picks = MuxPicks {
+            track: here.into_iter().chain(gone).map(pick).collect(),
+            ..MuxPicks::default()
+        };
         let left_out = apply_picks(&picks, place(&source, &tokens), &mut plan).unwrap();
         assert_eq!(left_out.unmatched, gone);
         let order: Vec<_> = plan
