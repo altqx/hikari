@@ -65,16 +65,16 @@ source-control-merge-resolved-both = Resolved: both
 source-control-merge-resolved-edited = Resolved: edited
 source-control-merge-unresolved = Unresolved
 source-control-no-repository = Open a folder or a file in a Git repository to see its changes
-source-control-folder-has-no-repository = This folder isn't in a Git repository yet
+source-control-folder-has-no-repository = This folder isn’t in a Git repository yet
 source-control-open-folder = Open folder…
-source-control-wide-repository = The files here are in the repository { $name }
-source-control-wide-repository-detail = It holds your whole home folder or a whole drive, so HikariSub doesn't open it on its own.
+source-control-wide-repository = Files here are in the repository { $name }
+source-control-wide-repository-detail = It holds your whole home folder or a whole drive, so HikariSub doesn’t open it on its own.
 source-control-open-repository = Open this repository
 source-control-repository = Repository
-source-control-cannot-read = Git couldn't read this repository
-source-control-cannot-watch = Changes made by other programs don't show here by themselves
+source-control-cannot-read = Git couldn’t read this repository
+source-control-cannot-watch = Changes made by other programs don’t show here by themselves
 source-control-refresh = Refresh
-source-control-git-missing = Git isn't installed
+source-control-git-missing = Git isn’t installed
 source-control-git-missing-detail = Source control needs Git { $name } or newer.
 source-control-git-too-old = Git { $version } is too old: HikariSub needs { $needed } or newer
 source-control-install-git = How to install Git
@@ -180,36 +180,36 @@ source-control-aborting = Aborting…
 source-control-stashing = Stashing…
 source-control-applying-stash = Applying the stash…
 
-source-control-stage-failed = Couldn't stage
-source-control-unstage-failed = Couldn't unstage
-source-control-ignore-failed = Couldn't add to .gitignore
-source-control-discard-failed = Couldn't discard the changes
-source-control-commit-failed = Couldn't commit
-source-control-undo-commit-failed = Couldn't undo the last commit
-source-control-rebase-failed = The rebase stopped
-source-control-switch-failed = Couldn't switch branch
-source-control-create-branch-failed = Couldn't create the branch
-source-control-rename-branch-failed = Couldn't rename the branch
-source-control-delete-branch-failed = Couldn't delete the branch
-source-control-merge-failed = The merge stopped
-source-control-abort-failed = Couldn't abort
-source-control-stash-failed = Couldn't stash the changes
-source-control-apply-stash-failed = Couldn't apply the whole stash
-source-control-drop-stash-failed = Couldn't drop the stash
-source-control-save-failed = Couldn't save a document
-source-control-start-failed = Couldn't start the repository
+source-control-stage-failed = Couldn’t stage
+source-control-unstage-failed = Couldn’t unstage
+source-control-ignore-failed = Couldn’t add to .gitignore
+source-control-discard-failed = Couldn’t discard the changes
+source-control-commit-failed = Couldn’t commit
+source-control-undo-commit-failed = Couldn’t undo the last commit
+source-control-rebase-failed = Rebase stopped
+source-control-switch-failed = Couldn’t switch branch
+source-control-create-branch-failed = Couldn’t create the branch
+source-control-rename-branch-failed = Couldn’t rename the branch
+source-control-delete-branch-failed = Couldn’t delete the branch
+source-control-merge-failed = Merge stopped
+source-control-abort-failed = Couldn’t abort
+source-control-stash-failed = Couldn’t stash the changes
+source-control-apply-stash-failed = Couldn’t apply the whole stash
+source-control-drop-stash-failed = Couldn’t drop the stash
+source-control-save-failed = Couldn’t save a document
+source-control-start-failed = Couldn’t start the repository
 source-control-has-conflicts = Some files have conflicts. Resolve them under Merge conflicts.
 source-control-took-too-long = Git took too long and was stopped
 source-control-git-was-busy = Another Git command was using this repository. Try again.
-source-control-still-stashed = Your changes couldn't be put back on this branch. They are safe in the newest stash.
+source-control-still-stashed = Your changes couldn’t be put back on this branch. They are safe in the newest stash.
 source-control-stash-message = HikariSub: changes from before switching
 
 source-control-discard-title = Discard changes
 source-control-discard = Discard
 source-control-discard-question =
     { $count ->
-        [one] Discard changes to { $count } file? This can't be undone. A new file goes to the trash.
-       *[other] Discard changes to { $count } files? This can't be undone. New files go to the trash.
+        [one] Discard changes to { $count } file? This can’t be undone. A new file goes to the trash.
+       *[other] Discard changes to { $count } files? This can’t be undone. New files go to the trash.
     }
 source-control-abort-merge-title = Abort the merge
 source-control-abort-merge-question = Abort the merge? The files go back to how they were before it, and conflicts you resolved are lost.
@@ -223,7 +223,7 @@ source-control-drop-stash-now = Drop
 source-control-delete-branch-title = Delete the branch
 source-control-delete-branch-question = Delete the local branch { $name }?
 source-control-delete-branch-now = Delete
-source-control-delete-unmerged-question = { $name } has commits that aren't merged. Delete it anyway? You could lose them.
+source-control-delete-unmerged-question = { $name } has commits that aren’t merged. Delete it anyway? You could lose them.
 source-control-delete-anyway = Delete anyway
 source-control-undo-commit-title = Undo the last commit
 source-control-undo-commit-question = Undo the last commit? Its changes stay staged.
@@ -234,11 +234,11 @@ source-control-commit-is-published = The last commit is already on { $name }. If
 source-control-merge-title = Merge
 source-control-merge-question = Merge { $name } into { $into }?
 source-control-merge-now = Merge
-source-control-lock-title = The repository is locked
-source-control-lock-question = Git left a lock in { $name }, most likely because it was stopped before it finished. HikariSub isn't running Git there now. If Git is working in a terminal or another app, let it finish. Otherwise remove the lock to go on. Your files aren't touched.
+source-control-lock-title = Repository locked
+source-control-lock-question = Git left a lock in { $name }, most likely because it was stopped before it finished. HikariSub isn’t running Git there now. If Git is working in a terminal or another app, let it finish. Otherwise remove the lock to go on. Your files aren’t touched.
 source-control-lock-remove = Remove the lock
 source-control-lock-removed = The lock is gone. Try again.
-source-control-lock-not-removed = The lock couldn't be removed. Something may still be using it.
+source-control-lock-not-removed = The lock couldn’t be removed. Something may still be using it.
 source-control-large-files-title = Large files
 source-control-large-file = { $name } is { $size }
 source-control-large-files-why = Large files slow the repository down for everyone.
@@ -247,8 +247,8 @@ source-control-commit-anyway = Commit anyway
 source-control-unsaved-title = Unsaved changes
 source-control-unsaved-question =
     { $count ->
-        [one] { $count } open document has changes that aren't saved. Git only sees what is saved.
-       *[other] { $count } open documents have changes that aren't saved. Git only sees what is saved.
+        [one] { $count } open document has changes that aren’t saved. Git only sees what is saved.
+       *[other] { $count } open documents have changes that aren’t saved. Git only sees what is saved.
     }
 source-control-save-and-continue = Save and continue
 source-control-stash-and-continue = Stash and continue
@@ -261,5 +261,5 @@ source-control-new-branch-now = Create and switch
 source-control-rename-branch-title = Rename the branch
 source-control-rename-branch-now = Rename
 source-control-branch-name = Branch name
-source-control-branch-name-not-allowed = Git doesn't allow this name. Leave out spaces and characters such as ~ ^ : ? * [
+source-control-branch-name-not-allowed = Git doesn’t allow this name. Leave out spaces and characters such as ~ ^ : ? * [
 source-control-branch-name-taken = There is already a branch named { $name }
