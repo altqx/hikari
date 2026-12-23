@@ -9,7 +9,7 @@ use gpui::{
 };
 use hikari_settings::WindowId;
 use hikari_vcs::hosts::overview::{HeadBranch, Overview, PullRequestRow};
-use hikari_vcs::hosts::{CheckStatus, HostInstance, RemoteRepoRef, parse_remote_url};
+use hikari_vcs::hosts::{CheckStatus, HostInstance, HostKind, RemoteRepoRef, parse_remote_url};
 use hikari_vcs::{RemoteInfo, RepoSnapshot, VcsFailure, VcsProblem};
 
 use crate::accounts::Accounts;
@@ -240,6 +240,11 @@ impl PullRequests {
     /// The lists of the current repository of `shell`.
     pub fn current(&self, shell: WindowId, cx: &App) -> Option<&Lists> {
         self.lists(&self.source_control.read(cx).current(shell)?.root)
+    }
+
+    /// What kind of site the current repository of `shell` is at.
+    pub(crate) fn site_kind(&self, shell: WindowId, cx: &App) -> Option<HostKind> {
+        Some(self.current(shell, cx)?.at.instance.kind)
     }
 
     /// How many wait for the user's review in the current repository of `shell`.

@@ -275,6 +275,10 @@ mod tests {
             call(true, "vcs.commit", commit).await.unwrap();
             let amend = json!({ "message": "Mine now", "amend": true });
             assert_eq!(code(call(true, "vcs.commit", amend).await), errors::REFUSED);
+            let copy = folder.with_extension("copy");
+            let clone = json!({ "address": folder, "folder": copy });
+            assert_eq!(code(call(true, "vcs.clone", clone).await), errors::REFUSED);
+            assert!(!copy.exists());
             Ok(())
         })
         .unwrap();

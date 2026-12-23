@@ -427,7 +427,7 @@ agent-git-comment = Send a comment?
 agent-git-review = Send a review?
 agent-git-thread = Change a review thread?
 agent-git-merge = Merge a pull request?
-agent-git-checks = Run the failed Checks again?
+agent-git-checks = Run the failed checks again?
 agent-git-about-repository = Repository
 agent-git-about-branch = Branch
 agent-git-about-new-branch = New branch
@@ -456,7 +456,7 @@ agent-git-about-reopens-thread-in = Reopens a thread in
 agent-git-about-merges = Merges
 agent-git-about-squashes = Squashes and merges
 agent-git-about-rebases = Rebases and merges
-agent-git-about-runs-again = Commit with the Checks
+agent-git-about-runs-again = Commit with the checks
 agent-git-about-place = Text line
 agent-git-about-thread = Thread
 
