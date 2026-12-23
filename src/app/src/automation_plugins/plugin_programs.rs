@@ -15,7 +15,7 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
 use futures::channel::oneshot;
-use gpui::{App, AppContext as _, Global};
+use gpui::{App, Global};
 use hikari_ai::StillWaiting;
 use hikari_ai::sandbox::low_rights_helper_beside;
 use hikari_automation::{
@@ -56,7 +56,7 @@ use hikari_shell::{
     WorkspaceHandle, active_settings_window, log_line, window_project,
 };
 use hikari_tools::problems::{Problem, ProblemEdit, ProblemField, ProblemFix, ProblemSeverity};
-use hikari_tools_ui::{ExternalProblems, ExternalProblemsHandle, ExternalSet, ExternalSetKey};
+use hikari_tools_ui::{ExternalSet, ExternalSetKey, external_problems};
 use hikari_webview_panel::follow_page_plugins;
 use serde_json::{Map, Value, json};
 
@@ -393,10 +393,6 @@ pub fn install(user_folder: Option<PathBuf>, transport: Arc<UreqTransport>, cx: 
     cx.set_global(PluginFileAccessHandle(Rc::new(
         plugin_files::AppPluginFiles(global.shared.clone()),
     )));
-    if !cx.has_global::<ExternalProblemsHandle>() {
-        let external = cx.new(|_| ExternalProblems::default());
-        cx.set_global(ExternalProblemsHandle(external));
-    }
     cx.on_app_quit(|cx| {
         let (tell, ended) = oneshot::channel();
         if let Some(global) = cx.try_global::<PluginProgramsGlobal>() {
@@ -1107,12 +1103,6 @@ fn listed_problem(held: &HeldLanguageProblem) -> Problem {
 }
 
 fn list_problems(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
-    let Some(external) = cx
-        .try_global::<ExternalProblemsHandle>()
-        .map(|h| h.0.clone())
-    else {
-        return;
-    };
     let mut now: BTreeMap<ExternalSetKey, (String, Vec<Problem>)> = BTreeMap::new();
     for &(doc, _) in &tracked.docs {
         for held in global.shared.problems.of(doc) {
@@ -1145,7 +1135,7 @@ fn list_problems(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut 
         .iter()
         .map(|(k, _, _)| (k.source.clone(), global.shared.problems.name(&k.source)))
         .collect();
-    external.update(cx, |ext, cx| {
+    external_problems(cx).update(cx, |ext, cx| {
         for key in gone {
             ext.set(key, ExternalSet::default(), cx);
         }

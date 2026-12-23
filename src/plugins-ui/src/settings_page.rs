@@ -145,6 +145,50 @@ impl Row {
             .map(|v| v.as_str().unwrap_or_default().to_owned())
             .collect()
     }
+
+    /// What `text`, typed into the row's field or into the field of its `item`, does to the value.
+    fn typed(&self, item: Option<usize>, text: String) -> Typed {
+        let value = match (self.setting.setting_type, item) {
+            (SettingType::List, Some(index)) => {
+                let mut items = self.list();
+                let Some(item) = items.get_mut(index) else {
+                    return Typed::Unchanged;
+                };
+                *item = text;
+                json!(items)
+            }
+            (kind @ (SettingType::Integer | SettingType::Number), _) => {
+                let whole = kind == SettingType::Integer;
+                let number = text.trim().parse::<f64>().ok();
+                let number = number.filter(|n| n.is_finite() && (!whole || n.fract() == 0.0));
+                let Some(number) = number else {
+                    return Typed::NotANumber;
+                };
+                if self.value.as_f64() == Some(number) {
+                    return Typed::Unchanged;
+                }
+                if whole {
+                    json!(number as i64)
+                } else {
+                    json!(number)
+                }
+            }
+            (SettingType::Secret, _) if text.is_empty() => Value::Null,
+            _ => Value::String(text),
+        };
+        if value == self.value {
+            Typed::Unchanged
+        } else {
+            Typed::Changed(value)
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Typed {
+    Unchanged,
+    Changed(Value),
+    NotANumber,
 }
 
 struct Section {
@@ -171,6 +215,7 @@ pub struct PluginsSettingsPageView {
 impl PluginsSettingsPageView {
     pub fn new(state: Entity<SettingsPageState>, cx: &mut Context<Self>) -> Self {
         let observe = cx.observe(&state, |_, _, cx| cx.notify());
+        let save_on_close = cx.on_release(Self::save_typed_fields);
         Self {
             state,
             texts: HashMap::new(),
@@ -178,7 +223,7 @@ impl PluginsSettingsPageView {
             synced: HashMap::new(),
             shown_secrets: HashSet::new(),
             problems: HashMap::new(),
-            _subs: vec![observe],
+            _subs: vec![observe, save_on_close],
         }
     }
 
@@ -316,16 +361,20 @@ impl PluginsSettingsPageView {
 
     fn keep(&mut self, row: &Row, value: Value, cx: &mut Context<Self>) {
         let key = row.key(self.tab(cx));
-        let problem = match self.tab(cx) {
-            SettingsTab::Project => self.keep_in_project(row, &value, cx),
-            SettingsTab::Yours => self.keep_yours(row, value, cx),
-        };
+        let problem = self.store(row, value, cx);
         if problem.is_empty() {
             self.problems.remove(&key);
         } else {
             self.problems.insert(key, problem);
         }
         cx.notify();
+    }
+
+    fn store(&self, row: &Row, value: Value, cx: &mut App) -> String {
+        match self.tab(cx) {
+            SettingsTab::Project => self.keep_in_project(row, &value, cx),
+            SettingsTab::Yours => self.keep_yours(row, value, cx),
+        }
     }
 
     fn keep_in_project(&self, row: &Row, value: &Value, cx: &mut App) -> String {
@@ -354,56 +403,42 @@ impl PluginsSettingsPageView {
     }
 
     fn commit_text(&mut self, key: &str, text: String, cx: &mut Context<Self>) {
-        let (row_key, item) = match key.rsplit_once('#') {
-            Some((row_key, item)) => (row_key.to_owned(), item.parse::<usize>().ok()),
-            None => (key.to_owned(), None),
-        };
-        let Some(row) = self.row_by_key(&row_key, cx) else {
+        let Some((row, item)) = self.row_of_field(key, cx) else {
             return;
         };
-        match (row.setting.setting_type, item) {
-            (SettingType::List, Some(index)) => {
-                let mut items = row.list();
-                if items.get(index) == Some(&text) || index >= items.len() {
-                    return;
-                }
-                items[index] = text;
-                self.keep(&row, json!(items), cx);
+        match row.typed(item, text) {
+            Typed::Unchanged => {}
+            Typed::Changed(value) => self.keep(&row, value, cx),
+            Typed::NotANumber => {
+                let problem = tr(cx, "options-enter-a-number").to_string();
+                self.problems.insert(key.to_owned(), problem);
+                cx.notify();
             }
-            (SettingType::Integer | SettingType::Number, _) => {
-                let number = text.trim().parse::<f64>().ok().filter(|n| {
-                    n.is_finite()
-                        && (row.setting.setting_type != SettingType::Integer || n.fract() == 0.0)
-                });
-                let Some(number) = number else {
-                    self.problems
-                        .insert(row_key, tr(cx, "options-enter-a-number").to_string());
-                    cx.notify();
-                    return;
-                };
-                let value = if row.setting.setting_type == SettingType::Integer {
-                    json!(number as i64)
-                } else {
-                    json!(number)
-                };
-                if row.value.as_f64() != Some(number) {
-                    self.keep(&row, value, cx);
-                }
-            }
-            (SettingType::Secret, _) => {
-                if row.value.as_str().unwrap_or_default() != text {
-                    let value = if text.is_empty() {
-                        Value::Null
-                    } else {
-                        Value::String(text)
-                    };
-                    self.keep(&row, value, cx);
-                }
-            }
-            _ => {
-                if row.value.as_str() != Some(text.as_str()) {
-                    self.keep(&row, Value::String(text), cx);
-                }
+        }
+    }
+
+    /// The row whose field has `key`, and the item the field is for when the row is a list.
+    fn row_of_field(&self, key: &str, cx: &mut App) -> Option<(Row, Option<usize>)> {
+        let (row_key, item) = match key.rsplit_once('#') {
+            Some((row_key, item)) => (row_key, item.parse().ok()),
+            None => (key, None),
+        };
+        Some((self.row_by_key(row_key, cx)?, item))
+    }
+
+    fn save_typed_fields(&mut self, cx: &mut App) {
+        let texts = self.texts.iter();
+        let texts = texts.map(|(key, field)| (key.clone(), field.read(cx).value().to_string()));
+        let areas = self.areas.iter();
+        let areas = areas.map(|(key, field)| (key.clone(), field.read(cx).value().to_string()));
+        let mut typed: Vec<_> = texts.chain(areas).collect();
+        typed.retain(|(key, text)| self.synced.get(key) != Some(text));
+        for (key, text) in typed {
+            let Some((row, item)) = self.row_of_field(&key, cx) else {
+                continue;
+            };
+            if let Typed::Changed(value) = row.typed(item, text) {
+                self.store(&row, value, cx);
             }
         }
     }
@@ -1128,5 +1163,68 @@ impl SettingsPageRegistration for PluginsSettingsPageRegistration {
                     .any(|plugin| plugin.manifest.settings.iter().any(projectable))
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use hikari_plugin_protocol::registry::InstalledPlugin;
+
+    use super::*;
+    use crate::runtime::PluginRuntimeState;
+
+    #[gpui::test]
+    fn text_typed_into_a_setting_is_kept_when_the_window_closes(cx: &mut TestAppContext) {
+        let runtime = cx.update(|cx| {
+            gpui_component::init(cx);
+            hikari_shell::install_shell_globals(cx);
+            let manifest = Manifest {
+                id: "p".to_owned(),
+                settings: vec![Setting {
+                    id: "terms".to_owned(),
+                    title: "Terms".to_owned(),
+                    definition: json!({}),
+                    setting_type: SettingType::List,
+                }],
+                ..Manifest::default()
+            };
+            let installed = InstalledPlugin::default();
+            let mut plugin = PluginRuntimeState::snapshot_from_installed(
+                "p",
+                &installed,
+                manifest,
+                "/data".into(),
+            );
+            plugin
+                .settings
+                .insert("terms".to_owned(), json!(["first", ""]));
+            let runtime = PluginRuntimeGlobal::new(None);
+            runtime.with_state_mut(|st, bridge| {
+                st.register_plugin(bridge, plugin, "/p".into(), None);
+            });
+            cx.set_global(runtime.clone());
+            runtime
+        });
+        let window = cx.add_window(|_, cx| {
+            let state = cx.new(|_| SettingsPageState::default());
+            PluginsSettingsPageView::new(state, cx)
+        });
+        cx.run_until_parked();
+
+        window
+            .update(cx, |page, window, cx| {
+                let field = page.texts["y:p/terms#1"].clone();
+                field.update(cx, |field, cx| {
+                    field.focus(window, cx);
+                    field.set_value("second", window, cx);
+                });
+                window.remove_window();
+            })
+            .expect("open window");
+        cx.run_until_parked();
+
+        let kept = runtime.with_state(|st| st.plugins["p"].settings["terms"].clone());
+        assert_eq!(kept, json!(["first", "second"]));
     }
 }
