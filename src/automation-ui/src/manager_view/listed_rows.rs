@@ -1,7 +1,7 @@
 use gpui::AnyElement;
 use hikari_settings::WindowId;
-use hikari_shell::controls::Button;
-use hikari_shell::panel_window;
+use hikari_shell::controls::{Button, ToolButton};
+use hikari_shell::{KeymapHandle, display_shortcut, panel_window};
 
 use super::*;
 
@@ -16,7 +16,111 @@ pub(super) enum HeldBack {
     NotApproved,
 }
 
+/// A saved shortcut that runs nothing with the scripts loaded now.
+#[derive(Debug, Clone)]
+pub(super) struct MissingMacro {
+    pub(super) id: String,
+    pub(super) name: String,
+    keys: String,
+    problem: SharedString,
+}
+
 impl AutomationPanelView {
+    pub(super) fn missing_macros(&self, cx: &App) -> Vec<MissingMacro> {
+        let Some(keymap) = cx.try_global::<KeymapHandle>().map(|h| h.0.read(cx)) else {
+            return Vec::new();
+        };
+        let registry = keymap.script_registry();
+        let saved = keymap.saved_script_bindings().iter();
+        saved
+            .filter(|saved| !saved.shortcut.is_empty())
+            .filter_map(|saved| {
+                let problem = registry.macro_problem(&saved.id)?;
+                let name = if saved.name.is_empty() {
+                    &saved.id
+                } else {
+                    &saved.name
+                };
+                Some(MissingMacro {
+                    id: saved.id.clone(),
+                    name: name.clone(),
+                    keys: display_shortcut(&saved.shortcut),
+                    problem: self.tr(problem.ftl_id(), cx),
+                })
+            })
+            .collect()
+    }
+
+    pub(super) fn render_missing(
+        &self,
+        index: usize,
+        missing: &MissingMacro,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let roles = active_theme(cx).roles;
+        let small = small_px(window, 2.0);
+        let select = colour_to_rgba(roles.select());
+        let stop = Current::Missing(missing.id.clone());
+        let current = self.current.as_ref() == Some(&stop);
+        let removed = missing.id.clone();
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(div().truncate().child(missing.name.clone()))
+            .child(
+                div()
+                    .text_size(small)
+                    .text_color(colour_to_rgba(roles.warning()))
+                    .child(missing.problem.clone()),
+            );
+        div()
+            .id(("missing", index))
+            .a11y_button(format!("{}, {}", missing.name, missing.keys))
+            .aria_description(missing.problem.clone())
+            .min_h(px(36.0))
+            .py(px(2.0))
+            .pl(px(28.0))
+            .pr(px(8.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .map(|row| {
+                if current {
+                    row.bg(select)
+                } else {
+                    row.hover(move |s| s.bg(select.opacity(0.45)))
+                }
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.current = Some(stop.clone());
+                window.focus(&this.focus, cx);
+                cx.notify();
+            }))
+            .child(words)
+            .child(
+                div()
+                    .text_size(small)
+                    .text_color(colour_to_rgba(roles.muted()))
+                    .child(missing.keys.clone()),
+            )
+            .child(
+                ToolButton::new(
+                    ("removeMissing", index),
+                    "remove",
+                    self.tr("automation-remove-shortcut", cx),
+                )
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    macro_keys::clear(&removed, cx);
+                }),
+            )
+            .into_any_element()
+    }
+
     pub(super) fn shell_window(window: &Window, cx: &App) -> WindowId {
         panel_window(window, cx)
     }
