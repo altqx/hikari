@@ -15,9 +15,9 @@ mod tool_info;
 mod writer;
 
 pub use compile::{
-    CompileError, CompileOptions, CompiledAss, CompiledAssReadBack, EFFECT_FROM_KEY,
+    CompileError, CompileOptions, CompileRun, CompiledAss, CompiledAssReadBack, EFFECT_FROM_KEY,
     GeneratedAssLine, GeneratorContext, GeneratorFailure, GeneratorProvider, LineSource,
-    NoopGeneratorProvider, SOURCE_STAMP_KEY, TemplateOutput, ass_uu_decode, ass_uu_encode,
+    NoopGeneratorProvider, SOURCE_STAMP_KEY, TemplateLines, ass_uu_decode, ass_uu_encode,
     compile_to_ass, verify_compiled_ass,
 };
 pub use diagnostics::{HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity, ReadOnlyReason};

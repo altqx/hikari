@@ -93,7 +93,7 @@ pub use lsp_connection::{
     METHOD_NOT_FOUND as LSP_METHOD_NOT_FOUND,
 };
 pub use lua_node_helper::{LuaNodeHelper, LuaNodeHelperOptions};
-pub use lua_trust::{LuaTrust, SharedLuaTrust, template_holds_lua};
+pub use lua_trust::{LuaTrust, SharedLuaTrust, lua_of_graph, template_holds_lua};
 pub use macro_runner::{
     AutomationMacroExecutor, MacroRunError, MacroRunSummary, MacroSelector, measure_service_handler,
 };

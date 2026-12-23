@@ -7,20 +7,21 @@ mod layers;
 mod lua_code;
 mod motion;
 mod scratch;
+mod services;
 mod templates;
 
 use hikari_hss::{
     CompileError, EffectBlock, EffectKind, GeneratedAssLine, GeneratorContext, GeneratorFailure,
     GeneratorProvider, GraphBlock, HssBlock, HssId, KaraokeBlock, MotionBlock, TemplateBlock,
-    TemplateOutput,
+    TemplateLines,
 };
 use hikari_motion_data::FrameTimes;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub use lua_code::{LuaCodeId, LuaPermission, templates_code, templates_code_of};
-pub use scratch::{generated_line, source_document};
-pub use templates::LuaHelper;
+pub use lua_code::{LuaCodeId, LuaPermission, graph_code, lua_codes, templates_code};
+pub use scratch::{WholeFile, generated_line, source_document};
+pub use services::{AudioPeaks, LuaHelper, Services};
 
 /// `None` when this version can't run the block at all.
 pub type Made = Result<Option<Vec<GeneratedAssLine>>, GeneratorFailure>;
@@ -37,6 +38,10 @@ impl Stop {
     pub fn is_stopped(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
+
+    pub(crate) fn flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.0)
+    }
 }
 
 /// What the generators read besides the file.
@@ -45,8 +50,7 @@ pub struct Inputs {
     pub frame_times: Option<FrameTimes>,
     pub video_size: Option<(u32, u32)>,
     pub lua: LuaPermission,
-    /// Where templates run. Without it they aren't run at all.
-    pub lua_helper: Option<LuaHelper>,
+    pub services: Services,
     pub stop: Stop,
 }
 
@@ -83,7 +87,7 @@ impl GeneratorProvider for Generators {
         templates: &[&TemplateBlock],
         karaoke: &[&KaraokeBlock],
         ctx: &GeneratorContext<'_>,
-    ) -> Result<Option<TemplateOutput>, CompileError> {
+    ) -> Result<Option<TemplateLines>, CompileError> {
         templates::lines(templates, karaoke, ctx, &self.inputs)
     }
 

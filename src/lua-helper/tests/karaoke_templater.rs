@@ -10,7 +10,7 @@ use hikari_hss::{
     CompileError, CompileOptions, GeneratedAssLine, GeneratorFailure, HssBlock, HssDocument, HssId,
     ImportOptions, NoopGeneratorProvider, compile_to_ass, encode_hss, import_ass, parse_hss,
 };
-use hikari_hss_generate::{Generators, Inputs, LuaHelper, LuaPermission, generated_line};
+use hikari_hss_generate::{Generators, Inputs, LuaHelper, LuaPermission, Services, generated_line};
 use hikari_lua_protocol::{HostService, HostServiceReply, HostServiceRequest};
 use hikari_subtitle::LineId;
 use karaoke_support::{
@@ -377,12 +377,14 @@ fn compiled_hss(file: &HssDocument, lua: LuaPermission) -> Result<SubtitleDocume
     let generators = Generators {
         inputs: Inputs {
             lua,
-            lua_helper: Some(LuaHelper {
-                path: helper_path(),
-                include: include_dir(),
-                text_measure: Some(Arc::new(FakeMeasure)),
-                glyph_outlines: None,
-            }),
+            services: Services {
+                text: Some(Arc::new(FakeMeasure)),
+                templater: Some(LuaHelper {
+                    path: helper_path(),
+                    include: include_dir(),
+                }),
+                ..Services::default()
+            },
             ..Inputs::default()
         },
     };

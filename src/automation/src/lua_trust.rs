@@ -178,6 +178,13 @@ fn add_graph_lua(line: &Line, out: &mut BTreeSet<String>) {
     }
 }
 
+/// The code of each Lua node in `graph`, and of those in its groups.
+pub fn lua_of_graph(graph: &NodeGraph) -> BTreeSet<String> {
+    let mut code = BTreeSet::new();
+    add_lua_of(graph, &mut code);
+    code
+}
+
 fn add_lua_of(graph: &NodeGraph, out: &mut BTreeSet<String>) {
     let Ok(flat) = flatten_graph(graph) else {
         return;

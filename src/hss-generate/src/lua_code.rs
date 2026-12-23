@@ -1,5 +1,6 @@
-use hikari_automation::template_holds_lua;
-use hikari_hss::{HssBlock, KaraokeBlock, TemplateBlock};
+use hikari_automation::{lua_of_graph, template_holds_lua};
+use hikari_hss::{GraphBlock, HssBlock, KaraokeBlock, TemplateBlock};
+use hikari_node_effects::{holds_lua, parse_graph};
 use hikari_subtitle::Line;
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
@@ -90,21 +91,31 @@ pub fn templates_code(
     Some(LuaCodeId::of(code.chain(fields)))
 }
 
-/// What the templates among `blocks` ask to run, as [`templates_code`] names it.
-pub fn templates_code_of(blocks: &[HssBlock]) -> Option<LuaCodeId> {
-    let templates: Vec<&TemplateBlock> = blocks
-        .iter()
-        .filter_map(|block| match block {
-            HssBlock::Template(template) => Some(template),
-            _ => None,
-        })
-        .collect();
-    let karaoke: Vec<&KaraokeBlock> = blocks
-        .iter()
-        .filter_map(|block| match block {
-            HssBlock::Karaoke(karaoke) if !karaoke.comment => Some(karaoke),
-            _ => None,
-        })
-        .collect();
-    templates_code(&templates, &karaoke)
+/// The Lua that a graph's nodes run, `None` when it has none.
+pub fn graph_code(block: &GraphBlock) -> Option<LuaCodeId> {
+    let body = block.body.join("\n");
+    let graph = parse_graph(&body).ok().filter(holds_lua)?;
+    let code = lua_of_graph(&graph);
+    Some(if code.is_empty() {
+        LuaCodeId::of([body.as_bytes()])
+    } else {
+        LuaCodeId::of(code.iter().map(String::as_bytes))
+    })
+}
+
+/// All the Lua that compiling `blocks` runs.
+pub fn lua_codes(blocks: &[HssBlock]) -> BTreeSet<LuaCodeId> {
+    let mut templates = Vec::new();
+    let mut karaoke = Vec::new();
+    let mut codes = BTreeSet::new();
+    for block in blocks {
+        match block {
+            HssBlock::Template(template) => templates.push(template),
+            HssBlock::Karaoke(block) if !block.comment => karaoke.push(block),
+            HssBlock::Graph(graph) => codes.extend(graph_code(graph)),
+            _ => {}
+        }
+    }
+    codes.extend(templates_code(&templates, &karaoke));
+    codes
 }

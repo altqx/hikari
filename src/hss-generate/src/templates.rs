@@ -1,4 +1,4 @@
-use crate::{Inputs, generated_line, source_document, templates_code};
+use crate::{Inputs, LuaHelper, generated_line, source_document, templates_code};
 use hikari_automation::karaoke_templates::{MODE_KARAOK, MODE_KEY, is_lua_failure};
 use hikari_automation::{
     BUILTIN_KARAOKE_TEMPLATER, KaraokePreviewRunner, RunOutcome, ServiceHandler, ServiceReply,
@@ -8,40 +8,18 @@ use hikari_automation::{
 use hikari_document::Selection;
 use hikari_hss::{
     CompileError, GeneratedAssLine, GeneratorContext, GeneratorFailure, HssId, KaraokeBlock,
-    TemplateBlock, TemplateKind, TemplateOutput, TemplaterKind,
+    TemplateBlock, TemplateKind, TemplateLines, TemplaterKind,
 };
 use hikari_lua_protocol::{
     HostService, HostServiceReply, HostServiceRequest, MacroInfoLine, MacroResult, MacroSnapshot,
     MacroStyleLine,
 };
-use hikari_seams::{GlyphOutlinePort, TextMeasurePort};
 use hikari_subtitle::{LineId, StyleRecord};
-use std::fmt;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
 
 const STOP_CHECK: Duration = Duration::from_millis(50);
-
-/// Where the templates run.
-#[derive(Clone)]
-pub struct LuaHelper {
-    pub path: PathBuf,
-    /// The folders `require` searches, one on each line.
-    pub include: String,
-    pub text_measure: Option<Arc<dyn TextMeasurePort>>,
-    pub glyph_outlines: Option<Arc<dyn GlyphOutlinePort>>,
-}
-
-impl fmt::Debug for LuaHelper {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LuaHelper")
-            .field("path", &self.path)
-            .field("include", &self.include)
-            .finish_non_exhaustive()
-    }
-}
 
 type Failed = (HssId, GeneratorFailure);
 
@@ -60,8 +38,8 @@ pub(crate) fn lines(
     karaoke: &[&KaraokeBlock],
     ctx: &GeneratorContext<'_>,
     inputs: &Inputs,
-) -> Result<Option<TemplateOutput>, CompileError> {
-    let Some(helper) = &inputs.lua_helper else {
+) -> Result<Option<TemplateLines>, CompileError> {
+    let Some(helper) = &inputs.services.templater else {
         return Ok(None);
     };
     let is_missing = |t: &&TemplateBlock| t.templater == TemplaterKind::Ox539;
@@ -75,10 +53,8 @@ pub(crate) fn lines(
     };
     may_run(templates, karaoke, inputs).map_err(failed)?;
 
-    let mut out = TemplateOutput {
-        lines: karaoke.iter().map(|k| (k.id.clone(), Vec::new())).collect(),
-        styles: Vec::new(),
-    };
+    let empty = |k: &&KaraokeBlock| (k.id.clone(), Vec::new());
+    let mut out: TemplateLines = karaoke.iter().map(empty).collect();
     for templater in [
         TemplaterKind::Aegisub,
         TemplaterKind::Karaok,
@@ -94,7 +70,7 @@ pub(crate) fn lines(
         }
         let run = Run::new(&own, karaoke, templater, ctx)?;
         let result = run.result(helper, inputs).map_err(failed)?;
-        run.take(&result, &mut out);
+        run.take(&result, ctx, &mut out);
     }
     Ok(Some(out))
 }
@@ -198,7 +174,7 @@ impl<'a> Run<'a> {
 
     fn run(&self, helper: &LuaHelper, inputs: &Inputs) -> Result<TemplaterRun, GeneratorFailure> {
         let runner = KaraokePreviewRunner::new(&helper.path, &helper.include);
-        runner.set_service_handler(services(helper, inputs));
+        runner.set_service_handler(services(inputs));
         let (done, finished) = channel();
         let snapshot = self.snapshot.clone();
         runner.apply(
@@ -218,7 +194,7 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn take(&self, result: &MacroResult, out: &mut TemplateOutput) {
+    fn take(&self, result: &MacroResult, ctx: &GeneratorContext<'_>, out: &mut TemplateLines) {
         let mut source = 0;
         let mut made: Vec<GeneratedAssLine> = Vec::new();
         for line in result.dialogues.iter().filter(|line| line.id == 0) {
@@ -231,7 +207,7 @@ impl<'a> Run<'a> {
             }
             let line = generated_line(&line_of_macro(line));
             made.push(line.clone());
-            let lines = out.lines.entry(self.karaoke[source].id.clone());
+            let lines = out.entry(self.karaoke[source].id.clone());
             lines.or_default().push(line);
         }
         let is_new = |style: &&MacroStyleLine| !self.snapshot.styles.contains(style);
@@ -242,9 +218,8 @@ impl<'a> Run<'a> {
             let used = made
                 .iter()
                 .any(|line| line.style == *name || line.text.contains(&format!("\\r{name}")));
-            let has = |have: &StyleRecord| have.name == name.as_bytes();
-            if used && !out.styles.iter().any(has) {
-                out.styles.push(StyleRecord {
+            if used {
+                ctx.run.add_style(StyleRecord {
                     name: name.as_bytes().to_vec(),
                     fields: style.fields.iter().map(|f| f.as_bytes().to_vec()).collect(),
                     edited: true,
@@ -256,9 +231,9 @@ impl<'a> Run<'a> {
     }
 }
 
-fn services(helper: &LuaHelper, inputs: &Inputs) -> ServiceHandler {
-    let measure =
-        measure_service_handler(helper.text_measure.clone(), helper.glyph_outlines.clone());
+fn services(inputs: &Inputs) -> ServiceHandler {
+    let own = &inputs.services;
+    let measure = measure_service_handler(own.text.clone(), own.glyphs.clone());
     let times = inputs.frame_times.clone();
     let size = inputs.video_size;
     Arc::new(move |request: HostServiceRequest, reply: ServiceReply| {
@@ -285,9 +260,8 @@ fn services(helper: &LuaHelper, inputs: &Inputs) -> ServiceHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Generators, LuaPermission, templates_code_of};
+    use crate::{Generators, LuaPermission, Services, lua_codes};
     use hikari_hss::{CompileOptions, HssDocument, compile_to_ass, parse_hss};
-    use std::collections::BTreeSet;
 
     fn file(actor: &str, templater: &str, body: &str) -> HssDocument {
         let text = format!(
@@ -302,12 +276,13 @@ mod tests {
         let generators = Generators {
             inputs: Inputs {
                 lua,
-                lua_helper: Some(LuaHelper {
-                    path: PathBuf::from("/nonexistent/hikari-lua-helper"),
-                    include: String::new(),
-                    text_measure: None,
-                    glyph_outlines: None,
-                }),
+                services: Services {
+                    templater: Some(LuaHelper {
+                        path: "/nonexistent/hikari-lua-helper".into(),
+                        include: String::new(),
+                    }),
+                    ..Services::default()
+                },
                 ..Inputs::default()
             },
         };
@@ -320,10 +295,7 @@ mod tests {
     #[test]
     fn only_the_lua_the_user_allowed_reaches_the_helper() {
         let approved = file("", "aegisub", "{\\frz!syl.i!}");
-        let only = |file: &HssDocument| {
-            let codes: BTreeSet<_> = templates_code_of(&file.blocks).into_iter().collect();
-            LuaPermission::Only(Arc::new(codes))
-        };
+        let only = |file: &HssDocument| LuaPermission::Only(Arc::new(lua_codes(&file.blocks)));
         let started = |failure: Option<GeneratorFailure>| {
             matches!(failure, Some(GeneratorFailure::Script(_)))
         };

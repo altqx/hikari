@@ -4,7 +4,7 @@ use hikari_hss::{
     EffectBlock, GeneratedAssLine, GeneratorContext, GeneratorProvider, GraphBlock, HssBlock,
     HssDiagnosticKind, HssId, ImportOptions, IncludeError, IncludeResolver, KaraokeBlock,
     KaraokeTag, MotionBlock, NoopGeneratorProvider, NoteKind, SOURCE_STAMP_KEY, TemplateBlock,
-    TemplateOutput, TemplaterKind, ass_uu_decode, ass_uu_encode, compile_to_ass, derive_line_seed,
+    TemplateLines, TemplaterKind, ass_uu_decode, ass_uu_encode, compile_to_ass, derive_line_seed,
     encode_hss, import_ass, lua_seed_53, parse_hss, verify_compiled_ass,
 };
 use hikari_subtitle::{DocumentTime, LineFields, Record, SectionKind};
@@ -62,7 +62,7 @@ impl GeneratorProvider for RecordingGenerator {
         templates: &[&TemplateBlock],
         karaoke: &[&KaraokeBlock],
         ctx: &GeneratorContext<'_>,
-    ) -> Result<Option<TemplateOutput>, CompileError> {
+    ) -> Result<Option<TemplateLines>, CompileError> {
         let karaoke = karaoke[0];
         let seed = derive_line_seed(
             &ctx.block_seed(templates[0].seed.as_ref()),
@@ -88,10 +88,10 @@ impl GeneratorProvider for RecordingGenerator {
             text: "Generated karaoke".to_owned(),
             extradata: Vec::new(),
         };
-        Ok(Some(TemplateOutput {
-            lines: [(karaoke.id.clone(), vec![line])].into(),
-            styles: Vec::new(),
-        }))
+        Ok(Some(TemplateLines::from([(
+            karaoke.id.clone(),
+            vec![line],
+        )])))
     }
 
     fn run_graph(
