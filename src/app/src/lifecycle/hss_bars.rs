@@ -12,7 +12,7 @@ use hikari_shell::{
     InlineBarSpec, LogNoticeRequest, LogSeverity, PushButtonKind, SaveAnswer, ToastHandle,
     ToastLevel, WorkspaceHandle, inline_bar_order, post_notice, register_inline_bar_source,
 };
-use hikari_tools_ui::SHOW_PROBLEMS_COMMAND_ID as SHOW_PROBLEMS;
+use hikari_tools_ui::SHOW_PROBLEMS_COMMAND_ID;
 use serde_json::json;
 
 use super::dialog_window::{tr, tr_args, tr_count};
@@ -82,7 +82,12 @@ fn read_only_bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
         let count = i64::try_from(errors(hss).len().max(1)).unwrap_or(i64::MAX);
         let text = tr_count(cx, "hss-bar-errors", count, &[file]);
         let label = "hss-bar-show-problems";
-        (InlineBarSeverity::Error, text, label, SHOW_PROBLEMS)
+        (
+            InlineBarSeverity::Error,
+            text,
+            label,
+            SHOW_PROBLEMS_COMMAND_ID,
+        )
     };
     let can_run = |command| {
         let commands = cx.global::<CommandRegistry>();
@@ -253,7 +258,7 @@ mod tests {
             let id = open("ep04.hss", &conflict, cx);
             let (text, commands) = shown(id, cx).unwrap();
             assert!(text.contains("ep04.hss has"), "{text}");
-            assert_eq!(commands, [SHOW_PROBLEMS, SAVE_COPY]);
+            assert_eq!(commands, [SHOW_PROBLEMS_COMMAND_ID, SAVE_COPY]);
             assert_eq!(edit(id, &desk, cx), Err(CommandRefusal::ReadOnly));
             assert!(!desk.is_dirty(id, cx));
 

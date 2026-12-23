@@ -74,7 +74,7 @@ pub const PREVIOUS_QC_NOTE_COMMAND_ID: &str = "GLOBAL_PREVIOUS_QC_NOTE";
 pub const ADD_QC_NOTE_COMMAND_ID: &str = "GLOBAL_ADD_QC_NOTE";
 pub const QUICK_FIX_COMMAND_ID: &str = "GLOBAL_QUICK_FIX";
 /// Shows the Problems page of a `.hss`, or the whole panel for the other formats.
-pub const SHOW_PROBLEMS_COMMAND_ID: &str = "qc_notes.show_problems";
+pub const SHOW_PROBLEMS_COMMAND_ID: &str = "app.hss.show_problems";
 pub const QC_IMPORT_COMMAND_ID: &str = "qc_notes.import";
 pub const QC_IMPORT_CLIPBOARD_COMMAND_ID: &str = "qc_notes.import_clipboard";
 pub const QC_EXPORT_COMMAND_ID: &str = "qc_notes.export";
