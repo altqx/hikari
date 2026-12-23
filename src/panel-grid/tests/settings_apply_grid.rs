@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Focusable as _, TestAppContext};
@@ -1287,6 +1289,33 @@ fn hiding_the_selected_line_moves_on_to_the_next_one(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let active = cx.read(|cx| session.read(cx).selection().active);
     assert_eq!(active, Some(ids[2]));
+}
+
+#[gpui::test]
+fn a_command_run_by_a_grid_key_can_read_the_grid_panel(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        install_shell_globals(cx);
+    });
+    let (panel, cx) = cx.add_window_view(|_, cx| {
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        GridPanelView::new(&i18n, WindowId(0), cx)
+    });
+    let saved = Arc::new(AtomicBool::new(false));
+    cx.update(|window, cx| {
+        let (read, saved) = (panel.clone(), Arc::clone(&saved));
+        cx.global_mut::<CommandRegistry>()
+            .register_handler("GLOBAL_SAVE_SUBS", move |_, _, cx| {
+                let _ = read.read(cx).grid();
+                saved.store(true, Ordering::Relaxed);
+                Ok(serde_json::Value::Null)
+            });
+        let grid = panel.read(cx).grid().read(cx).focus_handle(cx);
+        window.focus(&grid, cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-s");
+    assert!(saved.load(Ordering::Relaxed));
 }
 
 #[gpui::test]

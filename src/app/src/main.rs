@@ -97,10 +97,10 @@ use hikari_ai_ui::{
     AiSettingsTargets, new_ai_settings_store, register_ai_commands,
 };
 use hikari_audio_core::SharedAudioPeaks;
-use hikari_automation::{LuaNodeHelper, LuaNodeHelperOptions};
+use hikari_automation::{AutomationReset, LuaNodeHelper, LuaNodeHelperOptions};
 use hikari_automation_ui::{AutomationCommandsGlobal, register_automation_commands};
 use hikari_dock::{DockLabels, DockWorkspace};
-use hikari_editor::{EditorPanelRegistration, ScreenSamplerFactoryGlobal, bind_ass_input_keys};
+use hikari_editor::{ScreenSamplerFactoryGlobal, bind_ass_input_keys, register_editor_panel};
 use hikari_ffms2::Ffms2DecoderFactory;
 use hikari_font_sys::LibassFontService;
 use hikari_fonts_ui::{FontCatalogsHandle, register_fonts_ui};
@@ -781,8 +781,8 @@ fn install_standard_globals(
     )));
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
         panels.register(GridPanelRegistration);
-        panels.register(EditorPanelRegistration);
     });
+    register_editor_panel(cx);
     register_video_panel(cx);
     register_video_commands(cx);
     node_mode::install_node_effects(cx, user_folder);
@@ -1597,6 +1597,11 @@ fn run() -> ExitCode {
     }
 
     let moved_in = interactive.then(earlier_folders::move_in);
+    let automation_reset = if interactive {
+        lifecycle::automation_reset::reset(&located_folder, &app_version())
+    } else {
+        AutomationReset::default()
+    };
     let seed_from = interactive.then(hikari_settings_import::program_folder);
     let seeded_automation = seed_from
         .as_deref()
@@ -1639,6 +1644,7 @@ fn run() -> ExitCode {
                     interactive,
                     health_launch: health_file.is_some(),
                     started_with_paths: !initial_request.files.is_empty(),
+                    automation_reset,
                 },
                 cx,
             );
@@ -2028,7 +2034,10 @@ mod tests {
                 assert!(cx.has_global::<InlineOverlayHandle>());
                 assert!(cx.has_global::<hikari_shell::OverlayOcclusionHandle>());
                 assert!(cx.has_global::<hikari_shell::VideoOverlayRegistry>());
-                assert!(cx.has_global::<hikari_shell::SettingsPageRegistry>());
+                assert!(
+                    cx.global::<SettingsPageRegistry>()
+                        .has_section("lineEditor.tagButtons")
+                );
                 assert!(cx.has_global::<AiSettingsBridgeHandle>());
                 assert!(
                     cx.global::<SettingsPageRegistry>()

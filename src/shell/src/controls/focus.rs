@@ -235,7 +235,7 @@ pub(crate) fn note_push_button(focus: &FocusHandle, window: &Window, cx: &mut Ap
 
 /// Whether a push button has focus, which takes Enter from its dialog's default button as in
 /// qt-final's `DialogWindow.enter()`.
-pub(crate) fn push_button_focused(window: &Window, cx: &App) -> bool {
+pub fn push_button_focused(window: &Window, cx: &App) -> bool {
     let Some(focused) = window.focused(cx) else {
         return false;
     };
