@@ -95,6 +95,12 @@ impl HssBinding {
         )
     }
 
+    /// The id of the open file's own karaoke block that `line` shows or is a part of.
+    pub fn karaoke_id(&self, line: LineId) -> Option<&HssId> {
+        let origin = self.origin(line)?;
+        self.is_own_karaoke(line).then_some(&origin.id)
+    }
+
     /// The open file's own karaoke block that `line` shows or is a part of, as it is now.
     pub fn karaoke_block(&self, line: LineId) -> Option<&KaraokeBlock> {
         let origin = self.origin(line)?;

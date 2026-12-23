@@ -424,8 +424,7 @@ impl TemplateEditor {
         };
         let hss = self.hss.get_or_insert_with(HssTemplates::new);
         self.controller.set_keeps_text_lines(true);
-        if self.controller.shown() {
-            hss.follow(real, self.controller.current());
+        if self.controller.shown() && hss.follow(real, self.controller.current()) {
             self.preview.borrow_mut().hss = Some(hss.preview(real));
         }
         let waiting = self.document.and_then(|id| waiting_hss_lua(id, cx));

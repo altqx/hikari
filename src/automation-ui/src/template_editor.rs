@@ -6,7 +6,7 @@ use std::rc::Rc;
 use hikari_ass::ass_line_text;
 use hikari_automation::karaoke_templates::{
     MODE_KARAOK, MODE_KEY, MODE_STOCK, Mode, decided_mode as document_decided_mode, karaok_effect,
-    mode_of_line,
+    mode_of_line, too_many_lines_template,
 };
 use hikari_automation::{
     InsertOrigin, KaraokeTemplaterPort, PreviewRun, SharedLuaTrust, TemplateKind,
@@ -2193,14 +2193,19 @@ impl TemplateEditorController {
             }
         } else {
             let trimmed = preview.error.trim();
-            self.run_error = if trimmed.is_empty() {
-                with_i18n(&self.i18n_language, self.i18n_pseudo, |i18n| {
-                    i18n.get("template-editor-the-templater-stopped-before-it-c41eae36")
-                        .into_owned()
-                })
+            let known = if trimmed.is_empty() {
+                Some("template-editor-the-templater-stopped-before-it-c41eae36")
             } else {
-                trimmed.to_owned()
+                too_many_lines_template(trimmed).map(|_| "hss-failure-too-many-lines")
             };
+            self.run_error = known.map_or_else(
+                || trimmed.to_owned(),
+                |id| {
+                    with_i18n(&self.i18n_language, self.i18n_pseudo, |i18n| {
+                        i18n.get(id).into_owned()
+                    })
+                },
+            );
         }
         self.preview_kept = !worked && self.preview.is_some();
         self.previewing = false;
