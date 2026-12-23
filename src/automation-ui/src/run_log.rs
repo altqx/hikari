@@ -71,6 +71,7 @@ pub(crate) fn run_log_line(
     div()
         .id(("run-log-line", index))
         .a11y_static_text(spoken)
+        .w_full()
         .flex()
         .flex_row_for(program_direction(cx))
         .text_align_for(LayoutDirection::from_rtl(reads_right_to_left(&line.text)))
