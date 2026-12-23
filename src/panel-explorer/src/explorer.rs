@@ -1838,7 +1838,11 @@ pub struct ProjectFileSearch {
 
 impl ProjectFileSearch {
     pub fn new(window: SettingsWindowId, cx: &App) -> Option<Self> {
-        let root = window_project(window, cx)?.root;
+        Self::in_folder(window_project(window, cx)?.root, window, cx)
+    }
+
+    /// The same search in any folder.
+    pub fn in_folder(root: PathBuf, window: SettingsWindowId, cx: &App) -> Option<Self> {
         let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
         Some(Self {
             root,

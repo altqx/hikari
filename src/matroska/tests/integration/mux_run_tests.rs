@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use hikari_matroska::mux::runner::{GuiMessage, MuxJobState, MuxRunOutcome, run_mkvmerge};
+use hikari_matroska::mux::queue::MuxJobState;
+use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::{
     ChapterSourceChoice, MkvToolNixTools, MkvToolNixVersion, MuxError, MuxMismatch, MuxPlan,
     MuxTrackPlan, TrackFlags, TrackType,
@@ -227,6 +228,38 @@ fn the_old_output_stays_until_the_new_one_passed_the_check() {
     let outcome = bench.run().unwrap();
     assert_eq!(outcome.crc32.as_deref(), Some("FD4406CF"));
     assert_eq!(bench.read("out [FD4406CF].mkv").unwrap(), "NEW");
+}
+
+#[test]
+fn an_output_is_written_by_one_mux_at_a_time_and_never_a_subtitle_file() {
+    let mut bench = Bench::new();
+    let mut second = None;
+    let mut again = bench.plan.clone();
+    again.output_path = bench.dir.join("new/../out.mkv");
+    let first = run_mkvmerge(
+        &bench.tools,
+        &bench.plan,
+        true,
+        None,
+        |_| {
+            second.get_or_insert_with(|| {
+                run_mkvmerge(&bench.tools, &again, true, None, |_| {}, nothing_more)
+            });
+        },
+        nothing_more,
+    );
+    assert_eq!(first.unwrap().state(), MuxJobState::DoneWithWarnings);
+    assert!(matches!(second, Some(Err(MuxError::OutputBusy { .. }))));
+    assert_eq!(bench.read("out.mkv").unwrap(), "NEW");
+    assert_eq!(bench.read("out.partial.mkv.lock"), None);
+
+    fs::write(bench.dir.join("ep04.HSS"), "mine").unwrap();
+    bench.plan.output_path = bench.dir.join("ep04.HSS");
+    assert!(matches!(
+        bench.run(),
+        Err(MuxError::OutputIsSubtitles { .. })
+    ));
+    assert_eq!(bench.read("ep04.HSS").unwrap(), "mine");
 }
 
 #[test]

@@ -2,6 +2,7 @@ use hikari_settings::{
     ParseFailure, SettingType, SettingValue, check_file_version, convert, line_column_at,
 };
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 pub fn parse_toml_file(text: &str, supported: i64) -> Result<toml::Table, ParseFailure> {
     let mut table: toml::Table = text.parse().map_err(|err: toml::de::Error| {
@@ -154,23 +155,24 @@ fn write_table_sections(table: &toml::Table, prefix: &[String], out: &mut String
     for (key, items) in array_tables {
         let mut child_prefix = prefix.to_vec();
         child_prefix.push(key.clone());
-        let header = format_key_path(&child_prefix);
-        for item in items {
-            let Some(item_table) = item.as_table() else {
-                continue;
-            };
-            if !out.is_empty() && !out.ends_with("\n\n") {
-                out.push('\n');
-            }
-            out.push_str("[[");
-            out.push_str(&header);
-            out.push_str("]]\n");
-            for (k, v) in item_table {
-                out.push_str(&format_key_segment(k));
-                out.push_str(" = ");
-                out.push_str(&format_toml_value(v));
-                out.push('\n');
-            }
+        write_array_of_tables(items, &child_prefix, out);
+    }
+}
+
+fn write_array_of_tables(items: &[toml::Value], path: &[String], out: &mut String) {
+    let header = format_key_path(path);
+    for item in items.iter().filter_map(toml::Value::as_table) {
+        if !out.is_empty() && !out.ends_with("\n\n") {
+            out.push('\n');
+        }
+        out.push_str("[[");
+        out.push_str(&header);
+        out.push_str("]]\n");
+        for (key, value) in item {
+            out.push_str(&format_key_segment(key));
+            out.push_str(" = ");
+            out.push_str(&format_toml_value(value));
+            out.push('\n');
         }
     }
 }
@@ -426,6 +428,7 @@ struct TomlEntry {
 
 struct TomlTableSpan {
     path: Vec<String>,
+    is_array_item: bool,
     header_begin: usize,
     header_end: usize,
     end: usize,
@@ -436,18 +439,34 @@ struct TomlLayout {
     tables: Vec<TomlTableSpan>,
 }
 
+impl TomlLayout {
+    fn find_table(&self, path: &[String]) -> Option<&TomlTableSpan> {
+        let mut tables = self.tables.iter().filter(|table| !table.is_array_item);
+        tables.find(|table| table.path == path)
+    }
+
+    /// The text of all `[[path]]` sections, when nothing else is between them.
+    fn array_of_tables(&self, path: &[String]) -> Option<Range<usize>> {
+        let is_first = |t: &TomlTableSpan| t.is_array_item && t.path == path;
+        let first = self.tables.iter().position(is_first)?;
+        let is_part = |table: &&TomlTableSpan| table.path.starts_with(path);
+        let last = self.tables[first..].iter().take_while(is_part).last()?;
+        Some(self.tables[first].header_begin..last.end)
+    }
+}
+
 fn scan_toml(text: &str) -> Option<TomlLayout> {
     let bytes = text.as_bytes();
     let mut layout = TomlLayout {
         entries: Vec::new(),
         tables: vec![TomlTableSpan {
             path: Vec::new(),
+            is_array_item: false,
             header_begin: 0,
             header_end: 0,
             end: 0,
         }],
     };
-    let mut current_table: Option<usize> = Some(0);
     let mut i = 0usize;
     while i < bytes.len() {
         let line_begin = i;
@@ -468,16 +487,13 @@ fn scan_toml(text: &str) -> Option<TomlLayout> {
                 return None;
             }
             i = after_line(bytes, i);
-            current_table = None;
-            if !is_array {
-                layout.tables.push(TomlTableSpan {
-                    path: key,
-                    header_begin: line_begin,
-                    header_end: i,
-                    end: i,
-                });
-                current_table = Some(layout.tables.len() - 1);
-            }
+            layout.tables.push(TomlTableSpan {
+                path: key,
+                is_array_item: is_array,
+                header_begin: line_begin,
+                header_end: i,
+                end: i,
+            });
             continue;
         }
         i = read_key(text, i, &mut key)?;
@@ -490,10 +506,11 @@ fn scan_toml(text: &str) -> Option<TomlLayout> {
             return None;
         }
         i = after_line(bytes, end);
-        let Some(table_idx) = current_table else {
+        let owner = layout.tables.last_mut()?;
+        owner.end = i;
+        if owner.is_array_item {
             continue;
-        };
-        let owner = &mut layout.tables[table_idx];
+        }
         let mut path = owner.path.clone();
         path.extend(key);
         layout.entries.push(TomlEntry {
@@ -503,7 +520,6 @@ fn scan_toml(text: &str) -> Option<TomlLayout> {
             value_end: end,
             line_end: i,
         });
-        owner.end = i;
     }
     Some(layout)
 }
@@ -522,7 +538,7 @@ fn patch_line(text: &str, path: &[String], value: Option<&toml::Value>) -> Optio
         }
     } else if let Some(val) = &formatted {
         let line = format!("{} = {val}{newline}", format_key_segment(key));
-        if let Some(table) = layout.tables.iter().find(|t| t.path == parent) {
+        if let Some(table) = layout.find_table(parent) {
             let ended = table.end == 0 || text[..table.end].ends_with('\n');
             let insertion = if ended {
                 line
@@ -591,7 +607,9 @@ pub fn patch_toml_value_only(
             out.replace_range(entry.line_begin..end, "");
             out
         }
-        _ => patch_line(text, path, value)?,
+        _ => patch_line(text, path, value)
+            .or_else(|| patch_array_of_tables(text, path, value))
+            .or_else(|| patch_inside_inline_table(text, path, value))?,
     };
     if value.is_none() && node_at(&patched.parse().ok()?, path).is_some() {
         return None;
@@ -609,6 +627,49 @@ pub fn patch_toml_value_only(
         erase_toml_parts(&mut now, &parts);
     }
     (now == wanted).then_some(patched)
+}
+
+/// Turns the keys of the table at `place` from `old` into `new`, each with
+/// [`patch_toml_value_only`].
+pub fn patch_toml_keys(
+    text: &str,
+    place: &[String],
+    old: &toml::Table,
+    new: &toml::Table,
+) -> Option<String> {
+    let keys: BTreeSet<&String> = old.keys().chain(new.keys()).collect();
+    let mut changed = keys
+        .into_iter()
+        .filter(|key| old.get(*key) != new.get(*key));
+    changed.try_fold(text.to_owned(), |text, key| {
+        let path = [place, std::slice::from_ref(key)].concat();
+        patch_toml_value_only(&text, &path, new.get(key))
+    })
+}
+
+fn patch_array_of_tables(
+    text: &str,
+    path: &[String],
+    value: Option<&toml::Value>,
+) -> Option<String> {
+    let place = scan_toml(text)?.array_of_tables(path)?;
+    let above = text[..place.start].lines().last().unwrap_or_default();
+    if above.trim_start().starts_with('#') || has_comment(&text[place.clone()]) {
+        return None;
+    }
+    let mut out = text.to_owned();
+    match value {
+        Some(toml::Value::Array(items)) if value.is_some_and(is_array_of_tables) => {
+            let mut sections = String::new();
+            write_array_of_tables(items, path, &mut sections);
+            out.replace_range(place, &sections);
+            Some(out)
+        }
+        _ => {
+            out.replace_range(place, "");
+            patch_line(&out, path, value)
+        }
+    }
 }
 
 fn has_comment(value: &str) -> bool {
@@ -707,7 +768,7 @@ fn remove_section(text: &str, path: &[String]) -> Option<String> {
     let headers = layout
         .tables
         .iter()
-        .filter(|t| t.path.starts_with(path))
+        .filter(|t| !t.is_array_item && t.path.starts_with(path))
         .map(|t| t.header_begin..t.header_end);
     let lines = layout
         .entries

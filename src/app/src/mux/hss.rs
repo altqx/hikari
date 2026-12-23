@@ -10,9 +10,10 @@ use hikari_hss_mux::chapters_of;
 use hikari_hss_session::HssBinding;
 use hikari_matroska::mux::chapters::{ChapterAtom, ChapterSet};
 use hikari_workspace::nearest_project_root;
+use serde::{Deserialize, Serialize};
 
 /// What a `.hss` gives a mux besides its compiled subtitles.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct FromHss {
     pub chapters: ChapterSet,
     pub language: String,
@@ -21,6 +22,9 @@ pub(super) struct FromHss {
     pub seed: Option<String>,
     pub effects_left_out: usize,
     pub included_chapters_left_out: bool,
+    /// The files that its header includes, which no output may replace.
+    #[serde(default)]
+    pub includes: Vec<PathBuf>,
 }
 
 /// Why a `.hss` can't be muxed as it is.
@@ -81,8 +85,15 @@ pub(super) fn compile(
     }
     let dropped =
         |kind: &HssDiagnosticKind| matches!(kind, HssDiagnosticKind::IncludeChaptersDropped { .. });
+    let folder = file.parent().unwrap_or(Path::new(""));
+    let includes = hss
+        .header
+        .includes
+        .iter()
+        .map(|include| folder.join(&include.path));
     let from_hss = FromHss {
         chapters,
+        includes: includes.collect(),
         language: hss.header.language.unwrap_or_default(),
         title: hss.header.title.unwrap_or_default(),
         episode: hss.header.episode.unwrap_or_default(),

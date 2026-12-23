@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::thread;
 
 use futures::channel::oneshot;
@@ -8,13 +8,16 @@ use gpui::{App, BorrowAppContext as _, SharedString, Window};
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::SubtitleDocument;
 use hikari_fonts::FontAttachment;
+use hikari_fonts_ui::FontCatalogsHandle;
+use hikari_hss_session::open_hss_file;
 use hikari_matroska::mux::chapters::write_chapters_xml;
 use hikari_matroska::mux::picks::{PicksLeftOut, apply_picks};
 use hikari_matroska::mux::presets::stays_inside;
 use hikari_matroska::mux::recipes::{AddedSubtitle, MuxInputs, build_plan_from_preset};
 use hikari_matroska::mux::{
-    MkvToolNixTools, MkvToolNixVersion, MuxError, MuxPlan, MuxSource, OutputTokens,
-    deterministic_seed, expand_output_pattern, find_mkvtoolnix, read_source,
+    AddedFile, MkvToolNixTools, MkvToolNixVersion, MuxError, MuxPlan, MuxSource, OutputTokens,
+    deterministic_seed, expand_output_pattern, find_mkvtoolnix, output_place, read_source,
+    refuse_subtitles_as_output,
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
@@ -22,32 +25,42 @@ use hikari_shell::{
     WorkspaceHandle, command_window, post_notice, window_project,
 };
 use hikari_subtitle::{AttachmentKind, Document, SharedLine, attachment_bytes, attachments};
+use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
 
 use crate::video_wiring::live_video;
 use crate::window_media::for_window;
 
+mod batch;
+mod cli;
 mod fonts;
+mod hashes;
 mod hss;
 mod picks;
 mod presets;
+mod queue;
 mod template;
 mod text;
+mod tools_row;
 mod window;
 
 use hss::FromHss;
 use picks::FilePicks;
 use presets::{AllowedPreset, PresetList};
-use window::MuxWindow;
+use window::{MuxWindow, Start};
 
+pub(crate) use cli::run as run_cli;
+pub(crate) use queue::install as install_queue;
 pub(crate) use window::language_box;
 #[cfg(test)]
 pub(crate) use window::pick_language;
 
 const COMMAND: &str = "GLOBAL_MUX_TO_MKV";
 const DEFAULT_OUTPUT: &str = "mux/{video}.mkv";
+const ASS_FILE: &str = "subtitles.ass";
 
 pub(crate) fn register(cx: &mut App) {
+    tools_row::register(cx);
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
@@ -65,7 +78,8 @@ pub(crate) fn register(cx: &mut App) {
             let picks = shell_window
                 .filter(|_| exported.is_none())
                 .map_or(Ok(None), |shell| picks_of_active_document(shell, cx));
-            MuxWindow::open(script, presets, picks, video, cx);
+            let picks = picks.map(|picks| picks.map(Box::new));
+            MuxWindow::open(script, presets, Start::File { picks, video }, cx);
             Ok(json!({ "opened": true }))
         });
         reg.set_needs(COMMAND, &[Need::Document]);
@@ -160,21 +174,60 @@ impl Script {
         .map_err(not_copied)
     }
 
+    /// Reads a file whose tracks a mux adds to the ones of the video, and the fonts it has.
+    fn add(&self, tools: &MkvToolNixTools, file: &Path) -> Result<Added, NotAdded> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let folder = self
+            .folder
+            .join(format!("added-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+        fs::create_dir(&folder).map_err(not_writable(&folder))?;
+        let ending = file.extension().unwrap_or_default().to_ascii_lowercase();
+        let is_hss = ending == "hss";
+        let mut added = AddedFile {
+            file: file.to_path_buf(),
+            muxed: file.to_path_buf(),
+            source: MuxSource::default(),
+            language: None,
+        };
+        let mut fonts = Vec::new();
+        let mut effects_left_out = 0;
+        let is_apart_already = file.starts_with(&self.folder);
+        if !is_apart_already && (is_hss || ending == "ass" || ending == "ssa") {
+            let mut bytes = fs::read(file).map_err(unreadable(file))?;
+            if is_hss {
+                let (ass, from_hss) =
+                    hss::compile(&open_saved_hss(&bytes, file), file).map_err(NotAdded::Hss)?;
+                effects_left_out = from_hss.effects_left_out;
+                added.language = Some(from_hss.language).filter(|language| !language.is_empty());
+                bytes = ass;
+            }
+            let (ass, in_script) = apart_from_fonts(Document::new(load_ass(&bytes).document));
+            fonts = in_script;
+            added.muxed = folder.join(stem_of(file)).with_added_extension("ass");
+            fs::write(&added.muxed, ass).map_err(not_writable(&added.muxed))?;
+        }
+        added.source = read_source(tools, &added.muxed, None)?;
+        fonts.extend(fonts::fonts_in(tools, file, &added.source, &folder)?);
+        Ok(Added {
+            file: added,
+            fonts,
+            effects_left_out,
+        })
+    }
+
     fn write(
-        mut subtitles: Document<SharedLine>,
+        subtitles: Document<SharedLine>,
         title: String,
         document: Option<PathBuf>,
     ) -> std::io::Result<Self> {
-        let fonts = attached_fonts(&subtitles);
-        while subtitles.remove_attachment(0) {}
-        let bytes = encode_ass(subtitles.parts(), SaveOptions::default());
+        let (bytes, fonts) = apart_from_fonts(subtitles);
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("hikarisub-mux-window-{}-{number}", std::process::id());
         let folder = std::env::temp_dir().join(name);
         fs::create_dir(&folder)?;
         let script = Self {
-            ass: folder.join("subtitles.ass"),
+            ass: folder.join(ASS_FILE),
             folder,
             fonts,
             title,
@@ -192,15 +245,29 @@ impl Script {
         };
         let xml = write_chapters_xml(&hss.chapters, version)?;
         let file = self.folder.join("chapters.xml");
-        fs::write(&file, xml).map_err(|error| MuxError::NotWritable {
-            file: file.clone(),
-            reason: error.to_string(),
-        })?;
+        fs::write(&file, xml).map_err(not_writable(&file))?;
         Ok(Some(file))
     }
 
     fn stem(&self) -> String {
         stem_of(Path::new(&self.title))
+    }
+
+    /// Refuses an output that is one of the files the user made this from. mkvmerge only sees
+    /// copies of them.
+    fn refuse_own_files(&self, output: &Path, video: Option<&Video>) -> Result<(), MuxError> {
+        refuse_subtitles_as_output(output)?;
+        let place = output_place(output);
+        let hss = self.hss.iter().flat_map(|hss| &hss.includes);
+        let video = video.into_iter().flat_map(|video| {
+            let added = video.added.iter().map(|added| &added.file);
+            added.chain([&video.file])
+        });
+        let mut own = self.document.iter().chain(hss).chain(video);
+        if own.any(|file| output_place(file) == place) {
+            return Err(MuxError::OutputReplacesInput);
+        }
+        Ok(())
     }
 
     /// Where a relative output goes: beside the document, or beside the video of an unsaved one.
@@ -216,6 +283,13 @@ impl Drop for Script {
     }
 }
 
+/// Another file whose tracks a mux adds, and the fonts it has.
+struct Added {
+    file: AddedFile,
+    fonts: Vec<FontAttachment>,
+    effects_left_out: usize,
+}
+
 enum NotCopied {
     Io(std::io::Error),
     Hss(hss::NotCompiled),
@@ -223,6 +297,44 @@ enum NotCopied {
 
 fn not_copied(error: std::io::Error) -> CommandError {
     CommandError::Execution(format!("could not copy the subtitles: {error}"))
+}
+
+/// Why another file's tracks can't be added.
+enum NotAdded {
+    Mux(MuxError),
+    Hss(hss::NotCompiled),
+}
+
+impl From<MuxError> for NotAdded {
+    fn from(why: MuxError) -> Self {
+        Self::Mux(why)
+    }
+}
+
+fn unreadable(file: &Path) -> impl Fn(std::io::Error) -> MuxError + '_ {
+    move |error| MuxError::Unreadable {
+        file: file.to_path_buf(),
+        reason: error.to_string(),
+    }
+}
+
+fn not_writable(file: &Path) -> impl Fn(std::io::Error) -> MuxError + '_ {
+    move |error| MuxError::NotWritable {
+        file: file.to_path_buf(),
+        reason: error.to_string(),
+    }
+}
+
+fn open_saved_hss(bytes: &[u8], file: &Path) -> SubtitleDocument {
+    let root = nearest_project_root(file);
+    SubtitleDocument::new(open_hss_file(bytes, file, root.as_deref()).document)
+}
+
+fn apart_from_fonts(mut subtitles: Document<SharedLine>) -> (Vec<u8>, Vec<FontAttachment>) {
+    let fonts = attached_fonts(&subtitles);
+    while subtitles.remove_attachment(0) {}
+    let ass = encode_ass(subtitles.parts(), SaveOptions::default());
+    (ass, fonts)
 }
 
 fn attached_fonts(subtitles: &Document<SharedLine>) -> Vec<FontAttachment> {
@@ -253,6 +365,34 @@ fn on_own_thread<T: Send + 'static>(
     result
 }
 
+static MUXES: AtomicUsize = AtomicUsize::new(0);
+
+/// A mux that runs for as long as this value lives.
+struct CountedMux;
+
+impl CountedMux {
+    fn new() -> Self {
+        MUXES.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for CountedMux {
+    fn drop(&mut self) {
+        MUXES.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn is_muxing() -> bool {
+    MUXES.load(Ordering::Relaxed) > 0
+}
+
+fn fonts_in_folders(cx: &App) -> Vec<FontAttachment> {
+    cx.try_global::<FontCatalogsHandle>()
+        .map(|catalogs| catalogs.0.read(cx).environment().external_fonts)
+        .unwrap_or_default()
+}
+
 pub(crate) fn error_text(error: &MuxError, cx: &App) -> SharedString {
     text::error(error, cx)
 }
@@ -276,9 +416,33 @@ struct Video {
     source: MuxSource,
     tokens: OutputTokens,
     hss_chapters: Option<PathBuf>,
+    /// The other files whose tracks can be muxed, and the fonts that come with each muxed one.
+    added: Vec<AddedFile>,
+    added_fonts: Vec<(PathBuf, Vec<FontAttachment>)>,
+    not_added: Vec<(PathBuf, NotAdded)>,
+    /// The other files with effects that don't run, and how many.
+    effects_left_out: Vec<(PathBuf, usize)>,
 }
 
-fn read_video(tools: &MkvToolNixTools, file: PathBuf, script: &Script) -> Result<Video, MuxError> {
+impl Video {
+    /// The fonts that come with the subtitles.
+    fn fonts_with(&self, script: &Script) -> Vec<FontAttachment> {
+        script
+            .fonts
+            .iter()
+            .chain(self.added_fonts.iter().flat_map(|(_, fonts)| fonts))
+            .cloned()
+            .collect()
+    }
+}
+
+/// Reads the video and those of the `other` files that can be read.
+fn read_video(
+    tools: &MkvToolNixTools,
+    file: PathBuf,
+    other: &[PathBuf],
+    script: &Script,
+) -> Result<Video, MuxError> {
     let source = read_source(tools, &file, None)?;
     let hss = script.hss.as_ref();
     let tokens = OutputTokens {
@@ -293,10 +457,28 @@ fn read_video(tools: &MkvToolNixTools, file: PathBuf, script: &Script) -> Result
             .unwrap_or_default(),
         crc32: None,
     };
+    let (mut added, mut added_fonts, mut not_added) = (Vec::new(), Vec::new(), Vec::new());
+    let mut effects_left_out = Vec::new();
+    for file in other {
+        match script.add(tools, file) {
+            Ok(read) => {
+                if read.effects_left_out > 0 {
+                    effects_left_out.push((file.clone(), read.effects_left_out));
+                }
+                added_fonts.push((read.file.muxed.clone(), read.fonts));
+                added.push(read.file);
+            }
+            Err(why) => not_added.push((file.clone(), why)),
+        }
+    }
     Ok(Video {
         file,
         source,
         tokens,
+        added,
+        added_fonts,
+        not_added,
+        effects_left_out,
         hss_chapters: script.write_chapters(tools.version)?,
     })
 }
@@ -324,6 +506,10 @@ fn plan_for_file(
     script: &Script,
 ) -> Result<Planned, MuxError> {
     let (mut plan, preset_left_out) = plan_with(allowed, video, script)?;
+    for added in &video.added {
+        plan.tracks.extend(added.tracks());
+        plan.source_attachments.extend(added.attachments());
+    }
     let Some(picks) = picks else {
         let plan = tidied(plan);
         return Ok(Planned {
@@ -411,7 +597,6 @@ fn plan_with(
 mod tests {
     use gpui::{AppContext as _, TestAppContext};
     use hikari_document::DocumentSession;
-    use hikari_hss_session::open_hss_file;
     use hikari_matroska::mux::MuxTrackPlan;
     use hikari_matroska::mux::chapters::{ChapterAtom, parse_chapters_xml};
     use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
@@ -535,6 +720,10 @@ mod tests {
                 ..OutputTokens::default()
             },
             hss_chapters: None,
+            added: Vec::new(),
+            added_fonts: Vec::new(),
+            not_added: Vec::new(),
+            effects_left_out: Vec::new(),
         };
         let project = OpenProject {
             root: folder.clone(),
@@ -686,6 +875,10 @@ mod tests {
                 ..OutputTokens::default()
             },
             hss_chapters: None,
+            added: Vec::new(),
+            added_fonts: Vec::new(),
+            not_added: Vec::new(),
+            effects_left_out: Vec::new(),
         };
         let document = Some(folder.join("subs/ep04.ass"));
         let script = Document::new(load_ass(b"").document);

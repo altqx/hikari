@@ -11,41 +11,46 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_fonts::FontServicePort;
-use hikari_fonts_ui::{FontCatalogsHandle, FontServiceGlobal};
+use hikari_fonts_ui::FontServiceGlobal;
 use hikari_matroska::mux::picks::PicksLeftOut;
 use hikari_matroska::mux::presets::{PresetId, preset_from_plan};
-use hikari_matroska::mux::runner::{GuiMessage, MuxJobState, MuxRunOutcome, run_mkvmerge};
+use hikari_matroska::mux::queue::MuxJobState;
+use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::{
-    ChapterSourceChoice, MkvToolNixTools, MuxError, MuxPlan, MuxSource, TrackType, is_same_file,
+    ChapterSourceChoice, MkvToolNixTools, MuxError, MuxPlan, MuxSource, TrackType,
 };
-use hikari_settings::ids;
 use hikari_shell::controls::{
     ComboBox, EditableComboBox, FooterRole, ProgressBar, RadioButton, TextField,
 };
 use hikari_shell::{
-    FileDialogCallback, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter,
-    LogSeverity, OpenFileRequest, OpenFolderRequest, SaveFileRequest, SettingsHandle,
-    dialog_text_size, log_notice, video_filters,
+    CommandRegistry, FileDialogCallback, FileDialogOutcome, FileDialogRole, FileDialogService,
+    FileFilter, LogSeverity, OpenFileRequest, SaveFileRequest, dialog_text_size, log_notice,
+    video_filters,
 };
 use hikari_tools_ui::is_valid_language_tag;
+use serde_json::Value;
 
 use super::fonts::{
     FontCheck, FontCheckError, FontInputs, FontPlace, FontProof, FontTicks, MuxFont, check_fonts,
     is_ticked, unchecked,
 };
+use super::hashes::input_hash;
 use super::hss::chapter_count;
 use super::picks::{Choices, FilePicks, KeptIn, NotRemembered, PickedVideo};
-use super::presets::PresetList;
+use super::presets::{NotSaved, PresetList};
+use super::queue::{self, NewJob};
 use super::template::{TemplateForm, preset_name};
 use super::{
-    LeftOut, Planned, Script, Video, chosen_folder, find_tools, on_own_thread, plan_for_file,
-    read_video, text, tidied,
+    CountedMux, LeftOut, Planned, Script, Video, chosen_folder, find_tools, fonts_in_folders,
+    on_own_thread, plan_for_file, read_video, text, tidied, tools_row,
 };
 use crate::lifecycle::dialog_window::{
     DialogChrome, DialogSpec, check_box, close_window, dialog_chrome, footer, icon,
     icon_text_button, open_dialog, palette, plain_button, primary_button, retitle_with_language,
     tr, tr_args, tr_count,
 };
+
+pub(super) const MUX_WINDOW: &str = "muxToMkv";
 
 const COMMON_LANGUAGES: [(&str, &str); 24] = [
     ("ar", "matroska-mux-language-ar"),
@@ -92,7 +97,10 @@ const STEPS: [(Step, &str); 4] = [
 enum Stage {
     Editing,
     SavingTemplate(TemplateForm),
-    AskingToReplace,
+    AskingToReplace {
+        for_queue: bool,
+    },
+    Queuing,
     Running {
         percent: Option<u8>,
         cancel: Arc<AtomicBool>,
@@ -127,6 +135,19 @@ impl Fonts {
     }
 }
 
+/// What a window starts with.
+pub(super) enum Start {
+    File {
+        picks: Result<Option<Box<FilePicks>>, String>,
+        video: Option<PathBuf>,
+    },
+    /// A job taken back from the queue.
+    Job {
+        plan: Box<MuxPlan>,
+        confined_to: Option<PathBuf>,
+    },
+}
+
 struct TrackFields {
     name: Entity<InputState>,
     language: Entity<InputState>,
@@ -143,7 +164,9 @@ pub(super) struct MuxWindow {
     presets: PresetList,
     preset: Option<PresetId>,
     left_out: LeftOut,
-    picks: Option<FilePicks>,
+    picks: Option<Box<FilePicks>>,
+    /// The untrusted folder that a job taken back may not lead out of.
+    job_confined_to: Option<PathBuf>,
     picks_unreadable: Option<String>,
     picks_left_out: PicksLeftOut,
     picked_video: Option<PickedVideo>,
@@ -152,12 +175,15 @@ pub(super) struct MuxWindow {
     /// The plans of the preset the next window starts with, without and with the file's choices.
     without_own: MuxPlan,
     as_kept: MuxPlan,
-    template_failure: Option<String>,
+    template_failure: Option<SharedString>,
     plan: MuxPlan,
     fields: Vec<TrackFields>,
     fonts: Fonts,
     font_inputs: Option<Arc<FontInputs>>,
     font_ticks: FontTicks,
+    /// The plan of the job the window took back, until its video is read.
+    taken: Option<Box<MuxPlan>>,
+    ticks_from: Option<Box<MuxPlan>>,
     fonts_shown: bool,
     title: Entity<InputState>,
     output: Entity<InputState>,
@@ -196,26 +222,30 @@ pub(crate) fn pick_language(
 }
 
 impl MuxWindow {
-    pub(super) fn open(
-        script: Script,
-        presets: PresetList,
-        picks: Result<Option<FilePicks>, String>,
-        video: Option<PathBuf>,
-        cx: &mut App,
-    ) {
+    pub(super) fn open(script: Script, presets: PresetList, start: Start, cx: &mut App) {
+        let mut job_confined_to = None;
+        let (picks, video, taken) = match start {
+            Start::File { picks, video } => (picks, video, None),
+            Start::Job { plan, confined_to } => {
+                job_confined_to = confined_to;
+                let video = plan.video_file().map(Path::to_path_buf);
+                (Ok(None), video, Some(plan))
+            }
+        };
         let (picks, picks_unreadable) = match picks {
             Ok(picks) => (picks, None),
             Err(why) => (None, Some(why)),
         };
-        let picked_video = picks.as_ref().and_then(FilePicks::video);
+        let picked_video = picks.as_ref().and_then(|picks| picks.video());
         let video = match &picked_video {
             Some(PickedVideo::Here(video)) => Some(video.clone()),
             _ => video,
         };
+        let preset = presets.first().filter(|_| taken.is_none());
         let named = [("arg1", script.title.clone())];
         let title = move |cx: &App| tr_args(cx, "matroska-mux-window-title-of", &named);
         let spec = DialogSpec {
-            id: "muxToMkv",
+            id: MUX_WINDOW,
             title: title(cx),
             width: 900.0,
             height: 600.0,
@@ -238,10 +268,11 @@ impl MuxWindow {
                 reading: None,
                 read_count: 0,
                 video: None,
-                preset: presets.first(),
+                preset,
                 presets,
                 left_out: LeftOut::default(),
                 picks,
+                job_confined_to,
                 picks_unreadable,
                 picks_left_out: PicksLeftOut::default(),
                 picked_video,
@@ -258,6 +289,8 @@ impl MuxWindow {
                 },
                 font_inputs: None,
                 font_ticks: FontTicks::new(),
+                taken,
+                ticks_from: None,
                 fonts_shown: false,
                 title: cx.new(|cx| InputState::new(window, cx)),
                 output: cx.new(|cx| InputState::new(window, cx)),
@@ -317,7 +350,15 @@ impl MuxWindow {
         self.reading = Some(video.clone());
         self.problem = None;
         let script = Arc::clone(&self.script);
-        let video = on_own_thread(move || read_video(&tools, video, &script));
+        let of_job = self
+            .taken
+            .as_ref()
+            .map(|plan| plan.added_files(&script.ass));
+        let other = of_job.unwrap_or_else(|| {
+            let picks = self.picks.as_ref();
+            picks.map(|picks| picks.other_files()).unwrap_or_default()
+        });
+        let video = on_own_thread(move || read_video(&tools, video, &other, &script));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(video) = video.await else { return };
             let _ = this.update_in(cx, |this, window, cx| {
@@ -344,7 +385,19 @@ impl MuxWindow {
         cx: &mut Context<Self>,
     ) -> Result<(), MuxError> {
         let preset = self.preset.clone();
-        let (planned, problem) = match self.plan_for(&video, preset.as_ref()) {
+        let of_job = self
+            .taken
+            .take_if(|plan| plan.video_file() == Some(video.file.as_path()));
+        self.ticks_from = of_job.clone();
+        let planned = match of_job {
+            Some(plan) => Ok(Planned {
+                without_own: (*plan).clone(),
+                plan: *plan,
+                ..Planned::default()
+            }),
+            None => self.plan_for(&video, preset.as_ref()),
+        };
+        let (planned, problem) = match planned {
             Err(problem) if preset.is_some() => {
                 self.preset = None;
                 (self.plan_for(&video, None)?, Some(problem))
@@ -367,7 +420,7 @@ impl MuxWindow {
         let allowed = preset.and_then(|id| self.presets.allowed(id));
         plan_for_file(
             allowed.unwrap_or_default(),
-            self.picks.as_ref(),
+            self.picks.as_deref(),
             video,
             &self.script,
         )
@@ -387,6 +440,7 @@ impl MuxWindow {
             Some(Err(problem)) => self.problem = Some(problem),
             Some(Ok(planned)) => {
                 self.preset = preset;
+                self.ticks_from = None;
                 self.problem = None;
                 self.use_plan(planned, window, cx);
             }
@@ -426,7 +480,7 @@ impl MuxWindow {
         let Some(service) = font_service(cx) else {
             self.fonts = Fonts::NotChecked {
                 why: None,
-                attach: unchecked(&self.script),
+                attach: self.every_font(),
             };
             return;
         };
@@ -434,19 +488,23 @@ impl MuxWindow {
         self.fonts = Fonts::Checking {
             cancel: Arc::clone(&cancel),
         };
-        let in_folders = cx
-            .try_global::<FontCatalogsHandle>()
-            .map(|catalogs| catalogs.0.read(cx).environment().external_fonts)
-            .unwrap_or_default();
+        let in_folders = fonts_in_folders(cx);
         let known = self.font_inputs.clone();
         let plan = self.plan.clone();
         let script = Arc::clone(&self.script);
+        let fonts = self.video.as_ref().map(|video| video.fonts_with(&script));
         let stop = Arc::clone(&cancel);
         let checked = on_own_thread(move || {
             let inputs = match known {
                 Some(inputs) => inputs,
                 None => Arc::new(FontInputs::read(
-                    &tools, &source, &plan, &script, in_folders, &stop,
+                    &tools,
+                    &source,
+                    &plan,
+                    &fonts.unwrap_or_default(),
+                    &script.folder,
+                    in_folders,
+                    &stop,
                 )?),
             };
             let check = check_fonts(service.as_ref(), &inputs, &plan, &stop)?;
@@ -465,13 +523,31 @@ impl MuxWindow {
                     }
                     Err(why) => Fonts::NotChecked {
                         why: Some(why),
-                        attach: unchecked(&this.script),
+                        attach: this.every_font(),
                     },
                 };
+                if let Some((plan, check)) = this.ticks_from.take().zip(this.fonts.check()) {
+                    this.font_ticks = check.ticks_in(&plan);
+                }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn every_font(&self) -> FontCheck {
+        let video = self.video.as_ref();
+        let fonts = video.map(|video| video.fonts_with(&self.script));
+        unchecked(&fonts.unwrap_or_default(), &self.script.folder)
+    }
+
+    fn confined_to(&self) -> Option<PathBuf> {
+        let by_picks = self.picks.as_ref().and_then(|p| p.confined_to.clone());
+        let preset = self.preset.as_ref();
+        let by_preset = || self.presets.allowed(preset?)?.confined_to;
+        by_picks
+            .or_else(by_preset)
+            .or_else(|| self.job_confined_to.clone())
     }
 
     fn is_read(&self) -> bool {
@@ -518,7 +594,12 @@ impl MuxWindow {
                 self.preset = Some(id);
                 self.stage = Stage::Editing;
             }
-            Err(reason) => self.template_failure = Some(reason.to_string()),
+            Err(why) => {
+                self.template_failure = Some(match why {
+                    NotSaved::WouldLoseText => tr(cx, "matroska-mux-template-would-lose-text"),
+                    NotSaved::Io(error) => error.to_string().into(),
+                });
+            }
         }
         cx.notify();
     }
@@ -631,14 +712,25 @@ impl MuxWindow {
     }
 
     fn mux(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let plan = self.current_plan(cx);
+        let mut plan = self.current_plan(cx);
         let Some(tools) = self.tools.clone().filter(|_| self.can_mux(&plan, cx)) else {
             return;
         };
-        let document = self.script.document.as_deref();
-        if document.is_some_and(|document| is_same_file(document, &plan.output_path)) {
+        let own = self
+            .script
+            .refuse_own_files(&plan.output_path, self.video.as_ref());
+        let problem = if let Err(why) = own {
+            Some(why)
+        } else if queue::will_write(&plan.output_path, cx) {
+            Some(MuxError::OutputInQueue {
+                file: plan.output_path.clone(),
+            })
+        } else {
+            None
+        };
+        if problem.is_some() {
             self.stage = Stage::Editing;
-            self.problem = Some(MuxError::OutputReplacesInput);
+            self.problem = problem;
             cx.notify();
             return;
         }
@@ -659,7 +751,7 @@ impl MuxWindow {
             _ => None,
         };
         let outcome = on_own_thread(move || {
-            let _keep_until_done = script;
+            let _keep_until_done = (script, CountedMux::new());
             let mut last = None;
             let report = |message: &GuiMessage| {
                 if let GuiMessage::Progress(percent) = message
@@ -672,6 +764,7 @@ impl MuxWindow {
                 Some(proof) => proof.check(&tools, muxed, &cancel),
                 None => Ok(Vec::new()),
             };
+            plan.input_hash = Some(input_hash(&plan, &cancel)?);
             run_mkvmerge(
                 &tools,
                 &plan,
@@ -690,9 +783,65 @@ impl MuxWindow {
                     }
                 });
             }
-            let Ok(outcome) = outcome.await else { return };
+            let outcome = outcome.await.unwrap_or(Err(MuxError::Crashed));
             let _ = this.update(cx, |this, cx| {
                 this.finish(outcome);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn add_to_queue(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let plan = self.current_plan(cx);
+        if !self.can_mux(&plan, cx) {
+            return;
+        }
+        let output = &plan.output_path;
+        self.problem = None;
+        let own = self.script.refuse_own_files(output, self.video.as_ref());
+        if let Err(why) = own {
+            self.stage = Stage::Editing;
+            self.problem = Some(why);
+            cx.notify();
+            return;
+        }
+        if !replace && (output.symlink_metadata().is_ok() || queue::will_write(output, cx)) {
+            self.stage = Stage::AskingToReplace { for_queue: true };
+            cx.notify();
+            return;
+        }
+        self.remember(&plan, cx);
+        self.stage = Stage::Queuing;
+        let proves_fonts = match &self.fonts {
+            Fonts::Checked(check) => check.may_be_proven(&self.font_ticks),
+            _ => false,
+        };
+        let job = NewJob {
+            plan,
+            script: Arc::clone(&self.script),
+            fonts: self
+                .video
+                .as_ref()
+                .map(|video| video.fonts_with(&self.script))
+                .unwrap_or_default(),
+            proves_fonts,
+            may_replace: replace,
+            confined_to: self.confined_to(),
+        };
+        let added = queue::add(job, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let added = added.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.stage = Stage::Editing;
+                match added.unwrap_or(Err(MuxError::Crashed)) {
+                    Ok(()) => {
+                        close_window(window);
+                        cx.defer(show_the_queue);
+                    }
+                    Err(problem) => this.problem = Some(problem),
+                }
                 cx.notify();
             });
         })
@@ -703,7 +852,7 @@ impl MuxWindow {
     fn finish(&mut self, outcome: Result<MuxRunOutcome, MuxError>) {
         self.stage = match outcome {
             Ok(outcome) => Stage::Finished(Box::new(outcome)),
-            Err(MuxError::OutputExists { .. }) => Stage::AskingToReplace,
+            Err(MuxError::OutputExists { .. }) => Stage::AskingToReplace { for_queue: false },
             Err(MuxError::Cancelled) => Stage::Editing,
             Err(problem) => {
                 self.problem = Some(problem);
@@ -722,7 +871,10 @@ impl MuxWindow {
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &mut self.stage {
             Stage::Editing | Stage::Finished(_) => close_window(window),
-            Stage::AskingToReplace | Stage::SavingTemplate(_) => self.stage = Stage::Editing,
+            Stage::AskingToReplace { .. } | Stage::SavingTemplate(_) => {
+                self.stage = Stage::Editing;
+            }
+            Stage::Queuing => {}
             Stage::Running { asking_to_stop, .. } => *asking_to_stop = !*asking_to_stop,
         }
         cx.notify();
@@ -778,20 +930,10 @@ impl MuxWindow {
     }
 
     fn locate_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let request = OpenFolderRequest {
-            role: FileDialogRole::Custom("mkvToolNix"),
-            prompt_ftl: Cow::Borrowed("matroska-mux-choose-mkvtoolnix"),
-            multiple: false,
-            initial_dir: None,
-        };
+        let request = tools_row::folder_request();
         let prompt = tr(cx, &request.prompt_ftl);
         let done = self.on_picked(window, cx, |this, folder, window, cx| {
-            if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-                let folder = folder.to_string_lossy().into_owned();
-                settings.update(cx, |settings, cx| {
-                    let _ = settings.set(ids::MUX_MKVTOOLNIX_FOLDER, folder, cx);
-                });
-            }
+            tools_row::choose_folder(&folder, cx);
             let video = this.video.as_ref().map(|video| video.file.clone());
             this.look_for_tools(video, window, cx);
         });
@@ -1060,35 +1202,10 @@ impl MuxWindow {
 
     /// How the fonts are, and whether that is a warning.
     fn font_summary(&self, cx: &App) -> (SharedString, bool) {
-        let count = |id: &str, count: usize| tr_count(cx, id, count as i64, &[]);
         match &self.fonts {
             Fonts::Checking { .. } => (tr(cx, "matroska-mux-fonts-checking"), false),
             Fonts::NotChecked { .. } => (tr(cx, "matroska-mux-fonts-not-checked"), true),
-            Fonts::Checked(check) if !check.missing.is_empty() => (
-                count("matroska-mux-fonts-missing", check.missing.len()),
-                true,
-            ),
-            Fonts::Checked(check) if !check.substituted.is_empty() => (
-                count("matroska-mux-fonts-substituted", check.substituted.len()),
-                true,
-            ),
-            Fonts::Checked(check) if !check.without_characters.is_empty() => (
-                count(
-                    "matroska-mux-fonts-without-characters",
-                    check.without_characters.len(),
-                ),
-                true,
-            ),
-            Fonts::Checked(check) if check.waits_for_a_tick(&self.font_ticks) => {
-                (tr(cx, "matroska-mux-fonts-left-out"), true)
-            }
-            Fonts::Checked(check) if check.used() == 0 => {
-                (tr(cx, "matroska-mux-fonts-none-used"), false)
-            }
-            Fonts::Checked(check) if !check.looks_the_same => {
-                (tr(cx, "matroska-mux-fonts-look-different"), true)
-            }
-            Fonts::Checked(check) => (count("matroska-mux-fonts-all-found", check.used()), false),
+            Fonts::Checked(check) => text::fonts(check, &self.font_ticks, cx),
         }
     }
 
@@ -1341,7 +1458,7 @@ impl MuxWindow {
     }
 
     fn remember_box(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let label = match self.picks.as_ref()?.kept_in {
+        let label = match self.picks.as_ref()?.kept_in.as_ref()? {
             KeptIn::Hss(_) => tr_args(
                 cx,
                 "matroska-mux-remember-in-file",
@@ -1452,68 +1569,30 @@ impl MuxWindow {
     /// What isn't in the output although the script or the preset has it, and which presets don't work.
     fn notes(&self, window: &Window, cx: &App) -> Vec<Div> {
         let p = palette(cx);
-        let left_out = [
-            (
-                self.left_out.options,
-                "matroska-mux-preset-options-left-out",
-            ),
-            (self.left_out.output, "matroska-mux-preset-output-left-out"),
-            (
-                self.picks_left_out.options,
-                "matroska-mux-picks-options-left-out",
-            ),
-            (
-                self.picks_left_out.output || self.picks_left_out.files,
-                "matroska-mux-picks-files-left-out",
-            ),
-            (
-                self.picked_video == Some(PickedVideo::Outside),
-                "matroska-mux-picks-video-outside",
-            ),
-            (
-                self.picks_left_out.split,
-                "matroska-mux-picks-split-left-out",
-            ),
-            (
-                !(self.picks_left_out.options || self.picks_left_out.files)
-                    && self
-                        .picks
-                        .as_ref()
-                        .is_some_and(FilePicks::sets_more_than_shown),
-                "matroska-mux-picks-set-more",
-            ),
-        ];
-        let mut notes: Vec<SharedString> = left_out
-            .into_iter()
-            .filter(|(is_left_out, _)| *is_left_out)
-            .map(|(_, id)| tr(cx, id))
-            .collect();
+        let mut notes = text::left_out(self.left_out, &self.picks_left_out, cx);
+        if self.picked_video == Some(PickedVideo::Outside) {
+            notes.push(tr(cx, "matroska-mux-picks-video-outside"));
+        }
         if let Some(PickedVideo::Missing(video)) = &self.picked_video {
             let args = [("file", video.clone())];
             notes.push(tr_args(cx, "matroska-mux-picks-video-missing", &args));
         }
-        if !self.picks_left_out.fields.is_empty() {
-            let args = [("fields", self.picks_left_out.fields.join(", "))];
-            notes.push(tr_args(cx, "matroska-mux-picks-unknown-fields", &args));
+        for (file, why) in self.video.iter().flat_map(|video| &video.not_added) {
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            notes.push(text::not_added(why, &name, cx));
         }
-        if !self.picks_left_out.name_parts.is_empty() {
-            let args = [("parts", self.picks_left_out.name_parts.join(", "))];
-            notes.push(tr_args(cx, "matroska-mux-picks-unknown-name-parts", &args));
+        let sets_more = self
+            .picks
+            .as_ref()
+            .map(|picks| picks.sets_more_than_shown());
+        let is_left_out = self.picks_left_out.options || self.picks_left_out.files;
+        if sets_more == Some(true) && !is_left_out {
+            notes.push(tr(cx, "matroska-mux-picks-set-more"));
         }
-        if let Some(hss) = &self.script.hss {
-            if hss.effects_left_out > 0 {
-                let count = hss.effects_left_out as i64;
-                notes.push(tr_count(
-                    cx,
-                    "matroska-mux-hss-effects-left-out",
-                    count,
-                    &[],
-                ));
-            }
-            if hss.included_chapters_left_out {
-                notes.push(tr(cx, "matroska-mux-hss-included-chapters-left-out"));
-            }
-        }
+        let video = self.video.as_ref();
+        let effects = video.map(|video| video.effects_left_out.as_slice());
+        let hss = self.script.hss.as_ref();
+        notes.extend(text::hss_left_out(hss, effects.unwrap_or_default(), cx));
         notes.extend(self.picks_unreadable.iter().map(|reason| {
             let first_line = reason.lines().next().unwrap_or_default().to_owned();
             tr_args(
@@ -1553,13 +1632,19 @@ impl MuxWindow {
     fn news(&self, plan: &MuxPlan, window: &Window, cx: &App) -> Option<AnyElement> {
         let p = palette(cx);
         let (role, colour, heading, lines) = match (&self.stage, &self.problem) {
-            (Stage::AskingToReplace, _) => {
-                let file = plan.output_path.file_name().unwrap_or_default();
+            (Stage::AskingToReplace { .. }, _) => {
+                let output = &plan.output_path;
+                let file = output.file_name().unwrap_or_default();
                 let file = file.to_string_lossy().into_owned();
+                let question = if queue::will_write(output, cx) {
+                    "matroska-mux-output-is-queued"
+                } else {
+                    "matroska-mux-error-output-exists"
+                };
                 (
                     "notice-warning",
                     p.raw_warning,
-                    tr_args(cx, "matroska-mux-error-output-exists", &[("file", file)]),
+                    tr_args(cx, question, &[("file", file)]),
                     Vec::new(),
                 )
             }
@@ -1582,7 +1667,7 @@ impl MuxWindow {
                 tr_args(
                     cx,
                     "matroska-mux-template-not-saved",
-                    &[("reason", self.template_failure.clone()?)],
+                    &[("reason", self.template_failure.clone()?.to_string())],
                 ),
                 Vec::new(),
             ),
@@ -1661,16 +1746,28 @@ impl MuxWindow {
                 ),
                 close(cx),
             ),
-            Stage::Editing => (
-                primary_button(
+            Stage::Editing => {
+                let start = primary_button(
                     "mux-start",
                     tr(cx, "matroska-mux-start"),
                     can_mux,
                     cx,
                     act(|this, window, cx| this.mux(false, window, cx)),
-                ),
-                close(cx),
-            ),
+                );
+                let add = plain_button(
+                    "mux-add-to-queue",
+                    tr(cx, "matroska-mux-add-to-queue"),
+                    can_mux && queue::is_here(cx),
+                    cx,
+                    act(|this, window, cx| this.add_to_queue(false, window, cx)),
+                );
+                return footer(vec![
+                    (FooterRole::Accept, start.into_any_element()),
+                    (FooterRole::Action, add.into_any_element()),
+                    (FooterRole::Reject, close(cx)),
+                ]);
+            }
+            Stage::Queuing => return Vec::new(),
             Stage::SavingTemplate(form) => (
                 primary_button(
                     "mux-template-save",
@@ -1688,13 +1785,19 @@ impl MuxWindow {
                 )
                 .into_any_element(),
             ),
-            Stage::AskingToReplace => (
+            Stage::AskingToReplace { .. } => (
                 primary_button(
                     "mux-replace",
                     tr(cx, "matroska-mux-replace"),
                     can_mux,
                     cx,
-                    act(|this, window, cx| this.mux(true, window, cx)),
+                    act(|this, window, cx| {
+                        if matches!(this.stage, Stage::AskingToReplace { for_queue: true }) {
+                            this.add_to_queue(true, window, cx);
+                        } else {
+                            this.mux(true, window, cx);
+                        }
+                    }),
                 ),
                 plain_button(
                     "mux-keep-old",
@@ -1796,7 +1899,11 @@ impl MuxWindow {
     }
 }
 
-fn font_service(cx: &App) -> Option<Arc<dyn FontServicePort>> {
+fn show_the_queue(cx: &mut App) {
+    let _ = CommandRegistry::dispatch_global("GLOBAL_SHOW_MUX_QUEUE", &Value::Null, None, cx);
+}
+
+pub(super) fn font_service(cx: &App) -> Option<Arc<dyn FontServicePort>> {
     let service = cx.try_global::<FontServiceGlobal>()?;
     Some(Arc::clone(&service.0))
 }
@@ -1817,7 +1924,7 @@ fn with_its_folder(file: &Path) -> String {
     Path::new(folder).join(name).display().to_string()
 }
 
-fn dialogs(cx: &App) -> Option<Arc<dyn hikari_shell::FileDialogBackend>> {
+pub(super) fn dialogs(cx: &App) -> Option<Arc<dyn hikari_shell::FileDialogBackend>> {
     let dialogs = cx.try_global::<FileDialogService>()?;
     Some(Arc::clone(dialogs.backend()))
 }
@@ -1832,43 +1939,20 @@ fn finished(
     Vec<SharedString>,
 ) {
     let p = palette(cx);
-    let own = |lines: &[String]| -> Vec<SharedString> {
-        lines.iter().cloned().map(SharedString::from).collect()
-    };
     let file = |id: &str| {
         let name = outcome.final_output.file_name().unwrap_or_default();
         tr_args(cx, id, &[("file", name.to_string_lossy().into_owned())])
     };
-    match outcome.state() {
+    let (role, colour, heading) = match outcome.state() {
         MuxJobState::DoneWithWarnings => (
             "notice-warning",
             p.raw_warning,
             file("matroska-mux-done-with-warnings"),
-            own(&outcome.warnings),
         ),
-        MuxJobState::Failed => {
-            let mut lines = own(&outcome.errors);
-            lines.extend(outcome.mismatches.iter().map(|m| text::mismatch(m, cx)));
-            if lines.is_empty() {
-                lines = own(&outcome.log_lines);
-            }
-            if outcome.partial_output.is_some() {
-                lines.push(tr(cx, "matroska-mux-partial-kept"));
-            }
-            (
-                "notice-error",
-                p.raw_danger,
-                file("matroska-mux-failed"),
-                lines,
-            )
-        }
-        _ => (
-            "karaoke-check",
-            p.raw_accent,
-            file("matroska-mux-done"),
-            Vec::new(),
-        ),
-    }
+        MuxJobState::Failed => ("notice-error", p.raw_danger, file("matroska-mux-failed")),
+        _ => ("karaoke-check", p.raw_accent, file("matroska-mux-done")),
+    };
+    (role, colour, heading, text::notes_of(outcome, cx))
 }
 
 impl Drop for MuxWindow {
@@ -1884,7 +1968,10 @@ impl Render for MuxWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let plan = self.current_plan(cx);
         let can_mux = self.can_mux(&plan, cx);
-        let shows_steps = matches!(self.stage, Stage::Editing | Stage::Running { .. });
+        let shows_steps = matches!(
+            self.stage,
+            Stage::Editing | Stage::Queuing | Stage::Running { .. }
+        );
         let mut steps = div().flex().flex_col().gap(px(8.0));
         if shows_steps && self.tools.is_some() {
             for (index, (step, heading)) in STEPS.into_iter().enumerate() {

@@ -432,3 +432,4 @@ scm.rowMarks		Bool	profile	Mapped	0	bool:true	0	0	Anyone
 scm.lineHistoryHover		Bool	profile	Mapped	0	bool:true	0	0	Anyone
 hosts.instances		StringList	profile	Mapped	0	list0:	0	0	Network
 mux.mkvToolNixFolder		String	profile	Mapped	0	str:	0	0	Programs
+mux.jobsAtOnce		Int	profile	Mapped	0	int:1	0	0	Anyone

@@ -126,7 +126,7 @@ impl PanelCommand {
     }
 }
 
-const PANEL_COMMANDS: [PanelCommand; 16] = [
+const PANEL_COMMANDS: [PanelCommand; 17] = [
     PanelCommand::new("GLOBAL_SHOW_EXPLORER", ids::EXPLORER, Opens::Toggle),
     PanelCommand::new("source_control.show", ids::SOURCE_CONTROL, Opens::Toggle),
     PanelCommand::new(
@@ -155,6 +155,7 @@ const PANEL_COMMANDS: [PanelCommand; 16] = [
         .needs(&[Need::Document])
         .lane_handler_wins(),
     PanelCommand::new("GLOBAL_SHOW_CHAPTERS", ids::CHAPTERS, Opens::Show),
+    PanelCommand::new("GLOBAL_SHOW_MUX_QUEUE", ids::MUX_QUEUE, Opens::Show),
     PanelCommand::new("GLOBAL_SHOW_QC_NOTES", ids::QC_NOTES, Opens::Show),
     PanelCommand::new("GLOBAL_SHOW_AI_AGENT", ids::AGENT, Opens::Show),
     PanelCommand::new("GLOBAL_SHOW_AI_REVIEW", ids::REVIEW, Opens::Show).lane_handler_wins(),

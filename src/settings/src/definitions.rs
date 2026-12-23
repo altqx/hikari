@@ -466,4 +466,5 @@ pub static SETTING_DEFINITIONS: &[SettingDefinition] = &[
     setting("scm.lineHistoryHover", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(true), Anyone),
     setting("hosts.instances", "", SettingType::StringList, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::List(&[]), UserOnly(Network)),
     setting("mux.mkvToolNixFolder", "", SettingType::String, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Text(""), UserOnly(Programs)),
+    setting("mux.jobsAtOnce", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(1), Anyone),
 ];
