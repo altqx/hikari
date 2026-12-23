@@ -88,6 +88,7 @@ pub trait SourceControlApp {
     fn open_file(&self, path: &Path, window: &mut Window, cx: &mut App);
     fn open_at_line(&self, path: &Path, index: usize, window: &mut Window, cx: &mut App);
     fn show_in_folder(&self, path: &Path, cx: &mut App);
+    fn show_in_explorer(&self, path: &Path, window: &mut Window, cx: &mut App);
     fn open_folder(&self, window: &mut Window, cx: &mut App);
     fn open_project(&self, folder: &Path, window: &mut Window, cx: &mut App);
     fn projects_folder(&self, cx: &App) -> PathBuf;

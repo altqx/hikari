@@ -2060,6 +2060,16 @@ fn explorer_in(window: SettingsWindowId, cx: &App) -> Option<Entity<ExplorerPane
     cx.try_global::<ExplorerPanels>()?.0.get(&window)?.upgrade()
 }
 
+/// Shows where `path` is in the Explorer of `window`, once that is open.
+pub fn reveal_in_explorer(window: SettingsWindowId, path: &Path, cx: &mut App) {
+    if let Some(explorer) = explorer_in(window, cx) {
+        explorer.update(cx, |view, cx| {
+            view.controller.model_mut().reveal(path);
+            cx.notify();
+        });
+    }
+}
+
 fn active_explorer(cx: &App) -> Option<Entity<ExplorerPanelView>> {
     let workspace = cx.try_global::<WorkspaceHandle>()?;
     explorer_in(workspace.0.read(cx).active_window(), cx)
