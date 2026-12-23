@@ -5,6 +5,7 @@ use crate::cli::{
     agent_badge,
 };
 use crate::features::{AcpAgent, update_agent_cli};
+use crate::mcp_server::new_mcp_token;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -371,8 +372,12 @@ impl AiSettingsController {
         spawn_background(move || ctrl.check_custom_agents());
     }
 
-    pub fn save_custom_agent(&self, agent: &AcpAgent) {
-        self.features.save_custom_agent(agent);
+    /// Saves the user's own agent, as a new one when it has no id.
+    pub fn save_custom_agent(&self, mut agent: AcpAgent) {
+        if agent.id.is_empty() {
+            agent.id = format!("custom-{}", &new_mcp_token()[..16]);
+        }
+        self.features.save_custom_agent(&agent);
         self.check_custom_agents_in_background();
     }
 

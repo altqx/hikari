@@ -14,9 +14,7 @@ use gpui::{
     IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Task,
     WeakEntity, Window, div, px,
 };
-use hikari_ai::features::{
-    AcpAgent, AiFeatures, AiMcp, AiMcpServers, AiSettingsStore, McpServerRow,
-};
+use hikari_ai::features::{AiFeatures, AiMcp, AiMcpServers, AiSettingsStore, McpServerRow};
 use hikari_ai::settings_controller::{
     AgentRow, AiSettingsController, ComponentsState, ProviderRow,
 };
@@ -32,9 +30,12 @@ use url::Url;
 
 use crate::component_section::AiComponentSectionView;
 use crate::settings_bridge::flush_ai_settings_outbound;
-use crate::{tr_bundled, tr_cx};
+use crate::tr_cx;
 
 mod agent;
+mod agent_sign_ins;
+mod custom_agents;
+mod external_agents;
 mod inline_actions;
 mod mcp;
 mod mcp_server_form;
@@ -48,6 +49,7 @@ mod skills;
 mod web_search;
 
 use agent::CostCaps;
+use external_agents::ExternalAgents;
 use inline_actions::{ActionEditor, InlineFields};
 use mcp::OwnMcp;
 use mcp_servers::OpenMcpServerForm;
@@ -75,7 +77,6 @@ const HIDDEN_WHILE_OFF: [&str; 4] = [
 
 pub const AI_SETTINGS_PAGE_ID: &str = "ai";
 pub const AI_SETTINGS_PAGE_ORDER: u16 = 1300;
-pub const LOW_RIGHTS_WARNING_TEXT: &str = "On Windows this agent runs with low rights. It can read your files and other apps’ saved passwords, but not HikariSub’s keys.";
 
 pub struct AiSettingsPageRegistration {
     features: AiFeatures,
@@ -301,7 +302,7 @@ pub struct AiSettingsPageView {
     controller: AiSettingsController,
     mcp_servers: Arc<AiMcpServers>,
     mcp: Option<Arc<AiMcp>>,
-    low_rights: bool,
+    external: ExternalAgents,
     own_mcp: OwnMcp,
     mcp_server_form: Option<OpenMcpServerForm>,
     provider_form: Option<OpenProviderForm>,
@@ -373,6 +374,7 @@ impl AiSettingsPageView {
         cx.on_release(|this: &mut Self, _| {
             this.drop_provider_form();
             this.end_mcp_offer();
+            this.end_agent_sign_ins();
         })
         .detach();
         let mut page = Self {
@@ -397,7 +399,7 @@ impl AiSettingsPageView {
             controller,
             mcp_servers,
             mcp,
-            low_rights: cfg!(windows),
+            external: ExternalAgents::default(),
             own_mcp: OwnMcp::default(),
             mcp_server_form: None,
             _subscription: sub,
@@ -406,6 +408,7 @@ impl AiSettingsPageView {
         };
         page.sync_search_service(cx);
         page.read_skill_folders(cx);
+        page.sync_external_agents(cx);
         page
     }
 
@@ -490,6 +493,11 @@ impl AiSettingsPageView {
             ],
             ..MessageBoxSpec::default()
         };
+        self.ask(spec, act, cx);
+    }
+
+    /// Asks, and acts when the choice is `yes`.
+    fn ask(&mut self, spec: MessageBoxSpec, act: impl FnOnce() + 'static, cx: &mut Context<Self>) {
         self.messages.update(cx, |messages, cx| {
             messages.ask(
                 spec,
@@ -522,32 +530,6 @@ impl AiSettingsPageView {
         self.controller.agents()
     }
 
-    pub fn set_low_rights(&mut self, low_rights: bool, cx: &mut Context<Self>) {
-        self.low_rights = low_rights;
-        cx.notify();
-    }
-
-    pub fn low_rights_warning_for(&self, row: &AgentRow) -> Option<String> {
-        if self.low_rights && row.found && row.refused.is_empty() {
-            Some(tr_bundled("options-on-windows-this-agent-runs"))
-        } else {
-            None
-        }
-    }
-
-    pub fn acp_agents(&self) -> Vec<AcpAgent> {
-        if !self.ai_on() {
-            return Vec::new();
-        }
-        self.features.acp_agents()
-    }
-
-    pub fn set_custom_acp_agents(&mut self, agents: &[AcpAgent], cx: &mut Context<Self>) {
-        self.features.set_custom_agents(agents);
-        flush_ai_settings_outbound(cx);
-        cx.notify();
-    }
-
     pub fn mcp_servers(&self) -> Vec<McpServerRow> {
         if !self.ai_on() {
             return Vec::new();
@@ -563,11 +545,6 @@ impl AiSettingsPageView {
         let res = self.controller.update_components();
         cx.notify();
         res
-    }
-
-    pub fn update_agent(&mut self, agent: &str, cx: &mut Context<Self>) {
-        self.controller.update_agent(agent);
-        cx.notify();
     }
 
     pub fn mcp(&self) -> Option<&Arc<AiMcp>> {
@@ -614,29 +591,6 @@ impl AiSettingsPageView {
             true,
             Some(whats_new),
             div().child(self.components.clone()),
-            cx,
-        )
-    }
-
-    fn agents_section(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let warning = rgba(ControlColours::active(cx).warning);
-        let rows = self.agents().into_iter().enumerate().map(|(idx, agent)| {
-            let warn = self.low_rights_warning_for(&agent).map(|text| {
-                div()
-                    .id(("aiAgentLowRights", idx))
-                    .text_color(warning)
-                    .child(SharedString::from(text))
-            });
-            div()
-                .id(("aiAgent", idx))
-                .child(SharedString::from(agent.id))
-                .children(warn)
-        });
-        section(
-            tr_cx(cx, "options-external-agents"),
-            true,
-            None,
-            div().children(rows),
             cx,
         )
     }
@@ -698,6 +652,7 @@ impl Render for AiSettingsPageView {
         let providers = self.providers_section(cx);
         let models = self.models_section(window, cx);
         let web_search = self.web_search_section(window, cx);
+        let agents = self.external_agents_section(window, cx);
         let mcp = self.mcp_section(window, cx);
         let agent = self.agent_section(window, cx);
         let inline = self.inline_section(window, cx);
@@ -708,7 +663,7 @@ impl Render for AiSettingsPageView {
             .child(providers)
             .child(models)
             .child(web_search)
-            .child(self.agents_section(cx))
+            .child(agents)
             .child(mcp)
             .child(agent)
             .child(self.skills_section(window, cx))

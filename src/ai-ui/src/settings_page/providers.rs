@@ -90,6 +90,7 @@ impl AiSettingsPageView {
         if !self.ai_on() {
             self.mcp_server_form = None;
         }
+        self.sync_external_agents(cx);
         self.sync_own_mcp(cx);
         self.sync_search_service(cx);
         self.refresh_role_picker(cx);

@@ -18,6 +18,7 @@ use hikari_ai::features::{
     ANTIGRAVITY_AGENT_ID, AiFeaturePorts, AiFeatures, DynKeyStore, OPENCODE_AGENT_ID,
     PrivateTokenFile, is_inside,
 };
+use hikari_ai::sandbox::low_rights_helper_beside;
 use hikari_ai::signin::{CodexLease, codex_auth_path};
 use hikari_os_hooks::{OsSandbox, is_for_user_alone, keep_for_user_alone};
 use hikari_shell::{ProjectChanged, ProjectsEntity, ProjectsHandle};
@@ -247,6 +248,7 @@ pub(crate) fn agent_ports(
             })
         }
     }));
+    let low_rights = low_rights_helper_beside(&bridge).is_some();
     ports.tools_channel_problem = Some(Arc::new(move || channel_problem(&bridge, &OsSandbox)));
     ports.find_agent = Some(Arc::new({
         let projects = projects.clone();
@@ -256,6 +258,7 @@ pub(crate) fn agent_ports(
         let host = this_machine(&home);
         move |cli| detect_agent_install(&cli.agent, &cli.path, &cli.real_path, &host)
     }));
+    ports.low_rights = low_rights;
     ports.codex_auth_path = Some(home.join(".codex/auth.json"));
     let versions = AgentLatestVersions::new(
         ai.join("agent-versions.json"),
