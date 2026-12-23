@@ -16,7 +16,9 @@ use gpui::{
 use hikari_a11y::ControlA11yExt as _;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::{WindowId, ids};
-use hikari_shell::style_preview::{StyleSample, style_preview};
+use hikari_shell::style_preview::{
+    PreviewChip, StyleSample, style_preview, style_preview_on_video,
+};
 use hikari_shell::{
     ActiveDocumentChanged, ColourPickerOptions, ColourPopover, ColourPopoverEvent, CommandError,
     ContextMenuHost, DialogButton, DialogButtonRole, DialogHost, DialogSpec, Keymap, KeymapHandle,
@@ -34,7 +36,7 @@ use hikari_tools::style_manager::{
 use crate::dialog_window::{
     DialogLayout, DialogWindowSpec, open_dialog_handle, open_dialog_window,
 };
-use crate::qt_controls::{RADIUS, icon, role_px};
+use crate::qt_controls::{RADIUS, icon, role_px, text_width_at};
 use crate::style_catalogue_actions::CatalogueUi;
 pub use crate::style_catalogue_actions::CopyTarget;
 use crate::style_choice::ListCursor;
@@ -266,6 +268,7 @@ pub(crate) struct WindowUi {
     subs: Vec<Subscription>,
     pub(crate) document_sub: Option<Subscription>,
     pub(crate) seen_styles: StyleList,
+    pub(crate) still: crate::style_still::PreviewStill,
     picks_mixed_colour: bool,
     swatch_bounds: [Rc<Cell<Bounds<Pixels>>>; 4],
     problem: Option<String>,
@@ -509,6 +512,7 @@ impl StyleManagerView {
                 colour_picker,
             });
             self.watch_document(window, cx);
+            self.watch_video(cx);
             self.load_widgets(window, cx);
         }
         self.ui.widgets.as_ref().expect("built above")
@@ -852,6 +856,7 @@ impl StyleManagerView {
             StyleStep::FollowDocument => {
                 self.document = self.workspace.read(cx).active_document();
                 self.watch_document(window, cx);
+                self.watch_video(cx);
                 self.sync_font_catalog_project(cx);
                 self.doc_selected.clear();
                 let catalogue_moved = self.follow_catalogue(cx);
@@ -2461,6 +2466,19 @@ impl StyleManagerView {
             text: self.preview_text.clone(),
             fit_margin: None,
         };
+        let preview = match self.backdrop(cx) {
+            Some((backdrop, label)) => {
+                let caption = role_px(TypeRole::CAPTION, cx);
+                let width = text_width_at(&label, FontWeight::NORMAL, caption, window, cx).ceil();
+                let height = UiFont::current(cx).role_line_height(TypeRole::CAPTION);
+                let chip = PreviewChip {
+                    size: gpui::size(width + px(12.0), height + px(4.0)),
+                    label: preview_label(label, cx),
+                };
+                style_preview_on_video("styleEditorPreview", sample, backdrop, chip, window, cx)
+            }
+            None => style_preview("styleEditorPreview", sample, window, cx),
+        };
         let header = div()
             .px(px(24.0))
             .pt(px(12.0))
@@ -2497,7 +2515,7 @@ impl StyleManagerView {
                     .relative()
                     .w_full()
                     .h(px(PREVIEW_HEIGHT))
-                    .child(style_preview("styleEditorPreview", sample, window, cx))
+                    .child(preview)
                     .child(
                         div()
                             .absolute()
@@ -2507,17 +2525,10 @@ impl StyleManagerView {
                             .border_color(colour_to_rgba(roles.line())),
                     )
                     .children(preview_note.map(|note| {
-                        div()
+                        preview_label(note, cx)
                             .absolute()
                             .end_for(dir.flipped(), px(6.0))
                             .bottom(px(6.0))
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(RADIUS))
-                            .bg(gpui::rgba(0x0000_00B0))
-                            .text_color(gpui::white())
-                            .text_size(role_px(TypeRole::CAPTION, cx))
-                            .child(note)
                     })),
             );
         div()
@@ -2530,6 +2541,19 @@ impl StyleManagerView {
             .child(self.editor_form(window, cx))
             .into_any_element()
     }
+}
+
+fn preview_label(text: SharedString, cx: &App) -> gpui::Div {
+    div()
+        .px(px(6.0))
+        .py(px(2.0))
+        .rounded(px(RADIUS))
+        .bg(gpui::rgba(0x0000_00B0))
+        .text_color(gpui::white())
+        .text_size(role_px(TypeRole::CAPTION, cx))
+        .line_height(UiFont::current(cx).role_line_height(TypeRole::CAPTION))
+        .whitespace_nowrap()
+        .child(text)
 }
 
 /// qt-final's editor grid: four `uniformCellWidths` columns, 12 px apart.
