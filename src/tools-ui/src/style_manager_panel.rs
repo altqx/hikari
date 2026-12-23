@@ -8,7 +8,7 @@ use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
 use hikari_document::DocumentId;
-use hikari_i18n::{FluentArgs, FluentValue, I18n};
+use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::font_checks::{FontFamiliesAnswered, FontFamilyChecksHandle};
 use hikari_shell::font_scan::FontScanHandle;
