@@ -31,10 +31,10 @@ use hikari_shell::window_frame::{FrameMode, current_desktop, granted_frame, resi
 use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuHost, ContextMenuSpec, I18nHandle, KeymapHandle,
     LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent, MenuBarHost,
-    SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, ViewTabId, WorkspaceChanged,
-    WorkspaceHandle, active_theme, colour_to_rgba, command_window, icon_tool_button,
-    keep_shell_keys_reachable, note_window_panel, panel_in, shell_window_handle, text_tooltip,
-    type_role_size,
+    SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, VideoFullscreenControl,
+    VideoFullscreenRequest, ViewTabId, WorkspaceChanged, WorkspaceHandle, active_theme,
+    colour_to_rgba, command_window, icon_tool_button, keep_shell_keys_reachable, note_window_panel,
+    panel_in, shell_window_handle, text_tooltip, type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
@@ -890,7 +890,7 @@ pub(crate) fn title_height(window: &Window, cx: &App) -> f32 {
 }
 
 fn show_quick_open(
-    prefix: &str,
+    prefix: &'static str,
     typed: &str,
     window: &mut Window,
     cx: &mut App,
@@ -899,21 +899,25 @@ fn show_quick_open(
     let shell = command_window(Some(window), cx).ok_or_else(not_open)?;
     let main = shell_window_handle(shell, cx).ok_or_else(not_open)?;
     let quick_open = panel_in::<QuickOpen>(shell, cx).ok_or_else(not_open)?;
-    let show = |window: &mut Window, cx: &mut App| {
+    let typed = typed.to_owned();
+    let show = move |window: &mut Window, cx: &mut App| {
         let title_height = title_height(window, cx);
         quick_open.update(cx, |quick_open, cx| {
-            quick_open.show(prefix, typed, title_height, window, cx);
+            quick_open.show(prefix, &typed, title_height, window, cx);
         });
     };
     if main == window.window_handle() {
         show(window, cx);
         return Ok(());
     }
-    main.update(cx, |_, window, cx| {
-        window.activate_window();
-        show(window, cx);
-    })
-    .map_err(|_| not_open())
+    VideoFullscreenControl::request(VideoFullscreenRequest::Leave, Some(window), cx);
+    cx.defer(move |cx| {
+        let _ = main.update(cx, |_, window, cx| {
+            window.activate_window();
+            show(window, cx);
+        });
+    });
+    Ok(())
 }
 
 /// Qt's `MainWindowEdges`: the boundary line and resize band around a custom-framed window.

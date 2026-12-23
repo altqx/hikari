@@ -6,8 +6,9 @@ use hikari_panel_workspace::app_log;
 use hikari_settings::WindowId;
 use hikari_shell::{
     BarCommand, InlineBarAction, InlineBarSeverity, InlineBarSpec, PanelAction, PushButtonKind,
-    ToastButton, ToastHandle, ToastHostEvent, ToastLevel, inline_bar_order,
-    menu_ids::VIEW_LAYOUT_RESTORE_PREVIOUS, register_inline_bar_source, request_panel,
+    ToastButton, ToastHandle, ToastHostEvent, ToastLevel, VideoFullscreenControl,
+    VideoFullscreenRequest, inline_bar_order, menu_ids::VIEW_LAYOUT_RESTORE_PREVIOUS,
+    register_inline_bar_source, request_panel,
 };
 
 use super::commands::VIEW_LAYOUT_DISMISS_NOTICE;
@@ -74,6 +75,7 @@ pub(super) fn open_log_from_toasts(cx: &mut App) {
             if let Some(entry) = *entry {
                 app_log(cx).lock().reveal(entry);
             }
+            VideoFullscreenControl::request(VideoFullscreenRequest::Leave, None, cx);
             request_panel(ids::LOG, PanelAction::Show, cx);
             cx.refresh_windows();
         }
