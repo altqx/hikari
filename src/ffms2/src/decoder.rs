@@ -1,6 +1,8 @@
 use crate::IndexFileOf;
+use crate::ahead::Limits;
 use crate::index_file::{first_audio_track, read_current, read_or_index};
 use crate::media::{Index, Indexer, MediaError, VideoSource, init, pixel_format};
+use crate::playing::{PlayingDecoder, hardware_devices};
 use crate::sys;
 use crate::yuv_simd::{RawVideoFrame, video_frame_to_bgra};
 use hikari_seams::{MediaIndex, Timecodes, VideoMetadata};
@@ -12,6 +14,7 @@ use hikari_video::frame::{
 use hikari_video::index_helper::IndexHelper;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Debug)]
 enum OutputMode {
@@ -35,9 +38,11 @@ pub struct Ffms2VideoDecoder {
     keyframes: Vec<i64>,
     mode: OutputMode,
     index: Option<MediaIndex>,
+    track: i32,
+    raw_pts: Vec<i64>,
 }
 
-fn kind_to_pixel_format(kind: i32) -> Option<PixelFormat> {
+pub(crate) fn kind_to_pixel_format(kind: i32) -> Option<PixelFormat> {
     match kind {
         sys::PIX_BGRA8 => Some(PixelFormat::Bgra8),
         sys::PIX_YUV420P8 => Some(PixelFormat::Yuv420p8),
@@ -124,11 +129,13 @@ impl Ffms2VideoDecoder {
         let frame_count = props.frames.max(0);
         let mut pts_us = Vec::with_capacity(frame_count as usize);
         let mut pts_ms = Vec::with_capacity(frame_count as usize);
+        let mut raw_pts = Vec::with_capacity(frame_count as usize);
         let mut keyframes = Vec::new();
         for f in 0..frame_count {
             if let Some((pts, keyframe)) = video.frame_info(f) {
                 let us = pts_to_us(pts, props.time_base_num, props.time_base_den);
                 pts_us.push(us);
+                raw_pts.push(pts);
                 pts_ms.push(us / 1_000);
                 if keyframe {
                     keyframes.push(i64::from(f));
@@ -184,7 +191,18 @@ impl Ffms2VideoDecoder {
             keyframes,
             mode: OutputMode::NativePlanar,
             index: None,
+            track,
+            raw_pts,
         })
+    }
+
+    pub fn track(&self) -> i32 {
+        self.track
+    }
+
+    /// Every frame's timestamp in the track's own time base.
+    pub fn raw_pts(&self) -> &[i64] {
+        &self.raw_pts
     }
 
     pub fn pts_us(&self, frame: i64) -> Option<i64> {
@@ -408,6 +426,7 @@ pub struct Ffms2DecoderFactory {
     threads: i32,
     media_helper: Option<PathBuf>,
     index_file: Option<IndexFileOf>,
+    hardware: Arc<AtomicBool>,
 }
 
 impl Ffms2DecoderFactory {
@@ -421,34 +440,21 @@ impl Ffms2DecoderFactory {
             threads,
             media_helper,
             index_file,
+            hardware: Arc::default(),
         }
     }
-}
 
-impl VideoDecoderFactory for Ffms2DecoderFactory {
-    fn open(&self, path: &Path) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
-        self.open_with_progress(path, &mut |_, _| true)
-    }
-
-    fn open_with_progress(
+    fn open_through_helper(
         &self,
+        helper: &Path,
         path: &Path,
         progress: &mut dyn FnMut(i64, i64) -> bool,
-    ) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
-        let Some(helper) = &self.media_helper else {
-            return Ok(Box::new(Ffms2VideoDecoder::open_indexed(
-                path,
-                self.threads,
-                self.index_file.as_ref(),
-                progress,
-            )?));
-        };
+    ) -> Result<Ffms2VideoDecoder, VideoDecodeError> {
         init();
         let mut current = None;
-        let kept_at = |track| self.index_file.as_ref().map(|name| name(path, track));
         let index = IndexHelper::new(helper).index(
             path,
-            &kept_at,
+            &|track| self.index_file.as_ref().map(|name| name(path, track)),
             &mut |file| {
                 current = read_current(path, file);
                 current.is_some()
@@ -464,6 +470,38 @@ impl VideoDecoderFactory for Ffms2DecoderFactory {
         };
         let mut decoder = Ffms2VideoDecoder::open_with_index(path_bytes, &read, self.threads)?;
         decoder.index = Some(index);
-        Ok(Box::new(decoder))
+        Ok(decoder)
+    }
+
+    /// Whether videos opened from now on play through the graphics card's decoder.
+    pub fn hardware_switch(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.hardware)
+    }
+}
+
+impl VideoDecoderFactory for Ffms2DecoderFactory {
+    fn open(&self, path: &Path) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
+        self.open_with_progress(path, &mut |_, _| true)
+    }
+
+    fn open_with_progress(
+        &self,
+        path: &Path,
+        progress: &mut dyn FnMut(i64, i64) -> bool,
+    ) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
+        let exact = match &self.media_helper {
+            Some(helper) => self.open_through_helper(helper, path, progress)?,
+            None => Ffms2VideoDecoder::open_indexed(
+                path,
+                self.threads,
+                self.index_file.as_ref(),
+                progress,
+            )?,
+        };
+        if !self.hardware.load(Ordering::Relaxed) {
+            return Ok(Box::new(exact));
+        }
+        let (devices, limits) = (hardware_devices(), Limits::default());
+        Ok(Box::new(PlayingDecoder::new(exact, path, devices, limits)))
     }
 }

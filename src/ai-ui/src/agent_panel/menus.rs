@@ -1,0 +1,308 @@
+use gpui::{Bounds, Context, Pixels, SharedString, WeakEntity, Window, point, px};
+use hikari_shell::{ContextMenuSpec, MenuItem, show_context_menu};
+
+use super::AgentPanelView;
+use crate::tr_cx;
+
+const PANEL_MARGIN: Pixels = px(8.0);
+const MODE_MENU_WIDTH: Pixels = px(320.0);
+const ATTACH_VISIBLE_ROWS: usize = 8;
+const VISIBLE_ROWS: usize = 12;
+
+const COMPACT: &str = "/compact";
+const NEW: &str = "/new";
+const MODE: &str = "/mode";
+const DEFAULT_MODE: &str = "default";
+
+const MODES: [(&str, &str, &str); 3] = [
+    (
+        "manual",
+        "agent-manual",
+        "agent-you-approve-each-subtitle-edit",
+    ),
+    ("auto", "agent-auto", "agent-the-judge-model-approves-each"),
+    (
+        "full",
+        "agent-full-access",
+        "agent-nothing-asks-except-the-always",
+    ),
+];
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SlashCommand<'a> {
+    Compact(&'a str),
+    NewThread,
+    Mode,
+}
+
+pub(super) fn slash_command(text: &str) -> Option<SlashCommand<'_>> {
+    match text {
+        NEW => Some(SlashCommand::NewThread),
+        MODE => Some(SlashCommand::Mode),
+        _ => {
+            let rest = text.strip_prefix(COMPACT)?;
+            (rest.is_empty() || rest.starts_with(' ')).then(|| SlashCommand::Compact(rest.trim()))
+        }
+    }
+}
+
+pub(super) fn clamp_left(left: Pixels, width: Pixels, panel: Bounds<Pixels>) -> Pixels {
+    let min = panel.left() + PANEL_MARGIN;
+    let max = (panel.right() - PANEL_MARGIN - width).max(min);
+    left.clamp(min, max)
+}
+
+type OnChosen = fn(&mut AgentPanelView, &str, &mut Window, &mut Context<AgentPanelView>);
+
+pub(super) fn open(
+    spec: ContextMenuSpec,
+    on_chosen: OnChosen,
+    window: &mut Window,
+    cx: &mut Context<AgentPanelView>,
+) {
+    let panel: WeakEntity<AgentPanelView> = cx.entity().downgrade();
+    let spec = spec.on_activate(move |id, _, window, cx| {
+        let id = id.to_owned();
+        let panel = panel.clone();
+        window.defer(cx, move |window, cx| {
+            let _ = panel.update(cx, |panel, cx| {
+                on_chosen(panel, &id, window, cx);
+                cx.notify();
+            });
+        });
+        true
+    });
+    show_context_menu(window, cx, spec);
+}
+
+impl AgentPanelView {
+    fn widest_menu(&self) -> Pixels {
+        self.anchors.panel.get().size.width - PANEL_MARGIN * 2.0
+    }
+
+    pub(super) fn open_attach_menu(
+        &mut self,
+        typed_at: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let attachable = self.controller.attachable();
+        if attachable.is_empty() {
+            return;
+        }
+        let attached: Vec<u64> = self
+            .controller
+            .thread()
+            .map(|t| t.attached.iter().map(|a| a.id).collect())
+            .unwrap_or_default();
+        let mut rows: Vec<MenuItem> = Vec::new();
+        let active = self.controller.active_title();
+        if !active.is_empty() {
+            rows.push(
+                MenuItem::literal("active", active)
+                    .icon("open-subtitles")
+                    .detail(tr_cx(cx, "agent-active-tab"))
+                    .checked(true)
+                    .enabled(false)
+                    .into(),
+            );
+        }
+        rows.extend(attachable.into_iter().map(|doc| {
+            MenuItem::literal(doc.id.to_string(), doc.title.clone())
+                .icon("open-subtitles")
+                .help(doc.title)
+                .checked(attached.contains(&doc.id))
+                .enabled(true)
+                .closes_menu()
+                .into()
+        }));
+        let composer = self.anchors.composer.get();
+        let mut spec = ContextMenuSpec::new(composer.origin, rows)
+            .upwards(composer.size.width, ATTACH_VISIBLE_ROWS);
+        if typed_at {
+            spec = spec.highlight_first_row();
+        }
+        open(spec, Self::attach_chosen, window, cx);
+    }
+
+    fn attach_chosen(&mut self, document: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(document) = document.parse::<u64>() else {
+            return;
+        };
+        let attached = self
+            .controller
+            .thread()
+            .is_some_and(|t| t.attached.iter().any(|a| a.id == document));
+        if attached {
+            self.controller.detach(document);
+        } else {
+            self.controller.attach(document);
+        }
+        let text = self.composer.read(cx).value();
+        if let Some(kept) = text.strip_suffix('@') {
+            self.set_composer_text(kept.to_owned(), window, cx);
+        }
+        self.focus_composer(window, cx);
+    }
+
+    pub(super) fn open_slash_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let row = |command: &'static str, icon: &'static str, label: &str| {
+            MenuItem::literal(command, tr_cx(cx, label))
+                .icon(icon)
+                .detail(command)
+                .enabled(true)
+        };
+        let rows = vec![
+            row(COMPACT, "compact", "agent-compact-thread")
+                .enabled(self.can_compact())
+                .into(),
+            row(NEW, "add", "agent-new-thread").into(),
+            row(MODE, "ai-assistant", "agent-change-mode").into(),
+        ];
+        let spec = ContextMenuSpec::new(self.anchors.composer.get().origin, rows)
+            .upwards(self.widest_menu(), VISIBLE_ROWS);
+        open(spec, Self::slash_chosen, window, cx);
+    }
+
+    fn slash_chosen(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if command == COMPACT {
+            self.set_composer_text(format!("{COMPACT} "), window, cx);
+            self.focus_composer(window, cx);
+            return;
+        }
+        self.set_composer_text(String::new(), window, cx);
+        self.run_slash_command(command, window, cx);
+    }
+
+    pub(super) fn run_slash_command(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match slash_command(text) {
+            Some(SlashCommand::Compact(instruction)) => self.controller.compact(instruction),
+            Some(SlashCommand::NewThread) => {
+                self.controller.new_thread();
+            }
+            Some(SlashCommand::Mode) => self.open_mode_menu(window, cx),
+            None => return false,
+        }
+        true
+    }
+
+    pub(super) fn open_mode_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.current_mode();
+        let mut rows: Vec<MenuItem> = MODES
+            .into_iter()
+            .map(|(mode, name, detail)| {
+                let row = MenuItem::literal(mode, tr_cx(cx, name))
+                    .description(tr_cx(cx, detail))
+                    .radio(current == mode)
+                    .enabled(true)
+                    .strong()
+                    .closes_menu();
+                if mode == "full" {
+                    row.danger().into()
+                } else {
+                    row.into()
+                }
+            })
+            .collect();
+        rows.push(MenuItem::Separator);
+        rows.push(
+            MenuItem::literal(DEFAULT_MODE, tr_cx(cx, "agent-default-for-new-threads"))
+                .icon("settings")
+                .enabled(true)
+                .into(),
+        );
+        let button = self.anchors.mode.get();
+        let width = MODE_MENU_WIDTH.min(self.widest_menu());
+        let left = clamp_left(button.left(), width, self.anchors.panel.get());
+        let spec =
+            ContextMenuSpec::new(point(left, button.top()), rows).upwards(width, VISIBLE_ROWS);
+        open(spec, Self::mode_chosen, window, cx);
+    }
+
+    fn mode_chosen(&mut self, mode: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if mode == DEFAULT_MODE {
+            self.open_settings("ai", hikari_settings::ids::AI_AGENT_MODE, window, cx);
+        } else {
+            self.choose_mode(mode, window, cx);
+        }
+    }
+
+    pub(super) fn can_compact(&self) -> bool {
+        self.controller.thread().is_some_and(|t| !t.external)
+    }
+
+    pub(super) fn open_thread_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(thread) = self.controller.thread() else {
+            return;
+        };
+        let can_compact = !thread.external;
+        let row = |id: &'static str, icon: &'static str, label: &str| {
+            MenuItem::literal(id, tr_cx(cx, label))
+                .icon(icon)
+                .enabled(true)
+        };
+        let rows = vec![
+            row("rename", "edit", "agent-rename-thread-9db93a22").into(),
+            row("export", "export", "agent-export-as-markdown-1f89ae59").into(),
+            MenuItem::Separator,
+            row("compact", "compact", "agent-compact-thread")
+                .enabled(can_compact && !thread.compacting)
+                .into(),
+            row("from-summary", "add", "agent-new-thread-from-summary")
+                .enabled(can_compact && !thread.running)
+                .into(),
+            MenuItem::Separator,
+            row("delete", "delete", "agent-delete-thread-039099ac").into(),
+        ];
+        let button = self.anchors.thread_menu.get();
+        let spec = ContextMenuSpec::new(button.origin, rows).below(button);
+        open(spec, Self::thread_action_chosen, window, cx);
+    }
+
+    fn thread_action_chosen(&mut self, action: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(thread) = self.controller.thread() else {
+            return;
+        };
+        match action {
+            "rename" => self.start_rename(&thread.id, &thread.title, window, cx),
+            "export" => self.export_thread(cx),
+            "compact" => self.controller.compact(""),
+            "from-summary" => {
+                self.controller.new_thread_from_summary();
+            }
+            "delete" => {
+                let title = if thread.title.is_empty() {
+                    tr_cx(cx, "agent-new-thread")
+                } else {
+                    SharedString::from(thread.title)
+                };
+                self.request_delete_thread(&thread.id, &title, cx);
+                window.focus(&self.focus_handle, cx);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slash_commands_need_the_whole_word() {
+        assert_eq!(slash_command("/compact"), Some(SlashCommand::Compact("")));
+        assert_eq!(
+            slash_command("/compact  keep names "),
+            Some(SlashCommand::Compact("keep names"))
+        );
+        assert_eq!(slash_command("/new"), Some(SlashCommand::NewThread));
+        assert_eq!(slash_command("/mode"), Some(SlashCommand::Mode));
+        assert_eq!(slash_command("/compacted"), None);
+        assert_eq!(slash_command("/new line"), None);
+    }
+}

@@ -111,7 +111,9 @@ impl UiFont {
         let ascent = f32::from(text.ascent(id, size));
         // GPUI's platform backends report descent below the baseline as a negative value.
         let descent = f32::from(text.descent(id, size)).abs();
-        px((ascent + descent).round())
+        // Qt adds the two in 1/64 px and rounds a text line's height up.
+        let sixty_fourths = ((ascent + descent) * 64.0).round();
+        px((sixty_fourths / 64.0).ceil())
     }
 
     pub fn resolve_family(family: SharedString, cx: &App) -> SharedString {
@@ -224,7 +226,7 @@ mod tests {
             size: px(points_to_px(points)),
             line_height: px(18.0),
             mono_family: SharedString::new_static("DejaVu Sans Mono"),
-            mono_line_height: px(15.0),
+            mono_line_height: px(16.0),
         }
     }
 

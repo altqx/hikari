@@ -11,7 +11,7 @@ use gpui::{
     size,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent};
-use hikari_shell::{HotkeyWindow, KeymapHandle};
+use hikari_shell::{HeldKey, HotkeyWindow, KeymapHandle, after_blur};
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont};
 
@@ -34,6 +34,8 @@ pub const PANEL_NODE_GRAPH: &str = "NodeGraph";
 
 const REFUSAL_TIME: Duration = Duration::from_secs(3);
 const FRAME_TITLE: &str = "node-effects-frame";
+/// GPUI reports a wheel notch as three lines; Qt counts 120 for it.
+const ROTATION_PER_LINE: f64 = 120.0 / 3.0;
 
 /// A wire being dragged from an output, or picked up from an input.
 #[derive(Debug, Clone, PartialEq)]
@@ -144,7 +146,8 @@ pub struct NodeGraphView {
     reroute_drag: Option<RerouteDrag>,
     selection_box: Option<(Pt, Pt)>,
     space_held: bool,
-    compare_held: Option<String>,
+    compare_held: Option<HeldKey>,
+    _held_blur: Option<Subscription>,
     pub minimap_shown: bool,
     renaming: Option<(String, TextInput)>,
     renaming_frame: Option<(usize, TextInput)>,
@@ -207,6 +210,7 @@ impl NodeGraphView {
             selection_box: None,
             space_held: false,
             compare_held: None,
+            _held_blur: None,
             minimap_shown: false,
             renaming: None,
             renaming_frame: None,
@@ -1926,7 +1930,7 @@ impl NodeGraphView {
     fn scroll(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) {
         let at = self.local(ev.position);
         let angle = match ev.delta {
-            ScrollDelta::Lines(l) => f64::from(l.y) * 120.0,
+            ScrollDelta::Lines(l) => f64::from(l.y) * ROTATION_PER_LINE,
             ScrollDelta::Pixels(p) => f64::from(p.y),
         };
         self.zoom_at(at, self.zoom * 1.0015f64.powf(angle));
@@ -2013,10 +2017,12 @@ impl NodeGraphView {
         let graph_key = symbol.is_some();
         if ks.key == "space" && plain {
             self.space_held = true;
+            self.watch_blur(window, cx);
         } else if symbol.as_deref() == Some("NODE_GRAPH_COMPARE_SOURCE") {
             if self.effects.read(cx).controller().video_preview() {
                 if !ev.is_held {
-                    self.compare_held = Some(ks.key.clone());
+                    self.compare_held = Some(HeldKey::new(ks, window));
+                    self.watch_blur(window, cx);
                 }
                 let repeat = ev.is_held;
                 self.effects.update(cx, |e, cx| {
@@ -2054,15 +2060,15 @@ impl NodeGraphView {
         cx.notify();
     }
 
-    fn key_up(&mut self, ev: &KeyUpEvent, cx: &mut Context<Self>) {
+    fn key_up(&mut self, ev: &KeyUpEvent, window: &Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         if ks.key == "space" {
             self.space_held = false;
             cx.notify();
             return;
         }
-        if let Some(key) = &self.compare_held
-            && (*key == ks.key
+        if let Some(held) = &self.compare_held
+            && (held.ends_with(ks, window)
                 || self.action(ks, cx).as_deref() == Some("NODE_GRAPH_COMPARE_SOURCE"))
         {
             self.compare_held = None;
@@ -2071,6 +2077,21 @@ impl NodeGraphView {
                 e.request(NodeEffectsEvent::Changed, cx);
             });
         }
+    }
+
+    fn watch_blur(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._held_blur = Some(after_blur(&self.focus, window, cx, Self::keyboard_left));
+    }
+
+    fn keyboard_left(&mut self, cx: &mut Context<Self>) {
+        self.space_held = false;
+        if self.compare_held.take().is_some() {
+            self.effects.update(cx, |e, cx| {
+                e.controller_mut(cx).cancel_compare_hold();
+                e.request(NodeEffectsEvent::Changed, cx);
+            });
+        }
+        cx.notify();
     }
 
     fn run_add_action(&mut self, action: AddPopupAction, cx: &mut Context<Self>) {
@@ -2878,7 +2899,7 @@ impl NodeGraphView {
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::mouse_down))
             .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.scroll(ev, cx)))
             .on_key_down(cx.listener(Self::key_down))
-            .on_key_up(cx.listener(|this, ev: &KeyUpEvent, _, cx| this.key_up(ev, cx)))
+            .on_key_up(cx.listener(|this, ev: &KeyUpEvent, window, cx| this.key_up(ev, window, cx)))
             .into_any_element()
     }
 

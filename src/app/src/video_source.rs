@@ -7,8 +7,8 @@ use gpui::{VideoColorMatrix, VideoColorRange, VideoFrameData, VideoPixelFormat, 
 use hikari_audio_core::DisplayAudio;
 use hikari_audio_panel::AudioOutputControl;
 use hikari_panel_video::{
-    SnapshotPixels, VideoFrameSource, VideoMatrixChoice, VideoSnapshot, VideoSnapshotMode,
-    VideoSourceMeta,
+    SnapshotPicture, SnapshotPixels, VideoFrameSource, VideoMatrixChoice, VideoSnapshot,
+    VideoSnapshotMode, VideoSourceMeta,
 };
 use hikari_seams::{
     MediaIndex, SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderCost, SubtitleRenderStatus,
@@ -30,7 +30,9 @@ use hikari_video::seek::SeekThrottle;
 use hikari_video::selection::LIBASS_PROVIDER;
 use hikari_video::subtitle_render::SubtitleRendererPort;
 use hikari_video::timing::LegacyTimebase;
-use hikari_video::view_model::{next_snapshot_path, snapshot_image, subtitles_image};
+use hikari_video::view_model::{
+    SnapshotImage, next_snapshot_path, snapshot_image, subtitles_image,
+};
 
 const MAX_SUBTITLE_SURFACES: usize = 8;
 const MAX_GPUI_POOLED_PLANES: usize = 16;
@@ -1465,6 +1467,11 @@ impl VideoFrameSource for LiveVideoFrameSource {
         s.session.metadata().map(|_| s.session.shown_frame())
     }
 
+    fn take_fallback_reason(&self) -> Option<String> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.take_fallback_reason()
+    }
+
     fn is_seeking(&self) -> bool {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.session.is_seeking()
@@ -1482,29 +1489,40 @@ impl VideoFrameSource for LiveVideoFrameSource {
     }
 
     fn snapshot(&self, mode: VideoSnapshotMode) -> Option<VideoSnapshot> {
-        let (frame, overlay) = {
+        let mut ordered = {
             let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if s.session.is_playing() {
                 return None;
             }
             let index = s.session.current_frame();
             s.session
-                .picture(index, mode != VideoSnapshotMode::RawVideo)
+                .order_picture(index, mode != VideoSnapshotMode::RawVideo)
                 .ok()?
         };
-        let (width, height) = (frame.width, frame.height);
-        let overlay = overlay.filter(|overlay| !overlay.empty).map(bgra_overlay);
-        let pixels = if mode == VideoSnapshotMode::SubtitlesOnly {
-            let blank = || vec![0; width as usize * height as usize * 4];
-            SnapshotPixels::Rgba(overlay.map_or_else(blank, |o| subtitles_image(&o).rgba))
-        } else {
-            SnapshotPixels::Rgb(snapshot_image(&frame, overlay.as_ref()).rgb)
-        };
-        Some(VideoSnapshot {
-            width,
-            height,
-            pixels,
-        })
+        let (width, height) = (ordered.width, ordered.height);
+        Some(VideoSnapshot::new(width, height, move || {
+            let overlay = ordered
+                .overlay
+                .take()
+                .filter(|overlay| !overlay.empty)
+                .map(bgra_overlay);
+            if mode == VideoSnapshotMode::SubtitlesOnly {
+                let blank = || vec![0; width as usize * height as usize * 4];
+                let rgba = overlay.map_or_else(blank, |o| subtitles_image(&o).rgba);
+                return Ok(SnapshotPicture {
+                    width,
+                    height,
+                    pixels: SnapshotPixels::Rgba(rgba),
+                });
+            }
+            let frame = ordered.wait().map_err(|e| e.to_string())?;
+            let SnapshotImage { width, height, rgb } = snapshot_image(&frame, overlay.as_ref());
+            Ok(SnapshotPicture {
+                width,
+                height,
+                pixels: SnapshotPixels::Rgb(rgb),
+            })
+        }))
     }
 
     fn next_snapshot_path(&self) -> Option<PathBuf> {
@@ -1982,6 +2000,39 @@ mod tests {
     }
 
     #[test]
+    fn choosing_another_renderer_redraws_the_subtitles_of_the_frame_shown() {
+        let [libass, other] = [0, 0].map(|n| Arc::new(AtomicUsize::new(n)));
+        let factory = |renders: &Arc<AtomicUsize>| {
+            Arc::new(FakeSubtitleFactory {
+                renders: Arc::clone(renders),
+            })
+        };
+        let source = LiveVideoFrameSource::new(Arc::new(UnusedDecoderFactory), factory(&libass));
+        source
+            .open_decoder(
+                Box::new(FakeDecoder::new(20, false)),
+                "paused.mkv",
+                Instant::now(),
+            )
+            .expect("open");
+        source.set_subtitles(b"[Events]\n".to_vec()).expect("subs");
+        source.add_subtitle_provider("other", factory(&other));
+        let drawn = || {
+            source
+                .current_subtitle_overlay()
+                .expect("overlay")
+                .generation
+        };
+
+        for (name, renders) in [("other", &other), (LIBASS_PROVIDER, &libass)] {
+            let (picture, rendered) = (drawn(), renders.load(Ordering::Relaxed));
+            assert!(source.select_subtitle_provider(name));
+            assert_eq!(renders.load(Ordering::Relaxed), rendered + 1, "{name}");
+            assert!(drawn() > picture, "{name}");
+        }
+    }
+
+    #[test]
     fn typing_during_playback_draws_new_subtitles_without_decoding_frames_again() {
         let source = LiveVideoFrameSource::new(
             Arc::new(UnusedDecoderFactory),
@@ -2135,8 +2186,11 @@ mod tests {
             .open_decoder(Box::new(video), "?dummy", Instant::now())
             .expect("open");
         source.set_subtitles(b"[Events]\n".to_vec()).expect("subs");
-        let pixels = |mode| match source.snapshot(mode).expect("snapshot").pixels {
-            SnapshotPixels::Rgb(pixels) | SnapshotPixels::Rgba(pixels) => pixels,
+        let pixels = |mode| {
+            let snapshot = source.snapshot(mode).expect("snapshot");
+            match snapshot.draw().expect("picture").pixels {
+                SnapshotPixels::Rgb(pixels) | SnapshotPixels::Rgba(pixels) => pixels,
+            }
         };
 
         assert_eq!(pixels(VideoSnapshotMode::RawVideo)[..3], [47, 163, 254]);
@@ -2149,7 +2203,7 @@ mod tests {
         assert_eq!(alone.len(), 320 * 240 * 4);
 
         source.on_play_pause_requested();
-        assert_eq!(source.snapshot(VideoSnapshotMode::RawVideo), None);
+        assert!(source.snapshot(VideoSnapshotMode::RawVideo).is_none());
     }
 
     #[test]

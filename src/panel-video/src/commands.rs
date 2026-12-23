@@ -1,4 +1,4 @@
-use gpui::{App, BorrowAppContext as _, Entity, Window};
+use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Global, Task, Window};
 use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, active_shell_window, command_window,
@@ -6,7 +6,7 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
-use crate::snapshot::VideoSnapshotMode;
+use crate::snapshot::{UnsavedSnapshot, VideoSnapshotMode};
 use crate::view::{AspectChoice, VideoPanelView};
 
 /// The Video panel of the shell window `window`, shown or not.
@@ -37,6 +37,33 @@ fn with_video(
     f(&view, cx)
 }
 
+#[derive(Default)]
+struct RunningSaves(Vec<Task<()>>);
+
+impl Global for RunningSaves {}
+
+fn save_in_background(file: UnsavedSnapshot, cx: &mut App) {
+    let save = cx.background_spawn(async move {
+        if let Err(err) = file.save() {
+            eprintln!("saving a snapshot failed: {err}");
+        }
+    });
+    let saves = &mut cx.default_global::<RunningSaves>().0;
+    saves.retain(|save| !save.is_ready());
+    saves.push(save);
+}
+
+fn finish_running_saves(cx: &mut App) {
+    for save in std::mem::take(&mut cx.default_global::<RunningSaves>().0) {
+        cx.foreground_executor().block_on(save);
+    }
+}
+
+/// A command from no window came from a program, which reads the file or the clipboard next.
+fn waits_for_the_picture(window: Option<&Window>) -> bool {
+    window.is_none()
+}
+
 fn parse_aspect_arg(args: &Value) -> Option<AspectChoice> {
     if let Some(ratio) = args.get("ratio").and_then(Value::as_f64)
         && ratio.is_finite()
@@ -60,6 +87,11 @@ pub fn register_video_commands(cx: &mut App) {
         return;
     }
     crate::panel_menu::register(cx);
+    cx.on_app_quit(|cx| {
+        finish_running_saves(cx);
+        async {}
+    })
+    .detach();
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler("VIDEO_PLAY_PAUSE", |_args, window, cx| {
             let panel = panel_for(window.as_deref(), cx);
@@ -272,9 +304,12 @@ pub fn register_video_commands(cx: &mut App) {
             reg.register_handler(id, move |_args, window, cx| {
                 let panel = panel_for(window.as_deref(), cx);
                 with_video(id, panel, cx, |view, cx| {
-                    let dims = view
-                        .update(cx, |v, cx| v.copy_snapshot(mode, cx))
-                        .map_err(CommandError::Execution)?;
+                    let dims = if waits_for_the_picture(window.as_deref()) {
+                        view.read(cx).copy_snapshot(mode, cx)
+                    } else {
+                        view.update(cx, |v, cx| v.copy_snapshot_in_background(mode, cx))
+                    }
+                    .map_err(CommandError::Execution)?;
                     Ok(json!({ "width": dims.0, "height": dims.1 }))
                 })
             });
@@ -294,11 +329,17 @@ pub fn register_video_commands(cx: &mut App) {
             reg.register_handler(id, move |_args, window, cx| {
                 let panel = panel_for(window.as_deref(), cx);
                 with_video(id, panel, cx, |view, cx| {
-                    let path = view
+                    let file = view
                         .read(cx)
-                        .save_snapshot(mode, cx)
+                        .new_snapshot_file(mode, cx)
                         .map_err(CommandError::Execution)?;
-                    Ok(json!({ "path": path.to_string_lossy() }))
+                    let path = json!({ "path": file.path().to_string_lossy() });
+                    if waits_for_the_picture(window.as_deref()) {
+                        file.save().map_err(CommandError::Execution)?;
+                    } else {
+                        save_in_background(file, cx);
+                    }
+                    Ok(path)
                 })
             });
         }

@@ -1,20 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
-use std::io::{self, Read};
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use flate2::read::DeflateDecoder;
 use hikari_minisign::sha256_hex;
 use hikari_plugin_protocol::manifest::{Manifest, ProgramDownload, ProgramRun};
 
-use crate::archive::{UnpackLimits, unpack_tar_gz};
+use crate::archive::{UnpackClaims, UnpackLimits, UnpackProblem, unpack_tar_gz};
 use crate::net::{
     BodyEncoding, HttpRequest, HttpResponse, HttpTransport, MAX_REDIRECTS, TIMEOUT_MS,
     resolve_redirect_url,
 };
 use crate::package::this_platform;
+use crate::zip::zip_entries;
 
 const MAX_DOWNLOAD_BYTES: usize = 512 * 1024 * 1024;
 const MAX_ARCHIVE_FILES: usize = 4096;
@@ -251,13 +250,12 @@ impl PluginProgramDownloads {
                     let _ = fs::remove_dir_all(&out_dir);
                 }
                 "zip" => {
-                    unpack_zip_safe(
-                        &resp.body,
-                        &stage,
-                        MAX_ARCHIVE_FILES,
-                        MAX_ARCHIVE_UNPACKED_BYTES,
-                    )
-                    .map_err(|e| format!("{prog_id}: {e}"))?;
+                    let limits = UnpackLimits {
+                        files: MAX_ARCHIVE_FILES,
+                        bytes: MAX_ARCHIVE_UNPACKED_BYTES as u64,
+                    };
+                    unpack_zip(&resp.body, &stage, limits)
+                        .map_err(|e| format!("{prog_id}: {e}"))?;
                 }
                 other => return Err(format!("{prog_id}: unsupported archive kind {other}")),
             }
@@ -436,152 +434,23 @@ fn move_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn read_u16_le(buf: &[u8], off: usize) -> Option<u16> {
-    let slice = buf.get(off..off + 2)?;
-    Some(u16::from_le_bytes([slice[0], slice[1]]))
-}
-
-fn read_u32_le(buf: &[u8], off: usize) -> Option<u32> {
-    let slice = buf.get(off..off + 4)?;
-    Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
-}
-
-fn unpack_zip_safe(
-    bytes: &[u8],
-    dest: &Path,
-    max_files: usize,
-    max_bytes: usize,
-) -> Result<(), String> {
-    let min_eocd = 22usize;
-    if bytes.len() < min_eocd {
-        return Err("invalid zip archive".to_owned());
-    }
-    let search_start = bytes.len().saturating_sub(65_557);
-    let eocd_pos = (search_start..=bytes.len() - min_eocd)
-        .rev()
-        .find(|&i| bytes.get(i..i + 4) == Some(b"PK\x05\x06"))
-        .ok_or_else(|| "missing zip end-of-central-directory".to_owned())?;
-
-    let entry_count = read_u16_le(bytes, eocd_pos + 10).unwrap_or(0) as usize;
-    let cd_size = read_u32_le(bytes, eocd_pos + 12).unwrap_or(0) as usize;
-    let cd_offset = read_u32_le(bytes, eocd_pos + 16).unwrap_or(0) as usize;
-
-    if entry_count == 0 || entry_count > max_files {
-        return Err("zip entry count out of bounds".to_owned());
-    }
-    let cd_end = cd_offset
-        .checked_add(cd_size)
-        .filter(|&end| end <= eocd_pos)
-        .ok_or_else(|| "zip central directory out of bounds".to_owned())?;
-
-    let mut pos = cd_offset;
-    let mut seen_lower = BTreeSet::new();
-    let mut files_written = 0usize;
-    let mut bytes_written = 0usize;
-
-    for _ in 0..entry_count {
-        if pos + 46 > cd_end || bytes.get(pos..pos + 4) != Some(b"PK\x01\x02") {
-            return Err("malformed zip central directory header".to_owned());
-        }
-        let method = read_u16_le(bytes, pos + 10).ok_or_else(|| "zip method".to_owned())?;
-        let comp_size =
-            read_u32_le(bytes, pos + 20).ok_or_else(|| "zip comp size".to_owned())? as usize;
-        let uncomp_size =
-            read_u32_le(bytes, pos + 24).ok_or_else(|| "zip uncomp size".to_owned())? as usize;
-        let name_len =
-            read_u16_le(bytes, pos + 28).ok_or_else(|| "zip name len".to_owned())? as usize;
-        let extra_len =
-            read_u16_le(bytes, pos + 30).ok_or_else(|| "zip extra len".to_owned())? as usize;
-        let comment_len =
-            read_u16_le(bytes, pos + 32).ok_or_else(|| "zip comment len".to_owned())? as usize;
-        let ext_attr = read_u32_le(bytes, pos + 38).unwrap_or(0);
-        let local_off =
-            read_u32_le(bytes, pos + 42).ok_or_else(|| "zip local off".to_owned())? as usize;
-
-        let name_end = pos + 46 + name_len;
-        if name_end + extra_len + comment_len > cd_end {
-            return Err("zip central directory entry truncated".to_owned());
-        }
-        let raw_name = std::str::from_utf8(&bytes[pos + 46..name_end])
-            .map_err(|_| "zip entry name is not UTF-8".to_owned())?;
-        pos = name_end + extra_len + comment_len;
-
-        let unix_mode = (ext_attr >> 16) & 0o170000;
-        if unix_mode != 0 && unix_mode != 0o100000 && unix_mode != 0o040000 {
-            return Err("zip archive contains a special file".to_owned());
-        }
-        if raw_name.ends_with('/') {
-            let trimmed = raw_name.trim_end_matches('/');
-            if !trimmed.is_empty() {
-                let rel = sanitize_rel_path(trimmed)
-                    .ok_or_else(|| "zip directory breaks path rules".to_owned())?;
-                fs::create_dir_all(dest.join(rel)).map_err(|e| format!("create zip dir: {e}"))?;
-            }
+fn unpack_zip(bytes: &[u8], dest: &Path, limits: UnpackLimits) -> Result<(), String> {
+    let refused = |p: UnpackProblem| format!("unpack failed ({:?})", p.kind);
+    let mut claims = UnpackClaims::new(limits);
+    for entry in zip_entries(bytes, limits).map_err(refused)? {
+        let path = entry.path.trim_end_matches('/');
+        let target = dest.join(path);
+        if entry.is_folder() {
+            claims.folder(path).map_err(refused)?;
+            fs::create_dir_all(target).map_err(|e| format!("create zip dir: {e}"))?;
             continue;
         }
-
-        let rel =
-            sanitize_rel_path(raw_name).ok_or_else(|| "zip entry breaks path rules".to_owned())?;
-        let key = rel.to_string_lossy().to_ascii_lowercase();
-        if !seen_lower.insert(key) {
-            return Err("zip archive has clashing paths".to_owned());
-        }
-        files_written += 1;
-        if files_written > max_files {
-            return Err("zip archive exceeds file limit".to_owned());
-        }
-
-        if local_off + 30 > cd_offset || bytes.get(local_off..local_off + 4) != Some(b"PK\x03\x04")
-        {
-            return Err("malformed zip local file header".to_owned());
-        }
-        let l_name_len = read_u16_le(bytes, local_off + 26).unwrap_or(0) as usize;
-        let l_extra_len = read_u16_le(bytes, local_off + 28).unwrap_or(0) as usize;
-        let data_start = local_off
-            .checked_add(30)
-            .and_then(|v| v.checked_add(l_name_len))
-            .and_then(|v| v.checked_add(l_extra_len))
-            .ok_or_else(|| "zip local header overflow".to_owned())?;
-        let data_end = data_start
-            .checked_add(comp_size)
-            .filter(|&end| end <= cd_offset)
-            .ok_or_else(|| "zip compressed data out of bounds".to_owned())?;
-        let comp = &bytes[data_start..data_end];
-
-        let remaining = max_bytes.saturating_sub(bytes_written);
-        if uncomp_size > remaining {
-            return Err("zip archive exceeds byte limit".to_owned());
-        }
-        let out_bytes = match method {
-            0 => {
-                if comp.len() != uncomp_size {
-                    return Err("zip stored entry size mismatch".to_owned());
-                }
-                comp.to_vec()
-            }
-            8 => {
-                let mut decoder = DeflateDecoder::new(comp);
-                let mut buf = Vec::new();
-                decoder
-                    .by_ref()
-                    .take((remaining as u64).saturating_add(1))
-                    .read_to_end(&mut buf)
-                    .map_err(|_| "corrupt zip deflate stream".to_owned())?;
-                if buf.len() > remaining || buf.len() != uncomp_size {
-                    return Err("zip deflated size mismatch or too large".to_owned());
-                }
-                buf
-            }
-            other => return Err(format!("unsupported zip compression method {other}")),
-        };
-
-        bytes_written = bytes_written.saturating_add(out_bytes.len());
-        let out_path = dest.join(&rel);
-        if let Some(parent) = out_path.parent() {
+        claims.file(path, entry.size as u64).map_err(refused)?;
+        if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("create zip parent: {e}"))?;
         }
-        let mut f = File::create(&out_path).map_err(|e| format!("create zip file: {e}"))?;
-        io::Write::write_all(&mut f, &out_bytes).map_err(|e| format!("write zip file: {e}"))?;
+        fs::write(target, entry.read().map_err(refused)?)
+            .map_err(|e| format!("write zip file: {e}"))?;
     }
     Ok(())
 }

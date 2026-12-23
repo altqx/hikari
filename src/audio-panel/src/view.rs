@@ -857,12 +857,17 @@ impl AudioPanelView {
         &mut self.karaoke
     }
 
+    /// The mark set on the waveform, if there is one.
+    pub fn mark_ms(&self) -> Option<i32> {
+        self.timing.has_mark().then(|| self.timing.mark_ms())
+    }
+
     pub fn view_state(&self) -> &AudioView {
         &self.view
     }
 
     pub fn play_mode(&mut self, mode: PlayMode, cx: &mut Context<Self>) -> bool {
-        let mark = self.timing.has_mark().then(|| self.timing.mark_ms());
+        let mark = self.mark_ms();
         let (start, end) = match mode {
             PlayMode::Line | PlayMode::BeforeMark | PlayMode::AfterMark => {
                 (self.selection_start_ms, self.selection_end_ms)

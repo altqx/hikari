@@ -575,6 +575,22 @@ pub trait VideoDecoder: Send {
         pool: &mut FramePool,
     ) -> Result<VideoFrame, VideoDecodeError>;
 
+    /// [`Self::decode_frame`] for frames shown while playing, possibly from a faster decoder with the same pictures.
+    fn decode_playing_frame(
+        &mut self,
+        frame: i64,
+        pool: &mut FramePool,
+    ) -> Result<VideoFrame, VideoDecodeError> {
+        self.decode_frame(frame, pool)
+    }
+
+    fn playback_paused(&mut self) {}
+
+    /// Why playing went back to the slower decoder, told once.
+    fn take_fallback_reason(&mut self) -> Option<String> {
+        None
+    }
+
     fn decode_bgra(
         &mut self,
         frame: i64,

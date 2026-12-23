@@ -1,0 +1,504 @@
+//! Opens, saves and recovers `.hss` files.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+use gpui::{App, Global, SharedString};
+use hikari_ass::{Loaded, load_subtitle};
+use hikari_document::{DocumentId, RecoveryContent, SubtitleDocument, atomic_write};
+use hikari_hss::{IncludeError, IncludeResolver};
+use hikari_hss_session::{
+    FsIncludeResolver, HSS_EXTENSION, HssBinding, HssSave, HssSaveRefusal, IncludeSource,
+    LocalPath, LockReason, NameOnDisk, UnsupportedEdit, open_hss, open_hss_file,
+};
+use hikari_shell::{LogNoticeRequest, LogSeverity, WorkspaceHandle, post_notice};
+use hikari_subtitle::LineId;
+use hikari_workspace::nearest_project_root;
+
+use super::dialog_window::{tr, tr_args, tr_count};
+
+const LISTED_IN_LOG: usize = 20;
+const LISTED_IN_NOTICE: usize = 3;
+
+pub(crate) fn is_hss_extension(extension: &str) -> bool {
+    extension.eq_ignore_ascii_case(HSS_EXTENSION)
+}
+
+pub(crate) fn load_hss(bytes: &[u8], path: &Path) -> Loaded {
+    open_hss_file(bytes, path, nearest_project_root(path).as_deref())
+}
+
+/// An autosave's own files, then the ones beside the document it copied.
+struct RecoveredFiles<'a> {
+    files: &'a [(String, Vec<u8>)],
+    beside: Option<FsIncludeResolver>,
+}
+
+impl IncludeResolver for RecoveredFiles<'_> {
+    fn load(&self, path: &str) -> Result<Vec<u8>, IncludeError> {
+        if let Some((_, bytes)) = self.files.iter().find(|(name, _)| name == path) {
+            return Ok(bytes.clone());
+        }
+        match &self.beside {
+            Some(beside) => beside.load(path),
+            None => Err(IncludeError::NotFound(path.to_owned())),
+        }
+    }
+}
+
+pub(super) fn load_recovered(content: &RecoveryContent) -> Option<Loaded> {
+    if !is_hss_extension(&content.extension) {
+        return load_subtitle(&content.bytes, &content.extension);
+    }
+    let original = Path::new(&content.original_path);
+    let root = original.file_name().map(|name| name.to_string_lossy());
+    let beside = root
+        .is_some()
+        .then(|| FsIncludeResolver::new(original, nearest_project_root(original).as_deref()));
+    let resolver = RecoveredFiles {
+        files: &content.files,
+        beside,
+    };
+    let source = IncludeSource {
+        root_path: root.as_deref().unwrap_or(&content.title),
+        resolver: &resolver,
+        unsaved: true,
+    };
+    Some(open_hss(&content.bytes, Some(source)))
+}
+
+/// Why a `.hss` save wrote nothing.
+#[derive(Debug)]
+pub(crate) enum NotSaved {
+    OtherFormat,
+    Refused(HssSaveRefusal),
+    /// A font or graphic beside the file.
+    File(PathBuf),
+}
+
+/// The bytes a save of `document` to `target` writes there, or `None` when it isn't a `.hss` document. Its new fonts
+/// and graphics are written beside `target` first, so the file never names one that isn't there.
+pub(crate) fn encode_for_save(
+    document: &SubtitleDocument,
+    target: &Path,
+) -> Option<Result<HssSave, NotSaved>> {
+    let binding = HssBinding::of(document)?;
+    Some(encode_and_write_files(binding, document, target))
+}
+
+fn encode_and_write_files(
+    binding: &HssBinding,
+    document: &SubtitleDocument,
+    target: &Path,
+) -> Result<HssSave, NotSaved> {
+    let extension = target.extension().and_then(|e| e.to_str());
+    if !extension.is_some_and(is_hss_extension) {
+        return Err(NotSaved::OtherFormat);
+    }
+    let folder = target.parent().unwrap_or(Path::new(""));
+    let on_disk = |path: &str, bytes: &[u8]| name_on_disk(&folder.join(path), bytes);
+    let save = binding
+        .encode_beside(document, &on_disk)
+        .map_err(NotSaved::Refused)?;
+    for file in &save.added_files {
+        let path = folder.join(&file.path);
+        let written = match name_on_disk(&path, &file.bytes) {
+            NameOnDisk::SameBytes => true,
+            NameOnDisk::Free => atomic_write(&path, &file.bytes, None).is_ok(),
+            NameOnDisk::Taken => false,
+        };
+        if !written {
+            return Err(NotSaved::File(path));
+        }
+    }
+    Ok(save)
+}
+
+fn name_on_disk(path: &Path, bytes: &[u8]) -> NameOnDisk {
+    match fs::read(path) {
+        Ok(held) if held == bytes => NameOnDisk::SameBytes,
+        Err(_) if fs::symlink_metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound) => {
+            NameOnDisk::Free
+        }
+        _ => NameOnDisk::Taken,
+    }
+}
+
+fn problem_text(
+    problem: &UnsupportedEdit,
+    row: &dyn Fn(LineId) -> String,
+    cx: &App,
+) -> SharedString {
+    let line = |key: &str, id: &LineId| tr_args(cx, key, &[("line", row(*id))]);
+    let name = |key: &str, name: &str| tr_args(cx, key, &[("name", name.to_owned())]);
+    match problem {
+        UnsupportedEdit::LockedLineEdited { line: id, lock }
+        | UnsupportedEdit::LockedLineRemoved { line: id, lock } => match lock {
+            LockReason::Included => line("hss-lost-included-line", id),
+            LockReason::Karaoke | LockReason::KaraokePart | LockReason::Generated => {
+                line("hss-lost-karaoke-line", id)
+            }
+        },
+        UnsupportedEdit::GroupMarkers { line: id } => line("hss-lost-group", id),
+        UnsupportedEdit::LineNotKept { line: id } => line("hss-lost-line", id),
+        UnsupportedEdit::IncludedLinesMoved => tr(cx, "hss-lost-included-order"),
+        UnsupportedEdit::IncludedStyleRemoved { name: n } => name("hss-lost-included-style", n),
+        UnsupportedEdit::StyleNotKept { name: n } => name("hss-lost-style", n),
+        UnsupportedEdit::StyleOrderNotKept => tr(cx, "hss-lost-style-order"),
+        UnsupportedEdit::ScriptInfoNotKept { key } | UnsupportedEdit::ProjectKeyNotKept { key } => {
+            name("hss-lost-property", key)
+        }
+        UnsupportedEdit::AttachmentsNotKept => tr(cx, "hss-lost-fonts"),
+        UnsupportedEdit::SectionNotKept { header } => name("hss-lost-section", header),
+        UnsupportedEdit::RecordNotKept { text } => name("hss-lost-record", text),
+    }
+}
+
+fn problem_list(
+    problems: &[UnsupportedEdit],
+    document: &SubtitleDocument,
+    cx: &App,
+) -> Vec<String> {
+    let opened = HssBinding::of(document);
+    let row = |id: LineId| {
+        let shown = document.row(id).map(|row| (row + 1).to_string());
+        shown
+            .or_else(|| opened?.hss_id(id).map(|id| format!("@{id}")))
+            .unwrap_or_default()
+    };
+    let problems = problems.iter();
+    problems
+        .map(|problem| problem_text(problem, &row, cx).to_string())
+        .collect()
+}
+
+fn first_of(list: &[String], count: usize, cx: &App) -> String {
+    let mut lines: Vec<String> = list.iter().take(count).cloned().collect();
+    let more = list.len().saturating_sub(count);
+    if more > 0 {
+        lines.push(tr_count(cx, "hss-lost-more", more as i64, &[]).to_string());
+    }
+    lines.join("\n")
+}
+
+/// `text` with the first of `list` for a notice, and the details its entry in the Log adds.
+fn with_list(text: SharedString, list: &[String], cx: &App) -> (SharedString, String) {
+    let shown = format!("{text}\n{}", first_of(list, LISTED_IN_NOTICE, cx));
+    let details = if list.len() > LISTED_IN_NOTICE {
+        first_of(list, LISTED_IN_LOG, cx)
+    } else {
+        String::new()
+    };
+    (shown.into(), details)
+}
+
+fn notify(
+    id: DocumentId,
+    target: &Path,
+    severity: LogSeverity,
+    text: SharedString,
+    details: String,
+    cx: &mut App,
+) {
+    let title = target
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut notice = LogNoticeRequest::new(severity, title, text).details(details);
+    notice.window = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|ws| ws.0.read(cx).window_of(id));
+    post_notice(cx, notice);
+}
+
+/// Tells the user what kept `document` from being written, and gives the message.
+pub(crate) fn tell_not_saved(
+    id: DocumentId,
+    document: &SubtitleDocument,
+    target: &Path,
+    why: &NotSaved,
+    cx: &mut App,
+) -> SharedString {
+    let (text, details) = match why {
+        NotSaved::OtherFormat => (tr(cx, "hss-not-saved-other-format"), String::new()),
+        NotSaved::File(path) => {
+            let file = path.display().to_string();
+            (
+                tr_args(cx, "hss-not-saved-file", &[("file", file)]),
+                String::new(),
+            )
+        }
+        NotSaved::Refused(HssSaveRefusal::ReadOnly(_)) => {
+            (tr(cx, "hss-not-saved-read-only"), String::new())
+        }
+        NotSaved::Refused(HssSaveRefusal::Unsupported(problems)) => {
+            let list = problem_list(problems, document, cx);
+            with_list(tr(cx, "hss-not-saved"), &list, cx)
+        }
+        NotSaved::Refused(
+            refusal @ (HssSaveRefusal::Unreadable(_) | HssSaveRefusal::IdGeneration(_)),
+        ) => (tr(cx, "hss-not-saved"), format!("{refusal:?}")),
+    };
+    notify(id, target, LogSeverity::Error, text.clone(), details, cx);
+    text
+}
+
+#[derive(Default)]
+struct ToldPaths(HashMap<DocumentId, HashSet<String>>);
+
+impl Global for ToldPaths {}
+
+/// Names the paths a save left out, each once for a document.
+pub(crate) fn tell_local_paths(
+    id: DocumentId,
+    target: &Path,
+    left_out: Vec<LocalPath>,
+    cx: &mut App,
+) {
+    if left_out.is_empty() {
+        return;
+    }
+    let told = &mut cx.default_global::<ToldPaths>().0;
+    let told = told.entry(id).or_default();
+    let new: Vec<String> = left_out
+        .into_iter()
+        .map(|local| local.path)
+        .filter(|path| told.insert(path.clone()))
+        .collect();
+    if !new.is_empty() {
+        let (text, details) = with_list(tr(cx, "hss-path-not-in-file"), &new, cx);
+        notify(id, target, LogSeverity::Warning, text, details, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{AppContext as _, Entity, TestAppContext};
+    use hikari_document::{AutosaveRequest, AutosaveStatus};
+    use hikari_document::{RecoveryStore, load_subtitle_file_sync, start_background_autosave};
+    use hikari_hss::attachment_file;
+    use hikari_settings::Defaults;
+    use hikari_shell::{SettingsEntity, SettingsHandle, WorkspaceEntity, install_shell_globals};
+    use hikari_subtitle::{AttachmentKind, Line, SharedLine, attached_files};
+    use hikari_task_pool::TaskPool;
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::background_open::load_options;
+    use crate::document_commands::save_document;
+
+    const EPISODE: &str = "HikariSub Source 1
+include: op.hss
+
+[style Default]
+font: 72 Gandhi Sans
+
+@k3m5x2qa 1 2
+style: Default
+status: checked
+> One
+";
+    const OP: &str = "HikariSub Source 1
+
+@b2b3c4d5 0 1
+style: Default
+> La la
+";
+
+    struct Opened {
+        dir: PathBuf,
+        workspace: Entity<WorkspaceEntity>,
+        id: DocumentId,
+    }
+
+    impl Opened {
+        fn episode(name: &str, cx: &mut App) -> Self {
+            install_shell_globals(cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            let dir = std::env::temp_dir().join(format!("hk-hss-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("op.hss"), OP).unwrap();
+            let path = dir.join("ep04.hss");
+            fs::write(&path, EPISODE).unwrap();
+            crate::video_wiring::open_subtitle_file(&path, cx).unwrap();
+            let id = workspace.read(cx).open_documents()[0];
+            Self { dir, workspace, id }
+        }
+
+        fn file(&self) -> String {
+            fs::read_to_string(self.dir.join("ep04.hss")).unwrap()
+        }
+
+        fn edit(&self, cx: &mut App, edit: impl FnOnce(&mut SubtitleDocument) -> bool) {
+            let session = self.workspace.read(cx).session_entity(self.id).unwrap();
+            session.update(cx, |doc, cx| {
+                let revision = doc.session().revision();
+                let command =
+                    hikari_document::Command::new("Edit", revision, BTreeSet::new(), true, edit);
+                doc.run(command, cx).unwrap();
+            });
+        }
+
+        fn save_text(&self, cx: &App) -> Option<&'static str> {
+            self.workspace.read(cx).save_status_ftl(self.id, cx)
+        }
+
+        fn dirty(&self, cx: &App) -> bool {
+            self.workspace
+                .read(cx)
+                .session(self.id, cx)
+                .unwrap()
+                .is_dirty()
+        }
+    }
+
+    impl Drop for Opened {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn set_text(document: &mut SubtitleDocument, row: usize, text: &str) -> bool {
+        let mut line = Line::clone(document.lines().nth(row).unwrap());
+        line.text = text.as_bytes().to_vec();
+        document.replace_line(SharedLine::new(line))
+    }
+
+    #[gpui::test]
+    fn a_refused_save_leaves_the_file_and_the_unsaved_mark(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let opened = Opened::episode("refused", cx);
+            opened.edit(cx, |doc| set_text(doc, 1, "Two"));
+            opened.edit(cx, |doc| set_text(doc, 0, "Not mine"));
+            assert!(save_document(opened.id, None, cx).is_err());
+            assert_eq!(opened.file(), EPISODE);
+            assert!(opened.dirty(cx));
+            assert_eq!(opened.save_text(cx), Some("editor-save-failed-the-file-on"));
+
+            opened.edit(cx, |doc| set_text(doc, 0, "La la"));
+            save_document(opened.id, None, cx).unwrap();
+            assert_eq!(opened.file(), EPISODE.replace("One", "Two"));
+            assert!(!opened.dirty(cx));
+            assert_eq!(opened.save_text(cx), Some("editor-saved"));
+            let other = opened.dir.join("ep04.ass");
+            assert!(save_document(opened.id, Some(other.clone()), cx).is_err());
+            assert!(!other.exists());
+        });
+    }
+
+    #[gpui::test]
+    fn a_new_font_is_written_beside_the_file_and_never_over_another(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let opened = Opened::episode("font", cx);
+            let fonts = opened.dir.join("fonts");
+            fs::create_dir(&fonts).unwrap();
+            fs::write(fonts.join("Sign.ttf"), b"someone else's").unwrap();
+            opened.edit(cx, |doc| {
+                doc.add_attachment(AttachmentKind::Font, b"Sign.ttf", b"mine")
+            });
+            for _ in 0..2 {
+                save_document(opened.id, None, cx).unwrap();
+            }
+            assert_eq!(fs::read(fonts.join("Sign.ttf")).unwrap(), b"someone else's");
+            let path = opened.dir.join("ep04.hss");
+            let reopened = SubtitleDocument::new(
+                load_subtitle_file_sync(&path, None, &load_options())
+                    .unwrap()
+                    .loaded
+                    .document,
+            );
+            assert_eq!(attached_files(reopened.parts())[0].bytes, b"mine");
+            assert_eq!(fs::read_dir(&fonts).unwrap().count(), 2);
+
+            let saved = opened.file();
+            let sha256 = attachment_file(AttachmentKind::Font, "", b"more").sha256;
+            let names = [
+                "More.ttf".to_owned(),
+                format!("More-{}.ttf", &sha256[..8]),
+                format!("More-{sha256}.ttf"),
+            ];
+            fs::create_dir(fonts.join(&names[0])).unwrap();
+            for name in &names[1..] {
+                fs::write(fonts.join(name), b"taken").unwrap();
+            }
+            opened.edit(cx, |doc| {
+                doc.add_attachment(AttachmentKind::Font, b"More.ttf", b"more")
+            });
+            assert!(save_document(opened.id, None, cx).is_err());
+            assert_eq!(opened.file(), saved);
+            assert!(opened.dirty(cx));
+            for name in &names[1..] {
+                assert_eq!(fs::read(fonts.join(name)).unwrap(), b"taken");
+            }
+            fs::remove_file(fonts.join(&names[2])).unwrap();
+            save_document(opened.id, None, cx).unwrap();
+            assert_eq!(fs::read(fonts.join(&names[2])).unwrap(), b"more");
+        });
+    }
+
+    #[gpui::test]
+    fn an_autosave_brings_back_what_the_document_cant_show(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let opened = Opened::episode("autosave", cx);
+            opened.edit(cx, |doc| {
+                set_text(doc, 1, "Two")
+                    && doc.add_attachment(AttachmentKind::Font, b"Sign.ttf", b"mine")
+            });
+            let folder = opened.dir.join("autosaves");
+            let store = |session: &str| RecoveryStore::new(folder.clone(), session.to_owned(), 3);
+            let ended = Arc::new(store("gone"));
+            let workspace = opened.workspace.read(cx);
+            let original = opened.dir.join("ep04.hss");
+            let request = AutosaveRequest::capture(
+                workspace.session(opened.id, cx).unwrap(),
+                "gone-1",
+                "ep04.hss",
+                original.to_string_lossy(),
+                workspace.save_options(),
+                None,
+            )
+            .unwrap();
+            let pool = TaskPool::new(1);
+            let written = start_background_autosave(&pool, ended, request, None);
+            let status = written.recv().unwrap().status;
+            assert!(matches!(status, AutosaveStatus::Written { .. }));
+
+            let entry = store("now").leftovers(|_| true).remove(0);
+            let mut document =
+                SubtitleDocument::new(load_recovered(&entry.latest).unwrap().document);
+            let shown: Vec<&[u8]> = document.lines().map(|line| line.text.as_slice()).collect();
+            assert_eq!(shown, [b"La la".as_slice(), b"Two"]);
+            assert_eq!(attached_files(document.parts())[0].bytes, b"mine");
+            let saved = HssBinding::of(&document)
+                .unwrap()
+                .encode(&document)
+                .unwrap();
+            assert!(
+                String::from_utf8(saved.bytes)
+                    .unwrap()
+                    .contains("status: checked")
+            );
+
+            let taken = opened.dir.join("fonts/Sign.ttf");
+            fs::create_dir_all(taken.parent().unwrap()).unwrap();
+            fs::write(&taken, b"someone else's").unwrap();
+            let copy = opened.dir.join("copy.hss");
+            for _ in 0..2 {
+                let save = encode_for_save(&document, &copy).unwrap().unwrap();
+                let read = SubtitleDocument::new(load_hss(&save.bytes, &copy).document);
+                assert_eq!(attached_files(read.parts())[0].bytes, b"mine");
+            }
+            assert_eq!(fs::read(&taken).unwrap(), b"someone else's");
+            assert!(document.remove_attachment(0));
+            let save = encode_for_save(&document, &copy).unwrap().unwrap();
+            assert!(!String::from_utf8(save.bytes).unwrap().contains("Sign"));
+        });
+    }
+}

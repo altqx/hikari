@@ -561,6 +561,7 @@ pub(crate) fn scroll_list(
     container: Div,
     id: &'static str,
     scroll: &ScrollHandle,
+    bar: ScrollBar,
     end_margin: f32,
     rows: Vec<AnyElement>,
 ) -> Div {
@@ -576,14 +577,7 @@ pub(crate) fn scroll_list(
                 .py(px(end_margin))
                 .children(rows),
         )
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .right_0()
-                .h_full()
-                .child(ScrollBar::vertical(format!("{id}-scroll-bar"), scroll)),
-        )
+        .child(div().absolute().top_0().right_0().h_full().child(bar))
 }
 
 pub(crate) fn field_box(cx: &App) -> Div {

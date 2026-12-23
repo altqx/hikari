@@ -638,7 +638,17 @@ impl Render for ControlGallery {
                     .w(px(120.0))
                     .child(ProgressBar::new("g-progress", Some(0.6))),
             )
-            .child(div().w(px(120.0)).child(ProgressBar::new("g-busy", None)));
+            .child(div().w(px(120.0)).child(ProgressBar::new("g-busy", None)))
+            .child(
+                div()
+                    .w(px(120.0))
+                    .child(ProgressBar::new("g-fusion", Some(0.6)).fusion()),
+            )
+            .child(
+                div()
+                    .w(px(120.0))
+                    .child(ProgressBar::new("g-fusion-busy", None).fusion()),
+            );
         let segments = Self::row("Segmented", &c).child(
             SegmentedButtons::new(
                 "g-segments",

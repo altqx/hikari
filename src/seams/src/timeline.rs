@@ -173,6 +173,19 @@ impl Timecodes {
         }
     }
 
+    /// The nominal frame rate, `None` without timecodes.
+    pub fn frames_per_second(&self) -> Option<f64> {
+        match self {
+            Self::None => None,
+            Self::Cfr {
+                fps_num, fps_den, ..
+            } => Some(*fps_num as f64 / *fps_den as f64),
+            Self::Vfr {
+                default_frame_ms, ..
+            } => Some(1000.0 / default_frame_ms),
+        }
+    }
+
     pub const fn has_exact_timebase(&self) -> bool {
         !matches!(self, Self::None)
     }
