@@ -189,6 +189,7 @@ impl GitEngine {
             env.retain(|(k, _)| !k.to_string_lossy().eq_ignore_ascii_case(name));
             env.push((name.into(), value.into()));
         }
+        env.push(("GIT_CONFIG_NOSYSTEM".into(), "1".into()));
     }
 
     fn with_environment(&self, name: &str, value: String) -> Self {

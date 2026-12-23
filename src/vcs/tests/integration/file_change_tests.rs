@@ -1,11 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_vcs::{
     ChangedPart, Compared, FileChange, FileVersion, GitEngine, HssChanges, MergeAnswer, TrustMode,
-    VcsProblem, diff_ass, diff_text, find_git_executable,
+    VcsProblem, diff_ass, diff_text,
 };
 
 const EPISODE: &str = "\u{FEFF}[Script Info]\r\n; a comment\r\nTitle: One\r\n\r\n\
@@ -29,7 +28,7 @@ impl TestRepo {
         let name = format!("file-change-{}-{id}", std::process::id());
         let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
         fs::create_dir_all(&folder).unwrap();
-        let mut engine = GitEngine::new();
+        let mut engine = crate::engine();
         engine.set_trust(TrustMode::Trusted);
         engine.init(&folder, "main").unwrap();
         let repo = Self { folder, engine };
@@ -45,8 +44,7 @@ impl TestRepo {
     }
 
     fn git(&self, args: &[&str]) -> Vec<u8> {
-        let git = find_git_executable(None, None).expect("git");
-        let mut command = Command::new(git);
+        let mut command = crate::git_command();
         let out = command.args(args).current_dir(&self.folder).output();
         let out = out.unwrap();
         assert!(out.status.success(), "{args:?}: {out:?}");

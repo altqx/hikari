@@ -1,11 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_ass::load_ass;
 use hikari_subtitle::Document;
-use hikari_vcs::{GitEngine, HistoryEnd, LineChange, LineField, LineHistory, find_git_executable};
+use hikari_vcs::{HistoryEnd, LineChange, LineField, LineHistory};
 
 struct TestRepo(PathBuf);
 
@@ -27,7 +26,7 @@ impl TestRepo {
             "commit.gpgSign=false",
             "core.autocrlf=false",
         ];
-        let mut command = Command::new(find_git_executable(None, None).expect("git"));
+        let mut command = crate::git_command();
         for setting in settings {
             command.args(["-c", setting]);
         }
@@ -42,7 +41,7 @@ impl TestRepo {
     }
 
     fn history(&self, path: &str, shown: &str, line: usize) -> LineHistory {
-        let engine = GitEngine::new();
+        let engine = crate::engine();
         let history = engine.line_history(&self.0, path, shown.as_bytes(), line, 20);
         history.unwrap()
     }
@@ -105,7 +104,7 @@ fn a_line_is_followed_through_merged_branches_moves_and_renames() {
     );
 
     let open = Document::new(load_ass(shown.as_bytes()).document);
-    let of_open = GitEngine::new()
+    let of_open = crate::engine()
         .line_history_of_document(&repo.0, "[v2] ep01.ass", &open, 1, 20)
         .unwrap();
     assert_eq!(of_open, d);

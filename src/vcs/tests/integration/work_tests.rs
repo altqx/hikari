@@ -22,7 +22,7 @@ fn a_thread_reads_and_commits_but_never_sees_kept_files_or_loses_commits() {
     let folder = format!("work-{}", std::process::id());
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(folder);
     fs::create_dir_all(&folder).unwrap();
-    let mut git = GitEngine::new();
+    let mut git = crate::engine();
     git.set_trust(TrustMode::Trusted);
     git.init(&folder, "main").unwrap();
     for (key, value) in [

@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use hikari_vcs::{GitEngine, TrustMode};
+use hikari_vcs::TrustMode;
 
 const HEAD: &str = "[Script Info]\nTitle: One\n\n[Events]\n\
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
@@ -19,7 +19,7 @@ fn the_next_commit_is_told_per_line_without_the_files_kept_from_ai() {
     let folder = format!("summary-{}", std::process::id());
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(folder);
     fs::create_dir_all(&folder).unwrap();
-    let mut engine = GitEngine::new();
+    let mut engine = crate::engine();
     engine.set_trust(TrustMode::Trusted);
     engine.init(&folder, "main").unwrap();
     for (key, value) in [

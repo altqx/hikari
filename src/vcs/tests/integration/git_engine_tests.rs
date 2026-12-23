@@ -1,11 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_vcs::{
     FileStatusKind, GitEngine, GitLimits, MIN_GIT_VERSION, TrustMode, VcsPort, VcsProblem,
-    find_git_executable, parse_git_version, parse_porcelain_v2_z,
+    parse_git_version, parse_porcelain_v2_z,
 };
 
 pub struct TempDir {
@@ -31,14 +30,13 @@ impl Drop for TempDir {
 }
 
 pub fn configure_repo_identity(repo: &Path) {
-    let git = find_git_executable(None, None).expect("git");
     for (k, v) in [
         ("user.name", "Ana"),
         ("user.email", "ana@example.com"),
         ("commit.gpgSign", "false"),
         ("core.autocrlf", "false"),
     ] {
-        let st = Command::new(&git)
+        let st = crate::git_command()
             .args(["config", k, v])
             .current_dir(repo)
             .status()
@@ -54,7 +52,7 @@ fn version_check_parses_variants_and_refuses_2_33() {
     let old = parse_git_version("git version 2.33.8\n").unwrap();
     assert!(old < MIN_GIT_VERSION);
 
-    let mut engine = GitEngine::new();
+    let mut engine = crate::engine();
     let v = engine.check_version().unwrap();
     assert!(v >= MIN_GIT_VERSION);
 
@@ -118,7 +116,7 @@ fn trusted_writes_stage_blob_commit_amend_undo_branch_switch_stash() {
     let repo = tmp.path.join("repo");
     fs::create_dir_all(&repo).unwrap();
 
-    let mut engine = GitEngine::new();
+    let mut engine = crate::engine();
     engine.set_trust(TrustMode::Trusted);
     engine.init(&repo, "main").unwrap();
     configure_repo_identity(&repo);
@@ -171,7 +169,7 @@ fn trusted_writes_stage_blob_commit_amend_undo_branch_switch_stash() {
 fn a_name_that_looks_like_a_pattern_touches_only_its_own_file() {
     let tmp = TempDir::new("pattern");
     let repo = &tmp.path;
-    let mut engine = GitEngine::new();
+    let mut engine = crate::engine();
     engine.set_trust(TrustMode::Trusted);
     engine.init(repo, "main").unwrap();
     configure_repo_identity(repo);
@@ -226,7 +224,7 @@ fn untrusted_folder_refuses_writes_and_never_runs_hooks() {
     let repo = tmp.path.join("repo");
     fs::create_dir_all(&repo).unwrap();
 
-    let mut trusted = GitEngine::new();
+    let mut trusted = crate::engine();
     trusted.set_trust(TrustMode::Trusted);
     trusted.init(&repo, "main").unwrap();
     configure_repo_identity(&repo);
@@ -234,7 +232,7 @@ fn untrusted_folder_refuses_writes_and_never_runs_hooks() {
     trusted.stage_files(&repo, &["a.ass"]).unwrap();
     trusted.commit(&repo, "init", false).unwrap();
 
-    let untrusted = GitEngine::new();
+    let untrusted = crate::engine();
     assert!(untrusted.status(&repo).is_ok());
     assert_eq!(
         untrusted.commit(&repo, "nope", false).unwrap_err().problem,
@@ -266,7 +264,7 @@ fn nested_repository_discovery_finds_repos_and_submodules() {
     .unwrap();
     fs::create_dir_all(tmp.path.join("a/b/c/d/e/f/too_deep/.git")).unwrap();
 
-    let found = GitEngine::new().find_repositories(&tmp.path, 6);
+    let found = crate::engine().find_repositories(&tmp.path, 6);
     assert_eq!(found.len(), 3);
     assert!(!found[0].is_submodule);
     assert!(
@@ -284,7 +282,7 @@ fn nested_repository_discovery_finds_repos_and_submodules() {
 #[test]
 fn stalled_network_operation_stops_at_stall_timeout() {
     let tmp = TempDir::new("stall");
-    let mut engine = GitEngine::new();
+    let mut engine = crate::engine();
     engine.set_trust(TrustMode::Trusted);
     engine.set_limits(GitLimits {
         timeout_ms: 10_000,
@@ -316,7 +314,7 @@ fn stalled_network_operation_stops_at_stall_timeout() {
 #[test]
 fn repositories_in_ignored_folders_are_skipped() {
     let tmp = TempDir::new("ignored");
-    let mut engine = GitEngine::new();
+    let mut engine = crate::engine();
     engine.set_trust(TrustMode::Trusted);
     engine.init(&tmp.path, "main").unwrap();
     fs::write(tmp.path.join(".gitignore"), "cache/\n").unwrap();
@@ -349,7 +347,7 @@ fn cancelling_a_commit_ends_its_hook_and_leaves_no_lock() {
     let tmp = TempDir::new("cancel");
     let repo = tmp.path.join("repo");
     fs::create_dir_all(&repo).unwrap();
-    let mut engine = GitEngine::new();
+    let mut engine = crate::engine();
     engine.set_trust(TrustMode::Trusted);
     engine.init(&repo, "main").unwrap();
     configure_repo_identity(&repo);

@@ -1,12 +1,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use hikari_vcs::{
-    ChangeKind, DriverSetupStatus, GitEngine, LineDiffKind, LineField, TextDiffKind, TrustMode,
-    check_driver_setup, diff_ass, diff_ass_text, find_git_executable, format_ass_diff_for_terminal,
+    ChangeKind, DriverSetupStatus, LineDiffKind, LineField, TextDiffKind, TrustMode,
+    check_driver_setup, diff_ass, diff_ass_text, format_ass_diff_for_terminal,
     install_gitattributes_and_drivers, run_git_diff_driver, run_git_merge_driver,
 };
 
@@ -51,14 +50,13 @@ impl Drop for TempDir {
 }
 
 fn configure_identity(repo: &Path) {
-    let git = find_git_executable(None, None).expect("git");
     for (k, v) in [
         ("user.name", "Ana"),
         ("user.email", "ana@example.com"),
         ("commit.gpgSign", "false"),
     ] {
         assert!(
-            Command::new(&git)
+            crate::git_command()
                 .args(["config", k, v])
                 .current_dir(repo)
                 .status()
@@ -195,7 +193,7 @@ fn git_merge_and_diff_drivers_and_repository_setup_work_end_to_end() {
 
     let repo = tmp.path.join("repo");
     fs::create_dir_all(&repo).unwrap();
-    let mut engine = GitEngine::new();
+    let mut engine = crate::engine();
     engine.set_trust(TrustMode::Trusted);
     engine.init(&repo, "main").unwrap();
     configure_identity(&repo);
@@ -223,7 +221,7 @@ fn git_merge_and_diff_drivers_and_repository_setup_work_end_to_end() {
     ));
 
     let git = |args: &[&str]| {
-        let mut git = Command::new(find_git_executable(None, None).unwrap());
+        let mut git = crate::git_command();
         let out = git.args(args).current_dir(&repo).output().unwrap();
         String::from_utf8(out.stdout).unwrap()
     };

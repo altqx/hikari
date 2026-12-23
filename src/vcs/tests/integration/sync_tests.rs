@@ -1,19 +1,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use hikari_vcs::hosts::HostKind;
 use hikari_vcs::{
     AskpassBridge, GitEngine, PushTarget, RepoOperation, RequestedBranch, RequestedFileKind,
-    SignInPrompt, TrustMode, VcsProblem, askpass_client_exchange, find_git_executable,
+    SignInPrompt, TrustMode, VcsProblem, askpass_client_exchange,
 };
 
 use crate::git_engine_tests::{TempDir, commit_file, configure_repo_identity};
 
 fn git(folder: &Path, args: &[&str]) -> String {
-    let out = Command::new(find_git_executable(None, None).unwrap())
+    let out = crate::git_command()
         .args(args)
         .current_dir(folder)
         .output()
@@ -23,7 +22,7 @@ fn git(folder: &Path, args: &[&str]) -> String {
 }
 
 fn trusted_engine() -> GitEngine {
-    let mut engine = GitEngine::new();
+    let mut engine = crate::engine();
     engine.set_trust(TrustMode::Trusted);
     engine
 }

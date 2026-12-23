@@ -136,7 +136,7 @@ fn a_rebase_that_stops_goes_on_once_its_conflicts_are_resolved() {
     repo.write("ep01.ass", "theirs");
     git.stage_files(root, &["ep01.ass"]).unwrap();
     git.commit(root, "Signs of episode 1", false).unwrap();
-    let main = std::process::Command::new("git")
+    let main = crate::git_command()
         .args(["rebase", "main"])
         .current_dir(root)
         .output()
