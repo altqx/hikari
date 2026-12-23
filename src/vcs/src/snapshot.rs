@@ -53,6 +53,8 @@ pub struct RepoSnapshot {
     pub remotes: Vec<RemoteInfo>,
     pub operation: Option<OpenOperation>,
     pub drivers: DriverSetupStatus,
+    /// Whether this Git can put only the staged changes away.
+    pub can_stash_staged: bool,
 }
 
 impl GitEngine {
@@ -92,6 +94,7 @@ impl GitEngine {
                 remotes: joined(remotes)?,
                 operation,
                 drivers: joined(drivers)?,
+                can_stash_staged: self.can_stash_staged(),
             })
         })
     }
@@ -191,9 +194,7 @@ impl GitEngine {
         check_output(&out, repo)?;
         Ok(split_lines(&out.stdout).into_iter().find_map(|path| {
             let path = repo.join(&*String::from_utf8_lossy(path));
-            let meta = fs::symlink_metadata(&path).ok()?;
-            let is_readable = meta.is_file() && meta.len() <= LONGEST_HEAD_NAME_FILE;
-            let text = is_readable.then(|| fs::read_to_string(&path).ok())??;
+            let text = read_small_text(&path, LONGEST_HEAD_NAME_FILE)?;
             Some(text.trim().strip_prefix("refs/heads/")?.to_owned())
         }))
     }
@@ -202,6 +203,14 @@ impl GitEngine {
 fn joined<T>(read: thread::ScopedJoinHandle<'_, Result<T, VcsFailure>>) -> Result<T, VcsFailure> {
     read.join()
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// The text of a file that a repository brought along. Links and devices aren't read, because
+/// they can go on without an end.
+pub(crate) fn read_small_text(path: &Path, longest: u64) -> Option<String> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    let is_readable = meta.is_file() && meta.len() <= longest;
+    is_readable.then(|| fs::read_to_string(path).ok())?
 }
 
 fn fields<const N: usize>(line: &[u8]) -> Option<[String; N]> {

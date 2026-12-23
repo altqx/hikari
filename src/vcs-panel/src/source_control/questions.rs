@@ -17,6 +17,7 @@ pub(super) const CANCEL: &str = "cancel";
 pub(super) const GO: &str = "go";
 pub(super) const IGNORE: &str = "ignore";
 pub(super) const USE_LFS: &str = "lfs";
+pub(super) const NEW_BRANCH: &str = "branch";
 pub(super) const STASH: &str = "stash";
 pub(super) const WITHOUT_IGNORE_FILE: &str = "without";
 
@@ -56,6 +57,52 @@ pub(super) fn discard(paths: &[String], cx: &App) -> DialogSpec {
         "source-control-discard-title",
         format!("{question}\n\n{names}"),
         "source-control-discard",
+    )
+}
+
+pub(super) fn resolved_with_marks(path: &str, cx: &App) -> DialogSpec {
+    danger(
+        "source-control-marks-left-title",
+        tr_name(cx, "source-control-marks-left-question", path),
+        "source-control-marks-left-anyway",
+    )
+}
+
+pub(super) fn loose_commits(count: usize, cx: &App) -> DialogSpec {
+    let question = tr_args(
+        cx,
+        "source-control-loose-commits-question",
+        [("count", count.into())],
+    );
+    DialogSpec::new(
+        "sourceControlQuestion",
+        "source-control-loose-commits-title",
+    )
+    .message(question)
+    .buttons(vec![
+        button(
+            NEW_BRANCH,
+            "source-control-new-branch",
+            DialogButtonRole::Primary,
+        ),
+        button(
+            GO,
+            "source-control-loose-commits-leave",
+            DialogButtonRole::Danger,
+        ),
+        DialogButton::cancel(),
+    ])
+}
+
+pub(super) fn trust_wide(root: &Path, cx: &App) -> DialogSpec {
+    danger(
+        "source-control-trust-wide-title",
+        tr_name(
+            cx,
+            "source-control-trust-wide-question",
+            &root.to_string_lossy(),
+        ),
+        "source-control-trust-wide-now",
     )
 }
 
@@ -141,7 +188,15 @@ pub(super) fn remove_lock(root: &Path, cx: &App) -> DialogSpec {
     )
 }
 
-pub(super) fn large_files(files: &[LargeFile], has_lfs: bool, cx: &App) -> DialogSpec {
+/// What else can be done with large files than to commit them.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct LargeFileWays {
+    /// Git goes on following a file it knows, whatever `.gitignore` says.
+    pub can_ignore: bool,
+    pub has_lfs: bool,
+}
+
+pub(super) fn large_files(files: &[LargeFile], ways: LargeFileWays, cx: &App) -> DialogSpec {
     let sizes: Vec<String> = files
         .iter()
         .map(|file| {
@@ -154,12 +209,15 @@ pub(super) fn large_files(files: &[LargeFile], has_lfs: bool, cx: &App) -> Dialo
         .collect();
     let names = name_list(cx, sizes.iter().map(String::as_str));
     let why = tr(cx, "source-control-large-files-why");
-    let mut buttons = vec![button(
-        IGNORE,
-        "source-control-add-to-gitignore",
-        DialogButtonRole::Primary,
-    )];
-    if has_lfs {
+    let mut buttons = Vec::new();
+    if ways.can_ignore {
+        buttons.push(button(
+            IGNORE,
+            "source-control-add-to-gitignore",
+            DialogButtonRole::Primary,
+        ));
+    }
+    if ways.has_lfs {
         buttons.push(button(
             USE_LFS,
             "source-control-track-with-lfs",
