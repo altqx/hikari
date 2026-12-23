@@ -320,42 +320,20 @@ fn made_rows_sit_below_their_shown_source_and_never_join_the_selection() {
                     assert_eq!(filter.proxy_row_of_made(made), Some(row));
                     assert_eq!(MadeRow::from_key(made.key()), Some(made));
                     assert_eq!(filter.source_row(row), None);
-                    (made.source.0 * 100, made.index)
+                    (made.source.0 * 100, Some(made.index))
                 }
             })
             .collect()
     };
     let line = |id: u64| (id, None);
-    let fold = |id: u64| (id * 100, None);
-    assert_eq!(
-        shown(&filter),
-        [
-            line(1),
-            line(2),
-            fold(1),
-            line(5),
-            fold(5),
-            line(6),
-            fold(6)
-        ]
-    );
-    filter.set_made_run_open(&model, LineId(1), true);
-    filter.set_made_run_open(&model, LineId(6), true);
-    assert_eq!(
-        shown(&filter),
-        [
-            line(1),
-            line(2),
-            fold(1),
-            (100, Some(0)),
-            (100, Some(1)),
-            (100, Some(2)),
-            line(5),
-            fold(5),
-            line(6),
-            fold(6)
-        ]
-    );
+    let shown_lines = [line(1), line(2), line(5), line(6)];
+    assert_eq!(shown(&filter), shown_lines);
+    for source in [1, 3, 6] {
+        filter.set_made_run_open(&model, LineId(source), true);
+    }
+    let made = [0, 1, 2].map(|index| (100, Some(index)));
+    let opened = [&shown_lines[..2], &made, &shown_lines[2..]].concat();
+    assert_eq!(shown(&filter), opened);
 
     let rules = GridSelection::new(&model, &filter);
     let s = rules.shift_key(&at(&rules, 1), 2);

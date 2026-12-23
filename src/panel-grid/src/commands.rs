@@ -27,7 +27,7 @@ use hikari_subtitle::{LineId, LineVisibility, Record, SubtitleFormat};
 use hikari_tools::text_commands::{self, TextCommand, TextServices};
 use serde_json::{Value, json};
 
-use crate::made_rows::asks_to_bake;
+use crate::made_rows::{BakeFor, asks_to_bake};
 use crate::selection_facts::SelectionFact;
 use crate::video_commands::{select_line_from_video, select_visible_lines, snap_to_keyframe};
 use crate::view::{GridView, PANEL_GRID, has_aegisub_folds};
@@ -564,7 +564,7 @@ fn register(
         if CHANGES_CHOSEN_LINES.contains(&id)
             && let Some(window) = window
             && let Some(grid) = active_grid(cx)
-            && asks_to_bake(&grid, Some(id), window, cx)
+            && asks_to_bake(&grid, BakeFor::Command(id), window, cx)
         {
             return Ok(json!({ "applied": false }));
         }

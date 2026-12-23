@@ -207,9 +207,8 @@ impl VirtualTableSource for GridTableSource<'_> {
             return FoldState::None;
         }
         let state = match self.view.filter.shown_row(visible_row) {
-            Some(ShownRow::Line(row)) => self.view.model.fold_state(row),
-            Some(ShownRow::Made(row)) => self.view.made_row_fold_state(row),
-            None => GridFoldState::NotRunFirst,
+            Some(ShownRow::Line(row)) => self.view.row_fold_state(row),
+            Some(ShownRow::Made(_)) | None => GridFoldState::NotRunFirst,
         };
         match state {
             GridFoldState::NotRunFirst => FoldState::None,

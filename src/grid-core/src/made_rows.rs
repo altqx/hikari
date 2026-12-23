@@ -13,35 +13,26 @@ pub struct MadeRun {
     pub count: usize,
 }
 
-/// A row below a source: its fold when `index` is `None`, or one of the Lines in it.
+/// One of the Lines made for a source, shown below it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MadeRow {
     pub source: LineId,
-    pub index: Option<usize>,
+    pub index: usize,
 }
 
 impl MadeRow {
     const TAG: u64 = 1 << 63;
     const INDEX_BITS: u32 = 24;
 
-    pub const fn fold(source: LineId) -> Self {
-        Self {
-            source,
-            index: None,
-        }
-    }
-
     /// A number for this row that no Line has.
     pub fn key(self) -> u64 {
-        let index = self.index.map_or(0, |index| index as u64 + 1);
-        Self::TAG | (self.source.0 << Self::INDEX_BITS) | index
+        Self::TAG | (self.source.0 << Self::INDEX_BITS) | self.index as u64
     }
 
     pub fn from_key(key: u64) -> Option<Self> {
-        let index = (key & ((1 << Self::INDEX_BITS) - 1)) as usize;
         (key & Self::TAG != 0).then(|| Self {
             source: LineId((key & !Self::TAG) >> Self::INDEX_BITS),
-            index: index.checked_sub(1),
+            index: (key & ((1 << Self::INDEX_BITS) - 1)) as usize,
         })
     }
 }
@@ -108,7 +99,7 @@ impl MadeRows {
     /// `shown_lines` are the shown rows of the Document in order. A source that isn't shown hides its run.
     pub fn place(&mut self, model: &LineTableModel, shown_lines: &[usize]) {
         self.placed.clear();
-        for run in self.runs.values() {
+        for run in self.open.iter().filter_map(|source| self.runs.get(source)) {
             let Some(row) = model.row_of(run.source) else {
                 continue;
             };
@@ -116,12 +107,11 @@ impl MadeRows {
                 continue;
             }
             let last = model.row_of(run.last).unwrap_or(row);
-            let opened = self.fold_state(run.source) == FoldState::Unfolded;
             self.placed.push(PlacedRun {
                 source: run.source,
                 lines_above: shown_lines.partition_point(|&shown| shown <= last),
                 first: 0,
-                height: 1 + if opened { run.count } else { 0 },
+                height: run.count,
             });
         }
         self.placed.sort_unstable_by_key(|run| run.lines_above);
@@ -144,7 +134,7 @@ impl MadeRows {
         if below < run.height {
             Ok(MadeRow {
                 source: run.source,
-                index: below.checked_sub(1),
+                index: below,
             })
         } else {
             Err(run.lines_above + below - run.height)
@@ -163,7 +153,6 @@ impl MadeRows {
 
     pub fn row_of(&self, row: MadeRow) -> Option<usize> {
         let run = &self.placed[*self.placed_by_source.get(&row.source)?];
-        let below = row.index.map_or(0, |index| index + 1);
-        (below < run.height).then_some(run.first + below)
+        (row.index < run.height).then_some(run.first + row.index)
     }
 }

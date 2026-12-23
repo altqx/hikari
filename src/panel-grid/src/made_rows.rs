@@ -1,43 +1,115 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::{App, Bounds, Context, Entity, Font, Pixels, SharedString, Window, WindowTextSystem};
+use gpui::{
+    App, Bounds, Context, Entity, Font, Keystroke, Modifiers, Pixels, SharedString, TextAlign,
+    Window, WindowTextSystem, point, px, size,
+};
 use hikari_grid_core::{
     FoldState, GridColumn, LineFilterModel, LineTableModel, MadeRow, MadeRun, ShownRow, SourceTool,
 };
-use hikari_hss::{EffectKind, GeneratedAssLine, HssId};
+use hikari_hss::{EffectKind, GeneratedAssLine, GeneratorFailure, HssId};
 use hikari_hss_session::{GeneratedView, Generator, HssBinding, SourceState};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_shell::{CommandRegistry, generator_failure_text};
-use hikari_subtitle::{DocumentTime, LineId};
+use hikari_subtitle::LineId;
 use hikari_theme::Colour;
 use serde_json::json;
 
 use crate::cache::{ElidedKey, ShapeKey};
 use crate::colors::{GridPalette, colour_to_hsla};
+use crate::folds::paint_arrow;
 use crate::geometry::{FOLD_INDENT, GROUP_INDENT};
 use crate::view::{
     CELL_PAD_X, GridActiveLineEvent, GridView, PreparedRow, elided, row_background, shape_one_line,
 };
 
-/// Asks to bake a generated Line, with `{"line": source, "index": Line or null, "then": command or null}`.
+/// Asks to bake a generated Line, with `{"line": source, "index": Line}` and what to do afterwards:
+/// `"then"`, a command, or `"key"` and `"text"`, a key press.
 pub const ASK_BAKE: &str = "hss.generated.ask_bake";
 const SHOW_PROBLEMS: &str = "app.hss.show_problems";
 const MADE_LINE_ALPHA: u8 = 153;
-const MADE_BY_GAP: f32 = 10.0;
+const MADE_NUMBER: &str = "↳";
+const LABEL_PAD: f32 = 7.0;
+const LABEL_ARROW: f32 = 12.0;
+const LABEL_GAP: f32 = 8.0;
+const LABEL_MARGIN_Y: f32 = 3.0;
+const LABEL_SHARE: f32 = 0.6;
+const LABEL_MIN_ROOM: f32 = 24.0;
+const LABEL_STYLE_BITS: u8 = 0x80;
 /// More than any column shows, so a drawing of many kilobytes costs no more than a long sentence.
 const SHAPED_CHARS: usize = 1024;
 
 struct MadeInfo {
     id: HssId,
     generator: Generator,
-    start: DocumentTime,
-    end: DocumentTime,
 }
 
 struct MadeWords {
-    text: SharedString,
-    made_by: Option<SharedString>,
+    label: SharedString,
+    spoken: SharedString,
+}
+
+/// The label at the end of a source's Text cell: what was made from it, or why nothing was.
+pub(crate) struct MadeLabel {
+    text: Arc<gpui::ShapedLine>,
+    width: f32,
+    /// Whether its Lines are folded; `None` when it has no Lines to show.
+    folded: Option<bool>,
+    failed: bool,
+}
+
+impl MadeLabel {
+    /// The part of the Text cell it takes.
+    pub(crate) fn room(&self) -> f32 {
+        self.width + LABEL_GAP
+    }
+
+    fn arrow_room(&self) -> f32 {
+        self.folded.map_or(0.0, |_| LABEL_ARROW)
+    }
+
+    pub(crate) fn paint(
+        &self,
+        cell: Bounds<Pixels>,
+        palette: &GridPalette,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let label = label_bounds(cell, self.width);
+        let (ink, edge) = if self.failed {
+            (palette.danger, palette.danger)
+        } else {
+            (palette.muted, palette.line)
+        };
+        window.paint_quad(gpui::quad(
+            label,
+            label.size.height / 2.0,
+            colour_to_hsla(palette.panel),
+            px(1.0),
+            colour_to_hsla(edge),
+            gpui::BorderStyle::Solid,
+        ));
+        let left = f32::from(label.origin.x) + LABEL_PAD;
+        if let Some(folded) = self.folded {
+            let middle = f32::from(label.center().y);
+            paint_arrow(window, left + LABEL_ARROW / 2.0 - 2.0, middle, folded, ink);
+        }
+        let origin = point(px(left + self.arrow_room()), cell.origin.y);
+        let _ = self
+            .text
+            .paint(origin, cell.size.height, TextAlign::Left, None, window, cx);
+    }
+}
+
+fn label_bounds(cell: Bounds<Pixels>, width: f32) -> Bounds<Pixels> {
+    Bounds::new(
+        point(
+            cell.right() - px(CELL_PAD_X + width),
+            cell.origin.y + px(LABEL_MARGIN_Y),
+        ),
+        size(px(width), cell.size.height - px(2.0 * LABEL_MARGIN_Y)),
+    )
 }
 
 /// The made Lines of the shown Document, which one is current, and their words.
@@ -47,6 +119,7 @@ pub(crate) struct MadeRuns {
     hidden: bool,
     info: HashMap<LineId, MadeInfo>,
     words: HashMap<LineId, MadeWords>,
+    label_widths: HashMap<LineId, f32>,
     generation: u64,
     cursor: Option<MadeRow>,
 }
@@ -66,7 +139,7 @@ impl MadeRuns {
 
     fn line(&self, row: MadeRow) -> Option<&GeneratedAssLine> {
         let lines = self.view.lines.get(&self.info.get(&row.source)?.id)?;
-        lines.get(row.index?)
+        lines.get(row.index)
     }
 
     /// Leaves the generated Lines unless their source is `active`.
@@ -80,87 +153,71 @@ pub(crate) struct RowLook<'a> {
     pub palette: &'a GridPalette,
     pub number_ink: Colour,
     pub font: &'a Font,
-    pub fold_font: &'a Font,
     pub font_size: Pixels,
+    pub label_size: Pixels,
     pub text_system: &'a WindowTextSystem,
     pub theme_gen: u64,
 }
 
-fn made_words(i18n: &I18n, generator: &Generator, state: &SourceState, count: usize) -> MadeWords {
-    let counted = |id: &str, count: usize| {
+fn made_by(i18n: &I18n, generator: &Generator) -> Option<String> {
+    let named = |id: &str, key: &'static str, name: &str| {
         let mut args = FluentArgs::new();
-        args.set("count", FluentValue::from(count as i64));
+        args.set(key, name);
         i18n.format(id, &args)
     };
-    let text = match state {
-        SourceState::Ready => counted("grid-generated-lines", count),
-        SourceState::Making { expected } => counted("grid-making-lines", expected.unwrap_or(count)),
-        SourceState::Stopped => i18n.get("grid-stopped-making-lines").into_owned(),
-        SourceState::Failed(failures) => {
-            let reason = failures.first();
-            let mut args = FluentArgs::new();
-            args.set(
-                "reason",
-                reason.map_or_else(String::new, |it| generator_failure_text(i18n, &it.failure)),
-            );
-            i18n.format("grid-couldnt-make-lines", &args)
+    let effect = match generator {
+        Generator::Template { class, .. } => {
+            return Some(named("grid-made-by-template", "class", class));
         }
+        Generator::Graph { name } => return Some(named("grid-made-by-graph", "name", name)),
+        Generator::Effect(EffectKind::Other(name)) => return Some(name.clone()),
+        Generator::Unknown => return None,
+        Generator::Effect(EffectKind::Gradient) => "grid-made-by-gradient",
+        Generator::Effect(EffectKind::Layers) => "grid-made-by-layers",
+        Generator::Effect(EffectKind::Frames) => "grid-made-by-frames",
+        Generator::Motion { .. } => "grid-made-by-motion",
     };
-    let made_by = match generator {
-        Generator::Template { class, style } => {
-            let mut args = FluentArgs::new();
-            args.set("class", class.as_str());
-            args.set("style", style.as_str());
-            Some(i18n.format("grid-made-by-template", &args))
-        }
-        Generator::Graph { name } => {
-            let mut args = FluentArgs::new();
-            args.set("name", name.as_str());
-            Some(i18n.format("grid-made-by-graph", &args))
-        }
-        Generator::Effect(EffectKind::Gradient) => {
-            Some(i18n.get("grid-made-by-gradient").into_owned())
-        }
-        Generator::Effect(EffectKind::Layers) => Some(i18n.get("grid-made-by-layers").into_owned()),
-        Generator::Effect(EffectKind::Frames) => Some(i18n.get("grid-made-by-frames").into_owned()),
-        Generator::Effect(EffectKind::Other(name)) => Some(name.clone()),
-        Generator::Motion { frames } => Some(counted("grid-made-by-motion", *frames)),
-        Generator::Unknown => None,
-    };
-    MadeWords {
-        text: text.into(),
-        made_by: made_by
-            .filter(|_| !matches!(state, SourceState::Failed(_)))
-            .map(SharedString::from),
-    }
+    Some(i18n.get(effect).into_owned())
 }
 
-fn made_text(
-    model: &LineTableModel,
-    filter: &LineFilterModel,
-    made: &MadeRuns,
-    row: MadeRow,
-    column: GridColumn,
-) -> String {
-    if row.index.is_some() {
-        return made
-            .line(row)
-            .map(|line| model.made_line_text(line, column))
-            .unwrap_or_default();
-    }
-    let Some(info) = made.info.get(&row.source) else {
-        return String::new();
+fn made_words(i18n: &I18n, generator: &Generator, state: &SourceState, count: usize) -> MadeWords {
+    let same = |text: String| {
+        let text = SharedString::from(text);
+        MadeWords {
+            label: text.clone(),
+            spoken: text,
+        }
     };
-    let has_lines = filter.made_fold_state(row.source) != FoldState::NotRunFirst;
-    match column {
-        GridColumn::Start if has_lines => model.start_time_text(info.start, None),
-        GridColumn::End if has_lines => model.end_time_text(info.end, None),
-        GridColumn::Text => made
-            .words
-            .get(&row.source)
-            .map(|words| words.text.to_string())
-            .unwrap_or_default(),
-        _ => String::new(),
+    match state {
+        SourceState::Ready => {
+            let mut args = FluentArgs::new();
+            args.set("count", FluentValue::from(count as i64));
+            let spoken = i18n.format("grid-generated-lines", &args);
+            let Some(by) = made_by(i18n, generator) else {
+                return MadeWords {
+                    label: count.to_string().into(),
+                    spoken: spoken.into(),
+                };
+            };
+            args.set("by", by.as_str());
+            MadeWords {
+                label: i18n.format("grid-made-lines", &args).into(),
+                spoken: format!("{spoken}, {by}").into(),
+            }
+        }
+        SourceState::Making { .. } => same(i18n.get("grid-making-lines").into_owned()),
+        SourceState::Stopped => same(i18n.get("grid-stopped-making-lines").into_owned()),
+        SourceState::Failed(failures) => {
+            let failure = failures.first();
+            let reason =
+                failure.map_or_else(String::new, |it| generator_failure_text(i18n, &it.failure));
+            let mut args = FluentArgs::new();
+            args.set("reason", reason.as_str());
+            MadeWords {
+                label: i18n.format("grid-couldnt-make-lines", &args).into(),
+                spoken: reason.into(),
+            }
+        }
     }
 }
 
@@ -187,7 +244,6 @@ impl GridView {
             Some(ShownRow::Made(row)) => self
                 .filter
                 .proxy_row_of_made(row)
-                .or_else(|| self.filter.proxy_row_of_made(MadeRow::fold(row.source)))
                 .or_else(|| self.filter.proxy_row(self.model.row_of(row.source)?)),
             None => None,
         };
@@ -214,20 +270,15 @@ impl GridView {
         self.made.info.clear();
         let mut runs = Vec::with_capacity(places.len());
         for place in places {
-            let lines = generated.get(place.id).map_or(&[][..], Vec::as_slice);
-            let start = lines.iter().map(|line| line.start).min();
-            let end = lines.iter().map(|line| line.end).max();
             let info = MadeInfo {
                 id: place.id.clone(),
                 generator: place.generator,
-                start: start.unwrap_or_default(),
-                end: end.unwrap_or_default(),
             };
             self.made.info.insert(place.source, info);
             runs.push(MadeRun {
                 source: place.source,
                 last: place.last,
-                count: lines.len(),
+                count: generated.get(place.id).map_or(0, Vec::len),
             });
         }
         self.filter.set_made_runs(&self.model, runs);
@@ -235,13 +286,8 @@ impl GridView {
     }
 
     fn keep_cursor_on_a_row(&mut self) {
-        let Some(cursor) = self.made.cursor else {
-            return;
-        };
-        if self.filter.proxy_row_of_made(cursor).is_none() {
-            let fold = MadeRow::fold(cursor.source);
-            self.made.cursor = self.filter.proxy_row_of_made(fold).map(|_| fold);
-        }
+        let shown = |row: &MadeRow| self.filter.proxy_row_of_made(*row).is_some();
+        self.made.cursor = self.made.cursor.filter(shown);
     }
 
     pub(crate) fn forget_made_runs(&mut self) {
@@ -261,12 +307,22 @@ impl GridView {
         }
     }
 
-    /// The fold of a source's generated Lines; `NotRunFirst` for the Lines in it.
-    pub(crate) fn made_row_fold_state(&self, row: MadeRow) -> FoldState {
-        match row.index {
-            None => self.filter.made_fold_state(row.source),
-            Some(_) => FoldState::NotRunFirst,
+    /// The row's own fold, or else that of the Lines made from it.
+    pub(crate) fn row_fold_state(&self, row: usize) -> FoldState {
+        match self.model.fold_state(row) {
+            FoldState::NotRunFirst => self
+                .model
+                .line_at(row)
+                .map_or(FoldState::NotRunFirst, |line| {
+                    self.filter.made_fold_state(line)
+                }),
+            own => own,
         }
+    }
+
+    pub(crate) fn made_run_words(&self, source: LineId) -> Option<String> {
+        let words = self.made.words.get(&source)?;
+        Some(words.spoken.to_string())
     }
 
     /// The number screen readers know this row by.
@@ -293,17 +349,12 @@ impl GridView {
     }
 
     pub(crate) fn made_cell_text(&self, row: MadeRow, column: GridColumn) -> String {
-        let text = made_text(&self.model, &self.filter, &self.made, row, column);
-        let words = self.made.words.get(&row.source);
-        match words.and_then(|words| words.made_by.as_ref()) {
-            Some(made_by) if row.index.is_none() && column == GridColumn::Text => {
-                format!("{text}, {made_by}")
-            }
-            _ => text,
-        }
+        let line = self.made.line(row);
+        line.map(|line| self.model.made_line_text(line, column))
+            .unwrap_or_default()
     }
 
-    /// Makes the generated Line or its fold current. Its source becomes the active Line.
+    /// Makes a generated Line current. Its source becomes the active Line.
     pub(crate) fn choose_made_row(&mut self, row: MadeRow, cx: &mut Context<Self>) {
         self.made.cursor = Some(row);
         let next = hikari_document::Selection::single(row.source);
@@ -316,32 +367,67 @@ impl GridView {
         cx.notify();
     }
 
-    pub(crate) fn press_made_row(
+    /// Makes a generated Line current when its source is unfolded; else says `false` and changes nothing.
+    pub fn select_generated(&mut self, row: MadeRow, cx: &mut Context<Self>) -> bool {
+        let shown = self.filter.proxy_row_of_made(row).is_some();
+        if shown {
+            self.choose_made_row(row, cx);
+        }
+        shown
+    }
+
+    /// Where the label of this row is, if `x` is on it.
+    pub(crate) fn made_label_at(&self, x: f32, proxy_row: usize) -> Option<Bounds<Pixels>> {
+        let label = self.made_label_box(self.line_at_row(proxy_row)?)?;
+        (f32::from(label.left())..f32::from(label.right()))
+            .contains(&x)
+            .then_some(label)
+    }
+
+    fn made_label_box(&self, source: LineId) -> Option<Bounds<Pixels>> {
+        let width = *self.made.label_widths.get(&source)?;
+        let column = self.layout.index_of(GridColumn::Text)?;
+        let cell = self.layout.cell_rect(self.row_of_line(source)?, column);
+        Some(label_bounds(cell, width))
+    }
+
+    pub(crate) fn made_label_bounds(&self) -> impl Iterator<Item = Bounds<Pixels>> {
+        let sources = self.made.label_widths.keys();
+        sources.filter_map(|&source| self.made_label_box(source))
+    }
+
+    pub(crate) fn press_made_label(
         &mut self,
-        row: MadeRow,
-        x: f32,
-        double_click: bool,
+        proxy_row: usize,
+        source: LineId,
         cx: &mut Context<Self>,
     ) {
-        self.choose_made_row(row, cx);
-        if double_click || row.index.is_some() {
-            return;
-        }
-        if self.failed_to_make(row.source) {
-            self.show_problems(cx);
-        } else if self.on_fold_arrow(x) {
-            self.toggle_made_run(row.source, cx);
+        if let Some(SourceState::Failed(failures)) = self.made.state(source) {
+            let failure = failures.first().map(|it| it.failure.clone());
+            self.apply_row_click(proxy_row, Modifiers::default(), cx);
+            self.open_what_fixes(source, failure.as_ref(), cx);
+        } else {
+            self.toggle_made_run(source, cx);
         }
     }
 
-    fn failed_to_make(&self, source: LineId) -> bool {
-        matches!(self.made.state(source), Some(SourceState::Failed(_)))
-    }
-
-    fn show_problems(&self, cx: &mut Context<Self>) {
-        cx.defer(|cx| {
-            let _ = CommandRegistry::dispatch_global(SHOW_PROBLEMS, &json!(null), None, cx);
-        });
+    fn open_what_fixes(
+        &self,
+        source: LineId,
+        failure: Option<&GeneratorFailure>,
+        cx: &mut Context<Self>,
+    ) {
+        let asks_for_lua = failure == Some(&GeneratorFailure::LuaNotAllowed);
+        let row = self.model.row_of(source);
+        let tool = row
+            .and_then(|row| self.model.source_row(row)?.tool)
+            .filter(|_| !asks_for_lua);
+        match tool {
+            Some(tool) => self.open_source_tool(tool, cx),
+            None => cx.defer(|cx| {
+                let _ = CommandRegistry::dispatch_global(SHOW_PROBLEMS, &json!(null), None, cx);
+            }),
+        }
     }
 
     pub(crate) fn toggle_made_run(&mut self, source: LineId, cx: &mut Context<Self>) {
@@ -351,19 +437,12 @@ impl GridView {
         self.after_made_rows_changed(cx);
     }
 
-    /// Left, Right and Enter on a source or its generated Lines. True when the key did something.
+    /// Left and Right on a source or its generated Lines. True when the key did something.
     pub(crate) fn made_row_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        let cursor = self.made.cursor;
-        let Some(source) = cursor
-            .map(|row| row.source)
-            .or_else(|| self.model.selection().active)
-        else {
+        let Some(source) = self.model.selection().active else {
             return false;
         };
         match (key, self.filter.made_fold_state(source)) {
-            ("enter", _) if cursor.is_some() && self.failed_to_make(source) => {
-                self.show_problems(cx);
-            }
             ("right", FoldState::Folded) => self.toggle_made_run(source, cx),
             ("left", FoldState::Unfolded) => {
                 self.toggle_made_run(source, cx);
@@ -374,20 +453,10 @@ impl GridView {
         true
     }
 
-    fn on_fold_arrow(&self, x: f32) -> bool {
-        self.layout
-            .index_of(GridColumn::Text)
-            .is_some_and(|column| {
-                let left = self.layout.column_x(column);
-                (left..left + CELL_PAD_X + FOLD_INDENT).contains(&x)
-            })
-    }
-
-    pub(crate) fn name_made_rows(&mut self, proxy_rows: std::ops::Range<usize>, cx: &App) {
+    pub(crate) fn name_made_runs(&mut self, proxy_rows: std::ops::Range<usize>, cx: &App) {
         let unnamed: Vec<LineId> = proxy_rows
-            .filter_map(|row| self.made_row_at(row))
-            .filter(|row| row.index.is_none() && !self.made.words.contains_key(&row.source))
-            .map(|row| row.source)
+            .filter_map(|row| self.line_at_row(row))
+            .filter(|line| self.made.info.contains_key(line) && !self.made.words.contains_key(line))
             .collect();
         if unnamed.is_empty() {
             return;
@@ -404,6 +473,77 @@ impl GridView {
         self.made.words.extend(words);
     }
 
+    pub(crate) fn forget_made_labels(&mut self) {
+        self.made.label_widths.clear();
+    }
+
+    pub(crate) fn prepare_made_label(
+        &mut self,
+        source: LineId,
+        look: &RowLook<'_>,
+    ) -> Option<MadeLabel> {
+        let words = self.made.words.get(&source)?;
+        let failed = matches!(self.made.state(source), Some(SourceState::Failed(_)));
+        let folded = match self.filter.made_fold_state(source) {
+            FoldState::Folded if !failed => Some(true),
+            FoldState::Unfolded if !failed => Some(false),
+            _ => None,
+        };
+        let around = 2.0 * LABEL_PAD + folded.map_or(0.0, |_| LABEL_ARROW);
+        let cell = self.layout.widths()[self.layout.index_of(GridColumn::Text)?];
+        let room = ((cell - 2.0 * CELL_PAD_X) * LABEL_SHARE - around).floor();
+        if room < LABEL_MIN_ROOM {
+            return None;
+        }
+        let palette = look.palette;
+        let ink = colour_to_hsla(if failed {
+            palette.danger
+        } else {
+            palette.muted
+        });
+        let key = ShapeKey {
+            line_id: source,
+            column: GridColumn::Text,
+            tags_mode: self.model.tags_mode(),
+            style_bits: LABEL_STYLE_BITS,
+            content_gen: self.made.generation,
+            theme_gen: look.theme_gen,
+        };
+        let shape =
+            |text: &str| shape_one_line(look.text_system, text, look.font, ink, look.label_size);
+        let shaped = self.cache.get_or_shape(key, || shape(&words.label));
+        let text = self.fitted(key, shaped, room, look.label_size, ink, look);
+        let width = (f32::from(text.width) + around).ceil();
+        self.made.label_widths.insert(source, width);
+        Some(MadeLabel {
+            text,
+            width,
+            folded,
+            failed,
+        })
+    }
+
+    fn fitted(
+        &mut self,
+        key: ShapeKey,
+        shaped: Arc<gpui::ShapedLine>,
+        room: f32,
+        text_size: Pixels,
+        ink: gpui::Hsla,
+        look: &RowLook<'_>,
+    ) -> Arc<gpui::ShapedLine> {
+        if f32::from(shaped.width) <= room {
+            return shaped;
+        }
+        let elided_key = ElidedKey {
+            cell: key,
+            room_bits: room.to_bits(),
+        };
+        self.elided_cache.get_or_shape(elided_key, || {
+            elided(&shaped, room, look.font, text_size, ink, look.text_system)
+        })
+    }
+
     pub(crate) fn prepare_made_row(
         &mut self,
         proxy_row: usize,
@@ -411,15 +551,10 @@ impl GridView {
         look: &RowLook<'_>,
     ) -> PreparedRow {
         let palette = look.palette;
-        let is_fold = row.index.is_none();
         let current = self.made.cursor == Some(row);
-        let depth = self
-            .model
-            .row_of(row.source)
-            .map_or(0, |source| self.model.group_depth_at(source));
-        let below = GROUP_INDENT * (depth + usize::from(!is_fold)) as f32;
-        let text_indent = FOLD_INDENT + below;
-        let background = row_background(palette, proxy_row, false, current, false);
+        let source = self.model.row_of(row.source);
+        let depth = source.map_or(0, |source| self.model.group_depth_at(source));
+        let text_indent = FOLD_INDENT + GROUP_INDENT * (depth + 1) as f32;
         let faded = |ink: Colour| {
             if palette.is_high_contrast {
                 ink
@@ -430,104 +565,64 @@ impl GridView {
         let columns = self.layout.columns().to_vec();
         let widths = self.layout.widths().to_vec();
         let gutter = self.layout.marks_gutter() + self.layout.karaoke_gutter();
-        let mut aside = None;
         let mut cells = Vec::with_capacity(columns.len());
         for (&column, width) in columns.iter().zip(widths) {
-            let is_text = column == GridColumn::Text;
             let (indent, right) = match column {
                 GridColumn::Number => (self.layout.qc_gutter(), gutter),
                 GridColumn::Text => (text_indent, 0.0),
                 _ => (0.0, 0.0),
             };
             let room = width - CELL_PAD_X * 2.0 - indent - right;
-            let ink = colour_to_hsla(match column {
-                GridColumn::Number => faded(look.number_ink),
-                _ if !is_fold => faded(palette.text),
-                GridColumn::Text => palette.text,
-                _ if current => palette.text,
-                _ => palette.muted,
-            });
-            let font = if is_fold && is_text {
-                look.fold_font
+            let ink = colour_to_hsla(faded(if column == GridColumn::Number {
+                look.number_ink
             } else {
-                look.font
-            };
+                palette.text
+            }));
             let key = ShapeKey {
                 line_id: LineId(row.key()),
                 column,
                 tags_mode: self.model.tags_mode(),
-                style_bits: u8::from(current),
+                style_bits: 0,
                 content_gen: self.made.generation,
                 theme_gen: look.theme_gen,
             };
             let shaped = self.cache.get_or_shape(key, || {
-                let mut text = made_text(&self.model, &self.filter, &self.made, row, column);
+                let mut text = if column == GridColumn::Number {
+                    MADE_NUMBER.to_owned()
+                } else {
+                    let line = self.made.line(row);
+                    line.map(|line| self.model.made_line_text(line, column))
+                        .unwrap_or_default()
+                };
                 if let Some((end, _)) = text.char_indices().nth(SHAPED_CHARS) {
                     text.truncate(end);
                 }
                 if text.is_empty() {
                     return gpui::ShapedLine::default();
                 }
-                shape_one_line(look.text_system, &text, font, ink, look.font_size)
+                shape_one_line(look.text_system, &text, look.font, ink, look.font_size)
             });
-            let mut fit = |key: ShapeKey, shaped, room: f32, font: &Font, ink| {
-                let shaped: Arc<gpui::ShapedLine> = shaped;
-                if f32::from(shaped.width) <= room {
-                    return shaped;
-                }
-                let elided_key = ElidedKey {
-                    cell: key,
-                    room_bits: room.to_bits(),
-                };
-                self.elided_cache.get_or_shape(elided_key, || {
-                    elided(&shaped, room, font, look.font_size, ink, look.text_system)
-                })
-            };
-            let shaped = fit(key, shaped, room, font, ink);
-            let made_by = self.made.words.get(&row.source);
-            if let Some(made_by) = made_by.and_then(|words| words.made_by.as_ref())
-                && is_fold
-                && is_text
-            {
-                let before = f32::from(shaped.width) + MADE_BY_GAP;
-                let ink = colour_to_hsla(if current { palette.text } else { palette.muted });
-                let key = ShapeKey {
-                    style_bits: key.style_bits | 2,
-                    ..key
-                };
-                let named = self.cache.get_or_shape(key, || {
-                    shape_one_line(look.text_system, made_by, look.font, ink, look.font_size)
-                });
-                if room > before + FOLD_INDENT {
-                    aside = Some((before, fit(key, named, room - before, look.font, ink)));
-                }
-            }
-            cells.push(shaped);
+            cells.push(self.fitted(key, shaped, room, look.font_size, ink, look));
         }
         let geometry = self.layout.geometry;
+        let top =
+            geometry.header_height + proxy_row as f32 * geometry.row_height - self.layout.content_y;
         PreparedRow {
             text_indent,
-            fold: self.made_row_fold_state(row),
-            folded_run: is_fold,
-            ink: palette.text,
             selected: current,
             active: current,
-            background,
+            background: row_background(palette, proxy_row, false, current, false),
             label_ink: look.number_ink,
-            aside,
             cells,
-            ..PreparedRow::at(
-                geometry.header_height + proxy_row as f32 * geometry.row_height
-                    - self.layout.content_y,
-                palette,
-            )
+            ..PreparedRow::at(top, palette)
         }
     }
 
     pub(crate) fn open_source_tool(&self, tool: SourceTool, cx: &mut Context<Self>) {
         let command = tool_command(tool);
         cx.defer(move |cx| {
-            let _ = CommandRegistry::dispatch_global(command, &json!(null), None, cx);
+            let args = json!({ "edit": true });
+            let _ = CommandRegistry::dispatch_global(command, &args, None, cx);
         });
     }
 
@@ -542,21 +637,40 @@ impl GridView {
     }
 }
 
-/// Asks to bake when a generated Line is current in `grid`, instead of running `then` on its source.
+/// What to do once a generated Line is an ordinary one.
+pub(crate) enum BakeFor<'a> {
+    Command(&'a str),
+    Key(&'a Keystroke),
+}
+
+/// Asks to bake when a generated Line is current in `grid`, instead of changing its source.
 pub(crate) fn asks_to_bake(
     grid: &Entity<GridView>,
-    then: Option<&str>,
+    after: BakeFor<'_>,
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let Some(row) = grid.read(cx).made.cursor else {
-        return false;
+    let current = grid.read(cx).made.cursor;
+    if let Some(row) = current {
+        ask_to_bake(row, after, window, cx);
+    }
+    current.is_some()
+}
+
+pub(crate) fn ask_to_bake(row: MadeRow, after: BakeFor<'_>, window: &mut Window, cx: &mut App) {
+    let MadeRow { source, index } = row;
+    let args = match after {
+        BakeFor::Command(then) => json!({ "line": source.0, "index": index, "then": then }),
+        BakeFor::Key(key) => json!({
+            "line": source.0,
+            "index": index,
+            "key": key.unparse(),
+            "text": key.key_char,
+        }),
     };
-    let args = json!({ "line": row.source.0, "index": row.index, "then": then });
     window.defer(cx, move |window, cx| {
         let _ = CommandRegistry::dispatch_global(ASK_BAKE, &args, Some(window), cx);
     });
-    true
 }
 
 pub(crate) const fn tool_icon(tool: SourceTool) -> &'static str {

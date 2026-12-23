@@ -101,9 +101,8 @@ impl MinimapProjection {
             let b = &mut buckets[bucket_idx];
             let source_row = match filter.shown_row(proxy_row) {
                 Some(ShownRow::Line(row)) => row,
-                Some(ShownRow::Made(made)) => {
-                    b.has_folded_run |= made.index.is_none();
-                    b.has_generated |= made.index.is_some();
+                Some(ShownRow::Made(_)) => {
+                    b.has_generated = true;
                     continue;
                 }
                 None => continue,

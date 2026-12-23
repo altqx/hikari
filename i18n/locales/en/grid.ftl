@@ -424,23 +424,22 @@ grid-clear-or-adjust-the-active-filter = Clear or adjust the active filter to sh
 grid-marks-since = Marks: { $name }
 grid-stop-marks-since = Mark changes since the last commit instead of { $name }
 
-# The folded rows under a line in a .hss while its template, graph or effect runs
-grid-making-lines =
-    { $count ->
-        [0] Making lines…
-        [one] Making { $count } line…
-       *[other] Making { $count } lines…
-    }
+# At the end of a line in a .hss while its template, graph or effect runs
+grid-making-lines = Making…
 
-# The folded rows under a line in a .hss after the user stopped its template, graph or effect
-grid-stopped-making-lines = Stopped making lines
+# At the end of a line in a .hss after the user stopped its template, graph or effect
+grid-stopped-making-lines = Stopped
 
-grid-couldnt-make-lines = Couldn’t make lines · { $reason }
+# At the end of a line in a .hss: how many lines were made from it, and what made them, as in “52 · template syl”
+grid-made-lines = { $count } · { $by }
 
-# After “52 generated lines”: what made them. $class is a template keyword such as “syl”
-grid-made-by-template = template { $class } · { $style }
+# At the end of a line in a .hss when no lines could be made from it. $reason is a short sentence
+grid-couldnt-make-lines = ! { $reason }
 
-grid-made-by-graph = graph · { $name }
+# What made lines, after their number. $class is a template keyword such as “syl”
+grid-made-by-template = template { $class }
+
+grid-made-by-graph = graph { $name }
 
 grid-made-by-gradient = gradient
 
@@ -448,8 +447,4 @@ grid-made-by-layers = layers
 
 grid-made-by-frames = frames
 
-grid-made-by-motion =
-    { $count ->
-        [one] motion · { $count } frame
-       *[other] motion · { $count } frames
-    }
+grid-made-by-motion = motion

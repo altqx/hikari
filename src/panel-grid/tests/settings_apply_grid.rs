@@ -1142,49 +1142,54 @@ body:
             })
         })
     };
-    let fold = "2 generated lines, template syl · Default";
-    assert_eq!(cells(GridColumn::Text, cx), ["Hello", "kimi", fold]);
-    assert_eq!(cells(GridColumn::Start, cx)[2], "0:00:05.00");
-    assert_eq!(cells(GridColumn::End, cx)[2], "0:00:06.50");
+    let states = |cx: &mut gpui::VisualTestContext| -> Vec<String> {
+        cx.update(|_, cx| {
+            grid.update(cx, |grid, cx| {
+                let rows = 0..grid.row_count();
+                let source = grid.a11y_source(cx);
+                rows.map(|row| source.row_state_text(row)).collect()
+            })
+        })
+    };
+    let made = "2 generated lines, template syl";
+    assert_eq!(cells(GridColumn::Text, cx), ["Hello", "kimi"]);
+    assert!(states(cx)[1].contains(made));
 
     cx.simulate_keystrokes("end right down");
-    assert_eq!(
-        cells(GridColumn::Text, cx),
-        ["Hello", "kimi", fold, "mi", "ki"]
-    );
+    let unfolded = ["Hello", "kimi", "mi", "ki"];
+    assert_eq!(cells(GridColumn::Text, cx), unfolded);
     let karaoke = cx.read(|cx| session.read(cx).document().lines().nth(1).unwrap().id);
     let before = cx.read(|cx| session.read(cx).document().clone());
     assert_eq!(
         cx.read(|cx| session.read(cx).selection().selected.clone()),
         [karaoke].into()
     );
-    cx.simulate_keystrokes("ctrl-x a up ctrl-v");
-    let ask = |index: Option<usize>, then: Option<&str>| serde_json::json!({ "line": karaoke.0, "index": index, "then": then });
+    cx.simulate_keystrokes("ctrl-x backspace down enter");
+    let typed = |index: usize, key: &str, text: Option<&str>| serde_json::json!({ "line": karaoke.0, "index": index, "key": key, "text": text });
     assert_eq!(
         *asked.lock().unwrap(),
         [
-            ask(Some(0), Some("GRID_CUT")),
-            ask(Some(0), None),
-            ask(None, Some("GRID_PASTE"))
+            serde_json::json!({ "line": karaoke.0, "index": 0, "then": "GRID_CUT" }),
+            typed(0, "backspace", None),
+            typed(1, "enter", None),
         ]
     );
     assert!(cx.read(|cx| session.read(cx).document().lines().eq(before.lines())));
 
-    cx.simulate_keystrokes("down");
     let show = |shown: bool, cx: &mut gpui::VisualTestContext| {
         cx.update(|_, cx| panel.update(cx, |panel, cx| panel.show_generated(shown, cx)));
         cx.run_until_parked();
     };
     show(false, cx);
     assert_eq!(cells(GridColumn::Text, cx), ["Hello", "kimi"]);
+    assert!(!states(cx)[1].contains(made));
     assert_eq!(cx.read(|cx| grid.read(cx).current_row()), Some(1));
     show(true, cx);
-    assert_eq!(cells(GridColumn::Text, cx).len(), 5, "the fold stays open");
-    assert_eq!(cx.read(|cx| grid.read(cx).current_row()), Some(1));
+    assert_eq!(cells(GridColumn::Text, cx), unfolded, "it stays unfolded");
 
     cx.simulate_keystrokes("down left");
-    assert_eq!(cells(GridColumn::Text, cx), ["Hello", "kimi", fold]);
-    assert_eq!(cx.read(|cx| grid.read(cx).current_row()), Some(2));
+    assert_eq!(cells(GridColumn::Text, cx), ["Hello", "kimi"]);
+    assert_eq!(cx.read(|cx| grid.read(cx).current_row()), Some(1));
 }
 
 #[gpui::test]
