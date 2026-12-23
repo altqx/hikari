@@ -23,6 +23,7 @@ const OPEN_AT_SITE: &str = "source-control-pr-open-at-site";
 const COPY_LINK: &str = "source-control-pr-copy-link";
 const MARK_READY: &str = "source-control-pr-mark-ready";
 const TO_DRAFT: &str = "source-control-pr-to-draft";
+const REVIEW_WITH_AI: &str = "source-control-pr-review-with-ai";
 const CLOSE: &str = "source-control-pr-close";
 
 fn method_name(method: MergeMethod) -> &'static str {
@@ -264,6 +265,12 @@ impl PullRequestView {
         };
         let row = |id: &'static str, icon| MenuItem::literal(id, tr(cx, id)).icon(icon).into();
         let mut rows = vec![row(OPEN_AT_SITE, "open-link"), row(COPY_LINK, "link")];
+        if self.is_ai_offered(cx) {
+            let is_ready = self.ai_review.is_none() && self.files.changes().is_some();
+            let name = tr(cx, REVIEW_WITH_AI);
+            let row = MenuItem::literal(REVIEW_WITH_AI, name).icon("ai-assistant");
+            rows.push(row.enabled(is_ready).into());
+        }
         if about.may_edit && self.request.is_open() {
             rows.push(match self.request.state {
                 PullRequestState::Draft => row(MARK_READY, "pull-request"),
@@ -281,6 +288,9 @@ impl PullRequestView {
                 MARK_READY | TO_DRAFT => {
                     let is_draft = id == TO_DRAFT;
                     let _ = view.update(cx, |this, cx| this.set_draft(is_draft, window, cx));
+                }
+                REVIEW_WITH_AI => {
+                    let _ = view.update(cx, |this, cx| this.review_with_ai(window, cx));
                 }
                 CLOSE => {
                     let _ = view.update(cx, |this, cx| this.close(window, cx));

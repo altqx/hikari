@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod address;
+mod ai_review;
 pub mod api;
 pub mod askpass;
 pub mod ass_diff;
@@ -36,6 +37,7 @@ pub mod types;
 pub mod watch;
 
 pub use address::{clone_folder_name, is_folder_name, without_credentials};
+pub use ai_review::{ReviewComment, ReviewedChanges, WrittenReview};
 pub use api::{
     VcsApiCaller, VcsApiDocumentHost, VcsApiError, VcsApiHost, VcsApiProjectHost, VcsApiResult,
     handle_vcs_refs, handle_vcs_show, is_valid_api_ref,

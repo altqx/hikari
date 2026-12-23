@@ -37,6 +37,13 @@ impl LineCounter<'_> {
 }
 
 impl LinePlaces {
+    pub(crate) fn are_in(path: &str) -> bool {
+        let path = path.to_lowercase();
+        [".hss", ".ass", ".ssa"]
+            .iter()
+            .any(|end| path.ends_with(end))
+    }
+
     /// Of no Lines when `path` isn't a subtitle file.
     pub fn read(file: &[u8], path: &str) -> Self {
         let path = path.to_lowercase();

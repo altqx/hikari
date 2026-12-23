@@ -183,12 +183,11 @@ fn rows_of(path: &str, old: &[u8], new: &[u8], most: usize) -> Vec<String> {
     let (before, after) = (text_lines(old), text_lines(new));
     let mut rows = Vec::new();
     for hunk in diff_text(old, new) {
-        rows.push(format!("@ line {}", hunk.new.start + 1));
-        let removed = before[hunk.old].iter().map(|line| ('-', *line));
-        let added = after[hunk.new].iter().map(|line| ('+', *line));
-        rows.extend(removed.chain(added).map(|(sign, line)| {
+        let removed = hunk.old.map(|at| ('-', at, before[at]));
+        let added = hunk.new.map(|at| ('+', at, after[at]));
+        rows.extend(removed.chain(added).map(|(sign, at, line)| {
             let line = String::from_utf8_lossy(line);
-            format!("{sign} {}", shortened(line.trim_end(), most))
+            format!("{sign}{} {}", at + 1, shortened(line.trim_end(), most))
         }));
     }
     rows

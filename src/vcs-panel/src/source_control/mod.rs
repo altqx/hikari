@@ -33,7 +33,7 @@ pub(crate) use panel::{
 };
 pub(crate) use questions::{GO, button, danger, labelled};
 pub(crate) use sign_in::close_dialog;
-pub(crate) use text::{tr, tr_args, tr_name};
+pub(crate) use text::{name_list, tr, tr_args, tr_name};
 
 pub use app::{AiQuestion, FolderChosen, KeptFromAi, SourceControlApp, Trash, UnsavedDocument};
 pub use commands::install_source_control_commands;

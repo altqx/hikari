@@ -69,6 +69,6 @@ fn the_next_commit_is_told_per_line_without_the_files_kept_from_ai() {
     write("notes.txt", "a\nc\n");
     engine.stage_files(&folder, &["notes.txt"]).unwrap();
     let told = summary();
-    assert_eq!(told.text, "notes.txt: changed\n  @ line 2\n  - b\n  + c\n");
+    assert_eq!(told.text, "notes.txt: changed\n  -2 b\n  +2 c\n");
     fs::remove_dir_all(&folder).unwrap();
 }

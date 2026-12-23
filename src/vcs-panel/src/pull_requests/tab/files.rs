@@ -70,18 +70,19 @@ impl Files {
         self.moved.clear();
     }
 
-    pub fn count(&self) -> Option<usize> {
+    pub fn changes(&self) -> Option<&RequestedChanges> {
         match &self.changes {
-            Changes::Read(changes) => Some(changes.files.len()),
+            Changes::Read(changes) => Some(changes),
             _ => None,
         }
     }
 
+    pub fn count(&self) -> Option<usize> {
+        self.changes().map(|changes| changes.files.len())
+    }
+
     pub fn picked_file(&self) -> Option<&RequestedFile> {
-        match &self.changes {
-            Changes::Read(changes) => changes.files.get(self.picked?),
-            _ => None,
-        }
+        self.changes()?.files.get(self.picked?)
     }
 }
 

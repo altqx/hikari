@@ -1,3 +1,4 @@
+mod ai_review;
 mod checks;
 mod conversation;
 mod files;

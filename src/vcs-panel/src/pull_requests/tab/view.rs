@@ -74,6 +74,7 @@ pub(crate) struct PullRequestView {
     /// Why the last read or the last thing sent failed.
     problem: Option<SharedString>,
     reading: Option<Task<()>>,
+    pub(super) ai_review: Option<Task<()>>,
     sending: Option<Task<()>>,
     focus: FocusHandle,
     _watches: [Subscription; 3],
@@ -161,6 +162,7 @@ impl PullRequestView {
             unfolded: HashSet::new(),
             problem: None,
             reading: None,
+            ai_review: None,
             sending: None,
             focus: cx.focus_handle().tab_stop(true),
         };
@@ -384,6 +386,7 @@ impl Render for PullRequestView {
             .children(problem)
             .child(self.strip(cx))
             .child(body)
+            .children(self.ai_review_bar(cx))
             .children(self.review_bar(cx))
     }
 }

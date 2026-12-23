@@ -28,6 +28,7 @@ pub(super) struct Draft {
     pub text: Entity<TextareaState>,
     /// Still being written, so it doesn't go out with the review.
     pub is_open: bool,
+    pub is_by_ai: bool,
 }
 
 pub(super) fn leave_review(cx: &App) -> DialogSpec {
@@ -98,6 +99,7 @@ impl PullRequestView {
                 line,
                 text: text.clone(),
                 is_open: true,
+                is_by_ai: false,
             });
             self.next_draft += 1;
             text
@@ -176,7 +178,7 @@ impl PullRequestView {
 
     pub(super) fn review_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
         let count = self.pending().count();
-        if count == 0 {
+        if count == 0 && text_of(&self.summary, cx).is_empty() {
             return None;
         }
         let c = ControlColours::active(cx);
@@ -192,7 +194,7 @@ impl PullRequestView {
             .border_t_1()
             .border_color(rgba(c.line))
             .bg(rgba(c.raised))
-            .child(div().flex_shrink_0().child(pending))
+            .children((count > 0).then(|| div().flex_shrink_0().child(pending)))
             .child(
                 div()
                     .flex_1()

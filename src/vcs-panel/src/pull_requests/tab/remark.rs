@@ -244,7 +244,9 @@ impl PullRequestView {
         let c = ControlColours::active(cx);
         let (id, name) = (draft.id, draft_id(draft.id));
         let key = ElementId::from(name.clone());
-        let title = if draft.is_open {
+        let title = if draft.is_by_ai {
+            "source-control-pr-draft-by-ai"
+        } else if draft.is_open {
             "source-control-pr-new-comment"
         } else {
             "source-control-pr-pending-comment"
