@@ -666,10 +666,11 @@ impl StyleManagerView {
             for line in session.document().lines() {
                 *counts.entry(&line.style).or_default() += 1;
             }
-            let lines = |style: &StyleValues| counts.get(style.name.as_slice()).copied();
             (document_styles(session)?.into_iter())
-                .map(|style| (lines(&style).unwrap_or(0), style))
-                .map(|(lines, style)| (style, lines))
+                .map(|style| {
+                    let lines = counts.get(style.name.as_slice()).copied();
+                    (style, lines.unwrap_or(0))
+                })
                 .collect()
         };
         Some(
