@@ -11,7 +11,10 @@ use hikari_settings::WindowId;
 use hikari_shell::controls::{
     ControlColours, ICON, ScrollBar, ToolButton, focus_outline, icon_element, rgba, tab_focused,
 };
-use hikari_shell::{I18nEntity, I18nHandle, SettingsHandle, SettingsPageRegistry};
+use hikari_shell::{
+    I18nEntity, I18nHandle, LocaleDirectionExt as _, SettingsHandle, SettingsPageRegistry,
+    program_direction,
+};
 
 use crate::tag_buttons::{TagButtonSettingsList, tag_button_accessible_name};
 
@@ -138,6 +141,7 @@ impl TagButtonSettingsView {
             .h(px(ROW_HEIGHT))
             .px(px(8.0))
             .flex()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .gap(px(8.0))
             .when(chosen, |el| {
@@ -231,7 +235,7 @@ impl TagButtonSettingsView {
                 div()
                     .absolute()
                     .top_0()
-                    .right_0()
+                    .end_for(program_direction(cx), px(0.0))
                     .h_full()
                     .child(ScrollBar::vertical(
                         "settings-tag-buttons-bar",
@@ -298,6 +302,7 @@ impl TagButtonSettingsView {
         }));
         div()
             .flex()
+            .flex_row_for(program_direction(cx))
             .gap(px(2.0))
             .child(measured(&self.add_at, add))
             .child(measured(&self.edit_at, edit))
@@ -316,7 +321,7 @@ fn measured(at: &ButtonBounds, button: ToolButton) -> impl IntoElement + use<> {
 impl Render for TagButtonSettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .ml(px(INDENT))
+            .ms_for(program_direction(cx), px(INDENT))
             .flex()
             .flex_col()
             .gap(px(4.0))

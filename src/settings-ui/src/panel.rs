@@ -813,6 +813,7 @@ impl Render for SettingsPanelView {
         div()
             .flex()
             .flex_row_for(dir)
+            .text_align_for(dir)
             .size_full()
             .child(self.render_qt_sidebar(window, cx))
             .child(self.render_column(window, cx))

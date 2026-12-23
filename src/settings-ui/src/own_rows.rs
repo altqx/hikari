@@ -13,7 +13,8 @@ use hikari_shell::controls::{
     Button, CheckBox, ControlColours, EditableComboBox, FieldLook, LinkButton, field_frame, rgba,
 };
 use hikari_shell::{
-    CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, OpenFolderRequest,
+    CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, LocaleDirectionExt as _,
+    OpenFolderRequest, program_direction,
 };
 use hikari_telemetry::WHAT_IS_SENT_URL;
 use hikari_theme::UiFont;
@@ -68,10 +69,10 @@ fn muted_note(text: SharedString, cx: &App) -> gpui::Div {
         .child(text)
 }
 
-fn row_of(controls: Vec<AnyElement>) -> AnyElement {
+fn row_of(controls: Vec<AnyElement>, cx: &App) -> AnyElement {
     div()
         .flex()
-        .flex_row()
+        .flex_row_for(program_direction(cx))
         .items_center()
         .gap(px(8.0))
         .children(controls)
@@ -162,6 +163,7 @@ impl SettingsPanelView {
                 .px(px(FIELD_TEXT_INSET))
                 .overflow_hidden()
                 .whitespace_nowrap()
+                .text_align_by(&folder)
                 .child(folder);
             let open = Button::new("settings-open-user-folder", self.tr("options-open", cx))
                 .icon("show-in-folder")
@@ -268,7 +270,7 @@ impl SettingsPanelView {
         if folders.is_empty() {
             items.push(
                 div()
-                    .ml(px(INDENT))
+                    .ms_for(program_direction(cx), px(INDENT))
                     .text_color(rgba(c.muted))
                     .child(self.tr("options-no-trusted-folders", cx))
                     .into_any_element(),
@@ -282,9 +284,9 @@ impl SettingsPanelView {
             items.push(
                 div()
                     .id(("settings-trusted-folder", index))
-                    .ml(px(INDENT))
+                    .ms_for(program_direction(cx), px(INDENT))
                     .flex()
-                    .flex_row()
+                    .flex_row_for(program_direction(cx))
                     .items_center()
                     .gap(px(8.0))
                     .child(div().flex_1().min_w_0().truncate().child(folder))
@@ -408,7 +410,9 @@ impl SettingsPanelView {
             "options-this-copy-does-not-install"
         };
         let note = muted_note(self.tr(text, cx), cx)
-            .when(installs, |el| el.ml(px(INDENT)).mt(px(-5.0)))
+            .when(installs, |el| {
+                el.ms_for(program_direction(cx), px(INDENT)).mt(px(-5.0))
+            })
             .into_any_element();
         self.rows_with(rows, None, vec![note], window, cx)
     }
@@ -420,8 +424,9 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let link = div()
-            .ml(px(LINK_INDENT))
+            .ms_for(program_direction(cx), px(LINK_INDENT))
             .flex()
+            .flex_row_for(program_direction(cx))
             .child(
                 LinkButton::new("settings-what-is-sent", self.tr("options-what-is-sent", cx))
                     .icon("help")
@@ -824,7 +829,7 @@ impl SettingsPanelView {
             let settings = frame.settings.clone();
             div()
                 .flex()
-                .flex_row()
+                .flex_row_for(program_direction(cx))
                 .items_center()
                 .gap(px(6.0))
                 .child(
@@ -862,12 +867,12 @@ impl SettingsPanelView {
                     .text_color(rgba(c.text))
                     .child(frame.label)
                     .into_any_element(),
-                Some(focus.around_controls(div().mt(px(4.0)).child(row_of(controls)), cx)),
+                Some(focus.around_controls(div().mt(px(4.0)).child(row_of(controls, cx)), cx)),
             ),
         };
         let header = div()
             .flex()
-            .flex_row()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .gap(px(6.0))
             .child(head)
