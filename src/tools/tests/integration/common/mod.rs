@@ -9,7 +9,6 @@ use regex::{Regex, RegexBuilder};
 pub struct TestRegexEngine;
 
 impl TestRegexEngine {
-    #[allow(dead_code)]
     pub fn arc() -> Arc<dyn RegexEngine> {
         Arc::new(Self)
     }
