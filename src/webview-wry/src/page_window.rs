@@ -339,7 +339,9 @@ mod win {
         }
     }
 
-    fn container_of(controller: &ICoreWebView2Controller) -> windows::core::Result<HWND> {
+    pub(crate) fn container_of(
+        controller: &ICoreWebView2Controller,
+    ) -> windows::core::Result<HWND> {
         let mut container = HWND::default();
         // SAFETY: the controller is a live COM object, and `container` outlives the call.
         unsafe { controller.ParentWindow(&mut container)? };
