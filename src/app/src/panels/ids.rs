@@ -106,7 +106,8 @@ pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 18] = [
     (NODE_SOURCES, 260.0, 160.0),
 ];
 
-pub(crate) const TAB_HEADER_PANELS: [&str; 12] = [
+pub(crate) const TAB_HEADER_PANELS: [&str; 13] = [
+    TEMPLATE,
     REFERENCE,
     SPELLCHECKER,
     STYLES,
