@@ -424,6 +424,9 @@ body:
 - **The graph is the file's own copy** (Q914). The `.hikari/node-effects/` and User folder libraries are presets: **Save to library** and **Insert from library** copy, with no live link.
 - `style:` selects karaoke as the `graph <name>` Comment line's Style does today ([node-effects.md](../node-effects.md)). `seed:` overrides the header's.
 - **The body** is the graph's JSON as the node engine writes it, pretty-printed: two-space indent, one member per text line, nodes and links in the engine's order. So two edits to different nodes merge.
+- **Chosen Lines.** An entry of the graph's `sources` or `skip` also has the Line's or karaoke block's `id`, and then only the id counts: the Line stays chosen when its text or times change. An entry without one, as an imported graph has it, finds the Line by its times, style and text.
+- **What a source shows.** A karaoke block that a graph made at least one Line from doesn't show its own `\k` Line. A kanji or translation Line goes too when the graph takes its style. An ordinary Line that a graph made Lines from is written as a Comment. A source with the `comment` flag makes nothing.
+- **A `.hss` has no Apply.** The Node effects mode edits the block, and the graph's Lines follow each edit.
 
 ### `[effect id] kind`
 
@@ -534,7 +537,7 @@ The others say what is different. Only what the user changed is written, after t
 | Block | Parts |
 | --- | --- |
 | `[template]` | `kanji` or `translation` when it is made from that line of the karaoke block. Then `syl`, `word`, `furi` or `highlight` and its number in the karaoke line, and `char` and its number in that unit, or in the line when there is none. Then `loop` for each loop, the outer one first; a named loop is `loop:name` |
-| `[graph]` | The same units, then `loop:` with the node's id for each node that makes several of one, the outer one first: `loop:petals 3`. So a node added between them doesn't move a change to another Line |
+| `[graph]` | `kanji` or `translation`, `syl` or `furi`, and `char`, as for a template. Then `loop:` with the node's id for each node that makes several of one, the outer one first: `loop:petals 3`. So a node added between them doesn't move a change to another Line |
 | `[effect]` `gradient` | `along` and a point from 0 to 1 on the gradient's way: the strip that covers it. None when there is one Line, as with `mode: by-char` |
 | `[effect]` `layers` | `glow` and its number in the block, `second-border`, `border`, `shadow` and its step, the nearest first, or `text` for the source as the effect leaves it |
 | `[effect]` `frames` | `time` and a number of seconds from the source's start: the Line shown at that moment |
@@ -759,7 +762,7 @@ To compile is to make a target file from a `.hss` and its includes, with the gen
   - `[Aegisub Extradata]` holds the Lines' `data:` entries and the generated-Line links, with ids counted from 1 in event order.
   - Then the `[ass]` block's sections, and `[Fonts]` and `[Graphics]` when **Embed fonts** is on (Q861).
   - Line ends and the byte order mark are as the app's ASS writer writes a new file.
-- **Event order** is Line order. Each karaoke block's output sits in the block's place. Effect and motion output takes its source Line's place. A graph's output follows its source.
+- **Event order** is Line order. Each karaoke block's output sits in the block's place. Effect and motion output takes its source Line's place. A graph's output follows its source ([what the source shows](#graph-id-name)).
 - **Generated Lines are linked** to their source by Hikari's existing extradata (Q917). Template and graph output carries `_hikari_kara_from` with `1;` and the karaoke block's id. Effect and motion output carries `_hikari_from` with `1;` and the source Line's id. So HikariSub's `.ass` Grid folds them under their source, and the read-back below can split them.
 - **The stamp** is the last `[Script Info]` key (Q905):
 
@@ -874,7 +877,7 @@ With no cache entry, the app looks for the ASS that **Also write ASS on save** o
 - **The master seed** is the header's `seed:`, picked when the file is made (Q906). Template, graph and effect blocks can set their own `seed:`, and **Reroll** picks a new one.
 - **Each Line's seed** is the first 8 bytes, little-endian, of the SHA-256 of three things: the block's seed, its id and the source Line's id, joined by NUL bytes. A `once` template uses an empty Line id. A template that runs for each syllable, word or character joins the number of the run as well, from the second one on (`1`, `2`, …), so that they don't all get the same numbers.
 - **Lua.** Before a template runs for a Line, `math.random` is reseeded with that seed's low 53 bits. So output is the same every run, but it won't match Aegisub's (Q906).
-- **The node engine.** "The graph's seed" uses the graph block's seed (the master `seed:`, plus the block's own `seed:` and id), never the per-Line seed. "Each line", "Each unit" and "Each piece" mix the per-Line seed in.
+- **The node engine.** "The graph's seed" uses the graph block's seed (the master `seed:`, plus the block's own `seed:` and id), never the per-Line seed. "Each line", "Each unit" and "Each piece" mix the per-Line seed in. The `seed` inside the graph's JSON is added to the graph's seed.
 
 ### The maths library
 

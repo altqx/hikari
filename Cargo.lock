@@ -4587,6 +4587,8 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-hss",
+ "hikari-hss-session",
  "hikari-override-tags",
  "hikari-seams",
  "hikari-shape",
@@ -4607,6 +4609,7 @@ dependencies = [
  "hikari-automation",
  "hikari-dock",
  "hikari-document",
+ "hikari-hss-session",
  "hikari-i18n",
  "hikari-node-effects",
  "hikari-seams",

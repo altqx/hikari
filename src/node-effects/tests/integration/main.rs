@@ -1,5 +1,6 @@
 mod effect_nodes;
 mod effects_core;
+mod hss_graphs;
 mod karaoke_layout;
 mod node_export;
 mod node_graph;

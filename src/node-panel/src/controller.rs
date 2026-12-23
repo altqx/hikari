@@ -10,24 +10,25 @@ use hikari_document::{DocumentSession, SessionSerial, SubtitleDocument};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_node_effects::karaoke_layout::Resolution;
 use hikari_node_effects::{
-    AudioPeaksInput, DocumentGraph, FieldKind, FieldSpec, GraphEnd, GraphFrame, GraphNode,
+    AudioPeaksInput, DocumentGraph, FieldKind, FieldSpec, FileRun, GraphEnd, GraphFrame, GraphNode,
     GraphProblem, GraphTarget, GraphWire, InsertOrigin, NODE_GRAPH_FORMAT, NodeEffectCache,
     NodeEffectOptions, NodeEffectProblem, NodeEffectProgress, NodeEffectRun, NodeGraph,
     NodeGraphLibrary, NodeSpec, NodeValueTrace, PortSpec, PortType, ProblemSeverity, TagValueKind,
     TemplateExportResult, TemplateFormat, TextureLook, WireRefusal, add_graph,
     apply_node_effect_session, card_fields, copied_nodes, delete_graph, document_graphs,
-    edit_graph, export_template_lines_session, field_spec, flatten_graph, folds_unwired_outputs,
-    free_graph_name, free_node_id, graph_at, graph_candidates, graph_text, grouped_nodes,
-    holds_lua, input_label, is_generated_by, is_graph_name, is_lua_node, is_typesetting_source,
-    laid_out_graph, line_ref, node_catalogue, node_field, node_graph_presets, node_ports,
-    node_spec, node_tag_names, node_tag_spec, nodes_in_frame, parse_graph, plugin_nodes,
-    plugin_of_node_type, port_type_name, port_type_named, port_types_connect,
-    project_node_graph_folder, reads_input, rename_graph, run_node_effect, set_graph_style,
-    stored_choice, typesetting_graphs, validate_graph, wire_refusal, with_field_on_nodes,
-    with_frame, with_frame_moved, with_frame_renamed, with_frame_reshaped, with_graph_at,
-    with_input_shown, with_node_disconnected, with_node_on_wire, with_node_renamed,
-    with_nodes_bypassed, with_nodes_collapsed, with_nodes_moved, with_pasted, with_reroute,
-    with_reroute_moved, with_snippet, with_wire, without_frame, without_node, without_reroute,
+    edit_graph, export_template_lines_session, field_spec, file_run, flatten_graph,
+    folds_unwired_outputs, free_graph_name, free_node_id, graph_at, graph_candidates, graph_source,
+    graph_text, grouped_nodes, holds_lua, input_label, is_generated_by, is_graph_name, is_lua_node,
+    is_same_source, is_typesetting_source, laid_out_graph, line_ref_in, node_catalogue, node_field,
+    node_graph_presets, node_ports, node_spec, node_tag_names, node_tag_spec, nodes_in_frame,
+    parse_graph, plugin_nodes, plugin_of_node_type, port_type_name, port_type_named,
+    port_types_connect, project_node_graph_folder, reads_input, rename_graph, run_node_effect,
+    runs_its_own_graphs, set_graph_style, stored_choice, typesetting_graphs, validate_graph,
+    wire_refusal, with_field_on_nodes, with_frame, with_frame_moved, with_frame_renamed,
+    with_frame_reshaped, with_graph_at, with_input_shown, with_node_disconnected,
+    with_node_on_wire, with_node_renamed, with_nodes_bypassed, with_nodes_collapsed,
+    with_nodes_moved, with_pasted, with_reroute, with_reroute_moved, with_snippet, with_wire,
+    without_frame, without_node, without_reroute,
 };
 use hikari_seams::{
     AudioPeaksPort, GlyphOutlinePort, LuaNodeExecutor, NodeCall, NodePortSpec, NodePortType,
@@ -640,6 +641,7 @@ pub struct PreviewJob {
     style: String,
     graph: NodeGraph,
     source: LineId,
+    file_run: Option<FileRun>,
     measure: Option<Arc<dyn TextMeasurePort>>,
     glyphs: Option<Arc<dyn GlyphOutlinePort>>,
     lua: Option<Arc<dyn LuaNodeExecutor>>,
@@ -679,6 +681,7 @@ impl PreviewJob {
     }
 
     fn run_graph(&self, cached: bool, trace: Option<&mut NodeValueTrace>) -> NodeEffectRun {
+        let file_run = self.file_run.as_ref();
         let options = NodeEffectOptions {
             measure: self.measure.as_deref(),
             lua: self.lua.as_deref(),
@@ -689,13 +692,15 @@ impl PreviewJob {
             glyphs: self.glyphs.as_deref(),
             video: self.video,
             sources: Some(BTreeSet::from([self.source])),
-            line_seeds: BTreeMap::new(),
+            line_seeds: file_run.map_or_else(BTreeMap::new, |run| run.line_seeds.clone()),
+            before_lines: file_run.and_then(|run| run.before_lines.as_ref()),
             trust_lua: self.trust_lua,
             new_document: self.new_document,
             threads: 1,
             cache: cached.then_some(self.cache.as_ref()),
             trace,
             progress: Some(self.progress.as_ref()),
+            ..NodeEffectOptions::default()
         };
         run_node_effect(
             &self.document,
@@ -739,6 +744,7 @@ pub struct NodeEffectsController {
     seen_serial: Option<SessionSerial>,
     seen_revision: Option<u64>,
     graphs: Vec<DocumentGraph>,
+    applies_itself: bool,
     current: Option<LineId>,
     graph: Option<NodeGraph>,
     pending: bool,
@@ -830,6 +836,7 @@ impl NodeEffectsController {
             seen_serial: None,
             seen_revision: None,
             graphs: Vec::new(),
+            applies_itself: false,
             current: None,
             graph: None,
             pending: false,
@@ -1039,8 +1046,7 @@ impl NodeEffectsController {
     }
 
     fn graph_line_text(&self, doc: &SubtitleDocument) -> Option<Vec<u8>> {
-        let id = self.current?;
-        doc.line(id).map(|l| l.text.clone())
+        graph_source(doc, self.current?)
     }
 
     fn pending_overwritten(&self, session: &DocumentSession) -> bool {
@@ -1189,6 +1195,7 @@ impl NodeEffectsController {
     fn reload(&mut self, session: &DocumentSession) {
         let doc = session.document();
         self.graphs = document_graphs(doc);
+        self.applies_itself = runs_its_own_graphs(doc);
         if self.current_graph().is_none() {
             self.current = self.graphs.first().map(|g| g.line);
         }
@@ -1201,8 +1208,8 @@ impl NodeEffectsController {
                     Err(problem) => {
                         self.graph = None;
                         self.unreadable = problem.message.clone();
-                        if let Some(line) = doc.line(g.line)
-                            && let Ok(val) = serde_json::from_slice::<Value>(&line.text)
+                        if let Some(text) = graph_source(doc, g.line)
+                            && let Ok(val) = serde_json::from_slice::<Value>(&text)
                             && let Some(fmt) = val.get("format").and_then(Value::as_i64)
                         {
                             self.newer_format = fmt > i64::from(NODE_GRAPH_FORMAT);
@@ -1283,7 +1290,8 @@ impl NodeEffectsController {
         {
             return Some(line.generated_from);
         }
-        if self.sources.is_empty() && is_typesetting_source(line) {
+        let may_run = is_typesetting_source(line) && !(self.applies_itself && line.comment);
+        if self.sources.is_empty() && may_run {
             return Some(active);
         }
         None
@@ -1409,7 +1417,7 @@ impl NodeEffectsController {
         };
         for l in cands {
             if c.lines.contains(&l.id) {
-                target_refs.push(line_ref(l));
+                target_refs.push(line_ref_in(doc, l));
             }
         }
         graph
@@ -1646,8 +1654,16 @@ impl NodeEffectsController {
             && !self.has_run_errors()
     }
 
+    /// Whether the file makes its graphs' Lines itself on every edit, as a `.hss` does.
+    pub fn applies_itself(&self) -> bool {
+        self.applies_itself
+    }
+
     pub fn can_apply(&self) -> bool {
-        !self.sources.is_empty() && self.can_run() && self.applying.is_none()
+        !self.applies_itself
+            && !self.sources.is_empty()
+            && self.can_run()
+            && self.applying.is_none()
     }
 
     pub fn can_apply_selected(&self) -> bool {
@@ -1808,8 +1824,13 @@ impl NodeEffectsController {
             .then_some((self.previews, self.source, self.compare.comparing_source))
     }
 
-    /// Produces the preview/compare SubtitleDocument shown on the video surface.
-    pub fn video_document(&self, doc: &SubtitleDocument) -> Option<SubtitleDocument> {
+    /// Produces the preview/compare SubtitleDocument shown on the video surface. `doc` is what the video shows
+    /// without it, and `own` the Document itself: a `.hss` shows a source's Lines in its place.
+    pub fn video_document(
+        &self,
+        doc: &SubtitleDocument,
+        own: &SubtitleDocument,
+    ) -> Option<SubtitleDocument> {
         if !self.video_preview() {
             return None;
         }
@@ -1819,7 +1840,7 @@ impl NodeEffectsController {
 
         let mut from = i64::MAX;
         let mut to = i64::MIN;
-        if let Some(src_line) = doc.line(source_id) {
+        if let Some(src_line) = own.line(source_id) {
             from = from.min(src_line.start.value.microseconds() / 1_000);
             to = to.max(src_line.end.value.microseconds() / 1_000);
         }
@@ -1834,7 +1855,7 @@ impl NodeEffectsController {
                 return false;
             }
             if l.generated_from.0 != 0 {
-                return l.generated_from == source_id;
+                return is_same_source(own, l.generated_from, source_id);
             }
             l.start.value.microseconds() / 1_000 < to && l.end.value.microseconds() / 1_000 > from
         });
@@ -1844,6 +1865,8 @@ impl NodeEffectsController {
                 let mut updated: Line = (**existing).clone();
                 updated.comment = false;
                 out.replace_line(SharedLine::new(updated));
+            } else if let Some(source) = own.line(source_id) {
+                out.append_lines(std::slice::from_ref(source));
             }
             return Some(out);
         }
@@ -1926,6 +1949,11 @@ impl NodeEffectsController {
             self.preview_pending = true;
             return None;
         }
+        let mut graph = graph;
+        let file_run = file_run(session.document(), g.line, graph.seed, [source]);
+        if let Some(run) = &file_run {
+            graph.seed = run.seed;
+        }
         self.preview_generation += 1;
         self.preview_pending = false;
         let progress = Arc::new(NodeEffectProgress::default());
@@ -1937,6 +1965,7 @@ impl NodeEffectsController {
             style: g.style,
             graph,
             source,
+            file_run,
             measure: self.measure.clone(),
             glyphs: self.draws_text().then(|| self.glyphs.clone()).flatten(),
             lua: self.ensure_lua_port(),
@@ -3885,11 +3914,7 @@ impl NodeEffectsController {
             self.sources.first().copied().or(self.source),
         );
         let mut laid = laid_out_graph(graph);
-        for l in session.document().lines() {
-            if self.targets.contains(&l.id) && is_typesetting_source(l) {
-                laid.sources.push(line_ref(l));
-            }
-        }
+        self.name_targets(&mut laid, session.document());
         let mut added = None;
         let ok = self.run_graph_command_from(InsertOrigin::Shipped, session, |s| {
             if let Ok(line) = add_graph(s, &name, &style, &laid, None) {
@@ -3903,6 +3928,14 @@ impl NodeEffectsController {
             self.set_current(id, session);
         }
         ok
+    }
+
+    fn name_targets(&self, graph: &mut NodeGraph, doc: &SubtitleDocument) {
+        for line in doc.lines() {
+            if self.targets.contains(&line.id) && is_typesetting_source(line) {
+                graph.sources.push(line_ref_in(doc, line));
+            }
+        }
     }
 
     fn library_folder_of(&self, tier: &str) -> Option<&Path> {
@@ -3988,13 +4021,16 @@ impl NodeEffectsController {
 
     pub fn save_to_library(&mut self, tier: &str, session: &mut DocumentSession) -> bool {
         self.commit(session);
-        let (Some(g), Some(graph), Some(folder)) = (
+        let (Some(g), Some(mut graph), Some(folder)) = (
             self.current_graph().cloned(),
             self.graph.clone(),
             self.library_folder_of(tier).map(Path::to_path_buf),
         ) else {
             return false;
         };
+        for line in graph.sources.iter_mut().chain(&mut graph.skip) {
+            line.id = None;
+        }
         let lua_asks = tier == "user" && !self.trusted();
         let saved = NodeGraphLibrary::new(folder).save(&g.name, &graph, lua_asks);
         self.last_confirmation = Some(if saved {
@@ -4126,7 +4162,10 @@ impl NodeEffectsController {
     ) -> bool {
         let name = free_graph_name(session.document(), title);
         let style = default_style(session.document(), self.source);
-        let laid = laid_out_graph(graph);
+        let mut laid = laid_out_graph(graph);
+        if self.applies_itself && laid.target == GraphTarget::Lines {
+            self.name_targets(&mut laid, session.document());
+        }
         let mut added = None;
         let ok = self.run_graph_command_from(origin, session, |s| {
             if let Ok(line) = add_graph(s, &name, &style, &laid, None) {
@@ -4362,7 +4401,7 @@ impl NodeEffectsController {
         let (Some(g), Some(graph)) = (self.current_graph().cloned(), self.graph.clone()) else {
             return false;
         };
-        if lines.is_empty() || self.applying.is_some() {
+        if lines.is_empty() || self.applying.is_some() || self.applies_itself {
             return false;
         }
         self.stop_preview();
@@ -4403,14 +4442,12 @@ impl NodeEffectsController {
                     audio: make_audio(),
                     glyphs: glyphs.as_deref(),
                     video,
-                    sources: None,
-                    line_seeds: BTreeMap::new(),
                     trust_lua,
                     new_document: new_doc,
                     threads: 0,
                     cache: Some(cache.as_ref()),
-                    trace: None,
                     progress: Some(op.as_ref()),
+                    ..NodeEffectOptions::default()
                 };
                 Some(run_node_effect(&doc, &g.name, &g.style, &graph, opts))
             } else {
@@ -4423,13 +4460,12 @@ impl NodeEffectsController {
                 glyphs: glyphs.as_deref(),
                 video,
                 sources: (!every_line).then_some(lines_bg),
-                line_seeds: BTreeMap::new(),
                 trust_lua,
                 new_document: new_doc,
                 threads: 0,
                 cache: Some(cache.as_ref()),
-                trace: None,
                 progress: Some(rp.as_ref()),
+                ..NodeEffectOptions::default()
             };
             let run = run_node_effect(&doc, &g.name, &g.style, &graph, opts);
             if let Ok(mut guard) = res_clone.lock() {
@@ -4819,6 +4855,49 @@ mod tests {
         c.finish_apply_blocking(&mut doc);
         assert!(doc.document().lines().any(|l| l.effect == b"karaoke"));
         assert!(c.trust.borrow().trusts(&doc));
+    }
+
+    #[test]
+    fn a_hss_file_gets_the_graph_and_never_its_lines() {
+        let file = b"HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1920 1080\n\n\
+            [style Romaji]\nfont: 60 Arial\n\n\
+            [karaoke p7d4n2ce] 0:01 0:02\nstyle: Romaji\n~ 0 ki\n~ 50 ra\n";
+        let opened = hikari_hss_session::open_hss(file, None);
+        let mut doc = DocumentSession::from_loaded(opened);
+        let lines = doc.document().lines().count();
+        let mut c = NodeEffectsController::new();
+        c.set_editable(true);
+        c.set_measure(Some(Arc::new(SquareLetters)));
+        c.set_shown(true, Some(&mut doc));
+        c.refresh(&doc);
+        assert!(c.new_graph(&mut doc));
+        assert_eq!(document_graphs(doc.document()).len(), 1);
+
+        let job = c.start_preview(&doc).expect("it previews");
+        c.finish_preview(job.run());
+        assert!(c.preview.as_ref().is_some_and(|run| !run.lines.is_empty()));
+
+        let own = doc.document().clone();
+        let source = c.source.expect("the karaoke Line");
+        let mut shown = own.clone();
+        shown.remove_lines_if(|line| line.id == source);
+        shown.append_lines(&[SharedLine::new(Line {
+            effect: format!("fx {}", c.name()).into_bytes(),
+            text: b"made before the edit".to_vec(),
+            generated_from: source,
+            ..Line::default()
+        })]);
+        let picture = c.video_document(&shown, &own).expect("it previews");
+        let previewed = c.preview.as_ref().map(|run| run.lines.len());
+        assert_eq!(Some(picture.lines().count()), previewed);
+        assert!(
+            picture
+                .lines()
+                .all(|line| line.text != b"made before the edit")
+        );
+
+        assert!(!c.can_apply() && !c.apply(false, &mut doc) && !c.apply_to_every(&mut doc));
+        assert_eq!(doc.document().lines().count(), lines);
     }
 
     #[test]

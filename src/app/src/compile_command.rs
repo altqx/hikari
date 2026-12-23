@@ -298,6 +298,7 @@ fn generator_services() -> Services {
         audio: None,
         lua_nodes: Some(Arc::new(crate::lua_node_helper())),
         templater: Some(crate::template_helper()),
+        graph_cache: None,
     }
 }
 

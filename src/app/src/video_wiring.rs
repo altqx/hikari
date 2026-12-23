@@ -17,7 +17,7 @@ use hikari_document::{
 };
 use hikari_editor::EDITOR_PANEL_NAME;
 use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
-use hikari_hss_session::{HssBinding, ShownScript};
+use hikari_hss_session::{HssBinding, ShownScript, with_generated_lines};
 use hikari_panel_grid::grid_action_lines;
 use hikari_panel_video::{
     AspectChoice, FullscreenLeave, InstalledSubtitleProviders, PANEL_VIDEO, VideoFrameSource,
@@ -32,7 +32,7 @@ use hikari_shell::{
     GeneratedLinesChanged, GeneratedLinesStore, LogNoticeRequest, LogSeverity, MediaSessionChanged,
     SettingsChanged, SettingsHandle, SlowLinesStore, TriedLinesChanged, WindowDocumentChanged,
     WorkspaceHandle, active_shell_window, document_on_video, generated_lines, log_line,
-    picture_shows_generated_lines, post_notice, shell_window_of, tried_lines,
+    maker_is_on_video, picture_shows_generated_lines, post_notice, shell_window_of, tried_lines,
     unseen_generated_sources, window_value,
 };
 use hikari_subtitle::{
@@ -202,14 +202,19 @@ fn typed_document(session: &DocumentSession, cx: &App) -> SubtitleDocument {
 /// As [`renderer_script`], with the line being typed as it is now and what the open tools and
 /// windows preview for this document.
 pub(crate) fn shown_script(id: DocumentId, session: &DocumentSession, cx: &App) -> Vec<u8> {
-    let mut document = document_on_video(id, typed_document(session, cx), cx);
-    leave_out_what_a_save_writes(&mut document);
-    if HssBinding::of(&document).is_none() {
-        return renderer_script(document.parts(), cx);
-    }
     let view = tried_lines(id, cx).or_else(|| generated_lines(id, cx));
     let view = view.filter(|_| picture_shows_generated_lines(id, cx));
     let unseen = unseen_generated_sources(id, cx);
+    let mut typed = typed_document(session, cx);
+    let has_generated = maker_is_on_video(id, cx);
+    if let Some(view) = view.as_ref().filter(|_| has_generated) {
+        typed = with_generated_lines(&typed, view, &unseen);
+    }
+    let mut document = document_on_video(id, typed, cx);
+    leave_out_what_a_save_writes(&mut document);
+    if has_generated || HssBinding::of(&document).is_none() {
+        return renderer_script(document.parts(), cx);
+    }
     let options = renderer_options(cx);
     let Some(scripts) = cx.try_global::<HssScripts>() else {
         return ShownScript::default().write(&document, view.as_ref(), &unseen, options);

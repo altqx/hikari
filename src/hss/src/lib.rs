@@ -4,6 +4,7 @@ mod compile;
 mod diagnostics;
 mod fields;
 mod generated_change;
+mod graph_scope;
 mod id;
 mod import;
 mod includes;
@@ -31,6 +32,7 @@ pub use generated_change::{
     ChangeBlock, ChangePlace, Changed, Laid, LaidLine, LineChange, MadePlace, PlaceNumber,
     PlacePart, SourceTimes, change_place, lay_changes,
 };
+pub use graph_scope::GraphScope;
 pub use hikari_subtitle::AttachmentKind;
 pub use id::{HssId, IdError, derive_line_seed, is_base32_char, lua_seed_53};
 pub use import::{
