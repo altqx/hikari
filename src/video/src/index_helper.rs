@@ -7,6 +7,7 @@ use std::{env, fs, io, process, thread};
 use hikari_helper_framing::{Outcome, kind};
 use hikari_helper_host::{Event, HelperHost, HostError, HostEvent, Limits};
 use hikari_helper_messages::Reader;
+use hikari_media_protocol::probe::MediaProbe;
 use hikari_media_protocol::{PROTOCOL_VERSION, Request};
 use hikari_seams::MediaIndex;
 
@@ -28,20 +29,69 @@ impl IndexHelper {
         }
     }
 
-    /// The index of `video` and its first audio track: the kept one if `is_current` accepts it,
-    /// else a new one. `kept_at` names the file for a track, or -1 for a video without sound.
+    /// Reads which tracks `video` has. `go_on` returns false to cancel.
+    pub fn probe(
+        &self,
+        video: &Path,
+        go_on: &mut dyn FnMut() -> bool,
+    ) -> Result<ProbedFile, VideoDecodeError> {
+        let helper = Helper::start(&self.program)?;
+        let path = video.as_os_str().as_encoded_bytes();
+        let probed = helper.ask(&Request::Probe { path }, &mut |_, _| go_on())?;
+        let tracks = MediaProbe::decode(&probed).ok_or_else(|| {
+            VideoDecodeError::Open(VideoOpenStage::Read, "unreadable track list".to_owned())
+        })?;
+        Ok(ProbedFile {
+            helper: Some(helper),
+            video: video.to_path_buf(),
+            tracks,
+        })
+    }
+}
+
+/// A file whose tracks are known, with the media helper that will index it.
+pub struct ProbedFile {
+    helper: Option<Helper>,
+    video: PathBuf,
+    tracks: MediaProbe,
+}
+
+impl Drop for ProbedFile {
+    fn drop(&mut self) {
+        if let Some(helper) = self.helper.take() {
+            helper.stop_in_background();
+        }
+    }
+}
+
+impl ProbedFile {
+    pub fn tracks(&self) -> &MediaProbe {
+        &self.tracks
+    }
+
+    pub fn first_audio_track(&self) -> Option<i32> {
+        self.tracks.audio.first().map(|track| track.index)
+    }
+
+    /// The index of the video and `audio_track`: the kept one if `is_current` accepts it, else a
+    /// new one. `kept_at` names the file for a track, or -1 for a video without sound.
     /// `progress` gets the bytes done and in total and returns false to cancel. Unless this
     /// succeeds, no new index is left.
     pub fn index(
-        &self,
-        video: &Path,
+        mut self,
+        audio_track: Option<i32>,
         kept_at: &dyn Fn(i32) -> Option<PathBuf>,
         is_current: &mut dyn FnMut(&Path) -> bool,
         progress: &mut dyn FnMut(i64, i64) -> bool,
     ) -> Result<MediaIndex, VideoDecodeError> {
-        let helper = Helper::start(&self.program)?;
-        let path = video.as_os_str().as_encoded_bytes();
-        let audio_track = first_audio_track(&helper.ask(&Request::Probe { path }, progress)?)?;
+        if !self.tracks.has_video {
+            return Err(VideoDecodeError::Open(
+                VideoOpenStage::NoVideoTrack,
+                "no video track".to_owned(),
+            ));
+        }
+        let helper = self.helper.take().ok_or_else(helper_ended)?;
+        let path = self.video.as_os_str().as_encoded_bytes();
         let kept = kept_at(audio_track.unwrap_or(NO_AUDIO));
         if let Some(file) = kept.as_ref().filter(|file| is_current(file)) {
             helper.stop_in_background();
@@ -131,18 +181,12 @@ impl Helper {
         request: &Request<'_>,
         progress: &mut dyn FnMut(i64, i64) -> bool,
     ) -> Result<Vec<u8>, VideoDecodeError> {
-        let ended = || {
-            VideoDecodeError::Open(
-                VideoOpenStage::HelperEnded,
-                "the media helper ended".to_owned(),
-            )
-        };
         let events = self.sender.clone();
         self.host
             .request(1, &request.encode(), move |event| {
                 let _ = events.send(Answer::Request(event));
             })
-            .map_err(|_| ended())?;
+            .map_err(|_| helper_ended())?;
         let (mut done, mut total) = (0, 0);
         loop {
             match self.answers.recv_timeout(CANCEL_CHECK) {
@@ -156,7 +200,7 @@ impl Helper {
                     let mut fields = Reader::new(&event.payload);
                     (done, total) = (fields.i64(), fields.i64());
                 }
-                Ok(Answer::Request(Err(_)) | Answer::Host(_)) => return Err(ended()),
+                Ok(Answer::Request(Err(_)) | Answer::Host(_)) => return Err(helper_ended()),
                 Ok(Answer::Request(Ok(_))) | Err(_) => {}
             }
             if !progress(done, total) {
@@ -169,17 +213,11 @@ impl Helper {
     }
 }
 
-fn first_audio_track(probed: &[u8]) -> Result<Option<i32>, VideoDecodeError> {
-    let mut fields = Reader::new(probed);
-    let has_video = fields.u8() != 0;
-    let first = (fields.i32() > 0).then(|| fields.i32());
-    if has_video && fields.ok() {
-        return Ok(first);
-    }
-    Err(VideoDecodeError::Open(
-        VideoOpenStage::NoVideoTrack,
-        "no video track".to_owned(),
-    ))
+fn helper_ended() -> VideoDecodeError {
+    VideoDecodeError::Open(
+        VideoOpenStage::HelperEnded,
+        "the media helper ended".to_owned(),
+    )
 }
 
 fn failure(payload: &[u8]) -> VideoDecodeError {

@@ -38,16 +38,30 @@ pub(crate) struct AudioOpen {
 }
 
 pub(crate) enum AudioStep {
-    Indexing { percent: i64 },
+    Indexing {
+        percent: i64,
+    },
     Reading(Arc<DisplayAudio>, f32),
-    Ready(Arc<DisplayAudio>),
-    Failed { declined: bool },
+    Ready {
+        audio: Arc<DisplayAudio>,
+        track: i32,
+    },
+    Failed {
+        declined: bool,
+    },
 }
 
 enum BoxEvent {
     Changed,
     Log(String, LogLevel),
     ChooseTrack(Vec<String>, ChooserAnswerFn),
+}
+
+/// Which audio track of a file to open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TrackToOpen {
+    AskIfSeveral,
+    Chosen(i32),
 }
 
 pub(crate) fn cache_settings(folders: Option<&AudioFolders>, cx: &App) -> AudioCacheSettings {
@@ -64,10 +78,20 @@ pub(crate) fn cache_settings(folders: Option<&AudioFolders>, cx: &App) -> AudioC
         settings.ram |= store.boolean(ids::AUDIO_RAM_CACHE, window);
         settings.delay_ms = store.integer(ids::AUDIO_DELAY, window) as i32;
         settings.cache_files_limit = store.integer(ids::AUDIO_CACHE_FILES_LIMIT, window) as i32;
-        settings.accepted_streams =
-            legacy_accepted_streams(&store.text(ids::VIDEO_ACCEPTED_AUDIO_STREAM, window));
     }
+    settings.accepted_streams = accepted_streams(cx);
     settings
+}
+
+/// The languages whose audio track is opened without a question.
+pub(crate) fn accepted_streams(cx: &App) -> Vec<String> {
+    cx.try_global::<SettingsHandle>()
+        .map(|h| {
+            h.0.read(cx)
+                .text(ids::VIDEO_ACCEPTED_AUDIO_STREAM, WindowId(0))
+        })
+        .map(|streams| legacy_accepted_streams(&streams))
+        .unwrap_or_default()
 }
 
 fn new_box(helper: &Path, settings: &AudioCacheSettings) -> AudioBox {
@@ -92,6 +116,7 @@ fn trim_cache(in_use: &Path, settings: &AudioCacheSettings) {
 /// `video_index` is the index of the video in `path`; its file stays until the audio is read.
 pub(crate) fn open_in_background(
     path: &Path,
+    track: TrackToOpen,
     video_index: Option<MediaIndex>,
     helper: &Path,
     settings: AudioCacheSettings,
@@ -117,7 +142,16 @@ pub(crate) fn open_in_background(
         Some((index.audio_track()?, file))
     });
     cx.background_executor()
-        .spawn(async move { opened.open_with_index(&path, track_index) })
+        .spawn(async move {
+            match track {
+                TrackToOpen::AskIfSeveral => opened.open_with_index(&path, track_index),
+                TrackToOpen::Chosen(track) => {
+                    let index = track_index.filter(|(indexed, _)| *indexed == track);
+                    let index_file = index.map(|(_, file)| file).unwrap_or_default();
+                    opened.open_from_video(&path, track, false, &index_file);
+                }
+            }
+        })
         .detach();
     let follow = cx.spawn(async move |cx| {
         let _kept_until_read = video_index;
@@ -129,7 +163,10 @@ pub(crate) fn open_in_background(
                     continue;
                 }
                 Some(BoxEvent::ChooseTrack(rows, answer)) => {
-                    cx.update(|cx| choose_track(rows, answer, window, cx));
+                    let answer = |row: Option<usize>, _: &mut App| {
+                        answer(row.and_then(|row| i32::try_from(row).ok()));
+                    };
+                    cx.update(|cx| ask_track(TRACK_QUESTION, rows, window, answer, cx));
                     continue;
                 }
                 Some(BoxEvent::Changed) => audio_box.state(),
@@ -145,7 +182,12 @@ pub(crate) fn open_in_background(
                     AudioStep::Reading(audio, audio_box.progress())
                 }
                 (AudioBoxState::Loading, None) => continue,
-                (AudioBoxState::Ready, Some(audio)) => break AudioStep::Ready(audio),
+                (AudioBoxState::Ready, Some(audio)) => {
+                    break AudioStep::Ready {
+                        audio,
+                        track: audio_box.track(),
+                    };
+                }
                 (AudioBoxState::Ready, None) | (AudioBoxState::Closed, _) => {
                     break AudioStep::Failed {
                         declined: audio_box.declined(),
@@ -171,11 +213,13 @@ pub(crate) fn open_in_background(
 /// Follows audio that is read already, as if it had just been opened.
 pub(crate) fn share_in_background(
     audio: Arc<DisplayAudio>,
+    track: i32,
     mut on_step: impl FnMut(AudioStep, &mut App) + 'static,
     cx: &mut App,
 ) -> AudioOpen {
     AudioOpen {
-        _follow: cx.spawn(async move |cx| cx.update(|cx| on_step(AudioStep::Ready(audio), cx))),
+        _follow: cx
+            .spawn(async move |cx| cx.update(|cx| on_step(AudioStep::Ready { audio, track }, cx))),
     }
 }
 
@@ -232,14 +276,21 @@ fn translated(id: &str, cx: &App) -> String {
         .unwrap_or_default()
 }
 
-fn choose_track(rows: Vec<String>, answer: ChooserAnswerFn, window: WindowId, cx: &mut App) {
+/// Asks in `window` which of the audio tracks `rows` to open; `None` when the user picks none.
+pub(crate) fn ask_track(
+    asker: &'static str,
+    rows: Vec<String>,
+    window: WindowId,
+    answer: impl FnOnce(Option<usize>, &mut App) + 'static,
+    cx: &mut App,
+) {
     let items = rows
         .into_iter()
         .enumerate()
         .map(|(row, label)| QuickPickItem::new(row.to_string(), label))
         .collect();
     let request = PickRequest {
-        asker: TRACK_QUESTION,
+        asker,
         title: translated("audio-choose-the-audio-track", cx),
         items,
         window: Some(window),
@@ -247,7 +298,7 @@ fn choose_track(rows: Vec<String>, answer: ChooserAnswerFn, window: WindowId, cx
     };
     pick_from(
         request,
-        |row, _| answer(row.and_then(|row| row.parse().ok())),
+        |row, cx| answer(row.and_then(|row| row.parse().ok()), cx),
         cx,
     );
 }
