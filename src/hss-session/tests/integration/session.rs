@@ -564,9 +564,8 @@ fn a_new_document_saves_as_hss_with_everything_it_holds() {
     let ass = |doc: &SubtitleDocument| {
         let text = String::from_utf8(encode_ass(doc.parts(), SaveOptions::default())).unwrap();
         let left_out = |line: &&str| {
-            !["Format:", "Last Style Storage:"]
-                .iter()
-                .any(|key| line.starts_with(key))
+            let dropped = ["Format:", "Last Style Storage:"];
+            !line.is_empty() && !dropped.iter().any(|key| line.starts_with(key))
         };
         let mut lines: Vec<String> = text.lines().filter(left_out).map(str::to_owned).collect();
         let events = lines.iter().position(|line| line == "[Events]").unwrap();
