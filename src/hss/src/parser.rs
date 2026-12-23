@@ -2245,27 +2245,17 @@ impl<'a> Parser<'a> {
                         "kanji" => {
                             record_comments(&mut meta, key, comments);
                             for kline in body {
-                                match kline.split_once(' ') {
-                                    Some((cnt, txt)) => match cnt.parse::<u32>() {
-                                        Ok(n) => block.kanji.push(KanjiGroup {
-                                            syllable_count: n,
-                                            text: txt.to_owned(),
-                                        }),
-                                        Err(_) => self.push_diag(
-                                            HssSeverity::Error,
-                                            HssDiagnosticKind::InvalidNumber {
-                                                key: "kanji".to_owned(),
-                                                raw: cnt.to_owned(),
-                                            },
-                                            line.pos(1),
-                                            &kline,
-                                        ),
-                                    },
-                                    None => self.push_diag(
+                                let (count, text) = kline.split_once(' ').unwrap_or((&kline, ""));
+                                match count.parse::<u32>() {
+                                    Ok(syllable_count) => block.kanji.push(KanjiGroup {
+                                        syllable_count,
+                                        text: text.to_owned(),
+                                    }),
+                                    Err(_) => self.push_diag(
                                         HssSeverity::Error,
-                                        HssDiagnosticKind::InvalidFieldValue {
+                                        HssDiagnosticKind::InvalidNumber {
                                             key: "kanji".to_owned(),
-                                            raw: kline.clone(),
+                                            raw: count.to_owned(),
                                         },
                                         line.pos(1),
                                         &kline,

@@ -1,5 +1,6 @@
 mod convert;
 mod edits;
+mod karaoke;
 mod rows;
 mod session;
 

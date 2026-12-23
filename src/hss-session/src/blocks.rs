@@ -29,7 +29,7 @@ impl HssBinding {
         let mut lines: HashMap<(HssId, bool), LineId> = HashMap::new();
         for line in document.lines() {
             if let Some(id) = self.hss_id(line.id) {
-                let origin = self.origins.get(&line.id).map(|origin| &origin.kind);
+                let origin = self.origin(line.id).map(|origin| &origin.kind);
                 let is_included = matches!(origin, Some(OriginKind::Included { .. }));
                 lines.entry((id, is_included)).or_insert(line.id);
             }

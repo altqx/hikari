@@ -59,7 +59,7 @@ impl<'a> LineKinds<'a> {
     }
 
     fn origin(&self, line: &Line) -> Option<&'a OriginKind> {
-        Some(&self.binding?.origins.get(&line.id)?.kind)
+        Some(&self.binding?.origin(line.id)?.kind)
     }
 }
 
