@@ -28,6 +28,12 @@ pub struct FrameTimes {
 }
 
 impl FrameTimes {
+    /// Everything that a frame's time is worked out from.
+    pub fn as_numbers(&self) -> impl Iterator<Item = i64> + '_ {
+        let ends = [self.numerator, self.last];
+        ends.into_iter().chain(self.starts.iter().copied())
+    }
+
     pub fn from_frame_starts(mut starts_ms: Vec<i64>) -> Option<Self> {
         if starts_ms.len() < 2
             || !starts_ms.windows(2).all(|w| w[0] <= w[1])
@@ -1066,7 +1072,8 @@ pub fn extend_track(track: &MotionTrack, before: i32, after: i32) -> ExtendedTra
     out
 }
 
-fn is_animated(text: &str) -> bool {
+/// Whether a Line's text changes while it shows, which frames added to it would shift.
+pub fn is_animated(text: &str) -> bool {
     for piece in parse_text(text) {
         for tag in piece.tags {
             for name in ["\\t(", "\\move(", "\\fad", "\\k", "\\K"] {

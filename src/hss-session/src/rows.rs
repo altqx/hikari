@@ -124,11 +124,7 @@ impl HssBinding {
         };
         if matches!(source_block, Some(HssBlock::Karaoke(_)))
             && let Some(template) = blocks.iter().find_map(|b| match b {
-                HssBlock::Template(t)
-                    if t.all || t.styles.is_empty() || t.styles.iter().any(|s| s == style) =>
-                {
-                    Some(t)
-                }
+                HssBlock::Template(t) if t.selects(style) => Some(t),
                 _ => None,
             })
         {
@@ -140,11 +136,9 @@ impl HssBinding {
         blocks
             .iter()
             .find_map(|b| match b {
-                HssBlock::Graph(g) if g.style.as_ref().is_none_or(|s| s == style) => {
-                    Some(Generator::Graph {
-                        name: g.name.clone(),
-                    })
-                }
+                HssBlock::Graph(g) if g.selects(style) => Some(Generator::Graph {
+                    name: g.name.clone(),
+                }),
                 _ => None,
             })
             .unwrap_or(Generator::Unknown)

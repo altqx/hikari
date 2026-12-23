@@ -4297,6 +4297,7 @@ dependencies = [
  "hikari-document",
  "hikari-export",
  "hikari-hss",
+ "hikari-hss-generate",
  "hikari-hss-session",
  "hikari-subtitle",
  "sha2 0.11.3",
@@ -4314,6 +4315,7 @@ dependencies = [
  "hikari-node-effects",
  "hikari-seams",
  "hikari-subtitle",
+ "sha2 0.11.3",
 ]
 
 [[package]]
