@@ -1,6 +1,6 @@
 use gpui::{
-    App, Bounds, BoxShadow, Div, Hsla, PathBuilder, Pixels, Point, Rgba, Window, div, point,
-    prelude::*, px,
+    App, Bounds, BoxShadow, Div, Font, FontWeight, Hsla, PathBuilder, Pixels, Point, Rgba,
+    SharedString, TextRun, Window, div, font, point, prelude::*, px,
 };
 use hikari_theme::{Colour, ResolvedTheme, UiFont};
 
@@ -22,6 +22,24 @@ pub fn body_text(cx: &App) -> Pixels {
 /// Height of one line of control text, Qt's `QFontMetrics::height()`.
 pub fn label_height(_window: &Window, cx: &App) -> f32 {
     f32::from(UiFont::label_height(cx))
+}
+
+/// How wide `text` is on one line in the program font.
+pub fn text_width(text: &SharedString, weight: FontWeight, window: &Window, cx: &App) -> Pixels {
+    let ui = UiFont::current(cx);
+    // gpui refuses to shape a line with a line break in it.
+    let line = SharedString::from(text.replace('\n', " "));
+    let run = TextRun {
+        len: line.len(),
+        font: Font {
+            weight,
+            ..font(ui.family)
+        },
+        ..TextRun::default()
+    };
+    (window.text_system())
+        .shape_line(line, ui.size, &[run], None)
+        .width()
 }
 
 /// `(x, width)` of `count` equal cells across `total`, `spacing` apart, placed the way QtQuick
