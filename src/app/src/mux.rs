@@ -37,6 +37,10 @@ use hss::FromHss;
 use presets::{AllowedPreset, PresetList};
 use window::MuxWindow;
 
+pub(crate) use window::language_box;
+#[cfg(test)]
+pub(crate) use window::pick_language;
+
 const COMMAND: &str = "GLOBAL_MUX_TO_MKV";
 const DEFAULT_OUTPUT: &str = "mux/{video}.mkv";
 
