@@ -36,7 +36,7 @@ use crate::panel::{
     find_panel_placement, register_window_catalog, unregister_window_catalog,
 };
 use crate::panel_drag::{
-    DRAGGED_OPACITY, DragPress, PanelDrag, PanelDrop, drag_tracker, dropped_on_area,
+    DRAGGED_OPACITY, DragPress, PanelDrag, PanelDrop, drag_tracker, dropped_on_area, edge_highlight,
 };
 use crate::pointer::report_moved_focus;
 use crate::separator::border_layer;
@@ -705,7 +705,8 @@ impl Render for FloatingWindowView {
                             .min_h_0()
                             .w_full()
                             .child(self.area.clone())
-                            .children(border_layer(&self.area, &HashMap::new(), cx)),
+                            .children(border_layer(&self.area, &HashMap::new(), cx))
+                            .children(edge_highlight(&self.host, self.window_id, cx)),
                     ),
             )
             .children(self.overlay.clone())

@@ -8,7 +8,7 @@ use hikari_settings::WindowId;
 use hikari_shell::{
     CommandError, CommandRegistry, DialogButton, DialogButtonRole, DialogSpec, I18nHandle,
     KeymapHandle, LiteralMenuItem, MenuItem, TabId, ViewTabId, WorkspaceEntity, WorkspaceHandle,
-    command_dialog_host, is_shell_window_open, other_shell_windows,
+    command_dialog_host, command_window, other_shell_windows,
 };
 use serde_json::{Value, json};
 
@@ -19,6 +19,7 @@ const SHOW_IN_FOLDER_CMD: &str = "tabs.menu.show_in_folder";
 const COPY_PATH_CMD: &str = "tabs.menu.copy_path";
 const SWITCH_CMD: &str = "tabs.menu.switch";
 const MOVE_TO_WINDOW_CMD: &str = "tabs.menu.move_to_window";
+const MOVE_TO_NEW_WINDOW: &str = "GLOBAL_MOVE_TAB_TO_NEW_WINDOW";
 const CLOSE_CMD: &str = "tabs.menu.close";
 const CLOSE_ALL_CMD: &str = "tabs.menu.close_all";
 
@@ -303,7 +304,7 @@ pub fn tab_menu_items(
         MenuItem::Separator,
         MenuItem::Literal(Box::new(
             row(
-                "GLOBAL_MOVE_TAB_TO_NEW_WINDOW",
+                MOVE_TO_NEW_WINDOW,
                 "tabs-move-tab-to-new-window",
                 "tab-to-new-window",
             )
@@ -370,14 +371,16 @@ pub fn register_tab_menu_commands(cx: &mut App) {
         reg.register_handler(MOVE_TO_WINDOW_CMD, |args, _, cx| {
             let tab = tab_arg(args)?;
             let window = window_arg(args)?;
-            if is_shell_window_open(window, cx) {
-                let left = workspace(cx)?.update(cx, |ws, cx| {
-                    let from = ws.tab_window(tab)?;
-                    ws.move_tab(tab, window, usize::MAX, cx).then_some(from)
-                });
-                if let Some(left) = left {
-                    cx.defer(move |cx| crate::windows::close_emptied(left, cx));
-                }
+            crate::tab_moves::move_tab(tab, window, usize::MAX, cx);
+            Ok(Value::Null)
+        });
+        reg.register_handler(MOVE_TO_NEW_WINDOW, |args, window, cx| {
+            let chosen = tab_from(args).or_else(|| {
+                let shell = command_window(window.as_deref(), cx)?;
+                workspace(cx).ok()?.read(cx).current_tab(shell)
+            });
+            if let Some(tab) = chosen {
+                crate::tab_moves::move_to_new_window(tab, None, cx).detach();
             }
             Ok(Value::Null)
         });
@@ -486,7 +489,7 @@ mod tests {
             let workspace = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(workspace.clone()));
             register_tab_menu_commands(cx);
-            crate::projects::install(None, None, cx);
+            crate::projects::install(None, cx);
             workspace
         });
         let notices = Rc::new(RefCell::new(Vec::new()));

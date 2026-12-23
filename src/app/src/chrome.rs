@@ -420,6 +420,11 @@ impl WindowChrome {
                 DocumentTabBarEvent::CloseRequested(tab) => {
                     crate::tab_menu::close_tabs(vec![*tab], Wording::Tab, cx);
                 }
+                DocumentTabBarEvent::DroppedOutside { tab, position } => {
+                    if let Some(source) = shell_window_handle(shell, cx) {
+                        crate::tab_moves::drop_tab(*tab, source, *position, cx);
+                    }
+                }
                 DocumentTabBarEvent::MenuRequested {
                     tab,
                     first_visible,
@@ -602,6 +607,10 @@ impl WindowChrome {
                 }
             }
         }
+    }
+
+    pub(crate) fn tab_drop_index(&self, at: Point<Pixels>, cx: &App) -> Option<usize> {
+        self.tabs.read(cx).drop_index(at, cx)
     }
 
     fn open_move_tab_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1444,6 +1453,17 @@ mod tests {
             });
             let emptied = session.update_window(shown, |_, _, _| ());
             assert!(emptied.is_err(), "a window without tabs closes");
+
+            session
+                .update(|cx| crate::tab_moves::move_to_new_window(tab.into(), None, cx))
+                .await;
+            session.update(|cx| {
+                let ws = workspace.read(cx);
+                let opened = ws.window_of(tab).expect("open");
+                assert_eq!(ws.documents_in(opened).collect::<Vec<_>>(), [tab]);
+                assert_eq!(ws.documents_in(second).collect::<Vec<_>>(), [other]);
+                assert!(crate::windows::handle_of(opened, cx).is_some());
+            });
             Ok(())
         })
         .expect("the shell opens");

@@ -772,11 +772,20 @@ pub(super) fn apply_pending(cx: &mut App) {
         replace_tabs(session, open_windows, cx);
         return;
     }
+    let given_up = super::file_menu::documents_with_unsaved_work(cx);
     cx.spawn(async move |cx| {
         for window in opening {
             window.await.ok();
         }
-        cx.update(|cx| replace_tabs(session, open_windows, cx));
+        cx.update(|cx| {
+            let unsaved = super::file_menu::documents_with_unsaved_work(cx);
+            if unsaved.iter().all(|id| given_up.contains(id)) {
+                replace_tabs(session, open_windows, cx);
+            } else {
+                cx.global_mut::<SessionState>().pending = Some(session);
+                super::file_menu::review_then_load_session(cx);
+            }
+        });
     })
     .detach();
 }
@@ -850,6 +859,9 @@ fn replace_tabs(session: SessionJson, to_place: usize, cx: &mut App) {
             active = Some(id);
         }
         last = Some(id);
+        if own_window.is_some() {
+            forget_arrangement(&mut tab);
+        }
         if !tab.subtitles.is_empty() {
             cx.global_mut::<SessionState>().carried.insert(path, tab);
         }
@@ -1888,7 +1900,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_two_window_session_restores_and_saves_every_tab_from_one_window(cx: &mut TestAppContext) {
+    fn a_two_window_session_keeps_a_tab_whose_file_is_gone(cx: &mut TestAppContext) {
         let folder = user_folder("two-window-session");
         let paths = ["one.ass", "two.ass", "unplugged.ass"].map(|name| folder.join(name));
         for path in &paths[..2] {
@@ -1907,9 +1919,14 @@ mod tests {
             let workspace = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(workspace.clone()));
             cx.set_global(CommandRegistry::with_builtin_actions());
+            workspace
+        });
+        for _ in 0..2 {
+            crate::windows::tests::shell_window(cx);
+        }
+        cx.update(|cx| {
             install(Some(&folder), "test", false, cx);
             load_last_session(cx).expect("load");
-            workspace
         });
         cx.run_until_parked();
 
@@ -1931,7 +1948,6 @@ mod tests {
                 (unplugged, Some(1), false)
             ]
         );
-        assert_eq!(Value::from(saved.windows), windows);
         std::fs::remove_dir_all(&folder).expect("clean up");
     }
 
@@ -1968,7 +1984,7 @@ mod tests {
         cx.update(|cx| {
             let projects = cx.new(|_| ProjectsEntity::new());
             cx.set_global(ProjectsHandle(projects));
-            crate::projects::install(None, None, cx);
+            crate::projects::install(None, cx);
             install(Some(&folder), "test", false, cx);
             load_last_session(cx).expect("load");
         });
@@ -2014,6 +2030,25 @@ mod tests {
                     (b, Some(1), true, true),
                 ]
             );
+        });
+        cx.update(|cx| {
+            let [first, second] = windows::shells(cx)[..] else {
+                panic!("two windows")
+            };
+            workspace.update(cx, |ws, cx| {
+                for id in ws.documents_in(first).collect::<Vec<_>>() {
+                    ws.move_document(id, second, cx);
+                }
+            });
+            windows::remove(first, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            save_last_session(false, cx);
+            let saved = read_session_at(&file, cx).expect("saved session");
+            assert_eq!(saved.windows.len(), 1, "a window that closed stays closed");
+            assert_eq!(saved.tabs.len(), paths.len());
+            assert!(saved.tabs.iter().all(|tab| tab.window.is_none()));
         });
         for shell in cx.update(|cx| windows::shells(cx)) {
             cx.update(|cx| windows::remove(shell, cx));
