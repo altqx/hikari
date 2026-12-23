@@ -768,10 +768,8 @@ fn open_interpolate_lines(window: &mut Window, cx: &mut App) -> bool {
     let view = cx.new(|cx| InterpolateLinesWindow::new(shell, handle.clone(), cx));
     let enter = view.downgrade();
     let weak = view.downgrade();
-    let mut spec = DialogWindowSpec::new(
-        "interpolateLines",
-        translate(cx, "interpolate-interpolate-across-lines"),
-    );
+    let mut spec =
+        DialogWindowSpec::titled("interpolateLines", "interpolate-interpolate-across-lines");
     spec.modality = Modality::None;
     spec.resizable = false;
     spec.default_button = Some(view.read(cx).apply_focus.clone());

@@ -32,7 +32,6 @@ impl AboutDialog {
         on_report_issue: Arc<dyn Fn(&mut App)>,
         cx: &mut App,
     ) {
-        let title = tr(cx, "main-window-about-hikarisub");
         open_hosted("about", cx, move |_, cx| {
             let view = cx.new(|cx| Self {
                 default: cx.focus_handle().tab_stop(true),
@@ -41,7 +40,7 @@ impl AboutDialog {
                 on_report_issue,
             });
             let default = view.read(cx).default.clone();
-            let mut spec = DialogWindowSpec::new("about", title);
+            let mut spec = DialogWindowSpec::titled("about", "main-window-about-hikarisub");
             spec.default_button = Some(default);
             spec.on_enter = Some(Rc::new(|_, cx| accept("about", cx)));
             (view, spec)
@@ -271,7 +270,6 @@ pub(crate) struct CreditsDialog {
 
 impl CreditsDialog {
     pub(crate) fn open(cx: &mut App) {
-        let title = tr(cx, "main-window-credits-8487f941");
         open_hosted("credits", cx, move |_, cx| {
             let view = cx.new(|cx| Self {
                 default: cx.focus_handle().tab_stop(true),
@@ -280,7 +278,7 @@ impl CreditsDialog {
                 current: 0,
             });
             let default = view.read(cx).default.clone();
-            let mut spec = DialogWindowSpec::new("credits", title);
+            let mut spec = DialogWindowSpec::titled("credits", "main-window-credits-8487f941");
             spec.default_button = Some(default);
             spec.on_enter = Some(Rc::new(|_, cx| accept("credits", cx)));
             (view, spec)

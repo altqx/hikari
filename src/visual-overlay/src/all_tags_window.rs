@@ -91,7 +91,7 @@ pub fn open_all_tags_editor(window: &mut Window, cx: &mut App) -> bool {
     let enter_view = view.downgrade();
     let enter_handle = handle.clone();
     let reject_view = view.downgrade();
-    let mut spec = DialogWindowSpec::new("allTagsEdition", AllTagsEditorState::title(cx));
+    let mut spec = DialogWindowSpec::titled("allTagsEdition", "visual-tools-edit-tags-57277e64");
     spec.modality = Modality::None;
     spec.resizable = true;
     spec.smallest_width = Some(px(918.0));

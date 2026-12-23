@@ -1103,7 +1103,7 @@ pub fn open_font_collector(cx: &mut App) {
         return;
     }
     controller.update(cx, |c, cx| c.open(cx));
-    let mut spec = DialogWindowSpec::new(FONT_COLLECTOR_DIALOG_ID, tr(cx, "fonts-collect-fonts"));
+    let mut spec = DialogWindowSpec::titled(FONT_COLLECTOR_DIALOG_ID, "fonts-collect-fonts");
     spec.resizable = true;
     let closed = controller.clone();
     spec.on_reject = Some(Rc::new(move |_, cx| {
