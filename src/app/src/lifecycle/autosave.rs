@@ -1236,11 +1236,11 @@ impl AutosavesWindow {
                             .child(path),
                     ),
             )
-            .child(
-                div()
-                    .w(px(110.0))
-                    .child(when_text(row.when_ms, self.now, cx)),
-            )
+            .child(div().w(px(110.0)).whitespace_nowrap().child(when_text(
+                row.when_ms,
+                self.now,
+                cx,
+            )))
             .child(version)
             .child(open_button)
             .child(delete_button)
