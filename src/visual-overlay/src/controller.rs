@@ -1512,7 +1512,8 @@ pub fn dispatch_visual_key_press(
         return VisualKeyOutcome::Ignored;
     }
 
-    if let Some(vkey) = gpui_keystroke_to_visual_key(ks, false)
+    if !ctx.in_text_field
+        && let Some(vkey) = gpui_keystroke_to_visual_key(ks, false)
         && let Some(shell) = command_window(window.as_deref(), cx)
         && let Some(tools) = tools_in(shell, cx)
     {

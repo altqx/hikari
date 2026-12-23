@@ -1,13 +1,13 @@
 use std::collections::BTreeSet;
 
 use gpui::{
-    App, AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point,
-    px, size,
+    App, AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext,
+    Window, point, px, size,
 };
 use hikari_ass::load_ass;
 use hikari_document::{Command, DocumentId, Selection, SubtitleDocument};
 use hikari_editor::{EditorPanel, register_editor_commands};
-use hikari_panel_video::{AspectChoice, VideoPanelView};
+use hikari_panel_video::{AspectChoice, VideoPanelView, register_video_panel};
 use hikari_seams::{Point2D, ServiceRegistry};
 use hikari_settings::{Defaults, WindowId};
 use hikari_shell::{
@@ -15,7 +15,7 @@ use hikari_shell::{
     I18nHandle, InlineOverlayHandle, InlineOverlayHost, LineSpan, LineText, MediaSessionEntity,
     MediaSessionHandle, ServiceRegistryGlobal, SettingsEntity, SettingsHandle, SharedSessionEntity,
     SharedSessionHandle, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
-    note_window_panel, register_shell_window, select_in_line,
+    key_dispatch_context, note_window_panel, register_shell_window, select_in_line,
 };
 use hikari_visual_overlay::{activate_family, register as register_visual, visual_tools};
 use hikari_visual_tools::{Family, ValueEdit};
@@ -282,4 +282,50 @@ fn all_tags_writes_at_the_line_editors_caret(cx: &mut TestAppContext) {
         });
         assert_eq!(text, format!("{{\\pos(960,540)}}Si{{\\blur{value}}}gn"));
     }
+}
+
+#[gpui::test]
+fn letters_typed_in_a_full_screen_field_stay_out_of_the_video_shortcuts(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        install_app(cx);
+        register_video_panel(cx);
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        cx.set_global(SettingsHandle(settings));
+        open_sign(sign(1920, 1080), cx);
+    });
+    let (panel, mut docked) = open_video_window(cx);
+    docked.update(|_, cx| activate_family(WindowId(0), Family::Hydra, cx));
+    panel.update(&mut docked, |panel, cx| {
+        assert!(panel.toggle_typesetting_fullscreen(None, cx));
+    });
+    docked.run_until_parked();
+    let tools = docked.update(|_, cx| visual_tools(WindowId(0), cx));
+    tools.update(&mut docked, |tools, cx| {
+        assert!(tools.set_option("edit", 1, cx));
+    });
+    let window = panel.read_with(&docked, |panel, _| panel.fullscreen_window());
+    let vcx = &mut VisualTestContext::from_window(window.expect("full screen"), cx);
+    vcx.run_until_parked();
+
+    vcx.update(|window, cx| {
+        let typing = |window: &Window, cx: &App| {
+            key_dispatch_context(&window.context_stack(), cx).in_text_field
+        };
+        for _ in 0..40 {
+            if typing(window, cx) {
+                break;
+            }
+            window.focus_next(cx);
+        }
+        assert!(typing(window, cx), "no text field in the All tags column");
+    });
+    vcx.simulate_keystrokes("ctrl-a");
+    vcx.simulate_input("fs .");
+    vcx.simulate_keystrokes("ctrl-a ctrl-c");
+    let typed = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(typed.as_deref(), Some("fs ."));
+    assert!(panel.read_with(vcx, |panel, _| panel.is_typesetting_fullscreen()));
+    let family = tools.read_with(vcx, |tools, _| tools.active_family());
+    assert_eq!(family, Family::Hydra);
 }
