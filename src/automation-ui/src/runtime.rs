@@ -42,6 +42,7 @@ use crate::script_dialog::{
     open_script_dialog,
 };
 
+mod approved_script;
 mod editor;
 mod listed;
 mod packages;
@@ -49,6 +50,8 @@ mod requested;
 mod runs;
 mod services;
 
+use approved_script::ApprovedRun;
+pub use approved_script::{ApprovedScript, ApprovedScriptEnd, ScriptNotStarted};
 pub use editor::edit_script;
 pub(crate) use editor::{edit_in_set_editor, show_unapproved};
 use listed::Listed;
@@ -246,6 +249,7 @@ pub struct AutomationRuntime {
     scripts: Vec<ScriptStatus>,
     listed: Listed,
     run: Option<ActiveRun>,
+    approved: Option<ApprovedRun>,
     task: Option<ActiveTask>,
     packages: ScriptPackages,
     asks: Asks,
@@ -324,6 +328,7 @@ impl AutomationRuntime {
             scripts: Vec::new(),
             listed,
             run: None,
+            approved: None,
             task: None,
             packages: ScriptPackages::default(),
             asks,
@@ -839,6 +844,7 @@ impl AutomationRuntime {
         self.scripts = self.manager.scripts();
         self.drop_builtin_clashes(cx);
         self.continue_run_last(cx);
+        self.continue_approved_script(cx);
         self.start_next_package(cx);
         self.refresh(cx);
     }

@@ -5,6 +5,7 @@
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
 mod agent_host;
+mod agent_scripts;
 mod ai_agents;
 mod ai_channel;
 mod ai_ports;
@@ -505,15 +506,15 @@ fn install_ai_runtime(
     ));
     let mcp_servers = Arc::new(AiMcpServers::new(Arc::clone(&settings), features.clone()));
     let review = Arc::new(ReviewController::new());
-    let (agent_host, agent_openings) =
-        agent_host::AppAgentWorkspaceHost::new(api_host, Arc::clone(&review));
+    let (agent_host, agent_requests) =
+        agent_host::AppAgentWorkspaceHost::new(api_host, Arc::clone(&review), user_folder);
     let agent_controller = AgentController::new(
         features.clone(),
         Arc::clone(&settings),
         agent_host.clone(),
         user_folder.map(Path::to_path_buf),
     );
-    agent_host::bind_agent_host(agent_host, agent_controller.clone(), agent_openings, cx);
+    agent_host::bind_agent_host(agent_host, agent_controller.clone(), agent_requests, cx);
     api_host::watch_proposals(agent_controller.clone(), cx);
     let ai_review = ai_review::install_ai_review(
         features.clone(),
@@ -1385,7 +1386,6 @@ impl Render for ShellWindow {
         .child(self.quick_input.clone())
         .child(self.context_menu.clone())
         .children(hikari_ai_ui::InlineAiLayer::global(cx))
-        .children(lifecycle::ai_files_question(cx))
         .child(self.announcements.read(cx).render_regions())
         .children(chrome::window_edges(window, cx))
     }
