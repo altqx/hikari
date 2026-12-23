@@ -323,6 +323,10 @@ impl ColumnScroll {
 
     /// The page and section at the top of the view, when it was scrolled since the last call.
     fn scrolled_to(&mut self) -> Option<(String, Option<String>)> {
+        let only_measured = self.handle.bounds().size.height == px(0.0);
+        if only_measured {
+            return None;
+        }
         let offset = self.handle.offset().y;
         if let Some(top) = self.moved_to.take() {
             self.followed = -top.min(self.handle.max_offset().y).max(px(0.0));
@@ -950,7 +954,7 @@ pub(crate) mod tests {
             let tops = &self.0.read(cx).section_tops;
             tops.borrow_mut()
                 .extend([("ai.models".into(), px(0.0)), ("ai.mcp".into(), px(900.0))]);
-            div().h(px(1800.0))
+            div().min_h(px(1800.0))
         }
     }
 
