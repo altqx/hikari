@@ -2853,17 +2853,16 @@ impl ContextMenuHost {
     }
 
     pub fn open(&mut self, spec: ContextMenuSpec, cx: &mut Context<Self>) {
+        let width = px(220.0);
         let height = px(spec.items.len().max(1) as f32 * MENU_ROW_HEIGHT + 4.0);
         let approx = Bounds {
             origin: match spec.anchor {
                 MenuAnchor::Point(at) => at,
-                MenuAnchor::Below(bounds) | MenuAnchor::BelowRight(bounds) => bounds.bottom_left(),
+                MenuAnchor::Below(bounds) => bounds.bottom_left(),
+                MenuAnchor::BelowRight(bounds) => bounds.bottom_right() - point(width, px(0.0)),
                 MenuAnchor::Above { at, .. } => at - point(px(0.0), height),
             },
-            size: Size {
-                width: px(220.0),
-                height,
-            },
+            size: Size { width, height },
         };
         self.nav = MenuNav::opened();
         if spec.first_row_highlighted {
