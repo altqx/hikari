@@ -272,9 +272,14 @@ pub(crate) fn tell_not_saved(
             let list = problem_list(problems, document, cx);
             with_list(tr(cx, "hss-not-saved"), &list, cx)
         }
-        NotSaved::Refused(
-            refusal @ (HssSaveRefusal::Unreadable(_) | HssSaveRefusal::IdGeneration(_)),
-        ) => (tr(cx, "hss-not-saved"), format!("{refusal:?}")),
+        NotSaved::Refused(HssSaveRefusal::Unreadable(diagnostics)) => {
+            eprintln!("saving {}: {diagnostics:?}", target.display());
+            (tr(cx, "hss-not-saved-unreadable"), String::new())
+        }
+        NotSaved::Refused(HssSaveRefusal::IdGeneration(error)) => {
+            eprintln!("saving {}: {error}", target.display());
+            (tr(cx, "hss-not-saved-no-ids"), String::new())
+        }
     };
     notify(id, target, LogSeverity::Error, text.clone(), details, cx);
     text

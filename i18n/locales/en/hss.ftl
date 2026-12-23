@@ -6,6 +6,10 @@ hss-not-saved-other-format = Not saved: a .hss document saves only as .hss. Use 
 
 hss-not-saved-file = Not saved: { $file } couldn’t be written. The .hss file on disk is unchanged.
 
+hss-not-saved-unreadable = Not saved: HikariSub couldn’t read the new .hss text back. The file on disk is unchanged.
+
+hss-not-saved-no-ids = Not saved: the system gave no random numbers for the ids of the new lines. The file on disk is unchanged.
+
 hss-path-not-in-file = These paths can’t be written in a .hss file, so other people won’t get them:
 
 hss-files-out-of-reach = From its new folder, the .hss file can’t reach these files, so what they hold will be missing when it’s opened again:
