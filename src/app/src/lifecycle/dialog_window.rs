@@ -14,12 +14,10 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, LocaleChanged,
-    LocaleDirectionExt as _, active_theme, is_user_guide_key, open_dialog_window,
+    LocaleDirectionExt as _, active_theme, dialog_text_size, is_user_guide_key, open_dialog_window,
     program_direction,
 };
 use hikari_theme::{Colour, IconBridge, UiFont};
-
-pub(crate) const BODY_TEXT_PX: f32 = controls::BODY_TEXT;
 
 struct HostedDialog {
     handle: DialogWindowHandle,
@@ -475,7 +473,7 @@ pub(crate) fn footer(buttons: Vec<(FooterRole, AnyElement)>) -> Vec<AnyElement> 
 
 pub(crate) fn section_label(text: SharedString, cx: &App) -> Div {
     div()
-        .text_size(px(BODY_TEXT_PX * 11.0 / 13.0))
+        .text_size(dialog_text_size(11.0, cx))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette(cx).muted)
         .child(text)
