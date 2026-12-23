@@ -27,7 +27,7 @@ pub enum MuxError {
     NoOutput,
     OutputReplacesInput,
     OutputExists {
-        file: PathBuf,
+        files: Vec<PathBuf>,
     },
     /// A job of the queue writes the same output.
     OutputInQueue {
@@ -101,6 +101,8 @@ pub enum MuxError {
     MissingArgument {
         after: String,
     },
+    /// mkvmerge can't stretch files that are appended.
+    StretchWithAppended,
     Cancelled,
 }
 

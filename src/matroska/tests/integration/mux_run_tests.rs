@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::{
-    ChapterSourceChoice, MkvToolNixTools, MkvToolNixVersion, MuxError, MuxMismatch, MuxPlan,
-    MuxTrackPlan, TrackFlags, TrackType,
+    ChapterSourceChoice, MayReplace, MkvToolNixTools, MkvToolNixVersion, MuxError, MuxMismatch,
+    MuxPlan, MuxTrackPlan, TrackFlags, TrackType,
 };
 
 const FAKE_MKVMERGE: &str = r##"#!/bin/sh
@@ -23,7 +23,10 @@ echo "#GUI#warning small gap"
 echo "#GUI#progress 100%"
 exit 1
 "##;
-const FAKE_MKVEXTRACT: &str = "#!/bin/sh\nexec cat \"$(dirname \"$0\")/$2.xml\"\n";
+const FAKE_MKVEXTRACT: &str = r##"#!/bin/sh
+if [ -f "$1.$2.xml" ]; then exec cat "$1.$2.xml"; fi
+exec cat "$(dirname "$0")/$2.xml"
+"##;
 
 const IDENTIFY: &str = r#"{
   "container": { "type": "Matroska", "supported": true, "properties": { "title": "Episode 1" } },
@@ -94,7 +97,14 @@ impl Bench {
     }
 
     fn run(&self) -> Result<MuxRunOutcome, MuxError> {
-        run_mkvmerge(&self.tools, &self.plan, true, None, |_| {}, nothing_more)
+        run_mkvmerge(
+            &self.tools,
+            &self.plan,
+            &MayReplace::anything(),
+            None,
+            |_| {},
+            nothing_more,
+        )
     }
 
     fn read(&self, name: &str) -> Option<String> {
@@ -206,7 +216,7 @@ fn the_old_output_stays_until_the_new_one_passed_the_check() {
     let outcome = run_mkvmerge(
         &bench.tools,
         &bench.plan,
-        true,
+        &MayReplace::anything(),
         None,
         |_| {},
         |partial| {
@@ -219,7 +229,14 @@ fn the_old_output_stays_until_the_new_one_passed_the_check() {
     assert_eq!(outcome.mismatches, [other_fonts]);
     assert_eq!(bench.read("out.mkv").unwrap(), "OLD");
 
-    let refused = run_mkvmerge(&bench.tools, &bench.plan, false, None, |_| {}, nothing_more);
+    let refused = run_mkvmerge(
+        &bench.tools,
+        &bench.plan,
+        &MayReplace::default(),
+        None,
+        |_| {},
+        nothing_more,
+    );
     assert!(matches!(refused, Err(MuxError::OutputExists { .. })));
 
     let outcome = bench.run().unwrap();
@@ -243,11 +260,18 @@ fn an_output_is_written_by_one_mux_at_a_time_and_never_a_subtitle_file() {
     let first = run_mkvmerge(
         &bench.tools,
         &bench.plan,
-        true,
+        &MayReplace::anything(),
         None,
         |_| {
             second.get_or_insert_with(|| {
-                run_mkvmerge(&bench.tools, &again, true, None, |_| {}, nothing_more)
+                run_mkvmerge(
+                    &bench.tools,
+                    &again,
+                    &MayReplace::anything(),
+                    None,
+                    |_| {},
+                    nothing_more,
+                )
             });
         },
         nothing_more,
@@ -273,6 +297,89 @@ fn an_output_is_written_by_one_mux_at_a_time_and_never_a_subtitle_file() {
         Err(MuxError::OutputIsSubtitles { .. })
     ));
     assert_eq!(bench.read("ep04.HSS").unwrap(), "mine");
+}
+
+#[test]
+fn a_split_mux_replaces_only_the_parts_it_may_and_all_of_them_or_none() {
+    let mut bench = Bench::new();
+    let two_parts = r#"
+touch "$here/started"
+mv "$out" "${out%.mkv}-001.mkv"
+printf NEW2 > "${out%.mkv}-002.mkv"
+"#;
+    fs::write(bench.dir.join("during.sh"), two_parts).unwrap();
+    bench.plan.output_path = bench.dir.join("ep.mkv");
+    bench.plan.split = Some("frames:20".to_owned());
+    let part = |name: &str| bench.dir.join(name);
+    let mux = |replaces: &MayReplace, cancel: &AtomicBool, stops: bool| {
+        let last_check = |_: &Path| {
+            cancel.store(stops, Ordering::SeqCst);
+            Ok(Vec::new())
+        };
+        let (tools, plan) = (&bench.tools, &bench.plan);
+        run_mkvmerge(tools, plan, replaces, Some(cancel), |_| {}, last_check)
+    };
+    let never = AtomicBool::new(false);
+    let folder = || {
+        let names = fs::read_dir(&bench.dir).unwrap().flatten();
+        let names = names.map(|entry| entry.file_name().into_string().unwrap());
+        let parts = names.filter(|name| name.starts_with("ep") && !name.ends_with(".xml"));
+        let mut parts: Vec<_> = parts
+            .map(|name| (name.clone(), bench.read(&name).unwrap_or_default()))
+            .collect();
+        parts.sort();
+        parts
+    };
+    let holds = |parts: &[(&str, &str)]| {
+        let parts = parts
+            .iter()
+            .map(|(n, text)| (n.to_string(), text.to_string()));
+        assert_eq!(folder(), parts.collect::<Vec<_>>());
+    };
+    let agreed = |names: &[&str]| MayReplace {
+        files: names.iter().map(|name| part(name)).collect(),
+        ..MayReplace::default()
+    };
+
+    fs::write(part("ep-002.mkv"), "other").unwrap();
+    fs::write(part("ep-003.mkv"), "older").unwrap();
+    fs::write(part("ep-002.mkv.tags.xml"), "<Tags></Tags>").unwrap();
+    let refusals = [
+        (MayReplace::default(), vec!["ep-002.mkv", "ep-003.mkv"]),
+        (agreed(&["ep-001.mkv", "ep-003.mkv"]), vec!["ep-002.mkv"]),
+        (MayReplace::only_muxed(), vec!["ep-002.mkv"]),
+    ];
+    for (replaces, others) in refusals {
+        let files = others.into_iter().map(part).collect();
+        let refused = mux(&replaces, &never, false).unwrap_err();
+        assert_eq!(refused, MuxError::OutputExists { files });
+    }
+    assert!(!part("started").exists());
+
+    fs::write(part("ep-001.mkv"), "old").unwrap();
+    fs::write(part("ep.partial-003.mkv"), "left behind").unwrap();
+    let all = agreed(&["ep-001.mkv", "ep-002.mkv", "ep-003.mkv"]);
+    let before = [
+        ("ep-001.mkv", "old"),
+        ("ep-002.mkv", "other"),
+        ("ep-003.mkv", "older"),
+    ];
+    let stopped = mux(&all, &AtomicBool::new(false), true);
+    assert_eq!(stopped.unwrap_err(), MuxError::Cancelled);
+    holds(&before);
+
+    fs::remove_file(part("ep-002.mkv")).unwrap();
+    symlink("no folder/ep-002.mkv", part("ep-002.mkv")).unwrap();
+    let not_moved = mux(&all, &never, false);
+    assert!(matches!(not_moved, Err(MuxError::NotWritable { .. })));
+    holds(&[before[0], ("ep-002.mkv", ""), before[2]]);
+
+    fs::remove_file(part("ep-002.mkv")).unwrap();
+    fs::write(part("ep-002.mkv"), "other").unwrap();
+    let outcome = mux(&all, &never, false).unwrap();
+    assert_eq!(outcome.outputs, [part("ep-001.mkv"), part("ep-002.mkv")]);
+    assert_eq!(outcome.other_parts, [part("ep-003.mkv")]);
+    holds(&[("ep-001.mkv", "NEW"), ("ep-002.mkv", "NEW2"), before[2]]);
 }
 
 #[test]
@@ -311,7 +418,14 @@ fn options_that_send_messages_to_a_file_are_refused_wherever_they_are() {
     let mut as_a_value = bench.plan.clone();
     as_a_value.title = Some("-r".to_owned());
     for plan in [for_all, for_a_track, as_a_value] {
-        let refused = run_mkvmerge(&bench.tools, &plan, true, None, |_| {}, nothing_more);
+        let refused = run_mkvmerge(
+            &bench.tools,
+            &plan,
+            &MayReplace::anything(),
+            None,
+            |_| {},
+            nothing_more,
+        );
         assert_eq!(refused.unwrap_err(), MuxError::MessagesRedirected);
     }
     assert_eq!(bench.read("source.mkv").unwrap(), "SOURCE");
@@ -352,7 +466,7 @@ done
     let outcome = run_mkvmerge(
         &bench.tools,
         &bench.plan,
-        true,
+        &MayReplace::anything(),
         None,
         |message| {
             if *message == GuiMessage::Progress(50) {
@@ -371,7 +485,7 @@ done
     let result = run_mkvmerge(
         &bench.tools,
         &bench.plan,
-        true,
+        &MayReplace::anything(),
         Some(&cancel),
         |message| {
             if *message == GuiMessage::Progress(60) {

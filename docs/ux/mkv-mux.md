@@ -43,7 +43,7 @@ MKVToolNix's Multiplexer model, with every option (Q921, Q947):
   - under each root, its tracks, its chapters, its tags and its attachments;
   - each row has a tick (keep), the type glyph, the name and the language;
   - rows drag to reorder, and the order is the output's track order;
-  - the header has **Add files…**, **Append files…** and ⋯. An appended file goes on where the source video ends, and shows under its tracks. Each kept track goes on with the one of the same number in the appended file, and mkvmerge says when the two don't fit. The appended file's chapters follow when the video's are used; its attachments aren't taken, and the font check covers its subtitles.
+  - the header has **Add files…**, **Append files…** and ⋯. An appended file goes on where the source video ends, and shows under its tracks. Each kept track goes on with the one of the same number in the appended file, and mkvmerge says when the two don't fit. A track's delay goes for the appended files too. mkvmerge can't stretch a track of a video with appended files, so HikariSub refuses that. The appended file's chapters follow when the video's are used; its attachments aren't taken, and the font check covers its subtitles.
 - **The property panel**, on the right, edits the selected row in groups:
   - General: name, language ([BCP 47](#languages)), the eight flags (Default, Enabled, Forced, Hearing impaired, Visual impaired, Text descriptions, Original, Commentary), tags, compression;
   - Timing: delay and stretch, default duration or FPS, timestamp file;
@@ -52,7 +52,7 @@ MKVToolNix's Multiplexer model, with every option (Q921, Q947):
   - Subtitles: character set;
   - Miscellaneous: cues and **Additional options** for this track.
 - **Tabs** under the tree and panel: **Output**, **Attachments** and **Chapters**.
-  - **Output:** destination, title, global tags file, segment info and segment UID, splitting (size, duration, timestamps, parts, frames, chapters), linking (previous and next UID), WebM mode, stop after the video ends, and **Additional mkvmerge options**, which the recipe keeps (Q947). mkvmerge numbers the parts of a split output (`ep04-001.mkv`), the checks before and after the mux look at every part, and a template doesn't keep the split.
+  - **Output:** destination, title, global tags file, segment info and segment UID, splitting (size, duration, timestamps, parts, frames, chapters), linking (previous and next UID), WebM mode, stop after the video ends, and **Additional mkvmerge options**, which the recipe keeps (Q947). mkvmerge numbers the parts of a split output (`ep04-001.mkv`), the checks before and after the mux look at every part, and a template doesn't keep the split. An empty choice (`split:`, `append:`) turns off what the series file sets. mkvmerge puts a subtitle line that crosses a cut only in the part where it starts; with `parts:`, a line that starts in a gap is in none.
   - **Attachments:** "From the inputs" and "Added", each row with a tick, name, MIME type, description and size. **Add attachment…** takes any file but a `.hss`, which it refuses: "A .hss can't go in the MKV. Add it as subtitles to mux its compiled ASS." Fonts the [font check](#fonts) adds show the `tag-font` glyph and "for subtitles".
   - **Chapters:** the [chapter editor](#the-chapter-editor).
 - **Edit this file in place** is in the ⋯ menu ([Edit in place](#edit-in-place)).
@@ -181,7 +181,7 @@ Q925, Q928, Q938:
 - **Header:** **Mux all** and **Mux changed**, the Mux all episodes and Mux changed episodes commands (Q928), then ⋯ with **Clear finished**, which removes every job that ended. A line under it says what the last run queued: "Mux changed episodes: 3 queued · 9 up to date, skipped".
   - **Mux all episodes** queues every `.hss` in the Project that has a recipe, its own or included. It skips outputs that are up to date.
   - **Mux changed episodes** queues only the ones whose inputs changed since their output was made. An episode without an output isn't queued.
-  - Both read the saved files. A file in the output's place that HikariSub didn't mux is never replaced. An episode without a video, whose picked tracks or series file are gone, whose effects don't run here, or that makes the same file as another episode, isn't queued; the Log says why. It also names the open episodes with unsaved edits, which weren't muxed. When the Project's file or its preset can't be read, nothing is queued.
+  - Both read the saved files. A file in the output's place, or in the place of any part of a split one, that HikariSub didn't mux is never replaced. An episode without a video, whose picked tracks or series file are gone, whose effects don't run here, or that makes the same file as another episode, isn't queued; the Log says why. It also names the open episodes with unsaved edits, which weren't muxed. When the Project's file or its preset can't be read, nothing is queued.
   - A queue that another running HikariSub holds is only shown. This one takes it over when that one quits.
   - **Up to date** means the output exists and holds the same input hash. That hash is the SHA-256 of the resolved recipe and the content of every input: video, subtitles, fonts, chapter files. HikariSub writes it into the output's global tags as `HIKARISUB_MUX_INPUT`. Video hashes are cached in the user cache folder by path, size and modified time.
 
@@ -198,6 +198,7 @@ Q939:
 - **The source is never overwritten.** A plan whose output is one of its inputs is refused: "The output would replace an input."
 - **A temporary file first.** mkvmerge writes `<name>.partial.mkv` in the output folder. It is renamed to the output only after the check passes.
 - **An existing output** asks first: "ep04.mkv already exists." with **Replace** and **Cancel**. The CLI refuses without `--force`.
+- **A split output** asks before the mux about every file in the folder that has the name of a part (`ep04-001.mkv`, `ep04-002.mkv`, …), and names them all. The new parts are put in place together: after a stop or a failure the old files are all there, and no unfinished part is left. Files with a higher number than the last new part stay, and the end names them: "Not from this mux: ep04-003.mkv".
 
 ### The check after the mux
 

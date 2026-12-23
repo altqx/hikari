@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::mux::error::{not_writable, unreadable};
 use crate::mux::presets::stays_inside;
-use crate::mux::{MuxError, MuxPlan, output_place};
+use crate::mux::{MayReplace, MuxError, MuxPlan, OutputPlaces};
 
 const MOST_QUEUE_BYTES: u64 = 16 << 20;
 /// The log of a job has every note.
@@ -35,14 +35,10 @@ pub struct MuxJob {
     pub id: u64,
     pub label: String,
     pub plan: MuxPlan,
-    /// Whether the user agreed to replace a file that is in the output's place.
-    pub may_replace: bool,
-    /// Whether `may_replace` is only for a file that HikariSub muxed.
     #[serde(default)]
-    pub replaces_only_muxed: bool,
-    /// Where the output goes, whatever its path looks like.
+    pub replaces: MayReplace,
     #[serde(default)]
-    pub place: PathBuf,
+    pub places: OutputPlaces,
     #[serde(default)]
     pub confined: Option<Confined>,
     pub state: MuxJobState,
@@ -90,10 +86,7 @@ impl Confined {
 pub struct NewMuxJob {
     pub label: String,
     pub plan: MuxPlan,
-    pub may_replace: bool,
-    pub replaces_only_muxed: bool,
-    /// See [`output_place`].
-    pub place: PathBuf,
+    pub replaces: MayReplace,
     pub confined: Option<Confined>,
 }
 
@@ -137,10 +130,9 @@ impl MuxQueue {
         self.jobs.push(MuxJob {
             id,
             label: job.label,
+            places: OutputPlaces::of(&job.plan),
             plan: job.plan,
-            may_replace: job.may_replace,
-            replaces_only_muxed: job.replaces_only_muxed,
-            place: job.place,
+            replaces: job.replaces,
             confined: job.confined,
             state: MuxJobState::Pending,
             progress: None,
@@ -161,11 +153,11 @@ impl MuxQueue {
         self.jobs.iter().filter(|job| job.state.is_active()).count()
     }
 
-    pub fn will_write(&self, output: &Path) -> bool {
-        let place = output_place(output);
-        self.jobs
-            .iter()
-            .any(|job| job.state.is_active() && job.place == place)
+    /// Whether a job that hasn't ended writes a file that `plan` writes too.
+    pub fn will_write(&self, plan: &MuxPlan) -> bool {
+        let places = OutputPlaces::of(plan);
+        let mut jobs = self.jobs.iter().filter(|job| job.state.is_active());
+        jobs.any(|job| job.places.meet(&places))
     }
 
     /// The next job to start while `at_once` may run, passing over one whose output is being written.
@@ -178,7 +170,7 @@ impl MuxQueue {
         if running().count() >= at_once {
             return None;
         }
-        let is_free = |job: &&MuxJob| running().all(|other| other.place != job.place);
+        let is_free = |job: &&MuxJob| running().all(|other| !other.places.meet(&job.places));
         self.jobs
             .iter()
             .filter(|job| job.state == MuxJobState::Pending)
@@ -252,8 +244,8 @@ impl MuxQueue {
             .filter_map(|job| serde_json::from_value(job).ok())
             .collect();
         for job in &mut jobs {
-            if job.place.as_os_str().is_empty() {
-                job.place = output_place(&job.plan.first_output());
+            if job.places.is_unknown() {
+                job.places = OutputPlaces::of(&job.plan);
             }
         }
         let used = jobs.iter().map(|job| job.id).max().unwrap_or_default();
@@ -325,7 +317,6 @@ mod tests {
             let id = queue.new_id();
             let job = NewMuxJob {
                 label: output.to_owned(),
-                place: output_place(Path::new(output)),
                 plan: plan(output),
                 ..NewMuxJob::default()
             };
@@ -336,7 +327,20 @@ mod tests {
             queue.job_mut(id)?.state = MuxJobState::Running;
             Some(id)
         };
-        assert!(queue.will_write(Path::new("./new/../a.mkv")));
+        assert!(queue.will_write(&plan("./new/../a.mkv")));
+        assert!(!queue.will_write(&plan("ep-002.mkv")));
+        let split = MuxPlan {
+            split: Some("size:1G".to_owned()),
+            ..plan("ep.mkv")
+        };
+        let job = NewMuxJob {
+            plan: split.clone(),
+            ..NewMuxJob::default()
+        };
+        let mut with_parts = MuxQueue::default();
+        with_parts.add(1, job);
+        assert!(with_parts.will_write(&plan("ep-002.mkv")) && with_parts.will_write(&split));
+        assert!(!with_parts.will_write(&plan("ep.mkv")));
         assert_eq!(start(&mut queue, 1), Some(1));
         assert_eq!(start(&mut queue, 1), None);
         assert_eq!(start(&mut queue, 3), Some(3));

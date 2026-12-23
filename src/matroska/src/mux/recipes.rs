@@ -307,6 +307,7 @@ pub fn build_mkvmerge_options(
                     return Err(MuxError::OutputReplacesInput);
                 }
                 push_tracks(&mut options, plan, file);
+                push_delays(&mut options, plan, file)?;
                 push_chapters(&mut options, plan, file);
                 options.push_alone("--no-attachments");
                 options.push_alone("+");
@@ -337,18 +338,27 @@ pub fn build_mkvmerge_options(
         .tracks
         .iter()
         .filter(|track| track.keep)
-        .filter_map(|track| {
+        .map(|track| {
             let before = files.iter().take_while(|file| track.source_file != **file);
             let places = before.map(|file| match Some(*file) == video {
                 true => 1 + plan.appended.len(),
                 false => 1,
             });
             let place: usize = places.sum();
-            Some(format!("{place}:{}", track.source_track_id))
+            format!("{place}:{}", track.source_track_id)
         })
         .collect();
     if !order.is_empty() {
         options.push("--track-order", order.join(","));
+    }
+    let mut of_tracks = plan
+        .tracks
+        .iter()
+        .flat_map(|track| &track.additional_options);
+    if let Some(split) = of_tracks.find(|option| *option == "--split") {
+        return Err(MuxError::BadArgument {
+            argument: split.clone(),
+        });
     }
     options.0.extend(plan.additional_options.iter().cloned());
     refuse_redirected_messages(&options.0)?;
@@ -384,6 +394,21 @@ fn push_tracks(options: &mut Options, plan: &MuxPlan, file: &Path) {
             .map(|t| t.source_track_id);
         options.push_ids(some, none, kept);
     }
+}
+
+/// mkvmerge starts an appended file where the one before it ended, without that one's delay. It
+/// would stretch the place where the file starts too, so a stretch can't go on.
+fn push_delays(options: &mut Options, plan: &MuxPlan, file: &Path) -> Result<(), MuxError> {
+    let kept = plan.tracks.iter().filter(|track| track.keep);
+    for track in kept.filter(|track| track.source_file == file) {
+        if track.stretch_by.is_some() {
+            return Err(MuxError::StretchWithAppended);
+        }
+        if let Some(delay) = track.delay_ms.filter(|delay| *delay != 0) {
+            options.push("--sync", format!("{}:{delay}", track.source_track_id));
+        }
+    }
+    Ok(())
 }
 
 fn push_chapters(options: &mut Options, plan: &MuxPlan, file: &Path) {

@@ -21,7 +21,7 @@ pub use check::verify_muxed_output;
 pub use error::{MuxError, MuxMismatch, TrackFlag, TrackMismatch};
 pub use find::{find_mkvtoolnix, mkvmerge_version};
 pub use input_hash::{VideoHashCache, compute_mux_input_hash, read_input_hashes};
-pub use output::{output_place, refuse_subtitles_as_output, resolved};
+pub use output::{MayReplace, OutputPlaces, output_place, refuse_subtitles_as_output, resolved};
 pub use tool::{MatroskaPart, extract_to_files, is_same_file, read_chapters, read_source};
 
 use std::path::{Path, PathBuf};
@@ -402,9 +402,20 @@ impl MuxPlan {
     /// The first file that the mux makes.
     pub fn first_output(&self) -> PathBuf {
         match self.has_numbered_parts() {
-            true => runner::numbered(&self.output_path, 1),
+            true => output::numbered(&self.output_path, 1),
             false => self.output_path.clone(),
         }
+    }
+
+    /// Everything in the places that the mux may write.
+    pub fn existing_outputs(&self) -> Vec<PathBuf> {
+        if self.has_numbered_parts() {
+            let parts = output::parts_in_folder(&self.output_path).into_iter();
+            return parts.map(|(_, part)| part).collect();
+        }
+        let output = Some(self.output_path.clone());
+        let there = output.filter(|output| output.symlink_metadata().is_ok());
+        there.into_iter().collect()
     }
 
     /// The additional options as a user types them.

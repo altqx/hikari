@@ -64,9 +64,14 @@ pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {
         MuxError::NoVideo => tr(cx, "matroska-mux-error-no-video"),
         MuxError::NoOutput => tr(cx, "matroska-mux-error-choose-output"),
         MuxError::OutputReplacesInput => tr(cx, "matroska-mux-error-output-replaces-input"),
-        MuxError::OutputExists { file } => {
-            with("matroska-mux-error-output-exists", &[("file", name(file))])
-        }
+        MuxError::OutputExists { files } => match files.as_slice() {
+            [file] => with("matroska-mux-error-output-exists", &[("file", name(file))]),
+            _ => with(
+                "matroska-mux-error-outputs-exist",
+                &[("files", names(files))],
+            ),
+        },
+        MuxError::StretchWithAppended => tr(cx, "matroska-mux-error-stretch-appended"),
         MuxError::OutputBusy { file } => {
             with("matroska-mux-error-output-busy", &[("file", name(file))])
         }
@@ -345,7 +350,7 @@ pub(super) fn not_queued(why: &NotQueued, name: &str, cx: &App) -> SharedString 
         NotQueued::NotOurs(output) => tr_args(
             cx,
             "matroska-mux-not-queued-not-ours",
-            &[("file", self::name(output))],
+            &[("file", names(output))],
         ),
         NotQueued::NotCompiled(why) => not_compiled(why, name, cx),
         NotQueued::Mux(why) => error(why, cx),
@@ -354,6 +359,11 @@ pub(super) fn not_queued(why: &NotQueued, name: &str, cx: &App) -> SharedString 
 }
 
 /// What to say below the headline of a mux that ended.
+fn names(files: &[PathBuf]) -> String {
+    let names: Vec<String> = files.iter().map(|file| name(file)).collect();
+    names.join(", ")
+}
+
 pub(super) fn notes_of(outcome: &MuxRunOutcome, cx: &App) -> Vec<SharedString> {
     let own = |lines: &[String]| -> Vec<SharedString> {
         lines.iter().cloned().map(SharedString::from).collect()
@@ -366,13 +376,23 @@ pub(super) fn notes_of(outcome: &MuxRunOutcome, cx: &App) -> Vec<SharedString> {
             if lines.is_empty() {
                 lines = own(&outcome.log_lines);
             }
-            if outcome.partial_output.is_some() {
-                lines.push(tr(cx, "matroska-mux-partial-kept"));
+            match outcome.outputs.as_slice() {
+                [] => {}
+                [_] => lines.push(tr(cx, "matroska-mux-partial-kept")),
+                parts => lines.push(tr_args(
+                    cx,
+                    "matroska-mux-partial-parts-kept",
+                    &[("files", names(parts))],
+                )),
             }
             lines
         }
         _ => Vec::new(),
     };
+    if !outcome.other_parts.is_empty() {
+        let args = [("files", names(&outcome.other_parts))];
+        notes.push(tr_args(cx, "matroska-mux-other-parts", &args));
+    }
     notes.extend(whole_fonts(&outcome.whole_fonts, cx));
     notes
 }

@@ -19,9 +19,9 @@ use hikari_matroska::mux::runner::{
 };
 use hikari_matroska::mux::{
     ChapterSourceChoice, ENABLED_FLAG_MIN_VERSION, LEGACY_FONT_TYPES_MIN_VERSION,
-    MIN_MKVTOOLNIX_VERSION, MkvToolNixTools, MkvToolNixVersion, MuxAttachmentPlan, MuxError,
-    MuxMismatch, MuxPlan, MuxTrackPlan, OutputTokens, TrackFlags, TrackMismatch, TrackType,
-    VideoHashCache, compute_mux_input_hash, deterministic_seed, expand_output_pattern,
+    MIN_MKVTOOLNIX_VERSION, MayReplace, MkvToolNixTools, MkvToolNixVersion, MuxAttachmentPlan,
+    MuxError, MuxMismatch, MuxPlan, MuxTrackPlan, OutputTokens, TrackFlags, TrackMismatch,
+    TrackType, VideoHashCache, compute_mux_input_hash, deterministic_seed, expand_output_pattern,
     find_mkvtoolnix, font_mime_type, mkvmerge_version, parse_mkvmerge_version, read_source,
     verify_muxed_output,
 };
@@ -555,6 +555,17 @@ fn options_hold_every_choice_and_only_what_the_version_knows() {
     assert!(has_pair(&options, "--track-order", "0:0,1:0,1:1,4:0"));
     let last = ["--no-attachments", "+", "(", "ep04c.mkv", ")"];
     assert!(options.windows(last.len()).any(|part| part == last));
+    longer.tracks[2].delay_ms = Some(500);
+    let options = build_mkvmerge_options(&longer, NEWEST).unwrap();
+    let delays = options
+        .windows(2)
+        .filter(|pair| *pair == ["--sync", "0:500"]);
+    assert_eq!(delays.count(), 3);
+    longer.tracks[2].stretch_by = Some("24/25".into());
+    assert_eq!(
+        build_mkvmerge_options(&longer, NEWEST),
+        Err(MuxError::StretchWithAppended)
+    );
 
     let for_54 = build_mkvmerge_options(&plan, MIN_MKVTOOLNIX_VERSION).unwrap();
     assert!(options.contains(&"--track-enabled-flag".to_owned()));
@@ -690,7 +701,15 @@ fn an_output_that_is_an_input_in_another_case_is_refused() {
         version: NEWEST,
         bundled: false,
     };
-    let refused = run_mkvmerge(&tools, &plan, true, None, |_| {}, |_| Ok(Vec::new())).unwrap_err();
+    let refused = run_mkvmerge(
+        &tools,
+        &plan,
+        &MayReplace::anything(),
+        None,
+        |_| {},
+        |_| Ok(Vec::new()),
+    )
+    .unwrap_err();
     assert_eq!(refused, MuxError::OutputReplacesInput);
     assert_eq!(fs::read(&source).unwrap(), b"SOURCE");
 }
@@ -718,7 +737,15 @@ fn a_split_output_gets_every_part_or_none() {
         plan.output_path = tmp.path.join(split.split(':').next().unwrap()).join(name);
         let folder = plan.output_path.parent().unwrap();
         fs::create_dir_all(folder).unwrap();
-        let made = run_mkvmerge(&tools, &plan, false, None, |_| {}, |_| Ok(Vec::new())).unwrap();
+        let made = run_mkvmerge(
+            &tools,
+            &plan,
+            &MayReplace::default(),
+            None,
+            |_| {},
+            |_| Ok(Vec::new()),
+        )
+        .unwrap();
         assert_ne!(made.state(), MuxJobState::Failed, "{made:?}");
         assert!(made.final_output.is_file());
         let names = fs::read_dir(folder).unwrap().flatten();
@@ -726,7 +753,14 @@ fn a_split_output_gets_every_part_or_none() {
             .map(|entry| entry.file_name().into_string().unwrap())
             .collect();
         names.sort();
-        let again = run_mkvmerge(&tools, &plan, false, None, |_| {}, |_| Ok(Vec::new()));
+        let again = run_mkvmerge(
+            &tools,
+            &plan,
+            &MayReplace::default(),
+            None,
+            |_| {},
+            |_| Ok(Vec::new()),
+        );
         let is_refused = matches!(again, Err(MuxError::OutputExists { .. }));
         (names, plan.first_output(), is_refused)
     };

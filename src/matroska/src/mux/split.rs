@@ -19,6 +19,11 @@ pub fn split_parts(split: &str) -> Option<(&'static str, &str)> {
 
 /// mkvmerge joins `parts:` into one file when every part after the first starts with a plus.
 pub(super) fn makes_one_file(split: &str) -> bool {
-    let (mode, places) = split.split_once(':').unwrap_or_default();
-    mode.starts_with("parts") && places.split(',').skip(1).all(|part| part.starts_with('+'))
+    let places = split.split_once(':').map_or("", |(_, places)| places);
+    keeps_only_some(split) && places.split(',').skip(1).all(|part| part.starts_with('+'))
+}
+
+pub(super) fn keeps_only_some(split: &str) -> bool {
+    let mode = split.split(':').next().unwrap_or_default();
+    ["parts", "parts-frames"].contains(&mode.to_ascii_lowercase().as_str())
 }

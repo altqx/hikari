@@ -8,13 +8,19 @@ use crc32fast::Hasher as Crc32Hasher;
 use crate::mux::check::check_against_plan;
 use crate::mux::error::{not_writable, refuse_redirected_messages, unreadable};
 use crate::mux::input_hash::tags_xml;
-use crate::mux::output::{OutputLock, follow_links, refuse_subtitles_as_output};
+use crate::mux::output::{
+    OutputLock, follow_links, move_all, numbered, parts_in_folder, refuse_subtitles_as_output,
+};
 use crate::mux::queue::MuxJobState;
 use crate::mux::recipes::build_mkvmerge_options;
+use crate::mux::split::keeps_only_some;
 use crate::mux::tool::{
     DONE_WITH_WARNINGS, TempFile, path_argument, run_for_lines, run_to_its_end, tool_name,
 };
-use crate::mux::{MkvToolNixTools, MuxError, MuxMismatch, MuxPlan, TrackFlags, is_same_file};
+use crate::mux::{
+    MayReplace, MkvToolNixTools, MuxError, MuxMismatch, MuxPlan, MuxTrackPlan, TrackFlags,
+    is_same_file,
+};
 
 /// Parsed line from `mkvmerge --gui-mode` stdout/stderr.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,15 +66,23 @@ pub struct MuxRunOutcome {
     pub mismatches: Vec<MuxMismatch>,
     pub log_lines: Vec<String>,
     pub crc32: Option<String>,
+    /// Every file that was made, in their order. The unfinished ones when the job failed.
+    pub outputs: Vec<PathBuf>,
+    /// Files with the name of a further part, which this mux didn't make.
+    pub other_parts: Vec<PathBuf>,
     /// The fonts that are attached whole although the plan asks for subsets.
     pub whole_fonts: Vec<String>,
 }
 
 impl MuxRunOutcome {
+    pub fn has_tool_warnings(&self) -> bool {
+        self.exit_code == DONE_WITH_WARNINGS || !self.warnings.is_empty()
+    }
+
     pub fn state(&self) -> MuxJobState {
         if self.exit_code > DONE_WITH_WARNINGS || !self.mismatches.is_empty() {
             MuxJobState::Failed
-        } else if self.exit_code == DONE_WITH_WARNINGS || !self.warnings.is_empty() {
+        } else if self.has_tool_warnings() || !self.other_parts.is_empty() {
             MuxJobState::DoneWithWarnings
         } else {
             MuxJobState::Done
@@ -88,7 +102,7 @@ const MOST_LOG_LINES: usize = 20_000;
 pub fn run_mkvmerge(
     tools: &MkvToolNixTools,
     plan: &MuxPlan,
-    allow_overwrite: bool,
+    may_replace: &MayReplace,
     cancel: Option<&AtomicBool>,
     on_message: impl FnMut(&GuiMessage),
     check_further: impl FnOnce(&Path) -> Result<Vec<MuxMismatch>, MuxError>,
@@ -105,14 +119,11 @@ pub fn run_mkvmerge(
         });
     }
     let name_needs_crc = output.to_string_lossy().contains(CRC_TOKEN);
-    if !allow_overwrite && !name_needs_crc {
-        let first = if is_split {
-            numbered(&output, 1)
-        } else {
-            output.clone()
-        };
-        refuse_existing(&first)?;
+    let existing = plan.existing_outputs();
+    if let Some(folder) = existing.iter().find(|file| file.is_dir()) {
+        return Err(not_writable(folder)(ErrorKind::IsADirectory.into()));
     }
+    may_replace.refuse_others(tools, existing.clone(), cancel)?;
 
     let partial = partial_output_path(&follow_links(&output)?);
     let mut staged_plan = plan.clone();
@@ -120,12 +131,16 @@ pub fn run_mkvmerge(
     let mut options = build_mkvmerge_options(&staged_plan, tools.version)?;
     refuse_input_as_output(&options, &output)?;
     refuse_input_as_output(&options, &partial)?;
+    for file in &existing {
+        refuse_input_as_output(&options, file)?;
+    }
 
     if let Some(folder) = partial.parent() {
         fs::create_dir_all(folder).map_err(not_writable(folder))?;
     }
     let _only_this_mux = OutputLock::take(&partial, &output)?;
-    for leftover in std::iter::once(partial.clone()).chain(parts_of(&partial)) {
+    let parts = parts_in_folder(&partial).into_iter().map(|(_, part)| part);
+    for leftover in std::iter::once(partial.clone()).chain(parts) {
         match fs::remove_file(&leftover) {
             Err(e) if e.kind() != ErrorKind::NotFound => return Err(not_writable(&leftover)(e)),
             _ => {}
@@ -150,11 +165,11 @@ pub fn run_mkvmerge(
         partial,
         is_split,
         name_needs_crc,
-        allow_overwrite,
+        may_replace,
         cancel,
     };
     let result = job.run(on_message, check_further);
-    if matches!(&result, Err(MuxError::Cancelled)) {
+    if matches!(&result, Err(why) if is_split || *why == MuxError::Cancelled) {
         for file in job.made() {
             let _ = fs::remove_file(file);
         }
@@ -170,7 +185,7 @@ struct StagedMux<'a> {
     partial: PathBuf,
     is_split: bool,
     name_needs_crc: bool,
-    allow_overwrite: bool,
+    may_replace: &'a MayReplace,
     cancel: Option<&'a AtomicBool>,
 }
 
@@ -218,6 +233,8 @@ impl StagedMux<'_> {
             mismatches: Vec::new(),
             log_lines,
             crc32: None,
+            outputs: Vec::new(),
+            other_parts: Vec::new(),
             whole_fonts: Vec::new(),
         };
         let made = self.made();
@@ -238,7 +255,8 @@ impl StagedMux<'_> {
             }
         }
         if outcome.state() == MuxJobState::Failed {
-            outcome.partial_output = made.into_iter().next();
+            outcome.partial_output = made.first().cloned();
+            outcome.outputs = made;
             return Ok(outcome);
         }
 
@@ -255,17 +273,15 @@ impl StagedMux<'_> {
             }
             finished.push((file, output));
         }
-        for (_, output) in &finished {
-            refuse_input_as_output(self.options, output)?;
-            if !self.allow_overwrite {
-                refuse_existing(output)?;
-            }
+        self.put_in_place(&finished)?;
+        if self.is_split {
+            let parts = parts_in_folder(&self.output).into_iter();
+            let others = parts.filter(|(number, _)| *number > finished.len());
+            outcome.other_parts = others.map(|(_, part)| part).collect();
         }
-        for (file, output) in &finished {
-            self.put_in_place(file, output)?;
-        }
-        if let Some((_, first)) = finished.into_iter().next() {
-            outcome.final_output = first;
+        outcome.outputs = finished.into_iter().map(|(_, output)| output).collect();
+        if let Some(first) = outcome.outputs.first() {
+            outcome.final_output.clone_from(first);
         }
         Ok(outcome)
     }
@@ -273,7 +289,10 @@ impl StagedMux<'_> {
     /// The files that mkvmerge has made so far, in their order.
     fn made(&self) -> Vec<PathBuf> {
         match self.is_split {
-            true => parts_of(&self.partial).collect(),
+            true => {
+                let parts = parts_in_folder(&self.partial).into_iter();
+                parts.map(|(_, part)| part).collect()
+            }
             false => self
                 .partial
                 .is_file()
@@ -283,58 +302,51 @@ impl StagedMux<'_> {
         }
     }
 
-    fn put_in_place(&self, made: &Path, output: &Path) -> Result<(), MuxError> {
-        if is_cancelled(self.cancel) {
-            return Err(MuxError::Cancelled);
+    fn put_in_place(&self, finished: &[(PathBuf, PathBuf)]) -> Result<(), MuxError> {
+        let mut moves = Vec::with_capacity(finished.len());
+        for (made, output) in finished {
+            refuse_input_as_output(self.options, output)?;
+            refuse_subtitles_as_output(output)?;
+            let target = follow_links(output)?;
+            let problem = if target.is_dir() {
+                Some(ErrorKind::IsADirectory)
+            } else if moves.iter().any(|(_, other)| *other == target) {
+                Some(ErrorKind::AlreadyExists)
+            } else {
+                None
+            };
+            if let Some(problem) = problem {
+                return Err(not_writable(output)(problem.into()));
+            }
+            moves.push((made.clone(), target));
         }
-        refuse_input_as_output(self.options, output)?;
-        refuse_subtitles_as_output(output)?;
-        if !self.allow_overwrite {
-            refuse_existing(output)?;
-        }
-        let target = follow_links(output)?;
-        if target.exists() {
+        let outputs = finished.iter().map(|(_, output)| output);
+        let there = outputs.filter(|output| output.symlink_metadata().is_ok());
+        let there: Vec<PathBuf> = there.cloned().collect();
+        let replaces = !there.is_empty();
+        self.may_replace
+            .refuse_others(self.tools, there, self.cancel)?;
+        for (made, _) in moves.iter().filter(|_| replaces) {
             fs::OpenOptions::new()
                 .write(true)
                 .open(made)
                 .and_then(|file| file.sync_all())
                 .map_err(not_writable(made))?;
         }
-        fs::rename(made, &target).map_err(not_writable(&target))
+        if is_cancelled(self.cancel) {
+            return Err(MuxError::Cancelled);
+        }
+        move_all(&moves)
     }
-}
-
-/// The name that mkvmerge gives part `number` of a split `output`.
-pub(super) fn numbered(output: &Path, number: usize) -> PathBuf {
-    let stem = output.file_stem().unwrap_or_default().to_string_lossy();
-    let part = output.with_file_name(format!("{stem}-{number:03}"));
-    match output.extension() {
-        Some(ending) => part.with_added_extension(ending),
-        None => part,
-    }
-}
-
-fn parts_of(output: &Path) -> impl Iterator<Item = PathBuf> {
-    let parts = (1..).map(move |number| numbered(output, number));
-    parts.take_while(|part| part.is_file())
 }
 
 /// Whether mkvmerge would number the parts by a `%03d` in the name.
 fn has_number_pattern(output: &Path) -> bool {
-    let name = output.file_name().unwrap_or_default().to_string_lossy();
+    let name = output.to_string_lossy();
     let mut after = name.split('%').skip(1);
     after.any(|rest| {
         rest.trim_start_matches(|c: char| c.is_ascii_digit())
             .starts_with('d')
-    })
-}
-
-fn refuse_existing(output: &Path) -> Result<(), MuxError> {
-    if fs::symlink_metadata(output).is_err() {
-        return Ok(());
-    }
-    Err(MuxError::OutputExists {
-        file: output.to_path_buf(),
     })
 }
 
@@ -350,6 +362,18 @@ fn refuse_without_space(plan: &MuxPlan, partial: &Path) -> Result<(), MuxError> 
 /// A file counts whole only when it holds little besides its tracks and the size of everything
 /// left out of it is known.
 fn least_output_bytes(plan: &MuxPlan) -> u64 {
+    if plan.split.as_deref().is_some_and(keeps_only_some) {
+        return 0;
+    }
+    let is_from_video =
+        |track: &&MuxTrackPlan| Some(track.source_file.as_path()) == plan.video_file();
+    let keeps_the_video = plan
+        .tracks
+        .iter()
+        .filter(is_from_video)
+        .all(|track| track.keep);
+    let appended = plan.appended.iter().filter(|_| keeps_the_video);
+    let appended = appended.filter_map(|file| size_when_packed_tightly(file));
     let from_tracks = plan.track_files().into_iter().map(|file| {
         let (kept, left_out): (Vec<_>, Vec<_>) = plan
             .tracks
@@ -373,7 +397,7 @@ fn least_output_bytes(plan: &MuxPlan) -> u64 {
         .iter()
         .filter(|attachment| attachment.keep)
         .filter_map(|attachment| Some(fs::metadata(&attachment.path).ok()?.len()));
-    from_tracks.chain(attached).sum()
+    from_tracks.chain(attached).chain(appended).sum()
 }
 
 fn size_when_packed_tightly(file: &Path) -> Option<u64> {

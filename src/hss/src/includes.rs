@@ -298,7 +298,7 @@ impl ResolverState {
                     if is_included {
                         let paths = [&mut m.source, &mut m.global_tags, &mut m.segment_info];
                         make_relative_to_root(paths, file_path);
-                        for file in &mut m.append {
+                        for file in m.append.iter_mut().filter(|file| !file.is_empty()) {
                             if !is_absolute_path(file) {
                                 *file = resolve_relative(file_path, file);
                             }
