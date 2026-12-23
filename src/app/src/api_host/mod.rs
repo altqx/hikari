@@ -44,6 +44,7 @@ use serde_json::Value;
 
 use crate::audio_wiring::AppAudioHandle;
 use crate::video_wiring::live_video;
+use crate::window_media::window_state;
 use automation::watch_macros;
 use commands::{CommandsPort, RanCommands, watch_commands};
 use effects::EffectsPort;
