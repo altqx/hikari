@@ -4790,6 +4790,7 @@ dependencies = [
  "gpui-component",
  "hikari-a11y",
  "hikari-dock",
+ "hikari-document",
  "hikari-grid-core",
  "hikari-i18n",
  "hikari-seams",

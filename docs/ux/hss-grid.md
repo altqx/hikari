@@ -44,6 +44,16 @@ A switch for each tab, **Show generated lines**, on at first. It is for everythi
 - **The tab remembers it** across restarts.
 - **Where:** a toggle button in the Grid's header and one in the Video panel's bar, both only while the file makes Lines; Subtitles › Generated lines › Show generated lines, with a tick; and Ctrl+Shift+L. A screen reader hears its name and whether it is on.
 
+## Source lines that are slow to play
+
+When the generated lines of one source line alone make playback miss frames, its label gets a clock: "Slow to play: 2,400 lines". It is a measured time, never a guess from the number of lines.
+
+- **How it is measured:** a second renderer, with the picture's size and fonts, draws the busiest frames of that one source line twice. The faster time of each frame counts, and the source line is slow when two or more frames come too late for the video's frame rate. A result is kept until those generated lines change.
+- **When:** only while the video is stopped, a second after the generated lines are ready. An edit or Play stops it. There is no pop-up and nothing moves.
+- **Quicker settings:** the row's context menu lists up to three changes to the source line's own settings (wider strips, mask lines further apart, fewer glows or shadow steps, fewer loops or copies), each with the time it saves for a frame. Every change was really made and drawn on a copy first; one that saves less than 1 ms and 10 % isn't offered.
+- **Preview first:** a change shows in the picture with a bar that has **Use it** and ×, which goes back. The document stays as it is until **Use it**, which is one undo step. When the change also reaches other source lines, for example through a shared template, the bar says how many.
+- **Don't warn about this line** keeps that source line quiet for good, also after a restart. It is stored in the user's settings, not in the file.
+
 ## From the picture to the Line
 
 A click on generated text in the picture selects its source line. When its generated lines are unfolded in the Grid, the one under the pointer is marked too.

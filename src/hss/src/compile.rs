@@ -366,15 +366,14 @@ fn in_effect<'a>(
     let mut styles: Vec<StyleBlock> = Vec::new();
     let mut style_pos: HashMap<&str, usize> = HashMap::new();
     for block in &doc.blocks {
-        match block {
-            HssBlock::Style(style) => match style_pos.get(style.name.as_str()) {
+        if let HssBlock::Style(style) = block {
+            match style_pos.get(style.name.as_str()) {
                 Some(&at) => styles[at] = style.clone(),
                 None => {
                     style_pos.insert(&style.name, styles.len());
                     styles.push(style.clone());
                 }
-            },
-            _ => {}
+            }
         }
     }
     let is_kept = |block: &HssBlock| !matches!(block, HssBlock::Style(_) | HssBlock::Comment(_));
