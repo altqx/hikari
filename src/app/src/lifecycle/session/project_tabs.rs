@@ -46,7 +46,7 @@ pub(crate) fn reopen(window: WindowId, root: &str, file: &Path, cx: &mut App) ->
     };
     ws.update(cx, |ws, cx| ws.activate_window(window, cx));
     let count = session.tabs.len();
-    let mut shown = None;
+    let mut shown: Option<(DocumentId, bool)> = None;
     let mut for_plugins = Vec::new();
     for mut tab in session.tabs {
         forget_arrangement(&mut tab);
