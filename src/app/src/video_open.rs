@@ -185,6 +185,7 @@ fn start(
 }
 
 type Probed = Box<dyn ProbedVideo>;
+type OnShown = Box<dyn FnOnce(VideoSourceMeta, &mut App)>;
 
 /// One open of a video, up to the video being shown.
 struct VideoRequest {
@@ -195,7 +196,7 @@ struct VideoRequest {
     audio: VideoAudio,
     opened_for: OpenedFor,
     stop: Arc<AtomicBool>,
-    then: Box<dyn FnOnce(VideoSourceMeta, &mut App)>,
+    then: OnShown,
 }
 
 impl VideoRequest {
