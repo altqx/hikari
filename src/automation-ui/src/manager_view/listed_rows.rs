@@ -1,7 +1,7 @@
 use gpui::AnyElement;
 use hikari_settings::WindowId;
-use hikari_shell::panel_window;
 use hikari_shell::controls::Button;
+use hikari_shell::panel_window;
 
 use super::*;
 
