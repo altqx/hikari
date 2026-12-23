@@ -1636,7 +1636,10 @@ fn copy_motion_data(shell: WindowId, cx: &mut App) -> Result<String, String> {
     };
     let filter = ShownLines::now(shell, cx);
     let shown = |id| filter.contains(id);
-    let track = derive_motion(entity.read(cx).session(), &times, Some(&shown)).map_err(|f| {
+    let session = entity.read(cx).session();
+    let of_block = selected_motion(session).map(|motion| motion.track);
+    let derived = of_block.map_or_else(|| derive_motion(session, &times, Some(&shown)), Ok);
+    let track = derived.map_err(|f| {
         let row = vec![("arg1", f.row.to_string())];
         match f.problem {
             hikari_motion_data::DeriveProblem::TooFewLines => {
