@@ -1508,7 +1508,7 @@ impl AgentPanelView {
                         tr_cx(
                             cx,
                             if full_trust {
-                                "agent-install-with-full-access-9e81f76d"
+                                "agent-install-with-full-trust-title"
                             } else {
                                 "agent-install-this-plugin"
                             },
@@ -1533,7 +1533,7 @@ impl AgentPanelView {
                 tr_cx(
                     cx,
                     if full_trust {
-                        "agent-full-trust-it-runs-outside"
+                        "agent-full-trust-it-may-show"
                     } else {
                         "agent-restricted-it-runs-in-the"
                     },
@@ -1659,7 +1659,7 @@ impl AgentPanelView {
                     if needs_retrust {
                         "agent-trust-and-install"
                     } else {
-                        "agent-install-with-full-access-649c7e9d"
+                        "agent-install-with-full-trust"
                     },
                 );
                 buttons = buttons.child(
