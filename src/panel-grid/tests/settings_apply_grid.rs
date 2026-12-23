@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, BorrowAppContext as _, Focusable as _, TestAppContext};
+use hikari_a11y::core::VirtualTableSource as _;
 use hikari_ass::load_ass;
 use hikari_document::{
     Document, DocumentSession, DraftChange, ReloadTarget, Selection, StagedOpen, SubtitleDocument,
@@ -489,8 +490,6 @@ fn cells_follow_a_theme_switch_and_rows_the_program_font(cx: &mut TestAppContext
 
 #[gpui::test]
 fn column_header_bounds_sit_directly_above_their_column_cells(cx: &mut TestAppContext) {
-    use hikari_a11y::core::VirtualTableSource as _;
-
     let grid = cx.update(|cx| {
         cx.new(|cx| {
             let mut view = GridView::new(cx);
