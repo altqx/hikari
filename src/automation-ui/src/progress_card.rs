@@ -1,11 +1,11 @@
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, Render, ScrollHandle, SharedString, Subscription,
-    Window, div, prelude::*, px,
+    AnyElement, Context, Entity, FollowMode, FontWeight, ListAlignment, ListOffset, ListState,
+    Pixels, Render, ScrollHandle, SharedString, Subscription, Window, div, list, prelude::*, px,
 };
-use hikari_automation::AutomationRunLine;
 use hikari_shell::controls::{
-    BusyIcon, Button, ControlColours, ProgressBar, ToolButton, popover_surface, rgba,
+    BusyIcon, Button, ControlColours, ProgressBar, ScrollBar, ToolButton, popover_surface, rgba,
 };
+use hikari_shell::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 use hikari_theme::Colour;
 
 use crate::panel::PANEL_AUTOMATION;
@@ -19,7 +19,7 @@ use crate::wiring::ShowPanelHook;
 const WIDTH: f32 = 360.0;
 const PILL_HEIGHT: f32 = 36.0;
 const TEXT_INDENT: f32 = 26.0;
-const LOG_LINES: f32 = 6.0;
+const LOG_LINES: usize = 6;
 const ICON: f32 = 16.0;
 const TASK_LINES: usize = 3;
 
@@ -32,9 +32,18 @@ pub(crate) struct ProgressCard {
     lines: usize,
     log_open: bool,
     log_chosen: bool,
-    log_scroll: ScrollHandle,
+    short_log: ScrollHandle,
+    long_log: ListState,
     state: ProgressCardState,
     _changes: Subscription,
+}
+
+fn margins<E: Styled>(element: E, dir: LayoutDirection, start: f32, end: f32) -> E {
+    if dir.is_rtl() {
+        element.mr(px(start)).ml(px(end))
+    } else {
+        element.ml(px(start)).mr(px(end))
+    }
 }
 
 fn text(id: &str) -> SharedString {
@@ -65,6 +74,8 @@ impl ProgressCard {
         cx: &mut Context<Self>,
     ) -> Self {
         let changes = cx.observe(&runtime, |this, _, cx| this.follow(cx));
+        let long_log = ListState::new(0, ListAlignment::Top, px(100.0));
+        long_log.set_follow_mode(FollowMode::Tail);
         Self {
             runtime,
             show_panel,
@@ -72,7 +83,8 @@ impl ProgressCard {
             lines: 0,
             log_open: false,
             log_chosen: false,
-            log_scroll: ScrollHandle::new(),
+            short_log: ScrollHandle::new(),
+            long_log,
             state: ProgressCardState::Hidden,
             _changes: changes,
         }
@@ -98,13 +110,25 @@ impl ProgressCard {
             self.lines = 0;
             self.log_open = false;
             self.log_chosen = false;
+            self.short_log = ScrollHandle::new();
+            self.long_log.reset(0);
+            self.long_log.set_follow_mode(FollowMode::Tail);
         }
         self.state = progress.card_state();
         let lines = progress.run(run).map_or(0, |run| run.lines.len());
         if lines != self.lines {
-            let max = self.log_scroll.max_offset().y;
-            if self.log_scroll.offset().y <= -max + px(1.0) {
-                self.log_scroll.scroll_to_bottom();
+            let max = self.short_log.max_offset().y;
+            let at_end = self.short_log.offset().y <= -max + px(1.0);
+            let last = self.lines.saturating_sub(1);
+            self.long_log
+                .splice(last..self.lines, lines.saturating_sub(last));
+            if at_end {
+                self.short_log.scroll_to_bottom();
+            } else if self.lines <= LOG_LINES && lines > LOG_LINES {
+                self.long_log.scroll_to(ListOffset {
+                    item_ix: 0,
+                    offset_in_item: px(0.0),
+                });
             }
             self.lines = lines;
         }
@@ -178,10 +202,11 @@ impl ProgressCard {
     }
 
     fn pill(&self, name: String, colours: &ControlColours, cx: &gpui::App) -> AnyElement {
+        let dir = program_direction(cx);
         div()
             .w(px(WIDTH))
             .flex()
-            .justify_end()
+            .justify_end_for(dir)
             .child(
                 popover_surface(colours)
                     .id("automation-notice")
@@ -189,6 +214,7 @@ impl ProgressCard {
                     .max_w(px(WIDTH))
                     .px(px(12.0))
                     .flex()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(10.0))
                     .child(BusyIcon::new(ICON))
@@ -210,35 +236,70 @@ impl ProgressCard {
 
     fn log(
         &self,
-        lines: &[AutomationRunLine],
         colours: &ControlColours,
+        dir: LayoutDirection,
         window: &Window,
-        cx: &gpui::App,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let size = small_px(window, 1.0);
-        let row = size * 1.4;
-        div()
-            .ml(px(TEXT_INDENT))
-            .mr(px(4.0))
+        let height = size * 1.4 * LOG_LINES as f32;
+        let long = self.lines > LOG_LINES;
+        let lines = if long {
+            let line = cx.processor(move |this: &mut Self, index: usize, window, cx| {
+                this.log_line(index, size, window, cx)
+            });
+            list(self.long_log.clone(), line)
+                .w_full()
+                .h(height)
+                .into_any_element()
+        } else {
+            div()
+                .id("automation-card-short-log")
+                .max_h(height)
+                .overflow_y_scroll()
+                .track_scroll(&self.short_log)
+                .flex()
+                .flex_col()
+                .children((0..self.lines).map(|index| self.log_line(index, size, window, cx)))
+                .into_any_element()
+        };
+        let overflows = if long {
+            self.long_log.max_offset_for_scrollbar().y
+        } else {
+            self.short_log.max_offset().y
+        } > px(0.5);
+        margins(div(), dir, TEXT_INDENT, 4.0)
+            .id("automation-card-log")
+            .relative()
+            .role(gpui::accesskit::Role::List)
+            .aria_label(tr("automation-log"))
+            .p(px(3.0))
             .bg(rgba(colours.field))
             .border_1()
             .border_color(rgba(colours.line))
-            .child(
-                div()
-                    .id("automation-card-log")
-                    .m(px(3.0))
-                    .max_h(row * LOG_LINES)
-                    .overflow_y_scroll()
-                    .track_scroll(&self.log_scroll)
-                    .flex()
-                    .flex_col()
-                    .children(
-                        lines.iter().enumerate().map(|(index, line)| {
-                            run_log_line(index, line, size, false, window, cx)
-                        }),
-                    ),
-            )
+            .child(lines)
+            .when(overflows, |frame| {
+                frame.child(if long {
+                    ScrollBar::for_list("automation-card-log-bar", &self.long_log)
+                } else {
+                    ScrollBar::vertical("automation-card-log-bar", &self.short_log)
+                })
+            })
             .into_any_element()
+    }
+
+    fn log_line(
+        &self,
+        index: usize,
+        size: Pixels,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let run = self.runtime.read(cx).progress().run(self.run);
+        run.and_then(|run| run.lines.get(index)).map_or_else(
+            || div().into_any_element(),
+            |line| run_log_line(index, line, size, false, window, cx),
+        )
     }
 
     fn actions(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -256,10 +317,11 @@ impl ProgressCard {
         } else {
             "automation-show-the-log"
         };
-        div()
-            .ml(px(20.0))
+        let dir = program_direction(cx);
+        margins(div(), dir, 20.0, 0.0)
             .mt(px(2.0))
             .flex()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(6.0))
             .when(self.lines > 0, |row| {
@@ -336,14 +398,15 @@ impl Render for ProgressCard {
         let running = self.runs();
         let percent = (running && progress.progress_known())
             .then(|| format!("{} %", progress.progress_percent().round()));
-        let lines = progress
-            .run(self.run)
-            .filter(|_| self.log_open)
-            .map(|run| run.lines.clone())
-            .unwrap_or_default();
         let doing = self.doing(cx);
         let note = self.note(cx);
         let muted = rgba(colours.muted);
+        let dir = program_direction(cx);
+        let (left, right) = if dir.is_rtl() {
+            (7.0, 11.0)
+        } else {
+            (11.0, 7.0)
+        };
         popover_surface(&colours)
             .id("automation-card")
             .role(gpui::accesskit::Role::Group)
@@ -351,15 +414,17 @@ impl Render for ProgressCard {
             .w(px(WIDTH))
             .pt(px(9.0))
             .pb(px(7.0))
-            .pl(px(11.0))
-            .pr(px(7.0))
+            .pl(px(left))
+            .pr(px(right))
             .flex()
             .flex_col()
+            .text_align_for(dir)
             .gap(px(6.0))
             .text_color(rgba(colours.text))
             .child(
                 div()
                     .flex()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(10.0))
                     .child(self.state_icon(&colours, window, cx))
@@ -371,9 +436,11 @@ impl Render for ProgressCard {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title),
                     )
-                    .children(
-                        percent.map(|percent| div().mr(px(4.0)).text_color(muted).child(percent)),
-                    )
+                    .children(percent.map(|percent| {
+                        margins(div(), dir, 0.0, 4.0)
+                            .text_color(muted)
+                            .child(percent)
+                    }))
                     .when(!running, |row| {
                         row.child(
                             ToolButton::new(
@@ -390,32 +457,28 @@ impl Render for ProgressCard {
             )
             .when(!doing.is_empty(), |card| {
                 card.child(
-                    div()
-                        .ml(px(TEXT_INDENT))
+                    margins(div(), dir, TEXT_INDENT, 0.0)
                         .line_clamp(TASK_LINES)
                         .child(doing),
                 )
             })
             .when(running, |card| {
                 card.child(
-                    div()
-                        .ml(px(TEXT_INDENT))
-                        .mr(px(4.0))
+                    margins(div(), dir, TEXT_INDENT, 4.0)
                         .mt(px(2.0))
                         .child(ProgressBar::new("automation-card-bar", self.fraction(cx))),
                 )
                 .when(!note.is_empty(), |card| {
                     card.child(
-                        div()
-                            .ml(px(TEXT_INDENT))
+                        margins(div(), dir, TEXT_INDENT, 0.0)
                             .text_size(small_px(window, 1.0))
                             .text_color(muted)
                             .child(note),
                     )
                 })
             })
-            .when(!lines.is_empty(), |card| {
-                card.child(self.log(&lines, &colours, window, cx))
+            .when(self.log_open && self.lines > 0, |card| {
+                card.child(self.log(&colours, dir, window, cx))
             })
             .child(self.actions(cx))
             .into_any_element()
