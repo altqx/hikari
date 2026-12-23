@@ -960,7 +960,11 @@ impl AutomationPanelView {
                 .flex_col()
                 .child(list)
                 .when(self.scroll.max_offset().y > px(0.5), |macros| {
-                    macros.child(ScrollBar::vertical("macrosBar", &self.scroll).always_on())
+                    macros.child(
+                        ScrollBar::vertical("macrosBar", &self.scroll)
+                            .always_on()
+                            .at_edge(),
+                    )
                 }),
         )
         .into_any_element()
