@@ -640,6 +640,7 @@ pub enum MemoryFontSource {
     ExternalDirectory,
     DocumentAttachment,
     MkvAttachment,
+    ProjectFolder,
 }
 
 /// Immutable, SHA-256-deduplicated font payload shared between B7, B3 (`SubtitleRenderer`), and B9.

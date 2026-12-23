@@ -11,7 +11,7 @@ use hikari_fonts::{
     FontPreviewSource, FontReport, FontRequest, FontServiceEnvironment, FontServicePort,
     MatroskaAttachmentInput, MatroskaFont, MatroskaFontTab, MatroskaFontTabStatus, ReimportCheck,
     SessionFonts, SystemFace, fonts_from_mkv_enabled, is_font_mimetype, is_mkv_extension,
-    matroska_fonts, reload_subtitle_fonts, save_matroska_fonts, sha256_bytes,
+    matroska_fonts, memory_fonts, reload_subtitle_fonts, save_matroska_fonts, sha256_bytes,
 };
 use hikari_seams::{MemoryFontSource, TextMeasurePort, TextMeasureStyle};
 
@@ -247,10 +247,16 @@ fn mkv_sfnt_and_collection_mimetypes_and_session_fonts_dedup() {
     assert_eq!(session.generation(), 1);
 
     // Duplicate bytes in external folder are SHA-256 deduplicated without adding a second MemoryFont.
-    assert!(!session.set_external_fonts(vec![FontAttachment {
-        name: "/ext/dup.ttf".to_owned(),
-        bytes: Arc::clone(&ttf),
-    }]));
+    let external = |bytes: Arc<[u8]>| {
+        let font = FontAttachment {
+            name: "/ext/dup.ttf".to_owned(),
+            bytes,
+        };
+        memory_fonts([font], MemoryFontSource::ExternalDirectory)
+    };
+    assert!(!session.set_external_fonts(external(Arc::clone(&ttf))));
+    assert!(!session.set_external_fonts(external(Arc::from(&ttf[..]))));
+    assert!(Arc::ptr_eq(&session.external_fonts()[0].bytes, &ttf));
     assert_eq!(session.generation(), 1);
     let snap = session.snapshot();
     assert_eq!(snap.memory_fonts.len(), 2);
