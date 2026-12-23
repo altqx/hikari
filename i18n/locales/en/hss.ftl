@@ -39,4 +39,4 @@ hss-lost-more = { $count ->
    *[other] and { $count } more
 }
 
-hss-locked-lines = These lines stay as they are:
+hss-locked-lines = An included file or a karaoke block holds these lines, so they stay as they are:

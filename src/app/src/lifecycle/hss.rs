@@ -429,12 +429,12 @@ style: Default
         cx.update(|cx| {
             let opened = Opened::episode("refused", cx);
             opened.edit(cx, |doc| set_text(doc, 1, "Two"));
-            opened.edit(cx, |doc| set_text(doc, 0, "Not mine"));
+            opened.edit(cx, |doc| doc.set_project_garbage(b"Odd", b"1".to_vec()));
             assert!(save_document(opened.id, None, cx).is_err());
             assert_eq!(opened.file(), EPISODE);
             assert!(opened.dirty(cx));
 
-            opened.edit(cx, |doc| set_text(doc, 0, "La la"));
+            opened.edit(cx, |doc| doc.remove_project_garbage(b"Odd"));
             save_document(opened.id, None, cx).unwrap();
             assert_eq!(opened.file(), EPISODE.replace("One", "Two"));
             assert!(!opened.dirty(cx));
