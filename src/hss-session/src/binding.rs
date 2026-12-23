@@ -1,4 +1,5 @@
 use crate::attachments::{AddedFile, Attachments, MissingFile, NameOnDisk, lost_files};
+use crate::convert::Converted;
 use crate::draft::{Draft, DraftBlock};
 use crate::fs_includes::FsIncludeResolver;
 use crate::info::{InfoPair, reconcile_info};
@@ -22,8 +23,8 @@ use hikari_hss::{
     resolve_includes,
 };
 use hikari_subtitle::{
-    DocumentParts, GroupMarker, Line, LineId, LockReason, LockedLine, NativeCopy, NativeFormat,
-    NativeSource, Record, SavePlace, SectionKind, SharedLine, StyleRecord,
+    AttachedFile, DocumentParts, GroupMarker, Line, LineId, LockReason, LockedLine, NativeCopy,
+    NativeFormat, NativeSource, Record, SavePlace, SectionKind, SharedLine, StyleRecord,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -57,6 +58,7 @@ pub enum UnsupportedEdit {
     IncludedStyleRemoved { name: String },
     LineNotKept { line: LineId },
     StyleNotKept { name: String },
+    StyleNamedTwice { name: String },
     StyleOrderNotKept,
     ScriptInfoNotKept { key: String },
     ProjectKeyNotKept { key: String },
@@ -97,6 +99,7 @@ pub struct HssBinding {
     diagnostics: Vec<HssDiagnostic>,
     new_ids: Arc<Mutex<NewIds>>,
     folder: Option<PathBuf>,
+    converted: Option<Arc<Converted>>,
 }
 
 /// The ids given to what was added since the file was opened, so every save writes the same ones.
@@ -215,7 +218,7 @@ pub fn open_hss_file(bytes: &[u8], path: &Path, project: Option<&Path>) -> Loade
     )
 }
 
-fn document_info(document: &SubtitleDocument) -> Vec<InfoPair> {
+pub(crate) fn document_info(document: &SubtitleDocument) -> Vec<InfoPair> {
     document
         .parts()
         .sections
@@ -229,7 +232,7 @@ fn document_info(document: &SubtitleDocument) -> Vec<InfoPair> {
         .collect()
 }
 
-fn document_styles(document: &SubtitleDocument) -> Vec<&StyleRecord> {
+pub(crate) fn document_styles(document: &SubtitleDocument) -> Vec<&StyleRecord> {
     document
         .parts()
         .sections
@@ -337,6 +340,45 @@ impl HssBinding {
             diagnostics,
             new_ids: Arc::default(),
             folder: None,
+            converted: None,
+        }
+    }
+
+    /// For the `.ass` at `file`, as `converted` found it.
+    pub(crate) fn converted_from(self, file: &Path, converted: Converted) -> Self {
+        Self {
+            folder: file.parent().map(Path::to_path_buf),
+            converted: Some(Arc::new(converted)),
+            ..self
+        }
+    }
+
+    fn unheld(&self, document: &SubtitleDocument) -> Vec<UnsupportedEdit> {
+        let mut unheld = unheld_sections(document);
+        if let Some(converted) = &self.converted {
+            unheld.retain(|problem| !converted.agreed.contains(problem));
+        }
+        unheld
+    }
+
+    fn styles_of<'a>(&self, document: &'a SubtitleDocument) -> Vec<&'a StyleRecord> {
+        let styles = document_styles(document);
+        match &self.converted {
+            Some(converted) => converted.without_hidden(styles),
+            None => styles,
+        }
+    }
+
+    fn leaves_out(&self, file: &AttachedFile) -> bool {
+        let unreadable = |converted: &Arc<Converted>| converted.unreadable.contains(file);
+        self.converted.as_ref().is_some_and(unreadable)
+    }
+
+    /// The script properties and the media as they were when the paths in them started from [`Self::folder`].
+    fn as_opened(&self) -> (&[InfoPair], &Media) {
+        match &self.converted {
+            Some(converted) => (&converted.info, &converted.media),
+            None => (&self.baseline_info, &self.baseline_media),
         }
     }
 
@@ -638,7 +680,7 @@ impl HssBinding {
             );
         }
         hss.insert_in_order(new_groups);
-        let styles = document_styles(document);
+        let styles = self.styles_of(document);
         let renames = reconcile_styles(
             &mut hss,
             &styles,
@@ -656,7 +698,7 @@ impl HssBinding {
             .and_then(|(opened, target)| Moved::between(opened, target));
         let mut info = document_info(document);
         if let Some(moved) = &mut moved {
-            moved.fix_info(&mut info, &self.baseline_info);
+            moved.fix_info(&mut info, self.as_opened().0);
         }
         let tools = ToolInfo::of(
             &info,
@@ -673,15 +715,19 @@ impl HssBinding {
         reconcile_srv3(&mut hss, &tools.srv3);
         let mut media = Media::of(document);
         if let Some(moved) = &mut moved {
-            moved.fix_media(&mut media, &self.baseline_media, place.placed_media);
+            moved.fix_media(&mut media, self.as_opened().1, place.placed_media);
             moved.fix_file(&mut hss, |path| self.attachments.holds(path));
         }
         let (media, local_paths) = media.split_local();
         media.apply(&self.baseline_media, &mut hss.header);
-        let added_files = self
-            .attachments
-            .reconcile(&mut hss, document, moved.is_some(), on_disk);
-        problems.extend(unheld_sections(document));
+        let added_files = self.attachments.reconcile(
+            &mut hss,
+            document,
+            &|file| self.leaves_out(file),
+            moved.is_some(),
+            on_disk,
+        );
+        problems.extend(self.unheld(document));
         if !problems.is_empty() {
             return Err(HssSaveRefusal::Unsupported(problems));
         }

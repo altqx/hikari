@@ -24,10 +24,7 @@ pub use binding::{
     HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, MovedPaths,
     UnsupportedEdit, open_hss, open_hss_file,
 };
-pub use convert::{
-    ConvertCommit, ConvertError, ConvertFile, ConvertPlan, NotCarried, plan_convert,
-    plan_convert_document,
-};
+pub use convert::{Conversion, ConvertError, NotCarried, convert_to_hss};
 pub use edit::{HssEditError, edit_hss};
 pub use fs_includes::FsIncludeResolver;
 pub use hikari_subtitle::LockReason;

@@ -61,7 +61,7 @@ pub fn script_paths_of(value: &str) -> Vec<String> {
 }
 
 /// The relative paths without a mark, which the app finds only once they are `automation:` paths.
-pub(crate) fn unmarked_script_paths(value: &str) -> Vec<String> {
+pub fn unmarked_script_paths(value: &str) -> Vec<String> {
     let paths = marked_paths(value).into_iter();
     paths
         .filter(|(mark, path)| *mark == '|' && !is_absolute_path(path))

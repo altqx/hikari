@@ -1,13 +1,12 @@
 #![forbid(unsafe_code)]
 
 use std::hint::black_box;
-use std::path::Path;
 use std::time::Instant;
 
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::SubtitleDocument;
-use hikari_hss::parse_hss;
-use hikari_hss_session::{HssBinding, open_hss, plan_convert};
+use hikari_hss::{ImportOptions, encode_hss, import_ass, parse_hss};
+use hikari_hss_session::{HssBinding, open_hss};
 use hikari_subtitle::SharedLine;
 
 const LINES: usize = 50_000;
@@ -20,9 +19,12 @@ fn episode() -> Vec<u8> {
             "Dialogue: 0,{h}:{m:02}:{s:02}.00,{h}:{m:02}:{s:02}.90,Default,Mika,0,0,0,,{{\\i1}}Line {i}{{\\i0}} with some text\n"
         ));
     }
-    plan_convert(Path::new("ep.ass"), ass.as_bytes(), &|_| false)
-        .expect("the episode converts")
-        .hss
+    let options = ImportOptions {
+        generators_as_lines: true,
+        ..ImportOptions::default()
+    };
+    let imported = import_ass(ass.as_bytes(), &options).expect("the episode converts");
+    encode_hss(&imported.document)
 }
 
 fn edit_every(document: &mut SubtitleDocument, step: usize) {

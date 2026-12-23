@@ -199,7 +199,14 @@ pub(crate) fn lost_styles(
     let mut lost: Vec<UnsupportedEdit> = document
         .iter()
         .filter(|record| !read_back.iter().any(|r| same_style(record, r)))
-        .map(|record| UnsupportedEdit::StyleNotKept { name: name(record) })
+        .map(|record| {
+            let same_name = document.iter().filter(|other| other.name == record.name);
+            if same_name.count() > 1 {
+                UnsupportedEdit::StyleNamedTwice { name: name(record) }
+            } else {
+                UnsupportedEdit::StyleNotKept { name: name(record) }
+            }
+        })
         .collect();
     if lost.is_empty() {
         let in_order = document.len() == read_back.len()

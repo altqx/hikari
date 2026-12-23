@@ -111,6 +111,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "",
     ),
     (
+        "GLOBAL_CONVERT_TO_HSS",
+        "main-window-turns-this-ass-into-a",
+        "",
+    ),
+    (
         "GLOBAL_COPY_MOTION_DATA",
         "main-window-copies-the-selected-frame-by",
         "",
