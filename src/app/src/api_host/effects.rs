@@ -8,7 +8,7 @@ use hikari_visual_tools::PerspectiveTextMeasure;
 
 /// Node effects and text measuring over the app's services.
 pub(super) struct EffectsPort {
-    services: Option<ServiceRegistry>,
+    pub(super) services: Option<ServiceRegistry>,
     audio: Option<Arc<SharedAudioPeaks>>,
     is_session_font: Box<dyn Fn(&str) -> bool>,
     may_fill_in: Box<dyn Fn(&str, bool, bool, &str) -> bool>,
