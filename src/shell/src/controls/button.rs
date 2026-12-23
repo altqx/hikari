@@ -61,6 +61,7 @@ pub struct Button {
     disabled: bool,
     checked: bool,
     joined: JoinedEdges,
+    height: Option<f32>,
     min_width: f32,
     side_padding: f32,
     elide: bool,
@@ -88,6 +89,7 @@ impl Button {
             disabled: false,
             checked: false,
             joined: JoinedEdges::default(),
+            height: None,
             min_width: 80.0,
             side_padding: 12.0,
             elide: false,
@@ -173,6 +175,12 @@ impl Button {
 
     pub fn min_width(mut self, width: f32) -> Self {
         self.min_width = width;
+        self
+    }
+
+    /// Overrides the height, for buttons qt-final sizes explicitly.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
         self
     }
 
@@ -520,7 +528,7 @@ impl RenderOnce for Button {
             .h(px(if icon_only {
                 ICON + 6.0
             } else {
-                button_height(window, cx)
+                self.height.unwrap_or_else(|| button_height(window, cx))
             }))
             .when(self.opens_list, |button| button.w_full())
             .min_w(px(if self.elide || icon_only || self.opens_list {
