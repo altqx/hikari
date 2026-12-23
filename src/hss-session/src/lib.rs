@@ -43,7 +43,7 @@ pub use binding::{
     UnsupportedEdit, open_hss, open_hss_file,
 };
 pub use blocks::OpenBlock;
-pub use change_follow::LeftOut;
+pub use change_follow::{LeftOut, note_left_out};
 pub use changes::{
     EditableLine, change_generated_line, editable_line, remove_changes, remove_generated_line,
     syllable_of_line,
@@ -52,10 +52,10 @@ pub use convert::{Conversion, ConvertError, NotCarried, convert_to_hss};
 pub use edit::{HssEditError, edit_hss};
 pub use effects::{
     EffectRefusal, apply_effect, check_effect, effect_of, generator_of, insert_block,
-    release_sources, set_effect,
+    release_effects, release_sources, set_effect,
 };
 pub use file_problems::{FilePlace, FileProblem, FileProblemCause, FileProblems, NearestLine};
-pub use follow::{copied_effects, paste_effects};
+pub use follow::{copied_effects, give_copy, paste_effects};
 pub use fs_includes::FsIncludeResolver;
 pub use generated::{
     BlockFailure, BlockLines, GeneratedView, MadeLines, SourceState, with_generated_lines,

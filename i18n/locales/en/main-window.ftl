@@ -284,6 +284,10 @@ main-window-build-layers-with-the-last = Build layers with the &last values
 
 main-window-t-ypesetting-graph = T&ypesetting graph…
 main-window-generated-lines = &Generated lines
+main-window-copy-effect = &Copy effect
+main-window-paste-effect = &Paste effect
+main-window-copies-what-makes-the-lines = Copies the effect or motion of the active line, or a karaoke line’s style with its templates and graphs
+main-window-gives-the-selected-lines = Gives the selected lines the copied effect, in place of their own
 main-window-bake-all = &Bake all
 main-window-reroll-all = &Reroll all
 main-window-update-rules = &Update rules…
