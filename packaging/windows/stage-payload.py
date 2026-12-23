@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage the Windows Cargo payload (HikariSub.exe + helper executables + Csri/ VSFilterMod + git/ + language data + CRT +
+"""Stage the Windows Cargo payload (HikariSub.exe + helper executables + Csri/ VSFilterMod + git/ + mkvtoolnix/ + language data + CRT +
 licences) and PDB symbols."""
 from __future__ import annotations
 
@@ -41,6 +41,7 @@ DLL_RE = re.compile(r"[A-Za-z0-9_.-]+\.[Dd][Ll][Ll]")
 RESERVED_PAYLOAD_NAMES = ("package-kind.txt", "install-manifest.txt")
 VSFILTERMOD_LIBRARY = ("vsfiltermod.dll", "Csri/VSFiltermod.dll")
 GIT_FOLDER = "git"
+MKVTOOLNIX_FOLDER = "mkvtoolnix"
 
 
 def pe_pdb_name(data: bytes) -> str | None:
@@ -168,6 +169,7 @@ def stage_windows_payload(
     repo_root: Path = ROOT,
     vsfiltermod: Path | None = None,
     git: Path | None = None,
+    mkvtoolnix: Path | None = None,
 ) -> list[str]:
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -247,6 +249,13 @@ def stage_windows_payload(
             raise RuntimeError(f"no Git in {git}")
         shutil.copytree(git, out_dir / GIT_FOLDER)
 
+    if mkvtoolnix is not None:
+        for needed in ("programs/mkvmerge.exe", "licenses/COPYING", "licenses/NOTICE.txt"):
+            if not (mkvtoolnix / needed).is_file():
+                raise RuntimeError(f"no {needed} in {mkvtoolnix}")
+        shutil.copytree(mkvtoolnix / "programs", out_dir / MKVTOOLNIX_FOLDER)
+        shutil.copytree(mkvtoolnix / "licenses", out_dir / "licenses" / MKVTOOLNIX_FOLDER)
+
     license_file = repo_root / "LICENSE"
     if not license_file.is_file():
         raise RuntimeError(f"missing repo LICENSE: {license_file}")
@@ -321,6 +330,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--git", type=Path, required=True, help="directory from packaging/windows/fetch-git.py")
     parser.add_argument(
+        "--mkvtoolnix", type=Path, required=True, help="directory from packaging/windows/fetch-mkvtoolnix.py"
+    )
+    parser.add_argument(
         "--language-data", type=Path, required=True, help="directory from packaging/language_data.py"
     )
     parser.add_argument("--rust-notices", type=Path, required=True, help="directory from packaging/notices.py")
@@ -336,6 +348,7 @@ def main(argv: list[str] | None = None) -> int:
         run_dumpbin=not args.skip_dumpbin,
         vsfiltermod=args.vsfiltermod.resolve(),
         git=args.git.resolve(),
+        mkvtoolnix=args.mkvtoolnix.resolve(),
     )
     print(f"Windows payload: {len(files)} files in {args.out}")
     return 0
