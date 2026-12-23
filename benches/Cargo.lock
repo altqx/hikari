@@ -610,6 +610,7 @@ dependencies = [
  "hikari-base64",
  "hikari-document",
  "hikari-hotkeys",
+ "hikari-hss-session",
  "hikari-lua-protocol",
  "hikari-media-helper",
  "hikari-node-effects",
@@ -794,6 +795,17 @@ dependencies = [
  "memchr",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "hikari-hss-session"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-grid-core",
+ "hikari-hss",
+ "hikari-subtitle",
 ]
 
 [[package]]

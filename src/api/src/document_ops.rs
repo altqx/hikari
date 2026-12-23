@@ -1,4 +1,5 @@
-use hikari_document::DocumentId;
+use hikari_document::{DocumentId, SubtitleDocument};
+use hikari_hss_session::{LineKind, LineKinds};
 use hikari_seams::RegexEngine;
 use hikari_subtitle::{
     Line, LineId, SectionKind, StyleValues, SubtitleFormat, decode_styles, style_raw_fields,
@@ -36,10 +37,26 @@ const LINE_FIELDS: &[&str] = &[
     "translation",
     "unconfirmed",
     "generatedFrom",
+    "kind",
+    "includedFrom",
 ];
 
-fn line_field_value(line: &Line, field: &str) -> Value {
+const fn kind_name(kind: LineKind) -> &'static str {
+    match kind {
+        LineKind::Line => "line",
+        LineKind::Comment => "comment",
+        LineKind::Karaoke => "karaoke",
+        LineKind::KaraokePart => "karaoke_part",
+        LineKind::Generated => "generated",
+        LineKind::Template => "template",
+        LineKind::Group => "group",
+    }
+}
+
+fn line_field_value(line: &Line, field: &str, kinds: Option<&LineKinds<'_>>) -> Value {
     match field {
+        "kind" => kinds.map_or(Value::Null, |kinds| kind_name(kinds.kind(line)).into()),
+        "includedFrom" => kinds.and_then(|kinds| kinds.included_from(line)).into(),
         "comment" => Value::Bool(line.comment),
         "layer" => Value::from(line.layer.value),
         "start" => Value::from(line.start.value.microseconds() / 1000),
@@ -71,7 +88,17 @@ fn requested_fields(params: &Value) -> Option<Vec<&str>> {
         .map(|arr| arr.iter().filter_map(Value::as_str).collect::<Vec<&str>>())
 }
 
-fn line_to_json(line: &Line, row_1based: usize, fields: Option<&[&str]>) -> Value {
+fn kinds_for<'a>(document: &'a SubtitleDocument, fields: Option<&[&str]>) -> Option<LineKinds<'a>> {
+    let is_wanted = |field| fields.is_none_or(|wanted| wanted.contains(&field));
+    (is_wanted("kind") || is_wanted("includedFrom")).then(|| LineKinds::of(document))
+}
+
+fn line_to_json(
+    line: &Line,
+    row_1based: usize,
+    fields: Option<&[&str]>,
+    kinds: Option<&LineKinds<'_>>,
+) -> Value {
     let mut obj = Map::new();
     obj.insert("id".to_owned(), Value::from(line.id.0));
     obj.insert("row".to_owned(), Value::from(row_1based as u64));
@@ -81,7 +108,7 @@ fn line_to_json(line: &Line, row_1based: usize, fields: Option<&[&str]>) -> Valu
         {
             continue;
         }
-        obj.insert(field.to_owned(), line_field_value(line, field));
+        obj.insert(field.to_owned(), line_field_value(line, field, kinds));
     }
     Value::Object(obj)
 }
@@ -174,6 +201,7 @@ pub(crate) fn op_lines_list(host: &ApiHost<'_>, caller: &Caller, params: &Value)
     let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
     let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(1000) as usize;
     let fields = requested_fields(params);
+    let kinds = kinds_for(session.document(), fields.as_deref());
     let all: Vec<&Line> = session.document().lines().map(|l| &**l).collect();
     let total = all.len();
     let lines: Vec<Value> = all
@@ -181,7 +209,7 @@ pub(crate) fn op_lines_list(host: &ApiHost<'_>, caller: &Caller, params: &Value)
         .enumerate()
         .skip(offset)
         .take(limit)
-        .map(|(row, line)| line_to_json(line, row + 1, fields.as_deref()))
+        .map(|(row, line)| line_to_json(line, row + 1, fields.as_deref(), kinds.as_ref()))
         .collect();
     let mut page = json!({ "revision": session.revision(), "total": total });
     page["lines"] = Value::Array(lines);
@@ -196,6 +224,7 @@ pub(crate) fn op_lines_get(host: &ApiHost<'_>, caller: &Caller, params: &Value) 
     let session = docs.session(id).unwrap();
     let doc = session.document();
     let fields = requested_fields(params);
+    let kinds = kinds_for(doc, fields.as_deref());
     let mut lines = Vec::new();
     for raw in params["ids"].as_array().into_iter().flatten() {
         let Some(lid_raw) = raw.as_u64() else {
@@ -210,7 +239,7 @@ pub(crate) fn op_lines_get(host: &ApiHost<'_>, caller: &Caller, params: &Value) 
             );
         };
         let row = doc.row(lid).unwrap_or(0) + 1;
-        lines.push(line_to_json(line, row, fields.as_deref()));
+        lines.push(line_to_json(line, row, fields.as_deref(), kinds.as_ref()));
     }
     let mut found = json!({ "revision": session.revision() });
     found["lines"] = Value::Array(lines);
@@ -271,6 +300,7 @@ pub(crate) fn op_lines_find(host: &ApiHost<'_>, caller: &Caller, params: &Value)
     let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(500) as usize;
     let fields = requested_fields(params);
 
+    let kinds = kinds_for(session.document(), fields.as_deref());
     let mut total = 0usize;
     let mut matches = Vec::new();
     for (row, line) in session.document().lines().enumerate() {
@@ -326,7 +356,12 @@ pub(crate) fn op_lines_find(host: &ApiHost<'_>, caller: &Caller, params: &Value)
         }
         total += 1;
         if matches.len() < limit {
-            matches.push(line_to_json(line, row + 1, fields.as_deref()));
+            matches.push(line_to_json(
+                line,
+                row + 1,
+                fields.as_deref(),
+                kinds.as_ref(),
+            ));
         }
     }
     Ok(json!({
@@ -430,4 +465,83 @@ pub(crate) fn op_selection_get(host: &ApiHost<'_>, caller: &Caller, params: &Val
         "active": sel.active.map(|l| l.0),
         "selected": selection_in_doc_order(session),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_ass::load_ass;
+    use hikari_hss::{IncludeError, IncludeResolver};
+    use hikari_hss_session::{IncludeSource, open_hss};
+
+    use super::*;
+
+    const KARAOKE: &str =
+        "style: Default\n~ 0 hi\n~ 100 ka\nkanji-style: Default\nkanji:\n  2 光\n";
+
+    struct Opening;
+
+    impl IncludeResolver for Opening {
+        fn load(&self, _: &str) -> Result<Vec<u8>, IncludeError> {
+            let file = format!(
+                "HikariSub Source 1\n\n@b2b3c4d5 0 1\nstyle: Default\n> La la\n\n[karaoke r6m2q4zb] 1 2\n{KARAOKE}"
+            );
+            Ok(file.into_bytes())
+        }
+    }
+
+    fn kinds(document: &SubtitleDocument) -> Vec<(String, Option<String>)> {
+        let fields = ["kind", "includedFrom"];
+        let kinds = kinds_for(document, Some(&fields));
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        document
+            .lines()
+            .map(|line| line_to_json(line, 1, Some(&fields), kinds.as_ref()))
+            .map(|line| (text(&line["kind"]).unwrap(), text(&line["includedFrom"])))
+            .collect()
+    }
+
+    #[test]
+    fn a_plugin_can_tell_the_lines_it_should_leave_alone() {
+        let episode = format!(
+            "HikariSub Source 1\ninclude: songs/op.hss\n\n[style Default]\nfont: 48 Arial\n\n\
+             [group g4h2k7ma] Cold open\n\n\
+             @k3m5x2qa 1 2\nstyle: Default\ngroup: g4h2k7ma\n> Hello\n\n\
+             @x2b6t7mq 3 4\nstyle: Default\ncomment\neffect: template syl\n> {{\\fad(100,100)}}\n\n\
+             [karaoke r6m2q4za] 5 8\n{KARAOKE}"
+        );
+        let includes = IncludeSource {
+            root_path: "ep.hss",
+            resolver: &Opening,
+            unsaved: false,
+            folder: None,
+        };
+        let hss = SubtitleDocument::new(open_hss(episode.as_bytes(), Some(includes)).document);
+        let included = |kind: &str| (kind.to_owned(), Some("songs/op.hss".to_owned()));
+        let own = |kind: &str| (kind.to_owned(), None);
+        assert_eq!(
+            kinds(&hss),
+            [
+                included("line"),
+                included("karaoke"),
+                included("karaoke_part"),
+                own("group"),
+                own("line"),
+                own("template"),
+                own("karaoke"),
+                own("karaoke_part"),
+            ]
+        );
+
+        let ass = "[Events]\n\
+            Comment: 0,0:00:00.00,0:00:00.00,Song,,0,0,0,code once,x = 1\n\
+            Comment: 0,0:00:01.00,0:00:02.00,Song,,0,0,0,karaoke,{\\k50}ka{\\k50}ra\n\
+            Dialogue: 0,0:00:01.00,0:00:01.50,Song,,0,0,0,fx,ka\n\
+            Comment: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,A note\n\
+            Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,Plain\n";
+        let ass = SubtitleDocument::new(load_ass(ass.as_bytes()).document);
+        assert_eq!(
+            kinds(&ass),
+            ["template", "karaoke", "generated", "comment", "line"].map(own)
+        );
+    }
 }

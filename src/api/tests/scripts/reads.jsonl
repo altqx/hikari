@@ -5,6 +5,7 @@
 {"call": "lines.list", "params": {"offset": 1, "limit": 1, "fields": ["text"]}, "exact": {"revision": "$rev", "total": 3, "lines": [{"id": 2, "row": 2, "text": "a sign note"}]}}
 {"call": "lines.list", "params": {"offset": 7}, "result": {"total": 3, "lines": []}}
 {"call": "lines.get", "params": {"ids": [3, 1], "fields": ["start"]}, "exact": {"revision": "$rev", "lines": [{"id": 3, "row": 3, "start": 5000}, {"id": 1, "row": 1, "start": 1000}]}}
+{"call": "lines.get", "params": {"ids": [1, 2], "fields": ["kind", "includedFrom"]}, "exact": {"revision": "$rev", "lines": [{"id": 1, "row": 1, "kind": "line", "includedFrom": null}, {"id": 2, "row": 2, "kind": "comment", "includedFrom": null}]}}
 {"call": "lines.find", "params": {"regex": "^gen", "ignoreCase": true, "fields": []}, "exact": {"revision": "$rev", "total": 1, "lines": [{"id": 3, "row": 3}]}}
 {"call": "lines.find", "params": {"regex": "^gen", "fields": []}, "result": {"total": 0, "lines": []}}
 {"call": "lines.find", "params": {"text": "note", "in": "effect", "fields": []}, "result": {"total": 1, "lines": [{"id": 2}]}}
