@@ -7,6 +7,7 @@ use hikari_subtitle::{
     Arranged, DocumentTime, Extradata, IntField, Line, LineFields, LineId, PropertySlot, Record,
     SectionKind, SharedLine, StyleSlot, TimeField,
 };
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const BASE32: &[u8] = b"abcdefghijklmnopqrstuvwxyz234567";
@@ -91,13 +92,13 @@ pub fn mark_generated_lines_with(
     document: &mut SubtitleDocument,
     mut new_token: impl FnMut() -> Vec<u8>,
 ) {
-    let mut by_id: HashMap<LineId, Vec<Extradata>> = HashMap::new();
+    let mut by_id: HashMap<LineId, &[Extradata]> = HashMap::new();
     let mut held: HashSet<Vec<u8>> = HashSet::new();
     let mut first_holder: HashMap<Vec<u8>, LineId> = HashMap::new();
     let mut generated_refs: Vec<LineId> = Vec::new();
 
     for line in document.lines() {
-        by_id.insert(line.id, line.extra.clone());
+        by_id.insert(line.id, &line.extra);
         if let Some(token) = kara_token(&line.extra, KARA_FROM_KEY) {
             held.insert(token);
         }
@@ -142,16 +143,19 @@ pub fn mark_generated_lines_with(
     }
 
     document.update_lines(|line| {
+        let own = tokens.get(&line.id);
+        let from = tokens.get(&line.generated_from);
+        if own.is_none() && from.is_none() {
+            return None;
+        }
         let mut extra = line.extra.clone();
-        if let Some(own) = tokens.get(&line.id) {
+        if let Some(own) = own {
             let mut tagged = Vec::with_capacity(2 + own.len());
             tagged.extend_from_slice(b"1;");
             tagged.extend_from_slice(own);
             extra = with_extradata(extra, KARA_SOURCE_KEY, tagged);
         }
-        if line.generated_from.0 != 0
-            && let Some(from) = tokens.get(&line.generated_from)
-        {
+        if let Some(from) = from {
             let mut tagged = Vec::with_capacity(2 + from.len());
             tagged.extend_from_slice(b"1;");
             tagged.extend_from_slice(from);
@@ -393,10 +397,14 @@ fn same_fields(a: &MacroDialogueLine, b: &MacroDialogueLine) -> bool {
         && a.extra == b.extra
 }
 
-fn with_ids_of_lines_added_earlier(
-    mut lines: Vec<MacroDialogueLine>,
+fn with_ids_of_lines_added_earlier<'a>(
+    lines: &'a [MacroDialogueLine],
     added_earlier: &[MacroDialogueLine],
-) -> Vec<MacroDialogueLine> {
+) -> Cow<'a, [MacroDialogueLine]> {
+    if added_earlier.is_empty() {
+        return Cow::Borrowed(lines);
+    }
+    let mut lines = lines.to_vec();
     let mut next = 0;
     for line in &mut lines {
         if line.id != 0 {
@@ -410,7 +418,7 @@ fn with_ids_of_lines_added_earlier(
             }
         }
     }
-    lines
+    Cow::Owned(lines)
 }
 
 fn apply_lists_as_a_step(
@@ -517,16 +525,17 @@ pub fn apply_macro_result(
         });
     }
 
-    let mut from = snapshot.clone();
+    let mut from = Cow::Borrowed(snapshot);
     let mut added_earlier: Vec<MacroDialogueLine> = Vec::new();
     let mut steps = 0usize;
 
     let mut apply_step = |info: &[MacroInfoLine],
                           styles: &[MacroStyleLine],
                           dialogues: &[MacroDialogueLine],
-                          description: &str|
+                          description: &str,
+                          last: bool|
      -> Result<(), MacroApplyFailure> {
-        let lines = with_ids_of_lines_added_earlier(dialogues.to_vec(), &added_earlier);
+        let lines = with_ids_of_lines_added_earlier(dialogues, &added_earlier);
         let step_name = format!("Automation: {caller}{description}");
         let added_step =
             match apply_lists_as_a_step(session, &from, info, styles, &lines, step_name) {
@@ -538,12 +547,13 @@ pub fn apply_macro_result(
                     return Err(err);
                 }
             };
-        if !added_step {
+        if !added_step || last {
             return Ok(());
         }
         steps += 1;
-        from = macro_snapshot_of(session.document(), session.selection());
-        from.revision = session.revision();
+        let mut now = macro_snapshot_of(session.document(), session.selection());
+        now.revision = session.revision();
+        from = Cow::Owned(now);
         added_earlier.clear();
         for (i, d) in dialogues.iter().enumerate() {
             if d.id == 0
@@ -556,7 +566,13 @@ pub fn apply_macro_result(
     };
 
     for step in &result.undo_steps {
-        apply_step(&step.info, &step.styles, &step.dialogues, &step.description)?;
+        apply_step(
+            &step.info,
+            &step.styles,
+            &step.dialogues,
+            &step.description,
+            false,
+        )?;
     }
     let last_description = if result.undo_description.is_empty() {
         name
@@ -568,6 +584,7 @@ pub fn apply_macro_result(
         &result.styles,
         &result.dialogues,
         last_description,
+        true,
     )?;
 
     if result.selected.is_some() || result.active.is_some() {
