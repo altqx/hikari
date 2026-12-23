@@ -158,6 +158,12 @@ pub fn request_layout(command: Command) -> &'static [Shape] {
             I32("decoders"),
             I32("idleMs"),
         ],
+        C::Index => &[
+            Str("path"),
+            I32("audioTrack"),
+            Str("indexFile"),
+            Str("handoffFile"),
+        ],
     }
 }
 
@@ -167,7 +173,7 @@ pub fn layout(command: Command, answer: Answer) -> Option<&'static [Shape]> {
     use Command as C;
     use Outcome::*;
     Some(match (command, answer) {
-        (C::Open, Progress) | (C::OpenDisplayAudio, Progress) => INDEXING,
+        (C::Open | C::OpenDisplayAudio | C::Index, Progress) => INDEXING,
         (C::Open, Terminal(Ok)) => OPEN,
         (C::Frame, Reply) => &[Rest("bgra")],
         (C::Frame, Terminal(Ok)) => &[I32("width"), I32("height"), I32("stride"), I64("pts")],
@@ -181,7 +187,7 @@ pub fn layout(command: Command, answer: Answer) -> Option<&'static [Shape]> {
         (C::PcmNext, Terminal(Ok)) => &[I64("frames"), U8("end"), Bytes("samples")],
         (C::OpenDisplayAudio, Terminal(Ok)) => OPEN_DISPLAY_AUDIO,
         (C::Probe, Terminal(Ok)) => PROBE,
-        (C::Open | C::Probe | C::OpenDisplayAudio, Terminal(_)) => STAGED,
+        (C::Open | C::Probe | C::OpenDisplayAudio | C::Index, Terminal(_)) => STAGED,
         (C::DisplayRead, Terminal(Ok)) => &[I64("start"), I64("frames"), Bytes("samples")],
         (C::DisplayRead, Terminal(Failed)) => &[U8("stage"), Str("text"), Bytes("samples")],
         (C::DisplayRead, Terminal(_)) => STAGED,
@@ -203,7 +209,7 @@ pub fn layout(command: Command, answer: Answer) -> Option<&'static [Shape]> {
             Bytes("data"),
         ],
         (C::Attachments | C::FrameBatch, Terminal(Ok)) => COUNT,
-        (C::InputMatrix | C::Close, Terminal(Ok)) => NOTHING,
+        (C::InputMatrix | C::Close | C::Index, Terminal(Ok)) => NOTHING,
         (C::FrameBatch, Reply) => &[I32("frame"), I32("width"), I32("height"), Bytes("pixels")],
         (C::FrameBatchDecoders, Terminal(Ok)) => &[I32("open")],
         (_, Terminal(_)) => TEXT,

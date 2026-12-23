@@ -15,7 +15,7 @@ impl Handler for FailingHandler {
     fn request(&mut self, request: &Request<'_>, responder: &mut Responder<'_>) {
         let mut r = Reader::new(request.payload);
         match Command::from_u8(r.u8()) {
-            Some(Command::Open) => {}
+            Some(Command::Open | Command::Index) => {}
             Some(Command::Probe) => {
                 let track = ProbedTrack {
                     track: 1,

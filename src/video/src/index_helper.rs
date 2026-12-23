@@ -56,13 +56,11 @@ impl IndexHelper {
             None => (fallback, &b""[..]),
         };
         let indexed = helper.ask(
-            &Request::Open {
+            &Request::Index {
                 path,
                 audio_track: audio_track.unwrap_or(NO_AUDIO),
                 index_file,
                 handoff_file,
-                decode_threads: 1,
-                batch_threads: 1,
             },
             progress,
         );
