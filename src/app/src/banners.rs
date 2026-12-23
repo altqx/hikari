@@ -79,6 +79,10 @@ pub fn install(cx: &mut App) {
             Ok(Value::Null)
         });
     });
+    if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
+        cx.subscribe(&i18n, |_, _: &LocaleChanged, cx| changed(cx))
+            .detach();
+    }
     cx.set_global(WindowBars {
         windows: HashMap::new(),
         changes,
