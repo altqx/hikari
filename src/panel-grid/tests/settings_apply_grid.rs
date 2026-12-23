@@ -1170,7 +1170,7 @@ body:
         [
             serde_json::json!({ "line": karaoke.0, "index": 0, "then": "GRID_CUT" }),
             typed(0, "backspace", None),
-            typed(1, "enter", None),
+            typed(1, "enter", Some("\n")),
         ]
     );
     assert!(cx.read(|cx| session.read(cx).document().lines().eq(before.lines())));
