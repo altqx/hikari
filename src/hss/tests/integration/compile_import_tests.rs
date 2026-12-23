@@ -87,6 +87,7 @@ impl GeneratorProvider for RecordingGenerator {
             effect: "fx".to_owned(),
             text: "Generated karaoke".to_owned(),
             extradata: Vec::new(),
+            place: None,
         };
         Ok(Some(TemplateLines::from([(
             karaoke.id.clone(),
@@ -119,6 +120,7 @@ impl GeneratorProvider for RecordingGenerator {
             effect: format!("fx {}", graph.name),
             text: "Generated graph".to_owned(),
             extradata: Vec::new(),
+            place: None,
         }]))
     }
 
@@ -155,6 +157,7 @@ impl GeneratorProvider for RecordingGenerator {
             effect: "fx".to_owned(),
             text: format!("Effect {:?}", effect.kind),
             extradata: Vec::new(),
+            place: None,
         }]))
     }
 
@@ -191,6 +194,7 @@ impl GeneratorProvider for RecordingGenerator {
             effect: String::new(),
             text: "Tracked frame".to_owned(),
             extradata: Vec::new(),
+            place: None,
         }]))
     }
 }

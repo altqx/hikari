@@ -124,6 +124,7 @@ fn two(
         effect: "fx".to_owned(),
         text: format!("{name} {id} {}\\N{part}", ctx.derived_seed),
         extradata: vec![("own".to_owned(), vec![b'x'])],
+        place: None,
     };
     Ok(Some(vec![line(0), line(1)]))
 }

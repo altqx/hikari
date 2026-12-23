@@ -27,6 +27,7 @@ fn is_editable(block: &HssBlock) -> bool {
             | HssBlock::Graph(_)
             | HssBlock::Effect(_)
             | HssBlock::Motion(_)
+            | HssBlock::Change(_)
     )
 }
 

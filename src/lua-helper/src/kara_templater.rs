@@ -1344,7 +1344,7 @@ impl<'a> Run<'a> {
     fn highlights_before(&self, line: &Table, syl: i32) -> Result<i32> {
         let kara: Table = line.get("kara")?;
         let mut count = 0;
-        for i in 0..syl {
+        for i in 1..syl {
             if let Value::Table(before) = kara.raw_get::<Value>(i)?
                 && let Value::Table(highlights) = before.get::<Value>("highlights")?
             {
@@ -1583,7 +1583,7 @@ impl<'a> Run<'a> {
             let n = field_number(&highlights, "n")? as i64;
             let unit = self.unit.clone();
             let before = match unit.parts.first() {
-                Some((word, syl)) if word == "syl" && self.random.is_some() => {
+                Some((word, syl)) if word == "syl" && *syl > 0 && self.random.is_some() => {
                     Some(self.highlights_before(line, *syl)?)
                 }
                 _ => None,

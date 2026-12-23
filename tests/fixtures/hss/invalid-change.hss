@@ -1,0 +1,31 @@
+HikariSub Source 1
+seed: a2b3c4d5
+
+[style Sign]
+font: 60 Arial
+
+@s2d4n2ce 1:20 1:23.5
+style: Sign
+> SHOP
+
+[motion m2k7d4qa]
+source: s2d4n2ce
+
+[change c3p6m2qa]
+source: s2d4n2ce
+at: 3 frame
+layer: 4
+comment: maybe
+
+[change c3p6m2qb]
+source: s2d4n2ce
+by: m2k7d4qa
+source-times: 1:20
+was-text: SHOP
+
+[change c3p6m2qc]
+source: s2d4n2ce
+by: m2k7d4qa
+was-text: SHOP
+> SHOPS
+at: frame 1

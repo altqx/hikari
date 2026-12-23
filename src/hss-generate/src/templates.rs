@@ -8,11 +8,11 @@ use hikari_automation::{
 use hikari_document::Selection;
 use hikari_hss::{
     CompileError, GeneratedAssLine, GeneratorContext, GeneratorFailure, HssId, KaraokeBlock,
-    TemplateBlock, TemplateKind, TemplateLines, TemplaterKind,
+    MadePlace, TemplateBlock, TemplateKind, TemplateLines, TemplaterKind,
 };
 use hikari_lua_protocol::{
     HostService, HostServiceReply, HostServiceRequest, MacroInfoLine, MacroResult, MacroSnapshot,
-    MacroStyleLine,
+    MacroStyleLine, MadeAt,
 };
 use hikari_subtitle::{LineId, StyleRecord};
 use std::sync::Arc;
@@ -28,7 +28,7 @@ struct Run<'a> {
     karaoke: &'a [&'a KaraokeBlock],
     snapshot: MacroSnapshot,
     template_of_line: Vec<usize>,
-    karaoke_of_line: Vec<usize>,
+    karaoke_of_line: Vec<(usize, Option<&'static str>)>,
 }
 
 /// Runs the templates over all the karaoke, in one Lua state for each templater. `None` when this
@@ -131,9 +131,12 @@ impl<'a> Run<'a> {
         }
         let mut karaoke_of_line = Vec::new();
         for (at, block) in karaoke.iter().enumerate() {
-            for line in block.template_sources() {
+            let kanji = (!block.kanji.is_empty()).then_some("kanji");
+            let parts = [None].into_iter().chain(kanji.map(Some));
+            let parts = parts.chain([Some("translation")]);
+            for (line, part) in block.template_sources().into_iter().zip(parts) {
                 lines.push(line);
-                karaoke_of_line.push(at);
+                karaoke_of_line.push((at, part));
                 snapshot.random_seeds.push(block.id.to_string());
             }
         }
@@ -194,8 +197,24 @@ impl<'a> Run<'a> {
         }
     }
 
+    fn place(&self, made_at: &MadeAt, part: Option<&str>) -> Option<MadePlace> {
+        let line = usize::try_from(made_at.template - 1).ok()?;
+        let template = self.templates[*self.template_of_line.get(line)?];
+        let mut place = MadePlace::new(template.id.clone());
+        if let Some(part) = part {
+            place = place.word(part);
+        }
+        for (word, number) in &made_at.parts {
+            place = place.number(word, usize::try_from(*number).unwrap_or_default());
+        }
+        Some(match &made_at.unit {
+            Some(unit) => place.unit(unit.clone()),
+            None => place,
+        })
+    }
+
     fn take(&self, result: &MacroResult, ctx: &GeneratorContext<'_>, out: &mut TemplateLines) {
-        let mut source = 0;
+        let mut source = (0, None);
         let mut made: Vec<GeneratedAssLine> = Vec::new();
         for line in result.dialogues.iter().filter(|line| line.id == 0) {
             let from = line.generated_from as usize;
@@ -205,9 +224,13 @@ impl<'a> Run<'a> {
             {
                 source = at;
             }
-            let line = generated_line(&line_of_macro(line));
+            let place = line.made_at.as_ref();
+            let line = GeneratedAssLine {
+                place: place.and_then(|made_at| self.place(made_at, source.1)),
+                ..generated_line(&line_of_macro(line))
+            };
             made.push(line.clone());
-            let lines = out.entry(self.karaoke[source].id.clone());
+            let lines = out.entry(self.karaoke[source.0].id.clone());
             lines.or_default().push(line);
         }
         let is_new = |style: &&MacroStyleLine| !self.snapshot.styles.contains(style);

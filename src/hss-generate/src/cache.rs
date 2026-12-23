@@ -3,14 +3,14 @@ use hikari_ass::KARA_FROM_KEY;
 use hikari_hss::{
     CompileError, CompileOptions, CompiledAssReadBack, EFFECT_FROM_KEY, EffectBlock,
     GeneratedAssLine, GeneratedOutput, GeneratorContext, GeneratorFile, GeneratorProvider,
-    GraphBlock, HssBlock, HssDocument, HssId, IncludeResolver, KaraokeBlock, MotionBlock,
-    TemplateBlock, TemplateLines, compile_to_ass, decode_generated, encode_block, encode_generated,
-    encode_hss, verify_compiled_ass,
+    GraphBlock, HssBlock, HssDocument, HssId, IncludeResolver, KaraokeBlock, MadePlace,
+    MotionBlock, TemplateBlock, TemplateLines, compile_to_ass, decode_generated, encode_block,
+    encode_generated, encode_hss, verify_compiled_ass,
 };
 use hikari_node_effects::{GraphTarget, parse_graph};
 use hikari_subtitle::{StyleRecord, TextEncoding};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -25,7 +25,7 @@ const LEAST_BYTES_ON_DISK: u64 = 4096;
 const CHECK_SIZE_AFTER: u64 = 64 << 20;
 const MARK_USE_AFTER: Duration = Duration::from_secs(60 * 60);
 const LEFT_OVER_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
-const ENTRY_MARK: &str = "HikariSub generated lines 1";
+const ENTRY_MARK: &str = "HikariSub generated lines 2";
 const LONGEST_FONT_NAME: usize = 128;
 const UNFINISHED: &str = "part";
 const TAG_FILE: &str = "CACHEDIR.TAG";
@@ -173,9 +173,25 @@ impl GeneratedCache {
     }
 }
 
+fn all_lines(output: &GeneratedOutput) -> impl Iterator<Item = &GeneratedAssLine> {
+    output.lines.values().flatten()
+}
+
+/// Gives the Lines of `output` their places, which an ASS doesn't have. False when they aren't as many.
+fn put_places(output: &mut GeneratedOutput, places: Vec<Option<MadePlace>>) -> bool {
+    let is_whole = all_lines(output).count() == places.len();
+    let lines = output.lines.values_mut().flatten();
+    for (line, place) in lines.zip(places) {
+        line.place = place;
+    }
+    is_whole
+}
+
 fn entry_of(key: &Digest32, link_key: &[u8], output: &GeneratedOutput) -> Vec<u8> {
     let sources: Vec<&str> = output.lines.keys().map(HssId::as_str).collect();
-    let mut body = format!("{}\n", sources.join(" ")).into_bytes();
+    let places: Vec<&Option<MadePlace>> = all_lines(output).map(|line| &line.place).collect();
+    let places = serde_json::to_string(&places).unwrap_or_default();
+    let mut body = format!("{}\n{places}\n", sources.join(" ")).into_bytes();
     body.extend(encode_generated(output, link_key));
     let digest = hex(&Sha256::digest(&body).into());
     let mut entry = format!("{ENTRY_MARK}\n{}\n{digest}\n", hex(key)).into_bytes();
@@ -192,9 +208,13 @@ fn output_of(key: &Digest32, entry: &[u8]) -> Option<GeneratedOutput> {
     if !is_whole {
         return None;
     }
-    let end = body.iter().position(|byte| *byte == b'\n')?;
-    let sources = std::str::from_utf8(&body[..end]).ok()?;
-    let mut output = decode_generated(&body[end + 1..]);
+    let mut parts = body.splitn(3, |byte| *byte == b'\n');
+    let (sources, places, ass) = (parts.next()?, parts.next()?, parts.next()?);
+    let sources = std::str::from_utf8(sources).ok()?;
+    let mut output = decode_generated(ass);
+    if !put_places(&mut output, serde_json::from_slice(places).ok()?) {
+        return None;
+    }
     for source in sources.split_whitespace() {
         let source = HssId::parse(source).ok()?;
         output.lines.entry(source).or_default();
@@ -234,6 +254,7 @@ pub struct CachedGenerators<'a> {
     file: Mutex<Option<FileKeys>>,
     whole: Mutex<HashMap<Digest32, WholeRun>>,
     binding: Option<Binding>,
+    with_places: Option<HssId>,
 }
 
 /// What the keys of one compile start from.
@@ -242,6 +263,7 @@ struct FileKeys {
     templates: Digest32,
     blocks: HashMap<HssId, Digest32>,
     graph_effects: BTreeSet<String>,
+    changes: HashMap<HssId, Digest32>,
 }
 
 /// The entry of a block that runs once for the whole file.
@@ -272,7 +294,16 @@ impl<'a> CachedGenerators<'a> {
             file: Mutex::default(),
             whole: Mutex::default(),
             binding: None,
+            with_places: None,
         }
+    }
+
+    /// Makes the Lines of `source` again when they are known only from a compiled ASS, which doesn't have the places
+    /// that a change needs.
+    #[must_use]
+    pub fn with_places_of(mut self, source: HssId) -> Self {
+        self.with_places = Some(source);
+        self
     }
 
     fn outside_digest(&self, file: &GeneratorFile<'_>) -> Digest32 {
@@ -352,8 +383,17 @@ impl<'a> CachedGenerators<'a> {
             HssBlock::Graph(graph) => Some(effect_of(graph)),
             _ => None,
         });
+        let mut changes: HashMap<HssId, Hasher> = HashMap::new();
+        for block in file.blocks {
+            if let HssBlock::Change(change) = block {
+                let known = changes.remove(&change.source).unwrap_or_default();
+                changes.insert(change.source.clone(), known.part(encode_block(block)));
+            }
+        }
+        let changes = changes.into_iter();
         FileKeys {
             common,
+            changes: changes.map(|(id, hasher)| (id, hasher.finish())).collect(),
             templates: Hasher::default()
                 .part("templates")
                 .parts(templates.map(encode_block))
@@ -372,7 +412,7 @@ impl<'a> CachedGenerators<'a> {
         let file = lock(&self.file);
         let file = file.as_ref()?;
         let block = match made_by {
-            MadeBy::Templates => &file.templates,
+            MadeBy::Templates(_) => &file.templates,
             MadeBy::Graph(GraphBlock { id, .. }) | MadeBy::EffectOrMotion(id) => {
                 file.blocks.get(id)?
             }
@@ -385,11 +425,13 @@ impl<'a> CachedGenerators<'a> {
             MadeBy::EffectOrMotion(_) => key
                 .part(ctx.derived_seed.to_le_bytes())
                 .part(encode_block(source)),
-            MadeBy::Templates | MadeBy::Graph(_) => key,
+            MadeBy::Templates(_) | MadeBy::Graph(_) => key,
         };
+        let source = source.id()?;
         Some(Call {
             key: key.finish(),
-            source: source.id()?,
+            changes: file.changes.get(source).copied(),
+            source,
             made_by,
         })
     }
@@ -404,53 +446,67 @@ impl<'a> CachedGenerators<'a> {
             .finish()
     }
 
-    fn known(&self, call: &Call<'_>, ctx: &GeneratorContext<'_>) -> Option<Lines> {
+    fn find(&self, call: &Call<'_>) -> Option<Found> {
         let cache = self.setup.cache?;
-        let finished = self.setup.finished;
+        let must_have_places = self.with_places.as_ref() == Some(call.source);
+        let finished = self.setup.finished.filter(|_| !must_have_places);
+        let of_finished = || {
+            let (lines, styles) = finished.and_then(|finished| finished.of(call))?;
+            Some(Found {
+                lines,
+                styles,
+                has_changes: true,
+            })
+        };
+        let of_cache = |place, is_from_beside| {
+            let (lines, styles) = self.cached(cache, call, place, is_from_beside)?;
+            let needs_places = must_have_places || call.changes.is_some();
+            let is_enough = !needs_places || lines.iter().all(|line| line.place.is_some());
+            is_enough.then_some(Found {
+                lines,
+                styles,
+                has_changes: false,
+            })
+        };
         let edited = finished.filter(|finished| finished.is_edited);
-        let (lines, styles) = edited
-            .and_then(|finished| finished.of(call))
-            .or_else(|| self.cached(cache, call, call.key, false))
-            .or_else(|| finished.and_then(|finished| finished.of(call)))
-            .or_else(|| self.cached(cache, call, self.own_key(&call.key), true))?;
-        for style in styles {
-            ctx.run.add_style(style);
-        }
-        Some(lines)
+        edited
+            .and_then(|_| of_finished())
+            .or_else(|| of_cache(call.key, false))
+            .or_else(of_finished)
+            .or_else(|| of_cache(self.own_key(&call.key), true))
     }
 
-    /// The Lines of a run of the templates, when all of them come from the same place. A finished
-    /// ASS doesn't say that a karaoke block has none, so there the others stand for it.
+    fn known(&self, call: &Call<'_>, ctx: &GeneratorContext<'_>) -> Option<Lines> {
+        Some(self.find(call)?.take(call, ctx))
+    }
+
+    /// The Lines of one run of the templates, when all of them are known.
     fn known_templates(
         &self,
         calls: &[Call<'_>],
         ctx: &GeneratorContext<'_>,
     ) -> Option<TemplateLines> {
-        let cache = self.setup.cache?;
-        let finished = self.setup.finished;
-        let edited = finished.filter(|finished| finished.is_edited);
-        let all = |of: &dyn Fn(&Call<'_>) -> Option<(Lines, Vec<StyleRecord>)>| {
-            let found: Vec<_> = calls.iter().map(of).collect();
-            found.iter().all(Option::is_some).then_some(found)
-        };
-        let some = |of: &dyn Fn(&Call<'_>) -> Option<(Lines, Vec<StyleRecord>)>| {
-            let found: Vec<_> = calls.iter().map(of).collect();
-            found.iter().any(Option::is_some).then_some(found)
-        };
-        let found = edited
-            .and_then(|finished| some(&|call| finished.of(call)))
-            .or_else(|| all(&|call| self.cached(cache, call, call.key, false)))
-            .or_else(|| finished.and_then(|finished| some(&|call| finished.of(call))))
-            .or_else(|| some(&|call| self.cached(cache, call, self.own_key(&call.key), true)))?;
-        let mut known = TemplateLines::new();
-        for (call, found) in calls.iter().zip(found) {
-            let (lines, styles) = found.unwrap_or_default();
-            for style in styles {
-                ctx.run.add_style(style);
+        let mut found: Vec<Option<Found>> = calls.iter().map(|call| self.find(call)).collect();
+        if found.iter().any(Option::is_none) {
+            let finished = self.setup.finished?;
+            let made: HashSet<(Digest32, &HssId)> =
+                finished.bound.keys().map(|k| (k.0, &k.2)).collect();
+            let is_of_this_run = calls
+                .iter()
+                .any(|call| made.contains(&(call.key, call.source)));
+            for (found, call) in found.iter_mut().zip(calls) {
+                let made_none = is_of_this_run && !made.contains(&(call.key, call.source));
+                if made_none && self.with_places.as_ref() != Some(call.source) {
+                    found.get_or_insert_default();
+                }
             }
-            known.insert(call.source.clone(), lines);
         }
-        Some(known)
+        let found = found.into_iter().collect::<Option<Vec<Found>>>()?;
+        let lines = calls
+            .iter()
+            .zip(found)
+            .map(|(call, found)| (call.source.clone(), found.take(call, ctx)));
+        Some(lines.collect())
     }
 
     fn keep_templates(
@@ -585,7 +641,7 @@ fn read_by_graph(graph: &GraphBlock, blocks: &[HssBlock]) -> Digest32 {
 
 #[derive(Clone, Copy)]
 enum MadeBy<'a> {
-    Templates,
+    Templates(&'a [&'a TemplateBlock]),
     Graph(&'a GraphBlock),
     EffectOrMotion(&'a HssId),
 }
@@ -604,11 +660,49 @@ impl MadeBy<'_> {
     }
 }
 
+/// Known Lines of one source.
+#[derive(Default)]
+struct Found {
+    lines: Lines,
+    styles: Vec<StyleRecord>,
+    has_changes: bool,
+}
+
+impl Found {
+    fn take(self, call: &Call<'_>, ctx: &GeneratorContext<'_>) -> Lines {
+        if self.has_changes {
+            call.changes_are_in(ctx);
+        }
+        for style in self.styles {
+            ctx.run.add_style(style);
+        }
+        self.lines
+    }
+}
+
 struct Call<'a> {
     key: Digest32,
+    changes: Option<Digest32>,
     source: &'a HssId,
     made_by: MadeBy<'a>,
 }
+
+impl Call<'_> {
+    fn changes_are_in(&self, ctx: &GeneratorContext<'_>) {
+        let is_in = |by| ctx.run.changes_are_in(self.source, by);
+        match self.made_by {
+            MadeBy::Templates(templates) => templates.iter().for_each(|by| is_in(&by.id)),
+            MadeBy::Graph(GraphBlock { id, .. }) | MadeBy::EffectOrMotion(id) => is_in(id),
+        }
+    }
+
+    /// The Lines of a compiled ASS are the same only as long as their changes are.
+    fn finished_key(&self) -> FinishedKey {
+        (self.key, self.changes, self.source.clone())
+    }
+}
+
+type FinishedKey = (Digest32, Option<Digest32>, HssId);
 
 /// The Lines of a finished ASS, given to the blocks that made them.
 #[derive(Default)]
@@ -619,20 +713,20 @@ struct Binding {
 }
 
 struct Bound {
-    key: Digest32,
+    key: FinishedKey,
     link_key: &'static [u8],
-    source: HssId,
     lines: Lines,
 }
 
 impl Binding {
     fn take(&self, call: &Call<'_>, ctx: &GeneratorContext<'_>) -> Option<Lines> {
+        call.changes_are_in(ctx);
         let link_key = call.made_by.link_key();
         let is_of_call = |line: &GeneratedAssLine| {
             let mut links = line.extradata.iter();
             links.any(|(key, _)| key.as_bytes() == link_key)
                 && match call.made_by {
-                    MadeBy::Templates => !self.graph_effects.contains(&line.effect),
+                    MadeBy::Templates(_) => !self.graph_effects.contains(&line.effect),
                     MadeBy::Graph(graph) => line.effect == effect_of(graph),
                     MadeBy::EffectOrMotion(_) => true,
                 }
@@ -649,9 +743,8 @@ impl Binding {
             ctx.run.add_style(style.clone());
         }
         lock(&self.bound).push(Bound {
-            key: call.key,
+            key: call.finished_key(),
             link_key,
-            source: call.source.clone(),
             lines: lines.clone(),
         });
         Some(lines)
@@ -666,7 +759,7 @@ fn effect_of(graph: &GraphBlock) -> String {
 /// The generated Lines of an ASS that was compiled from the same input earlier.
 #[derive(Debug, Clone, Default)]
 pub struct FinishedLines {
-    bound: HashMap<(Digest32, HssId), Lines>,
+    bound: HashMap<FinishedKey, Lines>,
     output: GeneratedOutput,
     is_edited: bool,
 }
@@ -682,7 +775,7 @@ impl FinishedLines {
     }
 
     fn of(&self, call: &Call<'_>) -> Option<(Lines, Vec<StyleRecord>)> {
-        let lines = self.bound.get(&(call.key, call.source.clone()))?;
+        let lines = self.bound.get(&call.finished_key())?;
         Some((lines.clone(), self.output.styles.clone()))
     }
 }
@@ -729,12 +822,17 @@ pub fn read_back(
     let bound = bound.into_inner().unwrap_or_else(PoisonError::into_inner);
     if let Some(cache) = setup.cache.filter(|_| !is_edited) {
         let mut entries: HashMap<Digest32, (&[u8], BTreeMap<HssId, Lines>)> = HashMap::new();
-        for Bound {
+        let made = bound.iter().filter_map(|bound| match &bound.key {
+            (key, None, source) => Some((key, source, bound)),
+            _ => None,
+        });
+        for (
             key,
-            link_key,
             source,
-            lines,
-        } in &bound
+            Bound {
+                link_key, lines, ..
+            },
+        ) in made
         {
             let entry = entries.entry(*key).or_insert((link_key, BTreeMap::new()));
             entry.1.insert(source.clone(), lines.clone());
@@ -748,9 +846,7 @@ pub fn read_back(
     }
     let bound = bound.into_iter();
     Ok(Some(FinishedLines {
-        bound: bound
-            .map(|bound| ((bound.key, bound.source), bound.lines))
-            .collect(),
+        bound: bound.map(|bound| (bound.key, bound.lines)).collect(),
         output,
         is_edited,
     }))
@@ -768,8 +864,10 @@ fn as_read_back(
         styles,
     };
     let mut read = decode_generated(&encode_generated(&output, call.made_by.link_key()));
-    let source = read.lines.entry(call.source.clone()).or_default();
-    (source.len() == lines.len() && read.styles == output.styles).then_some(read)
+    read.lines.entry(call.source.clone()).or_default();
+    let places = lines.iter().map(|line| line.place.clone()).collect();
+    let is_whole = put_places(&mut read, places) && read.lines.len() == 1;
+    (is_whole && read.styles == output.styles).then_some(read)
 }
 
 fn is_generator(block: &HssBlock) -> bool {
@@ -792,7 +890,7 @@ fn font_names(file: &GeneratorFile<'_>) -> BTreeSet<String> {
     for block in file
         .blocks
         .iter()
-        .filter(|block| !matches!(block, HssBlock::Motion(_)))
+        .filter(|block| !matches!(block, HssBlock::Motion(_) | HssBlock::Change(_)))
     {
         let text = encode_block(block);
         let text = String::from_utf8_lossy(&text);
@@ -829,7 +927,7 @@ impl GeneratorProvider for CachedGenerators<'_> {
             .collect();
         let calls = sources
             .iter()
-            .map(|source| self.call(MadeBy::Templates, source, ctx));
+            .map(|source| self.call(MadeBy::Templates(templates), source, ctx));
         let calls: Option<Vec<Call<'_>>> = calls.collect();
         let Some(calls) = calls.filter(|_| !self.setup.inputs.stop.is_stopped()) else {
             return run();
@@ -971,6 +1069,7 @@ style: Song
                     (format!("of {by}"), vec![0, 255, b'\n', n as u8]),
                     ("_hikari_from".to_owned(), b"1;zzzzzzzz".to_vec()),
                 ],
+                place: Some(MadePlace::new(by.clone()).number("loop", n as usize + 1)),
             };
             Ok(Some((0..3).map(line).collect()))
         }
@@ -1253,6 +1352,71 @@ style: Song
             !String::from_utf8(compiled(setup, FILE).ass_bytes)
                 .unwrap()
                 .contains("by hand")
+        );
+    }
+
+    const CHANGE: &str = "
+[change c3p6m2qa]
+source: a2b3c4d5
+by: e2b3c4d5
+at: loop 2
+was-actor: a, b
+actor: by hand
+";
+
+    #[test]
+    fn a_change_stays_through_the_cache_and_a_finished_ass_and_is_never_the_old_one() {
+        let (folder, other) = (Folder::new(), Folder::new());
+        let cache = GeneratedCache::new(folder.0.clone());
+        let empty = GeneratedCache::new(other.0.clone());
+        let (runs, inputs) = (Counting::default(), Inputs::default());
+        let changed = format!("{FILE}{CHANGE}");
+        let other_change = changed.replace("by hand", "newer");
+        let has = |made: &CompiledAss, actor: &str| {
+            assert!(made.diagnostics.is_empty(), "{:?}", made.diagnostics);
+            String::from_utf8_lossy(&made.ass_bytes)
+                .matches(actor)
+                .count()
+        };
+        let at_first = compiled(setup(&runs, &inputs, &cache), FILE);
+        runs.count();
+        let made = compiled(setup(&runs, &inputs, &cache), &changed);
+        assert_eq!((has(&made, "by hand"), runs.count()), (1, 0));
+
+        let setup = setup(&runs, &inputs, &empty);
+        let options = CompileOptions::default();
+        let back = |made: &CompiledAss, text: &str| {
+            let read = read_back(setup, &document(text), None, &made.ass_bytes, &options);
+            read.unwrap().expect("Lines of this file")
+        };
+        let finished = back(&made, &changed);
+        let from_finished = CacheSetup {
+            finished: Some(&finished),
+            ..setup
+        };
+        let again = compiled(from_finished, &changed);
+        assert_eq!((has(&again, "by hand"), runs.count()), (1, 0));
+        assert_eq!(again.ass_bytes, made.ass_bytes);
+        let newer = compiled(from_finished, &other_change);
+        assert_eq!(has(&newer, "by hand"), 0, "the ASS has the old change");
+        assert_eq!((has(&newer, "newer"), runs.count()), (1, 1));
+
+        let folder = Folder::new();
+        let beside = GeneratedCache::new(folder.0.clone());
+        let setup = CacheSetup {
+            cache: Some(&beside),
+            ..setup
+        };
+        read_back(setup, &document(FILE), None, &at_first.ass_bytes, &options)
+            .unwrap()
+            .expect("Lines of this file");
+        compiled(setup, FILE);
+        assert_eq!(runs.count(), 0);
+        let first_change = compiled(setup, &changed);
+        assert_eq!(
+            (has(&first_change, "by hand"), runs.count()),
+            (1, 1),
+            "an ASS has no places, so its source is made again"
         );
     }
 }
