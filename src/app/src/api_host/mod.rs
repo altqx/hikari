@@ -68,7 +68,6 @@ pub(crate) use plugin_calls::{
     marks_of_caller, subscribe_caller,
 };
 pub(crate) use plugin_git::call_slowly;
-use plugin_git::is_git_operation;
 use plugins::PluginsPort;
 pub(crate) use ports::project_list;
 use ports::{

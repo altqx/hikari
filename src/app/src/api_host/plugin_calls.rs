@@ -16,6 +16,7 @@ use hikari_plugins_ui::PluginMarks;
 use hikari_shell::WorkspaceHandle;
 use serde_json::Value;
 
+use super::plugin_git::is_git_operation;
 use super::ports::DocumentsPort;
 use super::{AppApi, PluginReach, chosen_git, with_api_host, with_plugin_reach};
 
