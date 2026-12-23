@@ -304,6 +304,7 @@ fn run_as_agent(args: &[String]) {
         &mut out,
         &json!({ "started": {
             "args": args,
+            "folder": env::current_dir().unwrap_or_default(),
             "entry": variable("CLAUDE_CODE_ENTRYPOINT"),
             "secret": variable("HIKARI_TEST_SECRET"),
             "mcpToken": variable("HIKARI_MCP_TOKEN"),

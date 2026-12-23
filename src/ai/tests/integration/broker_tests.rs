@@ -156,7 +156,8 @@ fn the_app_picks_the_program_and_only_listed_variables_come_from_the_sidecar() {
     assert_eq!(agents.broker.running_for("claude"), 1);
     assert_eq!(
         agents.line(7)["started"],
-        json!({ "args": ["--x"], "entry": "sdk-ts", "secret": "", "mcpToken": "", "inherited": "" })
+        json!({ "args": ["--x"], "entry": "sdk-ts", "secret": "", "mcpToken": "", "folder": std::env::current_dir().unwrap(),
+            "inherited": "" })
     );
     agents.send(7, &json!({ "hello": 1 }));
     assert_eq!(agents.line(7), json!({ "hello": 1 }));

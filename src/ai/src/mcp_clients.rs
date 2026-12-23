@@ -1,5 +1,5 @@
 use crate::api_errors;
-use crate::broker::{AgentBroker, AgentGuard, AgentSpec, GuardLines, error_reply};
+use crate::broker::{AgentBroker, AgentGuard, AgentSpec, ConfinedStart, GuardLines, error_reply};
 use crate::http_relay::{KEY_PLACEHOLDER, RelayTarget, RelayTargets};
 use crate::providers::{AiError, ErrorKind, KeyStore};
 use crate::sandbox::StartedProcess;
@@ -740,7 +740,11 @@ impl<K: KeyStore + Send + 'static> McpClients<K> {
             if let Some(secrets) = st.secrets.get(&server.id) {
                 environment.extend(secrets.environment.clone());
             }
+            let no_folder = self.working_directory.as_os_str().is_empty();
+            let refuse: ConfinedStart =
+                Arc::new(|| Err("There is no home folder to start it in.".to_owned()));
             return AgentSpec {
+                start: no_folder.then_some(refuse),
                 program: server.command.into(),
                 arguments: server.arguments,
                 working_directory: Some(self.working_directory.clone()),

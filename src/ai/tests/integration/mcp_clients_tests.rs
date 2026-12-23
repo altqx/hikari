@@ -37,7 +37,7 @@ fn fake_bin() -> String {
 }
 
 /// Starts a stdio server as the sidecar does, with what the server then prints.
-fn start(
+pub(crate) fn start_mcp_server(
     broker: &AgentBroker,
     server: &str,
     arguments: &[&str],
@@ -82,17 +82,17 @@ fn a_stdio_server_starts_with_its_secrets_and_only_its_own_arguments() {
         ..McpServerEntry::default()
     }]);
 
-    let (refused, _) = start(&broker, "s1", &["--more"]);
+    let (refused, _) = start_mcp_server(&broker, "s1", &["--more"]);
     assert!(refused.is_err());
 
-    let (started, printed) = start(&broker, "s1", &[]);
+    let (started, printed) = start_mcp_server(&broker, "s1", &[]);
     started.unwrap();
     let told = printed.recv_timeout(PATIENCE).unwrap();
     assert_eq!(told["started"]["args"], json!(["own"]));
     assert_eq!(told["started"]["secret"], "tok-42");
 
     clients.set_servers(Vec::new());
-    let (removed, _) = start(&broker, "s1", &[]);
+    let (removed, _) = start_mcp_server(&broker, "s1", &[]);
     assert!(removed.is_err());
 }
 
@@ -118,7 +118,7 @@ fn a_plugin_starts_its_own_server_or_says_why_not() {
         plugin_server: "srv".to_owned(),
         ..McpServerEntry::default()
     }]);
-    let (started, printed) = start(&broker, &id, &[]);
+    let (started, printed) = start_mcp_server(&broker, &id, &[]);
     started.unwrap();
     let told = printed.recv_timeout(PATIENCE).unwrap();
     assert_eq!(told["started"]["args"], json!(["tools/srv"]));
@@ -127,7 +127,7 @@ fn a_plugin_starts_its_own_server_or_says_why_not() {
     clients.set_plugin_start(Arc::new(|plugin, server| {
         Err(format!("{plugin}/{server} needs a sandbox"))
     }));
-    let (_, why) = start(&broker, &id, &[]).0.unwrap_err();
+    let (_, why) = start_mcp_server(&broker, &id, &[]).0.unwrap_err();
     assert!(why.contains("tools/srv needs a sandbox"), "{why}");
 }
 

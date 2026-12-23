@@ -480,6 +480,7 @@ pub struct AiFeaturePorts {
     /// Whether agents other than Claude run with Windows' low rights.
     pub low_rights: bool,
     pub codex_auth_path: Option<PathBuf>,
+    /// Where the user's own MCP servers start. Without one, in the home folder.
     pub working_dir: Option<PathBuf>,
     pub use_catalog: bool,
     pub timing: AiTiming,
@@ -916,7 +917,8 @@ impl AiFeatures {
                 .ports
                 .working_dir
                 .clone()
-                .unwrap_or_else(std::env::temp_dir);
+                .or_else(std::env::home_dir)
+                .unwrap_or_default();
             let mcp = Arc::new(McpClients::new(
                 Arc::new(Mutex::new(SharedKeyStore(Arc::clone(&keys)))),
                 work_dir,

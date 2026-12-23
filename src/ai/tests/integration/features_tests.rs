@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 
+use crate::mcp_clients_tests::start_mcp_server;
 use hikari_ai::broker::{AGENT_START, AgentSpec, custom_acp_agent};
 use hikari_ai::cli::find_agent_cli;
 use hikari_ai::features::{AcpAgent, AiFeaturePorts, AiFeatures, AiMcp, AiSettingsStore};
+use hikari_ai::mcp_clients::McpServerEntry;
 use hikari_ai::mcp_server::{McpBridgeClient, read_mcp_endpoint};
 use hikari_ai::providers::{
     Config, ConfigStore, KeyError, KeyStore, ModelRef, Preset, Role, preset_provider,
@@ -18,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 
@@ -464,5 +467,36 @@ fn panel_finds_agent_where_external_agents_finds_it() {
     let ai = AiFeatures::new(settings, ports);
     assert!(ai.agent_found("claude"));
     assert!(!ai.agent_found("codex"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_users_own_mcp_servers_start_in_the_home_folder() {
+    let dir = temp_dir("mcp-home");
+    let settings = new_settings();
+    let server = McpServerEntry {
+        id: "own".to_owned(),
+        name: "Own".to_owned(),
+        command: env!("CARGO_BIN_EXE_fake_ai_sidecar").to_owned(),
+        arguments: vec!["agent".to_owned()],
+        ..McpServerEntry::default()
+    };
+    {
+        let mut settings = settings.lock().unwrap();
+        settings.set(setting_ids::AI_OFF, false).unwrap();
+        let rows = vec![server.to_json().to_string()];
+        settings.set(setting_ids::AI_MCP_SERVERS, rows).unwrap();
+    }
+    let mut ports = base_ports(&dir, Arc::default(), true);
+    ports.working_dir = None;
+    let ai = AiFeatures::new(settings, ports);
+    ai.mcp_clients().unwrap().set_servers(ai.mcp_servers());
+    assert!(ai.sidecar_for_action().is_some());
+    let (started, printed) = start_mcp_server(&ai.agent_broker().unwrap(), "own", &[]);
+    started.unwrap();
+    let told = printed.recv_timeout(Duration::from_secs(20)).unwrap();
+    let folder = told["started"]["folder"].as_str().unwrap();
+    let home = std::env::home_dir().unwrap();
+    assert_eq!(Path::new(folder), home.canonicalize().unwrap());
     let _ = fs::remove_dir_all(&dir);
 }
