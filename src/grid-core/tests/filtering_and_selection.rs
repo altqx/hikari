@@ -6,8 +6,9 @@ use std::collections::BTreeSet;
 
 use hikari_document::{DocumentSession, Selection, SubtitleDocument};
 use hikari_grid_core::{
-    FilterSettings, GridColumn, GridSelection, HiddenBlockKind, LineTableModel, filter_by,
-    filter_lines, hidden_block_after, hide_selected_lines, is_filtered, toggle_hidden_block,
+    FilterSettings, GridColumn, GridSelection, HiddenBlockKind, LineFilterModel, LineTableModel,
+    filter_by, filter_lines, hidden_block_after, hide_selected_lines, is_filtered,
+    toggle_hidden_block,
 };
 use hikari_subtitle::{LineId, LineVisibility, SharedLine};
 
@@ -219,18 +220,24 @@ fn ids(v: &[u64]) -> BTreeSet<LineId> {
     v.iter().copied().map(LineId).collect()
 }
 
-fn make_rules() -> GridSelection {
-    GridSelection::new(
-        vec![
-            LineId(1),
-            LineId(2),
-            LineId(3),
-            LineId(4),
-            LineId(5),
-            LineId(6),
-        ],
-        vec![LineId(1), LineId(2), LineId(5), LineId(6)],
-    )
+fn line_table(texts: &[&str]) -> LineTableModel {
+    let lines: String = texts
+        .iter()
+        .map(|text| format!("Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{text}\n"))
+        .collect();
+    let mut model = LineTableModel::new();
+    model.set_document(&load(&format!("[Events]\n{lines}")), None);
+    model
+}
+
+fn six_lines_without_c_and_d() -> (LineTableModel, LineFilterModel) {
+    let model = line_table(&["a", "b", "c", "d", "e", "f"]);
+    let mut filter = LineFilterModel::new();
+    filter.set_predicate(
+        &model,
+        Some(Box::new(|line| !matches!(&*line.text, b"c" | b"d"))),
+    );
+    (model, filter)
 }
 
 fn at(rules: &GridSelection, active: u64) -> Selection {
@@ -239,7 +246,8 @@ fn at(rules: &GridSelection, active: u64) -> Selection {
 
 #[test]
 fn plain_moves_and_resets_the_range() {
-    let rules = make_rules();
+    let (model, filter) = six_lines_without_c_and_d();
+    let rules = GridSelection::new(&model, &filter);
     let s = at(&rules, 2);
     assert_eq!(s.active, Some(LineId(2)));
     assert_eq!(s.selected, ids(&[2]));
@@ -249,7 +257,8 @@ fn plain_moves_and_resets_the_range() {
 
 #[test]
 fn shift_click_replaces_and_ctrl_shift_adds() {
-    let rules = make_rules();
+    let (model, filter) = six_lines_without_c_and_d();
+    let rules = GridSelection::new(&model, &filter);
     let mut s = rules.plain(&Selection::default(), LineId(6));
     s = rules.ctrl_click(&s, LineId(1));
     let replaced = rules.shift_click(&s, LineId(2), false);
@@ -266,20 +275,10 @@ fn shift_click_replaces_and_ctrl_shift_adds() {
 
 #[test]
 fn grid_workflow_home_shift_down_select_all_and_plain_arrow() {
-    let doc = load(
-        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a\n\
-         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,b\n\
-         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,c\n\
-         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,d\n\
-         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,e\n",
-    );
-    let mut model = LineTableModel::new();
-    model.set_document(&doc, None);
-    let line_ids: Vec<LineId> = (0..model.row_count())
-        .filter_map(|r| model.line_at(r))
-        .collect();
-    let rules = GridSelection::new(line_ids.clone(), line_ids);
+    let model = line_table(&["a", "b", "c", "d", "e"]);
+    let mut filter = LineFilterModel::new();
+    filter.rebuild(&model);
+    let rules = GridSelection::new(&model, &filter);
 
     let step1 = rules.plain(&Selection::default(), LineId(1));
     assert_eq!(step1.selected.len(), 1);

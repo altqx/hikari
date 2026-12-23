@@ -212,9 +212,9 @@ pub(crate) fn update_active_grid<R>(
     Ok(grid.update(cx, f))
 }
 
-/// Lines grid actions apply to, qt-final's `shownLines()`; `None` without a grid.
+/// Lines grid actions apply to, qt-final's `shownLines()`; `None` is every line.
 pub fn grid_action_lines(cx: &App) -> Option<HashSet<LineId>> {
-    Some(active_grid(cx)?.read(cx).action_lines())
+    active_grid(cx)?.read(cx).action_lines()
 }
 
 /// "Ignore filtering in actions", qt-final's `ignoreInActions()`.
