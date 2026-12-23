@@ -4034,6 +4034,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
+ "hikari-tools",
  "serde_json",
  "sha1_smol",
 ]
@@ -4415,6 +4416,7 @@ dependencies = [
  "hikari-seams",
  "hikari-shape",
  "hikari-subtitle",
+ "hikari-tools",
  "hikari-vcpkg-build",
  "serde_json",
 ]

@@ -1,12 +1,16 @@
 use hikari_automation::{
-    AliasProblem, AutomationManager, AutomationServiceRouter, LoadPermission, RunOutcome,
-    ScriptHostState, content_sha256,
+    AliasProblem, AutomationExportFilterRunner, AutomationManager, AutomationServiceRouter,
+    LoadPermission, RunOutcome, ScriptHostState, content_sha256, export_scripts_info,
 };
 use hikari_i18n::I18n;
 use hikari_lua_protocol::{MacroSnapshot, ScriptGuard, ScriptState, ScriptStatus};
+use hikari_tools::export_steps::{
+    ExportStepState, ExportStepsContext, KARAOKE_TEMPLATE_STEP, available_steps, new_step_list,
+    run_export_steps,
+};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -106,6 +110,42 @@ fn the_builtin_templater_loads_without_a_file() {
     assert!(manager.reload(builtin));
     assert!(wait_settled(&manager, builtin));
     assert_eq!(status_of(&manager, builtin).state, ScriptState::Ready);
+}
+
+#[test]
+fn an_export_applies_the_karaoke_templates_on_its_copy() {
+    let mut manager = AutomationManager::new(helper_path(), include_dir());
+    let builtin = hikari_automation::BUILTIN_KARAOKE_TEMPLATER;
+    manager.load(builtin);
+    assert!(wait_settled(&manager, builtin));
+
+    let song = "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n\
+        Format: Name, Fontname, Fontsize\nStyle: Default,Arial,40\n\n[Events]\n\
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+        Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,{\\fad(100,100)}\n\
+        Comment: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,karaoke,{\\k50}ki{\\k50}ra\n";
+    let loaded = hikari_ass::load_ass(song.as_bytes());
+    let document = hikari_document::DocumentSession::from_loaded(loaded)
+        .document()
+        .clone();
+    let available = available_steps(&export_scripts_info(&manager));
+    let mut recipe = new_step_list(&available);
+    for step in &mut recipe.steps {
+        step.on = step.id == KARAOKE_TEMPLATE_STEP;
+    }
+    let runner = AutomationExportFilterRunner::new(&manager);
+    let context = ExportStepsContext {
+        filters: Some(&runner),
+        ..ExportStepsContext::default()
+    };
+    let never = AtomicBool::new(false);
+    let ran = run_export_steps(document, &recipe, &available, context, &never);
+    let step = &ran.steps[0];
+    assert_eq!(
+        (step.state, step.lines, step.error.as_str()),
+        (ExportStepState::Done, 2, "")
+    );
+    assert_eq!(ran.document.lines().count(), 4);
 }
 
 #[test]

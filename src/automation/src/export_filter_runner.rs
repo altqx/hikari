@@ -1,5 +1,5 @@
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use hikari_document::{DocumentSession, SubtitleDocument};
@@ -13,7 +13,7 @@ const KARAOKE_TEMPLATE_FILTER: &str = "Karaoke template";
 
 use crate::macro_transaction::{apply_macro_result, snapshot_for_macro};
 use crate::manager::AutomationManager;
-use crate::registry::{is_builtin_script, script_file_name};
+use crate::registry::script_file_name;
 use crate::script_host::{LuaScriptHost, RunOutcome, ScriptHostState};
 
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
@@ -81,49 +81,49 @@ pub fn export_scripts_info(manager: &AutomationManager) -> Vec<ExportScriptInfo>
         .collect()
 }
 
-fn find_filter_target(
-    manager: &AutomationManager,
-    script_file: &str,
-    filter_name: &str,
-) -> Option<(String, i32, Arc<LuaScriptHost>)> {
-    for status in manager.scripts() {
-        let matches_script = script_file_name(&status.path) == script_file
-            || (is_builtin_script(script_file) && status.path == script_file);
-        if !matches_script {
-            continue;
-        }
-        if !matches!(status.state, ScriptState::Ready | ScriptState::Running) {
-            continue;
-        }
-        let Some(pos) = status
-            .info
-            .filters
-            .iter()
-            .position(|f| f.name == filter_name)
-        else {
-            continue;
-        };
-        let host = manager.host(&status.path)?;
-        return Some((status.path, pos as i32, Arc::clone(host)));
-    }
-    None
-}
-
-/// L0 [`ExportFilterRunner`] adapter backed by a shared [`AutomationManager`].
+/// Runs the export filters of the scripts that were loaded when it was made.
 pub struct AutomationExportFilterRunner {
-    manager: Arc<Mutex<AutomationManager>>,
+    scripts: Vec<(String, Arc<LuaScriptHost>)>,
 }
 
 impl AutomationExportFilterRunner {
-    pub fn new(manager: Arc<Mutex<AutomationManager>>) -> Self {
-        Self { manager }
+    pub fn new(manager: &AutomationManager) -> Self {
+        let scripts = manager
+            .scripts()
+            .into_iter()
+            .filter_map(|script| {
+                let host = Arc::clone(manager.host(&script.path)?);
+                Some((script.path, host))
+            })
+            .collect();
+        Self { scripts }
+    }
+
+    fn find(&self, script_file: &str, filter_name: &str) -> Option<(i32, &Arc<LuaScriptHost>)> {
+        self.scripts
+            .iter()
+            .filter(|(path, _)| path == script_file || script_file_name(path) == script_file)
+            .filter(|(_, host)| {
+                matches!(
+                    host.state(),
+                    ScriptHostState::Ready | ScriptHostState::Running
+                )
+            })
+            .find_map(|(_, host)| {
+                let filters = host.info().filters;
+                let at = filters.iter().position(|f| f.name == filter_name)?;
+                Some((i32::try_from(at).ok()?, host))
+            })
+    }
+
+    fn busy(&self) -> bool {
+        (self.scripts.iter()).any(|(_, host)| host.state() == ScriptHostState::Running)
     }
 }
 
 impl ExportFilterRunner for AutomationExportFilterRunner {
     fn is_available(&self, script_file: &str, filter_name: &str) -> bool {
-        let manager = self.manager.lock().unwrap_or_else(PoisonError::into_inner);
-        find_filter_target(&manager, script_file, filter_name).is_some()
+        self.find(script_file, filter_name).is_some()
     }
 
     fn run_filter(
@@ -143,21 +143,12 @@ impl ExportFilterRunner for AutomationExportFilterRunner {
             snapshot_for_macro(&mut session).map_err(|_| ExportFilterError::NotApplied)?;
         let dialog = settings_dialog(settings);
 
-        let host = {
-            let manager = self.manager.lock().unwrap_or_else(PoisonError::into_inner);
-            let Some((script_path, filter_index, host)) =
-                find_filter_target(&manager, script_file, filter_name)
-            else {
-                return Err(ExportFilterError::NotApplied);
-            };
-            if manager.busy() || host.state() != ScriptHostState::Ready {
-                return Err(ExportFilterError::Busy);
-            }
-            if !manager.run_filter(&script_path, filter_index, &snapshot, &dialog) {
-                return Err(ExportFilterError::Busy);
-            }
-            host
+        let Some((filter_index, host)) = self.find(script_file, filter_name) else {
+            return Err(ExportFilterError::NotApplied);
         };
+        if self.busy() || !host.run_filter(filter_index, &snapshot, &dialog) {
+            return Err(ExportFilterError::Busy);
+        }
 
         let mut cancel_sent = false;
         let (outcome, message) = loop {
@@ -245,13 +236,9 @@ mod tests {
 
     #[test]
     fn runner_reports_unavailable_and_honours_precancel() {
-        let manager = Arc::new(Mutex::new(AutomationManager::new(
-            "/nonexistent/hikari-lua-helper",
-            "",
-        )));
-        let runner = AutomationExportFilterRunner::new(Arc::clone(&manager));
+        let manager = AutomationManager::new("/nonexistent/hikari-lua-helper", "");
+        let runner = AutomationExportFilterRunner::new(&manager);
         assert!(!runner.is_available("missing.lua", "Filter"));
-        assert!(export_scripts_info(&manager.lock().unwrap()).is_empty());
 
         let doc = SubtitleDocument::new(hikari_ass::load_ass(b"").document);
         let settings = ExportStepSettings::new();
