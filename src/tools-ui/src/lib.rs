@@ -19,6 +19,7 @@ mod shift_times_state;
 mod style_catalogue_actions;
 mod style_catalogues;
 mod style_choice;
+mod style_edit_request;
 mod style_list_actions;
 pub mod style_manager_panel;
 pub mod style_manager_window;
@@ -129,10 +130,9 @@ pub use shift_times_panel::{
 pub use shift_times_state::apply_timing_layout_preset;
 pub use style_list_actions::CLEAN_STYLES_COMMAND_ID;
 pub use style_manager_panel::{
-    BORDER_STYLES, BorderStyleOption, CatalogRowInfo, MissingStylePrompt, STYLE_ENCODINGS,
-    STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME, StyleColourPopover, StyleColourSlot,
-    StyleEditorLayoutReport, StyleEditorState, StyleEncodingOption, StyleManagerPanelRegistration,
-    StyleManagerView,
+    BORDER_STYLES, BorderStyleOption, CatalogRowInfo, STYLE_ENCODINGS, STYLE_MANAGER_COMMAND_ID,
+    STYLE_MANAGER_PANEL_NAME, StyleColourPopover, StyleColourSlot, StyleEditorLayoutReport,
+    StyleEditorState, StyleEncodingOption, StyleManagerPanelRegistration, StyleManagerView,
 };
 pub use style_manager_window::{CopyTarget, StyleStep};
 pub use styles_panel::StylesPanelView;
@@ -737,6 +737,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 reg.set_needs(cmd, needs);
             }
 
+            style_edit_request::register(reg);
             reg.register_handler(CLEAN_STYLES_COMMAND_ID, |_args, _window, cx| {
                 cx.defer(style_list_actions::run_clean_styles);
                 Ok(Value::Null)

@@ -100,7 +100,7 @@ enum Choosing {
 
 /// The file and catalogue shown and the names of their styles.
 #[derive(Clone, PartialEq, Eq)]
-struct ListsKey {
+pub(crate) struct ListsKey {
     document: Option<DocumentId>,
     catalogue: Vec<u8>,
     in_file: Vec<Vec<u8>>,
@@ -139,7 +139,7 @@ fn capitalised(text: &str) -> String {
 }
 
 impl StyleManagerView {
-    fn lists_key(&self, cx: &App) -> ListsKey {
+    pub(crate) fn lists_key(&self, cx: &App) -> ListsKey {
         let names = |styles: &StyleList| styles.iter().map(|style| style.name.clone()).collect();
         ListsKey {
             document: self.workspace.read(cx).active_document(),
@@ -149,7 +149,7 @@ impl StyleManagerView {
         }
     }
 
-    fn file_styles(&self, cx: &App) -> StyleList {
+    pub(crate) fn file_styles(&self, cx: &App) -> StyleList {
         self.active_session(cx)
             .and_then(|session| document_styles(session.read(cx).session()))
             .unwrap_or_default()

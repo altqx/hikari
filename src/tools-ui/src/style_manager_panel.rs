@@ -176,12 +176,6 @@ pub struct CatalogRowInfo {
     pub hidden: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MissingStylePrompt {
-    pub style_name: String,
-    pub text: String,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct StyleEditorLayoutReport {
     pub window_width: f32,
@@ -364,7 +358,6 @@ pub struct StyleManagerView {
     pub(crate) doc_selected: Vec<usize>,
     pub(crate) store_selected: Vec<usize>,
     pub(crate) editor: StyleEditorState,
-    missing_style_prompt: Option<MissingStylePrompt>,
     pub(crate) preview_text: String,
     visible: bool,
     pub(crate) ui: crate::style_manager_window::WindowUi,
@@ -450,7 +443,6 @@ impl StyleManagerView {
             doc_selected: Vec::new(),
             store_selected: Vec::new(),
             editor,
-            missing_style_prompt: None,
             preview_text,
             visible: false,
             ui: Default::default(),
@@ -692,10 +684,6 @@ impl StyleManagerView {
         &mut self.editor
     }
 
-    pub fn missing_style_prompt(&self) -> Option<&MissingStylePrompt> {
-        self.missing_style_prompt.as_ref()
-    }
-
     pub fn refresh_fonts(&mut self, cx: &App) {
         let mut names = Vec::new();
         if let Some(services) = cx.try_global::<ServiceRegistryGlobal>() {
@@ -861,60 +849,6 @@ impl StyleManagerView {
     }
 
     /// Opens the Style Editor on the named document style, or asks to create it if missing.
-    pub fn edit_document_style_by_name(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.active_session(cx) else {
-            return false;
-        };
-        let styles = document_styles(session_entity.read(cx).session()).unwrap_or_default();
-        if let Some(idx) = styles.iter().position(|s| s.name == name.as_bytes()) {
-            self.missing_style_prompt = None;
-            self.begin_edit(false, idx, cx);
-            return true;
-        }
-        self.visible = true;
-        self.editor.active = true;
-        let mut args = FluentArgs::new();
-        args.set("arg1", FluentValue::from(name));
-        let text = self
-            .i18n
-            .read(cx)
-            .format("styles-this-file-has-no-style", &args);
-        self.missing_style_prompt = Some(MissingStylePrompt {
-            style_name: name.to_owned(),
-            text,
-        });
-        cx.notify();
-        false
-    }
-
-    pub fn answer_missing_style_prompt(&mut self, answer: &str, cx: &mut Context<Self>) -> bool {
-        let Some(prompt) = self.missing_style_prompt.take() else {
-            return false;
-        };
-        if answer != "create" {
-            cx.notify();
-            return false;
-        }
-        let Some(session_entity) = self.active_session(cx) else {
-            return false;
-        };
-        let mut styles = document_styles(session_entity.read(cx).session()).unwrap_or_default();
-        let mut origin: Vec<Option<usize>> = (0..styles.len()).map(Some).collect();
-        let new_index = styles.len();
-        let created = default_style(prompt.style_name.into_bytes());
-        styles.push(created.clone());
-        origin.push(None);
-        let ok = session_entity.update(cx, |ent, cx| {
-            ent.update_session(cx, |session| {
-                set_document_styles(session, &styles, &origin, None, None).is_ok()
-            })
-        });
-        if ok {
-            self.begin_edit(false, new_index, cx);
-        }
-        ok
-    }
-
     pub fn needs_rename_question(&self, values: &StyleValues) -> bool {
         self.editor
             .original

@@ -283,6 +283,7 @@ pub enum StyleStep {
         row: Option<usize>,
     },
     CopyFromCatalogue(Vec<usize>),
+    EditNamed(String),
     LoadFromFile {
         store: bool,
     },
@@ -678,7 +679,7 @@ impl StyleManagerView {
         self.focus_name(window, cx);
     }
 
-    fn focus_name(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_name(&self, window: &mut Window, cx: &mut Context<Self>) {
         cx.defer_in(window, |this, window, cx| {
             let name = this.window_widgets(window, cx).name.clone();
             window.focus(&name.read(cx).focus_handle(cx), cx);
@@ -780,6 +781,7 @@ impl StyleManagerView {
             StyleStep::CopyFromCatalogue(rows) => {
                 self.copy_rows(CopyTarget::File, rows, window, cx);
             }
+            StyleStep::EditNamed(name) => self.edit_named(name, window, cx),
             StyleStep::LoadFromFile { store } => self.pick_style_file(store, window, cx),
             StyleStep::NewCatalogue { name, tier } => {
                 self.make_catalogue(&name, tier, window, cx);
@@ -2503,12 +2505,14 @@ impl Render for StyleManagerView {
 /// What a caller asks the Style manager window to show, like qt-final `StyleManager.qml`'s
 /// `showFor`, `showAt`, `newDocumentStyle`, `editStyleAt`, `duplicateDocumentStyle` and
 /// `copyStyleToCatalog`. Rows are indexes into the active document's styles.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StyleManagerRequest {
     ShowActiveLineStyle,
     ShowAt(Option<usize>),
     NewDocumentStyle,
     EditStyleAt(usize),
+    /// The style of this name; one the file doesn't have is offered to be made.
+    EditStyleNamed(String),
     DuplicateDocumentStyle(usize),
     CopyStyleToCatalog(usize),
 }
@@ -2566,6 +2570,9 @@ impl StyleManagerView {
                     self.leave_for(step, window, cx);
                 }
             }
+            StyleManagerRequest::EditStyleNamed(name) => {
+                self.leave_for(StyleStep::EditNamed(name), window, cx);
+            }
             StyleManagerRequest::DuplicateDocumentStyle(row) => {
                 let row = on_row(row);
                 if row.is_some() {
@@ -2598,7 +2605,7 @@ pub fn request_style_manager(
         && handle
             .update(cx, |view, window, cx| {
                 window.activate_window();
-                view.handle_request(request, window, cx);
+                view.handle_request(request.clone(), window, cx);
             })
             .is_ok()
     {
