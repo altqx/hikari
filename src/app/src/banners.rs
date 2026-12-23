@@ -10,7 +10,6 @@ use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_panel_home::{ContinueAction, ContinueShows, HomeContinue};
 use hikari_panel_tabs::DocumentTabBar;
-use hikari_settings::WindowId;
 use hikari_shell::{
     BarCommand, CommandRegistry, I18nHandle, InlineBarAction, InlineBarParts, InlineBarSeverity,
     InlineBarSpec, LocaleChanged, OnBarClose, PushButtonKind, WorkspaceHandle, inline_bar,
@@ -225,7 +224,7 @@ fn autosave_count(offer: &Value) -> u64 {
     offer["autosave_count"].as_u64().unwrap_or(0)
 }
 
-fn startup_bar(_: WindowId, cx: &App) -> Vec<InlineBarSpec> {
+fn startup_bar(cx: &App) -> Vec<InlineBarSpec> {
     let Some(offer) = offer(cx) else {
         return Vec::new();
     };
