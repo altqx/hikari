@@ -41,7 +41,8 @@ pub(super) struct DocumentsPort {
     pub(super) editing_target: Option<DocumentId>,
     pub(super) reference: Option<DocumentId>,
     pub(super) sessions: HashMap<DocumentId, DocumentSession>,
-    pub(super) generated: HashMap<DocumentId, GeneratedView>,
+    /// With the revision they were made for.
+    pub(super) generated: HashMap<DocumentId, (Option<u64>, GeneratedView)>,
 }
 
 impl DocumentHost for DocumentsPort {
@@ -66,7 +67,14 @@ impl DocumentHost for DocumentsPort {
     }
 
     fn generated(&self, document: DocumentId) -> Option<GeneratedView> {
-        self.generated.get(&document).cloned()
+        let (made_for, view) = self.generated.get(&document)?;
+        let revision = self.sessions.get(&document)?.revision();
+        let view = view.clone();
+        Some(if *made_for == Some(revision) {
+            view
+        } else {
+            view.outdated()
+        })
     }
 
     fn select(&mut self, document: DocumentId, selection: Selection) -> bool {

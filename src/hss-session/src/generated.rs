@@ -83,6 +83,16 @@ impl GeneratedView {
         self.lines.contains_key(source) && !self.before_own.contains_key(source)
     }
 
+    /// The view after an edit: its Lines stay to be shown, but none are made for the Document as it is now.
+    pub fn outdated(mut self) -> Self {
+        for state in Arc::make_mut(&mut self.sources).values_mut() {
+            if *state == SourceState::Ready {
+                *state = SourceState::Making { expected: None };
+            }
+        }
+        self
+    }
+
     /// Every failure with the source it is about.
     pub fn failures(&self) -> impl Iterator<Item = (&HssId, &BlockFailure)> {
         self.sources.iter().flat_map(|(source, state)| {

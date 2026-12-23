@@ -3,7 +3,6 @@ use hikari_document::DocumentId;
 use hikari_hss::HssId;
 use hikari_hss_session::{GeneratedLines, GeneratedView, SourceState};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
 
 use crate::WorkspaceHandle;
 
@@ -219,27 +218,18 @@ pub fn ready_generated_lines(document: DocumentId, cx: &App) -> GeneratedLines {
     lines.collect()
 }
 
-/// Whether the last finished run was for the document as it is now.
-pub fn generated_lines_are_ready(document: DocumentId, cx: &App) -> bool {
-    let store = cx.try_global::<GeneratedLinesGlobal>();
-    let made_from = store.and_then(|store| store.0.read(cx).made_from.get(&document).copied());
-    let workspace = cx.try_global::<WorkspaceHandle>();
-    let session = workspace.and_then(|workspace| workspace.0.read(cx).session(document, cx));
-    made_from.is_some() && made_from == session.map(|session| session.revision())
+/// The document's revision that its generated Lines were made for.
+pub fn generated_lines_revision(document: DocumentId, cx: &App) -> Option<u64> {
+    let store = cx.try_global::<GeneratedLinesGlobal>()?.0.read(cx);
+    store.made_from.get(&document).copied()
 }
 
-/// As [`generated_lines`], for a change that keeps them, such as Bake: Lines made before the last
-/// edit count as being made, as they do in [`ready_generated_lines`].
-pub fn generated_lines_to_keep(document: DocumentId, cx: &App) -> Option<GeneratedView> {
-    let mut view = generated_lines(document, cx)?;
-    if !generated_lines_are_ready(document, cx) {
-        let sources = view.sources.iter().map(|(id, state)| match state {
-            SourceState::Ready => (id.clone(), SourceState::Making { expected: None }),
-            state => (id.clone(), state.clone()),
-        });
-        view.sources = Arc::new(sources.collect());
-    }
-    Some(view)
+/// Whether the last finished run was for the document as it is now.
+pub fn generated_lines_are_ready(document: DocumentId, cx: &App) -> bool {
+    let workspace = cx.try_global::<WorkspaceHandle>();
+    let session = workspace.and_then(|workspace| workspace.0.read(cx).session(document, cx));
+    let revision = session.map(|session| session.revision());
+    revision.is_some() && revision == generated_lines_revision(document, cx)
 }
 
 /// Whether the document's tab shows generated Lines, in the picture and the Grid. On until the user

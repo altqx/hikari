@@ -15,6 +15,8 @@ use hikari_automation_ui::{
     FinishedRun, MacroOutcome,
 };
 use hikari_document::{DocumentId, DocumentTime, DraftChange, StagedOpen, SubtitleDocument};
+use hikari_hss::{GeneratedAssLine, HssId};
+use hikari_hss_session::{GeneratedView, open_hss};
 use hikari_os_hooks::OsSandbox;
 use hikari_plugin_protocol::manifest::Manifest;
 use hikari_plugin_runtime::api_hosts::plugin_caller;
@@ -26,8 +28,9 @@ use hikari_settings::{
     Defaults, MemoryStorage, SettingType, UserFolderEnv, WindowId, find_setting, ids,
 };
 use hikari_shell::{
-    CommandRegistry, LinesToReviewHandle, ProblemsEntity, ProblemsHandle, SettingsEntity,
-    SettingsHandle, SharedSessionEntity, SharedSessionHandle, WorkspaceEntity, WorkspaceHandle,
+    CommandRegistry, GeneratedLinesStore, LinesToReviewHandle, ProblemsEntity, ProblemsHandle,
+    SettingsEntity, SettingsHandle, SharedSessionEntity, SharedSessionHandle, WorkspaceEntity,
+    WorkspaceHandle,
 };
 use serde_json::{Value, json};
 
@@ -133,6 +136,82 @@ fn document_apply_is_one_undo_step_announced_once(cx: &mut TestAppContext) {
     });
     assert_eq!(texts, vec![b"Updated".to_vec(), b"Second".to_vec()]);
     assert_eq!(steps_after, steps_before + 1);
+}
+
+#[gpui::test]
+fn a_bake_after_an_edit_of_the_same_caller_takes_no_old_lines(cx: &mut TestAppContext) {
+    const SOURCE: &str = "HikariSub Source 1\n\n@aaaaaaaa 0:01.000 0:02.000\nstyle: Default\n> old\n\n\
+        [effect bbbbbbbb] gradient\nsource: aaaaaaaa\n";
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    let document = workspace.update(cx, |ws, cx| {
+        let opened = open_hss(SOURCE.as_bytes(), None).document;
+        ws.create_unsaved(SubtitleDocument::new(opened), cx)
+    });
+    let session = cx.read(|cx| workspace.read(cx).session_entity(document).unwrap());
+    let _host = cx.update(|cx| {
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        install_api_host(None, cx)
+    });
+    let finish = |text: &str, cx: &mut TestAppContext| {
+        let made = GeneratedAssLine {
+            comment: false,
+            layer: 0,
+            start: DocumentTime::from_microseconds(1_000_000),
+            end: DocumentTime::from_microseconds(2_000_000),
+            style: "Default".to_owned(),
+            actor: String::new(),
+            margin_left: 0,
+            margin_right: 0,
+            margin_vertical: 0,
+            effect: String::new(),
+            text: text.to_owned(),
+            extradata: Vec::new(),
+            place: None,
+        };
+        cx.update(|cx| {
+            let doc = session.read(cx);
+            let lines = [(HssId::parse("aaaaaaaa").unwrap(), vec![made])].into();
+            let view = GeneratedView::read_back(doc.document(), lines);
+            let revision = doc.session().revision();
+            let store = GeneratedLinesStore::global(cx);
+            store.update(cx, |store, cx| store.finish(document, view, revision, cx));
+        });
+    };
+    let caller = Caller {
+        id: "mcp".to_owned(),
+        label: "MCP".to_owned(),
+        ..Caller::default()
+    };
+    let bake = json!({});
+    finish("old", cx);
+    let refused = cx.update(|cx| {
+        let doc = session.read(cx);
+        let line = doc.document().lines().next().unwrap().id.0;
+        let edit = json!({
+            "revision": doc.session().revision(),
+            "name": "Fix wording",
+            "edits": [{ "op": "set_line", "line": line, "fields": { "text": "new" } }],
+        });
+        with_api_host(cx, |api, host| {
+            api.call(host, &caller, "document.apply", &edit).unwrap();
+            api.call(host, &caller, "generated.bake", &bake)
+        })
+    });
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.data["reason"], "not_made");
+
+    finish("new", cx);
+    cx.update(|cx| {
+        with_api_host(cx, |api, host| {
+            api.call(host, &caller, "generated.bake", &bake)
+        })
+        .unwrap();
+        let lines = session.read(cx).document().lines();
+        let lines: Vec<_> = lines
+            .map(|line| (line.comment, line.text.clone()))
+            .collect();
+        assert_eq!(lines, [(true, b"new".to_vec()), (false, b"new".to_vec())]);
+    });
 }
 
 #[gpui::test]

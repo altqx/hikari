@@ -757,13 +757,6 @@ impl TemplateBlock {
     }
 }
 
-impl GraphBlock {
-    /// Whether it runs on the karaoke of `style`.
-    pub fn selects(&self, style: &str) -> bool {
-        self.style.as_ref().is_none_or(|name| name == style)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EffectKind {
     Gradient,

@@ -127,6 +127,9 @@ fn undo_changes_of_active(open: &Open, cx: &mut App) {
         let changes = changes.filter(|change| Some(&change.source) == source.as_ref());
         changes.map(|change| change.id.clone()).collect()
     };
+    if ids.is_empty() {
+        return;
+    }
     change_or_tell(open, "hss-undo-its-changes", cx, tell, |doc| {
         remove_changes(doc, &ids)
     });

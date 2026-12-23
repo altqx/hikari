@@ -405,6 +405,8 @@ hss-generated-included = Not baked: line { $line } comes from an included file. 
 
 hss-generated-nothing = Nothing changed: line { $line } has no generated lines.
 
+hss-generated-nothing-to-bake = Nothing changed: this file has no generated lines.
+
 hss-generated-not-ready = Not baked: some of the generated lines aren’t made yet. Nothing was changed.
 
 hss-generated-read-only = This file is read-only.

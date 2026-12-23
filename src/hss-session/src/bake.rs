@@ -27,6 +27,8 @@ pub enum GeneratedEditError {
     Included(LineId),
     /// Nothing makes Lines from this Line, or what does made none.
     NothingGenerated(LineId),
+    /// The file has no generated Lines that could be baked.
+    NothingToBake,
     /// The Lines of this source aren't made for the Document as it is now, so baking could lose some.
     NotMade(HssId),
     /// The block can't say which of its Lines this is, so a change of it alone couldn't be kept.
@@ -240,8 +242,9 @@ fn baked_line(made: &GeneratedAssLine, source: &Line, direction: TextDirection) 
 #[derive(Default)]
 struct KaraokeMakers<'a> {
     templates: Vec<&'a TemplateBlock>,
-    /// By the Effect field of the Lines they make.
-    graphs: HashMap<String, GraphScope>,
+    graphs: HashMap<&'a HssId, GraphScope>,
+    /// The graphs by the Effect field of the Lines they make, for Lines read back from a compiled ASS.
+    by_effect: HashMap<String, &'a HssId>,
 }
 
 impl<'a> KaraokeMakers<'a> {
@@ -254,7 +257,8 @@ impl<'a> KaraokeMakers<'a> {
                 HssBlock::Template(template) => makers.templates.push(template),
                 HssBlock::Graph(graph) => {
                     let effect = format!("fx {}", graph.name);
-                    makers.graphs.insert(effect, graph.scope());
+                    makers.graphs.insert(&graph.id, graph.scope());
+                    makers.by_effect.insert(effect, &graph.id);
                 }
                 _ => {}
             }
@@ -262,17 +266,32 @@ impl<'a> KaraokeMakers<'a> {
         makers
     }
 
-    /// What `karaoke` shows beside its generated Lines `made`: the Lines in the styles that no template and no graph
-    /// took. They come after the first `usize` of `made`, those of the templates.
-    fn plain_lines(&self, karaoke: &KaraokeBlock, made: &[GeneratedAssLine]) -> (usize, Vec<Line>) {
-        let is_of_graph = |line: &&GeneratedAssLine| self.graphs.contains_key(&line.effect);
-        let of_templates = made.iter().take_while(|line| !is_of_graph(line)).count();
-        let ran: HashSet<&str> = made.iter().map(|line| line.effect.as_str()).collect();
-        let ran = ran.into_iter().filter_map(|effect| self.graphs.get(effect));
-        let ran: Vec<&GraphScope> = ran.collect();
+    /// What `karaoke` shows beside its generated Lines: the Lines in the styles that no template and no graph took.
+    /// They come after the first `usize` generated ones, those of the templates.
+    fn plain_lines(&self, karaoke: &KaraokeBlock, view: &GeneratedView) -> (usize, Vec<Line>) {
+        let shown = view.lines.get(&karaoke.id).map_or(&[][..], Vec::as_slice);
+        let made = view.made.get(&karaoke.id);
+        let graph_of = |(index, line): (usize, &GeneratedAssLine)| match made {
+            Some(made) => self.graphs.get_key_value(made.block_of(index)?),
+            None => self
+                .graphs
+                .get_key_value(*self.by_effect.get(&line.effect)?),
+        };
+        let of_templates = shown.iter().enumerate();
+        let of_templates = of_templates.take_while(|line| graph_of(*line).is_none());
+        let of_templates = of_templates.count();
+        let calls = made.into_iter().flat_map(|made| made.calls.iter());
+        let calls = calls.filter(|call| call.lines.as_ref().is_some_and(|made| !made.is_empty()));
+        let calls = calls.filter_map(|call| self.graphs.get_key_value(&call.block));
+        let ran: HashMap<_, _> = shown
+            .iter()
+            .enumerate()
+            .filter_map(graph_of)
+            .chain(calls)
+            .collect();
         let is_taken = |style: &str| {
             self.templates.iter().any(|it| it.replaces(style))
-                || ran.iter().any(|graph| graph.takes_style(style))
+                || ran.values().any(|graph| graph.takes_style(style))
         };
         let lines = karaoke
             .plain_lines()
@@ -325,7 +344,7 @@ fn apply(
         });
         let mut baked: Beside = baked.collect();
         if let Some(karaoke) = binding.karaoke_of(source.id) {
-            let (at, plain) = karaoke_makers.plain_lines(karaoke, made);
+            let (at, plain) = karaoke_makers.plain_lines(karaoke, view);
             let plain = plain.into_iter();
             baked.splice(at..at, plain.map(|line| (in_place_of(line, source), false)));
             replaced.push(source.id);
@@ -459,7 +478,7 @@ pub fn bake(
 }
 
 /// As [`bake`], for every source of the file itself. What an included file has, or what isn't made yet,
-/// stays generated.
+/// stays generated. An error says why when that is all there is.
 pub fn bake_all(
     document: &mut SubtitleDocument,
     view: &GeneratedView,
@@ -469,10 +488,20 @@ pub fn bake_all(
     let mut plan = Plan::default();
     let made = view.lines.iter().filter(|(_, lines)| !lines.is_empty());
     let made: Vec<&HssId> = made.map(|(id, _)| id).collect();
+    let mut refused = None;
     for id in &made {
-        if let Some(&line) = planner.shown.own.get(id) {
-            planner.add(&mut plan, line, id).ok();
+        if let Some(&line) = planner.shown.own.get(id)
+            && let Err(why) = planner.add(&mut plan, line, id)
+        {
+            refused.get_or_insert(why);
         }
+    }
+    if plan.sources.is_empty() {
+        let mut included = made.iter().filter_map(|id| planner.shown.included.get(*id));
+        let included = included.next().copied();
+        return Err(refused
+            .or(included.map(GeneratedEditError::Included))
+            .unwrap_or(GeneratedEditError::NothingToBake));
     }
     let left = made.iter().filter(|id| !plan.sources.contains(**id));
     let left = left.count();

@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _, Global};
-use hikari_document::{Command, DocumentId, SubtitleDocument};
+use hikari_document::{Command, ContentId, DocumentId, SubtitleDocument};
 use hikari_hss::{HssBlock, HssId};
 use hikari_hss_compile::finished_lines;
 use hikari_hss_generate::{CacheSetup, FinishedLines};
-use hikari_hss_session::{GeneratedView, HssBinding, bake_all};
+use hikari_hss_session::{GeneratedEditError, GeneratedView, HssBinding, bake_all};
 use hikari_settings::ids;
 use hikari_shell::{
     BarCommand, CommandRegistry, InlineBarAction, InlineBarSeverity, InlineBarSpec,
@@ -22,7 +22,7 @@ use hikari_workspace::nearest_project_root;
 use serde_json::Value;
 
 use super::dialog_window::{tr, tr_args, tr_count};
-use super::generated_lines::{Open, counted, tell_baked};
+use super::generated_lines::{Open, counted, tell_baked, tell_refused};
 use super::hss_saved::{ass_beside, let_replace};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use crate::background_save::digest;
@@ -37,8 +37,14 @@ const MOST_BYTES_OF_AN_ASS: u64 = 256 << 20;
 struct EditedAss {
     ass: PathBuf,
     content: [u8; 20],
-    lines: Option<Arc<FinishedLines>>,
+    lines: Option<ReadLines>,
     is_closed: bool,
+}
+
+/// Lines from an `.ass`, with the content of the `.hss` that they were checked against.
+struct ReadLines {
+    made_from: ContentId,
+    lines: Arc<FinishedLines>,
 }
 
 #[derive(Default)]
@@ -53,11 +59,13 @@ impl Global for FinishedAss {}
 pub(crate) struct FinishedFiles {
     hss: PathBuf,
     ass: Vec<PathBuf>,
+    made_from: ContentId,
 }
 
 pub(crate) struct Found {
     ass: PathBuf,
     content: [u8; 20],
+    made_from: ContentId,
     lines: FinishedLines,
 }
 
@@ -81,6 +89,7 @@ pub(crate) fn finished_files(id: DocumentId, hss: &Path, cx: &App) -> Option<Fin
     Some(FinishedFiles {
         hss: hss.to_path_buf(),
         ass,
+        made_from: content_of(id, cx)?,
     })
 }
 
@@ -95,6 +104,7 @@ impl FinishedFiles {
             Some(Found {
                 ass: ass.clone(),
                 content: digest(&bytes),
+                made_from: self.made_from,
                 lines,
             })
         });
@@ -126,7 +136,10 @@ pub(crate) fn set_found(id: DocumentId, found: Option<Found>, cx: &mut App) {
             let edited = EditedAss {
                 ass: found.ass,
                 content: found.content,
-                lines: Some(Arc::clone(&lines)),
+                lines: Some(ReadLines {
+                    made_from: found.made_from,
+                    lines: Arc::clone(&lines),
+                }),
                 is_closed: false,
             };
             finished.edited.insert(id, edited);
@@ -166,6 +179,19 @@ fn name_of(path: &Path) -> String {
     name.to_string_lossy().into_owned()
 }
 
+/// `None` while a Line has typing that isn't in the content yet.
+fn content_of(id: DocumentId, cx: &App) -> Option<ContentId> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let session = workspace.session(id, cx)?;
+    session.draft_line().is_none().then(|| session.content_id())
+}
+
+/// The edited Lines, while the `.hss` is what they were made from.
+fn lines_to_bake(id: DocumentId, cx: &App) -> Option<Arc<FinishedLines>> {
+    let read = edited(id, cx)?.lines.as_ref()?;
+    (content_of(id, cx) == Some(read.made_from)).then(|| Arc::clone(&read.lines))
+}
+
 fn edited(id: DocumentId, cx: &App) -> Option<&EditedAss> {
     cx.try_global::<FinishedAss>()?.edited.get(&id)
 }
@@ -179,7 +205,7 @@ pub(super) fn bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
         enabled: true,
         command: BarCommand::new(command),
     };
-    let bake = edited.lines.is_some();
+    let bake = lines_to_bake(id, cx).is_some();
     let bake = bake.then(|| button("hss-bar-bake-the-edits", BAKE_EDITS));
     let again = button("hss-bar-make-them-again", MAKE_AGAIN);
     Some(InlineBarSpec {
@@ -236,19 +262,19 @@ fn make_again(id: DocumentId, cx: &mut App) {
 
 pub(super) fn bake_edits(id: DocumentId, cx: &mut App) {
     let workspace = cx.global::<WorkspaceHandle>().0.clone();
-    let lines = edited(id, cx).and_then(|edited| edited.lines.clone());
+    let lines = lines_to_bake(id, cx);
     let Some((lines, session)) = lines.zip(workspace.read(cx).session_entity(id)) else {
         return;
     };
     let made = lines.output();
     let mut own_sources = BTreeSet::new();
-    let mut baked = None;
+    let mut baked = Err(GeneratedEditError::NothingToBake);
     let mut bake = |document: &mut SubtitleDocument| {
         let view = GeneratedView {
             styles: Arc::new(made.styles.clone()),
             ..GeneratedView::read_back(document, made.lines.clone())
         };
-        baked = bake_all(document, &view).ok();
+        baked = bake_all(document, &view);
         if let Some(binding) = HssBinding::of(document) {
             let own = binding.hss().blocks.iter().filter_map(HssBlock::id);
             own_sources = own
@@ -256,7 +282,7 @@ pub(super) fn bake_edits(id: DocumentId, cx: &mut App) {
                 .cloned()
                 .collect();
         }
-        baked.is_some()
+        baked.is_ok()
     };
     let name = tr(cx, "hss-bar-bake-the-edits").to_string();
     let ran = session.update(cx, |session, cx| {
@@ -265,16 +291,18 @@ pub(super) fn bake_edits(id: DocumentId, cx: &mut App) {
         session.run(command, cx)
     });
     let ass = edited(id, cx).map(|edited| name_of(&edited.ass));
-    match baked.filter(|_| ran.is_ok()) {
-        Some(baked) => {
+    let open = Open { id, session };
+    match baked {
+        Ok(baked) if ran.is_ok() => {
             settle(id, own_sources, cx);
             let left = (baked.left > 0).then(|| {
                 let ass = [("ass", ass.unwrap_or_default())];
                 tr_count(cx, "hss-edits-left-in-includes", counted(baked.left), &ass)
             });
-            tell_baked(&Open { id, session }, &baked, left, cx);
+            tell_baked(&open, &baked, left, cx);
         }
-        None => {
+        Err(why @ GeneratedEditError::Included(_)) => tell_refused(&open, &why, cx),
+        _ => {
             let title = tr(cx, "hss-edits-not-baked");
             let text = tr(cx, "hss-file-and-ass-are-unchanged");
             let mut notice = LogNoticeRequest::new(LogSeverity::Error, title.to_string(), text);
