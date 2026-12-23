@@ -48,6 +48,12 @@ struct FileBars {
 
 impl Global for FileBars {}
 
+impl FileBars {
+    fn shown(&self) -> (BTreeSet<DocumentId>, HashMap<DocumentId, String>) {
+        (self.changed.clone(), self.encodings.clone())
+    }
+}
+
 fn mtime(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).ok()?.modified().ok()
 }
@@ -93,12 +99,23 @@ fn file_title(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+fn update_bars<R>(cx: &mut App, change: impl FnOnce(&mut FileBars) -> R) -> R {
+    let bars = cx.global_mut::<FileBars>();
+    let before = bars.shown();
+    let result = change(bars);
+    if bars.shown() != before {
+        crate::banners::changed(cx);
+    }
+    result
+}
+
 fn set_baseline(id: DocumentId, path: &Path, bytes: Vec<u8>, cx: &mut App) {
     let mtime = mtime(path);
-    let bars = cx.global_mut::<FileBars>();
-    bars.baselines.insert(id, Baseline { bytes, mtime });
-    bars.changed.remove(&id);
-    bars.removed.remove(&id);
+    update_bars(cx, |bars| {
+        bars.baselines.insert(id, Baseline { bytes, mtime });
+        bars.changed.remove(&id);
+        bars.removed.remove(&id);
+    });
 }
 
 fn remember(id: DocumentId, keep_encoding: bool, cx: &mut App) {
@@ -117,11 +134,10 @@ fn remember(id: DocumentId, keep_encoding: bool, cx: &mut App) {
     };
     if !keep_encoding {
         let suggestion = suggested_encoding(&bytes);
-        let encodings = &mut cx.global_mut::<FileBars>().encodings;
-        match suggestion {
-            Some(name) => encodings.insert(id, name),
-            None => encodings.remove(&id),
-        };
+        update_bars(cx, |bars| match suggestion {
+            Some(name) => bars.encodings.insert(id, name),
+            None => bars.encodings.remove(&id),
+        });
     }
     set_baseline(id, &path, bytes, cx);
 }
@@ -130,13 +146,12 @@ fn on_workspace(change: &WorkspaceChanged, cx: &mut App) {
     match change {
         WorkspaceChanged::Opened(id) => remember(*id, false, cx),
         WorkspaceChanged::Saved(id) => remember(*id, true, cx),
-        WorkspaceChanged::Closed(id) => {
-            let bars = cx.global_mut::<FileBars>();
+        WorkspaceChanged::Closed(id) => update_bars(cx, |bars| {
             bars.baselines.remove(id);
             bars.changed.remove(id);
             bars.removed.remove(id);
             bars.encodings.remove(id);
-        }
+        }),
         WorkspaceChanged::Reference(Some(id)) => {
             if !cx.global::<FileBars>().baselines.contains_key(id) {
                 remember(*id, false, cx);
@@ -165,7 +180,7 @@ pub fn check_external_change(cx: &mut App) {
         return;
     }
     if !path.exists() {
-        if cx.global_mut::<FileBars>().removed.insert(id) {
+        if update_bars(cx, |bars| bars.removed.insert(id)) {
             mark_unsaved(id, cx);
         }
         return;
@@ -173,15 +188,16 @@ pub fn check_external_change(cx: &mut App) {
     let Ok(bytes) = fs::read(&path) else {
         return;
     };
-    let bars = cx.global_mut::<FileBars>();
-    bars.removed.remove(&id);
-    let unchanged = bars
-        .baselines
-        .get(&id)
-        .is_some_and(|known| known.bytes == bytes && known.mtime == mtime(&path));
-    if !unchanged {
-        bars.changed.insert(id);
-    }
+    update_bars(cx, |bars| {
+        bars.removed.remove(&id);
+        let unchanged = bars
+            .baselines
+            .get(&id)
+            .is_some_and(|known| known.bytes == bytes && known.mtime == mtime(&path));
+        if !unchanged {
+            bars.changed.insert(id);
+        }
+    });
 }
 
 fn severity(dirty: bool) -> InlineBarSeverity {
@@ -346,7 +362,7 @@ pub fn differs_on_disk(id: DocumentId, cx: &mut App) -> bool {
     let on_disk = fs::read(path).ok();
     let differs = on_disk.as_deref() != Some(known);
     if differs && on_disk.is_some() && cx.has_global::<FileBars>() {
-        cx.global_mut::<FileBars>().changed.insert(id);
+        update_bars(cx, |bars| bars.changed.insert(id));
     }
     differs
 }
@@ -431,7 +447,7 @@ fn reopen_with_encoding(encoding: &str, cx: &mut App) -> Result<Value, CommandEr
     }
     mark_unsaved(id, cx);
     set_baseline(id, &path, raw, cx);
-    cx.global_mut::<FileBars>().encodings.remove(&id);
+    update_bars(cx, |bars| bars.encodings.remove(&id));
     Ok(Value::Null)
 }
 
@@ -534,7 +550,7 @@ pub fn install(cx: &mut App) {
         });
         reg.register_handler(DISMISS_ENCODING, |_, _, cx| {
             if let Some((id, _)) = active(cx) {
-                cx.global_mut::<FileBars>().encodings.remove(&id);
+                update_bars(cx, |bars| bars.encodings.remove(&id));
             }
             Ok(Value::Null)
         });

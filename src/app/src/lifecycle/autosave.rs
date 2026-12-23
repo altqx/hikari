@@ -838,6 +838,7 @@ impl AutosavesWindow {
         self.deleting = false;
         self.older_open = false;
         self.reload(cx);
+        crate::banners::changed(cx);
     }
 
     fn remove(&mut self, row: &Row, cx: &mut Context<Self>) {
@@ -849,6 +850,7 @@ impl AutosavesWindow {
             }
         }
         self.reload(cx);
+        crate::banners::changed(cx);
     }
 
     fn open_copy(&mut self, row: &Row, cx: &mut Context<Self>) {

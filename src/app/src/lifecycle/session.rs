@@ -650,6 +650,7 @@ fn end_offer_off_home(has_documents: bool, cx: &mut App) {
     let state = cx.global_mut::<SessionState>();
     if state.offer.is_some_and(|o| !o.keep_with_documents) {
         state.offer = None;
+        crate::banners::changed(cx);
     }
 }
 
@@ -668,6 +669,7 @@ fn load(session: SessionJson, cx: &mut App) -> Value {
                 keep_with_documents: true,
                 ..o
             });
+        crate::banners::changed(cx);
     }
     super::file_menu::review_then_load_session(cx);
     json!({ "tabs": tabs })
@@ -741,7 +743,7 @@ pub(super) fn apply_pending(cx: &mut App) {
     if let Some(place) = first_place {
         windows::place_window(0, place, cx);
     }
-    unresolved_changed(cx);
+    crate::banners::changed(cx);
     if opening.is_empty() {
         save_last_session(false, cx);
         return;
@@ -819,10 +821,6 @@ fn open_staged(path: &Path, replaces: Option<ReloadTarget>, cx: &mut App) -> Opt
         ws.set_destination(id, Some(path.to_path_buf()), cx)
     });
     Some(id)
-}
-
-fn unresolved_changed(cx: &mut App) {
-    let _ = CommandRegistry::dispatch_global("app.inline_bars.changed", &Value::Null, None, cx);
 }
 
 fn restore_notice(text: SharedString, cx: &mut App) {
@@ -924,7 +922,7 @@ fn retry_restore(row: usize, cx: &mut App) -> bool {
     }
     cx.global_mut::<SessionState>().unresolved.remove(row);
     save_last_session(false, cx);
-    unresolved_changed(cx);
+    crate::banners::changed(cx);
     true
 }
 
@@ -1441,6 +1439,7 @@ fn register(cx: &mut App) {
         reg.register_handler("app.startup_offer.dismiss", |_, _, cx| {
             if cx.has_global::<SessionState>() {
                 cx.global_mut::<SessionState>().offer = None;
+                crate::banners::changed(cx);
             }
             Ok(Value::Null)
         });
@@ -1475,6 +1474,7 @@ fn register(cx: &mut App) {
                 .is_some_and(|s| row < s.unresolved.len())
             {
                 cx.global_mut::<SessionState>().unresolved.remove(row);
+                crate::banners::changed(cx);
                 save_last_session(false, cx);
             }
             Ok(Value::Null)
@@ -1545,9 +1545,10 @@ pub(crate) fn install(
                 let before = unresolved.len();
                 unresolved.retain(|u| open.contains(&u.document));
                 if unresolved.len() != before {
-                    unresolved_changed(cx);
+                    crate::banners::changed(cx);
                 }
-                end_offer_off_home(!ws.read(cx).tabs().is_empty(), cx);
+                let first_window_has_tabs = ws.read(cx).tabs_in(WindowId(0)).next().is_some();
+                end_offer_off_home(first_window_has_tabs, cx);
                 save_last_session(false, cx);
             })
             .detach();
