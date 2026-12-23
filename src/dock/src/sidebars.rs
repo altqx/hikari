@@ -15,7 +15,7 @@ use crate::ShowFocusedContextMenu;
 use crate::chrome::{DockLabels, DockPalette, focus_frame, panel_focus_mark};
 use crate::error::DockError;
 use crate::focus::mark_tab_focus;
-use crate::group_header::{HeaderState, activates_control, redraw_after_this_frame};
+use crate::group_header::{HeaderState, activates_control};
 use crate::header::{DOCK_MENU_BUTTON_SIZE, DockToolbarRoom, ToolbarSpec};
 use crate::panel::{DockArea, DockPanelMeta, DockPlacement, PANEL_BODY_MARGIN, PanelCatalog};
 use crate::pointer::pointer_tracker;
@@ -827,7 +827,7 @@ impl SideBarFrameState {
                         move |bounds, window, _| {
                             let old = header.side_bar_strips.borrow_mut().insert(owner, bounds);
                             if old != Some(bounds) {
-                                redraw_after_this_frame(window);
+                                window.redraw_before_present();
                             }
                         }
                     },

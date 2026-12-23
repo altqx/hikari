@@ -1835,6 +1835,7 @@ impl DockWorkspace {
                 if measured.replace(bounds.size) == bounds.size {
                     return;
                 }
+                window.redraw_before_present();
                 window.defer(cx, move |window, cx| {
                     let _ = workspace.update(cx, |workspace, cx| {
                         workspace.fit_middle_to_minimums(window, cx);

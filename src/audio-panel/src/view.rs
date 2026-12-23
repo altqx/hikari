@@ -2106,19 +2106,13 @@ impl Render for AudioPanelView {
             .child(
                 canvas(
                     move |bounds, window, cx| {
-                        let resized = entity.update(cx, |panel, cx| {
-                            let resized = panel.canvas_bounds.map(|b| b.size) != Some(bounds.size);
-                            if resized {
+                        entity.update(cx, |panel, cx| {
+                            if panel.canvas_bounds.map(|b| b.size) != Some(bounds.size) {
+                                window.redraw_before_present();
                                 cx.notify();
                             }
                             panel.canvas_bounds = Some(bounds);
-                            resized
                         });
-                        if resized {
-                            let entity = entity.clone();
-                            window
-                                .on_next_frame(move |_, cx| entity.update(cx, |_, cx| cx.notify()));
-                        }
                     },
                     move |bounds, (), window, cx| {
                         if spectrum_active {

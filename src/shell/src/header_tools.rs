@@ -154,7 +154,7 @@ impl HeaderTools {
             move |bounds, window, _| {
                 let width = f32::from(bounds.size.width);
                 if measured.borrow_mut().width.replace(width) != Some(width) && width > room {
-                    window.on_next_frame(|window, _| window.refresh());
+                    window.redraw_before_present();
                 }
             },
             |_, _, _, _| {},

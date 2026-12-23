@@ -57,7 +57,7 @@ impl Global for OpenFoundFile {}
 
 const FIND_PLACEHOLDER: &str = "search-find";
 const REPLACE_PLACEHOLDER: &str = "search-replace-with";
-const COUNT_DELAY: Duration = Duration::from_millis(150);
+const TYPING_PAUSE: Duration = Duration::from_millis(150);
 
 pub const FIND_PANEL_NAME: &str = "search";
 pub const SEARCH_COMMAND_ID: &str = "GLOBAL_SEARCH";
@@ -661,6 +661,7 @@ pub struct FindReplacePanelView {
     pattern_error: String,
     count: FindCount,
     count_is_old: bool,
+    count_after: Duration,
     count_wait: Option<Task<()>>,
     host_window: Option<AnyWindowHandle>,
     focus_in: Option<(AnyWindowHandle, Subscription)>,
@@ -746,6 +747,7 @@ impl FindReplacePanelView {
             pattern_error: String::new(),
             count: FindCount::default(),
             count_is_old: false,
+            count_after: TYPING_PAUSE,
             count_wait: None,
             host_window: None,
             focus_in: None,
@@ -784,6 +786,15 @@ impl FindReplacePanelView {
     }
 
     fn recount_soon(&mut self, cx: &mut Context<Self>) {
+        self.recount_after(TYPING_PAUSE, cx);
+    }
+
+    fn recount_now(&mut self, cx: &mut Context<Self>) {
+        self.recount_after(Duration::ZERO, cx);
+    }
+
+    fn recount_after(&mut self, wait: Duration, cx: &mut Context<Self>) {
+        self.count_after = wait;
         self.count_is_old = true;
         self.count_wait = None;
         cx.notify();
@@ -793,8 +804,9 @@ impl FindReplacePanelView {
         if !self.count_is_old || self.count_wait.is_some() {
             return;
         }
+        let wait = self.count_after;
         self.count_wait = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(COUNT_DELAY).await;
+            cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |this, cx| {
                 this.refresh_probe(cx);
                 cx.notify();
@@ -1179,7 +1191,7 @@ impl FindReplacePanelView {
 
     pub fn set_regex(&mut self, regex: bool, cx: &mut Context<Self>) {
         self.opts.regex = regex;
-        self.recount_soon(cx);
+        self.recount_now(cx);
     }
 
     pub fn toggle_regex(&mut self, cx: &mut Context<Self>) {
@@ -1188,7 +1200,7 @@ impl FindReplacePanelView {
 
     pub fn set_match_case(&mut self, match_case: bool, cx: &mut Context<Self>) {
         self.opts.match_case = match_case;
-        self.recount_soon(cx);
+        self.recount_now(cx);
     }
 
     pub fn toggle_match_case(&mut self, cx: &mut Context<Self>) {
@@ -1197,23 +1209,23 @@ impl FindReplacePanelView {
 
     pub fn set_field(&mut self, field: FindField, cx: &mut Context<Self>) {
         self.opts.field = field;
-        self.recount_soon(cx);
+        self.recount_now(cx);
     }
 
     pub fn set_lines(&mut self, lines: FindLines, cx: &mut Context<Self>) {
         self.opts.lines = lines;
         self.engine.reset();
-        self.recount_soon(cx);
+        self.recount_now(cx);
     }
 
     pub fn set_include_comments(&mut self, include: bool, cx: &mut Context<Self>) {
         self.opts.include_comments = include;
-        self.recount_soon(cx);
+        self.recount_now(cx);
     }
 
     pub fn set_scope(&mut self, scope: FindScope, cx: &mut Context<Self>) {
         self.opts.scope = scope;
-        self.recount_soon(cx);
+        self.recount_now(cx);
     }
 
     pub fn set_styles_filter(&mut self, styles: &str, cx: &mut Context<Self>) {
@@ -1228,12 +1240,12 @@ impl FindReplacePanelView {
 
     fn set_in_text(&mut self, in_text: FindInText, cx: &mut Context<Self>) {
         self.opts.in_text = in_text;
-        self.recount_soon(cx);
+        self.recount_now(cx);
     }
 
     fn set_match_at(&mut self, match_at: FindMatchAt, cx: &mut Context<Self>) {
         self.opts.match_at = match_at;
-        self.recount_soon(cx);
+        self.recount_now(cx);
     }
 
     pub fn set_subfolders(&mut self, on: bool, cx: &mut Context<Self>) {
