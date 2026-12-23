@@ -63,7 +63,7 @@ impl ShownFile {
         }
     }
 
-    pub fn load(&self, git: &GitEngine) -> Result<Loaded, VcsFailure> {
+    pub(super) fn load(&self, git: &GitEngine) -> Result<Loaded, VcsFailure> {
         let old_path = self.old_path.as_deref();
         let change = git.file_change(&self.root, &self.path, old_path, self.compared.clone())?;
         let (old, new) = (text_of(&change.old), text_of(&change.new));

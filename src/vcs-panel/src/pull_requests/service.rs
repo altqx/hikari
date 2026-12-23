@@ -37,7 +37,7 @@ pub enum Whereabouts {
     /// The credential store wasn't read yet.
     Asking,
     SignedOut(HostInstance),
-    At(Hosted),
+    At(Box<Hosted>),
 }
 
 /// The remote that pull requests go to: `upstream` beside a fork, else `origin`, else the first.
@@ -84,13 +84,13 @@ pub(crate) fn whereabouts(repo: &Repository, accounts: &Accounts) -> Whereabouts
     match (&site.account, site.user()) {
         (None, _) => Whereabouts::Asking,
         (_, None) => Whereabouts::SignedOut(instance),
-        (_, Some(user)) => Whereabouts::At(Hosted {
+        (_, Some(user)) => Whereabouts::At(Box::new(Hosted {
             instance,
             head: pushed_head(snapshot, &at.host),
             repo: at,
             remote: remote.name.clone(),
             user: user.to_owned(),
-        }),
+        })),
     }
 }
 
@@ -237,7 +237,7 @@ impl PullRequests {
         for repo in self.source_control.read(cx).repositories() {
             match whereabouts(repo, accounts) {
                 Whereabouts::At(at) => {
-                    open.insert(repo.root.clone(), at);
+                    open.insert(repo.root.clone(), *at);
                 }
                 Whereabouts::Asking => is_unread |= repo.snapshot.is_some(),
                 _ => {}

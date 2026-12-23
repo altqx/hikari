@@ -38,7 +38,6 @@ struct Command {
 }
 
 pub(super) const SHOW: &str = "source_control.show";
-pub(super) const SHOW_PULL_REQUESTS: &str = "source_control.show_pull_requests";
 pub(super) const FETCH: &str = "source_control.fetch";
 pub(super) const PULL: &str = "source_control.pull";
 pub(super) const PUSH: &str = "source_control.push";
