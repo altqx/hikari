@@ -8,9 +8,7 @@ use std::time::Instant;
 
 use gpui::{App, BorrowAppContext as _, Window};
 use hikari_ass::{SaveOptions, encode_subtitle};
-use hikari_document::{
-    Command, DocumentId, DocumentSession, LineId, SaveTarget, SubtitleDocument, SubtitleFormat,
-};
+use hikari_document::{Command, DocumentId, DocumentSession, LineId, SaveTarget};
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_settings::WindowId;
 use hikari_shell::{
@@ -726,8 +724,6 @@ mod tests {
         I18nEntity, OpenProject, ProjectsHandle, SettingsEntity, SettingsHandle, WorkspaceEntity,
         install_shell_globals, put_project_setting, register_shell_window, set_app_log_sink,
     };
-    use std::cell::Cell;
-    use std::rc::Rc;
 
     fn sample_doc(text: &str) -> SubtitleDocument {
         let ass = format!(
@@ -942,9 +938,15 @@ mod tests {
             };
             let (first, second) = (start(cx), start(cx));
             let plugin_answers = |save, bytes: &str, cx: &mut App| {
-                write_plugin_save(save, "plugin:x/stl".into(), bytes.into(), cx)
-                    .ok()
-                    .expect("the save ends without an error")
+                let content = Content::Plugin {
+                    format: "plugin:x/stl".into(),
+                    bytes: bytes.into(),
+                };
+                let answer = Rc::new(Cell::new(None));
+                let saved = Rc::clone(&answer);
+                let done = move |result: Result<Value, _>, _: &mut App| saved.set(result.ok());
+                write_plugin_save(save, content, Box::new(done), cx);
+                answer.take().expect("the save ends without an error")
             };
 
             let written = plugin_answers(second, "second", cx);
