@@ -1,10 +1,12 @@
 //! dwarf-reduce ELF FOLDER
+//! dwarf-reduce PDB NEW-PDB
 //!
-//! Writes the sections of ELF that can be smaller into FOLDER, each named after its section. They keep what PostHog's
-//! symbolicator (cymbal, through symbolic's SymCacheConverter) reads: each unit's root DIE, the subprogram and
-//! inlined-subroutine DIEs that have code, the DIEs those take their names from, and their names, origins, ranges and
-//! call sites. The other DWARF sections stay valid against the result, except `.debug_aranges`, `.debug_macro` and the
-//! name indexes, which hold offsets into the rewritten sections and must be dropped.
+//! Module `pdb` makes the new PDB. For an ELF, writes the sections that can be smaller into FOLDER, each named after its
+//! section. They keep what PostHog's symbolicator (cymbal, through symbolic's SymCacheConverter) reads: each unit's root
+//! DIE, the subprogram and inlined-subroutine DIEs that have code, the DIEs those take their names from, and their
+//! names, origins, ranges and call sites. The other DWARF sections stay valid against the result, except
+//! `.debug_aranges`, `.debug_macro` and the name indexes, which hold offsets into the rewritten sections and must be
+//! dropped.
 
 #![allow(non_upper_case_globals)]
 
@@ -13,6 +15,8 @@ use gimli::{AttributeValue, EndianSlice, LittleEndian, Section, SectionId, UnitT
 use object::{Object, ObjectSection};
 use std::collections::HashMap;
 use std::error::Error;
+
+mod pdb;
 
 type Reader<'a> = EndianSlice<'a, LittleEndian>;
 type Units<'a> = gimli::DebugInfoUnitHeadersIter<Reader<'a>>;
@@ -531,12 +535,17 @@ fn reduce(
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().collect();
-    let [_, input, folder] = args.as_slice() else {
-        return Err("usage: dwarf-reduce ELF FOLDER".into());
+    let [_, input, output] = args.as_slice() else {
+        return Err("usage: dwarf-reduce ELF FOLDER, or dwarf-reduce PDB NEW-PDB".into());
     };
     let file = std::fs::File::open(input)?;
     // SAFETY: the input is a file this process only reads, and nothing else writes it while it runs.
     let map = unsafe { memmap2::Mmap::map(&file)? };
+    if pdb::is_pdb(&map) {
+        let reduced = pdb::reduce(&map)?;
+        eprintln!("dwarf-reduce: {} -> {} bytes", map.len(), reduced.len());
+        return Ok(std::fs::write(output, reduced)?);
+    }
     let elf = object::File::parse(&*map)?;
     if elf.section_by_name(".debug_info").is_some_and(|s| {
         s.compressed_file_range()
@@ -567,7 +576,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             return Ok(());
         }
         eprintln!("dwarf-reduce: {} {old} -> {} bytes", id.name(), new.len());
-        std::fs::write(std::path::Path::new(folder).join(id.name()), new)
+        std::fs::write(std::path::Path::new(output).join(id.name()), new)
     };
     write(SectionId::DebugInfo, info.len(), &out.info)?;
     let abbreviations = out.abbrev_section();

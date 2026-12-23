@@ -118,3 +118,62 @@ fn reduced_rust_debug_info_gives_the_same_symcache() {
     );
     reduced_symcache_matches(&dir, &program, 50);
 }
+
+fn reduced_pdb_matches(pdb: &Path, reduced: &Path) {
+    run(Command::new(env!("CARGO_BIN_EXE_dwarf-reduce"))
+        .arg(pdb)
+        .arg(reduced));
+    assert!(
+        symcache(pdb) == symcache(reduced),
+        "the symcache of the reduced {} differs",
+        pdb.display()
+    );
+}
+
+fn pdb_fixture() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture.pdb")
+}
+
+#[test]
+fn a_reduced_pdb_gives_the_same_symcache() {
+    let reduced = fixture_dir("pdb").join("reduced.pdb");
+    reduced_pdb_matches(&pdb_fixture(), &reduced);
+    let cache = symcache(&reduced);
+    for name in ["withArguments", "outer::Table::sum", "scaled", "scaled.inc"] {
+        assert!(cache
+            .windows(name.len())
+            .any(|part| part == name.as_bytes()));
+    }
+    let kept = std::fs::read(&reduced).unwrap();
+    assert!(kept.len() < std::fs::read(pdb_fixture()).unwrap().len());
+}
+
+#[test]
+fn a_damaged_pdb_fails_and_writes_nothing() {
+    let dir = fixture_dir("damaged-pdb");
+    let (damaged, reduced) = (dir.join("damaged.pdb"), dir.join("reduced.pdb"));
+    let whole = std::fs::read(pdb_fixture()).unwrap();
+    let is_module = |part: &[u8]| part[..4] == [4, 0, 0, 0] && part[6..] == [0x01, 0x11];
+    let mut bad_symbols = whole.clone();
+    bad_symbols[whole.windows(8).position(is_module).unwrap()] = 9;
+    for data in [&whole[..40], &whole[..whole.len() / 2], &bad_symbols] {
+        std::fs::write(&damaged, data).unwrap();
+        let _ = std::fs::remove_file(&reduced);
+        let run = Command::new(env!("CARGO_BIN_EXE_dwarf-reduce"))
+            .args([&damaged, &reduced])
+            .output()
+            .unwrap();
+        assert_eq!(run.status.code(), Some(1), "{run:?}");
+        assert!(run.stderr.starts_with(b"Error: "));
+        assert!(!reduced.exists());
+    }
+}
+
+#[test]
+#[ignore = "needs HIKARI_PDBS, a list of PDBs"]
+fn given_reduced_pdbs_give_the_same_symcache() {
+    let reduced = fixture_dir("pdb").join("given.pdb");
+    for pdb in std::env::split_paths(&std::env::var_os("HIKARI_PDBS").unwrap()) {
+        reduced_pdb_matches(&pdb, &reduced);
+    }
+}
