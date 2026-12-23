@@ -1738,6 +1738,9 @@ pub(crate) fn install(
                 }
                 let first_window_has_tabs = ws.read(cx).tabs_in(WindowId(0)).next().is_some();
                 end_offer_off_home(first_window_has_tabs, cx);
+                if ws.read(cx).tabs().is_empty() && !cx.global::<SessionState>().had_tabs {
+                    return;
+                }
                 save_last_session(false, cx);
             })
             .detach();
@@ -2138,6 +2141,42 @@ mod tests {
         ] {
             assert_eq!(session_target(&named(chosen)), target, "{chosen}");
         }
+        std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    #[gpui::test]
+    fn a_window_opened_before_the_session_is_restored_stays_out_of_it(cx: &mut TestAppContext) {
+        let folder = user_folder("unanswered-session");
+        let file = folder.join(LAST_SESSION);
+        let stored = r#"{"version":1,"windows":[{}],"tabs":[{"subtitles":"/s/kept.ass"}]}"#;
+        std::fs::write(&file, stored).expect("session");
+        let workspace = cx.update(|cx| {
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            cx.set_global(CommandRegistry::with_builtin_actions());
+            install(Some(&folder), "test", false, cx);
+            workspace
+        });
+        let read = || std::fs::read_to_string(&file).expect("session");
+        for _ in 0..2 {
+            crate::windows::tests::shell_window(cx);
+        }
+        cx.update(|cx| {
+            let second = windows::shells(cx)[1];
+            workspace.update(cx, |ws, cx| {
+                ws.activate_window(second, cx);
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(read(), stored);
+
+        cx.update(|cx| workspace.update(cx, |ws, cx| ws.create_new(cx)));
+        cx.run_until_parked();
+        assert!(
+            !read().contains("kept.ass"),
+            "a new tab starts a new session"
+        );
         std::fs::remove_dir_all(&folder).expect("clean up");
     }
 
