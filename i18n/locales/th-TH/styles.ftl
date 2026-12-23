@@ -338,6 +338,12 @@ styles-style-named-already-exists = มีสไตล์ชื่อ “{ $arg1
 
 styles-none = ไม่มี
 
+styles-styles-used-styles-deleted =
+    สไตล์ที่ใช้อยู่:
+    { $arg1 }
+    สไตล์ที่ลบแล้ว:
+    { $arg2 }
+
 styles-line = บรรทัด { $arg1 } · { $arg2 }
 
 styles-styles-aae0192b = สไตล์

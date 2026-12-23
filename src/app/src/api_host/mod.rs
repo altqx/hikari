@@ -21,7 +21,7 @@ use futures::StreamExt as _;
 use futures::channel::mpsc as async_mpsc;
 use gpui::{App, AsyncApp, Entity, Global, Subscription};
 use hikari_ai::agent_controller::AgentController;
-use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, api_errors};
+use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, StillWaiting, api_errors};
 use hikari_ai_ui::review::AiReviewHub;
 use hikari_api::folder_skills::{SkillHost, SkillTiers};
 use hikari_api::{
@@ -331,6 +331,7 @@ enum Job {
         caller: Caller,
         operation: String,
         params: Value,
+        waiting: StillWaiting,
         reply: ApiReply,
     },
     WriteTarget {
@@ -375,8 +376,12 @@ fn unavailable_error() -> ApiError {
     ApiError::new(api_errors::UNAVAILABLE, "Hikari's API isn't available")
 }
 
+type Answer = Box<dyn FnOnce() + Send>;
+
 struct AppAiApiHost {
     sender: async_mpsc::UnboundedSender<Job>,
+    /// Gives submitted calls their results: writing a large one to the sidecar can take a while.
+    answers: mpsc::Sender<Answer>,
     ui_thread: ThreadId,
 }
 
@@ -385,11 +390,19 @@ impl AppAiApiHost {
         thread::current().id() == self.ui_thread
     }
 
-    fn queue_call(&self, caller: &ApiCaller, method: &str, params: Value, reply: ApiReply) {
+    fn queue_call(
+        &self,
+        caller: &ApiCaller,
+        method: &str,
+        params: Value,
+        waiting: StillWaiting,
+        reply: ApiReply,
+    ) {
         let job = Job::Call {
             caller: to_api_caller(caller),
             operation: method.to_owned(),
             params,
+            waiting,
             reply,
         };
         if let Err(unsent) = self.sender.unbounded_send(job)
@@ -409,16 +422,27 @@ impl AiApiHost for AppAiApiHost {
         let reply = Box::new(move |result| {
             let _ = tx.send(result);
         });
-        self.queue_call(caller, method, params, reply);
+        self.queue_call(caller, method, params, Arc::new(|| true), reply);
         rx.recv().unwrap_or_else(|_| Err(unavailable_error()))
     }
 
     fn submit(&self, caller: &ApiCaller, method: &str, params: Value, done: ApiReply) {
-        if self.on_ui_thread() {
-            self.queue_call(caller, method, params, done);
-        } else {
-            done(self.call(caller, method, params));
-        }
+        self.submit_while(caller, method, params, Arc::new(|| true), done);
+    }
+
+    fn submit_while(
+        &self,
+        caller: &ApiCaller,
+        method: &str,
+        params: Value,
+        waiting: StillWaiting,
+        done: ApiReply,
+    ) {
+        let answers = self.answers.clone();
+        let reply = Box::new(move |result| {
+            let _ = answers.send(Box::new(move || done(result)));
+        });
+        self.queue_call(caller, method, params, waiting, reply);
     }
 
     fn write_target(&self, caller: &ApiCaller, params: &Value) -> Option<String> {
@@ -552,13 +576,15 @@ fn holds_code_or_settings(path: &str, cx: &mut App) -> bool {
     })
 }
 
-const MOST_SLOW_STEPS: usize = 8;
+/// `typeset.apply` draws each of its up to 100 Lines in a step of its own.
+const MOST_SLOW_STEPS: usize = 128;
 
 /// Runs an operation, doing the slow work it needs off the UI thread.
 pub(crate) async fn call_api(
     caller: &Caller,
     operation: &str,
     params: &Value,
+    waiting: &StillWaiting,
     cx: &mut AsyncApp,
 ) -> ApiResult {
     let slow = RefCell::new(SlowWork::default());
@@ -572,13 +598,13 @@ pub(crate) async fn call_api(
     };
     let (mut result, mut missing) = call(cx);
     for _ in 0..MOST_SLOW_STEPS {
-        let Some(wanted) = missing else {
+        let Some(wanted) = missing.filter(|_| waiting()) else {
             break;
         };
         let Some(studio) = cx.update(studio) else {
             break;
         };
-        let Ok(done) = studio.run(wanted.clone()).await else {
+        let Ok(done) = studio.run(wanted.clone(), waiting).await else {
             break;
         };
         slow.borrow_mut().give(wanted, done);
@@ -657,10 +683,11 @@ pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<
                     caller,
                     operation,
                     params,
+                    waiting,
                     reply,
                 } => {
                     cx.spawn(async move |cx: &mut AsyncApp| {
-                        let result = call_api(&caller, &operation, &params, cx).await;
+                        let result = call_api(&caller, &operation, &params, &waiting, cx).await;
                         reply(result.map_err(|err| map_error(*err)));
                     })
                     .detach();
@@ -686,8 +713,14 @@ pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<
     })
     .detach();
 
+    let (answers, given) = mpsc::channel::<Answer>();
+    let _ = thread::Builder::new()
+        .name("api-answers".to_owned())
+        .spawn(move || given.into_iter().for_each(|answer| answer()));
+
     Arc::new(AppAiApiHost {
         sender,
+        answers,
         ui_thread: thread::current().id(),
     })
 }
