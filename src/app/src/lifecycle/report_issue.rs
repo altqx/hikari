@@ -291,6 +291,7 @@ impl ReportIssueWindow {
                     &i18n,
                     window,
                     |this, _, _: &LocaleChanged, window, cx| {
+                        window.set_window_title(&tr(cx, "reports-report-an-issue"));
                         this.apply_placeholders(window, cx);
                         cx.notify();
                     },
