@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::SubtitleDocument;
 use hikari_tools::qc_notes::{
-    QcNote, document_qc_notes, import_qc_notes, parse_qc_note_text, qc_note_line, qc_note_lines,
-    set_document_qc_notes,
+    QcNote, QcNoteLines, document_qc_notes, import_qc_notes, parse_qc_note_text, qc_note_line,
+    qc_note_lines, set_document_qc_notes,
 };
 
 const SCRIPT: &str = "\
@@ -240,6 +240,46 @@ fn marks_the_line_on_screen_then_the_nearest_start() {
         assert_eq!(at.map(|at| at.line), line, "{ms}");
         assert_eq!(qc_note_line(all.iter().copied(), ms), line, "{ms}");
     }
+}
+
+#[test]
+fn keep_their_lines_through_edits_of_a_long_file() {
+    use std::fmt::Write as _;
+
+    let mut script = SCRIPT.to_owned();
+    for i in 0..900 {
+        let start = i / 2;
+        let time = |s: usize| format!("0:{:02}:{:02}.00", s / 60, s % 60);
+        let (start, end) = (time(start), time(start + 3));
+        writeln!(script, "Dialogue: 0,{start},{end},Default,,0,0,0,,{i}").expect("written");
+    }
+    let mut document = load(&script);
+    let mut kept = QcNoteLines::default();
+    let times: Vec<i64> = (0..60).map(|note| note * 8_000).collect();
+    let mut check = |document: &SubtitleDocument, times: &[i64], step: &str| {
+        let fresh = qc_note_lines(document.lines().map(|l| &**l), times);
+        assert!(fresh.iter().any(Option::is_some));
+        assert_eq!(kept.find(document, times.to_vec()), fresh, "{step}");
+    };
+    check(&document, &times, "first");
+
+    let nth = |document: &SubtitleDocument, row: usize| {
+        document.lines().nth(row).expect("a line").clone()
+    };
+    let mut hidden = nth(&document, 300);
+    hidden.make_mut().comment = true;
+    assert!(document.replace_line(hidden));
+    check(&document, &times, "a line becomes a comment");
+
+    assert!(document.remove_line(nth(&document, 2).id));
+    check(&document, &times, "rows move up");
+
+    let copy = nth(&document, 700);
+    let before = nth(&document, 10).id;
+    assert!(document.insert_line_before(before, &copy).is_some());
+    check(&document, &times, "a later line is copied to the top");
+
+    check(&document, &times[7..], "notes are removed");
 }
 
 #[test]
