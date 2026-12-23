@@ -344,7 +344,7 @@ pub(super) fn check_fonts(
         })
         .collect();
     if documents.is_empty() {
-        return listed(inputs, &[], FontCheck::default());
+        return listed(inputs, &[], &BTreeSet::new(), FontCheck::default());
     }
     let review = FontCollector::new(service, None).prepare(
         &documents,
@@ -386,9 +386,15 @@ pub(super) fn check_fonts(
             Some(Font::new(file.name.clone(), bytes))
         })
         .collect();
+    let drawn_with: BTreeSet<&str> = review
+        .renderer_files
+        .iter()
+        .map(|file| file.sha256.as_str())
+        .collect();
     listed(
         inputs,
         &used,
+        &drawn_with,
         FontCheck {
             fonts: Vec::new(),
             missing: missing.into_iter().collect(),
@@ -399,15 +405,18 @@ pub(super) fn check_fonts(
     )
 }
 
-/// The video's fonts first, then the used ones it lacks, then the script's own that nothing uses.
+/// The video's fonts first, then the used ones it lacks, then the script's other fonts.
+/// `drawn_with` are fonts that no style names, but that the renderer drew characters with.
 fn listed(
     inputs: &FontInputs,
     used: &[Font],
+    drawn_with: &BTreeSet<&str>,
     mut check: FontCheck,
 ) -> Result<FontCheck, FontCheckError> {
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     for (index, font) in &inputs.in_video {
-        let is_used = used.iter().any(|u| u.sha256 == font.sha256);
+        let is_used = used.iter().any(|u| u.sha256 == font.sha256)
+            || drawn_with.contains(font.sha256.as_str());
         check.fonts.push(MuxFont {
             place: FontPlace::InVideo(*index),
             name: font.name.clone(),
@@ -423,7 +432,10 @@ fn listed(
     for (font, is_used) in used
         .iter()
         .map(|font| (font, true))
-        .chain(inputs.in_script.iter().map(|font| (font, false)))
+        .chain(inputs.in_script.iter().map(|font| {
+            let is_used = drawn_with.contains(font.sha256.as_str());
+            (font, is_used)
+        }))
     {
         if !in_video.contains(font.sha256.as_str()) && seen.insert(&font.sha256) {
             check.fonts.push(MuxFont {
@@ -639,6 +651,13 @@ Dialogue: 0,0:00:00.00,0:00:02.00,A,,0,0,0,,Abc\n";
         let kept: Vec<bool> = plan.source_attachments.iter().map(|a| a.keep).collect();
         assert_eq!(kept, [true, false, false]);
         assert!(plan.attachments.is_empty());
+
+        let old = inputs.in_video[2].1.sha256.clone();
+        let drawn_with = BTreeSet::from([old.as_str()]);
+        let with_fallback =
+            listed(&inputs, &[test_font()], &drawn_with, FontCheck::default()).unwrap();
+        let used: Vec<bool> = with_fallback.fonts.iter().map(|font| font.used).collect();
+        assert_eq!(used, [true, false, true]);
 
         let inputs = Arc::new(inputs);
         let proof = FontProof::new(&service, &inputs, &check, &ticks, &plan).unwrap();
