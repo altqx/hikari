@@ -33,6 +33,7 @@ pub(super) struct SyllableEdit {
     field: SyllableField,
     line: LineId,
     syllables: (i32, i32),
+    opened_with: String,
     input: Entity<InputState>,
     anchor: Bounds<Pixels>,
     _input_sub: Subscription,
@@ -267,7 +268,7 @@ impl AudioPanelView {
         let text = text.unwrap_or_default().to_owned();
         let input = cx.new(|cx| {
             let mut state = InputState::new(window, cx)
-                .default_value(text)
+                .default_value(text.clone())
                 .validate(|text, _| fits_in_a_tag(text));
             state.select_all(window, cx);
             state
@@ -277,6 +278,7 @@ impl AudioPanelView {
             field,
             line,
             syllables,
+            opened_with: text,
             input,
             anchor: self.boxes_bounds(syllables),
             _input_sub: input_sub,
@@ -310,6 +312,9 @@ impl AudioPanelView {
             return;
         }
         let text = edit.input.read(cx).value().to_string();
+        if text == edit.opened_with {
+            return;
+        }
         let wanted = Some(text.as_str()).filter(|text| !text.is_empty());
         self.change_block(cx, |block| match edit.field {
             SyllableField::Reading => set_reading_at(block, edit.syllables.0, wanted),

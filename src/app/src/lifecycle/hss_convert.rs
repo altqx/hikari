@@ -18,8 +18,8 @@ use hikari_document::document_files::{
 use hikari_document::{Command, DocumentId, SubtitleDocument, WriteOutcome};
 use hikari_hss::{SOURCE_STAMP_KEY, TemplaterKind};
 use hikari_hss_session::{
-    Conversion, HSS_EXTENSION, HssBinding, HssSave, HssSaveRefusal, NameOnDisk, NotCarried,
-    convert_to_hss, hss_save_as_path, karaoke_to_blocks, templates_to_blocks,
+    BeforeBlocks, Conversion, HSS_EXTENSION, HssBinding, HssSave, HssSaveRefusal, NameOnDisk,
+    NotCarried, convert_to_hss, hss_save_as_path, karaoke_to_blocks, templates_to_blocks,
 };
 use hikari_node_effects::GraphLines;
 use hikari_settings::{WindowId, ids};
@@ -703,6 +703,7 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
     let with_blocks = session.update(cx, |session, cx| {
         session.set_native(Some(&plan.conversion.native), cx);
         session.update_session(cx, |session| {
+            let before = session.document().clone();
             let command = Command::new(
                 "Convert to .hss",
                 session.revision(),
@@ -710,7 +711,9 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
                 false,
                 makers_to_blocks,
             );
-            session.run(command).ok().map(|()| session.revision())
+            session.run(command).ok()?;
+            let blocks = BeforeBlocks::new(before, session.document().clone());
+            Some((session.revision(), blocks))
         })
     });
     let limits = SaveLimits {
@@ -745,11 +748,16 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
                     let take_away = |cx: &mut App| {
                         session.update(cx, |session, cx| {
                             session.update_session(cx, |session| {
-                                if with_blocks == Some(session.revision()) {
+                                let Some((revision, blocks)) = &with_blocks else {
+                                    session.set_native(None);
+                                    return;
+                                };
+                                if *revision == session.revision() && session.draft_line().is_none()
+                                {
                                     session.undo();
                                 }
+                                blocks.take_back(session);
                             });
-                            session.set_native(None, cx);
                         })
                     };
                     change_format(id, take_away, cx);
@@ -1023,6 +1031,36 @@ mod tests {
             desk.save(id, "after", None, cx);
             drain(cx);
             assert!(desk.text("ep04.hss").contains("> Three"));
+        });
+    }
+
+    #[gpui::test]
+    fn a_failed_conversion_gives_back_the_templates_also_after_an_edit(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let desk = Desk::new("convert-templates", cx);
+            let _ = desk.start.send(());
+            let ass = desk.folder.join("song.ass");
+            let template = "Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,{\\an5}";
+            fs::write(&ass, format!("{ASS}{template}\n")).unwrap();
+            let args = json!({ "file": ass });
+            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
+            let id = desk.workspace.read(cx).active_document().unwrap();
+            fs::create_dir(desk.folder.join("taken.hss")).unwrap();
+
+            let failing = plan(id, desk.folder.join("taken.hss"), cx);
+            let go_on = hold_saves(cx);
+            write(failing, Box::new(|saved, _| assert!(!saved)), cx);
+            desk.type_text(id, "Edited meanwhile", cx);
+            go_on.send(()).unwrap();
+            drain(cx);
+            assert!(can_convert(id, cx));
+            desk.save(id, "after", None, cx);
+            drain(cx);
+            let saved = desk.text("song.ass");
+            assert!(
+                saved.contains(template) && saved.contains(",,Edited meanwhile"),
+                "{saved}"
+            );
         });
     }
 
