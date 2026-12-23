@@ -352,6 +352,7 @@ pub fn close_audio(cx: &mut App) {
     };
     handle.path = None;
     handle.unload();
+    crate::audio_player::silence(media_window(cx), cx);
     publish_peaks(None, cx);
     if let Some(media) = window_session(cx) {
         media.update(cx, |m, cx| m.update_timeline(|tl| tl.clear_audio(), cx));

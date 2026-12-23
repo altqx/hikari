@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
 
 use gpui::{VideoColorMatrix, VideoColorRange, VideoFrameData, VideoPixelFormat, VideoPlane};
@@ -922,6 +922,7 @@ pub struct LiveVideoFrameSource {
 struct VideoAudioOutput {
     control: Arc<dyn AudioOutputControl>,
     audio: Arc<Mutex<Option<Arc<DisplayAudio>>>>,
+    played: Weak<DisplayAudio>,
     play: Option<u64>,
     heard: bool,
     interrupted: bool,
@@ -936,6 +937,7 @@ impl VideoAudioOutput {
         let Some(audio) = self.audio.lock().ok().and_then(|slot| slot.clone()) else {
             return;
         };
+        self.played = Arc::downgrade(&audio);
         let rate = i64::from(audio.sample_rate());
         if rate <= 0 {
             return;
@@ -943,10 +945,17 @@ impl VideoAudioOutput {
         let start = ms.max(0).saturating_mul(rate) / 1000;
         let count = audio.sample_count() - start;
         self.heard = false;
-        self.interrupted = !audio.is_decoded(start, 1);
+        self.interrupted = false;
         if count > 0 {
             self.play = Some(self.control.play(start, count, volume, 1.0));
         }
+    }
+
+    fn has_unplayed_audio(&self) -> bool {
+        self.audio.lock().is_ok_and(|slot| {
+            slot.as_ref()
+                .is_some_and(|audio| !std::ptr::eq(Arc::as_ptr(audio), self.played.as_ptr()))
+        })
     }
 }
 
@@ -983,6 +992,7 @@ impl LiveVideoFrameSource {
         *self.audio_output.lock().unwrap_or_else(|e| e.into_inner()) = Some(VideoAudioOutput {
             control,
             audio,
+            played: Weak::new(),
             play: None,
             heard: false,
             interrupted: false,
@@ -1004,6 +1014,13 @@ impl LiveVideoFrameSource {
                 }
             }
         }
+    }
+
+    fn has_unplayed_audio(&self) -> bool {
+        let output = self.audio_output.lock().unwrap_or_else(|e| e.into_inner());
+        output
+            .as_ref()
+            .is_some_and(VideoAudioOutput::has_unplayed_audio)
     }
 
     /// The sound's position, and whether the sound was interrupted before it.
@@ -1404,6 +1421,10 @@ impl VideoFrameSource for LiveVideoFrameSource {
             } else if (video_us - audio_us).abs() > AUDIO_DRIFT_US {
                 s.session.sync_audio_master_us(audio_us, now);
             }
+        }
+        if playing && s.session.is_playing() && self.has_unplayed_audio() {
+            let video_ms = s.session.clock().position_ms(now);
+            self.follow_with_audio(Some((video_ms, f64::from(s.volume))));
         }
         let had_ended = s.session.ended();
         let before_video_gen = s.video_generation;
@@ -2086,7 +2107,7 @@ mod tests {
     }
 
     #[test]
-    fn video_plays_on_while_the_sound_device_is_gone_and_the_sound_catches_up() {
+    fn the_sound_joins_a_playing_video_after_a_lost_device_and_for_newly_opened_audio() {
         let source = LiveVideoFrameSource::new(
             Arc::new(UnusedDecoderFactory),
             Arc::new(FakeSubtitleFactory {
@@ -2094,8 +2115,10 @@ mod tests {
             }),
         );
         let sound = Arc::new(FakeSound::default());
-        let audio = Arc::new(DisplayAudio::new(1_000, 4_000, None));
-        source.attach_audio_output(Arc::clone(&sound) as _, Arc::new(Mutex::new(Some(audio))));
+        let shown = Arc::new(Mutex::new(Some(Arc::new(DisplayAudio::new(
+            1_000, 4_000, None,
+        )))));
+        source.attach_audio_output(Arc::clone(&sound) as _, Arc::clone(&shown));
         let t0 = Instant::now();
         source
             .open_decoder(Box::new(FakeDecoder::new(100, false)), "unplugged.mkv", t0)
@@ -2112,6 +2135,13 @@ mod tests {
         assert_eq!(poll(2_000, None), Some(50));
         assert_eq!(poll(2_090, Some(1_050)), Some(52));
         assert_eq!(*sound.plays.lock().unwrap(), [0, 2_110]);
+
+        *shown.lock().unwrap() = None;
+        poll(2_200, None);
+        *shown.lock().unwrap() = Some(Arc::new(DisplayAudio::new(1_000, 4_000, None)));
+        poll(2_290, None);
+        poll(2_310, None);
+        assert_eq!(*sound.plays.lock().unwrap(), [0, 2_110, 2_310]);
     }
 
     #[test]

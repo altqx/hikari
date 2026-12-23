@@ -1865,7 +1865,9 @@ fn open_media(path: &Path, kind: ExplorerRowKind, window: &mut Window, cx: &mut 
     let file = path.to_string_lossy();
     match kind {
         ExplorerRowKind::Video => dispatch("VIDEO_OPEN", json!({ "file": file }), window, cx),
-        ExplorerRowKind::Audio => dispatch("audio.open", json!({ "path": file }), window, cx),
+        ExplorerRowKind::Audio => {
+            dispatch("GLOBAL_OPEN_AUDIO", json!({ "file": file }), window, cx);
+        }
         ExplorerRowKind::Keyframes => {
             dispatch("GLOBAL_OPEN_KEYFRAMES", json!({ "file": file }), window, cx);
         }
