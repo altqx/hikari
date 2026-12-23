@@ -4,7 +4,7 @@ use hikari_shell::StatusAction;
 use hikari_vcs::hosts::CheckStatus;
 use hikari_vcs::{TrustMode, UpstreamDistance};
 
-use super::commands::{FETCH, PULL, PUSH, SHOW, SHOW_PULL_REQUESTS, SWITCH_BRANCH, command_rows};
+use super::commands::{FETCH, OPEN_PULL_REQUEST, PULL, PUSH, SHOW, SWITCH_BRANCH, command_rows};
 use super::service::{Repository, SourceControl};
 use super::text::{tr, tr_args, tr_name};
 use crate::pull_requests::{checks_glyph, pull_requests, state_glyph};
@@ -76,7 +76,7 @@ fn pull_request(repo: &Repository, cx: &App) -> Option<StatusAction> {
         text: format!("#{}", request.number).into(),
         name: tr_args(cx, "source-control-pr-status", values),
         is_warning: request.checks == Some(CheckStatus::Failed),
-        command: SHOW_PULL_REQUESTS,
+        command: OPEN_PULL_REQUEST,
         ..StatusAction::default()
     })
 }

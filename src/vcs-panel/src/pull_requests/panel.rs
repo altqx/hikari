@@ -30,6 +30,7 @@ use hikari_vcs::{VcsFailure, VcsProblem};
 use super::by_kind;
 use super::rows::{Row, RowKey, Section, rows};
 use super::service::{PullRequests, PullRequestsHandle, Whereabouts};
+use super::tab::open_pull_request;
 use crate::accounts::{connect_host, sign_in_to};
 use crate::source_control::{
     Actions, GitState, SourceControl, age, buttons, card, column, direction, git_card, measured,
@@ -162,8 +163,8 @@ impl PullRequestsPanelView {
                 section, is_folded, ..
             }) => self.set_folded(section, !is_folded, cx),
             Some(Row::PullRequest(_, number)) => {
-                if let Some(request) = self.request(number, cx) {
-                    cx.open_url(&request.url);
+                if let Some(root) = self.root(cx) {
+                    open_pull_request(&root, number, self.shell, window, cx);
                 }
             }
             Some(Row::Create) => self.actions().create_pull_request(window, cx),

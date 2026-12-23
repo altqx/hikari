@@ -542,3 +542,88 @@ source-control-pr-created = Pull request #{ $number } was created.
 source-control-mr-created = Merge request !{ $number } was created.
 source-control-options-notifications = Desktop notifications
 source-control-options-notifications-help = Tells you when somebody asks for your review, and when the checks of your branch are done.
+source-control-pr-open = Open pull request
+source-control-pr-conversation = Conversation
+source-control-pr-files = Files ({ $count })
+source-control-pr-files-label = Changed files
+source-control-pr-checks = Checks ({ $count })
+source-control-pr-checks-label = Checks
+source-control-pr-wants = { $author } wants to merge { $branch } into { $base }
+source-control-pr-check-out = Check out
+source-control-pr-checked-out = Checked out
+source-control-pr-merge = Merge
+source-control-pr-merge-methods = Other ways to merge
+source-control-pr-merge-commit = Merge commit
+source-control-pr-squash = Squash and merge
+source-control-pr-rebase = Rebase and merge
+source-control-pr-merge-question = Merge #{ $number } into { $base }?
+source-control-pr-mark-ready = Mark ready for review
+source-control-pr-to-draft = Convert to draft
+source-control-pr-close = Close…
+source-control-pr-close-title = Close pull request
+source-control-pr-close-question = Close #{ $number } without merging it?
+source-control-pr-close-now = Close it
+source-control-more = More
+source-control-pr-blocked-account = Your account can’t merge here
+source-control-pr-blocked-draft = Drafts can’t be merged
+source-control-pr-blocked-conflicts = It has conflicts
+source-control-pr-blocked-behind = Its branch needs the newest changes of the base first
+source-control-pr-blocked-approvals = { $count ->
+    [one] 1 approval needed
+   *[other] { $count } approvals needed
+}
+source-control-pr-blocked-approval = Approval needed
+source-control-pr-blocked-threads = Open threads need to be resolved first
+source-control-pr-blocked-unknown = Checking whether it can be merged…
+source-control-pr-blocked-rule = A rule of this repository stops the merge
+source-control-pr-no-description = No description
+source-control-pr-did-approve = { $author } approved
+source-control-pr-did-request-changes = { $author } requested changes
+source-control-pr-did-review = { $author } reviewed
+source-control-pr-was-dismissed = { $author }’s review was dismissed
+source-control-pr-write-comment = Write a comment
+source-control-pr-write-reply = Write a reply
+source-control-pr-comment = Comment
+source-control-pr-comment-here = Comment on this line
+source-control-pr-approve = Approve
+source-control-pr-request-changes = Request changes
+source-control-pr-review-summary = Summary of your review
+source-control-pr-pending = { $count ->
+    [one] Pending review · 1 comment
+   *[other] Pending review · { $count } comments
+}
+source-control-pr-submit = Submit review
+source-control-pr-submit-as = Submit as…
+source-control-pr-leave-title = Unsent comments
+source-control-pr-leave-question = Your comments on this pull request aren’t sent yet. They will be lost.
+source-control-pr-leave-now = Discard and close
+source-control-pr-resolved = Resolved
+source-control-pr-outdated = Outdated
+source-control-pr-comment-count = { $count ->
+    [one] 1 comment
+   *[other] { $count } comments
+}
+source-control-pr-thread-count = { $count ->
+    [one] 1 thread
+   *[other] { $count } threads
+}
+source-control-pr-reply = Reply
+source-control-pr-resolve = Resolve
+source-control-pr-unresolve = Unresolve
+source-control-pr-new-comment = New comment
+source-control-pr-pending-comment = Pending comment
+source-control-pr-add-to-review = Add to review
+source-control-pr-edit-comment = Edit
+source-control-pr-remove-comment = Remove
+source-control-pr-suggested-change = Suggested change
+source-control-pr-took-seconds = { $seconds } s
+source-control-pr-took-minutes = { $minutes } min { $seconds } s
+source-control-pr-no-checks = No checks ran for this pull request.
+source-control-pr-run-failed-again = Re-run failed
+source-control-pr-skipped = Skipped
+source-control-pr-open-log = Open log
+source-control-pr-fetching = Fetching the pull request…
+source-control-pr-not-fetched = Couldn’t read the changed files
+source-control-pr-reading-files = Reading the changed files…
+source-control-pr-trust-to-fetch = Fetching the changed files waits for your trust in this folder.
+source-control-pr-try-again = Try again

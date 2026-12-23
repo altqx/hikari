@@ -6,9 +6,11 @@ use gpui_component::input::{InputEvent, InputState, TextareaState};
 use hikari_shell::controls::{CheckBox, ComboBox, ControlColours, FieldError, TextArea, rgba};
 use hikari_shell::{
     DialogButton, DialogButtonLook, DialogButtonRole, DialogSpec, LogNoticeRequest, LogSeverity,
-    post_notice,
+    command_window, post_notice,
 };
-use hikari_vcs::hosts::{CreatePullRequest, GitHostClient as _, PullRequest, parse_remote_url};
+use hikari_vcs::hosts::{
+    CreatePullRequest, CreatedPullRequest, GitHostClient as _, parse_remote_url,
+};
 use hikari_vcs::{VcsCommit, VcsFailure, VcsProblem};
 
 use super::actions::Actions;
@@ -17,7 +19,7 @@ use super::questions::{Accepted, GO, accept_on_enter, button, labelled};
 use super::service::Repository;
 use super::sync::{PUSH, push};
 use super::text::{tr, tr_args};
-use crate::pull_requests::{Hosted, by_kind, explain, pull_requests};
+use crate::pull_requests::{Hosted, by_kind, explain, open_pull_request, pull_requests};
 
 const DIALOG: &str = "createPullRequest";
 const WIDTH: f32 = 420.0;
@@ -327,7 +329,7 @@ async fn create(flow: &Flow, plan: Plan, cx: &mut AsyncWindowContext) -> Result<
             }
         }
     };
-    let _ = cx.update(|_, cx| {
+    let _ = cx.update(|window, cx| {
         if let Some(pull_requests) = pull_requests(cx) {
             pull_requests.update(cx, |it, cx| it.read(&flow.root, cx));
         }
@@ -339,6 +341,9 @@ async fn create(flow: &Flow, plan: Plan, cx: &mut AsyncWindowContext) -> Result<
         let text = tr_args(cx, id, [("number", made.number.to_string().into())]);
         let title = tr(cx, "source-control-pull-requests-title");
         post_notice(cx, LogNoticeRequest::new(LogSeverity::Info, title, text));
+        if let Some(shell) = command_window(Some(&*window), cx) {
+            open_pull_request(&flow.root, made.number, shell, window, cx);
+        }
     });
     Ok(())
 }
@@ -347,7 +352,7 @@ async fn send(
     at: &Hosted,
     request: CreatePullRequest,
     cx: &mut AsyncWindowContext,
-) -> Result<PullRequest, VcsFailure> {
+) -> Result<CreatedPullRequest, VcsFailure> {
     let accounts = cx
         .update(|_, cx| crate::accounts::accounts(cx))
         .ok()

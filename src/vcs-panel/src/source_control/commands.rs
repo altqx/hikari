@@ -56,6 +56,7 @@ const APPLY_LATEST_STASH: &str = "source_control.apply_latest_stash";
 const POP_LATEST_STASH: &str = "source_control.pop_latest_stash";
 const DISCARD_ALL: &str = "source_control.discard_all";
 const PUBLISH: &str = "source_control.publish";
+pub(super) const OPEN_PULL_REQUEST: &str = "source_control.open_pull_request";
 const CREATE_PULL_REQUEST: &str = "source_control.create_pull_request";
 const NEW_BRANCH: &str = "source_control.new_branch";
 const SHOW_IN_FOLDER: &str = "source_control.show_in_folder";
@@ -105,6 +106,13 @@ const COMMANDS: &[Command] = &[
         icon: "pull-request-new",
         needs: Needs::Allowed(|it, cx| it.can_create_pull_request(cx)),
         run: |it, window, cx| it.create_pull_request(window, cx),
+    },
+    Command {
+        id: OPEN_PULL_REQUEST,
+        name_ftl: "source-control-pr-open",
+        icon: "pull-request",
+        needs: Needs::Allowed(|it, cx| it.has_pull_request(cx)),
+        run: |it, window, cx| it.open_pull_request(window, cx),
     },
     Command {
         id: COMMIT,

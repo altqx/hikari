@@ -393,7 +393,7 @@ impl SourceControl {
         }
     }
 
-    pub(super) fn engine_for(&self, root: &Path, cx: &App) -> GitEngine {
+    pub(crate) fn engine_for(&self, root: &Path, cx: &App) -> GitEngine {
         let mut engine = self.engine.clone();
         engine.set_trust(if self.app.is_trusted(root, cx) {
             TrustMode::Trusted

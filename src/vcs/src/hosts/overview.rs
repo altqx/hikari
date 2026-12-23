@@ -43,6 +43,25 @@ pub struct PullRequestRow {
 }
 
 impl PullRequestRow {
+    /// One of which only the number is known yet.
+    pub fn unread(number: u64) -> Self {
+        Self {
+            number,
+            title: String::new(),
+            state: PullRequestState::Open,
+            author: String::new(),
+            url: String::new(),
+            created: 0,
+            updated: String::new(),
+            head_branch: String::new(),
+            head_commit: String::new(),
+            head_repository: None,
+            base_branch: String::new(),
+            checks: None,
+            review: None,
+        }
+    }
+
     pub fn is_open(&self) -> bool {
         matches!(self.state, PullRequestState::Open | PullRequestState::Draft)
     }

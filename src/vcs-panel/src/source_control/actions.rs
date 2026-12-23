@@ -6,8 +6,8 @@ use hikari_settings::WindowId;
 use hikari_shell::{DialogSpec, LogSeverity, PickRequest, QuickPickItem, pick_from, show_dialog};
 use hikari_vcs::{
     ChangedPart, CommitAction, Compared, FileChange, FileMerge, GitEngine, HssDiffRow,
-    LARGE_FILE_BYTES, LargeFile, RefName, StashEntry, StashedWork, TextHunk, VcsFailure,
-    VcsProblem, starter_gitignore,
+    LARGE_FILE_BYTES, LargeFile, RefName, RequestedBranch, StashEntry, StashedWork, TextHunk,
+    VcsFailure, VcsProblem, starter_gitignore,
 };
 
 use super::app::UnsavedDocument;
@@ -20,6 +20,7 @@ use super::rows::Section;
 use super::service::{Repository, SourceControl};
 use super::sync::{PUSH, push};
 use super::text::tr;
+use crate::pull_requests::{open_pull_request, pull_requests};
 
 const GITIGNORE: &str = ".gitignore";
 
@@ -333,6 +334,37 @@ impl<'a> Actions<'a> {
             .await
         };
         Flow::start(self.within(), SWITCH, window, cx, work);
+    }
+
+    /// Switches to the pull request's branch, after fetching it.
+    pub fn check_out_pull_request(&self, request: RequestedBranch, window: &Window, cx: &mut App) {
+        let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
+            change_files(flow, cx, move |git, root| {
+                git.check_out_pull_request(root, &request)
+            })
+            .await
+        };
+        Flow::start(self.within(), SWITCH, window, cx, work);
+    }
+
+    /// Opens the tab of the current branch's pull request.
+    pub fn open_pull_request(&self, window: &mut Window, cx: &mut App) {
+        let found = self.current(cx).and_then(|repo| {
+            let lists = pull_requests(cx)?.read(cx).lists(&repo.root)?;
+            Some((repo.root.clone(), lists.of_branch()?.number))
+        });
+        if let Some((root, number)) = found {
+            open_pull_request(&root, number, self.shell, window, cx);
+        }
+    }
+
+    pub fn has_pull_request(&self, cx: &App) -> bool {
+        let pull_requests = pull_requests(cx);
+        let lists = self.current(cx).zip(pull_requests.as_ref());
+        lists.is_some_and(|(repo, it)| {
+            let lists = it.read(cx).lists(&repo.root);
+            lists.is_some_and(|lists| lists.of_branch().is_some())
+        })
     }
 
     /// Shows a file of the side bar in the Changes tab.

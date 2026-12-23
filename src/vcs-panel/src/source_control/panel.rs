@@ -1180,7 +1180,7 @@ fn change_name(change: FileState) -> &'static str {
     }
 }
 
-fn file_icon(name: &str) -> &'static str {
+pub(crate) fn file_icon(name: &str) -> &'static str {
     match classify(name) {
         _ if Path::new(name).extension().is_some_and(|e| e == "hss") => "file-subtitles",
         FileKind::Subtitles => "file-subtitles",

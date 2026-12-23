@@ -26,14 +26,14 @@ impl From<VcsFailure> for Stop {
 
 /// An action's texts: what it is doing while it runs, and what couldn't be done when it fails.
 #[derive(Clone, Copy)]
-pub(super) struct Action {
+pub(crate) struct Action {
     pub doing: &'static str,
     pub failed: &'static str,
 }
 
 /// Which repository an action works in.
 #[derive(Clone, Copy)]
-pub(super) enum Where<'a> {
+pub(crate) enum Where<'a> {
     /// The current one of this shell window.
     Window(WindowId),
     Root(&'a Path),
@@ -49,7 +49,7 @@ impl Where<'_> {
 }
 
 /// One action in one repository: its questions, its Git jobs, and its failure.
-pub(super) struct Flow {
+pub(crate) struct Flow {
     pub source_control: Entity<SourceControl>,
     pub root: PathBuf,
     action: Cell<Action>,

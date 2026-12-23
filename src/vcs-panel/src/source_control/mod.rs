@@ -24,8 +24,11 @@ mod tests;
 mod text;
 
 pub(crate) use actions::Actions;
-pub(crate) use flow::{Stop, ask, show_failure};
-pub(crate) use panel::{age, buttons, card, column, direction, git_card, measured, one_line};
+pub(crate) use changes::{ChangesView, NEXT_CHANGE, PREVIOUS_CHANGE, Remark, Remarks, ShownFile};
+pub(crate) use flow::{Action, Flow, Stop, Where, ask, show_failure};
+pub(crate) use panel::{
+    age, buttons, card, column, direction, file_icon, git_card, measured, one_line,
+};
 pub(crate) use questions::{GO, button, danger, labelled};
 pub(crate) use sign_in::close_dialog;
 pub(crate) use text::{tr, tr_args, tr_name};
