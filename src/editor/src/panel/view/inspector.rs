@@ -69,7 +69,7 @@ impl EditorPanel {
         };
         let tip = SharedString::from(self.field_tooltip(field, cx));
         let el = field_background(field.name(), look, roles.field(), cx)
-            .h(px(self.text_field_height))
+            .h(px(self.inspector_heights.text_field))
             .px(px(FIELD_INSET))
             .type_role(TypeRole::SMALL, cx)
             .text_color(colour_to_rgba(ink))
@@ -203,7 +203,7 @@ impl EditorPanel {
             (LAYER_INSET, LAYER_INSET)
         };
         let el = field_background(field.name(), look, roles.field(), cx)
-            .h(px(self.text_field_height))
+            .h(px(self.inspector_heights.text_field))
             .pl(px(left))
             .pr(px(right))
             .type_role(TypeRole::SMALL, cx)
@@ -212,7 +212,7 @@ impl EditorPanel {
                 div()
                     .absolute()
                     .left(px(3.0))
-                    .top(px((self.text_field_height - 2.0 - 16.0) / 2.0))
+                    .top(px((self.inspector_heights.text_field - 2.0 - 16.0) / 2.0))
                     .child(icon(role, 16.0, enabled, window, cx))
             }))
             .child(input)
@@ -357,6 +357,7 @@ impl EditorPanel {
         };
         let el = field_background(field.name(), look, roles.field(), cx)
             .flex_grow(1.0)
+            .h(px(self.inspector_heights.value_box))
             .min_w(px(VALUE_BOX_MINIMUM))
             .map(|el| {
                 if self.layout_dir.is_rtl() {
@@ -365,7 +366,7 @@ impl EditorPanel {
                     el.pl(px(EDITABLE_INSET)).pr(px(COMBO_RIGHT_PADDING))
                 }
             })
-            .type_role(TypeRole::SMALL, cx)
+            .ui_font(cx)
             .text_color(colour_to_rgba(if enabled {
                 roles.text()
             } else {
@@ -769,7 +770,7 @@ impl EditorPanel {
 #[cfg(test)]
 mod tests {
     use super::{SlotSize, distribute_row};
-    use crate::fields::{InspectorLayout, InspectorSlot, InspectorStep};
+    use crate::fields::{InspectorHeights, InspectorLayout, InspectorSlot, InspectorStep};
 
     fn slot(minimum: f32, preferred: f32, grows: bool, stretch: Option<f32>) -> SlotSize {
         SlotSize {
@@ -810,8 +811,12 @@ mod tests {
     }
 
     #[test]
-    fn only_rows_with_text_fields_grow_with_the_program_font() {
-        let layout = InspectorLayout::compute_with(560.0, 30.0, InspectorSlot::smallest_width);
+    fn rows_are_as_tall_as_the_program_font_makes_their_tallest_box() {
+        let heights = InspectorHeights {
+            text_field: 30.0,
+            value_box: 26.0,
+        };
+        let layout = InspectorLayout::compute_with(560.0, heights, InspectorSlot::smallest_width);
         let top = |slot| layout.placement(slot).expect("a place").y;
         assert_eq!(layout.step, InspectorStep::Medium);
         assert_eq!(
@@ -821,7 +826,7 @@ mod tests {
                 top(InspectorSlot::Layer),
                 layout.height
             ],
-            [0.0, 36.0, 66.0, 96.0]
+            [0.0, 36.0, 68.0, 98.0]
         );
     }
 }
