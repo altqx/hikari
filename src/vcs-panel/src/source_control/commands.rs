@@ -55,6 +55,7 @@ const DISCARD_ALL: &str = "source_control.discard_all";
 const NEW_BRANCH: &str = "source_control.new_branch";
 const SHOW_IN_FOLDER: &str = "source_control.show_in_folder";
 const REFRESH: &str = "source_control.refresh";
+const SET_UP_DRIVERS: &str = "source_control.set_up_drivers";
 const OPEN_CHANGES: &str = "source_control.open_changes";
 
 const COMMANDS: &[Command] = &[
@@ -168,6 +169,13 @@ const COMMANDS: &[Command] = &[
         icon: "discard",
         needs: Needs::Idle(|repo, _| can_change(repo) && !repo.groups.changes.is_empty()),
         run: |it, window, cx| it.discard_all(window, cx),
+    },
+    Command {
+        id: SET_UP_DRIVERS,
+        name_ftl: "source-control-set-up-drivers",
+        icon: "merge",
+        needs: Needs::Idle(|_, bar| bar.can_set_up_drivers()),
+        run: |it, window, cx| it.set_up_drivers(window, cx),
     },
     Command {
         id: OPEN_CHANGES,
@@ -341,7 +349,7 @@ fn panel_rows(cx: &mut App) -> Vec<MenuItem> {
         MenuItem::submenu("source-control-stash", "source-control-stash", rows(&stash))
             .submenu_icon("stash"),
     );
-    items.extend(rows(&[DISCARD_ALL]));
+    items.extend(rows(&[DISCARD_ALL, SET_UP_DRIVERS]));
     items.push(MenuItem::Separator);
     items.extend(rows(&[REFRESH, CLONE, SHOW_IN_FOLDER]));
     items

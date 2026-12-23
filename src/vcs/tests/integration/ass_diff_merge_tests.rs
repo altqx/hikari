@@ -173,10 +173,25 @@ fn git_merge_and_diff_drivers_and_repository_setup_work_end_to_end() {
     assert!(merged.contains("Hello ours!"));
     assert!(merged.contains("Keep theirs!"));
 
-    let diff_text = run_git_diff_driver(&base_p, &ours_p).unwrap();
+    let diff = |old: &Path, new: &Path| run_git_diff_driver("ep01.ass", old, new).unwrap();
+    let diff_text = diff(&base_p, &ours_p);
+    assert!(diff_text.starts_with("--- a/ep01.ass\n+++ b/ep01.ass\n"));
     assert!(diff_text.contains("Hello ours!"));
     assert!(diff_text.contains("Keep theirs!"));
     assert!(!format_ass_diff_for_terminal(BASE_ASS.as_bytes(), BASE_ASS.as_bytes()).contains('~'));
+
+    let commented = tmp.path.join("commented.ass");
+    fs::write(&commented, format!("; checked\n{BASE_ASS}")).unwrap();
+    assert!(diff(&base_p, &commented).contains("+ ; checked\n"));
+    let hss = |file: &str, text: &str| {
+        let path = tmp.path.join(file);
+        let line = format!("@k3m5x2qa 0:01.00 0:02.00\nstyle: Default\n> {text}\n");
+        fs::write(&path, format!("HikariSub Source 1\n\n{line}")).unwrap();
+        path
+    };
+    let diff_text = diff(&hss("old.hss", "Hello"), &hss("new.hss", "Goodbye"));
+    assert!(diff_text.contains("Goodbye"), "{diff_text}");
+    assert!(diff(Path::new("/dev/null"), &ours_p).contains("+ #1"));
 
     let repo = tmp.path.join("repo");
     fs::create_dir_all(&repo).unwrap();

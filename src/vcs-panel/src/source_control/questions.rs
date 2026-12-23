@@ -104,6 +104,30 @@ pub(super) fn leave_merge(cx: &App) -> DialogSpec {
     )
 }
 
+pub(super) fn set_up_drivers(lines: &[String], cx: &App) -> DialogSpec {
+    let mut message = tr(cx, "source-control-drivers-question").to_string();
+    if !lines.is_empty() {
+        let lines = tr_args(
+            cx,
+            "source-control-drivers-lines",
+            [("lines", lines.join("\n").into())],
+        );
+        message = format!("{message}\n\n{lines}");
+    }
+    DialogSpec::new("sourceControlQuestion", "source-control-drivers-title")
+        .message(message)
+        .buttons(vec![
+            button(GO, "source-control-drivers-now", DialogButtonRole::Primary),
+            DialogButton::cancel(),
+        ])
+}
+
+pub(super) fn drivers_are_set_up(outcome: String) -> DialogSpec {
+    DialogSpec::new("sourceControlQuestion", "source-control-drivers-title")
+        .message(outcome)
+        .buttons(vec![DialogButton::ok()])
+}
+
 pub(super) fn drop_stash(message: &str, cx: &App) -> DialogSpec {
     danger(
         "source-control-drop-stash-title",

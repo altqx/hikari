@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::process::ExitCode;
@@ -8,6 +9,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::drivers::run_as_driver;
 use crate::prompts::SignInPrompt;
 
 pub(crate) const ASKPASS_ADDRESS: &str = "HIKARI_ASKPASS_ADDR";
@@ -149,18 +151,24 @@ pub fn askpass_client_exchange(
     Ok(resp.answer)
 }
 
-/// Answers Git or SSH when one of them started this process as its askpass helper, which gets
-/// the prompt as its only argument. `None` in any other process.
-pub fn run_as_askpass_helper() -> Option<ExitCode> {
+/// Does what Git or SSH started this process for: answering a prompt, or merging or comparing a
+/// file as the drivers do. `None` in any other process.
+///
+/// `before_printing` runs once a driver has something for the terminal.
+pub fn run_as_git_helper(before_printing: fn()) -> Option<ExitCode> {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    run_as_askpass_helper(&args).or_else(|| run_as_driver(&args, before_printing))
+}
+
+fn run_as_askpass_helper(args: &[OsString]) -> Option<ExitCode> {
     let addr = std::env::var(ASKPASS_ADDRESS).ok()?;
-    let mut args = std::env::args().skip(1);
-    let prompt = args.next().filter(|arg| !arg.starts_with("--"))?;
-    if args.next().is_some() {
+    let [prompt] = args else {
         return None;
-    }
+    };
+    let prompt = prompt.to_str().filter(|it| !it.starts_with("--"))?;
     let token = std::env::var(ASKPASS_TOKEN).unwrap_or_default();
     let takes_answer = std::env::var(SSH_PROMPT_KIND).as_deref() != Ok("none");
-    let answer = askpass_client_exchange(&addr, &token, &prompt, takes_answer)
+    let answer = askpass_client_exchange(&addr, &token, prompt, takes_answer)
         .ok()
         .flatten();
     Some(match answer {

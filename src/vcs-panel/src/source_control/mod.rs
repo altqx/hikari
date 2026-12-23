@@ -3,6 +3,7 @@ mod app;
 mod changes;
 mod clone;
 mod commands;
+mod drivers;
 mod flow;
 mod line_history;
 mod menus;

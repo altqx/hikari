@@ -36,7 +36,7 @@ pub use api::{
     VcsApiCaller, VcsApiDocumentHost, VcsApiError, VcsApiHost, VcsApiProjectHost, VcsApiResult,
     handle_vcs_refs, handle_vcs_show, is_valid_api_ref,
 };
-pub use askpass::{AskpassBridge, askpass_client_exchange, run_as_askpass_helper};
+pub use askpass::{AskpassBridge, askpass_client_exchange, run_as_git_helper};
 pub use ass_diff::{
     AssDiff, AssLineSnapshot, ChangeKind, LineDiffKind, LineDiffRow, LineField, PropertyDiff,
     StyleDiff, StyleFieldDiff, TextDiffKind, TextDiffSpan, apply_rows, diff_ass, diff_ass_text,

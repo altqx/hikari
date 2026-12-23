@@ -422,3 +422,33 @@ source-control-line-converted-from = Converted from { $name }
 source-control-line-not-found-before = The Line can't be matched in any earlier version
 source-control-line-more-before = There may be older changes
 source-control-line-shallow-clone = This clone has no older commits
+
+source-control-set-up-drivers = Merge subtitles with HikariSub…
+source-control-drivers-title = Merge subtitles with HikariSub
+source-control-drivers-question =
+    Git will merge and compare the .ass and .hss files of this repository by Line, also in a terminal. For that, this clone's .git/config tells Git where HikariSub is.
+
+    Git also stops converting the line endings of these files. Unchanged files it had converted are checked out again.
+source-control-drivers-lines =
+    These lines are added to .gitattributes, in a commit of their own:
+
+    { $lines }
+source-control-drivers-now = Set up
+source-control-drivers-missing = This repository merges subtitles with HikariSub. Set it up for this clone.
+source-control-define-drivers = Set up
+source-control-setting-up-drivers = Setting up…
+source-control-drivers-failed = Couldn't set up merging with HikariSub
+source-control-drivers-unavailable = Git can't start HikariSub from this kind of package
+source-control-drivers-done = Git now merges and compares subtitles here with HikariSub.
+source-control-attributes-not-committed = .gitattributes already had changes, so it isn't committed yet.
+source-control-attributes-commit-failed = .gitattributes couldn't be committed: { $reason }
+source-control-attributes-kept =
+    These lines of .gitattributes say otherwise and stay as they are:
+    { $name }
+source-control-line-ends-left =
+    These files keep their line endings for now:
+    { $name }
+source-control-line-ends-failed = Not every file could be checked out again: { $reason }
+source-control-left-has-changes = it has changes
+source-control-left-has-unsaved-edits = it has unsaved edits
+source-control-left-failed = it couldn't be replaced

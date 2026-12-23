@@ -700,7 +700,7 @@ fn ignore_large_files(
     Ok(!groups.staged.is_empty())
 }
 
-fn unsaved_documents(
+pub(super) fn unsaved_documents(
     flow: &Flow,
     cx: &mut AsyncWindowContext,
 ) -> Result<Vec<UnsavedDocument>, Stop> {

@@ -640,6 +640,15 @@ impl SourceControlPanelView {
                     }),
                 ),
             ),
+            SideBarNotice::DriversMissing => (
+                "merge",
+                tr(cx, "source-control-drivers-missing"),
+                Button::new("define-drivers", tr(cx, "source-control-define-drivers"))
+                    .disabled(is_busy)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.actions().define_drivers(window, cx);
+                    })),
+            ),
             SideBarNotice::Operation { open, conflicts } => {
                 let is_merge = open.kind == RepoOperation::Merge;
                 let id = match (is_merge, open.branch.is_some()) {

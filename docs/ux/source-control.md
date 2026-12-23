@@ -286,7 +286,7 @@ Q855:
   - `.gitattributes` lines that name the `hikarisub` drivers for `.hss` and `.ass` files (`merge=hikarisub diff=hikarisub`; [hss.md](../formats/hss.md#git)) and [keep their line endings](#line-endings);
   - this clone's `.git/config` definition of the merge driver, which runs this HikariSub without a window and merges per Line as the [Merge tab](#the-merge-tab) does. On conflicts it leaves Git's markers around the conflicting Lines only.
 
-  The same opt-in also defines a diff driver, so `git diff` in a terminal shows changes per Line. The `.gitattributes` change is committed alone, with the message "Merge subtitle files with HikariSub". If `.gitattributes` already had changes, it isn't committed, and the app says so. The opt-in waits while a merge or rebase is open.
+  The same opt-in also defines a diff driver, so `git diff` in a terminal shows changes per Line. The `.gitattributes` change is committed alone, with the message "Merge subtitle files with HikariSub". If `.gitattributes` already had changes, it isn't committed, and the app says so. The opt-in waits while a merge or rebase is open. In an AppImage, `.git/config` names the AppImage file itself. The Flatpak doesn't offer the drivers, because Git outside it can't start HikariSub.
 - **One-click setup.** A clone whose `.gitattributes` names the driver, but whose `.git/config` doesn't define it (or points at a HikariSub that no longer exists), gets the driver bar: "This repository merges subtitles with HikariSub. Set it up for this clone." with **Set up**. Setup writes only `.git/config`.
 - **The Merge tab doesn't need the driver.** It reads the index stages, so conflicts in the app work with or without it.
 

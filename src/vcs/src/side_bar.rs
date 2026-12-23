@@ -1,3 +1,4 @@
+use crate::drivers::DriverSetupStatus;
 use crate::guards::is_video_or_audio;
 use crate::snapshot::{LocalBranch, OpenOperation, RepoSnapshot};
 use crate::types::{FileStatus, FileStatusKind, RepoOperation, RepoStatus, StashEntry, TrustMode};
@@ -95,6 +96,8 @@ pub enum SideBarNotice {
         open: OpenOperation,
         conflicts: usize,
     },
+    /// `.gitattributes` names HikariSub's drivers, and this clone doesn't define them.
+    DriversMissing,
 }
 
 /// What `git status` calls the branch of a detached HEAD.
@@ -137,11 +140,19 @@ impl SideBar<'_> {
         if self.trust == TrustMode::Untrusted {
             return Some(SideBarNotice::Untrusted);
         }
-        let open = self.snapshot.operation.clone()?;
-        Some(SideBarNotice::Operation {
-            open,
-            conflicts: self.groups.conflicts.len(),
-        })
+        if let Some(open) = self.snapshot.operation.clone() {
+            let conflicts = self.groups.conflicts.len();
+            return Some(SideBarNotice::Operation { open, conflicts });
+        }
+        let drivers = &self.snapshot.drivers;
+        let is_missing = matches!(drivers, DriverSetupStatus::NeedsLocalConfig { .. });
+        is_missing.then_some(SideBarNotice::DriversMissing)
+    }
+
+    pub fn can_set_up_drivers(&self) -> bool {
+        self.can_write()
+            && self.snapshot.operation.is_none()
+            && self.snapshot.drivers != DriverSetupStatus::Configured
     }
 
     pub fn commit_button(&self, message: &str) -> CommitButton {
@@ -270,7 +281,6 @@ pub fn branch_name_problem(name: &str, branches: &[LocalBranch]) -> Option<Branc
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drivers::DriverSetupStatus;
     use crate::porcelain::parse_porcelain_v2_z;
 
     fn snapshot(entries: &[&str]) -> RepoSnapshot {

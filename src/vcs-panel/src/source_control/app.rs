@@ -47,5 +47,8 @@ pub trait SourceControlApp {
     fn choose_folder(&self, chosen: FolderChosen, cx: &mut App);
     /// The program that Git and SSH start to ask for a sign-in.
     fn askpass_helper(&self) -> Option<PathBuf>;
+    /// The program that Git starts to merge and compare subtitles, also after an update or a
+    /// restart. `None` when Git can't start HikariSub.
+    fn driver_program(&self) -> Option<PathBuf>;
     fn choose_git(&self, window: &mut Window, cx: &mut App);
 }

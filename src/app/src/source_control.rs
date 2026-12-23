@@ -8,6 +8,7 @@ use std::{env, fs};
 use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Window};
 use hikari_document::{BackgroundLoadOptions, DocumentId, LineId};
 use hikari_i18n::FluentArgs;
+use hikari_package_info::{PackageKind, detect_current_package_kind};
 use hikari_panel_grid::{RowNotes, grid_action_lines};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
@@ -163,6 +164,14 @@ impl SourceControlApp for AppAround {
         };
         // Git runs the helper with the system's libraries, and only AppRun puts HikariSub's back.
         Some(start.filter(is_app_image).unwrap_or(program))
+    }
+
+    fn driver_program(&self) -> Option<PathBuf> {
+        match detect_current_package_kind().kind {
+            PackageKind::AppImage => env::var_os("APPIMAGE").map(PathBuf::from),
+            PackageKind::Flatpak => None,
+            _ => env::current_exe().ok(),
+        }
     }
 
     fn choose_git(&self, _: &mut Window, cx: &mut App) {

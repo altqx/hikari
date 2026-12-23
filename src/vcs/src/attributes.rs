@@ -154,6 +154,12 @@ impl ChangedFiles {
 }
 
 impl GitEngine {
+    /// The lines that [`crate::install_gitattributes_and_drivers`] would add to `.gitattributes`.
+    pub fn attribute_lines_to_add(&self, repo: &Path) -> Result<Vec<String>, VcsFailure> {
+        let existing = read_lines(&repo.join(FILE))?;
+        Ok(plan_lines(&String::from_utf8_lossy(&existing), true).missing)
+    }
+
     pub(crate) fn changed_files(&self, repo: &Path) -> Result<ChangedFiles, VcsFailure> {
         let entries = self.status(repo)?.entries;
         Ok(ChangedFiles(entries.into_iter().map(|e| e.path).collect()))
@@ -278,22 +284,28 @@ pub(crate) fn write_line_end_rules(repo: &Path) -> Result<(), VcsFailure> {
     write_lines(repo, false).map(|_| ())
 }
 
+fn read_lines(path: &Path) -> Result<Vec<u8>, VcsFailure> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(bytes),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(VcsFailure::new(
+            VcsProblem::Failed,
+            format!("{FILE} couldn't be read: {e}"),
+        )),
+    }
+}
+
 fn write_lines(repo: &Path, with_drivers: bool) -> Result<AttributeLines, VcsFailure> {
     let path = repo.join(FILE);
-    let failed = |e: io::Error| {
-        VcsFailure::new(
-            VcsProblem::Failed,
-            format!("{FILE} couldn't be written: {e}"),
-        )
-    };
-    let existing = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => return Err(failed(e)),
-    };
+    let existing = read_lines(&path)?;
     let plan = plan_lines(&String::from_utf8_lossy(&existing), with_drivers);
     if !plan.missing.is_empty() {
-        append_lines(&path, &plan.missing).map_err(failed)?;
+        append_lines(&path, &plan.missing).map_err(|e| {
+            VcsFailure::new(
+                VcsProblem::Failed,
+                format!("{FILE} couldn't be written: {e}"),
+            )
+        })?;
     }
     Ok(plan)
 }

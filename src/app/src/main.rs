@@ -1343,7 +1343,7 @@ fn setup_crash_capture(
 }
 
 fn main() -> ExitCode {
-    if let Some(answered) = hikari_vcs::run_as_askpass_helper() {
+    if let Some(answered) = hikari_vcs::run_as_git_helper(print_to_callers_terminal) {
         return answered;
     }
     #[cfg(windows)]

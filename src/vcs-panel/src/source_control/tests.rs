@@ -58,6 +58,9 @@ impl SourceControlApp for TestApp {
     fn askpass_helper(&self) -> Option<PathBuf> {
         None
     }
+    fn driver_program(&self) -> Option<PathBuf> {
+        None
+    }
     fn choose_git(&self, _: &mut Window, _: &mut App) {}
 }
 
