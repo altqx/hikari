@@ -5,7 +5,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::TextField;
+use hikari_shell::controls::{ControlColours, TextField, focus_outline, tab_focused};
 use hikari_shell::qt_controls::{
     button as qt_button, danger_button, flat_button, icon as qt_icon, icon_text_button,
     primary_button, tinted_icon,
@@ -794,6 +794,15 @@ impl AgentPanelView {
                     "apply",
                     cx,
                 )
+                .when(self.newest_open_proposal() == Some(index), |apply| {
+                    apply.relative().track_focus(&self.proposal_focus).when(
+                        tab_focused(&self.proposal_focus, window, cx),
+                        |apply| {
+                            let colours = ControlColours::active(cx);
+                            apply.child(focus_outline(ThemeMetrics::RADIUS, 1.0, &colours))
+                        },
+                    )
+                })
             } else {
                 qt_button(
                     ("agentProposalApply", index),

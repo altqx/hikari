@@ -55,6 +55,8 @@ pub enum MuxError {
         name: String,
     },
     SplittingUnsupported,
+    /// An option sends the tool's messages to a file, which would replace that file.
+    MessagesRedirected,
     BadChapters {
         reason: String,
     },
@@ -79,13 +81,17 @@ pub enum MuxError {
     Cancelled,
 }
 
-impl std::fmt::Display for MuxError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
-    }
-}
+/// MKVToolNix looks for these before it reads anything else, so they count even as another
+/// option's value.
+const OPTIONS_THAT_REDIRECT_MESSAGES: [&str; 2] = ["-r", "--redirect-output"];
 
-impl std::error::Error for MuxError {}
+pub(super) fn refuse_redirected_messages(options: &[String]) -> Result<(), MuxError> {
+    let redirects = |option: &String| OPTIONS_THAT_REDIRECT_MESSAGES.contains(&option.as_str());
+    if options.iter().any(redirects) {
+        return Err(MuxError::MessagesRedirected);
+    }
+    Ok(())
+}
 
 pub(super) fn unreadable(file: &Path) -> impl Fn(io::Error) -> MuxError + '_ {
     move |e| MuxError::Unreadable {
@@ -118,14 +124,38 @@ pub enum TrackFlag {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MuxMismatch {
     CouldNotCheck(MuxError),
-    Title { expected: String, found: String },
-    TrackCount { expected: usize, found: usize },
-    Track { number: usize, what: TrackMismatch },
-    AttachmentMissing { name: String },
-    AttachmentDiffers { name: String },
-    AttachmentNotLeftOut { name: String },
-    EditionCount { expected: usize, found: usize },
-    Edition { number: usize },
+    Title {
+        expected: String,
+        found: String,
+    },
+    TrackCount {
+        expected: usize,
+        found: usize,
+    },
+    Track {
+        number: usize,
+        what: TrackMismatch,
+    },
+    AttachmentMissing {
+        name: String,
+    },
+    AttachmentDiffers {
+        name: String,
+    },
+    AttachmentNotLeftOut {
+        name: String,
+    },
+    EditionCount {
+        expected: usize,
+        found: usize,
+    },
+    Edition {
+        number: usize,
+    },
+    /// The track looks different with only the file's own fonts.
+    Fonts {
+        number: usize,
+    },
     InputHash,
 }
 
