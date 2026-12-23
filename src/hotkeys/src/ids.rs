@@ -212,7 +212,7 @@ pub fn is_plugin_command(name: &str) -> bool {
 
 /// Whether `name` is a source control command that isn't known to only show something.
 pub fn changes_repository(name: &str) -> bool {
-    const ONLY_SHOW: [&str; 8] = [
+    const ONLY_SHOW: [&str; 9] = [
         "source_control.compare_rows_with",
         "source_control.line_history",
         "source_control.next_change",
@@ -221,6 +221,7 @@ pub fn changes_repository(name: &str) -> bool {
         "source_control.refresh",
         "source_control.show",
         "source_control.show_in_folder",
+        "source_control.show_pull_requests",
     ];
     name.starts_with("source_control.") && !ONLY_SHOW.contains(&name)
 }
@@ -229,7 +230,16 @@ pub fn changes_repository(name: &str) -> bool {
 pub fn reaches_git_server(name: &str) -> bool {
     matches!(
         name.strip_prefix("source_control."),
-        Some("fetch" | "pull" | "pull_rebase" | "push" | "commit_and_push" | "clone")
+        Some(
+            "fetch"
+                | "pull"
+                | "pull_rebase"
+                | "push"
+                | "commit_and_push"
+                | "clone"
+                | "publish"
+                | "create_pull_request"
+        )
     )
 }
 

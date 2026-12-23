@@ -752,6 +752,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
     ),
     ("source_control.clone", "source-control-clone-help", ""),
     ("source_control.show", "source-control-show-help", ""),
+    (
+        "source_control.show_pull_requests",
+        "source-control-show-pull-requests-help",
+        "",
+    ),
 ];
 
 /// The status-bar help text for a menu row, keyed by command id or submenu Fluent id.

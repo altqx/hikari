@@ -154,7 +154,7 @@ fn borrowed(paths: &[String]) -> Vec<&str> {
 }
 
 /// Actions on one repository, by default the current one of the shell window `shell`.
-pub(super) struct Actions<'a> {
+pub(crate) struct Actions<'a> {
     pub(super) source_control: &'a Entity<SourceControl>,
     pub(super) shell: WindowId,
     root: Option<&'a Path>,

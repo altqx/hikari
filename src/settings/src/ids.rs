@@ -423,6 +423,7 @@ pub const AUTOSAVE_INTERVAL_SECONDS: &str = "autosave.intervalSeconds";
 pub const AUTOSAVE_SAVED_COPIES: &str = "autosave.savedCopies";
 pub const SCM_GIT_PATH: &str = "scm.gitPath";
 pub const SCM_FETCH_AUTOMATICALLY: &str = "scm.fetchAutomatically";
+pub const SCM_NOTIFICATIONS: &str = "scm.notifications";
 pub const HOSTS_INSTANCES: &str = "hosts.instances";
 
 pub const ALL_IDS: &[&str] = &[
@@ -847,5 +848,6 @@ pub const ALL_IDS: &[&str] = &[
     AUTOSAVE_SAVED_COPIES,
     SCM_GIT_PATH,
     SCM_FETCH_AUTOMATICALLY,
+    SCM_NOTIFICATIONS,
     HOSTS_INSTANCES,
 ];

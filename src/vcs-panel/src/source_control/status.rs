@@ -1,19 +1,21 @@
-use gpui::App;
+use gpui::{App, Entity};
 use hikari_settings::WindowId;
 use hikari_shell::StatusAction;
+use hikari_vcs::hosts::CheckStatus;
 use hikari_vcs::{TrustMode, UpstreamDistance};
 
-use super::commands::{FETCH, PULL, PUSH, SHOW, SWITCH_BRANCH, command_rows};
+use super::commands::{FETCH, PULL, PUSH, SHOW, SHOW_PULL_REQUESTS, SWITCH_BRANCH, command_rows};
 use super::service::{Repository, SourceControl};
 use super::text::{tr, tr_args, tr_name};
+use crate::pull_requests::{checks_glyph, pull_requests, state_glyph};
 
 /// What the status bar shows of the current repository of `shell`.
 pub fn status_actions(
-    source_control: &SourceControl,
+    source_control: &Entity<SourceControl>,
     shell: WindowId,
     cx: &App,
 ) -> Vec<StatusAction> {
-    let Some(repo) = source_control.current(shell) else {
+    let Some(repo) = source_control.read(cx).current(shell) else {
         return Vec::new();
     };
     let Some(head) = repo.head() else {
@@ -55,7 +57,28 @@ pub fn status_actions(
             ..StatusAction::default()
         });
     }
+    actions.extend(pull_request(repo, cx));
     actions
+}
+
+fn pull_request(repo: &Repository, cx: &App) -> Option<StatusAction> {
+    let pull_requests = pull_requests(cx)?;
+    let request = pull_requests.read(cx).lists(&repo.root)?.of_branch()?;
+    let checks = request.checks.and_then(|checks| checks_glyph(checks, cx));
+    let state = checks.map_or(state_glyph(request.state, cx).1, |(_, state, _)| state);
+    let values = [
+        ("number", request.number.to_string().into()),
+        ("title", request.title.as_str().into()),
+        ("state", tr(cx, state).to_string().into()),
+    ];
+    Some(StatusAction {
+        icon: Some(checks.map_or("pull-request", |(icon, ..)| icon)),
+        text: format!("#{}", request.number).into(),
+        name: tr_args(cx, "source-control-pr-status", values),
+        is_warning: request.checks == Some(CheckStatus::Failed),
+        command: SHOW_PULL_REQUESTS,
+        ..StatusAction::default()
+    })
 }
 
 fn distance(repo: &Repository) -> (u32, u32) {

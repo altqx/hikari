@@ -2028,6 +2028,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
         id: 5392,
     },
     HotkeyActionDef {
+        symbol: "source_control.publish",
+        id: 5380,
+    },
+    HotkeyActionDef {
         symbol: "source_control.pull",
         id: 5383,
     },
@@ -2038,6 +2042,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
     HotkeyActionDef {
         symbol: "source_control.show",
         id: 5376,
+    },
+    HotkeyActionDef {
+        symbol: "source_control.show_pull_requests",
+        id: 5377,
     },
     HotkeyActionDef {
         symbol: "source_control.start_repository",
@@ -2520,8 +2528,10 @@ pub const HOTKEY_SYMBOLS_BY_ID: &[(i32, &str)] = &[
     (5374, "GLOBAL_FULL_SCREEN_TYPESETTING"),
     (5375, "GLOBAL_IMPORT_TEXT"),
     (5376, "source_control.show"),
+    (5377, "source_control.show_pull_requests"),
     (5378, "source_control.clone"),
     (5379, "source_control.start_repository"),
+    (5380, "source_control.publish"),
     (5381, "source_control.commit"),
     (5382, "source_control.commit_and_push"),
     (5383, "source_control.pull"),
@@ -3034,8 +3044,10 @@ pub const HOTKEY_NAMES: &[(i32, &str)] = &[
     (5374, "Full screen typesetting"),
     (5375, "Import text…"),
     (5376, "Source control"),
+    (5377, "Pull requests"),
     (5378, "Clone repository…"),
     (5379, "Start a repository"),
+    (5380, "Publish to…"),
     (5381, "Commit"),
     (5382, "Commit and push"),
     (5383, "Pull"),
@@ -4063,8 +4075,8 @@ pub const GLOBAL_ORDER: &[i32] = &[
     5309, 5308, 5311, 5310, 5313, 5312, 5315, 5314, 5317, 5316, 5285, 5286, 5287, 5288, 5289, 5290,
     5291, 5292, 5293, 5294, 5295, 5296, 5297, 5298, 5299, 5334, 5335, 5303, 5336, 5168, 5373, 5167,
     5158, 5159, 5304, 5305, 5300, 5215, 5029, 5283, 5284, 5252, 5253, 5251, 5248, 5247, 5245, 5246,
-    5249, 5250, 5254, 5243, 5242, 5345, 5379, 5381, 5382, 5383, 5384, 5385, 5386, 5387, 5388, 5389,
-    5390, 5391, 5392,
+    5249, 5250, 5254, 5243, 5242, 5345, 5379, 5380, 5381, 5382, 5383, 5384, 5385, 5386, 5387, 5388,
+    5389, 5390, 5391, 5392,
 ];
 pub const GRID_ORDER: &[i32] = &[
     4514, 4515, 4516, 4517, 4518, 4519, 4527, 4526, 4559, 4560, 4528, 4529, 4530, 4547, 4521, 4522,
@@ -4534,8 +4546,10 @@ pub const HOTKEY_FTL_IDS: &[(i32, &str)] = &[
     (5374, "hotkeys-full-screen-typesetting"),
     (5375, "hotkeys-import-text"),
     (5376, "source-control-panel-title"),
+    (5377, "source-control-pull-requests-title"),
     (5378, "source-control-clone-repository"),
     (5379, "source-control-start-repository"),
+    (5380, "source-control-publish"),
     (5381, "source-control-commit"),
     (5382, "source-control-commit-and-push"),
     (5383, "source-control-pull"),

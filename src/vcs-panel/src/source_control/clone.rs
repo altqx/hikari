@@ -314,7 +314,7 @@ impl Render for CloneFields {
     }
 }
 
-fn signed_in_sites(accounts: &Entity<Accounts>, cx: &App) -> Vec<HostInstance> {
+pub(super) fn signed_in_sites(accounts: &Entity<Accounts>, cx: &App) -> Vec<HostInstance> {
     let sites = accounts.read(cx).sites().iter();
     let signed_in = sites.filter(|site| site.user().is_some());
     signed_in.map(|site| site.instance.clone()).collect()

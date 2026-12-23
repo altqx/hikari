@@ -1,4 +1,4 @@
-use gpui::{App, BorrowAppContext as _, Window};
+use gpui::{App, BorrowAppContext as _, Entity, Window};
 use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandRegistry, HotkeyWindow, MenuItem, PanelAction,
@@ -8,10 +8,10 @@ use hikari_vcs::{CommitBlocked, SideBar, TrustMode};
 use serde_json::Value;
 
 use super::actions::Actions;
+use super::panel::PANEL_SOURCE_CONTROL;
 use super::rows::can_change;
 use super::service::{Repository, SourceControl, SourceControlHandle};
 use super::text::tr;
-use crate::views::PANEL_SOURCE_CONTROL;
 
 type Run = fn(&Actions<'_>, &mut Window, &mut App);
 
@@ -22,6 +22,8 @@ enum Needs {
     Repository,
     /// A current document that Git shows as changed.
     ChangedDocument,
+    /// The rule asks more than the repository.
+    Allowed(fn(&Actions<'_>, &App) -> bool),
     /// A repository that nothing else changes now and for which the rule holds.
     Idle(fn(&Repository, &SideBar<'_>) -> bool),
 }
@@ -36,6 +38,7 @@ struct Command {
 }
 
 pub(super) const SHOW: &str = "source_control.show";
+pub(super) const SHOW_PULL_REQUESTS: &str = "source_control.show_pull_requests";
 pub(super) const FETCH: &str = "source_control.fetch";
 pub(super) const PULL: &str = "source_control.pull";
 pub(super) const PUSH: &str = "source_control.push";
@@ -52,6 +55,8 @@ const STASH_STAGED: &str = "source_control.stash_staged";
 const APPLY_LATEST_STASH: &str = "source_control.apply_latest_stash";
 const POP_LATEST_STASH: &str = "source_control.pop_latest_stash";
 const DISCARD_ALL: &str = "source_control.discard_all";
+const PUBLISH: &str = "source_control.publish";
+const CREATE_PULL_REQUEST: &str = "source_control.create_pull_request";
 const NEW_BRANCH: &str = "source_control.new_branch";
 const SHOW_IN_FOLDER: &str = "source_control.show_in_folder";
 const REFRESH: &str = "source_control.refresh";
@@ -86,6 +91,20 @@ const COMMANDS: &[Command] = &[
         icon: "push",
         needs: Needs::Idle(|_, bar| bar.pushed_branch().is_some()),
         run: |it, window, cx| it.push(window, cx),
+    },
+    Command {
+        id: PUBLISH,
+        name_ftl: "source-control-publish",
+        icon: "publish",
+        needs: Needs::Allowed(|it, cx| it.can_publish(cx)),
+        run: |it, window, cx| it.publish(window, cx),
+    },
+    Command {
+        id: CREATE_PULL_REQUEST,
+        name_ftl: "source-control-pr-create",
+        icon: "pull-request-new",
+        needs: Needs::Allowed(|it, cx| it.can_create_pull_request(cx)),
+        run: |it, window, cx| it.create_pull_request(window, cx),
     },
     Command {
         id: COMMIT,
@@ -229,16 +248,19 @@ fn commit_or_ask_for_message(actions: &Actions<'_>, window: &mut Window, cx: &mu
 impl Command {
     fn availability(
         self,
-        source_control: &SourceControl,
+        source_control: &Entity<SourceControl>,
         shell: WindowId,
         cx: &App,
     ) -> CommandAvailability {
+        let actions = Actions::new(source_control, shell);
+        let source_control = source_control.read(cx);
         let can_run = match (self.needs, source_control.current(shell)) {
             (Needs::Nothing, _) | (Needs::Repository, Some(_)) => true,
             (Needs::NewFolder, repo) => {
                 repo.is_none() && source_control.can_start_repository(shell, cx)
             }
             (Needs::ChangedDocument, _) => source_control.changes_of_document(shell).is_some(),
+            (Needs::Allowed(rule), Some(_)) => rule(&actions, cx),
             (_, None) => {
                 return CommandAvailability::Disabled(Some("source-control-needs-repository"));
             }
@@ -258,7 +280,7 @@ impl Command {
         }
     }
 
-    fn row(self, source_control: &SourceControl, shell: WindowId, cx: &App) -> MenuItem {
+    fn row(self, source_control: &Entity<SourceControl>, shell: WindowId, cx: &App) -> MenuItem {
         let availability = self.availability(source_control, shell, cx);
         MenuItem::literal(self.id, tr(cx, self.name_ftl))
             .icon(self.icon)
@@ -270,7 +292,7 @@ impl Command {
 /// The menu rows of the commands `ids`.
 pub(super) fn command_rows(
     ids: &[&str],
-    source_control: &SourceControl,
+    source_control: &Entity<SourceControl>,
     shell: WindowId,
     cx: &App,
 ) -> Vec<MenuItem> {
@@ -297,7 +319,7 @@ pub fn install_source_control_commands(cx: &mut App) {
                     let shell = command_window(None, cx);
                     let handle = cx.try_global::<SourceControlHandle>();
                     match shell.zip(handle) {
-                        Some((shell, handle)) => command.availability(handle.0.read(cx), shell, cx),
+                        Some((shell, handle)) => command.availability(&handle.0, shell, cx),
                         None => CommandAvailability::Disabled(None),
                     }
                 });
@@ -334,13 +356,19 @@ fn panel_rows(cx: &mut App) -> Vec<MenuItem> {
     let (Some(shell), Some(handle)) = (shell, cx.try_global::<SourceControlHandle>()) else {
         return Vec::new();
     };
-    let source_control = handle.0.read(cx);
-    if source_control.current(shell).is_none() {
+    let source_control = &handle.0;
+    if source_control.read(cx).current(shell).is_none() {
         return Vec::new();
     }
     let rows = |ids: &[&str]| command_rows(ids, source_control, shell, cx);
     let stash = [STASH, STASH_STAGED, APPLY_LATEST_STASH, POP_LATEST_STASH];
-    let mut items = rows(&[FETCH, PULL_REBASE, COMMIT_AND_PUSH]);
+    let mut items = rows(&[
+        FETCH,
+        PULL_REBASE,
+        COMMIT_AND_PUSH,
+        PUBLISH,
+        CREATE_PULL_REQUEST,
+    ]);
     items.push(MenuItem::Separator);
     items.extend(rows(&[AMEND, UNDO_COMMIT]));
     items.push(MenuItem::Separator);

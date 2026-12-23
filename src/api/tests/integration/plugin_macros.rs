@@ -522,13 +522,14 @@ fn run_macro_is_for_plugins_only() {
 
 #[test]
 fn only_a_plugin_with_vcs_write_runs_a_command_that_changes_the_repository() {
-    const VIEW_ONLY: [&str; 6] = [
+    const VIEW_ONLY: [&str; 7] = [
         "source_control.compare_rows_with",
         "source_control.line_history",
         "source_control.next_change",
         "source_control.open_changes",
         "source_control.previous_change",
         "source_control.show",
+        "source_control.show_pull_requests",
     ];
 
     let source_control: Vec<&str> = hotkey_actions()

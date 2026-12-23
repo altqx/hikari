@@ -1420,7 +1420,7 @@ fn each_site_gives_the_lists_the_checks_and_the_right_run_to_start_again() {
         let repo = parse_remote_url("https://site.example/team/show.git").unwrap();
 
         let mut overview = client.overview(&repo, Some(&branch), 2).unwrap();
-        if client.needs_completing() {
+        if client.instance().needs_completing() {
             client.complete(&repo, &mut overview, None).unwrap();
         }
         assert_eq!(numbers(&overview), lists, "{kind:?}");

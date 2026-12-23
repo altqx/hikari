@@ -60,6 +60,8 @@ pub struct Repository {
     pub message: String,
     /// Something is under way that no other change may cross, such as a commit or a switch.
     pub is_busy: bool,
+    /// Where it was just published to, which the snapshot may not show yet.
+    published_to: Option<String>,
     jobs: Vec<RunningJob>,
     session: RepoSession,
     _events: Task<()>,
@@ -79,6 +81,12 @@ impl Repository {
         })
     }
 
+    /// The current branch, unless HEAD is detached.
+    pub fn branch(&self) -> Option<&str> {
+        let head = self.snapshot.as_ref()?.status.branch.head.as_deref();
+        head.filter(|head| *head != "(detached)")
+    }
+
     /// The branch, or the short commit of a detached HEAD.
     pub fn head(&self) -> Option<String> {
         let branch = &self.snapshot.as_ref()?.status.branch;
@@ -94,6 +102,7 @@ impl Repository {
         let remotes = self.snapshot.iter().flat_map(|it| &it.remotes);
         remotes
             .flat_map(|remote| [remote.fetch_url.clone(), remote.push_url.clone()])
+            .chain(self.published_to.clone())
             .collect()
     }
 
@@ -205,6 +214,10 @@ impl SourceControl {
         let roots = self.places.get(&window).map(|place| &place.roots);
         let roots = roots.into_iter().flatten();
         roots.filter_map(|root| self.repository(root))
+    }
+
+    pub fn repositories(&self) -> &[Repository] {
+        &self.repositories
     }
 
     pub fn repository(&self, root: &Path) -> Option<&Repository> {
@@ -617,6 +630,7 @@ impl SourceControl {
             is_unwatched: false,
             message,
             is_busy: false,
+            published_to: None,
             jobs: Vec::new(),
             session,
             _events: events,
@@ -739,6 +753,12 @@ impl SourceControl {
             && let Some(job) = repo.slow_job()
         {
             repo.session.cancel(job.id);
+        }
+    }
+
+    pub(super) fn set_published(&mut self, root: &Path, address: String) {
+        if let Some(repo) = self.repository_mut(root) {
+            repo.published_to = Some(address);
         }
     }
 

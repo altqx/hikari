@@ -61,16 +61,17 @@ From top to bottom:
 
 A new panel, **Pull requests** (panel id 21, glyph `pull-request`), starts in the tools side bar after Source control. Its strip icon shows a badge with the number waiting for your review (Q846). On a GitLab Repository its rows and buttons say "merge request". The panel's name stays the same.
 
-- **Header.** The Repository picker, as in Source control, and the Account as an avatar with the user name in `muted`. If the Host instance has no Account, the panel shows **Sign in to github.com** (or the instance's name) and nothing else. A remote whose Host isn't known shows **Connect this host…** ([Connect this host](#connect-this-host)).
+- **Which repository.** Pull requests go to the remote named `upstream` when there is one, which is how a fork's clone names the original. Otherwise it is `origin`, or else the first remote.
+- **Header.** The Repository picker, as in Source control, the Account with the `account` glyph and the user name in `muted`, and **Refresh**. If the Host instance has no Account, the panel shows **Sign in to github.com** (or the instance's name) and nothing else. A remote whose Host isn't known shows **Connect this host…** ([Connect this host](#connect-this-host)).
 - **A filter field**: "Filter by title, author or #".
 - **Sections**, each folding with its count:
-  - **This branch**: the pull request whose head is the current branch, or **Create pull request…** if there is none. A branch with no upstream reads **Publish branch and create pull request…**.
-  - **Waiting for your review**.
+  - **This branch**: the open pull request whose head is the current branch in the repository it is pushed to, so a fork's branch of the same name doesn't count. A merged or closed one shows as long as the branch has nothing newer. If there is none, it offers **Create pull request…**, except on the default branch. A branch with no upstream reads **Publish branch and create pull request…**.
+  - **Waiting for your review**. On GitLab, a merge request leaves this list once you reviewed it. On Forgejo, only a request to you by name counts, not one to your team.
   - **Yours**: opened by you.
   - **All open**: the newest 50, then **Show more**.
-- **A row** is two lines, 40 high. The first line has the state glyph (open, draft, merged, closed), the title, and `#42` in `muted`. The second line, in `muted`, has the author, the branch → base, and the age. At the trailing end sit the Checks glyph (passed `success`, failed `danger`, running `accent`, none hidden) and the review state (approved, changes requested, or n of m approvals). A click opens the [Pull request tab](#the-pull-request-tab).
-- **Refreshing (Q846).** While a Project is open, the app asks the Host every 5 minutes and when the window gets focus. Desktop notifications are off by default (`scm.notifications`). Background fetch is separate and runs only with **Fetch automatically** on.
-- **Create pull request…** opens a dialog: Title (the last commit's subject), Description (the commit messages of the branch, as a list), Base (the default branch), **Draft**, and **Create** (primary). It pushes the branch first if it has no upstream. `#123` in the text links to the Host. The new pull request opens in its tab.
+- **A row** is two lines, 40 high. The first line has the state glyph (open, draft, merged, closed), the title, and `#42` in `muted`. The second line, in `muted`, has the author, the branch → base, and the age. At the trailing end sit the Checks glyph (passed `success`, failed `danger`, running `accent`, none hidden) and the review state (approved, changes requested, or n of m approvals, where the Host says how many it needs). Forgejo gives checks and reviews only one pull request at a time, so they come after the list. A click opens the [Pull request tab](#the-pull-request-tab).
+- **Refreshing (Q846).** While a Project is open, the app asks the Host every 5 minutes and when the window gets focus. Nothing is asked before the user signs in. Desktop notifications are off by default (`scm.notifications`). Background fetch is separate and runs only with **Fetch automatically** on.
+- **Create pull request…** opens a dialog: Title (the last commit's subject), Description (the commit messages of the branch, as a list), Base (the default branch), **Draft**, and **Create** (primary). It pushes the branch first if it has no upstream. When the Host refuses, the dialog comes back with the text and the Host's reason. `#123` in the text links to the Host. The new pull request opens in its tab.
 
 ## The status bar
 

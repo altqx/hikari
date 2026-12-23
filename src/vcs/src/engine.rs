@@ -492,9 +492,29 @@ impl GitEngine {
         rev: Option<&str>,
         limit: usize,
     ) -> Result<Vec<VcsCommit>, VcsFailure> {
-        let target = rev.unwrap_or("HEAD");
-        validate_ref_syntax(target)?;
-        let args = svec(&[
+        self.log_with(repo, limit, &[rev.unwrap_or("HEAD")])
+    }
+
+    /// The newest commits that `tip` has and `base` hasn't.
+    pub fn commits_since(
+        &self,
+        repo: &Path,
+        base: &str,
+        tip: &str,
+        limit: usize,
+    ) -> Result<Vec<VcsCommit>, VcsFailure> {
+        validate_ref_syntax(base)?;
+        self.log_with(repo, limit, &[tip, "--not", base])
+    }
+
+    fn log_with(
+        &self,
+        repo: &Path,
+        limit: usize,
+        revisions: &[&str],
+    ) -> Result<Vec<VcsCommit>, VcsFailure> {
+        validate_ref_syntax(revisions[0])?;
+        let mut args = svec(&[
             "log",
             "--no-show-signature",
             "--no-notes",
@@ -504,9 +524,9 @@ impl GitEngine {
             "-n",
             &limit.to_string(),
             "--format=%H%x00%an%x00%ct%x00%s",
-            target,
-            "--",
         ]);
+        args.extend(svec(revisions));
+        args.push("--".to_owned());
         let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
         check_output(&out, repo)?;
         Ok(parse_commits(&out.stdout))

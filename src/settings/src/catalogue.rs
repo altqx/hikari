@@ -407,6 +407,11 @@ pub const CATALOGUE_SECTIONS: &[CatalogueSection] = &[
         keywords_ftl: None,
     },
     CatalogueSection {
+        id: "sourceControl.pullRequests",
+        title_ftl: "source-control-pull-requests-title",
+        keywords_ftl: None,
+    },
+    CatalogueSection {
         id: "ai.aiFeatures",
         title_ftl: "options-ai-features",
         keywords_ftl: None,
@@ -1279,6 +1284,12 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         section: "sourceControl.fetching",
         label_ftl: "source-control-options-fetch",
         description_ftl: Some("source-control-options-fetch-help"),
+    },
+    CatalogueRow {
+        setting: "scm.notifications",
+        section: "sourceControl.pullRequests",
+        label_ftl: "source-control-options-notifications",
+        description_ftl: Some("source-control-options-notifications-help"),
     },
     CatalogueRow {
         setting: "ai.off",

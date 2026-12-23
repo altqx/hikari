@@ -1539,6 +1539,7 @@ const CLOSING_CHECK_COMMANDS: &[&str] = &[
     "GLOBAL_VIDEO_ZOOM",
     "VIDEO_FULL_SCREEN",
     "source_control.show",
+    "source_control.show_pull_requests",
 ];
 
 const RADIO_COMMANDS: &[&str] = &[

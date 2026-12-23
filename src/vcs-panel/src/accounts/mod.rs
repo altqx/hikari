@@ -41,7 +41,7 @@ impl Site {
 pub struct Accounts {
     hosts: Hosts,
     sites: Vec<Site>,
-    reading: Task<()>,
+    reading: Option<Task<()>>,
 }
 
 /// The app's [`Accounts`].
@@ -55,7 +55,7 @@ impl Accounts {
         let mut this = Self {
             hosts,
             sites: Vec::new(),
-            reading: Task::ready(()),
+            reading: None,
         };
         this.take_instances();
         this
@@ -108,9 +108,10 @@ impl Accounts {
             };
             instances.into_iter().map(read).collect::<Vec<Site>>()
         });
-        self.reading = cx.spawn(async move |this, cx| {
+        self.reading = Some(cx.spawn(async move |this, cx| {
             let read = reading.await;
             let _ = this.update(cx, |this, cx| {
+                this.reading = None;
                 for site in &mut this.sites {
                     let found = read.iter().find(|it| it.instance == site.instance);
                     if let Some(found) = found {
@@ -119,7 +120,15 @@ impl Accounts {
                 }
                 cx.notify();
             });
-        });
+        }));
+    }
+
+    /// Reads the accounts if some site's was never read.
+    pub fn read_new(&mut self, cx: &mut Context<Self>) {
+        let is_new = self.sites.iter().any(|site| site.account.is_none());
+        if is_new && self.reading.is_none() {
+            self.refresh(cx);
+        }
     }
 
     pub fn sign_out(&mut self, host: &str, cx: &mut Context<Self>) -> Task<Result<(), VcsFailure>> {

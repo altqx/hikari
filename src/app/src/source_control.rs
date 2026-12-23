@@ -28,7 +28,8 @@ use hikari_vcs_panel::accounts::{
 };
 use hikari_vcs_panel::source_control::{FolderChosen, Trash};
 use hikari_vcs_panel::{
-    GitState, PANEL_SOURCE_CONTROL, SourceControl, SourceControlApp, SourceControlHandle,
+    GitState, PANEL_PULL_REQUESTS, PANEL_SOURCE_CONTROL, PullRequests, PullRequestsHandle,
+    PullRequestsPanelRegistration, SourceControl, SourceControlApp, SourceControlHandle,
     SourceControlPanelRegistration, Tab, install_line_history, install_row_marks,
     install_source_control_commands, last_change_of_line, status_actions,
 };
@@ -270,15 +271,18 @@ fn follow_tabs(source_control: &Entity<SourceControl>, cx: &mut App) {
 
 fn show_status(source_control: &Entity<SourceControl>, cx: &mut App) {
     let shell = command_window(None, cx).unwrap_or(ANY_WINDOW);
-    let actions = status_actions(source_control.read(cx), shell, cx);
+    let actions = status_actions(source_control, shell, cx);
     if let Some(bar) = cx.try_global::<StatusBarHandle>().map(|it| it.0.clone()) {
         bar.update(cx, |bar, cx| bar.set_actions(actions, cx));
     }
     let current = source_control.read(cx).current(ANY_WINDOW);
     let changed = current.map_or(0, |repo| repo.groups.changed_files);
+    let pull_requests = cx.try_global::<PullRequestsHandle>();
+    let waiting = pull_requests.map_or(0, |it| it.0.read(cx).waiting(ANY_WINDOW, cx));
     if let Some(dock) = panels::dock(cx) {
         dock.update(cx, |dock, cx| {
             dock.set_badge(PANEL_SOURCE_CONTROL, changed, cx);
+            dock.set_badge(PANEL_PULL_REQUESTS, waiting, cx);
         });
     }
 }
@@ -292,6 +296,9 @@ pub(crate) fn window_got_focus(cx: &mut App) {
         return;
     };
     source_control.update(cx, |it, _| it.app_got_focus());
+    if let Some(pull_requests) = cx.try_global::<PullRequestsHandle>().cloned() {
+        pull_requests.0.update(cx, |it, cx| it.app_got_focus(cx));
+    }
     show_status(&source_control, cx);
 }
 
@@ -302,6 +309,28 @@ fn follow_auto_fetch(source_control: &Entity<SourceControl>, cx: &mut App) {
             .boolean(ids::SCM_FETCH_AUTOMATICALLY, ANY_WINDOW)
     });
     source_control.update(cx, |it, cx| it.set_fetches_by_itself(is_on, cx));
+}
+
+fn follow_notifications(pull_requests: &Entity<PullRequests>, cx: &mut App) {
+    let settings = cx.try_global::<SettingsHandle>();
+    let is_on =
+        settings.is_some_and(|it| it.0.read(cx).boolean(ids::SCM_NOTIFICATIONS, ANY_WINDOW));
+    pull_requests.update(cx, |it, _| it.set_notifies(is_on));
+}
+
+fn install_pull_requests(
+    source_control: &Entity<SourceControl>,
+    accounts: &Entity<Accounts>,
+    cx: &mut App,
+) -> Entity<PullRequests> {
+    let (it, accounts) = (source_control.clone(), accounts.clone());
+    let pull_requests = cx.new(|cx| PullRequests::new(it, accounts, cx));
+    cx.set_global(PullRequestsHandle(pull_requests.clone()));
+    let it = source_control.clone();
+    cx.observe(&pull_requests, move |_, cx| show_status(&it, cx))
+        .detach();
+    follow_notifications(&pull_requests, cx);
+    pull_requests
 }
 
 fn git_row(source_control: &Entity<SourceControl>, cx: &App) -> SettingRowExtra {
@@ -353,6 +382,7 @@ pub(crate) fn install(
     source_control.update(cx, |it, _| it.set_hosts(hosts.clone()));
     let accounts = install_accounts(hosts, cx);
     cx.set_global(SourceControlHandle(source_control.clone()));
+    let pull_requests = install_pull_requests(&source_control, &accounts, cx);
     install_source_control_commands(cx);
     install_row_marks(&source_control, cx);
     install_line_history(cx);
@@ -360,6 +390,7 @@ pub(crate) fn install(
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
             panels.register(SourceControlPanelRegistration);
+            panels.register(PullRequestsPanelRegistration);
         });
     }
     if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|it| it.0.clone()) {
@@ -403,6 +434,9 @@ pub(crate) fn install(
             }
             if changed(ids::SCM_FETCH_AUTOMATICALLY) {
                 follow_auto_fetch(&source_control, cx);
+            }
+            if changed(ids::SCM_NOTIFICATIONS) {
+                follow_notifications(&pull_requests, cx);
             }
             if changed(ids::HOSTS_INSTANCES) {
                 let saved = saved_instances(cx);

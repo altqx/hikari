@@ -187,16 +187,10 @@ impl<T: HttpTransport> RestHostClient<T> {
         Ok(all)
     }
 
-    /// The name of the user's account.
-    pub(super) fn user_name(&self) -> Result<String, VcsFailure> {
+    pub(super) fn sign_in(&self) -> Result<HostSignIn, VcsFailure> {
         let sign_in = self.sign_ins.read(&self.instance.host)?;
-        let sign_in = sign_in.ok_or_else(|| {
-            VcsFailure::new(
-                VcsProblem::SignInNeeded,
-                "Nobody is signed in to this site.",
-            )
-        })?;
-        Ok(sign_in.username)
+        let nobody = "Nobody is signed in to this site.";
+        sign_in.ok_or_else(|| VcsFailure::new(VcsProblem::SignInNeeded, nobody))
     }
 
     /// The answer's data. A site can leave out what the token may not see and answer the rest, so
@@ -269,7 +263,7 @@ fn refusal(status: u16, body: &str) -> String {
 impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
     fn open_pull_requests(&self, repo: &RemoteRepoRef) -> Result<Vec<PullRequestRow>, VcsFailure> {
         let overview = self.overview(repo, None, 1)?;
-        Ok(overview.rows(&overview.open).cloned().collect())
+        Ok(overview.open_rows().cloned().collect())
     }
 
     fn checks_of(&self, repo: &RemoteRepoRef, commit: &str) -> Result<Vec<CheckItem>, VcsFailure> {

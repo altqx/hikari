@@ -6,7 +6,9 @@ use serde_json::{Value, json};
 use crate::error::{VcsFailure, VcsProblem};
 use crate::hosts::client::RestHostClient;
 use crate::hosts::read::{text, unix_time};
-use crate::hosts::{CheckStatus, HostKind, HttpTransport, PullRequestState, RemoteRepoRef};
+use crate::hosts::{
+    CheckStatus, HostInstance, HostKind, HttpTransport, PullRequestState, RemoteRepoRef,
+};
 
 /// How many open pull requests one page has.
 pub const PAGE: usize = 50;
@@ -73,7 +75,7 @@ impl HeadBranch {
 /// The pull requests of one repository that concern the user.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Overview {
-    rows: BTreeMap<u64, PullRequestRow>,
+    pub rows: BTreeMap<u64, PullRequestRow>,
     pub branch: Option<u64>,
     pub waiting: Vec<u64>,
     pub yours: Vec<u64>,
@@ -88,8 +90,8 @@ impl Overview {
         self.rows.get(&number)
     }
 
-    pub fn rows<'a>(&'a self, numbers: &'a [u64]) -> impl Iterator<Item = &'a PullRequestRow> {
-        numbers.iter().filter_map(|number| self.row(*number))
+    pub fn open_rows(&self) -> impl Iterator<Item = &PullRequestRow> {
+        self.open.iter().filter_map(|number| self.row(*number))
     }
 
     fn take(&mut self, rows: Vec<PullRequestRow>) -> Vec<u64> {
@@ -332,6 +334,14 @@ pub(super) fn forgejo_status(status: &str) -> CheckStatus {
     }
 }
 
+impl HostInstance {
+    /// Whether [`RestHostClient::overview`] leaves the checks and reviews to
+    /// [`RestHostClient::complete`].
+    pub fn needs_completing(&self) -> bool {
+        self.kind == HostKind::Forgejo
+    }
+}
+
 impl<T: HttpTransport> RestHostClient<T> {
     /// The lists of the Pull requests side bar, with `pages` pages of the open ones. Forgejo's
     /// rows get their checks and reviews from [`Self::complete`].
@@ -411,7 +421,7 @@ impl<T: HttpTransport> RestHostClient<T> {
         branch: Option<&HeadBranch>,
         pages: usize,
     ) -> Result<Overview, VcsFailure> {
-        let user = self.user_name()?;
+        let user = self.sign_in()?.username;
         let mut query = GITLAB_LISTS.to_owned();
         let mut overview = Overview::default();
         self.read_open(&mut overview, pages, gitlab_row, |overview, after| {
@@ -454,7 +464,7 @@ impl<T: HttpTransport> RestHostClient<T> {
         pages: usize,
     ) -> Result<Overview, VcsFailure> {
         let at = self.repo_url(repo)?;
-        let user = self.user_name()?;
+        let user = self.sign_in()?.username;
         let mut overview = Overview {
             default_branch: text(
                 &self.request_json("GET", at.clone(), None)?,
@@ -491,11 +501,6 @@ impl<T: HttpTransport> RestHostClient<T> {
         overview.has_more = overview.open.len() > pages * PAGE;
         overview.open.truncate(pages * PAGE);
         Ok(overview)
-    }
-
-    /// Whether [`Self::overview`] leaves the checks and reviews to [`Self::complete`].
-    pub fn needs_completing(&self) -> bool {
-        self.instance().kind == HostKind::Forgejo
     }
 
     /// Reads the checks and reviews that Forgejo gives only one pull request at a time. It keeps

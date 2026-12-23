@@ -154,6 +154,16 @@ impl HostInstance {
             .unwrap_or(api)
     }
 
+    /// The page where the user makes a repository.
+    pub fn new_repository_page(&self) -> String {
+        let page = match self.kind {
+            HostKind::GitHub => "new",
+            HostKind::GitLab => "projects/new",
+            HostKind::Forgejo => "repo/create",
+        };
+        format!("{}/{page}", self.web_url())
+    }
+
     /// Whether Git may get this Host's token for `address`: over HTTPS, and for the same host and
     /// port only.
     pub fn is_at(&self, address: &str) -> bool {

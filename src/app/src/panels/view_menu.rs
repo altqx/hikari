@@ -12,7 +12,7 @@ use super::{
     saved_layout_rows,
 };
 
-const PANEL_SUBMENUS: [(&str, &str); 22] = [
+const PANEL_SUBMENUS: [(&str, &str); 23] = [
     ("view-panels-video", ids::VIDEO),
     ("view-panels-audio", ids::AUDIO),
     ("view-panels-grid", ids::GRID),
@@ -30,6 +30,7 @@ const PANEL_SUBMENUS: [(&str, &str); 22] = [
     ("view-panels-automation", ids::AUTOMATION),
     ("view-panels-explorer", ids::EXPLORER),
     ("view-panels-source-control", ids::SOURCE_CONTROL),
+    ("view-panels-pull-requests", ids::PULL_REQUESTS),
     ("view-panels-log", ids::LOG),
     ("view-panels-agent", ids::AGENT),
     ("view-panels-graph", ids::NODE_GRAPH),

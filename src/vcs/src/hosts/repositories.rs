@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use crate::error::{VcsFailure, VcsProblem};
 use crate::hosts::client::RestHostClient;
 use crate::hosts::read::text;
-use crate::hosts::{HostKind, HttpTransport, percent_encode, validate_path_segment};
+use crate::hosts::{HostKind, HttpTransport, SignInMethod, percent_encode, validate_path_segment};
 
 const MOST_PAGES: usize = 10;
 
@@ -100,6 +100,13 @@ impl<T: HttpTransport> RestHostClient<T> {
             group: None,
         };
         Ok(std::iter::once(user).chain(groups).collect())
+    }
+
+    /// Whether the user's sign-in may ask for new repositories. Forgejo's browser sign-in doesn't
+    /// ask for that right, because it also lets HikariSub change the account.
+    pub fn may_create_repositories(&self) -> Result<bool, VcsFailure> {
+        let is_forgejo = self.instance().kind == HostKind::Forgejo;
+        Ok(!is_forgejo || self.sign_in()?.method == SignInMethod::Token)
     }
 
     /// Creates an empty repository.

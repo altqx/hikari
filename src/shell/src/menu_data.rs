@@ -614,6 +614,11 @@ pub fn default_menu_bar() -> MenuBarModel {
                             "source-control-panel-title",
                             vec![],
                         ),
+                        MenuItem::submenu(
+                            "view-panels-pull-requests",
+                            "source-control-pull-requests-title",
+                            vec![],
+                        ),
                         MenuItem::submenu("view-panels-log", "main-window-log", vec![]),
                         MenuItem::Separator,
                         MenuItem::submenu("view-panels-agent", "agent-agent", vec![]),
@@ -635,6 +640,10 @@ pub fn default_menu_bar() -> MenuBarModel {
                 MenuItem::command("PANEL_MENU_MOVE", "main-window-move-panel"),
                 MenuItem::command("GLOBAL_SHOW_EXPLORER", "explorer-explorer"),
                 MenuItem::command("source_control.show", "source-control-panel-title"),
+                MenuItem::command(
+                    "source_control.show_pull_requests",
+                    "source-control-pull-requests-title",
+                ),
                 MenuItem::command("GLOBAL_SHOW_LOG", "main-window-log"),
                 MenuItem::Separator,
                 MenuItem::command("GLOBAL_NODE_EFFECTS", "hotkeys-node-effects"),
