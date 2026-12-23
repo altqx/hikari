@@ -23,7 +23,7 @@ use hikari_shell::{
 };
 use hikari_theme::{Colour, IconBridge, TypeRole, UiFont, UiFontStyled as _};
 use hikari_tools::qc_notes::{
-    QcNote, QcNoteLine, document_qc_notes, qc_note_lines, qc_note_time_text,
+    QcNote, QcNoteLine, QcNoteLines, document_qc_notes, qc_note_time_text,
 };
 
 /// qt-final's `QcNotesController::parseTime`: `[h:]m:s[.fff]`, or `None` when it does not match.
@@ -87,6 +87,7 @@ pub(crate) struct QcRow {
 pub(crate) struct QcModel {
     notes: Vec<QcNote>,
     lines: Vec<Option<QcNoteLine>>,
+    find_lines: QcNoteLines,
     current: Option<QcNote>,
     pub section: String,
     read_from: Option<(DocumentId, u64)>,
@@ -111,8 +112,8 @@ impl QcModel {
         if self.notes.is_empty() {
             return;
         }
-        let times: Vec<i64> = self.notes.iter().map(|note| note.ms).collect();
-        self.lines = qc_note_lines(document.lines().map(|line| &**line), &times);
+        let times = self.notes.iter().map(|note| note.ms).collect();
+        self.lines = self.find_lines.find(document, times);
     }
 
     /// qt-final's `publishMarks`: the shown notes on each line, and the current note's line.
