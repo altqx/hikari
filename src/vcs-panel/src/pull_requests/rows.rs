@@ -54,8 +54,6 @@ fn matches(row: &PullRequestRow, filter: &str) -> bool {
     has(&row.title) || has(&row.author) || number.starts_with(filter.trim_start_matches('#'))
 }
 
-/// The rows of the side bar. `can_create` says whether the current branch could get a pull
-/// request.
 pub(super) fn rows(
     overview: &Overview,
     folded: &BTreeSet<Section>,

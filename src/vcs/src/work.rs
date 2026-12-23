@@ -336,7 +336,6 @@ impl GitWork {
 }
 
 impl GitWork {
-    /// The branch that has to be current.
     fn current(&self) -> Option<&String> {
         match self {
             Self::Commit { current, .. }
@@ -450,8 +449,6 @@ pub fn names_for_ai<'a>(
     names
 }
 
-/// A file can have changes that are staged and others that aren't. Staging or unstaging it would
-/// lose the staged version, which nothing else has.
 fn require_one_version(paths: &[String], groups: &ChangeGroups) -> Result<(), VcsFailure> {
     let is_in = |list: &[ChangedFile], path: &str| list.iter().any(|it| it.path == path);
     let both = |path: &&String| is_in(&groups.staged, path) && is_in(&groups.changes, path);

@@ -58,7 +58,6 @@ enum Run {
     Folded(Range<usize>),
 }
 
-/// Folds the unchanged ones that aren't near one of `kept`, unless their first is in `opened`.
 fn fold(kept: &[bool], opened: &BTreeSet<usize>) -> Vec<Run> {
     let mut near = vec![false; kept.len()];
     let kept = kept.iter().enumerate().filter(|(_, is_kept)| **is_kept);

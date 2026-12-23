@@ -114,8 +114,7 @@ impl<T: HttpTransport> RestHostClient<T> {
         Ok(checks)
     }
 
-    /// The address of a page. Whoever reports a check chooses its address, so only web pages count.
-    fn page_url(&self, url: &str) -> Option<String> {
+    pub(super) fn page_url(&self, url: &str) -> Option<String> {
         if url.starts_with('/') && !url.starts_with("//") {
             let site = url::Url::parse(self.instance().web_url()).ok()?;
             return Some(site.join(url).ok()?.into());
@@ -215,8 +214,6 @@ impl<T: HttpTransport> RestHostClient<T> {
         Ok(checks.collect())
     }
 
-    /// The Actions runs of `commit` that the user may start again: a part of each one's address,
-    /// and its ID. An old Forgejo can't start one.
     fn forgejo_runs(&self, at: &str, commit: &str) -> Result<Vec<(String, String)>, VcsFailure> {
         let repository = self.request_json("GET", at.to_owned(), None)?;
         if repository["permissions"]["push"] != true {

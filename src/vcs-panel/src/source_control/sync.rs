@@ -28,7 +28,6 @@ pub(super) const PUSH: Action = Action {
     reaches_server: true,
 };
 
-/// Whether `doing` is what a fetch, pull or push says it does.
 pub(super) fn is_sync(doing: &str) -> bool {
     [FETCH, PULL, PUSH]
         .iter()
@@ -76,7 +75,6 @@ impl Actions<'_> {
     }
 }
 
-/// Pushes `branch`, once the user is signed in where it goes.
 pub(super) async fn push(
     flow: &Flow,
     cx: &mut AsyncWindowContext,
@@ -105,7 +103,6 @@ pub(super) async fn push(
     Ok(())
 }
 
-/// Offers the site's own sign-in before Git asks for a password, once per site.
 async fn sign_in_first(
     flow: &Flow,
     cx: &mut AsyncWindowContext,
@@ -155,8 +152,6 @@ fn name_unknown_site(flow: &Flow, cx: &mut AsyncWindowContext, address: &str) {
     });
 }
 
-/// Pushes `branch` to `target`. When the remote has other commits, it offers to pull them first,
-/// or to replace them unless it is the remote's default branch.
 async fn push_to(
     flow: &Flow,
     cx: &mut AsyncWindowContext,

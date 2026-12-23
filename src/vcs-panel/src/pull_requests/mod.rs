@@ -13,7 +13,6 @@ pub use thread_marks::install_thread_marks;
 
 use hikari_vcs::hosts::HostKind;
 
-/// `pull_request`, or `merge_request` at a site that calls it that.
 pub(crate) fn by_kind(
     kind: HostKind,
     pull_request: &'static str,

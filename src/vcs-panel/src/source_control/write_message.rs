@@ -49,7 +49,6 @@ impl ToTell {
     }
 }
 
-/// The message in an answer that may have a code fence around it.
 fn message_in(answer: &str) -> String {
     let answer = answer.trim();
     let fenced = answer

@@ -46,7 +46,6 @@ impl<'a> Version<'a> {
         self.rows.get(id).copied()
     }
 
-    /// The head of the block at `line`, counted from 1, and the text under it.
     fn block_at(&self, line: usize) -> (&'a str, String) {
         let mut lines = self.text.iter().skip(line.saturating_sub(1)).copied();
         let head = lines.next().unwrap_or_default();

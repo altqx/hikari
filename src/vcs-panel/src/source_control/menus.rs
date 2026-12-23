@@ -44,7 +44,6 @@ impl<'a> Menu<'a> {
         self.actions.insert(label, Rc::new(action));
     }
 
-    /// A row that changes the repository.
     fn change(
         &mut self,
         label: &'static str,

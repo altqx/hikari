@@ -29,7 +29,6 @@ pub(crate) struct Remarks {
     pub start: Start,
 }
 
-/// The text line that a comment on `row` goes to.
 pub(super) fn line_of(row: &Row, shown: &Loaded) -> Option<TextLine> {
     let on_new = |new: usize| text_line_after(&shown.hunks, new);
     let on_old = |old: usize| TextLine {
@@ -50,7 +49,6 @@ pub(super) fn line_of(row: &Row, shown: &Loaded) -> Option<TextLine> {
     }
 }
 
-/// Whether a remark on `line` goes under `row`.
 pub(super) fn is_about(line: TextLine, row: &Row, shown: &Loaded) -> bool {
     let place = |number: Option<u32>| number.map(|number| number as usize - 1);
     let (old, new) = (place(line.old), place(line.new));
@@ -91,7 +89,6 @@ impl Remarks {
         distance_to_change(&shown.hunks, line) <= self.reach
     }
 
-    /// Puts the remarks under their rows, and those without a row on top.
     pub(super) fn among(&self, rows: Vec<Row>, shown: &Loaded) -> Vec<Row> {
         let mut under: BTreeMap<Option<usize>, Vec<Row>> = BTreeMap::new();
         for (index, remark) in self.all.iter().enumerate() {

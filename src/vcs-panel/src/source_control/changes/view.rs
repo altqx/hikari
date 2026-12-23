@@ -223,7 +223,6 @@ impl ChangesView {
         self.loaded.as_ref()?.as_ref().ok()
     }
 
-    /// The diff by Line, when that is what shows.
     fn lines(&self) -> Option<&AssDiff> {
         self.line_changes().map(LineChanges::shown)
     }
@@ -277,7 +276,6 @@ impl ChangesView {
         }
     }
 
-    /// Whether this row belongs to the same hunk or block as the one above it.
     fn continues(&self, index: usize) -> bool {
         let mut before = self.rows[..index.min(self.rows.len())].iter().rev();
         let above = before.find(|row| !matches!(row, Row::Remark(_)));
@@ -300,7 +298,6 @@ impl ChangesView {
         self.rows[index].is_change(self.lines()) && !self.continues(index)
     }
 
-    /// Selects the next or previous change, around the ends.
     fn go_to_change(&mut self, is_next: bool, cx: &mut Context<Self>) {
         let indices = 0..self.rows.len();
         let starts: Vec<usize> = indices.filter(|&index| self.starts_change(index)).collect();
@@ -764,7 +761,6 @@ impl ChangesView {
         base.children(shown_on_hover).into_any_element()
     }
 
-    /// Where a comment on this row goes, if it can have one.
     fn comment_line(&self, index: usize) -> Option<(TextLine, &Remarks)> {
         let (remarks, shown) = (self.remarks.as_ref()?, self.shown()?);
         let line = line_of(self.rows.get(index)?, shown)?;
@@ -782,7 +778,6 @@ impl ChangesView {
         }))
     }
 
-    /// A new or deleted file is staged and discarded as a whole.
     fn has_two_sides(&self) -> bool {
         let change = self.shown().map(|shown| &shown.change);
         change.is_some_and(|change| {
@@ -790,7 +785,6 @@ impl ChangesView {
         })
     }
 
-    /// The buttons on a changed Line, or on the first row of a hunk.
     fn part_buttons(&self, index: usize, cx: &mut Context<Self>) -> Vec<ToolButton> {
         if self.continues(index) || !self.can_change(cx) {
             return Vec::new();

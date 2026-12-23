@@ -9,7 +9,7 @@ use hikari_shell::{
     show_context_menu,
 };
 use hikari_vcs::hosts::discussion::{Discussion, TextLine};
-use hikari_vcs::hosts::review::{LineComment, NewReview};
+use hikari_vcs::hosts::review::{LineComment, NewReview, Unsent};
 use hikari_vcs::hosts::{GitHostClient as _, ReviewEvent};
 
 use super::view::{PullRequestView, text_area};
@@ -51,6 +51,12 @@ fn text_of(state: &Entity<TextareaState>, cx: &App) -> String {
     state.read(cx).value().trim().to_owned()
 }
 
+fn clear_sent(field: &Entity<TextareaState>, sent: &str, window: &mut Window, cx: &mut App) {
+    if text_of(field, cx) == sent {
+        field.update(cx, |field, cx| field.set_value("", window, cx));
+    }
+}
+
 impl PullRequestView {
     pub(super) fn has_unsent_text(&self, cx: &App) -> bool {
         let drafts = self.drafts.iter().map(|draft| &draft.text);
@@ -59,24 +65,22 @@ impl PullRequestView {
         written.any(|text| !text_of(text, cx).is_empty())
     }
 
-    /// What the user can say about the pull request as a whole, besides a comment.
     pub(super) fn verdicts(&self) -> Vec<ReviewEvent> {
         let is_mine = self.request.author == self.at.user;
-        let can_request = self
-            .about
-            .as_ref()
-            .is_some_and(|about| about.can_request_changes);
-        if is_mine || !self.request.is_open() {
-            Vec::new()
-        } else if can_request {
-            vec![ReviewEvent::Approve, ReviewEvent::RequestChanges]
-        } else {
-            vec![ReviewEvent::Approve]
-        }
+        let Some(about) = self.about.as_ref().filter(|_| !is_mine) else {
+            return Vec::new();
+        };
+        let known = [
+            (ReviewEvent::Approve, !about.has_approved),
+            (ReviewEvent::RequestChanges, about.can_request_changes),
+        ];
+        let known = known.into_iter().filter(|_| self.request.is_open());
+        known
+            .filter(|(_, can)| *can)
+            .map(|(event, _)| event)
+            .collect()
     }
 
-    /// Opens a field for a comment on `line` of the shown file, or goes on in the one that is
-    /// there.
     pub(super) fn start_comment(
         &mut self,
         line: TextLine,
@@ -125,7 +129,6 @@ impl PullRequestView {
         self.drafts.iter().filter(|draft| !draft.is_open)
     }
 
-    /// Sends the pending comments and `words` as one review.
     pub(super) fn submit(
         &mut self,
         event: ReviewEvent,
@@ -149,13 +152,32 @@ impl PullRequestView {
         };
         let sent: Vec<u64> = self.pending().map(|draft| draft.id).collect();
         let (about, words) = (Discussion::clone(&about), words.clone());
+        let said = review.clone();
         self.send(
             window,
             cx,
             move |client, repo| client.submit_review(repo, &about, &review),
-            move |this, window, cx| {
-                this.drafts.retain(|draft| !sent.contains(&draft.id));
-                words.update(cx, |words, cx| words.set_value("", window, cx));
+            move |this, unsent: Option<Unsent>, window, cx| {
+                let count = said.comments.len();
+                let first = unsent.as_ref().map_or(count + 1, |unsent| unsent.first);
+                let gone: Vec<(u64, String)> = sent
+                    .into_iter()
+                    .zip(said.comments)
+                    .map(|(id, comment)| (id, comment.body))
+                    .take(first)
+                    .collect();
+                this.drafts.retain(|draft| {
+                    let text = text_of(&draft.text, cx);
+                    !gone
+                        .iter()
+                        .any(|(id, body)| *id == draft.id && *body == text)
+                });
+                if first > count {
+                    clear_sent(&words, &said.body, window, cx);
+                }
+                if let Some(unsent) = unsent {
+                    this.show_unsent(&unsent.failure, cx);
+                }
             },
         );
     }
@@ -165,14 +187,12 @@ impl PullRequestView {
         if body.is_empty() {
             return;
         }
+        let said = body.clone();
         self.send(
             window,
             cx,
             move |client, repo| client.comment(repo, number, &body),
-            |this, window, cx| {
-                let reply = this.reply.clone();
-                reply.update(cx, |reply, cx| reply.set_value("", window, cx));
-            },
+            move |this, (), window, cx| clear_sent(&this.reply, &said, window, cx),
         );
     }
 

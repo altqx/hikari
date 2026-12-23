@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use crate::api::{VcsApiError, VcsApiResult};
 use crate::error::VcsFailure;
-use crate::hosts::discussion::TextLine;
+use crate::hosts::discussion::{Discussion, TextLine};
 use crate::hosts::review::{LineComment, NewReview};
 use crate::hosts::{
     CreatePullRequest, GitHostClient, HostAccount, MergeMethod, RemoteRepoRef, ReviewEvent,
@@ -137,9 +137,7 @@ pub fn handle_hosts_operation(
                     comments: vec![comment],
                 };
                 let read = client.discussion(&repo, number).map_err(map_host_err)?;
-                client
-                    .submit_review(&repo, &read, &review)
-                    .map_err(map_host_err)?;
+                submit(client, &repo, &read, &review)?;
             } else {
                 client.comment(&repo, number, body).map_err(map_host_err)?;
             }
@@ -169,9 +167,7 @@ pub fn handle_hosts_operation(
                 comments: Vec::new(),
             };
             let read = client.discussion(&repo, number).map_err(map_host_err)?;
-            client
-                .submit_review(&repo, &read, &review)
-                .map_err(map_host_err)?;
+            submit(client, &repo, &read, &review)?;
             Ok(json!({"ok": true}))
         }
         "hosts.thread_resolve" => {
@@ -291,5 +287,18 @@ fn map_host_err(f: VcsFailure) -> VcsApiError {
         code: "unavailable",
         message: f.message,
         reason: Some("host_error"),
+    }
+}
+
+fn submit(
+    client: &dyn GitHostClient,
+    repo: &RemoteRepoRef,
+    about: &Discussion,
+    review: &NewReview,
+) -> Result<(), VcsApiError> {
+    let sent = client.submit_review(repo, about, review);
+    match sent.map_err(map_host_err)? {
+        Some(unsent) => Err(map_host_err(unsent.failure)),
+        None => Ok(()),
     }
 }

@@ -3,7 +3,10 @@ use serde_json::{Value, json};
 use crate::error::VcsFailure;
 use crate::hosts::client::{RestHostClient, encode_segment};
 use crate::hosts::discussion::{Discussion, TextLine, Thread};
-use crate::hosts::{HostKind, HttpTransport, MergeMethod, RemoteRepoRef, ReviewEvent};
+use crate::hosts::read::missing;
+use crate::hosts::{
+    HostKind, HttpTransport, MergeMethod, RemoteRepoRef, ReviewEvent, validate_path_segment,
+};
 
 /// A comment on a text line, not sent yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +23,14 @@ pub struct NewReview {
     pub event: ReviewEvent,
     pub body: String,
     pub comments: Vec<LineComment>,
+}
+
+/// The end of a review that a site took only in part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unsent {
+    pub failure: VcsFailure,
+    /// The comments before this one are at the site. The review's own text comes after them all.
+    pub first: usize,
 }
 
 const REPLY: &str = "
@@ -43,7 +54,6 @@ mutation($id: ID!) {
 
 const DRAFT_MARKS: [&str; 4] = ["Draft:", "[Draft]", "(Draft)", "WIP:"];
 
-/// `title` without the word that makes it a draft on GitLab or Forgejo.
 fn without_draft_mark(title: &str) -> &str {
     let mut title = title.trim_start();
     while let Some(rest) = DRAFT_MARKS.iter().find_map(|mark| {
@@ -62,7 +72,6 @@ impl<T: HttpTransport> RestHostClient<T> {
         self.request_json("POST", url, Some(body))
     }
 
-    /// Where the REST API has this pull request.
     fn request_url(&self, repo: &RemoteRepoRef, number: u64) -> Result<String, VcsFailure> {
         let requests = match self.instance().kind {
             HostKind::GitHub | HostKind::Forgejo => "pulls",
@@ -117,8 +126,6 @@ impl<T: HttpTransport> RestHostClient<T> {
         answer.map(|_| ())
     }
 
-    /// Resolves the thread or opens it again. Forgejo has no call for it, so its threads say
-    /// that they can't be resolved.
     pub(super) fn resolve_thread(
         &self,
         repo: &RemoteRepoRef,
@@ -127,7 +134,7 @@ impl<T: HttpTransport> RestHostClient<T> {
         is_resolved: bool,
     ) -> Result<(), VcsFailure> {
         let at = self.request_url(repo, number)?;
-        let thread = encode_segment("thread", thread)?;
+        validate_path_segment("thread", thread)?;
         if self.instance().kind == HostKind::GitHub {
             let (query, needed) = if is_resolved {
                 (RESOLVE, "resolveReviewThread")
@@ -137,18 +144,18 @@ impl<T: HttpTransport> RestHostClient<T> {
             let variables = json!({ "id": thread });
             return self.graphql(query, variables, needed).map(|_| ());
         }
+        let thread = encode_segment("thread", thread)?;
         let url = format!("{at}/discussions/{thread}");
         let body = json!({ "resolved": is_resolved });
         self.request_json("PUT", url, Some(body)).map(|_| ())
     }
 
-    /// Sends the review with all its comments at once.
     pub(super) fn send_review(
         &self,
         repo: &RemoteRepoRef,
         about: &Discussion,
         review: &NewReview,
-    ) -> Result<(), VcsFailure> {
+    ) -> Result<Option<Unsent>, VcsFailure> {
         let at = self.request_url(repo, about.request.number)?;
         let kind = self.instance().kind;
         if kind == HostKind::GitLab {
@@ -179,16 +186,21 @@ impl<T: HttpTransport> RestHostClient<T> {
             "body": review.body,
             "comments": comments.collect::<Vec<_>>(),
         });
-        self.post(format!("{at}/reviews"), body).map(|_| ())
+        self.post(format!("{at}/reviews"), body).map(|_| None)
     }
 
-    /// Collects the comments as draft notes, which nobody else sees, and publishes them together.
+    fn drop_drafts(&self, at: &str, drafts: &[u64]) {
+        for draft in drafts {
+            let _ = self.request_raw("DELETE", format!("{at}/draft_notes/{draft}"), None);
+        }
+    }
+
     fn submit_gitlab_review(
         &self,
         at: &str,
         about: &Discussion,
         review: &NewReview,
-    ) -> Result<(), VcsFailure> {
+    ) -> Result<Option<Unsent>, VcsFailure> {
         let (base, start) = &about.positions;
         let mut notes: Vec<Value> = review
             .comments
@@ -212,25 +224,31 @@ impl<T: HttpTransport> RestHostClient<T> {
         }
         let mut drafts = Vec::new();
         for note in &notes {
-            match self.post(format!("{at}/draft_notes"), note.clone()) {
-                Ok(made) => drafts.extend(made["id"].as_u64()),
+            let made = self.post(format!("{at}/draft_notes"), note.clone());
+            match made.and_then(|made| made["id"].as_u64().ok_or_else(missing)) {
+                Ok(draft) => drafts.push(draft),
                 Err(failure) => {
-                    for draft in drafts {
-                        let _ =
-                            self.request_raw("DELETE", format!("{at}/draft_notes/{draft}"), None);
-                    }
+                    self.drop_drafts(at, &drafts);
                     return Err(failure);
                 }
             }
         }
-        if !drafts.is_empty() {
-            self.request_raw("POST", format!("{at}/draft_notes/bulk_publish"), None)?;
-        }
-        if review.event == ReviewEvent::Approve {
+        let approves = review.event == ReviewEvent::Approve && !about.has_approved;
+        if approves {
             let body = json!({ "sha": about.request.head_commit });
-            self.post(format!("{at}/approve"), body)?;
+            if let Err(failure) = self.post(format!("{at}/approve"), body) {
+                self.drop_drafts(at, &drafts);
+                return Err(failure);
+            }
         }
-        Ok(())
+        for (first, draft) in drafts.iter().enumerate() {
+            let url = format!("{at}/draft_notes/{draft}/publish");
+            if let Err(failure) = self.request_raw("PUT", url, None) {
+                self.drop_drafts(at, &drafts[first..]);
+                return Ok(Some(Unsent { failure, first }));
+            }
+        }
+        Ok(None)
     }
 
     pub(super) fn merge_request(

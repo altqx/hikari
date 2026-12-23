@@ -168,7 +168,6 @@ fn split_xy(xy: &str) -> (char, char) {
     (cs.next().unwrap_or('.'), cs.next().unwrap_or('.'))
 }
 
-/// Reads `<mI>` of an entry that begins with `1` or `2`.
 fn has_submodule_in_index(line: &str) -> bool {
     const SUBMODULE: &str = "160000";
     line.split(' ').nth(4) == Some(SUBMODULE)

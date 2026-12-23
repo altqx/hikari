@@ -146,7 +146,6 @@ impl CloneFields {
         this
     }
 
-    /// Reads the user's repositories at the site, then leaves the dialog so that one is picked.
     fn list(&mut self, instance: HostInstance, window: &Window, cx: &mut Context<Self>) {
         let Some(accounts) = accounts(cx) else {
             return;
@@ -176,7 +175,6 @@ impl CloneFields {
         cx.notify();
     }
 
-    /// What a new dialog starts with after the user picked `address` at a site.
     fn start_again(&self, address: String, cx: &App) -> Start {
         Start {
             address,
@@ -342,7 +340,6 @@ pub(super) fn signed_in_sites(accounts: &Entity<Accounts>, cx: &App) -> Vec<Host
     signed_in.map(|site| site.instance.clone()).collect()
 }
 
-/// The address of the repository the user picks.
 async fn pick_repository(
     found: Vec<SiteRepository>,
     cx: &mut AsyncWindowContext,
@@ -426,7 +423,6 @@ impl Render for Cloning {
     }
 }
 
-/// Asks what to clone and where to, clones it, and opens the folder as a project.
 pub(super) fn clone_repository(
     source_control: &Entity<SourceControl>,
     window: &Window,

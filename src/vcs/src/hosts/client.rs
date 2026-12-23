@@ -6,7 +6,7 @@ use crate::error::{VcsFailure, VcsProblem};
 use crate::hosts::discussion::{Discussion, Thread};
 use crate::hosts::overview::PullRequestRow;
 use crate::hosts::read::{missing, text};
-use crate::hosts::review::NewReview;
+use crate::hosts::review::{NewReview, Unsent};
 use crate::hosts::sign_in::{HostSignIn, HostSignIns};
 use crate::hosts::{
     CheckItem, CreatePullRequest, CreatedPullRequest, GitHostClient, HostInstance, HostKind,
@@ -147,6 +147,8 @@ impl<T: HttpTransport> RestHostClient<T> {
             let problem = match resp.status {
                 401 => VcsProblem::SignInNeeded,
                 404 => VcsProblem::NoFile,
+                429 => VcsProblem::TooManyRequests,
+                403 if scrubbed.contains("rate limit") => VcsProblem::TooManyRequests,
                 _ => VcsProblem::Failed,
             };
             return Err(VcsFailure::new(problem, refusal(resp.status, &scrubbed)));
@@ -154,7 +156,6 @@ impl<T: HttpTransport> RestHostClient<T> {
         Ok(resp)
     }
 
-    /// Where the REST API has this repository.
     pub(super) fn repo_url(&self, repo: &RemoteRepoRef) -> Result<String, VcsFailure> {
         let base = self.base_url()?;
         if self.instance.kind == HostKind::GitLab {
@@ -167,7 +168,6 @@ impl<T: HttpTransport> RestHostClient<T> {
         Ok(format!("{base}/repos/{owner}/{name}"))
     }
 
-    /// The pages of a list, `most` at the most. `url` ends where the page number goes.
     pub(super) fn pages(
         &self,
         url: &str,
@@ -195,8 +195,6 @@ impl<T: HttpTransport> RestHostClient<T> {
         sign_in.ok_or_else(|| VcsFailure::new(VcsProblem::SignInNeeded, nobody))
     }
 
-    /// The answer's data. A site can leave out what the token may not see and answer the rest, so
-    /// only a missing `needed` counts as a failure.
     pub(super) fn graphql(
         &self,
         query: &str,
@@ -224,7 +222,6 @@ impl<T: HttpTransport> RestHostClient<T> {
     }
 }
 
-/// What the site says about a refused request, in its own words.
 fn refusal(status: u16, body: &str) -> String {
     let answer: Value = serde_json::from_str(body).unwrap_or_default();
     let mut said = Vec::new();
@@ -299,7 +296,7 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
         repo: &RemoteRepoRef,
         about: &Discussion,
         review: &NewReview,
-    ) -> Result<(), VcsFailure> {
+    ) -> Result<Option<Unsent>, VcsFailure> {
         self.send_review(repo, about, review)
     }
 

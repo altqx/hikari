@@ -93,8 +93,6 @@ pub fn clean_untrusted_env() -> Vec<(OsString, OsString)> {
     env
 }
 
-/// The AppImage's AppRun puts HikariSub's own libraries first in `LD_LIBRARY_PATH` and keeps the
-/// earlier value here. Git, SSH and their helpers are the system's and need that one.
 fn use_host_libraries(env: &mut Vec<(OsString, OsString)>) {
     const LIBRARIES: &str = "LD_LIBRARY_PATH";
     let Some(at) = env

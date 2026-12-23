@@ -37,7 +37,6 @@ pub(crate) fn button(
     }
 }
 
-/// A question whose way on loses something, so Enter cancels.
 pub(crate) fn danger(
     title: &'static str,
     message: impl Into<SharedString>,
@@ -200,7 +199,6 @@ pub(super) fn delete_unmerged_branch(name: &str, cx: &App) -> DialogSpec {
     )
 }
 
-/// `published_on` is the upstream that already has the last commit.
 pub(super) fn undo_commit(published_on: Option<&str>, cx: &App) -> DialogSpec {
     let mut message = tr(cx, "source-control-undo-commit-question").to_string();
     if let Some(upstream) = published_on {
@@ -232,7 +230,6 @@ pub(super) fn merge(name: &str, into: &str, cx: &App) -> DialogSpec {
         ])
 }
 
-/// `on` is the remote branch that has other commits.
 pub(super) fn rejected_push(on: &str, can_force: bool, cx: &App) -> DialogSpec {
     let mut buttons = vec![button(
         GO,
@@ -405,7 +402,6 @@ const NAME_DIALOG: &str = "sourceControlBranchName";
 
 pub(super) struct Accepted;
 
-/// Presses the dialog's way on when `body` says that Enter accepts it.
 pub(super) fn accept_on_enter<V: EventEmitter<Accepted> + 'static>(
     body: &Entity<V>,
     dialog: &'static str,
@@ -469,7 +465,6 @@ impl Render for BranchName {
     }
 }
 
-/// Asks for a new local branch name, starting from `name`.
 pub(super) fn branch_name(
     title: &'static str,
     accept: &'static str,
@@ -585,7 +580,6 @@ pub(crate) fn labelled(
         .child(TextField::new(id, field).aria_label(label))
 }
 
-/// Asks for the password or token at `address`, and for the user name unless Git has it.
 pub(super) fn sign_in(
     address: &str,
     user: Option<&str>,
@@ -607,7 +601,6 @@ pub(super) fn sign_in(
     sign_in_dialog(about, user.is_none(), label, warning, window, cx)
 }
 
-/// Asks for one secret, and names what it is for.
 pub(super) fn secret(
     about: &'static str,
     name: &str,

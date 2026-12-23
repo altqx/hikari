@@ -71,7 +71,6 @@ struct AttributeLines {
     kinds_with_new_line_ends: Vec<&'static SubtitleKind>,
 }
 
-/// Decides which lines `.gitattributes` still needs. A rule the user wrote for these files wins.
 fn plan_lines(existing: &str, with_drivers: bool) -> AttributeLines {
     let rules: Vec<(&str, String, Vec<&str>)> = existing.lines().filter_map(rule).collect();
     let mut plan = AttributeLines::default();
@@ -165,10 +164,6 @@ impl GitEngine {
         Ok(ChangedFiles(entries.into_iter().map(|e| e.path).collect()))
     }
 
-    /// Stops Git from converting subtitle files' line endings, and checks out again the unchanged
-    /// ones it had converted.
-    ///
-    /// `has_unsaved_edits` is asked right before a file is replaced.
     pub(crate) fn keep_line_ends(
         &self,
         repo: &Path,
@@ -257,7 +252,6 @@ impl GitEngine {
             .collect())
     }
 
-    /// Writes the index's version of `paths` into a folder inside the Git folder.
     fn check_out_beside(&self, repo: &Path, paths: &[String]) -> Result<PathBuf, VcsFailure> {
         let args = svec(&["rev-parse", "--git-path", REWRITTEN_FILES]);
         let out = self.run_trusted(repo, &args, b"", TimeLimit::Read)?;
@@ -310,7 +304,6 @@ fn write_lines(repo: &Path, with_drivers: bool) -> Result<AttributeLines, VcsFai
     Ok(plan)
 }
 
-/// Reads one `i/<ends> w/<ends> attr/<attributes>\t<path>` record.
 fn converted_subtitle<'a>(record: &'a str, kinds: &[&SubtitleKind]) -> Option<&'a str> {
     let (info, path) = record.split_once('\t')?;
     let (ends, attributes) = info.split_once("attr/")?;

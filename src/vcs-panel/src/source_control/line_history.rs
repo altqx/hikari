@@ -28,7 +28,6 @@ struct Asked {
     history: Task<Result<LineHistory, VcsFailure>>,
 }
 
-/// Reads the history of `line`, or of the active Line, in the active document.
 fn ask(line: Option<LineId>, most_changes: usize, cx: &App) -> Option<Asked> {
     let source_control = cx
         .try_global::<RowMarksHandle>()?

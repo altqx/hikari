@@ -141,8 +141,6 @@ impl Accounts {
         })
     }
 
-    /// Adds the site to the user's settings, in place of one with the same name, whose sign-in
-    /// isn't for this address.
     fn save(&mut self, instance: &HostInstance, cx: &mut Context<Self>) {
         let replaced = self.site(&instance.host);
         if replaced.is_some_and(|site| site.instance.api_url != instance.api_url) {
@@ -196,7 +194,6 @@ pub(crate) fn kind_name(kind: HostKind) -> &'static str {
     }
 }
 
-/// Signs out of `host` and says so when that fails.
 fn sign_out(host: &str, window: &Window, cx: &mut App) {
     let Some(accounts) = accounts(cx) else {
         return;

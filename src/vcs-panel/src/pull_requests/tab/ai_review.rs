@@ -25,7 +25,6 @@ impl PullRequestView {
         self.request.is_open() && self.source_control.read(cx).app().can_ask_ai(cx)
     }
 
-    /// Lets the AI write a review. It waits in the review bar, and only the user sends it.
     pub(super) fn review_with_ai(&mut self, window: &Window, cx: &mut Context<Self>) {
         let (Some(about), Some(changes)) = (self.about.clone(), self.files.changes()) else {
             return;

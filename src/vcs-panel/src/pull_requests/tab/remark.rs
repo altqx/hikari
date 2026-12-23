@@ -8,10 +8,10 @@ use gpui::{
 };
 use gpui_component::input::TextareaState;
 use hikari_shell::controls::{Button, ControlColours, LinkButton, TextArea, rgba};
-use hikari_shell::markdown::{OpenLink, markdown};
+use hikari_shell::markdown::{OpenLink, markdown, prepare_markdown};
 use hikari_shell::{LocaleDirectionExt as _, active_theme};
 use hikari_theme::{ThemeMetrics, UiFont};
-use hikari_vcs::hosts::discussion::{Thread, ThreadComment};
+use hikari_vcs::hosts::discussion::{Discussion, EventKind, Thread, ThreadComment};
 use hikari_vcs::hosts::words::{Said, Suggestion, said, with_links};
 use hikari_vcs::hosts::{GitHostClient as _, HostKind};
 
@@ -20,6 +20,7 @@ use super::view::{PullRequestView, text_area};
 use crate::source_control::{age, buttons, column, direction, tr, tr_args};
 
 const GAP: f32 = 8.0;
+const MOST_BYTES: usize = 64 * 1024;
 const THREAD: &str = "thread:";
 const DRAFT: &str = "draft:";
 
@@ -31,11 +32,31 @@ pub(super) fn draft_id(draft: u64) -> SharedString {
     format!("{DRAFT}{draft}").into()
 }
 
+fn first_words(text: &str) -> &str {
+    &text[..text.floor_char_boundary(MOST_BYTES)]
+}
+
+pub(super) fn prepare_words(about: &Discussion, numbers_url: &str) {
+    let prepare = |text: &str| prepare_markdown(&with_links(first_words(text), numbers_url));
+    prepare(&about.body);
+    for event in &about.events {
+        if let EventKind::Comment(body) | EventKind::Review { body, .. } = &event.kind {
+            prepare(body);
+        }
+    }
+    for comment in about.threads.iter().flat_map(|thread| &thread.comments) {
+        for part in said(&comment.body) {
+            if let Said::Text(text) = part {
+                prepare(&text);
+            }
+        }
+    }
+}
+
 fn open_link() -> OpenLink {
     Arc::new(|url: &str, cx: &mut App| cx.open_url(url))
 }
 
-/// The author's name and how long ago, over what they said.
 pub(super) fn byline(author: &str, at: i64, cx: &App) -> Div {
     let c = ControlColours::active(cx);
     div()
@@ -64,8 +85,7 @@ pub(super) fn framed(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
 }
 
 impl PullRequestView {
-    /// Where `#123` leads at the site.
-    fn numbers_url(&self) -> String {
+    pub(super) fn numbers_url(&self) -> String {
         let repo = &self.at.repo;
         let issues = match self.at.instance.kind {
             HostKind::GitHub | HostKind::Forgejo => "issues",
@@ -74,10 +94,18 @@ impl PullRequestView {
         format!("https://{}/{}/{issues}", repo.host, repo.full_path)
     }
 
-    /// Markdown that somebody wrote at the site. `prefix` tells its links from others.
     pub(super) fn words(&self, prefix: &str, text: &str, cx: &App) -> Div {
-        let text = with_links(text, &self.numbers_url());
-        markdown(prefix.to_owned(), &text, open_link(), cx)
+        let shown = first_words(text);
+        let linked = with_links(shown, &self.numbers_url());
+        let words = markdown(prefix.to_owned(), &linked, open_link(), cx);
+        if shown.len() == text.len() || self.request.url.is_empty() {
+            return words;
+        }
+        let url = self.request.url.clone();
+        let id = SharedString::from(format!("{prefix}-rest"));
+        let rest = LinkButton::new(id, tr(cx, "source-control-pr-read-the-rest"))
+            .on_click(move |_, _, cx| cx.open_url(&url));
+        words.child(rest)
     }
 
     pub(super) fn draw_remark(&mut self, id: &SharedString, cx: &mut Context<Self>) -> AnyElement {
@@ -190,7 +218,7 @@ impl PullRequestView {
                         window,
                         cx,
                         move |client, repo| client.set_resolved(repo, number, &thread, is_resolved),
-                        |_, _, _| {},
+                        |_, (), _, _| {},
                     );
                 }))
         });
@@ -230,12 +258,16 @@ impl PullRequestView {
         };
         let body = text.read(cx).value().trim().to_owned();
         let (number, id) = (self.request.number, thread.id.clone());
+        let said = body.clone();
         self.send(
             window,
             cx,
             move |client, repo| client.reply(repo, number, &thread, &body),
-            move |this, _, _| {
-                this.replies.remove(&id);
+            move |this, (), _, cx| {
+                let field = this.replies.get(&id);
+                if field.is_some_and(|field| field.read(cx).value().trim() == said) {
+                    this.replies.remove(&id);
+                }
             },
         );
     }

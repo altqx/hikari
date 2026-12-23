@@ -136,7 +136,6 @@ fn hss_conflict(conflict: &HssConflict) -> MergeConflict {
     }
 }
 
-/// Whether every row of `text` is one that an `[Events]` section can hold.
 fn is_events(text: &str) -> bool {
     const COMMAS_BEFORE_TEXT: usize = 9;
     let is_event = |row: &str| {
@@ -306,7 +305,6 @@ impl GitEngine {
         written
     }
 
-    /// The versions of a file in conflict, as `git update-index --index-info` takes them.
     fn conflict_entries(&self, repo: &Path, path: &str) -> Result<String, VcsFailure> {
         let args = svec(&["--literal-pathspecs", "ls-files", "-u", "-z", "--", path]);
         let out = self.run_untrusted(repo, &args, self.list_bytes(), b"")?;

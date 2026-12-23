@@ -34,7 +34,6 @@ fn method_name(method: MergeMethod) -> &'static str {
     }
 }
 
-/// Why the pull request can't merge, unless its state already says so.
 fn blocked_text(blocked: &Blocked, cx: &App) -> Option<SharedString> {
     let id = match blocked {
         Blocked::Finished => return None,
@@ -233,7 +232,6 @@ impl PullRequestView {
         )
     }
 
-    /// Asks, then merges what the tab shows.
     fn merge(&mut self, method: MergeMethod, window: &mut Window, cx: &mut Context<Self>) {
         let Some(about) = self.about.clone() else {
             return;
@@ -252,7 +250,7 @@ impl PullRequestView {
                     window,
                     cx,
                     move |client, repo| client.merge(repo, &about, method),
-                    |_, _, _| {},
+                    |_, (), _, _| {},
                 );
             });
         })
@@ -283,7 +281,7 @@ impl PullRequestView {
         let menu = ContextMenuSpec::new(event.position(), rows);
         let menu = menu.on_activate(move |id, _, window, cx| {
             match id {
-                OPEN_AT_SITE => cx.open_url(&url),
+                OPEN_AT_SITE if !url.is_empty() => cx.open_url(&url),
                 COPY_LINK => cx.write_to_clipboard(ClipboardItem::new_string(url.clone())),
                 MARK_READY | TO_DRAFT => {
                     let is_draft = id == TO_DRAFT;
@@ -311,7 +309,7 @@ impl PullRequestView {
             window,
             cx,
             move |client, repo| client.set_draft(repo, &about, is_draft),
-            |_, _, _| {},
+            |_, (), _, _| {},
         );
     }
 
@@ -335,7 +333,7 @@ impl PullRequestView {
                     window,
                     cx,
                     move |client, repo| client.close(repo, number),
-                    |_, _, _| {},
+                    |_, (), _, _| {},
                 );
             });
         })

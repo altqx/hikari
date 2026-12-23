@@ -1363,6 +1363,7 @@ fn site_with_a_discussion(
     sent: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
 ) -> FakeHttpServer {
     let made_at = "2026-03-01T00:00:00Z";
+    let made = AtomicUsize::new(0);
     let list = |nodes: serde_json::Value| json!({"pageInfo": {}, "nodes": nodes});
     let github_thread = |line: serde_json::Value, side: &str| {
         json!({"id": "T", "isResolved": false, "isOutdated": line.is_null(), "path": "01.ass",
@@ -1416,7 +1417,13 @@ fn site_with_a_discussion(
                     "mergeable": true, "head": {"sha": "head"}, "base": {"sha": "base"}})
             }
             (HostKind::Forgejo, "GET", "comments") if path.contains("/reviews/") => {
-                json!([place(1, 0, 3), place(2, 9, 0), place(3, 0, 3)])
+                let mut moved = place(2, 9, 0);
+                moved["diff_hunk"] = json!("@@ -8,1 +8,2 @@\n one\n+two");
+                json!([place(1, 0, 3), moved, place(3, 0, 3)])
+            }
+            (HostKind::Forgejo, "GET", "01.ass") => {
+                assert!(path.ends_with("/hikari/raw/01.ass"));
+                return (200, "another\n".repeat(9));
             }
             (HostKind::Forgejo, "GET", "comments") => {
                 json!([{"body": "Hi", "created_at": made_at}])
@@ -1432,7 +1439,8 @@ fn site_with_a_discussion(
                 let end = path.split("hikari/").last().unwrap();
                 let end = end.rsplit("merge_requests/7/").next().unwrap();
                 sent.lock().unwrap().push((format!("{method} {end}"), body));
-                json!({"id": 1})
+                let made = made.fetch_add(1, Ordering::Relaxed) + 1;
+                json!({ "id": made })
             }
         };
         (200, answer.to_string())
@@ -1470,8 +1478,10 @@ fn a_review_reaches_each_site_in_one_piece_and_a_merge_names_the_commit_that_was
                 ("POST draft_notes", gitlab_note(json!(4), json!(5))),
                 ("POST draft_notes", gitlab_note(json!(6), json!(null))),
                 ("POST draft_notes", json!({"note": "Nice"})),
-                ("POST draft_notes/bulk_publish", json!(null)),
                 ("POST approve", json!({"sha": "head"})),
+                ("PUT draft_notes/1/publish", json!(null)),
+                ("PUT draft_notes/2/publish", json!(null)),
+                ("PUT draft_notes/3/publish", json!(null)),
                 ("PUT merge", json!({"squash": true, "sha": "head"})),
             ],
         ),
@@ -1525,6 +1535,8 @@ fn a_review_reaches_each_site_in_one_piece_and_a_merge_names_the_commit_that_was
         );
         if kind == HostKind::Forgejo {
             assert_eq!(about.threads[0].comments.len(), 2);
+            let outdated = about.threads.iter().map(|thread| thread.is_outdated);
+            assert_eq!(outdated.collect::<Vec<_>>(), [false, true]);
         } else {
             assert_eq!(about.blocked, Some(Blocked::ChangesRequested), "{kind:?}");
             assert_eq!(about.threads[0].commit, None, "{kind:?}");
@@ -1545,12 +1557,69 @@ fn a_review_reaches_each_site_in_one_piece_and_a_merge_names_the_commit_that_was
                 comment(line(Some(6), None)),
             ],
         };
-        client.submit_review(&repo, &about, &review).unwrap();
+        assert_eq!(client.submit_review(&repo, &about, &review), Ok(None));
         client.merge(&repo, &about, MergeMethod::Squash).unwrap();
         let requests: Vec<_> = requests
             .into_iter()
             .map(|(request, body)| (request.to_owned(), body))
             .collect();
         assert_eq!(*sent.lock().unwrap(), requests, "{kind:?}");
+    }
+}
+
+#[test]
+fn a_gitlab_review_that_fails_midway_leaves_no_drafts_and_says_what_went_out() {
+    for (refused, unsent, dropped) in [
+        ("POST approve", None, vec!["1", "2"]),
+        ("PUT draft_notes/2/publish", Some(1), vec!["2"]),
+    ] {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let site_with_discussion = {
+            let sent = Arc::clone(&sent);
+            let made = AtomicUsize::new(0);
+            FakeHttpServer::start(move |method, path, _, _| {
+                let end = path.rsplit("merge_requests/7/").next().unwrap();
+                let request = format!("{method} {end}");
+                if path == "/graphql" {
+                    let about = json!({"iid": "7", "state": "opened", "diffHeadSha": "head"});
+                    let answer = json!({"data": {"project": {"mergeRequest": about}}});
+                    return (200, answer.to_string());
+                }
+                if request == refused {
+                    return (409, "{}".to_owned());
+                }
+                if let Some(draft) = request.strip_prefix("DELETE draft_notes/") {
+                    sent.lock().unwrap().push(draft.to_owned());
+                }
+                let made = made.fetch_add(1, Ordering::Relaxed) + 1;
+                (200, json!({ "id": made }).to_string())
+            })
+        };
+        let site = site(&site_with_discussion, HostKind::GitLab);
+        let sign_ins = signed_in(
+            &Arc::new(FakeCredentialStore::new()),
+            &[(site.host.as_str(), "tok")],
+        );
+        let repo = parse_remote_url(&format!("https://{}/altqx/hikari", site.host)).unwrap();
+        let client = RestHostClient::new(site, LoopbackTransport, sign_ins);
+        let about = client.discussion(&repo, 7).unwrap();
+        let line = TextLine {
+            old: None,
+            new: Some(5),
+        };
+        let review = NewReview {
+            event: ReviewEvent::Approve,
+            body: "Nice".to_owned(),
+            comments: vec![LineComment {
+                path: "01.ass".to_owned(),
+                old_path: None,
+                line,
+                body: "Slower".to_owned(),
+            }],
+        };
+        let answer = client.submit_review(&repo, &about, &review);
+        let first = answer.ok().map(|left| left.unwrap().first);
+        assert_eq!(first, unsent, "{refused}");
+        assert_eq!(*sent.lock().unwrap(), dropped, "{refused}");
     }
 }

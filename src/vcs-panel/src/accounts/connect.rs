@@ -116,7 +116,6 @@ impl ConnectBody {
         }
     }
 
-    /// The dialog's own buttons look at `found` too.
     fn show(&mut self, found: Found, cx: &mut Context<Self>) {
         self.found = found;
         cx.notify();
@@ -172,7 +171,6 @@ impl ConnectBody {
         site.is_some_and(|site| site.is_built_in())
     }
 
-    /// The site to add, once it is known what it is.
     fn instance(&self, cx: &App) -> Option<HostInstance> {
         match &self.found {
             Found::Site(instance, _) => Some(instance.clone()),

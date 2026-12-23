@@ -6,7 +6,6 @@ pub(super) fn text(value: &Value, name: &str) -> String {
     value[name].as_str().unwrap_or_default().to_owned()
 }
 
-/// The site answered, but without what was asked for.
 pub(super) fn missing() -> VcsFailure {
     let message = "The site doesn't show this to your account.";
     VcsFailure::new(VcsProblem::NoFile, message)
@@ -21,7 +20,6 @@ fn days_since_1970(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
-/// Reads a time such as `2026-12-22T13:34:11+01:00` as seconds since 1970.
 pub(super) fn unix_time(value: &Value) -> Option<i64> {
     let text = value.as_str()?;
     let number = |from: usize, to: usize| text.get(from..to)?.parse::<i64>().ok();

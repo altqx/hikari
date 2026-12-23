@@ -42,7 +42,6 @@ struct Draft {
 }
 
 impl Draft {
-    /// Starts from the branch's commits, the newest first.
     fn of(commits: &[VcsCommit], base: String) -> Self {
         let summaries = commits.iter().rev().map(|it| format!("- {}", it.summary));
         let body = summaries.collect::<Vec<_>>().join("\n");
@@ -65,6 +64,7 @@ struct DraftFields {
     bases: Vec<String>,
     base: usize,
     is_draft: bool,
+    way: SharedString,
     problem: Option<SharedString>,
 }
 
@@ -73,7 +73,7 @@ impl EventEmitter<Accepted> for DraftFields {}
 impl DraftFields {
     fn new(
         draft: &Draft,
-        bases: Vec<String>,
+        (bases, way): (Vec<String>, SharedString),
         problem: Option<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -106,6 +106,7 @@ impl DraftFields {
             base: base.unwrap_or(0),
             bases,
             is_draft: draft.is_draft,
+            way,
             problem,
         }
     }
@@ -163,6 +164,7 @@ impl Render for DraftFields {
             )
             .child(group().child(small(base_label)).child(base))
             .child(draft)
+            .child(small(self.way.clone()))
             .children(problem.map(|text| FieldError::new("pull-request-problem", text)))
     }
 }
@@ -275,15 +277,16 @@ async fn create(flow: &Flow, plan: Plan, cx: &mut AsyncWindowContext) -> Result<
         return Ok(());
     };
     let base = format!("refs/remotes/{}/{}", plan.at.remote, plan.base);
-    let tip = if target.sets_upstream {
-        format!("refs/heads/{}", plan.branch)
-    } else {
-        format!("refs/remotes/{}/{}", target.remote, target.branch)
-    };
-    let commits = flow
+    let here = format!("refs/heads/{}", plan.branch);
+    let there = format!("refs/remotes/{}/{}", target.remote, target.branch);
+    let is_new = target.sets_upstream;
+    let (commits, mut is_pushed) = flow
         .job(cx, move |git, root| {
+            let is_pushed = !is_new && git.commits_since(root, &there, &here, 1)?.is_empty();
+            let tip = if is_pushed { there } else { here };
             let since = git.commits_since(root, &base, &tip, MOST_COMMITS);
-            since.or_else(|_| git.log(root, Some(&tip), 1))
+            let commits = since.or_else(|_| git.log(root, Some(&tip), 1))?;
+            Ok((commits, is_pushed))
         })
         .await?;
     let head_repository = flow.source_control.read_with(cx, |it, _| {
@@ -295,12 +298,25 @@ async fn create(flow: &Flow, plan: Plan, cx: &mut AsyncWindowContext) -> Result<
 
     let mut draft = Draft::of(&commits, plan.base.clone());
     let mut problem = None;
-    let mut is_pushed = !target.sets_upstream;
     let made = loop {
         let mut shown = None;
         ask(cx, |window, cx| {
-            let bases = plan.bases.clone();
-            let fields = cx.new(|cx| DraftFields::new(&draft, bases, problem.take(), window, cx));
+            let to = &plan.at.repo.full_path;
+            let names = [
+                ("branch", plan.branch.as_str().into()),
+                (
+                    "from",
+                    head_repository.as_ref().unwrap_or(to).as_str().into(),
+                ),
+                ("to", to.as_str().into()),
+            ];
+            let way = if is_pushed {
+                "source-control-pr-asks"
+            } else {
+                "source-control-pr-pushes-and-asks"
+            };
+            let chosen = (plan.bases.clone(), tr_args(cx, way, names));
+            let fields = cx.new(|cx| DraftFields::new(&draft, chosen, problem.take(), window, cx));
             let spec = dialog(&plan.at, &fields, window, cx);
             shown = Some(fields);
             spec

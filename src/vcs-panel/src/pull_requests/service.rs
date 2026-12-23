@@ -7,13 +7,15 @@ use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, SystemNo
 use hikari_settings::WindowId;
 use hikari_vcs::hosts::overview::{HeadBranch, Overview, PullRequestRow};
 use hikari_vcs::hosts::{CheckStatus, HostInstance, RemoteRepoRef, parse_remote_url};
-use hikari_vcs::{RemoteInfo, RepoSnapshot, VcsFailure};
+use hikari_vcs::{RemoteInfo, RepoSnapshot, VcsFailure, VcsProblem};
 
 use crate::accounts::Accounts;
 use crate::source_control::{Repository, SourceControl, tr};
 
 const BETWEEN_READS: Duration = Duration::from_secs(5 * 60);
 const LEAST_BETWEEN_READS: Duration = Duration::from_secs(60);
+/// How long a site that was asked too much is left alone.
+const PAUSE: Duration = Duration::from_secs(15 * 60);
 
 /// The repository at a site that pull requests go to, and the user's account there.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,7 +42,6 @@ pub enum Whereabouts {
     At(Box<Hosted>),
 }
 
-/// The remote that pull requests go to: `upstream` beside a fork, else `origin`, else the first.
 fn main_remote(snapshot: &RepoSnapshot) -> Option<&RemoteInfo> {
     let named = |name: &str| snapshot.remotes.iter().find(|remote| remote.name == name);
     named("upstream")
@@ -101,6 +102,9 @@ pub struct Lists {
     pub overview: Option<Rc<Overview>>,
     /// Why the last read failed.
     pub problem: Option<VcsFailure>,
+    /// The last one with its checks and reviews.
+    complete: Option<Rc<Overview>>,
+    paused_until: Option<Instant>,
     pages: usize,
     reading: Option<Task<()>>,
     read_at: Option<Instant>,
@@ -112,10 +116,17 @@ impl Lists {
             at,
             overview: None,
             problem: None,
+            complete: None,
+            paused_until: None,
             pages: 1,
             reading: None,
             read_at: None,
         }
+    }
+
+    fn is_paused(&self) -> bool {
+        self.paused_until
+            .is_some_and(|until| until > Instant::now())
     }
 
     pub fn is_reading(&self) -> bool {
@@ -229,7 +240,6 @@ impl PullRequests {
         overview.map_or(0, |overview| overview.waiting.len())
     }
 
-    /// Reads the lists of repositories that are new, changed their branch or were pushed.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let mut is_unread = false;
         let mut open: HashMap<PathBuf, Hosted> = HashMap::new();
@@ -274,7 +284,8 @@ impl PullRequests {
     }
 
     fn read_all(&mut self, cx: &mut Context<Self>) {
-        for root in self.lists.keys().cloned().collect::<Vec<_>>() {
+        let due = self.lists.iter().filter(|(_, lists)| !lists.is_paused());
+        for root in due.map(|(root, _)| root.clone()).collect::<Vec<_>>() {
             self.read(&root, cx);
         }
     }
@@ -283,7 +294,7 @@ impl PullRequests {
     pub fn app_got_focus(&mut self, cx: &mut Context<Self>) {
         let is_old = |lists: &Lists| {
             let read_at = lists.read_at;
-            read_at.is_none_or(|at| at.elapsed() >= LEAST_BETWEEN_READS)
+            !lists.is_paused() && read_at.is_none_or(|at| at.elapsed() >= LEAST_BETWEEN_READS)
         };
         let old = self.lists.iter().filter(|(_, lists)| is_old(lists));
         let old: Vec<PathBuf> = old.map(|(root, _)| root.clone()).collect();
@@ -305,7 +316,7 @@ impl PullRequests {
             return;
         };
         let (at, pages) = (lists.at.clone(), lists.pages);
-        let before = lists.overview.clone();
+        let before = lists.complete.clone();
         let hosts = self.accounts.read(cx).hosts().clone();
         let root = root.to_path_buf();
         lists.read_at = Some(Instant::now());
@@ -351,7 +362,12 @@ impl PullRequests {
             lists.reading = None;
         }
         match read {
-            Ok(overview) => {
+            Ok(mut overview) => {
+                if !is_going_on {
+                    lists.complete = Some(overview.clone());
+                } else if let Some(known) = &lists.complete {
+                    Rc::make_mut(&mut overview).carry(known);
+                }
                 let before = lists.overview.replace(overview.clone());
                 lists.problem = None;
                 if let Some(before) = before.filter(|_| self.notifies) {
@@ -360,14 +376,17 @@ impl PullRequests {
                     }
                 }
             }
-            Err(problem) => lists.problem = Some(problem),
+            Err(problem) => {
+                if problem.problem == VcsProblem::TooManyRequests {
+                    lists.paused_until = Some(Instant::now() + PAUSE);
+                }
+                lists.problem = Some(problem);
+            }
         }
         cx.notify();
     }
 }
 
-/// What happened since `before` that the user waits for: new reviews to give, and finished checks
-/// of the current branch.
 fn news<'a>(before: &Overview, now: &'a Overview) -> Vec<(&'static str, &'a PullRequestRow)> {
     let is_new = |number: &&u64| !before.waiting.contains(number);
     let asked = now.waiting.iter().filter(is_new);

@@ -39,7 +39,6 @@ impl Suggested {
         })
     }
 
-    /// The Lines of the open document `now` as the suggestion wants them.
     fn lines(
         &self,
         git: &GitEngine,
@@ -61,8 +60,6 @@ impl Suggested {
 }
 
 impl PullRequestView {
-    /// Applies a suggestion, or opens its file first. `None` where that isn't possible: the
-    /// branch isn't checked out, or the text lines are others now.
     pub(super) fn suggestion_button(
         &self,
         prefix: &str,
@@ -108,7 +105,6 @@ impl PullRequestView {
         workspace.session_entity(*document)
     }
 
-    /// Changes the open document in one undo step.
     fn apply(
         &mut self,
         suggested: Suggested,

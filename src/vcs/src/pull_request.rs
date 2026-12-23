@@ -43,7 +43,6 @@ pub struct RequestedChanges {
 }
 
 impl RequestedBranch {
-    /// The name every site gives a pull request's newest commit, also for forks.
     fn head_ref(&self) -> String {
         match self.site {
             HostKind::GitHub | HostKind::Forgejo => format!("refs/pull/{}/head", self.number),
@@ -143,7 +142,6 @@ impl GitEngine {
         self.files_of_diff(repo, &[base, head])
     }
 
-    /// The files that `commit` changed since its first parent.
     pub(crate) fn files_in_commit(
         &self,
         repo: &Path,

@@ -87,7 +87,6 @@ impl Files {
     }
 }
 
-/// The Line that an outdated comment in `.hss` was about, as the newest commit has it.
 fn found_again(git: &GitEngine, root: &Path, head: &str, thread: &Thread) -> Option<TextLine> {
     let read = |commit: &str| match git.file_at(root, commit, &thread.path).ok()? {
         FileVersion::Text(text) => Some(LinePlaces::read(&text, &thread.path)),
@@ -111,7 +110,6 @@ impl PullRequestView {
         }
     }
 
-    /// Lists the changed files, and fetches the commits first when they aren't here.
     pub(super) fn read_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(about) = self.about.clone().filter(|_| self.files.is_unread()) else {
             return;
@@ -130,8 +128,8 @@ impl PullRequestView {
             let known: Result<_, VcsFailure> = known.await;
             let _ = this.update_in(cx, |this, window, cx| match known {
                 Ok(None) => this.fetch_files(request, window, cx),
-                Ok(Some(changes)) => this.take_files(Ok(changes), cx),
-                Err(failure) => this.take_files(Err(failure), cx),
+                Ok(Some(changes)) => this.take_files(&request, Ok(changes), cx),
+                Err(failure) => this.take_files(&request, Err(failure), cx),
             });
         })
         .detach();
@@ -157,10 +155,11 @@ impl PullRequestView {
         let (source_control, root) = (self.source_control.clone(), self.root.clone());
         let within = (&source_control, Where::Root(&root));
         Flow::start(within, FETCH, window, cx, async move |flow, cx| {
+            let wanted = request.clone();
             let fetched = flow
                 .job(cx, move |git, root| {
-                    git.fetch_pull_request(root, &request)?;
-                    git.requested_changes(root, &request)
+                    git.fetch_pull_request(root, &wanted)?;
+                    git.requested_changes(root, &wanted)
                 })
                 .await;
             let read = match fetched {
@@ -171,12 +170,24 @@ impl PullRequestView {
                     Err(VcsFailure::new(VcsProblem::Cancelled, stopped))
                 }
             };
-            let _ = view.update(cx, |this, cx| this.take_files(read, cx));
+            let _ = view.update(cx, |this, cx| this.take_files(&request, read, cx));
             Ok(())
         });
     }
 
-    fn take_files(&mut self, read: Result<RequestedChanges, VcsFailure>, cx: &mut Context<Self>) {
+    fn take_files(
+        &mut self,
+        asked: &RequestedBranch,
+        read: Result<RequestedChanges, VcsFailure>,
+        cx: &mut Context<Self>,
+    ) {
+        let wanted = self.about.as_deref().map(|it| self.requested_branch(it));
+        let is_wanted = wanted.is_some_and(|wanted| {
+            wanted.head_commit == asked.head_commit && wanted.base_commit == asked.base_commit
+        });
+        if !is_wanted {
+            return;
+        }
         let before = self.files.picked_file().map(|file| file.path.clone());
         self.files.changes = match read {
             Ok(changes) => Changes::Read(changes),
@@ -198,7 +209,6 @@ impl PullRequestView {
         cx.notify();
     }
 
-    /// Shows the thread that a mark in the Grid asked for, once its file is known.
     pub(super) fn go_to_wanted_thread(&mut self, cx: &mut Context<Self>) {
         let wanted = self.pull_requests.read(cx);
         let wanted = wanted.wanted_thread(&self.root, self.request.number);
@@ -255,7 +265,6 @@ impl PullRequestView {
         cx.notify();
     }
 
-    /// Looks for the Lines of outdated threads in the newest commit, where `.hss` ids tell.
     pub(super) fn find_outdated(&mut self, cx: &mut Context<Self>) {
         let Some(about) = &self.about else {
             return;
@@ -286,7 +295,6 @@ impl PullRequestView {
         }));
     }
 
-    /// Hands the shown file's threads and new comments to its Changes view.
     pub(super) fn show_remarks(&mut self, cx: &mut Context<Self>) {
         let (Some(view), Some(about)) = (self.files.view.clone(), self.about.clone()) else {
             return;

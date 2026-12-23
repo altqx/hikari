@@ -284,7 +284,6 @@ impl<'a> Actions<'a> {
         self.commit_then(None, window, cx);
     }
 
-    /// Commits, then pushes `branch` when it names one.
     pub(super) fn commit_then(&self, branch: Option<String>, window: &Window, cx: &mut App) {
         let Some(repo) = self.current(cx) else {
             return;
@@ -408,7 +407,6 @@ impl<'a> Actions<'a> {
         })
     }
 
-    /// Shows a file of the side bar in the Changes tab.
     pub(super) fn show_changes(&self, section: Section, path: &str, cx: &mut App) {
         let compared = match section {
             Section::Staged => Compared::Staged,
@@ -504,7 +502,6 @@ impl<'a> Actions<'a> {
         pick_from(request, switch, cx);
     }
 
-    /// Asks for a name, creates the branch at `from` or the current commit, and switches to it.
     pub(super) fn new_branch(&self, from: Option<PickedRef>, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             let title = "source-control-new-branch-title";
@@ -770,7 +767,6 @@ async fn settle_large_files(flow: &Flow, cx: &mut AsyncWindowContext) -> Result<
     }
 }
 
-/// Takes `files` out of the commit and says whether something is still in it.
 fn ignore_large_files(
     git: &GitEngine,
     root: &Path,
@@ -811,7 +807,6 @@ fn say_whether_staged(cx: &mut AsyncWindowContext, staged: StagedAgain) {
     }
 }
 
-/// Offers a branch for commits that only a detached HEAD holds, before something leaves it.
 async fn keep_loose_commits(flow: &Flow, cx: &mut AsyncWindowContext) -> Result<(), Stop> {
     let count = flow.job(cx, GitEngine::commits_on_no_branch).await?;
     if count == 0 {
@@ -836,8 +831,6 @@ enum Unsaved<'a> {
     In(&'a str),
 }
 
-/// Saves the repository's unsaved documents if the user agrees. True when the changes should go
-/// into a stash meanwhile.
 async fn save_unsaved(
     flow: &Flow,
     cx: &mut AsyncWindowContext,

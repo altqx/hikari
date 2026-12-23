@@ -16,7 +16,6 @@ const GAP: f32 = 8.0;
 const ROW_HEIGHT: f32 = 28.0;
 const MINUTE: i64 = 60;
 
-/// How long a finished check took, or how long ago a running one started.
 fn time_text(check: &CheckItem, cx: &App) -> Option<SharedString> {
     let started = check.started?;
     let Some(ended) = check.ended else {

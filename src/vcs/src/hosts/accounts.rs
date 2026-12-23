@@ -242,8 +242,6 @@ pub fn sign_in(
     })
 }
 
-/// New tokens for `refresh_token`, which the Host then no longer takes.
-/// [`VcsProblem::SignInNeeded`] means that it refused, and any other failure that it may still work.
 pub(crate) fn refresh_grant(
     transport: &dyn HttpTransport,
     instance: &HostInstance,

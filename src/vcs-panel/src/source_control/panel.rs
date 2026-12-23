@@ -517,7 +517,6 @@ impl SourceControlPanelView {
         column().child(start).children(offer)
     }
 
-    /// Offers the repository around the home folder or a drive, which never opens on its own.
     fn offer_card(&self, cx: &mut Context<Self>) -> Option<Div> {
         let source_control = self.source_control.read(cx);
         let root = source_control.offered(self.shell)?.to_path_buf();
@@ -676,7 +675,6 @@ impl SourceControlPanelView {
         Some(bar(icon, text, button, window, cx))
     }
 
-    /// The list is from before Git stopped answering.
     fn old_list_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let repo = self.source_control.read(cx).current(self.shell)?;
         let failure = repo.cannot_read.as_ref()?;
@@ -1099,7 +1097,6 @@ pub(crate) fn card(title: SharedString, detail: Option<SharedString>, cx: &App) 
         .children(detail.map(|detail| div().text_color(rgba(c.muted)).child(detail)))
 }
 
-/// Says that Git is missing, or `too_old`.
 pub(crate) fn git_card(
     source_control: &Entity<SourceControl>,
     too_old: Option<&str>,
@@ -1133,7 +1130,6 @@ pub(crate) fn git_card(
     card(title, detail, cx).child(buttons(cx).child(install).child(choose).child(again))
 }
 
-/// A handler for a button inside a row, which must not also click the row.
 fn on_button<F>(
     cx: &Context<SourceControlPanelView>,
     run: F,
@@ -1152,7 +1148,6 @@ fn row_group(index: usize) -> SharedString {
     format!("source-control-row-{index}").into()
 }
 
-/// The buttons that show at a row's trailing end while the pointer is on it.
 fn row_buttons(index: usize, cx: &App) -> Div {
     const BESIDE_LETTER: f32 = 24.0;
     let c = ControlColours::active(cx);

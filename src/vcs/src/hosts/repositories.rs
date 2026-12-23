@@ -25,6 +25,13 @@ pub struct Owner {
     group: Option<Group>,
 }
 
+impl Owner {
+    /// Whether it is an organisation or a group, whose members may see its private repositories.
+    pub fn is_shared(&self) -> bool {
+        self.group.is_some()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Group {
     Named,

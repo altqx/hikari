@@ -163,7 +163,6 @@ impl SignInBody {
         self.start(window, cx);
     }
 
-    /// Starts over with the chosen way to sign in.
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel.store(true, Ordering::Relaxed);
         self.ticking = Task::ready(());
@@ -187,7 +186,6 @@ impl SignInBody {
         }
     }
 
-    /// Signs in on a thread of its own, which can wait for minutes.
     fn run(&mut self, token: String, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel = Arc::default();
         let (report, mut reports) = mpsc::unbounded();

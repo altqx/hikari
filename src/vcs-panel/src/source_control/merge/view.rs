@@ -123,7 +123,6 @@ impl MergeView {
         self.cards.reset(count);
     }
 
-    /// Closes the tab once the file isn't in conflict, and starts over when the conflict is another.
     fn check(&mut self, cx: &mut Context<Self>) {
         let path = &self.merge.path;
         let is_in_conflict = self.repository(cx).is_some_and(|repo| {
@@ -256,7 +255,6 @@ impl MergeView {
         cx.notify();
     }
 
-    /// Goes to the next or previous conflict without an answer, or to any once all have one.
     fn step(&mut self, is_next: bool, cx: &mut Context<Self>) {
         if !self.shows_all {
             let answers = self.answers.iter().enumerate();

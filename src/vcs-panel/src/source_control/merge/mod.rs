@@ -23,7 +23,6 @@ fn select_tab(key: &str, cx: &mut App) -> bool {
     open.is_some_and(|tab| workspace.update(cx, |it, cx| it.select_tab(tab.into(), cx)))
 }
 
-/// Shows a file in conflict in its Merge tab, or as text when it can only be merged that way.
 pub(super) fn open_merge(
     source_control: &Entity<SourceControl>,
     root: &Path,
@@ -80,7 +79,6 @@ fn show(
     });
 }
 
-/// Opens the Merge tab of the first file in conflict that has one.
 pub(super) async fn open_first_conflict(flow: &Flow, cx: &mut AsyncWindowContext) {
     let first = flow
         .job(cx, |git, root| -> Result<Option<FileMerge>, VcsFailure> {

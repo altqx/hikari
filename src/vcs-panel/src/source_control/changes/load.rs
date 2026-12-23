@@ -96,7 +96,6 @@ fn text_of(version: &FileVersion) -> &[u8] {
     }
 }
 
-/// The lines of [`hikari_vcs::text_lines`] as they are shown.
 fn shown_lines(file: &[u8]) -> Vec<String> {
     let text =
         decode_text_bytes(file).unwrap_or_else(|| String::from_utf8_lossy(file).into_owned());

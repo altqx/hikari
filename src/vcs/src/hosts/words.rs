@@ -39,7 +39,6 @@ impl Fence<'_> {
         fence(line).is_some_and(|end| end.about.is_empty() && end.mark.starts_with(self.mark))
     }
 
-    /// `suggestion` on GitHub, and `suggestion:-1+2` on GitLab.
     fn suggestion(&self) -> Option<Suggestion> {
         let range = self.about.strip_prefix("suggestion")?;
         let mut suggestion = Suggestion {

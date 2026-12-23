@@ -198,7 +198,6 @@ impl GitEngine {
     }
 }
 
-/// What the remote answered to a push it didn't take.
 fn refusal(out: &GitCommandOutput) -> Option<VcsFailure> {
     let answer = String::from_utf8_lossy(&out.stdout);
     let reason = answer

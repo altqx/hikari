@@ -304,7 +304,6 @@ impl Command {
     }
 }
 
-/// The menu rows of the commands `ids`.
 pub(super) fn command_rows(
     ids: &[&str],
     source_control: &Entity<SourceControl>,
@@ -352,7 +351,6 @@ fn run_command(run: Run, window: Option<&mut Window>, cx: &mut App) {
     });
 }
 
-/// Runs a command in the window it came from, or else in the active one.
 pub(crate) fn in_window(
     window: Option<&mut Window>,
     cx: &mut App,

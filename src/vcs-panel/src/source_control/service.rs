@@ -113,7 +113,6 @@ impl Repository {
         }
     }
 
-    /// Where a fetch, pull or push may go.
     fn addresses(&self) -> Vec<String> {
         let remotes = self.snapshot.iter().flat_map(|it| &it.remotes);
         remotes
@@ -122,7 +121,6 @@ impl Repository {
             .collect()
     }
 
-    /// Where the last commit has a file that is staged under the new name `path`.
     pub(super) fn staged_from(&self, path: &str) -> Option<&str> {
         let mut entries = self.snapshot.as_ref()?.status.entries.iter();
         let entry = entries.find(|entry| entry.path == path)?;
@@ -235,7 +233,6 @@ impl SourceControl {
         self.has_project(window) && self.folder(window).is_none()
     }
 
-    /// `window`'s Project folder, once it was searched.
     pub(super) fn folder(&self, window: WindowId) -> Option<&Path> {
         let found = self.places.get(&window)?.found.as_ref()?;
         Some(&found.folder)
@@ -274,13 +271,11 @@ impl SourceControl {
         self.repository(root)
     }
 
-    /// The repository that `document`'s file is in, and the file's path there.
     pub(crate) fn file_of(&self, document: DocumentId) -> Option<(&Repository, String)> {
         let mut tabs = self.places.values().flat_map(|place| &place.tabs);
         self.file_of_tab(tabs.find(|tab| tab.document == document)?)
     }
 
-    /// The repository of an open file, and the file's path in it.
     pub(super) fn file_at(&self, path: &Path) -> Option<(&Repository, String)> {
         let mut tabs = self.places.values().flat_map(|place| &place.tabs);
         self.file_of_tab(tabs.find(|tab| tab.path == path)?)
@@ -297,7 +292,6 @@ impl SourceControl {
         Some((repo, parts.join("/")))
     }
 
-    /// The changes of `window`'s current document that aren't staged, else its staged ones.
     pub(super) fn changes_of_document(&self, window: WindowId) -> Option<ShownFile> {
         let tab = self.places.get(&window)?.current_tab()?;
         let (repo, path) = self.file_of_tab(tab)?;
@@ -312,7 +306,6 @@ impl SourceControl {
         Some(ShownFile::of_change(repo, &path, compared))
     }
 
-    /// The Changes tab opened in `window`, unless it was closed.
     pub(super) fn changes_tab(&self, window: WindowId) -> Option<Entity<ChangesView>> {
         self.places.get(&window)?.changes.as_ref()?.upgrade()
     }
@@ -355,7 +348,6 @@ impl SourceControl {
         }
     }
 
-    /// Whether there was something to stop.
     pub(super) fn stop_writing_message(&mut self, root: &Path, cx: &mut Context<Self>) -> bool {
         let writing = self
             .repository_mut(root)
@@ -576,14 +568,12 @@ impl SourceControl {
         self.was_shown
     }
 
-    /// Opens the repositories of files outside the Projects too, from now on.
     pub(super) fn note_shown(&mut self, cx: &mut Context<Self>) {
         if !std::mem::replace(&mut self.was_shown, true) {
             self.open_and_close_repositories(cx);
         }
     }
 
-    /// A repository around `window`'s Project or current file that opens only when the user asks.
     pub(super) fn offered(&self, window: WindowId) -> Option<&Path> {
         let place = self.places.get(&window)?;
         let around_project = place.found.as_ref().and_then(|found| found.around.as_ref());
@@ -754,7 +744,6 @@ impl SourceControl {
         cx.notify();
     }
 
-    /// Every window's tabs with files in the repository at `root`, and their folders' real paths.
     fn tabs_in(&self, root: &Path) -> impl Iterator<Item = (&Tab, &Path)> {
         let tabs = self.places.values().flat_map(|place| &place.tabs);
         tabs.filter_map(move |tab| {
@@ -764,7 +753,6 @@ impl SourceControl {
         })
     }
 
-    /// The open documents in the repository at `root` with changes that aren't on disk.
     pub(super) fn unsaved_documents(&self, root: &Path, cx: &App) -> Vec<UnsavedDocument> {
         let tabs = self.tabs_in(root);
         let unsaved = tabs.filter(|(tab, _)| self.app.is_unsaved(tab.document, cx));
@@ -779,7 +767,6 @@ impl SourceControl {
             .collect()
     }
 
-    /// Runs `job` after the repository's earlier ones.
     pub(super) fn run<T, J>(
         &mut self,
         root: &Path,
@@ -857,8 +844,6 @@ impl SourceControl {
         }
     }
 
-    /// Clones into the new folder `dest` and gives its real path. Setting `cancel` stops it and
-    /// removes the folder.
     pub(super) fn clone_repository(
         &self,
         address: String,
@@ -917,7 +902,6 @@ impl SourceControl {
         folder.is_some_and(|folder| self.app.is_trusted(folder, cx))
     }
 
-    /// Makes the project folder a repository.
     pub(super) fn start_repository(
         &self,
         folder: PathBuf,

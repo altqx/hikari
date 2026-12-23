@@ -84,7 +84,6 @@ impl ThreadMarks {
         }
     }
 
-    /// Follows the active document and the pull request of its repository's branch.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let active = active_session(cx);
         let document = active.as_ref().map(|(document, _)| *document);
@@ -137,11 +136,15 @@ impl ThreadMarks {
             });
             self.reading = cx.spawn(async move |this, cx| {
                 let about = asked.await;
-                let _ = this.update(cx, |this, cx| {
-                    if let (Some(reviewed), Ok(about)) = (&mut this.reviewed, about) {
+                let _ = this.update(cx, |this, cx| match (&mut this.reviewed, about) {
+                    (Some(reviewed), Ok(about)) => {
                         reviewed.about = Some(Rc::new(about));
                         this.look(Duration::ZERO, cx);
                     }
+                    (Some(reviewed), Err(_)) if reviewed.about.is_none() => {
+                        this.reviewed = None;
+                    }
+                    _ => {}
                 });
             });
         }
@@ -152,7 +155,6 @@ impl ThreadMarks {
         });
     }
 
-    /// Finds the threads' Lines in the active document.
     fn look(&mut self, wait: Duration, cx: &mut Context<Self>) {
         let threads = self.threads_here(cx);
         let session = active_session(cx).map(|(_, session)| session);
@@ -189,13 +191,13 @@ impl ThreadMarks {
         });
     }
 
-    /// The active document's file, and its open threads.
     fn threads_here(&self, cx: &App) -> Option<(String, Vec<Thread>)> {
         let about = self.reviewed.as_ref()?.about.as_ref()?;
         let (_, path) = self.source_control.read(cx).file_of(self.document?)?;
         let is_here = |thread: &&Thread| {
             let is_on_new = thread.line.is_some_and(|line| line.new.is_some());
-            thread.path == path && !thread.is_resolved && is_on_new
+            let is_lost = thread.is_outdated && thread.commit.is_none();
+            thread.path == path && !thread.is_resolved && is_on_new && !is_lost
         };
         let threads: Vec<Thread> = about.threads.iter().filter(is_here).cloned().collect();
         (!threads.is_empty()).then_some((path, threads))
@@ -223,7 +225,6 @@ impl ThreadMarks {
         cx.notify();
     }
 
-    /// The pull request with a thread on the active Line, and that thread.
     fn thread_on_active_line(&self, cx: &App) -> Option<(PathBuf, u64, String)> {
         let (_, session) = active_session(cx)?;
         let active = session.read(cx).selection().active?;
@@ -237,7 +238,6 @@ impl ThreadMarks {
     }
 }
 
-/// Who said what first, and how many answered.
 fn note(thread: &Thread) -> String {
     let Some(first) = thread.comments.first() else {
         return String::new();

@@ -244,8 +244,6 @@ pub(crate) struct ParsedStyleSection {
 }
 
 impl ParsedAss {
-    /// Whether nothing, such as a comment, stands between `line` and the Line or field order
-    /// before it.
     fn follows_a_line(&self, line: usize) -> bool {
         let before = match line.checked_sub(1) {
             Some(before) => Some(self.line_spans[before].full_end()),
@@ -539,7 +537,6 @@ fn diff_style_sections(
     diffs
 }
 
-/// Computes ordered identical anchors in O(N log N) via prefix/suffix trim + Patience LIS + bounded DP.
 pub(crate) fn match_identical_lines(
     old: &[AssLineSnapshot],
     new: &[AssLineSnapshot],

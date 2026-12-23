@@ -21,7 +21,6 @@ fn sides(conflict: &MergeConflict) -> [&Option<MergeSide>; 3] {
     [&conflict.base, &conflict.yours, &conflict.theirs]
 }
 
-/// Whether the versions differ in more than their Lines' fields can show.
 fn shows_text(conflict: &MergeConflict) -> bool {
     let there: Vec<&MergeSide> = sides(conflict).into_iter().flatten().collect();
     let differs_as_text = |a: &MergeSide, b: &MergeSide| match (&a.line, &b.line) {
@@ -49,7 +48,6 @@ pub(super) fn resolved_text(answer: Option<&MergeAnswer>) -> &'static str {
     }
 }
 
-/// The three versions side by side, with the ones that `answer` keeps filled.
 pub(super) fn versions(
     conflict: &MergeConflict,
     names: &SideNames,

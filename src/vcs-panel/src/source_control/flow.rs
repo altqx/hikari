@@ -58,7 +58,6 @@ pub(crate) struct Flow {
     given: RefCell<Option<GivenPassword>>,
 }
 
-/// The pressed button's id, or [`Stop::ByUser`] for Cancel and Escape.
 pub(crate) async fn ask(
     cx: &mut AsyncWindowContext,
     question: impl FnOnce(&mut Window, &mut App) -> DialogSpec,

@@ -22,6 +22,8 @@ pub enum VcsProblem {
     SignInNeeded,
     /// The network or the site is down.
     Unreachable,
+    /// The site wants to be asked less often.
+    TooManyRequests,
     /// The SSH server's key isn't known, or isn't the one it had before.
     HostNotTrusted,
     /// A file isn't as the user saw it any more.

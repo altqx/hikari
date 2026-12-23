@@ -1,8 +1,10 @@
+use std::collections::HashMap;
+
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::error::VcsFailure;
-use crate::hosts::client::RestHostClient;
+use crate::hosts::client::{RestHostClient, encode_segment};
 use crate::hosts::overview::{
     FORGEJO_PAGES, GITHUB_ROW, GITLAB_ROW, PAGE, PAID_FIELD, PullRequestRow, ReviewState,
     forgejo_review, forgejo_row, github_row, gitlab_row, nodes,
@@ -81,6 +83,9 @@ pub struct Thread {
     /// The review a reply joins on Forgejo.
     #[serde(skip)]
     pub(super) review: Option<u64>,
+    /// What the text line was when Forgejo took the comment.
+    #[serde(skip)]
+    pub(super) said_of: Option<String>,
 }
 
 /// Why a pull request can't be merged now.
@@ -117,6 +122,8 @@ pub struct Discussion {
     /// Whether the account may close it, or make it a draft.
     pub may_edit: bool,
     pub can_request_changes: bool,
+    /// The account approved it on GitLab, which takes that only once.
+    pub has_approved: bool,
     /// The oldest first.
     pub events: Vec<Event>,
     pub threads: Vec<Thread>,
@@ -198,7 +205,6 @@ fn line(value: &Value) -> Option<u32> {
     (line > 0).then_some(line)
 }
 
-/// Joins the two parts of a query that both list pull requests.
 fn with_row(query: &str, row: &str) -> String {
     format!("{query}\n{row}")
 }
@@ -272,6 +278,7 @@ fn github_thread(thread: &Value) -> Option<Thread> {
         }] == true,
         comments: comments.collect(),
         review: None,
+        said_of: None,
     })
 }
 
@@ -377,10 +384,10 @@ fn gitlab_thread(discussion: &Value, head: &str) -> Option<Thread> {
             && discussion["userPermissions"]["resolveNote"] == true,
         comments: comments.collect(),
         review: None,
+        said_of: None,
     })
 }
 
-/// Puts comments on the same place together, as Forgejo's own page does.
 fn add_forgejo_comment(threads: &mut Vec<Thread>, comment: &Value) {
     let place = TextLine {
         old: line(&comment["original_position"]),
@@ -392,7 +399,12 @@ fn add_forgejo_comment(threads: &mut Vec<Thread>, comment: &Value) {
         at: time(&comment["created_at"]),
         body: text(comment, "body"),
     };
-    let is_here = |thread: &&mut Thread| thread.path == path && thread.line == Some(place);
+    let hunk = comment["diff_hunk"].as_str().unwrap_or_default();
+    let last = hunk.lines().rfind(|line| !line.starts_with('\\'));
+    let said_of = last.and_then(|line| line.get(1..)).map(str::to_owned);
+    let is_here = |thread: &&mut Thread| {
+        thread.path == path && thread.line == Some(place) && thread.said_of == said_of
+    };
     if let Some(thread) = threads.iter_mut().find(is_here) {
         thread.is_resolved |= comment["resolver"].is_object();
         thread.comments.push(said);
@@ -409,6 +421,7 @@ fn add_forgejo_comment(threads: &mut Vec<Thread>, comment: &Value) {
         can_resolve: false,
         comments: vec![said],
         review: comment["pull_request_review_id"].as_u64(),
+        said_of,
     });
 }
 
@@ -424,11 +437,37 @@ impl<T: HttpTransport> RestHostClient<T> {
         number: u64,
     ) -> Result<Discussion, VcsFailure> {
         self.repo_url(repo)?;
-        match self.instance().kind {
+        let mut about = match self.instance().kind {
             HostKind::GitHub => self.github_discussion(repo, number),
             HostKind::GitLab => self.gitlab_discussion(repo, number),
             HostKind::Forgejo => self.forgejo_discussion(repo, number),
+        }?;
+        about.request.url = self.page_url(&about.request.url).unwrap_or_default();
+        Ok(about)
+    }
+
+    fn find_outdated(&self, at: &str, head: &str, threads: &mut [Thread]) {
+        let mut files: HashMap<String, Option<String>> = HashMap::new();
+        for thread in threads {
+            let line = thread.line.and_then(|line| line.new);
+            let (Some(line), Some(said_of)) = (line, &thread.said_of) else {
+                continue;
+            };
+            let file = files
+                .entry(thread.path.clone())
+                .or_insert_with(|| self.forgejo_file(at, &thread.path, head).ok());
+            let now = file.as_ref();
+            let now = now.and_then(|file| file.lines().nth(line as usize - 1));
+            thread.is_outdated = now != Some(said_of);
         }
+    }
+
+    fn forgejo_file(&self, at: &str, path: &str, commit: &str) -> Result<String, VcsFailure> {
+        let parts = path.split('/').map(|part| encode_segment("path", part));
+        let path = parts.collect::<Result<Vec<_>, _>>()?.join("/");
+        let commit = encode_segment("commit", commit)?;
+        let file = self.request_raw("GET", format!("{at}/raw/{path}?ref={commit}"), None)?;
+        Ok(String::from_utf8_lossy(&file.body).into_owned())
     }
 
     fn github_discussion(
@@ -499,6 +538,7 @@ impl<T: HttpTransport> RestHostClient<T> {
             methods: methods.map(|(_, method)| method).collect(),
             may_edit: request["viewerCanUpdate"] == true,
             can_request_changes: true,
+            has_approved: false,
             events: in_order(events),
             threads,
             id: text(&request, "id"),
@@ -560,6 +600,8 @@ impl<T: HttpTransport> RestHostClient<T> {
             (true, false) => vec![MergeMethod::Merge],
         };
         let refs = &request["diffRefs"];
+        let user = self.sign_in()?.username;
+        let has_approved = nodes(&request["approvedBy"]).any(|it| it["username"] == *user);
         Ok(Discussion {
             blocked: gitlab_blocked(&request, &row),
             request: row,
@@ -568,6 +610,7 @@ impl<T: HttpTransport> RestHostClient<T> {
             methods,
             may_edit: request["userPermissions"]["updateMergeRequest"] == true,
             can_request_changes: false,
+            has_approved,
             events: in_order(events),
             threads,
             id: String::new(),
@@ -626,6 +669,7 @@ impl<T: HttpTransport> RestHostClient<T> {
         for thread in &mut threads {
             thread.comments.sort_by_key(|comment| comment.at);
         }
+        self.find_outdated(&at, &row.head_commit, &mut threads);
         let commits = list(&format!("pulls/{number}/commits"))?;
         events.extend(commits.iter().map(|commit| {
             let author = &commit["commit"]["author"];
@@ -665,6 +709,7 @@ impl<T: HttpTransport> RestHostClient<T> {
             blocked,
             may_edit: may_write || is_mine,
             can_request_changes: true,
+            has_approved: false,
             events: in_order(events),
             threads,
             id: String::new(),

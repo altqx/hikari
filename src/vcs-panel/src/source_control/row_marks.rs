@@ -82,7 +82,6 @@ pub(super) fn setting_is_on(id: &str, cx: &App) -> bool {
     settings.is_none_or(|settings| settings.0.read(cx).boolean(id, ANY_WINDOW))
 }
 
-/// A ref or commit as the user knows it.
 pub(super) fn short_name(revision: &str) -> String {
     let kinds = ["refs/heads/", "refs/remotes/", "refs/tags/"];
     match kinds.iter().find_map(|kind| revision.strip_prefix(kind)) {
@@ -174,7 +173,6 @@ impl RowMarks {
         self.source_control.clone()
     }
 
-    /// Whether the active document's file is in an open repository.
     pub(super) fn is_in_repository(&self, cx: &App) -> bool {
         let source_control = self.source_control.read(cx);
         let file = self
@@ -189,7 +187,6 @@ impl RowMarks {
         Some((document, workspace.session_entity(document)?))
     }
 
-    /// The active document's file in the commit it compares with.
     fn wanted(&self, cx: &App) -> Option<Before> {
         let source_control = self.source_control.read(cx);
         let (repo, path) = source_control.file_of(self.document?)?;
@@ -203,7 +200,6 @@ impl RowMarks {
         })
     }
 
-    /// Follows the active document, its repository and what it compares with.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let active = Self::active_session(cx);
         let document = active.as_ref().map(|(document, _)| *document);
@@ -297,7 +293,6 @@ impl RowMarks {
         }
     }
 
-    /// Selects the next or previous changed row that the Grid shows, around the ends.
     fn go_to_change(&self, is_next: bool, cx: &mut Context<Self>) {
         let Some((_, session)) = Self::active_session(cx) else {
             return;
@@ -330,7 +325,6 @@ impl RowMarks {
         }
     }
 
-    /// Asks what the active document's rows compare with.
     fn pick(&self, cx: &mut Context<Self>) {
         let Some(document) = self.document else {
             return;

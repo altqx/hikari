@@ -44,7 +44,6 @@ fn is_progress(line: &str) -> bool {
     parse_line(line).is_some() || (line.contains(": ") && line.ends_with(", done."))
 }
 
-/// Git's stderr without its progress, which would hide what went wrong.
 pub(crate) fn without_progress(stderr: &str) -> String {
     stderr
         .lines()

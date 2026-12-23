@@ -31,7 +31,6 @@ impl SignInPrompt {
     }
 }
 
-/// Git LFS quotes with `"`.
 fn quoted(text: &str) -> Option<&str> {
     let start = text.find(['\'', '"'])?;
     let quote = text[start..].chars().next()?;
@@ -50,7 +49,6 @@ fn password(text: &str) -> Option<SignInPrompt> {
     Some(SignInPrompt::Password { address, user })
 }
 
-/// Git percent-encodes the user name, so the first `@` ends it.
 fn split_user(address: &str) -> (String, String) {
     let parts = address
         .split_once("://")

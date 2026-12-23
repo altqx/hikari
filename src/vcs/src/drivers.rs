@@ -90,7 +90,6 @@ struct Merged {
     is_clean: bool,
 }
 
-/// `None` when the files have to be merged as text.
 fn merge_ass_by_line(
     [base, ours, theirs]: [&[u8]; 3],
     marker_size: usize,
@@ -107,7 +106,6 @@ fn merge_ass_by_line(
     Some(Merged { output, is_clean })
 }
 
-/// `None` when the files have to be merged as text.
 fn merge_hss_by_block(
     [base, ours, theirs]: [&[u8]; 3],
     marker_size: usize,
@@ -127,8 +125,6 @@ fn merge_hss_by_block(
     Some(Merged { output, is_clean })
 }
 
-/// Merges like Git does without a driver, into the first of `files`. A file that isn't text stays
-/// as it is, in conflict.
 fn merge_as_text(
     files: [&Path; 3],
     marker_size: usize,
@@ -303,7 +299,6 @@ pub fn run_git_diff_driver(
     Ok(format!("--- a/{name}\n+++ b/{name}\n{changes}"))
 }
 
-/// Git names no file for the version before a file was added and after it was deleted.
 fn read_diffed_file(path: &Path) -> Result<Vec<u8>, VcsFailure> {
     let is_none = ["/dev/null", "nul", "NUL"]
         .iter()
@@ -315,10 +310,6 @@ fn read_diffed_file(path: &Path) -> Result<Vec<u8>, VcsFailure> {
     }
 }
 
-/// Merges or compares a file when Git started this process as one of the drivers that
-/// [`install_local_drivers`] defines. `None` in any other process.
-///
-/// `before_printing` runs once there is something for the terminal.
 pub(crate) fn run_as_driver(args: &[OsString], before_printing: fn()) -> Option<ExitCode> {
     const COULD_NOT_MERGE: u8 = 129;
     let (driver, args) = args.split_first()?;
@@ -371,7 +362,6 @@ pub(crate) fn run_as_driver(args: &[OsString], before_printing: fn()) -> Option<
     }
 }
 
-/// The text of `.gitattributes`, when it is a plain file of a sensible size.
 pub(crate) fn attributes_text(repo: &Path) -> Option<String> {
     read_small_text(&repo.join(ATTRIBUTES_FILE), LONGEST_ATTRIBUTES)
 }
@@ -509,7 +499,6 @@ fn quote_driver_path(path: &Path) -> Result<String, VcsFailure> {
     Ok(escaped)
 }
 
-/// The program that a command of [`install_local_drivers`] looks for.
 fn driver_executable(command: &str) -> Option<String> {
     let (_, quoted) = command.split_once(&format!("{IS_THERE}\""))?;
     let mut path = String::new();

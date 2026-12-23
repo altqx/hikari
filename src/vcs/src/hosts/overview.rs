@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -13,6 +14,8 @@ use crate::hosts::{
 /// How many open pull requests one page has.
 pub const PAGE: usize = 50;
 pub(super) const FORGEJO_PAGES: usize = 10;
+/// How many seconds after a change its checks may still start.
+const CHECKS_MAY_START: i64 = 60 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -82,7 +85,6 @@ impl HeadBranch {
         row.head_branch == self.name && row.head_repository.as_ref().is_some_and(is_same)
     }
 
-    /// Its open pull request, or a finished one that has nothing newer on the branch.
     fn pick(&self, rows: &[PullRequestRow]) -> Option<u64> {
         let mine = || rows.iter().filter(|row| self.is_head_of(row));
         let open = mine().find(|row| row.is_open());
@@ -111,6 +113,19 @@ impl Overview {
 
     pub fn open_rows(&self) -> impl Iterator<Item = &PullRequestRow> {
         self.open.iter().filter_map(|number| self.row(*number))
+    }
+
+    /// Shows the checks and reviews of `before` until the site told them again.
+    pub fn carry(&mut self, before: &Self) {
+        for row in self.rows.values_mut() {
+            let Some(known) = before.row(row.number) else {
+                continue;
+            };
+            if row.head_commit == known.head_commit {
+                row.checks = row.checks.or(known.checks);
+            }
+            row.review = row.review.or(known.review);
+        }
     }
 
     fn take(&mut self, rows: Vec<PullRequestRow>) -> Vec<u64> {
@@ -299,7 +314,6 @@ pub(super) fn gitlab_row(row: &Value) -> Option<PullRequestRow> {
     })
 }
 
-/// Whether `user` still has to review this merge request. GitLab lists it after the review too.
 fn waits_for(user: &str, row: &Value) -> bool {
     let mut reviewers = nodes(&row["reviewers"]);
     let mine = reviewers.find(|it| it["username"].as_str() == Some(user));
@@ -331,7 +345,6 @@ pub(super) fn forgejo_row(row: &Value) -> Option<PullRequestRow> {
     })
 }
 
-/// What the reviewers with a say think now: the newest review of each counts.
 pub(super) fn forgejo_review(reviews: &[Value]) -> Option<ReviewState> {
     let mut latest = BTreeMap::new();
     for review in reviews {
@@ -375,14 +388,17 @@ impl<T: HttpTransport> RestHostClient<T> {
         pages: usize,
     ) -> Result<Overview, VcsFailure> {
         self.repo_url(repo)?;
-        match self.instance().kind {
+        let mut overview = match self.instance().kind {
             HostKind::GitHub => self.github_overview(repo, branch, pages),
             HostKind::GitLab => self.gitlab_overview(repo, branch, pages),
             HostKind::Forgejo => self.forgejo_overview(repo, branch, pages),
+        }?;
+        for row in overview.rows.values_mut() {
+            row.url = self.page_url(&row.url).unwrap_or_default();
         }
+        Ok(overview)
     }
 
-    /// Asks for one page of open ones after another. `read_page` gives the list of `after`.
     fn read_open(
         &self,
         overview: &mut Overview,
@@ -528,7 +544,7 @@ impl<T: HttpTransport> RestHostClient<T> {
     }
 
     /// Reads the checks and reviews that Forgejo gives only one pull request at a time. It keeps
-    /// what `before` knows about rows that didn't change.
+    /// what `before`, which is complete, knows about rows that didn't change.
     pub fn complete(
         &self,
         repo: &RemoteRepoRef,
@@ -536,6 +552,9 @@ impl<T: HttpTransport> RestHostClient<T> {
         before: Option<&Overview>,
     ) -> Result<(), VcsFailure> {
         let at = self.repo_url(repo)?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |now| now.as_secs() as i64);
+        let of_branch = overview.branch;
         let shown: Vec<u64> = [&overview.waiting, &overview.yours, &overview.open]
             .into_iter()
             .flatten()
@@ -558,11 +577,17 @@ impl<T: HttpTransport> RestHostClient<T> {
                 };
             }
             if row.checks.is_none() {
-                let has_passed = |known: &&PullRequestRow| {
+                let updated = unix_time(&json!(row.updated)).unwrap_or_default();
+                let may_start = of_branch == Some(number) || now - updated < CHECKS_MAY_START;
+                let is_settled = |known: &&PullRequestRow| {
                     known.head_commit == row.head_commit
-                        && known.checks == Some(CheckStatus::Passed)
+                        && match known.checks {
+                            Some(CheckStatus::Passed) => true,
+                            Some(CheckStatus::Running) => false,
+                            _ => !may_start,
+                        }
                 };
-                row.checks = match known.filter(has_passed) {
+                row.checks = match known.filter(is_settled) {
                     Some(known) => known.checks,
                     None => self.forgejo_rollup(&at, &row.head_commit)?,
                 };

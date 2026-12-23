@@ -31,7 +31,6 @@ pub(super) struct Answers {
     pub user: Option<PromptSender>,
 }
 
-/// Runs `job` in `folder` with a Git whose sign-in prompts go to `answers`.
 pub(super) fn with_prompts<T>(
     git: &GitEngine,
     folder: &Path,
@@ -68,8 +67,6 @@ pub(super) struct GivenPassword {
     password: String,
 }
 
-/// Waits for `running` and shows its sign-in prompts meanwhile. After a refused one, it refuses
-/// the rest, and the failure that follows is the user's choice.
 pub(super) async fn answer_prompts<T>(
     running: impl Future<Output = Result<T, VcsFailure>>,
     mut prompts: mpsc::UnboundedReceiver<Asked>,
@@ -125,12 +122,10 @@ pub(super) async fn answer_prompts<T>(
     })
 }
 
-/// Closes the dialog `id` if it is the top one, as Escape does.
 pub(crate) fn close_dialog(id: &str, window: &Window, cx: &mut App) {
     press_in_dialog(id, None, window, cx);
 }
 
-/// Closes the dialog `id` if it is the top one, as its button `button` does.
 pub(super) fn press_in_dialog(id: &str, button: Option<&str>, window: &Window, cx: &mut App) {
     if let Some(host) = dialog_host_for(window.window_handle().window_id(), cx)
         && host.read(cx).top_id() == Some(id)

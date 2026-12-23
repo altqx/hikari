@@ -4,13 +4,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
+    App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, ListAlignment, ListState, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, accesskit, px,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, accesskit,
+    div, px,
 };
 use gpui_component::input::TextareaState;
 use hikari_settings::WindowId;
-use hikari_shell::controls::{ControlColours, FieldError, Tab, TabBar, rgba};
+use hikari_shell::controls::{Button, ControlColours, FieldError, Tab, TabBar, rgba};
 use hikari_shell::{
     CommandError, LocaleDirectionExt as _, TabView, ViewTabState, open_view_tab, panel_padding_px,
 };
@@ -24,14 +25,16 @@ use serde_json::Value;
 use super::super::explain;
 use super::super::service::{Hosted, PullRequests, pull_requests};
 use super::files::Files;
+use super::remark::prepare_words;
 use super::review::{Draft, NO_SITE, leave_review};
 use crate::accounts::accounts;
 use crate::source_control::{
-    NEXT_CHANGE, PREVIOUS_CHANGE, SourceControl, ask, column, direction, tr, tr_args,
+    NEXT_CHANGE, PREVIOUS_CHANGE, SourceControl, ask, column, direction, tr, tr_args, tr_name,
 };
 
 type Client = RestHostClient<Arc<dyn HttpTransport>>;
 
+const GAP: f32 = 8.0;
 const OVERDRAW: f32 = 600.0;
 const MOST_LINES: usize = 12;
 
@@ -57,6 +60,8 @@ pub(crate) struct PullRequestView {
     /// What the lists said last. The lists and the pull request itself don't tell the same.
     listed: Option<PullRequestRow>,
     pub(super) about: Option<Rc<Discussion>>,
+    /// The pull request with newer commits than the tab shows.
+    newer: Option<(Discussion, Vec<CheckItem>)>,
     pub(super) checks: Vec<CheckItem>,
     pub(super) opened_in: WindowId,
     pub(super) section: Section,
@@ -71,8 +76,10 @@ pub(crate) struct PullRequestView {
     pub(super) next_draft: u64,
     /// The resolved threads that show whole.
     pub(super) unfolded: HashSet<String>,
-    /// Why the last read or the last thing sent failed.
+    /// Why the last read failed.
     problem: Option<SharedString>,
+    /// Why the last thing sent failed.
+    unsent: Option<SharedString>,
     reading: Option<Task<()>>,
     pub(super) ai_review: Option<Task<()>>,
     sending: Option<Task<()>>,
@@ -80,7 +87,6 @@ pub(crate) struct PullRequestView {
     _watches: [Subscription; 3],
 }
 
-/// Opens the tab of a pull request of the repository at `root`, or goes to it.
 pub(crate) fn open_pull_request(
     root: &Path,
     number: u64,
@@ -148,6 +154,7 @@ impl PullRequestView {
             listed: Some(request.clone()),
             request,
             about: None,
+            newer: None,
             checks: Vec::new(),
             opened_in,
             section: Section::Conversation,
@@ -161,6 +168,7 @@ impl PullRequestView {
             next_draft: 0,
             unfolded: HashSet::new(),
             problem: None,
+            unsent: None,
             reading: None,
             ai_review: None,
             sending: None,
@@ -170,12 +178,16 @@ impl PullRequestView {
         this
     }
 
-    /// Reads the pull request again when the lists say it is another one now.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let listed = self.pull_requests.read(cx).lists(&self.root);
         let Some(lists) = listed else {
             return;
         };
+        let is_here = lists.at.repo == self.at.repo && lists.at.instance == self.at.instance;
+        if !is_here {
+            cx.notify();
+            return;
+        }
         let overview = lists.overview.as_ref();
         let row = overview.and_then(|it| it.row(self.request.number)).cloned();
         self.at = lists.at.clone();
@@ -191,7 +203,6 @@ impl PullRequestView {
         self.sending.is_some()
     }
 
-    /// Asks the site something.
     fn ask_site<T: Send + 'static>(
         &self,
         cx: &App,
@@ -208,8 +219,10 @@ impl PullRequestView {
 
     pub(super) fn read(&mut self, cx: &mut Context<Self>) {
         let number = self.request.number;
+        let numbers = self.numbers_url();
         let asked = self.ask_site(cx, move |client, repo| {
             let about = client.discussion(repo, number)?;
+            prepare_words(&about, &numbers);
             let checks = client.checks(repo, &about.request.head_commit, Some(number));
             Ok((about, checks))
         });
@@ -233,10 +246,39 @@ impl PullRequestView {
         cx: &mut Context<Self>,
     ) {
         self.problem = None;
-        match checks {
-            Ok(checks) => self.checks = checks,
-            Err(failure) => self.show_problem(&failure, cx),
+        let checks = checks.unwrap_or_else(|failure| {
+            self.show_problem(&failure, cx);
+            Vec::new()
+        });
+        let is_newer = self.about.as_deref().is_some_and(|shown| {
+            let is_pushed = shown.request.head_commit != about.request.head_commit;
+            let is_moved = shown.base_commit != about.base_commit;
+            (is_pushed && about.request.is_open()) || (is_moved && self.is_reviewing())
+        });
+        if is_newer {
+            self.newer = Some((about, checks));
+            cx.notify();
+        } else {
+            self.show_request(about, checks, cx);
         }
+    }
+
+    pub(super) fn is_reviewing(&self) -> bool {
+        !self.drafts.is_empty() || self.ai_review.is_some()
+    }
+
+    fn show_newer(&mut self, cx: &mut Context<Self>) {
+        if self.is_reviewing() {
+            return;
+        }
+        if let Some((about, checks)) = self.newer.take() {
+            self.show_request(about, checks, cx);
+        }
+    }
+
+    fn show_request(&mut self, about: Discussion, checks: Vec<CheckItem>, cx: &mut Context<Self>) {
+        self.newer = None;
+        self.checks = checks;
         let commits = |about: &Discussion| {
             let request = &about.request;
             (request.head_commit.clone(), about.base_commit.clone())
@@ -261,37 +303,74 @@ impl PullRequestView {
         cx.notify();
     }
 
-    /// Sends something to the site, and reads the pull request and the lists again when it took
-    /// it. `then` puts the sent texts away.
-    pub(super) fn send(
+    pub(super) fn send<T: Send + 'static>(
         &mut self,
         window: &Window,
         cx: &mut Context<Self>,
-        what: impl FnOnce(&Client, &RemoteRepoRef) -> Result<(), VcsFailure> + Send + 'static,
-        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        what: impl FnOnce(&Client, &RemoteRepoRef) -> Result<T, VcsFailure> + Send + 'static,
+        then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
     ) {
         if self.is_sending() {
             return;
         }
         let asked = self.ask_site(cx, what);
-        self.problem = None;
+        self.unsent = None;
         self.sending = Some(cx.spawn_in(window, async move |this, cx| {
             let answer = asked.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.sending = None;
                 match answer {
-                    Ok(()) => {
-                        then(this, window, cx);
+                    Ok(answer) => {
+                        then(this, answer, window, cx);
                         this.read(cx);
                         let (lists, root) = (this.pull_requests.clone(), this.root.clone());
                         lists.update(cx, |it, cx| it.read(&root, cx));
                     }
-                    Err(failure) => this.show_problem(&failure, cx),
+                    Err(failure) if failure.problem == VcsProblem::TimedOut => {
+                        let host = &this.at.instance.host;
+                        this.unsent = Some(tr_name(cx, "source-control-pr-maybe-sent", host));
+                        this.read(cx);
+                    }
+                    Err(failure) => this.show_unsent(&failure, cx),
                 }
                 cx.notify();
             });
         }));
         cx.notify();
+    }
+
+    pub(super) fn show_unsent(&mut self, failure: &VcsFailure, cx: &App) {
+        self.unsent = Some(explain(failure, &self.at.instance.host, cx));
+    }
+
+    fn newer_bar(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        self.newer.as_ref()?;
+        let c = ControlColours::active(cx);
+        let text = if self.is_reviewing() {
+            tr(cx, "source-control-pr-new-commits-wait")
+        } else {
+            tr(cx, "source-control-pr-new-commits")
+        };
+        let show = (!self.is_reviewing()).then(|| {
+            Button::new("show-newer", tr(cx, "source-control-pr-show-new-commits"))
+                .on_click(cx.listener(|this, _, _, cx| this.show_newer(cx)))
+        });
+        Some(
+            div()
+                .id("newer-commits")
+                .role(accesskit::Role::Status)
+                .flex()
+                .flex_row_for(direction(cx))
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(GAP))
+                .p(panel_padding_px())
+                .border_b_1()
+                .border_color(rgba(c.line))
+                .bg(rgba(c.raised))
+                .child(div().flex_1().min_w_0().child(text))
+                .children(show),
+        )
     }
 
     fn name(&self) -> SharedString {
@@ -316,8 +395,13 @@ impl Focusable for PullRequestView {
 
 impl TabView for PullRequestView {
     fn tab_key(&self) -> SharedString {
-        let root = self.root.display();
-        format!("pull-request:{root}:{}", self.request.number).into()
+        let (root, repo) = (self.root.display(), &self.at.repo);
+        let number = self.request.number;
+        format!(
+            "pull-request:{root}:{}/{}:{number}",
+            repo.host, repo.full_path
+        )
+        .into()
     }
 
     fn tab_state(&self, cx: &App) -> ViewTabState {
@@ -367,12 +451,16 @@ impl Render for PullRequestView {
             Section::Files => self.files(window, cx),
             Section::Checks => self.checks(window, cx),
         };
-        let problem = self.problem.clone().map(|problem| {
-            column()
-                .px(panel_padding_px())
-                .pb(panel_padding_px())
-                .child(FieldError::new("pull-request-problem", problem))
+        let problems = [
+            ("pull-request-unsent", &self.unsent),
+            ("pull-request-problem", &self.problem),
+        ];
+        let problems = problems.into_iter().filter_map(|(id, problem)| {
+            let shown = column().px(panel_padding_px()).pb(panel_padding_px());
+            Some(shown.child(FieldError::new(id, problem.clone()?)))
         });
+        let problems: Vec<Div> = problems.collect();
+        let newer = self.newer_bar(cx);
         column()
             .id("pull-request")
             .role(accesskit::Role::Group)
@@ -383,7 +471,8 @@ impl Render for PullRequestView {
             .text_color(rgba(c.text))
             .text_align_for(direction(cx))
             .child(self.header(window, cx))
-            .children(problem)
+            .children(newer)
+            .children(problems)
             .child(self.strip(cx))
             .child(body)
             .children(self.ai_review_bar(cx))

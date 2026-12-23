@@ -198,8 +198,6 @@ impl GitEngine {
         engine
     }
 
-    /// Whether the user's own credential helpers have a sign-in for the site at `address`, which is
-    /// its origin. It asks nobody.
     pub(crate) fn has_own_sign_in(&self, folder: &Path, address: &str) -> bool {
         let Some((scheme, host)) = address.split_once("://") else {
             return false;
@@ -211,13 +209,10 @@ impl GitEngine {
         found.is_ok_and(|found| found.exit_code == 0)
     }
 
-    /// Git asks for a sign-in at the site at `address` without the user's credential helpers.
     pub(crate) fn leave_out_credential_helpers(&mut self, address: &str) {
         self.settings.push(format!("credential.{address}.helper="));
     }
 
-    /// The askpass helper still runs, so that nothing else asks, but it has nobody to ask.
-    /// Without a helper, the empty name keeps Git from the desktop's own password window.
     pub(crate) fn without_prompts(&self) -> Self {
         let mut engine = self.without_helper_windows();
         engine = engine.with_environment(ASKPASS_ADDRESS, String::new());
@@ -227,7 +222,6 @@ impl GitEngine {
         engine
     }
 
-    /// Git Credential Manager doesn't open its own sign-in.
     pub(crate) fn without_helper_windows(&self) -> Self {
         self.with_environment("GCM_INTERACTIVE", "never".to_owned())
     }
@@ -236,7 +230,6 @@ impl GitEngine {
         self.prompts_open.is_some()
     }
 
-    /// Git in `folder` doesn't look for a repository in the folders above it.
     pub(crate) fn outside_repositories_around(&self, folder: &Path) -> Self {
         let above = folder.parent().unwrap_or(folder);
         self.with_environment(
@@ -245,7 +238,6 @@ impl GitEngine {
         )
     }
 
-    /// This engine for a step that has to run even after its job was cancelled.
     pub(crate) fn not_cancelled(&self) -> Self {
         Self {
             cancel: None,
@@ -291,7 +283,6 @@ impl GitEngine {
         }))
     }
 
-    /// Runs a read that compares working-tree files, which Git passes through `filter.*` programs.
     pub(crate) fn run_untrusted_on_files(
         &self,
         repo: &Path,
@@ -393,8 +384,6 @@ impl GitEngine {
         self.check_write(&out, repo)
     }
 
-    /// Git reads an argument like `[v2].ass` as a pattern that also names `v.ass`, so paths go
-    /// through stdin as they are.
     fn run_on_paths(
         &self,
         repo: &Path,
@@ -424,7 +413,6 @@ impl GitEngine {
         Ok(out.started && out.exit_code == 1)
     }
 
-    /// Runs a command that can stop on conflicting files and says so when it does.
     pub(crate) fn write_that_merges(
         &self,
         repo: &Path,
@@ -755,7 +743,6 @@ impl GitEngine {
         Ok(String::from_utf8_lossy(&rev.stdout).trim().to_owned())
     }
 
-    /// Commits `path` and leaves everything else that is staged as it is.
     pub(crate) fn commit_only(
         &self,
         repo: &Path,
@@ -790,7 +777,6 @@ impl GitEngine {
         Ok(out.started && out.exit_code == 0)
     }
 
-    /// Reads the commit itself, which names its parent also where a shallow clone ends.
     fn is_first_commit(&self, repo: &Path) -> Result<bool, VcsFailure> {
         let args = svec(&["cat-file", "commit", "HEAD"]);
         let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
@@ -944,7 +930,6 @@ impl GitEngine {
         )
     }
 
-    /// The short name when Git reads it as `name`, and the full one when another ref shares it.
     fn name_for_git(&self, repo: &Path, name: RefName<'_>) -> Result<String, VcsFailure> {
         let (short, full) = name.short_and_full();
         validate_ref_syntax(short)?;

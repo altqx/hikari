@@ -38,6 +38,7 @@ pub fn git_failure(failure: VcsFailure) -> Box<ApiError> {
         VcsProblem::Conflict => (errors::REFUSED, "conflict"),
         VcsProblem::Locked => (errors::BUSY, "locked"),
         VcsProblem::ChangedMeanwhile => (errors::REFUSED, "changed_meanwhile"),
+        VcsProblem::TooManyRequests => (errors::UNAVAILABLE, "too_many_requests"),
         VcsProblem::NotInParts => (errors::REFUSED, "not_in_parts"),
         VcsProblem::UnsavedEdits => (errors::REFUSED, "unsaved_edits"),
         VcsProblem::SignInNeeded => (errors::REFUSED, "sign_in_needed"),

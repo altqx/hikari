@@ -115,7 +115,6 @@ impl PublishFields {
         self.pick_site(site.unwrap_or(0), None, cx);
     }
 
-    /// Asks the site at `index` for the names a repository can have in front.
     fn pick_site(&mut self, index: usize, owner: Option<String>, cx: &mut Context<Self>) {
         self.site = index;
         self.owners.clear();
@@ -220,7 +219,10 @@ impl Render for PublishFields {
                     cx.notify();
                 });
             });
-        let help = if self.is_private {
+        let owner = self.owners.get(self.owner);
+        let help = if self.is_private && owner.is_some_and(Owner::is_shared) {
+            "source-control-publish-private-shared-help"
+        } else if self.is_private {
             "source-control-publish-private-help"
         } else {
             "source-control-publish-public-help"
@@ -360,7 +362,6 @@ impl Actions<'_> {
     }
 }
 
-/// The address of a new, empty repository.
 async fn new_repository(
     accounts: &Entity<Accounts>,
     name: String,
@@ -395,7 +396,6 @@ async fn new_repository(
     }
 }
 
-/// `None` when the user has to make it at the site.
 async fn create(
     accounts: &Entity<Accounts>,
     wanted: Wanted,

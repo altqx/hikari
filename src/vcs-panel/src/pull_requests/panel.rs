@@ -232,7 +232,9 @@ impl PullRequestsPanelView {
         ];
         let menu = ContextMenuSpec::new(at, items).on_activate(move |id, _, _, cx| {
             match id {
-                "source-control-pr-open-at-site" => cx.open_url(&request.url),
+                "source-control-pr-open-at-site" if !request.url.is_empty() => {
+                    cx.open_url(&request.url);
+                }
                 "source-control-pr-copy-link" => {
                     cx.write_to_clipboard(ClipboardItem::new_string(request.url.clone()));
                 }
@@ -363,7 +365,6 @@ impl PullRequestsPanelView {
         Some(picker)
     }
 
-    /// What to do when the user can't see pull requests here yet.
     fn not_there_card(&self, whereabouts: Whereabouts, cx: &mut Context<Self>) -> Option<Div> {
         Some(match whereabouts {
             Whereabouts::Asking | Whereabouts::At(_) => return None,
@@ -584,13 +585,13 @@ impl PullRequestsPanelView {
     }
 }
 
-/// What went wrong at the site `host`.
 pub(crate) fn explain(problem: &VcsFailure, host: &str, cx: &App) -> SharedString {
     match problem.problem {
         VcsProblem::Unreachable | VcsProblem::TimedOut => {
             tr_name(cx, "source-control-site-unreachable", host)
         }
         VcsProblem::SignInNeeded => tr(cx, "source-control-not-signed-in"),
+        VcsProblem::TooManyRequests => tr_name(cx, "source-control-site-asked-too-much", host),
         _ => problem.message.clone().into(),
     }
 }
@@ -624,7 +625,6 @@ pub(crate) fn state_glyph(
     }
 }
 
-/// `None` where nothing was checked.
 pub(crate) fn checks_glyph(
     checks: CheckStatus,
     cx: &App,

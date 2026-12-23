@@ -9,7 +9,7 @@ use gpui::{
 };
 use hikari_updates::render_markdown;
 
-use crate::controls::{ControlColours, rgba};
+use crate::controls::{ControlColours, rgba, tooltip_at_pointer};
 use crate::{LocaleDirectionExt as _, text_direction};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -366,11 +366,18 @@ impl Renderer<'_> {
         }
         let (ranges, urls): (Vec<_>, Vec<_>) = links.into_iter().unzip();
         let open = Arc::clone(&self.open);
-        let text = InteractiveText::new(id, styled).on_click(ranges, move |ix, _, cx| {
-            if let Some(url) = urls.get(ix) {
-                open(url, cx);
-            }
-        });
+        let places: Vec<_> = ranges.iter().cloned().zip(urls.clone()).collect();
+        let text = InteractiveText::new(id, styled)
+            .on_click(ranges, move |ix, _, cx| {
+                if let Some(url) = urls.get(ix) {
+                    open(url, cx);
+                }
+            })
+            .tooltip(move |at, _, cx| {
+                let mut places = places.iter();
+                let (_, url) = places.find(|(range, _)| range.contains(&at))?;
+                Some(tooltip_at_pointer(url.clone(), cx))
+            });
         line.child(text).into_any_element()
     }
 

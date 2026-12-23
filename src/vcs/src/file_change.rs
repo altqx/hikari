@@ -141,7 +141,6 @@ impl GitEngine {
         self.set_staged(repo, &change.path, &mode, &id)
     }
 
-    /// Whether the index has CRLF in the file `path`, which reads as `text` on disk.
     fn is_staged_with_crlf(
         &self,
         repo: &Path,
@@ -246,7 +245,6 @@ impl GitEngine {
         Ok((self.stored(repo, old)?, self.stored(repo, new)?))
     }
 
-    /// Looks files up by names such as `HEAD:ep01.ass`.
     fn find_stored<const N: usize>(
         &self,
         repo: &Path,
@@ -401,7 +399,6 @@ fn require_repository_path(path: &str) -> Result<(), VcsFailure> {
     }
 }
 
-/// Windows also reaches `.git` by its short name, and with dots or spaces after it.
 fn is_git_folder(name: &str) -> bool {
     let name = name.trim_end_matches(['.', ' ']);
     name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case("git~1")

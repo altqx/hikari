@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{VcsFailure, VcsProblem};
 use crate::hosts::discussion::{Discussion, Thread};
 use crate::hosts::overview::PullRequestRow;
-use crate::hosts::review::NewReview;
+use crate::hosts::review::{NewReview, Unsent};
 
 /// Supported Git hosting platforms per ADR 0035 (Q832).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -125,7 +125,6 @@ impl HostInstance {
         Some(format!("{}{path}", self.web_url()))
     }
 
-    /// GitHub takes a browser sign-in only from apps with a client secret.
     pub(crate) fn authorize_url(&self) -> Option<String> {
         let path = match self.kind {
             HostKind::GitHub => return None,
@@ -201,7 +200,6 @@ impl HostInstance {
     }
 }
 
-/// The public ID the owner registered with `tools/human/oauth-apps/register.py`, if any.
 fn registered_client_id(host: &str) -> Option<String> {
     let ids: BTreeMap<String, Option<String>> =
         serde_json::from_str(include_str!("client_ids.json")).expect("client_ids.json is valid");
@@ -613,7 +611,6 @@ impl<T: HttpTransport + ?Sized> HttpTransport for Arc<T> {
 
 /// Unified pull-request and CI-checks client across GitHub, GitLab, and Forgejo.
 pub trait GitHostClient: Send + Sync {
-    /// The newest open ones.
     fn open_pull_requests(&self, repo: &RemoteRepoRef) -> Result<Vec<PullRequestRow>, VcsFailure>;
     fn create_pull_request(
         &self,
@@ -641,8 +638,7 @@ pub trait GitHostClient: Send + Sync {
         repo: &RemoteRepoRef,
         about: &Discussion,
         review: &NewReview,
-    ) -> Result<(), VcsFailure>;
-    /// Merges the pull request, unless somebody pushed to it since `about` was read.
+    ) -> Result<Option<Unsent>, VcsFailure>;
     fn merge(
         &self,
         repo: &RemoteRepoRef,
@@ -650,7 +646,6 @@ pub trait GitHostClient: Send + Sync {
         method: MergeMethod,
     ) -> Result<(), VcsFailure>;
     fn checks_of(&self, repo: &RemoteRepoRef, commit: &str) -> Result<Vec<CheckItem>, VcsFailure>;
-    /// Runs the failed checks of `commit` again, where the user may.
     fn run_failed_checks_again(&self, repo: &RemoteRepoRef, commit: &str)
     -> Result<(), VcsFailure>;
 }

@@ -32,7 +32,6 @@ pub(crate) fn tr_name(cx: &App, id: &str, name: &str) -> SharedString {
     tr_args(cx, id, [("name", name.into())])
 }
 
-/// The names one per line, cut after a few with how many more there are.
 pub(crate) fn name_list<'a>(cx: &App, names: impl ExactSizeIterator<Item = &'a str>) -> String {
     const MOST: usize = 8;
     let total = names.len();

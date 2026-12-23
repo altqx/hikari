@@ -124,7 +124,6 @@ impl Version {
         }
     }
 
-    /// Where `line` comes from: an older version that has it as it is, else the first that has it.
     fn closest(
         &self,
         line: usize,
@@ -167,7 +166,6 @@ fn is_hss(path: &str) -> bool {
     extension.is_some_and(|extension| extension.eq_ignore_ascii_case("hss"))
 }
 
-/// The Lines of a subtitle file.
 pub(crate) fn lines_of(path: &str, file: &[u8]) -> Vec<AssLineSnapshot> {
     Version::read(path, file.to_vec()).lines
 }
@@ -388,7 +386,6 @@ impl Trail<'_> {
         }
     }
 
-    /// Follows the file under its earlier name, and returns the newest commit with it.
     fn go_on_with(
         &mut self,
         earlier: &Earlier,
@@ -403,7 +400,6 @@ impl Trail<'_> {
         Ok(self.commits.first().map(id_of))
     }
 
-    /// The file in each of `commits` that has it.
     fn versions_in(&mut self, commits: &[String]) -> Result<Vec<(String, Version)>, VcsFailure> {
         let mut versions = Vec::new();
         for commit in commits {
@@ -414,7 +410,6 @@ impl Trail<'_> {
         Ok(versions)
     }
 
-    /// The file in `commit`, or `None` when that commit removed it.
     fn version(&mut self, commit: &str) -> Result<Option<Version>, VcsFailure> {
         if !self.versions.contains_key(commit) {
             self.versions.clear();
@@ -467,7 +462,6 @@ impl Trail<'_> {
         Ok(files)
     }
 
-    /// The file that `commit` renamed to this one, or made this one from.
     fn earlier_file(&self, commit: &str) -> Result<Option<Earlier>, VcsFailure> {
         let args = svec(&[
             "diff-tree",
@@ -501,7 +495,6 @@ impl Trail<'_> {
         Ok(is_there.then_some(Earlier { path, is_converted }))
     }
 
-    /// Whether a shallow clone ends at `commit`, so that its changes are unknown.
     fn is_cut_off(&self, commit: &str) -> Result<bool, VcsFailure> {
         let args = svec(&["rev-parse", "--git-path", "shallow"]);
         let engine = self.engine;

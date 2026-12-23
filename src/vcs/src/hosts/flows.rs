@@ -68,7 +68,6 @@ pub fn grant_by_code(
     poll_for_grant(transport, instance, wait, show)
 }
 
-/// `wait` pauses and says how long the sign-in has lasted.
 fn poll_for_grant(
     transport: &dyn HttpTransport,
     instance: &HostInstance,
@@ -153,7 +152,6 @@ pub fn grant_in_browser(
     Err(NoGrant::TooLate)
 }
 
-/// The code in the browser's request, or `None` for a request that isn't this sign-in's answer.
 fn answered_code(stream: TcpStream, request: &PkceRequest) -> Result<Option<String>, NoGrant> {
     let target = read_target(&stream);
     let answer = target.and_then(|target| read_answer(&target, &request.state));
