@@ -187,6 +187,15 @@ fn drive_target(root: &str) -> impl Fn(char) -> Option<String> + use<> {
     }
 }
 
+/// What `path` leads to behind its drive, if one of `folders` can be there.
+pub(crate) fn path_behind_drive(path: &str, folders: &[String]) -> Option<String> {
+    behind_drive(path, |drive| {
+        let remote = is_remote_drive(drive);
+        let near = folders.iter().find(|f| f.starts_with(r"\\") == remote)?;
+        drive_target(near)(drive)
+    })
+}
+
 /// `root` as saved by beta.6, which kept the letter of a mapped drive, or with the `\\?\` prefix.
 fn names_root(saved: &str, root: &str, target: impl Fn(char) -> Option<String>) -> bool {
     same_path(saved, root, true)

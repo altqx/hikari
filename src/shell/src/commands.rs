@@ -286,6 +286,12 @@ impl CommandRegistry {
         }
     }
 
+    pub fn unregister(&mut self, id: &str) {
+        if self.commands.remove(id).is_some() {
+            self.order.retain(|known| known != id);
+        }
+    }
+
     pub fn set_availability(
         &mut self,
         id: &str,

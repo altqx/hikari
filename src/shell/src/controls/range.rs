@@ -387,6 +387,9 @@ pub struct ProgressBar {
     look: ProgressLook,
 }
 
+const BUSY_TURN: f32 = 1.2;
+const BUSY_ARC_STEPS: usize = 16;
+
 impl ProgressBar {
     pub fn new(id: impl Into<ElementId>, fraction: Option<f32>) -> Self {
         Self {
@@ -437,6 +440,51 @@ impl RenderOnce for ProgressBar {
             ProgressLook::Flat => flat_progress(track, self.fraction, cx),
             ProgressLook::Fusion => fusion_progress(track, self.fraction, cx),
         }
+    }
+}
+
+/// qt-final's turning `run-busy` icon.
+#[derive(IntoElement)]
+pub struct BusyIcon {
+    size: f32,
+}
+
+impl BusyIcon {
+    pub fn new(size: f32) -> Self {
+        Self { size }
+    }
+}
+
+impl RenderOnce for BusyIcon {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let colours = [(rgba(c.text), 0.75), (rgba(c.accent), 0.25)];
+        let turned = animation_phase(BUSY_TURN);
+        window.request_animation_frame();
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
+                let unit = bounds.size.width / 16.0;
+                let at = |turn: f32| {
+                    let angle = turn * std::f32::consts::TAU;
+                    bounds.center() + point(unit * 6.5 * angle.cos(), unit * 6.5 * angle.sin())
+                };
+                let mut from = turned;
+                for (colour, share) in colours {
+                    let mut arc = PathBuilder::stroke(unit);
+                    arc.move_to(at(from));
+                    for step in 1..=BUSY_ARC_STEPS {
+                        arc.line_to(at(from + share * step as f32 / BUSY_ARC_STEPS as f32));
+                    }
+                    from += share;
+                    if let Ok(path) = arc.build() {
+                        window.paint_path(path, colour);
+                    }
+                }
+            },
+        )
+        .size(px(self.size))
+        .flex_shrink_0()
     }
 }
 

@@ -2,7 +2,7 @@
 
 use hikari_helper_messages::{Reader, Writer};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const HELPER_NAME: &str = "hikari-lua-helper";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -42,6 +42,8 @@ pub enum ProgressEvent {
     Task = 3,
     Title = 4,
     Started = 5,
+    /// A file the guard kept from running: its path, then the hex SHA-256 of its content.
+    Refused = 6,
 }
 
 impl ProgressEvent {
@@ -52,6 +54,7 @@ impl ProgressEvent {
             3 => Some(Self::Task),
             4 => Some(Self::Title),
             5 => Some(Self::Started),
+            6 => Some(Self::Refused),
             _ => None,
         }
     }
@@ -539,6 +542,50 @@ fn read_count(
 
 fn read_string(reader: &mut Reader<'_>) -> String {
     String::from_utf8_lossy(reader.str()).into_owned()
+}
+
+/// Which files a guarded script may run: any in `free_folders`, others only with approved content.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScriptGuard {
+    pub free_folders: Vec<String>,
+    /// Lower-case hex SHA-256 of each approved file's bytes.
+    pub approved: Vec<String>,
+}
+
+pub fn encode_guard_into(writer: &mut Writer, guard: Option<&ScriptGuard>) {
+    writer.u8(u8::from(guard.is_some()));
+    let Some(guard) = guard else {
+        return;
+    };
+    for list in [&guard.free_folders, &guard.approved] {
+        writer.i32(list.len() as i32);
+        for item in list {
+            writer.str(item.as_bytes());
+        }
+    }
+}
+
+/// `None` when malformed; `Some(None)` for a script that isn't guarded.
+pub fn decode_guard(reader: &mut Reader<'_>, payload_len: usize) -> Option<Option<ScriptGuard>> {
+    let guarded = reader.u8();
+    if !reader.ok() || guarded > 1 {
+        return None;
+    }
+    if guarded == 0 {
+        return Some(None);
+    }
+    let mut lists = [Vec::new(), Vec::new()];
+    for list in &mut lists {
+        let count = read_count(reader, payload_len, 4)?;
+        for _ in 0..count {
+            list.push(read_string(reader));
+        }
+    }
+    let [free_folders, approved] = lists;
+    reader.ok().then_some(Some(ScriptGuard {
+        free_folders,
+        approved,
+    }))
 }
 
 pub fn encode_info_into(writer: &mut Writer, info: &ScriptInfo) {

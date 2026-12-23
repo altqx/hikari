@@ -264,8 +264,8 @@ pub use popup_kit::{
     MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX, MIN_TOOLTIP_TIMEOUT_MS, MessageBoxCallback, MessageBoxEvent,
     MessageBoxOutcome, MessageBoxSpec, MessageBoxView, MessageChoice, MessageChoiceRole,
     MessageHost, MessageHostCallback, NoticeSeverity, PopoverEvent, PopoverHost, PopoverMode,
-    StackedToast, ToastLogRecord, ToastStackEvent, ToastStackHost, ToolTipTiming, days_in_month,
-    field_opens_context_menu, is_leap_year,
+    StackedToast, ToastLogRecord, ToastStackEvent, ToastStackHost, ToolTipTiming, ask_message,
+    days_in_month, field_opens_context_menu, is_leap_year, is_question_open,
 };
 pub use popup_window::{
     PopupHold, PopupSide, PopupWindowSpec, close_on_focus_loss, hold_popups_open,
