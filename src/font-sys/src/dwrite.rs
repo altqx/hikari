@@ -7,8 +7,8 @@ use hikari_fonts::{FaceListProgress, SystemFace, face_covers_all};
 use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STYLE_NORMAL, DWRITE_INFORMATIONAL_STRING_ID,
-    DWRITE_INFORMATIONAL_STRING_POSTSCRIPT_NAME,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_INFORMATIONAL_STRING_ID, DWRITE_INFORMATIONAL_STRING_POSTSCRIPT_NAME,
     DWRITE_INFORMATIONAL_STRING_PREFERRED_FAMILY_NAMES,
     DWRITE_INFORMATIONAL_STRING_WIN32_FAMILY_NAMES,
     DWRITE_INFORMATIONAL_STRING_WIN32_SUBFAMILY_NAMES, DWriteCreateFactory, IDWriteFactory,
@@ -20,6 +20,20 @@ use windows::Win32::Storage::FileSystem::{
     GetFinalPathNameByHandleW, OPEN_EXISTING, VOLUME_NAME_DOS,
 };
 use windows::core::{BOOL, Interface, PCWSTR};
+
+fn width_percent(stretch: DWRITE_FONT_STRETCH) -> i32 {
+    match stretch.0 {
+        1 => 50,
+        2 => 63,
+        3 => 75,
+        4 => 88,
+        6 => 113,
+        7 => 125,
+        8 => 150,
+        9 => 200,
+        _ => 100,
+    }
+}
 
 fn utf16_to_string(slice: &[u16]) -> String {
     let end = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
@@ -203,6 +217,8 @@ pub fn list_system_faces(mut progress: Option<FaceListProgress<'_>>) -> Vec<Syst
             // SAFETY: pure getters on valid IDWriteFont.
             let weight = unsafe { font.GetWeight() }.0;
             // SAFETY: pure getter on valid IDWriteFont.
+            let width = width_percent(unsafe { font.GetStretch() });
+            // SAFETY: pure getter on valid IDWriteFont.
             let italic = unsafe { font.GetStyle() } != DWRITE_FONT_STYLE_NORMAL;
 
             let mut index = 0i32;
@@ -255,6 +271,7 @@ pub fn list_system_faces(mut progress: Option<FaceListProgress<'_>>) -> Vec<Syst
                 path,
                 index,
                 weight,
+                width,
                 italic,
                 ..SystemFace::default()
             });

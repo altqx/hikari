@@ -348,7 +348,7 @@ impl FontResolver for LibassFontService {
             .min_by_key(|f| {
                 let italic_penalty = if f.italic == query.italic { 0 } else { 1000 };
                 let weight_diff = (f.weight - query.weight as i32).abs();
-                italic_penalty + weight_diff
+                (italic_penalty + weight_diff, (f.width - 100).abs())
             })?;
         Some(FontFaceInfo {
             family: if !best.listed_family.is_empty() {

@@ -475,6 +475,30 @@ fn a_hss_template_that_fails_stops_the_compile_and_is_named() {
 }
 
 #[test]
+fn syllables_of_a_hss_stand_side_by_side() {
+    let text = "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1280 720\n\n\
+         [style Song]\nfont: 60 Arial\nalign: 8\nmargins: 40 40 60\n\n\
+         [karaoke k7d4n2ce] 0:01 0:05\nstyle: Song\n~ 0 ho\n~ 60 shi\n~ 120 no\n\n\
+         [template t5k2m7qa]\nclass: syl\nstyle: Song\nbody:\n  {\\pos($sleft,$sright)}\n";
+    let file = parse_hss(text.as_bytes()).document;
+    let made = effect_lines(&compiled_hss(&file, LuaPermission::Denied).unwrap());
+    let edges: Vec<(i32, i32)> = made
+        .iter()
+        .map(|line| {
+            let pos = line.text.split_once("\\pos(").unwrap().1;
+            let (left, right) = pos.split_once(')').unwrap().0.split_once(',').unwrap();
+            (left.parse().unwrap(), right.parse().unwrap())
+        })
+        .collect();
+    assert_eq!(edges.len(), 3);
+    assert!(
+        edges.windows(2).all(|two| two[0].1 == two[1].0),
+        "{edges:?}"
+    );
+    assert!((edges[0].0 + edges[2].1 - 1280).abs() <= 1, "{edges:?}");
+}
+
+#[test]
 fn a_hss_line_keeps_its_random_effect_when_another_line_changes() {
     let file = |other: &str| {
         let text = format!(
