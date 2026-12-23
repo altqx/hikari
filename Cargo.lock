@@ -4361,6 +4361,7 @@ name = "hikari-launch"
 version = "0.1.0"
 dependencies = [
  "hikari-settings",
+ "hikari-workspace",
  "serde_json",
 ]
 
