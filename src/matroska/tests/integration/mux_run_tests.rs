@@ -260,6 +260,27 @@ fn an_output_is_written_by_one_mux_at_a_time_and_never_a_subtitle_file() {
         Err(MuxError::OutputIsSubtitles { .. })
     ));
     assert_eq!(bench.read("ep04.HSS").unwrap(), "mine");
+
+    symlink("ep04.HSS", bench.dir.join("linked")).unwrap();
+    symlink("linked", bench.dir.join("ep04.mkv")).unwrap();
+    bench.plan.output_path = bench.dir.join("ep04.mkv");
+    assert!(matches!(
+        bench.run(),
+        Err(MuxError::OutputIsSubtitles { .. })
+    ));
+    assert_eq!(bench.read("ep04.HSS").unwrap(), "mine");
+}
+
+#[test]
+fn outputs_with_other_endings_do_not_share_an_unfinished_file() {
+    let mut bench = Bench::new();
+    fs::write(bench.dir.join("identify.json"), "not json").unwrap();
+    assert_eq!(bench.run().unwrap().state(), MuxJobState::Failed);
+    fs::write(bench.dir.join("identify.json"), IDENTIFY).unwrap();
+    bench.plan.output_path = bench.dir.join("out.mka");
+    bench.run().unwrap();
+    assert_eq!(bench.read("out.partial.mkv").unwrap(), "NEW");
+    assert_eq!(bench.read("out.mka").unwrap(), "NEW");
 }
 
 #[test]

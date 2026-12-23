@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{self, ErrorKind, Read};
+use std::io::{ErrorKind, Read};
 use std::path::{self, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -8,7 +8,7 @@ use crc32fast::Hasher as Crc32Hasher;
 use crate::mux::check::check_against_plan;
 use crate::mux::error::{not_writable, refuse_redirected_messages, unreadable};
 use crate::mux::input_hash::tags_xml;
-use crate::mux::output::{OutputLock, refuse_subtitles_as_output};
+use crate::mux::output::{OutputLock, follow_links, refuse_subtitles_as_output};
 use crate::mux::queue::MuxJobState;
 use crate::mux::recipes::build_mkvmerge_options;
 use crate::mux::tool::{
@@ -235,6 +235,7 @@ impl StagedMux<'_> {
             return Err(MuxError::Cancelled);
         }
         refuse_input_as_output(self.options, output)?;
+        refuse_subtitles_as_output(output)?;
         if !self.allow_overwrite {
             refuse_existing(output)?;
         }
@@ -248,20 +249,6 @@ impl StagedMux<'_> {
         }
         fs::rename(&self.partial, &target).map_err(not_writable(&target))
     }
-}
-
-fn follow_links(output: &Path) -> Result<PathBuf, MuxError> {
-    const MOST_LINKS: usize = 40;
-    let mut target = output.to_path_buf();
-    for _ in 0..MOST_LINKS {
-        let Ok(link) = fs::read_link(&target) else {
-            return Ok(target);
-        };
-        target = target.parent().unwrap_or(Path::new("")).join(link);
-    }
-    Err(not_writable(output)(io::Error::from(
-        ErrorKind::InvalidInput,
-    )))
 }
 
 fn refuse_existing(output: &Path) -> Result<(), MuxError> {
@@ -389,12 +376,17 @@ pub(super) fn read_in_chunks(
     }
 }
 
+/// Two outputs that differ only in their ending have an unfinished file each.
 fn partial_output_path(output: &Path) -> PathBuf {
     let raw = output.to_string_lossy().replace(CRC_TOKEN, "PENDING");
-    let stem = Path::new(&raw)
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "output".to_owned());
+    let raw = Path::new(&raw);
+    let is_mkv = raw.extension().is_some_and(|ending| ending == "mkv");
+    let stem = if is_mkv {
+        raw.file_stem()
+    } else {
+        raw.file_name()
+    };
+    let stem = stem.map_or_else(|| "output".into(), |stem| stem.to_string_lossy());
     let file_name = format!("{stem}.partial.mkv");
     match output.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join(file_name),

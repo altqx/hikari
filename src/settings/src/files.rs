@@ -8,7 +8,7 @@ use crate::migrations::{
 };
 use crate::owned_file::{
     FileProblem, FileState, FolderLock, ParseFailure, check_file_version, line_column_at,
-    load_owned_file, read_owned_file, with_suffix, write_file_atomically,
+    load_owned_file, load_owned_file_in_place, read_owned_file, with_suffix, write_file_atomically,
 };
 use crate::qt_import::apply_ini_into_storage;
 use crate::schema::{SettingDefinition, SettingDisposition, SettingScope, find_setting};
@@ -904,6 +904,7 @@ pub struct FileStorage {
     dirty: [bool; 3],
     changed: [BTreeSet<&'static str>; 3],
     writable: [bool; 3],
+    is_read_only: bool,
     settings_unreadable: bool,
     ini_unreadable: bool,
     pending_ini: Option<PathBuf>,
@@ -922,7 +923,24 @@ impl FileStorage {
 
     /// Opens the three settings files in `folder` using `defaults` for default omission.
     pub fn open_with_defaults(folder: impl AsRef<Path>, defaults: Defaults) -> Self {
+        let mut storage = Self::empty(folder, defaults);
+        storage.load();
+        storage
+    }
+
+    /// Reads the settings of `folder` and never changes a file there: one that can't be read keeps
+    /// its name, and nothing is saved.
+    pub fn read_only(folder: impl AsRef<Path>, defaults: Defaults) -> Self {
         let mut storage = Self {
+            is_read_only: true,
+            ..Self::empty(folder, defaults)
+        };
+        storage.load();
+        storage
+    }
+
+    fn empty(folder: impl AsRef<Path>, defaults: Defaults) -> Self {
+        Self {
             folder: folder.as_ref().to_path_buf(),
             defaults,
             settings: toml::Table::new(),
@@ -931,6 +949,7 @@ impl FileStorage {
             dirty: [false; 3],
             changed: [BTreeSet::new(), BTreeSet::new(), BTreeSet::new()],
             writable: [true; 3],
+            is_read_only: false,
             settings_unreadable: false,
             ini_unreadable: false,
             pending_ini: None,
@@ -939,9 +958,7 @@ impl FileStorage {
             file_problem: None,
             problems: Vec::new(),
             ignored: Vec::new(),
-        };
-        storage.load();
-        storage
+        }
     }
 
     /// True when any of the three settings files or `hikari.ini` exists in `folder`.
@@ -1114,19 +1131,23 @@ impl FileStorage {
     fn load(&mut self) {
         for file in SettingsFile::ALL {
             let path = self.path(file);
-            let loaded = match file {
-                SettingsFile::Settings => load_owned_file(&path, |text| {
-                    self.settings = parse_toml_document(text, FORMAT_VERSION)?;
-                    Ok(())
-                }),
-                SettingsFile::Hotkeys => load_owned_file(&path, |text| {
-                    self.hotkeys = parse_toml_document(text, FORMAT_VERSION)?;
-                    Ok(())
-                }),
-                SettingsFile::State => load_owned_file(&path, |text| {
-                    self.state = parse_state_document(text, FORMAT_VERSION)?;
-                    Ok(())
-                }),
+            let parse = |text: &str| {
+                match file {
+                    SettingsFile::Settings => {
+                        self.settings = parse_toml_document(text, FORMAT_VERSION)?;
+                    }
+                    SettingsFile::Hotkeys => {
+                        self.hotkeys = parse_toml_document(text, FORMAT_VERSION)?;
+                    }
+                    SettingsFile::State => {
+                        self.state = parse_state_document(text, FORMAT_VERSION)?;
+                    }
+                }
+                Ok(())
+            };
+            let loaded = match self.is_read_only {
+                true => load_owned_file_in_place(&path, parse),
+                false => load_owned_file(&path, parse),
             };
             if loaded.state == FileState::Broken
                 && let Some(problem) = loaded.problem
@@ -1299,7 +1320,7 @@ impl FileStorage {
     }
 
     pub(crate) fn flush_with_permissions(&mut self, permissions_of: Option<&Path>) -> bool {
-        if self.ini_unreadable {
+        if self.ini_unreadable || self.is_read_only {
             return false;
         }
         let Ok(Some(_lock)) = FolderLock::try_lock(&self.folder) else {
@@ -1734,7 +1755,19 @@ pub struct FileStore {
 impl FileStore {
     pub fn open(folder: impl AsRef<Path>, defaults: Defaults) -> Self {
         let first_start = !FileStorage::exists(folder.as_ref());
-        let files = FileStorage::open_with_defaults(folder, defaults);
+        Self::of(
+            FileStorage::open_with_defaults(folder, defaults),
+            defaults,
+            first_start,
+        )
+    }
+
+    /// See [`FileStorage::read_only`].
+    pub fn read_only(folder: impl AsRef<Path>, defaults: Defaults) -> Self {
+        Self::of(FileStorage::read_only(folder, defaults), defaults, false)
+    }
+
+    fn of(files: FileStorage, defaults: Defaults, first_start: bool) -> Self {
         let mut hub = Hub::new(defaults);
         hub.reload(files.to_memory_storage());
         Self {
