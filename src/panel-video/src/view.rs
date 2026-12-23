@@ -2253,10 +2253,11 @@ impl VideoPanelView {
         if has_no_bars(stage_size, aspect) {
             return false;
         }
-        let Some(sink) = self.active_resize_sink(cx) else {
-            return false;
-        };
-        let Some(ctx) = sink.resize_context(PANEL_VIDEO, stage_size, window, cx) else {
+        let resizable = self.active_resize_sink(cx).and_then(|sink| {
+            let ctx = sink.resize_context(PANEL_VIDEO, stage_size, window, cx)?;
+            Some((sink, ctx))
+        });
+        let Some((sink, ctx)) = resizable else {
             self.stage.borrow_mut().fit_wanted = true;
             return false;
         };
