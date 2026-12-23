@@ -19,7 +19,8 @@ use crate::package::{
     ContentFileChecks, MANIFEST_NAME, Package, PackageFile, PackageProblem, open_package,
     read_plugin_folder, this_platform,
 };
-use crate::program_downloads::mark_executable;
+use crate::program_clean_up::NeededDownloads;
+use crate::program_downloads::{PluginProgramDownloads, mark_executable};
 use crate::secrets::SecretOwner;
 use hikari_minisign::{PublicKey, Refusal, parse_public_key, verify};
 
@@ -708,6 +709,35 @@ impl Installer {
 
     pub fn previous_manifest(&self, id: &str) -> Result<Manifest, String> {
         self.manifest_in(&self.previous_folder(id), id)
+    }
+
+    /// No plugin is installed, updated or removed until `work` returns. Doesn't call `work` when
+    /// `plugins.json` can't be read.
+    pub fn with_needed_downloads(&self, work: impl FnOnce(NeededDownloads)) -> Result<(), String> {
+        let _changing = changing_registry();
+        if !self.folders.registry.is_file() {
+            return Err("there is no plugins file".to_owned());
+        }
+        let mut needed = NeededDownloads::default();
+        for (key, plugin) in &load_registry(&self.folders.registry)? {
+            let (id, folder) = match key.strip_prefix(DEV_PREFIX) {
+                Some(id) if plugin.source == Source::Dev => (id, PathBuf::from(&plugin.path)),
+                _ => (key.as_str(), self.folders.plugins.join(key)),
+            };
+            let previous = self.previous_folder(id);
+            let has_previous = !matches!(previous.try_exists(), Ok(false));
+            for folder in [Some(folder), has_previous.then_some(previous)]
+                .into_iter()
+                .flatten()
+            {
+                match self.manifest_in(&folder, id) {
+                    Ok(manifest) => needed.add(id, PluginProgramDownloads::hashes(&manifest)),
+                    Err(_) => needed.add_everything(id),
+                }
+            }
+        }
+        work(needed);
+        Ok(())
     }
 
     fn manifest_in(&self, folder: &Path, id: &str) -> Result<Manifest, String> {

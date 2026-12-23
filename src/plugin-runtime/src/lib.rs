@@ -24,6 +24,7 @@ pub mod package_file;
 pub mod permission_text;
 pub mod popups;
 pub mod process;
+pub mod program_clean_up;
 pub mod program_downloads;
 pub mod programs;
 pub mod qml_imports;
