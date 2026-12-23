@@ -7,8 +7,8 @@ use std::time::Duration;
 use gpui::{App, Entity};
 use hikari_ai::HttpFetcher;
 use hikari_ai::broker::{
-    ANTIGRAVITY_TOKEN_FILE, antigravity_agent, channel_problem, claude_agent, codex_agent,
-    custom_acp_agent, lend_roots, open_code_agent, system_roots,
+    ANTIGRAVITY_TOKEN_FILE, LentRoots, antigravity_agent, channel_problem, claude_agent,
+    codex_agent, custom_acp_agent, lend_roots, open_code_agent, system_roots,
 };
 use hikari_ai::cli::{
     AgentHost, AgentLatestSources, AgentLatestVersions, claude_update_channel,
@@ -191,6 +191,7 @@ pub(crate) fn agent_ports(
             bridge.clone(),
         );
         let codex_sign_in = Arc::clone(&codex_sign_in);
+        let roots = Arc::new(LentRoots::new(&agents.join("codex/roots"), system_roots));
         move |broker, keys| {
             if let Some(claude) = projects.agent_program("claude") {
                 broker.register("claude", claude_agent(claude, &home, agents.join("claude")));
@@ -202,7 +203,7 @@ pub(crate) fn agent_ports(
                 if let Some(mut spec) = spec {
                     // Codex can't read the certificate stores with the low rights it runs with.
                     if cfg!(windows) && !system_roots().is_empty() {
-                        lend_roots(&mut spec, &agents.join("codex/roots"), system_roots);
+                        lend_roots(&mut spec, Arc::clone(&roots));
                     }
                     broker.register("codex", spec);
                 }

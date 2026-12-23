@@ -3,9 +3,9 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::{env, fs, process};
 
 use gpui::{AppContext as _, TestAppContext};
-use hikari_ai::ApiCaller;
 use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiSettingsStore};
 use hikari_ai::review_controller::ReviewController;
+use hikari_ai::{ApiCaller, StillWaiting};
 use hikari_ai_ui::review::AiReviewHub;
 use hikari_api::{Caller, errors};
 use hikari_ass::load_ass;
@@ -20,11 +20,11 @@ use hikari_settings::{
 };
 use hikari_shell::{
     CommandRegistry, LinesToReviewHandle, ProblemsEntity, ProblemsHandle, SettingsEntity,
-    SettingsHandle, WorkspaceEntity, WorkspaceHandle,
+    SettingsHandle, SharedSessionEntity, SharedSessionHandle, WorkspaceEntity, WorkspaceHandle,
 };
 use serde_json::{Value, json};
 
-use super::{AppApi, holds_code_or_settings, install_api_host, with_api_host};
+use super::{AppApi, call_api, holds_code_or_settings, install_api_host, with_api_host};
 
 const SAMPLE_ASS: &[u8] = concat!(
     "[Script Info]\n",
@@ -788,6 +788,64 @@ fn plugin_marks_show_only_while_their_document_is_active(cx: &mut TestAppContext
     call(cx, "marks.clear", json!({ "document": marked.0 }));
     cx.run_until_parked();
     assert!(shown(cx).is_empty());
+}
+
+#[gpui::test]
+async fn an_agents_script_runs_only_when_approved_and_is_unloaded_after(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let user = env::temp_dir().join(format!("hikari-agent-script-{}", process::id()));
+    let _ = fs::remove_dir_all(&user);
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    workspace.update(cx, |ws, cx| {
+        ws.create_unsaved(SubtitleDocument::new(load_ass(SAMPLE_ASS).document), cx)
+    });
+    let shared = cx.new(|cx| {
+        let mut entity = SharedSessionEntity::new();
+        entity.bind_workspace(&workspace, cx);
+        entity
+    });
+    let runtime = cx.new(|cx| {
+        let config = AutomationRuntimeConfig {
+            helper_path: user.join("no-helper"),
+            shipped_dir: user.join("shipped"),
+            user_dir: Some(user.clone()),
+            behind_drive: None,
+        };
+        AutomationRuntime::new(config, None, cx)
+    });
+    let _host = cx.update(|cx| {
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        cx.set_global(SharedSessionHandle(shared));
+        cx.set_global(AutomationRuntimeHandle(runtime.clone()));
+        install_api_host(Some(&user), cx)
+    });
+    let saved = user.join("ai").join("scripts").join("Fade.lua");
+    let params = json!({ "name": "Fade", "script": "aegisub.register_macro()" });
+    let mut agent = Caller {
+        id: "ai".to_owned(),
+        reviewed: true,
+        ..Caller::default()
+    };
+    let mut call = cx.to_async();
+    let waiting: StillWaiting = Arc::new(|| true);
+    let refused = call_api(&agent, "automation.run", &params, &waiting, &mut call).await;
+    assert_eq!(refused.unwrap_err().code, errors::NOT_GRANTED);
+    assert!(!saved.exists());
+
+    agent.script_approved = true;
+    for _ in 0..2 {
+        let ran = call_api(&agent, "automation.run", &params, &waiting, &mut call).await;
+        let ran = ran.expect("the call ends though the script's helper can't start");
+        assert_eq!(ran["outcome"], "failed");
+        assert_eq!(ran["file"], "Fade.lua");
+        assert_eq!(
+            fs::read_to_string(&saved).unwrap(),
+            "aegisub.register_macro()"
+        );
+        cx.run_until_parked();
+        assert!(runtime.read_with(cx, |runtime, _| runtime.scripts().is_empty()));
+    }
+    let _ = fs::remove_dir_all(&user);
 }
 
 #[gpui::test]

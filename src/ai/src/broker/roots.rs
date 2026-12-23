@@ -29,13 +29,25 @@ fn pem_of(certificates: &[Vec<u8>]) -> String {
     out
 }
 
-struct RootsLease<R> {
+/// A PEM file of the system's roots, written afresh before each process that uses it starts and
+/// deleted when the last one exits. Make only one for each folder.
+pub struct LentRoots {
     path: PathBuf,
-    roots: R,
+    roots: Box<dyn Fn() -> Vec<Vec<u8>> + Send + Sync>,
     users: Mutex<usize>,
 }
 
-impl<R: Fn() -> Vec<Vec<u8>>> RootsLease<R> {
+impl LentRoots {
+    pub fn new(folder: &Path, roots: impl Fn() -> Vec<Vec<u8>> + Send + Sync + 'static) -> Self {
+        let path = folder.join("roots.pem");
+        let _ = fs::remove_file(&path);
+        Self {
+            path,
+            roots: Box::new(roots),
+            users: Mutex::default(),
+        }
+    }
+
     fn acquire(&self) -> Result<(), String> {
         let mut users = self.users.lock().unwrap_or_else(PoisonError::into_inner);
         let roots = (self.roots)();
@@ -58,26 +70,16 @@ impl<R: Fn() -> Vec<Vec<u8>>> RootsLease<R> {
     }
 }
 
-/// Points Codex at a PEM file of `roots()` in `folder`: written afresh before each process starts,
-/// readable but not writable to it, deleted when the last one exits.
-pub fn lend_roots(
-    spec: &mut AgentSpec,
-    folder: &Path,
-    roots: impl Fn() -> Vec<Vec<u8>> + Send + Sync + 'static,
-) {
-    let path = folder.join("roots.pem");
-    let _ = fs::remove_file(&path);
-    let _ = fs::create_dir_all(folder);
-    if let Some(profile) = &mut spec.sandbox {
-        profile.read.push(folder.to_path_buf());
+/// Points Codex at the file, which it can read but not write.
+pub fn lend_roots(spec: &mut AgentSpec, lease: Arc<LentRoots>) {
+    if let Some(folder) = lease.path.parent() {
+        let _ = fs::create_dir_all(folder);
+        if let Some(profile) = &mut spec.sandbox {
+            profile.read.push(folder.to_path_buf());
+        }
     }
     spec.environment
-        .insert("CODEX_CA_CERTIFICATE".to_owned(), native(&path));
-    let lease = Arc::new(RootsLease {
-        path,
-        roots,
-        users: Mutex::default(),
-    });
+        .insert("CODEX_CA_CERTIFICATE".to_owned(), native(&lease.path));
     let (lent, before) = (Arc::clone(&lease), spec.before.take());
     spec.before = Some(Arc::new(move || {
         lent.acquire()?;
@@ -120,7 +122,10 @@ mod tests {
             ..AgentSpec::default()
         };
         let lent = certificates.clone();
-        lend_roots(&mut spec, &folder, move || lent.clone());
+        let lease = Arc::new(LentRoots::new(&folder, move || lent.clone()));
+        lend_roots(&mut spec, Arc::clone(&lease));
+        let mut restarted = AgentSpec::default();
+        lend_roots(&mut restarted, lease);
         let file = PathBuf::from(&spec.environment["CODEX_CA_CERTIFICATE"]);
         let (before, after) = (spec.before.unwrap(), spec.after.unwrap());
 
@@ -132,7 +137,10 @@ mod tests {
             .map(|root| root.unwrap().to_vec())
             .collect();
         assert_eq!(read, certificates);
+        restarted.before.unwrap()().unwrap();
         after();
+        assert!(file.exists(), "a Codex of a restarted broker still uses it");
+        restarted.after.unwrap()();
         assert!(!file.exists());
 
         refuses.store(true, Ordering::SeqCst);

@@ -296,7 +296,7 @@ impl AutomationRuntime {
             }
             add_to_log(&mut log, &message);
         }
-        cx.emit(AutomationRuntimeEvent::RunFinished(Rc::new(FinishedRun {
+        let finished = Rc::new(FinishedRun {
             run: id,
             outcome: MacroOutcome::of(kind),
             message,
@@ -305,7 +305,10 @@ impl AutomationRuntime {
             macro_name: run.macro_name,
             document: run.document,
             dialogs,
-        })));
+        });
+        let valid = kind != MacroFinishKind::ValidationRefused;
+        self.approved_script_ran(&finished, valid, cx);
+        cx.emit(AutomationRuntimeEvent::RunFinished(finished));
     }
 
     fn apply(

@@ -80,6 +80,7 @@ pub struct ScriptApprovals {
     saved: BTreeSet<String>,
     session: BTreeSet<String>,
     picked: BTreeSet<String>,
+    once: Option<AskedFile>,
 }
 
 fn in_project(script: &str) -> bool {
@@ -122,7 +123,16 @@ impl ScriptApprovals {
         {
             return LoadPermission::Free;
         }
-        if file_sha256(script).is_some_and(|sha256| self.approved(&sha256)) {
+        let Some(sha256) = file_sha256(script) else {
+            return LoadPermission::Refused;
+        };
+        let once = self.once.as_ref();
+        if once.is_some_and(|once| once.path == script && once.sha256 == sha256) {
+            let mut guard = self.guard();
+            guard.approved.push(sha256);
+            return LoadPermission::Guarded(guard);
+        }
+        if self.approved(&sha256) {
             return LoadPermission::Guarded(self.guard());
         }
         LoadPermission::Refused
@@ -167,6 +177,18 @@ impl ScriptApprovals {
     pub fn approve_for_session(&mut self, files: &[AskedFile]) {
         self.session
             .extend(files.iter().map(|file| file.sha256.clone()));
+    }
+
+    /// Lets `script` load with exactly `text`, until [`Self::end_approval`].
+    pub fn approve_once(&mut self, script: &str, text: &[u8]) {
+        self.once = Some(AskedFile {
+            path: script.to_owned(),
+            sha256: content_sha256(text),
+        });
+    }
+
+    pub fn end_approval(&mut self) {
+        self.once = None;
     }
 
     pub fn set_saved(&mut self, saved: impl IntoIterator<Item = String>) {
@@ -258,6 +280,17 @@ mod tests {
         assert_eq!(approvals.permission(&script), LoadPermission::Refused);
         approvals.pick(&script);
         files.write("proj/.hikari/automation/autoload/a.lua", "three");
+        assert_eq!(approvals.permission(&script), LoadPermission::Refused);
+
+        approvals.approve_once(&script, b"three");
+        let copy = files.write("proj/copy.lua", "three");
+        let LoadPermission::Guarded(guard) = approvals.permission(&script) else {
+            panic!("the text approved for one run must load guarded");
+        };
+        assert!(guard_allows(&guard, &script, b"three"));
+        assert!(!guard_allows(&guard, &script, b"four"));
+        assert_eq!(approvals.permission(&copy), LoadPermission::Refused);
+        approvals.end_approval();
         assert_eq!(approvals.permission(&script), LoadPermission::Refused);
     }
 

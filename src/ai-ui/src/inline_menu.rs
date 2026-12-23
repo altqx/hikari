@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyView, App, AppContext as _, Entity};
+use gpui::{AnyView, App, AppContext as _, Entity, Window};
 use hikari_ai::inline_controller::{
     InlineAiController, InlineAsk, make_custom_ask, make_inline_ask, make_rewrite_ask,
     make_translate_ask,
@@ -177,15 +177,25 @@ fn synonym_rows(layer: &InlineAiLayer, cx: &App) -> Vec<MenuItem> {
     state.into_iter().chain(words).collect()
 }
 
-fn begin(layer: &Entity<InlineAiLayer>, editor: bool, request: InlineBoxRequest, cx: &mut App) {
+fn begin(
+    window: Option<&Window>,
+    layer: &Entity<InlineAiLayer>,
+    editor: bool,
+    request: InlineBoxRequest,
+    cx: &mut App,
+) {
     layer.update(cx, |layer, cx| {
         let field = layer.edited().filter(|_| editor).cloned();
-        layer.begin(request, editor, field, cx);
+        layer.begin(window, request, editor, field, cx);
     });
 }
 
 /// Runs the menu row that `args` names, as [`menu_rows`] and [`synonym_rows`] write them.
-pub(crate) fn run_row(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
+pub(crate) fn run_row(
+    args: &Value,
+    window: Option<&Window>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
     let Some(layer) = InlineAiLayer::global(cx) else {
         return Ok(Value::Null);
     };
@@ -225,7 +235,7 @@ pub(crate) fn run_row(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         "repeat" => {
             layer.update(cx, |layer, cx| {
                 let field = layer.edited().filter(|_| editor).cloned();
-                layer.repeat(editor, field, cx);
+                layer.repeat(window, editor, field, cx);
             });
             return Ok(Value::Null);
         }
@@ -235,7 +245,7 @@ pub(crate) fn run_row(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         }
         _ => return Ok(Value::Null),
     };
-    begin(&layer, editor, request, cx);
+    begin(window, &layer, editor, request, cx);
     Ok(Value::Null)
 }
 
