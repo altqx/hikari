@@ -20,6 +20,7 @@ pub type ValueHandler = Rc<dyn Fn(f64, &mut Window, &mut App)>;
 const HANDLE: f32 = 12.0;
 const HANDLE_PRESSED: f32 = 14.0;
 const GROOVE: f32 = 3.0;
+const VERTICAL_WIDTH: f32 = 20.0;
 const FUSION_TOP_SHADOW: Colour = Colour::from_rgba(0, 0, 0, 18);
 
 #[derive(Default)]
@@ -53,14 +54,18 @@ pub(crate) fn window_drag_listeners(
 
 /// The value at `x` along a horizontal slider of `bounds`, snapped to `step`.
 pub fn slider_value_at(x: Pixels, bounds: Bounds<Pixels>, min: f64, max: f64, step: f64) -> f64 {
-    let travel = f32::from(bounds.size.width) - HANDLE;
-    let along = f32::from(x - bounds.origin.x) - HANDLE / 2.0;
-    let fraction = if travel > 0.0 {
+    let fraction = slider_fraction(x - bounds.origin.x, bounds.size.width);
+    snap(min + fraction * (max - min), min, max, step)
+}
+
+fn slider_fraction(along: Pixels, length: Pixels) -> f64 {
+    let travel = f32::from(length) - HANDLE;
+    let along = f32::from(along) - HANDLE / 2.0;
+    if travel > 0.0 {
         f64::from((along / travel).clamp(0.0, 1.0))
     } else {
         0.0
-    };
-    snap(min + fraction * (max - min), min, max, step)
+    }
 }
 
 fn snap(value: f64, min: f64, max: f64, step: f64) -> f64 {
@@ -124,9 +129,9 @@ pub(super) fn requested_number(data: Option<&accesskit::ActionData>) -> Option<f
     .filter(|number| number.is_finite())
 }
 
-/// qt-final's horizontal `Slider`: a 3 px groove filled with accent up to a 12 px round
-/// handle that grows to 14 px while pressed and gets a hover halo. The wheel only moves it
-/// when [`Slider::wheel`] is set, as with Qt's `wheelEnabled`.
+/// qt-final's `Slider`: a 3 px groove filled with accent up to a 12 px round handle that grows
+/// to 14 px while pressed and gets a hover halo. The wheel only moves it when [`Slider::wheel`]
+/// is set, as with Qt's `wheelEnabled`.
 #[derive(IntoElement)]
 pub struct Slider {
     id: ElementId,
@@ -136,6 +141,8 @@ pub struct Slider {
     step: f64,
     disabled: bool,
     wheel: bool,
+    vertical: bool,
+    focusable: bool,
     label: SharedString,
     focus: Option<FocusHandle>,
     on_change: Option<ValueHandler>,
@@ -151,6 +158,8 @@ impl Slider {
             step: 0.0,
             disabled: false,
             wheel: false,
+            vertical: false,
+            focusable: true,
             label: SharedString::default(),
             focus: None,
             on_change: None,
@@ -159,6 +168,18 @@ impl Slider {
 
     pub fn step(mut self, step: f64) -> Self {
         self.step = step;
+        self
+    }
+
+    /// Stands the slider upright, `min` at the bottom; its flex row stretches it to full height.
+    pub fn vertical(mut self) -> Self {
+        self.vertical = true;
+        self
+    }
+
+    /// Leaves the keyboard focus where it is, as Qt's `Qt.NoFocus`.
+    pub fn no_focus(mut self) -> Self {
+        self.focusable = false;
         self
     }
 
@@ -196,7 +217,8 @@ impl RenderOnce for Slider {
             window.use_keyed_state(ElementId::from((self.id.clone(), "drag")), cx, |_, _| {
                 Drag::default()
             });
-        let focus = enabled.then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
+        let focus = (enabled && self.focusable)
+            .then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
         let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
         let pressed = enabled && drag.read(cx).pressed;
         let span = self.max - self.min;
@@ -218,9 +240,22 @@ impl RenderOnce for Slider {
 
         let group: SharedString = format!("hikari-slider-{:?}", self.id).into();
         let halo = c.hover;
+        let vertical = self.vertical;
+        let thickness = if vertical {
+            VERTICAL_WIDTH
+        } else {
+            HANDLE_PRESSED
+        };
+        let across = |size: f32| px((thickness - size) / 2.0);
         let mut knob = div()
             .absolute()
-            .top(px((HANDLE_PRESSED - handle) / 2.0))
+            .map(|knob| {
+                if vertical {
+                    knob.left(across(handle))
+                } else {
+                    knob.top(across(handle))
+                }
+            })
             .size(px(handle))
             .rounded_full()
             .bg(rgba(if enabled { c.text } else { c.disabled }))
@@ -248,34 +283,44 @@ impl RenderOnce for Slider {
             knob = knob.child(focus_outline(0.0, 1.0, &c).rounded_full());
         }
 
+        let fill = enabled.then(|| {
+            let fill = div()
+                .absolute()
+                .left_0()
+                .bottom_0()
+                .rounded(px(GROOVE / 2.0))
+                .bg(rgba(c.accent));
+            if vertical {
+                fill.w_full().h(gpui::relative(position))
+            } else {
+                fill.h_full().w(gpui::relative(position))
+            }
+        });
+        let groove = div()
+            .absolute()
+            .rounded(px(GROOVE / 2.0))
+            .bg(rgba(groove_colour))
+            .children(fill);
+        let groove = if vertical {
+            groove.top_0().bottom_0().left(across(GROOVE)).w(px(GROOVE))
+        } else {
+            groove.left_0().right_0().top(across(GROOVE)).h(px(GROOVE))
+        };
+
         let recorder = drag.clone();
         let mut root = div()
             .id(self.id.clone())
             .group(group)
             .aria_label(self.label.clone())
             .relative()
-            .h(px(HANDLE_PRESSED))
-            .min_w(px(HANDLE_PRESSED))
-            .flex_1()
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(px((HANDLE_PRESSED - GROOVE) / 2.0))
-                    .h(px(GROOVE))
-                    .rounded(px(GROOVE / 2.0))
-                    .bg(rgba(groove_colour))
-                    .when(enabled, |groove| {
-                        groove.child(
-                            div()
-                                .h_full()
-                                .w(gpui::relative(position))
-                                .rounded(px(GROOVE / 2.0))
-                                .bg(rgba(c.accent)),
-                        )
-                    }),
-            )
+            .map(|root| {
+                if vertical {
+                    root.w(px(thickness)).flex_shrink_0()
+                } else {
+                    root.h(px(thickness)).min_w(px(HANDLE_PRESSED)).flex_1()
+                }
+            })
+            .child(groove)
             .child(
                 canvas(
                     move |bounds, _, cx| recorder.update(cx, |d, _| d.bounds = Some(bounds)),
@@ -284,16 +329,20 @@ impl RenderOnce for Slider {
                 .absolute()
                 .size_full(),
             );
-        let knob_left = gpui::relative(position);
-        root = root.child(
-            div()
-                .absolute()
-                .top_0()
+        let travel = div().absolute().top_0().left_0();
+        root = root.child(if vertical {
+            travel.right_0().bottom(px(handle)).child(
+                div()
+                    .absolute()
+                    .top(gpui::relative(1.0 - position))
+                    .child(knob),
+            )
+        } else {
+            travel
                 .bottom_0()
-                .left(px(0.0))
                 .right(px(handle))
-                .child(div().absolute().left(knob_left).child(knob)),
-        );
+                .child(div().absolute().left(gpui::relative(position)).child(knob))
+        });
         if let Some(focus) = &focus {
             root = root.track_focus(focus);
         }
@@ -303,6 +352,14 @@ impl RenderOnce for Slider {
             return root;
         };
 
+        let value_at = move |at: Point<Pixels>, bounds: Bounds<Pixels>| {
+            if vertical {
+                let fraction = slider_fraction(bounds.bottom() - at.y, bounds.size.height);
+                snap(min + fraction * (max - min), min, max, step)
+            } else {
+                slider_value_at(at.x, bounds, min, max, step)
+            }
+        };
         let press = drag.clone();
         let press_handler = Rc::clone(&handler);
         root = root.on_mouse_down(
@@ -311,11 +368,7 @@ impl RenderOnce for Slider {
                 let bounds = press.read(cx).bounds;
                 press.update(cx, |d, _| d.pressed = true);
                 if let Some(bounds) = bounds {
-                    press_handler(
-                        slider_value_at(event.position.x, bounds, min, max, step),
-                        window,
-                        cx,
-                    );
+                    press_handler(value_at(event.position, bounds), window, cx);
                 }
                 window.refresh();
             },
@@ -326,8 +379,7 @@ impl RenderOnce for Slider {
             move |position, window, cx| {
                 let drag = moving.read(cx);
                 if let Some(bounds) = drag.bounds.filter(|_| drag.pressed) {
-                    let value = slider_value_at(position.x, bounds, min, max, step);
-                    move_handler(value, window, cx);
+                    move_handler(value_at(position, bounds), window, cx);
                 }
             },
             move |window, cx| {
@@ -1060,6 +1112,39 @@ mod tests {
         cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(elsewhere, MouseButton::Left, Modifiers::default());
         assert_eq!(view.read_with(cx, |view, _| view.0), 80.0);
+    }
+
+    struct UprightSlider(f64);
+
+    impl Render for UprightSlider {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let view = cx.entity();
+            let slider = Slider::new("slider", self.0, 100.0, 0.0)
+                .vertical()
+                .step(1.0)
+                .on_change(move |value, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.0 = value;
+                        cx.notify();
+                    });
+                });
+            div()
+                .size_full()
+                .child(div().flex().h(px(112.0)).child(slider))
+        }
+    }
+
+    #[gpui::test]
+    fn an_upright_slider_grows_towards_its_top(cx: &mut TestAppContext) {
+        cx.update(ensure_theme_initialized);
+        let (view, cx) = cx.add_window_view(|_, _| UprightSlider(50.0));
+        cx.run_until_parked();
+        for (y, expected) in [(6.0, 0.0), (31.0, 25.0), (106.0, 100.0)] {
+            let at = point(px(10.0), px(y));
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+            assert_eq!(view.read_with(cx, |view, _| view.0), expected, "y {y}");
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        }
     }
 
     #[gpui::test]

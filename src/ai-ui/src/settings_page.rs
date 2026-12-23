@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::pin::pin;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -13,9 +14,7 @@ use gpui::{
     IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Task,
     WeakEntity, Window, div, px,
 };
-use hikari_ai::features::{
-    AcpAgent, AiFeatures, AiMcp, AiMcpServers, AiSettingsStore, McpServerForm, McpServerRow,
-};
+use hikari_ai::features::{AiFeatures, AiMcp, AiMcpServers, AiSettingsStore, McpServerRow};
 use hikari_ai::settings_controller::{
     AgentRow, AiSettingsController, ComponentsState, ProviderRow,
 };
@@ -30,19 +29,35 @@ use hikari_shell::{
 use url::Url;
 
 use crate::component_section::AiComponentSectionView;
-use crate::settings_bridge::flush_ai_settings_outbound;
-use crate::{tr_bundled, tr_cx};
+use crate::tr_cx;
 
+mod agent;
+mod agent_sign_ins;
+mod custom_agents;
+mod external_agents;
+mod inline_actions;
+mod mcp;
+mod mcp_server_form;
+mod mcp_servers;
 mod models;
 mod parts;
 mod provider_form;
 mod providers;
+mod setting_rows;
+mod skills;
 mod web_search;
 
-use models::{FileSetting, RoleButton, RolePicker};
+use agent::CostCaps;
+use external_agents::ExternalAgents;
+use inline_actions::{ActionEditor, InlineFields};
+use mcp::OwnMcp;
+use mcp_servers::OpenMcpServerForm;
+use models::{RoleButton, RolePicker};
 pub(crate) use parts::failure_text;
 use parts::{bullet_box, check_note, direction, section, tracked};
 use provider_form::ProviderFormView;
+use setting_rows::FileSetting;
+use skills::SkillsList;
 use web_search::SearchKeyEntry;
 
 const SECTION_GAP: f32 = 24.0;
@@ -61,7 +76,6 @@ const HIDDEN_WHILE_OFF: [&str; 4] = [
 
 pub const AI_SETTINGS_PAGE_ID: &str = "ai";
 pub const AI_SETTINGS_PAGE_ORDER: u16 = 1300;
-pub const LOW_RIGHTS_WARNING_TEXT: &str = "On Windows this agent runs with low rights. It can read your files and other apps’ saved passwords, but not HikariSub’s keys.";
 
 pub struct AiSettingsPageRegistration {
     features: AiFeatures,
@@ -69,6 +83,7 @@ pub struct AiSettingsPageRegistration {
     settings: Arc<Mutex<AiSettingsStore>>,
     mcp_servers: Arc<AiMcpServers>,
     mcp: Option<Arc<AiMcp>>,
+    skills_folder: Option<PathBuf>,
 }
 
 impl AiSettingsPageRegistration {
@@ -85,7 +100,14 @@ impl AiSettingsPageRegistration {
             settings,
             mcp_servers,
             mcp,
+            skills_folder: None,
         }
+    }
+
+    /// The folder with the user's own skills.
+    pub fn with_skills_folder(mut self, folder: Option<PathBuf>) -> Self {
+        self.skills_folder = folder;
+        self
     }
 }
 
@@ -104,10 +126,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     literal_title: None,
                     keywords_ftl: None,
                     project: false,
-                    setting_ids: vec![
-                        Cow::Borrowed(setting_ids::AI_OFF),
-                        Cow::Borrowed(setting_ids::AI_PROMPT_CACHING),
-                    ],
+                    setting_ids: vec![Cow::Borrowed(setting_ids::AI_OFF)],
                 },
                 SettingsSectionMeta {
                     id: Cow::Borrowed("ai-providers"),
@@ -145,18 +164,11 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     literal_title: None,
                     keywords_ftl: None,
                     project: false,
-                    setting_ids: vec![
-                        Cow::Borrowed(setting_ids::AI_AGENT_MODE),
-                        Cow::Borrowed(setting_ids::AI_AGENT_THREAD_CAP_CENTS),
-                        Cow::Borrowed(setting_ids::AI_AGENT_DAILY_CAP_CENTS),
-                        Cow::Borrowed(setting_ids::AI_AGENT_COST_METER),
-                        Cow::Borrowed(setting_ids::AI_AGENT_AUTO_COMPACT),
-                        Cow::Borrowed(setting_ids::AI_AGENTS_CUSTOM),
-                    ],
+                    setting_ids: vec![Cow::Borrowed(setting_ids::AI_AGENTS_CUSTOM)],
                 },
                 SettingsSectionMeta {
                     id: Cow::Borrowed("ai-mcp"),
-                    title_ftl: Cow::Borrowed("options-mcp-servers"),
+                    title_ftl: Cow::Borrowed("options-mcp"),
                     literal_title: None,
                     keywords_ftl: None,
                     project: false,
@@ -169,12 +181,57 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     ],
                 },
                 SettingsSectionMeta {
+                    id: Cow::Borrowed("ai-agent"),
+                    title_ftl: Cow::Borrowed("options-agent"),
+                    literal_title: None,
+                    keywords_ftl: None,
+                    project: false,
+                    setting_ids: vec![
+                        Cow::Borrowed(setting_ids::AI_AGENT_MODE),
+                        Cow::Borrowed(setting_ids::AI_AGENT_THREAD_CAP_CENTS),
+                        Cow::Borrowed(setting_ids::AI_AGENT_DAILY_CAP_CENTS),
+                        Cow::Borrowed(setting_ids::AI_AGENT_COST_METER),
+                        Cow::Borrowed(setting_ids::AI_AGENT_AUTO_COMPACT),
+                    ],
+                },
+                SettingsSectionMeta {
+                    id: Cow::Borrowed("ai-skills"),
+                    title_ftl: Cow::Borrowed("options-skills"),
+                    literal_title: None,
+                    keywords_ftl: None,
+                    project: false,
+                    setting_ids: Vec::new(),
+                },
+                SettingsSectionMeta {
+                    id: Cow::Borrowed("ai-inline"),
+                    title_ftl: Cow::Borrowed("options-inline-actions"),
+                    literal_title: None,
+                    keywords_ftl: None,
+                    project: false,
+                    setting_ids: vec![
+                        Cow::Borrowed(setting_ids::AI_INLINE_ACTIONS),
+                        Cow::Borrowed(setting_ids::AI_INLINE_TRANSLATE_TO),
+                        Cow::Borrowed(setting_ids::AI_INLINE_CONTEXT_LINES),
+                    ],
+                },
+                SettingsSectionMeta {
                     id: Cow::Borrowed("ai-components"),
                     title_ftl: Cow::Borrowed("options-ai-components"),
                     literal_title: None,
                     keywords_ftl: None,
                     project: false,
                     setting_ids: vec![Cow::Borrowed(setting_ids::AI_AUTO_UPDATE)],
+                },
+                SettingsSectionMeta {
+                    id: Cow::Borrowed("ai-privacy"),
+                    title_ftl: Cow::Borrowed("options-privacy"),
+                    literal_title: None,
+                    keywords_ftl: None,
+                    project: false,
+                    setting_ids: vec![
+                        Cow::Borrowed(setting_ids::AI_PROMPT_CACHING),
+                        Cow::Borrowed(setting_ids::AI_EXCLUDE),
+                    ],
                 },
                 SettingsSectionMeta {
                     id: Cow::Borrowed("ai-project"),
@@ -206,8 +263,19 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
         let mcp_servers = Arc::clone(&self.mcp_servers);
         let mcp = self.mcp.clone();
         let features = self.features.clone();
+        let skills_folder = self.skills_folder.clone();
         cx.new(|cx| {
-            AiSettingsPageView::new(state, features, settings, controller, mcp_servers, mcp, cx)
+            let mut page = AiSettingsPageView::new(
+                state,
+                features,
+                settings,
+                controller,
+                mcp_servers,
+                mcp,
+                cx,
+            );
+            page.set_skills_folder(skills_folder, cx);
+            page
         })
         .into()
     }
@@ -233,9 +301,9 @@ pub struct AiSettingsPageView {
     controller: AiSettingsController,
     mcp_servers: Arc<AiMcpServers>,
     mcp: Option<Arc<AiMcp>>,
-    low_rights: bool,
-    mcp_form_open: bool,
-    mcp_form_error: String,
+    external: ExternalAgents,
+    own_mcp: OwnMcp,
+    mcp_server_form: Option<OpenMcpServerForm>,
     provider_form: Option<OpenProviderForm>,
     add_button: Rc<Cell<Bounds<Pixels>>>,
     page_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -243,6 +311,11 @@ pub struct AiSettingsPageView {
     role_picker: Option<RolePicker>,
     translation_models: Option<[FileSetting; 2]>,
     search_key: Option<SearchKeyEntry>,
+    cost_caps: Option<CostCaps>,
+    skills: SkillsList,
+    action_editor: Option<ActionEditor>,
+    inline_fields: Option<InlineFields>,
+    never_sent: Option<FileSetting>,
     components: Entity<AiComponentSectionView>,
     messages: Entity<MessageHost>,
     _changes: Task<()>,
@@ -266,9 +339,12 @@ impl AiSettingsPageView {
         mcp: Option<Arc<AiMcp>>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sub = cx.observe(&state, |_this, _state, cx| {
+        let sub = cx.observe(&state, |this, state, cx| {
+            let project = state.read(cx).project_root.clone();
+            this.set_skills_project(project, cx);
             cx.notify();
         });
+        let skills = SkillsList::of_project(state.read(cx).project_root.clone());
         let _i18n_sub = cx
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
@@ -294,8 +370,12 @@ impl AiSettingsPageView {
             .try_global::<I18nHandle>()
             .map(|handle| handle.0.clone())
             .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
-        cx.on_release(|this: &mut Self, _| this.drop_provider_form())
-            .detach();
+        cx.on_release(|this: &mut Self, _| {
+            this.drop_provider_form();
+            this.end_mcp_offer();
+            this.end_agent_sign_ins();
+        })
+        .detach();
         let mut page = Self {
             state,
             _changes: Self::watch(&controller, cx),
@@ -306,6 +386,11 @@ impl AiSettingsPageView {
             role_picker: None,
             translation_models: None,
             search_key: None,
+            cost_caps: None,
+            skills,
+            action_editor: None,
+            inline_fields: None,
+            never_sent: None,
             components,
             messages: cx.new(|cx| MessageHost::new(i18n, cx)),
             features,
@@ -313,14 +398,16 @@ impl AiSettingsPageView {
             controller,
             mcp_servers,
             mcp,
-            low_rights: cfg!(windows),
-            mcp_form_open: false,
-            mcp_form_error: String::new(),
+            external: ExternalAgents::default(),
+            own_mcp: OwnMcp::default(),
+            mcp_server_form: None,
             _subscription: sub,
             _i18n_sub,
             _settings_sub,
         };
         page.sync_search_service(cx);
+        page.read_skill_folders(cx);
+        page.sync_external_agents(cx);
         page
     }
 
@@ -405,6 +492,11 @@ impl AiSettingsPageView {
             ],
             ..MessageBoxSpec::default()
         };
+        self.ask(spec, act, cx);
+    }
+
+    /// Asks, and acts when the choice is `yes`.
+    fn ask(&mut self, spec: MessageBoxSpec, act: impl FnOnce() + 'static, cx: &mut Context<Self>) {
         self.messages.update(cx, |messages, cx| {
             messages.ask(
                 spec,
@@ -437,82 +529,11 @@ impl AiSettingsPageView {
         self.controller.agents()
     }
 
-    pub fn set_low_rights(&mut self, low_rights: bool, cx: &mut Context<Self>) {
-        self.low_rights = low_rights;
-        cx.notify();
-    }
-
-    pub fn low_rights_warning_for(&self, row: &AgentRow) -> Option<String> {
-        if self.low_rights && row.found && row.refused.is_empty() {
-            Some(tr_bundled("options-on-windows-this-agent-runs"))
-        } else {
-            None
-        }
-    }
-
-    pub fn acp_agents(&self) -> Vec<AcpAgent> {
-        if !self.ai_on() {
-            return Vec::new();
-        }
-        self.features.acp_agents()
-    }
-
-    pub fn set_custom_acp_agents(&mut self, agents: &[AcpAgent], cx: &mut Context<Self>) {
-        self.features.set_custom_agents(agents);
-        flush_ai_settings_outbound(cx);
-        cx.notify();
-    }
-
     pub fn mcp_servers(&self) -> Vec<McpServerRow> {
         if !self.ai_on() {
             return Vec::new();
         }
         self.mcp_servers.servers()
-    }
-
-    pub fn open_mcp_server_form(&mut self, cx: &mut Context<Self>) {
-        self.mcp_form_open = true;
-        self.mcp_form_error.clear();
-        cx.notify();
-    }
-
-    pub fn mcp_form_open(&self) -> bool {
-        self.mcp_form_open
-    }
-
-    pub fn mcp_form_error(&self) -> &str {
-        &self.mcp_form_error
-    }
-
-    pub fn save_mcp_server(
-        &mut self,
-        form: McpServerForm,
-        cx: &mut Context<Self>,
-    ) -> Result<String, &'static str> {
-        match self.mcp_servers.save(form) {
-            Ok(id) => {
-                self.mcp_form_open = false;
-                self.mcp_form_error.clear();
-                flush_ai_settings_outbound(cx);
-                cx.notify();
-                Ok(id)
-            }
-            Err(err) => {
-                self.mcp_form_error = err.to_owned();
-                cx.notify();
-                Err(err)
-            }
-        }
-    }
-
-    pub fn remove_mcp_server(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.mcp_servers.remove(id);
-        flush_ai_settings_outbound(cx);
-        cx.notify();
-    }
-
-    pub fn mcp_offers_component(&self) -> bool {
-        self.ai_on() && self.controller.component_needed()
     }
 
     pub fn components(&self) -> ComponentsState {
@@ -523,11 +544,6 @@ impl AiSettingsPageView {
         let res = self.controller.update_components();
         cx.notify();
         res
-    }
-
-    pub fn update_agent(&mut self, agent: &str, cx: &mut Context<Self>) {
-        self.controller.update_agent(agent);
-        cx.notify();
     }
 
     pub fn mcp(&self) -> Option<&Arc<AiMcp>> {
@@ -576,52 +592,6 @@ impl AiSettingsPageView {
             div().child(self.components.clone()),
             cx,
         )
-    }
-
-    fn agents_section(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let warning = rgba(ControlColours::active(cx).warning);
-        let rows = self.agents().into_iter().enumerate().map(|(idx, agent)| {
-            let warn = self.low_rights_warning_for(&agent).map(|text| {
-                div()
-                    .id(("aiAgentLowRights", idx))
-                    .text_color(warning)
-                    .child(SharedString::from(text))
-            });
-            div()
-                .id(("aiAgent", idx))
-                .child(SharedString::from(agent.id))
-                .children(warn)
-        });
-        section(
-            tr_cx(cx, "options-external-agents"),
-            true,
-            None,
-            div().children(rows),
-            cx,
-        )
-    }
-
-    fn mcp_section(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let danger = rgba(ControlColours::active(cx).danger);
-        let servers = self.mcp_servers();
-        let mut rows = div();
-        if servers.is_empty() && !self.mcp_form_open {
-            rows = rows.child(tr_cx(cx, "options-no-mcp-servers-yet-add"));
-        }
-        rows = rows.children(servers.into_iter().enumerate().map(|(idx, server)| {
-            div()
-                .id(("aiMcpServer", idx))
-                .child(SharedString::from(server.name))
-        }));
-        if self.mcp_form_open && !self.mcp_form_error.is_empty() {
-            rows = rows.child(
-                div()
-                    .id("aiMcpServerError")
-                    .text_color(danger)
-                    .child(SharedString::from(self.mcp_form_error.clone())),
-            );
-        }
-        section(tr_cx(cx, "options-mcp-servers"), true, None, rows, cx)
     }
 
     fn project_page(&self, state: &SettingsPageState, cx: &Context<Self>) -> gpui::Div {
@@ -681,18 +651,27 @@ impl Render for AiSettingsPageView {
         let providers = self.providers_section(cx);
         let models = self.models_section(window, cx);
         let web_search = self.web_search_section(window, cx);
+        let agents = self.external_agents_section(window, cx);
+        let mcp = self.mcp_section(window, cx);
+        let agent = self.agent_section(window, cx);
+        let inline = self.inline_section(window, cx);
+        let privacy = self.privacy_section(window, cx);
         let page = page
             .child(tracked(&self.page_bounds, div()).absolute().size_full())
             .children(self.role_picker_view())
             .child(providers)
             .child(models)
             .child(web_search)
-            .child(self.agents_section(cx))
-            .child(self.mcp_section(cx));
-        if self.components.read(cx).present(cx) {
+            .child(agents)
+            .child(mcp)
+            .child(agent)
+            .child(self.skills_section(window, cx))
+            .child(inline);
+        let page = if self.components.read(cx).present(cx) {
             page.child(self.components_section(cx))
         } else {
             page
-        }
+        };
+        page.child(privacy)
     }
 }

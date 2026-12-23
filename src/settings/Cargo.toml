@@ -12,6 +12,7 @@ layer = "L0"
 
 [dependencies]
 hikari-hotkeys = { workspace = true }
+hikari-package-info = { path = "../package-info" }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 toml = { workspace = true }

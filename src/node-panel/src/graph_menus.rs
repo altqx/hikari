@@ -1,17 +1,18 @@
 use std::path::PathBuf;
 
 use gpui::{
-    AnyElement, App, Context, Entity, Keystroke, MouseButton, ScrollHandle, SharedString, Window,
-    anchored, deferred, div, point, prelude::*, px,
+    AnyElement, App, Context, Entity, MouseButton, ScrollHandle, SharedString, Window, anchored,
+    deferred, div, point, prelude::*, px,
 };
 use hikari_shell::HotkeyWindow;
 
 use crate::controller::{CanvasWireItem, NodeEffectsController};
+use crate::field_inputs::FieldKey;
 use crate::geometry::Pt;
 use crate::graph_view::NodeGraphView;
 use crate::state::{NodeEffects, NodeEffectsEvent};
 use crate::text::{shortcut_text, tr, tr_args, tr_count, wire_problem_text};
-use crate::widgets::{MenuEntry, MenuItem, Pal, TextInput, TextKey, popup_frame, text_field};
+use crate::widgets::{MenuEntry, MenuItem, Pal, popup_frame};
 
 /// What a canvas menu acts on.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,7 +42,7 @@ pub struct PortInfo {
 pub struct ConnectPopup {
     pub port: PortInfo,
     pub at: Pt,
-    pub search: TextInput,
+    pub search: String,
     pub current: Option<usize>,
     scroll: ScrollHandle,
 }
@@ -373,7 +374,7 @@ pub fn pick(
                 let mut popup = ConnectPopup {
                     port: p,
                     at,
-                    search: TextInput::new(""),
+                    search: String::new(),
                     current: None,
                     scroll: ScrollHandle::new(),
                 };
@@ -412,7 +413,7 @@ fn shown_choices(
     popup: &ConnectPopup,
     c: &NodeEffectsController,
 ) -> Vec<crate::controller::ConnectChoice> {
-    let query = popup.search.trimmed().to_lowercase();
+    let query = popup.search.trim().to_lowercase();
     c.connect_choices(&popup.port.node, &popup.port.name, popup.port.input)
         .into_iter()
         .filter(|ch| {
@@ -451,22 +452,35 @@ fn choose_connect(view: &mut NodeGraphView, index: Option<usize>, cx: &mut Conte
     );
 }
 
-pub fn connect_key(view: &mut NodeGraphView, ks: &Keystroke, cx: &mut Context<NodeGraphView>) {
+pub(crate) fn search_connect(
+    view: &mut NodeGraphView,
+    text: String,
+    cx: &mut Context<NodeGraphView>,
+) {
+    let effects = view.effects().clone();
+    if let Some(popup) = view.connect.as_mut() {
+        popup.search = text;
+        let n = shown_choices(popup, effects.read(cx).controller()).len();
+        popup.current = (n > 0).then_some(0);
+    }
+}
+
+pub(crate) fn connect_key(
+    view: &mut NodeGraphView,
+    key: FieldKey,
+    cx: &mut Context<NodeGraphView>,
+) {
     let effects = view.effects().clone();
     let Some(popup) = view.connect.as_mut() else {
         return;
     };
-    match popup.search.handle_key(ks) {
-        TextKey::Cancel => view.connect = None,
-        TextKey::Edited => {
-            let n = shown_choices(popup, effects.read(cx).controller()).len();
-            popup.current = (n > 0).then_some(0);
-        }
-        key @ (TextKey::Up | TextKey::Down) => {
+    match key {
+        FieldKey::Cancel => view.connect = None,
+        FieldKey::Up | FieldKey::Down => {
             let n = shown_choices(popup, effects.read(cx).controller()).len();
             if n > 0 {
                 let i = popup.current.unwrap_or(0);
-                popup.current = Some(if key == TextKey::Down {
+                popup.current = Some(if key == FieldKey::Down {
                     (i + 1).min(n - 1)
                 } else {
                     i.saturating_sub(1)
@@ -474,11 +488,24 @@ pub fn connect_key(view: &mut NodeGraphView, ks: &Keystroke, cx: &mut Context<No
                 popup.scroll.scroll_to_item(popup.current.unwrap_or(0));
             }
         }
-        TextKey::Accept => {
+        FieldKey::Accept { .. } => {
             let i = popup.current;
             choose_connect(view, i, cx);
         }
-        _ => {}
+        FieldKey::Tab { .. } => {}
+    }
+}
+
+impl ConnectPopup {
+    pub(crate) fn search_placeholder(&self, cx: &App) -> String {
+        tr(
+            cx,
+            if self.port.input {
+                "node-effects-search-outputs"
+            } else {
+                "node-effects-search-inputs"
+            },
+        )
     }
 }
 
@@ -493,14 +520,6 @@ pub fn render_connect(
         return div().into_any_element();
     };
     let choices = shown_choices(popup, view.effects().read(cx).controller());
-    let placeholder = tr(
-        cx,
-        if popup.port.input {
-            "node-effects-search-outputs"
-        } else {
-            "node-effects-search-inputs"
-        },
-    );
     let mut col = popup_frame(pal)
         .bg(pal.panel)
         .occlude()
@@ -510,16 +529,7 @@ pub fn render_connect(
         .flex()
         .flex_col()
         .gap(px(4.0))
-        .child(
-            text_field(
-                "node-connect-search",
-                &popup.search,
-                true,
-                &placeholder,
-                pal,
-            )
-            .w_full(),
-        );
+        .children(view.typing_field(cx));
     if choices.is_empty() {
         col = col.child(
             div()
@@ -608,10 +618,11 @@ pub fn render_connect(
 /// The From a preset menu (`NodePresetMenu.qml`).
 pub fn preset_entries(cx: &App) -> Vec<MenuEntry> {
     let mut out = vec![MenuEntry::Heading(tr(cx, "node-effects-for-karaoke-lines"))];
-    for (i, title_id, _) in NodeEffectsController::presets() {
+    for (i, title_id, about) in NodeEffectsController::presets() {
         out.push(
             MenuItem::new(format!("preset:{i}"), tr(cx, title_id))
                 .icon("node-editor")
+                .described(tr(cx, about))
                 .entry(),
         );
     }
@@ -620,10 +631,11 @@ pub fn preset_entries(cx: &App) -> Vec<MenuEntry> {
         cx,
         "node-effects-for-selected-lines",
     )));
-    for (i, title_id, _) in NodeEffectsController::typesetting_presets() {
+    for (i, title_id, about) in NodeEffectsController::typesetting_presets() {
         out.push(
             MenuItem::new(format!("typeset:{i}"), tr(cx, title_id))
                 .icon(TYPESETTING_ICONS.get(i).copied().unwrap_or("node-editor"))
+                .described(tr(cx, about))
                 .entry(),
         );
     }

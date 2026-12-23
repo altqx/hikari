@@ -54,6 +54,10 @@ impl UndoGroups {
         UndoGroupBegin::Opened
     }
 
+    pub fn is_open(&self, caller: &str) -> bool {
+        self.groups.iter().any(|g| g.caller == caller)
+    }
+
     /// Closes the caller's open group and returns how many steps folded into one.
     pub fn end(&mut self, caller: &str, documents: &mut dyn DocumentHost) -> Option<usize> {
         let idx = self.groups.iter().position(|g| g.caller == caller)?;

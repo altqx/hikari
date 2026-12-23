@@ -952,7 +952,7 @@ fn several_styles_change_together_and_keep_what_was_not_changed(cx: &mut TestApp
     let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
     let cx = cx.add_empty_window();
     cx.update(|window, cx| {
-        let script = two_style_script("48").replace("Style: Main", "Style: Zebra");
+        let script = two_style_script("48").replace("Main", "Zebra");
         let file = open_ass_in_workspace(&env.workspace, &dir, "several.ass", &script, cx).0;
         let styles = |cx: &gpui::App| {
             let session = env.workspace.read(cx).session_entity(file).expect("open");

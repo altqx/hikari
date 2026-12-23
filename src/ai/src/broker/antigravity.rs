@@ -9,6 +9,7 @@ use serde_json::Value;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -156,6 +157,7 @@ pub struct AntigravitySignIn<K: KeyStore + Send + 'static> {
     launcher: Option<Arc<dyn SandboxLauncher>>,
     lease: Arc<TokenFileLease<K>>,
     running: Mutex<Option<SigningIn>>,
+    cancelled: AtomicBool,
 }
 
 impl<K: KeyStore + Send + 'static> AntigravitySignIn<K> {
@@ -169,6 +171,7 @@ impl<K: KeyStore + Send + 'static> AntigravitySignIn<K> {
             launcher,
             lease,
             running: Mutex::new(None),
+            cancelled: AtomicBool::new(false),
         }
     }
 
@@ -198,6 +201,7 @@ impl<K: KeyStore + Send + 'static> AntigravitySignIn<K> {
     }
 
     pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
         if let Some(mut signing_in) = self.running.lock().expect("sign-in").take() {
             signing_in.process.kill_tree();
         }
@@ -272,8 +276,14 @@ impl<K: KeyStore + Send + 'static> AntigravitySignIn<K> {
                 }
             });
         }
-        *self.running.lock().expect("sign-in") = Some(SigningIn {
-            process: started.handle,
+        let mut running = self.running.lock().expect("sign-in");
+        let mut process = started.handle;
+        if self.cancelled.load(Ordering::SeqCst) {
+            process.kill_tree();
+            return Err("cancelled".to_owned());
+        }
+        *running = Some(SigningIn {
+            process,
             input: started.stdin,
             code: false,
         });
@@ -357,6 +367,16 @@ while read line; do :; done
             })
         };
         assert_eq!(lease.acquire(), Err("sign in first".to_owned()));
+        let spec = antigravity_agent::<Keys>(&program, &profile, "/app/hikarisub", None);
+        let unconfined = AgentSpec {
+            sandbox: None,
+            ..spec
+        };
+        let cancelled = AntigravitySignIn::new(unconfined, None, Arc::clone(&lease));
+        cancelled.cancel();
+        let ended = cancelled.run(|_| panic!("a sign-in cancelled before its start goes on"));
+        assert_eq!(ended, Err("cancelled".to_owned()));
+
         assert_eq!(sign_in("bad"), Err("login failed: bad code".to_owned()));
         assert_eq!(keys.lock().unwrap().0, None);
         assert_eq!(sign_in("good"), Ok(()));

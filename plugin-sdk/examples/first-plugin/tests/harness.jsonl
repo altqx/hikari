@@ -1,0 +1,6 @@
+{"run": "count", "expect": {"lineCount": 2}}
+{"event": "panel.event", "data": {"panel": "summary", "kind": "show"}}
+{"select": [1, 2]}
+{"run": "unbreak", "expect": {"joined": 1}}
+{"expectDocument": "joined.ass"}
+{"event": "panel.event", "data": {"panel": "summary", "kind": "click", "widget": "unbreak"}}

@@ -427,7 +427,9 @@ fn run(shell: WindowId, target: Target, show_in_folder: bool, window: &mut Windo
         Target::ProjectFile(path, kind) => open_project_file(&path, kind, window, cx),
         Target::Line(line) => {
             if let Some(session) = session_in(shell, cx) {
-                session.update(cx, |session, cx| session.navigate_to(line, cx));
+                session.update(cx, |session, cx| {
+                    session.set_selection(Selection::single(line), cx)
+                });
                 let document = cx
                     .try_global::<WorkspaceHandle>()
                     .and_then(|workspace| workspace.0.read(cx).active_in(shell));

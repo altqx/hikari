@@ -9,7 +9,7 @@ use hikari_dock::DockWorkspace;
 use hikari_node_panel::{
     NodeEffects, NodeEffectsEvent, NodeGraphRegistration, NodeInspectorRegistration,
     NodeModeBarView, NodeSourcesRegistration, PANEL_NODE_GRAPH, PANEL_NODE_SOURCES,
-    install_video_node_cover, open_library_dialog, text::tr_args,
+    install_video_node_cover, open_library_dialog, set_up_node_effects, text::tr_args,
 };
 use hikari_plugins_ui::PluginRuntimeGlobal;
 use hikari_seams::{BlockedNodePlugin, NodePluginBlock};
@@ -31,16 +31,11 @@ pub(crate) fn install_node_effects(cx: &mut App, user_folder: Option<&Path>) {
     .detach();
     install_video_node_cover(cx);
     let library = user_folder.map(|f| f.join("node-effects"));
-    let effects = NodeEffects::global(cx);
-    effects.update(cx, |e, cx| {
-        let c = e.controller_mut(cx);
-        if let Some(folder) = library {
-            c.set_library_folder(folder);
-        }
-        c.set_url_opener(Box::new(move |url| {
-            send.unbounded_send(url.to_owned()).is_ok()
-        }));
-    });
+    set_up_node_effects(
+        library,
+        move |url| send.unbounded_send(url.to_owned()).is_ok(),
+        cx,
+    );
     follow_plugin_nodes(cx);
 }
 
@@ -52,10 +47,7 @@ fn follow_plugin_nodes(cx: &mut App) {
         if std::mem::replace(&mut seen, generation) == generation {
             return;
         }
-        let blocked = NodeEffects::global(cx).update(cx, |effects, cx| {
-            effects.plugin_nodes_changed(provider.as_ref(), cx)
-        });
-        for plugin in blocked {
+        for plugin in NodeEffects::plugin_nodes_changed(provider.as_ref(), cx) {
             log_blocked_nodes(&plugin, cx);
         }
     })
@@ -76,6 +68,7 @@ fn log_blocked_nodes(plugin: &BlockedNodePlugin, cx: &mut App) {
 /// The window's side of Node effects mode: the mode bar and the panels it asks for.
 pub(crate) struct NodeModeHost {
     bar: Entity<NodeModeBarView>,
+    effects: Entity<NodeEffects>,
     _subscription: Subscription,
 }
 
@@ -86,7 +79,7 @@ impl NodeModeHost {
         cx: &mut Context<V>,
     ) -> Self {
         let bar = cx.new(|cx| NodeModeBarView::new(window, cx));
-        let effects = NodeEffects::global(cx);
+        let effects = NodeEffects::of(window, cx);
         let subscription = cx.subscribe_in(
             &effects,
             window,
@@ -112,15 +105,14 @@ impl NodeModeHost {
         );
         Self {
             bar,
+            effects,
             _subscription: subscription,
         }
     }
 
     /// The mode bar while Node effects mode is on, for the window to put above the docks.
     pub(crate) fn mode_bar(&self, cx: &App) -> Option<impl IntoElement + use<>> {
-        NodeEffects::try_global(cx)
-            .is_some_and(|e| e.read(cx).mode_on())
-            .then(|| self.bar.clone())
+        self.effects.read(cx).mode_on().then(|| self.bar.clone())
     }
 }
 

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    Anchor, AnyView, App, Bounds, Context, Div, IntoElement, Pixels, Render, SharedString,
+    Anchor, AnyElement, App, Bounds, Context, Div, IntoElement, Pixels, Render, SharedString,
     Stateful, Window, anchored, canvas, div, point, prelude::*, px,
 };
 use hikari_theme::ui_font::UiFontStyled as _;
@@ -16,29 +16,14 @@ const TOOLTIP_MARGIN: f32 = 6.0;
 
 /// Fusion's tool tip: panel colour, 1 px text-coloured border, 6 px padding, 1 px drop shadow,
 /// centred 3 px above the control and flipped below it when there is no room.
-pub struct ToolTip {
-    text: SharedString,
+struct ToolTip {
+    content: Content,
     anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
-impl ToolTip {
-    pub fn new(text: impl Into<SharedString>, anchor: Rc<Cell<Option<Bounds<Pixels>>>>) -> Self {
-        Self {
-            text: text.into(),
-            anchor,
-        }
-    }
+type Content = Rc<dyn Fn(&App) -> AnyElement>;
 
-    pub fn view(
-        text: SharedString,
-        anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
-        cx: &mut App,
-    ) -> AnyView {
-        cx.new(|_| Self::new(text, anchor)).into()
-    }
-}
-
-pub fn tooltip_body(text: SharedString, window: &Window, cx: &App) -> Div {
+pub fn tooltip_body(content: impl IntoElement, window: &Window, cx: &App) -> Div {
     let c = ControlColours::active(cx);
     let room = f32::from(window.viewport_size().width) - 2.0 * TOOLTIP_MARGIN;
     div()
@@ -51,12 +36,12 @@ pub fn tooltip_body(text: SharedString, window: &Window, cx: &App) -> Div {
         .text_color(rgba(c.text))
         .shadow(offset_shadow(c.shadow(), 0.5))
         .child(crate::cuts_into_web_views())
-        .child(text)
+        .child(content)
 }
 
 impl Render for ToolTip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = tooltip_body(self.text.clone(), window, cx);
+        let body = tooltip_body((self.content)(cx), window, cx);
         let Some(target) = self.anchor.get() else {
             return div().child(body);
         };
@@ -85,10 +70,25 @@ fn with_tooltip_after(
     let Some(tip) = tip.filter(|t| !t.is_empty()) else {
         return element;
     };
+    with_drawn_tooltip(
+        element,
+        delay,
+        Rc::new(move |_| tip.clone().into_any_element()),
+    )
+}
+
+/// Like [`with_tooltip`], for a tool tip with more than plain text in it.
+pub fn with_tooltip_content(
+    element: Stateful<Div>,
+    content: impl Fn(&App) -> AnyElement + 'static,
+) -> Stateful<Div> {
+    with_drawn_tooltip(element, TOOLTIP_DELAY, Rc::new(content))
+}
+
+fn with_drawn_tooltip(element: Stateful<Div>, delay: Duration, content: Content) -> Stateful<Div> {
     let anchor: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
     let recorder = Rc::clone(&anchor);
     element
-        .relative()
         .child(
             canvas(
                 move |bounds, _, _| recorder.set(Some(bounds)),
@@ -98,7 +98,13 @@ fn with_tooltip_after(
             .inset_0(),
         )
         .tooltip_show_delay(delay)
-        .tooltip(move |_, cx| ToolTip::view(tip.clone(), Rc::clone(&anchor), cx))
+        .tooltip(move |_, cx| {
+            let tip = ToolTip {
+                content: Rc::clone(&content),
+                anchor: Rc::clone(&anchor),
+            };
+            cx.new(|_| tip).into()
+        })
 }
 
 /// qt-final's attached `ToolTip` for any element with an id: shown on hover, Fusion-drawn,
@@ -116,5 +122,37 @@ impl HkTooltip for Stateful<Div> {
 
     fn hk_tooltip_after(self, text: impl Into<SharedString>, delay: Duration) -> Self {
         with_tooltip_after(self, Some(text.into()), delay)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    struct ChipOverContent;
+
+    impl Render for ChipOverContent {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let chip = div()
+                .id("chip")
+                .debug_selector(|| "chip".into())
+                .absolute()
+                .top(px(26.0))
+                .left(px(8.0))
+                .size(px(10.0))
+                .hk_tooltip("Tip");
+            div()
+                .size_full()
+                .child(div().h(px(100.0)).w_full())
+                .child(chip)
+        }
+    }
+
+    #[gpui::test]
+    fn a_tooltip_leaves_an_absolute_element_in_its_place(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| ChipOverContent);
+        let chip = cx.debug_bounds("chip").expect("the chip is drawn");
+        assert_eq!(chip.origin, point(px(8.0), px(26.0)));
     }
 }

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
-use gpui::{AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 use hikari_document::{CommandRefusal, DocumentSession, LineId};
 use hikari_grammar::{byte_to_utf16, display_offset, project};
 use hikari_i18n::{FluentArgs, I18n};
@@ -18,12 +18,13 @@ use hikari_seams::{
 };
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    I18nHandle, LogSeverity, SettingsChanged, SettingsEntity, log_line, project_overrides,
+    I18nHandle, LogSeverity, PluginContent, SettingsChanged, SettingsEntity, log_line,
+    plugin_content, project_overrides,
 };
 use hikari_spelling::{
-    FoundMisspell, LoadedDictionaries, SharedSpellChecker, SpellCheckWalk, SpellChecker,
-    SpellMarkKind, SpellMarks, SpellScratch, SpellStatus, SpellingBackendLoader, SpellingText,
-    WalkOptions, WalkResult, WordTier, legacy_spelling_text, spells_translation,
+    FoundMisspell, LoadedDictionaries, PluginDictionary, SharedSpellChecker, SpellCheckWalk,
+    SpellChecker, SpellMarkKind, SpellMarks, SpellScratch, SpellStatus, SpellingBackendLoader,
+    SpellingText, WalkOptions, WalkResult, WordTier, legacy_spelling_text, spells_translation,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_task_pool::TaskPool;
@@ -249,10 +250,26 @@ pub struct SpellingServiceEntity {
     walk_active_doc_id: Option<u64>,
     walk_started: bool,
     _settings_sub: Subscription,
+    _plugins_sub: Subscription,
     _script_dictionaries: Task<()>,
 }
 
 impl EventEmitter<SpellingUiEvent> for SpellingServiceEntity {}
+
+fn plugin_dictionaries(cx: &App) -> Vec<PluginDictionary> {
+    let dictionaries = plugin_content(cx).dictionaries.into_iter();
+    dictionaries
+        .map(|dictionary| PluginDictionary {
+            plugin_id: dictionary.plugin,
+            plugin_name: dictionary.plugin_name,
+            label: dictionary.title,
+            language: dictionary.language,
+            aff: dictionary.aff,
+            dic: dictionary.dic,
+            changed: dictionary.changed,
+        })
+        .collect()
+}
 
 impl SpellingServiceEntity {
     pub fn new(
@@ -302,6 +319,7 @@ impl SpellingServiceEntity {
                 s.boolean(ids::EDITOR_SUGGESTIONS_ON_DOUBLE_CLICK, window),
             )
         };
+        checker.set_plugin_dictionaries(plugin_dictionaries(cx));
         checker.set_enabled(enabled);
         let (loaded, mut script_loaded) = unbounded();
         checker.set_loaded_handler(move || {
@@ -321,6 +339,7 @@ impl SpellingServiceEntity {
         let shared = SharedSpellChecker::new(checker, pool);
         let enabled_flag = Arc::new(Mutex::new(enabled));
         let sub = cx.subscribe(&settings, Self::on_settings_changed);
+        let plugins_sub = cx.observe_global::<PluginContent>(Self::follow_plugin_dictionaries);
         Self {
             parts,
             settings,
@@ -339,6 +358,7 @@ impl SpellingServiceEntity {
             walk_active_doc_id: None,
             walk_started: false,
             _settings_sub: sub,
+            _plugins_sub: plugins_sub,
             _script_dictionaries: script_dictionaries,
         }
     }
@@ -432,6 +452,16 @@ impl SpellingServiceEntity {
         self.project_root = root;
         self.shared.with_lock(|c| c.set_project_words(file));
         self.reload_words(cx);
+    }
+
+    fn follow_plugin_dictionaries(&mut self, cx: &mut Context<Self>) {
+        let dictionaries = plugin_dictionaries(cx);
+        let changed = self
+            .shared
+            .with_lock(|c| c.set_plugin_dictionaries(dictionaries));
+        if changed {
+            self.reload_words(cx);
+        }
     }
 
     /// Loads the dictionaries again, with the words other windows have added or removed since.

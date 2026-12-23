@@ -3,6 +3,8 @@ use std::sync::{Arc, Mutex};
 
 use hikari_task_pool::TaskPool;
 
+use crate::simulated::scoped_device_key;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemOutputDevice {
     pub id: String,
@@ -17,9 +19,43 @@ pub struct OutputRoute {
     pub follows_default: bool,
 }
 
+impl OutputRoute {
+    fn is_chosen(&self) -> bool {
+        !self.follows_default && !self.device_id.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouteChange {
+    ChosenLost,
+    ChosenBack,
+}
+
+/// What happened to the chosen device between two listings.
+pub fn route_change(before: &OutputRoute, after: &OutputRoute) -> Option<RouteChange> {
+    match (before.is_chosen(), after.is_chosen()) {
+        (true, false) => Some(RouteChange::ChosenLost),
+        (false, true) => Some(RouteChange::ChosenBack),
+        _ => None,
+    }
+}
+
+/// Compares `api/position/key` ids without the position, which moves when another device goes.
+/// An id without these parts is a bare key, as the Qt version saved it.
+pub fn is_same_device(a: &str, b: &str) -> bool {
+    let parts = |id| scoped_device_key(id).map(|key| (id.split('/').next(), key));
+    a == b
+        || match (parts(a), parts(b)) {
+            (Some(a), Some(b)) => a == b,
+            (Some((_, key)), None) => key == b,
+            (None, Some((_, key))) => key == a,
+            (None, None) => false,
+        }
+}
+
 pub fn resolve_output_route(devices: &[SystemOutputDevice], chosen_id: &str) -> OutputRoute {
     if !chosen_id.is_empty()
-        && let Some(dev) = devices.iter().find(|d| d.id == chosen_id)
+        && let Some(dev) = devices.iter().find(|d| is_same_device(&d.id, chosen_id))
     {
         return OutputRoute {
             device_id: dev.id.clone(),
@@ -284,7 +320,7 @@ pub fn output_device_choices(
             name: device.name.clone(),
         });
     }
-    if !chosen_id.is_empty() && !devices.iter().any(|d| d.id == chosen_id) {
+    if !chosen_id.is_empty() && !devices.iter().any(|d| is_same_device(&d.id, chosen_id)) {
         out.push(OutputDeviceChoice {
             kind: OutputDeviceChoiceKind::Missing,
             id: chosen_id.to_owned(),
@@ -412,6 +448,29 @@ mod tests {
             }
         );
         assert_eq!(resolve_output_route(&[], ""), OutputRoute::default());
+    }
+
+    #[test]
+    fn a_chosen_device_is_lost_and_back_only_when_it_goes_itself() {
+        let wasapi = |position: usize, key: &str| SystemOutputDevice {
+            id: format!("WASAPI/{position}/{key}"),
+            name: key.to_owned(),
+            is_default: position == 0,
+        };
+        let all = [wasapi(0, "monitor"), wasapi(1, "headset")];
+        let headset_only = [wasapi(0, "headset")];
+        let monitor_only = [wasapi(0, "monitor")];
+        for chosen in ["WASAPI/1/headset", "headset"] {
+            let route = |devices: &[SystemOutputDevice]| resolve_output_route(devices, chosen);
+            let change = |before: &[_], after: &[_]| route_change(&route(before), &route(after));
+            assert_eq!(change(&all, &headset_only), None);
+            assert_eq!(change(&all, &monitor_only), Some(RouteChange::ChosenLost));
+            assert_eq!(change(&all, &[]), Some(RouteChange::ChosenLost));
+            assert_eq!(change(&monitor_only, &all), Some(RouteChange::ChosenBack));
+            assert_eq!(change(&[], &headset_only), Some(RouteChange::ChosenBack));
+            assert_eq!(change(&monitor_only, &[]), None);
+            assert_eq!(output_device_choices(&headset_only, chosen, "").len(), 2);
+        }
     }
 
     #[test]

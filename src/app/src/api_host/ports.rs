@@ -9,9 +9,9 @@ use std::sync::Arc;
 use gpui::App;
 use hikari_ai::review_controller::ReviewController;
 use hikari_api::{
-    APP_SETTINGS, AiReviewHost, AppPlaces, DocumentHost, FileHost, NODE_GRAPH_FOLDER, ProjectHost,
-    ProjectState, SettingInfo, SettingRefusal, SettingsHost, StagedFile, TranslationHost,
-    WorkspaceDocument,
+    APP_SETTINGS, AiReviewHost, AppPlaces, DocumentHost, FileHost, NODE_GRAPH_FOLDER, PresenceHost,
+    ProjectHost, ProjectState, SettingInfo, SettingRefusal, SettingsHost, StagedFile,
+    TranslationHost, WorkspaceDocument,
 };
 use hikari_document::{
     ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument, atomic_write,
@@ -23,7 +23,8 @@ use hikari_settings::{
     find_setting, ids, load_project_file,
 };
 use hikari_shell::{
-    ProjectsHandle, SettingsHandle, active_project, document_project, document_settings_window,
+    OpenProject, ProjectsHandle, SettingsHandle, active_project, document_project,
+    document_settings_window,
 };
 use hikari_tools::translation_project::honya_folder_for_document;
 use serde_json::{Value, json};
@@ -103,7 +104,7 @@ impl FileHost for FilesPort<'_, '_> {
 }
 
 /// Where no plugin may write, whatever folders the user gave it.
-pub(crate) fn app_places(cx: &App) -> AppPlaces {
+fn app_places(cx: &App) -> AppPlaces {
     let projects = cx
         .try_global::<ProjectsHandle>()
         .into_iter()
@@ -167,15 +168,34 @@ fn add_user_places(folder: &Path, places: &mut AppPlaces) {
     ];
 }
 
+fn project_state(project: OpenProject) -> ProjectState {
+    ProjectState {
+        name: project.name,
+        root: project.root.to_string_lossy().into_owned(),
+        trusted: project.trusted,
+    }
+}
+
+pub(super) struct PresencePort<'a, 'b>(pub(super) AppCell<'a, 'b>);
+
+impl PresenceHost for PresencePort<'_, '_> {
+    fn set_plugin_text(&mut self, plugin: &str, text: &str) {
+        self.0
+            .update(|cx| crate::presence::set_plugin_text(plugin, text, cx));
+    }
+}
+
 pub(super) struct ProjectPort<'a, 'b>(pub(super) AppCell<'a, 'b>);
 
 impl ProjectHost for ProjectPort<'_, '_> {
     fn project(&self) -> Option<ProjectState> {
-        self.0.read(active_project).map(|project| ProjectState {
-            name: project.name,
-            root: project.root.to_string_lossy().into_owned(),
-            trusted: project.trusted,
-        })
+        self.0.read(active_project).map(project_state)
+    }
+
+    fn project_of(&self, document: DocumentId) -> Option<ProjectState> {
+        self.0
+            .read(|cx| document_project(document, cx))
+            .map(project_state)
     }
 
     fn ai_exclude(&self, project_root: &str) -> Vec<String> {
