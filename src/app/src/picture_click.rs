@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use gpui::{App, BorrowAppContext as _};
+use gpui::{App, AppContext as _, BorrowAppContext as _};
 use hikari_ass::SaveOptions;
 use hikari_document::{DocumentId, Selection, SubtitleDocument};
 use hikari_hss::HssId;

@@ -181,7 +181,7 @@ pub(crate) fn renderer_script<L: LineFields + Clone>(
     encode_ass(document, renderer_options(cx))
 }
 
-fn renderer_options(cx: &App) -> SaveOptions {
+pub(crate) fn renderer_options(cx: &App) -> SaveOptions {
     SaveOptions {
         hide_original_on_video: setting(ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO, cx),
         renderer: true,
