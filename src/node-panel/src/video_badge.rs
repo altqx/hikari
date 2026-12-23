@@ -8,6 +8,7 @@ use gpui::{
 use hikari_shell::controls::{ControlColours, over, rgba, with_tooltip};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, CompareKey, HotkeyWindow, VideoCover, VideoCoverHandle,
+    command_window,
 };
 
 use crate::controller::NodeEffectsController;
@@ -26,12 +27,12 @@ pub fn install_video_node_cover(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
-    let can_compare = |cx: &App| {
-        NodeEffects::try_global(cx).is_some_and(|e| e.read(cx).controller().video_preview())
-    };
+    let can_compare =
+        |cx: &App| NodeEffects::active(cx).is_some_and(|e| e.read(cx).controller().video_preview());
     cx.update_global::<CommandRegistry, _>(|registry, _| {
-        registry.register_handler(COMMAND_COMPARE_SOURCE, |_, _, cx| {
-            if let Some(effects) = NodeEffects::try_global(cx) {
+        registry.register_handler(COMMAND_COMPARE_SOURCE, |_, window, cx| {
+            let shell = command_window(window.as_deref(), cx);
+            if let Some(effects) = shell.and_then(|shell| NodeEffects::in_window(shell, cx)) {
                 toggle_comparing(&effects, cx);
             }
             Ok(serde_json::Value::Null)
@@ -66,20 +67,22 @@ fn toggle_comparing(effects: &Entity<NodeEffects>, cx: &mut App) {
 struct NodeCover;
 
 impl VideoCover for NodeCover {
-    fn view(&self, _: WindowId, cx: &mut App) -> AnyView {
-        let effects = NodeEffects::global(cx);
+    fn view(&self, window: WindowId, cx: &mut App) -> AnyView {
+        let effects = NodeEffects::of_id(window, cx);
         cx.new(|cx| NodeCoverView {
             _changed: cx.observe(&effects, |_, _, cx| cx.notify()),
+            effects,
         })
         .into()
     }
 
-    fn text_top(&self, _: WindowId, cx: &App) -> Option<f32> {
-        shows_badge(cx).then_some(CONTROL_HEIGHT + TEXT_GAP)
+    fn text_top(&self, window: WindowId, cx: &App) -> Option<f32> {
+        let effects = NodeEffects::try_of_id(window, cx)?;
+        shows_badge(effects.read(cx).controller()).then_some(CONTROL_HEIGHT + TEXT_GAP)
     }
 
-    fn compare_key(&self, key: CompareKey, _: WindowId, cx: &mut App) -> bool {
-        let Some(effects) = NodeEffects::try_global(cx) else {
+    fn compare_key(&self, key: CompareKey, window: WindowId, cx: &mut App) -> bool {
+        let Some(effects) = NodeEffects::try_of_id(window, cx) else {
             return false;
         };
         if !effects.read(cx).controller().video_preview() {
@@ -95,46 +98,41 @@ impl VideoCover for NodeCover {
 }
 
 struct NodeCoverView {
+    effects: Entity<NodeEffects>,
     _changed: Subscription,
 }
 
 impl Render for NodeCoverView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cover = div().size_full().relative();
-        if !shows_badge(cx) {
+        let c = self.effects.read(cx).controller();
+        if !shows_badge(c) {
             return cover;
         }
         cover
-            .when(dims_picture(cx), |d| {
+            .when(dims_picture(c), |d| {
                 d.child(div().absolute().inset_0().bg(gpui::rgba(DIM)))
             })
-            .children(video_node_badge(window, cx).map(|badge| {
+            .child(
                 div()
                     .absolute()
                     .top(px(BADGE_INSET))
                     .left(px(BADGE_INSET))
-                    .child(badge)
-            }))
+                    .child(video_node_badge(self.effects.clone(), window, cx)),
+            )
     }
 }
 
-fn shows_badge(cx: &App) -> bool {
-    NodeEffects::try_global(cx).is_some_and(|e| {
-        let c = e.read(cx).controller();
-        c.video_preview() || !c.preview_blocked().is_empty()
-    })
+fn shows_badge(c: &NodeEffectsController) -> bool {
+    c.video_preview() || !c.preview_blocked().is_empty()
 }
 
-fn dims_picture(cx: &App) -> bool {
-    NodeEffects::try_global(cx).is_some_and(|e| {
-        let c = e.read(cx).controller();
-        let comparing = c.video_preview() && c.comparing_source();
-        !comparing && (c.preview_kept() || c.preview_blocked() == "problems")
-    })
+fn dims_picture(c: &NodeEffectsController) -> bool {
+    let comparing = c.video_preview() && c.comparing_source();
+    !comparing && (c.preview_kept() || c.preview_blocked() == "problems")
 }
 
-fn video_node_badge(window: &Window, cx: &mut App) -> Option<AnyElement> {
-    let effects = NodeEffects::try_global(cx)?;
+fn video_node_badge(effects: Entity<NodeEffects>, window: &Window, cx: &mut App) -> AnyElement {
     let pal = Pal::of(cx);
     let e = effects.read(cx);
     let c = e.controller();
@@ -261,5 +259,5 @@ fn video_node_badge(window: &Window, cx: &mut App) -> Option<AnyElement> {
         })
         .child(div().size(px(8.0)).rounded(px(4.0)).bg(dot))
         .child(StyledText::new(SharedString::from(text)).with_runs(runs));
-    Some(with_tooltip(badge, can_compare.then(|| tip.into())).into_any_element())
+    with_tooltip(badge, can_compare.then(|| tip.into())).into_any_element()
 }

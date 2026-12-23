@@ -460,7 +460,7 @@ fn check_box(checked: bool, lit: bool, c: &ControlColours) -> AnyElement {
             boxed.child(
                 canvas(
                     |_, _, _| {},
-                    move |bounds, _, window, _| paint_check_mark(window, bounds.origin, tick),
+                    move |bounds, _, window, _| paint_check_mark(window, bounds.origin, 1.0, tick),
                 )
                 .absolute()
                 .top(px(-1.0))

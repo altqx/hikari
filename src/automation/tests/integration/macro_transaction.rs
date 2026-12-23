@@ -229,6 +229,24 @@ fn macro_inserted_lines_take_the_staged_fields_and_position() {
 }
 
 #[test]
+fn macro_lines_before_the_start_begin_at_zero_and_keep_their_times_when_reopened() {
+    let mut session = new_session();
+    let s = snapshot_for_macro(&mut session).unwrap();
+    let mut r = unchanged(&s);
+    r.dialogues[0].start_ms = -300;
+    r.dialogues[0].end_ms = 1300;
+    apply_macro_result(&mut session, &s, &r, "Lead in", "").unwrap();
+
+    let times = |doc: &SubtitleDocument| -> Vec<(i64, i64)> {
+        doc.lines()
+            .map(|l| (l.start.value.microseconds(), l.end.value.microseconds()))
+            .collect()
+    };
+    assert_eq!(times(session.document())[0], (0, 1_300_000));
+    assert_eq!(times(&load_doc(&save(&session))), times(session.document()));
+}
+
+#[test]
 fn macro_a_stale_result_changes_nothing() {
     let mut session = new_session();
     let l1 = LineId(1);

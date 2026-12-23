@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use crate::format::atoi_bytes;
 
-pub const SCRIPT_RESOLUTION_STEP: &[u8] = b"Set script resolution";
+pub const SCRIPT_RESOLUTION_STEP: &[u8] = b"Setting the script resolution";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Resolution {

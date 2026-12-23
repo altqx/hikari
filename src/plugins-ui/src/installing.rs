@@ -9,7 +9,7 @@ use hikari_shell::I18nHandle;
 use crate::events::PluginEvents;
 use crate::manager::PluginManagerController;
 use crate::runtime::PluginRuntimeGlobal;
-use crate::wiring::{PLUGIN_API_VERSION, load_plugin, refresh_plugin_menu, tr};
+use crate::wiring::{PLUGIN_API_VERSION, load_plugin, refresh_contributions, tr};
 
 pub type PluginHook = dyn Fn(&str, &mut App);
 
@@ -103,14 +103,13 @@ fn put_back(rt: &PluginRuntimeGlobal, installer: &Installer, plugin: &str, cx: &
 
 fn show_changes(rt: &PluginRuntimeGlobal, plugin: &str, cx: &mut App) {
     rt.sync_plugin_shortcuts_to_keymap(plugin, cx);
-    rt.sync_own_icons_to_bridge(cx);
-    refresh_plugin_menu(cx);
+    refresh_contributions(rt, cx);
     cx.refresh_windows();
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use gpui::TestAppContext;
     use hikari_plugin_runtime::package::PackageFile;
@@ -141,6 +140,12 @@ mod tests {
         let root = std::env::temp_dir().join(format!("hikari-installing-{}", std::process::id()));
         let rt = PluginRuntimeGlobal::new(Some(root.clone()));
         cx.update(|cx| cx.set_global(rt.clone()));
+        let told = Rc::new(Cell::new(false));
+        let tell = told.clone();
+        cx.update(|cx| {
+            cx.observe_global::<PluginRuntimeGlobal>(move |_| tell.set(true))
+                .detach()
+        });
         let loaded = || rt.with_state(|st| st.plugins.get(ID).map(|p| p.version.clone()));
         let answers = Rc::new(RefCell::new(Vec::new()));
         let install = |review, cx: &mut TestAppContext| {
@@ -154,6 +159,7 @@ mod tests {
         install(review("1.0.0", cx), cx);
         cx.run_until_parked();
         assert_eq!(loaded().as_deref(), Some("1.0.0"));
+        assert!(told.take());
 
         let update = review("2.0.0", cx);
         install(update.clone(), cx);
@@ -164,6 +170,7 @@ mod tests {
 
         cx.run_until_parked();
         assert_eq!(loaded().as_deref(), Some("2.0.0"));
+        assert!(told.get());
         assert_eq!(*answers.borrow(), [true, false, true]);
         std::fs::remove_dir_all(&root).unwrap();
     }
