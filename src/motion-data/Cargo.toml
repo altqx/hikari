@@ -12,6 +12,7 @@ layer = "L0"
 
 [dependencies]
 hikari-ass.workspace = true
+hikari-cmath-sys.workspace = true
 hikari-document.workspace = true
 hikari-settings.workspace = true
 hikari-subtitle.workspace = true

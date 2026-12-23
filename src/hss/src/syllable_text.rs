@@ -3,7 +3,8 @@ use crate::model::KaraokeSyllable;
 use crate::{HssId, KaraokeBlock};
 use hikari_subtitle::DocumentTime;
 
-const MARKS: [char; 4] = ['|', '_', '[', ']'];
+const SEPARATORS: [char; 2] = ['|', '｜'];
+const MARKS: [char; 5] = ['|', '｜', '_', '[', ']'];
 /// Above this many pairs of characters only the separators are compared.
 const MAX_COMPARED: usize = 1_000_000;
 const SEPARATOR_WEIGHT: u32 = 2;
@@ -17,7 +18,8 @@ pub struct TimedKaraoke<'a> {
 }
 
 /// The main Line of a karaoke block as syllable text, such as `明日[あした]|ま|た_`: `|` between syllables, `_` for a word
-/// break, a reading in brackets. A backslash before one of these characters makes it text.
+/// break, a reading in brackets. A backslash before `_`, `[` or `]` makes it text, and before `|` too in a reading;
+/// elsewhere the format would take a `|` for the start of the reading, so there it always separates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyllableText {
     text: String,
@@ -269,6 +271,8 @@ fn read(text: &str) -> Vec<TypedSyllable> {
     while let Some(token) = tokens.get(i) {
         let syllable = out.last_mut().expect("starts with one");
         let mark = token.is_mark.then_some(token.shown);
+        let is_escaped_separator =
+            SEPARATORS.contains(&token.shown) && token.end - token.start == 2;
         let reading_end = (mark == Some('['))
             .then(|| reading_end(&tokens[i..]))
             .flatten();
@@ -279,7 +283,14 @@ fn read(text: &str) -> Vec<TypedSyllable> {
                 .for_each(|token| reading.push(token));
             reading.end = tokens[i + end].start;
             i += end;
-        } else if mark == Some('|') {
+        } else if is_escaped_separator || mark.is_some_and(|mark| SEPARATORS.contains(&mark)) {
+            if is_escaped_separator {
+                syllable.base.push(&Token {
+                    shown: '\\',
+                    end: token.end - 1,
+                    ..*token
+                });
+            }
             let mut next = TypedSyllable {
                 start: token.end,
                 ..TypedSyllable::default()
@@ -314,7 +325,7 @@ fn read(text: &str) -> Vec<TypedSyllable> {
 fn reading_end(tokens: &[Token]) -> Option<usize> {
     let end = tokens
         .iter()
-        .position(|token| token.is_mark && matches!(token.shown, ']' | '|'))?;
+        .position(|token| token.is_mark && matches!(token.shown, ']' | '|' | '｜'))?;
     (tokens[end].shown == ']').then_some(end)
 }
 
@@ -486,18 +497,20 @@ fn places(
         places: Vec<(usize, usize)>,
     }
     impl Walk<'_> {
-        fn skip(&mut self, bytes: usize) {
-            let (skipped, rest) = self.rest.split_at(bytes.min(self.rest.len()));
-            self.at += skipped.encode_utf16().count();
-            self.rest = rest;
+        fn skip(&mut self, text: &str) {
+            if let Some(rest) = self.rest.strip_prefix(text) {
+                self.at += text.encode_utf16().count();
+                self.rest = rest;
+            }
         }
         fn skip_tag(&mut self) {
-            self.skip(override_block(self.rest).unwrap_or(0));
+            let rest = self.rest;
+            self.skip(&rest[..override_block(rest).unwrap_or(0)]);
         }
         fn pair(&mut self, typed: &Placed) {
             for (c, &start) in typed.text.chars().zip(&typed.starts) {
                 self.places.push((start, self.at));
-                self.skip(c.len_utf8());
+                self.skip(c.encode_utf8(&mut [0; 4]));
             }
             self.places.push((typed.end, self.at));
         }
@@ -521,19 +534,20 @@ fn places(
         }
         walk.skip_tag();
         walk.pair(&typed.base);
-        walk.skip(usize::from(typed.word_break));
+        if typed.word_break {
+            walk.skip(" ");
+        }
         if let Some(reading) = &typed.reading {
-            walk.skip(1);
+            walk.skip("|");
             walk.pair(reading);
         }
         for highlight in &syllable.highlights {
             walk.skip_tag();
-            walk.skip(
-                1 + highlight
-                    .reading
-                    .as_ref()
-                    .map_or(0, |reading| 1 + reading.len()),
-            );
+            walk.skip("#");
+            if let Some(reading) = &highlight.reading {
+                walk.skip("|");
+                walk.skip(reading);
+            }
         }
     }
     let mut last = (0, 0);
@@ -633,6 +647,68 @@ mod tests {
         assert_eq!(typed(was, pasted), pasted);
         let between = "ki|{\\k5}no{\\k5}na|ra";
         assert_eq!(typed(was, between), typed(was, "ki|nona|ra"));
+    }
+
+    #[test]
+    fn a_bar_outside_a_reading_always_separates() {
+        let was = "{\\k80}a{\\k120}b";
+        for (text, sung) in [
+            ("a\\|xyz|漢", ["a\\", "xyz", "漢"].as_slice()),
+            ("a\\|bc[んん]", &["a\\", "bc|んん"]),
+            ("a\\_漢|\\[漢\\]漢", &["a_漢", "[漢]漢"]),
+            ("a｜漢[x\\|\\｜漢]", &["a", "漢|x|｜漢"]),
+        ] {
+            let line = line(was);
+            let now = SyllableText::typed(text, line, line.start, line.end);
+            let block = block_of(TimedKaraoke {
+                text: now.karaoke(),
+                ..line
+            });
+            let found: Vec<&str> = block.syllables.iter().map(|it| it.text.as_str()).collect();
+            assert_eq!(found, sung, "{text}");
+        }
+    }
+
+    #[test]
+    fn any_typed_text_keeps_its_characters_and_its_places() {
+        const TYPED: [char; 14] = [
+            'a', 'k', '漢', '𠮷', 'é', '|', '｜', '_', '[', ']', '\\', '{', '}', '#',
+        ];
+        let mut seed = 1u32;
+        let mut next = |below: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as usize % below
+        };
+        let mut was = "{\\k80}a漢{\\k40}#|x{\\k80}b ".to_owned();
+        for _ in 0..20_000 {
+            let text: String = (0..next(14)).map(|_| TYPED[next(TYPED.len())]).collect();
+            let line = line(&was);
+            let now = SyllableText::typed(&text, line, line.start, line.end);
+            let karaoke: Vec<u16> = now.karaoke().encode_utf16().collect();
+            for at in 0..=text.encode_utf16().count() + 1 {
+                let there = now.to_karaoke(at);
+                assert!(String::from_utf16(&karaoke[..there]).is_ok(), "{text} {at}");
+            }
+            let units: Vec<u16> = text.encode_utf16().collect();
+            for at in 0..=karaoke.len() + 1 {
+                let here = now.from_karaoke(at);
+                assert!(String::from_utf16(&units[..here]).is_ok(), "{text} {at}");
+            }
+            for c in ['a', '漢', '𠮷', 'é', '#', '{', '}'] {
+                let count = |text: &str| text.matches(c).count();
+                assert!(
+                    count(now.karaoke()) >= count(&text),
+                    "{text}: {}",
+                    now.karaoke()
+                );
+            }
+            if !text.contains(['{', '}', '#']) {
+                let shown = SyllableText::of(self::line(now.karaoke()));
+                assert_eq!(shown.karaoke(), now.karaoke(), "{text}");
+                assert_eq!(typed(now.karaoke(), shown.text()), now.karaoke(), "{text}");
+                was = now.karaoke().to_owned();
+            }
+        }
     }
 
     #[test]

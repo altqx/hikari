@@ -383,7 +383,7 @@ loop: 3
 noblank
 layer: 2
 body:
-  {\an5\pos($scenter,$smiddle)\t(0,$sdur,\fscx120)}$syl
+  {\an5\pos($scenter,$smiddle)\t(0,$sdur,\fscx120)}
 ```
 
 One field for each Aegisub modifier (Q891, Q910):
@@ -406,7 +406,8 @@ One field for each Aegisub modifier (Q891, Q910):
 | `extra:` | Modifiers this version doesn't know, verbatim (reported) | none |
 | `body:` | The template text or code, with `$vars` and `!expr!` verbatim | — |
 
-- **File order** is run order, as in Aegisub: it matters for named templates and code.
+- **File order** is run order, as in Aegisub: it matters for named templates and code. In a file with several templaters, each runs once with all of its blocks, in the order of their first blocks.
+- **A limit** stops a file whose loops would never end: all templates together may run 500,000 times, loops counted, and write 64 MB of text. The block where it stops gets the error, and nothing is made.
 - **A code body** may be several text lines. "Include sources for Aegisub" writes it as one Comment line, joined with spaces, and warns when a `--` comment would swallow the code after it.
 
 ### `[graph id] Name`
@@ -909,7 +910,7 @@ Lua's `math.*` and the node engine use a bundled, correctly rounded maths librar
 | Comment, Effect empty or ordinary | A comment Line (Q889) |
 | Comment, Effect `template …` or `code …` | `[template]` with its modifiers as fields; unknown ones in `extra:` |
 | Comment, Effect `graph <name>` | `[graph]` |
-| Karaoke Lines (Dialogue with `\k`, Effect empty or `karaoke`, or Comment with Effect `karaoke`) | `[karaoke]` blocks, the Comment ones only when a template or graph selects their style |
+| Karaoke Lines (Dialogue with `\k`, Effect empty or `karaoke`, or Comment with Effect `karaoke`) | `[karaoke]` blocks, the Comment ones only when a template or graph selects their style. A block has one tag kind, so a Dialogue that mixes `\k`, `\kf` and `\ko` stays a Line, unless a template or graph selects its style |
 | Lines with `_hikari_kara_from`, or Effect `fx` or `fx <graph>` | Dropped if regenerating gives the same Lines, otherwise kept as Lines (Q887). Then the karaoke blocks of the Comment Lines have the `comment` flag, as after Bake |
 | TLMode pairs (an original as a Comment above its translation) | The translation Line's `source:` |
 | Group markers in Actor (`[tree_description]` …), `_aegi_folddata` folds | `[group]` blocks and `group:` (Q887) |

@@ -293,7 +293,12 @@ impl DocumentSession {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.draft.is_some() || self.saved != Some(self.content_id())
+        self.draft.is_some() || self.has_unsaved_steps()
+    }
+
+    /// [`is_dirty`](Self::is_dirty) without the line that is being edited.
+    pub fn has_unsaved_steps(&self) -> bool {
+        self.saved != Some(self.content_id())
     }
 
     pub fn set_read_only(&mut self, read_only: bool) {
@@ -1201,6 +1206,22 @@ impl DocumentSession {
         for document in self.history.documents_mut() {
             document.set_native(native.cloned());
         }
+        self.version += 1;
+        let doc_gen = self.shared.bump_document();
+        self.push_event(SessionEvent::DocumentChanged {
+            revision: self.revision,
+            content_id: self.content_id(),
+            generation: doc_gen,
+        });
+    }
+
+    /// Takes the file format away from the Document in every undo step, after `amend` changed the Document of each.
+    pub fn leave_native(&mut self, mut amend: impl FnMut(&mut SubtitleDocument)) {
+        self.history.amend_documents(|document| {
+            amend(document);
+            document.set_native(None);
+        });
+        self.revision += 1;
         self.version += 1;
         let doc_gen = self.shared.bump_document();
         self.push_event(SessionEvent::DocumentChanged {

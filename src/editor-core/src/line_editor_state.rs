@@ -422,8 +422,6 @@ pub struct LineEditorState {
     raw_text: [String; 2],
     /// The original of a `.hss` karaoke block; `raw_text` is then its syllable text.
     syllables: Option<SyllableText>,
-    /// Whether the block also shows a kanji or translation Line, which a split would part from it.
-    block_has_parts: bool,
     syntax_runs: [Vec<SyntaxRun>; 2],
     text_state: TextState,
     measures: LineMeasures,
@@ -500,7 +498,6 @@ impl LineEditorState {
             shown_text: [String::new(), String::new()],
             raw_text: [String::new(), String::new()],
             syllables: None,
-            block_has_parts: false,
             syntax_runs: [Vec::new(), Vec::new()],
             text_state: TextState::Dialogue,
             measures: LineMeasures {
@@ -1551,7 +1548,11 @@ impl LineEditorState {
         self.has_line = true;
         self.comment = line.comment;
         self.unconfirmed = line.unconfirmed;
-        self.layer_text = line.layer.value.to_string();
+        self.layer_text = line
+            .layer
+            .value
+            .clamp(LAYER_RANGE.from, LAYER_RANGE.to)
+            .to_string();
         self.margin_texts[0] = line.margin_left.value.to_string();
         self.margin_texts[1] = line.margin_right.value.to_string();
         self.margin_texts[2] = line.margin_vertical.value.to_string();
@@ -1566,11 +1567,6 @@ impl LineEditorState {
 
         self.time_texts = editor_time_texts(&line, self.format, self.active_timebase());
         self.syllables = self.syllables_of(session, &line);
-        self.block_has_parts = self.syllables.is_some() && {
-            let mut after = session.document().lines().skip_while(|it| it.id != line.id);
-            let next = after.nth(1).and_then(|next| session.line_lock(next.id));
-            next == Some(LockReason::KaraokePart)
-        };
         self.raw_text[0] = match &self.syllables {
             Some(syllables) => syllables.text().to_owned(),
             None => String::from_utf8_lossy(&line.text).into_owned(),
@@ -2275,9 +2271,7 @@ impl LineEditorState {
         let Some(syllables) = &self.syllables else {
             return Some((raw_pos, None));
         };
-        let cut = syllables
-            .cut_at(raw_pos)
-            .filter(|_| !self.block_has_parts)?;
+        let cut = syllables.cut_at(raw_pos)?;
         let from_start = i64::try_from(cut.offset_cs).ok()? * 10;
         Some((cut.at, Some(self.active_start_ms + from_start)))
     }

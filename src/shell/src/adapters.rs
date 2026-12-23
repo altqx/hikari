@@ -1592,16 +1592,20 @@ impl WorkspaceEntity {
     }
 
     /// The tab's text, cut to `program.tabTextMaxChars` with the undo step and its star counted in.
+    /// A line that is being edited marks its tab only while another tab is shown.
     pub fn tab_text(&self, id: DocumentId, cx: &App) -> Option<TabText> {
         let name = self.tab_name(id, cx)?;
+        let shown = self
+            .window_of(id)
+            .is_some_and(|window| self.current_tab(window) == Some(TabId::Document(id)));
         let unsaved_step = self
             .session(id, cx)
-            .filter(|session| session.is_dirty())
+            .filter(|session| session.has_unsaved_steps() || (!shown && session.is_dirty()))
             .map(|session| session.history_cursor());
         let mark = unsaved_step.map_or(0, |step| step.to_string().len() + 1);
-        let shown = self.tab_text_max_chars.saturating_sub(mark);
+        let room = self.tab_text_max_chars.saturating_sub(mark);
         Some(TabText {
-            name: name.chars().take(shown).collect(),
+            name: name.chars().take(room).collect(),
             unsaved_step,
         })
     }

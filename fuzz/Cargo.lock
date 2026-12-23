@@ -331,6 +331,14 @@ name = "hikari-base64"
 version = "0.1.0"
 
 [[package]]
+name = "hikari-cmath-sys"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "hikari-vcpkg-build",
+]
+
+[[package]]
 name = "hikari-document"
 version = "0.1.0"
 dependencies = [
@@ -377,6 +385,7 @@ name = "hikari-grid-core"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-cmath-sys",
  "hikari-document",
  "hikari-hss",
  "hikari-line-measures",
@@ -501,6 +510,7 @@ name = "hikari-motion-data"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-cmath-sys",
  "hikari-document",
  "hikari-settings",
  "hikari-subtitle",
@@ -523,6 +533,7 @@ name = "hikari-node-effects"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-cmath-sys",
  "hikari-document",
  "hikari-hss",
  "hikari-hss-session",
@@ -573,6 +584,7 @@ name = "hikari-shape"
 version = "0.1.0"
 dependencies = [
  "clipper2-rust",
+ "hikari-cmath-sys",
 ]
 
 [[package]]
@@ -597,6 +609,10 @@ version = "0.1.0"
 dependencies = [
  "rustix",
 ]
+
+[[package]]
+name = "hikari-vcpkg-build"
+version = "0.1.0"
 
 [[package]]
 name = "hikari-vcs"
