@@ -187,7 +187,7 @@ pub fn subtitles_filters() -> Vec<FileFilter> {
     vec![
         FileFilter::new(
             "documents-subtitles-ass-ssa-srt-sub",
-            ["ass", "ssa", "srt", "sub", "txt", "mpl"],
+            ["ass", "hss", "ssa", "srt", "sub", "txt", "mpl"],
         ),
         FileFilter::new(
             "documents-word-timed-lyrics-lrc-krc",
