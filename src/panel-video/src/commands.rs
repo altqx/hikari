@@ -122,9 +122,14 @@ pub fn register_video_commands(cx: &mut App) {
 
         reg.register_handler("GLOBAL_NEXT_FRAME", |_args, window, cx| {
             let panel = panel_for(window.as_deref(), cx);
+            let by_key = window.is_some();
             with_video("GLOBAL_NEXT_FRAME", panel, cx, |view, cx| {
                 let frame = view.update(cx, |v, cx| {
-                    v.step_frame(1, cx);
+                    if by_key {
+                        v.step_by_key(1, cx);
+                    } else {
+                        v.step_frame(1, cx);
+                    }
                     v.current_frame()
                 });
                 Ok(json!({ "frame": frame }))
@@ -133,9 +138,14 @@ pub fn register_video_commands(cx: &mut App) {
 
         reg.register_handler("GLOBAL_PREVIOUS_FRAME", |_args, window, cx| {
             let panel = panel_for(window.as_deref(), cx);
+            let by_key = window.is_some();
             with_video("GLOBAL_PREVIOUS_FRAME", panel, cx, |view, cx| {
                 let frame = view.update(cx, |v, cx| {
-                    v.step_frame(-1, cx);
+                    if by_key {
+                        v.step_by_key(-1, cx);
+                    } else {
+                        v.step_frame(-1, cx);
+                    }
                     v.current_frame()
                 });
                 Ok(json!({ "frame": frame }))
