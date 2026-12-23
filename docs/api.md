@@ -15,7 +15,7 @@ Schemas use a subset of JSON Schema 2020-12: `type`, `properties`, `required`, `
 | `api.version` | read | The API version. |
 | `documents.list` | read | Open Documents in tab order, the protected reference last: id, title, path, format, revision, editing target, reference, dirty, read-only. |
 | `documents.get` | read | One Document's summary, Line and Style counts, and the Line with a pending Line editor draft. |
-| `lines.list` | read | Lines in Document order, by page (`offset`, `limit`), with chosen `fields`. |
+| `lines.list` | read | Lines in Document order, by page (`offset`, `limit`), with chosen `fields`. `kind` and `includedFrom` tell [which Lines to leave alone](#line-kinds). |
 | `lines.get` | read | Lines by id. |
 | `lines.find` | read | Lines matching text or a regular expression in one field, an exact Style, Actor or Effect, Comment, and a time window. |
 | `styles.list` | read | The Styles, with ASS field text and colours as `&HAABBGGRR`. |
@@ -610,6 +610,24 @@ Its events reach the plugin as `quick_pick.event`:
 ```
 
 The `program.output` events of one process arrive in order, and nothing is dropped. While the plugin is busy, what the program writes to one stream collects in one event, up to 64 KiB.
+
+## Line kinds
+
+A plugin that checks or changes text can ask `lines.list`, `lines.get` and `lines.find` for `kind` and `includedFrom`, and skip the Lines that aren't its business.
+
+| `kind` | The Line |
+| --- | --- |
+| `line` | An ordinary Line. |
+| `comment` | A comment. |
+| `karaoke` | A karaoke Line: a `.hss` karaoke block, or a Line timed with `\k` tags. |
+| `karaoke_part` | The kanji or the translation of a `.hss` karaoke block. |
+| `generated` | Made by a karaoke template, a node graph or an effect. |
+| `template` | A karaoke template, its code or a node graph, kept in a comment. |
+| `group` | The name of a group of Lines. |
+
+`includedFrom` is the path of the `.hss` a Line comes from, relative to the open file, and null for the file's own Lines. `kind` says what an included Line is in its own file. An included Line and a `.hss` karaoke block can't be changed from here.
+
+Both are read-only and HikariSub works them out on each call. In an `.ass`, and for Lines a `.hss` doesn't mark, `kind` follows the [ASS import](formats/hss.md#ass-import). Version 1 has both from the first stable release, `0.1.0`.
 
 ## Versioning
 

@@ -1,4 +1,5 @@
 use crate::info::InfoPair;
+use crate::line_kinds::LineKind;
 use crate::media::{PROJECT_GARBAGE, garbage_pairs};
 use crate::tool_info::tool_pairs;
 use hikari_hss::{
@@ -42,6 +43,7 @@ pub(crate) enum OriginKind {
     KaraokePart(KaraokePart),
     Included {
         file: String,
+        shows: LineKind,
     },
     /// The Line that names a group. A group split in the file has one for each run.
     Group {
@@ -349,8 +351,15 @@ pub(crate) fn project(hss: &HssDocument, included: Option<&IncludedContent>) -> 
 
     for (block, file) in included.map(|i| i.blocks.as_slice()).unwrap_or_default() {
         let Some(id) = block.id() else { continue };
-        for (line, _) in block_lines(block, &LineData::new()) {
-            push(line, id, OriginKind::Included { file: file.clone() }, None);
+        for (line, part) in block_lines(block, &LineData::new()) {
+            let shows = match (block, part) {
+                (_, Some(_)) => LineKind::KaraokePart,
+                (HssBlock::Karaoke(_), None) => LineKind::Karaoke,
+                _ if line.comment => LineKind::Comment,
+                _ => LineKind::Line,
+            };
+            let file = file.clone();
+            push(line, id, OriginKind::Included { file, shows }, None);
         }
     }
     let data = line_data(hss.blocks.iter());
