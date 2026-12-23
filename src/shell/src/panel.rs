@@ -14,7 +14,9 @@ pub use hikari_dock::{
 use hikari_i18n::I18n;
 
 use crate::adapters::{I18nEntity, LocaleChanged};
+use crate::header_tools::{hidden_tool_rows, run_hidden_tool};
 use crate::menu_bar::MenuItem;
+use crate::overlays::ContextMenuHandler;
 
 /// Static, Fluent-keyed descriptor for an L3 panel registered with `hikari-shell` and `hikari-dock`.
 #[derive(Debug, Clone, PartialEq)]
@@ -294,7 +296,10 @@ pub fn api_focus_panel(name: &str, cx: &mut App) -> bool {
 type PanelMenuRows = Rc<dyn Fn(&mut App) -> Vec<MenuItem>>;
 
 #[derive(Default)]
-struct PanelMenus(HashMap<String, PanelMenuRows>);
+struct PanelMenus {
+    rows: HashMap<String, PanelMenuRows>,
+    handlers: HashMap<String, ContextMenuHandler>,
+}
 
 impl Global for PanelMenus {}
 
@@ -305,16 +310,41 @@ pub fn register_panel_menu(
     rows: impl Fn(&mut App) -> Vec<MenuItem> + 'static,
 ) {
     cx.default_global::<PanelMenus>()
-        .0
+        .rows
         .insert(panel.to_owned(), Rc::new(rows));
 }
 
-/// The rows `panel` registered with [`register_panel_menu`], empty when it has none.
+/// Gives `panel`'s menu rows that are no commands their action. `on_activate` gets the row's id
+/// and arguments, and returns `false` for a row that isn't its own.
+pub fn register_panel_menu_handler(
+    cx: &mut App,
+    panel: &str,
+    on_activate: impl Fn(&str, &serde_json::Value, &mut Window, &mut App) -> bool + 'static,
+) {
+    cx.default_global::<PanelMenus>()
+        .handlers
+        .insert(panel.to_owned(), Rc::new(on_activate));
+}
+
+pub fn panel_menu_handler(panel: &str, cx: &App) -> ContextMenuHandler {
+    let own = cx
+        .try_global::<PanelMenus>()
+        .and_then(|menus| menus.handlers.get(panel).cloned());
+    let panel = panel.to_owned();
+    Rc::new(move |row, args, window, cx| {
+        run_hidden_tool(&panel, row, window, cx)
+            || own.as_ref().is_some_and(|own| own(row, args, window, cx))
+    })
+}
+
+/// The header tools of `panel` that don't fit, then its rows from [`register_panel_menu`].
 pub fn panel_menu_rows(panel: &str, cx: &mut App) -> Vec<MenuItem> {
     let rows = cx
         .try_global::<PanelMenus>()
-        .and_then(|menus| menus.0.get(panel).cloned());
-    rows.map(|rows| rows(cx)).unwrap_or_default()
+        .and_then(|menus| menus.rows.get(panel).cloned());
+    let mut items = hidden_tool_rows(panel, cx);
+    items.extend(rows.map(|rows| rows(cx)).unwrap_or_default());
+    items
 }
 
 /// Registry of L3 [`PanelRegistration`] factories bridged directly into `hikari-dock`'s [`PanelCatalog`] and [`PanelRegistry`].

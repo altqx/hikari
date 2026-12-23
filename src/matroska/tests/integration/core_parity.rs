@@ -211,6 +211,35 @@ Dialogue: 2,0:00:00.50,0:00:01.50,Sign,Actor,10,20,30,fx,Sign\r\n"
 }
 
 #[test]
+fn a_packet_that_is_no_line_leaves_the_others_as_they_are() {
+    let lines = [
+        ass(0, 1000, b"0,1,Default,Ana,0,0,0,,one"),
+        b"not a line".to_vec(),
+        ass(1000, 1000, b"1,2,Default,Ben,0,0,0,,two"),
+    ];
+    let doc = matroska_document(PRIVATE_HEADER, &lines, MatroskaCodec::Ass);
+    let kept: Vec<_> = doc
+        .lines()
+        .filter(|line| !line.actor.is_empty())
+        .map(|line| {
+            (
+                line.layer.value,
+                &line.actor[..],
+                &line.text[..],
+                ms(line.start.value),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            (1, &b"Ana"[..], &b"one"[..], 0),
+            (2, &b"Ben"[..], &b"two"[..], 1000)
+        ]
+    );
+}
+
+#[test]
 fn keeps_no_hikari_section() {
     let after = concat!(
         "[Script Info]\r\nScriptType: v4.00+\r\n\r\n[V4+ Styles]\r\n",

@@ -1827,7 +1827,6 @@ mod tests {
         let project = folder.join("project");
         std::fs::create_dir(&project).expect("project");
         let project = std::fs::canonicalize(project).expect("project");
-        let project = project.to_string_lossy().replacen(r"\\?\", "", 1);
         let gone = folder.join("gone");
         let windows = json!([{ "x": 1, "project": gone }, { "x": 2, "project": project }]);
         let stored = json!({ "version": 1, "windows": windows, "tabs": [

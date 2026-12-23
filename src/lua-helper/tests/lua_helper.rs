@@ -195,10 +195,7 @@ fn a_guarded_script_loads_code_only_from_approved_files_and_free_folders() {
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join("free")).unwrap();
     let folder = std::fs::canonicalize(&folder).unwrap();
-    let at = |name: &str| {
-        let path = folder.join(name).to_string_lossy().replace('\\', "/");
-        path.trim_start_matches("//?/").to_owned()
-    };
+    let at = |name: &str| folder.join(name).to_string_lossy().replace('\\', "/");
     let library = format!("native{}", std::env::consts::DLL_SUFFIX);
     std::fs::write(folder.join(&library), "not a library").unwrap();
     std::fs::write(folder.join("free").join(&library), "not a library").unwrap();
