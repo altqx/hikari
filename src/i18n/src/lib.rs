@@ -10,7 +10,8 @@ pub mod verify;
 pub use fluent_bundle::{FluentArgs, FluentValue};
 pub use pseudo::Pseudo;
 pub use runtime::{
-    I18n, LAYOUT_DIRECTION_ID, LoadError, first_start_language, native_name, resolve,
+    I18n, LAYOUT_DIRECTION_ID, LoadError, first_start_language, ids_by_english, native_name,
+    resolve,
 };
 
 pub const LOCALES: &[&str] = &["en", "pl", "ko-KR", "ta", "th-TH"];

@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use super::tap::{TapPalette, render_keycap};
 use super::tap_menu::SPEEDS;
-use super::{AudioMenu, AudioPanelPlayer, AudioPanelView, SCROLLBAR_THICKNESS, active_audio_panel};
+use super::{AudioMenu, AudioPanelView, SCROLLBAR_THICKNESS, active_audio_panel};
 use crate::buttons;
 
 const CMD_LINK: &str = "audio.link_sliders";
@@ -717,8 +717,8 @@ impl AudioPanelView {
 
     pub(super) fn push_volume(&mut self, cx: &App) {
         self.playback_volume = self.audio_settings.playback_volume();
-        if let Some(player) = cx.try_global::<AudioPanelPlayer>() {
-            player.0.set_volume(self.playback_volume);
+        if let Some(player) = self.player(cx) {
+            player.set_volume(self.playback_volume);
         }
     }
 

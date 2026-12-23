@@ -232,7 +232,7 @@ struct Inner {
     path: String,
     from_video: bool,
     video_new_index: bool,
-    video_index_file: String,
+    index_of_track: Option<(i32, String)>,
     reused: bool,
     choosing: bool,
     declined: bool,
@@ -319,7 +319,7 @@ impl AudioBox {
                 path: String::new(),
                 from_video: false,
                 video_new_index: false,
-                video_index_file: String::new(),
+                index_of_track: None,
                 reused: false,
                 choosing: false,
                 declined: false,
@@ -372,6 +372,11 @@ impl AudioBox {
     }
 
     pub fn open(&self, path: &str) {
+        self.open_with_index(path, None);
+    }
+
+    /// Opens `path` with an index that is there already, if its track is the one that is opened.
+    pub fn open_with_index(&self, path: &str, index_of_track: Option<(i32, String)>) {
         self.close();
         let (request, observer) = {
             let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -382,7 +387,7 @@ impl AudioBox {
             s.declined = false;
             s.from_video = false;
             s.video_new_index = false;
-            s.video_index_file.clear();
+            s.index_of_track = index_of_track;
             if let Some(audio) = Self::dummy_audio(path) {
                 s.audio = Some(Arc::new(audio));
                 s.progress = 1.0;
@@ -422,7 +427,8 @@ impl AudioBox {
             s.declined = false;
             s.from_video = true;
             s.video_new_index = video_new_index;
-            s.video_index_file = handoff_index_file.to_owned();
+            s.index_of_track =
+                (!handoff_index_file.is_empty()).then(|| (track, handoff_index_file.to_owned()));
             s.state = AudioBoxState::Opening;
             s.indexing = (0, 0);
             s.progress = 0.0;
@@ -479,7 +485,7 @@ impl AudioBox {
             s.path.clear();
             s.from_video = false;
             s.video_new_index = false;
-            s.video_index_file.clear();
+            s.index_of_track = None;
             s.choosing = false;
             s.indexing = (0, 0);
             s.progress = 0.0;
@@ -761,8 +767,9 @@ fn open_track(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, track: 
             .settings
             .as_ref()
             .map_or_else(AudioCacheSettings::default, |f| f());
-        let index = if s.from_video && !s.video_index_file.is_empty() {
-            s.video_index_file.clone()
+        let of_video = s.index_of_track.as_ref().filter(|(of, _)| *of == track);
+        let index = if let Some((_, file)) = of_video {
+            file.clone()
         } else if settings.index_dir.as_os_str().is_empty() {
             String::new()
         } else {

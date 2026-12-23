@@ -4,6 +4,7 @@ use gpui::{
 };
 use hikari_audio_core::SpectrumCurve;
 use hikari_settings::ids;
+use hikari_shell::window_or_app_value;
 
 use super::{
     AudioMenu, AudioMinBodySink, AudioPanelView, MIN_WAVEFORM_HEIGHT, SCROLLBAR_GAP,
@@ -292,7 +293,7 @@ impl AudioPanelView {
     }
 
     fn report_min_body(&self, width: f32, window: &Window, cx: &mut App) {
-        let Some(sink) = cx.try_global::<AudioMinBodySink>().cloned() else {
+        let Some(sink) = window_or_app_value::<AudioMinBodySink>(self.shell, cx).cloned() else {
             return;
         };
         if (width - self.reported_min_body_width.get()).abs() < 0.5 {

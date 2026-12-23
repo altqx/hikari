@@ -4126,7 +4126,6 @@ dependencies = [
  "hikari-ass",
  "hikari-audio-output",
  "hikari-helper-framing",
- "hikari-helper-host",
  "hikari-helper-messages",
  "hikari-icon-cache",
  "hikari-libass",
@@ -5223,6 +5222,7 @@ name = "hikari-visual-overlay"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-a11y",
  "hikari-ass",
  "hikari-document",

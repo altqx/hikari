@@ -79,6 +79,7 @@ pub mod widgets;
 pub mod window_frame;
 pub mod window_grammar;
 pub mod window_spelling;
+pub mod window_values;
 
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
@@ -290,9 +291,9 @@ pub use settings_page::{
     SpellingProjectChoicesFn, SpellingProjectChoicesSource, spelling_project_choices,
 };
 pub use shell_windows::{
-    adopt_window, command_window, is_shell_window_open, media_session_in, next_shell_window,
-    note_window_panel, other_shell_windows, panel_in, register_shell_window, shared_session,
-    shell_window_handle, shell_window_of,
+    ActiveShellWindow, active_shell_window, adopt_window, command_window, is_shell_window_open,
+    media_session_in, next_shell_window, note_window_panel, other_shell_windows, panel_in,
+    panel_window, register_shell_window, shared_session, shell_window_handle, shell_window_of,
 };
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
 pub use status_bar::{
@@ -321,7 +322,7 @@ pub use video_overlay::{
     FullscreenTypesettingChrome, PointPickCallback, PointPickRequest, VideoFullscreenControl,
     VideoFullscreenRequest, VideoFullscreenState, VideoOverlay, VideoOverlayOutcome,
     VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
-    VideoToolChromeFactory, VisualTool,
+    VideoToolChromeFactory, VideoWheelEvent, VisualTool,
 };
 pub use video_preview::{
     PreviewSource, VideoChange, document_on_video, hide_from_video, show_on_video,
@@ -347,6 +348,11 @@ pub use window_grammar::{
 pub use window_spelling::{
     WindowSpelling, add_spelling_word, dictionary_tier, remember_dictionary_tier, spelling_changed,
     window_spell_checker,
+};
+pub use window_values::{
+    PlayingWindow, drop_window_values, is_playback_taken, set_window_value, shown_session,
+    take_playback, window_or_app_value, window_value, window_value_mut, window_value_or_default,
+    windows_with_value,
 };
 
 use gpui::AppContext as _;

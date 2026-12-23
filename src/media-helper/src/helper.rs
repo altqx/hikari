@@ -118,6 +118,61 @@ fn indexing_progress<'r>(r: &'r mut Responder<'_>) -> impl FnMut(i64, i64) -> bo
     }
 }
 
+struct Indexed<I> {
+    index: I,
+    new_index: bool,
+    handed_off: bool,
+}
+
+/// The saved index, or a new one written to `index_file`, else to `handoff_file`. `None` after a
+/// failure, which has been answered.
+fn read_or_index<B: MediaBackend>(
+    backend: &B,
+    path: &[u8],
+    audio_track: i32,
+    index_file: &[u8],
+    handoff_file: &[u8],
+    r: &mut Responder<'_>,
+) -> Option<Indexed<B::Index>> {
+    let mut indexer = match backend.indexer(path) {
+        Ok(indexer) => indexer,
+        Err(Text(text)) => {
+            staged(r, Outcome::InvalidInput, Stage::Indexer, &text);
+            return None;
+        }
+    };
+    if let Some(index) = index_file::read(backend, path, index_file) {
+        return Some(Indexed {
+            index,
+            new_index: false,
+            handed_off: false,
+        });
+    }
+    if audio_track == EVERY_AUDIO_TRACK {
+        indexer.index_audio(None);
+    } else if (0..indexer.track_count()).contains(&audio_track)
+        && indexer.track_type(audio_track) == track::AUDIO
+    {
+        indexer.index_audio(Some(audio_track));
+    }
+    let indexed = indexer.index(false, &mut indexing_progress(r));
+    let index = match indexed {
+        Ok(index) => index,
+        Err(Text(text)) => {
+            staged(r, ended_by(r), Stage::Indexing, &text);
+            return None;
+        }
+    };
+    let handed_off = !index_file::write(&index, index_file)
+        && !index_file.is_empty()
+        && index_file::hand_off(&index, handoff_file);
+    Some(Indexed {
+        index,
+        new_index: true,
+        handed_off,
+    })
+}
+
 fn ended_by(r: &Responder<'_>) -> Outcome {
     if r.cancelled() {
         Outcome::Cancelled
@@ -154,6 +209,7 @@ fn malformed(command: Command, r: &mut Responder<'_>) {
             staged(r, Outcome::InvalidInput, Stage::Host, b"malformed open")
         }
         C::Probe => staged(r, Outcome::InvalidInput, Stage::Host, b"malformed probe"),
+        C::Index => staged(r, Outcome::InvalidInput, Stage::Host, b"malformed index"),
         C::DisplayRead => staged(r, Outcome::InvalidInput, Stage::Host, NOT_OPEN),
         C::Chapters => r.finish(Outcome::InvalidInput, b"malformed Chapters"),
         C::SubtitleTracks => r.finish(Outcome::InvalidInput, b"malformed SubtitleTracks"),
@@ -246,6 +302,18 @@ impl<B: MediaBackend> MediaHelper<B> {
                 fresh,
             } => self.display_read(start, frames, decode, fresh, r),
             Request::Probe { path } => self.probe(path, r),
+            Request::Index {
+                path,
+                audio_track,
+                index_file,
+                handoff_file,
+            } => {
+                let backend = &*self.backend;
+                if read_or_index(backend, path, audio_track, index_file, handoff_file, r).is_some()
+                {
+                    r.finish(Outcome::Ok, &[]);
+                }
+            }
             Request::Chapters { path } => self.chapters(path, r),
             Request::SubtitleTracks { path } => self.subtitle_tracks(path, r),
             Request::Subtitles { path, track } => self.subtitles(path, track, r),
@@ -272,36 +340,13 @@ impl<B: MediaBackend> MediaHelper<B> {
         }
         self.source = Source::default();
         let backend = &*self.backend;
-        let mut indexer = match backend.indexer(path) {
-            Ok(indexer) => indexer,
-            Err(Text(text)) => return staged(r, Outcome::InvalidInput, Stage::Indexer, &text),
-        };
-        let saved = index_file::read(backend, path, index_file);
-        let new_index = saved.is_none();
-        let mut handed_off = false;
-        let index = match saved {
-            Some(index) => {
-                drop(indexer);
-                index
-            }
-            None => {
-                if audio_track == EVERY_AUDIO_TRACK {
-                    indexer.index_audio(None);
-                } else if (0..indexer.track_count()).contains(&audio_track)
-                    && indexer.track_type(audio_track) == track::AUDIO
-                {
-                    indexer.index_audio(Some(audio_track));
-                }
-                let indexed = indexer.index(false, &mut indexing_progress(r));
-                let index = match indexed {
-                    Ok(index) => index,
-                    Err(Text(text)) => return staged(r, ended_by(r), Stage::Indexing, &text),
-                };
-                if !index_file::write(&index, index_file) && !index_file.is_empty() {
-                    handed_off = index_file::hand_off(&index, handoff_file);
-                }
-                index
-            }
+        let Some(Indexed {
+            index,
+            new_index,
+            handed_off,
+        }) = read_or_index(backend, path, audio_track, index_file, handoff_file, r)
+        else {
+            return;
         };
         let Some(video_track) = index.first_track(track::VIDEO) else {
             return staged(r, Outcome::Unsupported, Stage::Host, b"no video track");

@@ -1633,8 +1633,8 @@ impl VisualTool for DrawingTool {
         Self::presets_changed(self, selection, host, shown);
     }
 
-    fn takes_wheel(&self, event: &Pointer, _host: &dyn VisualHost) -> bool {
-        !event.shift && !event.control
+    fn takes_wheel(&self, shift: bool, control: bool) -> bool {
+        !shift && !control
     }
 
     fn reset(&mut self, host: &mut dyn VisualHost) {

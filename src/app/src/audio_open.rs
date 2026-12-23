@@ -8,6 +8,7 @@ use hikari_audio_core::{
     AudioBox, AudioBoxState, AudioCacheSettings, DisplayAudio, HelperAudioClient, LogLevel,
     audio_box::ChooserAnswerFn, delete_old_audio_cache, legacy_accepted_streams,
 };
+use hikari_seams::MediaIndex;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     I18nHandle, LogSeverity, PickRequest, QuickPickItem, SettingsHandle, dismiss_from, log_notice,
@@ -85,8 +86,11 @@ fn trim_cache(audio_box: &AudioBox, settings: &AudioCacheSettings) {
 }
 
 /// Opens `path` in a media helper of its own. The last step is `Ready` or `Failed`.
+///
+/// `video_index` is the index of the video in `path`; its file stays until the audio is read.
 pub(crate) fn open_in_background(
     path: &Path,
+    video_index: Option<MediaIndex>,
     helper: &Path,
     settings: AudioCacheSettings,
     mut on_step: impl FnMut(AudioStep, &mut App) + 'static,
@@ -105,10 +109,15 @@ pub(crate) fn open_in_background(
         let _ = ask.unbounded_send(BoxEvent::ChooseTrack(rows, answer));
     })));
     let (opened, path) = (Arc::clone(&audio_box), path.to_string_lossy().into_owned());
+    let track_index = video_index.as_ref().and_then(|index| {
+        let file = index.file().to_string_lossy().into_owned();
+        Some((index.audio_track()?, file))
+    });
     cx.background_executor()
-        .spawn(async move { opened.open(&path) })
+        .spawn(async move { opened.open_with_index(&path, track_index) })
         .detach();
     let follow = cx.spawn(async move |cx| {
+        let _kept_until_read = video_index;
         let last = loop {
             let state = match heard.next().await {
                 None => return,
@@ -151,6 +160,17 @@ pub(crate) fn open_in_background(
         cx.update(|cx| on_step(last, cx));
     });
     AudioOpen { _follow: follow }
+}
+
+/// Follows audio that is read already, as if it had just been opened.
+pub(crate) fn share_in_background(
+    audio: Arc<DisplayAudio>,
+    mut on_step: impl FnMut(AudioStep, &mut App) + 'static,
+    cx: &mut App,
+) -> AudioOpen {
+    AudioOpen {
+        _follow: cx.spawn(async move |cx| cx.update(|cx| on_step(AudioStep::Ready(audio), cx))),
+    }
 }
 
 /// Opens `path` and waits until all of it is read.
