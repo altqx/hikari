@@ -974,7 +974,7 @@ impl StyleManagerView {
                 })
             })
             .map_err(|e| format!("{e:?}"))?;
-        self.see_document_styles(cx);
+        self.see_document(cx);
         self.editor.row = Some(row);
         self.editor.original = Some(values.clone());
         self.editor.draft = values;
@@ -1025,7 +1025,7 @@ impl StyleManagerView {
         };
         cx.notify();
         let landed = Self::add_styles_to(&session, styles, choices, cx);
-        self.see_document_styles(cx);
+        self.see_document(cx);
         landed
     }
 

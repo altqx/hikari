@@ -4,7 +4,6 @@ use hikari_shell::controls::{
     drawn_button, int_input, with_tooltip,
 };
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -39,13 +38,15 @@ use crate::dialog_window::{
     DialogLayout, DialogWindowSpec, open_dialog_handle, open_dialog_window,
 };
 use crate::qt_controls::{RADIUS, icon, role_px, text_width_at};
-use crate::style_catalogue_actions::CatalogueUi;
 pub use crate::style_catalogue_actions::CopyTarget;
+use crate::style_catalogue_actions::{CatalogueUi, ListsKey};
 use crate::style_choice::ListCursor;
+use crate::style_following::SeenBesideStyles;
 use crate::style_manager_panel::{StyleColourSlot, StyleManagerView};
 use crate::style_row::{
     RowData, RowMarks, StyleRowOptions, missing_font, missing_font_text, rgb, style_row,
 };
+use crate::style_use::StyleUse;
 
 pub const STYLE_MANAGER_DIALOG_ID: &str = "styleManager";
 const WIDTH: f32 = 1021.0;
@@ -270,13 +271,15 @@ pub(crate) struct WindowUi {
     subs: Vec<Subscription>,
     pub(crate) document_sub: Option<Subscription>,
     pub(crate) seen_styles: StyleList,
+    pub(crate) seen_beside_styles: SeenBesideStyles,
+    pub(crate) style_use: StyleUse,
     pub(crate) still: crate::style_still::PreviewStill,
     picks_mixed_colour: bool,
     swatch_bounds: [Rc<Cell<Bounds<Pixels>>>; 4],
     problem: Option<String>,
     messages: Option<Entity<DialogHost>>,
     context_menu: Option<Entity<ContextMenuHost>>,
-    unsaved_step: Option<StyleStep>,
+    unsaved_step: Option<(StyleStep, ListsKey)>,
     rename_lines: bool,
     loading: bool,
     editor_scroll: gpui::ScrollHandle,
@@ -667,24 +670,12 @@ impl StyleManagerView {
 
     fn document_rows(&self, cx: &mut App) -> Option<Vec<RowData>> {
         let session = self.active_session(cx)?;
-        let styles: Vec<(StyleValues, usize)> = {
-            let session = session.read(cx).session();
-            let mut counts: HashMap<&[u8], usize> = HashMap::new();
-            for line in session.document().lines() {
-                *counts.entry(&line.style).or_default() += 1;
-            }
-            (document_styles(session)?.into_iter())
-                .map(|style| {
-                    let lines = counts.get(style.name.as_slice()).copied();
-                    (style, lines.unwrap_or(0))
-                })
-                .collect()
-        };
+        let styles = document_styles(session.read(cx).session())?;
         Some(
             styles
                 .into_iter()
-                .map(|(style, lines)| RowData {
-                    lines: Some(lines),
+                .map(|style| RowData {
+                    lines: Some(self.ui.style_use.lines(&style.name)),
                     missing: missing_font(&style, cx),
                     style,
                 })
@@ -762,7 +753,7 @@ impl StyleManagerView {
             let question = self.unsaved_question(&step, window, cx);
             messages.update(cx, |messages, cx| messages.open(question, cx));
         }
-        self.ui.unsaved_step = Some(step);
+        self.ui.unsaved_step = Some((step, self.lists_key(cx)));
         cx.notify();
     }
 
@@ -773,10 +764,12 @@ impl StyleManagerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(step) = self.ui.unsaved_step.take() else {
+        let Some((step, since)) = self.ui.unsaved_step.take() else {
             return;
         };
+        let names_old_rows = step != StyleStep::FollowDocument && self.lists_key(cx) != since;
         match answer {
+            _ if names_old_rows => {}
             Some("apply") if self.apply_edit(window, cx) => self.take_step(step, window, cx),
             Some("apply") if step == StyleStep::FollowDocument => {
                 let reason = self.name_problem(cx).unwrap_or_default();
@@ -1135,7 +1128,7 @@ impl StyleManagerView {
             let _ = session.update(cx, |ent, cx| {
                 ent.update_session(cx, |s| set_document_styles(s, &kept, &origin, None, None))
             });
-            self.see_document_styles(cx);
+            self.see_document(cx);
         }
         self.set_selected_rows(store, Vec::new());
         let left = self.shown_of(store, &[0], cx);
@@ -2116,7 +2109,7 @@ impl StyleManagerView {
             .original
             .as_ref()
             .is_some_and(|o| o.name != self.editor.draft.name);
-        let edited_lines = self.edited_lines(cx);
+        let edited_lines = self.edited_lines();
         let rename_row = (!self.editor.in_store
             && self.editor.original.is_some()
             && name_changed
@@ -2364,11 +2357,7 @@ impl StyleManagerView {
         let session = self.active_session(cx)?;
         let session = session.read(cx).session();
         let active = session.selection().active?;
-        session
-            .document()
-            .lines()
-            .find(|line| line.id == active)
-            .map(|line| line.style.clone())
+        Some(session.document().line(active)?.style.clone())
     }
 
     fn active_line_style_row(&self, cx: &App) -> Option<usize> {
@@ -2379,22 +2368,11 @@ impl StyleManagerView {
             .position(|style| style.name == name)
     }
 
-    fn edited_lines(&self, cx: &App) -> usize {
-        if self.editor.in_store {
-            return 0;
-        }
-        let Some(original) = self.editor.original.as_ref() else {
-            return 0;
-        };
-        self.active_session(cx).map_or(0, |session| {
-            session
-                .read(cx)
-                .session()
-                .document()
-                .lines()
-                .filter(|line| line.style == original.name)
-                .count()
-        })
+    fn edited_lines(&self) -> usize {
+        let original = self.editor.original.as_ref();
+        original
+            .filter(|_| !self.editor.in_store)
+            .map_or(0, |original| self.ui.style_use.lines(&original.name))
     }
 
     fn finding_fonts(&self, scan: FontScan, cx: &App) -> SharedString {
@@ -2469,7 +2447,7 @@ impl StyleManagerView {
         let lines = counts_lines.then(|| {
             self.tf(
                 "styles-line-s-use-it",
-                &[("count", FluentValue::from(self.edited_lines(cx) as i64))],
+                &[("count", FluentValue::from(self.edited_lines() as i64))],
                 cx,
             )
         });

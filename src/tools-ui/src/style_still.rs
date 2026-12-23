@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use gpui::{App, Context, SharedString, Subscription, Task};
 use hikari_ass::ass_time_text;
+use hikari_document::SubtitleDocument;
 use hikari_i18n::FluentValue;
 use hikari_shell::style_preview::VideoBackdrop;
 use hikari_shell::video_still::{StillPicture, VideoStill, VideoStillSource};
@@ -22,6 +23,15 @@ const SCRIPT_INFO_THAT_CHANGES_THE_PICTURE: [&str; 8] = [
     "YCbCr Matrix",
     "Kerning",
 ];
+
+pub(crate) type ScriptInfo = Vec<(&'static str, Vec<u8>)>;
+
+pub(crate) fn script_info_for_the_picture(document: &SubtitleDocument) -> ScriptInfo {
+    SCRIPT_INFO_THAT_CHANGES_THE_PICTURE
+        .into_iter()
+        .filter_map(|key| Some((key, document.script_info(key.as_bytes())?.to_vec())))
+        .collect()
+}
 
 /// The picture of the video that the style preview is drawn over.
 #[derive(Default)]
@@ -71,10 +81,7 @@ impl StyleManagerView {
         let (picture, time_ms) = self.ui.still.shown.clone()?;
         let session = self.active_session(cx);
         let document = session.as_ref().map(|session| session.read(cx).document());
-        let script_info = SCRIPT_INFO_THAT_CHANGES_THE_PICTURE
-            .into_iter()
-            .filter_map(|key| Some((key, document?.script_info(key.as_bytes())?.to_vec())))
-            .collect();
+        let script_info = document.map_or_else(Vec::new, script_info_for_the_picture);
         let backdrop = VideoBackdrop {
             picture,
             script_info,
@@ -87,10 +94,7 @@ impl StyleManagerView {
         let row = self.active_session(cx).and_then(|session| {
             let session = session.read(cx).session();
             let active = session.selection().active?;
-            session
-                .document()
-                .lines()
-                .position(|line| line.id == active)
+            session.document().row(active)
         });
         let Some(row) = row else {
             return time.into();
