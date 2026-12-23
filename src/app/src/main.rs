@@ -910,6 +910,9 @@ fn install_standard_globals(
     cx.set_global(hikari_tools_ui::hss_export::GeneratorsOf(
         LineGenerators::for_export,
     ));
+    cx.set_global(hikari_tools_ui::hss_export::AskAboutLua(
+        lifecycle::hss_lua_bar::ask_before_compile,
+    ));
     video_dialogs::install(cx);
     motion_wiring::install(decoders, cx);
     typeset_wiring::install(cx);

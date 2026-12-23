@@ -142,6 +142,9 @@ impl AssCopy {
             replace(&target, before, &compiled.bytes, stop).map_err(|_| NoAss::NotWritten)?;
         }
         set_known(&self.written.ours, &target, digest(&compiled.bytes));
+        let settled = self.written.settled.lock();
+        let mut settled = settled.unwrap_or_else(PoisonError::into_inner);
+        settled.remove(&target);
         Ok(())
     }
 }

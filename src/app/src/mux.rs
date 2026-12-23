@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::thread;
 
 use futures::channel::oneshot;
-use gpui::{App, BorrowAppContext as _, SharedString, Window};
+use gpui::{AnyWindowHandle, App, BorrowAppContext as _, SharedString, Window};
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::SubtitleDocument;
 use hikari_fonts::FontAttachment;
@@ -23,12 +23,13 @@ use hikari_matroska::mux::{
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandError, CommandRegistry, FileDialogOutcome, LogNoticeRequest, LogSeverity, Need,
-    SettingsHandle, WorkspaceHandle, command_window, window_project,
+    SettingsHandle, WorkspaceHandle, command_window, waiting_hss_lua, window_project,
 };
 use hikari_subtitle::{AttachmentKind, Document, SharedLine, attachment_bytes, attachments};
 use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
 
+use crate::lifecycle::hss_lua_bar::ask_before_compile;
 use crate::line_generators::LineGenerators;
 use crate::video_wiring::live_video;
 use crate::window_media::for_window;
@@ -77,6 +78,9 @@ pub(crate) fn register(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler(COMMAND, |args, window, cx| {
             let exported = args.get("subtitles").and_then(Value::as_str);
+            if exported.is_none() && asks_about_lua(args, window.as_deref(), cx) {
+                return Ok(json!({ "opened": false }));
+            }
             let script = match exported {
                 Some(exported) => Script::of_file(Path::new(exported))?,
                 None => Script::of_active_document(window.as_deref(), cx)?,
@@ -109,21 +113,46 @@ pub(crate) fn register(cx: &mut App) {
                 };
                 let settings = files.first().and_then(|file| file.to_str());
                 let args = json!({ "settings": settings });
-                let open = |window: Option<&mut Window>, cx: &mut App| {
-                    let _ = CommandRegistry::dispatch_global(COMMAND, &args, window, cx);
-                };
-                match shell {
-                    Some(shell) => {
-                        let _ = shell.update(cx, |_, window, cx| open(Some(window), cx));
-                    }
-                    None => open(None, cx),
-                }
+                open_from(shell, &args, cx);
             };
             recipe_view::choose_settings(Box::new(done), cx);
             Ok(json!({ "opened": true }))
         });
         reg.set_needs(IMPORT_COMMAND, &[Need::Document]);
     });
+}
+
+/// Whether the user is asked about the Lua of the active `.hss` first. A yes opens the window.
+fn asks_about_lua(args: &Value, window: Option<&Window>, cx: &mut App) -> bool {
+    let workspace = cx.try_global::<WorkspaceHandle>();
+    let shell = command_window(window, cx);
+    let document = workspace
+        .zip(shell)
+        .and_then(|(workspace, shell)| workspace.0.read(cx).active_in(shell));
+    let Some(document) = document.filter(|id| waiting_hss_lua(*id, cx).is_some()) else {
+        return false;
+    };
+    let args = args.clone();
+    let window = window.map(|window| window.window_handle());
+    let answered = move |may_run: bool, cx: &mut App| {
+        if may_run {
+            open_from(window, &args, cx);
+        }
+    };
+    ask_before_compile(document, Box::new(answered), cx);
+    true
+}
+
+fn open_from(shell: Option<AnyWindowHandle>, args: &Value, cx: &mut App) {
+    let open = |window: Option<&mut Window>, cx: &mut App| {
+        let _ = CommandRegistry::dispatch_global(COMMAND, args, window, cx);
+    };
+    match shell {
+        Some(shell) => {
+            let _ = shell.update(cx, |_, window, cx| open(Some(window), cx));
+        }
+        None => open(None, cx),
+    }
 }
 
 fn picks_of_active_document(shell: WindowId, cx: &App) -> Result<Option<FilePicks>, String> {

@@ -119,7 +119,7 @@ fn trust_folder(folder: &Path, cx: &mut App) {
 /// Asks before `id` is compiled, when some of its Lua may not run yet. `then` hears whether all may.
 pub(crate) fn ask_before_compile(
     id: DocumentId,
-    then: impl FnOnce(bool, &mut App) + 'static,
+    then: Box<dyn FnOnce(bool, &mut App)>,
     cx: &mut App,
 ) {
     let Some(waiting) = waiting_hss_lua(id, cx) else {
