@@ -6,8 +6,9 @@ use hikari_os_hooks::ShortBusSocket;
 use hikari_os_hooks::sandbox::{has_allow_ace_for_sid, set_protected_dacl};
 use hikari_os_hooks::{
     ChildSetup, Launcher, Network, OwnProfile, Profile, is_for_user_alone, keep_for_user_alone,
-    lua_node_profile, profile_name, system_coverage,
+    lua_node_sandbox, profile_name, system_coverage,
 };
+use hikari_seams::SandboxProfile;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
@@ -457,17 +458,16 @@ fn a_folder_given_to_the_user_alone_keeps_everyone_else_out() {
 }
 
 #[test]
-fn lua_node_profile_uses_helper_directory_with_no_network() {
+fn lua_nodes_reach_only_the_helpers_own_folder_and_no_network() {
     let dir = TempDir::new("lua-node-profile");
-    let helper = dir.join("hikari-lua-helper");
-    let profile = lua_node_profile(&helper);
-    assert_eq!(profile.name, profile_name(OwnProfile::LuaNodes));
-    assert_eq!(profile.network, Network::None);
-    assert!(profile.read.is_empty());
-    assert!(profile.read_write.is_empty());
-    assert!(profile.low_rights_helper.is_none());
-    let expected_dir = std::path::absolute(&dir.path).unwrap_or_else(|_| dir.path.clone());
-    assert_eq!(profile.read_execute, vec![expected_dir]);
+    let profile = lua_node_sandbox(&dir.join("hikari-lua-helper")).profile;
+    let expected = SandboxProfile {
+        name: profile_name(OwnProfile::LuaNodes).to_owned(),
+        read_execute: vec![std::path::absolute(&dir.path).unwrap()],
+        ..SandboxProfile::default()
+    };
+    assert_eq!(profile, expected);
+    assert!(!profile.network);
 }
 
 #[cfg(windows)]
@@ -498,7 +498,7 @@ fn a_lua_node_run_in_a_per_user_install_leaves_the_bridge_there_loadable_for_low
         )
     };
     {
-        let mut lua = Launcher::new(Some(lua_node_profile(&helper)));
+        let mut lua = Launcher::new(Some(Profile::from(&lua_node_sandbox(&helper).profile)));
         assert!(
             lua.coverage().missing.is_empty(),
             "{}",

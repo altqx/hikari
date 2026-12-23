@@ -5,7 +5,10 @@ use hikari_lua_protocol::{
     Command, LuaNodePort, NodeCall, NodeFailure, NodeRows, PROTOCOL_VERSION, decode_node_rows,
     encode_node_call_into,
 };
-use hikari_seams::LuaNodeExecutor;
+use hikari_seams::{
+    LuaNodeExecutor, ProcessStart, Sandbox, StartRefusal, StartedProcess, passed_on_environment,
+    start_host,
+};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -14,15 +17,35 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone)]
 pub struct LuaNodeHelperOptions {
     pub helper: PathBuf,
+    pub sandbox: Sandbox,
     pub time_limit: Duration,
 }
 
 impl LuaNodeHelperOptions {
-    pub fn new(helper: impl Into<PathBuf>) -> Self {
+    pub fn new(helper: impl Into<PathBuf>, sandbox: Sandbox) -> Self {
         Self {
             helper: helper.into(),
+            sandbox,
             time_limit: Duration::from_secs(10),
         }
+    }
+
+    fn start(&self) -> Result<StartedProcess, NodeFailure> {
+        let Sandbox { profile, launcher } = &self.sandbox;
+        let start = ProcessStart {
+            program: self.helper.clone(),
+            environment: passed_on_environment(),
+            ..ProcessStart::default()
+        };
+        start_host(launcher.as_ref(), profile, &start).map_err(|refusal| NodeFailure {
+            message: match refusal {
+                StartRefusal::Sandbox(why) => format!(
+                    "the Lua helper wasn't started, because HikariSub can't sandbox it on this computer: {why}"
+                ),
+                StartRefusal::Spawn(_) => "the Lua helper stopped".to_owned(),
+            },
+            stops_run: true,
+        })
     }
 }
 
@@ -75,17 +98,12 @@ impl Inner {
             max_outstanding_bytes: MAX_PAYLOAD,
             ..Limits::default()
         };
-        let host = HelperHost::new(
-            &self.options.helper,
-            std::iter::empty::<&str>(),
-            PROTOCOL_VERSION as u16,
-            limits,
-        )
-        .with_lifecycle(move |ev| {
-            let mut slot = lifecycle.0.lock().unwrap_or_else(PoisonError::into_inner);
-            *slot = Some(ev);
-            lifecycle.1.notify_all();
-        });
+        let host = HelperHost::started(self.options.start()?, PROTOCOL_VERSION as u16, limits)
+            .with_lifecycle(move |ev| {
+                let mut slot = lifecycle.0.lock().unwrap_or_else(PoisonError::into_inner);
+                *slot = Some(ev);
+                lifecycle.1.notify_all();
+            });
         starts.fetch_add(1, Ordering::Relaxed);
         host.start();
         self.pid.store(host.process_id(), Ordering::Relaxed);
