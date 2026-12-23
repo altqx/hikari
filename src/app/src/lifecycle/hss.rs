@@ -6,16 +6,17 @@ use std::path::{Path, PathBuf};
 use gpui::{App, Entity, Global, SharedString};
 use hikari_ass::{Loaded, load_subtitle};
 use hikari_document::{DocumentId, RecoveryContent, SessionEvent, SubtitleDocument, atomic_write};
-use hikari_hss::{IncludeError, IncludeResolver};
+use hikari_hss::{IdError, IncludeError, IncludeResolver};
 use hikari_hss_session::{
     FsIncludeResolver, HSS_EXTENSION, HssBinding, HssSave, HssSaveRefusal, IncludeSource,
-    LocalPath, LockReason, MovedPaths, NameOnDisk, UnsupportedEdit, open_hss, open_hss_file,
+    LocalPath, LockReason, MovedPaths, NameOnDisk, UnsupportedEdit, is_new_hss, new_hss, open_hss,
+    open_hss_file,
 };
 use hikari_shell::{
     DocumentSessionChanged, DocumentSessionEntity, LogNoticeRequest, LogSeverity, WorkspaceHandle,
     post_notice,
 };
-use hikari_subtitle::{LineId, SavePlace};
+use hikari_subtitle::{LineId, SavePlace, SubtitleFormat};
 use hikari_workspace::nearest_project_root;
 
 use super::dialog_window::{tr, tr_args, tr_count};
@@ -69,6 +70,48 @@ pub(super) fn load_recovered(content: &RecoveryContent) -> Option<Loaded> {
         folder: root.is_some().then(|| original.parent()).flatten(),
     };
     Some(open_hss(&content.bytes, Some(source)))
+}
+
+/// Makes a document without a file the `.hss` or the `.ass` that `destination` names.
+pub(crate) fn settle_new_format(
+    id: DocumentId,
+    destination: &Path,
+    cx: &mut App,
+) -> Result<(), IdError> {
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.read(cx)) else {
+        return Ok(());
+    };
+    let (None, Some(session)) = (workspace.destination(id), workspace.session_entity(id)) else {
+        return Ok(());
+    };
+    let wanted = destination.extension().and_then(|e| e.to_str());
+    let native = match (wanted.is_some_and(is_hss_extension), new_format(id, cx)) {
+        (true, Some(NewFormat::Ass)) => new_hss()?,
+        (false, Some(NewFormat::Hss)) => None,
+        _ => return Ok(()),
+    };
+    session.update(cx, |session, cx| session.set_native(native.as_ref(), cx));
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NewFormat {
+    Hss,
+    Ass,
+}
+
+/// What a document without a file saves as unless the user names the other one, or `None` when it has no choice.
+pub(crate) fn new_format(id: DocumentId, cx: &App) -> Option<NewFormat> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    if workspace.destination(id).is_some() {
+        return None;
+    }
+    let session = workspace.session_entity(id)?.read(cx);
+    if is_new_hss(session.document()) {
+        return Some(NewFormat::Hss);
+    }
+    let parts = session.parts();
+    (parts.format == SubtitleFormat::Ass && parts.native.is_none()).then_some(NewFormat::Ass)
 }
 
 /// Why a `.hss` save wrote nothing.
@@ -328,7 +371,7 @@ mod tests {
     use hikari_document::{AutosaveRequest, AutosaveStatus};
     use hikari_document::{RecoveryStore, load_subtitle_file_sync, start_background_autosave};
     use hikari_hss::attachment_file;
-    use hikari_settings::Defaults;
+    use hikari_settings::{Defaults, ids};
     use hikari_shell::{SettingsEntity, SettingsHandle, WorkspaceEntity, install_shell_globals};
     use hikari_subtitle::{AttachmentKind, Line, SharedLine, attached_files};
     use hikari_task_pool::TaskPool;
@@ -556,6 +599,57 @@ style: Default
             assert!(document.remove_attachment(0));
             let save = encode_for_save(&document, place(&copy)).unwrap().unwrap();
             assert!(!String::from_utf8(save.bytes).unwrap().contains("Sign"));
+        });
+    }
+
+    #[gpui::test]
+    fn a_new_document_becomes_the_format_it_is_first_saved_as(cx: &mut TestAppContext) {
+        let opened = cx.update(|cx| Opened::episode("new", cx));
+        cx.update(|cx| {
+            for (choice, format) in [(0_i64, NewFormat::Hss), (1, NewFormat::Ass)] {
+                let settings = cx.global::<SettingsHandle>().0.clone();
+                settings.update(cx, |settings, cx| {
+                    settings.set(ids::DOCUMENTS_NEW_FORMAT, choice, cx).unwrap();
+                });
+                for (name, header) in [
+                    ("new.ass", "[Script Info]"),
+                    ("new.hss", "HikariSub Source 1"),
+                ] {
+                    let id = opened.workspace.update(cx, |ws, cx| ws.create_new(cx));
+                    let opened = Opened {
+                        id,
+                        dir: opened.dir.join(format!("{choice}-{name}")),
+                        workspace: opened.workspace.clone(),
+                    };
+                    fs::create_dir_all(&opened.dir).unwrap();
+                    let path = opened.dir.join(name);
+                    let type_text = |text: &'static [u8], cx: &mut App| {
+                        opened.edit(cx, |doc| {
+                            let mut line = Line::clone(doc.lines().next().unwrap());
+                            line.text = text.to_vec();
+                            doc.replace_line(SharedLine::new(line))
+                        });
+                    };
+                    assert_eq!(new_format(id, cx), Some(format));
+                    type_text(b"One", cx);
+                    save_document(id, Some(path.clone()), cx).unwrap();
+                    let written = fs::read_to_string(&path).unwrap();
+                    assert!(
+                        written.trim_start_matches('\u{FEFF}').starts_with(header),
+                        "{name}"
+                    );
+                    assert!(written.contains("One"));
+                    assert_eq!(new_format(id, cx), None);
+
+                    type_text(b"Two", cx);
+                    save_document(id, None, cx).unwrap();
+                    assert!(fs::read_to_string(&path).unwrap().contains("Two"));
+                    let session = opened.workspace.read(cx).session_entity(id).unwrap();
+                    session.update(cx, |session, cx| assert!(session.undo(cx)));
+                    save_document(id, None, cx).unwrap();
+                    assert_eq!(fs::read_to_string(&path).unwrap(), written);
+                }
+            }
         });
     }
 }

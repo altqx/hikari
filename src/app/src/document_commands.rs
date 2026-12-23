@@ -20,7 +20,9 @@ use hikari_shell::{
 use hikari_subtitle::SavePlace;
 use serde_json::{Value, json};
 
-use crate::lifecycle::hss::{encode_for_save, tell_local_paths, tell_not_saved, tell_unreachable};
+use crate::lifecycle::hss::{
+    encode_for_save, settle_new_format, tell_local_paths, tell_not_saved, tell_unreachable,
+};
 use crate::lifecycle::{tab_title, tr, tr_args};
 use crate::video_wiring::{LiveVideoHandle, open_subtitle_file, shown_script};
 
@@ -246,6 +248,11 @@ pub(crate) fn try_save_document(
                 destination.display()
             ))));
         }
+        settle_new_format(id, &destination, cx).map_err(|err| {
+            SaveFailure::Refused(CommandError::Execution(format!(
+                "cannot make a .hss: {err:?}"
+            )))
+        })?;
         crate::lifecycle::convert_for_save(id, &destination, cx)?;
     }
     crate::lifecycle::before_save(id, cx);

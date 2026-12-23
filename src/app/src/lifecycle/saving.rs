@@ -10,6 +10,7 @@ use gpui::{
     ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
 };
 use hikari_document::{Command, DocumentId, SubtitleDocument};
+use hikari_hss_session::HSS_EXTENSION;
 use hikari_settings::ids;
 use hikari_shell::controls::FooterRole;
 use hikari_shell::{
@@ -23,13 +24,14 @@ use hikari_workspace::needs_save_dialog_for_video_name;
 use serde_json::{Value, json};
 
 use super::ass_conversion::{
-    self, ending_in, format_of, native_extension, own_extension, save_target,
+    self, ending_in, format_of, has_extension, native_extension, own_extension, save_target,
 };
 use super::dialog_window::{
     accept, body_text, check_box, close, default_button, footer, open_hosted, palette,
     plain_button, tr, tr_args,
 };
 use super::file_menu::{Unsaved, edited_documents};
+use super::hss::{NewFormat, new_format};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use crate::document_commands::{document_to_save, save_document};
 
@@ -185,7 +187,13 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
         return;
     };
     let native = native_extension(id, cx);
+    let new = new_format(id, cx);
     let extension = native.unwrap_or_else(|| own_extension(format));
+    let other = match new {
+        Some(NewFormat::Hss) => Some("ass"),
+        Some(NewFormat::Ass) => Some(HSS_EXTENSION),
+        None => (native.is_none() && extension != "ass").then_some("ass"),
+    };
     let base = video_to_name_after(id, cx).or_else(|| {
         cx.try_global::<WorkspaceHandle>()
             .and_then(|h| h.0.read(cx).suggested_path(id).map(PathBuf::from))
@@ -208,7 +216,7 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
     let request = SaveFileRequest {
         role: FileDialogRole::Subtitles,
         prompt_ftl: Cow::Borrowed("documents-save-as-15999272"),
-        filters: save_filters(extension),
+        filters: save_filters(extension, other),
         suggested_name: Some(format!("{suggested}.{extension}")),
         default_extension: None,
         initial_dir: None,
@@ -233,6 +241,9 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
                 });
             }
             let target = match native {
+                _ if new.is_some() && other.is_some_and(|other| has_extension(&path, other)) => {
+                    path.clone()
+                }
                 Some(extension) => ending_in(path.clone(), extension),
                 None => save_target(format, path.clone()),
             };
@@ -246,7 +257,7 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
     );
 }
 
-fn save_filters(own: &'static str) -> Vec<FileFilter> {
+fn save_filters(own: &'static str, other: Option<&'static str>) -> Vec<FileFilter> {
     let own_patterns: &[&str] = if own == "txt" {
         &["txt", "sub"]
     } else {
@@ -256,9 +267,14 @@ fn save_filters(own: &'static str) -> Vec<FileFilter> {
         "documents-subtitle-file",
         own_patterns.iter().copied(),
     )];
-    if own != "ass" {
-        filters.push(FileFilter::new("documents-ass-subtitles-ass", ["ass"]));
-    }
+    filters.extend(other.map(|other| {
+        let label = if other == HSS_EXTENSION {
+            "documents-hikarisub-source-hss"
+        } else {
+            "documents-ass-subtitles-ass"
+        };
+        FileFilter::new(label, [other])
+    }));
     filters.push(all_files_filter());
     filters
 }

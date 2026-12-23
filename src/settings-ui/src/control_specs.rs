@@ -216,6 +216,13 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
 
 const CHOICES: &[(&str, &[ChoiceLabel])] = &[
     (
+        "documents.newFormat",
+        &[
+            ChoiceLabel::Ftl("options-hikarisub-source-hss"),
+            ChoiceLabel::Ftl("options-ass-subtitles-ass"),
+        ],
+    ),
+    (
         "grammar.language",
         &[
             ChoiceLabel::Ftl("options-off"),

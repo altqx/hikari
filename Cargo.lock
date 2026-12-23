@@ -4958,6 +4958,7 @@ dependencies = [
  "hikari-editor-core",
  "hikari-fonts",
  "hikari-hotkeys",
+ "hikari-hss-session",
  "hikari-i18n",
  "hikari-perf",
  "hikari-seams",

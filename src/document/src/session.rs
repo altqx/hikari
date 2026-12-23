@@ -10,7 +10,7 @@ use crate::state::{
 use hikari_ass::{Loaded, load_ass};
 use hikari_subtitle::{
     Document, DocumentParts, DocumentTime, History, Jump, Line, LineId, LinesTouched, LockReason,
-    LockedLine, STEP_CAPACITY, SharedLine, same_line,
+    LockedLine, NativeSource, STEP_CAPACITY, SharedLine, same_line,
 };
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1093,6 +1093,20 @@ impl DocumentSession {
     /// Allocates a fresh change version for commands that mark edited lines.
     pub fn next_change_version(&mut self) -> u64 {
         self.take_change_version()
+    }
+
+    /// Changes the file format behind the Document, in every undo step too.
+    pub fn set_native(&mut self, native: Option<&NativeSource>) {
+        for document in self.history.documents_mut() {
+            document.set_native(native.cloned());
+        }
+        self.version += 1;
+        let doc_gen = self.shared.bump_document();
+        self.push_event(SessionEvent::DocumentChanged {
+            revision: self.revision,
+            content_id: self.content_id(),
+            generation: doc_gen,
+        });
     }
 
     pub fn amend_script_info(&mut self, key: &[u8], value: Vec<u8>) -> bool {

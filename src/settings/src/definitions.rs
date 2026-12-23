@@ -453,5 +453,6 @@ pub static SETTING_DEFINITIONS: &[SettingDefinition] = &[
     setting("video.hdrWarning", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(true), UserOnly(Warnings)),
     setting("autosave.intervalSeconds", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(20), Anyone),
     setting("autosave.savedCopies", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(3), Anyone),
+    setting("documents.newFormat", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(1), Anyone),
     setting("mux.mkvToolNixFolder", "", SettingType::String, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Text(""), UserOnly(Programs)),
 ];

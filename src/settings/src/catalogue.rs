@@ -498,6 +498,12 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: Some("options-number-of-tab-name-characters"),
     },
     CatalogueRow {
+        setting: "documents.newFormat",
+        section: "general.saving",
+        label_ftl: "options-new-documents-save-as",
+        description_ftl: Some("options-opened-file-keeps-its-format"),
+    },
+    CatalogueRow {
         setting: "autosave.maxFiles",
         section: "general.saving",
         label_ftl: "options-autosave-files-kept",
