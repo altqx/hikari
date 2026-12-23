@@ -14,6 +14,7 @@ use hikari_shell::{active_theme, colour_to_rgba};
 use hikari_theme::{Colour, Roles, ThemeMetrics, TypeRole, UiFontStyled};
 
 use super::AgentPanelView;
+use crate::direction::flow_row;
 use crate::{tr_cx, tr_fmt_cx};
 
 const DAY_MS: i64 = 86_400_000;
@@ -160,7 +161,7 @@ impl AgentPanelView {
             let bounds = Rc::new(Cell::new(Bounds::default()));
             let drawn = bounds.clone();
             list = list.child(
-                div()
+                flow_row(cx)
                     .id(("agentThreadRow", row))
                     .role(accesskit::Role::ListItem)
                     .aria_label(title.clone())
@@ -195,7 +196,6 @@ impl AgentPanelView {
                     .flex_none()
                     .px(px(8.0))
                     .py(px(6.0))
-                    .flex()
                     .items_center()
                     .gap(px(6.0))
                     .rounded(px(ThemeMetrics::RADIUS))
