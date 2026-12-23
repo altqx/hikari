@@ -26,8 +26,9 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     ContextMenuSpec, GuideSurface, HeaderTool, HeaderTools, I18nEntity, I18nHandle, LineLoop,
-    LuaTrustBar, MenuItem, PanelDescriptor, PanelRegistration, TextMenu, active_shell_window,
-    active_theme, context_menu_for, guide_url, header_row, shell_window_of, show_context_menu,
+    LocaleDirectionExt as _, LuaTrustBar, MenuItem, PanelDescriptor, PanelRegistration, TextMenu,
+    active_shell_window, active_theme, context_menu_for, guide_url, header_row, program_direction,
+    shell_window_of, show_context_menu,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
@@ -845,6 +846,7 @@ impl TemplateEditorView {
         c: &ControlColours,
         cx: &App,
     ) -> AnyElement {
+        let dir = program_direction(cx);
         let text = progress.percent.map_or_else(
             || tr(cx, "template-editor-applying-templates-cd254d64"),
             |percent| {
@@ -863,9 +865,10 @@ impl TemplateEditorView {
             .child(
                 div()
                     .h(px(HEADER_HEIGHT))
-                    .pl(px(12.0))
-                    .pr(px(8.0))
+                    .ps_for(dir, px(12.0))
+                    .pe_for(dir, px(8.0))
                     .flex()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
                     .child(line_of(text, c.muted).flex_1())
@@ -883,14 +886,16 @@ impl TemplateEditorView {
     }
 
     fn render_outcome(&self, c: &ControlColours, window: &Window, cx: &App) -> Option<AnyElement> {
+        let dir = program_direction(cx);
         let outcome = self.editor.read(cx).controller().outcome()?.clone();
         let mut row = div()
             .w_full()
             .flex_shrink_0()
-            .pl(px(12.0))
-            .pr(px(8.0))
+            .ps_for(dir, px(12.0))
+            .pe_for(dir, px(8.0))
             .py(px(4.0))
             .flex()
+            .flex_row_for(dir)
             .items_start()
             .gap(px(8.0))
             .child(div().mt(px(4.0)).children(icon_element(
@@ -921,15 +926,12 @@ impl TemplateEditorView {
             );
         }
         if outcome.run_id > 0 {
-            let editor = self.editor.clone();
             let run_id = outcome.run_id;
             row = row.child(
                 Button::new("template-details", tr(cx, "template-editor-details"))
                     .flat()
-                    .on_click(move |_, _, cx| {
-                        editor.update(cx, |_, cx| {
-                            cx.emit(TemplateEditorEvent::DetailsRequested { run_id });
-                        });
+                    .on_click(move |_, window, cx| {
+                        TemplateEditor::show_run(run_id, window, cx);
                     }),
             );
         }
@@ -981,6 +983,7 @@ impl TemplateEditorView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let dir = program_direction(cx);
         div()
             .flex_1()
             .min_h_0()
@@ -1006,6 +1009,7 @@ impl TemplateEditorView {
             .child(
                 div()
                     .flex()
+                    .flex_row_for(dir)
                     .gap(px(8.0))
                     .child(
                         div().relative().child(record(&self.new_template_at)).child(
@@ -1058,6 +1062,7 @@ impl TemplateEditorView {
         c: &ControlColours,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let dir = program_direction(cx);
         let current = shown.current == Some(row.id);
         let status = if row.problem {
             tr(cx, "template-editor-problem")
@@ -1122,6 +1127,7 @@ impl TemplateEditorView {
                 div()
                     .w_full()
                     .flex()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(6.0))
                     .child(
@@ -1182,6 +1188,7 @@ impl TemplateEditorView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let dir = program_direction(cx);
         let ring = tab_focused(&self.list_focus, window, cx);
         let rows: Vec<AnyElement> = shown
             .rows
@@ -1232,14 +1239,14 @@ impl TemplateEditorView {
             .child(
                 div()
                     .mt(px(6.0))
-                    .pl(px(14.0))
-                    .pr(px(8.0))
+                    .ps_for(dir, px(14.0))
+                    .pe_for(dir, px(8.0))
                     .type_role(SMALLER, cx)
                     .text_color(rgba(c.muted))
                     .child(SharedString::from(summary)),
             )
             .child(
-                div().p(px(6.0)).flex().child(
+                div().p(px(6.0)).flex().flex_row_for(dir).child(
                     div().relative().child(record(&self.new_at)).child(
                         Button::new("template-new", tr(cx, "template-editor-new"))
                             .flat()
@@ -1283,6 +1290,7 @@ impl TemplateEditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let dir = program_direction(cx);
         let ui = UiFont::current(cx);
         let hover = c.hover;
         let choose = tr(cx, "template-editor-choose-what-the-template-runs");
@@ -1320,6 +1328,7 @@ impl TemplateEditorView {
             .flex_1()
             .min_w_0()
             .flex()
+            .flex_row_for(dir)
             .child(record(&self.effect_at))
             .child(
                 div().flex_1().min_w_0().child(
@@ -1345,6 +1354,7 @@ impl TemplateEditorView {
         window: &mut Window,
         cx: &mut App,
     ) -> (AnyElement, FocusHandle) {
+        let dir = program_direction(cx);
         let PickerRow {
             id,
             text,
@@ -1374,6 +1384,7 @@ impl TemplateEditorView {
             .h(px(28.0))
             .px(px(10.0))
             .flex()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(8.0))
             .hover(move |s| s.bg(rgba(hover)))
@@ -1551,6 +1562,7 @@ impl TemplateEditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let dir = program_direction(cx);
         let label = |id: &str| {
             div()
                 .flex_shrink_0()
@@ -1583,7 +1595,14 @@ impl TemplateEditorView {
         });
         let layer = div().w(px(80.0)).flex_shrink_0().child(self.layer.clone());
         let effect = self.render_effect_field(shown, c, window, cx);
-        let row = || div().w_full().flex().items_center().gap(px(8.0));
+        let row = || {
+            div()
+                .w_full()
+                .flex()
+                .flex_row_for(dir)
+                .items_center()
+                .gap(px(8.0))
+        };
         let fields = div().w_full().flex().flex_col().gap(px(6.0));
         match columns {
             2 => {
@@ -1729,6 +1748,7 @@ impl TemplateEditorView {
         frame
             .id("template-text")
             .relative()
+            .text_left()
             .w_full()
             .min_h(px(TEXT_MIN_HEIGHT))
             .bg(rgba(c.field))
@@ -1773,6 +1793,7 @@ impl TemplateEditorView {
         c: &ControlColours,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let dir = program_direction(cx);
         let completion = self.completion.as_ref()?;
         let (caret, frame) = {
             let state = self.text.read(cx);
@@ -1839,6 +1860,7 @@ impl TemplateEditorView {
                     .flex_shrink_0()
                     .px(px(10.0))
                     .flex()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(10.0))
                     .map(|d| {
@@ -1860,7 +1882,7 @@ impl TemplateEditorView {
                             line_of(value, c.text)
                                 .w(px(48.0))
                                 .flex_shrink_0()
-                                .text_right()
+                                .text_align_for(dir.flipped())
                                 .font_weight(FontWeight::BOLD),
                         )
                     })
@@ -1916,6 +1938,7 @@ impl TemplateEditorView {
                     .pt(px(4.0))
                     .pb(px(6.0))
                     .flex()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(4.0))
                     .child(key_cap("↑", c, cx))
@@ -1936,6 +1959,7 @@ impl TemplateEditorView {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
+        let dir = program_direction(cx);
         let line = tr_args(
             cx,
             if shown.is_code {
@@ -1974,6 +1998,7 @@ impl TemplateEditorView {
         div()
             .w_full()
             .flex()
+            .flex_row_for(dir)
             .items_start()
             .gap(px(6.0))
             .children(icon_element("problem", 16.0, c.danger, false, window, cx))
@@ -1989,6 +2014,7 @@ impl TemplateEditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let dir = program_direction(cx);
         let muted = |id: &str| {
             div()
                 .max_w_full()
@@ -1998,6 +2024,7 @@ impl TemplateEditorView {
         let hint = div()
             .w_full()
             .flex()
+            .flex_row_for(dir)
             .flex_wrap()
             .gap(px(4.0))
             .child(key_cap("$", c, cx))
@@ -2048,6 +2075,7 @@ impl TemplateEditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let dir = program_direction(cx);
         let folded = narrow && !self.preview_unfolded;
         let (title, note) = if shown.source.is_none() {
             (tr(cx, "template-editor-preview"), String::new())
@@ -2065,14 +2093,15 @@ impl TemplateEditorView {
             .id("template-preview-head")
             .w_full()
             .flex()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(8.0))
             .when(narrow, |d| {
-                d.child(
-                    div()
-                        .text_color(rgba(c.muted))
-                        .child(if folded { "›" } else { "⌄" }),
-                )
+                d.child(div().text_color(rgba(c.muted)).child(if folded {
+                    dir.chevron_forward()
+                } else {
+                    "⌄"
+                }))
             })
             .child(line_of(title, c.text).font_weight(FontWeight::BOLD))
             .child(line_of(note, c.muted).flex_1())
@@ -2137,6 +2166,7 @@ impl TemplateEditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let dir = program_direction(cx);
         let narrow = width < TEMPLATE_EDITOR_FOLD_WIDTH;
         let columns = match width - Self::list_width(narrow) - 1.0 {
             room if room < 300.0 => 2,
@@ -2148,6 +2178,7 @@ impl TemplateEditorView {
             .min_h_0()
             .w_full()
             .flex()
+            .flex_row_for(dir)
             .child(self.render_list(shown, narrow, c, window, cx))
             .child(div().w(px(1.0)).h_full().flex_shrink_0().bg(rgba(c.line)))
             .child(
@@ -2225,6 +2256,7 @@ impl TemplateEditorView {
     }
 
     fn render_toolbar(&self, tools: &[HeaderTool; 3], cx: &App) -> AnyElement {
+        let dir = program_direction(cx);
         let [on_video, looping, apply] = tools;
         let run = Rc::clone(&apply.run);
         let button = Button::new(apply.id.clone(), apply.text.clone())
@@ -2232,7 +2264,10 @@ impl TemplateEditorView {
             .aria_label(apply.text.clone())
             .disabled(!apply.enabled)
             .on_click(move |_, window, cx| run(window, cx));
-        let hint = div().id("template-apply-hint").ml(px(6.0)).child(button);
+        let hint = div()
+            .id("template-apply-hint")
+            .ms_for(dir, px(6.0))
+            .child(button);
         let has_problems = self.editor.read(cx).controller().has_problems();
         let hint = if !apply.enabled && has_problems {
             hint.hk_tooltip_after(tr(cx, "template-editor-apply-is-off-while-a"), TIP_DELAY)
@@ -2273,16 +2308,30 @@ fn popup_at(at: Point<Pixels>, popup: impl IntoElement) -> impl IntoElement {
 
 impl TemplateEditorView {
     fn preview_table(&self, shown: &Shown, c: &ControlColours, cx: &App) -> AnyElement {
+        let dir = program_direction(cx);
         let cells = |layer: AnyElement, start: AnyElement, end: AnyElement, text: AnyElement| {
             div()
                 .w_full()
                 .flex()
+                .flex_row_for(dir)
                 .items_center()
                 .gap(px(8.0))
-                .child(div().ml(px(8.0)).w(px(16.0)).flex_shrink_0().child(layer))
+                .child(
+                    div()
+                        .ms_for(dir, px(8.0))
+                        .w(px(16.0))
+                        .flex_shrink_0()
+                        .child(layer),
+                )
                 .child(div().w(px(72.0)).flex_shrink_0().child(start))
                 .child(div().w(px(72.0)).flex_shrink_0().child(end))
-                .child(div().flex_1().min_w_0().mr(px(8.0)).child(text))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .ms_for(dir.flipped(), px(8.0))
+                        .child(text),
+                )
         };
         let heading = |id: &str| line_of(tr(cx, id), c.muted).into_any_element();
         let value = |text: String| line_of(text, c.text).into_any_element();
@@ -2302,6 +2351,7 @@ impl TemplateEditorView {
                 let index = first + index;
                 let text = line_of(row.text.clone(), c.muted)
                     .mono_font(cx)
+                    .text_align_by(&row.text)
                     .into_any_element();
                 div()
                     .id(("template-preview-row", index))
@@ -2443,6 +2493,7 @@ impl Panel for TemplateEditorView {
 
 impl Render for TemplateEditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = program_direction(cx);
         let c = ControlColours::active(cx);
         let measured = Rc::clone(&self.size);
         let width = f32::from(measured.get().width);
@@ -2462,6 +2513,7 @@ impl Render for TemplateEditorView {
             .overflow_hidden()
             .bg(rgba(c.panel))
             .text_color(rgba(c.text))
+            .text_align_for(dir)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && this.picker.is_some() {
                     this.close_picker(window, cx);
@@ -2496,8 +2548,8 @@ impl Render for TemplateEditorView {
                     div()
                         .w_full()
                         .flex_shrink_0()
-                        .pl(px(12.0))
-                        .pr(px(8.0))
+                        .ps_for(dir, px(12.0))
+                        .pe_for(dir, px(8.0))
                         .py(px(4.0))
                         .child(paragraph(text, c.muted).line_clamp(2))
                         .into_any_element()

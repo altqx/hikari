@@ -737,7 +737,9 @@ fn subscribe(
             *window,
             cx,
         ),
-        DockWorkspaceEvent::SideBarsChanged => schedule_save(shell, cx),
+        DockWorkspaceEvent::SideBarsChanged | DockWorkspaceEvent::PanelsDropped => {
+            schedule_save(shell, cx)
+        }
         DockWorkspaceEvent::FloatingPanelsClosed => stop_check_without_panel(shell, cx),
         DockWorkspaceEvent::LayoutChangeRefused { .. } => notices::say_layout_is_locked(shell, cx),
         DockWorkspaceEvent::DraggedOutOfSideBar { panel_name } => {

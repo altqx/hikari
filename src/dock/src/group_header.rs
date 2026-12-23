@@ -11,7 +11,7 @@ use gpui::{
     canvas, div, font, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px,
     size,
 };
-use gpui_component::dock::{AnyDrag, BasePanelView, DragPanel, PanelHandle, TabGroupContext};
+use gpui_component::dock::{AnyDrag, BasePanelView, PanelHandle, TabGroupContext};
 use hikari_theme::{HikariTheme, IconBridge, TypeRole, UiFont};
 
 use crate::ShowFocusedContextMenu;
@@ -22,6 +22,7 @@ use crate::header::{
     HeaderFocusDirection, HeaderFocusTarget, HeaderMode, MenuTrigger, PanelHeaderDescriptor,
     TabMeasurement, ToolbarSpec, compute_group_header_layout, step_header_focus,
 };
+use crate::panel_drag::{Dragged, drag_handle, dropped_on_tab};
 
 pub(crate) fn header_text_size(cx: &App) -> Pixels {
     UiFont::current(cx).role_size(TypeRole::SMALL)
@@ -64,6 +65,7 @@ pub(crate) struct HeaderState {
     pub(crate) rtl: Cell<bool>,
     /// Whether the header moves its window, as the only header of a floating window does.
     pub(crate) moves_window: Cell<bool>,
+    pub(crate) docks_by_drag: Cell<bool>,
     pub(crate) move_press: MovePress,
     bounds: RefCell<HashMap<u64, Bounds<Pixels>>>,
     suffix_widths: RefCell<HashMap<(u64, String), f32>>,
@@ -176,8 +178,8 @@ pub(crate) fn activates_control(event: &KeyDownEvent) -> bool {
     !ks.modifiers.modified() && matches!(ks.key.as_str(), "space" | "enter")
 }
 
-struct DragTitle {
-    title: SharedString,
+pub(crate) struct DragTitle {
+    pub(crate) title: SharedString,
 }
 
 impl Render for DragTitle {
@@ -289,13 +291,24 @@ const MOVE_THRESHOLD: f64 = 4.0;
 /// Where the button went down on a strip that moves its window.
 pub(crate) type MovePress = Rc<Cell<Option<Point<Pixels>>>>;
 
-/// A strip of header, from `start` to `end`, that moves the window. On Windows the system does the
-/// moving, and maximises on a double-click unless the header stops that event.
+/// A strip of header, from `start` to `end`, that moves the window. When the system does the moving,
+/// Windows maximises on a double-click unless the header stops that event.
 pub(crate) fn window_move_strip(
     id: impl Into<ElementId>,
     (start, end): (f32, f32),
     press: MovePress,
-) -> impl IntoElement {
+    docks: bool,
+) -> AnyElement {
+    let strip = div()
+        .id(id)
+        .absolute()
+        .top_0()
+        .left(px(start))
+        .w(px(end - start))
+        .h_full();
+    if docks {
+        return drag_handle(strip, Dragged::Window, SharedString::default()).into_any_element();
+    }
     let pressed = press.clone();
     // A move that starts with the press would leave the window manager holding the second click.
     let follow = canvas(
@@ -314,19 +327,14 @@ pub(crate) fn window_move_strip(
             });
         },
     );
-    div()
-        .id(id)
-        .absolute()
-        .top_0()
-        .left(px(start))
-        .w(px(end - start))
-        .h_full()
+    strip
         .window_control_area(WindowControlArea::Drag)
         .on_mouse_down(MouseButton::Left, move |event, _, _| {
             pressed.set((event.click_count == 1).then_some(event.position));
         })
         .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .child(follow)
+        .into_any_element()
 }
 
 pub(crate) fn render_group_header(
@@ -613,8 +621,38 @@ pub(crate) fn render_group_header(
             })
             .children(strips.map(|(ix, span)| {
                 let id = ("hikari-dock-move", node * 64 + ix as u64);
-                window_move_strip(id, span, state.move_press.clone())
+                let docks = state.docks_by_drag.get();
+                window_move_strip(id, span, state.move_press.clone(), docks)
             }));
+    } else if draggable && layout.mode == HeaderMode::Tab {
+        let mut taken: Vec<_> = layout
+            .tabs
+            .iter()
+            .map(|tab| (tab.x, tab.x + tab.width))
+            .collect();
+        taken.push((menu_x, menu_x + DOCK_MENU_BUTTON_SIZE));
+        taken.push(if rtl {
+            (0.0, toolbar_width)
+        } else {
+            (width - toolbar_width, width)
+        });
+        let title = tabs.get(active_ix).map(|tab| tab.title.clone());
+        header = header.children(free_spans(width, taken).into_iter().enumerate().map(
+            |(ix, (start, end))| {
+                let strip = div()
+                    .id(("hikari-dock-group", node * 64 + ix as u64))
+                    .absolute()
+                    .top_0()
+                    .left(px(start))
+                    .w(px(end - start))
+                    .h_full();
+                let group = Dragged::Panels {
+                    names: tabs.iter().map(|tab| tab.name.clone()).collect(),
+                    shown: active_ix,
+                };
+                drag_handle(strip, group, title.clone().unwrap_or_default())
+            },
+        ));
     }
 
     let float_toggler = state.float_toggler.borrow().clone();
@@ -634,13 +672,8 @@ pub(crate) fn render_group_header(
     }
 
     if droppable {
-        let group_for_drop = group.clone();
         let group_for_item = group.clone();
         header = header
-            .drag_over::<DragPanel>(move |s, _, _, _| s.bg(palette.drop_fill))
-            .on_drop(move |drag: &DragPanel, window, cx| {
-                group_for_drop.drop_panel(drag.clone(), None, true, window, cx);
-            })
             .drag_over::<AnyDrag>(move |s, _, _, _| s.bg(palette.drop_fill))
             .on_drop(move |item: &AnyDrag, window, cx| {
                 group_for_item.drop_item(item.clone(), None, window, cx);
@@ -675,13 +708,8 @@ pub(crate) fn render_group_header(
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(palette.text)
                 .child(title.clone());
-            if draggable && let Some(drag) = group.drag_panel(active_ix, cx) {
-                title_el = title_el.on_drag(drag, move |drag, offset, _, cx| {
-                    drag.set_drag_offset(offset);
-                    drag.set_preview_size(size(px(96.0), px(DOCK_HEADER_HEIGHT)));
-                    let title = title.clone();
-                    cx.new(|_| DragTitle { title })
-                });
+            if draggable {
+                title_el = drag_handle(title_el, Dragged::one(&active_name), title);
             } else if locked {
                 title_el = refuse_drag(title_el, &active_name, on_locked_drag);
             }
@@ -806,20 +834,15 @@ pub(crate) fn render_group_header(
                 tab_el = tab_el.on_click(move |_, window, cx| {
                     group_for_click.select_tab(ix, window, cx);
                 });
-                if draggable && let Some(drag) = group.drag_panel(ix, cx) {
-                    tab_el = tab_el.on_drag(drag, move |drag, offset, _, cx| {
-                        drag.set_drag_offset(offset);
-                        drag.set_preview_size(size(px(96.0), px(DOCK_HEADER_HEIGHT)));
-                        let title = title.clone();
-                        cx.new(|_| DragTitle { title })
-                    });
+                if draggable {
+                    tab_el = drag_handle(tab_el, Dragged::one(&tab.panel_name), title);
                 } else if locked {
                     tab_el = refuse_drag(tab_el, &tab.panel_name, on_locked_drag.clone());
                 }
                 if droppable {
-                    let group_for_drop = group.clone();
+                    let node = group.node();
                     tab_el = tab_el
-                        .drag_over::<DragPanel>(move |s, _, _, _| {
+                        .drag_over::<AnyDrag>(move |s, _, _, _| {
                             let s = if rtl {
                                 s.border_r(px(2.0))
                             } else {
@@ -827,9 +850,9 @@ pub(crate) fn render_group_header(
                             };
                             s.border_color(palette.accent)
                         })
-                        .on_drop(move |drag: &DragPanel, window, cx| {
+                        .on_drop(move |item: &AnyDrag, window, cx| {
                             cx.stop_propagation();
-                            group_for_drop.drop_panel(drag.clone(), Some(ix), true, window, cx);
+                            dropped_on_tab(item, node, ix, window, cx);
                         });
                 }
                 header = header.child(tab_el);

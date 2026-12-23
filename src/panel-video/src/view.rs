@@ -1764,6 +1764,9 @@ impl VideoPanelView {
     }
 
     pub fn toggle_play_pause_opt(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        if !self.playing && !self.has_video(cx) {
+            return;
+        }
         self.playing = !self.playing;
         self.stopped &= !self.playing;
         self.play_on_to_the_end();
@@ -3901,6 +3904,18 @@ mod tests {
         vcx.executor().advance_clock(STEP_PAUSE * 2);
         vcx.run_until_parked();
         view.read_with(vcx, |v, _| assert_eq!(v.current_frame(), 7));
+    }
+
+    #[gpui::test]
+    fn play_does_nothing_without_a_video(cx: &mut TestAppContext) {
+        let (_, view, vcx) = setup_video_panel_window(cx);
+        view.update_in(vcx, |v, window, cx| {
+            v.toggle_play_pause(window, cx);
+            assert!(!v.is_playing());
+            v.set_frame_source(Some(Arc::new(RecordingSource::new())), cx);
+            v.toggle_play_pause(window, cx);
+            assert!(v.is_playing());
+        });
     }
 
     struct NoResize;
