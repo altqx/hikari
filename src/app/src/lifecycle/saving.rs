@@ -40,6 +40,7 @@ use crate::document_commands::{
     ENCODING_NOT_CHOSEN, SaveFailure, document_to_save, mixes_encodings, save_and_tell,
     save_and_then, tell_refused,
 };
+use crate::drive::ask_drive;
 use crate::file_bars::choose_encoding;
 
 const DISK_QUESTION: &str = "diskSaveQuestion";
@@ -206,12 +207,16 @@ pub(super) fn ask_for_encoding(id: DocumentId, done: SaveAnswer, cx: &mut App) {
     );
 }
 
-pub(super) fn read_only(path: &std::path::Path) -> bool {
-    path.exists()
-        && std::fs::OpenOptions::new()
-            .append(true)
-            .open(path)
-            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+/// `false` when the drive doesn't answer.
+pub(super) fn read_only(path: &Path, cx: &mut App) -> bool {
+    let refuses_writes = |path: &Path| {
+        path.exists()
+            && std::fs::OpenOptions::new()
+                .append(true)
+                .open(path)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+    };
+    ask_drive(path, refuses_writes, cx).unwrap_or(false)
 }
 
 pub(super) type Picked = Box<dyn FnOnce(Option<PathBuf>, &mut App)>;
@@ -282,7 +287,7 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
             }
             let target = completed_target(id, format, path.clone(), cx);
             confirm_replacing(
-                target != path && target.exists(),
+                target != path && ask_drive(&target, Path::exists, cx).unwrap_or(true),
                 target,
                 Box::new(move |target, cx| confirm_conversion(id, target, done, cx)),
                 cx,
@@ -380,7 +385,7 @@ fn confirm_conversion(id: DocumentId, target: Option<PathBuf>, done: Picked, cx:
         done(None, cx);
         return;
     };
-    if read_only(&target) {
+    if read_only(&target, cx) {
         done(Some(target), cx);
         return;
     }
@@ -416,7 +421,7 @@ pub(super) fn save_as(id: DocumentId, done: SaveAnswer, cx: &mut App) {
                 done(false, cx);
                 return;
             };
-            if read_only(&path) {
+            if read_only(&path, cx) {
                 let name = path
                     .file_name()
                     .unwrap_or_default()
@@ -464,8 +469,8 @@ fn again_or(id: DocumentId, done: SaveAnswer) -> Answered {
     })
 }
 
-fn destination_read_only(id: DocumentId, cx: &App) -> bool {
-    file_of(id, cx).is_some_and(|file| read_only(&file))
+fn destination_read_only(id: DocumentId, cx: &mut App) -> bool {
+    file_of(id, cx).is_some_and(|file| read_only(&file, cx))
 }
 
 /// The video that names the file, when "Save with the video's name" is on.

@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use gpui::{App, AppContext as _, BorrowAppContext as _, Global, Window};
 use hikari_document::{
@@ -23,6 +23,7 @@ use crate::background_open::load_options;
 use crate::background_save::{
     is_writing, once_written, target_of, was_written_since, writes_so_far,
 };
+use crate::drive::{ask_drive, ask_drive_for};
 
 mod chooser;
 
@@ -35,6 +36,7 @@ const REOPEN_ENCODING: &str = "app.file_bars.reopen_encoding";
 const CHOOSE_ENCODING: &str = "app.file_bars.choose_encoding";
 const DISMISS_ENCODING: &str = "app.file_bars.dismiss_encoding";
 const CHANGED_ON_DISK: &str = "documents.changed_on_disk";
+const ACCEPT_PATIENCE: Duration = Duration::from_secs(5);
 const ACCEPT_FILE_ON_DISK: &str = "documents.accept_file_on_disk";
 
 /// qt-final's disk-change and encoding bars over the real workspace: the file each tab was
@@ -114,7 +116,8 @@ fn update_bars<R>(cx: &mut App, change: impl FnOnce(&mut FileBars) -> R) -> R {
 
 fn record_file_time(id: DocumentId, path: &Path, cx: &mut App) {
     target_of(path, cx);
-    record_time(id, mtime(path), cx);
+    let time = ask_drive(path, mtime, cx).flatten();
+    record_time(id, time, cx);
 }
 
 fn record_time(id: DocumentId, mtime: Option<SystemTime>, cx: &mut App) {
@@ -193,7 +196,15 @@ pub fn check_external_change(cx: &mut App) {
     if is_writing(&path, cx) {
         return;
     }
-    if !path.exists() {
+    let look = move |path: &Path| {
+        let time = mtime(path);
+        let bytes = (time != known).then(|| fs::read(path).ok()).flatten();
+        (path.exists(), time, bytes)
+    };
+    let Some((exists, time, bytes)) = ask_drive(&path, look, cx) else {
+        return;
+    };
+    if !exists {
         if update_bars(cx, |bars| bars.removed.insert(id)) {
             mark_unsaved(id, cx);
         }
@@ -204,15 +215,12 @@ pub fn check_external_change(cx: &mut App) {
         reload_changed(vec![id], cx);
         return;
     }
-    if mtime(&path) == known {
-        return;
-    }
-    let Ok(bytes) = fs::read(&path) else {
+    let Some(bytes) = bytes else {
         return;
     };
     let ws = cx.global::<WorkspaceHandle>().0.read(cx);
     if ws.known_bytes(id) == Some(bytes.as_slice()) {
-        record_file_time(id, &path, cx);
+        record_time(id, time, cx);
     } else {
         update_bars(cx, |bars| bars.changed.insert(id));
     }
@@ -485,13 +493,14 @@ pub fn reload_changed(documents: Vec<DocumentId>, cx: &mut App) {
 /// Leaves a tab unsaved whose file is there again but couldn't be read.
 fn forget_what_came_back(id: DocumentId, cx: &mut App) {
     let ws = cx.global::<WorkspaceHandle>().0.read(cx);
-    if ws.destination(id).is_some_and(Path::exists) {
+    let file = ws.destination(id).map(Path::to_path_buf);
+    if file.is_some_and(|file| ask_drive(&file, Path::exists, cx) == Some(true)) {
         update_bars(cx, |bars| bars.removed_by_git.remove(&id));
     }
 }
 
 /// Compares the tab's file with what the tab read or saved last, and shows the disk-change bar when it differs. A missing
-/// file differs too, without the bar.
+/// file differs too, without the bar. While the drive doesn't answer, what was seen last counts.
 pub fn differs_on_disk(id: DocumentId, cx: &mut App) -> bool {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
         return false;
@@ -503,15 +512,25 @@ pub fn differs_on_disk(id: DocumentId, cx: &mut App) -> bool {
         return false;
     }
     let ws = cx.global::<WorkspaceHandle>().0.read(cx);
-    let Some(known) = ws.known_bytes(id) else {
+    if ws.known_bytes(id).is_none() {
         return false;
+    }
+    let Some(on_disk) = ask_drive(&path, |path| fs::read(path).ok(), cx) else {
+        return changed_on_disk(id, cx);
     };
-    let on_disk = fs::read(path).ok();
-    let differs = on_disk.as_deref() != Some(known);
-    if differs && on_disk.is_some() && cx.has_global::<FileBars>() {
-        update_bars(cx, |bars| bars.changed.insert(id));
+    let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+    let differs = on_disk.as_deref() != ws.known_bytes(id);
+    if differs && on_disk.is_some() {
+        found_changed(id, cx);
     }
     differs
+}
+
+/// Shows the disk-change bar for the tab's file.
+pub fn found_changed(id: DocumentId, cx: &mut App) {
+    if cx.has_global::<FileBars>() {
+        update_bars(cx, |bars| bars.changed.insert(id));
+    }
 }
 
 /// `written_at` is the file's time right after the save wrote it.
@@ -536,7 +555,7 @@ pub fn accept_file_on_disk(id: DocumentId, cx: &mut App) -> bool {
     let Some(path) = ws.read(cx).destination(id).map(Path::to_path_buf) else {
         return false;
     };
-    let Ok(bytes) = fs::read(&path) else {
+    let Some(Ok(bytes)) = ask_drive_for(ACCEPT_PATIENCE, &path, |path| fs::read(path), cx) else {
         return false;
     };
     ws.update(cx, |ws, _| ws.set_known_bytes(id, bytes));
