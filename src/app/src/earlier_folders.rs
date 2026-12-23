@@ -22,7 +22,7 @@ fn listed(paths: &[PathBuf]) -> String {
         .join(", ")
 }
 
-/// Tells the user what moved, and what stayed because the user folder already had it.
+/// Tells the user what moved, what stayed and why.
 pub(crate) fn report(moved: &MoveReport, cx: &mut App) {
     let Some(i18n) = cx.try_global::<I18nHandle>().map(|i18n| i18n.0.clone()) else {
         return;
@@ -38,27 +38,42 @@ pub(crate) fn report(moved: &MoveReport, cx: &mut App) {
     let folder = UserFolder::current().root().display().to_string();
     let title = tr("main-window-user-folder", &[]);
     let mut notices = Vec::new();
-    if !moved.from.is_empty() {
-        let mut text = vec![tr(
+    let mut text = Vec::new();
+    let mut details = Vec::new();
+    if moved.any_moved {
+        text.push(tr(
             "main-window-your-settings-and-files-moved",
             std::slice::from_ref(&folder),
-        )];
-        let mut details = vec![tr("main-window-moved-from", &[listed(&moved.from)])];
-        if !moved.left_over.is_empty() {
+        ));
+        details.push(tr("main-window-moved-from", &[listed(&moved.from)]));
+    }
+    for (id, stayed) in [
+        ("main-window-item-s-stayed-where-they", &moved.left_over),
+        ("main-window-items-could-not-be-moved", &moved.failed),
+        ("main-window-linked-scripts-stayed", &moved.linked_scripts),
+    ] {
+        if !stayed.is_empty() {
             let mut args = FluentArgs::new();
-            args.set("count", moved.left_over.len() as i64);
-            text.push(i18n.format("main-window-item-s-stayed-where-they", &args));
-            details.push(tr("main-window-not-moved", &[listed(&moved.left_over)]));
+            args.set("count", stayed.len() as i64);
+            text.push(i18n.format(id, &args));
+            details.push(tr("main-window-not-moved", &[listed(stayed)]));
         }
-        if !moved.kept_back.is_empty() {
-            text.push(tr(
-                "main-window-the-old-dependencycontrol-stayed-behind",
-                &[],
-            ));
-            details.push(tr("main-window-left-behind", &[listed(&moved.kept_back)]));
-        }
+    }
+    if !moved.kept_back.is_empty() {
+        text.push(tr(
+            "main-window-the-old-dependencycontrol-stayed-behind",
+            &[],
+        ));
+        details.push(tr("main-window-left-behind", &[listed(&moved.kept_back)]));
+    }
+    if !text.is_empty() {
+        let severity = if moved.failed.is_empty() {
+            LogSeverity::Info
+        } else {
+            LogSeverity::Warning
+        };
         notices.push(
-            LogNoticeRequest::new(LogSeverity::Info, title.clone(), text.join(" "))
+            LogNoticeRequest::new(severity, title.clone(), text.join(" "))
                 .details(details.join("\n")),
         );
     }

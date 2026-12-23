@@ -380,7 +380,10 @@ fn a_new_portable_copy_names_the_normal_profile_once_and_changes_neither() {
     let first = folder.move_in(&old, true);
     assert_eq!(first.normal_profile, Some(profile.clone()));
     assert!(first.from.is_empty());
-    assert_eq!(entries(folder.root()), vec![".old-folders"]);
+    assert_eq!(
+        entries(folder.root()),
+        vec![".old-folders", ".settings.lock"]
+    );
     assert_eq!(entries(&profile), vec!["settings.toml"]);
     assert_eq!(fs::read(profile.join("settings.toml")).unwrap(), b"theirs");
     assert_eq!(folder.move_in(&old, true).normal_profile, None);
@@ -460,8 +463,68 @@ fn windows_left_overs_are_named_old() {
     );
     assert_eq!(
         entries(clean.root()),
-        vec![".old-folders", "recovery", "recovery/s.json"]
+        vec![
+            ".old-folders",
+            ".settings.lock",
+            "recovery",
+            "recovery/s.json"
+        ]
     );
+}
+
+#[test]
+fn an_interrupted_move_is_finished_by_one_of_two_copies_and_retries_what_failed() {
+    let home = TempDir::new("interrupted");
+    let env = UserFolderEnv {
+        windows: true,
+        app_data: Some(home.join("Roaming").to_string_lossy().into_owned()),
+        local_app_data: Some(home.join("Local").to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    let folder = UserFolder::locate(&env);
+    let old = OldAppFolders::of(&env);
+    let config = old.config.clone().unwrap();
+    let root = folder.root();
+    let read = |path: PathBuf| fs::read_to_string(path).ok();
+
+    write_file(&root.join(".old-folders-started"), b"");
+    write_file(&root.join("hikari.ini"), b"moved before");
+    write_file(&root.join("dictionaries/user.dic.hikari-part"), b"ha");
+    write_file(&config.join("Dictionary/user.dic"), b"half");
+    write_file(&config.join("FontCatalogs1.txt"), b"fonts");
+    write_file(&root.join("catalogs"), b"in the way");
+    write_file(&config.join("layouts.json"), b"old layouts");
+    write_file(&root.join("presets/layouts.json"), b"new layouts");
+    write_file(&root.join("old-HikariSub/Recovery/s.json"), b"session");
+
+    let reports = std::thread::scope(|scope| {
+        let copies = [(); 2].map(|()| scope.spawn(|| folder.move_in(&old, false)));
+        copies.map(|copy| copy.join().unwrap())
+    });
+    assert!(reports.iter().any(|report| report.any_moved));
+    assert_eq!(read(root.join("hikari.ini")).unwrap(), "moved before");
+    assert_eq!(read(root.join("dictionaries/user.dic")).unwrap(), "half");
+    assert_eq!(read(root.join("recovery/s.json")).unwrap(), "session");
+    assert_eq!(
+        read(root.join("presets/layouts.json")).unwrap(),
+        "new layouts"
+    );
+    assert_eq!(read(config.join("layouts.json")).unwrap(), "old layouts");
+    assert_eq!(read(config.join("FontCatalogs1.txt")).unwrap(), "fonts");
+    assert!(!root.join(".old-folders").exists());
+
+    write_file(&folder.settings_file(), b"saved since");
+    fs::remove_file(root.join("presets/layouts.json")).unwrap();
+    fs::remove_file(root.join("catalogs")).unwrap();
+    let retried = folder.move_in(&old, false);
+    assert!(retried.any_moved && retried.failed.is_empty() && retried.left_over.is_empty());
+    assert_eq!(
+        read(root.join("catalogs/FontCatalogs1.txt")).unwrap(),
+        "fonts"
+    );
+    assert_eq!(read(config.join("layouts.json")).unwrap(), "old layouts");
+    assert!(root.join(".old-folders").exists());
+    assert!(!root.join(".old-folders-started").exists());
 }
 
 #[test]
@@ -510,7 +573,7 @@ fn tampered_seed_record_and_oversized_manifest_cannot_escape_user_folder() {
 }
 
 #[test]
-fn move_in_refuses_symlinks_pointing_outside_and_caps_depth() {
+fn move_in_moves_links_without_touching_what_they_point_to_and_caps_depth() {
     let sandbox = TempDir::new("move-safety");
 
     #[cfg(unix)]
@@ -537,11 +600,15 @@ fn move_in_refuses_symlinks_pointing_outside_and_caps_depth() {
             },
             false,
         );
-        assert!(report.left_over.contains(&config.join("link-file.txt")));
-        assert!(report.left_over.contains(&config.join("link-dir")));
-        assert!(report.left_over.contains(&data.join("Automation")));
-        assert!(!folder.root().join("link-file.txt").exists());
-        assert!(!folder.root().join("link-dir").exists());
+        assert_eq!(report.linked_scripts, vec![data.join("Automation")]);
+        assert!(report.left_over.is_empty() && report.failed.is_empty());
+        for (link, to) in [("link-file.txt", "secret.txt"), ("link-dir", "dir")] {
+            assert!(fs::symlink_metadata(config.join(link)).is_err());
+            assert_eq!(
+                fs::read_link(folder.root().join(link)).unwrap(),
+                outside.join(to)
+            );
+        }
         assert!(!folder.root().join("Automation").exists());
         assert_eq!(
             fs::read(outside.join("secret.txt")).unwrap(),
@@ -574,5 +641,5 @@ fn move_in_refuses_symlinks_pointing_outside_and_caps_depth() {
         },
         false,
     );
-    assert!(!deep_report.left_over.is_empty());
+    assert!(!deep_report.failed.is_empty());
 }

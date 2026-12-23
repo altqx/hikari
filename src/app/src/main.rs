@@ -1507,7 +1507,7 @@ fn run() -> ExitCode {
         }
     }
 
-    let moved_in = (interactive && config.health_file.is_none()).then(earlier_folders::move_in);
+    let moved_in = interactive.then(earlier_folders::move_in);
     let seed_from = interactive.then(hikari_settings_import::program_folder);
     let seeded_automation = seed_from
         .as_deref()
@@ -1554,7 +1554,7 @@ fn run() -> ExitCode {
                 cx,
             );
             audio_wiring::replace_audio_peaks(cx, audio_peaks);
-            if interactive && health_file.is_none() {
+            if interactive {
                 presence::install(cx);
             }
             if !quit_after_first && commands_path.is_none() {

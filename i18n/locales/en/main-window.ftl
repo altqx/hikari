@@ -731,6 +731,18 @@ main-window-item-s-stayed-where-they =
        *[other] { $count } items stayed where they were, because the user folder already had them.
     }
 
+main-window-items-could-not-be-moved =
+    { $count ->
+        [one] { $count } item could not be moved. HikariSub tries it again at the next start.
+       *[other] { $count } items could not be moved. HikariSub tries them again at the next start.
+    }
+
+main-window-linked-scripts-stayed =
+    { $count ->
+        [one] A script folder is a link to another place, so it was not moved.
+       *[other] { $count } script folders are links to other places, so they were not moved.
+    }
+
 main-window-the-old-dependencycontrol-stayed-behind = The old DependencyControl stayed behind: HikariSub brings a newer one.
 
 main-window-moved-from = Moved from: { $arg1 }

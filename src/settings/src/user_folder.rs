@@ -1,16 +1,19 @@
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use hikari_package_info::{PackageKind, detect_current_package_kind};
 use sha2::{Digest, Sha256};
 
-use crate::owned_file::write_file_atomically;
+use crate::owned_file::{FolderLock, replace_file, with_suffix, write_file_atomically};
 
 pub const MANIFEST_NAME: &str = "bundled-files.sha256";
 const SEED_RECORD: &str = ".bundled-files";
 const MOVE_RECORD: &str = ".old-folders";
+const UNFINISHED_MOVE: &str = ".old-folders-started";
 const LEFT_BEHIND: &str = "old-HikariSub";
 
 /// Inputs to [`UserFolder::locate`], separated from process environment for deterministic tests.
@@ -378,89 +381,90 @@ impl UserFolder {
         report
     }
 
-    /// Moves earlier `HikariSub/HikariSub` config and data folders into this user folder once.
+    /// Moves earlier `HikariSub/HikariSub` config and data folders into this user folder once,
+    /// going on where an interrupted move stopped.
     pub fn move_in(&self, old_folders: &OldAppFolders, portable: bool) -> MoveReport {
-        let mut report = MoveReport::default();
         let record_path = self.root.join(MOVE_RECORD);
+        if record_path.exists() || !(self.root.is_dir() || old_folders.any_exists(portable)) {
+            return MoveReport::default();
+        }
+        let Some(_lock) = wait_for_folder_lock(&self.root) else {
+            return MoveReport::default();
+        };
         if record_path.exists() {
+            return MoveReport::default();
+        }
+
+        let unfinished_path = self.root.join(UNFINISHED_MOVE);
+        let unfinished = unfinished_path.exists();
+        let has_settings = self.settings_file().exists()
+            || self.root.join("hikari.ini").exists()
+            || self.root.join("hikari.ini.old").exists();
+        if portable || (has_settings && !unfinished) {
+            let mut report = MoveReport::default();
+            if !has_settings {
+                report.earlier_settings = old_folders
+                    .config
+                    .clone()
+                    .filter(|config| config.join("hikari.ini").exists());
+                report.normal_profile = old_folders
+                    .normal_profile
+                    .clone()
+                    .filter(|profile| profile.join("settings.toml").exists());
+            }
+            let _ = File::create(&record_path);
             return report;
         }
-        let finish = |report: MoveReport| {
-            if !report.from.is_empty()
-                || report.earlier_settings.is_some()
-                || report.normal_profile.is_some()
-            {
-                let _ = fs::create_dir_all(&self.root);
-            }
-            if self.root.is_dir() {
-                let _ = File::create(&record_path);
-            }
-            report
-        };
 
-        if self.settings_file().exists()
-            || self.root.join("hikari.ini").exists()
-            || self.root.join("hikari.ini.old").exists()
-        {
-            return finish(report);
+        let retry_only = read_failed_moves(&unfinished_path);
+        if !unfinished {
+            let _ = File::create(&unfinished_path);
         }
-        if portable {
-            if let Some(cfg) = &old_folders.config
-                && cfg.join("hikari.ini").exists()
-            {
-                report.earlier_settings = Some(cfg.clone());
-            }
-            if let Some(profile) = &old_folders.normal_profile
-                && profile.join("settings.toml").exists()
-            {
-                report.normal_profile = Some(profile.clone());
-            }
-            return finish(report);
-        }
-
-        let mut old = old_folders.clone();
-        if let Some(data) = &old.data
-            && data.starts_with(&self.root)
-            && data != &self.root
-            && data.is_dir()
+        let mut data = old_folders.data.clone();
+        if let Some(old_data) = &old_folders.data
+            && old_data.starts_with(&self.root)
+            && old_data != &self.root
         {
             let renamed = self.root.join(LEFT_BEHIND);
-            if !renamed.exists() && fs::rename(data, &renamed).is_ok() {
-                old.data = Some(renamed);
+            let already_renamed = unfinished && !old_data.is_dir() && renamed.is_dir();
+            if already_renamed
+                || (retry_only.is_empty()
+                    && old_data.is_dir()
+                    && !renamed.exists()
+                    && fs::rename(old_data, &renamed).is_ok())
+            {
+                data = Some(renamed);
             }
         }
 
-        let mut stay = Vec::new();
-        let mut pairs: Vec<(bool, Option<&PathBuf>, Option<&PathBuf>)> = vec![
-            (true, old.config.as_ref(), old_folders.config.as_ref()),
-            (false, old.data.as_ref(), old_folders.data.as_ref()),
-        ];
-
-        for (is_config, folder_opt, orig_opt) in pairs.drain(..) {
-            let Some(folder) = folder_opt else {
+        let mut mover = Mover {
+            retry_only,
+            ..Mover::default()
+        };
+        for (is_config, folder, named) in [
+            (true, &old_folders.config, &old_folders.config),
+            (false, &data, &old_folders.data),
+        ] {
+            let (Some(folder), Some(named)) = (folder, named) else {
                 continue;
             };
             if !folder.is_dir() {
                 continue;
             }
+            if fs::read_dir(folder).is_err() {
+                mover.report.failed.push(folder.clone());
+                continue;
+            }
             let moves = if is_config {
                 config_moves(folder, &self.root, &self.cache)
             } else {
-                data_moves(folder, &self.root, &self.cache, &mut stay)
+                mover.data_moves(folder, &self.root, &self.cache)
             };
             if !moves.is_empty() {
-                report
-                    .from
-                    .push(orig_opt.cloned().unwrap_or_else(|| folder.clone()));
+                mover.report.from.push(named.clone());
             }
             for (source, target) in moves {
-                move_entry(
-                    &source,
-                    &target,
-                    &mut report.left_over,
-                    &stay,
-                    &mut report.kept_back,
-                );
+                mover.move_entry(&source, &target, 0);
             }
             remove_empty_dirs(folder);
             if let Some(parent) = folder.parent()
@@ -469,8 +473,38 @@ impl UserFolder {
                 let _ = fs::remove_dir(parent);
             }
         }
-        finish(report)
+
+        let report = mover.report;
+        if report.failed.is_empty() {
+            if File::create(&record_path).is_ok() {
+                let _ = fs::remove_file(&unfinished_path);
+            }
+        } else {
+            let failed: Vec<_> = report.failed.iter().map(|p| p.to_string_lossy()).collect();
+            let _ = write_file_atomically(&unfinished_path, failed.join("\0").as_bytes(), None);
+        }
+        report
     }
+}
+
+fn wait_for_folder_lock(folder: &Path) -> Option<FolderLock> {
+    for _ in 0..200 {
+        match FolderLock::try_lock(folder) {
+            Ok(Some(lock)) => return Some(lock),
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+fn read_failed_moves(unfinished_path: &Path) -> Vec<PathBuf> {
+    let bytes = read_bounded_bytes(unfinished_path, MAX_SEED_RECORD_BYTES).unwrap_or_default();
+    String::from_utf8_lossy(&bytes)
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .collect()
 }
 
 /// Summary returned by [`UserFolder::seed_automation`] and [`UserFolder::seed_dictionaries`].
@@ -504,6 +538,14 @@ pub struct OldAppFolders {
 }
 
 impl OldAppFolders {
+    fn any_exists(&self, portable: bool) -> bool {
+        let normal_profile = self.normal_profile.as_ref().filter(|_| portable);
+        [self.config.as_ref(), self.data.as_ref(), normal_profile]
+            .into_iter()
+            .flatten()
+            .any(|folder| folder.is_dir())
+    }
+
     pub fn of(env: &UserFolderEnv) -> Self {
         let home = non_empty(&env.home).unwrap_or("");
         let normal_profile = Some(
@@ -544,7 +586,13 @@ impl OldAppFolders {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MoveReport {
     pub from: Vec<PathBuf>,
+    pub any_moved: bool,
+    /// Entries that stayed because the user folder already had them.
     pub left_over: Vec<PathBuf>,
+    /// Entries that could not be moved, which the next start tries again.
+    pub failed: Vec<PathBuf>,
+    /// Links to script folders elsewhere, which stay where they are.
+    pub linked_scripts: Vec<PathBuf>,
     pub kept_back: Vec<PathBuf>,
     pub earlier_settings: Option<PathBuf>,
     pub normal_profile: Option<PathBuf>,
@@ -749,13 +797,36 @@ fn copy_over(source: &Path, target: &Path) -> bool {
     false
 }
 
-fn sorted_entry_names(dir: &Path) -> Vec<String> {
+fn move_file_by_copy(source: &Path, target: &Path) -> io::Result<()> {
+    let part_path = with_suffix(target, ".hikari-part");
+    let _ = fs::remove_file(&part_path);
+    let copied = copy_synced(source, &part_path).and_then(|()| replace_file(&part_path, target));
+    if copied.is_err() {
+        let _ = fs::remove_file(&part_path);
+    }
+    copied
+}
+
+fn copy_synced(source: &Path, target: &Path) -> io::Result<()> {
+    if !fs::metadata(source)?.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut input = File::open(source)?;
+    let mut output = File::create(target)?;
+    io::copy(&mut input, &mut output)?;
+    let meta = input.metadata()?;
+    if let Ok(modified) = meta.modified() {
+        let _ = output.set_modified(modified);
+    }
+    output.sync_all()?;
+    fs::set_permissions(target, meta.permissions())
+}
+
+fn sorted_entry_names(dir: &Path) -> Vec<OsString> {
     let Ok(rd) = fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut names: Vec<String> = rd
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .collect();
+    let mut names: Vec<OsString> = rd.filter_map(|e| Some(e.ok()?.file_name())).collect();
     names.sort();
     names
 }
@@ -764,18 +835,15 @@ fn config_moves(folder: &Path, root: &Path, cache: &Path) -> Vec<(PathBuf, PathB
     sorted_entry_names(folder)
         .into_iter()
         .map(|name| {
-            let target = if name == "Dictionary" {
-                root.join("dictionaries")
-            } else if name == "Catalog" {
-                root.join("catalogs")
-            } else if name.starts_with("FontCatalogs") && name.ends_with(".txt") {
-                root.join("catalogs").join(&name)
-            } else if name == "layouts.json" {
-                root.join("presets").join(&name)
-            } else if name == "AudioCache" || name == "Indices" {
-                cache.join(&name)
-            } else {
-                root.join(&name)
+            let target = match name.to_str().unwrap_or_default() {
+                "Dictionary" => root.join("dictionaries"),
+                "Catalog" => root.join("catalogs"),
+                "layouts.json" => root.join("presets").join(&name),
+                "AudioCache" | "Indices" => cache.join(&name),
+                text if text.starts_with("FontCatalogs") && text.ends_with(".txt") => {
+                    root.join("catalogs").join(&name)
+                }
+                _ => root.join(&name),
             };
             (folder.join(&name), target)
         })
@@ -787,132 +855,147 @@ fn is_real_dir(path: &Path) -> bool {
         .is_ok_and(|meta| meta.file_type().is_dir() && !meta.file_type().is_symlink())
 }
 
-fn data_moves(
-    folder: &Path,
-    root: &Path,
-    cache: &Path,
-    stay: &mut Vec<PathBuf>,
-) -> Vec<(PathBuf, PathBuf)> {
-    let mut out = Vec::new();
-    for name in sorted_entry_names(folder) {
-        let path = folder.join(&name);
-        if name == "Recovery" {
-            out.push((path, root.join("recovery")));
-        } else if name.starts_with("HandedOn-") {
-            out.push((path, cache.join(&name)));
-        } else if name == "Automation" && is_real_dir(&path) {
-            for sub in sorted_entry_names(&path) {
-                let scripts = path.join(&sub);
-                if sub != "automation" || !is_real_dir(&scripts) {
-                    out.push((scripts, root.join(&sub)));
-                    continue;
-                }
-                let mut parts = sorted_entry_names(&scripts);
-                let rank = |part: &str| match part {
-                    "autoload" => 0,
-                    "Autoload" => 1,
-                    "Include" => 2,
-                    "include" => 3,
-                    _ => 4,
-                };
-                parts.sort_by_key(|p| rank(p));
-                for part in parts {
-                    let lower = match part.as_str() {
-                        "Autoload" => "autoload",
-                        "Include" => "include",
-                        other => other,
-                    };
-                    let part_path = scripts.join(&part);
-                    if lower == "include" {
-                        stay.push(part_path.join("l0").join("DependencyControl.moon"));
-                        stay.push(part_path.join("l0").join("DependencyControl"));
-                    } else if lower == "autoload" {
-                        stay.push(part_path.join("l0.DependencyControl.Toolbox.moon"));
-                    }
-                    out.push((part_path, root.join("automation").join(lower)));
-                }
+#[derive(Default)]
+struct Mover {
+    report: MoveReport,
+    stay: Vec<PathBuf>,
+    retry_only: Vec<PathBuf>,
+}
+
+impl Mover {
+    fn data_moves(&mut self, folder: &Path, root: &Path, cache: &Path) -> Vec<(PathBuf, PathBuf)> {
+        let mut out = Vec::new();
+        for name in sorted_entry_names(folder) {
+            let path = folder.join(&name);
+            let text = name.to_str().unwrap_or_default();
+            if text == "Recovery" {
+                out.push((path, root.join("recovery")));
+            } else if text.starts_with("HandedOn-") {
+                out.push((path, cache.join(&name)));
+            } else if text == "Automation" && path.is_dir() {
+                self.automation_moves(&path, root, &mut out);
+            } else {
+                out.push((path, root.join(&name)));
             }
-        } else {
-            out.push((path, root.join(&name)));
+        }
+        out
+    }
+
+    fn automation_moves(&mut self, folder: &Path, root: &Path, out: &mut Vec<(PathBuf, PathBuf)>) {
+        if !is_real_dir(folder) {
+            self.leave_linked_scripts(folder);
+            return;
+        }
+        for sub in sorted_entry_names(folder) {
+            let scripts = folder.join(&sub);
+            if sub != "automation" || !scripts.is_dir() {
+                out.push((scripts, root.join(&sub)));
+                continue;
+            }
+            if !is_real_dir(&scripts) {
+                self.leave_linked_scripts(&scripts);
+                continue;
+            }
+            let mut parts = sorted_entry_names(&scripts);
+            parts.sort_by_key(|part| match part.to_str() {
+                Some("autoload") => 0,
+                Some("Autoload") => 1,
+                Some("Include") => 2,
+                Some("include") => 3,
+                _ => 4,
+            });
+            for part in parts {
+                let part_path = scripts.join(&part);
+                let lower = match part.to_str() {
+                    Some("Autoload" | "autoload") => {
+                        self.stay
+                            .push(part_path.join("l0.DependencyControl.Toolbox.moon"));
+                        OsString::from("autoload")
+                    }
+                    Some("Include" | "include") => {
+                        let l0 = part_path.join("l0");
+                        self.stay.push(l0.join("DependencyControl.moon"));
+                        self.stay.push(l0.join("DependencyControl"));
+                        OsString::from("include")
+                    }
+                    _ => part,
+                };
+                out.push((part_path, root.join("automation").join(lower)));
+            }
         }
     }
-    out
-}
 
-fn move_entry(
-    source: &Path,
-    target: &Path,
-    left_over: &mut Vec<PathBuf>,
-    stay: &[PathBuf],
-    kept_back: &mut Vec<PathBuf>,
-) {
-    move_entry_depth(source, target, left_over, stay, kept_back, 0);
-}
+    fn leave_linked_scripts(&mut self, link: &Path) {
+        if self.retry_only.is_empty() {
+            self.report.linked_scripts.push(link.to_path_buf());
+        }
+    }
 
-fn move_entry_depth(
-    source: &Path,
-    target: &Path,
-    left_over: &mut Vec<PathBuf>,
-    stay: &[PathBuf],
-    kept_back: &mut Vec<PathBuf>,
-    depth: usize,
-) {
-    if depth >= MAX_MOVE_DEPTH {
-        left_over.push(source.to_path_buf());
-        return;
-    }
-    if stay.iter().any(|s| s == source) {
-        kept_back.push(source.to_path_buf());
-        return;
-    }
-    let holds_stay = stay.iter().any(|s| s.starts_with(source) && s != source);
-    let Ok(from_meta) = fs::symlink_metadata(source) else {
-        return;
-    };
-    if from_meta.file_type().is_symlink() {
-        left_over.push(source.to_path_buf());
-        return;
-    }
-    let to_meta = fs::symlink_metadata(target).ok();
-
-    if let Some(to_m) = to_meta {
-        if !from_meta.file_type().is_dir()
-            || !to_m.file_type().is_dir()
-            || to_m.file_type().is_symlink()
+    fn move_entry(&mut self, source: &Path, target: &Path, depth: usize) {
+        let as_recorded = PathBuf::from(source.to_string_lossy().into_owned());
+        let holds_retried = self
+            .retry_only
+            .iter()
+            .any(|p| p.starts_with(&as_recorded) && *p != as_recorded);
+        if !self.retry_only.is_empty()
+            && !holds_retried
+            && !self.retry_only.iter().any(|p| as_recorded.starts_with(p))
         {
-            left_over.push(source.to_path_buf());
             return;
         }
-    } else {
-        if let Some(parent) = target.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if !holds_stay && fs::rename(source, target).is_ok() {
+        if self.stay.iter().any(|s| s == source) {
+            self.report.kept_back.push(source.to_path_buf());
             return;
         }
-        if !from_meta.file_type().is_dir() {
-            if fs::copy(source, target).is_err() {
-                let _ = fs::remove_file(target);
-            } else if fs::remove_file(source).is_ok() {
+        let Ok(from_type) = fs::symlink_metadata(source).map(|meta| meta.file_type()) else {
+            return;
+        };
+        if depth >= MAX_MOVE_DEPTH {
+            self.report.failed.push(source.to_path_buf());
+            return;
+        }
+        let holds_stay = self.stay.iter().any(|s| s.starts_with(source));
+        if holds_stay && from_type.is_symlink() {
+            self.leave_linked_scripts(source);
+            return;
+        }
+
+        if fs::symlink_metadata(target).is_ok() {
+            if !from_type.is_dir() || !is_real_dir(target) {
+                self.report.left_over.push(source.to_path_buf());
                 return;
             }
-            left_over.push(source.to_path_buf());
+        } else {
+            if let Some(parent) = target.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if !holds_stay && !holds_retried && fs::rename(source, target).is_ok() {
+                self.report.any_moved = true;
+                return;
+            }
+            if !from_type.is_dir() {
+                if move_file_by_copy(source, target).is_err() {
+                    self.report.failed.push(source.to_path_buf());
+                } else {
+                    self.report.any_moved = true;
+                    if fs::remove_file(source).is_err() {
+                        self.report.left_over.push(source.to_path_buf());
+                    }
+                }
+                return;
+            }
+            let _ = fs::create_dir_all(target);
+        }
+
+        if fs::read_dir(source).is_err() {
+            self.report.failed.push(source.to_path_buf());
             return;
         }
-        let _ = fs::create_dir_all(target);
+        for name in sorted_entry_names(source) {
+            self.move_entry(&source.join(&name), &target.join(&name), depth + 1);
+        }
+        let _ = fs::remove_dir(source);
     }
-
-    for name in sorted_entry_names(source) {
-        move_entry_depth(
-            &source.join(&name),
-            &target.join(&name),
-            left_over,
-            stay,
-            kept_back,
-            depth + 1,
-        );
-    }
-    let _ = fs::remove_dir(source);
 }
 
 fn remove_empty_dirs(folder: &Path) {
