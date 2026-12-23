@@ -313,5 +313,9 @@ style: Default
         assert!(text.ends_with(&wanted), "{text:?} isn't {wanted:?}");
     }
     let all = made(&shown).document;
-    assert_eq!(all.lines().count(), shown.len());
+    let exported: Vec<_> = all.lines().map(|line| line.id).collect();
+    assert_eq!(
+        exported, shown,
+        "the order decides which Line stacks on which"
+    );
 }

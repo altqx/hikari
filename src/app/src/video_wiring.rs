@@ -11,8 +11,8 @@ use gpui::{App, BorrowAppContext, Entity, Global, Subscription, Window};
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_dock::DockWorkspace;
 use hikari_document::{
-    DocumentId, DocumentSession, Selection, SharedLine, StagedOpen, SubtitleDocument,
-    parse_subtitle_file,
+    ACTIVE_LINE_KEY, DocumentId, DocumentSession, Selection, SharedLine, StagedOpen,
+    SubtitleDocument, parse_subtitle_file,
 };
 use hikari_editor::EDITOR_PANEL_NAME;
 use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
@@ -189,8 +189,14 @@ fn typed_document(session: &DocumentSession, cx: &App) -> SubtitleDocument {
 /// As [`renderer_script`], with the line being typed as it is now and what the open tools and
 /// windows preview for this document.
 pub(crate) fn shown_script(id: DocumentId, session: &DocumentSession, cx: &App) -> Vec<u8> {
-    let document = document_on_video(id, typed_document(session, cx), cx);
+    let mut document = document_on_video(id, typed_document(session, cx), cx);
+    leave_out_what_a_save_writes(&mut document);
     renderer_script(document.parts(), cx)
+}
+
+fn leave_out_what_a_save_writes(document: &mut SubtitleDocument) {
+    document.remove_script_info(ACTIVE_LINE_KEY);
+    document.remove_project_garbage(ACTIVE_LINE_KEY);
 }
 
 fn sync_active_subtitles(
