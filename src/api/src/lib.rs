@@ -2,6 +2,7 @@
 
 mod application_ops;
 mod automation_ops;
+mod block_ops;
 mod document_ops;
 mod effects_ops;
 pub mod events;
