@@ -622,7 +622,7 @@ glow: 12 6 - &HA0
             };
             let mut edited = block_now(cx);
             if let HssBlock::Effect(effect) = &mut edited {
-                effect.seed = HssId::parse("bbbbbbbb");
+                effect.seed = HssId::parse("bbbbbbbb").ok();
             }
             session.update(cx, |session, cx| {
                 let revision = session.session().revision();
