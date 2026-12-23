@@ -243,8 +243,8 @@ impl DialogCard {
         }
     }
 
-    /// Makes a resizable window taller when its body no longer fits, as qt-final's `minimumHeight`
-    /// follows `naturalHeight`.
+    /// Makes a resizable window larger when its body no longer fits, as qt-final's `minimumWidth`
+    /// and `minimumHeight` follow the content.
     pub fn grows(mut self, grows: bool) -> Self {
         self.grows = grows;
         self
@@ -338,21 +338,29 @@ impl DialogCard {
     }
 }
 
-fn grow_to_fit(children: &[Bounds<Pixels>], window: &mut Window, cx: &App) {
-    let [room, .., last] = children else {
+fn grow_to_fit(children: &[Bounds<Pixels>], side: Pixels, window: &mut Window, cx: &App) {
+    let [room, body @ .., last] = children else {
         return;
     };
-    let missing = last.bottom() - room.bottom();
-    if missing < px(1.0) || window.is_maximized() || window.is_fullscreen() {
+    if window.is_maximized() || window.is_fullscreen() {
         return;
     }
+    let widest = body
+        .iter()
+        .map(Bounds::right)
+        .fold(last.right(), Pixels::max);
+    let missing = size(widest + side - room.right(), last.bottom() - room.bottom())
+        .map(|missing| if missing < px(1.0) { px(0.0) } else { missing });
     let now = window.viewport_size();
-    let tallest = window
+    let largest = window
         .display(cx)
-        .map_or(now.height, |display| display.visible_bounds().size.height);
-    let height = (now.height + missing).min(tallest);
-    if height > now.height {
-        window.resize(size(now.width, height));
+        .map_or(now, |display| display.visible_bounds().size);
+    let next = size(
+        (now.width + missing.width).min(largest.width.max(now.width)),
+        (now.height + missing.height).min(largest.height.max(now.height)),
+    );
+    if next != now {
+        window.resize(next);
     }
 }
 
@@ -497,9 +505,10 @@ impl RenderOnce for DialogCard {
                             .pt(px(if self.custom_frame { 12.0 } else { 24.0 }))
                     })
                     .when(self.grows, |body| {
+                        let side = px(if self.flush { 0.0 } else { 24.0 });
                         body.child(div().absolute().inset_0())
-                            .on_children_prepainted(|children, window, cx| {
-                                grow_to_fit(&children, window, cx)
+                            .on_children_prepainted(move |children, window, cx| {
+                                grow_to_fit(&children, side, window, cx)
                             })
                     })
                     .children(self.body),

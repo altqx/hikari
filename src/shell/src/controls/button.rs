@@ -59,6 +59,7 @@ pub struct Button {
     checked: bool,
     joined: JoinedEdges,
     min_width: f32,
+    side_padding: f32,
     elide: bool,
     tooltip: Option<SharedString>,
     aria_label: Option<SharedString>,
@@ -81,6 +82,7 @@ impl Button {
             checked: false,
             joined: JoinedEdges::default(),
             min_width: 80.0,
+            side_padding: 12.0,
             elide: false,
             tooltip: None,
             aria_label: None,
@@ -148,6 +150,11 @@ impl Button {
 
     pub fn min_width(mut self, width: f32) -> Self {
         self.min_width = width;
+        self
+    }
+
+    pub fn side_padding(mut self, padding: f32) -> Self {
+        self.side_padding = padding;
         self
     }
 
@@ -335,7 +342,7 @@ impl RenderOnce for Button {
             .justify_center()
             .gap(px(LABEL_SPACING))
             .size_full()
-            .px(px(12.0 - edge))
+            .px(px(self.side_padding - edge))
             .when(self.menu.is_some(), |face| {
                 let room = px(12.0 + MenuChevron::WIDTH + 8.0 - edge);
                 if dir.is_rtl() {
