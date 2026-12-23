@@ -12,7 +12,7 @@ use crate::hosts::{
 
 /// How many open pull requests one page has.
 pub const PAGE: usize = 50;
-const MOST_FORGEJO_PAGES: usize = 10;
+pub(super) const FORGEJO_PAGES: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -104,7 +104,7 @@ impl Overview {
     }
 }
 
-fn nodes(list: &Value) -> impl Iterator<Item = &Value> {
+pub(super) fn nodes(list: &Value) -> impl Iterator<Item = &Value> {
     list["nodes"].as_array().into_iter().flatten()
 }
 
@@ -134,7 +134,9 @@ query($owner: String!, $name: String!, $after: String, $isFirst: Boolean!,
   yours: search(type: ISSUE, query: $yours, first: 50) @include(if: $isFirst) {
     nodes { ...Row }
   }
-}
+}";
+
+pub(super) const GITHUB_ROW: &str = "
 fragment Row on PullRequest {
   number title state isDraft createdAt updatedAt url author { login }
   headRefName headRefOid headRepository { nameWithOwner } baseRefName
@@ -164,7 +166,9 @@ query($project: ID!, $after: String, $isFirst: Boolean!, $branch: [String!], $us
       nodes { ...Row }
     }
   }
-}
+}";
+
+pub(super) const GITLAB_ROW: &str = "
 fragment Row on MergeRequest {
   iid title state draft createdAt updatedAt webUrl author { username }
   sourceBranch diffHeadSha sourceProject { fullPath } targetBranch
@@ -174,7 +178,7 @@ fragment Row on MergeRequest {
 }";
 
 /// Only GitLab's paid edition knows this field.
-const PAID_FIELD: &str = "approvalsRequired";
+pub(super) const PAID_FIELD: &str = "approvalsRequired";
 
 fn github_review(row: &Value) -> Option<ReviewState> {
     let states = || nodes(&row["latestOpinionatedReviews"]).filter_map(|it| it["state"].as_str());
@@ -203,7 +207,7 @@ pub(super) fn github_status(state: &str) -> CheckStatus {
     }
 }
 
-fn github_row(row: &Value) -> Option<PullRequestRow> {
+pub(super) fn github_row(row: &Value) -> Option<PullRequestRow> {
     let state = match row["state"].as_str()? {
         "MERGED" => PullRequestState::Merged,
         "CLOSED" => PullRequestState::Closed,
@@ -252,7 +256,7 @@ fn gitlab_review(row: &Value) -> Option<ReviewState> {
     }
 }
 
-fn gitlab_row(row: &Value) -> Option<PullRequestRow> {
+pub(super) fn gitlab_row(row: &Value) -> Option<PullRequestRow> {
     let state = match row["state"].as_str()? {
         "merged" => PullRequestState::Merged,
         "closed" => PullRequestState::Closed,
@@ -284,7 +288,7 @@ fn waits_for(user: &str, row: &Value) -> bool {
     !matches!(state, Some("APPROVED" | "REVIEWED" | "REQUESTED_CHANGES"))
 }
 
-fn forgejo_row(row: &Value) -> Option<PullRequestRow> {
+pub(super) fn forgejo_row(row: &Value) -> Option<PullRequestRow> {
     let state = match row["state"].as_str()? {
         _ if row["merged"] == true => PullRequestState::Merged,
         "closed" => PullRequestState::Closed,
@@ -309,7 +313,7 @@ fn forgejo_row(row: &Value) -> Option<PullRequestRow> {
 }
 
 /// What the reviewers with a say think now: the newest review of each counts.
-fn forgejo_review(reviews: &[Value]) -> Option<ReviewState> {
+pub(super) fn forgejo_review(reviews: &[Value]) -> Option<ReviewState> {
     let mut latest = BTreeMap::new();
     for review in reviews {
         let counts = review["official"] == true && review["dismissed"] != true;
@@ -388,6 +392,7 @@ impl<T: HttpTransport> RestHostClient<T> {
         pages: usize,
     ) -> Result<Overview, VcsFailure> {
         let open_in = format!("repo:{} is:pr is:open archived:false", repo.full_path);
+        let query = format!("{GITHUB_LISTS}\n{GITHUB_ROW}");
         let mut overview = Overview::default();
         self.read_open(&mut overview, pages, github_row, |overview, after| {
             let is_first = after.is_none();
@@ -400,7 +405,7 @@ impl<T: HttpTransport> RestHostClient<T> {
                 "waiting": format!("{open_in} review-requested:@me"),
                 "yours": format!("{open_in} author:@me"),
             });
-            let mut answer = self.graphql(GITHUB_LISTS, variables, "repository")?;
+            let mut answer = self.graphql(&query, variables, "repository")?;
             if is_first {
                 let read = |list: &Value| nodes(list).filter_map(github_row).collect::<Vec<_>>();
                 let of_branch = read(&answer["repository"]["branch"]);
@@ -422,7 +427,7 @@ impl<T: HttpTransport> RestHostClient<T> {
         pages: usize,
     ) -> Result<Overview, VcsFailure> {
         let user = self.sign_in()?.username;
-        let mut query = GITLAB_LISTS.to_owned();
+        let mut query = format!("{GITLAB_LISTS}\n{GITLAB_ROW}");
         let mut overview = Overview::default();
         self.read_open(&mut overview, pages, gitlab_row, |overview, after| {
             let is_first = after.is_none();
@@ -475,7 +480,7 @@ impl<T: HttpTransport> RestHostClient<T> {
         let open = self.pages(
             &format!("{at}/pulls?state=open&limit=50&page="),
             PAGE,
-            MOST_FORGEJO_PAGES,
+            FORGEJO_PAGES,
         )?;
         let asks_me = |row: &&Value| {
             let mut asked = row["requested_reviewers"].as_array().into_iter().flatten();
@@ -529,7 +534,7 @@ impl<T: HttpTransport> RestHostClient<T> {
                     Some(known) => known.review,
                     None => {
                         let url = format!("{at}/pulls/{number}/reviews?limit=50&page=");
-                        forgejo_review(&self.pages(&url, PAGE, MOST_FORGEJO_PAGES)?)
+                        forgejo_review(&self.pages(&url, PAGE, FORGEJO_PAGES)?)
                     }
                 };
             }
@@ -547,7 +552,11 @@ impl<T: HttpTransport> RestHostClient<T> {
         Ok(())
     }
 
-    fn forgejo_rollup(&self, at: &str, commit: &str) -> Result<Option<CheckStatus>, VcsFailure> {
+    pub(super) fn forgejo_rollup(
+        &self,
+        at: &str,
+        commit: &str,
+    ) -> Result<Option<CheckStatus>, VcsFailure> {
         let commit = super::client::encode_segment("commit", commit)?;
         let url = format!("{at}/commits/{commit}/status?limit=1");
         match self.request_json("GET", url, None) {

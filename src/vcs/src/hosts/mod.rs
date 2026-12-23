@@ -2,10 +2,12 @@ pub mod accounts;
 pub mod api;
 mod checks;
 pub mod client;
+pub mod discussion;
 pub mod flows;
 pub mod overview;
 mod read;
 pub mod repositories;
+pub mod review;
 pub mod shared;
 pub mod sign_in;
 pub mod transport;
@@ -17,7 +19,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{VcsFailure, VcsProblem};
+use crate::hosts::discussion::{Discussion, Thread};
 use crate::hosts::overview::PullRequestRow;
+use crate::hosts::review::NewReview;
 
 /// Supported Git hosting platforms per ADR 0035 (Q832).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -463,43 +467,11 @@ pub enum PullRequestState {
     Closed,
 }
 
-/// Pull request / merge request summary and metadata.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PullRequest {
+/// A pull request that was just made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CreatedPullRequest {
     pub number: u64,
-    pub title: String,
-    pub body: String,
-    pub state: PullRequestState,
-    pub author: String,
-    pub head_branch: String,
-    pub head_sha: String,
-    pub base_branch: String,
     pub url: String,
-    pub mergeable: bool,
-    pub merge_blocked_reason: Option<String>,
-}
-
-/// One comment inside a pull request conversation or inline review thread.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PullRequestComment {
-    pub id: String,
-    pub author: String,
-    pub body: String,
-    pub path: Option<String>,
-    pub line: Option<u32>,
-    pub commit_id: Option<String>,
-    pub outdated: bool,
-}
-
-/// Inline review thread anchored to a file and text line.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReviewThread {
-    pub id: String,
-    pub path: String,
-    pub line: Option<u32>,
-    pub resolved: bool,
-    pub outdated: bool,
-    pub comments: Vec<PullRequestComment>,
 }
 
 /// Review submission verdict.
@@ -562,16 +534,6 @@ pub struct CreatePullRequest {
     pub head_repository: Option<String>,
     pub base_branch: String,
     pub draft: bool,
-}
-
-/// Parameters for posting a PR conversation or inline review comment.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NewComment {
-    pub body: String,
-    pub path: Option<String>,
-    pub line: Option<u32>,
-    pub commit_id: Option<String>,
-    pub reply_to: Option<String>,
 }
 
 /// Outbound HTTP request executed by [`HttpTransport`].
@@ -651,42 +613,39 @@ impl<T: HttpTransport + ?Sized> HttpTransport for Arc<T> {
 pub trait GitHostClient: Send + Sync {
     /// The newest open ones.
     fn open_pull_requests(&self, repo: &RemoteRepoRef) -> Result<Vec<PullRequestRow>, VcsFailure>;
-    fn get_pull_request(
-        &self,
-        repo: &RemoteRepoRef,
-        number: u64,
-    ) -> Result<(PullRequest, Vec<ReviewThread>), VcsFailure>;
     fn create_pull_request(
         &self,
         repo: &RemoteRepoRef,
         req: &CreatePullRequest,
-    ) -> Result<PullRequest, VcsFailure>;
-    fn add_comment(
+    ) -> Result<CreatedPullRequest, VcsFailure>;
+    fn discussion(&self, repo: &RemoteRepoRef, number: u64) -> Result<Discussion, VcsFailure>;
+    fn comment(&self, repo: &RemoteRepoRef, number: u64, body: &str) -> Result<(), VcsFailure>;
+    fn reply(
         &self,
         repo: &RemoteRepoRef,
         number: u64,
-        comment: &NewComment,
-    ) -> Result<PullRequestComment, VcsFailure>;
+        thread: &Thread,
+        body: &str,
+    ) -> Result<(), VcsFailure>;
+    fn set_resolved(
+        &self,
+        repo: &RemoteRepoRef,
+        number: u64,
+        thread: &str,
+        is_resolved: bool,
+    ) -> Result<(), VcsFailure>;
     fn submit_review(
         &self,
         repo: &RemoteRepoRef,
-        number: u64,
-        event: ReviewEvent,
-        body: &str,
+        about: &Discussion,
+        review: &NewReview,
     ) -> Result<(), VcsFailure>;
-    fn set_thread_resolved(
+    /// Merges the pull request, unless somebody pushed to it since `about` was read.
+    fn merge(
         &self,
         repo: &RemoteRepoRef,
-        number: u64,
-        thread_id: &str,
-        resolved: bool,
-    ) -> Result<(), VcsFailure>;
-    fn merge_pull_request(
-        &self,
-        repo: &RemoteRepoRef,
-        number: u64,
+        about: &Discussion,
         method: MergeMethod,
-        commit_title: Option<&str>,
     ) -> Result<(), VcsFailure>;
     fn checks_of(&self, repo: &RemoteRepoRef, commit: &str) -> Result<Vec<CheckItem>, VcsFailure>;
     /// Runs the failed checks of `commit` again, where the user may.

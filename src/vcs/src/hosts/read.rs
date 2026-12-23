@@ -1,7 +1,15 @@
 use serde_json::Value;
 
+use crate::error::{VcsFailure, VcsProblem};
+
 pub(super) fn text(value: &Value, name: &str) -> String {
     value[name].as_str().unwrap_or_default().to_owned()
+}
+
+/// The site answered, but without what was asked for.
+pub(super) fn missing() -> VcsFailure {
+    let message = "The site doesn't show this to your account.";
+    VcsFailure::new(VcsProblem::NoFile, message)
 }
 
 fn days_since_1970(year: i64, month: i64, day: i64) -> i64 {

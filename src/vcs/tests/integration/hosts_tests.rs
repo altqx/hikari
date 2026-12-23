@@ -15,13 +15,15 @@ use hikari_vcs::hosts::accounts::{
 };
 use hikari_vcs::hosts::api::{HostsApiCaller, HostsApiContext, handle_hosts_operation};
 use hikari_vcs::hosts::client::RestHostClient;
+use hikari_vcs::hosts::discussion::{Blocked, EventKind, TextLine, Verdict};
 use hikari_vcs::hosts::overview::{HeadBranch, Overview, ReviewState};
 use hikari_vcs::hosts::repositories::NewRepository;
+use hikari_vcs::hosts::review::{LineComment, NewReview};
 use hikari_vcs::hosts::sign_in::{HostSignIn, HostSignIns, Keep};
 use hikari_vcs::hosts::{
     CheckStatus, CreatePullRequest, GitHostClient, HostInstance, HostKind, HttpRequest,
-    HttpResponse, HttpTransport, MergeMethod, NewComment, PullRequestState, RemoteRepoRef,
-    ReviewEvent, SignInMethod, parse_remote_url,
+    HttpResponse, HttpTransport, MergeMethod, RemoteRepoRef, ReviewEvent, SignInMethod,
+    parse_remote_url,
 };
 use hikari_vcs::{VcsFailure, VcsProblem};
 use serde_json::json;
@@ -440,7 +442,7 @@ fn device_code_pkce_and_keychain_signin_store_tokens_only_in_credential_store() 
 
 #[test]
 fn github_client_and_hosts_api_work_without_leaking_tokens() {
-    let server = FakeHttpServer::start(|method, path, headers, body| {
+    let server = FakeHttpServer::start(|method, path, headers, _| {
         let auth = headers
             .iter()
             .find(|(k, _)| {
@@ -449,35 +451,6 @@ fn github_client_and_hosts_api_work_without_leaking_tokens() {
             .map(|(_, v)| v.clone())
             .unwrap_or_default();
         match (method, path) {
-            ("GET", "/gh/repos/altqx/hikari/pulls/42") => (
-                200,
-                json!({
-                    "number": 42,
-                    "title": "Fix timing",
-                    "body": "Details",
-                    "state": "open",
-                    "user": {"login": "alex"},
-                    "head": {"ref": "feature/signs", "sha": "abc123"},
-                    "base": {"ref": "main"},
-                    "html_url": "https://github.com/altqx/hikari/pull/42",
-                    "mergeable": true,
-                    "mergeable_state": "clean"
-                })
-                .to_string(),
-            ),
-            ("GET", "/gh/repos/altqx/hikari/pulls/42/comments") => (
-                200,
-                json!([{
-                    "id": 900,
-                    "user": {"login": "ana"},
-                    "body": "Fade in here",
-                    "path": "ep01.ass",
-                    "line": 12,
-                    "commit_id": "abc123",
-                    "position": 4
-                }])
-                .to_string(),
-            ),
             ("POST", "/gh/repos/altqx/hikari/pulls") => (
                 201,
                 json!({
@@ -492,23 +465,11 @@ fn github_client_and_hosts_api_work_without_leaking_tokens() {
                 })
                 .to_string(),
             ),
-            ("POST", "/gh/repos/altqx/hikari/pulls/42/comments") => (
-                201,
-                json!({"id": 901, "user": {"login": "ana"}, "body": "LGTM", "path": "ep01.ass", "line": 12})
-                    .to_string(),
-            ),
-            ("POST", "/gh/repos/altqx/hikari/pulls/42/reviews") => (200, "{}".to_owned()),
             ("POST", "/gh/graphql") if auth == "Bearer gh-tok" => {
-                let query = String::from_utf8_lossy(body);
-                let data = if query.contains("resolveReviewThread") {
-                    json!({"resolveReviewThread": {"thread": {"isResolved": true}}})
-                } else {
-                    let open = json!([{"number": 42, "state": "OPEN"}]);
-                    json!({"repository": {"open": {"nodes": open}}})
-                };
+                let open = json!([{"number": 42, "state": "OPEN"}]);
+                let data = json!({"repository": {"open": {"nodes": open}}});
                 (200, json!({ "data": data }).to_string())
             }
-            ("PUT", "/gh/repos/altqx/hikari/pulls/42/merge") => (200, r#"{"merged":true}"#.to_owned()),
             _ => (404, format!(r#"{{"missing":"{method} {path}"}}"#)),
         }
     });
@@ -529,11 +490,6 @@ fn github_client_and_hosts_api_work_without_leaking_tokens() {
         sign_ins.clone(),
     );
     let repo = parse_remote_url("https://github.com/altqx/hikari.git").unwrap();
-    let (pr, threads) = gh.get_pull_request(&repo, 42).unwrap();
-    assert_eq!(pr.state, PullRequestState::Open);
-    assert_eq!(threads.len(), 1);
-    assert_eq!(threads[0].line, Some(12));
-
     let created = gh
         .create_pull_request(
             &repo,
@@ -547,27 +503,7 @@ fn github_client_and_hosts_api_work_without_leaking_tokens() {
             },
         )
         .unwrap();
-    assert_eq!(created.state, PullRequestState::Draft);
-
-    let c = gh
-        .add_comment(
-            &repo,
-            42,
-            &NewComment {
-                body: "LGTM".to_owned(),
-                path: Some("ep01.ass".to_owned()),
-                line: Some(12),
-                commit_id: Some("abc123".to_owned()),
-                reply_to: None,
-            },
-        )
-        .unwrap();
-    assert_eq!(c.id, "901");
-    gh.submit_review(&repo, 42, ReviewEvent::Approve, "Ship it")
-        .unwrap();
-    gh.set_thread_resolved(&repo, 42, "PRRT_1", true).unwrap();
-    gh.merge_pull_request(&repo, 42, MergeMethod::Squash, Some("Fix timing (#42)"))
-        .unwrap();
+    assert_eq!(created.number, 43);
 
     let accounts = vec![hikari_vcs::hosts::HostAccount {
         host: "github.com".to_owned(),
@@ -660,10 +596,7 @@ fn rejects_path_traversal_and_cross_host_remote_urls() {
 
     let cross_host = parse_remote_url("https://evil.example/altqx/hikari.git").unwrap();
     assert!(gh.open_pull_requests(&cross_host).is_err());
-    assert!(
-        gh.set_thread_resolved(&cross_host, 1, "PRRT_1", true)
-            .is_err()
-    );
+    assert!(gh.set_resolved(&cross_host, 1, "PRRT_1", true).is_err());
 
     let bad_owner = RemoteRepoRef {
         host: "github.com".to_owned(),
@@ -693,24 +626,7 @@ fn rejects_path_traversal_and_cross_host_remote_urls() {
     ] {
         assert!(gh.checks_of(&valid_repo, payload).is_err());
         assert!(gh.run_failed_checks_again(&valid_repo, payload).is_err());
-        assert!(
-            gh.set_thread_resolved(&valid_repo, 1, payload, true)
-                .is_err()
-        );
-        assert!(
-            gh.add_comment(
-                &valid_repo,
-                1,
-                &NewComment {
-                    body: "hi".to_owned(),
-                    path: None,
-                    line: None,
-                    commit_id: None,
-                    reply_to: Some(payload.to_owned()),
-                },
-            )
-            .is_err()
-        );
+        assert!(gh.set_resolved(&valid_repo, 1, payload, true).is_err());
     }
 
     let gl = RestHostClient::new(
@@ -811,14 +727,11 @@ fn percent_encodes_interpolated_path_segments() {
         repo: "sub%2e%2e".to_owned(),
         full_path: "team+one/sub%2e%2e".to_owned(),
     };
-    gh.get_pull_request(&repo, 1).unwrap();
+    gh.close(&repo, 1).unwrap();
     let paths = seen_paths.lock().unwrap();
     assert_eq!(
         paths.as_slice(),
-        &[
-            "/repos/team%2Bone/sub%252e%252e/pulls/1",
-            "/repos/team%2Bone/sub%252e%252e/pulls/1/comments",
-        ]
+        &["/repos/team%2Bone/sub%252e%252e/pulls/1",]
     );
 }
 
@@ -1440,5 +1353,202 @@ fn each_site_gives_the_lists_the_checks_and_the_right_run_to_start_again() {
         );
         client.run_failed_again(&repo, &checks).unwrap();
         assert_eq!(*asked.lock().unwrap(), [again], "{kind:?}");
+    }
+}
+
+fn site_with_a_discussion(
+    kind: HostKind,
+    sent: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
+) -> FakeHttpServer {
+    let made_at = "2026-03-01T00:00:00Z";
+    let list = |nodes: serde_json::Value| json!({"pageInfo": {}, "nodes": nodes});
+    let github_thread = |line: serde_json::Value, side: &str| {
+        json!({"id": "T", "isResolved": false, "isOutdated": line.is_null(), "path": "01.ass",
+            "line": line, "originalLine": 9, "diffSide": side, "subjectType": "LINE",
+            "viewerCanResolve": true, "viewerCanUnresolve": false,
+            "comments": {"nodes": [{"author": {"login": "ana"}, "body": "Too fast",
+                "createdAt": made_at, "originalCommit": {"oid": "old"}}]}})
+    };
+    let github = json!({"data": {"repository": {
+        "viewerPermission": "WRITE", "mergeCommitAllowed": false, "squashMergeAllowed": true,
+        "pullRequest": {"number": 7, "title": "Signs", "state": "OPEN", "headRefOid": "head",
+            "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED",
+            "reviewDecision": "CHANGES_REQUESTED",
+            "comments": list(json!([{"body": "Hi", "createdAt": made_at}])),
+            "reviews": list(json!([{"state": "PENDING"}, {"state": "CHANGES_REQUESTED",
+                "submittedAt": "2026-02-01T00:00:00Z"}])),
+            "reviewThreads": list(json!([github_thread(json!(3), "LEFT"),
+                github_thread(json!(null), "RIGHT")]))}}}});
+    let note = |head: &str| {
+        json!({"notes": {"nodes": [{"author": {"username": "ana"}, "body": "Too fast",
+            "createdAt": made_at, "position": {"newPath": "01.ass", "oldPath": "01.ass",
+                "oldLine": if head == "head" { json!(3) } else { json!(null) },
+                "newLine": if head == "head" { json!(null) } else { json!(9) },
+                "diffRefs": {"headSha": head}}}]},
+            "id": "gid://gitlab/Discussion/T", "resolvable": true, "resolved": false,
+            "userPermissions": {"resolveNote": true}})
+    };
+    let words = |body: &str, is_system: bool, at: &str| json!({"notes": {"nodes": [{"body": body, "system": is_system, "createdAt": at}]}});
+    let gitlab = json!({"data": {"project": {"squashReadOnly": true, "mergeRequest": {
+        "iid": "7", "title": "Signs", "state": "opened", "squash": true,
+        "detailedMergeStatus": "REQUESTED_CHANGES", "userPermissions": {"canMerge": true},
+        "diffHeadSha": "head",
+        "diffRefs": {"baseSha": "base", "startSha": "start", "headSha": "head"},
+        "discussions": list(json!([note("head"), note("old"), words("Hi", false, made_at),
+            words("requested changes", true, "2026-02-01T00:00:00Z")]))}}}});
+    FakeHttpServer::start(move |method, path, _, body| {
+        let path = path.split('?').next().unwrap();
+        let place = |id: u64, new: u64, old: u64| {
+            json!({"id": id, "path": "01.ass", "position": new, "original_position": old,
+                "body": "Too fast", "created_at": made_at, "pull_request_review_id": 5,
+                "user": {"login": "ana"}})
+        };
+        let answer = match (kind, method, path.rsplit('/').next().unwrap()) {
+            (HostKind::GitHub, "POST", "graphql") => github.clone(),
+            (HostKind::GitLab, "POST", "graphql") => gitlab.clone(),
+            (HostKind::Forgejo, "GET", "hikari") => {
+                json!({"allow_squash_merge": true, "permissions": {"push": true}})
+            }
+            (HostKind::Forgejo, "GET", "7") => {
+                json!({"number": 7, "title": "WIP: Signs", "state": "open", "draft": false,
+                    "mergeable": true, "head": {"sha": "head"}, "base": {"sha": "base"}})
+            }
+            (HostKind::Forgejo, "GET", "comments") if path.contains("/reviews/") => {
+                json!([place(1, 0, 3), place(2, 9, 0), place(3, 0, 3)])
+            }
+            (HostKind::Forgejo, "GET", "comments") => {
+                json!([{"body": "Hi", "created_at": made_at}])
+            }
+            (HostKind::Forgejo, "GET", "reviews") => {
+                json!([{"id": 5, "state": "REQUEST_CHANGES", "comments_count": 3,
+                    "submitted_at": "2026-02-01T00:00:00Z", "user": {"login": "ana"}}])
+            }
+            (HostKind::Forgejo, "GET", "commits") => json!([]),
+            (_, "GET", _) => json!({}),
+            _ => {
+                let body = serde_json::from_slice(body).unwrap_or(json!(null));
+                let end = path.split("hikari/").last().unwrap();
+                let end = end.rsplit("merge_requests/7/").next().unwrap();
+                sent.lock().unwrap().push((format!("{method} {end}"), body));
+                json!({"id": 1})
+            }
+        };
+        (200, answer.to_string())
+    })
+}
+
+#[test]
+fn a_review_reaches_each_site_in_one_piece_and_a_merge_names_the_commit_that_was_read() {
+    let line = |old, new| Some(TextLine { old, new });
+    let gitlab_note = |old: serde_json::Value, new: serde_json::Value| {
+        json!({"note": "Slower", "position": {"position_type": "text", "base_sha": "base",
+            "start_sha": "start", "head_sha": "head", "old_path": "01.ass", "new_path": "01.ass",
+            "old_line": old, "new_line": new}})
+    };
+    let expected = [
+        (
+            HostKind::GitHub,
+            vec![
+                (
+                    "POST pulls/7/reviews",
+                    json!({"commit_id": "head", "event": "APPROVE", "body": "Nice",
+                    "comments": [
+                        {"path": "01.ass", "side": "RIGHT", "line": 5, "body": "Slower"},
+                        {"path": "01.ass", "side": "LEFT", "line": 6, "body": "Slower"}]}),
+                ),
+                (
+                    "PUT pulls/7/merge",
+                    json!({"merge_method": "squash", "sha": "head"}),
+                ),
+            ],
+        ),
+        (
+            HostKind::GitLab,
+            vec![
+                ("POST draft_notes", gitlab_note(json!(4), json!(5))),
+                ("POST draft_notes", gitlab_note(json!(6), json!(null))),
+                ("POST draft_notes", json!({"note": "Nice"})),
+                ("POST draft_notes/bulk_publish", json!(null)),
+                ("POST approve", json!({"sha": "head"})),
+                ("PUT merge", json!({"squash": true, "sha": "head"})),
+            ],
+        ),
+        (
+            HostKind::Forgejo,
+            vec![
+                (
+                    "POST pulls/7/reviews",
+                    json!({"commit_id": "head", "event": "APPROVED", "body": "Nice",
+                    "comments": [
+                        {"path": "01.ass", "new_position": 5, "old_position": 0, "body": "Slower"},
+                        {"path": "01.ass", "new_position": 0, "old_position": 6, "body": "Slower"}]}),
+                ),
+                (
+                    "POST pulls/7/merge",
+                    json!({"Do": "squash", "head_commit_id": "head"}),
+                ),
+            ],
+        ),
+    ];
+    for (kind, requests) in expected {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let server = site_with_a_discussion(kind, Arc::clone(&sent));
+        let site = site(&server, kind);
+        let sign_ins = signed_in(
+            &Arc::new(FakeCredentialStore::new()),
+            &[(site.host.as_str(), "tok")],
+        );
+        let repo = parse_remote_url(&format!("https://{}/altqx/hikari", site.host)).unwrap();
+        let client = RestHostClient::new(site, LoopbackTransport, sign_ins);
+
+        let about = client.discussion(&repo, 7).unwrap();
+        let lines: Vec<_> = about.threads.iter().map(|thread| thread.line).collect();
+        assert_eq!(
+            lines,
+            [line(Some(3), None), line(None, Some(9))],
+            "{kind:?}"
+        );
+        assert_eq!(about.methods, [MergeMethod::Squash], "{kind:?}");
+        assert!(
+            matches!(
+                about.events[0].kind,
+                EventKind::Review {
+                    verdict: Verdict::ChangesRequested,
+                    ..
+                }
+            ) && about.events[1].kind == EventKind::Comment("Hi".to_owned())
+                && about.events.len() == 2,
+            "{kind:?}: {:?}",
+            about.events
+        );
+        if kind == HostKind::Forgejo {
+            assert_eq!(about.threads[0].comments.len(), 2);
+        } else {
+            assert_eq!(about.blocked, Some(Blocked::ChangesRequested), "{kind:?}");
+            assert_eq!(about.threads[0].commit, None, "{kind:?}");
+            assert_eq!(about.threads[1].commit.as_deref(), Some("old"), "{kind:?}");
+        }
+
+        let comment = |line: Option<TextLine>| LineComment {
+            path: "01.ass".to_owned(),
+            old_path: None,
+            line: line.unwrap(),
+            body: "Slower".to_owned(),
+        };
+        let review = NewReview {
+            event: ReviewEvent::Approve,
+            body: "Nice".to_owned(),
+            comments: vec![
+                comment(line(Some(4), Some(5))),
+                comment(line(Some(6), None)),
+            ],
+        };
+        client.submit_review(&repo, &about, &review).unwrap();
+        client.merge(&repo, &about, MergeMethod::Squash).unwrap();
+        let requests: Vec<_> = requests
+            .into_iter()
+            .map(|(request, body)| (request.to_owned(), body))
+            .collect();
+        assert_eq!(*sent.lock().unwrap(), requests, "{kind:?}");
     }
 }
