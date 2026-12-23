@@ -47,7 +47,7 @@ use hikari_video::seek::SeekThrottle;
 use hikari_video::selection::{LIBASS_PROVIDER, ordered_providers, resolve_provider};
 use hikari_video::timing::VideoFollow;
 use hikari_video::view_model::{video_volume_gain, video_volume_key_step, video_volume_wheel_step};
-use hikari_video_panel_fit::{Size as FitSize, has_no_bars};
+use hikari_video_panel_fit::{Size as FitSize, SnapAxis, has_no_bars};
 use hikari_visual_tools::ScrollAction;
 use hikari_workspace::RecentFiles;
 use serde_json::json;
@@ -351,6 +351,7 @@ pub struct VideoPanelView {
     last_missing_subtitle_provider: String,
     backend_fallback_logs: Vec<String>,
     aspect_choice: AspectChoice,
+    fitted_shape: Option<f64>,
     matrix_choice: VideoMatrixChoice,
     fullscreen: bool,
     playing: bool,
@@ -568,6 +569,7 @@ impl VideoPanelView {
             last_missing_subtitle_provider: String::new(),
             backend_fallback_logs: Vec::new(),
             aspect_choice: AspectChoice::Auto,
+            fitted_shape: None,
             matrix_choice: VideoMatrixChoice::Auto,
             fullscreen: false,
             playing: false,
@@ -639,8 +641,7 @@ impl VideoPanelView {
             source.on_volume_changed(self.volume);
         }
         if !prev_snap && self.scroll_settings.snap_enabled() {
-            let last = self.stage.borrow().last_stage_size;
-            self.stage.borrow_mut().pending_snap_stage = last;
+            self.stage.borrow_mut().fit_wanted = true;
         }
     }
 
@@ -656,8 +657,6 @@ impl VideoPanelView {
         if opening {
             let _ = self.resolve_active_backends(cx);
         }
-        let last = self.stage.borrow().last_stage_size;
-        self.stage.borrow_mut().pending_snap_stage = last;
         cx.notify();
     }
 
@@ -690,8 +689,7 @@ impl VideoPanelView {
         let newly_snapping = !self.scroll_settings.snap_enabled() && settings.snap_enabled();
         self.scroll_settings = settings;
         if newly_snapping {
-            let last = self.stage.borrow().last_stage_size;
-            self.stage.borrow_mut().pending_snap_stage = last;
+            self.stage.borrow_mut().fit_wanted = true;
         }
         cx.notify();
     }
@@ -1163,6 +1161,19 @@ impl VideoPanelView {
         self.active_source(cx).and_then(|s| s.metadata())
     }
 
+    fn shown_height_over_width(&self, cx: &App) -> Option<f64> {
+        self.active_meta(cx)?
+            .fit_aspect_height_over_width(self.aspect_choice.override_ratio())
+    }
+
+    fn ask_fit_for_new_shape(&mut self, cx: &App) {
+        let shape = self.shown_height_over_width(cx);
+        if self.fitted_shape != shape {
+            self.fitted_shape = shape;
+            self.stage.borrow_mut().fit_wanted = true;
+        }
+    }
+
     /// Overrides the panel keymap used when resolving Video / Global keystrokes; pass `None` to
     /// follow the live global [`KeymapHandle`].
     pub fn set_keymap(&mut self, keymap: Option<Keymap>, cx: &mut Context<Self>) {
@@ -1416,10 +1427,6 @@ impl VideoPanelView {
         if let Some(source) = self.active_source(cx) {
             source.on_aspect_override_changed(choice.override_ratio());
         }
-        if self.scroll_settings.snap_enabled() {
-            let last = self.stage.borrow().last_stage_size;
-            self.stage.borrow_mut().pending_snap_stage = last;
-        }
         cx.notify();
     }
 
@@ -1472,7 +1479,7 @@ impl VideoPanelView {
         self.fullscreen = true;
         self.fullscreen_bar_awake = true;
         self.fullscreen_last_pointer = None;
-        self.stage.borrow_mut().pending_snap_stage = None;
+        self.stage.borrow_mut().fit_wanted = false;
         self.restart_fullscreen_idle_timer(cx);
         let panel = cx.entity();
         let main_window = self.main_window;
@@ -1630,10 +1637,13 @@ impl VideoPanelView {
         self.context_menu_open = false;
         self.zoom_menu = None;
         self.slider_drag = None;
+        let shape = self.shown_height_over_width(cx);
+        let same_shape = self.fitted_shape == shape;
+        self.fitted_shape = shape;
         {
             let mut stage = self.stage.borrow_mut();
-            stage.pending_snap_stage = None;
-            stage.suppress_next_snap = true;
+            stage.fit_wanted = false;
+            stage.suppress_next_snap = same_shape;
         }
         let fs_win = self.fullscreen_window.take();
         let main_win = self.main_window;
@@ -2164,6 +2174,58 @@ impl VideoPanelView {
         });
     }
 
+    pub(crate) fn resize_from_drawn_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The dock only stores the sizes of a border drag when it ends.
+        if self.fullscreen || cx.has_active_drag() {
+            return;
+        }
+        let (stage, fit_wanted, notches) = {
+            let mut shared = self.stage.borrow_mut();
+            (
+                shared.last_stage_size,
+                std::mem::take(&mut shared.fit_wanted),
+                std::mem::take(&mut shared.wanted_notches),
+            )
+        };
+        let Some(stage) = stage else { return };
+        let resized = notches != 0.0 && self.resize_by_notches(stage, notches, window, cx);
+        if fit_wanted && !resized {
+            self.apply_snap_if_enabled(stage, window, cx);
+        }
+    }
+
+    fn resize_by_notches(
+        &mut self,
+        stage: FitSize,
+        notches: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(aspect) = self.shown_height_over_width(cx) else {
+            return false;
+        };
+        let Some(sink) = self.active_resize_sink(cx) else {
+            return false;
+        };
+        let Some(ctx) = sink.resize_context(PANEL_VIDEO, stage, window, cx) else {
+            return false;
+        };
+        let shown = self.viewport().image_rect;
+        let displayed = if shown.is_valid() {
+            FitSize {
+                width: shown.width.round().max(1.0) as i32,
+                height: shown.height.round().max(1.0) as i32,
+            }
+        } else {
+            stage
+        };
+        let target_panel = compute_wheel_panel_size(displayed, aspect, notches, ctx);
+        let resizes = target_panel != ctx.panel_size_from_stage(stage);
+        self.stage.borrow_mut().suppress_next_snap = resizes && ctx.axis != SnapAxis::Both;
+        resize_after_update(sink, target_panel, window, cx);
+        resizes
+    }
+
     /// Snaps the Video panel to eliminate bars when `#1672` snap is enabled and a video is open.
     pub fn apply_snap_if_enabled(
         &mut self,
@@ -2174,24 +2236,22 @@ impl VideoPanelView {
         if !self.scroll_settings.snap_enabled() {
             return false;
         }
-        let Some(meta) = self.active_meta(cx) else {
+        let Some(aspect) = self.shown_height_over_width(cx) else {
             return false;
         };
-        let Some(aspect) = meta.fit_aspect_height_over_width(self.aspect_choice.override_ratio())
-        else {
-            return false;
-        };
+        let before = self.stage.borrow_mut().fitted_stage.replace(stage_size);
         if has_no_bars(stage_size, aspect) {
             return false;
         }
         let Some(sink) = self.active_resize_sink(cx) else {
             return false;
         };
-        let Some(ctx) = sink.resize_context(PANEL_VIDEO, window, cx) else {
+        let Some(ctx) = sink.resize_context(PANEL_VIDEO, stage_size, window, cx) else {
             return false;
         };
-        let target_panel = compute_snapped_panel_size(stage_size, aspect, ctx);
-        sink.apply_panel_size(PANEL_VIDEO, target_panel, window, cx)
+        let target_panel = compute_snapped_panel_size(stage_size, before, aspect, ctx);
+        resize_after_update(sink, target_panel, window, cx);
+        true
     }
 
     /// Injects a [`VideoPointerEvent`] into `VideoOverlayRegistry` against the current
@@ -2225,7 +2285,6 @@ impl VideoPanelView {
         modifiers: Modifiers,
         notches_x: f64,
         notches_y: f64,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let viewport = self.viewport();
@@ -2235,9 +2294,9 @@ impl VideoPanelView {
             return false;
         }
 
-        let Some(meta) = self.active_meta(cx) else {
+        if self.active_meta(cx).is_none() {
             return false;
-        };
+        }
 
         let action = self.scroll_settings.action_for_modifiers(modifiers);
         let notches = if notches_y != 0.0 {
@@ -2259,35 +2318,9 @@ impl VideoPanelView {
                 } else {
                     -notches
                 };
-                let Some(aspect) =
-                    meta.fit_aspect_height_over_width(self.aspect_choice.override_ratio())
-                else {
-                    return false;
-                };
-                let Some(sink) = self.active_resize_sink(cx) else {
-                    return false;
-                };
-                let Some(ctx) = sink.resize_context(PANEL_VIDEO, window, cx) else {
-                    return false;
-                };
-                let displayed = if viewport.image_rect.is_valid() {
-                    FitSize {
-                        width: viewport.image_rect.width.round().max(1.0) as i32,
-                        height: viewport.image_rect.height.round().max(1.0) as i32,
-                    }
-                } else {
-                    FitSize {
-                        width: meta.width.max(1),
-                        height: meta.height.max(1),
-                    }
-                };
-                let target_panel = compute_wheel_panel_size(displayed, aspect, signed, ctx);
-                let applied = sink.apply_panel_size(PANEL_VIDEO, target_panel, window, cx);
-                if applied {
-                    self.stage.borrow_mut().suppress_next_snap = !ctx.floating;
-                    cx.notify();
-                }
-                applied
+                self.stage.borrow_mut().wanted_notches += signed;
+                cx.notify();
+                true
             }
             _ => {
                 let notches = (notches_x, notches_y);
@@ -2507,19 +2540,14 @@ impl VideoPanelView {
         }
     }
 
-    fn handle_scroll_wheel(
-        &mut self,
-        ev: &ScrollEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn handle_scroll_wheel(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
         let (nx, ny) = wheel_notches(ev);
         if self.is_zoom_mode(cx) {
             self.zoom_frame_wheel(ny, cx);
             return;
         }
-        let _ = self.handle_wheel_notches(pos, ev.modifiers, nx, ny, window, cx);
+        let _ = self.handle_wheel_notches(pos, ev.modifiers, nx, ny, cx);
     }
 
     /// The wheel over the controls below the picture, docked or in the full screen strip.
@@ -2732,6 +2760,17 @@ impl Panel for VideoPanelView {
     }
 }
 
+fn resize_after_update(
+    sink: Arc<dyn VideoResizeSink>,
+    panel: FitSize,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.defer(cx, move |window, cx| {
+        sink.apply_panel_size(PANEL_VIDEO, panel, window, cx);
+    });
+}
+
 impl Render for VideoPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.is_fullscreen_window(window) {
@@ -2739,10 +2778,7 @@ impl Render for VideoPanelView {
         }
         self.show_asked_jump_to(window, cx);
         if !self.fullscreen {
-            let pending_stage = self.stage.borrow_mut().pending_snap_stage.take();
-            if let Some(pending_stage) = pending_stage {
-                let _ = self.apply_snap_if_enabled(pending_stage, window, cx);
-            }
+            self.ask_fit_for_new_shape(cx);
         }
 
         let tool_chrome = self.tool_chrome(cx);
@@ -2820,6 +2856,7 @@ impl VideoPanelView {
             has_video && self.render_cost_shown && self.fullscreen_overlays_shown();
 
         let stage_el = VideoStageElement::new(StagePaintInput {
+            view: cx.weak_entity(),
             shared: Rc::clone(&self.stage),
             matte,
             meta,
