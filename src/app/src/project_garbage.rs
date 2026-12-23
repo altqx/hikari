@@ -175,7 +175,7 @@ mod tests {
     use crate::tab_media::update_tab_media;
 
     #[gpui::test]
-    fn a_save_writes_the_frame_the_active_window_shows(cx: &mut TestAppContext) {
+    fn a_save_writes_the_frame_shown_in_the_documents_window(cx: &mut TestAppContext) {
         let workspace = cx.update(|cx| {
             install_shell_globals(cx);
             let workspace = cx.new(|_| WorkspaceEntity::new());
@@ -192,16 +192,28 @@ mod tests {
             panel.seek_to_frame(7, cx);
             panel
         });
-        let plan = cx.update(|cx| {
+        let id = cx.update(|cx| {
             let document = SubtitleDocument::new(load_ass(b"[Events]\n").document);
             let id = workspace.update(cx, |workspace, cx| workspace.create_unsaved(document, cx));
             update_tab_media(id, cx, |media| media.set_video("/v/ep01.mkv".to_owned()));
-            workspace.update(cx, |workspace, cx| {
-                workspace.prepare_save(id, Some(PathBuf::from("/v/ep01.ass")), None, cx)
-            })
+            id
         });
-        let edits = plan.expect("save plan").project_garbage;
-        assert!(edits.contains(&count(b"Video Position", 7)));
+        let writes_the_frame = |cx: &mut TestAppContext| {
+            let plan = workspace.update(cx, |workspace, cx| {
+                workspace.prepare_save(id, Some(PathBuf::from("/v/ep01.ass")), None, cx)
+            });
+            let edits = plan.expect("save plan").project_garbage;
+            edits.contains(&count(b"Video Position", 7))
+        };
+        assert!(writes_the_frame(cx));
+
+        let other = cx
+            .add_window(|_, _| gpui::Empty)
+            .update(cx, |_, window, cx| register_shell_window(window, cx));
+        workspace.update(cx, |workspace, cx| {
+            assert!(workspace.activate_window(other.expect("open"), cx));
+        });
+        assert!(writes_the_frame(cx));
     }
 
     #[test]

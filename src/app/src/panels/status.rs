@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{App, BorrowAppContext as _, Entity, Subscription};
+use gpui::{App, BorrowAppContext as _, Entity, EntityId, Subscription};
 use hikari_document::SubtitleFormat;
 use hikari_panel_video::{VideoPanelView, active_video_panel};
 use hikari_seams::Timecodes;
@@ -77,6 +77,7 @@ struct Feed {
     video_panel: Option<Entity<VideoPanelView>>,
     video_sub: Option<Subscription>,
     document_sub: Option<Subscription>,
+    media: Option<(EntityId, Subscription)>,
 }
 
 fn refresh(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
@@ -155,20 +156,41 @@ fn follow_video_panel(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
     state.video_sub = sub;
 }
 
+fn follow_active_media(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
+    let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let followed = feed.borrow().media.as_ref().map(|(id, _)| *id);
+    if followed == Some(media.entity_id()) {
+        return;
+    }
+    let weak = Rc::downgrade(feed);
+    let subscription = cx.subscribe(&media, move |_, event: &MediaSessionChanged, cx| {
+        if event.timeline_changed
+            && let Some(feed) = weak.upgrade()
+        {
+            follow_video_panel(&feed, cx);
+            refresh(&feed, cx);
+        }
+    });
+    feed.borrow_mut().media = Some((media.entity_id(), subscription));
+}
+
 pub(crate) fn install(cx: &mut App) {
     let feed = Rc::new(RefCell::new(Feed {
         last: None,
         video_panel: None,
         video_sub: None,
         document_sub: None,
+        media: None,
     }));
-    if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+    follow_active_media(&feed, cx);
+    {
         let feed = feed.clone();
-        cx.subscribe(&media, move |_, event: &MediaSessionChanged, cx| {
-            if event.timeline_changed {
-                follow_video_panel(&feed, cx);
-                refresh(&feed, cx);
-            }
+        cx.observe_global::<MediaSessionHandle>(move |cx| {
+            follow_active_media(&feed, cx);
+            follow_video_panel(&feed, cx);
+            refresh(&feed, cx);
         })
         .detach();
     }
@@ -217,8 +239,10 @@ mod tests {
     use gpui::{AppContext as _, TestAppContext};
     use hikari_ass::load_ass;
     use hikari_document::{DocumentId, SubtitleDocument};
+    use hikari_seams::VideoMetadata;
     use hikari_shell::{
-        I18nEntity, I18nHandle, StatusBarHost, WorkspaceEntity, install_shell_globals,
+        I18nEntity, I18nHandle, MediaSessionEntity, StatusBarHost, WorkspaceEntity,
+        install_shell_globals,
     };
 
     use super::*;
@@ -288,5 +312,54 @@ mod tests {
         open(cx);
         assert_eq!(text(cx), None);
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
+    fn the_video_named_in_the_status_bar_is_the_active_windows(cx: &mut TestAppContext) {
+        let videos = [0, 1].map(|_| cx.new(|_| MediaSessionEntity::new()));
+        let bar = cx.update(|cx| {
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            let bar = cx.new(|_| StatusBarHost::new(i18n));
+            cx.set_global(StatusBarHandle(bar.clone()));
+            cx.set_global(MediaSessionHandle(videos[0].clone()));
+            install(cx);
+            bar
+        });
+        let name = |cx: &TestAppContext| {
+            bar.read_with(cx, |bar, _| {
+                let segments = bar.visible_segments();
+                let name = segments.iter().find(|segment| segment.id == "video_name");
+                name.map(|segment| segment.text.to_string())
+            })
+        };
+        let open = |window: usize, file: &str, cx: &mut TestAppContext| {
+            videos[window].update(cx, |media, cx| {
+                let video = VideoMetadata {
+                    width: 1920,
+                    height: 1080,
+                    ..VideoMetadata::default()
+                };
+                let timecodes = Timecodes::cfr(24, 1, 48);
+                media.update_timeline(
+                    |timeline| {
+                        timeline.set_video(Some(file.into()), video, timecodes, Vec::new());
+                    },
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+        };
+        let activate = |window: usize, cx: &mut TestAppContext| {
+            cx.set_global(MediaSessionHandle(videos[window].clone()));
+            cx.run_until_parked();
+        };
+
+        activate(1, cx);
+        open(1, "second.mkv", cx);
+        assert_eq!(name(cx).as_deref(), Some("second.mkv"));
+        open(0, "first.mkv", cx);
+        assert_eq!(name(cx).as_deref(), Some("second.mkv"));
+        activate(0, cx);
+        assert_eq!(name(cx).as_deref(), Some("first.mkv"));
     }
 }

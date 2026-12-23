@@ -461,8 +461,7 @@ fn strip_button(
 }
 
 fn strip_line(shell: WindowId, cx: &App) -> Option<(usize, String)> {
-    let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    let session = ws.active_session_in(shell)?.read(cx).session();
+    let session = shown_session(shell, cx)?.read(cx).session();
     let line = session.document().line(session.selection().active?)?;
     let text = String::from_utf8_lossy(&line.text);
     Some((

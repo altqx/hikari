@@ -1416,8 +1416,8 @@ pub struct WorkspaceEntity {
 }
 
 /// Builds a document's `[Aegisub Project Garbage]` edits for a save to the given destination. The
-/// window is the active one if it shows the document. Runs while the workspace is being updated, so
-/// it can't read the workspace.
+/// window is the one that shows the document. Runs while the workspace is being updated, so it
+/// can't read the workspace.
 pub type ProjectGarbageSource =
     Rc<dyn Fn(DocumentId, &Path, Option<WindowId>, &App) -> Vec<ProjectGarbageEdit>>;
 
@@ -1478,7 +1478,9 @@ impl WorkspaceEntity {
         let source = self.project_garbage_source.as_ref().filter(|_| ass);
         source
             .map(|source| {
-                let shown_in = (self.active == Some(id)).then(|| self.active_window());
+                let shown_in = self
+                    .window_of(id)
+                    .filter(|&window| self.active_in(window) == Some(id));
                 source(id, destination, shown_in, cx)
             })
             .unwrap_or_default()

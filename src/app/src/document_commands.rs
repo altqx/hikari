@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
@@ -20,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::lifecycle::hss::{encode_for_save, tell_local_paths, tell_not_saved};
 use crate::lifecycle::{tab_title, tr, tr_args};
-use crate::video_wiring::{LiveVideoHandle, open_subtitle_file, shown_script};
+use crate::video_wiring::{live_video, open_subtitle_file, shown_script};
 
 const GENERATOR_URL: &[u8] = b"https://github.com/altqx/hikari";
 const MAX_DUPLICATE_COUNT: usize = 5_000;
@@ -339,8 +338,7 @@ fn close_tab(
     let closed = ws.update(cx, |w, cx| w.close(active, cx));
     let remaining = ws.read(cx).open_documents().len();
     let close_video = close_video.unwrap_or(remaining == 0);
-    if close_video && let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0))
-    {
+    if close_video && let Some(live) = live_video(cx) {
         live.close(Instant::now());
     }
     Ok(json!({
@@ -443,7 +441,7 @@ fn duplicate_lines(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
 }
 
 fn sync_live_video_draft(cx: &App) -> bool {
-    let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) else {
+    let Some(live) = live_video(cx) else {
         return false;
     };
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {

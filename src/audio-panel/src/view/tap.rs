@@ -15,7 +15,7 @@ use hikari_audio_core::{
 use hikari_document::{LineId, Selection};
 use hikari_i18n::FluentArgs;
 use hikari_settings::ids;
-use hikari_shell::{TapTimingOn, WorkspaceHandle, active_theme};
+use hikari_shell::{TapTimingOn, active_theme, shown_session};
 use hikari_theme::{Colour, ThemeRole, TypeRole, UiFont, UiFontStyled};
 
 use super::tap_calibration::TapCalibrationWindow;
@@ -765,10 +765,7 @@ impl AudioPanelView {
                 .map(|line| visible_text_utf8(&line.text))
                 .unwrap_or_default();
         }
-        let Some(entity) = cx
-            .try_global::<WorkspaceHandle>()
-            .and_then(|h| h.0.read(cx).active_session_entity())
-        else {
+        let Some(entity) = shown_session(self.shell, cx) else {
             return String::new();
         };
         entity
