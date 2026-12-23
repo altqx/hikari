@@ -15,8 +15,8 @@ use hikari_plugin_runtime::process::{ConfinedHostLauncher, HostLaunchConfig};
 use hikari_seams::MarkColour;
 use hikari_settings::WindowId;
 use hikari_shell::{
-    ActiveShellWindow, CommandAvailability, CommandRegistry, I18nHandle, MessageBoxSpec,
-    ToastHandle, ToastLevel,
+    ActiveShellWindow, CommandAvailability, CommandRegistry, I18nHandle, LogSeverity,
+    MessageBoxSpec, ToastHandle, ToastLevel, log_line,
 };
 use serde_json::{Value, json};
 
@@ -683,13 +683,17 @@ fn save_own_setting(plugin: &str, id: &str, value_json: &str, cx: &mut App) -> S
 pub(crate) fn serve(call: PluginCall, request: ServiceCall, cx: &mut App) {
     let plugin = call.plugin().to_owned();
     let reply = match request {
-        ServiceCall::Notify { level, text, .. } => {
-            let level = match level.as_str() {
-                "error" => ToastLevel::Error,
-                "warning" => ToastLevel::Warning,
-                _ => ToastLevel::Info,
+        ServiceCall::Notify { level, text, toast } => {
+            let (toast_level, severity) = match level.as_str() {
+                "error" => (ToastLevel::Error, LogSeverity::Error),
+                "warning" => (ToastLevel::Warning, LogSeverity::Warning),
+                _ => (ToastLevel::Info, LogSeverity::Info),
             };
-            notice(&plugin, level, &text, "", cx);
+            if toast {
+                notice(&plugin, toast_level, &text, "", cx);
+            } else {
+                log_line(cx, severity, plugin_name(&plugin, cx), text);
+            }
             ServiceReply::done()
         }
         ServiceCall::PanelRender {
@@ -773,6 +777,7 @@ pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut
             install_plugin_processes(Arc::new(ConfinedHostLauncher(sandbox)), cx);
         }
         load_installed_plugins(&rt, cx);
+        rt.sync_all_plugin_shortcuts_to_keymap(cx);
         watch_dev_plugins(cx);
         cx.observe_global::<ActiveShellWindow>(refresh_plugin_commands)
             .detach();
@@ -826,5 +831,56 @@ pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut
         plugins_changed(cx);
     } else {
         refresh_plugin_commands(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{AppContext as _, TestAppContext};
+    use hikari_plugin_protocol::manifest::{Command, Keybinding, Manifest};
+    use hikari_plugin_protocol::registry::InstalledPlugin;
+    use hikari_shell::{KeymapEntity, KeymapHandle};
+
+    use super::*;
+
+    #[gpui::test]
+    fn a_plugins_key_works_from_the_start(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let keymap = cx.new(|_| KeymapEntity::with_defaults());
+            cx.set_global(KeymapHandle(keymap.clone()));
+            let manifest = Manifest {
+                id: "p".to_owned(),
+                commands: vec![Command {
+                    id: "go".to_owned(),
+                    title: "Go".to_owned(),
+                    icon: String::new(),
+                    when: Vec::new(),
+                    description: String::new(),
+                    palette: true,
+                }],
+                keybindings: vec![Keybinding {
+                    command: "go".to_owned(),
+                    key: "Ctrl+Alt+K".to_owned(),
+                }],
+                ..Default::default()
+            };
+            let installed = InstalledPlugin {
+                enabled: true,
+                ..Default::default()
+            };
+            let snapshot = PluginRuntimeState::snapshot_from_installed(
+                "p",
+                &installed,
+                manifest,
+                "/data".into(),
+            );
+            let rt = PluginRuntimeGlobal::new(None);
+            rt.with_state_mut(|st, bridge| st.register_plugin(bridge, snapshot, "/p".into(), None));
+            cx.set_global(rt);
+
+            register_plugins_wiring(Arc::new(|_, _| ()), Arc::new(|_, _, _| ()), cx);
+            let key = keymap.read(cx).shortcut_for("plugin.p.go", None);
+            assert_eq!(key, Some("Alt-Ctrl-K"));
+        });
     }
 }

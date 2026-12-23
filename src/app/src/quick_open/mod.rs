@@ -295,10 +295,10 @@ impl QuickOpen {
                         Mode::Files | Mode::Commands => vec![QuickPickMatchField::Description],
                         _ => Vec::new(),
                     });
+                    model.set_filter(if follows_query { "" } else { query });
                     if let Some(items) = items {
                         model.set_items(items);
                     }
-                    model.set_filter(if follows_query { "" } else { query });
                 },
                 cx,
             );
@@ -641,6 +641,13 @@ mod tests {
         })
     }
 
+    fn current_label(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
+        root.read_with(cx, |root, cx| {
+            let pick = root.quick_open.read(cx).pick.read(cx);
+            pick.model().current_item().map(|item| item.label.clone())
+        })
+    }
+
     fn set_language(tag: &str, cx: &mut VisualTestContext) {
         cx.update(|_, cx| {
             let i18n = cx.global::<I18nHandle>().0.clone();
@@ -687,6 +694,9 @@ mod tests {
         assert_eq!(text(&root, cx), ">undo");
         show("", &root, cx);
         assert_eq!(text(&root, cx), "undo");
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input(">");
+        assert_eq!(current_label(&root, cx), first_label(&root, cx));
         cx.simulate_keystrokes("ctrl-a");
         cx.simulate_input("view ");
         cx.simulate_keystrokes("backspace");

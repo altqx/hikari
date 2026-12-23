@@ -2237,6 +2237,7 @@ impl NodeGraphView {
             self.open_menu_from_keys(window, cx);
         } else if !m.control
             && !m.alt
+            && self.effects.read(cx).controller().has_graph()
             && self.editable(cx)
             && let Some(ch) = ks.key_char.as_deref()
             && ch.chars().count() == 1
@@ -2675,7 +2676,10 @@ impl NodeGraphView {
             col = col.child(
                 div()
                     .flex()
+                    .max_w_full()
                     .flex_row()
+                    .flex_wrap()
+                    .justify_center()
                     .gap(px(8.0))
                     .child(
                         primary_button(
@@ -2868,8 +2872,6 @@ impl NodeGraphView {
 
         let mut stage = div()
             .id("node-canvas")
-            .role(accesskit::Role::Pane)
-            .aria_label(tr(cx, "node-effects-graph-8163805a"))
             .relative()
             .flex_1()
             .w_full()

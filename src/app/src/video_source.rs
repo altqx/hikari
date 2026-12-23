@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
 
 use gpui::{VideoColorMatrix, VideoColorRange, VideoFrameData, VideoPixelFormat, VideoPlane};
@@ -758,13 +758,24 @@ impl LiveState {
             .set_screen_view(self.screen.filter(|_| at_screen_size));
     }
 
-    fn finish_seek(&mut self, now: Instant) {
+    fn finish_seek(&mut self, now: Instant) -> bool {
         let waiting = self.seek_throttle.waiting();
         let last = self.seek_throttle.release(now);
-        if let Some(frame) = last.filter(|_| waiting) {
-            let _ = self.session.seek_frame(frame, now);
-            self.sync_cached_frames(false);
-        }
+        let Some(frame) = last.filter(|_| waiting) else {
+            return false;
+        };
+        let _ = self.session.seek_frame(frame, now);
+        self.sync_cached_frames(false);
+        true
+    }
+
+    fn playing_from(&self, now: Instant) -> Option<(i64, f64)> {
+        self.session.is_playing().then(|| {
+            (
+                self.session.clock().position_ms(now),
+                f64::from(self.volume),
+            )
+        })
     }
 
     fn shown_color(
@@ -922,6 +933,7 @@ pub struct LiveVideoFrameSource {
 struct VideoAudioOutput {
     control: Arc<dyn AudioOutputControl>,
     audio: Arc<Mutex<Option<Arc<DisplayAudio>>>>,
+    played: Weak<DisplayAudio>,
     play: Option<u64>,
     heard: bool,
     interrupted: bool,
@@ -936,6 +948,7 @@ impl VideoAudioOutput {
         let Some(audio) = self.audio.lock().ok().and_then(|slot| slot.clone()) else {
             return;
         };
+        self.played = Arc::downgrade(&audio);
         let rate = i64::from(audio.sample_rate());
         if rate <= 0 {
             return;
@@ -943,10 +956,27 @@ impl VideoAudioOutput {
         let start = ms.max(0).saturating_mul(rate) / 1000;
         let count = audio.sample_count() - start;
         self.heard = false;
-        self.interrupted = !audio.is_decoded(start, 1);
+        self.interrupted = false;
         if count > 0 {
             self.play = Some(self.control.play(start, count, volume, 1.0));
+        } else {
+            self.stop();
         }
+    }
+
+    fn stop(&mut self) {
+        if let Some(play) = self.play.take()
+            && self.control.current_play() == Some(play)
+        {
+            self.control.stop();
+        }
+    }
+
+    fn has_unplayed_audio(&self) -> bool {
+        self.audio.lock().is_ok_and(|slot| {
+            slot.as_ref()
+                .is_some_and(|audio| !std::ptr::eq(Arc::as_ptr(audio), self.played.as_ptr()))
+        })
     }
 }
 
@@ -983,6 +1013,7 @@ impl LiveVideoFrameSource {
         *self.audio_output.lock().unwrap_or_else(|e| e.into_inner()) = Some(VideoAudioOutput {
             control,
             audio,
+            played: Weak::new(),
             play: None,
             heard: false,
             interrupted: false,
@@ -996,14 +1027,21 @@ impl LiveVideoFrameSource {
         };
         match playing_from {
             Some((ms, volume)) => output.play_from_ms(ms, volume),
-            None => {
-                if let Some(play) = output.play.take()
-                    && output.control.current_play() == Some(play)
-                {
-                    output.control.stop();
-                }
-            }
+            None => output.stop(),
         }
+    }
+
+    fn move_audio_with(&self, playing_from: Option<(i64, f64)>) {
+        if playing_from.is_some() {
+            self.follow_with_audio(playing_from);
+        }
+    }
+
+    fn has_unplayed_audio(&self) -> bool {
+        let output = self.audio_output.lock().unwrap_or_else(|e| e.into_inner());
+        output
+            .as_ref()
+            .is_some_and(VideoAudioOutput::has_unplayed_audio)
     }
 
     /// The sound's position, and whether the sound was interrupted before it.
@@ -1405,10 +1443,15 @@ impl VideoFrameSource for LiveVideoFrameSource {
                 s.session.sync_audio_master_us(audio_us, now);
             }
         }
+        if playing && s.session.is_playing() && self.has_unplayed_audio() {
+            let video_ms = s.session.clock().position_ms(now);
+            self.follow_with_audio(Some((video_ms, f64::from(s.volume))));
+        }
         let had_ended = s.session.ended();
         let before_video_gen = s.video_generation;
         if let Some(target) = s.seek_throttle.tick(now) {
             let _ = s.session.seek_frame(target, now);
+            self.move_audio_with(s.playing_from(now));
         }
         if playing {
             if !s.session.is_playing() && !s.session.ended() {
@@ -1549,12 +1592,16 @@ impl VideoFrameSource for LiveVideoFrameSource {
         if let Some(target) = s.seek_throttle.move_to(frame, now) {
             let _ = s.session.seek_frame(target, now);
             s.sync_cached_frames(false);
+            self.move_audio_with(s.playing_from(now));
         }
     }
 
     fn on_seek_settled(&self) {
+        let now = Instant::now();
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        s.finish_seek(Instant::now());
+        if s.finish_seek(now) {
+            self.move_audio_with(s.playing_from(now));
+        }
     }
 
     fn on_play_pause_requested(&self) {
@@ -1569,9 +1616,7 @@ impl VideoFrameSource for LiveVideoFrameSource {
                 None
             } else {
                 let _ = s.session.play(now);
-                s.session
-                    .is_playing()
-                    .then(|| (s.session.clock().position_ms(now), f64::from(s.volume)))
+                s.playing_from(now)
             }
         };
         self.follow_with_audio(playing_from_ms);
@@ -2086,7 +2131,7 @@ mod tests {
     }
 
     #[test]
-    fn video_plays_on_while_the_sound_device_is_gone_and_the_sound_catches_up() {
+    fn the_sound_joins_a_playing_video_after_a_lost_device_a_jump_and_for_newly_opened_audio() {
         let source = LiveVideoFrameSource::new(
             Arc::new(UnusedDecoderFactory),
             Arc::new(FakeSubtitleFactory {
@@ -2094,8 +2139,10 @@ mod tests {
             }),
         );
         let sound = Arc::new(FakeSound::default());
-        let audio = Arc::new(DisplayAudio::new(1_000, 4_000, None));
-        source.attach_audio_output(Arc::clone(&sound) as _, Arc::new(Mutex::new(Some(audio))));
+        let shown = Arc::new(Mutex::new(Some(Arc::new(DisplayAudio::new(
+            1_000, 4_000, None,
+        )))));
+        source.attach_audio_output(Arc::clone(&sound) as _, Arc::clone(&shown));
         let t0 = Instant::now();
         source
             .open_decoder(Box::new(FakeDecoder::new(100, false)), "unplugged.mkv", t0)
@@ -2112,6 +2159,21 @@ mod tests {
         assert_eq!(poll(2_000, None), Some(50));
         assert_eq!(poll(2_090, Some(1_050)), Some(52));
         assert_eq!(*sound.plays.lock().unwrap(), [0, 2_110]);
+
+        *shown.lock().unwrap() = None;
+        poll(2_200, None);
+        *shown.lock().unwrap() = Some(Arc::new(DisplayAudio::new(1_000, 4_000, None)));
+        poll(2_290, None);
+        poll(2_310, None);
+        assert_eq!(*sound.plays.lock().unwrap(), [0, 2_110, 2_310]);
+
+        source.on_seek_requested(50);
+        source.on_seek_requested(75);
+        assert_eq!(poll(2_400, None), Some(75));
+        assert_eq!(
+            *sound.plays.lock().unwrap(),
+            [0, 2_110, 2_310, 2_000, 3_000]
+        );
     }
 
     #[test]

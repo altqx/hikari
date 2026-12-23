@@ -21,6 +21,7 @@ use super::parts::{form_row, muted_text, row, section};
 use crate::tr_cx;
 
 const INSTRUCTION_HEIGHT: f32 = 60.0;
+const SPIN_WIDTH: f32 = 120.0;
 const MOST_CONTEXT_LINES: i64 = 5;
 const ROLES: [Role; 3] = [Role::Chat, Role::Translator, Role::Reviewer];
 
@@ -412,7 +413,7 @@ impl AiSettingsPageView {
         form_row(
             "aiInlineContextLinesRow",
             tr_cx(cx, "options-lines-of-context"),
-            row(cx).child(div().child(spin)).child(
+            row(cx).child(div().w(px(SPIN_WIDTH)).child(spin)).child(
                 div()
                     .text_color(muted)
                     .child(tr_cx(cx, "options-before-and-after-each-line")),

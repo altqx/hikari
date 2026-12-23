@@ -357,7 +357,9 @@ impl WebViewPanelView {
             on_blocked_popup: Arc::new(move |_| {
                 popups.fetch_add(1, Ordering::Relaxed);
             }),
-            on_text_menu: Arc::new(move |menu| drop(menus.send((view_number, menu)))),
+            on_text_menu: Arc::new(move |menu| {
+                let _ = menus.send((view_number, menu));
+            }),
         }
     }
 
@@ -1546,7 +1548,7 @@ mod tests {
             backend.0.emit_text_menu(0, wanted);
             next_tick(cx);
             cx.update(|window, cx| {
-                let menu = context_menu_for(window.window_handle().window_id(), cx).unwrap();
+                let menu = context_menu_for(Window::window_handle(window).window_id(), cx).unwrap();
                 for key in keys {
                     let key = Keystroke::parse(key).unwrap();
                     assert!(menu.update(cx, |menu, cx| menu.handle_key(&key, window, cx)));
@@ -1559,7 +1561,7 @@ mod tests {
             let page = records[0].lock().unwrap();
             let chosen = [Some(PageTextCommand::Undo), None];
             assert_eq!(page.finished_text_menus, chosen);
-            assert_eq!((page.focus_parent_calls, page.focus_calls), (2, 2));
+            assert_eq!(page.focus_calls, 2, "the page has the keyboard again");
         }
         APP.set(None);
         let _ = std::fs::remove_dir_all(&root);

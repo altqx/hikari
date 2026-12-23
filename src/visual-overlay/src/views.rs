@@ -15,7 +15,7 @@ pub const fn family_short_ftl(family: Family) -> &'static str {
         Family::Position => "visual-tools-position",
         Family::Move => "visual-tools-move",
         Family::Scale => "visual-tools-scale",
-        Family::RotationZ => "visual-tools-rotation",
+        Family::RotationZ => "visual-tools-rotate",
         Family::RotationXY => "visual-tools-tilt-x-y",
         Family::RectangleClip => "visual-tools-rectangle-clip",
         Family::VectorClip => "visual-tools-vector-clip",

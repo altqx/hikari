@@ -10,9 +10,9 @@ use futures::channel::mpsc;
 use futures::future::{Either, select};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::{
-    AnyView, App, AppContext as _, AsyncApp, Bounds, Context, Entity, InteractiveElement as _,
+    AnyView, App, AppContext as _, AsyncApp, Bounds, Context, Div, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Task,
-    WeakEntity, Window, div, px,
+    WeakEntity, Window, canvas, div, px,
 };
 use hikari_ai::features::{AiFeatures, AiMcp, AiMcpServers, AiSettingsStore, McpServerRow};
 use hikari_ai::settings_controller::{
@@ -121,7 +121,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
             supports_project_tab: true,
             sections: vec![
                 SettingsSectionMeta {
-                    id: Cow::Borrowed("ai-general"),
+                    id: Cow::Borrowed("ai.aiFeatures"),
                     title_ftl: Cow::Borrowed("options-ai-features"),
                     literal_title: None,
                     keywords_ftl: None,
@@ -129,7 +129,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     setting_ids: vec![Cow::Borrowed(setting_ids::AI_OFF)],
                 },
                 SettingsSectionMeta {
-                    id: Cow::Borrowed("ai-providers"),
+                    id: Cow::Borrowed("ai.providers"),
                     title_ftl: Cow::Borrowed("options-providers"),
                     literal_title: None,
                     keywords_ftl: None,
@@ -137,7 +137,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     setting_ids: Vec::new(),
                 },
                 SettingsSectionMeta {
-                    id: Cow::Borrowed("ai-models"),
+                    id: Cow::Borrowed("ai.models"),
                     title_ftl: Cow::Borrowed("options-models"),
                     literal_title: None,
                     keywords_ftl: None,
@@ -148,7 +148,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     ],
                 },
                 SettingsSectionMeta {
-                    id: Cow::Borrowed("ai-web-search"),
+                    id: Cow::Borrowed("ai.webSearch"),
                     title_ftl: Cow::Borrowed("options-web-search"),
                     literal_title: None,
                     keywords_ftl: None,
@@ -159,7 +159,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     ],
                 },
                 SettingsSectionMeta {
-                    id: Cow::Borrowed("ai-agents"),
+                    id: Cow::Borrowed("ai.externalAgents"),
                     title_ftl: Cow::Borrowed("options-external-agents"),
                     literal_title: None,
                     keywords_ftl: None,
@@ -167,7 +167,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     setting_ids: vec![Cow::Borrowed(setting_ids::AI_AGENTS_CUSTOM)],
                 },
                 SettingsSectionMeta {
-                    id: Cow::Borrowed("ai-mcp"),
+                    id: Cow::Borrowed("ai.mcp"),
                     title_ftl: Cow::Borrowed("options-mcp"),
                     literal_title: None,
                     keywords_ftl: None,
@@ -181,7 +181,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     ],
                 },
                 SettingsSectionMeta {
-                    id: Cow::Borrowed("ai-agent"),
+                    id: Cow::Borrowed("ai.agent"),
                     title_ftl: Cow::Borrowed("options-agent"),
                     literal_title: None,
                     keywords_ftl: None,
@@ -195,7 +195,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     ],
                 },
                 SettingsSectionMeta {
-                    id: Cow::Borrowed("ai-skills"),
+                    id: Cow::Borrowed("ai.skills"),
                     title_ftl: Cow::Borrowed("options-skills"),
                     literal_title: None,
                     keywords_ftl: None,
@@ -203,7 +203,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     setting_ids: Vec::new(),
                 },
                 SettingsSectionMeta {
-                    id: Cow::Borrowed("ai-inline"),
+                    id: Cow::Borrowed("ai.inlineActions"),
                     title_ftl: Cow::Borrowed("options-inline-actions"),
                     literal_title: None,
                     keywords_ftl: None,
@@ -215,7 +215,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     ],
                 },
                 SettingsSectionMeta {
-                    id: Cow::Borrowed("ai-components"),
+                    id: Cow::Borrowed("ai.aiComponents"),
                     title_ftl: Cow::Borrowed("options-ai-components"),
                     literal_title: None,
                     keywords_ftl: None,
@@ -223,7 +223,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     setting_ids: vec![Cow::Borrowed(setting_ids::AI_AUTO_UPDATE)],
                 },
                 SettingsSectionMeta {
-                    id: Cow::Borrowed("ai-privacy"),
+                    id: Cow::Borrowed("ai.privacy"),
                     title_ftl: Cow::Borrowed("options-privacy"),
                     literal_title: None,
                     keywords_ftl: None,
@@ -231,20 +231,6 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     setting_ids: vec![
                         Cow::Borrowed(setting_ids::AI_PROMPT_CACHING),
                         Cow::Borrowed(setting_ids::AI_EXCLUDE),
-                    ],
-                },
-                SettingsSectionMeta {
-                    id: Cow::Borrowed("ai-project"),
-                    title_ftl: Cow::Borrowed("options-project"),
-                    literal_title: None,
-                    keywords_ftl: None,
-                    project: true,
-                    setting_ids: vec![
-                        Cow::Borrowed(setting_ids::AI_EXCLUDE),
-                        Cow::Borrowed(setting_ids::TRANSLATION_TRANSLATOR),
-                        Cow::Borrowed(setting_ids::TRANSLATION_REVIEWER),
-                        Cow::Borrowed(setting_ids::TRANSLATION_SOURCE_LANGUAGE),
-                        Cow::Borrowed(setting_ids::TRANSLATION_TARGET_LANGUAGE),
                     ],
                 },
             ],
@@ -626,9 +612,28 @@ impl Render for AiSettingsPageView {
         }
         let on = self.ai_on();
         let question = self.messages.read(cx).box_view().clone();
+        let start = tracked(&self.page_bounds, div()).absolute().size_full();
+        let (page_bounds, section_tops) = (Rc::clone(&self.page_bounds), state.section_tops);
+        section_tops.borrow_mut().clear();
+        let at = |id: &'static str, section: Div| {
+            let page = Rc::clone(&page_bounds);
+            let tops = Rc::clone(&section_tops);
+            section.relative().child(
+                canvas(
+                    move |at, _, _| {
+                        let below = at.top() - page.get().top();
+                        tops.borrow_mut().insert(id.into(), below);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+        };
         let page = page
+            .child(start)
             .child(div().absolute().child(question))
-            .child(self.ai_features_section(on, cx));
+            .child(at("ai.aiFeatures", self.ai_features_section(on, cx)));
         if !on {
             return page.child(
                 div()
@@ -657,21 +662,20 @@ impl Render for AiSettingsPageView {
         let inline = self.inline_section(window, cx);
         let privacy = self.privacy_section(window, cx);
         let page = page
-            .child(tracked(&self.page_bounds, div()).absolute().size_full())
             .children(self.role_picker_view())
-            .child(providers)
-            .child(models)
-            .child(web_search)
-            .child(agents)
-            .child(mcp)
-            .child(agent)
-            .child(self.skills_section(window, cx))
-            .child(inline);
+            .child(at("ai.providers", providers))
+            .child(at("ai.models", models))
+            .child(at("ai.webSearch", web_search))
+            .child(at("ai.externalAgents", agents))
+            .child(at("ai.mcp", mcp))
+            .child(at("ai.agent", agent))
+            .child(at("ai.skills", self.skills_section(window, cx)))
+            .child(at("ai.inlineActions", inline));
         let page = if self.components.read(cx).present(cx) {
-            page.child(self.components_section(cx))
+            page.child(at("ai.aiComponents", self.components_section(cx)))
         } else {
             page
         };
-        page.child(privacy)
+        page.child(at("ai.privacy", privacy))
     }
 }

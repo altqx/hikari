@@ -7,6 +7,9 @@ use std::path::PathBuf;
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// What one plugin may hold.
+pub const MAX_PLUGIN_MEMORY_BYTES: usize = 2 * 1024 * 1024 * 1024;
+
 /// Events that go straight to the plugin they are about, not through the Hikari API.
 pub const PLUGIN_EVENTS: [&str; 7] = [
     "panel.event",
@@ -83,6 +86,9 @@ pub struct HostReply {
     pub result: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The call broke the plugin's code off halfway, so it can't be called again before a new start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub broken_off: bool,
 }
 
 impl HostReply {
@@ -91,6 +97,7 @@ impl HostReply {
             ok: true,
             result: Some(result),
             error: None,
+            broken_off: false,
         }
     }
 
@@ -99,6 +106,14 @@ impl HostReply {
             ok: false,
             result: None,
             error: Some(error.into()),
+            broken_off: false,
+        }
+    }
+
+    pub fn broken_off(error: impl Into<String>) -> Self {
+        Self {
+            broken_off: true,
+            ..Self::err(error)
         }
     }
 }

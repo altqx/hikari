@@ -9,7 +9,7 @@ use gpui::{
 };
 use hikari_panel_video::{SnapshotPicture, SnapshotPixels, VideoSnapshot};
 use hikari_shell::controls::{ControlColours, FooterRole, focus_outline, tab_focused};
-use hikari_shell::{DialogContent, DialogWindowSpec, Modality, active_theme};
+use hikari_shell::{DialogContent, DialogWindowSpec, Modality, active_theme, dialog_text_size};
 use hikari_theme::UiFont;
 use hikari_tools::resample::{ResolutionChoice, resolution_preview_script, same_shape};
 use hikari_tools::script_resolution::Resolution;
@@ -370,11 +370,12 @@ impl ResolutionQuestion {
             .bg(p.field)
             .border_1()
             .border_color(p.line)
-            .child(div().text_size(px(11.0)).text_color(p.muted).child(numbers(
-                cx,
-                "conversion-as-made-on-a-video",
-                &[made],
-            )))
+            .child(
+                div()
+                    .text_size(dialog_text_size(11.0, cx))
+                    .text_color(p.muted)
+                    .child(numbers(cx, "conversion-as-made-on-a-video", &[made])),
+            )
             .child(
                 div().w(px(width as f32)).h(px(height as f32)).children(
                     self.picture(ResolutionChoice::AsMade)
@@ -436,7 +437,7 @@ impl ResolutionQuestion {
                         .rounded(px(3.0))
                         .border_1()
                         .border_color(p.accent)
-                        .text_size(px(11.0))
+                        .text_size(dialog_text_size(11.0, cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.accent)
                         .child(tr(cx, "conversion-recommended")),
@@ -501,7 +502,7 @@ impl ResolutionQuestion {
             .child(title)
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(dialog_text_size(12.0, cx))
                     .text_color(if chosen { p.text } else { p.muted })
                     .child(tr(cx, card.text_ftl)),
             )

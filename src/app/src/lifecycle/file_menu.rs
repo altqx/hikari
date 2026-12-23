@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, BorrowAppContext as _, Context, FocusHandle, FontWeight,
-    Global, IntoElement, ParentElement, Render, ScrollHandle, SharedString, Styled, WeakEntity,
-    Window, div, prelude::*, px,
+    Global, IntoElement, ParentElement, Pixels, Render, ScrollHandle, SharedString, Styled,
+    WeakEntity, Window, div, prelude::*, px,
 };
 use hikari_document::DocumentId;
 use hikari_settings::{WindowId, ids};
@@ -13,16 +13,16 @@ use hikari_shell::controls::{FooterRole, ScrollBar, Segment, SegmentedButtons};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality,
     Need, SettingsHandle, TabId, ViewTabId, WorkspaceHandle, apply_unapplied_work, command_window,
-    commit_pending_edits, discard_unapplied_work, has_unapplied_work, next_shell_window,
-    set_save_document, shell_window_of,
+    commit_pending_edits, dialog_text_size, discard_unapplied_work, has_unapplied_work,
+    next_shell_window, set_save_document, shell_window_of,
 };
 use hikari_tools_ui::{translation_mode_on, turn_off_translation_mode_of};
 use serde_json::{Value, json};
 
 use super::ai_files::ask_about_ai_files;
 use super::dialog_window::{
-    BODY_TEXT_PX, body_text, danger_button, default_button, field_box, footer, open_hosted,
-    palette, plain_button, scroll_list, tr, tr_args, tr_count,
+    body_text, danger_button, default_button, field_box, footer, open_hosted, palette,
+    plain_button, scroll_list, tr, tr_args, tr_count,
 };
 use super::message_box::{Severity, message_body};
 use super::saving::{
@@ -38,6 +38,7 @@ use crate::tab_media::carry_tab_media;
 
 const QUESTION: &str = "closeQuestion";
 const REVIEW: &str = "unsavedChanges";
+const REVIEW_GAP: Pixels = px(12.0);
 const ROW_HEIGHT: f32 = 48.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -683,6 +684,29 @@ struct CloseReview {
     kind: CloseKind,
     choices: Vec<Choice>,
     problem: SharedString,
+    /// Height the window has for `problem`; `None` until a window that opened with one is laid out.
+    problem_room: Option<Pixels>,
+}
+
+/// Makes the window taller for a problem that came up while it was open.
+fn make_room_for_problem(
+    review: &WeakEntity<CloseReview>,
+    needed: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if super::dialog_window::handle(REVIEW, cx) != Some(window.window_handle()) {
+        return;
+    }
+    let had = review.update(cx, |review, _| review.problem_room.replace(needed));
+    if let Ok(Some(had)) = had
+        && had < needed
+    {
+        window.defer(cx, move |window, _| {
+            let size = window.bounds().size;
+            window.resize(gpui::size(size.width, size.height + needed - had));
+        });
+    }
 }
 
 fn proceed(review: &WeakEntity<CloseReview>, cx: &mut App) {
@@ -708,7 +732,7 @@ impl CloseReview {
             .flex()
             .items_center()
             .rounded(px(4.0))
-            .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
+            .text_size(dialog_text_size(12.0, cx))
             .cursor_pointer()
             .hover(move |s| s.bg(p.hover))
             .child(tr(cx, "documents-choose-file"))
@@ -744,7 +768,7 @@ impl CloseReview {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis_middle()
-            .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
+            .text_size(dialog_text_size(12.0, cx))
             .text_color(p.muted)
             .when(pending, |s| s.italic())
             .child(folder);
@@ -824,7 +848,7 @@ impl Render for CloseReview {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(12.0))
+                .gap(REVIEW_GAP)
                 .flex_1()
                 .min_h_0()
                 .w(px(560.0))
@@ -832,7 +856,7 @@ impl Render for CloseReview {
                 .child(
                     div()
                         .mt(px(6.0))
-                        .text_size(px(14.0))
+                        .text_size(dialog_text_size(14.0, cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(question),
                 )
@@ -856,7 +880,7 @@ impl Render for CloseReview {
                 ))
                 .child(
                     div()
-                        .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
+                        .text_size(dialog_text_size(12.0, cx))
                         .text_color(p.muted)
                         .child(tr_args(
                             cx,
@@ -868,9 +892,16 @@ impl Render for CloseReview {
                         )),
                 )
                 .when(!self.problem.is_empty(), |body| {
+                    let review = cx.entity().downgrade();
                     body.child(
                         div()
                             .text_color(p.raw_danger.to_hsla())
+                            .on_children_prepainted(move |children, window, cx| {
+                                if let Some(text) = children.first() {
+                                    let needed = text.size.height + REVIEW_GAP;
+                                    make_room_for_problem(&review, needed, window, cx);
+                                }
+                            })
                             .child(self.problem.clone()),
                     )
                 }),
@@ -973,6 +1004,7 @@ fn open_review(kind: CloseKind, choices: Vec<Choice>, problem: SharedString, cx:
             scroll: ScrollHandle::new(),
             kind,
             choices,
+            problem_room: problem.is_empty().then(Pixels::default),
             problem,
         });
         let default = view.read(cx).default.clone();

@@ -68,6 +68,15 @@ impl TabMedia {
         self.file_aspect = None;
     }
 
+    pub(crate) fn take_video_of(&mut self, other: Self) {
+        self.mark_dropped(MediaFile::Video, other.dropped.contains(&MediaFile::Video));
+        self.video = other.video;
+        self.position_ms = other.position_ms;
+        self.keyframes = other.keyframes;
+        self.file_frame = other.file_frame;
+        self.file_aspect = other.file_aspect;
+    }
+
     /// Records the audio that is loaded, which may be the video's own.
     pub(crate) fn set_audio(&mut self, audio: String) {
         let from_video = !audio.is_empty() && audio == audio_of_video(&self.video);

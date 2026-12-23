@@ -1,15 +1,12 @@
 use crate::callbacks::{AnswerCalls, ServiceCallbacks};
 use crate::i18n::PluginCatalog;
 use crate::wit::hikari::plugin::types::Tier;
-use crate::{
-    DEFAULT_MEMORY_CAP_BYTES, HostError, PluginInstance, PluginPermissions, SharedEngine,
-    read_proc_memory_kb,
-};
+use crate::{HostError, PluginInstance, PluginPermissions, SharedEngine, read_proc_memory_kb};
 use hikari_helper_framing::{Decoder, Header, Outcome, encode, kind};
 use hikari_plugin_protocol::manifest::TrustTier;
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{
-    HostReply, HostRequest, ServiceCall, ServiceReply, encode_reply_frame,
+    HostReply, HostRequest, MAX_PLUGIN_MEMORY_BYTES, ServiceCall, ServiceReply, encode_reply_frame,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -122,8 +119,11 @@ fn parse_settings_map(raw: &str) -> HashMap<String, String> {
 
 fn host_error_reply(err: HostError) -> (Outcome, HostReply) {
     match err {
-        HostError::Stopped => (Outcome::Cancelled, HostReply::err("stopped")),
-        other => (Outcome::Failed, HostReply::err(other.to_string())),
+        HostError::Stopped => (Outcome::Cancelled, HostReply::broken_off("stopped")),
+        HostError::MemoryLimitExceeded(_) | HostError::Trapped(_) => {
+            (Outcome::Failed, HostReply::broken_off(err.to_string()))
+        }
+        _ => (Outcome::Failed, HostReply::err(err.to_string())),
     }
 }
 
@@ -206,7 +206,7 @@ pub fn run_server(
                 background,
             }) => {
                 let cap = if memory_cap_bytes == 0 {
-                    DEFAULT_MEMORY_CAP_BYTES
+                    MAX_PLUGIN_MEMORY_BYTES
                 } else {
                     memory_cap_bytes
                 };

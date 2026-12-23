@@ -24,7 +24,7 @@ use hikari_plugin_runtime::marketplace::OfficialAuthor;
 use hikari_plugin_runtime::popups::PopupController;
 use hikari_plugin_runtime::process::HostLaunchConfig;
 use hikari_plugin_runtime::registry_bridge::{PluginRegistryBridge, plugin_nodes_run};
-use hikari_seams::{EditorCompletionProvider, NodePluginProvider, SandboxLauncher};
+use hikari_seams::{NodePluginProvider, SandboxLauncher};
 use hikari_settings::WindowId;
 use hikari_shell::KeymapHandle;
 use hikari_theme::{IconBridge, plugin_icon_role};
@@ -389,6 +389,12 @@ impl PluginRuntimeState {
                     default_key,
                 });
         }
+    }
+
+    /// Takes over the panels of an installed plugin, on or off, so that each keeps its place in the layout.
+    fn register_panels(&mut self, plugin: &ManagedPluginSnapshot) {
+        let (plugin_id, manifest) = (plugin.id.as_str(), &plugin.manifest);
+        self.forget_panels(plugin_id);
         for panel in &manifest.panels {
             let dock_id = format!("plugin:{plugin_id}/{}", panel.id);
             let icon_role = resolved_panel_icon_role(plugin_id, panel, manifest);
@@ -407,7 +413,8 @@ impl PluginRuntimeState {
                         values: Map::new(),
                     },
                 );
-            } else if let Some(mut spec) = panel.web_view_spec(manifest, package_root.to_path_buf())
+            } else if let Some(mut spec) =
+                panel.web_view_spec(manifest, plugin.package_root.clone())
             {
                 spec.icon = Some(icon_role);
                 self.webview_panels.insert(dock_id, spec);
@@ -431,6 +438,7 @@ impl PluginRuntimeState {
             Some(launch) => self.launches.insert(plugin_id.clone(), launch),
             None => self.launches.remove(&plugin_id),
         };
+        self.register_panels(&snapshot);
         self.plugins.insert(plugin_id.clone(), snapshot);
         self.follow_switch(bridge, &plugin_id);
     }
@@ -448,11 +456,11 @@ impl PluginRuntimeState {
         self.follow_switch(bridge, plugin_id);
     }
 
-    /// Collects bounded, symlink-free SVG bytes for every enabled plugin's `contributes.icons`
+    /// Collects bounded, symlink-free SVG bytes for every installed plugin's `contributes.icons`
     /// and SVG `manifest.icon` ready for `hikari_theme::IconBridge::set_own_icons` (#1666).
     pub fn collect_plugin_own_icons(&self) -> HashMap<String, Vec<u8>> {
         let mut out = HashMap::new();
-        for plugin in self.plugins.values().filter(|p| p.enabled || self.runs(p)) {
+        for plugin in self.plugins.values() {
             for icon in &plugin.manifest.icons {
                 if let Some(bytes) = read_bounded_svg(&plugin.package_root, &icon.path) {
                     let role = plugin_icon_role(&plugin.id, &format!("own:{}", icon.id));
@@ -478,6 +486,9 @@ impl PluginRuntimeState {
         let prefix = format!("plugin.{plugin_id}.");
         self.shortcuts.unregister_plugin_commands(&prefix);
         self.forget_running(plugin_id);
+    }
+
+    fn forget_panels(&mut self, plugin_id: &str) {
         self.widget_panels.retain(|_, p| p.plugin_id != plugin_id);
         self.webview_panels.retain(|_, p| p.plugin_id != plugin_id);
     }
@@ -508,6 +519,7 @@ impl PluginRuntimeState {
             return false;
         }
         self.unregister_plugin_contributions(bridge, plugin_id);
+        self.forget_panels(plugin_id);
         self.launches.remove(plugin_id);
         let shown = self.plugins.remove(plugin_id);
         self.being_replaced.insert(plugin_id.to_owned(), shown);
@@ -635,8 +647,8 @@ impl PluginRuntimeState {
 
 /// Process-wide GPUI global hosting the plugin state, `PluginRegistryBridge` and `ScriptShortcutRegistry`.
 ///
-/// L4 `hikari-app` extracts `registry_bridge()` to wire `NodePluginProvider` and
-/// `EditorCompletionProvider` with zero L3↔L3 coupling.
+/// L4 `hikari-app` extracts `registry_bridge()` to wire `NodePluginProvider`
+/// with zero L3↔L3 coupling.
 #[derive(Clone)]
 pub struct PluginRuntimeGlobal {
     sandbox: Option<Arc<dyn SandboxLauncher>>,
@@ -670,18 +682,14 @@ impl PluginRuntimeGlobal {
         self.sandbox.clone()
     }
 
-    /// Returns the shared L0 bridge implementing `NodePluginProvider` and
-    /// `EditorCompletionProvider` for L4 `hikari-app` service injection.
+    /// Returns the shared L0 bridge implementing `NodePluginProvider`
+    /// for L4 `hikari-app` service injection.
     pub fn registry_bridge(&self) -> Arc<PluginRegistryBridge> {
         Arc::clone(&self.bridge)
     }
 
     pub fn node_plugin_provider(&self) -> Arc<dyn NodePluginProvider> {
         Arc::clone(&self.bridge) as Arc<dyn NodePluginProvider>
-    }
-
-    pub fn editor_completion_provider(&self) -> Arc<dyn EditorCompletionProvider> {
-        Arc::clone(&self.bridge) as Arc<dyn EditorCompletionProvider>
     }
 
     /// Marks the first desktop frame as painted (Q1151), allowing lazy plugin activation.
@@ -745,6 +753,13 @@ impl PluginRuntimeGlobal {
                 .filter(|e| e.kind == CustomShortcutKind::Plugin)
                 .collect()
         })
+    }
+
+    pub(crate) fn sync_all_plugin_shortcuts_to_keymap(&self, cx: &mut App) {
+        let plugins: Vec<String> = self.with_state(|st| st.plugins.keys().cloned().collect());
+        for plugin in plugins {
+            self.sync_plugin_shortcuts_to_keymap(&plugin, cx);
+        }
     }
 
     /// Mirrors `plugin_id`'s enabled/disabled commands into the L2 [`KeymapHandle`] global (#2166).
@@ -852,7 +867,7 @@ mod tests {
     }
 
     #[test]
-    fn a_plugin_the_project_turns_off_keeps_its_nodes_in_the_graphs() {
+    fn a_plugin_the_project_turns_off_keeps_its_nodes_and_the_place_of_its_panels() {
         let root = std::env::temp_dir().join(format!("hikari-kept-nodes-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("glow.lua"), "out = size").unwrap();
@@ -867,6 +882,14 @@ mod tests {
                 inputs: Vec::new(),
                 outputs: Vec::new(),
             }],
+            panels: vec![Panel {
+                id: "marks".into(),
+                title: "Marks".into(),
+                icon: String::new(),
+                area: PanelArea::Right,
+                qml: String::new(),
+                entry: String::new(),
+            }],
             ..Default::default()
         };
         let installed = InstalledPlugin::default();
@@ -878,6 +901,10 @@ mod tests {
             let off = BTreeMap::from([(FIRST, project(true, &[], &[PLUGIN]))]);
             assert_eq!(st.set_windows(bridge, off), Some(vec![PLUGIN.to_owned()]));
             assert_eq!(bridge.list_nodes().nodes.len(), 1);
+            assert!(
+                st.widget_panels
+                    .contains_key(&format!("plugin:{PLUGIN}/marks"))
+            );
             st.set_plugin_enabled(bridge, PLUGIN, false);
             assert!(bridge.list_nodes().nodes.is_empty());
         });

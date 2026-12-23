@@ -197,7 +197,14 @@ pub fn document_from_import(imported: &Value) -> Result<SubtitleDocument, String
         op_document_apply(&mut Api::new(), &mut host, &Caller::default(), &params)
             .map_err(|error| error.message)?;
     }
-    Ok(document.0.document().clone())
+    let mut opened = document.0.document().clone();
+    opened.restore_lines(|line| {
+        let mut line = line.clone();
+        line.make_mut().change_version = 0;
+        line.refresh_meta();
+        Some(line)
+    });
+    Ok(opened)
 }
 
 /// A copy of an open document, for a plugin that writes it to a file.
@@ -273,6 +280,7 @@ mod tests {
         }
         assert!(!ass.contains("Style: Default,"), "{ass}");
         assert_eq!(document.lines().count(), 2);
+        assert!(document.lines().all(|line| line.change_version == 0));
 
         let empty = document_from_import(&json!({})).unwrap();
         assert_eq!(empty.lines().count(), 0);

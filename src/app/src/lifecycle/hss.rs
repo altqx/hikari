@@ -20,6 +20,7 @@ use hikari_subtitle::{LineId, SavePlace, SubtitleFormat};
 use hikari_workspace::nearest_project_root;
 
 use super::dialog_window::{tr, tr_args, tr_count};
+use crate::document_commands::window_of;
 
 const LISTED_IN_LOG: usize = 20;
 const LISTED_IN_NOTICE: usize = 3;
@@ -243,9 +244,7 @@ fn notify(
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let mut notice = LogNoticeRequest::new(severity, title, text).details(details);
-    notice.window = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|ws| ws.0.read(cx).window_of(id));
+    notice.window = window_of(id, cx);
     post_notice(cx, notice);
 }
 

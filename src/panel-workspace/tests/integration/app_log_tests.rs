@@ -107,7 +107,12 @@ fn every_notice_and_toast_is_in_the_one_app_log_once_and_only_notices_pop_toasts
                 vec![
                     (ToastLevel::Warning, "Fonts".into(), "first".into(), None),
                     (ToastLevel::Error, "Open".into(), "second".into(), Some(3)),
-                    (ToastLevel::Info, "Save".into(), "third s3cret".into(), None),
+                    (
+                        ToastLevel::Info,
+                        "Save".into(),
+                        "third s3cret".into(),
+                        Some(4)
+                    ),
                 ]
             );
 

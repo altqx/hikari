@@ -6,7 +6,7 @@ use std::io::Read;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const LONGEST_CLIP_MS: i64 = 30 * 60 * 1000;
@@ -266,13 +266,13 @@ fn arguments(job: &AlignJob) -> (Vec<&str>, &'static str) {
 
 /// Runs `job` with `program`, the found WhisperX or MFA, in its own folder under `work_root`.
 ///
-/// It returns when the program ends. Setting `cancel` ends the program and its children.
+/// It returns when the program ends. Once `wanted` answers false, the program and its children end.
 pub fn run_aligner(
     work_root: &Path,
     program: Option<&Path>,
     job: &AlignJob,
     audio: Option<&dyn AudioSource>,
-    cancel: &AtomicBool,
+    wanted: &dyn Fn() -> bool,
 ) -> AlignOutcome {
     let name = job.program.binary_name();
     let Some(program) = program else {
@@ -338,7 +338,7 @@ pub fn run_aligner(
     command.args(args).current_dir(&work_dir);
     let mut output = Vec::new();
     let limits = ToolLimits {
-        cancel: Some(cancel),
+        wanted: Some(wanted),
         ..ToolLimits::default()
     };
     let end = run_tool(command, Vec::new(), limits, |_, bytes| {
@@ -436,7 +436,7 @@ esac
         std::fs::write(&program, FAKE_ALIGNER).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        let run_at = |(start_ms, end_ms), seconds, kind, language: &str, cancelled| {
+        let run_at = |(start_ms, end_ms), seconds, kind, language: &str, cancelled: bool| {
             let job = AlignJob {
                 program: kind,
                 start_ms,
@@ -446,13 +446,12 @@ esac
                 dictionary: "words".to_owned(),
                 acoustic_model: "model".to_owned(),
             };
-            let cancel = AtomicBool::new(cancelled);
             let outcome = run_aligner(
                 &work,
                 Some(&program),
                 &job,
                 Some(&Silence(seconds)),
-                &cancel,
+                &|| !cancelled,
             );
             assert_eq!(std::fs::read_dir(&work).unwrap().count(), 0);
             outcome

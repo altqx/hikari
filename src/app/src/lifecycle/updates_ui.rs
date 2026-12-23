@@ -16,10 +16,10 @@ use gpui::{
     ScrollHandle, SharedString, Stateful, Styled, Subscription, Window, div, prelude::*, px,
 };
 use hikari_settings::{SettingDefinition, SettingValue, Settings, SettingsStorage, WindowId};
-use hikari_shell::controls::{ScrollBar, focus_as_tab, scroll_area};
+use hikari_shell::controls::{ControlColours, ScrollBar, busy_ring, focus_as_tab, scroll_area};
 use hikari_shell::{
     CommandError, CommandRegistry, LocaleDirectionExt as _, SettingsChanged, SettingsHandle,
-    ToastHandle, ToastLevel, program_direction,
+    ToastHandle, ToastLevel, dialog_text_size, program_direction,
 };
 use hikari_updates::{
     BoxedStorage, CheckEvent, DownloadOutcome, ExitAction, InstallerState, OfferInfo, OfferKind,
@@ -31,8 +31,8 @@ use hikari_updates::{ShellRun, WindowsHost};
 use serde_json::{Value, json};
 
 use super::dialog_window::{
-    BODY_TEXT_PX, DialogChrome, DialogSpec, default_button, dialog_chrome, field_box, icon,
-    icon_text_button, open_dialog, palette, plain_button, retitle_with_language, row, tr, tr_args,
+    DialogChrome, DialogSpec, default_button, dialog_chrome, field_box, icon, icon_text_button,
+    open_dialog, palette, plain_button, retitle_with_language, row, tr, tr_args,
 };
 use super::release_notes::{OpenLink, release_notes};
 use crate::update_transport::{HttpsUpdateTransport, ProgressSink, origin_of};
@@ -941,7 +941,7 @@ impl Render for UpdateAvailableDialog {
                 .min_w_0()
                 .child(
                     div()
-                        .text_size(px(BODY_TEXT_PX * 18.0 / 13.0))
+                        .text_size(dialog_text_size(18.0, cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate()
                         .text_align_by(&release.name)
@@ -1292,7 +1292,6 @@ const INSTALLING: &str = "updateInstallingWindow";
 struct UpdateInstallingWindow {
     focus: FocusHandle,
     version: String,
-    turn: f32,
 }
 
 impl UpdateInstallingWindow {
@@ -1311,51 +1310,9 @@ impl UpdateInstallingWindow {
             window.on_window_should_close(cx, |_, _| false);
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
-            cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(16))
-                        .await;
-                    if this
-                        .update(cx, |this: &mut Self, cx| {
-                            this.turn = (this.turn + 0.03) % 1.0;
-                            cx.notify();
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })
-            .detach();
-            Self {
-                focus,
-                version,
-                turn: 0.0,
-            }
+            Self { focus, version }
         });
     }
-}
-
-fn busy_indicator(turn: f32, cx: &App) -> impl IntoElement {
-    let p = palette(cx);
-    let lit = (turn * 8.0) as usize;
-    let mut ring = div().relative().size(px(40.0)).flex_shrink_0();
-    for i in 0..8 {
-        let angle = i as f32 / 8.0 * std::f32::consts::TAU;
-        let (x, y) = (16.0 + 14.0 * angle.cos(), 16.0 + 14.0 * angle.sin());
-        let age = (i + 8 - lit) % 8;
-        ring = ring.child(
-            div()
-                .absolute()
-                .left(px(x))
-                .top(px(y))
-                .size(px(8.0))
-                .rounded_full()
-                .bg(p.text.opacity(1.0 - age as f32 / 8.0)),
-        );
-    }
-    ring
 }
 
 impl Render for UpdateInstallingWindow {
@@ -1373,7 +1330,11 @@ impl Render for UpdateInstallingWindow {
         let body = row(cx)
             .gap(px(16.0))
             .w(px(392.0))
-            .child(busy_indicator(self.turn, cx))
+            .child(busy_ring(
+                "update-installing",
+                40.0,
+                &ControlColours::active(cx),
+            ))
             .child(
                 div()
                     .flex()
@@ -1383,7 +1344,7 @@ impl Render for UpdateInstallingWindow {
                     .min_w_0()
                     .child(
                         div()
-                            .text_size(px(BODY_TEXT_PX * 14.0 / 13.0))
+                            .text_size(dialog_text_size(14.0, cx))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(text),
                     )
@@ -1686,7 +1647,7 @@ fn scroll_by_key(scroll: &ScrollHandle, key: &str) -> bool {
 
 fn notes_list(snapshot: &WhatsNewSnapshot, scroll: &ScrollHandle, cx: &App) -> Stateful<Div> {
     let p = palette(cx);
-    let small = px(BODY_TEXT_PX * 11.0 / 13.0);
+    let small = dialog_text_size(11.0, cx);
     let mut list = div()
         .id("whatsNewDialogNotes")
         .size_full()
