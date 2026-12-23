@@ -158,10 +158,12 @@ pub fn register_ai_commands(
         CMD_INLINE_ACTION,
         HotkeyWindow::Global,
     ));
-    registry.register_handler(CMD_INLINE_ACTION, |args, _, cx| run_row(args, cx));
-    registry.register_handler(CMD_REPEAT_AI_ACTION, |_, _, cx| {
+    registry.register_handler(CMD_INLINE_ACTION, |args, window, cx| {
+        run_row(args, window.as_deref(), cx)
+    });
+    registry.register_handler(CMD_REPEAT_AI_ACTION, |_, window, cx| {
         if let Some(layer) = InlineAiLayer::global(cx) {
-            layer.update(cx, |l, cx| l.repeat(false, None, cx));
+            layer.update(cx, |l, cx| l.repeat(window.as_deref(), false, None, cx));
         }
         Ok(Value::Null)
     });

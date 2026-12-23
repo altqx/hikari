@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use hikari_ass::{ass_line_text, ass_time_text, legacy, load_ass};
 use hikari_subtitle::{
-    Chunked, Document, DocumentParts, DocumentTime, GroupMarker, Line, LineFields, LineVisibility,
-    Record, Section, SectionKind, Sections, SharedLine, SubtitleFormat, TextEncoding, same_line,
+    Chunked, Document, DocumentParts, DocumentTime, Line, LineFields, LineVisibility, Record,
+    Section, SectionKind, Sections, SharedLine, SubtitleFormat, TextEncoding, same_line,
 };
 
 /// Legacy Matroska subtitle codec class ("ass" → `Ass`, "ssa" → `Ssa`, anything else → `Text`).
@@ -882,17 +882,12 @@ MarginL, MarginR, MarginV, Encoding\r\n",
             document.restore_line(patched);
         }
     } else {
-        for id in loaded_ids {
-            document.remove_line(id);
-        }
-        for d in &dialogues {
-            let mut copy = d.line.clone();
-            copy.group = d.line.group;
-            if copy.group == GroupMarker::None {
-                copy.outer_groups = d.line.outer_groups.clone();
-            }
-            document.append_line(&SharedLine::new(copy));
-        }
+        document.remove_lines_if(|_| true);
+        let lines: Vec<_> = dialogues
+            .iter()
+            .map(|d| SharedLine::new(d.line.clone()))
+            .collect();
+        document.append_lines(&lines);
     }
     document
 }

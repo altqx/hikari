@@ -231,6 +231,11 @@ impl<L: LinePayload> History<L> {
         &mut self.steps[self.cursor].document
     }
 
+    /// Every step's Document, changed in place with no new step.
+    pub fn documents_mut(&mut self) -> impl Iterator<Item = &mut Document<L>> {
+        self.steps.iter_mut().map(|step| &mut step.document)
+    }
+
     pub fn step(&self, index: usize) -> Option<&Step<L>> {
         self.steps.get(index)
     }

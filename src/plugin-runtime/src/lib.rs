@@ -2,6 +2,7 @@
 
 pub mod api_hosts;
 pub mod archive;
+mod backlog;
 pub mod confinement;
 pub mod installer;
 pub mod marketplace;
@@ -17,12 +18,16 @@ pub(crate) fn protocol_public_key(
     }
 }
 pub mod net;
+pub mod output;
 pub mod package;
 pub mod package_file;
+pub mod permission_text;
 pub mod popups;
+pub mod process;
 pub mod program_downloads;
 pub mod programs;
 pub mod qml_imports;
+pub mod registry_bridge;
 pub mod secrets;
-pub mod supervisor;
+pub mod suggestions;
 mod zip;

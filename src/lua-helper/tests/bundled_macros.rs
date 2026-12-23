@@ -253,7 +253,7 @@ fn fsp_cancel_leaves_the_document() {
 }
 
 #[test]
-fn bezier_sixty_char_parity_and_single_curve_build() {
+fn bezier_sixty_chars_build_one_curve() {
     let document = "\
 [Script Info]
 ScriptType: v4.00+

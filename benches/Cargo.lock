@@ -935,6 +935,7 @@ name = "hikari-settings"
 version = "0.1.0"
 dependencies = [
  "hikari-hotkeys",
+ "hikari-package-info",
  "serde_json",
  "sha2",
  "toml",

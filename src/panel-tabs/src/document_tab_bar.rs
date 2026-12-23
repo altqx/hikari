@@ -471,7 +471,7 @@ impl DocumentTabBar {
                 .children(icon("review-keep", 12.0, icon_ink, icon_accent, window, cx))
                 .child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(hikari_shell::type_role_size(11.0, cx))
                         .text_color(colour_to_rgba(badge_ink))
                         .child(review.waiting.to_string()),
                 )

@@ -1,14 +1,12 @@
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hikari_settings::{SettingValue, Settings, SettingsStorage};
+use hikari_settings::{Hub, WindowId};
 use serde_json::{Map, Value};
 
 use crate::activity::{
-    ACTIVITY_ORDER, Activity, Choices, DETAILS_SETTING, PROJECT_SETTING, ProjectChoice,
-    SHOW_SETTING, STATE_SETTING, Scene, WORKSPACE_PRESETS, activity_key, compose, shown_activity,
+    Activity, Choices, PresenceTexts, ProjectChoice, Scene, WORKSPACE_PRESETS, compose,
+    shown_activity,
 };
 use crate::ipc::{
     DEFAULT_HANDSHAKE_TIMEOUT_MS, DiscordIpc, IpcEvent, IpcTransport, default_candidates,
@@ -58,47 +56,45 @@ pub struct TabState {
     pub project_name: String,
 }
 
-/// Snapshot of workspace and window state applied to [`DiscordPresence::apply_workspace`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspacePresenceState {
-    pub preset: String,
-    pub kanji_open: bool,
-    pub node_effects: bool,
-    pub template_editor_shown: bool,
-    pub font_collector_working: bool,
-    pub agent_running: bool,
-    pub reported_activities: BTreeSet<String>,
+/// What the active window shows now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkspaceState {
+    /// One of [`WORKSPACE_PRESETS`]; anything else counts as Editing.
+    pub mode: String,
+    pub going: BTreeSet<Activity>,
     pub tab: TabState,
     pub project: ProjectChoice,
 }
 
-impl Default for WorkspacePresenceState {
-    fn default() -> Self {
+/// The user's own `privacy.discord*` settings, without any Project's, and the words to send.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PresenceOptions {
+    pub enabled: bool,
+    pub idle_minutes: i64,
+    pub idle_in_background: bool,
+    pub choices: Choices,
+    pub texts: PresenceTexts,
+}
+
+impl PresenceOptions {
+    pub fn from_hub(hub: &Hub, texts: PresenceTexts) -> Self {
         Self {
-            preset: String::from("Editing"),
-            kanji_open: false,
-            node_effects: false,
-            template_editor_shown: false,
-            font_collector_working: false,
-            agent_running: false,
-            reported_activities: BTreeSet::new(),
-            tab: TabState::default(),
-            project: ProjectChoice::default(),
+            enabled: hub.boolean(ENABLED_SETTING, WindowId::YOURS),
+            idle_minutes: hub.integer(IDLE_MINUTES_SETTING, WindowId::YOURS),
+            idle_in_background: hub.boolean(IDLE_BACKGROUND_SETTING, WindowId::YOURS),
+            choices: Choices::read(|id| hub.value_by_id(id, WindowId::YOURS)),
+            texts,
         }
     }
 }
 
-/// Discord Rich Presence controller driven by `privacy.discord*` settings and workspace state.
-pub struct DiscordPresence<S: SettingsStorage, T: IpcTransport> {
-    settings: Rc<RefCell<Settings<S>>>,
+/// Discord Rich Presence controller; [`Self::tick`] drives its connection and timers.
+pub struct DiscordPresence<T: IpcTransport> {
+    options: PresenceOptions,
     config: PresenceConfig,
     ipc: DiscordIpc<T>,
     sent: Option<Map<String, Value>>,
-    mode: String,
-    tab: TabState,
-    project: ProjectChoice,
-    project_reader: Option<Box<dyn Fn() -> ProjectChoice>>,
-    going: BTreeSet<Activity>,
+    workspace: WorkspaceState,
     holds: BTreeMap<Activity, i64>,
     plugin_texts: BTreeMap<String, String>,
     started_at_secs: i64,
@@ -112,8 +108,8 @@ pub struct DiscordPresence<S: SettingsStorage, T: IpcTransport> {
     last_sent_ms: Option<i64>,
 }
 
-impl<S: SettingsStorage, T: IpcTransport> DiscordPresence<S, T> {
-    pub fn new(settings: Rc<RefCell<Settings<S>>>, config: PresenceConfig, transport: T) -> Self {
+impl<T: IpcTransport> DiscordPresence<T> {
+    pub fn new(config: PresenceConfig, transport: T) -> Self {
         let candidates = if config.candidates.is_empty() {
             let env_map: BTreeMap<String, String> = std::env::vars_os()
                 .filter_map(|(name, value)| {
@@ -126,17 +122,12 @@ impl<S: SettingsStorage, T: IpcTransport> DiscordPresence<S, T> {
         };
         let mut ipc = DiscordIpc::new(config.client_id.clone(), candidates, transport);
         ipc.set_handshake_timeout_ms(config.handshake_timeout_ms);
-        let enable_now = settings.borrow().boolean(ENABLED_SETTING) && !config.client_id.is_empty();
-        let mut this = Self {
-            settings,
+        Self {
+            options: PresenceOptions::default(),
             config,
             ipc,
             sent: None,
-            mode: String::from("Editing"),
-            tab: TabState::default(),
-            project: ProjectChoice::default(),
-            project_reader: None,
-            going: BTreeSet::new(),
+            workspace: WorkspaceState::default(),
             holds: BTreeMap::new(),
             plugin_texts: BTreeMap::new(),
             started_at_secs: 0,
@@ -148,111 +139,51 @@ impl<S: SettingsStorage, T: IpcTransport> DiscordPresence<S, T> {
             update_at_ms: None,
             idle_at_ms: None,
             last_sent_ms: None,
-        };
-        if enable_now {
-            this.start();
         }
-        this
     }
 
     pub fn enabled(&self) -> bool {
         self.enabled
     }
 
-    pub fn connected(&self) -> bool {
-        self.ipc.is_ready()
+    /// Applies the settings; turning presence on or off connects or clears the status at once.
+    pub fn set_options(&mut self, options: PresenceOptions) {
+        if options == self.options {
+            return;
+        }
+        let idle_changed = options.idle_minutes != self.options.idle_minutes
+            || options.idle_in_background != self.options.idle_in_background;
+        self.options = options;
+        let enable = self.options.enabled && !self.config.client_id.is_empty();
+        match (enable, self.enabled) {
+            (true, false) => self.start(),
+            (false, true) => self.stop(),
+            _ => {
+                if idle_changed {
+                    self.restart_idle();
+                }
+                self.schedule_update();
+            }
+        }
     }
 
-    pub fn idle(&self) -> bool {
-        self.idle
-    }
-
-    pub fn transport(&self) -> &T {
-        self.ipc.transport()
-    }
-
-    pub fn transport_mut(&mut self) -> &mut T {
-        self.ipc.transport_mut()
-    }
-
-    pub fn set_mode(&mut self, preset: &str) {
-        self.mode = if WORKSPACE_PRESETS.contains(&preset) {
-            preset.to_owned()
-        } else {
-            String::from("Editing")
-        };
-        self.schedule_update();
-    }
-
-    pub fn set_tab(&mut self, tab: TabState) {
-        if tab.open != self.tab.open || tab.id != self.tab.id {
+    pub fn set_workspace(&mut self, workspace: WorkspaceState) {
+        if workspace == self.workspace {
+            return;
+        }
+        let (old, new) = (&self.workspace.tab, &workspace.tab);
+        if new.open != old.open || new.id != old.id {
             self.tab_since_secs = self.now_secs();
         }
-        self.tab = tab;
+        self.workspace = workspace;
         self.schedule_update();
     }
 
-    pub fn set_project(&mut self, project: ProjectChoice) {
-        self.project = project;
-        self.schedule_update();
-    }
-
-    /// Installs a reader for the active window's [`ProjectChoice`] and refreshes immediately.
-    pub fn set_project_reader(&mut self, reader: impl Fn() -> ProjectChoice + 'static) {
-        self.project = reader();
-        self.project_reader = Some(Box::new(reader));
-        self.schedule_update();
-    }
-
-    /// Re-reads the active window's [`ProjectChoice`] via the installed reader, if any.
-    pub fn refresh_project(&mut self) {
-        if let Some(reader) = &self.project_reader {
-            self.project = reader();
-            self.schedule_update();
-        }
-    }
-
-    pub fn set_going(&mut self, activity: Activity, going: bool) {
-        if going {
-            self.going.insert(activity);
-        } else {
-            self.going.remove(&activity);
-        }
-        self.schedule_update();
-    }
-
+    /// Counts `activity` as going for `duration_ms` more.
     pub fn hold_going(&mut self, activity: Activity, duration_ms: i64) {
         let deadline = self.now_ms() + duration_ms;
         self.holds.insert(activity, deadline);
         self.schedule_update();
-    }
-
-    /// Applies a full workspace snapshot (preset, kanji/typesetting overrides, tab, project, activities).
-    pub fn apply_workspace(&mut self, state: &WorkspacePresenceState) {
-        let mode = if state.kanji_open {
-            "Timing"
-        } else if state.reported_activities.contains("typesetting") {
-            "Typesetting"
-        } else {
-            state.preset.as_str()
-        };
-        self.set_mode(mode);
-        self.set_project(state.project.clone());
-        self.set_tab(state.tab.clone());
-
-        let has = |a: Activity| state.reported_activities.contains(activity_key(a));
-        for activity in ACTIVITY_ORDER {
-            let active = match activity {
-                Activity::Watching => has(Activity::Watching),
-                Activity::Effects => state.node_effects || state.template_editor_shown,
-                Activity::Styling => has(Activity::Styling),
-                Activity::Spelling => has(Activity::Spelling),
-                Activity::Reviewing => has(Activity::Reviewing),
-                Activity::Exporting => has(Activity::Exporting) || state.font_collector_working,
-                Activity::Agent => state.agent_running,
-            };
-            self.set_going(activity, active);
-        }
     }
 
     pub fn note_input(&mut self) {
@@ -266,8 +197,9 @@ impl<S: SettingsStorage, T: IpcTransport> DiscordPresence<S, T> {
     }
 
     pub fn set_in_background(&mut self, background: bool) {
-        self.background = background;
-        self.restart_idle();
+        if std::mem::replace(&mut self.background, background) != background {
+            self.restart_idle();
+        }
     }
 
     pub fn set_plugin_text(&mut self, plugin: &str, text: &str) {
@@ -280,8 +212,11 @@ impl<S: SettingsStorage, T: IpcTransport> DiscordPresence<S, T> {
     }
 
     pub fn keep_plugin_texts(&mut self, running: &BTreeSet<String>) {
+        let before = self.plugin_texts.len();
         self.plugin_texts.retain(|id, _| running.contains(id));
-        self.schedule_update();
+        if self.plugin_texts.len() != before {
+            self.schedule_update();
+        }
     }
 
     /// Current composed activity payload; empty while presence is turned off.
@@ -289,49 +224,16 @@ impl<S: SettingsStorage, T: IpcTransport> DiscordPresence<S, T> {
         if !self.enabled {
             return Map::new();
         }
-        let settings = self.settings.borrow();
-        let choices = Choices::from_settings(&settings);
-        compose(&choices, &self.scene(&choices))
+        compose(&self.options.choices, &self.scene(), &self.options.texts)
     }
 
-    /// Preview of what staged settings values would send right now (even while presence is off).
-    pub fn preview(&self, staged: &BTreeMap<String, SettingValue>) -> Map<String, Value> {
-        let settings = self.settings.borrow();
-        let choices = Choices::from_staged(&settings, staged);
-        let mut s = self.scene(&choices);
-        s.idle = false;
-        compose(&choices, &s)
-    }
-
-    /// Handles a setting change under `privacy.discord*`.
-    pub fn setting_changed(&mut self, id: &str) {
-        if !id.starts_with("privacy.discord") {
-            return;
-        }
-        if matches!(
-            id,
-            PROJECT_SETTING | SHOW_SETTING | DETAILS_SETTING | STATE_SETTING
-        ) && let Some(reader) = &self.project_reader
-        {
-            self.project = reader();
-        }
-        if id == IDLE_MINUTES_SETTING || id == IDLE_BACKGROUND_SETTING {
-            self.restart_idle();
-        }
-        if id != ENABLED_SETTING {
-            self.schedule_update();
-            return;
-        }
-        let enable =
-            self.settings.borrow().boolean(ENABLED_SETTING) && !self.config.client_id.is_empty();
-        if enable == self.enabled {
-            return;
-        }
-        if enable {
-            self.start();
-        } else {
-            self.stop();
-        }
+    /// What [`Self::activity`] is while the user isn't idle.
+    pub fn preview(&self) -> Map<String, Value> {
+        let scene = Scene {
+            idle: false,
+            ..self.scene()
+        };
+        compose(&self.options.choices, &scene, &self.options.texts)
     }
 
     /// Advances timers (retry, handshake timeout, idle timeout, hold expiry, rate-limited send)
@@ -385,16 +287,18 @@ impl<S: SettingsStorage, T: IpcTransport> DiscordPresence<S, T> {
 
     fn is_going(&self, activity: Activity) -> bool {
         let now = self.now_ms();
-        self.going.contains(&activity)
+        self.workspace.going.contains(&activity)
             || self
                 .holds
                 .get(&activity)
                 .is_some_and(|&deadline| now < deadline)
     }
 
-    fn scene(&self, choices: &Choices) -> Scene {
+    fn scene(&self) -> Scene {
+        let choices = &self.options.choices;
+        let tab = &self.workspace.tab;
         let since = if choices.time == "file" {
-            self.tab.open.then_some(self.tab_since_secs)
+            tab.open.then_some(self.tab_since_secs)
         } else if choices.time != "hidden" {
             Some(if self.started_at_secs != 0 {
                 self.started_at_secs
@@ -405,13 +309,17 @@ impl<S: SettingsStorage, T: IpcTransport> DiscordPresence<S, T> {
             None
         };
         Scene {
-            tab_open: self.tab.open,
-            layout_mode: self.mode.clone(),
+            tab_open: tab.open,
+            layout_mode: WORKSPACE_PRESETS
+                .into_iter()
+                .find(|preset| *preset == self.workspace.mode)
+                .unwrap_or("Editing")
+                .to_owned(),
             activity: shown_activity(choices, |a| self.is_going(a)),
-            file_name: self.tab.file_name.clone(),
-            title: self.tab.title.clone(),
-            project_name: self.tab.project_name.clone(),
-            project: self.project.clone(),
+            file_name: tab.file_name.clone(),
+            title: tab.title.clone(),
+            project_name: tab.project_name.clone(),
+            project: self.workspace.project.clone(),
             plugin_text: self
                 .plugin_texts
                 .get(&choices.plugin)
@@ -423,16 +331,11 @@ impl<S: SettingsStorage, T: IpcTransport> DiscordPresence<S, T> {
     }
 
     fn restart_idle(&mut self) {
-        let idle_bg = self.settings.borrow().boolean(IDLE_BACKGROUND_SETTING);
-        if !self.enabled || (self.background && !idle_bg) {
+        if !self.enabled || (self.background && !self.options.idle_in_background) {
             self.idle_at_ms = None;
             return;
         }
-        let minutes = self
-            .settings
-            .borrow()
-            .integer(IDLE_MINUTES_SETTING)
-            .clamp(1, 120);
+        let minutes = self.options.idle_minutes.clamp(1, 120);
         self.idle_at_ms = Some(self.now_ms() + minutes * self.config.minute_ms);
     }
 
@@ -494,7 +397,7 @@ impl<S: SettingsStorage, T: IpcTransport> DiscordPresence<S, T> {
     }
 }
 
-impl<S: SettingsStorage, T: IpcTransport> Drop for DiscordPresence<S, T> {
+impl<T: IpcTransport> Drop for DiscordPresence<T> {
     fn drop(&mut self) {
         self.ipc.set_activity(&Map::new(), self.config.pid);
         self.ipc.close();
@@ -511,51 +414,79 @@ fn system_now_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::activity::ProjectChoiceKind;
-    use crate::ipc::{IpcConnection, ReadStatus};
-    use hikari_settings::{Defaults, Hub, LayeredStorage, MemoryStorage, WindowId, find_setting};
-    use std::cell::Cell;
-    use std::sync::Arc;
+    use crate::activity::{DETAILS_SETTING, PROJECT_SETTING, ProjectChoiceKind, SHOW_SETTING};
+    use crate::ipc::{IpcConnection, Opcode, ReadStatus, decode, encode};
+    use hikari_settings::{Defaults, MemoryStorage, SettingValue, SettingsStorage, find_setting};
+    use serde_json::json;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
 
-    struct StubConn;
+    #[derive(Clone, Default)]
+    struct FakeDiscord {
+        received: Rc<RefCell<Vec<u8>>>,
+        reply: Rc<RefCell<Vec<u8>>>,
+    }
 
-    impl IpcConnection for StubConn {
-        fn write_frame(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
+    impl FakeDiscord {
+        fn take(&self) -> Vec<(Opcode, Map<String, Value>)> {
+            let mut frames = Vec::new();
+            let mut broken = false;
+            while let Some(message) = decode(&mut self.received.borrow_mut(), &mut broken) {
+                frames.push((message.opcode, message.payload));
+            }
+            assert!(!broken);
+            frames
+        }
+
+        fn say(&self, message: Value) {
+            let payload = message.as_object().unwrap();
+            let frame = encode(Opcode::Frame, payload);
+            self.reply.borrow_mut().extend(frame);
+        }
+    }
+
+    impl IpcConnection for FakeDiscord {
+        fn write_frame(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+            self.received.borrow_mut().extend_from_slice(bytes);
             Ok(())
         }
 
-        fn read_available(&mut self, _out: &mut Vec<u8>) -> std::io::Result<ReadStatus> {
-            Ok(ReadStatus::WouldBlock)
+        fn read_available(&mut self, out: &mut Vec<u8>) -> std::io::Result<ReadStatus> {
+            let reply = std::mem::take(&mut *self.reply.borrow_mut());
+            if reply.is_empty() {
+                return Ok(ReadStatus::WouldBlock);
+            }
+            out.extend_from_slice(&reply);
+            Ok(ReadStatus::Bytes(reply.len()))
         }
 
         fn close(&mut self) {}
     }
 
-    #[derive(Default)]
-    struct StubTransport;
-
-    impl IpcTransport for StubTransport {
+    impl IpcTransport for FakeDiscord {
         fn connect(&mut self, _candidates: &[String]) -> Option<Box<dyn IpcConnection>> {
-            Some(Box::new(StubConn))
+            Some(Box::new(self.clone()))
         }
+    }
+
+    fn project(values: &[(&str, &str)]) -> MemoryStorage {
+        let mut project = MemoryStorage::default();
+        for (id, value) in values {
+            project.write(
+                find_setting(id).unwrap(),
+                SettingValue::Text((*value).to_owned()),
+            );
+        }
+        project
     }
 
     #[test]
     fn project_choice_enforces_trust_override_and_hide_rules() {
         let mut hub = Hub::new(Defaults::default());
-        hub.set("privacy.discordDetails", "User {show}").unwrap();
+        hub.set(DETAILS_SETTING, "User {show}").unwrap();
         let w = WindowId(1);
-        let mut proj = MemoryStorage::default();
-        proj.write(
-            find_setting(PROJECT_SETTING).unwrap(),
-            SettingValue::Text(String::from("own")),
-        );
-        proj.write(
-            find_setting(SHOW_SETTING).unwrap(),
-            SettingValue::Text(String::from("Frieren")),
-        );
-        hub.open_window(w, Some(proj.clone()), false);
-
+        let own = project(&[(PROJECT_SETTING, "own"), (SHOW_SETTING, "Frieren")]);
+        hub.open_window(w, Some(own), false);
         assert_eq!(ProjectChoice::from_hub(&hub, w), ProjectChoice::default());
 
         hub.set_trusted(w, true);
@@ -565,106 +496,87 @@ mod tests {
         assert_eq!(trusted.details, "");
         assert_eq!(trusted.state, "");
 
-        let mut hide_proj = MemoryStorage::default();
-        hide_proj.write(
-            find_setting(PROJECT_SETTING).unwrap(),
-            SettingValue::Text(String::from("hide")),
-        );
-        hub.open_window(w, Some(hide_proj), false);
+        hub.open_window(w, Some(project(&[(PROJECT_SETTING, "hide")])), false);
         assert_eq!(
             ProjectChoice::from_hub(&hub, w).kind,
             ProjectChoiceKind::Hide
         );
-
-        let mut layered = LayeredStorage::new(MemoryStorage::default());
-        layered.set_project(Arc::new(proj), true);
-        let layered_settings = Settings::new(layered);
-        let from_layered = ProjectChoice::from_layered(&layered_settings);
-        assert_eq!(from_layered.kind, ProjectChoiceKind::Own);
-        assert_eq!(from_layered.show, "Frieren");
-        assert_eq!(from_layered.details, "");
     }
 
     #[test]
-    fn discord_presence_live_applies_privacy_discord_show_and_hide() {
-        let user_settings = Rc::new(RefCell::new(Settings::new(MemoryStorage::default())));
-        user_settings
-            .borrow_mut()
-            .set("privacy.discordPresence", true)
-            .unwrap();
-        user_settings
-            .borrow_mut()
-            .set("privacy.discordFileName", true)
-            .unwrap();
-        user_settings
-            .borrow_mut()
-            .set("privacy.discordText", "own")
-            .unwrap();
-        user_settings
-            .borrow_mut()
-            .set("privacy.discordDetails", "{show} - ep {episode}")
-            .unwrap();
-
-        let hub = Rc::new(RefCell::new(Hub::new(Defaults::default())));
-        let w = WindowId(1);
-        let mut proj = MemoryStorage::default();
-        proj.write(
-            find_setting(PROJECT_SETTING).unwrap(),
-            SettingValue::Text(String::from("own")),
-        );
-        proj.write(
-            find_setting(SHOW_SETTING).unwrap(),
-            SettingValue::Text(String::from("Frieren")),
-        );
-        hub.borrow_mut().open_window(w, Some(proj), true);
-
+    fn discord_gets_only_what_the_settings_allow_and_nothing_after_they_are_off() {
+        let mut hub = Hub::new(Defaults::default());
+        let texts = PresenceTexts {
+            editing_subtitles: "Editing subtitles".to_owned(),
+            modes: BTreeMap::from([("timing", "Timing".to_owned())]),
+            ..PresenceTexts::default()
+        };
         let clock = Rc::new(Cell::new(10_000_i64));
-        let clock_ref = Rc::clone(&clock);
+        let now = Rc::clone(&clock);
+        let discord = FakeDiscord::default();
         let config = PresenceConfig {
-            candidates: vec![String::from("stub")],
-            now_ms: Box::new(move || clock_ref.get()),
+            candidates: vec!["fake".to_owned()],
+            now_ms: Box::new(move || now.get()),
             ..PresenceConfig::default()
         };
-        let mut presence = DiscordPresence::new(Rc::clone(&user_settings), config, StubTransport);
-        presence.set_tab(TabState {
-            open: true,
-            id: 1,
-            file_name: String::from("Show - 03.ass"),
-            title: String::from("Fallback Title"),
-            project_name: String::from("Proj"),
+        let mut presence = DiscordPresence::new(config, discord.clone());
+        let state = WorkspaceState {
+            mode: "Timing".to_owned(),
+            tab: TabState {
+                open: true,
+                id: 1,
+                file_name: "Secret Show - 03.ass".to_owned(),
+                title: "Secret title".to_owned(),
+                project_name: "Secret project".to_owned(),
+            },
+            ..WorkspaceState::default()
+        };
+        presence.set_workspace(state.clone());
+        presence.set_options(PresenceOptions::from_hub(&hub, texts.clone()));
+        presence.tick();
+        assert!(discord.take().is_empty(), "presence is off by default");
+
+        hub.set(ENABLED_SETTING, true).unwrap();
+        presence.set_options(PresenceOptions::from_hub(&hub, texts.clone()));
+        assert_eq!(discord.take()[0].0, Opcode::Handshake);
+        discord.say(json!({ "evt": "READY" }));
+        presence.tick();
+        let sent = discord.take();
+        let activity = &sent[0].1["args"]["activity"];
+        assert_eq!(activity["details"], "Editing subtitles");
+        assert_eq!(activity["state"], "Timing");
+        assert!(!format!("{sent:?}").contains("Secret"), "{sent:?}");
+
+        hub.set("privacy.discordFileName", true).unwrap();
+        presence.set_options(PresenceOptions::from_hub(&hub, texts.clone()));
+        clock.set(clock.get() + 1_000);
+        presence.tick();
+        assert!(discord.take().is_empty(), "at most one update in 4 seconds");
+        clock.set(clock.get() + 3_000);
+        presence.tick();
+        assert_eq!(
+            discord.take()[0].1["args"]["activity"]["state"],
+            "Timing · Secret Show - 03.ass"
+        );
+
+        hub.open_window(
+            WindowId(1),
+            Some(project(&[(PROJECT_SETTING, "hide")])),
+            false,
+        );
+        presence.set_workspace(WorkspaceState {
+            project: ProjectChoice::from_hub(&hub, WindowId(1)),
+            ..state
         });
-        let hub_reader = Rc::clone(&hub);
-        presence.set_project_reader(move || ProjectChoice::from_hub(&hub_reader.borrow(), w));
+        clock.set(clock.get() + 4_000);
+        presence.tick();
+        assert!(discord.take()[0].1["args"].get("activity").is_none());
 
-        let initial = presence.activity();
-        assert_eq!(
-            initial.get("details").and_then(Value::as_str),
-            Some("Frieren - ep 03")
-        );
-
-        let mut updated_proj = MemoryStorage::default();
-        updated_proj.write(
-            find_setting(PROJECT_SETTING).unwrap(),
-            SettingValue::Text(String::from("own")),
-        );
-        updated_proj.write(
-            find_setting(SHOW_SETTING).unwrap(),
-            SettingValue::Text(String::from("Dungeon Meshi")),
-        );
-        hub.borrow_mut().set_project(w, Some(updated_proj));
-        presence.setting_changed(SHOW_SETTING);
-        assert_eq!(
-            presence.activity().get("details").and_then(Value::as_str),
-            Some("Dungeon Meshi - ep 03")
-        );
-
-        let mut hidden_proj = MemoryStorage::default();
-        hidden_proj.write(
-            find_setting(PROJECT_SETTING).unwrap(),
-            SettingValue::Text(String::from("hide")),
-        );
-        hub.borrow_mut().set_project(w, Some(hidden_proj));
-        presence.setting_changed(PROJECT_SETTING);
-        assert!(presence.activity().is_empty());
+        hub.set(ENABLED_SETTING, false).unwrap();
+        presence.set_options(PresenceOptions::from_hub(&hub, texts));
+        assert!(discord.take()[0].1["args"].get("activity").is_none());
+        clock.set(clock.get() + 60_000);
+        presence.tick();
+        assert!(discord.take().is_empty());
     }
 }

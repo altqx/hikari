@@ -1,55 +1,24 @@
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
 
-use gpui::{App, Global};
+use gpui::{App, BorrowAppContext as _, Global};
 use hikari_plugin_protocol::manifest::StatusItem;
+use hikari_shell::{PluginStatusItem, PluginStatusTone, set_plugin_status_items};
 use hikari_theme::plugin_icon_role;
 use serde_json::Value;
 
+use crate::commands::command_id;
 use crate::runtime::PluginRuntimeGlobal;
-
-const COMMAND_PREFIX: &str = "plugin.";
-
-/// A plugin's status-bar item as the status bar shows it, in the order of qt-final's `statusItems()`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PluginStatusBarItem {
-    pub key: String,
-    pub plugin: String,
-    pub plugin_name: String,
-    pub item: String,
-    pub title: String,
-    pub text: String,
-    pub icon: String,
-    pub tooltip: String,
-    pub tone: String,
-    pub command: Option<String>,
-}
-
-/// Receives every plugin status item after each change; the app hands it to the status bar.
-pub type StatusItemsSink = Arc<dyn Fn(Vec<PluginStatusBarItem>, &mut App) + Send + Sync>;
-
-#[derive(Clone)]
-pub struct PluginStatusItemsSink(pub StatusItemsSink);
-
-impl Global for PluginStatusItemsSink {}
 
 #[derive(Clone, Debug)]
 struct Status {
     item: StatusItem,
-    tone: String,
+    tone: PluginStatusTone,
     visible: bool,
 }
 
-#[derive(Default)]
-struct Declared {
+struct Plugin {
     name: String,
-    items: Vec<StatusItem>,
-}
-
-#[derive(Default)]
-struct Table {
-    declared: BTreeMap<String, Declared>,
-    status: BTreeMap<String, Vec<Status>>,
+    items: Vec<Status>,
 }
 
 /// Outcome of `status_items.set`, as qt-final's `PluginRuntime::setStatusItem` answers it.
@@ -61,138 +30,123 @@ pub enum StatusItemOutcome {
     Empty,
 }
 
-/// Status items of running plugins; shared with the plugin host's service thread.
-#[derive(Clone, Default)]
-pub struct StatusItemsTable(Arc<Mutex<Table>>);
+/// Status items of the plugins that have loaded.
+#[derive(Default)]
+struct StatusItems(BTreeMap<String, Plugin>);
 
-impl StatusItemsTable {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Table> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+impl Global for StatusItems {}
+
+fn tone(name: &str) -> PluginStatusTone {
+    match name {
+        "warning" => PluginStatusTone::Warning,
+        "danger" => PluginStatusTone::Danger,
+        _ => PluginStatusTone::Normal,
     }
+}
 
-    /// Keeps the declared items of enabled plugins; drops the state of plugins that are gone.
-    pub fn declare(&self, plugins: Vec<(String, String, Vec<StatusItem>)>) {
-        let mut table = self.lock();
-        table.declared = plugins
+impl StatusItems {
+    fn show(&mut self, plugin: &str, name: String, items: Vec<StatusItem>) {
+        let items = items
             .into_iter()
-            .map(|(id, name, items)| (id, Declared { name, items }))
+            .map(|item| Status {
+                item,
+                tone: PluginStatusTone::Normal,
+                visible: true,
+            })
             .collect();
-        let Table { declared, status } = &mut *table;
-        status.retain(|id, _| declared.contains_key(id));
+        self.0.insert(plugin.to_owned(), Plugin { name, items });
     }
 
-    pub fn set(&self, plugin: &str, params: &Value) -> StatusItemOutcome {
-        let text = |key: &str| params.get(key).and_then(Value::as_str).map(str::to_owned);
-        let item_id = params.get("item").and_then(Value::as_str).unwrap_or("");
-        let mut table = self.lock();
-        let Table { declared, status } = &mut *table;
-        let Some(declared) = declared.get(plugin) else {
+    fn set(&mut self, plugin: &str, change: &Value) -> StatusItemOutcome {
+        let text = |key: &str| change[key].as_str().map(str::to_owned);
+        let Some(plugin) = self.0.get_mut(plugin) else {
             return StatusItemOutcome::NotRunning;
         };
-        let list = status.entry(plugin.to_owned()).or_insert_with(|| {
-            declared
-                .items
-                .iter()
-                .map(|item| Status {
-                    item: item.clone(),
-                    tone: "normal".to_owned(),
-                    visible: true,
-                })
-                .collect()
-        });
-        let Some(found) = list.iter_mut().find(|s| s.item.id == item_id) else {
+        let id = change["item"].as_str().unwrap_or_default();
+        let Some(status) = plugin.items.iter_mut().find(|s| s.item.id == id) else {
             return StatusItemOutcome::UnknownItem;
         };
-        let mut next = found.clone();
-        if let Some(v) = text("text") {
-            next.item.text = v;
+        let mut next = status.clone();
+        if let Some(text) = text("text") {
+            next.item.text = text;
         }
-        if let Some(v) = text("icon") {
-            next.item.icon = v;
+        if let Some(icon) = text("icon") {
+            next.item.icon = icon;
         }
-        if let Some(v) = text("tooltip") {
-            next.item.tooltip = v;
+        if let Some(tooltip) = text("tooltip") {
+            next.item.tooltip = tooltip;
         }
-        if let Some(v) = text("tone") {
-            next.tone = v;
+        if let Some(name) = change["tone"].as_str() {
+            next.tone = tone(name);
         }
-        if let Some(v) = params.get("visible").and_then(Value::as_bool) {
-            next.visible = v;
+        if let Some(visible) = change["visible"].as_bool() {
+            next.visible = visible;
         }
         if next.item.text.is_empty() && next.item.icon.is_empty() {
             return StatusItemOutcome::Empty;
         }
-        *found = next;
+        *status = next;
         StatusItemOutcome::Set
     }
 
-    pub fn items(&self) -> Vec<PluginStatusBarItem> {
-        let table = self.lock();
-        let mut plugins: Vec<(&String, &Vec<Status>)> = table.status.iter().collect();
-        plugins.sort_by_key(|(id, _)| {
-            table
-                .declared
-                .get(*id)
-                .map(|d| d.name.to_lowercase())
-                .unwrap_or_default()
-        });
-        let mut out = Vec::new();
-        for (plugin, list) in plugins {
-            let name = table
-                .declared
-                .get(plugin)
-                .map(|d| d.name.clone())
-                .unwrap_or_default();
-            for s in list.iter().filter(|s| s.visible) {
-                out.push(PluginStatusBarItem {
-                    key: format!("{plugin}/{}", s.item.id),
-                    plugin: plugin.clone(),
-                    plugin_name: name.clone(),
-                    item: s.item.id.clone(),
-                    title: s.item.title.clone(),
-                    text: s.item.text.clone(),
-                    icon: plugin_icon_role(plugin, &s.item.icon),
-                    tooltip: s.item.tooltip.clone(),
-                    tone: s.tone.clone(),
-                    command: (!s.item.command.is_empty())
-                        .then(|| format!("{COMMAND_PREFIX}{plugin}.{}", s.item.command)),
-                });
-            }
+    fn rows(&self) -> Vec<PluginStatusItem> {
+        let mut plugins: Vec<_> = self.0.iter().collect();
+        plugins.sort_by_cached_key(|(_, plugin)| plugin.name.to_lowercase());
+        let mut rows = Vec::new();
+        for (id, plugin) in plugins {
+            rows.extend(plugin.items.iter().map(
+                |Status {
+                     item,
+                     tone,
+                     visible,
+                 }| {
+                    let icon = plugin_icon_role(id, &item.icon);
+                    PluginStatusItem {
+                        key: format!("{id}/{}", item.id),
+                        title: item.title.clone().into(),
+                        plugin_name: plugin.name.clone().into(),
+                        text: item.text.clone().into(),
+                        icon: (!icon.is_empty()).then(|| icon.into()),
+                        tooltip: item.tooltip.clone().into(),
+                        tone: *tone,
+                        visible: *visible,
+                        command: (!item.command.is_empty()).then(|| command_id(id, &item.command)),
+                    }
+                },
+            ));
         }
-        out
+        rows
     }
 }
 
-impl Global for StatusItemsTable {}
-
-/// Re-reads which plugins may show status items and sends the current items to the status bar.
-pub fn refresh_status_items(cx: &mut App) {
-    let Some(table) = cx.try_global::<StatusItemsTable>().cloned() else {
-        return;
-    };
-    if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
-        table.declare(rt.with_state(|st| {
-            st.plugins
-                .values()
-                .filter(|p| p.enabled && !p.manifest.status_items.is_empty())
-                .map(|p| {
-                    (
-                        p.id.clone(),
-                        p.name.clone(),
-                        p.manifest.status_items.clone(),
-                    )
-                })
-                .collect()
-        }));
-    }
-    publish_status_items(cx);
+fn update<R>(cx: &mut App, change: impl FnOnce(&mut StatusItems) -> R) -> R {
+    cx.default_global::<StatusItems>();
+    let (out, rows) = cx.update_global::<StatusItems, _>(|items, _| {
+        let out = change(items);
+        (out, items.rows())
+    });
+    set_plugin_status_items(rows, cx);
+    out
 }
 
-pub fn publish_status_items(cx: &mut App) {
-    let Some(table) = cx.try_global::<StatusItemsTable>().cloned() else {
-        return;
-    };
-    if let Some(sink) = cx.try_global::<PluginStatusItemsSink>().cloned() {
-        (sink.0)(table.items(), cx);
+/// Shows the items the plugin's manifest declares, once the plugin has loaded.
+pub(crate) fn show_status_items(plugin: &str, cx: &mut App) {
+    let declared = cx.try_global::<PluginRuntimeGlobal>().and_then(|rt| {
+        rt.with_state(|st| {
+            let plugin = st.plugins.get(plugin)?;
+            Some((plugin.name.clone(), plugin.manifest.status_items.clone()))
+        })
+    });
+    if let Some((name, items)) = declared {
+        update(cx, |shown| shown.show(plugin, name, items));
     }
+}
+
+pub(crate) fn hide_status_items(plugin: &str, cx: &mut App) {
+    update(cx, |shown| shown.0.remove(plugin));
+}
+
+/// Changes one of the running plugin's status items by the fields of `status_items.set`.
+pub fn set_status_item(plugin: &str, change: &Value, cx: &mut App) -> StatusItemOutcome {
+    update(cx, |shown| shown.set(plugin, change))
 }

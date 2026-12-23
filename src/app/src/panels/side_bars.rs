@@ -8,7 +8,7 @@ use hikari_workspace::side_bars::{
 };
 
 use super::saved::{qt_panel_name, rust_panel_name};
-use super::{Panels, dock, ids, registered};
+use super::{ids, panels_mut, registered, windows};
 
 fn ai_on_start(settings: &SettingsEntity) -> bool {
     ai_side_bar_edge(&settings.text(setting_ids::APPEARANCE_AI_SIDE_BAR, WindowId(0)))
@@ -34,16 +34,24 @@ pub(super) fn follow_setting(cx: &mut App) {
                 state.swap();
             }
         };
-        if let Some((_, before)) = &mut cx.global_mut::<Panels>().before_node_effects {
-            follow(before);
-        }
-        let Some(dock) = dock(cx) else { return };
-        if dock.read(cx).sidebars().ai_on_start != on_start {
-            dock.update(cx, |dock, cx| {
-                let mut state = dock.sidebars().clone();
-                follow(&mut state);
-                dock.set_sidebars(state, cx);
-            });
+        for window in windows(cx) {
+            let Some(panels) = panels_mut(window, cx) else {
+                continue;
+            };
+            if let Some((_, before)) = &mut panels.before_node_effects {
+                follow(before);
+            }
+            if let Some(saved) = &mut panels.saved_side_bars {
+                follow(saved);
+            }
+            let dock = panels.dock.clone();
+            if dock.read(cx).sidebars().ai_on_start != on_start {
+                dock.update(cx, |dock, cx| {
+                    let mut state = dock.sidebars().clone();
+                    follow(&mut state);
+                    dock.set_sidebars(state, cx);
+                });
+            }
         }
     })
     .detach();
@@ -119,7 +127,7 @@ fn from_qt(
             .or(panels.first())
             .cloned();
         SideBarSlot {
-            open: !bar.hidden && !panels.is_empty(),
+            open: !bar.hidden && (bar.panels.is_empty() || !panels.is_empty()),
             panels,
             active,
             width: bar.width as f32,

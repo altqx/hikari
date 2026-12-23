@@ -1,9 +1,10 @@
 use gpui::{
-    AnyView, App, AppContext as _, Context, Div, Img, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, accesskit, div, prelude::FluentBuilder as _, px,
+    AnyView, App, AppContext as _, Context, Div, FontWeight, Img, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
+    prelude::FluentBuilder as _, px,
 };
-use hikari_theme::{Colour, IconBridge, ResolvedTheme, ThemeMetrics};
+use hikari_theme::{Colour, IconBridge, ResolvedTheme, ThemeMetrics, TypeRole, UiFont};
 
 use crate::I18nHandle;
 use crate::controls::ToolButton;
@@ -13,12 +14,10 @@ use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 /// Qt's `TypeRoles.bodySize`: the reference size every other typography role scales from.
 pub const BODY_TEXT_SIZE: f32 = 13.0;
-const BODY_POINT_SIZE: f32 = 10.0;
 
-/// Qt's `TypeRoles.sized` on the 10 pt application font: `reference` scaled from the 13 body, at least 8 pt.
-pub fn type_role_size(reference: f32) -> Pixels {
-    let points = (BODY_POINT_SIZE * reference / BODY_TEXT_SIZE).max(8.0);
-    px(points * 96.0 / 72.0)
+/// Qt's `TypeRoles.sized` on the program font: `reference` scaled from the 13 body, at least 8 pt.
+pub fn type_role_size(reference: f32, cx: &App) -> Pixels {
+    UiFont::current(cx).role_size(TypeRole::new(reference, FontWeight::NORMAL))
 }
 
 /// Tints the bundled icon `role` like Qt's `Icon` item, mirrored in right-to-left layouts when the icon asks for it.
@@ -68,7 +67,7 @@ impl Render for TextTooltip {
             .border_1()
             .border_color(colour_to_rgba(roles.line()))
             .text_color(colour_to_rgba(roles.text()))
-            .text_size(type_role_size(12.0))
+            .text_size(type_role_size(12.0, cx))
             .child(crate::cuts_into_web_views())
             .child(self.text.clone())
     }
@@ -236,7 +235,7 @@ pub fn inline_bar(
                 .border_color(colour_to_rgba(roles.line()))
         })
         .when(plain, |d| d.bg(colour_to_rgba(roles.panel())))
-        .text_size(type_role_size(BODY_TEXT_SIZE))
+        .text_size(type_role_size(BODY_TEXT_SIZE, cx))
         .text_color(colour_to_rgba(roles.text()))
         .children(
             (!plain)

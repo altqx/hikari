@@ -85,6 +85,11 @@ impl ApiError {
             code,
             kind: self.code.clone(),
             message: self.message.clone(),
+            data: match &self.data {
+                Value::Null => None,
+                Value::Object(fields) if fields.is_empty() => None,
+                data => Some(Box::new(data.clone())),
+            },
         }
     }
 }
@@ -793,6 +798,10 @@ impl Api {
             self.groups.wrote(&caller.id, docs);
         }
         result
+    }
+
+    pub fn has_open_group(&self, caller_id: &str) -> bool {
+        self.groups.is_open(caller_id)
     }
 
     pub fn end_group(&mut self, caller_id: &str, host: &mut ApiHost<'_>) {

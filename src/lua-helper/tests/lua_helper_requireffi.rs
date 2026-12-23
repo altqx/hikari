@@ -928,7 +928,7 @@ fn capture_probe_corpus_runs_in_this_host() {
 }
 
 #[test]
-fn ass_foundation_tag_lookup_parity_and_cost() {
+fn ass_foundation_tag_lookup_result_and_cost() {
     let work = TempDir::new("assf-tag-lookup");
     let automation = make_automation_dir(work.path());
 

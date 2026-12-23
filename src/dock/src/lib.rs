@@ -12,10 +12,10 @@ mod group_header;
 pub mod header;
 pub mod panel;
 pub mod place;
+mod pointer;
 mod room;
-pub mod separator;
+mod separator;
 pub mod sidebars;
-pub mod tabs;
 mod tooltip;
 pub mod workspace;
 
@@ -72,11 +72,7 @@ pub use panel::{
     register_window_catalog, unregister_window_catalog, window_catalog,
 };
 pub use place::PanelPlace;
-pub use room::{PanelRoom, Reach};
-pub use separator::{
-    DOCK_SEPARATOR_HANDLE_EXTENT, DOCK_SEPARATOR_THICKNESS, SeparatorCursor, SeparatorHit,
-    SeparatorOrientation, SeparatorSegment, drag_separator_hit, hit_test_separators,
-};
+pub use room::{PanelRoom, Reach, shown_sizes};
 pub use sidebars::{
     BOTH_SIDEBARS_THRESHOLD, MIDDLE_MIN_WIDTH, SIDEBAR_COMPACT_TOOLBAR_MAX, SIDEBAR_DEFAULT_WIDTH,
     SIDEBAR_ICON_GAP, SIDEBAR_ICON_SIZE, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH,
@@ -84,9 +80,8 @@ pub use sidebars::{
     SideBarFrameState, SideBarSlot, SideBarStripIconLayout, SideBarStripLayout, both_side_bars_fit,
     compute_sidebar_strip_layout,
 };
-pub use tabs::{TabLayoutController, TabLayoutEntry, TabSwitchOutcome};
 pub use tooltip::set_dock_tooltip;
-pub use workspace::{CenterOverlay, DockWorkspace, DockWorkspaceEvent};
+pub use workspace::{CenterOverlay, DockWorkspace, DockWorkspaceEvent, layout_least};
 
 /// Initializes `gpui-component` docking infrastructure and the global panel registry.
 pub fn init(cx: &mut App) {

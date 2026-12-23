@@ -19,8 +19,8 @@ pub use ass_input::{
 pub use commands::register_editor_commands;
 pub use fields::{
     AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, INSPECTOR_CONTROL_HEIGHT,
-    InspectorLayout, InspectorSlot, InspectorStep, MaskedTimeFieldState, NumberFieldState,
-    SlotPlacement, alignment_cell_grid, alignment_from_grid, alignment_icon_role,
+    InspectorHeights, InspectorLayout, InspectorSlot, InspectorStep, MaskedTimeFieldState,
+    NumberFieldState, SlotPlacement, alignment_cell_grid, alignment_from_grid, alignment_icon_role,
     alignment_tooltip, editor_problem_text, editor_tab_order, field_base_tooltip, field_label_text,
     inspector_label_font_pt, margin_hint_text, pending_field_text,
 };

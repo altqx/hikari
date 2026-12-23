@@ -9,6 +9,8 @@ Guest SDK (`hikari-plugin-api`) and six official WebAssembly Component Model (`w
 5. `examples/keyframe-generator` (`hikarisub.keyframe-generator`) — keyframe timing snap command.
 6. `examples/macro-chains` (`hikarisub.macro-chains`) — grouped multi-operation macro chain runner.
 
+`examples/first-plugin` is the plugin that [the guide](../docs/plugin-guide.md) builds step by step.
+
 This workspace is intentionally excluded from the root `Cargo.toml` so `wit-bindgen` and its `wasm-tools` crates stay out of the main app's `Cargo.lock`.
 
 ## Build and test
@@ -18,11 +20,11 @@ rustup target add wasm32-wasip2
 cargo build --manifest-path plugin-sdk/Cargo.toml --workspace --target wasm32-wasip2 --release --locked
 ```
 
-Run the `--test-plugin` harness against any built component with `hikari-plugin-host`:
+Run a plugin's tests with `hikarisub --test-plugin <folder> <tests.jsonl>`. In a source tree, `hikari-plugin-host` takes the same arguments, and `--wasm` names a component that isn't in the plugin's folder yet:
 
 ```bash
 hikari-plugin-host --test-plugin plugin-sdk/examples/ass-tags \
-  --script plugin-sdk/examples/ass-tags/tests/harness.jsonl \
+  plugin-sdk/examples/ass-tags/tests/harness.jsonl \
   --document plugin-sdk/examples/ass-tags/tests/sample.ass \
   --wasm plugin-sdk/target/wasm32-wasip2/release/hikari_plugin_ass_tags.wasm
 ```

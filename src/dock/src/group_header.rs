@@ -12,7 +12,7 @@ use gpui::{
     size,
 };
 use gpui_component::dock::{AnyDrag, BasePanelView, DragPanel, PanelHandle, TabGroupContext};
-use hikari_theme::{HikariTheme, IconBridge};
+use hikari_theme::{HikariTheme, IconBridge, TypeRole, UiFont};
 
 use crate::ShowFocusedContextMenu;
 use crate::chrome::{DockLabels, DockPalette, focus_frame};
@@ -23,7 +23,9 @@ use crate::header::{
     TabMeasurement, ToolbarSpec, compute_group_header_layout, step_header_focus,
 };
 
-pub(crate) const HEADER_FONT_SIZE: f32 = 12.0;
+pub(crate) fn header_text_size(cx: &App) -> Pixels {
+    UiFont::current(cx).role_size(TypeRole::SMALL)
+}
 pub(crate) const TITLE_X: f32 = 12.0;
 const TAB_LABEL_X: f32 = 10.0;
 const UNDERLINE: f32 = 2.0;
@@ -191,32 +193,28 @@ impl Render for DragTitle {
             .border_color(palette.line)
             .rounded(palette.radius)
             .opacity(0.85)
-            .text_size(px(HEADER_FONT_SIZE))
+            .text_size(header_text_size(cx))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(palette.text)
             .child(self.title.clone())
     }
 }
 
-fn ui_font(weight: FontWeight) -> Font {
-    Font {
-        weight,
-        ..font(".SystemUIFont")
-    }
-}
-
-fn label_width(text: &str, weight: FontWeight, window: &mut Window) -> f32 {
+fn label_width(text: &str, weight: FontWeight, window: &mut Window, cx: &App) -> f32 {
     if text.is_empty() {
         return 0.0;
     }
     let run = TextRun {
         len: text.len(),
-        font: ui_font(weight),
+        font: Font {
+            weight,
+            ..font(UiFont::current(cx).family)
+        },
         ..Default::default()
     };
     let line = window.text_system().shape_line(
         SharedString::from(text.to_owned()),
-        px(HEADER_FONT_SIZE),
+        header_text_size(cx),
         &[run],
         None,
     );
@@ -255,7 +253,11 @@ fn header_layout(
     {
         descriptor.toolbar = Some(ToolbarSpec::new(name, measured));
     }
-    compute_group_header_layout(measurements, active_ix, &descriptor, width)
+    let mut layout = compute_group_header_layout(measurements, active_ix, &descriptor, width);
+    if state.rtl.get() {
+        layout.mirror_tabs(width);
+    }
+    layout
 }
 
 fn menu_button_bounds(header: Bounds<Pixels>, menu_x: f32) -> Bounds<Pixels> {
@@ -356,7 +358,7 @@ pub(crate) fn render_group_header(
             TabMeasurement::new(
                 tab.name.clone(),
                 tab.title.clone(),
-                label_width(&tab.title, FontWeight::SEMIBOLD, window),
+                label_width(&tab.title, FontWeight::SEMIBOLD, window, cx),
             )
         })
         .collect();
@@ -511,7 +513,7 @@ pub(crate) fn render_group_header(
                 _ => return,
             };
             cx.stop_propagation();
-            let next = step_header_focus(mode, tab_count, active_ix, current, direction);
+            let next = step_header_focus(mode, tab_count, active_ix, current, direction, rtl);
             if next.focus == current {
                 return;
             }
@@ -669,7 +671,7 @@ pub(crate) fn render_group_header(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_size(px(HEADER_FONT_SIZE))
+                .text_size(header_text_size(cx))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(palette.text)
                 .child(title.clone());
@@ -725,7 +727,7 @@ pub(crate) fn render_group_header(
                             .flex()
                             .items_center()
                             .whitespace_nowrap()
-                            .text_size(px(HEADER_FONT_SIZE))
+                            .text_size(header_text_size(cx))
                             .font_weight(if selected {
                                 FontWeight::SEMIBOLD
                             } else {
@@ -818,7 +820,12 @@ pub(crate) fn render_group_header(
                     let group_for_drop = group.clone();
                     tab_el = tab_el
                         .drag_over::<DragPanel>(move |s, _, _, _| {
-                            s.border_l(px(2.0)).border_color(palette.accent)
+                            let s = if rtl {
+                                s.border_r(px(2.0))
+                            } else {
+                                s.border_l(px(2.0))
+                            };
+                            s.border_color(palette.accent)
                         })
                         .on_drop(move |drag: &DragPanel, window, cx| {
                             cx.stop_propagation();

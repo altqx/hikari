@@ -14,6 +14,7 @@ pub(crate) use hikari_panel_grid::PANEL_GRID as GRID;
 pub(crate) use hikari_panel_video::PANEL_VIDEO as VIDEO;
 pub(crate) use hikari_panel_workspace::{PANEL_HISTORY as HISTORY, PANEL_LOG as LOG};
 pub(crate) use hikari_plugins_ui::PANEL_PLUGINS as PLUGINS;
+use hikari_shell::HotkeyWindow;
 pub(crate) use hikari_spelling_ui::SPELLCHECKER_PANEL_NAME as SPELLCHECKER;
 pub(crate) use hikari_tools_ui::{
     FIND_PANEL_NAME as SEARCH, PROBLEMS_PANEL_NAME as QC_NOTES, SHIFT_TIMES_PANEL_NAME as TIMING,
@@ -115,3 +116,14 @@ pub(crate) const TAB_HEADER_PANELS: [&str; 12] = [
 ];
 
 pub(crate) const BOTTOM_DOCKS: [&str; 3] = [REFERENCE, SPELLCHECKER, LOG];
+
+pub(crate) fn shortcut_scope(panel: &str) -> Option<HotkeyWindow> {
+    match panel {
+        GRID => Some(HotkeyWindow::Grid),
+        EDITOR => Some(HotkeyWindow::Editor),
+        VIDEO => Some(HotkeyWindow::Video),
+        AUDIO => Some(HotkeyWindow::Audio),
+        NODE_GRAPH => Some(HotkeyWindow::NodeGraph),
+        _ => None,
+    }
+}

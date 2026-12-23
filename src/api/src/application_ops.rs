@@ -175,7 +175,7 @@ fn run_macro(host: &mut ApiHost<'_>, command: &str) -> ApiResult {
     let Some(automation) = host.automation.as_deref_mut() else {
         return no_command(command);
     };
-    match automation.run_macro(request) {
+    match automation.start_macro(request) {
         Ok(_) => Ok(json!({ "command": command, "ran": true })),
         Err(MacroStart::Busy) => fail(
             errors::BUSY,

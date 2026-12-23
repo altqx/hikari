@@ -329,6 +329,37 @@ pub fn inline_role_id(role: Role) -> &'static str {
     }
 }
 
+/// The user's actions in the rows of the `ai.inline.actions` setting; unreadable rows are left out.
+pub fn stored_inline_actions(rows: &[String]) -> Vec<CustomInlineAction> {
+    rows.iter()
+        .filter_map(|row| serde_json::from_str::<CustomInlineAction>(row).ok())
+        .filter(|action| !action.name.trim().is_empty())
+        .map(|mut action| {
+            if inline_role_from_id(&action.role).is_none() {
+                "chat".clone_into(&mut action.role);
+            }
+            action
+        })
+        .collect()
+}
+
+/// The rows of the `ai.inline.actions` setting for `actions`; actions without a name are left out.
+pub fn inline_action_rows(actions: &[CustomInlineAction]) -> Vec<String> {
+    actions
+        .iter()
+        .filter(|action| !action.name.trim().is_empty())
+        .map(|action| {
+            json!({
+                "name": action.name.trim(),
+                "instruction": action.instruction.trim(),
+                "role": inline_role_id(action.parsed_role()),
+                "ask": action.ask,
+            })
+            .to_string()
+        })
+        .collect()
+}
+
 fn utf8(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -1053,43 +1084,12 @@ impl InlineAiController {
     }
 
     pub fn actions(&self) -> Vec<CustomInlineAction> {
-        let rows = self
-            .settings
-            .lock()
-            .expect("settings")
-            .list(setting_ids::AI_INLINE_ACTIONS);
-        let mut out = Vec::new();
-        for row in rows {
-            if let Ok(mut parsed) = serde_json::from_str::<CustomInlineAction>(&row) {
-                if parsed.name.trim().is_empty() {
-                    continue;
-                }
-                if inline_role_from_id(&parsed.role).is_none() {
-                    parsed.role = "chat".to_owned();
-                }
-                out.push(parsed);
-            }
-        }
-        out
+        let settings = self.settings.lock().expect("settings");
+        stored_inline_actions(&settings.list(setting_ids::AI_INLINE_ACTIONS))
     }
 
     pub fn set_actions(&self, actions: &[CustomInlineAction]) {
-        let mut rows = Vec::new();
-        for action in actions {
-            let name = action.name.trim();
-            if name.is_empty() {
-                continue;
-            }
-            let normalized = json!({
-                "name": name,
-                "instruction": action.instruction.trim(),
-                "role": inline_role_id(action.parsed_role()),
-                "ask": action.ask,
-            });
-            if let Ok(s) = serde_json::to_string(&normalized) {
-                rows.push(s);
-            }
-        }
+        let rows = inline_action_rows(actions);
         let _ = self
             .settings
             .lock()

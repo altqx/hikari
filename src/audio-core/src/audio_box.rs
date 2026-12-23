@@ -232,7 +232,7 @@ struct Inner {
     path: String,
     from_video: bool,
     video_new_index: bool,
-    video_index_file: String,
+    index_of_track: Option<(i32, String)>,
     reused: bool,
     choosing: bool,
     declined: bool,
@@ -319,7 +319,7 @@ impl AudioBox {
                 path: String::new(),
                 from_video: false,
                 video_new_index: false,
-                video_index_file: String::new(),
+                index_of_track: None,
                 reused: false,
                 choosing: false,
                 declined: false,
@@ -372,6 +372,11 @@ impl AudioBox {
     }
 
     pub fn open(&self, path: &str) {
+        self.open_with_index(path, None);
+    }
+
+    /// Opens `path` with an index that is there already, if its track is the one that is opened.
+    pub fn open_with_index(&self, path: &str, index_of_track: Option<(i32, String)>) {
         self.close();
         let (request, observer) = {
             let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -382,7 +387,7 @@ impl AudioBox {
             s.declined = false;
             s.from_video = false;
             s.video_new_index = false;
-            s.video_index_file.clear();
+            s.index_of_track = index_of_track;
             if let Some(audio) = Self::dummy_audio(path) {
                 s.audio = Some(Arc::new(audio));
                 s.progress = 1.0;
@@ -422,7 +427,8 @@ impl AudioBox {
             s.declined = false;
             s.from_video = true;
             s.video_new_index = video_new_index;
-            s.video_index_file = handoff_index_file.to_owned();
+            s.index_of_track =
+                (!handoff_index_file.is_empty()).then(|| (track, handoff_index_file.to_owned()));
             s.state = AudioBoxState::Opening;
             s.indexing = (0, 0);
             s.progress = 0.0;
@@ -479,7 +485,7 @@ impl AudioBox {
             s.path.clear();
             s.from_video = false;
             s.video_new_index = false;
-            s.video_index_file.clear();
+            s.index_of_track = None;
             s.choosing = false;
             s.indexing = (0, 0);
             s.progress = 0.0;
@@ -761,8 +767,9 @@ fn open_track(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, track: 
             .settings
             .as_ref()
             .map_or_else(AudioCacheSettings::default, |f| f());
-        let index = if s.from_video && !s.video_index_file.is_empty() {
-            s.video_index_file.clone()
+        let of_video = s.index_of_track.as_ref().filter(|(of, _)| *of == track);
+        let index = if let Some((_, file)) = of_video {
+            file.clone()
         } else if settings.index_dir.as_os_str().is_empty() {
             String::new()
         } else {
@@ -793,6 +800,7 @@ fn open_track(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, track: 
 
     let inner_done = Arc::clone(inner);
     let alive_done = alive.clone();
+    let used_index = PathBuf::from(&index);
     let done = Box::new(move |opened: Result<DisplayAudioOpened, AudioFailure>| {
         if !is_current(&inner_done, &alive_done, request) {
             return;
@@ -861,6 +869,7 @@ fn open_track(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, track: 
                     &alive_done,
                     request,
                     opened.info,
+                    &used_index,
                     opened.new_index || video_new_index,
                 );
             }
@@ -870,11 +879,19 @@ fn open_track(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, track: 
     port.open_display_audio(&path, track, &index, progress, done);
 }
 
+fn is_older(file: &Path, than: &Path) -> bool {
+    let modified = |path: &Path| path.metadata().and_then(|meta| meta.modified()).ok();
+    modified(file)
+        .zip(modified(than))
+        .is_some_and(|(file, than)| file < than)
+}
+
 fn handle_opened(
     inner: &Arc<Mutex<Inner>>,
     alive: &Weak<()>,
     request: u64,
     info: AudioInfo,
+    index: &Path,
     new_index: bool,
 ) {
     if info.format != SampleFormat::S16
@@ -920,7 +937,7 @@ fn handle_opened(
         cache_file = settings
             .cache_dir
             .join(audio_cache_name(&path, track, info.channels, delay));
-        if !new_index && cache_file.exists() {
+        if !new_index && cache_file.exists() && !is_older(&cache_file, index) {
             match cached_audio_store(&cache_file, info.channels) {
                 Some(s) => {
                     reused = true;
@@ -998,28 +1015,23 @@ fn handle_opened(
 }
 
 fn scan_next(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64) {
-    let (audio, defer) = {
-        let s = inner.lock().unwrap_or_else(|e| e.into_inner());
-        (s.audio.clone(), s.defer.clone())
-    };
-    let Some(audio) = audio else {
-        return;
-    };
-    if !audio.scan_stored(AudioBox::BLOCK_FRAMES) {
-        mark_ready(inner);
-        return;
-    }
-    let inner_cb = Arc::clone(inner);
-    let alive_cb = alive.clone();
-    let step: DeferStepFn = Box::new(move || {
-        if is_current(&inner_cb, &alive_cb, request) {
-            scan_next(&inner_cb, &alive_cb, request);
+    while is_current(inner, alive, request) {
+        let (audio, defer) = {
+            let s = inner.lock().unwrap_or_else(|e| e.into_inner());
+            (s.audio.clone(), s.defer.clone())
+        };
+        let Some(audio) = audio else {
+            return;
+        };
+        if !audio.scan_stored(AudioBox::BLOCK_FRAMES) {
+            mark_ready(inner);
+            return;
         }
-    });
-    if let Some(defer) = defer {
-        defer(step);
-    } else {
-        step();
+        if let Some(defer) = defer {
+            let (inner, alive) = (Arc::clone(inner), alive.clone());
+            defer(Box::new(move || scan_next(&inner, &alive, request)));
+            return;
+        }
     }
 }
 
@@ -1229,6 +1241,7 @@ mod tests {
     use std::sync::atomic::{AtomicI32, Ordering};
 
     use super::*;
+    use crate::display_audio::cache_parts_of;
     use crate::port::{OpenedCallback, ProbedCallback, ProgressCallback, ReadCallback};
 
     struct FakePortState {
@@ -1548,10 +1561,7 @@ mod tests {
             0,
         ));
         assert_eq!(f.audio_box.cache_file(), file);
-        let mut part = file.as_os_str().to_os_string();
-        part.push(".part");
-        let part = PathBuf::from(part);
-        assert!(part.exists());
+        assert_eq!(cache_parts_of(&file).len(), 1);
         {
             let s = f.source.state.lock().unwrap();
             assert_eq!(s.reads.len(), 1);
@@ -1581,7 +1591,7 @@ mod tests {
         assert!(changes.load(Ordering::Relaxed) > 4);
         drop(audio);
         f.audio_box.close();
-        assert!(!part.exists());
+        assert!(cache_parts_of(&file).is_empty());
         assert_eq!(fs::metadata(&file).unwrap().len(), 400_000 * 4);
         assert!(f.logged.lock().unwrap().is_empty());
     }
@@ -1594,13 +1604,10 @@ mod tests {
         f.source.opened(1, 1_000_000, true);
         f.source.answer(5, 1, false);
         let file = f.audio_box.cache_file();
-        let mut part_os = file.as_os_str().to_os_string();
-        part_os.push(".part");
-        let part = PathBuf::from(part_os);
-        assert!(part.exists());
+        assert_eq!(cache_parts_of(&file).len(), 1);
         f.audio_box.close();
         assert_eq!(f.source.state.lock().unwrap().cancels, 1);
-        assert!(!part.exists());
+        assert!(cache_parts_of(&file).is_empty());
         assert!(!file.exists());
     }
 
@@ -1890,6 +1897,40 @@ mod tests {
         f.source.opened(1, 400_000, false);
         assert!(!f.audio_box.cache_reused());
         assert_eq!(f.source.state.lock().unwrap().reads.len(), 1);
+    }
+
+    #[test]
+    fn a_cache_older_than_the_index_belongs_to_a_replaced_file_and_is_read_again() {
+        let f = BoxFixture::new("replaced");
+        f.audio_box.open("/media/ep.mkv");
+        f.source.probed_one_track();
+        f.source.opened(1, 400_000, true);
+        f.source.answer(0, 1, true);
+        f.source.answer(0, 1, true);
+        assert_eq!(f.audio_box.state(), AudioBoxState::Ready);
+        let cache = f.audio_box.cache_file();
+        f.audio_box.close();
+
+        let index = f.dir.join("video.ffindex");
+        fs::write(&index, "index").unwrap();
+        let indexed = index.metadata().unwrap().modified().unwrap();
+        for (cached_after_index, reused) in [(true, true), (false, false)] {
+            let minute = std::time::Duration::from_secs(60);
+            let cached = if cached_after_index {
+                indexed + minute
+            } else {
+                indexed - minute
+            };
+            let file = fs::File::options().write(true).open(&cache).unwrap();
+            file.set_modified(cached).unwrap();
+            let index = index.to_string_lossy().into_owned();
+            f.audio_box
+                .open_with_index("/media/ep.mkv", Some((1, index)));
+            f.source.probed_one_track();
+            f.source.opened(1, 400_000, false);
+            assert_eq!(f.audio_box.cache_reused(), reused);
+            f.audio_box.close();
+        }
     }
 
     #[test]

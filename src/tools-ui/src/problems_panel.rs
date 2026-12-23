@@ -39,8 +39,8 @@ use hikari_shell::{
     LogNoticeRequest, LogSeverity, MediaSessionHandle, MenuItem, MessageBoxSpec, MessageChoice,
     MessageChoiceRole, MessageHost, NoticeSeverity, PanelDescriptor, PanelHost, PanelRegistration,
     ProblemsEntity, ProblemsHandle, SettingsChanged, SettingsEntity, SettingsHandle,
-    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, edited_caret, file_drop_area,
-    panel_statuses, post_notice, show_context_menu, show_line_in_grid, show_panel,
+    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, active_shell_window, edited_caret,
+    file_drop_area, panel_statuses, post_notice, show_context_menu, show_line_in_grid, show_panel,
 };
 use hikari_subtitle::{Line, SubtitleFormat};
 use hikari_theme::{Colour, TypeRole, UiFontStyled as _};
@@ -3293,7 +3293,10 @@ pub(crate) fn in_shown_qc_notes_panel(
             .read(cx)
             .shown_in
             .filter(|window| cx.windows().contains(window))
-            .or_else(|| cx.try_global::<PanelHost>().map(PanelHost::window));
+            .or_else(|| {
+                cx.try_global::<PanelHost>()?
+                    .window(active_shell_window(cx))
+            });
         if let Some(shown_in) = shown_in {
             let _ = shown_in.update(cx, |_, window, cx| {
                 panel.update(cx, |panel, cx| action(panel, window, cx));

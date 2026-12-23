@@ -1288,13 +1288,20 @@ impl Global for OpenSpellchecker {}
 /// from the active line.
 pub fn open_spellchecker(cx: &mut App) {
     hikari_shell::show_panel(SPELLCHECKER_PANEL_NAME, cx);
-    let checking = cx
-        .try_global::<OpenSpellchecker>()
-        .and_then(|open| open.panel.as_ref()?.upgrade())
-        .filter(|panel| panel.read(cx).is_checking());
-    if let Some(panel) = checking {
+    if let Some(panel) = checking_panel(cx) {
         panel.update(cx, |panel, cx| panel.start(cx));
     }
+}
+
+fn checking_panel(cx: &App) -> Option<Entity<SpellCheckerPanel>> {
+    cx.try_global::<OpenSpellchecker>()
+        .and_then(|open| open.panel.as_ref()?.upgrade())
+        .filter(|panel| panel.read(cx).is_checking())
+}
+
+/// Whether the Spellchecker panel is in the middle of a check.
+pub fn spellchecker_is_checking(cx: &App) -> bool {
+    checking_panel(cx).is_some()
 }
 
 pub fn register_spellchecker_panel(

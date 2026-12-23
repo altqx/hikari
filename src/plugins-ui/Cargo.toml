@@ -14,21 +14,30 @@ layer = "L3"
 futures = { workspace = true }
 gpui = { workspace = true }
 gpui-component = { workspace = true }
+hikari-base64 = { workspace = true }
 hikari-dock = { workspace = true }
+hikari-document = { workspace = true }
+hikari-editor-core = { path = "../editor-core" }
 hikari-hotkeys = { workspace = true }
 hikari-i18n = { workspace = true }
 hikari-minisign = { workspace = true }
 hikari-plugin-protocol = { workspace = true }
 hikari-plugin-runtime = { path = "../plugin-runtime" }
 hikari-seams = { workspace = true }
+hikari-settings = { workspace = true }
 hikari-shell = { workspace = true }
 hikari-theme = { workspace = true }
+hikari-workspace = { path = "../workspace" }
+image = { workspace = true, features = ["jpeg", "png"] }
+notify = { workspace = true }
 serde_json = { workspace = true }
+svgtypes = { workspace = true }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-hikari-base64 = { workspace = true }
+hikari-helper-framing = { workspace = true }
 ring = { workspace = true }
+serde = { workspace = true }
 
 [lints]
 workspace = true

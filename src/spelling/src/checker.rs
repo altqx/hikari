@@ -12,6 +12,7 @@ use hikari_task_pool::TaskPool;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::SystemTime;
 
 /// Low-level spell-checking engine implemented by L1 `hikari-hunspell` or test fakes.
 pub trait SpellingBackend: Send {
@@ -41,6 +42,8 @@ pub struct PluginDictionary {
     pub language: String,
     pub aff: PathBuf,
     pub dic: PathBuf,
+    /// When `aff` and `dic` were last written.
+    pub changed: [Option<SystemTime>; 2],
 }
 
 /// Storage tier for added spelling words.
@@ -283,9 +286,12 @@ impl SpellChecker {
         self.on_invalidated = Some(Arc::new(handler));
     }
 
-    /// Sets plugin-provided dictionaries searched after configured folders; read by [`Self::initialize`].
-    pub fn set_plugin_dictionaries(&mut self, dictionaries: Vec<PluginDictionary>) {
+    /// Sets plugin-provided dictionaries searched after configured folders; says whether they changed
+    /// and have to load again.
+    pub fn set_plugin_dictionaries(&mut self, dictionaries: Vec<PluginDictionary>) -> bool {
+        let changed = self.plugin_dictionaries != dictionaries;
         self.plugin_dictionaries = dictionaries;
+        changed
     }
 
     /// Sets the project word list path (`.hikari/dictionary.txt`); empty path disables it.

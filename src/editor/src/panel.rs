@@ -27,12 +27,12 @@ use hikari_shell::{
     EDITOR_AI_SUBMENU, EditedCaret, EditedText, EditorFocusHandle, HotkeyWindow, I18nEntity,
     InlineAiHandle, KeymapChanged, KeymapHandle, LineSelection, LineSpan, LineText,
     LiteralMenuItem, LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor,
-    PanelRegistration, PanelRegistrationStore, ProblemsChanged, ProblemsHandle,
+    PanelRegistration, PanelRegistrationStore, PluginContent, ProblemsChanged, ProblemsHandle,
     ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences,
     TextMenuAction, TextMenuCapabilities, TypingStep, WindowDocumentChanged, WindowGrammar,
     WindowSpelling, WorkspaceHandle, active_theme, build_text_menu_rows, clipboard_has_text,
-    colour_to_rgba, menu_is_open, register_typing_history, shared_session, shell_window_of,
-    show_context_menu, window_spell_checker,
+    colour_to_rgba, menu_is_open, plugin_content, register_typing_history, shared_session,
+    shell_window_of, show_context_menu, window_spell_checker,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
@@ -40,10 +40,10 @@ use serde_json::json;
 use crate::ass_input::{AssInputKind, AssTextInput, AssTextInputEvent, MaskedKey};
 use crate::colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 use crate::fields::{
-    AlignmentPopoverState, DraggedField, EditorFocusField, INSPECTOR_CHROME_X,
-    INSPECTOR_CONTROL_HEIGHT, InspectorLayout, InspectorSlot, MaskedTimeFieldState,
-    NumberFieldState, alignment_icon_role, alignment_tooltip, editor_problem_text,
-    editor_tab_order, field_base_tooltip, margin_hint_text, pending_field_text,
+    AlignmentPopoverState, DraggedField, EditorFocusField, INSPECTOR_CHROME_X, InspectorHeights,
+    InspectorLayout, InspectorSlot, MaskedTimeFieldState, NumberFieldState, alignment_icon_role,
+    alignment_tooltip, editor_problem_text, editor_tab_order, field_base_tooltip, margin_hint_text,
+    pending_field_text,
 };
 use crate::grammar::ShownGrammar;
 use crate::problem_marks::ProblemMark;
@@ -171,7 +171,7 @@ pub struct EditorPanel {
     layout_dir: hikari_shell::LayoutDirection,
     reported_minimum: Option<Size<Pixels>>,
     slot_minimums: Vec<(InspectorSlot, f32)>,
-    text_field_height: f32,
+    inspector_heights: InspectorHeights,
     panel_width: f32,
     panel_height: f32,
     last_focus_seq: u64,
@@ -334,7 +334,7 @@ impl EditorPanel {
             layout_dir: hikari_shell::LayoutDirection::Ltr,
             reported_minimum: None,
             slot_minimums: Vec::new(),
-            text_field_height: INSPECTOR_CONTROL_HEIGHT,
+            inspector_heights: InspectorHeights::default(),
             panel_width: 900.0,
             panel_height: 220.0,
             last_focus_seq: 0,
@@ -543,6 +543,7 @@ impl EditorPanel {
         panel._subscriptions = vec![
             cx.observe_global::<WindowSpelling>(Self::refresh_spelling),
             cx.observe_global::<WindowGrammar>(Self::refresh_grammar),
+            cx.observe_global::<PluginContent>(Self::follow_plugin_snippets),
             sub_ws,
             sub_shared,
             sub_settings,
@@ -556,6 +557,7 @@ impl EditorPanel {
             sub_i18n,
         ];
         panel._subscriptions.extend(field_subs);
+        panel.follow_plugin_snippets(cx);
 
         let this = cx.weak_entity();
         let sub_keys = cx.intercept_keystrokes(move |event, window, cx| {
@@ -658,8 +660,20 @@ impl EditorPanel {
         &self.spell_marks[role.index()]
     }
 
-    pub fn set_plugin_snippets(&mut self, snippets: Vec<PluginSnippet>) {
-        self.state.tag_list_mut().set_plugin_snippets(snippets);
+    fn follow_plugin_snippets(&mut self, cx: &mut Context<Self>) {
+        let snippets = plugin_content(cx).snippets.into_iter();
+        let snippets = snippets.map(|snippet| PluginSnippet {
+            plugin_id: snippet.plugin,
+            plugin_name: snippet.plugin_name,
+            title: snippet.title,
+            prefix: snippet.prefix,
+            insert: snippet.insert,
+            description: snippet.description,
+        });
+        self.state
+            .tag_list_mut()
+            .set_plugin_snippets(snippets.collect());
+        cx.notify();
     }
 
     fn show_tag_list_options(
@@ -3349,7 +3363,7 @@ impl EditorPanel {
 
     pub fn inspector_layout(&self) -> InspectorLayout {
         let width = (self.panel_width - INSPECTOR_CHROME_X).max(0.0);
-        InspectorLayout::compute_with(width, self.text_field_height, |slot| {
+        InspectorLayout::compute_with(width, self.inspector_heights, |slot| {
             self.slot_minimums
                 .iter()
                 .find(|(measured, _)| *measured == slot)
@@ -4360,7 +4374,7 @@ impl Render for EditorPanel {
             caption("editor-translated-text", cx)
         };
         self.slot_minimums = self.measure_slots(window, cx);
-        self.text_field_height = view::text_field_height(cx);
+        self.inspector_heights = view::inspector_heights(cx);
         let minimum = self.body_minimum(window, cx);
         if self.reported_minimum != Some(minimum)
             && report_body_minimum(self.settings_window, minimum, cx)

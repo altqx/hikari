@@ -2,6 +2,7 @@
 
 mod busy_ring;
 mod button;
+mod choice_list;
 mod date_picker;
 mod field;
 mod focus;
@@ -25,19 +26,20 @@ pub use button::{
     Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, ToolFill, icon_element,
     theme_icon, tinted_icon,
 };
+pub use choice_list::{ChoiceDetail, ChoiceSearch};
 pub use date_picker::{
     DatePicker, DatePickerEvent, DateShortcut, first_weekday, format_date, local_today, month_grid,
     parse_date, short_date_pattern,
 };
 pub use field::{
     ComboBox, ComboPopupList, ComboTier, DismissHandler, EditableComboBox, FieldAlign, FieldInput,
-    FieldLook, SelectHandler, SpinBox, SpinBoxEvent, TextArea, TextField, field_frame, int_input,
-    number_format, padded_text_area, spin_box_height,
+    FieldLook, SelectHandler, SpinBox, SpinBoxEvent, TEXT_AREA_WRAP_ROOM, TextArea, TextField,
+    field_frame, int_input, number_format, padded_text_area, spin_box_height,
 };
 pub use focus::{
     CONTROL_SCOPE_CONTEXT, ControlKeysBound, FocusNext, FocusPrevious, bind_control_keys,
-    control_focus, control_scope, focus_as_tab, forget_tab_focus, mark_focused_as_tab, pressable,
-    tab_focused, tab_key_focused,
+    control_focus, control_scope, drawn_radio, focus_as_tab, forget_tab_focus, mark_focused_as_tab,
+    pressable, tab_focused, tab_key_focused,
 };
 pub(crate) use focus::{
     is_space_click, note_push_button, push_button_focused, space_activates, space_held,
@@ -55,8 +57,9 @@ pub use range::{
 };
 pub use style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS,
-    RADIUS, button_height, darker, focus_outline, label_height, over, paint_check_mark,
-    paint_chevron, popover_shadow, pressed_button_colour, qt_uniform_cells, rgba, with_opacity,
+    RADIUS, body_text, button_height, darker, focus_outline, label_height, over, paint_check_mark,
+    paint_chevron, paint_fold_arrow, popover_shadow, pressed_button_colour, qt_uniform_cells, rgba,
+    with_opacity,
 };
 pub use surface::{
     DialogCard, FieldError, FooterLayout, FooterRole, GroupBox, footer_order, footer_order_in,
@@ -70,4 +73,4 @@ pub use toggle::{
     CheckBox, CheckState, IndexHandler, RadioButton, Segment, SegmentedButtons, Tab, TabBar,
     ToggleHandler,
 };
-pub use tooltip::{HkTooltip, TOOLTIP_DELAY, ToolTip, tooltip_body, with_tooltip};
+pub use tooltip::{HkTooltip, TOOLTIP_DELAY, tooltip_body, with_tooltip, with_tooltip_content};

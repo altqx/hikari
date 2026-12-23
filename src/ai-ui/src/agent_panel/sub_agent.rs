@@ -78,6 +78,7 @@ impl AgentPanelView {
             .flex_none()
             .m(px(8.0))
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(8.0))
             .child(chip(

@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
@@ -8,18 +8,24 @@ use gpui::{
     Window, div, px,
 };
 use hikari_document::DocumentId;
+use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, ControlColours, Popover, rgba};
 use hikari_shell::{I18nHandle, WorkspaceHandle};
-use hikari_tools_ui::{translation_mode_available, translation_mode_on, turn_on_translation_mode};
+use hikari_tools_ui::{translation_mode_available_for, turn_on_translation_mode};
 
-use crate::panels::in_main_window;
+use crate::assistant_wiring::translation_mode_on_in;
+use crate::panels::in_shell_window;
 
 const WIDTH: f32 = 360.0;
 const PADDING: f32 = 12.0;
 
-struct QuestionHandle(WeakEntity<TranslationQuestion>);
+#[derive(Default)]
+struct Questions {
+    open: BTreeMap<WindowId, WeakEntity<TranslationQuestion>>,
+    declined: HashSet<DocumentId>,
+}
 
-impl Global for QuestionHandle {}
+impl Global for Questions {}
 
 /// qt-final's `TranslationModeQuestion`, below the layout switcher.
 pub(crate) struct TranslationQuestion {
@@ -27,28 +33,27 @@ pub(crate) struct TranslationQuestion {
     turn_on: FocusHandle,
     return_focus: Option<FocusHandle>,
     asked_for: Option<DocumentId>,
-    declined: HashSet<DocumentId>,
+    shell: WindowId,
     _workspace: Option<Subscription>,
 }
 
-/// Offers Translation mode for the active file, unless it is on already or was declined before.
-pub(crate) fn ask_translation_mode(cx: &mut App) {
-    let Some(question) = cx
-        .try_global::<QuestionHandle>()
-        .and_then(|h| h.0.upgrade())
-    else {
+/// Offers Translation mode for the file `shell` shows, unless it is on already or was declined
+/// before.
+pub(crate) fn ask_translation_mode(shell: WindowId, cx: &mut App) {
+    let Some(questions) = cx.try_global::<Questions>() else {
         return;
     };
-    let Some(document) = active_document(cx) else {
+    let question = questions.open.get(&shell).and_then(WeakEntity::upgrade);
+    let Some((question, document)) = question.zip(document_in(shell, cx)) else {
         return;
     };
-    if !translation_mode_available(cx)
-        || translation_mode_on(cx)
-        || question.read(cx).declined.contains(&document)
+    if questions.declined.contains(&document)
+        || !translation_mode_available_for(document, cx)
+        || translation_mode_on_in(shell, cx)
     {
         return;
     }
-    in_main_window(cx, move |_, window, cx| {
+    in_shell_window(shell, cx, move |_, window, cx| {
         window.activate_window();
         question.update(cx, |question, cx| {
             question.asked_for = Some(document);
@@ -58,31 +63,41 @@ pub(crate) fn ask_translation_mode(cx: &mut App) {
     });
 }
 
-fn active_document(cx: &App) -> Option<DocumentId> {
-    cx.try_global::<WorkspaceHandle>()?
-        .0
-        .read(cx)
-        .active_document()
+fn document_in(shell: WindowId, cx: &App) -> Option<DocumentId> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    workspace.active_in(shell)
+}
+
+#[cfg(test)]
+pub(crate) fn asked_for_in(shell: WindowId, cx: &App) -> Option<DocumentId> {
+    let question = cx.global::<Questions>().open.get(&shell)?.upgrade()?;
+    question.read(cx).asked_for
 }
 
 impl TranslationQuestion {
-    pub(crate) fn new(anchor: Rc<Cell<Bounds<Pixels>>>, cx: &mut App) -> Entity<Self> {
+    pub(crate) fn new(
+        anchor: Rc<Cell<Bounds<Pixels>>>,
+        shell: WindowId,
+        cx: &mut App,
+    ) -> Entity<Self> {
         let workspace = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone());
         let question = cx.new(|cx| Self {
             anchor,
             turn_on: cx.focus_handle(),
             return_focus: None,
             asked_for: None,
-            declined: HashSet::new(),
+            shell,
             _workspace: workspace
                 .map(|ws| cx.observe(&ws, |this: &mut Self, _, cx| this.drop_if_stale(cx))),
         });
-        cx.set_global(QuestionHandle(question.downgrade()));
+        let open = &mut cx.default_global::<Questions>().open;
+        open.retain(|_, question| question.upgrade().is_some());
+        open.insert(shell, question.downgrade());
         question
     }
 
     fn drop_if_stale(&mut self, cx: &mut Context<Self>) {
-        if self.asked_for.is_some() && self.asked_for != active_document(cx) {
+        if self.asked_for.is_some() && self.asked_for != document_in(self.shell, cx) {
             self.asked_for = None;
             cx.notify();
         }
@@ -96,8 +111,8 @@ impl TranslationQuestion {
             window.focus(&focus, cx);
         }
         if !turn_on {
-            self.declined.insert(document);
-        } else if active_document(cx) == Some(document) {
+            cx.default_global::<Questions>().declined.insert(document);
+        } else if document_in(self.shell, cx) == Some(document) {
             cx.defer(|cx| {
                 turn_on_translation_mode(cx);
             });

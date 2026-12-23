@@ -145,7 +145,7 @@ A plugin package with no code: no `main` and no programs. It only adds themes, i
 _Avoid_: Theme pack or resource pack as separate kinds; they are plugins.
 
 **Program**:
-An outside program a plugin declares in its manifest, bundled or downloaded with a pinned SHA-256, that HikariSub starts in its sandbox: a language server, an MCP server, a tool, or a program plugin's own code.
+An outside program a plugin declares in its manifest, bundled or downloaded with a pinned SHA-256, that HikariSub starts in its sandbox: a language server, an MCP server or a tool.
 _Avoid_: Process or binary for the declared thing; a program can run as several processes.
 
 **Problem**:

@@ -105,6 +105,15 @@ impl UiFont {
         }
     }
 
+    /// The line height of `size` monospace text.
+    pub fn mono_text_line_height(&self, size: Pixels, cx: &App) -> Pixels {
+        Self::font_height(&self.mono_family, size, cx)
+    }
+
+    pub fn text_line_height(&self, size: Pixels, cx: &App) -> Pixels {
+        Self::font_height(&self.family, size, cx)
+    }
+
     fn font_height(family: &SharedString, size: Pixels, cx: &App) -> Pixels {
         let text = cx.text_system();
         let id = text.resolve_font(&font(family.clone()));
@@ -161,6 +170,10 @@ impl UiFont {
         )
     }
 
+    pub fn mono_role_line_height(&self, role: TypeRole, cx: &App) -> Pixels {
+        self.mono_text_line_height(self.role_size(role), cx)
+    }
+
     /// Height of one line inside a text field, as Qt's `TextInput.contentHeight`.
     pub fn field_text_height(&self, role: TypeRole, cx: &App) -> Pixels {
         Self::font_height(&self.family, self.role_size(role), cx)
@@ -184,6 +197,15 @@ pub trait UiFontStyled: Styled + Sized {
         let f = UiFont::current(cx);
         self.text_size(f.role_size(role))
             .line_height(f.role_line_height(role))
+            .font_weight(role.weight)
+    }
+
+    /// Like [`Self::type_role`], in the monospace font.
+    fn mono_role(self, role: TypeRole, cx: &App) -> Self {
+        let f = UiFont::current(cx);
+        self.text_size(f.role_size(role))
+            .line_height(f.mono_role_line_height(role, cx))
+            .font_family(f.mono_family)
             .font_weight(role.weight)
     }
 

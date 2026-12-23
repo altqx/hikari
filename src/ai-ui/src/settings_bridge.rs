@@ -439,18 +439,13 @@ mod tests {
         assert!(!features.on());
         assert!(mcp.server().is_none());
 
-        view.update(cx, |v, cx| {
-            v.set_custom_acp_agents(
-                &[AcpAgent {
-                    id: "custom-1".into(),
-                    name: "Custom".into(),
-                    command: "custom-agent".into(),
-                    arguments: String::new(),
-                    program: String::new(),
-                }],
-                cx,
-            );
+        features.save_custom_agent(&AcpAgent {
+            id: "custom-1".into(),
+            name: "Custom".into(),
+            command: "custom-agent".into(),
+            ..AcpAgent::default()
         });
+        view.update(cx, |_, cx| flush_ai_settings_outbound(cx));
         assert_eq!(
             settings_entity
                 .read_with(cx, |s, _| s

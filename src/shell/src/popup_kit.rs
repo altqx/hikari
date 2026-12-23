@@ -41,6 +41,7 @@ pub const MIN_TOOLTIP_TIMEOUT_MS: u64 = 10_000;
 pub enum NoticeSeverity {
     #[default]
     Info,
+    Question,
     Warning,
     Error,
 }
@@ -48,7 +49,7 @@ pub enum NoticeSeverity {
 impl NoticeSeverity {
     pub const fn icon_role(self) -> &'static str {
         match self {
-            Self::Info => "notice-info",
+            Self::Info | Self::Question => "notice-info",
             Self::Warning => "notice-warning",
             Self::Error => "notice-error",
         }
@@ -731,7 +732,10 @@ impl MessageBoxView {
                         .a11y_dialog(
                             spec.title.clone(),
                             true,
-                            spec.severity != NoticeSeverity::Info,
+                            !matches!(
+                                spec.severity,
+                                NoticeSeverity::Info | NoticeSeverity::Question
+                            ),
                         )
                         .child(card),
                 ),
@@ -830,7 +834,7 @@ pub(crate) fn message_body(
     let ink = match severity {
         NoticeSeverity::Error => c.danger,
         NoticeSeverity::Warning => c.warning,
-        NoticeSeverity::Info => c.text,
+        NoticeSeverity::Info | NoticeSeverity::Question => c.text,
     };
     let detail = detail.filter(|detail| !detail.is_empty());
     let row = div()
@@ -881,7 +885,19 @@ fn message_icon(
     window: &Window,
     cx: &gpui::App,
 ) -> Option<gpui::Img> {
-    message_icon_role(severity.icon_role(), 32.0, ink, window, cx)
+    let accent = if severity == NoticeSeverity::Info {
+        active_theme(cx).roles.accent()
+    } else {
+        ink
+    };
+    hikari_theme::IconBridge::try_global(cx)?.icon_element(
+        severity.icon_role(),
+        px(32.0),
+        ink,
+        accent,
+        false,
+        window,
+    )
 }
 
 struct QueuedMessage {

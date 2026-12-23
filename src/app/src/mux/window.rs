@@ -31,6 +31,7 @@ use super::fonts::{
     FontCheck, FontCheckError, FontInputs, FontPlace, FontProof, FontTicks, MuxFont, check_fonts,
     is_ticked, unchecked,
 };
+use super::hss::chapter_count;
 use super::presets::PresetList;
 use super::template::{TemplateForm, preset_name};
 use super::{
@@ -756,9 +757,12 @@ impl MuxWindow {
                     let count = self.source().map_or(0, |s| s.chapter_count) as i64;
                     tr_count(cx, "matroska-mux-chapters-from-video", count, &[])
                 }
-                ChapterSourceChoice::Hss | ChapterSourceChoice::None => {
-                    tr(cx, "matroska-mux-no-chapters")
+                ChapterSourceChoice::Hss => {
+                    let hss = self.script.hss.as_ref();
+                    let count = hss.map_or(0, |hss| chapter_count(&hss.chapters)) as i64;
+                    tr_count(cx, "matroska-mux-chapters-from-hss", count, &[])
                 }
+                ChapterSourceChoice::None => tr(cx, "matroska-mux-no-chapters"),
             },
             Step::Output => {
                 let id = if plan.output_path.exists() {
@@ -1163,11 +1167,16 @@ impl MuxWindow {
     fn chapters_step(&self, plan: &MuxPlan, cx: &mut Context<Self>) -> Div {
         let muted = palette(cx).muted;
         let in_video = self.source().is_some_and(|source| source.chapter_count > 0);
+        let why_no_hss = match &self.script.hss {
+            None => Some("matroska-mux-chapters-need-hss"),
+            Some(hss) if hss.chapters.is_empty() => Some("matroska-mux-chapters-empty"),
+            Some(_) => None,
+        };
         let choices = [
             (
                 ChapterSourceChoice::Hss,
                 "matroska-mux-chapters-hss",
-                Some("matroska-mux-chapters-need-hss"),
+                why_no_hss,
             ),
             (
                 ChapterSourceChoice::Video,
@@ -1297,8 +1306,8 @@ impl MuxWindow {
         )
     }
 
-    /// What the presets' owner should know: what was left out, and which presets don't work.
-    fn preset_notes(&self, window: &Window, cx: &App) -> Vec<Div> {
+    /// What isn't in the output although the script or the preset has it, and which presets don't work.
+    fn notes(&self, window: &Window, cx: &App) -> Vec<Div> {
         let p = palette(cx);
         let left_out = [
             (
@@ -1312,6 +1321,20 @@ impl MuxWindow {
             .filter(|(is_left_out, _)| *is_left_out)
             .map(|(_, id)| tr(cx, id))
             .collect();
+        if let Some(hss) = &self.script.hss {
+            if hss.effects_left_out > 0 {
+                let count = hss.effects_left_out as i64;
+                notes.push(tr_count(
+                    cx,
+                    "matroska-mux-hss-effects-left-out",
+                    count,
+                    &[],
+                ));
+            }
+            if hss.included_chapters_left_out {
+                notes.push(tr(cx, "matroska-mux-hss-included-chapters-left-out"));
+            }
+        }
         notes.extend(self.presets.unreadable().iter().map(|(id, reason)| {
             let first_line = reason.lines().next().unwrap_or_default().to_owned();
             let name = preset_name(id, cx).to_string();
@@ -1682,7 +1705,7 @@ impl Render for MuxWindow {
             }
         }
         let (presets, notes) = if matches!(self.stage, Stage::Editing) && self.tools.is_some() {
-            (self.preset_row(cx), self.preset_notes(window, cx))
+            (self.preset_row(cx), self.notes(window, cx))
         } else {
             (None, Vec::new())
         };

@@ -943,7 +943,7 @@ impl VideoAudioOutput {
         let start = ms.max(0).saturating_mul(rate) / 1000;
         let count = audio.sample_count() - start;
         self.heard = false;
-        self.interrupted = false;
+        self.interrupted = !audio.is_decoded(start, 1);
         if count > 0 {
             self.play = Some(self.control.play(start, count, volume, 1.0));
         }
@@ -1014,7 +1014,7 @@ impl LiveVideoFrameSource {
             return None;
         }
         let Some(ms) = output.control.position_ms() else {
-            output.interrupted = output.heard;
+            output.interrupted |= output.heard;
             return None;
         };
         output.heard = true;
@@ -1212,6 +1212,11 @@ impl LiveVideoFrameSource {
             .map(i64::from)
             .collect();
         AegisubFrameTimes::from_frame_starts(starts)
+    }
+
+    pub(crate) fn has_video(&self) -> bool {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.metadata().is_some()
     }
 
     pub fn timeline_snapshot(

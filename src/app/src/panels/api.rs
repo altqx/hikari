@@ -5,13 +5,13 @@ use gpui::{App, AppContext as _, Entity};
 use hikari_dock::{DockEvent, DockWorkspace, DockWorkspaceEvent};
 use hikari_shell::{
     LAYOUT_PRESETS, LayoutKind, LayoutStatus, PanelApi, PanelChanged, PanelEvents,
-    PanelEventsHandle, PanelHost, PanelRegistrationStore, PanelStatus,
+    PanelEventsHandle, PanelRegistrationStore, PanelStatus, active_shell_window,
 };
 
 use super::saved::{qt_panel_name, rust_panel_name, same_name};
 use super::{
-    Panels, apply_preset, apply_saved_layout, current_preset, current_saved_layout, dock,
-    in_main_window, is_locked,
+    apply_preset, apply_saved_layout, current_preset, current_saved_layout, dock, i18n,
+    in_shell_window, is_locked, panels,
 };
 
 /// The panels the API names, in its order.
@@ -46,29 +46,40 @@ fn api_place(rust_name: &str) -> Option<usize> {
     API_PANELS.iter().position(|panel| *panel == name)
 }
 
-pub(super) fn install(workspace: &Entity<DockWorkspace>, cx: &mut App) {
+pub(super) fn install(cx: &mut App) {
     cx.set_global(PanelApi {
         list: Rc::new(statuses),
         resolve: Rc::new(resolve),
         layouts: Rc::new(layouts),
         apply_layout: Rc::new(|kind, name, cx| {
-            in_main_window(cx, move |_, window, cx| match kind {
-                LayoutKind::Preset => apply_preset(&name, window, cx),
-                LayoutKind::Saved => {
-                    apply_saved_layout(&name, window, cx);
-                }
-            });
+            in_shell_window(
+                active_shell_window(cx),
+                cx,
+                move |_, window, cx| match kind {
+                    LayoutKind::Preset => apply_preset(&name, window, cx),
+                    LayoutKind::Saved => {
+                        apply_saved_layout(&name, window, cx);
+                    }
+                },
+            );
         }),
     });
     let events = cx.new(|_| PanelEvents);
-    cx.set_global(PanelEventsHandle(events.clone()));
+    cx.set_global(PanelEventsHandle(events));
+}
 
-    let last: Rc<RefCell<Vec<PanelStatus>>> = Rc::default();
+/// Reports the panels of `workspace` that open, close, float or dock.
+pub(super) fn follow(workspace: &Entity<DockWorkspace>, cx: &mut App) {
+    let last = Rc::new(RefCell::new(panels_of(workspace, cx)));
     let changed = {
-        let last = last.clone();
+        let workspace = workspace.downgrade();
         move |cx: &mut App| {
-            let now = statuses(cx);
+            let Some(workspace) = workspace.upgrade() else {
+                return;
+            };
+            let now = panels_of(&workspace, cx);
             let before = last.replace(now.clone());
+            let events = cx.global::<PanelEventsHandle>().0.clone();
             for status in &now {
                 let moved = before
                     .iter()
@@ -98,17 +109,20 @@ pub(super) fn install(workspace: &Entity<DockWorkspace>, cx: &mut App) {
     .detach();
     let host = workspace.read(cx).floating_host().clone();
     cx.observe(&host, move |_, cx| changed(cx)).detach();
-    last.replace(statuses(cx));
 }
 
 fn layouts(cx: &App) -> Vec<LayoutStatus> {
-    let Some(panels) = cx.try_global::<Panels>() else {
+    let window = active_shell_window(cx);
+    let Some((panels, i18n)) = panels(window, cx).zip(i18n(cx)) else {
         return Vec::new();
     };
-    let i18n = panels.i18n.read(cx);
-    let locked = is_locked(cx).then_some("workspace-layout-is-locked");
-    let saved = current_saved_layout(cx);
-    let preset = saved.is_none().then(|| current_preset(cx)).flatten();
+    let i18n = i18n.read(cx);
+    let locked = is_locked(window, cx).then_some("workspace-layout-is-locked");
+    let saved = current_saved_layout(window, cx);
+    let preset = saved
+        .is_none()
+        .then(|| current_preset(window, cx))
+        .flatten();
     let presets = LAYOUT_PRESETS
         .iter()
         .map(|(name, _, label_ftl)| LayoutStatus {
@@ -136,9 +150,12 @@ fn resolve(name: &str) -> Option<String> {
 }
 
 fn statuses(cx: &mut App) -> Vec<PanelStatus> {
-    let Some(workspace) = dock(cx) else {
-        return Vec::new();
-    };
+    dock(active_shell_window(cx), cx)
+        .map(|workspace| panels_of(&workspace, cx))
+        .unwrap_or_default()
+}
+
+fn panels_of(workspace: &Entity<DockWorkspace>, cx: &mut App) -> Vec<PanelStatus> {
     let mut names = workspace.read(cx).known_panel_names();
     let registered = cx
         .try_global::<PanelRegistrationStore>()
@@ -150,7 +167,7 @@ fn statuses(cx: &mut App) -> Vec<PanelStatus> {
         }
     }
     names.sort_by_key(|name| (api_place(name).unwrap_or(usize::MAX), name.clone()));
-    let focused = focused_panel(&workspace, &names, cx);
+    let focused = focused_panel(workspace, &names, cx);
     let ws = workspace.read(cx);
     let floating = ws.floating_host().read(cx);
     names
@@ -162,8 +179,9 @@ fn statuses(cx: &mut App) -> Vec<PanelStatus> {
                     Some(meta) => meta.title,
                     None => {
                         let panel = registered.iter().find(|panel| panel.name == *name)?;
-                        let i18n = cx.global::<Panels>().i18n.read(cx);
-                        i18n.get(&panel.title_ftl).into_owned().into()
+                        let i18n = i18n(cx)?;
+                        let title = i18n.read(cx).get(&panel.title_ftl);
+                        title.into_owned().into()
                     }
                 },
             };
@@ -195,7 +213,7 @@ fn focused_panel(
             .filter_map(|name| Some((name.clone(), ws.catalog().get(name)?.focus_handle(cx))))
             .collect()
     };
-    let mut windows = vec![cx.try_global::<PanelHost>()?.window()];
+    let mut windows = vec![workspace.read(cx).main_window()];
     let host = workspace.read(cx).floating_host().clone();
     windows.extend(
         names

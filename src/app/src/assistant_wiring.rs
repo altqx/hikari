@@ -9,9 +9,10 @@ use hikari_dock::{
 use hikari_document::DocumentId;
 use hikari_editor::{EDITOR_PANEL_NAME, EditorPanel};
 use hikari_panel_grid::update_grid_original_columns;
+use hikari_settings::WindowId;
 use hikari_shell::{
     CommandRegistry, DialogButton, DialogButtonRole, DialogSpec, I18nHandle, NoticeSeverity,
-    WorkspaceHandle, command_dialog_host,
+    WorkspaceHandle, active_shell_window, command_dialog_host,
 };
 use hikari_tools_ui::{
     ORIGINAL_PANEL_NAME, OriginalTextPanelView, TIMING_ASSISTANT_COMMAND_ID,
@@ -22,7 +23,7 @@ use hikari_tools_ui::{
 use serde_json::json;
 
 use crate::layout_modes::{bind_layout_modes, choose_mode_of};
-use crate::panels::{PRESET_TIMING, close_panel, in_main_window, show_panel};
+use crate::panels::{PRESET_TIMING, close_panel, in_shell_window, show_panel};
 
 const ORIGINAL_PANEL_HEIGHT_PX: f32 = 140.0;
 
@@ -33,13 +34,13 @@ struct OriginalSyncHandle {
 impl Global for OriginalSyncHandle {}
 
 /// Keeps the Original panel shown while the active file is in Translation mode.
-pub fn bind_original_sync(cx: &mut App) {
-    bind_layout_modes(cx);
+pub fn bind_original_sync(shell: WindowId, cx: &mut App) {
+    bind_layout_modes(shell, cx);
     let original_sync = cx.new(OriginalSync::new);
     cx.set_global(OriginalSyncHandle {
         _original_sync: original_sync,
     });
-    arrangement_swapped(cx);
+    arrangement_swapped(shell, cx);
     cx.set_global(TranslationModeHook(|change, cx| {
         update_grid_original_columns(
             |columns, document, show_original| match change {
@@ -85,7 +86,7 @@ impl OriginalSync {
         let on = translation_mode_on(cx);
         if on != self.on {
             self.on = on;
-            arrangement_swapped(cx);
+            arrangement_swapped(active_shell_window(cx), cx);
         }
     }
 }
@@ -132,8 +133,15 @@ fn add_original_above_editor(
     });
 }
 
-fn place_original(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
-    let on = translation_mode_on(cx);
+pub(crate) fn translation_mode_on_in(window: WindowId, cx: &App) -> bool {
+    cx.try_global::<WorkspaceHandle>()
+        .and_then(|workspace| workspace.0.read(cx).active_session_in(window))
+        .is_some_and(|session| {
+            hikari_tools::translation_mode::translation_mode_on(session.read(cx).document())
+        })
+}
+
+fn place_original(dock: &Entity<DockWorkspace>, on: bool, window: &mut Window, cx: &mut App) {
     let shown = dock.read(cx).is_panel_shown(ORIGINAL_PANEL_NAME, cx);
     if on && !shown {
         let Ok(original) = dock.update(cx, |dock, cx| {
@@ -159,14 +167,17 @@ fn place_original(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut Ap
 }
 
 /// Puts the Original panel back, or takes it away, after another arrangement replaced the panels.
-pub(crate) fn arrangement_swapped(cx: &mut App) {
-    in_main_window(cx, place_original);
+pub(crate) fn arrangement_swapped(shell: WindowId, cx: &mut App) {
+    in_shell_window(shell, cx, move |dock, window, cx| {
+        let on = translation_mode_on_in(shell, cx);
+        place_original(dock, on, window, cx)
+    });
 }
 
-pub(crate) fn preset_chosen(preset: &str, cx: &mut App) {
-    choose_mode_of(preset, cx);
+pub(crate) fn preset_chosen(preset: &str, shell: WindowId, cx: &mut App) {
+    choose_mode_of(preset, shell, cx);
     if preset == PRESET_TIMING {
-        apply_timing_layout_preset(cx);
+        apply_timing_layout_preset(shell, cx);
     }
 }
 
@@ -297,7 +308,7 @@ pub fn register_assistant_commands(cx: &mut App) {
     }
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler(TIMING_ASSISTANT_COMMAND_ID, |_args, _window, cx| {
-            in_main_window(cx, |dock, window, cx| {
+            in_shell_window(active_shell_window(cx), cx, |dock, window, cx| {
                 show_panel(dock, TIMING_POSTPROCESSOR_PANEL_NAME, window, cx);
                 open_timing_assistant(window, cx);
             });
@@ -347,7 +358,7 @@ mod tests {
                 })
                 .await?;
             let hosts = |cx: &App| {
-                let dock = panels::dock(cx).expect("the window has a dock");
+                let dock = panels::dock(WindowId(0), cx).expect("the window has a dock");
                 let editor = line_editor(&dock, cx).expect("the Line editor");
                 let panel = original_panel(&dock, cx).expect("the Original panel");
                 let field = editor.read(cx).original_input().entity_id();
@@ -358,7 +369,7 @@ mod tests {
             };
 
             session.update_window(window, |_, window, cx| {
-                let dock = panels::dock(cx).expect("the window has a dock");
+                let dock = panels::dock(WindowId(0), cx).expect("the window has a dock");
                 show_panel(&dock, ORIGINAL_PANEL_NAME, window, cx);
             })?;
             session.draw_window(window)?;

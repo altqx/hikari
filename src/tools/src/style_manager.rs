@@ -1053,11 +1053,14 @@ impl StyleCatalogs {
     }
 
     pub fn set_plugin_catalogs(&mut self, catalogs: Vec<PluginCatalog>) {
-        self.plugin_catalogs = catalogs;
+        let old = std::mem::replace(&mut self.plugin_catalogs, catalogs);
         if !self.from_plugin {
             return;
         }
-        if let Some(shown) = self.plugin_catalogs.iter().find(|c| c.name == self.current) {
+        let shown = old.into_iter().find(|c| c.name == self.current);
+        let known = &self.plugin_catalogs;
+        if let Some(shown) = shown.and_then(|old| known.iter().find(|c| c.file == old.file)) {
+            self.current.clone_from(&shown.name);
             self.styles = read_catalog_file(&shown.file);
         } else {
             self.load_default();
