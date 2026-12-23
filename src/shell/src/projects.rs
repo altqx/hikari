@@ -7,6 +7,7 @@ use hikari_settings::{
     SETTING_DEFINITIONS, SettingValue, SettingsStorage, WindowId, find_setting, project_may_set,
 };
 use hikari_workspace::project_file::{ProjectFile, ProjectFileKind};
+use hikari_workspace::project_keys::KeyName;
 
 use crate::{SettingsHandle, WorkspaceHandle};
 
@@ -32,6 +33,7 @@ pub struct ProjectChanged {
 #[derive(Debug, Default)]
 pub struct ProjectsEntity {
     projects: HashMap<WindowId, OpenProject>,
+    key_names: HashMap<WindowId, BTreeMap<String, KeyName>>,
     shell_windows: HashMap<gpui::WindowId, WindowId>,
 }
 
@@ -52,6 +54,31 @@ impl ProjectsEntity {
 
     pub fn root(&self, window: WindowId) -> Option<&Path> {
         self.project(window).map(|p| p.root.as_path())
+    }
+
+    pub fn open_projects(&self) -> impl Iterator<Item = (WindowId, &OpenProject)> {
+        self.projects
+            .iter()
+            .map(|(&window, project)| (window, project))
+    }
+
+    /// Where the Project of `window` keeps each AI provider's key, by provider id.
+    pub fn ai_key_names(&self, window: WindowId) -> Option<&BTreeMap<String, KeyName>> {
+        self.key_names.get(&window)
+    }
+
+    fn set_ai_key_names(
+        &mut self,
+        window: WindowId,
+        names: BTreeMap<String, KeyName>,
+        cx: &mut Context<Self>,
+    ) {
+        let kept = self.key_names.entry(window).or_default();
+        if *kept != names {
+            *kept = names;
+            cx.emit(ProjectChanged { window });
+            cx.notify();
+        }
     }
 
     /// The shell window that has `root` open.
@@ -79,6 +106,9 @@ impl ProjectsEntity {
         project: Option<OpenProject>,
         cx: &mut Context<Self>,
     ) {
+        if self.root(window) != project.as_ref().map(|p| p.root.as_path()) {
+            self.key_names.remove(&window);
+        }
         let changed = match project {
             Some(project) => self.projects.insert(window, project.clone()) != Some(project),
             None => self.projects.remove(&window).is_some(),
@@ -160,6 +190,10 @@ fn open_file(window: WindowId, cx: &App) -> Option<(OpenProject, ProjectFile)> {
 pub fn load_project_tier(window: WindowId, cx: &mut App) -> Option<ProjectFile> {
     let (project, file) = open_file(window, cx)?;
     let tier = file.settings_tier();
+    if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone()) {
+        let names = file.ai_key_names().by_provider;
+        projects.update(cx, |p, cx| p.set_ai_key_names(window, names, cx));
+    }
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
         settings.update(cx, |s, cx| {
             s.open_window(window, Some(tier.clone()), project.trusted, cx);
