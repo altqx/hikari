@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 #[derive(Debug, Clone, PartialEq)]
 pub enum CopiedEffect {
     /// An effect or motion block.
-    Block(HssBlock),
+    Block(Box<HssBlock>),
     /// A style with the templates and graphs that run on it.
     Style {
         fields: Vec<Vec<u8>>,
@@ -49,7 +49,7 @@ pub fn copy_effect(document: &SubtitleDocument, line: LineId) -> Option<CopiedEf
     let makers = binding.generator_blocks(line);
     let is_effect = |block: &&&HssBlock| matches!(block, HssBlock::Effect(_) | HssBlock::Motion(_));
     if let Some(&block) = makers.iter().find(is_effect) {
-        return Some(CopiedEffect::Block(block.clone()));
+        return Some(CopiedEffect::Block(Box::new(block.clone())));
     }
     let id = binding.hss_id(line);
     let block = id.and_then(|id| binding.hss().block_by_id(&id));

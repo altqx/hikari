@@ -109,12 +109,15 @@ pub(crate) fn follow(before: &SubtitleDocument, after: &mut SubtitleDocument) ->
                 HssBlock::Motion(motion) => with_copies(&mut motion.sources, &copies),
                 HssBlock::Effect(effect) => match whole_copies(effect, &copies) {
                     Some(count) => {
-                        for nth in 0..count {
+                        let nth_copies = |nth: usize| -> Vec<HssId> {
+                            let sources = effect.sources.iter();
+                            sources.map(|of| copies[of][nth].clone()).collect()
+                        };
+                        for sources in (0..count).map(nth_copies) {
                             let id = block_ids.pop().ok_or(())?;
-                            let sources = effect.sources.iter().map(|of| copies[of][nth].clone());
                             added.push(HssBlock::Effect(EffectBlock {
                                 id,
-                                sources: sources.collect(),
+                                sources,
                                 meta: BlockMeta::edited_default(),
                                 ..effect.clone()
                             }));
