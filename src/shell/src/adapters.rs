@@ -25,9 +25,9 @@ use hikari_settings::{
 };
 use hikari_task_pool::TaskPool;
 
-use crate::I18nHandle;
 use crate::app_log::{LogSeverity, notice as log_notice};
 use crate::i18n_layout::LayoutDirection;
+use crate::{I18nHandle, SettingsHandle};
 
 mod workspace_reference;
 mod workspace_tabs;
