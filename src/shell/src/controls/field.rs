@@ -17,6 +17,7 @@ use hikari_theme::Colour;
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 use crate::text_menu::TextMenu;
 
+use super::choice_list::{ChoiceDetail, ChoiceList, ChoiceSearch};
 use super::focus::{control_focus, tab_focused, tab_key_focused};
 use super::range::requested_number;
 use super::style::{
@@ -658,6 +659,7 @@ pub struct ComboBox {
     zoom: f32,
     disabled: bool,
     focus: Option<FocusHandle>,
+    search: Option<(Rc<[ChoiceDetail]>, ChoiceSearch)>,
     presets: Option<ComboPresets>,
     on_select: Option<SelectHandler>,
 }
@@ -696,9 +698,16 @@ impl ComboBox {
             zoom: 1.0,
             disabled: false,
             focus: None,
+            search: None,
             presets: None,
             on_select: None,
         }
+    }
+
+    /// Gives a long list a search field and group headings. `details` has one entry per item.
+    pub fn searchable(mut self, details: Vec<ChoiceDetail>, search: ChoiceSearch) -> Self {
+        self.search = Some((details.into(), search));
+        self
     }
 
     /// Text on the face in place of the current item's, as qt-final's `displayText`.
@@ -939,24 +948,33 @@ impl RenderOnce for ComboBox {
         if open && let Some(anchor) = popup.read(cx).bounds {
             let closer = popup.clone();
             let face_focus = focus.clone();
-            let mut list = ComboPopupList::new(
-                ElementId::from((self.id.clone(), "list")),
-                anchor,
-                items,
-                current,
-            )
-            .on_dismiss(move |window, cx| {
+            let dismiss = move |window: &mut Window, cx: &mut App| {
                 closer.update(cx, |p, _| p.open = false);
                 if let Some(face_focus) = &face_focus {
                     window.focus(face_focus, cx);
                 }
                 window.refresh();
-            });
-            list.presets = self.presets;
-            if let Some(handler) = on_select {
-                list = list.on_select(move |index, window, cx| handler(index, window, cx));
+            };
+            let id = ElementId::from((self.id.clone(), "list"));
+            if let Some((details, search)) = self.search {
+                root = root.child(ChoiceList {
+                    id,
+                    anchor,
+                    labels: items,
+                    details,
+                    search,
+                    current,
+                    on_select: on_select.unwrap_or_else(|| Rc::new(|_, _, _| {})),
+                    on_dismiss: Rc::new(dismiss),
+                });
+            } else {
+                let mut list = ComboPopupList::new(id, anchor, items, current).on_dismiss(dismiss);
+                list.presets = self.presets;
+                if let Some(handler) = on_select {
+                    list = list.on_select(move |index, window, cx| handler(index, window, cx));
+                }
+                root = root.child(list);
             }
-            root = root.child(list);
         }
         root
     }

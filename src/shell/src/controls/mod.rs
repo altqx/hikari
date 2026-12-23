@@ -2,6 +2,7 @@
 
 mod busy_ring;
 mod button;
+mod choice_list;
 mod date_picker;
 mod field;
 mod focus;
@@ -24,6 +25,7 @@ pub use button::{
     Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, ToolFill, icon_element,
     theme_icon, tinted_icon,
 };
+pub use choice_list::{ChoiceDetail, ChoiceSearch};
 pub use date_picker::{
     DatePicker, DatePickerEvent, DateShortcut, first_weekday, format_date, local_today, month_grid,
     parse_date, short_date_pattern,

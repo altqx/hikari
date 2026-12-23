@@ -13,9 +13,10 @@ use gpui_component::input::{Input, InputEvent};
 use hikari_dock::{BasePanel, Panel, PanelEvent};
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
-    CheckBox, CheckState, ComboBox, ControlColours, EditableComboBox, FieldLook, Segment,
-    SegmentedButtons, TextArea, TextField, ToolButton, ValueHandler, accessible_slider,
-    control_scope, field_frame, rgba, tab_focused, with_tooltip, with_tooltip_content,
+    CheckBox, CheckState, ChoiceDetail, ChoiceSearch, ComboBox, ControlColours, EditableComboBox,
+    FieldLook, Segment, SegmentedButtons, TextArea, TextField, ToolButton, ValueHandler,
+    accessible_slider, control_scope, field_frame, rgba, tab_focused, with_tooltip,
+    with_tooltip_content,
 };
 use hikari_shell::{
     ColourPickerOptions, ColourPopover, ColourPopoverEvent, FontFamilyBoxEvent, FontFamilyBoxView,
@@ -46,6 +47,7 @@ struct FieldColumns<'a> {
     list_type: &'a str,
 }
 
+const SEGMENTED_CHOICES: usize = 4;
 const SMALL_CONTROL: f32 = 22.0;
 const DRAG_DISTANCE: f32 = 10.0;
 const PIXELS_PER_STEP: f32 = 4.0;
@@ -178,6 +180,37 @@ fn label_text(name: &str) -> String {
     match c.next() {
         Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
         None => String::new(),
+    }
+}
+
+fn choice_label(f: &FormFieldRow, index: usize) -> SharedString {
+    f.choice_items
+        .get(index)
+        .map(|item| item.label.clone())
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| label_text(&f.choices[index]))
+        .into()
+}
+
+fn choice_details(f: &FormFieldRow) -> Vec<ChoiceDetail> {
+    f.choices
+        .iter()
+        .enumerate()
+        .map(|(index, id)| ChoiceDetail {
+            id: id.clone().into(),
+            group: f
+                .choice_items
+                .get(index)
+                .and_then(|item| item.group.clone())
+                .map(SharedString::from),
+        })
+        .collect()
+}
+
+fn choice_search(cx: &App) -> ChoiceSearch {
+    ChoiceSearch {
+        placeholder: tr(cx, "nodes-choice-search-placeholder").into(),
+        no_matches: tr(cx, "nodes-choice-no-matches").into(),
     }
 }
 
@@ -1639,15 +1672,9 @@ impl NodeInspectorView {
         let port = f.kind == "Port";
         let random = insp.is_some_and(|i| i.random);
         let shows_new_seed = random && name == "seed" && !is_wired;
-        let segmented = f.kind == "Choice" && f.choices.len() <= 4 && !is_wired && !port;
+        let segmented =
+            f.kind == "Choice" && f.choices.len() <= SEGMENTED_CHOICES && !is_wired && !port;
         let top_aligned = f.code || f.kind == "List" || f.kind == "Fade7";
-        let choice_text = |i: usize, c: &str| {
-            f.choice_items
-                .get(i)
-                .map(|it| it.label.clone())
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| label_text(c))
-        };
 
         let editor: AnyElement = if is_wired || port {
             let mut row = div().w_full().flex().flex_row().items_center().gap(px(4.0));
@@ -2142,11 +2169,7 @@ impl NodeInspectorView {
             let current = (!mixed)
                 .then(|| text_of(f.value.as_ref()))
                 .and_then(|value| f.choices.iter().position(|c| *c == value));
-            let items = f
-                .choices
-                .iter()
-                .enumerate()
-                .map(|(i, c)| SharedString::from(choice_text(i, c)));
+            let items = (0..f.choices.len()).map(|index| choice_label(f, index));
             let field = name.clone();
             let pick = cx.listener(move |this, i: &usize, _, cx| this.pick_choice(&field, *i, cx));
             let on_pick = move |i, window: &mut Window, cx: &mut App| pick(&i, window, cx);
@@ -2176,6 +2199,9 @@ impl NodeInspectorView {
                     .height(height)
                     .zoom(self.zoom())
                     .disabled(!editable)
+                    .when(f.choices.len() > SEGMENTED_CHOICES, |combo| {
+                        combo.searchable(choice_details(f), choice_search(cx))
+                    })
                     .on_select(on_pick)
                     .into_any_element()
             };
@@ -2457,18 +2483,10 @@ impl NodeInspectorView {
     }
 
     fn segments_width(&self, f: &FormFieldRow, window: &Window, cx: &App) -> f32 {
-        let widest = f
-            .choices
-            .iter()
-            .enumerate()
-            .map(|(i, c)| {
-                let t = f
-                    .choice_items
-                    .get(i)
-                    .map(|it| it.label.clone())
-                    .filter(|t| !t.is_empty())
-                    .unwrap_or_else(|| label_text(c));
-                measure(window, cx, &t, FontWeight::SEMIBOLD, false).ceil() + 20.0
+        let widest = (0..f.choices.len())
+            .map(|index| {
+                let label = choice_label(f, index);
+                measure(window, cx, &label, FontWeight::SEMIBOLD, false).ceil() + 20.0
             })
             .fold(0.0, f32::max);
         widest * f.choices.len() as f32 + 2.0
@@ -2603,9 +2621,12 @@ impl NodeInspectorView {
                 .child(
                     ComboBox::new(
                         format!("tag-choice-{name}-{i}"),
-                        f.choices.iter().cloned().map(SharedString::from).collect(),
+                        (0..f.choices.len())
+                            .map(|index| choice_label(f, index))
+                            .collect(),
                         current,
                     )
+                    .searchable(choice_details(f), choice_search(cx))
                     .display_text(tag.clone())
                     .aria_label(tr_args(cx, "node-effects-tag", &[&(i + 1).to_string()]))
                     .min_width(0.0)

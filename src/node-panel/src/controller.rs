@@ -2504,6 +2504,20 @@ impl NodeEffectsController {
         Some(self.build_field_row(&v, &[node], field, &self.styles(doc)))
     }
 
+    fn choice_items(&self, node_type: &str, field: &str, ids: &[String]) -> Vec<FormChoiceItem> {
+        let i18n = self.i18n.as_ref();
+        ids.iter()
+            .map(|id| {
+                let label = choice_title(node_type, field, id, i18n);
+                FormChoiceItem {
+                    id: id.clone(),
+                    label: if label.is_empty() { id.clone() } else { label },
+                    group: choice_group_title(node_type, field, id, i18n),
+                }
+            })
+            .collect()
+    }
+
     fn build_field_row(
         &self,
         graph: &NodeGraph,
@@ -2516,19 +2530,7 @@ impl NodeEffectsController {
             .iter()
             .any(|n| !same_json(&node_field(n, &f.name), &first));
         let mut choices = f.choices.clone();
-        let mut choice_items: Vec<FormChoiceItem> = f
-            .choices
-            .iter()
-            .map(|c| {
-                let lbl = choice_title(&nodes[0].node_type, &f.name, c, self.i18n.as_ref());
-                let group = choice_group_title(&nodes[0].node_type, &f.name, c, self.i18n.as_ref());
-                FormChoiceItem {
-                    id: c.clone(),
-                    label: if lbl.is_empty() { c.clone() } else { lbl },
-                    group,
-                }
-            })
-            .collect();
+        let mut choice_items = self.choice_items(&nodes[0].node_type, &f.name, &f.choices);
 
         let (mut min, mut max) = if f.kind == FieldKind::Alpha {
             (Some(0.0), Some(255.0))
@@ -2595,6 +2597,7 @@ impl NodeEffectsController {
         if nodes[0].node_type == "tags.tags" && f.name == "tags" {
             kind = "TagList".to_owned();
             choices = node_tag_names();
+            choice_items = self.choice_items("tags.tag", "tag", &choices);
             styles_out = style_names.to_vec();
             if !mixed && let Some(arr) = first.as_array() {
                 for entry in arr {
