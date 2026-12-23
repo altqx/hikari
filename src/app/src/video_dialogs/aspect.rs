@@ -56,7 +56,7 @@ fn label(aspect: f32, cx: &App) -> String {
 }
 
 fn apply(choice: AspectChoice, cx: &mut App) {
-    if let Some(panel) = active_video_panel(cx) {
+    if let Some(panel) = active_video_panel(cx).filter(|panel| panel.read(cx).has_video(cx)) {
         panel.update(cx, |view, cx| view.set_aspect_choice(choice, cx));
     }
 }
@@ -135,7 +135,7 @@ impl AspectRatioWindow {
 
     fn reset(&mut self, cx: &mut Context<Self>) {
         apply(AspectChoice::Auto, cx);
-        let aspect = own_aspect(cx).unwrap_or(aspect_from_slider(self.slider));
+        let aspect = own_aspect(cx).unwrap_or_else(|| last_aspect(cx));
         self.slider = aspect_slider_value(aspect).clamp(SLIDER_WIDER, SLIDER_TALLER);
         self.label = label(aspect, cx);
         cx.notify();
@@ -395,6 +395,10 @@ impl DialogContent for AspectRatioWindow {
     }
 }
 
+fn last_aspect(cx: &App) -> f32 {
+    active_video_panel(cx).map_or(0.0, |panel| panel.read(cx).stage_aspect_ratio())
+}
+
 fn opening(cx: &App) -> Option<(AspectChoice, f32)> {
     let before = active_video_panel(cx)?.read(cx).aspect_choice();
     Some((before, current_aspect(before, cx)?))
@@ -448,15 +452,18 @@ pub(crate) fn open_aspect_ratio(window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
-/// Opens qt-final's compact "Change aspect ratio" popover under the window point `at`.
+/// Opens qt-final's compact "Change aspect ratio" popover under the window point `at`, with or
+/// without a video.
 pub(crate) fn open_aspect_ratio_popover(
     at: Point<Pixels>,
     window: Option<&mut Window>,
     cx: &mut App,
 ) -> bool {
-    let Some((before, aspect)) = opening(cx) else {
+    let Some(panel) = active_video_panel(cx) else {
         return false;
     };
+    let (before, aspect) =
+        opening(cx).unwrap_or_else(|| (panel.read(cx).aspect_choice(), last_aspect(cx)));
     let view = cx.new(|cx| {
         let mut this = AspectRatioWindow::new(before, aspect, true, Rc::default(), cx);
         this._media = media(cx).map(|m| {

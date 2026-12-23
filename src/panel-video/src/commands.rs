@@ -311,6 +311,9 @@ pub fn register_video_commands(cx: &mut App) {
                 Ok(json!({ "zoom": 1.0 }))
             })
         });
+        reg.set_checked("GLOBAL_VIDEO_ZOOM_FIT", |cx| {
+            active_video_panel(cx).is_none_or(|v| !v.read(cx).is_zoomed_or_panned())
+        });
         for (id, percent) in [
             ("GLOBAL_VIDEO_ZOOM_50", 50),
             ("GLOBAL_VIDEO_ZOOM_100", 100),

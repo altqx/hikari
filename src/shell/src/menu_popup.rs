@@ -17,6 +17,7 @@ use hikari_theme::{IconBridge, ResolvedTheme, TypeRole, UiFont, UiFontStyled as 
 use crate::adapters::I18nEntity;
 use crate::command_needs::needs_met;
 use crate::commands::{CommandAvailability, CommandRegistry, MenuRowExtras};
+use crate::controls::with_tooltip;
 use crate::i18n_layout::LayoutDirection;
 use crate::keymap::{Keymap, KeymapHandle, open_button_shortcut_gesture, open_shortcut_gesture};
 use crate::menu_bar::{
@@ -878,6 +879,7 @@ struct RowContent {
     icon: Option<SharedString>,
     strong: bool,
     help: Option<SharedString>,
+    tooltip: Option<SharedString>,
 }
 
 fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option<RowContent> {
@@ -896,6 +898,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 icon: menu_icon_role(command_id).map(SharedString::from),
                 strong: false,
                 help: menu_help_text(command_id, i18n),
+                tooltip: None,
             })
         }
         MenuItem::Literal(lit) => {
@@ -907,6 +910,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 icon,
                 strong,
                 help,
+                tooltip,
                 ..
             } = lit.as_ref();
             let parsed = parse_mnemonic(label);
@@ -925,6 +929,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                     .or_else(|| menu_icon_role(command_id).map(SharedString::from)),
                 strong: *strong,
                 help: help.clone().or_else(|| menu_help_text(command_id, i18n)),
+                tooltip: tooltip.clone(),
             })
         }
         MenuItem::Submenu {
@@ -945,6 +950,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                     .or_else(|| menu_icon_role(label_ftl).map(SharedString::from)),
                 strong: false,
                 help: menu_help_text(label_ftl, i18n),
+                tooltip: None,
             })
         }
         MenuItem::LabelOnly { label_ftl } => {
@@ -958,6 +964,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 icon: menu_icon_role(label_ftl).map(SharedString::from),
                 strong: false,
                 help: None,
+                tooltip: None,
             })
         }
         MenuItem::Heading { .. } | MenuItem::Separator | MenuItem::View(_) => None,
@@ -1376,14 +1383,15 @@ fn render_row<V: MenuPopupHost>(
     );
 
     let help = content.help.clone().unwrap_or_default();
-    row.on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
-        hover_row(this, level, idx, ev.position, cx);
-        show_menu_help(Some(help.clone()), cx);
-    }))
-    .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
-        click_row(this, level, idx, ev.modifiers(), window, cx);
-    }))
-    .into_any_element()
+    with_tooltip(row, content.tooltip)
+        .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
+            hover_row(this, level, idx, ev.position, cx);
+            show_menu_help(Some(help.clone()), cx);
+        }))
+        .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+            click_row(this, level, idx, ev.modifiers(), window, cx);
+        }))
+        .into_any_element()
 }
 
 fn indicator(state: &MenuRowState, lit: bool, painter: &RowPainter<'_>) -> AnyElement {

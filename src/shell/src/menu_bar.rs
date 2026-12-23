@@ -260,6 +260,7 @@ pub struct LiteralMenuItem {
     pub radio: bool,
     pub strong: bool,
     pub help: Option<SharedString>,
+    pub tooltip: Option<SharedString>,
     /// Shift+click captures a shortcut in this hotkey window; `true` adds Ctrl+click for the second hotkey.
     pub gesture: Option<(HotkeyWindow, bool)>,
     pub closes_menu: bool,
@@ -279,6 +280,7 @@ impl LiteralMenuItem {
             radio: false,
             strong: false,
             help: None,
+            tooltip: None,
             gesture: None,
             closes_menu: false,
         }
@@ -286,6 +288,11 @@ impl LiteralMenuItem {
 
     pub fn help(mut self, help: impl Into<SharedString>) -> Self {
         self.help = Some(help.into());
+        self
+    }
+
+    pub fn tooltip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tip.into());
         self
     }
 

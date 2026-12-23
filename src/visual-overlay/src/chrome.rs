@@ -296,7 +296,15 @@ impl Render for VisualStageOverlay {
                 .with_priority(3),
             );
         }
-        let Some(ctrl) = cx.try_global::<VisualToolsHandle>().map(|h| h.0.clone()) else {
+        let has_video = cx
+            .try_global::<hikari_shell::MediaSessionHandle>()
+            .is_some_and(|media| media.0.read(cx).timeline().video().is_some());
+        let Some(ctrl) = cx
+            .try_global::<VisualToolsHandle>()
+            .filter(|_| has_video)
+            .map(|h| h.0.clone())
+        else {
+            self.editing = None;
             return root;
         };
         let (family, warning, rect, last, enabled, hovered) = ctrl.update(cx, |c, cx| {

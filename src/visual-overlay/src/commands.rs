@@ -1,4 +1,5 @@
 use gpui::{App, BorrowAppContext as _};
+use hikari_seams::Point2D;
 use hikari_shell::{CommandError, CommandRegistry};
 use hikari_visual_tools::{Family, family_info, rail_order};
 use serde_json::{Value, json};
@@ -105,13 +106,22 @@ pub fn register_commands(cx: &mut App) {
         crate::typeset_commands::register(reg);
         crate::interpolate_window::register(reg);
 
-        reg.register_handler("VIDEO_COPY_COORDS", |_args, _window, cx| {
+        reg.register_handler("VIDEO_COPY_COORDS", |args, window, cx| {
             let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() else {
                 return Err(CommandError::Execution("VIDEO_COPY_COORDS".to_owned()));
             };
+            let at = args
+                .get("x")
+                .and_then(Value::as_f64)
+                .zip(args.get("y").and_then(Value::as_f64))
+                .map(|(x, y)| Point2D::new(x, y));
+            let cursor = window.map(|window| {
+                let at = window.mouse_position();
+                Point2D::new(at.x.into(), at.y.into())
+            });
             let copied = handle
                 .0
-                .update(cx, |ctrl, ctrl_cx| ctrl.copy_coords(ctrl_cx));
+                .update(cx, |ctrl, ctrl_cx| ctrl.copy_coords(at, cursor, ctrl_cx));
             Ok(json!({ "coords": copied }))
         });
     });
