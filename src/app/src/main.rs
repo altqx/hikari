@@ -56,6 +56,7 @@ mod reference_wiring;
 mod sample_frame;
 mod secondary_panels;
 mod settings_start;
+mod source_control;
 mod system_appearance;
 mod tab_media;
 mod tab_menu;
@@ -1500,6 +1501,8 @@ fn could_not_open_text(error: String, cx: &App) -> String {
     i18n.format("main-window-could-not-open-its-window", &args)
 }
 
+const LONGEST_WAIT_FOR_GIT: Duration = Duration::from_secs(30);
+
 fn main() -> ExitCode {
     let code = run();
     hikari_ffms2::exit_past_drivers(i32::from(code != ExitCode::SUCCESS));
@@ -1655,6 +1658,7 @@ fn run() -> ExitCode {
             bundled_files::log_seeded(seeded_automation, seeded_dictionaries, cx);
             comparison::install(cx);
             projects::install(user_folder_for_app.as_deref(), Some(windows::open_for), cx);
+            source_control::install(cx);
             lifecycle::install(
                 lifecycle::LifecycleConfig {
                     user_folder: user_folder_for_app.clone(),
@@ -1856,6 +1860,7 @@ fn run() -> ExitCode {
     if interactive && let Some(text) = failed.get() {
         show_error_box(windows::APP_NAME, text);
     }
+    hikari_vcs::wait_for_running_writes(LONGEST_WAIT_FOR_GIT);
     lifecycle::exec_exit_action(handover.and_then(|h| h.close()));
     if failed.get().is_some() {
         ExitCode::FAILURE

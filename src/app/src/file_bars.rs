@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use gpui::{App, BorrowAppContext as _, Global, Window};
+use gpui::{App, AppContext as _, BorrowAppContext as _, Global, Window};
 use hikari_document::{
     DocumentId, LoadError, ReloadTarget, StagedOpen, load_subtitle_file_sync, parse_subtitle_file,
 };
@@ -13,7 +13,7 @@ use hikari_settings::WindowId;
 use hikari_shell::{
     BarCommand, CommandError, CommandRegistry, I18nHandle, InlineBarAction, InlineBarSeverity,
     InlineBarSpec, PushButtonKind, ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle,
-    active_shell_window, command_dialog_host, command_window, inline_bar_order,
+    active_shell_window, command_dialog_host, command_window, has_unapplied_work, inline_bar_order,
     register_inline_bar_source,
 };
 use hikari_text_encoding::{encoding_label, reopen_encodings, suggested_encoding, utf8_from};
@@ -42,6 +42,8 @@ struct FileBars {
     read_at: HashMap<DocumentId, Option<SystemTime>>,
     changed: BTreeSet<DocumentId>,
     removed: BTreeSet<DocumentId>,
+    /// Tabs whose file Git removed, with the revision that was saved in it.
+    removed_by_git: HashMap<DocumentId, u64>,
     encodings: HashMap<DocumentId, String>,
 }
 
@@ -118,6 +120,7 @@ fn record_time(id: DocumentId, mtime: Option<SystemTime>, cx: &mut App) {
         bars.read_at.insert(id, mtime);
         bars.changed.remove(&id);
         bars.removed.remove(&id);
+        bars.removed_by_git.remove(&id);
     });
 }
 
@@ -149,6 +152,7 @@ fn on_workspace(change: &WorkspaceChanged, cx: &mut App) {
             bars.read_at.remove(id);
             bars.changed.remove(id);
             bars.removed.remove(id);
+            bars.removed_by_git.remove(id);
             bars.encodings.remove(id);
         }),
         WorkspaceChanged::Reference(Some(id)) => {
@@ -194,6 +198,10 @@ pub fn check_external_change(cx: &mut App) {
         return;
     }
     update_bars(cx, |bars| bars.removed.remove(&id));
+    if is_only_removed_by_git(id, cx) {
+        reload_changed(vec![id], cx);
+        return;
+    }
     if mtime(&path) == known {
         return;
     }
@@ -379,6 +387,96 @@ fn show_reloaded(id: DocumentId, staged: Option<StagedOpen>, cx: &mut App) {
         return;
     }
     remember(id, cx);
+}
+
+/// Whether the tab has changes that are nowhere else. A tab whose file Git removed has none.
+pub fn has_unsaved_work(id: DocumentId, cx: &App) -> bool {
+    has_unapplied_work(id, cx) || (is_dirty(id, cx) && !is_only_removed_by_git(id, cx))
+}
+
+fn is_only_removed_by_git(id: DocumentId, cx: &App) -> bool {
+    let bars = cx.try_global::<FileBars>();
+    let Some(saved) = bars.and_then(|bars| bars.removed_by_git.get(&id)) else {
+        return false;
+    };
+    let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+    ws.session(id, cx)
+        .is_some_and(|session| session.revision() == *saved && session.draft_line().is_none())
+}
+
+/// Takes note that Git removed the files of `documents`, for example because another branch
+/// doesn't have them.
+pub fn note_removed_by_git(documents: Vec<DocumentId>, cx: &mut App) {
+    for id in documents {
+        let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+        let Some(revision) = ws.session(id, cx).map(|session| session.revision()) else {
+            continue;
+        };
+        if has_unsaved_work(id, cx) {
+            continue;
+        }
+        update_bars(cx, |bars| {
+            bars.removed.insert(id);
+            bars.removed_by_git.insert(id, revision);
+        });
+        mark_unsaved(id, cx);
+    }
+}
+
+/// Reads `documents` again in the background if their files changed, without asking. One with
+/// unsaved changes keeps them and gets the disk-change bar when it is shown.
+pub fn reload_changed(documents: Vec<DocumentId>, cx: &mut App) {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let reads: Vec<(PathBuf, Option<Vec<u8>>, ReloadTarget)> = documents
+        .iter()
+        .copied()
+        .filter(|&id| !has_unsaved_work(id, cx))
+        .filter_map(|id| {
+            let read = ws.read(cx);
+            let path = read.destination(id)?.to_path_buf();
+            let known = read.known_bytes(id)?.to_vec();
+            let known = (!is_only_removed_by_git(id, cx)).then_some(known);
+            Some((path, known, reload_target(id, cx)?))
+        })
+        .collect();
+    let load = cx.background_spawn(async move {
+        let changed = reads.into_iter().filter(|(path, known, _)| {
+            fs::read(path).is_ok_and(|now| known.as_ref() != Some(&now))
+        });
+        let load = |(path, _, target): (PathBuf, _, _)| {
+            load_subtitle_file_sync(&path, Some(target), &load_options()).ok()
+        };
+        changed.filter_map(load).collect::<Vec<StagedOpen>>()
+    });
+    cx.spawn(async move |cx| {
+        let loaded = load.await;
+        cx.update(|cx| {
+            for staged in loaded {
+                let document = staged.replaces.map(|target| target.document);
+                if document.is_none_or(|id| has_unsaved_work(id, cx)) {
+                    continue;
+                }
+                if let Ok(id) = ws.update(cx, |ws, cx| ws.reload_in_place(staged, cx)) {
+                    remember(id, false, cx);
+                }
+            }
+            for id in documents {
+                forget_what_came_back(id, cx);
+            }
+            check_external_change(cx);
+        });
+    })
+    .detach();
+}
+
+/// Leaves a tab unsaved whose file is there again but couldn't be read.
+fn forget_what_came_back(id: DocumentId, cx: &mut App) {
+    let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+    if ws.destination(id).is_some_and(Path::exists) {
+        update_bars(cx, |bars| bars.removed_by_git.remove(&id));
+    }
 }
 
 /// Compares the tab's file with what the tab read or saved last, and shows the disk-change bar when it differs. A missing
@@ -618,7 +716,7 @@ pub fn install(cx: &mut App) {
 mod tests {
     use super::*;
     use crate::document_commands::mixes_encodings;
-    use gpui::{AppContext as _, TestAppContext};
+    use gpui::TestAppContext;
     use hikari_document::SubtitleFormat;
     use hikari_shell::{I18nEntity, WorkspaceEntity, install_shell_globals};
 
@@ -730,6 +828,64 @@ mod tests {
             run(REOPEN_ENCODING, json!({ "encoding": "Shift_JIS" }), cx);
             assert!(String::from_utf8_lossy(&first_line(cx).1).contains(text));
         }
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
+    fn only_tabs_without_unsaved_changes_take_what_git_wrote(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hikari-git-reload-{}", std::process::id()));
+        fs::create_dir_all(&folder).expect("folder");
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            install(cx);
+        });
+        let write = |name: &str, text: &str| {
+            let path = folder.join(name);
+            let cue = format!("1\n00:00:01,000 --> 00:00:02,500\n{text}\n\n");
+            fs::write(&path, cue).expect("subtitles");
+            path
+        };
+        let [clean, edited, edited_late, shown] =
+            ["clean.srt", "edited.srt", "late.srt", "shown.srt"].map(|name| {
+                let path = write(name, "main");
+                let opened = load_subtitle_file_sync(&path, None, &load_options()).expect("opens");
+                let id = cx.update(|cx| activate(opened, cx).expect("tab"));
+                write(name, "signs");
+                id
+            });
+        cx.update(|cx| {
+            mark_unsaved(edited, cx);
+            reload_changed(vec![clean, edited, edited_late], cx);
+            mark_unsaved(edited_late, cx);
+        });
+        cx.run_until_parked();
+        let text = |id: DocumentId, cx: &mut TestAppContext| {
+            ws.read_with(cx, |ws, cx| {
+                let document = ws.session(id, cx).expect("session").document();
+                let line = document.lines().next().expect("line");
+                String::from_utf8_lossy(&line.text).into_owned()
+            })
+        };
+        assert_eq!(text(clean, cx), "signs");
+        assert_eq!([text(edited, cx), text(edited_late, cx)], ["main", "main"]);
+        assert_eq!(ws.read_with(cx, |ws, _| ws.active_document()), Some(shown));
+
+        let is_unsaved = |cx: &mut TestAppContext| cx.update(|cx| has_unsaved_work(clean, cx));
+        fs::remove_file(folder.join("clean.srt")).expect("deletes");
+        cx.update(|cx| {
+            note_removed_by_git(vec![clean], cx);
+            reload_changed(vec![clean], cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|cx| is_dirty(clean, cx)) && !is_unsaved(cx));
+        write("clean.srt", "signs");
+        cx.update(|cx| reload_changed(vec![clean], cx));
+        cx.run_until_parked();
+        assert!(!cx.update(|cx| is_dirty(clean, cx)));
         let _ = fs::remove_dir_all(&folder);
     }
 

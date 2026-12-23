@@ -5,17 +5,17 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity,
     FocusHandle, Focusable, FontWeight, Global, Hsla, IntoElement, ParentElement as _,
-    SharedString, Styled as _, Window, div, px,
+    ScrollHandle, SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::input::InputState;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
-    Button, CheckBox, ComboBox, EditableComboBox, FieldError, Segment, SegmentedButtons, SpinBox,
-    TextField,
+    Button, CheckBox, ComboBox, EditableComboBox, FieldError, ScrollBar, Segment, SegmentedButtons,
+    SpinBox, TextField,
 };
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, Modality, active_theme, colour_to_rgba,
-    open_dialog_window, shell_window_of,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, LocaleDirectionExt as _, Modality,
+    active_theme, colour_to_rgba, open_dialog_window, program_direction, shell_window_of,
 };
 use hikari_theme::{Colour, IconBridge, Roles, TypeRole, UiFont, UiFontStyled as _};
 
@@ -238,8 +238,48 @@ fn open_deferred<V: DialogBody + 'static>(
     }
 }
 
-pub(crate) fn body_column() -> Div {
-    div().flex().flex_col().gap(px(BODY_SPACING))
+pub(crate) fn body_column(cx: &App) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(BODY_SPACING))
+        .text_align_for(program_direction(cx))
+}
+
+/// A row that starts on the side a line starts in the program's language.
+pub(crate) fn mirrored_row(cx: &App) -> Div {
+    div().flex().flex_row_for(program_direction(cx))
+}
+
+/// A caption and its field, in the order a [`caption_grid`] takes them.
+pub(crate) fn caption_cells(
+    caption: impl IntoElement,
+    field: impl IntoElement,
+    cx: &App,
+) -> [AnyElement; 2] {
+    let caption = caption.into_any_element();
+    if program_direction(cx).is_rtl() {
+        [mirrored_row(cx).child(field).into_any_element(), caption]
+    } else {
+        [caption, field.into_any_element()]
+    }
+}
+
+pub(crate) fn caption_grid(cx: &App) -> Div {
+    div()
+        .grid()
+        .grid_cols_max_content(2)
+        .when(program_direction(cx).is_rtl(), |d| d.justify_end())
+}
+
+/// The scroll bar of a list that fills a positioned frame.
+pub(crate) fn list_bar(id: &'static str, scroll: &ScrollHandle, cx: &App) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .end_for(program_direction(cx), px(0.0))
+        .child(ScrollBar::vertical(id, scroll))
 }
 
 pub(crate) fn label(text: impl Into<SharedString>) -> Div {
@@ -422,9 +462,7 @@ pub(crate) fn notice(text: impl Into<SharedString>, error: bool, window: &Window
     } else {
         p.roles.warning()
     };
-    div()
-        .flex()
-        .flex_row()
+    mirrored_row(cx)
         .gap(px(6.0))
         .child(div().mt(px(2.0)).child(icon(
             if error {

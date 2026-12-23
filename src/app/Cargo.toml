@@ -117,6 +117,7 @@ hikari-workspace = { path = "../workspace" }
 hikari-settings-import = { path = "../settings-import" }
 serde.workspace = true
 serde_json.workspace = true
+trash.workspace = true
 sha1_smol = "=1.0.1"
 sys-locale = "=0.3.2"
 icu_calendar = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }

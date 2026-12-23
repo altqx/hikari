@@ -305,6 +305,9 @@ impl<K: Clone + Eq + Hash + 'static> FieldInputs<K> {
                     state.focus(window, cx);
                     if select {
                         state.select_all(window, cx);
+                    } else {
+                        let end = state.value().len();
+                        state.set_selections(vec![(end..end, false)], cx);
                     }
                 });
             });

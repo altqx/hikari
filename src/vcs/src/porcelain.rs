@@ -82,6 +82,7 @@ pub fn parse_porcelain_v2_z(bytes: &[u8]) -> RepoStatus {
                     path: path.to_owned(),
                     orig_path: None,
                     score: None,
+                    is_submodule: has_submodule_in_index(line),
                 });
             }
             '2' => {
@@ -110,6 +111,7 @@ pub fn parse_porcelain_v2_z(bytes: &[u8]) -> RepoStatus {
                     path: path.to_owned(),
                     orig_path,
                     score,
+                    is_submodule: has_submodule_in_index(line),
                 });
             }
             'u' => {
@@ -125,6 +127,7 @@ pub fn parse_porcelain_v2_z(bytes: &[u8]) -> RepoStatus {
                     path: path.to_owned(),
                     orig_path: None,
                     score: None,
+                    is_submodule: false,
                 });
             }
             '?' => {
@@ -136,6 +139,7 @@ pub fn parse_porcelain_v2_z(bytes: &[u8]) -> RepoStatus {
                         path: path.to_owned(),
                         orig_path: None,
                         score: None,
+                        is_submodule: false,
                     });
                 }
             }
@@ -148,6 +152,7 @@ pub fn parse_porcelain_v2_z(bytes: &[u8]) -> RepoStatus {
                         path: path.to_owned(),
                         orig_path: None,
                         score: None,
+                        is_submodule: false,
                     });
                 }
             }
@@ -161,6 +166,12 @@ pub fn parse_porcelain_v2_z(bytes: &[u8]) -> RepoStatus {
 fn split_xy(xy: &str) -> (char, char) {
     let mut cs = xy.chars();
     (cs.next().unwrap_or('.'), cs.next().unwrap_or('.'))
+}
+
+/// Reads `<mI>` of an entry that begins with `1` or `2`.
+fn has_submodule_in_index(line: &str) -> bool {
+    const SUBMODULE: &str = "160000";
+    line.split(' ').nth(4) == Some(SUBMODULE)
 }
 
 fn parse_n_fields_then_rest(line: &str, prefix_fields: usize) -> Option<(&str, &str)> {
