@@ -382,8 +382,12 @@ impl ChapterDraft {
         self.sort();
     }
 
-    pub fn snap(&mut self, start_of: impl Fn(i64) -> Option<i64>) {
-        snap_times(&mut self.set, &start_of);
+    pub fn snap(
+        &mut self,
+        start_of: impl Fn(i64) -> Option<i64>,
+        end_of: impl Fn(i64) -> Option<i64>,
+    ) {
+        snap_times(&mut self.set, start_of, end_of);
         self.sort();
     }
 
@@ -611,7 +615,8 @@ mod tests {
         let first = draft.add_chapter(Place::Edition(0), 0, named("Intro"));
         draft.change_chapter(uid(first), |part| part.end_ns = Some(from_ms(60_010)));
         let next = draft.add_chapter(Place::Edition(0), 60_010, named("Part A"));
-        draft.snap(|ms| Some(ms / 40 * 40));
+        let frame = |ms: i64| Some(ms / 40 * 40);
+        draft.snap(frame, frame);
         let end = draft.chapter(uid(first)).unwrap().end_ns;
         assert_eq!(end, Some(from_ms(60_000)));
         assert_eq!(draft.chapter(uid(next)).unwrap().start_ns, from_ms(60_000));

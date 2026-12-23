@@ -277,7 +277,7 @@ fn from_marked_lines(window: WindowId, session: Entity<DocumentSessionEntity>, c
         let effect = String::from_utf8_lossy(&line.effect);
         let start = line.start.value.microseconds() / 1000;
         let mut marked = chapters_from_marked_lines(&[(start, &effect, &text)], &language);
-        snap_times(&mut marked, |ms| first_shown(timeline?, ms));
+        snap_times(&mut marked, |ms| first_shown(timeline?, ms), |_| None);
         lines.extend(chapter_rows(&marked).pop().map(|row| MarkedLine {
             id: line.id,
             start_ms: row.start_ms,
@@ -309,13 +309,21 @@ fn first_shown(timeline: &MediaTimeline, ms: i64) -> Option<i64> {
     next.filter(|&next| next >= ms).or(Some(start))
 }
 
-fn nearest_start(timeline: &MediaTimeline, ms: i64) -> Option<i64> {
+pub(super) fn nearest_start(timeline: &MediaTimeline, ms: i64) -> Option<i64> {
     let start = frame_start(timeline, ms)?;
     if ms - start <= 1 {
         return Some(ms);
     }
     let next = first_shown(timeline, ms).filter(|next| (ms..=ms + 1).contains(next));
     next.or(Some(start))
+}
+
+pub(super) fn nearest_end(timeline: &MediaTimeline, ms: i64) -> Option<i64> {
+    let (_, end) = timeline.frame_bounds_ms(timeline.frame_at_ms(ms)?)?;
+    if (ms..=ms + 1).contains(&end) {
+        return Some(end);
+    }
+    nearest_start(timeline, ms)
 }
 
 fn snap_to_frames(
@@ -325,17 +333,17 @@ fn snap_to_frames(
 ) {
     if let Some(media) = window_session(cx) {
         let timeline = media.read(cx).timeline();
-        snap_times(set, |ms| start_of(timeline, ms));
+        snap_times(
+            set,
+            |ms| start_of(timeline, ms),
+            |ms| nearest_end(timeline, ms),
+        );
     }
 }
 
-pub(super) fn snap_start_in(
-    window: WindowId,
-    cx: &App,
-) -> Option<impl Fn(i64) -> Option<i64> + use<>> {
-    let timeline = media_session_in(window, cx)?.read(cx).timeline().clone();
-    timeline.video()?;
-    Some(move |ms| nearest_start(&timeline, ms))
+pub(super) fn video_timeline_in(window: WindowId, cx: &App) -> Option<MediaTimeline> {
+    let timeline = media_session_in(window, cx)?.read(cx).timeline();
+    timeline.video().map(|_| timeline.clone())
 }
 
 struct IntervalForm {
@@ -698,6 +706,9 @@ mod tests {
         assert_eq!(starts(79), [80, 80, 40]);
         assert_eq!(starts(81), [120, 81, 80]);
         assert_eq!(starts(3_990), [3_960, 3_960, 3_960]);
+        assert_eq!(nearest_end(&timeline, 3_999), Some(4_000));
+        assert_eq!(nearest_end(&timeline, 3_998), Some(3_960));
+        assert_eq!(nearest_end(&timeline, 60), Some(40));
         for start in [first_shown, nearest_start, frame_start] {
             assert_eq!(start(&timeline, 4_000), None);
             assert_eq!(start(&timeline, 720_000), None);
