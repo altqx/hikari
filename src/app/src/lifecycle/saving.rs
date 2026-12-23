@@ -30,11 +30,11 @@ use super::dialog_window::{
     accept, body_text, check_box, close, default_button, footer, open_hosted, palette,
     plain_button, tr, tr_args,
 };
-use super::file_menu::{Unsaved, edited_documents, save_failed};
+use super::file_menu::{Unsaved, edited_documents};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use crate::automation_plugins::formats::{self, document_format, format_to_save, writable_format};
 use crate::document_commands::{
-    SaveFailure, document_to_save, is_saved_by_plugin, save_and_then, save_document,
+    SaveFailure, document_to_save, is_saved_by_plugin, save_and_then, save_document, tell_refused,
 };
 
 const DISK_QUESTION: &str = "diskSaveQuestion";
@@ -144,7 +144,7 @@ fn accept_files_on_disk(ids: Vec<DocumentId>, cx: &mut App) -> bool {
     false
 }
 
-pub(super) fn tab_title(id: DocumentId, cx: &App) -> String {
+pub(crate) fn tab_title(id: DocumentId, cx: &App) -> String {
     cx.try_global::<WorkspaceHandle>()
         .and_then(|h| h.0.read(cx).name(id))
         .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
@@ -439,9 +439,12 @@ fn needs_dialog(id: DocumentId, cx: &App) -> bool {
 
 fn save_to(id: DocumentId, path: Option<PathBuf>, done: SaveAnswer, cx: &mut App) {
     let saved = move |saved: Result<Value, SaveFailure>, cx: &mut App| {
-        if let Err(SaveFailure::Refused(err)) = &saved {
-            save_failed(err, cx);
+        if let Err(SaveFailure::Refused(_)) = saved {
+            tell_refused(id, cx);
         }
+        let saved = saved
+            .map_err(CommandError::from)
+            .inspect_err(|err| eprintln!("saving {id:?}: {err}"));
         done(saved.is_ok(), cx);
     };
     save_and_then(id, path, Box::new(saved), cx);

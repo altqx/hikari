@@ -37,7 +37,7 @@ use hikari_theme::{
 
 mod bring_over;
 
-use bring_over::{BringOver, INTERPRETATION};
+use bring_over::BringOver;
 use hikari_shell::controls::{
     BODY_TEXT, Button, CheckBox, ComboBox, ControlColours, FieldLook, FooterRole, LinkButton,
     Segment, SegmentedButtons, SpinBox, SpinBoxEvent, control_focus, field_frame, focus_outline,
@@ -409,9 +409,6 @@ impl GettingStartedView {
     }
 
     fn int(&self, id: &str) -> i64 {
-        if id == INTERPRETATION {
-            return self.imported.as_ref().map_or(0, BringOver::interpretation);
-        }
         match self.values.get(id) {
             Some(SettingValue::Int(v)) => *v,
             _ => -1,
@@ -544,7 +541,8 @@ impl GettingStartedView {
     fn fill_from_import(&mut self, cx: &mut Context<Self>) {
         let from = match (&self.imported, self.importing) {
             (Some(imported), true) => {
-                getting_started_state(&live_copy(cx), &self.lists, &imported.chosen_values())
+                let chosen = imported.review.read(cx).importer().chosen_values();
+                getting_started_state(&live_copy(cx), &self.lists, &chosen)
             }
             _ => self.opened.clone(),
         };
@@ -593,7 +591,7 @@ impl GettingStartedView {
         }
         if self.importing
             && let Some(bring) = self.imported.as_mut()
-            && !bring.import(&getting_started_page_settings(&self.values))
+            && !bring.import(&getting_started_page_settings(&self.values), cx)
         {
             if let Some(page) = self.pages.iter().position(|p| *p == Page::Import) {
                 self.page = page;
@@ -668,12 +666,7 @@ impl GettingStartedView {
     }
 
     fn choose(&mut self, setting: &'static str, index: usize, cx: &mut Context<Self>) {
-        if setting != INTERPRETATION {
-            self.put(setting, SettingValue::Int(index as i64), cx);
-        } else if let Some(bring) = self.imported.as_mut() {
-            bring.set_interpretation(index);
-            cx.notify();
-        }
+        self.put(setting, SettingValue::Int(index as i64), cx);
     }
 
     fn choose_language(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -777,7 +770,7 @@ fn live_copy(cx: &App) -> Settings<MemoryStorage> {
             .iter()
             .chain(&["audio.outputDeviceName"])
         {
-            let _ = copy.set(id, live.value(id, WindowId(0)));
+            let _ = copy.set(id, live.value(id, WindowId::YOURS));
         }
     }
     copy

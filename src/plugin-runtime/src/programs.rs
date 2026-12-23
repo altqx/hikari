@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak, mpsc};
@@ -18,6 +18,7 @@ use crate::confinement::{
 };
 use crate::output::{OutputPiece, ProcessOutput};
 use crate::package::this_platform;
+use crate::secrets::SecretMask;
 
 pub const MAX_STARTED_PER_PLUGIN: usize = 8;
 pub const MAX_RUN_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
@@ -177,6 +178,7 @@ impl StderrLimiter {
 struct PluginLog {
     limiter: Arc<Mutex<StderrLimiter>>,
     sink: StderrLogFn,
+    mask: SecretMask,
 }
 
 impl PluginLog {
@@ -301,10 +303,17 @@ impl PluginPrograms {
             log: PluginLog {
                 limiter: Arc::new(Mutex::new(StderrLimiter::new())),
                 sink: Arc::new(stderr_log),
+                mask: SecretMask::default(),
             },
             event_sink: Arc::new(event_sink),
             started: Arc::new(Mutex::new(StartedTable::default())),
         }
+    }
+
+    /// Never cuts a long output line inside a secret `mask` hides.
+    pub fn with_secret_mask(mut self, mask: SecretMask) -> Self {
+        self.log.mask = mask;
+        self
     }
 
     /// Set once the plugin ends, for the programs it was starting or running until then.
@@ -476,7 +485,7 @@ impl PluginPrograms {
         let log = self.log.clone();
         thread::spawn(move || {
             let mut characters = Utf8Pieces::default();
-            let mut lines = LogLines::default();
+            let mut lines = LogLines::new(log.mask.clone());
             read_pieces(pipe, |piece| {
                 if stream == "stderr" {
                     lines.push(piece, |line| log.line(&output.plugin_id, line));
@@ -490,15 +499,23 @@ impl PluginPrograms {
         })
     }
 
-    /// Starts a declared program as a long-lived server.
+    /// Starts a declared program as a long-lived server. Its error output goes to the Log, not to the caller.
     pub fn launch(&self, plugin_id: &str, program: &str) -> Result<StartedProcess, ProgramError> {
-        self.start_process(
-            plugin_id,
-            &ProgramRunRequest {
-                program: program.to_owned(),
-                ..ProgramRunRequest::default()
-            },
-        )
+        let request = ProgramRunRequest {
+            program: program.to_owned(),
+            ..ProgramRunRequest::default()
+        };
+        let mut started = self.start_process(plugin_id, &request)?;
+        let errors = std::mem::replace(&mut started.stderr, Box::new(io::empty()));
+        let (plugin_id, log) = (plugin_id.to_owned(), self.log.clone());
+        thread::spawn(move || {
+            let mut lines = LogLines::new(log.mask.clone());
+            read_pieces(errors, |piece| {
+                lines.push(piece, |line| log.line(&plugin_id, line));
+            });
+            lines.finish(|line| log.line(&plugin_id, line));
+        });
+        Ok(started)
     }
 
     /// Runs a manifest-declared program to completion with bounded output and timeout.
@@ -532,7 +549,7 @@ impl PluginPrograms {
         let err_flag = Arc::clone(&too_large);
         let (log, owner) = (self.log.clone(), plugin_id.to_owned());
         let err_handle = thread::spawn(move || {
-            let mut lines = LogLines::default();
+            let mut lines = LogLines::new(log.mask.clone());
             let read = read_bounded_stream(stderr_pipe, &err_flag, |piece| {
                 lines.push(piece, |line| log.line(&owner, line));
             });
@@ -876,22 +893,34 @@ impl Utf8Pieces {
     }
 }
 
-#[derive(Default)]
-struct LogLines(Vec<u8>);
+struct LogLines {
+    line: Vec<u8>,
+    mask: SecretMask,
+}
 
 impl LogLines {
+    fn new(mask: SecretMask) -> Self {
+        let line = Vec::new();
+        Self { line, mask }
+    }
+
     fn push(&mut self, piece: &[u8], mut log: impl FnMut(&str)) {
         for part in piece.split_inclusive(|&byte| byte == b'\n') {
-            self.0.extend_from_slice(part);
-            if part.ends_with(b"\n") || self.0.len() >= MAX_EVENT_CHUNK_BYTES {
-                log(&String::from_utf8_lossy(&self.0));
-                self.0.clear();
-            }
+            self.line.extend_from_slice(part);
+            let kept = if part.ends_with(b"\n") {
+                0
+            } else if self.line.len() >= MAX_EVENT_CHUNK_BYTES {
+                self.mask.begun_at_end(&self.line)
+            } else {
+                continue;
+            };
+            let told: Vec<u8> = self.line.drain(..self.line.len() - kept).collect();
+            log(&String::from_utf8_lossy(&told));
         }
     }
 
     fn finish(self, log: impl FnOnce(&str)) {
-        log(&String::from_utf8_lossy(&self.0));
+        log(&String::from_utf8_lossy(&self.line));
     }
 }
 
@@ -901,7 +930,7 @@ fn read_pieces(mut pipe: impl Read, mut hear: impl FnMut(&[u8])) {
         match pipe.read(&mut piece) {
             Ok(0) => return,
             Ok(n) => hear(&piece[..n]),
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(_) => return,
         }
     }
@@ -925,7 +954,7 @@ fn read_bounded_stream(
                 }
                 out.extend_from_slice(&chunk[..n]);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => return (out, false),
         }
     }
@@ -1024,12 +1053,27 @@ mod tests {
         let heard = pieces.map(|piece| characters.push(piece));
         assert_eq!(heard, ["name? ", "日", "😀\u{fffd}!", "\n"]);
 
-        let mut lines = LogLines::default();
+        let mut lines = LogLines::new(SecretMask::default());
         let mut logged = Vec::new();
         for piece in [&b"one\r\ntw\xe6"[..], b"\x97\xa5\nlast"] {
             lines.push(piece, |line| logged.push(line.trim_end().to_owned()));
         }
         lines.finish(|line| logged.push(line.to_owned()));
         assert_eq!(logged, ["one", "tw日", "last"]);
+    }
+
+    #[test]
+    fn a_long_log_line_is_never_cut_inside_a_secret() {
+        let mask = SecretMask::default();
+        mask.hide("key-abcdef");
+        let start = [&vec![b'x'; MAX_EVENT_CHUNK_BYTES - 5][..], b"key-a"].concat();
+        let mut lines = LogLines::new(mask.clone());
+        let mut logged = Vec::new();
+        for piece in [&start[..], b"bcdef end\nnext\nlast"] {
+            lines.push(piece, |line| logged.push(mask.masked(line.trim_end())));
+        }
+        lines.finish(|line| logged.push(mask.masked(line)));
+        assert_eq!(logged[0].len(), MAX_EVENT_CHUNK_BYTES - 5);
+        assert_eq!(logged[1..], ["••• end", "next", "last"]);
     }
 }

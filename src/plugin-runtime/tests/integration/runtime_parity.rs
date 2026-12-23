@@ -138,9 +138,9 @@ fn setting_text_keeps_it_and_null_removes_it() {
 }
 
 #[test]
-fn a_refused_write_brings_the_old_value_back() {
+fn a_refused_write_brings_the_old_value_back_and_the_log_shows_neither_value() {
     let store = Arc::new(MemoryCredentialStore::default());
-    store.put("plugin/com.example.kf/token", "old");
+    store.put("plugin/com.example.kf/token", "old-value");
     let mut secrets = PluginSecrets::new(Arc::clone(&store) as Arc<dyn CredentialStore>);
     secrets.load(&secret_manifest());
     store.set_fail_writes(true);
@@ -149,8 +149,15 @@ fn a_refused_write_brings_the_old_value_back() {
             .set("com.example.kf", "token", &json!("new"))
             .is_err()
     );
-    assert_eq!(secrets.text("com.example.kf", "token"), Some("old"));
+    assert_eq!(secrets.text("com.example.kf", "token"), Some("old-value"));
     assert_eq!(secrets.take_write_failures().len(), 1);
+
+    store.set_fail_writes(false);
+    let new = json!("new-value");
+    secrets.set("com.example.kf", "token", &new).unwrap();
+    secrets.forget(&secret_manifest());
+    let line = "had old-value, has new-value";
+    assert_eq!(secrets.mask().masked(line), "had •••, has •••");
 }
 
 #[test]

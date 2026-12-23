@@ -9,7 +9,7 @@ use crate::project::{
 };
 use crate::reconcile::{
     Slot, StyleNames, apply_line, arrange_line_blocks, is_line_region, kept_line, new_line_block,
-    reconcile_data, same_line, text, unused_id,
+    reconcile_data, same_line, same_locked_line, text, unused_id,
 };
 use crate::rows::LockReason;
 use crate::save_as::HSS_EXTENSION;
@@ -80,7 +80,8 @@ impl From<IdError> for HssSaveRefusal {
 /// A `.hss` file as it was opened, matched to the Document's Lines by [`LineId`].
 ///
 /// It stays as opened for as long as the Document is open, so undo brings back what an edit removed even after a save.
-#[derive(Debug)]
+/// Only [`edit_hss`](crate::edit_hss) gives the Document a changed one.
+#[derive(Debug, Clone)]
 pub struct HssBinding {
     pub(crate) hss: HssDocument,
     pub(crate) included: Option<IncludedContent>,
@@ -88,10 +89,10 @@ pub struct HssBinding {
     baseline_info: Vec<InfoPair>,
     baseline_styles: Vec<StyleRecord>,
     baseline_media: Media,
-    attachments: Attachments,
+    attachments: Arc<Attachments>,
     include_problem: Option<IncludeProblem>,
     diagnostics: Vec<HssDiagnostic>,
-    new_ids: Mutex<NewIds>,
+    new_ids: Arc<Mutex<NewIds>>,
 }
 
 /// The ids given to what was added since the file was opened, so every save writes the same ones.
@@ -260,13 +261,13 @@ impl HssBinding {
             baseline_info: info_pairs(&hss, &styles),
             baseline_styles: style_records(&styles),
             baseline_media,
-            attachments,
+            attachments: Arc::new(attachments),
             hss,
             included,
             origins,
             include_problem,
             diagnostics,
-            new_ids: Mutex::default(),
+            new_ids: Arc::default(),
         }
     }
 
@@ -461,7 +462,10 @@ impl HssBinding {
             };
             known_lines += 1;
             let shown = &*origin.shown;
-            let unchanged = Arc::ptr_eq(shared.as_arc(), &origin.shown) || same_line(shown, line);
+            let locked = Self::lock_of(origin).is_some();
+            let same = if locked { same_locked_line } else { same_line };
+            let unchanged = Arc::ptr_eq(shared.as_arc(), &origin.shown) || same(shown, line);
+            let line = if locked && unchanged { shown } else { line };
             let regrouped = group != origin.group;
             match origin.kind {
                 OriginKind::Group { block: at } => {

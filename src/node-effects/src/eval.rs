@@ -13,7 +13,7 @@ use hikari_seams::{
 };
 use hikari_shape::{CombineOp, Point, combine, read_drawing, write_drawing};
 use hikari_subtitle::{
-    DocumentTime, IntField, Line, LineId, Record, SectionKind, SharedLine, TimeField,
+    Arranged, DocumentTime, IntField, Line, LineId, Record, SectionKind, SharedLine, TimeField,
 };
 use serde_json::Value;
 
@@ -4424,16 +4424,18 @@ fn apply_typesetting(document: &mut SubtitleDocument, run: &NodeEffectRun) -> bo
     for fields in &run.styles {
         document.append_style(fields.clone());
     }
-    let mut last_of: BTreeMap<LineId, LineId> = BTreeMap::new();
+    let mut new_after: BTreeMap<LineId, Vec<Arranged<SharedLine>>> = BTreeMap::new();
     for line in &run.lines {
-        let after = last_of
-            .get(&line.generated_from)
-            .copied()
-            .unwrap_or(line.generated_from);
-        let Some(id) = document.insert_line_after(after, &SharedLine::new(line.clone())) else {
-            return false;
-        };
-        last_of.insert(line.generated_from, id);
+        let new = Arranged::New(SharedLine::new(line.clone()));
+        new_after.entry(line.generated_from).or_default().push(new);
+    }
+    let mut order = Vec::new();
+    for l in document.lines() {
+        order.push(Arranged::Keep(l.id));
+        order.extend(new_after.remove(&l.id).into_iter().flatten());
+    }
+    if !new_after.is_empty() || !document.arrange_lines(order) {
+        return false;
     }
     document.remove_lines_if(|l| old.contains(&l.id));
     document.update_lines(|l| {
@@ -4495,15 +4497,13 @@ fn apply_run_lines(
     for fields in &run.styles {
         document.append_style(fields.clone());
     }
-    for line in &run.lines {
-        let shared = SharedLine::new(line.clone());
-        let inserted = match anchor {
-            Some(a) => document.insert_line_before(a, &shared),
-            None => document.append_line(&shared),
-        };
-        if inserted.is_none() {
-            return false;
-        }
+    let lines: Vec<_> = run.lines.iter().cloned().map(SharedLine::new).collect();
+    let inserted = match anchor {
+        Some(a) => document.insert_lines_before(a, &lines),
+        None => document.append_lines(&lines),
+    };
+    if !inserted && !lines.is_empty() {
+        return false;
     }
     document.remove_lines_if(|l| old.contains(&l.id));
     document.update_lines(|l| {

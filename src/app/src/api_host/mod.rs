@@ -17,12 +17,14 @@ use std::thread::{self, ThreadId};
 use futures::StreamExt as _;
 use futures::channel::mpsc as async_mpsc;
 use gpui::{App, AsyncApp, Entity, Global, Subscription};
+use hikari_ai::agent_controller::AgentController;
 use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, api_errors};
+use hikari_ai_ui::review::AiReviewHub;
 use hikari_api::folder_skills::{SkillHost, SkillTiers};
 use hikari_api::{
-    Api, ApiError as HikariApiError, ApiHost, Caller, CommandHost, DocumentHost, EventBus,
-    FROZEN_REFERENCE_JSON, PanelHost, Problems, ProgramHost, Registry, RowMarks, SettingsHost,
-    WorkspaceDocument,
+    AiReviewHost, Api, ApiError as HikariApiError, ApiHost, Caller, CommandHost, DocumentHost,
+    EventBus, FROZEN_REFERENCE_JSON, PanelHost, Problems, ProgramHost, Registry, RowMarks,
+    SettingsHost, WorkspaceDocument,
 };
 use hikari_document::{DocumentId, SessionGenerations};
 use hikari_i18n::I18n;
@@ -45,7 +47,9 @@ pub(crate) use plugin_calls::{
     marks_of_caller, subscribe_caller,
 };
 use plugins::PluginsPort;
-use ports::{AppCell, DocumentsPort, FilesPort, ProjectPort, SettingsPort, TranslationPort};
+use ports::{
+    AppCell, DocumentsPort, FilesPort, ProjectPort, ReviewPort, SettingsPort, TranslationPort,
+};
 
 fn with_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
     match cx.try_global::<I18nHandle>() {
@@ -214,6 +218,9 @@ fn with_plugin_reach<R>(
         .as_mut()
         .map(|open| std::mem::take(&mut open.paths))
         .unwrap_or_default();
+    let mut review_port = AiReviewHub::global(cx).map(|hub| ReviewPort {
+        controller: Arc::clone(hub.read(cx).controller()),
+    });
     let regex = cx
         .try_global::<ServiceRegistryGlobal>()
         .map(|services| Arc::clone(services.regex_engine()));
@@ -252,6 +259,9 @@ fn with_plugin_reach<R>(
                 .map(|port| port as &mut dyn SettingsHost),
             files: Some(&mut files_port),
             plugins: Some(&mut plugins_port),
+            review: review_port
+                .as_mut()
+                .map(|port| port as &mut dyn AiReviewHost),
             skills: skills.as_ref().map(|skills| skills as &dyn SkillHost),
             project: Some(&project_port),
             translation: Some(&translation_port),
@@ -489,6 +499,31 @@ fn active_document(cx: &App) -> Option<DocumentId> {
         .0
         .read(cx)
         .active_document()
+}
+
+/// Tells the agents about every edit, so that a change proposed for an older text can't be applied.
+pub(crate) fn watch_proposals(agent: AgentController, cx: &mut App) {
+    let (sender, mut edits) = async_mpsc::unbounded();
+    cx.global_mut::<AppApi>().events.subscribe(
+        "ai:proposals".to_owned(),
+        true,
+        Vec::new(),
+        ["document.changed".to_owned()],
+        Box::new(move |event| {
+            let edited = event.data();
+            if let (Some(document), Some(revision)) =
+                (edited["document"].as_u64(), edited["revision"].as_i64())
+            {
+                let _ = sender.unbounded_send((DocumentId(document), revision));
+            }
+        }),
+    );
+    cx.spawn(async move |_| {
+        while let Some((document, revision)) = edits.next().await {
+            agent.document_changed(document, revision);
+        }
+    })
+    .detach();
 }
 
 pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<dyn AiApiHost> {

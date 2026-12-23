@@ -4,13 +4,18 @@ use std::env;
 use std::fs::{self, File};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui::App;
+use hikari_ai::review_controller::ReviewController;
 use hikari_api::{
-    APP_SETTINGS, AppPlaces, DocumentHost, FileHost, NODE_GRAPH_FOLDER, ProjectHost, ProjectState,
-    SettingInfo, SettingRefusal, SettingsHost, TranslationHost, WorkspaceDocument,
+    APP_SETTINGS, AiReviewHost, AppPlaces, DocumentHost, FileHost, NODE_GRAPH_FOLDER, ProjectHost,
+    ProjectState, SettingInfo, SettingRefusal, SettingsHost, StagedFile, TranslationHost,
+    WorkspaceDocument,
 };
-use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument, atomic_write};
+use hikari_document::{
+    ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument, atomic_write,
+};
 use hikari_plugin_protocol::registry::{Source, load_registry};
 use hikari_settings::{
     SETTING_DEFINITIONS, SettingDefinition, SettingDisposition, SettingType, SettingValue,
@@ -68,6 +73,10 @@ impl DocumentHost for DocumentsPort {
     }
 
     fn committed(&mut self, _document: DocumentId) {}
+}
+
+pub(super) struct ReviewPort {
+    pub(super) controller: Arc<ReviewController>,
 }
 
 fn read_bounded(path: &str, limit: usize) -> Option<Vec<u8>> {
@@ -218,6 +227,48 @@ impl TranslationHost for TranslationPort<'_, '_> {
             )
             .map(|folder| folder.to_string_lossy().into_owned())
         })
+    }
+}
+
+impl AiReviewHost for ReviewPort {
+    fn stage_file(&mut self, file: StagedFile<'_>) {
+        self.controller.with_review_mut(|review| {
+            review.stage_file(
+                file.caller_id,
+                file.caller_label,
+                file.path,
+                file.name,
+                file.before,
+                file.after,
+            );
+        });
+        self.controller.notify_current_changed();
+    }
+
+    fn staged(&self, path: &str) -> Option<Vec<u8>> {
+        self.controller
+            .with_review(|review| review.staged(path).map(<[u8]>::to_vec))
+    }
+
+    fn record_document_edit(
+        &mut self,
+        document: DocumentId,
+        caller_id: &str,
+        caller_label: &str,
+        name: &str,
+        before: &SubtitleDocument,
+        previous: ContentId,
+        session: &DocumentSession,
+    ) {
+        self.controller.record(
+            document,
+            caller_id,
+            caller_label,
+            name,
+            before,
+            previous,
+            session,
+        );
     }
 }
 

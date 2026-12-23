@@ -919,6 +919,7 @@ impl Render for SelectLinesDialogView {
             },
         ));
         DialogLayout::new(WIDTH)
+            .fit_width()
             .child(grid)
             .leading(all_tabs)
             .button(run)

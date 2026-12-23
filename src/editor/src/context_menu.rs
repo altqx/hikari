@@ -4,9 +4,10 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_seams::SpellWordTier;
 use hikari_settings::{Tier, ids};
 use hikari_shell::{
-    ContextMenuSpec, LiteralMenuItem, LogNoticeRequest, LogSeverity, MenuContributions, MenuItem,
-    TEXT_MENU_ROW, add_spelling_word, dictionary_tier, ignore_grammar_group, post_notice,
-    remember_dictionary_tier, show_context_menu, text_menu_action, text_menu_items,
+    ContextMenuSpec, EDITOR_AI_SUBMENU, LiteralMenuItem, LogNoticeRequest, LogSeverity,
+    MenuContributions, MenuItem, TEXT_MENU_ROW, add_spelling_word, dictionary_tier,
+    ignore_grammar_group, post_notice, remember_dictionary_tier, show_context_menu,
+    text_menu_action, text_menu_items,
 };
 use serde_json::{Value, json};
 
@@ -52,6 +53,7 @@ pub fn line_editor_text_menu(
     word: Option<&str>,
     dictionary: Option<Tier>,
     show_as_it_was: bool,
+    ai_menu: bool,
     i18n: &I18n,
 ) -> Vec<MenuItem> {
     use MenuItem as M;
@@ -164,7 +166,15 @@ pub fn line_editor_text_menu(
                 M::command("GLOBAL_PHANTOM_KEEP_END", "position-keep-the-end-aligned"),
             ],
         ),
+        M::Separator,
     ]);
+    if ai_menu {
+        items.push(M::submenu(
+            EDITOR_AI_SUBMENU,
+            "inline-ai-ai-actions",
+            vec![M::command("GLOBAL_AI_ACTIONS", "inline-ai-ai-actions")],
+        ));
+    }
     if state.spelling_toggle_visible {
         items.push(M::Separator);
         items.push(
@@ -203,6 +213,7 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.offer_text_to_ai(cx);
         let input = self.input_for(role).read(cx);
         let anchor: Point<Pixels> = if from_keyboard {
             input
@@ -230,6 +241,7 @@ impl EditorPanel {
             word.as_deref(),
             dictionary_tier(self.settings_window, cx),
             self.state().show_as_it_was(),
+            role == EditorTextRole::Original && self.state().has_line(),
             self.i18n_entity().read(cx).runtime(),
         );
         items.extend(MenuContributions::rows("lineEditor.context", cx));
