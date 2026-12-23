@@ -1908,7 +1908,7 @@ impl AgentPanelView {
                     )
                     .on_click(cx.listener(
                         |this, _: &ClickEvent, window, cx| {
-                            this.open_settings("ai", hikari_settings::ids::AI_OFF, window, cx);
+                            this.open_settings(hikari_settings::ids::AI_OFF, window, cx);
                         },
                     )),
                 );

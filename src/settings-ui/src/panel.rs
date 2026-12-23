@@ -680,7 +680,7 @@ impl SettingsPanelView {
             .unwrap_or_default()
     }
 
-    fn external_page_of_section(&self, section_id: &str, cx: &App) -> Option<String> {
+    pub(crate) fn external_page_of_section(&self, section_id: &str, cx: &App) -> Option<String> {
         self.external_page_metas(cx)
             .into_iter()
             .find(|page| page.sections.iter().any(|sec| sec.id == section_id))

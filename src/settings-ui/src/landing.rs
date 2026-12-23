@@ -136,7 +136,7 @@ impl SettingsPanelView {
         }
     }
 
-    /// Scrolls to the row of `setting`; false when no page has it.
+    /// Scrolls to the row of `setting`, or to the section of that name; false when no page has it.
     pub(crate) fn go_to_setting(&mut self, setting: &str, cx: &mut Context<Self>) -> bool {
         let section = catalogue_section_of(setting);
         let page = catalogue_page_of(setting);
@@ -146,6 +146,9 @@ impl SettingsPanelView {
         } else if let Some((page, section)) = self.find_external_setting(setting, cx) {
             self.active_page = page;
             self.active_section = Some(section);
+        } else if self.external_page_of_section(setting, cx).is_some() {
+            self.select_section(setting, cx);
+            return true;
         } else {
             return false;
         }
