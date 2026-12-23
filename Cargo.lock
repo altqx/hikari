@@ -4317,6 +4317,7 @@ dependencies = [
  "hikari-node-effects",
  "hikari-seams",
  "hikari-subtitle",
+ "hikari-visual-tools",
 ]
 
 [[package]]

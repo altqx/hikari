@@ -247,32 +247,7 @@ pub fn notice_text(notice: &ToolNotice, cx: &App) -> String {
         ),
         ToolNotice::BadRange => translate(cx, "visual-tools-bad-range").to_string(),
         ToolNotice::GradientProblem(p) => {
-            let id = match p {
-                hikari_visual_tools::GradientProblem::NoTags => "visual-tools-choose-a-tag-for-the",
-                hikari_visual_tools::GradientProblem::TooFewStops => {
-                    "visual-tools-pick-two-or-more-lines"
-                }
-                hikari_visual_tools::GradientProblem::StopsDiffer => {
-                    "visual-tools-the-picked-lines-must-have"
-                }
-                hikari_visual_tools::GradientProblem::NothingDiffers => {
-                    "visual-tools-no-tag-differs-between-the"
-                }
-                hikari_visual_tools::GradientProblem::NoLength => {
-                    "visual-tools-drag-from-where-the-gradient"
-                }
-                hikari_visual_tools::GradientProblem::NoArea => "visual-tools-the-line-has-no-text",
-                hikari_visual_tools::GradientProblem::NeedsClip => {
-                    "visual-tools-strips-along-the-clip-need"
-                }
-                hikari_visual_tools::GradientProblem::InverseClip => {
-                    "visual-tools-gradients-do-not-work-on"
-                }
-                hikari_visual_tools::GradientProblem::NoText => {
-                    "visual-tools-no-characters-on-the-line"
-                }
-            };
-            translate(cx, id).to_string()
+            translate(cx, hikari_visual_tools::gradient_problem_id(p)).to_string()
         }
         ToolNotice::TextOnPathProblem(p) => {
             let id = match p {

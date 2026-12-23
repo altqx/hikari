@@ -428,10 +428,12 @@ A Line-making tool's settings and its source Line, generated at compile (Q899). 
 
 | Kind | Fields | Output |
 | --- | --- | --- |
-| `gradient` | `mode:` (`rect`, `rotated`, `skew`, `clip-edge`, `wedge`, `by-char`, `by-line`); `tag: key from to`, repeated; `from:` and `to:` points; `skew:`; `strip:`, `overlap:`, `accel:`; `blend:`; `merge`; `shape:`, the mask frame, `spacing:`, `thickness:`, `centre:`, `hole:`, `spikes:`; `measured` | Strips in place of the source Line |
+| `gradient` | `mode:` (`rect`, `rotated`, `skew`, `clip-edge`, `wedge`, `by-char`, `by-line`); `tag: key from to`, repeated; `from:` and `to:` points; `skew:`; `strip:`, `overlap:`, `accel:`; `blend:` (`rgb` or `hsl`); `merge`; `shape:` (`wedge`, `box`, `ring`, `star`, `vignette`), `mask:`, `spacing:`, `thickness:`, `centre:`, `hole:`, `spikes:`; `measured` | Strips in place of the source Line |
 | `layers` | `glow: blur border colour alpha`, repeated; `border`, `under:`, `border-blur:`, `fade-fix:`, `second-border: width colour`; `shadow`, `steps:`, `near: colour alpha`, `far: colour alpha`; `default-blur:` | The built Lines above the source Line, which stays |
 | `frames` | `animations:` (`keep` or `bake`) | One Line for each frame, in place of the source Line |
 
+- **A gradient's settings.** `tag:` is a tag's name and its first and last value, `tag: 1c &H000000FF &H00FF0000`: a colour as elsewhere in the file, an alpha as `&HFF`, any other tag a number. Points are `x y` in script pixels, and `mask:` is the mask's two or three points in a row. The tool writes at most three decimals and only what its mode uses. The two flags are on when they are there: `merge` joins equal strips, `measured` spaces characters by their width instead of their count. A value the tool wouldn't take is an error in the block.
+- **A gradient with more than one `source:`** blends from Line to Line in the strip modes, with no `tag:`: all its strips come at the last Line and the others give none. In `by-line` each Line gets one step of the `tag:` values. A Line that moves (`\move`) is measured where it starts.
 - **One generator for each Line** (Q918). A Line is the source of at most one effect or motion block. A second one is listed in Problems. To chain (motion over gradient strips, say), Bake the first.
 - Lua macros that add Lines, Gradient Factory among them, still make real Lines (Q892).
 

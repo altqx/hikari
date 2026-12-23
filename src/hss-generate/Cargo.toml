@@ -19,6 +19,7 @@ hikari-motion-data = { path = "../motion-data" }
 hikari-node-effects = { path = "../node-effects" }
 hikari-seams.workspace = true
 hikari-subtitle.workspace = true
+hikari-visual-tools.workspace = true
 
 [lints]
 workspace = true
