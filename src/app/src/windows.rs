@@ -30,7 +30,7 @@ const MIN_SIZE: Size<Pixels> = size(px(1036.0), px(502.0));
 /// The desktop file id: the Wayland app id and X11's `_GTK_APPLICATION_ID`.
 const APP_ID: &str = "io.github.altqx.HikariSub";
 /// The X11 WM_CLASS class, matching `StartupWMClass` in the desktop file.
-const APP_NAME: &str = "HikariSub";
+pub(crate) const APP_NAME: &str = "HikariSub";
 
 /// Qt's `SessionWindow` place: the last normal-state geometry and whether the window is maximised.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

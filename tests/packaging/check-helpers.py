@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify that packaged HikariSub helper executables start and complete their protocol handshake."""
+"""Verify that the packaged HikariSub works with its libraries and that its helpers start and complete their handshake."""
 from __future__ import annotations
 
 import argparse
@@ -24,8 +24,9 @@ KIND_REQUEST = 10
 KIND_TERMINAL = 14
 OUTCOME_OK = 0
 
-DEFAULT_HELPERS = ("media", "plugin", "lua")
+DEFAULT_HELPERS = ("app", "media", "plugin", "lua")
 CONFINE_REFUSED = 0x4846
+APP_NAME = "HikariSub" if os.name == "nt" else "hikarisub"
 NOTICES = (
     "rust/THIRD-PARTY.txt",
     "rust/COPYRIGHT-library.html",
@@ -256,6 +257,13 @@ def check_confine_helper(binary: Path, timeout: float) -> str:
         _cleanup_process(proc)
 
 
+def check_app_libraries(binary: Path, timeout: float) -> str:
+    result = subprocess.run([binary, "--check-libraries"], capture_output=True, encoding="utf-8", timeout=timeout)
+    if result.returncode != 0:
+        raise RuntimeError(f"{binary.name} --check-libraries exited {result.returncode}:\n{result.stdout}{result.stderr}")
+    return f"{binary.name} libraries OK ({', '.join(result.stdout.splitlines())})"
+
+
 def check_bundled_automation(payload_dir: Path) -> str:
     manifest = payload_dir / "bundled-files.sha256"
     if not manifest.is_file():
@@ -335,7 +343,9 @@ def check_helpers(
 ) -> list[str]:
     results: list[str] = []
     for helper in helpers:
-        if helper == "media":
+        if helper == "app":
+            results.append(check_app_libraries(helper_path(payload_dir, APP_NAME), 4 * timeout))
+        elif helper == "media":
             binary = helper_path(payload_dir, "hikari-media-helper")
             results.append(check_hkri_hello_helper(binary, b"hikari-media-helper", 1, timeout))
         elif helper == "plugin":
@@ -361,7 +371,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--helpers",
         default=",".join(DEFAULT_HELPERS),
-        help="Comma-separated helper checks to run (default: media,plugin,lua)",
+        help="Comma-separated helper checks to run (default: %(default)s)",
     )
     parser.add_argument("--timeout", type=float, default=15.0, help="Per-helper handshake timeout in seconds")
     parser.add_argument("--skip-automation", action="store_true", help="Skip bundled-files.sha256, automation-native and licence notice checks")

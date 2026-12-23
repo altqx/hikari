@@ -60,7 +60,7 @@ documents-text-files-txt = Text files (*.txt)
 
 documents-open-subtitles = Open subtitles
 
-documents-subtitles-ass-ssa-srt-sub = Subtitles (*.ass *.ssa *.srt *.sub *.txt *.mpl)
+documents-subtitles-ass-ssa-srt-sub = Subtitles (*.hss *.ass *.ssa *.srt *.sub *.txt *.mpl)
 
 documents-word-timed-lyrics-lrc-krc = Word-timed lyrics (*.lrc *.krc *.qrc *.ttml)
 

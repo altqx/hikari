@@ -9,9 +9,11 @@ mod notices;
 mod saved;
 mod side_bars;
 mod status;
+mod timing_tools;
 mod view_menu;
 
 pub(crate) use guide::focused_guide_page;
+pub(crate) use view_menu::layout_rows;
 
 use std::collections::HashMap;
 use std::fs;
@@ -42,14 +44,14 @@ use hikari_shell::{
 };
 use hikari_theme::ThemeMetrics;
 
-use crate::assistant_wiring::arrangement_swapped;
+use crate::assistant_wiring::{arrangement_swapped, preset_chosen};
+use crate::layout_modes::choose_mode_of;
 use layout::{Area, NODE_EFFECTS, preset_layout, preset_panels};
-pub(crate) use layout::{PRESET_EDITING, PRESET_TIMING};
+pub(crate) use layout::{PRESET_EDITING, PRESET_KARAOKE, PRESET_TIMING, PRESET_TRANSLATION};
 use saved::{
     Arrangement, LayoutNotice, QtFloat, QtNode, SavedLayoutRow, SavedLayouts,
     parse_arrangement_text,
 };
-pub(crate) use view_menu::layout_rows;
 
 const LAYOUT_FILE: &str = "layout.json";
 const LAYOUT_BACKUP_FILE: &str = "layout-previous.json";
@@ -449,7 +451,7 @@ pub(crate) fn build_dock(
             install_qt_tree(&dock, &tree, window, cx);
             install_qt_floats(&dock, &tree, &floats, window, cx);
         }
-        None if preset != PRESET_EDITING => apply_preset(&preset, window, cx),
+        None if preset != PRESET_EDITING => arrange_preset(&preset, window, cx),
         None => {}
     }
 
@@ -545,6 +547,7 @@ fn subscribe(dock: &Entity<DockWorkspace>, context_menu: &Entity<ContextMenuHost
         let _ = dock_for_locale.update(cx, |dock, cx| dock.set_rtl(rtl, cx));
     })
     .detach();
+    crate::ai_review::follow_original_panel(dock, cx);
     cx.on_app_quit(|cx| {
         if in_node_effects(cx)
             && let Some(dock) = self::dock(cx)
@@ -628,11 +631,7 @@ pub(crate) fn show_panel(
     let Ok(entry) = dock.update(cx, |dock, cx| dock.ensure_entry(name, window, cx)) else {
         return;
     };
-    let in_side_bar = dock.read(cx).sidebars().contains_panel(name).is_some();
-    let area = dock.read(cx).dock_area().clone();
-    let placed = find_panel_placement(area.read(cx), entry.panel_id(cx)).is_some()
-        || dock.read(cx).floating_host().read(cx).is_floating(name);
-    if !in_side_bar && !placed {
+    if !timing_tools::has_place(dock, name, cx) {
         if DockWorkspace::reopen_floating(dock, name, window, cx) {
             schedule_save(cx);
             return;
@@ -1094,11 +1093,19 @@ fn install_arrangement(arrangement: Arrangement, window: &mut Window, cx: &mut A
 }
 
 pub(crate) fn apply_preset(preset: &str, window: &mut Window, cx: &mut App) {
+    arrange_preset(preset, window, cx);
+    preset_chosen(preset, cx);
+}
+
+fn arrange_preset(preset: &str, window: &mut Window, cx: &mut App) {
     let Some(dock) = dock(cx) else {
         return;
     };
     drop_node_effects(&dock, cx);
     install_tree(&dock, preset, window, cx);
+    if preset == PRESET_TIMING {
+        timing_tools::show_timing_tools(&dock, window, cx);
+    }
     let panels = cx.global_mut::<Panels>();
     panels.preset = preset.to_owned();
     panels.saved_layout = None;
@@ -1212,7 +1219,7 @@ pub(crate) fn reset_layout(window: &mut Window, cx: &mut App) {
         return;
     }
     let preset = cx.global::<Panels>().preset.clone();
-    apply_preset(&preset, window, cx);
+    arrange_preset(&preset, window, cx);
 }
 
 pub(crate) fn has_backup(cx: &App) -> bool {
@@ -1298,8 +1305,11 @@ pub(crate) fn apply_saved_layout(name: &str, window: &mut Window, cx: &mut App) 
     };
     let name = name.to_owned();
     install_arrangement(arrangement, window, cx);
-    cx.global_mut::<Panels>().saved_layout = Some(name);
+    let panels = cx.global_mut::<Panels>();
+    panels.saved_layout = Some(name);
+    let preset = panels.preset.clone();
     schedule_save(cx);
+    choose_mode_of(&preset, cx);
     true
 }
 

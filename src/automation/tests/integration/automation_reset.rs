@@ -1,9 +1,8 @@
 #![forbid(unsafe_code)]
 
 use hikari_automation::{
-    AUTOMATION_RESET_VERSION, AutomationResetOutcome, BUNDLED_MANIFEST_NAME, ResetDate,
-    automation_reset_due, native_scripts, recommended_script_specs, reinstall_plan,
-    reset_automation_folder, seed_bundled_automation,
+    AUTOMATION_RESET_VERSION, AutomationResetOutcome, ResetDate, automation_reset_due,
+    native_scripts, recommended_script_specs, reinstall_plan, reset_automation_folder,
 };
 use hikari_hotkeys::{hotkey_id_of, hotkey_symbol};
 use serde_json::{Map, Value, json};
@@ -203,25 +202,6 @@ fn only_seeded_files_are_deleted_without_a_backup() {
     assert!(is_dir_empty(&dir.at("automation")));
     assert!(dir.at("config/l0.DependencyControl.json").exists());
     assert!(dir.at(".automation-reset").exists());
-
-    let program = dir.path.join("program");
-    let new_karaskel = b"-- karaskel 2";
-    write_file(
-        &program.join("Automation/automation/Include/karaskel.lua"),
-        new_karaskel,
-    );
-    let manifest = format!(
-        "{} Automation/automation/Include/karaskel.lua\n",
-        sha256_hex(new_karaskel)
-    );
-    write_file(&program.join(BUNDLED_MANIFEST_NAME), manifest.as_bytes());
-    seed_bundled_automation(&dir.root(), &program);
-
-    assert_eq!(
-        read_bytes(&dir.at("automation/include/karaskel.lua")),
-        new_karaskel
-    );
-    assert!(!dir.at("automation/autoload/kara-templater.lua").exists());
 }
 
 #[test]

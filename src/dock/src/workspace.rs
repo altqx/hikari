@@ -548,6 +548,21 @@ impl DockWorkspace {
         self.a11y.open_menu_panel.borrow().clone()
     }
 
+    /// Names a docked panel's `Pane` node for screen readers instead of its title.
+    pub fn set_pane_name(
+        &mut self,
+        panel_name: impl Into<String>,
+        name: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.a11y
+            .pane_names
+            .borrow_mut()
+            .insert(panel_name.into(), name.into());
+        self.dock_area.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
     /// Sets an accessible description on a docked panel's `Pane` node (e.g. `"Editing: episode.ass"`).
     pub fn set_panel_description(
         &mut self,
@@ -748,6 +763,11 @@ impl DockWorkspace {
             host.close_all_without_docking(cx);
             host.set_past_bounds(BTreeMap::new());
         });
+    }
+
+    /// Whether a closed panel goes back to where it was docked when it is shown again.
+    pub fn remembers_place(&self, panel_name: &str) -> bool {
+        self.places.contains_key(panel_name)
     }
 
     fn remember_place(&mut self, panel_name: &str, cx: &App) {
@@ -1278,9 +1298,19 @@ impl DockWorkspace {
         }
         let both_fit = self.both_side_bars_fit(window, cx);
         if self.sidebars.show_panel(panel_name, both_fit).is_some() {
-            let handle = entry.focus_handle(cx);
-            window.focus(&handle, cx);
-            cx.notify();
+            self.focus_panel(panel_name, window, cx);
+            return Ok(());
+        }
+        if self.floating_host.read(cx).is_floating(panel_name) {
+            self.floating_host
+                .update(cx, |host, cx| host.select_panel(panel_name, cx));
+            self.focus_panel(panel_name, window, cx);
+            return Ok(());
+        }
+        if self.floating_host.read(cx).is_floating(panel_name) {
+            self.floating_host
+                .update(cx, |host, cx| host.select_tab(panel_name, cx));
+            self.focus_panel(panel_name, window, cx);
             return Ok(());
         }
         let panel_id = entry.panel_id(cx);
@@ -1293,9 +1323,7 @@ impl DockWorkspace {
                 area.add_panel_view(entry.panel_view(), placement, None, window, cx);
             });
         }
-        let handle = entry.focus_handle(cx);
-        window.focus(&handle, cx);
-        cx.notify();
+        self.focus_panel(panel_name, window, cx);
         Ok(())
     }
 
@@ -1629,7 +1657,7 @@ impl DockWorkspace {
         Some(panel_least_for_body(body))
     }
 
-    fn panel_least_sizes(&self, cx: &App) -> HashMap<PanelId, Size<Pixels>> {
+    pub(crate) fn panel_least_sizes(&self, cx: &App) -> HashMap<PanelId, Size<Pixels>> {
         self.catalog
             .names()
             .into_iter()
@@ -2277,7 +2305,7 @@ impl Render for DockWorkspace {
 const TAB_GROUP_LEAST_WIDTH: f32 = 100.0;
 pub(crate) const SPLIT_HANDLE_WIDTH: f32 = 1.0;
 
-fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
+pub(crate) fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
     let open = |edge| {
         let size = area.dock_size(edge).filter(|_| area.is_dock_open(edge));
         size.unwrap_or(px(0.0))
@@ -2290,14 +2318,18 @@ fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
     middle
 }
 
-fn along(size: Size<Pixels>, axis: Axis) -> f32 {
+pub(crate) fn along(size: Size<Pixels>, axis: Axis) -> f32 {
     f32::from(match axis {
         Axis::Horizontal => size.width,
         Axis::Vertical => size.height,
     })
 }
 
-fn layout_least(node: &PaneNode, axis: Axis, least: &HashMap<PanelId, Size<Pixels>>) -> f32 {
+pub(crate) fn layout_least(
+    node: &PaneNode,
+    axis: Axis,
+    least: &HashMap<PanelId, Size<Pixels>>,
+) -> f32 {
     match node.kind() {
         PaneRef::Tabs { panels, .. } => panels
             .iter()
@@ -2364,7 +2396,7 @@ fn collect_fits(
     }
 }
 
-fn scaled_to(sizes: &[f32], room: f32) -> Vec<f32> {
+pub(crate) fn scaled_to(sizes: &[f32], room: f32) -> Vec<f32> {
     let total: f32 = sizes.iter().sum();
     let scale = if room > 0.0 && total > 0.0 {
         room / total
@@ -2791,6 +2823,22 @@ mod tests {
 
         vcx.update(|window, cx| {
             ws.update(cx, |ws, cx| {
+                ws.show_panel("Log", window, cx).expect("show Log");
+            });
+        });
+        vcx.run_until_parked();
+        ws.read_with(vcx, |ws, cx| {
+            assert_eq!(ws.floating_host().read(cx).floating_names(), ["Log"]);
+            let log = ws.catalog().get("Log").expect("built Log").panel_id(cx);
+            assert_eq!(
+                find_panel_placement(ws.dock_area().read(cx), log),
+                None,
+                "a floating panel must not also be docked"
+            );
+        });
+
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
                 ws.closed_floating.insert("Log".into());
                 ws.restore_layout_json(&without_floats, false, None, window, cx)
                     .detach();
@@ -3174,6 +3222,23 @@ mod tests {
         });
         vcx.run_until_parked();
         assert_eq!(shares_float_with(vcx, "grid").len(), 2);
+
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| ws.show_panel("video", window, cx))
+                .expect("shown");
+        });
+        vcx.run_until_parked();
+        let (docked, front) = ws.read_with(vcx, |ws, cx| {
+            let host = ws.floating_host().read(cx);
+            let float = host.floating_window("video").expect("still floating");
+            let record = host.floating_window_record(float.window_id()).unwrap();
+            let mut front = Vec::new();
+            collect_active_panels(&record.area.read(cx).dump(cx).center, &mut front);
+            let docked = format!("{:?}", ws.dock_area.read(cx).dump(cx));
+            (docked.contains("\"video\""), front)
+        });
+        assert!(!docked, "showing a floating panel docks no second one");
+        assert_eq!(front, ["video"]);
         double_click(vcx, "grid");
         assert_eq!(shares_float_with(vcx, "grid"), ["grid"]);
         assert_eq!(shares_float_with(vcx, "video"), ["video"]);
