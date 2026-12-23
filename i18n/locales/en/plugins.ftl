@@ -316,6 +316,8 @@ plugins-hikarisub-keeps-it-to-these = HikariSub keeps it to these permissions, b
 
 plugins-remembered-folders = Remembered folders
 
+plugins-remembered-folder = { $arg1 }: { $arg2 }
+
 # A plugin's background job: the plugin's name, then what the job does
 plugins-text-c31e6138 = { $arg1 }: { $arg2 }
 

@@ -45,7 +45,7 @@ pub(super) struct ListRow {
     is_dev: bool,
 }
 
-fn trust_text(plugin: &ManagedPluginSnapshot, i18n: &I18n) -> String {
+pub(super) fn trust_text(plugin: &ManagedPluginSnapshot, i18n: &I18n) -> String {
     if plugin.is_dev {
         let folder = plugin.package_root.display().to_string();
         return say(i18n, "plugins-dev-plugin-runs-from", &[&folder]);
@@ -56,6 +56,30 @@ fn trust_text(plugin: &ManagedPluginSnapshot, i18n: &I18n) -> String {
     match plugin.pinned_key.as_deref().and_then(parse_public_key) {
         Some(key) => say(i18n, "plugins-unverified-signed-by-key", &[&key.id_text()]),
         None => say(i18n, "plugins-unverified-unsigned", &[]),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Failure {
+    DidNotStart,
+    Stopped,
+}
+
+/// Why a plugin that should run doesn't. One made for an older HikariSub never runs, on or off.
+pub(super) fn failure(
+    plugin: &ManagedPluginSnapshot,
+    process: Option<ProcessState>,
+) -> Option<Failure> {
+    let has_error = plugin.last_error.is_some();
+    if plugin.manifest.has_only_old_code() {
+        return has_error.then_some(Failure::DidNotStart);
+    }
+    match process {
+        _ if !plugin.enabled => None,
+        Some(ProcessState::Stopped) => Some(Failure::Stopped),
+        Some(ProcessState::LoadFailed) => Some(Failure::DidNotStart),
+        Some(ProcessState::Starting | ProcessState::Ready) => None,
+        Some(ProcessState::Idle) | None => has_error.then_some(Failure::DidNotStart),
     }
 }
 
@@ -71,10 +95,11 @@ fn state_text(
         return Some((waits, Tone::Accent));
     } else if !plugin.enabled {
         ("plugins-turned-off-206b6f8c", Tone::Muted)
-    } else if process == Some(ProcessState::LoadFailed) || plugin.last_error.is_some() {
-        ("plugins-didn-t-start-1830168e", Tone::Danger)
-    } else if process == Some(ProcessState::Stopped) {
-        ("plugins-stopped-52e7f157", Tone::Danger)
+    } else if let Some(failure) = failure(plugin, process) {
+        match failure {
+            Failure::DidNotStart => ("plugins-didn-t-start-1830168e", Tone::Danger),
+            Failure::Stopped => ("plugins-stopped-52e7f157", Tone::Danger),
+        }
     } else if plugin.tier == TrustTier::Unrestricted {
         ("plugins-full-trust", Tone::Warning)
     } else {
