@@ -263,7 +263,6 @@ fn sync_edits(cx: &mut App) {
     if live_video(cx).is_none_or(|source| source.metadata().is_none()) {
         return;
     }
-    crate::generated_lines::follow_video(cx);
     sync_document(true, cx);
     if let Some(panel) = window_video_panel(cx) {
         panel.update(cx, |_, cx| cx.notify());
@@ -296,6 +295,7 @@ fn follow_document(session: Option<Entity<DocumentSessionEntity>>, cx: &mut App)
         return;
     };
     guard.shown_edits = edits;
+    crate::generated_lines::follow_media(cx);
     sync_document(false, cx);
     crate::video_follow::follow_line_change(cx);
 }

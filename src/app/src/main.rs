@@ -704,7 +704,6 @@ fn build_service_registry_with_audio(
         .ok()
         .and_then(|path| path.parent().map(Path::to_path_buf));
     let unidic_dirs = unidic_candidate_dirs(env_dir.as_deref(), user_folder, exe_dir.as_deref());
-    let lua_helper = helper_path("hikari-lua-helper");
     let registry = ServiceRegistry::new()
         .with_shape_clipper(Arc::new(HikariShapeClipper))
         .with_audio_peaks(Arc::clone(&audio_peaks) as Arc<dyn hikari_seams::AudioPeaksPort>)
@@ -715,13 +714,16 @@ fn build_service_registry_with_audio(
         .with_font_resolver(Arc::new(font_service))
         .with_text_measure(Arc::new(font_service.text_measure_port()))
         .with_glyph_outlines(Arc::new(font_service.glyph_outline_port()))
-        .with_lua_node_executor(Arc::new(LuaNodeHelper::new(LuaNodeHelperOptions::new(
-            lua_helper.clone(),
-            lua_node_sandbox(&lua_helper),
-        ))))
+        .with_lua_node_executor(Arc::new(lua_node_helper()))
         .with_regex_engine(Arc::new(Pcre2Engine::new()))
         .with_morph_analyzer(Arc::new(LazyMecabAnalyzer::new(unidic_dirs)));
     (registry, audio_peaks)
+}
+
+fn lua_node_helper() -> LuaNodeHelper {
+    let helper = helper_path("hikari-lua-helper");
+    let sandbox = lua_node_sandbox(&helper);
+    LuaNodeHelper::new(LuaNodeHelperOptions::new(helper, sandbox))
 }
 
 fn check_service_registry(

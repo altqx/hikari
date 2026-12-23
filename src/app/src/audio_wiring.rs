@@ -273,7 +273,10 @@ fn follow_window_timeline(cx: &mut App) {
     copy_media_timeline(&media, cx);
     cx.subscribe(&media, move |media, event: &MediaSessionChanged, cx| {
         if event.timeline_changed {
-            for_window(window, cx, |cx| copy_media_timeline(&media, cx));
+            for_window(window, cx, |cx| {
+                copy_media_timeline(&media, cx);
+                crate::generated_lines::follow_media(cx);
+            });
         }
     })
     .detach();

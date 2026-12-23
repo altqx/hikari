@@ -3,34 +3,36 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, AppContext, Entity, Global, Subscription, Task};
+use gpui::{App, AppContext as _, Entity, Global, Subscription, Task};
 use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_export::ExportOptions;
 use hikari_hss_compile::{CompileJob, Target, generator_sources, live_lines};
-use hikari_hss_generate::{Generators, Inputs, LuaPermission, Stop};
+use hikari_hss_generate::{AudioPeaks, Generators, Inputs, LuaPermission, Services, Stop};
 use hikari_hss_session::{GeneratedView, HssBinding, SourceState};
 use hikari_motion_data::FrameTimes;
+use hikari_panel_video::VideoFrameSource;
 use hikari_shell::{
-    DocumentSessionChanged, GeneratedLinesStore, ToastHandle, ToastLevel, WorkspaceChanged,
-    WorkspaceEntity, WorkspaceHandle, generated_lines, media_session_in,
+    DocumentSessionChanged, GeneratedLinesStore, ServiceRegistryGlobal, ToastHandle, ToastLevel,
+    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, generated_lines, media_session_in,
 };
 use hikari_workspace::nearest_project_root;
 
 use crate::lifecycle::dialog_window::tr_count;
 use crate::video_wiring::live_video;
-use crate::window_media::for_window;
+use crate::window_media::media_window;
 
 const TYPING: Duration = Duration::from_millis(150);
 const BEFORE_MAKING_SHOWS: Duration = Duration::from_millis(300);
 const BEFORE_TOAST: Duration = Duration::from_millis(700);
 const MAX_FRAMES: i64 = 4_000_000;
 
-/// The video that a document was last shown with.
+/// The media that a document was last shown with.
 #[derive(Clone, Default)]
-struct SeenVideo {
+struct SeenMedia {
     timeline: Option<u64>,
     size: Option<(u32, u32)>,
     frame_times: Option<FrameTimes>,
+    sound: Option<String>,
 }
 
 struct Run {
@@ -45,7 +47,7 @@ struct Run {
 struct Runs {
     last: u64,
     running: HashMap<DocumentId, Run>,
-    videos: HashMap<DocumentId, SeenVideo>,
+    media: HashMap<DocumentId, SeenMedia>,
     sessions: HashMap<DocumentId, Subscription>,
     _workspace: Option<Subscription>,
 }
@@ -81,7 +83,7 @@ fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
         end_run(id, cx);
         let runs = cx.default_global::<Runs>();
         runs.sessions.remove(&id);
-        runs.videos.remove(&id);
+        runs.media.remove(&id);
         show(id, None, cx);
     }
     for (id, session) in open {
@@ -105,74 +107,67 @@ pub(crate) fn lua_permission(_document: DocumentId, _cx: &App) -> LuaPermission 
 
 /// What the document's blocks need besides the document.
 pub(crate) fn inputs(document: DocumentId, cx: &App) -> Inputs {
-    let video = cx
+    let media = cx
         .try_global::<Runs>()
-        .and_then(|runs| runs.videos.get(&document))
+        .and_then(|runs| runs.media.get(&document))
         .cloned()
         .unwrap_or_default();
+    let services = cx.try_global::<ServiceRegistryGlobal>();
     Inputs {
-        frame_times: video.frame_times,
-        video_size: video.size,
+        frame_times: media.frame_times,
+        video_size: media.size,
         lua: lua_permission(document, cx),
+        services: services
+            .map(|services| Services {
+                audio: media.sound.map(|identity| AudioPeaks {
+                    port: Arc::clone(services.0.audio_peaks()),
+                    identity,
+                }),
+                text: Some(Arc::clone(services.0.text_measure())),
+                glyphs: Some(Arc::clone(services.0.glyph_outlines())),
+                lua_nodes: Some(Arc::clone(services.0.lua_node_executor())),
+            })
+            .unwrap_or_default(),
         stop: Stop::default(),
     }
 }
 
-/// Runs the blocks again when the video of the active window gives them other frame times or
-/// another size.
-pub(crate) fn follow_video(cx: &mut App) {
-    let window = crate::window_media::media_window(cx);
-    let Some(document) = cx
+/// Runs the blocks again when the media of the working window gives them something else.
+pub(crate) fn follow_media(cx: &mut App) {
+    let window = media_window(cx);
+    let document = cx
         .try_global::<WorkspaceHandle>()
-        .and_then(|workspace| workspace.0.read(cx).active_in(window))
-    else {
+        .and_then(|workspace| workspace.0.read(cx).active_in(window));
+    let (Some(document), Some(media)) = (document, media_session_in(window, cx)) else {
         return;
     };
-    let Some(size) = live_video(cx)
+    let size = live_video(cx)
         .and_then(|video| video.metadata())
-        .map(|meta| {
-            (
-                u32::try_from(meta.width).unwrap_or_default(),
-                u32::try_from(meta.height).unwrap_or_default(),
-            )
-        })
-    else {
+        .and_then(|meta| Some((meta.width.try_into().ok()?, meta.height.try_into().ok()?)));
+    let before = cx.default_global::<Runs>().media.get(&document).cloned();
+    let before = before.unwrap_or_default();
+    let timeline = media.read(cx).timeline();
+    if before.timeline == Some(timeline.generation()) && before.size == size {
         return;
+    }
+    let seen = SeenMedia {
+        timeline: Some(timeline.generation()),
+        size,
+        frame_times: timeline.video().and_then(|_| {
+            let codes = timeline.timecodes();
+            let frames = 0..codes.frame_count().min(MAX_FRAMES);
+            let starts: Option<Vec<i64>> = frames.map(|frame| codes.ms_at_frame(frame)).collect();
+            FrameTimes::from_frame_starts(starts?)
+        }),
+        sound: timeline
+            .audio()
+            .map(|audio| format!("{:?} {audio:?}", timeline.audio_path())),
     };
-    let Some(media) = media_session_in(window, cx) else {
-        return;
-    };
-    let (timeline, frame_times) = {
-        let media = media.read(cx);
-        let timeline = media.timeline();
-        let known = cx
-            .try_global::<Runs>()
-            .and_then(|runs| runs.videos.get(&document))
-            .filter(|video| video.size == Some(size))
-            .and_then(|video| video.timeline);
-        if known == Some(timeline.generation()) {
-            return;
-        }
-        let codes = timeline.timecodes();
-        let starts = (0..codes.frame_count().min(MAX_FRAMES))
-            .map(|frame| codes.ms_at_frame(frame))
-            .collect::<Option<Vec<_>>>();
-        (
-            timeline.generation(),
-            starts.and_then(FrameTimes::from_frame_starts),
-        )
-    };
-    let seen = SeenVideo {
-        timeline: Some(timeline),
-        size: Some(size),
-        frame_times,
-    };
-    let before = cx
-        .default_global::<Runs>()
-        .videos
-        .insert(document, seen.clone())
-        .unwrap_or_default();
-    if before.size != seen.size || before.frame_times != seen.frame_times {
+    let same = before.size == seen.size
+        && before.frame_times == seen.frame_times
+        && before.sound == seen.sound;
+    cx.default_global::<Runs>().media.insert(document, seen);
+    if !same {
         make_again(document, cx);
     }
 }

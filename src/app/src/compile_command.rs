@@ -7,12 +7,14 @@ use std::fs;
 use std::path::{Path, PathBuf, absolute};
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{App, SharedString};
 use hikari_document::{SaveTarget, atomic_write};
 use hikari_export::{ExportFormat, ExportOptions};
+use hikari_font_sys::LibassFontService;
 use hikari_hss_compile::{CompileFailure, CompileJob, Problem, Target, compile_file};
-use hikari_hss_generate::{Generators, Inputs, LuaPermission};
+use hikari_hss_generate::{Generators, Inputs, LuaPermission, Services};
 use hikari_hss_session::HSS_EXTENSION;
 use hikari_tools_ui::hss_export::refusal_text;
 use hikari_workspace::nearest_project_root;
@@ -229,6 +231,7 @@ impl Wanted {
                     true => LuaPermission::Allowed,
                     false => LuaPermission::Denied,
                 },
+                services: generator_services(),
                 ..Inputs::default()
             },
         };
@@ -279,6 +282,16 @@ impl Wanted {
             false => output,
         };
         atomic_write(&output, bytes, None).ok().map(|_| ())
+    }
+}
+
+fn generator_services() -> Services {
+    let fonts = LibassFontService::new();
+    Services {
+        text: Some(Arc::new(fonts.text_measure_port())),
+        glyphs: Some(Arc::new(fonts.glyph_outline_port())),
+        audio: None,
+        lua_nodes: Some(Arc::new(crate::lua_node_helper())),
     }
 }
 

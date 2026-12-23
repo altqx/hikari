@@ -49,7 +49,7 @@ pub fn live_lines(
         };
         if source.is_generated {
             made.push(generated_line(line));
-        } else if !source.is_for_aegisub {
+        } else if !source.is_for_aegisub && !line.comment {
             before_own.entry(source.block.clone()).or_insert(made.len());
         }
     }

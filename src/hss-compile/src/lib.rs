@@ -13,8 +13,8 @@ use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportLineNote, ExportOptions, TextLayout, export_document};
 use hikari_hss::{
-    CompileOptions, CompiledAss, GeneratorProvider, HssId, HssSeverity, IncludeError,
-    IncludeResolver, StyleBlock, TextDirection, compile_to_ass, parse_hss,
+    CompileOptions, CompiledAss, GeneratorFailure, GeneratorProvider, HssId, HssSeverity,
+    IncludeError, IncludeResolver, StyleBlock, TextDirection, compile_to_ass, parse_hss,
 };
 use hikari_hss_session::{AddedFile, FsIncludeResolver, HssBinding, HssSave, NameOnDisk};
 use hikari_subtitle::SavePlace;
