@@ -228,8 +228,10 @@ mod tests {
         };
         tells_nothing_of_ep02(&settings);
         ProjectFile::open(root.join("ep02"));
-        assert!(!settings.exists());
-        tells_nothing_of_ep02(&root.join("ep02/.hikari/project.toml.broken"));
+        tells_nothing_of_ep02(&settings);
+        let set_aside = settings.with_extension("toml.broken");
+        fs::rename(&settings, &set_aside).unwrap();
+        tells_nothing_of_ep02(&set_aside);
         let _ = fs::remove_dir_all(&root);
     }
 }

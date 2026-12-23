@@ -240,7 +240,7 @@ pub(crate) fn project_list(folder: &Path) -> ProjectList {
     }
 }
 
-/// A settings file that couldn't be read when the Project opened, which moves it out of the way.
+/// A settings file that couldn't be read, moved out of the way by a HikariSub up to beta.7.
 fn settings_set_aside(folder: &Path) -> Option<PathBuf> {
     let files = fs::read_dir(folder.join(".hikari")).ok()?;
     files.flatten().map(|file| file.path()).find(|path| {
