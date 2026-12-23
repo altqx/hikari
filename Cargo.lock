@@ -3845,6 +3845,7 @@ dependencies = [
  "hikari-minisign",
  "hikari-mkv-panel",
  "hikari-net-sys",
+ "hikari-node-effects",
  "hikari-node-panel",
  "hikari-onboarding",
  "hikari-os-hooks",
