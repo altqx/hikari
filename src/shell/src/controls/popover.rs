@@ -10,6 +10,7 @@ use gpui::{
 use super::focus::control_scope;
 use super::style::{ControlColours, rgba};
 use super::surface::popover_surface;
+use crate::i18n_layout::LocaleDirectionExt as _;
 
 pub type PopoverHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -177,6 +178,7 @@ impl RenderOnce for Popover {
             column = column.child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
+                    .text_align_by(&self.title)
                     .child(self.title.clone()),
             );
         }
