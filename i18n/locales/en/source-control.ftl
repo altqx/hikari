@@ -83,7 +83,10 @@ source-control-check-again = Check again
 source-control-cancel = Cancel
 source-control-and-more = … and { $count } more
 
-source-control-untrusted-banner = Commit, pull and push wait for trust
+source-control-untrusted-banner = Commit, pull and push in { $name } wait for trust
+source-control-trust-wide-title = Trust a folder with many others?
+source-control-trust-wide-question = { $name } holds many folders. If you trust it, everything in them is trusted too, also what you add later: Git runs their hooks and filters.
+source-control-trust-wide-now = Trust all of it
 source-control-trust-first = Trust this folder first
 source-control-trust-to-commit = Trust this folder to commit
 source-control-merge-in-progress =
@@ -201,6 +204,17 @@ source-control-start-failed = Couldn’t start the repository
 source-control-has-conflicts = Some files have conflicts. Resolve them under Merge conflicts.
 source-control-took-too-long = Git took too long and was stopped
 source-control-git-was-busy = Another Git command was using this repository. Try again.
+source-control-not-staged-again = Your changes are back. What was staged isn’t staged any more.
+source-control-loose-commits-title = Keep these commits?
+source-control-loose-commits-question =
+    { $count ->
+        [one] { $count } commit here is on no branch. Once you leave it, it doesn’t show here any more.
+       *[other] { $count } commits here are on no branch. Once you leave them, they don’t show here any more.
+    }
+source-control-loose-commits-leave = Leave without them
+source-control-marks-left-title = Mark it resolved?
+source-control-marks-left-question = { $name } still has the marks Git puts around a conflict.
+source-control-marks-left-anyway = Mark resolved anyway
 source-control-still-stashed = Your changes couldn’t be put back on this branch. They are safe in the newest stash.
 source-control-stash-message = HikariSub: changes from before switching
 

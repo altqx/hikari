@@ -1448,8 +1448,11 @@ fn could_not_open_text(error: String, cx: &App) -> String {
     i18n.format("main-window-could-not-open-its-window", &args)
 }
 
+const LONGEST_WAIT_FOR_GIT: Duration = Duration::from_secs(30);
+
 fn main() -> ExitCode {
     let code = run();
+    hikari_vcs::wait_for_running_writes(LONGEST_WAIT_FOR_GIT);
     hikari_ffms2::exit_past_drivers(i32::from(code != ExitCode::SUCCESS));
     code
 }

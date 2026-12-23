@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures::channel::{mpsc, oneshot};
@@ -8,13 +9,15 @@ use futures::{FutureExt as _, StreamExt as _};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task, Window};
 use hikari_document::DocumentId;
 use hikari_settings::WindowId;
+use hikari_shell::show_dialog;
 use hikari_vcs::{
     ChangeGroups, GitEngine, GitProgress, GitVersion, JobId, RepoEvent, RepoLocation, RepoSession,
     RepoSnapshot, SideBar, TrustMode, VcsFailure, VcsProblem, watch_for_repository,
 };
 
 use super::app::{SourceControlApp, UnsavedDocument};
-use super::places::{Around, Found, KnownFolder, Place, Tab};
+use super::places::{Around, Found, KnownFolder, Place, Tab, is_too_wide};
+use super::questions;
 
 const SHOW_JOB_AFTER: Duration = Duration::from_millis(400);
 
@@ -37,6 +40,8 @@ pub struct RunningJob {
     pub doing: &'static str,
     pub progress: Option<GitProgress>,
     started: Option<Instant>,
+    /// The open documents whose files the job removed.
+    removed: Arc<Mutex<Vec<DocumentId>>>,
 }
 
 pub struct Repository {
@@ -55,6 +60,10 @@ pub struct Repository {
     jobs: Vec<RunningJob>,
     session: RepoSession,
     _events: Task<()>,
+}
+
+fn locked(removed: &Mutex<Vec<DocumentId>>) -> MutexGuard<'_, Vec<DocumentId>> {
+    removed.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Repository {
@@ -529,9 +538,13 @@ impl SourceControl {
                 }
             }
             RepoEvent::JobFinished(id, _) => {
+                let ended = repo.jobs.iter().find(|job| job.id == id);
+                let removed = ended.map(|job| std::mem::take(&mut *locked(&job.removed)));
                 repo.jobs.retain(|job| job.id != id);
                 let documents = self.tabs_in(root).map(|(tab, _)| tab.document).collect();
-                self.app().reload_changed(documents, cx);
+                let app = self.app();
+                app.note_removed(removed.unwrap_or_default(), cx);
+                app.reload_changed(documents, cx);
             }
         }
         cx.notify();
@@ -575,9 +588,18 @@ impl SourceControl {
         J: FnOnce(&GitEngine, &Path) -> Result<T, VcsFailure> + Send + 'static,
     {
         let (answer, answered) = oneshot::channel();
+        let tabs = self
+            .tabs_in(root)
+            .map(|(tab, _)| (tab.document, tab.path.clone()));
+        let tabs: Vec<(DocumentId, PathBuf)> = tabs.collect();
+        let removed: Arc<Mutex<Vec<DocumentId>>> = Arc::default();
+        let noted = Arc::clone(&removed);
         if let Some(repo) = self.repository_mut(root) {
             let id = repo.session.run(move |git, root| {
+                let there: Vec<_> = tabs.into_iter().filter(|(_, path)| path.exists()).collect();
                 let result = job(git, root);
+                let gone = there.into_iter().filter(|(_, path)| !path.exists());
+                *locked(&noted) = gone.map(|(document, _)| document).collect();
                 let outcome = result.as_ref().map(|_| ()).map_err(Clone::clone);
                 let _ = answer.send(result);
                 outcome
@@ -587,6 +609,7 @@ impl SourceControl {
                 doing,
                 progress: None,
                 started: None,
+                removed,
             });
             cx.notify();
         }
@@ -616,6 +639,28 @@ impl SourceControl {
     }
 
     pub fn trust_folder(&mut self, root: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if !is_too_wide(root) {
+            self.trust_now(root, window, cx);
+            return;
+        }
+        let (this, handle) = (cx.weak_entity(), window.window_handle());
+        let root = root.to_path_buf();
+        let question = questions::trust_wide(&root, cx).on_close(move |button, cx| {
+            if button != Some(questions::GO) {
+                return;
+            }
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    let _ = this.update(cx, |it, cx| it.trust_now(&root, window, cx));
+                });
+            });
+        });
+        window.defer(cx, move |window, cx| {
+            show_dialog(window, cx, question);
+        });
+    }
+
+    fn trust_now(&mut self, root: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let app = self.app();
         app.trust_folder(root, window, cx);
         self.update_engines(cx);

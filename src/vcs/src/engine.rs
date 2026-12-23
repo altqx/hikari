@@ -15,14 +15,22 @@ use crate::guards::{RunningWrite, locked};
 use crate::porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 use crate::progress::GitProgress;
 use crate::runner::{GitCommandOutput, RunOptions, run_git_command};
+use crate::stash::StagedAgain;
 use crate::types::{
-    GitLimits, GitVersion, IndexStages, PushOptions, RefName, RemoteInfo, RepoLocation,
-    RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit, VcsFile, VcsPort, VcsRef, VcsRefs,
+    FileStatus, FileStatusKind, GitLimits, GitVersion, IndexStages, PushOptions, RefName,
+    RemoteInfo, RepoLocation, RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit, VcsFile,
+    VcsPort, VcsRef, VcsRefs,
 };
 
 const MOST_REFS: usize = 500;
 /// `git config --get…` and `git check-ignore` exit with 1 when nothing matches.
 const NO_CONFIG_MATCH: i32 = 1;
+/// The first Git with `stash push --staged`.
+const STASHES_STAGED: GitVersion = GitVersion {
+    major: 2,
+    minor: 35,
+    patch: 0,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TimeLimit {
@@ -38,6 +46,8 @@ type ProgressHandler = Arc<dyn Fn(GitProgress) + Send + Sync>;
 #[derive(Clone)]
 pub struct GitEngine {
     program: Option<PathBuf>,
+    /// Known once a Git was chosen.
+    version: Option<GitVersion>,
     bundled: Option<PathBuf>,
     limits: GitLimits,
     trust: TrustMode,
@@ -58,6 +68,7 @@ impl GitEngine {
     pub fn new() -> Self {
         Self {
             program: None,
+            version: None,
             bundled: None,
             limits: GitLimits::default(),
             trust: TrustMode::Untrusted,
@@ -129,6 +140,7 @@ impl GitEngine {
     /// Uses the configured Git, else a new enough one on `PATH`, else the bundled one.
     pub fn choose_git(&mut self) -> Result<GitVersion, VcsFailure> {
         let first = self.check_version();
+        self.version = first.as_ref().ok().copied();
         if first.is_ok() || self.program.is_some() {
             return first;
         }
@@ -138,6 +150,7 @@ impl GitEngine {
         let mut with_bundled = self.clone();
         with_bundled.program = Some(bundled);
         let version = with_bundled.check_version()?;
+        with_bundled.version = Some(version);
         *self = with_bundled;
         Ok(version)
     }
@@ -403,6 +416,7 @@ impl GitEngine {
     /// Reads repository working-tree and branch status via `status --porcelain=v2 --branch -z`.
     ///
     /// A submodule shows only when it points at another commit; its files are its own repository's.
+    /// A repository inside this one that isn't a submodule doesn't show.
     pub fn status(&self, repo: &Path) -> Result<RepoStatus, VcsFailure> {
         let args = svec(&[
             "status",
@@ -418,7 +432,12 @@ impl GitEngine {
             self.run_untrusted_on_files(repo, &args, self.limits.list_bytes)?
         };
         check_output(&out, repo)?;
-        Ok(parse_porcelain_v2_z(&out.stdout))
+        let mut status = parse_porcelain_v2_z(&out.stdout);
+        let is_repository = |entry: &FileStatus| {
+            entry.kind == FileStatusKind::Untracked && entry.path.ends_with('/')
+        };
+        status.entries.retain(|entry| !is_repository(entry));
+        Ok(status)
     }
 
     /// Lists up to `limit` recent commits reachable from `rev` (or `HEAD` when `None`).
@@ -587,14 +606,21 @@ impl GitEngine {
         Ok(oid)
     }
 
-    /// Unstages paths from the index without modifying the working tree.
+    /// Unstages paths from the index without modifying the working tree, a renamed file with its
+    /// old name.
     pub fn unstage_files(&self, repo: &Path, paths: &[&str]) -> Result<(), VcsFailure> {
         if paths.is_empty() {
             return Ok(());
         }
-        let out = self.run_on_paths(repo, &["reset", "-q", "HEAD"], paths)?;
+        let entries = self.status(repo)?.entries;
+        let renamed = entries.iter().filter(|entry| {
+            entry.kind == FileStatusKind::Renamed && paths.contains(&entry.path.as_str())
+        });
+        let mut paths = paths.to_vec();
+        paths.extend(renamed.filter_map(|entry| entry.orig_path.as_deref()));
+        let out = self.run_on_paths(repo, &["reset", "-q", "HEAD"], &paths)?;
         if out.exit_code != 0 && self.has_no_commit(repo)? {
-            let out = self.run_on_paths(repo, &["rm", "--cached", "-f", "-q"], paths)?;
+            let out = self.run_on_paths(repo, &["rm", "--cached", "-f", "-q"], &paths)?;
             return self.check_write(&out, repo);
         }
         self.check_write(&out, repo)
@@ -647,9 +673,37 @@ impl GitEngine {
         self.check_write(&out, repo)
     }
 
-    /// Soft-resets `HEAD` to `HEAD~1`, leaving the last commit's changes staged.
+    /// Takes the last commit back, also the very first one, and leaves its changes staged.
     pub fn undo_last_commit(&self, repo: &Path) -> Result<(), VcsFailure> {
-        self.write(repo, &svec(&["reset", "--soft", "HEAD~1"]))
+        let args = svec(&["rev-parse", "-q", "--verify", "HEAD~1"]);
+        let before = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
+        if before.exit_code == 0 {
+            self.write(repo, &svec(&["reset", "--soft", "HEAD~1"]))
+        } else {
+            self.write(repo, &svec(&["update-ref", "-d", "HEAD"]))
+        }
+    }
+
+    /// How many commits only a detached HEAD holds, so that leaving it loses sight of them.
+    pub fn commits_on_no_branch(&self, repo: &Path) -> Result<usize, VcsFailure> {
+        let on_branch = svec(&["symbolic-ref", "-q", "HEAD"]);
+        let on_branch = self.run_untrusted(repo, &on_branch, self.limits.list_bytes, b"")?;
+        if on_branch.exit_code == 0 {
+            return Ok(0);
+        }
+        let args = svec(&[
+            "rev-list",
+            "--count",
+            "HEAD",
+            "--not",
+            "--branches",
+            "--tags",
+            "--remotes",
+        ]);
+        let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
+        check_output(&out, repo)?;
+        let count = String::from_utf8_lossy(&out.stdout);
+        Ok(count.trim().parse().unwrap_or(0))
     }
 
     /// Creates a local branch at `start_point` (or `HEAD`).
@@ -710,6 +764,10 @@ impl GitEngine {
         self.write(repo, &svec(&["branch", flag, "--", name]))
     }
 
+    pub(crate) fn can_stash_staged(&self) -> bool {
+        self.version.is_none_or(|version| version >= STASHES_STAGED)
+    }
+
     /// Pushes working-tree (or staged-only) changes onto the stash stack.
     pub fn stash_push(
         &self,
@@ -728,11 +786,23 @@ impl GitEngine {
         self.write(repo, &args)
     }
 
-    /// Applies (or pops) `stash@{index}`.
-    pub fn stash_apply(&self, repo: &Path, index: usize, pop: bool) -> Result<(), VcsFailure> {
+    /// Applies (or pops) `stash@{index}`, and stages again what was staged if that still fits.
+    pub fn stash_apply(
+        &self,
+        repo: &Path,
+        index: usize,
+        pop: bool,
+    ) -> Result<StagedAgain, VcsFailure> {
         let sub = if pop { "pop" } else { "apply" };
         let target = format!("stash@{{{index}}}");
-        self.write_that_merges(repo, &svec(&["stash", sub, &target]), TimeLimit::Write)
+        let run = |args: &[&str]| self.write_that_merges(repo, &svec(args), TimeLimit::Write);
+        match run(&["stash", sub, "--index", &target]) {
+            Ok(()) => Ok(StagedAgain::Yes),
+            Err(failure) if failure.problem == VcsProblem::Failed => {
+                run(&["stash", sub, &target]).map(|()| StagedAgain::No)
+            }
+            Err(failure) => Err(failure),
+        }
     }
 
     /// Drops `stash@{index}`.
@@ -1180,7 +1250,7 @@ impl VcsPort for GitEngine {
 }
 
 /// `name` has slashes, which Windows doesn't split in a `\\?\` path.
-pub(crate) fn in_repo(repo: &Path, name: &str) -> PathBuf {
+pub fn in_repo(repo: &Path, name: &str) -> PathBuf {
     let mut path = repo.to_path_buf();
     path.extend(name.split('/'));
     path

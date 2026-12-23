@@ -46,7 +46,7 @@ pub use drivers::{
     format_ass_diff_for_terminal, install_gitattributes_and_drivers, install_local_drivers,
     run_git_diff_driver, run_git_merge_driver,
 };
-pub use engine::GitEngine;
+pub use engine::{GitEngine, in_repo};
 pub use env::{
     MIN_GIT_VERSION, clean_untrusted_env, filters_off_env, find_git_executable,
     guarded_untrusted_args, parse_git_version,
@@ -55,6 +55,7 @@ pub use error::{VcsFailure, VcsProblem};
 pub use file_change::{ChangedPart, Compared, FileChange, FileVersion};
 pub use guards::{
     IndexLock, LARGE_FILE_BYTES, LargeFile, StagedAll, is_video_or_audio, starter_gitignore,
+    wait_for_running_writes,
 };
 pub use history::{FileCommit, HistoryEnd, LineChange, LineHistory, LineHistoryEntry};
 pub use porcelain::{decode_text_bytes, parse_porcelain_v2_z};
@@ -66,7 +67,7 @@ pub use side_bar::{
     FileState, SideBar, SideBarNotice, branch_name_problem,
 };
 pub use snapshot::{LocalBranch, OpenOperation, RepoSnapshot, Upstream, UpstreamDistance};
-pub use stash::StashedWork;
+pub use stash::{StagedAgain, StashedWork};
 pub use text_diff::{TextHunk, apply_hunks, diff_text, revert_hunks, text_lines};
 pub use types::{
     BranchStatus, FileStatus, FileStatusKind, GitLimits, GitVersion, IndexStages, PushOptions,
