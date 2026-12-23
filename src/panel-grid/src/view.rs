@@ -25,9 +25,9 @@ use hikari_document::{
 use hikari_grid_core::{
     ComparisonKind, CurrentMisspell, FilterPredicate, FoldState as GridFoldState, GridColumn,
     GridSelection, GridTagsMode, HiddenBlockKind, LineComparison, LineFilterModel, LineTableModel,
-    MarkColour, MinimapExternalMarks, OriginalColumns, PasteConversion, ReviewState, RowKind,
-    SourceControlMark, SourceKind, column, copy_columns, filter_by, label_slot, line_state,
-    paste_columns,
+    MarkColour, MinimapExternalMarks, OriginalColumns, PasteConversion, ReviewMark, ReviewState,
+    RowKind, SourceControlMark, SourceKind, column, copy_columns, filter_by, label_slot,
+    line_state, paste_columns,
 };
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
@@ -36,12 +36,12 @@ use hikari_shell::{
     ActiveDocumentChanged, CommandError, CommandRegistry, ContextMenuSpec, CurrentMisspellGlobal,
     DocumentSessionChanged, DocumentSessionEntity, EditorFocusHandle, EmptyStateView,
     GRID_AI_SUBMENU, HotkeyWindow, I18nEntity, InlineAiHandle, KeymapHandle, LineJump,
-    LineJumpGlobal, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
-    PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, SearchHitsGlobal,
-    ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences,
-    ShowFocusedContextMenu, StatusBarHandle, WindowDocumentChanged, WindowSpelling,
-    WorkspaceHandle, active_theme, controls::TextField, shell_window_of, show_context_menu,
-    shown_lines_changed, window_spell_checker,
+    LineJumpGlobal, LinesToReviewHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity,
+    MediaSessionHandle, PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle,
+    SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
+    ShellPreferences, ShowFocusedContextMenu, StatusBarHandle, WindowDocumentChanged,
+    WindowSpelling, WorkspaceHandle, active_theme, controls::TextField, shell_window_of,
+    show_context_menu, shown_lines_changed, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, UiFont, points_to_px};
@@ -177,6 +177,7 @@ pub struct GridView {
     selection_facts: SelectionFacts,
     strips: StripCache,
     has_document: bool,
+    has_review_marks: bool,
     pub(crate) focus_handle: FocusHandle,
     current_column: usize,
     current_column_kind: GridColumn,
@@ -250,6 +251,7 @@ impl GridView {
             selection_facts: SelectionFacts::default(),
             strips: StripCache::default(),
             has_document: false,
+            has_review_marks: false,
             focus_handle: cx.focus_handle().tab_stop(true),
             current_column: 0,
             current_column_kind: GridColumn::Text,
@@ -1230,6 +1232,30 @@ impl GridView {
             self.frame_gen = self.frame_gen.wrapping_add(1);
             cx.notify();
         }
+    }
+
+    /// Marks the Lines of `document` whose AI changes wait for review. Setting the document drops
+    /// the marks, so call it again after that.
+    pub fn mark_lines_to_review(&mut self, document: Option<DocumentId>, cx: &mut Context<Self>) {
+        let marks: HashMap<LineId, ReviewMark> = document
+            .zip(cx.try_global::<LinesToReviewHandle>())
+            .and_then(|(document, lines)| lines.0.read(cx).of(document))
+            .into_iter()
+            .flatten()
+            .map(|(line, waiting)| {
+                let mark = ReviewMark {
+                    edited_since: waiting.edited_since,
+                    before: waiting.before.clone(),
+                };
+                (*line, mark)
+            })
+            .collect();
+        if marks.is_empty() && !self.has_review_marks {
+            return;
+        }
+        self.has_review_marks = !marks.is_empty();
+        self.model.set_review_marks(&marks);
+        cx.notify();
     }
 
     /// Marks translated lines whose original formatting is not all placed yet.
@@ -3784,6 +3810,11 @@ impl GridPanelView {
         subs.push(cx.observe_global::<CurrentMisspellGlobal>(Self::sync_current_misspell));
         subs.push(cx.observe_global::<LineJumpGlobal>(Self::follow_line_jump));
 
+        if let Some(lines) = cx.try_global::<LinesToReviewHandle>().map(|h| h.0.clone()) {
+            subs.push(cx.observe(&lines, |this, _, cx| this.sync_review(cx)));
+            panel.sync_review(cx);
+        }
+
         panel._subs = subs;
         panel.register_perf_commands(cx);
         crate::commands::register_grid_commands(window, grid.downgrade(), cx);
@@ -3854,6 +3885,7 @@ impl GridPanelView {
                 self.grid.update(cx, |g, cx| g.clear_document(cx));
             }
         }
+        self.sync_review(cx);
         if let Some(problems) = cx.try_global::<ProblemsHandle>().map(|h| h.0.clone()) {
             self.sync_problems(&problems, cx);
         }
@@ -3950,6 +3982,9 @@ impl GridPanelView {
                 g.set_draft(draft, cx);
             }
         });
+        if refresh || ev.diff.draft {
+            self.sync_review(cx);
+        }
         if let Some(doc) = loaded {
             self.restore_scroll(&doc, cx);
         }
@@ -4096,6 +4131,12 @@ impl GridPanelView {
         };
         self.grid
             .update(cx, |g, cx| g.set_lines_on_frame(&on_frame, cx));
+    }
+
+    fn sync_review(&mut self, cx: &mut Context<Self>) {
+        let document = self.shown_document;
+        self.grid
+            .update(cx, |g, cx| g.mark_lines_to_review(document, cx));
     }
 
     fn sync_problems(
