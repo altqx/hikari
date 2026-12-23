@@ -16,8 +16,9 @@ use hikari_editor_core::colour::PALETTE_COLOURS;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, DialogButton, DialogButtonRole, DialogHost, DialogSpec,
-    NoticeSeverity, ServiceRegistryGlobal, SettingsHandle, ToastHandle, ToastLevel, TypeRole,
-    UiFont, WorkspaceHandle, active_theme, colour_to_rgba, document_settings_window,
+    LocaleDirectionExt as _, NoticeSeverity, ServiceRegistryGlobal, SettingsHandle, ToastHandle,
+    ToastLevel, TypeRole, UiFont, WorkspaceHandle, active_theme, colour_to_rgba,
+    document_settings_window, program_direction,
 };
 use hikari_subtitle::{Colour as StyleColour, StyleValues};
 use hikari_theme::{Colour, Roles};
@@ -2002,7 +2003,7 @@ impl StyleManagerView {
             .flex_1()
             .min_h(px(120.0))
             .flex()
-            .flex_row()
+            .flex_row_for(program_direction(cx))
             .child(
                 div()
                     .id("styleEditorScroll")

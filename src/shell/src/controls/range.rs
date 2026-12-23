@@ -13,7 +13,7 @@ use super::focus::{control_focus, tab_focused};
 use super::style::{
     CONTROL_HEIGHT, ControlColours, darker, focus_outline, lighter, rgba, with_opacity,
 };
-use crate::i18n_layout::program_direction;
+use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
 
 pub type ValueHandler = Rc<dyn Fn(f64, &mut Window, &mut App)>;
 
@@ -736,16 +736,34 @@ impl ScrollBar {
         self
     }
 
+    /// Lays the bar over the edge of the relative container it is put in.
+    pub fn at_edge(self) -> EdgeScrollBar {
+        EdgeScrollBar(self)
+    }
+
     fn fades(&self) -> bool {
         self.style == ScrollBarStyle::Fusion && !self.always_on
     }
 }
 
-/// Puts `list` into `area` with `bar` over its right edge, as QML's attached `ScrollBar.vertical`.
+/// A [`ScrollBar`] over the edge where a line ends, as QML's attached `ScrollBar.vertical`.
+#[derive(IntoElement)]
+pub struct EdgeScrollBar(ScrollBar);
+
+impl RenderOnce for EdgeScrollBar {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .end_for(program_direction(cx), px(0.0))
+            .child(self.0)
+    }
+}
+
+/// Puts `list` into `area` with `bar` at its edge.
 pub fn scroll_area(area: gpui::Div, list: impl IntoElement, bar: ScrollBar) -> gpui::Div {
-    area.relative()
-        .child(list)
-        .child(div().absolute().top_0().right_0().h_full().child(bar))
+    area.relative().child(list).child(bar.at_edge())
 }
 
 impl RenderOnce for ScrollBar {

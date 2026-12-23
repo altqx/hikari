@@ -6,7 +6,7 @@ use gpui::{
 };
 use hikari_theme::Colour;
 
-use super::style::{ControlColours, darker, rgba, transparent, with_opacity};
+use super::style::{ControlColours, darker, lighter, rgba, transparent, with_opacity};
 
 pub(super) const SWITCH_HEIGHT: f32 = 16.0;
 const TRACK: f32 = 40.0;
@@ -50,15 +50,6 @@ impl Tint {
         });
         Colour::from_rgb(r, g, b)
     }
-}
-
-/// Qt's `QColor::lighter(factor * 100)`: value past the maximum takes from the saturation.
-fn lighter(colour: Colour, factor: f32) -> Colour {
-    let mut tint = Tint::of(colour);
-    let value = tint.value * factor;
-    tint.saturation = (tint.saturation - (value - 1.0).max(0.0)).max(0.0);
-    tint.value = value.min(1.0);
-    tint.colour()
 }
 
 fn luma(colour: Colour) -> i32 {

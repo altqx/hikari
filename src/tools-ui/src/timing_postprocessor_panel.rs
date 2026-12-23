@@ -703,17 +703,7 @@ impl TimingPostprocessorPanel {
                     .track_scroll(&self.form_scroll)
                     .child(content),
             )
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .child(ScrollBar::vertical(
-                        "postprocessor-form-bar",
-                        &self.form_scroll,
-                    )),
-            )
+            .child(ScrollBar::vertical("postprocessor-form-bar", &self.form_scroll).at_edge())
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

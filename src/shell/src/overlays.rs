@@ -2504,11 +2504,13 @@ impl Render for ToastHost {
                 .child(
                     div()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_align_by(&toast.message)
                         .child(toast.message.clone()),
                 );
             if !toast.text.is_empty() {
                 content = content.child(
                     div()
+                        .text_align_by(&toast.text)
                         .text_color(rgba(colours.muted))
                         .child(toast.text.clone()),
                 );

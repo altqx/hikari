@@ -796,8 +796,18 @@ pub(crate) fn message_body(
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(div().type_role(TypeRole::DIALOG_TITLE, cx).child(text))
-                .children(detail.map(|detail| div().text_color(rgba(c.muted)).child(detail)))
+                .child(
+                    div()
+                        .type_role(TypeRole::DIALOG_TITLE, cx)
+                        .text_align_by(&text)
+                        .child(text),
+                )
+                .children(detail.map(|detail| {
+                    div()
+                        .text_align_by(&detail)
+                        .text_color(rgba(c.muted))
+                        .child(detail)
+                }))
                 .children(below),
         );
     div()
@@ -1660,14 +1670,17 @@ impl Render for ListChooser {
                 .border_1()
                 .border_color(rgba(if list_focused { c.focus } else { c.line }));
         }
-        frame = frame.child(div().flex().flex_row().child(list).when(
-            self.scrollbar_visible(),
-            |row| {
-                row.child(
-                    ScrollBar::vertical("hikari-list-chooser-scroll", &self.scroll).always_on(),
-                )
-            },
-        ));
+        frame = frame.child(
+            div()
+                .flex()
+                .flex_row_for(program_direction(cx))
+                .child(list)
+                .when(self.scrollbar_visible(), |row| {
+                    row.child(
+                        ScrollBar::vertical("hikari-list-chooser-scroll", &self.scroll).always_on(),
+                    )
+                }),
+        );
 
         let keys = cx.listener(|this, event: &KeyDownEvent, _window, cx| {
             match event.keystroke.key.as_str() {

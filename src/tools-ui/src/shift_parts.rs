@@ -1034,14 +1034,7 @@ pub fn shift_preview(
                         .track_scroll(scroll)
                         .children(rows),
                 )
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right_0()
-                        .child(ScrollBar::vertical("shift-preview-bar", scroll)),
-                ),
+                .child(ScrollBar::vertical("shift-preview-bar", scroll).at_edge()),
         )
         .children(more)
 }

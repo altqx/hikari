@@ -872,13 +872,7 @@ impl Render for AttachmentsWindow {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .children(items);
-        let bar = div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .right_0()
-            .w(px(ScrollBar::THICKNESS + 4.0))
-            .child(ScrollBar::vertical("attachments-scroll", &self.scroll));
+        let bar = ScrollBar::vertical("attachments-scroll", &self.scroll).at_edge();
         div()
             .size_full()
             .flex()
