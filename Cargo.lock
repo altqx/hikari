@@ -5150,6 +5150,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-editor-core",
  "hikari-keyframes",
  "hikari-override-tags",
  "hikari-perf",

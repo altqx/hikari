@@ -732,6 +732,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-editor-core"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-grid-core",
+ "hikari-line-measures",
+ "hikari-seams",
+ "hikari-settings",
+ "hikari-subtitle",
+ "icu_segmenter",
+ "regex",
+]
+
+[[package]]
 name = "hikari-file-port"
 version = "0.1.0"
 dependencies = [
@@ -981,6 +996,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-editor-core",
  "hikari-override-tags",
  "hikari-seams",
  "hikari-settings",
