@@ -1,12 +1,14 @@
 use gpui::{
     AnyElement, App, Div, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Rgba, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Window, anchored, canvas, deferred, div, prelude::FluentBuilder as _, px,
+    Window, anchored, deferred, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Sizable as _, Size};
 use hikari_fonts::{PickerResolution, PickerResolutionKind};
 use hikari_shell::controls::{CONTROL_HEIGHT, ControlColours, icon_element, over, rgba};
+use hikari_shell::style_preview::{StyleSample, style_preview};
+use hikari_subtitle::{StyleValues, decode_style};
 
 use crate::collector_view::{BODY_TEXT_PX, tr, tr_args};
 
@@ -162,36 +164,6 @@ pub(crate) fn check_glyph(colour: Rgba) -> impl IntoElement {
     div().text_color(colour).text_size(px(12.0)).child("✓")
 }
 
-pub(crate) fn checkerboard(light: Rgba, dark: Rgba) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            const CELL: f32 = 10.0;
-            window.paint_quad(gpui::fill(bounds, light));
-            let origin = bounds.origin;
-            let cols = (f32::from(bounds.size.width) / CELL).ceil() as i32;
-            let rows = (f32::from(bounds.size.height) / CELL).ceil() as i32;
-            for row in 0..rows {
-                for col in 0..cols {
-                    if (row + col) % 2 == 0 {
-                        continue;
-                    }
-                    let cell = gpui::Bounds::new(
-                        gpui::point(
-                            origin.x + px(col as f32 * CELL),
-                            origin.y + px(row as f32 * CELL),
-                        ),
-                        gpui::size(px(CELL), px(CELL)),
-                    );
-                    window.paint_quad(gpui::fill(cell.intersect(&bounds), dark));
-                }
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
-}
-
 pub(crate) fn resolution_note(
     resolution: Option<&PickerResolution>,
     window: &Window,
@@ -285,30 +257,23 @@ pub(crate) fn segmented(
     row
 }
 
-/// Sample text in `family` over the checkerboard the subtitle preview draws on.
+const FONT_PREVIEW_STYLE: &[u8] = b"Style: FontPreview,Arial,80,&H00FFFFFF,&HFF0000FF,&H00301946,\
+    &H7A301946,-1,0,0,0,100,100,1.13208,0,1,3.5,0,2,120,120,40,1";
+
+/// The style qt-final draws font samples in: white with a dark border, bold, 80 px.
+pub(crate) fn font_preview_style() -> StyleValues {
+    decode_style(FONT_PREVIEW_STYLE, false)
+}
+
+/// `sample` as the subtitle renderer draws it, in a framed box.
 pub(crate) fn font_sample_preview(
     id: &'static str,
-    family: &str,
-    text: String,
-    text_px: f32,
+    sample: StyleSample,
     height: f32,
-    styles: [bool; 4],
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Stateful<Div> {
     let c = ControlColours::active(cx);
-    let light = Rgba {
-        r: 0.36,
-        g: 0.36,
-        b: 0.36,
-        a: 1.0,
-    };
-    let dark = Rgba {
-        r: 0.27,
-        g: 0.27,
-        b: 0.27,
-        a: 1.0,
-    };
-    let [bold, italic, underline, strike] = styles;
     div()
         .id(id)
         .relative()
@@ -318,23 +283,61 @@ pub(crate) fn font_sample_preview(
         .border_1()
         .border_color(rgba(c.line))
         .bg(rgba(c.field))
-        .child(checkerboard(light, dark))
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .px(px(8.0))
-                .whitespace_nowrap()
-                .font_family(SharedString::from(family.to_owned()))
-                .text_size(px(text_px))
-                .when(bold, |el| el.font_weight(FontWeight::BOLD))
-                .when(italic, |el| el.italic())
-                .when(underline, |el| el.underline())
-                .when(strike, |el| el.line_through())
-                .text_color(gpui::white())
-                .child(text),
-        )
+        .child(style_preview((id, 0usize), sample, window, cx))
+}
+
+/// `text`, which may have ASS line breaks but no tags, in `family`.
+pub(crate) fn font_sample(family: &str, text: &str, mut style: StyleValues) -> StyleSample {
+    let mut text = escaped_sample_text(text);
+    if family.contains(',') {
+        text = format!("{{\\fn{family}}}{text}");
+    } else {
+        style.fontname = family.as_bytes().to_vec();
+    }
+    StyleSample {
+        style,
+        text,
+        fit_margin: None,
+    }
+}
+
+/// One line of ASS text that shows `plain` as it is, with its ASS line breaks as spaces.
+fn escaped_sample_text(plain: &str) -> String {
+    const WORD_JOINER: char = '\u{2060}';
+    let mut out = String::with_capacity(plain.len());
+    let mut chars = plain.trim().chars().peekable();
+    while let Some(c) = chars.next() {
+        match (c, chars.peek().copied()) {
+            ('\\', Some('N' | 'n')) => {
+                chars.next();
+                out.push(' ');
+            }
+            ('\\', Some('h')) => {
+                chars.next();
+                out.push('\u{a0}');
+            }
+            ('\\', Some('{' | '}')) => {}
+            ('\\', _) => out.extend(['\\', WORD_JOINER]),
+            ('{' | '}', _) => out.extend(['\\', c]),
+            ('\n' | '\r', _) => out.push(' '),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sample_shows_its_text_and_font_as_they_are() {
+        let sample = |family: &str, text: &str| font_sample(family, text, font_preview_style());
+        assert_eq!(
+            sample("Arial", " a\\Nb\\hc\\{d} \\x\n").text,
+            "a b\u{a0}c\\{d\\} \\\u{2060}x"
+        );
+        assert_eq!(sample("Noto Sans", "a").style.fontname, b"Noto Sans");
+        assert_eq!(sample("One, Two", "a").text, "{\\fnOne, Two}a");
+    }
 }

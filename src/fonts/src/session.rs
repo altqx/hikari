@@ -47,7 +47,7 @@ pub fn memory_fonts(
 ///
 /// Publishes immutable, SHA-256-deduplicated [`FontEnvironment`] snapshots with a monotonic
 /// `generation` key so renderers and overlay caches invalidate only when the effective font bytes
-/// change (`#1660`, OVERLAY-9).
+/// or the installed fonts change (`#1660`, OVERLAY-9).
 #[derive(Clone, Debug)]
 pub struct SessionFonts {
     generation: u64,
@@ -127,6 +127,15 @@ impl SessionFonts {
         }
         self.video = fonts;
         self.rebuild()
+    }
+
+    /// Advances `generation` for the same fonts, because the installed fonts were read again.
+    pub fn installed_fonts_reloaded(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.snapshot = Arc::new(FontEnvironment {
+            generation: self.generation,
+            memory_fonts: Arc::clone(&self.snapshot.memory_fonts),
+        });
     }
 
     /// Builds a [`FontServiceEnvironment`] view from the current deduplicated snapshot.

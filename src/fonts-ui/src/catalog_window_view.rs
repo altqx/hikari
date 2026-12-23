@@ -16,6 +16,7 @@ use hikari_settings::{
     ClashAction as TierClashAction, ClashChoice, Tier, WindowId, ids, remember_save_tier,
     remembered_save_tier,
 };
+use hikari_shell::style_preview::StyleSample;
 use hikari_shell::{
     AppDialog, ClashAction, ClashReviewSpec, ClashRow, ClashRowResult, DialogContent,
     DialogWindowSpec, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nHandle,
@@ -33,8 +34,8 @@ use crate::catalogs::{CatalogLoadCounts, CatalogLoadPreview, FontCatalogsEvent};
 use crate::collector_view::{BODY_TEXT_PX, text_tooltip, tr, tr_args, tr_count};
 use crate::tiered_catalogs::{CatalogKey, CatalogRow, same_name};
 use crate::widgets::{
-    NOTE_TEXT_PX, below, body_input, font_sample_preview, popup_frame, resolution_note, segmented,
-    small_label, tr_arg,
+    NOTE_TEXT_PX, below, body_input, font_preview_style, font_sample, font_sample_preview,
+    popup_frame, resolution_note, segmented, small_label, tr_arg,
 };
 
 pub const FONT_CATALOGS_DIALOG_ID: &str = "fontCatalogs";
@@ -46,6 +47,7 @@ const ROW_HEIGHT: f32 = 28.0;
 const FONT_COLUMN: f32 = 170.0;
 const CATALOGUES_COLUMN: f32 = 130.0;
 const SAMPLE_TEXT_PX: f32 = 15.0;
+const PREVIEW_SIDE_MARGIN: u32 = 120;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum ShowFonts {
@@ -256,7 +258,7 @@ impl FontCatalogWindowView {
         let catalogs = self.state.read(cx).catalogs().clone();
         let text = catalogs.read(cx).resolved_preview_text();
         self.resolve_request = catalogs.update(cx, |cats, cx| {
-            cats.resolve_family(font, false, false, text, cx)
+            cats.resolve_family(font, true, false, text, cx)
         });
     }
 
@@ -1455,16 +1457,12 @@ impl FontCatalogWindowView {
                 .catalogs()
                 .read(cx)
                 .resolved_preview_text();
-            font_sample_preview(
-                "font-catalog-preview",
-                &current_font,
-                text,
-                44.0,
-                100.0,
-                [false; 4],
-                cx,
-            )
-            .into_any_element()
+            let sample = StyleSample {
+                fit_margin: Some(PREVIEW_SIDE_MARGIN),
+                ..font_sample(&current_font, &text, font_preview_style())
+            };
+            font_sample_preview("font-catalog-preview", sample, 100.0, window, cx)
+                .into_any_element()
         };
         div()
             .flex_1()

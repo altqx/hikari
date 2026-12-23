@@ -1364,11 +1364,17 @@ impl FontCatalogsEntity {
     fn refresh_fonts_inner(&mut self, notify_service: bool, cx: &mut Context<Self>) {
         if notify_service {
             self.service.refresh();
+            self.installed_fonts_reloaded(cx);
         }
         self.generation += 1;
         self.worker.enqueue_scan(self.environment());
         self.poll_worker_while_busy(cx);
         self.announce_fonts(cx);
+    }
+
+    fn installed_fonts_reloaded(&mut self, cx: &mut Context<Self>) {
+        self.session_fonts.installed_fonts_reloaded();
+        self.publish_media_font_environment(cx);
     }
 
     fn announce_fonts(&mut self, cx: &mut Context<Self>) {
@@ -1701,6 +1707,7 @@ impl FontCatalogsEntity {
                     });
                 }
                 if changed {
+                    this.installed_fonts_reloaded(cx);
                     this.refresh_fonts_inner(false, cx);
                 }
             });
