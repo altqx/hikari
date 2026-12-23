@@ -1,11 +1,13 @@
 mod list_files;
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _};
 use hikari_panel_grid::{grid_action_lines, grid_ignores_filter_in_actions};
-use hikari_panel_video::VideoFrameSource as _;
+use hikari_panel_video::{SnapshotPixels, VideoFrameSource as _, VideoSnapshotMode};
 use hikari_settings::WindowId;
+use hikari_shell::video_still::{StillPicture, VideoStill, VideoStillSource};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, LogNoticeRequest, LogSeverity,
     WorkspaceHandle,
@@ -95,7 +97,35 @@ fn snap_selection_to_scene(cx: &mut App) -> bool {
         .is_ok()
 }
 
+fn video_still(cx: &App) -> VideoStill {
+    let Some(live) = window_state::<LiveVideoHandle>(cx).map(|live| Arc::clone(&live.0)) else {
+        return VideoStill::NoVideo;
+    };
+    if live.metadata().is_none() {
+        return VideoStill::NoVideo;
+    }
+    let Some(snapshot) = live.snapshot(VideoSnapshotMode::RawVideo) else {
+        return VideoStill::Playing;
+    };
+    let shown = live.presented_frame();
+    VideoStill::Shown {
+        time_ms: shown.and_then(|f| live.frame_time_ms(f)).unwrap_or(0),
+        draw: Box::new(move || {
+            let picture = snapshot.draw().ok()?;
+            let SnapshotPixels::Rgb(rgb) = picture.pixels else {
+                return None;
+            };
+            Some(StillPicture {
+                width: picture.width,
+                height: picture.height,
+                rgb,
+            })
+        }),
+    }
+}
+
 pub(crate) fn install(cx: &mut App) {
+    cx.set_global(VideoStillSource(video_still));
     cx.set_global(GridFilterSource {
         shown: grid_lines_in,
         ignored_in_actions: grid_ignores_filter_in_actions,
