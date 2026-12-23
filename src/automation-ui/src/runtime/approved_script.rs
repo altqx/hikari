@@ -7,7 +7,7 @@ use hikari_document::atomic_write;
 use hikari_lua_protocol::ScriptState;
 use hikari_shell::{CommandCaller, DocumentSessionEntity};
 
-use super::{AutomationRuntime, FinishedRun, RunOrigin, active_session};
+use super::{AutomationRuntime, FinishedRun, RunOrigin, active_session, tr};
 
 /// A script an AI agent wrote, whose text the user approved for one run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -32,6 +32,8 @@ pub enum ApprovedScriptEnd {
     NoSuchMacro,
     /// Another document became active while the script loaded.
     OtherDocument,
+    /// The user stopped it before its macro started, in the user's language.
+    Cancelled(String),
     /// The macro couldn't start on the document, and why.
     NotStarted(String),
     /// The script's own check, or one it depends on, refused the selection.
@@ -44,6 +46,7 @@ pub(super) struct ApprovedRun {
     macro_name: String,
     session: WeakEntity<DocumentSessionEntity>,
     run: Option<i32>,
+    stopping: bool,
     done: oneshot::Sender<ApprovedScriptEnd>,
 }
 
@@ -80,10 +83,33 @@ impl AutomationRuntime {
             macro_name: script.macro_name,
             session: session.downgrade(),
             run: None,
+            stopping: false,
             done,
         });
         self.refresh(cx);
         Ok(ended)
+    }
+
+    /// Cancels the approved script, and ends its helper when it doesn't stop by itself in time.
+    pub fn stop_approved_script(&mut self, cx: &mut Context<Self>) {
+        let Some(waiting) = self.approved.as_mut() else {
+            return;
+        };
+        waiting.stopping = true;
+        if waiting.run.is_none() {
+            let why = tr(cx, "automation-the-macro-was-cancelled-nothing");
+            self.end_approved_script(ApprovedScriptEnd::Cancelled(why), cx);
+            return;
+        }
+        self.cancel_run(cx);
+        self.force_stop_run();
+    }
+
+    pub(super) fn force_stop_offered_for(&mut self, path: &str) {
+        let stopping = self.approved.as_ref().is_some_and(|w| w.stopping);
+        if stopping && self.run.as_ref().is_some_and(|run| run.active == path) {
+            self.force_stop_run();
+        }
     }
 
     pub(super) fn continue_approved_script(&mut self, cx: &mut Context<Self>) {
