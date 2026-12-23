@@ -9,7 +9,7 @@ use gpui::{App, BorrowAppContext as _, Window};
 use hikari_ass::{SaveOptions, encode_subtitle, with_generator_comment};
 use hikari_document::{
     Command, DocumentId, DocumentSession, LineId, PermitId, SaveCompletion, SavePlan, SaveTarget,
-    SubtitleFormat, atomic_write, document_with_save_extras,
+    SubtitleDocument, SubtitleFormat, atomic_write, document_with_save_extras,
 };
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_settings::WindowId;
@@ -20,17 +20,15 @@ use hikari_shell::{
 use hikari_text_encoding::is_wide_text;
 use serde_json::{Value, json};
 
+use crate::lifecycle::hss::{encode_for_save, tell_local_paths, tell_not_saved};
 use crate::video_wiring::{LiveVideoHandle, open_subtitle_file, shown_script};
 
 const GENERATOR_URL: &[u8] = b"https://github.com/altqx/hikari";
 const MAX_DUPLICATE_COUNT: usize = 5_000;
 static NEXT_SAVE_PERMIT: AtomicU64 = AtomicU64::new(1);
 
-fn encode_save_plan(plan: &SavePlan) -> Vec<u8> {
-    let mut bytes = match document_with_save_extras(plan) {
-        Some(doc) => encode_subtitle(doc.parts(), plan.options),
-        None => encode_subtitle(&plan.snapshot.parts, plan.options),
-    };
+fn encode_save_plan(plan: &SavePlan, document: &SubtitleDocument) -> Vec<u8> {
+    let mut bytes = encode_subtitle(document.parts(), plan.options);
 
     if plan.snapshot.parts.format == SubtitleFormat::Ass
         && let Some(ref version) = plan.generator_version
@@ -233,18 +231,29 @@ pub(crate) fn try_save_document(
             )))
         })?;
     let target = save_target_of(&plan.destination).map_err(SaveFailure::Refused)?;
-    let bytes = encode_save_plan(&plan);
-    if would_mix_encodings(
-        &plan.snapshot.parts.source,
-        &bytes,
-        ws.read(cx).known_bytes(id),
-    ) {
-        tell_not_written(id, &plan.destination, ENCODING_NOT_CHOSEN, cx);
-        return Err(SaveFailure::NotWritten(CommandError::Execution(format!(
-            "nothing was written to {}: its encoding was not chosen",
-            plan.destination.display()
-        ))));
-    }
+    let document = document_with_save_extras(&plan)
+        .unwrap_or_else(|| SubtitleDocument::new(plan.snapshot.parts.clone()));
+    let (bytes, local_paths) = match encode_for_save(&document, &target) {
+        Some(Err(why)) => {
+            let text = tell_not_saved(id, &document, &plan.destination, &why, cx);
+            return Err(SaveFailure::NotWritten(CommandError::Execution(
+                text.to_string(),
+            )));
+        }
+        Some(Ok(save)) => (save.bytes, save.local_paths),
+        None => {
+            let bytes = encode_save_plan(&plan, &document);
+            let source = &plan.snapshot.parts.source;
+            if would_mix_encodings(source, &bytes, ws.read(cx).known_bytes(id)) {
+                tell_not_written(id, &plan.destination, ENCODING_NOT_CHOSEN, cx);
+                return Err(SaveFailure::NotWritten(CommandError::Execution(format!(
+                    "nothing was written to {}: its encoding was not chosen",
+                    plan.destination.display()
+                ))));
+            }
+            (bytes, Vec::new())
+        }
+    };
     let previous = crate::lifecycle::earlier_save_source(&plan.destination, cx);
     let outcome = atomic_write(&target, &bytes, None).map_err(|err| {
         tell_not_written(id, &plan.destination, SAVE_FAILED, cx);
@@ -273,6 +282,7 @@ pub(crate) fn try_save_document(
     ws.update(cx, |w, cx| w.apply_save_completion(completion, cx));
     crate::file_bars::saved(id, cx);
     crate::lifecycle::document_saved(id, &saved_to, previous, cx);
+    tell_local_paths(id, &saved_to, local_paths, cx);
     Ok(json!({
         "bytes": byte_count,
         "path": dest_display,

@@ -8,10 +8,9 @@ use gpui::{
     App, BorrowAppContext as _, Bounds, Context, Global, SharedString, Subscription, WindowBounds,
     point, px, size,
 };
-use hikari_ass::load_subtitle;
 use hikari_audio_core::audio_box::AudioBox;
 use hikari_dock::ScreenRect;
-use hikari_document::{DocumentId, ReloadTarget, Selection, StagedOpen};
+use hikari_document::{DocumentId, ReloadTarget, Selection, StagedOpen, parse_subtitle_file};
 use hikari_panel_grid::{grid_scroll_position, record_grid_scroll_position};
 use hikari_settings::{
     ParseFailure, WindowId, check_file_version, convert_once, ids, load_owned_file,
@@ -30,6 +29,7 @@ use serde_json::{Value, json};
 use super::dialog_window::{tr, tr_args, tr_count};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use super::saving::read_only;
+use crate::background_open::load_options;
 use crate::document_commands::save_failed_notice;
 use crate::media_tabs::reopen_tab_media;
 use crate::tab_media::{MediaFile, TabMedia, shown_video_position, tab_media, update_tab_media};
@@ -897,8 +897,7 @@ fn unresolve(document: DocumentId, kind: &'static str, path: &str, tab: &TabJson
 fn open_staged(path: &Path, replaces: Option<ReloadTarget>, cx: &mut App) -> Option<DocumentId> {
     let ws = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone())?;
     let bytes = std::fs::read(path).ok()?;
-    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("ass");
-    let loaded = load_subtitle(&bytes, extension)?;
+    let loaded = parse_subtitle_file(&bytes, path, &load_options()).ok()?;
     let staged = StagedOpen {
         path: path.to_path_buf(),
         loaded,
