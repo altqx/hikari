@@ -18,8 +18,8 @@ use hikari_document::document_files::{
 use hikari_document::{Command, DocumentId, SubtitleDocument, WriteOutcome};
 use hikari_hss::{SOURCE_STAMP_KEY, TemplaterKind};
 use hikari_hss_session::{
-    Conversion, HSS_EXTENSION, HssBinding, HssSave, HssSaveRefusal, NameOnDisk, NotCarried,
-    convert_to_hss, hss_save_as_path, karaoke_to_blocks, templates_to_blocks,
+    BeforeBlocks, Conversion, HSS_EXTENSION, HssBinding, HssSave, HssSaveRefusal, NameOnDisk,
+    NotCarried, convert_to_hss, hss_save_as_path, karaoke_to_blocks, templates_to_blocks,
 };
 use hikari_node_effects::GraphLines;
 use hikari_settings::{WindowId, ids};
@@ -703,6 +703,7 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
     let with_blocks = session.update(cx, |session, cx| {
         session.set_native(Some(&plan.conversion.native), cx);
         session.update_session(cx, |session| {
+            let before = session.document().clone();
             let command = Command::new(
                 "Convert to .hss",
                 session.revision(),
@@ -710,7 +711,9 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
                 false,
                 makers_to_blocks,
             );
-            session.run(command).ok().map(|()| session.revision())
+            session.run(command).ok()?;
+            let blocks = BeforeBlocks::new(before, session.document().clone());
+            Some((session.revision(), blocks))
         })
     });
     let limits = SaveLimits {
@@ -745,11 +748,16 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
                     let take_away = |cx: &mut App| {
                         session.update(cx, |session, cx| {
                             session.update_session(cx, |session| {
-                                if with_blocks == Some(session.revision()) {
+                                let Some((revision, blocks)) = &with_blocks else {
+                                    session.set_native(None);
+                                    return;
+                                };
+                                if *revision == session.revision() && session.draft_line().is_none()
+                                {
                                     session.undo();
                                 }
+                                blocks.take_back(session);
                             });
-                            session.set_native(None, cx);
                         })
                     };
                     change_format(id, take_away, cx);
