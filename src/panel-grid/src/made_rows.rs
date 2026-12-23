@@ -5,9 +5,7 @@ use gpui::{
     App, Bounds, Context, Entity, Font, Keystroke, Modifiers, Pixels, SharedString, TextAlign,
     Window, WindowTextSystem, point, px, size,
 };
-use hikari_grid_core::{
-    FoldState, GridColumn, LineFilterModel, LineTableModel, MadeRow, MadeRun, ShownRow, SourceTool,
-};
+use hikari_grid_core::{FoldState, GridColumn, MadeRow, MadeRun, ShownRow, SourceTool};
 use hikari_hss::{EffectKind, GeneratedAssLine, GeneratorFailure, HssId};
 use hikari_hss_session::{GeneratedView, Generator, HssBinding, SourceState};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
@@ -184,7 +182,7 @@ fn made_by(i18n: &I18n, generator: &Generator) -> Option<String> {
     };
     let effect = match generator {
         Generator::Template { class, .. } => {
-            return Some(named("grid-made-by-template", "class", class));
+            return Some(named("grid-made-by-template", "class", class.as_str()));
         }
         Generator::Graph { name } => return Some(named("grid-made-by-graph", "name", name)),
         Generator::Effect(EffectKind::Other(name)) => return Some(name.clone()),
@@ -718,7 +716,7 @@ pub(crate) fn ask_to_bake(row: MadeRow, after: BakeFor<'_>, window: &mut Window,
         BakeFor::Key(key) => json!({
             "line": source.0,
             "index": index,
-            "key": key.unparse(),
+            "key": key.unparse(cx.platform_info().os),
             "text": key.key_char,
         }),
     };

@@ -1740,7 +1740,12 @@ impl GridView {
         helper
     }
 
-    fn apply_row_click(&mut self, proxy_row: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
+    pub(crate) fn apply_row_click(
+        &mut self,
+        proxy_row: usize,
+        modifiers: Modifiers,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(made) = self.made_row_at(proxy_row) {
             self.choose_made_row(made, cx);
             return;
@@ -2807,6 +2812,8 @@ impl Element for SubtitleGridElement {
                     &comp_colours,
                     palette.comparison_selection,
                 );
+                let label = view.prepare_made_label(line_id, &row_look);
+                let label_room = label.as_ref().map_or(0.0, MadeLabel::room);
                 let source = view.model.source_row(src);
                 let source_kind = source.and_then(|source| source.kind.as_ref());
                 let quiet_row = matches!(
@@ -2829,8 +2836,6 @@ impl Element for SubtitleGridElement {
                     .map(|mark| (mark.kind, mark.colour))
                     .collect();
 
-                let label = view.prepare_made_label(line_id, &row_look);
-                let label_room = label.as_ref().map_or(0.0, MadeLabel::room);
                 let mut cells = Vec::with_capacity(columns.len());
                 let mut comparison_marks = Vec::new();
                 let mut spell_spans = Vec::new();
