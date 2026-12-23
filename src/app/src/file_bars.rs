@@ -13,7 +13,7 @@ use hikari_settings::WindowId;
 use hikari_shell::{
     BarCommand, CommandError, CommandRegistry, I18nHandle, InlineBarAction, InlineBarSeverity,
     InlineBarSpec, PushButtonKind, ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle,
-    active_settings_window, inline_bar_order, register_inline_bar_source,
+    active_settings_window, command_dialog_host, inline_bar_order, register_inline_bar_source,
 };
 use hikari_text_encoding::{encoding_label, reopen_encodings, suggested_encoding, utf8_from};
 use serde_json::{Value, json};
@@ -441,7 +441,7 @@ fn choose_encoding(window: &mut Window, cx: &mut App) {
     let Some((id, _)) = active(cx) else {
         return;
     };
-    let Some(dialogs) = crate::chrome::dialog_host(cx) else {
+    let Some(dialogs) = command_dialog_host(Some(window), cx) else {
         return;
     };
     let suggested = cx.global::<FileBars>().encodings.get(&id).and_then(|name| {

@@ -1,6 +1,6 @@
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, EntityId, Global, Subscription,
-    WeakEntity, Window, px,
+    Window, px,
 };
 use gpui_component::Placement;
 use hikari_dock::{
@@ -10,8 +10,8 @@ use hikari_document::DocumentId;
 use hikari_editor::{EDITOR_PANEL_NAME, EditorPanel};
 use hikari_panel_grid::update_grid_original_columns;
 use hikari_shell::{
-    CommandRegistry, DialogButton, DialogButtonRole, DialogHost, DialogSpec, I18nHandle,
-    NoticeSeverity, WorkspaceHandle,
+    CommandRegistry, DialogButton, DialogButtonRole, DialogSpec, I18nHandle, NoticeSeverity,
+    WorkspaceHandle, command_dialog_host,
 };
 use hikari_tools_ui::{
     ORIGINAL_PANEL_NAME, OriginalTextPanelView, TIMING_ASSISTANT_COMMAND_ID,
@@ -25,19 +25,16 @@ use crate::panels::{close_panel, in_main_window, show_panel};
 
 const ORIGINAL_PANEL_HEIGHT_PX: f32 = 140.0;
 
-struct AssistantHosts {
-    dialogs: WeakEntity<DialogHost>,
+struct OriginalSyncHandle {
     _original_sync: Entity<OriginalSync>,
 }
 
-impl Global for AssistantHosts {}
+impl Global for OriginalSyncHandle {}
 
-/// Lets the assistant commands ask questions in the main window, and keeps the
-/// Original panel shown while the active file is in Translation mode.
-pub fn bind_assistant_hosts(dialogs: &Entity<DialogHost>, cx: &mut App) {
+/// Keeps the Original panel shown while the active file is in Translation mode.
+pub fn bind_original_sync(cx: &mut App) {
     let original_sync = cx.new(OriginalSync::new);
-    cx.set_global(AssistantHosts {
-        dialogs: dialogs.downgrade(),
+    cx.set_global(OriginalSyncHandle {
         _original_sync: original_sync,
     });
     cx.set_global(TranslationModeHook(|change, cx| {
@@ -206,11 +203,8 @@ fn active_document(cx: &App) -> Option<DocumentId> {
         .active_document()
 }
 
-fn confirm_turn_off(cx: &mut App) -> bool {
-    let Some(dialogs) = cx
-        .try_global::<AssistantHosts>()
-        .and_then(|h| h.dialogs.upgrade())
-    else {
+fn confirm_turn_off(window: Option<&Window>, cx: &mut App) -> bool {
+    let Some(dialogs) = command_dialog_host(window, cx) else {
         return turn_off_translation_mode_now(cx);
     };
     let (text, detail) = cx
@@ -253,7 +247,7 @@ fn confirm_turn_off(cx: &mut App) -> bool {
 }
 
 /// Registers `GLOBAL_TIMING_ASSISTANT` and the `GLOBAL_TRANSLATION_MODE` toggle, which need the
-/// main window's dock and dialog host.
+/// main window's dock.
 pub fn register_assistant_commands(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
@@ -266,14 +260,14 @@ pub fn register_assistant_commands(cx: &mut App) {
             });
             Ok(json!({ "panel": TIMING_POSTPROCESSOR_PANEL_NAME }))
         });
-        reg.register_handler(TRANSLATION_MODE_COMMAND_ID, |args, _window, cx| {
+        reg.register_handler(TRANSLATION_MODE_COMMAND_ID, |args, window, cx| {
             let confirmed = args.get("confirmed").and_then(serde_json::Value::as_bool);
             if translation_mode_on(cx) {
                 if confirmed == Some(true) {
                     let off = turn_off_translation_mode_now(cx);
                     return Ok(json!({ "on": !off }));
                 }
-                let asked = confirm_turn_off(cx);
+                let asked = confirm_turn_off(window.as_deref(), cx);
                 return Ok(json!({ "on": true, "asked": asked }));
             }
             Ok(json!({ "on": turn_on_translation_mode(cx) }))

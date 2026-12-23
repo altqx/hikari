@@ -8,10 +8,10 @@ use crate::panels::{current_preset, current_saved_layout, layout_rows};
 use crate::quick_open::{QuickOpen, store_recent_commands};
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle,
-    Focusable as _, Global, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
+    Focusable as _, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, ParentElement as _, Pixels, Point, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
-    WindowControlArea, accesskit, canvas, div, img, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowControlArea,
+    accesskit, canvas, div, img, prelude::FluentBuilder as _, px,
 };
 use hikari_dock::{CenterOverlay, DockWorkspace, set_tab_focus_marker};
 use hikari_i18n::FluentArgs;
@@ -26,12 +26,12 @@ use hikari_shell::menu_bar::{LiteralMenuItem, MenuItem};
 use hikari_shell::widgets::icon;
 use hikari_shell::window_frame::{FrameMode, current_desktop, granted_frame, resize_edges};
 use hikari_shell::{
-    CommandError, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogHost, I18nHandle,
-    KeymapHandle, LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent,
-    MenuBarHost, SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, ViewTabId,
-    WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba, command_window,
-    icon_tool_button, keep_shell_keys_reachable, note_window_panel, panel_in, shell_window_handle,
-    text_tooltip, type_role_size,
+    CommandError, CommandRegistry, ContextMenuHost, ContextMenuSpec, I18nHandle, KeymapHandle,
+    LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent, MenuBarHost,
+    SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, ViewTabId, WorkspaceChanged,
+    WorkspaceHandle, active_theme, colour_to_rgba, command_window, icon_tool_button,
+    keep_shell_keys_reachable, note_window_panel, panel_in, shell_window_handle, text_tooltip,
+    type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
@@ -64,16 +64,6 @@ fn open_setting(setting: &str, window: &mut Window, cx: &mut App) {
     ) {
         eprintln!("GLOBAL_SETTINGS: {err}");
     }
-}
-
-struct ChromeHandle {
-    dialogs: WeakEntity<DialogHost>,
-}
-
-impl Global for ChromeHandle {}
-
-pub(crate) fn dialog_host(cx: &App) -> Option<Entity<DialogHost>> {
-    cx.try_global::<ChromeHandle>()?.dialogs.upgrade()
 }
 
 fn register_chrome_commands(cx: &mut App) {
@@ -332,7 +322,6 @@ impl WindowChrome {
         dock: Entity<DockWorkspace>,
         menu_bar: Entity<MenuBarHost>,
         context_menu: Entity<ContextMenuHost>,
-        dialogs: Entity<DialogHost>,
         version: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -348,9 +337,6 @@ impl WindowChrome {
             cx.new(|cx| HomePageView::new(version, hikari_os_hooks::is_remote_drive, window, cx));
         let quick_open = cx.new(|cx| QuickOpen::new(window, cx));
         note_window_panel(&quick_open, window, cx);
-        cx.set_global(ChromeHandle {
-            dialogs: dialogs.downgrade(),
-        });
         let mut subscriptions = vec![
             cx.subscribe(&tabs, |this, _, event, cx| match event {
                 DocumentTabBarEvent::CloseRequested(tab) => {
