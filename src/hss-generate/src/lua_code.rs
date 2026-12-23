@@ -80,9 +80,7 @@ fn fills_in_names(line: &Line) -> bool {
 fn names_of(karaoke: &KaraokeBlock) -> impl Iterator<Item = &String> {
     let other = [&karaoke.kanji_style, &karaoke.translation_style];
     let other = other.into_iter().flatten();
-    [&karaoke.style, &karaoke.actor]
-        .into_iter()
-        .chain(other)
+    [&karaoke.style, &karaoke.actor].into_iter().chain(other)
 }
 
 /// The Lua that a file's templates run together, `None` when they hold none.
@@ -107,9 +105,7 @@ pub fn templates_code(
         .filter(|name| is_filled_in || name.contains('!'))
         .map(String::as_bytes)
         .collect();
-    if lines.is_empty()
-        || (fields.is_empty() && !holds_lua)
-    {
+    if lines.is_empty() || (fields.is_empty() && !holds_lua) {
         return None;
     }
     let code = lines.iter().flat_map(|(templater, line)| {

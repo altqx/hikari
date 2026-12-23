@@ -109,11 +109,7 @@ pub fn hss_lua_permission(document: DocumentId, cx: &App) -> LuaPermission {
 }
 
 /// The codes that the user said yes to, in this session or before.
-fn codes_with_a_yes(
-    document: DocumentId,
-    file: Option<&Path>,
-    cx: &App,
-) -> BTreeSet<LuaCodeId> {
+fn codes_with_a_yes(document: DocumentId, file: Option<&Path>, cx: &App) -> BTreeSet<LuaCodeId> {
     let state = cx.try_global::<HssLua>();
     let mut codes = state
         .and_then(|state| state.allowed.get(&document))

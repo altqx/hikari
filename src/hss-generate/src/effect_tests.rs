@@ -3,9 +3,9 @@ use hikari_ass::load_ass;
 use hikari_document::{DocumentSession, Selection};
 use hikari_grid_core::{FrameAnimations, LegacyTimebase, split_into_frames};
 use hikari_hss::{
-    BlockMeta, CompileError, CompileOptions, CompileRun, EffectBlock, EffectKind, ExtraItem, GeneratedAssLine,
-    GeneratorContext, GeneratorFailure, GeneratorProvider, HssBlock, HssId, NoopGeneratorProvider, SourceTimes,
-    change_place, compile_to_ass, encode_block, parse_hss,
+    BlockMeta, CompileError, CompileOptions, CompileRun, EffectBlock, EffectKind, ExtraItem,
+    GeneratedAssLine, GeneratorContext, GeneratorFailure, GeneratorProvider, HssBlock, HssId,
+    NoopGeneratorProvider, SourceTimes, change_place, compile_to_ass, encode_block, parse_hss,
 };
 use hikari_motion_data::FrameTimes;
 use hikari_subtitle::{DocumentTime, Line};
@@ -180,7 +180,12 @@ fn compiled(
             ..Inputs::default()
         },
     };
-    match compile_to_ass(&read.document, None, &generators, &CompileOptions::default()) {
+    match compile_to_ass(
+        &read.document,
+        None,
+        &generators,
+        &CompileOptions::default(),
+    ) {
         Ok(compiled) => {
             let lines = compiled.document.lines();
             let shown = |line: &Line| (line.comment, String::from_utf8_lossy(&line.text).into());
