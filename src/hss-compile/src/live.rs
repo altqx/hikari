@@ -54,6 +54,19 @@ impl LiveLines {
         }
     }
 
+    /// The same Lines, of which the next run makes those again that Lua without permission stopped.
+    pub fn with_other_permission(&self) -> Self {
+        let mut again = self.clone();
+        again.made.retain(|id, _| {
+            let Some(SourceState::Failed(failures)) = self.view.sources.get(id) else {
+                return true;
+            };
+            let mut failures = failures.iter();
+            failures.all(|failed| failed.failure != GeneratorFailure::LuaNotAllowed)
+        });
+        again
+    }
+
     /// The Lines of `document` as it is now. Only sources whose blocks changed run again, those in
     /// `first` before the others. A block that fails takes only its own Lines away, unlike in a
     /// compile, and its source keeps the Lines it had. `tell` hears what there is so far. `None`

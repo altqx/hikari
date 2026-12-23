@@ -12,13 +12,13 @@ use hikari_hss_generate::{AudioPeaks, Inputs, LuaPermission, Services, Stop};
 use hikari_hss_session::{GeneratedView, HssBinding, SourceState};
 use hikari_motion_data::FrameTimes;
 use hikari_panel_video::VideoFrameSource;
-use hikari_settings::WindowId;
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DocumentSessionChanged,
-    GeneratedLinesStore, SHOW_GENERATED_LINES, ServiceRegistryGlobal, TOGGLE_GENERATED_IN_PICTURE,
-    ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
-    active_shell_window, generated_lines, media_session_in, shell_window_of, shows_generated_lines,
-    unseen_generated_sources,
+    GeneratedLinesStore, HssLua, SHOW_GENERATED_LINES, ServiceRegistryGlobal, SettingsChanged,
+    SettingsHandle, TOGGLE_GENERATED_IN_PICTURE, ToastHandle, ToastLevel, WorkspaceChanged,
+    WorkspaceEntity, WorkspaceHandle, active_shell_window, generated_lines, hss_lua_permission,
+    media_session_in, shell_window_of, shows_generated_lines, unseen_generated_sources,
 };
 use hikari_subtitle::LineId;
 use hikari_workspace::nearest_project_root;
@@ -64,8 +64,9 @@ struct Runs {
     made: HashMap<DocumentId, LiveLines>,
     media: HashMap<DocumentId, SeenMedia>,
     looked_for_finished: HashSet<DocumentId>,
+    lua: HashMap<DocumentId, LuaPermission>,
     sessions: HashMap<DocumentId, Subscription>,
-    _workspace: Option<Subscription>,
+    _followed: Vec<Subscription>,
 }
 
 impl Global for Runs {}
@@ -77,8 +78,17 @@ pub(crate) fn install(cx: &mut App) {
     };
     let changes = cx.subscribe(&workspace, |workspace, _: &WorkspaceChanged, cx| {
         follow_documents(&workspace, cx);
+        follow_lua(cx);
     });
-    cx.default_global::<Runs>()._workspace = Some(changes);
+    let mut followed = vec![changes, cx.observe_global::<HssLua>(follow_lua)];
+    if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+        followed.push(cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
+            if event.full_reload || event.changed_ids.contains(&ids::TRUST_FOLDERS) {
+                follow_lua(cx);
+            }
+        }));
+    }
+    cx.default_global::<Runs>()._followed = followed;
     follow_documents(&workspace, cx);
 }
 
@@ -161,6 +171,7 @@ fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
         runs.made.remove(&id);
         runs.media.remove(&id);
         runs.looked_for_finished.remove(&id);
+        runs.lua.remove(&id);
         forget_script(id, cx);
         GeneratedLinesStore::global(cx).update(cx, |store, cx| store.close(id, cx));
     }
@@ -178,9 +189,26 @@ fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
     }
 }
 
-/// Whether the Lua of this file, as it is now, may run.
-pub(crate) fn lua_permission(_document: DocumentId, _cx: &App) -> LuaPermission {
-    LuaPermission::Denied
+/// Runs the blocks again whose Lua may run now.
+fn follow_lua(cx: &mut App) {
+    let open: Vec<DocumentId> = cx
+        .default_global::<Runs>()
+        .sessions
+        .keys()
+        .copied()
+        .collect();
+    for id in open {
+        let now = hss_lua_permission(id, cx);
+        let before = cx.default_global::<Runs>().lua.insert(id, now.clone());
+        if before.is_none_or(|before| before == now) {
+            continue;
+        }
+        end_run(id, cx);
+        if let Some(made) = cx.default_global::<Runs>().made.get_mut(&id) {
+            *made = made.with_other_permission();
+        }
+        make_again(id, cx);
+    }
 }
 
 /// What the document's blocks need besides the document.
@@ -194,7 +222,7 @@ pub(crate) fn inputs(document: DocumentId, cx: &App) -> Inputs {
     Inputs {
         frame_times: media.frame_times,
         video_size: media.size,
-        lua: lua_permission(document, cx),
+        lua: hss_lua_permission(document, cx),
         services: services
             .map(|services| Services {
                 audio: media.sound.map(|identity| AudioPeaks {
@@ -563,8 +591,56 @@ mod tests {
     use super::*;
     use crate::background_save::tests::Desk;
     use gpui::TestAppContext;
-    use hikari_shell::ready_generated_lines;
+    use hikari_hss::GeneratorFailure;
+    use hikari_shell::{allow_hss_lua, ready_generated_lines};
     use std::fs;
+
+    const SONG: &str = "HikariSub Source 1
+
+[style Song]
+font: 40 Arial
+
+[karaoke kkkkkkkk] 0:01 0:03
+style: Song
+~ 0 hi
+
+[template tttttttt]
+templater: aegisub
+class: syl
+style: Song
+body:
+  {\\frz!syl.i!}
+";
+
+    #[gpui::test]
+    fn a_yes_to_the_files_lua_runs_the_templates_that_waited(cx: &mut TestAppContext) {
+        let (_desk, id) = cx.update(|cx| {
+            let desk = Desk::new("generated-lua", cx);
+            install(cx);
+            let file = desk.folder.join("song.hss");
+            fs::write(&file, SONG).unwrap();
+            let args = json!({ "file": file });
+            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
+            let id = desk.workspace.read(cx).active_document().unwrap();
+            (desk, id)
+        });
+        let source = HssId::parse("kkkkkkkk").unwrap();
+        let waits_for_a_yes = |cx: &mut TestAppContext| {
+            cx.executor().advance_clock(TYPING);
+            cx.run_until_parked();
+            cx.update(
+                |cx| match &generated_lines(id, cx).unwrap().sources[&source] {
+                    SourceState::Failed(failures) => failures
+                        .iter()
+                        .any(|failed| failed.failure == GeneratorFailure::LuaNotAllowed),
+                    state => panic!("{state:?}"),
+                },
+            )
+        };
+        assert!(waits_for_a_yes(cx));
+        cx.update(|cx| allow_hss_lua(id, cx));
+        assert!(!waits_for_a_yes(cx));
+    }
 
     const FILE: &str = "HikariSub Source 1
 
