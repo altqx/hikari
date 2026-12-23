@@ -15,10 +15,10 @@ use hikari_seams::CredentialStore;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle,
-    LogNoticeRequest, LogSeverity, OpenFileRequest, PanelRegistrationStore, ProjectChanged,
-    ProjectsHandle, SettingRowExtra, SettingsChanged, SettingsHandle, SettingsPageRegistry,
-    WorkspaceHandle, apply_unapplied_work, command_window, commit_pending_edits, post_notice,
-    register_setting_row_extra, status_bar_in, window_project,
+    LocaleChanged, LogNoticeRequest, LogSeverity, OpenFileRequest, PanelRegistrationStore,
+    ProjectChanged, ProjectsHandle, SettingRowExtra, SettingsChanged, SettingsHandle,
+    SettingsPageRegistry, WorkspaceHandle, apply_unapplied_work, command_window,
+    commit_pending_edits, post_notice, register_setting_row_extra, status_bar_in, window_project,
 };
 use hikari_vcs::hosts::shared::Hosts;
 use hikari_vcs::hosts::sign_in::HostSignIns;
@@ -436,6 +436,11 @@ pub(crate) fn install(
             show_status(&it, cx);
         })
         .detach();
+    }
+    if let Some(i18n) = cx.try_global::<I18nHandle>().map(|it| it.0.clone()) {
+        let it = source_control.clone();
+        cx.subscribe(&i18n, move |_, _: &LocaleChanged, cx| show_status(&it, cx))
+            .detach();
     }
     let mut last_git = source_control.read(cx).git().clone();
     cx.observe(&source_control, move |it, cx| {
