@@ -142,8 +142,8 @@ node-effects-texture = Texture
 # Under the levels field of Texture levels: how many levels it makes and how large each generated Line's drawing is
 node-effects-texture-size =
     { $count ->
-        [one] { $count } level · { $kilobytes } KB per Line
-       *[other] { $count } levels · { $kilobytes } KB per Line
+        [one] { $count } level · { $kilobytes } KB per line
+       *[other] { $count } levels · { $kilobytes } KB per line
     }
 
 # Over the Add node list after a wire is dropped in empty space: "Nodes with a Tags input, for fade › tags"
