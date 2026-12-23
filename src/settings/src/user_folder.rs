@@ -241,6 +241,10 @@ impl UserFolder {
         self.cache.join("plugins")
     }
 
+    pub fn web_view_data(&self) -> PathBuf {
+        self.cache.join("WebView")
+    }
+
     pub fn audio_cache(&self) -> PathBuf {
         self.cache.join("AudioCache")
     }
