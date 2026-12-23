@@ -583,6 +583,7 @@ source-control-options-row-marks-help = Marks the lines that changed since the l
 source-control-options-line-history = Show who last changed a line
 source-control-options-line-history-help = Rest the pointer on a row’s number to see the commit
 source-control-pr-open = Open pull request
+source-control-mr-open = Open merge request
 source-control-pr-conversation = Conversation
 source-control-pr-files = Files ({ $count })
 source-control-pr-files-label = Changed files

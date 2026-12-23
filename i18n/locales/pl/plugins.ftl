@@ -46,8 +46,6 @@ plugins-read-and-edit-every-open = Odczytywać i edytować każdy otwarty plik n
 
 plugins-connect-to = Łączyć się z { $arg1 }: { $arg2 }
 
-plugins-read-the-branches-tags-and = Odczytywać gałęzie, tagi i historię repozytorium git z Twoimi plikami napisów: { $arg1 }
-
 plugins-ask-you-for-a-folder-e5a4d263 = Prosić Cię o folder do odczytu i zapisu, { $arg1 }: { $arg2 }
 
 plugins-ask-you-for-a-folder-4e2cf5f0 = Prosić Cię o folder do odczytu, { $arg1 }: { $arg2 }

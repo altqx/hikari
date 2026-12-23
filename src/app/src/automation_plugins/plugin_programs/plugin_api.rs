@@ -26,7 +26,7 @@ use serde_json::Value;
 
 use super::{PluginEntry, PluginNews, Shared, lock, plugins_may_connect};
 use crate::api_host::{
-    PluginAnswer, call_about_package, call_api, call_for_plugin, clear_marks_of_caller,
+    PluginAnswer, call_about_package, call_for_plugin, call_slowly, clear_marks_of_caller,
     end_open_group, forget_caller, is_about_package, marks_of_caller, subscribe_caller,
 };
 
@@ -139,12 +139,8 @@ impl PluginApi for AppPluginApi {
                 data: event.data().clone(),
             });
         });
-        if subscribe_caller(&caller, event, tell, cx) {
-            Ok(())
-        } else {
-            let message = format!("there is no event “{event}”");
-            Err(PluginRpcError::refused("not_found", message))
-        }
+        subscribe_caller(&caller, event, tell, cx)
+            .map_err(|error| PluginRpcError::refused(&error.code, error.message))
     }
 
     fn marks(&self, plugin: &str, cx: &App) -> Vec<PluginMarks> {
@@ -227,7 +223,7 @@ impl AppPluginApi {
                 let operation = operation.to_owned();
                 let waiting = self.shared.until_stopped(plugin);
                 cx.spawn(async move |cx| {
-                    let result = call_api(&caller, &operation, &params, &waiting, cx).await;
+                    let result = call_slowly(&caller, &operation, params, &waiting, cx).await;
                     cx.update(|cx| answer(&answer_of(result), cx));
                 })
                 .detach();

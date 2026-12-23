@@ -1,4 +1,5 @@
 use std::fs;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::Path;
 
 use hikari_hss::{BlockKey, HssConflict, HssMerge, HssResolutionError, Resolution, merge_hss};
@@ -265,6 +266,32 @@ fn for_hss(answer: &MergeAnswer) -> Resolution {
     }
 }
 
+impl FileMerge {
+    /// Tells this conflict, with the file as it is on disk, from any other.
+    pub fn fingerprint(&self) -> String {
+        let mut hasher = DefaultHasher::new();
+        (&self.stages, &self.on_disk).hash(&mut hasher);
+        format!("{:016x}", hasher.finish())
+    }
+
+    /// Whether the file on disk holds something that neither side has.
+    pub fn is_only_on_disk(&self) -> bool {
+        let sides = [&self.stages.ours, &self.stages.theirs];
+        match &self.on_disk {
+            FileVersion::Missing => false,
+            FileVersion::Text(text) => !sides.iter().any(|side| side.as_ref() == Some(text)),
+            FileVersion::Binary { .. } | FileVersion::TooLarge { .. } => true,
+        }
+    }
+
+    pub(crate) fn is_utf8(&self) -> bool {
+        let is_utf8 = |side: &Option<Vec<u8>>| {
+            { side.as_deref() }.is_none_or(|side| std::str::from_utf8(side).is_ok())
+        };
+        is_utf8(&self.stages.ours) && is_utf8(&self.stages.theirs)
+    }
+}
+
 impl GitEngine {
     /// Opens a file in conflict. `None` when one side deleted it, or when its versions can only be
     /// merged as text.
@@ -283,6 +310,17 @@ impl GitEngine {
         merge: &FileMerge,
         result: &[u8],
     ) -> Result<(), VcsFailure> {
+        self.finish_merge_after(repo, merge, result, || Ok(()))
+    }
+
+    /// [`Self::finish_merge`], with `keep` called on the file before it is replaced.
+    pub(crate) fn finish_merge_after(
+        &self,
+        repo: &Path,
+        merge: &FileMerge,
+        result: &[u8],
+        keep: impl FnOnce() -> Result<(), VcsFailure>,
+    ) -> Result<(), VcsFailure> {
         self.require_trust()?;
         let path = &merge.path;
         let is_same = self.index_stages(repo, path)? == merge.stages
@@ -294,6 +332,7 @@ impl GitEngine {
         let mode = self.staged_mode(repo, path)?;
         let id = self.store(repo, &["--no-filters"], result)?;
         let conflict = self.conflict_entries(repo, path)?;
+        keep()?;
         let git = self.not_cancelled();
         git.set_staged(repo, path, &mode, &id)?;
         let written = git.write(repo, &svec(&["checkout-index", "-f", "--", path]));

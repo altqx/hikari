@@ -3,10 +3,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, SystemNotification, Task};
+use gpui::{
+    App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, SystemNotification,
+    Task,
+};
 use hikari_settings::WindowId;
 use hikari_vcs::hosts::overview::{HeadBranch, Overview, PullRequestRow};
-use hikari_vcs::hosts::{CheckStatus, HostInstance, RemoteRepoRef, parse_remote_url};
+use hikari_vcs::hosts::{CheckStatus, HostInstance, HostKind, RemoteRepoRef, parse_remote_url};
 use hikari_vcs::{RemoteInfo, RepoSnapshot, VcsFailure, VcsProblem};
 
 use crate::accounts::Accounts;
@@ -158,6 +161,11 @@ pub struct PullRequestsHandle(pub Entity<PullRequests>);
 
 impl Global for PullRequestsHandle {}
 
+/// The pull requests of the repository at this path aren't as they were read before.
+pub struct PullRequestsChanged(pub PathBuf);
+
+impl EventEmitter<PullRequestsChanged> for PullRequests {}
+
 pub(crate) fn pull_requests(cx: &App) -> Option<Entity<PullRequests>> {
     cx.try_global::<PullRequestsHandle>().map(|it| it.0.clone())
 }
@@ -232,6 +240,11 @@ impl PullRequests {
     /// The lists of the current repository of `shell`.
     pub fn current(&self, shell: WindowId, cx: &App) -> Option<&Lists> {
         self.lists(&self.source_control.read(cx).current(shell)?.root)
+    }
+
+    /// What kind of site the current repository of `shell` is at.
+    pub(crate) fn site_kind(&self, shell: WindowId, cx: &App) -> Option<HostKind> {
+        Some(self.current(shell, cx)?.at.instance.kind)
     }
 
     /// How many wait for the user's review in the current repository of `shell`.
@@ -369,6 +382,9 @@ impl PullRequests {
                     Rc::make_mut(&mut overview).carry(known);
                 }
                 let before = lists.overview.replace(overview.clone());
+                if before.as_ref() != Some(&overview) {
+                    cx.emit(PullRequestsChanged(root.to_path_buf()));
+                }
                 lists.problem = None;
                 if let Some(before) = before.filter(|_| self.notifies) {
                     for (title, row) in news(&before, &overview) {

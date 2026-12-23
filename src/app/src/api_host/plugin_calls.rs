@@ -6,16 +6,17 @@ use std::sync::Arc;
 use gpui::App;
 use hikari_api::registry::{ApiResult, fail};
 use hikari_api::{
-    Api, ApiHost, Caller, DocumentHost, EventCallback, Problems, ProgramHost, ProjectHost,
-    ProjectList, ProjectState, Registry, errors, project_of_call,
+    Api, ApiError, ApiEvent, ApiHost, Caller, DocumentHost, EventCallback, Problems, ProgramHost,
+    ProjectHost, ProjectList, ProjectState, Registry, errors, project_of_call,
 };
 use hikari_document::DocumentId;
 use hikari_plugin_runtime::api_hosts::ProgramsPort;
 use hikari_plugin_runtime::programs::PluginPrograms;
 use hikari_plugins_ui::PluginMarks;
 use hikari_shell::WorkspaceHandle;
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use super::plugin_git::{is_git_operation, withdraw_plugin_question};
 use super::ports::DocumentsPort;
 use super::{AppApi, PluginReach, chosen_git, with_api_host, with_plugin_reach};
 
@@ -23,7 +24,7 @@ use super::{AppApi, PluginReach, chosen_git, with_api_host, with_plugin_reach};
 pub(crate) enum PluginAnswer {
     Now(ApiResult),
     Later(Box<dyn FnOnce() -> ApiResult + Send>),
-    /// The call needs slow work of the app: make it again through [`super::call_api`].
+    /// The call needs slow work of the app: make it again through [`super::call_slowly`].
     Slow(Box<Caller>, Value),
 }
 
@@ -93,8 +94,11 @@ pub(crate) fn call_for_plugin(
     params: Value,
     cx: &mut App,
 ) -> PluginAnswer {
-    if operation.starts_with("vcs.") {
+    if matches!(operation, "vcs.refs" | "vcs.show") {
         return read_git(caller, operation.to_owned(), params, cx);
+    }
+    if is_git_operation(operation) {
+        return PluginAnswer::Slow(Box::new(caller), params);
     }
     if operation == "karaoke.align" {
         let why = "The user approves every run of an aligner, and a plugin can't ask for that.";
@@ -123,19 +127,23 @@ pub(crate) fn call_for_plugin(
     }
 }
 
-/// Calls `callback` for each `event` that `caller` may hear, until [`forget_caller`]. Returns
-/// whether the API has that event.
+/// Calls `callback` for each `event`, until [`forget_caller`]. Fails for an event that the API
+/// doesn't have or that `caller` may not hear.
 pub(crate) fn subscribe_caller(
     caller: &Caller,
     event: &str,
     callback: EventCallback,
     cx: &App,
-) -> bool {
-    let Some(app_api) = cx.try_global::<AppApi>() else {
-        return false;
+) -> Result<(), Box<ApiError>> {
+    let no_event = || {
+        let message = format!("there is no event “{event}”");
+        Box::new(ApiError::new(errors::NOT_FOUND, message))
     };
-    if Registry::global().find_event(event).is_none() {
-        return false;
+    let app_api = cx.try_global::<AppApi>().ok_or_else(no_event)?;
+    Registry::global().find_event(event).ok_or_else(no_event)?;
+    if !caller.may_hear(event) {
+        let message = format!("the manifest doesn't ask for the permission to hear “{event}”");
+        return Err(Box::new(ApiError::new(errors::NOT_GRANTED, message)));
     }
     app_api.events.clone().subscribe(
         caller.id.clone(),
@@ -144,7 +152,17 @@ pub(crate) fn subscribe_caller(
         [event.to_owned()],
         callback,
     );
-    true
+    Ok(())
+}
+
+/// Tells the plugins that may know it that the repository in this folder changed.
+pub(crate) fn tell_repository_changed(event: &str, repository: &Path, cx: &App) {
+    let app_api = cx.try_global::<AppApi>();
+    if let Some(app_api) = app_api.filter(|it| it.events.has_listener(event)) {
+        let data = json!({ "repository": repository.to_string_lossy() });
+        let event = ApiEvent::new(event, None, data);
+        app_api.events.clone().emit(&event, None);
+    }
 }
 
 pub(crate) fn marks_of_caller(caller: &str, cx: &App) -> Vec<PluginMarks> {
@@ -189,6 +207,7 @@ pub(crate) fn end_open_group(caller: &str, cx: &mut App) {
 
 /// Takes back all a stopped plugin held: its events, file handles, open group, marks and problems.
 pub(crate) fn forget_caller(caller: &str, cx: &mut App) {
+    withdraw_plugin_question(caller, cx);
     with_api_host(cx, |api, host| {
         api.end_group(caller, host);
         api.revoke_files(caller);

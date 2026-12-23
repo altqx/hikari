@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 
 use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_subtitle::LineId;
-use hikari_vcs::{AskedGit, GitWork, VcsFailure, VcsPort, VcsProblem, VcsRef, VcsRefs};
+use hikari_vcs::{
+    AskedGit, GitWork, VcsFailure, VcsPort, VcsProblem, VcsRef, VcsRefs, without_credentials,
+};
 use serde_json::{Value, json};
 
 use crate::host::{ApiHost, ProjectHost, ProjectState};
@@ -49,7 +51,7 @@ pub fn git_failure(failure: VcsFailure) -> Box<ApiError> {
     };
     Box::new(ApiError::with_data(
         code,
-        failure.message,
+        without_credentials(&failure.message),
         json!({ "reason": reason }),
     ))
 }
@@ -176,7 +178,7 @@ pub(crate) fn op_vcs_show(host: &ApiHost<'_>, caller: &Caller, params: &Value) -
     }))
 }
 
-/// The Git operations that only the user's AI threads have. The gate before this asks the user.
+/// The Git operations of AI threads and plugins. What has to be asked was asked before this.
 pub(crate) fn op_git(
     host: &mut ApiHost<'_>,
     caller: &Caller,
@@ -199,18 +201,13 @@ pub fn asked_git(
     operation: &str,
     params: &Value,
 ) -> Result<AskedGit, Box<ApiError>> {
-    if caller.is_plugin() {
-        return Err(err(
-            errors::NOT_GRANTED,
-            "Plugins read git with vcs.refs and vcs.show.",
-        ));
-    }
     let Some(work) = GitWork::read(operation, params) else {
         return Err(err(
             errors::INVALID_PARAMS,
             "The parameters don't fit together.",
         ));
     };
+    require_right(caller, &work)?;
     let is_line_history = matches!(work, GitWork::LineHistory { .. });
     let line = if is_line_history {
         Some(asked_line(host, caller, params)?)
@@ -227,10 +224,42 @@ pub fn asked_git(
     Ok(AskedGit {
         work,
         repository: params["repository"].as_str().map(PathBuf::from),
-        project: Some(PathBuf::from(&caller.project)).filter(|root| !root.as_os_str().is_empty()),
+        project: project_root(host, caller, params),
         file: file.map(PathBuf::from),
         line,
     })
+}
+
+fn require_right(caller: &Caller, work: &GitWork) -> Result<(), Box<ApiError>> {
+    if !caller.is_plugin() {
+        if !work.is_for_plugins() {
+            return Ok(());
+        }
+        let message = "Only a plugin may do this.";
+        return Err(err(errors::NOT_GRANTED, message));
+    }
+    let (is_granted, right) = if work.is_at_site() {
+        (caller.hosts, "hosts")
+    } else if work.only_reads() {
+        (caller.vcs_read, "vcs.read")
+    } else {
+        (caller.vcs_write, "vcs.write")
+    };
+    if is_granted {
+        return Ok(());
+    }
+    let message = format!("Only a plugin whose manifest asks for {right} may do this.");
+    Err(err(errors::NOT_GRANTED, message))
+}
+
+fn project_root(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> Option<PathBuf> {
+    let root = if caller.is_plugin() {
+        let projects = host.project?;
+        project_of_call(projects, params)?.root
+    } else {
+        caller.project.clone()
+    };
+    (!root.is_empty()).then(|| PathBuf::from(root))
 }
 
 fn asked_line(

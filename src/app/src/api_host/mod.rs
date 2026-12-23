@@ -7,6 +7,7 @@ mod media;
 mod packages;
 mod panels;
 mod plugin_calls;
+mod plugin_git;
 mod plugins;
 mod ports;
 mod slow;
@@ -64,8 +65,9 @@ pub(crate) use packages::{call_about_package, is_about_package};
 use panels::{PanelsPort, watch_panels};
 pub(crate) use plugin_calls::{
     PluginAnswer, call_for_plugin, clear_marks_of_caller, end_open_group, forget_caller,
-    marks_of_caller, subscribe_caller,
+    marks_of_caller, subscribe_caller, tell_repository_changed,
 };
+pub(crate) use plugin_git::call_slowly;
 use plugins::PluginsPort;
 pub(crate) use ports::project_list;
 use ports::{
@@ -678,6 +680,10 @@ async fn settle(
     mut params: Value,
     cx: &mut AsyncApp,
 ) -> Result<SettledCall, Box<HikariApiError>> {
+    let registry = Registry::global();
+    if let Some(op) = registry.find(operation) {
+        registry.check_params(op, &params)?;
+    }
     let asked =
         cx.update(|cx| with_api_host(cx, |_, host| asked_git(host, caller, operation, &params)))?;
     let settled = settle_thread_work(asked, cx).await.map_err(git_failure)?;
@@ -735,7 +741,7 @@ async fn do_wanted(wanted: Wanted, waiting: &StillWaiting, cx: &mut AsyncApp) ->
         Wanted::Macro { request, wait } => {
             Some(Done::Macro(automation::run_macro(request, wait, cx).await))
         }
-        Wanted::Git(asked) => Some(Done::Git(do_thread_work(*asked, cx).await)),
+        Wanted::Git(asked) => Some(Done::Git(do_thread_work(*asked, waiting.clone(), cx).await)),
         Wanted::Script(script) => Some(Done::Script(automation::run_script(script, cx).await)),
         wanted => {
             let done = cx.update(studio)?.run(wanted, waiting).await.ok()?;

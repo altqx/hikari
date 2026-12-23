@@ -28,6 +28,12 @@ fn grants_for_manifest(manifest: &Manifest) -> GrantSet {
     if manifest.permissions.vcs_read.is_some() {
         grants.allow(GrantScope::VcsRead);
     }
+    if manifest.permissions.vcs_write.is_some() {
+        grants.allow(GrantScope::VcsWrite);
+    }
+    if manifest.permissions.hosts.is_some() {
+        grants.allow(GrantScope::Hosts);
+    }
     if manifest.permissions.background.is_some() {
         grants.allow(GrantScope::Background);
     }

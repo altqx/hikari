@@ -178,7 +178,9 @@ const kUnoffered: readonly OperationName[] = ["commands.list", "skills.list", "s
     "translation.project_write", "video.frames", "automation.run_macro", "vcs.refs", "vcs.show", "marks.set",
     "marks.clear", "marks.list", "presence.set_text", "document.group_begin", "document.group_end", "programs.run",
     "programs.start", "programs.send", "programs.stop", "problems.set", "problems.clear",
-    "status_items.set", "plugins.scaffold"];
+    "status_items.set", "plugins.scaffold", "vcs.repositories", "vcs.stashes", "vcs.remotes", "vcs.branch_delete",
+    "vcs.stash_drop", "vcs.init", "vcs.clone", "vcs.merge_resolve", "hosts.instances", "hosts.comment",
+    "hosts.review_submit", "hosts.thread_resolve", "hosts.merge", "hosts.checks", "hosts.checks_rerun"];
 
 /** MCP's Tool, as `tools/list` gives it. */
 export interface Tool {

@@ -105,7 +105,8 @@ fn card_title(icon: &str, text: SharedString, window: &Window, cx: &App) -> Div 
 
 const ABOUT_HEIGHT: f32 = 160.0;
 
-fn git_question(operation: &str) -> Option<&'static str> {
+/// The question before a Git operation, as a Fluent id.
+pub fn git_question(operation: &str) -> Option<&'static str> {
     Some(match operation {
         "vcs.stage" => "agent-git-stage",
         "vcs.unstage" => "agent-git-unstage",
@@ -119,11 +120,21 @@ fn git_question(operation: &str) -> Option<&'static str> {
         "vcs.pull" => "agent-git-pull",
         "vcs.push" => "agent-git-push",
         "hosts.pull_request_create" => "agent-git-pull-request",
+        "vcs.branch_delete" => "agent-git-branch-delete",
+        "vcs.stash_drop" => "agent-git-stash-drop",
+        "vcs.clone" => "agent-git-clone",
+        "vcs.merge_resolve" => "agent-git-merge-resolve",
+        "hosts.comment" => "agent-git-comment",
+        "hosts.review_submit" => "agent-git-review",
+        "hosts.thread_resolve" => "agent-git-thread",
+        "hosts.merge" => "agent-git-merge",
+        "hosts.checks_rerun" => "agent-git-checks",
         _ => return None,
     })
 }
 
-fn about_name(what: &str) -> Option<&'static str> {
+/// What a row of a Git question is called, as a Fluent id.
+pub fn about_name(what: &str) -> Option<&'static str> {
     Some(match what {
         "repository" => "agent-git-about-repository",
         "branch" => "agent-git-about-branch",
@@ -137,10 +148,30 @@ fn about_name(what: &str) -> Option<&'static str> {
         "rebases_onto" => "agent-git-about-rebases-onto",
         "from" => "agent-git-about-from",
         "to" => "agent-git-about-to",
+        "address" => "agent-git-about-address",
+        "already_on" => "agent-git-about-already-on",
+        "to_trash" => "agent-git-about-to-trash",
+        "trusted_like" => "agent-git-about-trusted-like",
+        "draft_target" => "agent-git-about-draft-target",
         "stash" => "agent-git-about-stash",
         "target" => "agent-git-about-target",
         "title" => "agent-git-about-title",
         "text" => "agent-git-about-text",
+        "last_commit" => "agent-git-about-last-commit",
+        "takes_yours" => "agent-git-about-takes-yours",
+        "takes_theirs" => "agent-git-about-takes-theirs",
+        "takes_own_text" => "agent-git-about-takes-own-text",
+        "comments_on" => "agent-git-about-comments-on",
+        "approves" => "agent-git-about-approves",
+        "requests_changes_in" => "agent-git-about-requests-changes-in",
+        "resolves_thread_in" => "agent-git-about-resolves-thread-in",
+        "reopens_thread_in" => "agent-git-about-reopens-thread-in",
+        "merges" => "agent-git-about-merges",
+        "squashes" => "agent-git-about-squashes",
+        "rebases" => "agent-git-about-rebases",
+        "runs_again" => "agent-git-about-runs-again",
+        "place" => "agent-git-about-place",
+        "thread" => "agent-git-about-thread",
         _ => return None,
     })
 }

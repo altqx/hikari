@@ -32,7 +32,7 @@ pub enum Compared {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum FileVersion {
     /// The file isn't on this side.
     Missing,
@@ -311,7 +311,7 @@ impl GitEngine {
     }
 
     pub(crate) fn on_disk(&self, repo: &Path, path: &str) -> Result<FileVersion, VcsFailure> {
-        if is_beyond_a_link(repo, path) {
+        if is_outside(repo, path) {
             return Err(outside_repository(path));
         }
         let path = &repo.join(path);
@@ -404,8 +404,12 @@ fn is_git_folder(name: &str) -> bool {
     name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case("git~1")
 }
 
-fn is_beyond_a_link(repo: &Path, path: &str) -> bool {
-    let folders = Path::new(path).ancestors().skip(1);
+fn is_outside(repo: &Path, path: &str) -> bool {
+    let path = Path::new(path);
+    if !{ path.components() }.all(|part| matches!(part, Component::Normal(_))) {
+        return true;
+    }
+    let folders = path.ancestors().skip(1);
     folders
         .filter(|folder| !folder.as_os_str().is_empty())
         .any(|folder| fs::symlink_metadata(repo.join(folder)).is_ok_and(|about| about.is_symlink()))
