@@ -202,6 +202,6 @@ search-file-has-bytes-it-would-lose = Cannot replace in file { $arg1 }: some of 
 
 search-file-saved-as-utf-8 = File { $arg1 } was saved as UTF-8, because its encoding can’t hold the new text.
 
-search-lines-locked = Lines { $arg2 } in { $arg1 } stay as they are, because a karaoke block holds them.
+search-lines-locked = A karaoke block in { $arg1 } holds these lines, so they stay as they are: { $arg2 }
 
 search-could-not-be-restored-its = { $arg1 } could not be restored; its backup is in { $arg2 }.
