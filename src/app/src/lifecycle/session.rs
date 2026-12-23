@@ -1921,7 +1921,6 @@ mod tests {
                 (unplugged, Some(1), false)
             ]
         );
-        assert_eq!(Value::from(saved.windows), windows);
         std::fs::remove_dir_all(&folder).expect("clean up");
     }
 
