@@ -12,7 +12,6 @@ const MOST_QUEUE_BYTES: u64 = 16 << 20;
 /// The log of a job has every note.
 const MOST_NOTES: usize = 20;
 
-/// Lifecycle state of one job in [`MuxQueue`] (Q925/Q938).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MuxJobState {
@@ -34,11 +33,13 @@ impl MuxJobState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MuxJob {
     pub id: u64,
-    /// The name of the file the job was made from.
     pub label: String,
     pub plan: MuxPlan,
     /// Whether the user agreed to replace a file that is in the output's place.
     pub may_replace: bool,
+    /// Whether `may_replace` is only for a file that HikariSub muxed.
+    #[serde(default)]
+    pub replaces_only_muxed: bool,
     /// Where the output goes, whatever its path looks like.
     #[serde(default)]
     pub place: PathBuf,
@@ -85,19 +86,17 @@ impl Confined {
     }
 }
 
-/// A job that isn't in the queue yet.
 #[derive(Debug, Clone, Default)]
 pub struct NewMuxJob {
-    /// The name of the file the job was made from.
     pub label: String,
     pub plan: MuxPlan,
     pub may_replace: bool,
+    pub replaces_only_muxed: bool,
     /// See [`output_place`].
     pub place: PathBuf,
     pub confined: Option<Confined>,
 }
 
-/// The Mux queue. A job that was running when it was saved is pending again when it is loaded.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MuxQueue {
     pub next_id: u64,
@@ -140,6 +139,7 @@ impl MuxQueue {
             label: job.label,
             plan: job.plan,
             may_replace: job.may_replace,
+            replaces_only_muxed: job.replaces_only_muxed,
             place: job.place,
             confined: job.confined,
             state: MuxJobState::Pending,
@@ -222,6 +222,15 @@ impl MuxQueue {
             .map_err(not_writable(file))
     }
 
+    /// Makes the jobs pending that ran when the app that ran them ended.
+    pub fn go_on(&mut self) {
+        for job in &mut self.jobs {
+            if job.state == MuxJobState::Running {
+                job.state = MuxJobState::Pending;
+            }
+        }
+    }
+
     /// An empty queue when there is no such file.
     pub fn load(file: &Path) -> Result<LoadedQueue, MuxError> {
         let opened = match fs::File::open(file) {
@@ -243,9 +252,6 @@ impl MuxQueue {
             .filter_map(|job| serde_json::from_value(job).ok())
             .collect();
         for job in &mut jobs {
-            if job.state == MuxJobState::Running {
-                job.state = MuxJobState::Pending;
-            }
             if job.place.as_os_str().is_empty() {
                 job.place = output_place(&job.plan.output_path);
             }
@@ -382,10 +388,12 @@ mod tests {
         queue.save(&file).unwrap();
 
         let LoadedQueue {
-            queue: again,
+            queue: mut again,
             unreadable_jobs,
         } = MuxQueue::load(&file).unwrap();
         assert_eq!(unreadable_jobs, 0);
+        assert_eq!(again.job(id).unwrap().state, MuxJobState::Running);
+        again.go_on();
         let job = again.job(id).unwrap();
         assert_eq!(job.state, MuxJobState::Pending);
         assert_eq!(again.next_id, id);

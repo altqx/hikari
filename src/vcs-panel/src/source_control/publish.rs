@@ -325,7 +325,7 @@ fn address_dialog(fields: &Entity<AddressField>, window: &mut Window, cx: &mut A
 impl Actions<'_> {
     /// A trusted repository with a commit on a branch and no remote can be published.
     pub fn can_publish(&self, cx: &App) -> bool {
-        let Some(repo) = self.current(cx).filter(|repo| !repo.is_busy) else {
+        let Some(repo) = self.current(cx).filter(|repo| !repo.is_busy()) else {
             return false;
         };
         let Some(bar) = repo.side_bar().filter(|bar| bar.can_write()) else {

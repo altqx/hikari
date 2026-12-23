@@ -5,6 +5,8 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 
+use hikari_file_port::is_temporary_file;
+
 use crate::address::without_credentials;
 use crate::askpass::{ASKPASS_ADDRESS, AskpassBridge};
 use crate::env::{
@@ -18,9 +20,8 @@ use crate::progress::{GitProgress, without_progress};
 use crate::runner::{GitCommandOutput, RunOptions, run_git_command};
 use crate::stash::StagedAgain;
 use crate::types::{
-    FileStatus, FileStatusKind, GitLimits, GitVersion, IndexStages, RefName, RemoteInfo,
-    RepoLocation, RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit, VcsFile, VcsPort,
-    VcsRef, VcsRefs,
+    FileStatusKind, GitLimits, GitVersion, IndexStages, RefName, RemoteInfo, RepoLocation,
+    RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit, VcsFile, VcsPort, VcsRef, VcsRefs,
 };
 
 const MOST_REFS: usize = 500;
@@ -481,7 +482,8 @@ impl GitEngine {
     /// Reads repository working-tree and branch status via `status --porcelain=v2 --branch -z`.
     ///
     /// A submodule shows only when it points at another commit; its files are its own repository's.
-    /// A repository inside this one that isn't a submodule doesn't show.
+    /// A repository inside this one that isn't a submodule doesn't show, nor does the temporary
+    /// file of a save.
     pub fn status(&self, repo: &Path) -> Result<RepoStatus, VcsFailure> {
         let args = svec(&[
             "status",
@@ -500,10 +502,10 @@ impl GitEngine {
         };
         check_output(&out, repo)?;
         let mut status = parse_porcelain_v2_z(&out.stdout);
-        let is_repository = |entry: &FileStatus| {
-            entry.kind == FileStatusKind::Untracked && entry.path.ends_with('/')
-        };
-        status.entries.retain(|entry| !is_repository(entry));
+        status.entries.retain(|entry| {
+            entry.kind != FileStatusKind::Untracked
+                || !(entry.path.ends_with('/') || is_temporary_file(&entry.path))
+        });
         Ok(status)
     }
 

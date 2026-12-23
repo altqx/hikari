@@ -308,10 +308,11 @@ hikarisub mux --import-mtxcfg <file.mtxcfg> -o <recipe.mux.hss>
 - The video is the one that the file's choices name, or `--video`. `--preset` takes a Project preset by its name, or else a personal one.
 - `--all` and `--changed` run the [queue](#the-queue)'s list in the folder (the current one by default), one job at a time unless `--jobs <1–4>` is given.
 - An output that exists is refused without `--force`. A subtitle file, and a file the mux is made from, is never replaced. With `--all` and `--changed`, an earlier mux of HikariSub's is replaced, and `--force` also replaces files it didn't make. An up-to-date output is always skipped.
-- `--dry-run` prints the output, the tracks and the mkvmerge command line, and writes nothing.
-- **Exit codes:** 0 done, 1 done with warnings, 2 failed. With several episodes it is the worst one. Something left out of a file's choices, effects that don't run here, or a font that isn't right, is a warning. With `--all` and `--changed` an episode with one of the first two fails. A folder that isn't there, and a Project file or preset that can't be read, end the run before it starts. Messages are `path: message`, one per line.
+- `--dry-run` prints the output, the tracks and the mkvmerge command line, and says when the output exists already. It muxes nothing.
+- **Exit codes:** 0 done, 1 done with warnings, 2 failed. With several episodes it is the worst one. Something left out of a file's choices, effects that don't run here, or a font that isn't right, is a warning. With `--all` and `--changed` an episode with one of the first two fails, and so does one that makes the same file as any other episode of the Project. A folder that isn't there, and a Project file or preset that can't be read, end the run before it starts. Messages are `path: message`, one per line.
 - `--trust` treats the folder as trusted for this run: its presets may add mkvmerge options and write outside it.
-- Ctrl+C stops the run and removes its unfinished file.
+- Ctrl+C stops the run and removes its unfinished file. Ending the command does the same on Linux and macOS, and so does closing its terminal on Linux; `nohup` keeps it running. Closing the terminal on Windows or macOS can leave the unfinished file, which the next mux of that output removes.
+- It never changes the app's settings. When a settings file can't be read, it says so and ends.
 
 ## Keys
 

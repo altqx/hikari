@@ -322,7 +322,7 @@ fn changes_put_away_for_a_switch_come_back_and_an_older_stash_stays() {
 }
 
 #[test]
-fn a_repository_inside_this_one_is_left_alone() {
+fn a_repository_inside_this_one_and_the_temporary_file_of_a_save_are_left_alone() {
     let repo = Repo::new();
     let (git, root) = (&repo.engine, &repo.root);
     repo.write("ep01.ass", "base");
@@ -333,6 +333,7 @@ fn a_repository_inside_this_one_is_left_alone() {
     fs::write(inner.join("own.ass"), "own").unwrap();
     repo.write("ep01.ass", "edited");
     repo.write("new.txt", "new");
+    repo.write(".ep01.ass.hikari-tmp-41-2", "half");
 
     let entries = git.status(root).unwrap().entries;
     let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();

@@ -415,9 +415,9 @@ pub(crate) fn measured(bounds: &Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement + 
 
 impl Render for SourceControlPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.source_control.read(cx).was_shown() {
+        if !self.source_control.read(cx).is_used() {
             let source_control = self.source_control.clone();
-            cx.defer(move |cx| source_control.update(cx, |it, cx| it.note_shown(cx)));
+            cx.defer(move |cx| source_control.update(cx, |it, cx| it.begin_use(cx)));
         }
         let is_listed = self.is_listed(cx);
         self.focus.follow(is_listed, window, cx);
@@ -582,7 +582,7 @@ impl SourceControlPanelView {
     }
 
     fn sync_buttons(&self, repo: &Repository, cx: &Context<Self>) -> [ToolButton; 2] {
-        let bar = repo.side_bar().filter(|_| !repo.is_busy);
+        let bar = repo.side_bar().filter(|_| !repo.is_busy());
         let publishes = bar.is_some_and(|bar| bar.publishes_branch());
         let push = if publishes {
             "source-control-publish-branch"
@@ -618,7 +618,7 @@ impl SourceControlPanelView {
         let Some(notice) = repo.side_bar()?.notice() else {
             return self.cannot_watch_bar(window, cx);
         };
-        let is_busy = repo.is_busy;
+        let is_busy = repo.is_busy();
         let root = repo.root.clone();
         let into = repo.head().unwrap_or_default();
         let (icon, text, button) = match notice {
@@ -713,7 +713,7 @@ impl SourceControlPanelView {
             return div();
         };
         let button = bar.commit_button(&repo.message);
-        let (can_write, is_busy) = (bar.can_write(), repo.is_busy);
+        let (can_write, is_busy) = (bar.can_write(), repo.is_busy());
         let head = repo.head().unwrap_or_default();
         let label = match button.action {
             CommitAction::Commit => "source-control-commit",

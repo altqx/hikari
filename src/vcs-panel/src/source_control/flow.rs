@@ -122,7 +122,7 @@ impl Flow {
         cx: &App,
     ) -> Option<Self> {
         let current = place.repository(source_control.read(cx))?;
-        (!current.is_busy).then(|| Self {
+        (!current.is_busy()).then(|| Self {
             source_control: source_control.clone(),
             root: current.root.clone(),
             action: Cell::new(action),

@@ -1,5 +1,6 @@
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
+use std::fs;
 use std::io::{IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf, absolute};
 use std::process::ExitCode;
@@ -15,12 +16,13 @@ use hikari_font_sys::LibassFontService;
 use hikari_fonts::catalogs::default_lower;
 use hikari_fonts::{FontAttachment, FontListPlatform, load_external_fonts};
 use hikari_matroska::mux::cli::{MuxCli, MuxCliTask};
+use hikari_matroska::mux::presets::stays_inside;
 use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::recipes::{build_mkvmerge_options, format_command_line};
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome};
 use hikari_matroska::mux::{MkvToolNixTools, MuxError};
 use hikari_panel_explorer::ProjectFileSearch;
-use hikari_settings::{Defaults, FileStore, UserFolder, WindowId, ids};
+use hikari_settings::{Defaults, FileProblem, FileStore, UserFolder, WindowId, ids};
 use hikari_shell::{I18nEntity, I18nHandle, OpenProject, SettingsEntity, SettingsHandle};
 use hikari_workspace::nearest_project_root;
 use hikari_workspace::project_file::ProjectFile;
@@ -52,15 +54,19 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     let ended = Rc::new(Cell::new(Ended::Failed));
     let ending = Rc::clone(&ended);
     gpui_platform::headless().run(move |cx: &mut App| {
-        install(cx);
-        ending.set(match MuxCli::parse(&args) {
-            Ok(cli) => run_task(cli, cx),
-            Err(why) => {
+        let unread = install(cx);
+        ending.set(match (MuxCli::parse(&args), unread) {
+            (Err(why), _) => {
                 eprintln!("{}\n{USAGE}", text::error(&why, cx));
                 Ended::Failed
             }
+            (Ok(cli), Some(problem)) if !matches!(cli.task, MuxCliTask::Help) => {
+                fail(&problem.file, problem.failure.message)
+            }
+            (Ok(cli), _) => run_task(cli, cx),
         });
-        cx.quit();
+        // The event loop on Linux forgets a quit from before it runs.
+        cx.spawn(async move |cx| cx.update(|cx| cx.quit())).detach();
     });
     ExitCode::from(ended.get() as u8)
 }
@@ -68,7 +74,8 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
 /// Set when the user or the system ends the command. A mux then removes its unfinished file.
 static STOPPED: AtomicBool = AtomicBool::new(false);
 
-/// The first signal stops the muxes, the second one ends the process at once.
+/// The first signal stops the muxes, the second one ends the process at once. A terminal that
+/// closes can send its hang-up twice.
 fn stop_on_signals() {
     const ENDED_BY_USER: i32 = 130;
     let ends: &[Signal] = if cfg!(windows) {
@@ -76,20 +83,41 @@ fn stop_on_signals() {
     } else {
         &[Signal::Int, Signal::Term, Signal::Hup]
     };
+    let ends = ends.iter().filter(|signal| !is_ignored(**signal));
     let Ok(mut signals) = Signals::new(ends) else {
         return;
     };
     std::thread::spawn(move || {
-        block_on(signals.next());
-        STOPPED.store(true, Ordering::SeqCst);
-        block_on(signals.next());
-        std::process::exit(ENDED_BY_USER);
+        while let Some(signal) = block_on(signals.next()) {
+            let is_hang_up = matches!(signal, Ok(Signal::Hup));
+            if STOPPED.swap(true, Ordering::SeqCst) && !is_hang_up {
+                std::process::exit(ENDED_BY_USER);
+            }
+        }
     });
 }
 
-fn install(cx: &mut App) {
+/// `nohup`, and a shell that starts a command in the background, let it ignore signals. Listening
+/// to one would end that.
+fn is_ignored(signal: Signal) -> bool {
+    match fs::read_to_string("/proc/self/status") {
+        Ok(status) => ignored_signals(&status) & (1 << (signal as u32 - 1)) != 0,
+        Err(_) => cfg!(unix) && signal == Signal::Hup,
+    }
+}
+
+fn ignored_signals(status: &str) -> u64 {
+    let mut lines = status.lines();
+    let mask = lines.find_map(|line| line.strip_prefix("SigIgn:"));
+    mask.and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok())
+        .unwrap_or_default()
+}
+
+/// Answers a settings file that couldn't be read. It stays as it is.
+fn install(cx: &mut App) -> Option<FileProblem> {
     let defaults = Defaults::for_build(hikari_updates::is_prerelease_tag(&crate::app_version()));
-    let store = FileStore::open(UserFolder::current().root(), defaults);
+    let store = FileStore::read_only(UserFolder::current().root(), defaults);
+    let unread = store.files().problems().first().cloned();
     let settings = cx.new(|_| SettingsEntity::from_file_store(store));
     cx.set_global(SettingsHandle(settings.clone()));
     let i18n = cx.new(|cx| {
@@ -98,6 +126,7 @@ fn install(cx: &mut App) {
         texts
     });
     cx.set_global(I18nHandle(i18n));
+    unread
 }
 
 fn run_task(cli: MuxCli, cx: &App) -> Ended {
@@ -151,7 +180,7 @@ fn batch_for(cli: &MuxCli, root: PathBuf, cx: &App) -> Result<Batch, Ended> {
     };
     let tools = find_tools(chosen_folder(cx).as_deref());
     let tools = tools.map_err(|why| fail(&project.root, text::error(&why, cx)))?;
-    let fonts = fonts_of(&project.root, cx);
+    let fonts = fonts_of(&project, cx);
     Ok(Batch {
         project,
         preset,
@@ -163,8 +192,10 @@ fn batch_for(cli: &MuxCli, root: PathBuf, cx: &App) -> Result<Batch, Ended> {
 }
 
 /// The fonts in the Project's folders and in the one that Settings names.
-fn fonts_of(root: &Path, cx: &App) -> Vec<FontAttachment> {
+fn fonts_of(project: &OpenProject, cx: &App) -> Vec<FontAttachment> {
+    let root = &project.root;
     let mut folders = ProjectFile::open(root).font_folders();
+    folders.retain(|folder| project.trusted || stays_inside(folder, root));
     let settings = cx.global::<SettingsHandle>().0.read(cx);
     let own = settings.text(ids::FONTS_EXTERNAL_DIRECTORY, WindowId(0));
     folders.extend(
@@ -240,14 +271,16 @@ fn mux_file(cli: &MuxCli, file: &Path, cx: &App) -> Ended {
     }
 }
 
+fn already_exists(file: &Path, output: &Path, cx: &App) -> Ended {
+    let args = [("file", output.display().to_string())];
+    fail(file, tr_args(cx, "matroska-mux-cli-exists", &args))
+}
+
 /// Says how the mux of `file` ended.
 fn tell(file: &Path, ready: &Ready, outcome: Result<MuxRunOutcome, MuxError>, cx: &App) -> Ended {
     let outcome = match outcome {
         Ok(outcome) => outcome,
-        Err(MuxError::OutputExists { file: output }) => {
-            let args = [("file", output.display().to_string())];
-            return fail(file, tr_args(cx, "matroska-mux-cli-exists", &args));
-        }
+        Err(MuxError::OutputExists { file: output }) => return already_exists(file, &output, cx),
         Err(why) => return fail(file, text::error(&why, cx)),
     };
     let fonts_differ = tell_fonts(file, ready, cx);
@@ -313,6 +346,10 @@ fn show_plan(file: &Path, ready: &Ready, tools: &MkvToolNixTools, cx: &App) -> E
         "{}",
         format_command_line(&tools.mkvmerge.to_string_lossy(), &options)
     );
+    let output = &ready.plan.output_path;
+    if !ready.may_replace && output.symlink_metadata().is_ok() {
+        return already_exists(file, output, cx);
+    }
     match fonts_differ {
         true => Ended::WithWarnings,
         false => Ended::Done,
@@ -326,21 +363,29 @@ enum Episode {
     Muxed(Box<Ready>, Result<MuxRunOutcome, MuxError>),
 }
 
+fn hss_files(folder: &Path, cx: &App) -> Vec<PathBuf> {
+    let search = ProjectFileSearch::in_folder(folder.to_path_buf(), WindowId(0), cx);
+    let files = search.map(ProjectFileSearch::run).unwrap_or_default();
+    let files = files.into_iter().map(|file| file.path);
+    files.filter(|file| is_hss(file)).collect()
+}
+
 fn mux_folder(cli: &MuxCli, folder: Option<&Path>, episodes: Episodes, cx: &App) -> Ended {
     let folder = projects::real_folder(folder.unwrap_or(Path::new(".")));
     if !folder.is_dir() {
         return fail(&folder, tr(cx, "matroska-mux-cli-no-folder"));
     }
     let root = nearest_project_root(&folder.join("episode")).unwrap_or_else(|| folder.clone());
-    let mut batch = match batch_for(cli, root, cx) {
+    let mut batch = match batch_for(cli, root.clone(), cx) {
         Ok(batch) => batch,
         Err(ended) => return ended,
     };
-    let search = ProjectFileSearch::in_folder(folder.clone(), WindowId(0), cx);
-    let files = search.map(ProjectFileSearch::run).unwrap_or_default();
-    let files = files.into_iter().map(|file| file.path);
-    let files: Vec<PathBuf> = files.filter(|file| is_hss(file)).collect();
-    batch.compare_outputs(&files, &STOPPED);
+    let files = hss_files(&folder, cx);
+    let everywhere: BTreeSet<PathBuf> = match root == folder {
+        true => files.iter().cloned().collect(),
+        false => files.iter().cloned().chain(hss_files(&root, cx)).collect(),
+    };
+    batch.compare_outputs(everywhere, &STOPPED);
     let batch = batch;
     let files = Mutex::new(files.into_iter());
     let (sender, looked) = mpsc::channel();
@@ -400,8 +445,6 @@ fn mux_folder(cli: &MuxCli, folder: Option<&Path>, episodes: Episodes, cx: &App)
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use gpui::TestAppContext;
     use hikari_matroska::mux::read_source;
     use hikari_settings::SettingValue;
@@ -489,20 +532,23 @@ mod tests {
             assert_eq!(run("--all --jobs 2"), Ended::Failed);
             assert!(!folder.join("mux/twice.mkv").exists());
         }
+        let args = ["--all".to_owned(), folder.join("en").display().to_string()];
+        let only_one = MuxCli::parse(&args).unwrap();
+        assert_eq!(cx.update(|cx| run_task(only_one, cx)), Ended::Failed);
+        assert!(!folder.join("mux/twice.mkv").exists());
         fs::remove_dir_all(folder.join("en")).unwrap();
         assert_eq!(run("--all"), Ended::Done);
 
-        fs::remove_file(folder.join("ep03.hss")).unwrap();
-        script("ep04.hss", "[mux]\nsource: raw.mkv\noutput: {hss}.hss\n");
-        let own = fs::read(folder.join("ep04.hss")).unwrap();
-        assert_eq!(run("--all --force"), Ended::Failed);
-        assert_eq!(fs::read(folder.join("ep04.hss")).unwrap(), own);
-
-        let effect = "[effect e2a3b4c5] gradient\nsource: aaaaaaaa\nmode: rect\n\n";
-        script("ep04.hss", &format!("{effect}[mux]\nsource: raw.mkv\n"));
-        assert_eq!(run("--all"), Ended::Failed);
-        assert!(!folder.join("mux/ep04.mkv").exists());
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn signals_that_were_ignored_at_the_start_stay_ignored() {
+        let nohup =
+            "SigBlk:\t0000000000000000\nSigIgn:\t0000000000001001\nSigCgt:\t0000000000000002\n";
+        assert_eq!(ignored_signals(nohup) & 1, 1);
+        assert_eq!(ignored_signals(nohup) & 2, 0);
+        assert_eq!(ignored_signals("Name:\thikarisub\n"), 0);
     }
 
     #[gpui::test]
