@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use hikari_matroska::mux::chapters::{
     ChapterEdition, chapters_every_interval, chapters_from_marked_lines, parse_chapters_ogm,
@@ -8,22 +8,20 @@ use hikari_matroska::mux::chapters::{
 };
 use hikari_matroska::mux::cli::{MuxCli, MuxCliTask};
 use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
+use hikari_matroska::mux::in_place::{InPlaceEdit, TrackChange, VideoChange};
 use hikari_matroska::mux::presets::preset_from_plan;
 use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::recipes::{
     AddedSubtitle, MuxInputs, MuxPreset, build_mkvmerge_options, build_plan_from_preset,
 };
-use hikari_matroska::mux::runner::{
-    AttachmentEdit, GuiMessage, InPlaceTrackEdit, build_attachment_propedit_args,
-    build_header_propedit_args, edit_attachments_in_place, parse_gui_line, run_mkvmerge,
-};
+use hikari_matroska::mux::runner::{GuiMessage, parse_gui_line, run_mkvmerge};
 use hikari_matroska::mux::{
     ChapterSourceChoice, ENABLED_FLAG_MIN_VERSION, LEGACY_FONT_TYPES_MIN_VERSION,
     MIN_MKVTOOLNIX_VERSION, MayReplace, MkvToolNixTools, MkvToolNixVersion, MuxAttachmentPlan,
-    MuxError, MuxMismatch, MuxPlan, MuxTrackPlan, OutputTokens, TrackFlags, TrackMismatch,
-    TrackType, VideoHashCache, compute_mux_input_hash, deterministic_seed, expand_output_pattern,
-    find_mkvtoolnix, font_mime_type, mkvmerge_version, parse_mkvmerge_version, read_source,
-    verify_muxed_output,
+    MuxError, MuxMismatch, MuxPlan, MuxSource, MuxTrackPlan, OutputTokens, TrackFlag,
+    TrackMismatch, TrackType, VideoHashCache, compute_mux_input_hash, deterministic_seed,
+    expand_output_pattern, find_mkvtoolnix, font_mime_type, mkvmerge_version,
+    parse_mkvmerge_version, read_source, verify_muxed_output,
 };
 use hikari_matroska::timecodes::Timecodes;
 
@@ -324,7 +322,7 @@ keep = false
 }
 
 #[test]
-fn verifier_propedit_queue_and_cli_work() {
+fn verifier_queue_and_cli_work() {
     assert_eq!(
         parse_gui_line("#GUI#progress 42%"),
         GuiMessage::Progress(42)
@@ -341,36 +339,26 @@ fn verifier_propedit_queue_and_cli_work() {
     fs::write(&sub_ass, b"[Script Info]\n").unwrap();
 
     #[cfg(unix)]
-    let (fake_merge, fake_propedit) = {
+    let fake_merge = {
         use std::os::unix::fs::PermissionsExt;
         let merge = tmp.path.join("mkvmerge");
         let script = "#!/bin/sh\necho \"mkvmerge v104.0 ('Fake') 64-bit\"\n";
         fs::write(&merge, script).unwrap();
-        let mut p = fs::metadata(&merge).unwrap().permissions();
-        p.set_mode(0o755);
-        fs::set_permissions(&merge, p).unwrap();
-
-        let prop = tmp.path.join("mkvpropedit");
-        fs::write(&prop, "#!/bin/sh\nexit 0\n").unwrap();
-        let mut p2 = fs::metadata(&prop).unwrap().permissions();
-        p2.set_mode(0o755);
-        fs::set_permissions(&prop, p2).unwrap();
-        (merge, prop)
+        fs::set_permissions(&merge, fs::Permissions::from_mode(0o755)).unwrap();
+        merge
     };
     #[cfg(windows)]
-    let (fake_merge, fake_propedit) = {
+    let fake_merge = {
         let merge = tmp.path.join("mkvmerge.cmd");
         let script = "@echo off\r\necho mkvmerge v104.0 ('Fake') 64-bit\r\n";
         fs::write(&merge, script).unwrap();
-        let prop = tmp.path.join("mkvpropedit.cmd");
-        fs::write(&prop, "@echo off\r\nexit /b 0\r\n").unwrap();
-        (merge, prop)
+        merge
     };
 
     let tools = MkvToolNixTools {
         mkvmerge: fake_merge,
         mkvextract: tmp.path.join("mkvextract"),
-        mkvpropedit: Some(fake_propedit),
+        mkvpropedit: None,
         version: NEWEST,
         bundled: false,
     };
@@ -389,40 +377,6 @@ fn verifier_propedit_queue_and_cli_work() {
         None,
         tmp.path.join("out.mkv"),
     );
-
-    let att_args = build_attachment_propedit_args(
-        &src_mkv,
-        &[
-            AttachmentEdit::Delete { uid: 9991 },
-            AttachmentEdit::Add {
-                file_path: tmp.path.join("NewFont.ttf"),
-                name: "NewFont.ttf".to_owned(),
-                mime_type: "font/ttf".to_owned(),
-                description: None,
-            },
-        ],
-    );
-    assert!(att_args.contains(&"--delete-attachment".to_owned()));
-    assert!(att_args.contains(&"=9991".to_owned()));
-    assert!(att_args.contains(&"--add-attachment".to_owned()));
-    edit_attachments_in_place(&tools, &src_mkv, &[AttachmentEdit::Delete { uid: 9991 }]).unwrap();
-
-    let hdr_args = build_header_propedit_args(
-        &src_mkv,
-        Some("New Title"),
-        &[InPlaceTrackEdit {
-            track_number_1based: 2,
-            name: Some("English".to_owned()),
-            language_bcp47: Some("en".to_owned()),
-            flags: TrackFlags {
-                default: Some(true),
-                ..TrackFlags::default()
-            },
-        }],
-        None,
-        &[],
-    );
-    assert!(hdr_args.contains(&"flag-default=1".to_owned()));
 
     let mut bad_actual = src.clone();
     bad_actual.tracks[2].from_earlier_hikarisub_mux = false;
@@ -712,6 +666,98 @@ fn an_output_that_is_an_input_in_another_case_is_refused() {
     .unwrap_err();
     assert_eq!(refused, MuxError::OutputReplacesInput);
     assert_eq!(fs::read(&source).unwrap(), b"SOURCE");
+}
+
+#[test]
+fn mkvpropedit_changes_a_video_as_asked_and_nothing_else_in_it() {
+    let Ok(tools) = find_mkvtoolnix(None, None) else {
+        return;
+    };
+    let tmp = TempDir::new("in-place");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    let video = tmp.path.join("ep04.mkv");
+    fs::copy(fixtures.join("playback/h264-open-gop.mkv"), &video).unwrap();
+    #[cfg(unix)]
+    let video = {
+        let link = tmp.path.join("link.mkv");
+        std::os::unix::fs::symlink(&video, &link).unwrap();
+        link
+    };
+    let files = || fs::read_dir(&tmp.path).unwrap().count();
+    let chapters = tmp.path.join("chapters.xml");
+    let xml = "<?xml version=\"1.0\"?>\n<Chapters><EditionEntry><ChapterAtom><ChapterTimeStart>00:00:00.500000000\
+        </ChapterTimeStart><ChapterDisplay><ChapterString>Intro</ChapterString></ChapterDisplay>\
+        </ChapterAtom></EditionEntry></Chapters>";
+    fs::write(&chapters, xml).unwrap();
+    let files_before = files();
+    let never = AtomicBool::new(false);
+    let edit = |source: &MuxSource, changes: &[VideoChange]| {
+        let edit = InPlaceEdit {
+            tools: &tools,
+            video: &video,
+            source,
+            changes,
+        };
+        edit.run(|_| {}, &never)
+    };
+    let track = |what| VideoChange::Track {
+        id: 0,
+        number: 1,
+        what,
+    };
+    let font = |name: &str| {
+        VideoChange::AddAttachment(MuxAttachmentPlan {
+            path: fixtures.join("attachments/HikariAttachedTest.ttf"),
+            name: name.into(),
+            mime_type: "font/ttf".into(),
+            description: Some("@home".into()),
+            keep: true,
+            is_font: true,
+        })
+    };
+
+    let first = read_source(&tools, &video, None).unwrap();
+    let in_headers = [
+        VideoChange::Title("Episode 4".into()),
+        track(TrackChange::Name("Main = 1080p".into())),
+        track(TrackChange::Language("pt-BR".into())),
+        track(TrackChange::Flag(TrackFlag::Default, false)),
+    ];
+    let edited = edit(&first, &in_headers).unwrap();
+    assert_eq!(edited.state(), MuxJobState::Done, "{edited:?}");
+    let stale = edit(&first, &in_headers);
+    assert!(matches!(stale, Err(MuxError::VideoChanged { .. })));
+
+    let second = read_source(&tools, &video, None).unwrap();
+    let added = [
+        VideoChange::ReplaceChapters(chapters.clone()),
+        font("@one.ttf"),
+        font("two.ttf"),
+    ];
+    let edited = edit(&second, &added).unwrap();
+    assert_eq!(edited.state(), MuxJobState::Done, "{edited:?}");
+    let third = read_source(&tools, &video, None).unwrap();
+    assert_eq!(third.title.as_deref(), Some("Episode 4"));
+    assert_eq!(third.tracks[0].effective_language(), "pt-BR");
+    assert_eq!(third.tracks[0].flags.default, Some(false));
+    assert_eq!(third.chapter_count, 1);
+
+    let removed = [
+        VideoChange::Title(String::new()),
+        VideoChange::RemoveChapters,
+        VideoChange::RemoveAttachment {
+            id: third.attachments[0].id,
+            name: "@one.ttf".into(),
+        },
+    ];
+    let edited = edit(&third, &removed).unwrap();
+    assert_eq!(edited.state(), MuxJobState::Done, "{edited:?}");
+    let fourth = read_source(&tools, &video, None).unwrap();
+    assert_eq!((fourth.title.as_deref(), fourth.chapter_count), (None, 0));
+    assert_eq!(fourth.tracks[0].name.as_deref(), Some("Main = 1080p"));
+    let left: Vec<_> = fourth.attachments.iter().map(|a| &a.file_name).collect();
+    assert_eq!(left, ["two.ttf"]);
+    assert_eq!(files(), files_before);
 }
 
 #[test]

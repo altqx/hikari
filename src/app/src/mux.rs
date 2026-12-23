@@ -37,6 +37,7 @@ mod cli;
 mod fonts;
 mod hashes;
 mod hss;
+mod in_place_view;
 mod picks;
 mod presets;
 mod queue;
@@ -47,6 +48,8 @@ mod template;
 mod text;
 mod tools_row;
 mod window;
+
+pub(crate) use in_place_view::after_edits;
 
 use hss::FromHss;
 use picks::FilePicks;

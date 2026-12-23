@@ -86,6 +86,15 @@ pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {
                 &[("files", files), ("reason", reason.clone())],
             )
         }
+        MuxError::VideoChanged { file } => {
+            with("matroska-mux-error-video-changed", &[("file", name(file))])
+        }
+        MuxError::VideoInQueue { file } => {
+            with("matroska-mux-error-video-in-queue", &[("file", name(file))])
+        }
+        MuxError::VideoInUse { file } => {
+            with("matroska-mux-error-video-in-use", &[("file", name(file))])
+        }
         MuxError::StretchWithAppended => tr(cx, "matroska-mux-error-stretch-appended"),
         MuxError::OutputBusy { file } => {
             with("matroska-mux-error-output-busy", &[("file", name(file))])
@@ -221,7 +230,15 @@ pub(super) fn track_type(kind: TrackType) -> &'static str {
     }
 }
 
-fn flag(flag: TrackFlag) -> &'static str {
+pub(super) fn on_or_off(on: bool) -> &'static str {
+    if on {
+        "matroska-mux-flag-on"
+    } else {
+        "matroska-mux-flag-off"
+    }
+}
+
+pub(super) fn flag_name(flag: TrackFlag) -> &'static str {
     match flag {
         TrackFlag::Default => "matroska-mux-flag-default",
         TrackFlag::Enabled => "matroska-mux-flag-enabled",
@@ -480,14 +497,7 @@ pub(super) fn mismatch(mismatch: &MuxMismatch, cx: &App) -> SharedString {
 }
 
 fn track(number: usize, what: &TrackMismatch, cx: &App) -> SharedString {
-    let on_off = |on: bool| {
-        let id = if on {
-            "matroska-mux-flag-on"
-        } else {
-            "matroska-mux-flag-off"
-        };
-        tr(cx, id).to_string()
-    };
+    let on_off = |on: bool| tr(cx, on_or_off(on)).to_string();
     let (what, expected, found) = match what {
         TrackMismatch::Type { expected, found } => (
             "matroska-mux-field-type",
@@ -509,7 +519,7 @@ fn track(number: usize, what: &TrackMismatch, cx: &App) -> SharedString {
             flag: which,
             expected,
             found,
-        } => (flag(*which), on_off(*expected), on_off(*found)),
+        } => (flag_name(*which), on_off(*expected), on_off(*found)),
     };
     tr_args(
         cx,

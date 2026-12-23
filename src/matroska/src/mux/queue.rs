@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::mux::error::{not_writable, unreadable};
 use crate::mux::presets::stays_inside;
-use crate::mux::{MayReplace, MuxError, MuxPlan, OutputPlaces};
+use crate::mux::{MayReplace, MuxError, MuxPlan, OutputPlaces, output_place};
 
 const MOST_QUEUE_BYTES: u64 = 16 << 20;
 /// The log of a job has every note.
@@ -192,6 +192,19 @@ impl MuxQueue {
         for job in jobs.filter(|job| job.replaces_outputs_of.contains(&id)) {
             job.replaces.agree(files.iter().cloned());
         }
+    }
+
+    /// Whether a job that hasn't ended reads or writes `file`.
+    pub fn uses(&self, file: &Path) -> bool {
+        let place = output_place(file);
+        let mut jobs = self.jobs.iter().filter(|job| job.state.is_active());
+        jobs.any(|job| {
+            job.places.include(&place)
+                || job
+                    .plan
+                    .named_files()
+                    .any(|file| output_place(file) == place)
+        })
     }
 
     /// The next job to start while `at_once` may run, passing over one whose output is being written.
@@ -409,6 +422,7 @@ mod tests {
         let agreed = with_episode.job(2).unwrap().replaces.files.iter();
         let agreed: Vec<_> = agreed.map(|agreed| agreed.file.as_path()).collect();
         assert_eq!(agreed, [Path::new("ep-002.mkv")]);
+        assert!(with_parts.uses(Path::new("ep-002.mkv")) && !with_parts.uses(Path::new("a.mkv")));
         assert_eq!(start(&mut queue, 1), Some(1));
         assert_eq!(start(&mut queue, 1), None);
         assert_eq!(start(&mut queue, 3), Some(3));

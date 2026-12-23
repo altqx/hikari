@@ -149,7 +149,6 @@ impl FontInputs {
         Ok(())
     }
 
-    /// The subtitles that go on in the ones of the video.
     fn read_appended(
         &mut self,
         tools: &MkvToolNixTools,

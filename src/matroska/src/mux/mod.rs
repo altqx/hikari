@@ -5,6 +5,7 @@ mod error;
 pub mod export;
 mod find;
 pub mod identify;
+pub mod in_place;
 mod input_hash;
 pub mod mtxcfg;
 mod output;
