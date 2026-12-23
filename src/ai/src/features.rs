@@ -3,6 +3,7 @@ use crate::cli::{
     AgentCatalog, AgentCli, AgentInstall, AgentUpdateOutcome, UPDATE_TIMEOUT_MS,
     canonical_agent_path, start_agent_update,
 };
+use crate::command_line::{joined_command, split_command};
 use crate::http_relay::{HttpRelay, with_registry_targets, with_search_targets};
 use crate::mcp_clients::{
     McpClients, McpSecrets, McpServerEntry, McpServerStatus, McpTransport, PluginStartFn,
@@ -641,6 +642,7 @@ struct FeaturesInner {
     on_rolled_back: Vec<RolledBackCb>,
     on_agents_changed: Vec<Arc<dyn Fn() + Send + Sync>>,
     on_agent_ending: Vec<AgentEndingCb>,
+    on_mcp_servers_changed: Vec<Arc<dyn Fn() + Send + Sync>>,
 }
 
 struct FeaturesState {
@@ -715,6 +717,7 @@ impl AiFeatures {
                     on_rolled_back: Vec::new(),
                     on_agents_changed: Vec::new(),
                     on_agent_ending: Vec::new(),
+                    on_mcp_servers_changed: Vec::new(),
                 }),
             }),
         };
@@ -801,6 +804,16 @@ impl AiFeatures {
         }
     }
 
+    /// Calls `cb` after a change to the plugins' MCP servers or to the status of any server.
+    pub fn on_mcp_servers_changed(&self, cb: Arc<dyn Fn() + Send + Sync>) {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .on_mcp_servers_changed
+            .push(cb);
+    }
+
     /// Re-evaluates all `ai.*` settings (call after mutating [`Settings`]).
     pub fn sync_setting(&self, id: &str) {
         match id {
@@ -826,10 +839,7 @@ impl AiFeatures {
                 self.search_catalog();
             }
             setting_ids::AI_MCP_SERVERS | setting_ids::AI_MCP_PLUGIN_SERVERS => {
-                let servers = self.mcp_servers();
-                if let Some(ref live) = self.state.inner.lock().expect("features").live {
-                    live.mcp.set_servers(servers);
-                }
+                self.apply_mcp_servers();
             }
             setting_ids::AI_AUTO_UPDATE => {
                 if self.auto_update() {
@@ -913,7 +923,13 @@ impl AiFeatures {
             if let Some(ps) = plugin_start {
                 mcp.set_plugin_start(ps);
             }
-            mcp.set_servers(self.mcp_servers());
+            let status_state = Arc::downgrade(&self.state);
+            mcp.on_status_changed(Arc::new(move || {
+                if let Some(state) = status_state.upgrade() {
+                    AiFeatures { state }.emit_mcp_servers_changed();
+                }
+            }));
+            mcp.set_servers_in_background(self.mcp_servers());
 
             let req_search = Arc::clone(&requests);
             let npm_registry =
@@ -1147,10 +1163,14 @@ impl AiFeatures {
             }
         };
         if changed {
-            let merged = self.mcp_servers();
-            if let Some(ref live) = self.state.inner.lock().expect("features").live {
-                live.mcp.set_servers(merged);
-            }
+            self.apply_mcp_servers();
+            self.emit_mcp_servers_changed();
+        }
+    }
+
+    fn apply_mcp_servers(&self) {
+        if let Some(clients) = self.mcp_clients() {
+            clients.set_servers_in_background(self.mcp_servers());
         }
     }
 
@@ -1504,7 +1524,11 @@ impl AiFeatures {
                 }
             };
             if matched {
-                AiFeatures { state }.emit_components_changed();
+                let features = AiFeatures { state };
+                if let Some(clients) = features.mcp_clients() {
+                    clients.host_ready();
+                }
+                features.emit_components_changed();
             }
         }));
 
@@ -2258,6 +2282,19 @@ impl AiFeatures {
         }
     }
 
+    fn emit_mcp_servers_changed(&self) {
+        let cbs = self
+            .state
+            .inner
+            .lock()
+            .expect("features")
+            .on_mcp_servers_changed
+            .clone();
+        for cb in cbs {
+            cb();
+        }
+    }
+
     fn emit_agents_changed(&self) {
         let cbs = self
             .state
@@ -2543,6 +2580,7 @@ impl Drop for AiMcp {
 pub struct AiMcpServers {
     settings: Arc<Mutex<AiSettingsStore>>,
     ai: AiFeatures,
+    changing: Mutex<()>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -2568,7 +2606,16 @@ pub struct McpServerRow {
     pub url: String,
     pub trusted: bool,
     pub approved: BTreeSet<String>,
+    pub tools: Vec<McpToolRow>,
     pub status: Option<McpServerStatus>,
+}
+
+/// A tool a server listed, and whether calling it asks first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpToolRow {
+    pub name: String,
+    pub read_only: bool,
+    pub always_asks: bool,
 }
 
 fn parse_env_lines(text: &str) -> Result<BTreeMap<String, String>, ()> {
@@ -2593,64 +2640,70 @@ fn parse_env_lines(text: &str) -> Result<BTreeMap<String, String>, ()> {
     Ok(env)
 }
 
+fn listed_tools<K: KeyStore + Send + 'static>(
+    clients: &McpClients<K>,
+    server: &str,
+) -> Vec<McpToolRow> {
+    let tools = clients.tools(server).into_iter();
+    tools
+        .map(|name| {
+            let hints = clients.hints(server, &name).unwrap_or_default();
+            McpToolRow {
+                name,
+                read_only: hints.read_only,
+                always_asks: !hints.read_only && hints.destructive,
+            }
+        })
+        .collect()
+}
+
 impl AiMcpServers {
     pub fn new(settings: Arc<Mutex<AiSettingsStore>>, ai: AiFeatures) -> Self {
-        Self { settings, ai }
+        Self {
+            settings,
+            ai,
+            changing: Mutex::new(()),
+        }
     }
 
     pub fn servers(&self) -> Vec<McpServerRow> {
-        let mut out = Vec::new();
         let clients = self.ai.mcp_clients();
-        for s in self.entries() {
-            let status = clients.as_ref().and_then(|c| c.status(&s.id));
-            let cmd = if s.arguments.is_empty() {
-                s.command.clone()
-            } else {
-                format!("{} {}", s.command, s.arguments.join(" "))
-            };
-            out.push(McpServerRow {
-                id: s.id.clone(),
-                plugin: String::new(),
-                on: true,
-                name: s.name,
-                transport: match s.transport {
-                    McpTransport::Http => "http",
-                    McpTransport::Stdio => "stdio",
-                }
-                .to_owned(),
-                command: cmd,
-                url: s.url,
-                trusted: s.trusted,
-                approved: s.approved,
-                status,
-            });
-        }
         let chosen = self.choices();
-        for p in self.ai.plugin_mcp_servers() {
-            let choice = chosen.iter().find(|c| c.id == p.id);
-            let status = clients.as_ref().and_then(|c| c.status(&p.id));
-            out.push(McpServerRow {
-                id: p.id,
-                plugin: p.plugin,
-                on: choice.is_some(),
-                name: p.name,
-                transport: match p.transport {
-                    McpTransport::Http => "http",
-                    McpTransport::Stdio => "stdio",
+        let own = self.entries().into_iter().map(|server| (server, true));
+        let from_plugins = self.ai.plugin_mcp_servers().into_iter().map(|mut server| {
+            let choice = chosen.iter().find(|c| c.id == server.id);
+            server.trusted = choice.is_some_and(|c| c.trusted);
+            server.approved = choice.map(|c| c.approved.clone()).unwrap_or_default();
+            (server, choice.is_some())
+        });
+        own.chain(from_plugins)
+            .map(|(server, on)| {
+                let clients = clients.as_deref();
+                let command = if server.plugin.is_empty() && server.transport == McpTransport::Stdio
+                {
+                    joined_command(&server.command, &server.arguments)
+                } else {
+                    String::new()
+                };
+                McpServerRow {
+                    tools: clients.map_or_else(Vec::new, |c| listed_tools(c, &server.id)),
+                    status: clients.and_then(|c| c.status(&server.id)),
+                    id: server.id,
+                    plugin: server.plugin,
+                    on,
+                    name: server.name,
+                    transport: server.transport.id().to_owned(),
+                    command,
+                    url: server.url,
+                    trusted: server.trusted,
+                    approved: server.approved,
                 }
-                .to_owned(),
-                command: String::new(),
-                url: p.url,
-                trusted: choice.is_some_and(|c| c.trusted),
-                approved: choice.map(|c| c.approved.clone()).unwrap_or_default(),
-                status,
-            });
-        }
-        out
+            })
+            .collect()
     }
 
     /// Saves a server form; returns `Ok(server_id)` or `Err(field_name)` (`"name"`, `"command"`,
-    /// `"url"`, `"environment"`, or `"keychain"`).
+    /// `"url"`, `"environment"`, or `"keychain"`). Waits for the keychain when there are secrets.
     pub fn save(&self, form: McpServerForm) -> Result<String, &'static str> {
         let name = form.name.trim();
         if name.is_empty() {
@@ -2665,7 +2718,7 @@ impl AiMcpServers {
         let mut arguments = Vec::new();
         let mut url_out = String::new();
         if transport == "stdio" {
-            let parts: Vec<String> = form.command.split_whitespace().map(str::to_owned).collect();
+            let parts = split_command(&form.command);
             if parts.is_empty() {
                 return Err("command");
             }
@@ -2686,14 +2739,13 @@ impl AiMcpServers {
         let env_map = parse_env_lines(&form.environment).map_err(|_| "environment")?;
         let bearer = form.bearer.trim();
 
-        let mut servers = self.entries();
-        let existing_idx = (!form.id.is_empty())
-            .then(|| servers.iter().position(|s| s.id == form.id))
-            .flatten();
-        let mut entry = if let Some(idx) = existing_idx {
-            let mut e = servers[idx].clone();
-            e.revision += 1;
-            e
+        let servers = self.entries();
+        let existing = servers.iter().find(|s| s.id == form.id);
+        let mut entry = if let Some(existing) = existing {
+            McpServerEntry {
+                revision: existing.revision + 1,
+                ..existing.clone()
+            }
         } else {
             McpServerEntry {
                 id: new_mcp_server_id(name, &servers),
@@ -2734,19 +2786,16 @@ impl AiMcpServers {
         }
 
         let id = entry.id.clone();
-        if let Some(idx) = existing_idx {
-            servers[idx] = entry;
-        } else {
-            servers.push(entry);
-        }
-        self.store(&servers);
+        self.change_servers(|servers| match servers.iter_mut().find(|s| s.id == id) {
+            Some(saved) => *saved = entry,
+            None => servers.push(entry),
+        });
         Ok(id)
     }
 
+    /// Removes a server and its secrets. Waits for the keychain.
     pub fn remove(&self, id: &str) {
-        let mut servers = self.entries();
-        servers.retain(|s| s.id != id);
-        self.store(&servers);
+        self.change_servers(|servers| servers.retain(|s| s.id != id));
         if let Some(keys) = self.ai.keys() {
             let _ = keys.lock().expect("keys").remove(&mcp_secret_entry(id));
         }
@@ -2754,57 +2803,67 @@ impl AiMcpServers {
 
     pub fn set_on(&self, id: &str, on: bool) {
         let available = self.ai.plugin_mcp_servers();
-        let found = available.iter().find(|s| s.id == id);
-        let mut chosen = self.choices();
-        let before = chosen.len();
-        chosen.retain(|c| c.id != id);
-        let removed = chosen.len() != before;
-        if on && let Some(srv) = found {
-            chosen.push(McpServerEntry {
-                id: srv.id.clone(),
-                plugin: srv.plugin.clone(),
-                ..McpServerEntry::default()
-            });
-        } else if !removed {
-            return;
-        }
-        self.store_choices(&chosen);
+        let server = available.into_iter().find(|s| s.id == id);
+        self.change_choices(|chosen| {
+            chosen.retain(|c| c.id != id);
+            if let Some(server) = server.filter(|_| on) {
+                chosen.push(McpServerEntry {
+                    id: server.id,
+                    plugin: server.plugin,
+                    ..McpServerEntry::default()
+                });
+            }
+        });
     }
 
     pub fn set_trusted(&self, id: &str, trusted: bool) {
-        if self.change_choice(id, |c| c.trusted = trusted) {
-            return;
-        }
-        let mut servers = self.entries();
-        for s in &mut servers {
-            if s.id == id {
-                s.trusted = trusted;
-            }
-        }
-        self.store(&servers);
+        self.change_server(id, |server| server.trusted = trusted);
     }
 
     pub fn set_approved(&self, id: &str, tool: &str, approved: bool) {
-        if self.change_choice(id, |c| {
+        self.change_server(id, |server| {
             if approved {
-                c.approved.insert(tool.to_owned());
+                server.approved.insert(tool.to_owned());
             } else {
-                c.approved.remove(tool);
+                server.approved.remove(tool);
             }
-        }) {
-            return;
+        });
+    }
+
+    fn change_server(&self, id: &str, change: impl FnOnce(&mut McpServerEntry)) {
+        let in_plugin = self.ai.plugin_mcp_servers().iter().any(|p| p.id == id);
+        let change = |servers: &mut Vec<McpServerEntry>| {
+            if let Some(server) = servers.iter_mut().find(|s| s.id == id) {
+                change(server);
+            }
+        };
+        if in_plugin {
+            self.change_choices(change);
+        } else {
+            self.change_servers(change);
         }
+    }
+
+    fn change_servers(&self, change: impl FnOnce(&mut Vec<McpServerEntry>)) {
+        let changing = self.changing.lock().expect("mcp servers");
         let mut servers = self.entries();
-        for s in &mut servers {
-            if s.id == id {
-                if approved {
-                    s.approved.insert(tool.to_owned());
-                } else {
-                    s.approved.remove(tool);
-                }
-            }
+        let before = servers.clone();
+        change(&mut servers);
+        if servers != before {
+            self.store(&servers);
         }
-        self.store(&servers);
+        drop(changing);
+    }
+
+    fn change_choices(&self, change: impl FnOnce(&mut Vec<McpServerEntry>)) {
+        let changing = self.changing.lock().expect("mcp servers");
+        let mut chosen = self.choices();
+        let before = chosen.clone();
+        change(&mut chosen);
+        if chosen != before {
+            self.store_choices(&chosen);
+        }
+        drop(changing);
     }
 
     fn entries(&self) -> Vec<McpServerEntry> {
@@ -2842,16 +2901,6 @@ impl AiMcpServers {
             .expect("settings")
             .set(setting_ids::AI_MCP_PLUGIN_SERVERS, rows);
         self.ai.sync_setting(setting_ids::AI_MCP_PLUGIN_SERVERS);
-    }
-
-    fn change_choice(&self, id: &str, mut f: impl FnMut(&mut McpServerEntry)) -> bool {
-        let mut chosen = self.choices();
-        if let Some(c) = chosen.iter_mut().find(|c| c.id == id) {
-            f(c);
-            self.store_choices(&chosen);
-            return true;
-        }
-        self.ai.plugin_mcp_servers().iter().any(|p| p.id == id)
     }
 }
 

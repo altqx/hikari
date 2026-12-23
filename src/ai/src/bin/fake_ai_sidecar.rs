@@ -863,6 +863,26 @@ fn main() {
                 providers_set = params;
                 respond(&mut out, req_id, Value::Null);
             }
+            "_hikari/mcpServers.set" => {
+                respond(&mut out, req_id, json!({}));
+                for server in params["servers"].as_array().into_iter().flatten() {
+                    let mine = next_id;
+                    next_id += 1;
+                    send(
+                        &mut out,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "id": mine,
+                            "method": "_hikari/mcpServers.status",
+                            "params": {
+                                "server": server["id"],
+                                "state": "ready",
+                                "tools": server["revision"],
+                            },
+                        }),
+                    );
+                }
+            }
             "providers_seen" => {
                 respond(&mut out, req_id, providers_set.clone());
             }

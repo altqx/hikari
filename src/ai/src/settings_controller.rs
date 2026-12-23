@@ -339,6 +339,12 @@ impl AiSettingsController {
             })
         };
         let alive_components = alive.clone();
+        let alive_mcp = alive.clone();
+        features.on_mcp_servers_changed(Arc::new(move || {
+            if let Some(ctrl) = alive_mcp() {
+                ctrl.emit();
+            }
+        }));
         features.on_components_changed(Arc::new(move || {
             if let Some(ctrl) = alive_components() {
                 ctrl.emit();

@@ -7,7 +7,7 @@ use gpui::{
 };
 use hikari_ai::settings_controller::DownloadState;
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{ControlColours, ICON, ProgressBar, icon_element, rgba};
+use hikari_shell::controls::{Button, ControlColours, ICON, ProgressBar, icon_element, rgba};
 use hikari_shell::{I18nHandle, LayoutDirection, LocaleDirectionExt as _, active_theme};
 
 use crate::{tr_cx, tr_fmt_cx};
@@ -192,6 +192,7 @@ pub(super) fn download_notice(
     download: &DownloadState,
     title: SharedString,
     text: SharedString,
+    buttons: Vec<Button>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -223,6 +224,9 @@ pub(super) fn download_notice(
                     &args,
                 ))),
         );
+    }
+    if !buttons.is_empty() {
+        column = column.child(row(cx).children(buttons));
     }
     let icon = icon_element("notice-info", ICON, c.text, false, window, cx);
     div()

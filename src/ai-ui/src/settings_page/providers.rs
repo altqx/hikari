@@ -87,6 +87,10 @@ impl AiSettingsPageView {
         if let Some(form) = &self.provider_form {
             form.view.update(cx, |_, cx| cx.notify());
         }
+        if !self.ai_on() {
+            self.mcp_server_form = None;
+        }
+        self.sync_own_mcp(cx);
         self.sync_search_service(cx);
         self.refresh_role_picker(cx);
         cx.notify();

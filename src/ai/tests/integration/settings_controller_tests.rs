@@ -956,6 +956,37 @@ fn mcp_server_saved_without_secrets_which_go_to_keychain() {
 }
 
 #[test]
+fn a_running_component_learns_of_every_change_to_an_mcp_server() {
+    let e = Env::new("mcp-announce", true);
+    let servers = AiMcpServers::new(Arc::clone(&e.settings), e.ai.clone());
+    let form = |id: &str| McpServerForm {
+        id: id.to_owned(),
+        name: "Docs".to_owned(),
+        transport: "http".to_owned(),
+        url: "https://example.com/mcp".to_owned(),
+        bearer: "made-up-token".to_owned(),
+        ..McpServerForm::default()
+    };
+    let (changed, news) = std::sync::mpsc::channel();
+    e.ai.on_mcp_servers_changed(Arc::new(move || {
+        let _ = changed.send(());
+    }));
+    let revision_seen = || {
+        news.recv_timeout(Duration::from_secs(10)).unwrap();
+        let status = servers.servers()[0].status.clone().unwrap();
+        assert_eq!(status.state, "ready");
+        status.tools
+    };
+
+    let id = servers.save(form("")).unwrap();
+    let host = e.ai.ensure_sidecar().unwrap();
+    host.request("providers_seen", Value::Null, Box::new(|_| {}));
+    assert_eq!(revision_seen(), 1);
+    servers.save(form(&id)).unwrap();
+    assert_eq!(revision_seen(), 2);
+}
+
+#[test]
 fn a_search_key_is_saved_once_its_service_accepts_it_or_when_added_anyway() {
     let e = Env::new("search-keys", true);
     e.ctrl.save_draft(&gemini_form("sk-gem")).unwrap();

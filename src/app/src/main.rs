@@ -7,6 +7,7 @@ compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 mod agent_host;
 mod ai_agents;
 mod ai_channel;
+mod ai_mcp_project;
 mod ai_ports;
 mod ai_review;
 #[cfg(all(test, target_os = "linux"))]
@@ -500,7 +501,7 @@ fn install_ai_runtime(
         Arc::clone(&settings),
         features.clone(),
         mcp_endpoint,
-        None,
+        Some(ai_mcp_project::active_project_folder(cx)),
         false,
     ));
     let mcp_servers = Arc::new(AiMcpServers::new(Arc::clone(&settings), features.clone()));

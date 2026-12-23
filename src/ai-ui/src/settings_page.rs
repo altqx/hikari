@@ -15,7 +15,7 @@ use gpui::{
     WeakEntity, Window, div, px,
 };
 use hikari_ai::features::{
-    AcpAgent, AiFeatures, AiMcp, AiMcpServers, AiSettingsStore, McpServerForm, McpServerRow,
+    AcpAgent, AiFeatures, AiMcp, AiMcpServers, AiSettingsStore, McpServerRow,
 };
 use hikari_ai::settings_controller::{
     AgentRow, AiSettingsController, ComponentsState, ProviderRow,
@@ -36,6 +36,9 @@ use crate::{tr_bundled, tr_cx};
 
 mod agent;
 mod inline_actions;
+mod mcp;
+mod mcp_server_form;
+mod mcp_servers;
 mod models;
 mod parts;
 mod provider_form;
@@ -46,6 +49,8 @@ mod web_search;
 
 use agent::CostCaps;
 use inline_actions::{ActionEditor, InlineFields};
+use mcp::OwnMcp;
+use mcp_servers::OpenMcpServerForm;
 use models::{RoleButton, RolePicker};
 pub(crate) use parts::failure_text;
 use parts::{bullet_box, check_note, direction, section, tracked};
@@ -163,7 +168,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                 },
                 SettingsSectionMeta {
                     id: Cow::Borrowed("ai-mcp"),
-                    title_ftl: Cow::Borrowed("options-mcp-servers"),
+                    title_ftl: Cow::Borrowed("options-mcp"),
                     literal_title: None,
                     keywords_ftl: None,
                     project: false,
@@ -297,8 +302,8 @@ pub struct AiSettingsPageView {
     mcp_servers: Arc<AiMcpServers>,
     mcp: Option<Arc<AiMcp>>,
     low_rights: bool,
-    mcp_form_open: bool,
-    mcp_form_error: String,
+    own_mcp: OwnMcp,
+    mcp_server_form: Option<OpenMcpServerForm>,
     provider_form: Option<OpenProviderForm>,
     add_button: Rc<Cell<Bounds<Pixels>>>,
     page_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -365,8 +370,11 @@ impl AiSettingsPageView {
             .try_global::<I18nHandle>()
             .map(|handle| handle.0.clone())
             .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
-        cx.on_release(|this: &mut Self, _| this.drop_provider_form())
-            .detach();
+        cx.on_release(|this: &mut Self, _| {
+            this.drop_provider_form();
+            this.end_mcp_offer();
+        })
+        .detach();
         let mut page = Self {
             state,
             _changes: Self::watch(&controller, cx),
@@ -390,8 +398,8 @@ impl AiSettingsPageView {
             mcp_servers,
             mcp,
             low_rights: cfg!(windows),
-            mcp_form_open: false,
-            mcp_form_error: String::new(),
+            own_mcp: OwnMcp::default(),
+            mcp_server_form: None,
             _subscription: sub,
             _i18n_sub,
             _settings_sub,
@@ -547,51 +555,6 @@ impl AiSettingsPageView {
         self.mcp_servers.servers()
     }
 
-    pub fn open_mcp_server_form(&mut self, cx: &mut Context<Self>) {
-        self.mcp_form_open = true;
-        self.mcp_form_error.clear();
-        cx.notify();
-    }
-
-    pub fn mcp_form_open(&self) -> bool {
-        self.mcp_form_open
-    }
-
-    pub fn mcp_form_error(&self) -> &str {
-        &self.mcp_form_error
-    }
-
-    pub fn save_mcp_server(
-        &mut self,
-        form: McpServerForm,
-        cx: &mut Context<Self>,
-    ) -> Result<String, &'static str> {
-        match self.mcp_servers.save(form) {
-            Ok(id) => {
-                self.mcp_form_open = false;
-                self.mcp_form_error.clear();
-                flush_ai_settings_outbound(cx);
-                cx.notify();
-                Ok(id)
-            }
-            Err(err) => {
-                self.mcp_form_error = err.to_owned();
-                cx.notify();
-                Err(err)
-            }
-        }
-    }
-
-    pub fn remove_mcp_server(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.mcp_servers.remove(id);
-        flush_ai_settings_outbound(cx);
-        cx.notify();
-    }
-
-    pub fn mcp_offers_component(&self) -> bool {
-        self.ai_on() && self.controller.component_needed()
-    }
-
     pub fn components(&self) -> ComponentsState {
         self.controller.components()
     }
@@ -678,29 +641,6 @@ impl AiSettingsPageView {
         )
     }
 
-    fn mcp_section(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let danger = rgba(ControlColours::active(cx).danger);
-        let servers = self.mcp_servers();
-        let mut rows = div();
-        if servers.is_empty() && !self.mcp_form_open {
-            rows = rows.child(tr_cx(cx, "options-no-mcp-servers-yet-add"));
-        }
-        rows = rows.children(servers.into_iter().enumerate().map(|(idx, server)| {
-            div()
-                .id(("aiMcpServer", idx))
-                .child(SharedString::from(server.name))
-        }));
-        if self.mcp_form_open && !self.mcp_form_error.is_empty() {
-            rows = rows.child(
-                div()
-                    .id("aiMcpServerError")
-                    .text_color(danger)
-                    .child(SharedString::from(self.mcp_form_error.clone())),
-            );
-        }
-        section(tr_cx(cx, "options-mcp-servers"), true, None, rows, cx)
-    }
-
     fn project_page(&self, state: &SettingsPageState, cx: &Context<Self>) -> gpui::Div {
         let folder = state.project_root.as_ref().map_or_else(
             || tr_cx(cx, "options-this-window-has-no-project"),
@@ -758,6 +698,7 @@ impl Render for AiSettingsPageView {
         let providers = self.providers_section(cx);
         let models = self.models_section(window, cx);
         let web_search = self.web_search_section(window, cx);
+        let mcp = self.mcp_section(window, cx);
         let agent = self.agent_section(window, cx);
         let inline = self.inline_section(window, cx);
         let privacy = self.privacy_section(window, cx);
@@ -768,7 +709,7 @@ impl Render for AiSettingsPageView {
             .child(models)
             .child(web_search)
             .child(self.agents_section(cx))
-            .child(self.mcp_section(cx))
+            .child(mcp)
             .child(agent)
             .child(self.skills_section(window, cx))
             .child(inline);

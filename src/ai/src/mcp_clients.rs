@@ -1,7 +1,7 @@
 use crate::api_errors;
 use crate::http_relay::{KEY_PLACEHOLDER, RelayTarget, RelayTargets};
 use crate::providers::{AiError, ErrorKind, KeyStore};
-use crate::sidecar_host::{AiSidecarHost, SidecarRequest, WeakSidecarHost, rpc};
+use crate::sidecar_host::{AiSidecarHost, SidecarRequest, SidecarState, WeakSidecarHost, rpc};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -30,6 +30,15 @@ const SIDECAR_METHODS: &[&str] = &[
 pub enum McpTransport {
     Stdio,
     Http,
+}
+
+impl McpTransport {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Stdio => "stdio",
+            Self::Http => "http",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,13 +79,7 @@ impl McpServerEntry {
         let mut obj = Map::new();
         obj.insert("id".to_owned(), json!(self.id));
         obj.insert("name".to_owned(), json!(self.name));
-        obj.insert(
-            "transport".to_owned(),
-            json!(match self.transport {
-                McpTransport::Stdio => "stdio",
-                McpTransport::Http => "http",
-            }),
-        );
+        obj.insert("transport".to_owned(), json!(self.transport.id()));
         match self.transport {
             McpTransport::Stdio => {
                 obj.insert("command".to_owned(), json!(self.command));
@@ -716,6 +719,10 @@ struct ClientsState {
     sessions: HashMap<String, Arc<GuardedStdioSession>>,
     plugin_start: Option<PluginStartFn>,
     host: Option<WeakSidecarHost>,
+    generation: u64,
+    secrets_read: bool,
+    announced: bool,
+    status_changed: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// Manages external user-added and plugin-contributed MCP servers (stdio + HTTP).
@@ -738,6 +745,10 @@ impl<K: KeyStore + Send + 'static> McpClients<K> {
                 sessions: HashMap::new(),
                 plugin_start: None,
                 host: None,
+                generation: 0,
+                secrets_read: false,
+                announced: false,
+                status_changed: None,
             })),
         }
     }
@@ -746,44 +757,121 @@ impl<K: KeyStore + Send + 'static> McpClients<K> {
         self.state.lock().expect("mcp clients mutex").plugin_start = Some(starter);
     }
 
+    /// Calls `changed` after each status the sidecar reports.
+    pub fn on_status_changed(&self, changed: Arc<dyn Fn() + Send + Sync>) {
+        self.state.lock().expect("mcp clients mutex").status_changed = Some(changed);
+    }
+
+    /// Sets the servers and waits for their secrets, which may be a keychain prompt.
     pub fn set_servers(&self, servers: Vec<McpServerEntry>) {
-        let to_stop: Vec<Arc<GuardedStdioSession>>;
-        {
+        if let Some(generation) = self.replace_servers(servers) {
+            Self::read_secrets(&self.state, &self.keys, generation);
+        }
+    }
+
+    /// [`set_servers`](Self::set_servers) without waiting for the keychain.
+    pub fn set_servers_in_background(&self, servers: Vec<McpServerEntry>) {
+        if let Some(generation) = self.replace_servers(servers) {
+            let (state, keys) = (Arc::clone(&self.state), Arc::clone(&self.keys));
+            thread::spawn(move || Self::read_secrets(&state, &keys, generation));
+        }
+    }
+
+    /// The number of this set of servers, when their secrets have to be read.
+    fn replace_servers(&self, servers: Vec<McpServerEntry>) -> Option<u64> {
+        let mut stopped = Vec::new();
+        let wanted = {
             let mut st = self.state.lock().expect("mcp clients mutex");
-            let mut stopped = Vec::new();
-            let removed_ids: Vec<String> = st
+            let same =
+                |a: &McpServerEntry, b: &McpServerEntry| a.id == b.id && a.revision == b.revision;
+            let gone: Vec<String> = st
                 .servers
                 .iter()
-                .filter(|old| {
-                    !servers
-                        .iter()
-                        .any(|s| s.id == old.id && s.revision == old.revision)
-                })
+                .filter(|old| !servers.iter().any(|new| same(old, new)))
                 .map(|old| old.id.clone())
                 .collect();
-            for id in removed_ids {
+            let has_new_secrets = servers
+                .iter()
+                .any(|new| new.plugin.is_empty() && !st.servers.iter().any(|old| same(old, new)));
+            for id in gone {
                 st.traffic.remove(&id);
                 st.status.remove(&id);
-                if let Some(sess) = st.sessions.remove(&id) {
-                    stopped.push(sess);
-                }
+                st.secrets.remove(&id);
+                stopped.extend(st.sessions.remove(&id));
             }
-            to_stop = stopped;
             st.servers = servers;
-            let mut secrets = HashMap::new();
-            let mut key_guard = self.keys.lock().expect("keys mutex");
-            for server in &st.servers {
-                if server.plugin.is_empty()
-                    && let Ok(raw) = key_guard.read(&mcp_secret_entry(&server.id))
-                {
-                    secrets.insert(server.id.clone(), McpSecrets::from_json(&raw));
-                }
+            st.generation += 1;
+            st.secrets_read &= !has_new_secrets;
+            (!st.secrets_read).then_some(st.generation)
+        };
+        for session in stopped {
+            session.stop();
+        }
+        if wanted.is_none() {
+            Self::announce(&self.state);
+        }
+        wanted
+    }
+
+    fn read_secrets(state: &Mutex<ClientsState>, keys: &Mutex<K>, generation: u64) {
+        let ids: Vec<String> = {
+            let st = state.lock().expect("mcp clients mutex");
+            let own = st.servers.iter().filter(|s| s.plugin.is_empty());
+            own.map(|s| s.id.clone()).collect()
+        };
+        let mut secrets = HashMap::new();
+        for id in ids {
+            let read = keys
+                .lock()
+                .expect("keys mutex")
+                .read(&mcp_secret_entry(&id));
+            if let Ok(text) = read {
+                secrets.insert(id, McpSecrets::from_json(&text));
+            }
+        }
+        {
+            let mut st = state.lock().expect("mcp clients mutex");
+            if st.generation != generation {
+                return;
             }
             st.secrets = secrets;
+            st.secrets_read = true;
         }
-        for s in to_stop {
-            s.stop();
-        }
+        Self::announce(state);
+    }
+
+    /// Tells a sidecar that just started which servers there are.
+    pub fn host_ready(&self) {
+        self.state.lock().expect("mcp clients mutex").announced = false;
+        Self::announce(&self.state);
+    }
+
+    fn announce(state: &Mutex<ClientsState>) {
+        let host = state.lock().expect("mcp clients mutex").host.clone();
+        let Some(host) = host.filter(|host| host.state() == SidecarState::Ready) else {
+            return;
+        };
+        let servers: Vec<Value> = {
+            let mut st = state.lock().expect("mcp clients mutex");
+            if !st.secrets_read || (st.servers.is_empty() && !st.announced) {
+                return;
+            }
+            st.announced = !st.servers.is_empty();
+            let listed = |server: &McpServerEntry| {
+                json!({
+                    "id": server.id,
+                    "name": server.name,
+                    "transport": server.transport.id(),
+                    "revision": server.revision,
+                })
+            };
+            st.servers.iter().map(listed).collect()
+        };
+        let _ = host.request(
+            MCP_SERVERS_SET,
+            json!({ "servers": servers }),
+            Box::new(|_| {}),
+        );
     }
 
     pub fn attach(&self, host: &AiSidecarHost) {
@@ -815,6 +903,7 @@ impl<K: KeyStore + Send + 'static> McpClients<K> {
                     .unwrap_or("")
                     .to_owned();
                 let mut st = state_status.lock().expect("mcp clients mutex");
+                let changed = st.status_changed.clone();
                 if !st.servers.iter().any(|s| s.id == server) {
                     req.fail(
                         rpc::INVALID_PARAMS,
@@ -839,7 +928,11 @@ impl<K: KeyStore + Send + 'static> McpClients<K> {
                             .to_owned(),
                     },
                 );
+                drop(st);
                 req.respond(json!({}));
+                if let Some(changed) = changed {
+                    changed();
+                }
             }),
         );
 

@@ -149,9 +149,18 @@ impl AiSettingsPageView {
         label: &'static str,
         cx: &mut Context<Self>,
     ) -> CheckBox {
+        self.named_setting_check(setting, tr_cx(cx, label), cx)
+    }
+
+    pub(super) fn named_setting_check(
+        &self,
+        setting: &'static str,
+        label: SharedString,
+        cx: &mut Context<Self>,
+    ) -> CheckBox {
         let on = self.stored(setting, cx) == SettingValue::Bool(true);
         let this = cx.entity().downgrade();
-        CheckBox::new(format!("setting_{setting}"), tr_cx(cx, label))
+        CheckBox::new(format!("setting_{setting}"), label)
             .inset(1.0, 9.0)
             .wrap()
             .checked(on)

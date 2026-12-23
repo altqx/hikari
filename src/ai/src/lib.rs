@@ -8,6 +8,7 @@ pub mod ca_bundle;
 pub mod cited_answer;
 pub mod cli;
 mod command_arguments;
+mod command_line;
 pub mod compaction;
 pub mod config_store;
 pub mod features;
