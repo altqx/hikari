@@ -228,6 +228,7 @@ pub fn build_dummy_frame_source(dummy: &DummyVideo, path: String) -> Option<Dumm
         },
         color_range: VideoColorRange::Limited,
         generation: 1,
+        upload: None,
         dirty_rect: None,
     });
     let meta = VideoSourceMeta {
