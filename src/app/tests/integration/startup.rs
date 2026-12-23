@@ -104,7 +104,7 @@ fn hikari_app_startup(cx: &mut TestAppContext) {
         let status_bar = cx.global::<StatusBarHandle>().0.clone();
         let menu_bar =
             cx.new(|_| MenuBarHost::new(default_menu_bar(), i18n.clone(), Keymap::with_defaults()));
-        let grid_panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
+        let grid_panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
         let editor = cx.new(|cx| EditorPanel::new(i18n, window, cx));
         StartupShellView {
             menu_bar,

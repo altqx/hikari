@@ -37,7 +37,7 @@ use hikari_shell::{
     MenuBarHost, SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, ViewTabId,
     WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba, command_window,
     dialog_host_for, icon_tool_button, keep_shell_keys_reachable, shell_window_handle,
-    text_tooltip, type_role_size,
+    show_line_in_grid, text_tooltip, type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
@@ -940,12 +940,14 @@ fn run_quick_open_outcome(outcome: &QuickOpenOutcome, window: &mut Window, cx: &
             cx,
         ),
         QuickOpenOutcome::SelectedLine { line_id, .. } => {
-            if let Some(session) = cx
-                .try_global::<WorkspaceHandle>()
-                .and_then(|ws| ws.0.read(cx).active_session_entity())
-            {
+            let active = cx.try_global::<WorkspaceHandle>().and_then(|ws| {
+                let ws = ws.0.read(cx);
+                Some((ws.active_document()?, ws.active_session_entity()?))
+            });
+            if let Some((document, session)) = active {
                 let line = *line_id;
                 session.update(cx, |s, cx| s.navigate_to(line, cx));
+                show_line_in_grid(document, line, cx);
             }
             Ok(Value::Null)
         }

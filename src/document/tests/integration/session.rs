@@ -225,6 +225,12 @@ fn command_enforces_protection_revision_and_group_integrity() {
     assert_eq!(bad, Err(CommandRefusal::GroupBreak));
     assert_eq!(session.last_group_break(), &[ids[1]]);
     assert_eq!(session.group_break_count(), 1);
+    assert_eq!(
+        session.drain_events().last(),
+        Some(&SessionEvent::GroupBreakRefused {
+            description: Some(ids[0])
+        })
+    );
 
     let stale = session.run(Command::new("Stale", rev, BTreeSet::new(), true, |_| true));
     assert_eq!(stale, Err(CommandRefusal::StaleRevision));

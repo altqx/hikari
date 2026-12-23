@@ -85,7 +85,7 @@ pub(super) fn bind_reference_grid(cx: &mut App) {
             let anchor = sel.anchor;
             let comparison = reference_marks(cx);
             grid.update(cx, |g, cx| {
-                g.reset_original_columns();
+                g.start_document();
                 g.set_document(doc, comparison.as_deref(), cx);
                 g.set_selection(sel, anchor, cx);
                 g.set_draft(draft, cx);

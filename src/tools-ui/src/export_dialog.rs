@@ -31,7 +31,7 @@ use hikari_shell::{
     DocumentSessionEntity, EditorFocusEntity, FileDialogOutcome, FileDialogRole, FileDialogService,
     FileFilter, I18nHandle, LocaleChanged, SaveFileRequest, SettingsEntity, TypeRole, UiFont,
     WorkspaceEntity, active_theme, all_files_filter, colour_to_rgba, commit_pending_edits,
-    shown_lines,
+    show_line_in_grid, shown_lines,
 };
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_view};
@@ -1692,6 +1692,9 @@ impl ExportDialogView {
                 cx,
             );
         });
+        if let Some(document) = self.document_id {
+            show_line_in_grid(document, line_id, cx);
+        }
         self.editor_focus.update(cx, |focus, cx| {
             focus.request(
                 Some(line_id),

@@ -2,7 +2,7 @@ use crate::draft::{
     DraftChange, DraftProblem, InvalidCommitPolicy, apply, apply_owned, clamp_margins, merge,
     problem_of, problem_of_change, same_line_fields, unmark,
 };
-use crate::groups::group_breaks;
+use crate::groups::{group_breaks, group_owners};
 use crate::state::{
     AutosaveResult, ChangeState, ContentId, LoadEvent, LoadProgress, PlaybackCursor, SaveStatus,
     Selection, SessionDiff, SessionEvent, SessionGenerations, SessionSerial, SharedSessionState,
@@ -713,6 +713,12 @@ impl DocumentSession {
             self.last_group_break = broken;
             if !self.last_group_break.is_empty() {
                 self.group_break_count += 1;
+                let owners = group_owners(self.document());
+                let description = self
+                    .last_group_break
+                    .iter()
+                    .find_map(|id| owners.get(id).copied().flatten());
+                self.push_event(SessionEvent::GroupBreakRefused { description });
                 return Err(CommandRefusal::GroupBreak);
             }
         }
