@@ -31,6 +31,8 @@ pub trait SourceControlApp {
 
     fn trash(&self) -> Trash;
     fn open_file(&self, path: &Path, window: &mut Window, cx: &mut App);
+    /// Opens subtitles with the Line at `index` in the file selected.
+    fn open_at_line(&self, path: &Path, index: usize, window: &mut Window, cx: &mut App);
     fn show_in_folder(&self, path: &Path, cx: &mut App);
     fn open_folder(&self, window: &mut Window, cx: &mut App);
     /// Opens a project in the folder.

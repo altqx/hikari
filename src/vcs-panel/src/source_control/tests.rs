@@ -40,6 +40,7 @@ impl SourceControlApp for TestApp {
         Arc::new(|_| Err(io::ErrorKind::Unsupported.into()))
     }
     fn open_file(&self, _: &Path, _: &mut Window, _: &mut App) {}
+    fn open_at_line(&self, _: &Path, _: usize, _: &mut Window, _: &mut App) {}
     fn show_in_folder(&self, _: &Path, _: &mut App) {}
     fn open_folder(&self, _: &mut Window, _: &mut App) {}
     fn open_project(&self, _: &Path, _: &mut Window, _: &mut App) {}

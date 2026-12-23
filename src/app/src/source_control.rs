@@ -117,6 +117,11 @@ impl SourceControlApp for AppAround {
         let _ = CommandRegistry::dispatch_global(command, &args, Some(window), cx);
     }
 
+    fn open_at_line(&self, path: &Path, index: usize, window: &mut Window, cx: &mut App) {
+        let args = json!({ "file": path, "row": index });
+        let _ = CommandRegistry::dispatch_global("GLOBAL_OPEN_SUBS", &args, Some(window), cx);
+    }
+
     fn show_in_folder(&self, path: &Path, cx: &mut App) {
         cx.reveal_path(path);
     }

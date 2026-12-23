@@ -64,6 +64,21 @@ pub(super) fn discard(paths: &[String], cx: &App) -> DialogSpec {
     )
 }
 
+pub(super) fn discard_part(is_line: bool, cx: &App) -> DialogSpec {
+    let (title, question) = if is_line {
+        (
+            "source-control-discard-line-title",
+            "source-control-discard-line-question",
+        )
+    } else {
+        (
+            "source-control-discard-hunk-title",
+            "source-control-discard-hunk-question",
+        )
+    };
+    danger(title, tr(cx, question), "source-control-discard")
+}
+
 pub(super) fn abort(is_merge: bool, cx: &App) -> DialogSpec {
     let (title, question, go_on) = if is_merge {
         (

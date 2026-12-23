@@ -47,7 +47,7 @@ From top to bottom:
 5. **Branches** (folded at first): local branches, the current one in semibold, each with its ahead and behind. Then **Remote branches** ▸ and **Tags** ▸. Right-click: Switch to, New branch from here…, Merge into the current branch…, Rename…, Delete….
 6. **Stashes** (folded, hidden when there are none): each with its message and age. Right-click: Apply, Pop, Show changes, Drop….
 
-**A file row** is 24 high: the file's glyph, its name, its folder in `muted`, and its status letter at the trailing end, coloured. M is `accent`, A and U are `success`, D is `danger`, R is `accent`, and C (conflict) is `warning`. Hovering shows three tool buttons: **Open changes**, **Open file**, and **Stage** or **Unstage**. Changes rows add **Discard…**. A click opens the [Changes tab](#the-changes-tab); a double-click opens the file. Right-click adds Stage, Unstage, Discard…, Add to .gitignore, Copy path, and Reveal in the Explorer.
+**A file row** is 24 high: the file's glyph, its name, its folder in `muted`, and its status letter at the trailing end, coloured. M is `accent`, A and U are `success`, D is `danger`, R is `accent`, and C (conflict) is `warning`. Hovering shows three tool buttons: **Open changes**, **Open file**, and **Stage** or **Unstage**. Changes rows add **Discard…**. A click opens the [Changes tab](#the-changes-tab), except on a conflict; a double-click opens the file. Right-click adds Open changes, Stage, Unstage, Discard…, Add to .gitignore, Copy path, and Reveal in the Explorer.
 
 **The keyboard.** Up, Down, Home and End move through the rows, Left and Right fold a heading. Enter opens a file or switches to a branch, Space stages or unstages, Delete asks to discard, and the Menu key or Shift+F10 opens the row's menu.
 
@@ -85,7 +85,7 @@ Outside a Repository, none of these show.
 
 ## The Changes tab
 
-One file's diff between two sides. **Open changes** compares the working tree with the index; a staged file compares the index with HEAD. A commit's file compares it with its parent, and a pull request's file compares its base with its head.
+One file's diff between two sides. Each window has one Changes tab, and the next file opens in it. **Open changes** compares the working tree with the index; a staged file compares the index with HEAD. A commit's file compares it with its parent, and a pull request's file compares its base with its head.
 
 **For a subtitle file** it is a table of Lines (Q833), not lines of text:
 
@@ -105,10 +105,10 @@ One file's diff between two sides. **Open changes** compares the working tree wi
 
   `LineId` is per session and isn't saved, so it can't be used.
 - **Raw text** (a `seg` at the trailing end of the tab's toolbar, **Lines | Raw text**) shows the plain text diff of the file instead, with the line numbers.
-- **Toolbar.** The two sides ("Working tree ↔ Index"), **Previous change** and **Next change**, **Lines | Raw text**, and **Side by side | Inline** for Raw text only. For a working tree file it adds **Stage**, or **Unstage**, and **Discard…**.
+- **Toolbar.** The two sides ("On disk ↔ Staged"), **Previous change** and **Next change**, **Lines | Raw text**, and **Side by side | Inline** for Raw text only. For a working tree file it adds **Stage**, or **Unstage**, and **Discard…**.
 - **Staging part of a file.** In the Lines view each change row has **Stage this Line** and **Discard this Line…** on hover. Discarding asks. Raw text stages and discards hunks. Both build the new index text and write it as a blob, never with `git apply`. Only the chosen Lines or hunks change: comments, blank lines, line endings and the BOM stay as they are. If the file changed since the tab showed it, nothing is written and the tab loads it again. When the two sides order their event fields differently, a Line can't be staged on its own.
 - **Any other text file** opens in Raw text only. **A binary file** shows "Binary file · 12.4 MB → 12.6 MB" with no diff (Q834).
-- **Double-click a row** to open the Document at that Line, when the right side is the working tree.
+- **Double-click a row** or press Enter on it to open the Document at that Line, when the right side is the working tree. Up, Down, Home and End move through the rows, and Space stages or unstages the selected change.
 
 ## The Merge tab
 

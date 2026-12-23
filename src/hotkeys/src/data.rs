@@ -2008,6 +2008,18 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
         id: 5387,
     },
     HotkeyActionDef {
+        symbol: "source_control.next_change",
+        id: 5391,
+    },
+    HotkeyActionDef {
+        symbol: "source_control.open_changes",
+        id: 5389,
+    },
+    HotkeyActionDef {
+        symbol: "source_control.previous_change",
+        id: 5392,
+    },
+    HotkeyActionDef {
         symbol: "source_control.pull",
         id: 5383,
     },
@@ -2509,6 +2521,9 @@ pub const HOTKEY_SYMBOLS_BY_ID: &[(i32, &str)] = &[
     (5386, "source_control.switch_branch"),
     (5387, "source_control.new_branch"),
     (5388, "source_control.stash"),
+    (5389, "source_control.open_changes"),
+    (5391, "source_control.next_change"),
+    (5392, "source_control.previous_change"),
     (6001, "NODE_GRAPH_ADD_NODE"),
     (6002, "NODE_GRAPH_COPY"),
     (6003, "NODE_GRAPH_CUT"),
@@ -3018,6 +3033,9 @@ pub const HOTKEY_NAMES: &[(i32, &str)] = &[
     (5386, "Switch branch…"),
     (5387, "New branch…"),
     (5388, "Stash changes"),
+    (5389, "Open changes"),
+    (5391, "Next change"),
+    (5392, "Previous change"),
     (6001, "Add node…"),
     (6002, "Copy"),
     (6003, "Cut"),
@@ -3109,6 +3127,18 @@ pub const MAIN_DEFAULTS: &[HotkeyDefaultDef] = &[
         window: HotkeyWindow::Global,
         name: "Source control",
         accel: "Ctrl-Alt-G",
+    },
+    HotkeyDefaultDef {
+        id: 5391,
+        window: HotkeyWindow::Global,
+        name: "Next change",
+        accel: "Alt-F5",
+    },
+    HotkeyDefaultDef {
+        id: 5392,
+        window: HotkeyWindow::Global,
+        name: "Previous change",
+        accel: "Shift-Alt-F5",
     },
     HotkeyDefaultDef {
         id: 5009,
@@ -4021,7 +4051,8 @@ pub const GLOBAL_ORDER: &[i32] = &[
     5309, 5308, 5311, 5310, 5313, 5312, 5315, 5314, 5317, 5316, 5285, 5286, 5287, 5288, 5289, 5290,
     5291, 5292, 5293, 5294, 5295, 5296, 5297, 5298, 5299, 5334, 5335, 5303, 5336, 5168, 5373, 5167,
     5158, 5159, 5304, 5305, 5300, 5215, 5029, 5283, 5284, 5252, 5253, 5251, 5248, 5247, 5245, 5246,
-    5249, 5250, 5254, 5243, 5242, 5345, 5379, 5381, 5382, 5383, 5384, 5385, 5386, 5387, 5388,
+    5249, 5250, 5254, 5243, 5242, 5345, 5379, 5381, 5382, 5383, 5384, 5385, 5386, 5387, 5388, 5389,
+    5391, 5392,
 ];
 pub const GRID_ORDER: &[i32] = &[
     4514, 4515, 4516, 4517, 4518, 4519, 4527, 4526, 4559, 4560, 4528, 4529, 4530, 4547, 4521, 4522,
@@ -4500,6 +4531,9 @@ pub const HOTKEY_FTL_IDS: &[(i32, &str)] = &[
     (5386, "source-control-switch-branch"),
     (5387, "source-control-new-branch"),
     (5388, "source-control-stash-changes"),
+    (5389, "source-control-open-changes"),
+    (5391, "source-control-next-change"),
+    (5392, "source-control-previous-change"),
     (6001, "hotkeys-add-node"),
     (6002, "hotkeys-copy"),
     (6003, "hotkeys-cut"),

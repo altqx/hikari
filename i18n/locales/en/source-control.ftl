@@ -42,9 +42,6 @@ source-control-merge-conflicts-only = Conflicts
 source-control-merge-all-changes = All changes
 source-control-sync-tooltip = Pull, push or fetch
 source-control-open-pr-prefix = Open pull request
-source-control-changes-label = changes
-source-control-style-label = Style
-source-control-unchanged-lines-label = unchanged lines
 source-control-conflict-label = Conflict
 source-control-commit-disabled-conflicts = Resolve merge conflicts first
 source-control-commit-disabled-no-message = Enter a commit message
@@ -148,6 +145,7 @@ source-control-days-ago =
        *[other] { $count } days ago
     }
 
+source-control-open-changes = Open changes
 source-control-open-file = Open file
 source-control-stage = Stage
 source-control-unstage = Unstage
@@ -327,3 +325,49 @@ source-control-options-git-found = Uses Git { $version }
 source-control-options-fetching = Fetching
 source-control-options-fetch = Fetch automatically
 source-control-options-fetch-help = Looks for new commits every 5 minutes and when you come back to HikariSub. It never asks you to sign in.
+
+source-control-disk-and-staged = On disk ↔ Staged
+source-control-staged-and-commit = Staged ↔ Last commit
+source-control-commit-and-parent = Commit { $name } ↔ Its parent
+source-control-previous-change = Previous change
+source-control-next-change = Next change
+source-control-changes-mode = Show the changes as
+source-control-changes-layout = Layout
+source-control-inline = Inline
+source-control-side-by-side = Side by side
+source-control-unchanged-lines =
+    { $count ->
+        [one] { $count } unchanged Line
+       *[other] { $count } unchanged Lines
+    }
+source-control-unchanged-text-lines =
+    { $count ->
+        [one] { $count } unchanged line
+       *[other] { $count } unchanged lines
+    }
+source-control-column-start = Start
+source-control-column-end = End
+source-control-column-style = Style
+source-control-column-actor = Actor
+source-control-column-effect = Effect
+source-control-column-layer = Layer
+source-control-column-margins = Margins
+source-control-column-text = Text
+source-control-became-comment = Now a comment
+source-control-became-dialogue = No longer a comment
+source-control-no-differences = The two sides are the same
+source-control-no-file = no file
+source-control-megabytes = { $size } MB
+source-control-binary-file = Binary file · { $old } → { $new }
+source-control-large-file = This file is too large to compare · { $old } → { $new }
+source-control-stage-line = Stage this Line
+source-control-stage-hunk = Stage this part
+source-control-unstage-line = Unstage this Line
+source-control-unstage-hunk = Unstage this part
+source-control-discard-line = Discard this Line…
+source-control-discard-hunk = Discard this part…
+source-control-discard-line-title = Discard this Line's change
+source-control-discard-line-question = Put this Line back as it was? This can't be undone.
+source-control-discard-hunk-title = Discard this part
+source-control-discard-hunk-question = Put this part of the file back as it was? This can't be undone.
+source-control-changed-meanwhile = The file changed after it was shown, so nothing was done. Look at it again first.

@@ -228,9 +228,13 @@ impl SourceControlPanelView {
     ) {
         self.select(index, cx);
         window.focus(&self.focus, cx);
-        let is_heading = matches!(self.rows.get(index), Some(Row::Heading { .. }));
-        if is_heading || event.click_count() == 2 {
-            self.activate(index, window, cx);
+        match self.rows.get(index) {
+            Some(Row::File { section, file }) if event.click_count() == 1 => {
+                self.actions().show_changes(*section, &file.path, cx);
+            }
+            Some(Row::Heading { .. }) => self.activate(index, window, cx),
+            _ if event.click_count() == 2 => self.activate(index, window, cx),
+            _ => {}
         }
     }
 
@@ -348,7 +352,7 @@ impl Focusable for SourceControlPanelView {
     }
 }
 
-fn direction(cx: &App) -> LayoutDirection {
+pub(super) fn direction(cx: &App) -> LayoutDirection {
     cx.try_global::<I18nHandle>()
         .map_or(LayoutDirection::Ltr, |i18n| i18n.0.read(cx).direction())
 }
@@ -945,6 +949,16 @@ impl SourceControlPanelView {
             .read(cx)
             .current(self.shell)
             .is_some_and(can_change);
+        let shown = file.path.clone();
+        let changes = ToolButton::new(
+            ("open-changes", index),
+            "changes",
+            tr(cx, "source-control-open-changes"),
+        )
+        .no_focus()
+        .on_click(on_button(cx, move |this, _, cx| {
+            this.actions().show_changes(section, &shown, cx);
+        }));
         let opened = file.path.clone();
         let open = ToolButton::new(
             ("open-file", index),
@@ -976,6 +990,9 @@ impl SourceControlPanelView {
                 this.toggle_staged(index, window, cx)
             }));
         let actions = row_buttons(index, cx)
+            .when(section != Section::Conflicts, |actions| {
+                actions.child(changes)
+            })
             .child(open)
             .when(can_change && section == Section::Changes, |actions| {
                 actions.child(discard)

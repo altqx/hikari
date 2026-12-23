@@ -7,15 +7,17 @@ use std::time::{Duration, Instant};
 
 use futures::channel::{mpsc, oneshot};
 use futures::{FutureExt as _, StreamExt as _};
-use gpui::{App, AppContext as _, Context, Entity, Global, Task, Window};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task, Window};
 use hikari_document::DocumentId;
 use hikari_settings::WindowId;
 use hikari_vcs::{
-    ChangeGroups, GitEngine, GitProgress, GitVersion, JobId, RepoEvent, RepoLocation, RepoSession,
-    RepoSnapshot, SideBar, TrustMode, VcsFailure, VcsProblem, watch_for_repository,
+    ChangeGroups, ChangedFile, Compared, GitEngine, GitProgress, GitVersion, JobId, RepoEvent,
+    RepoLocation, RepoSession, RepoSnapshot, SideBar, TrustMode, VcsFailure, VcsProblem,
+    watch_for_repository,
 };
 
 use super::app::{SourceControlApp, UnsavedDocument};
+use super::changes::{ChangesView, ShownFile};
 use super::places::{Around, Found, KnownFolder, Place, Tab, real_path};
 use super::sign_in::{PromptSender, with_prompts};
 use super::sync::is_sync;
@@ -124,6 +126,11 @@ pub struct SourceControl {
     last_fetch: Option<Instant>,
 }
 
+/// The repository at this path was read again, so its files may have changed.
+pub(super) struct RepositoryChecked(pub PathBuf);
+
+impl EventEmitter<RepositoryChecked> for SourceControl {}
+
 impl SourceControl {
     pub fn new(app: Rc<dyn SourceControlApp>, engine: GitEngine, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
@@ -199,6 +206,37 @@ impl SourceControl {
             .or_else(|| of_tab().filter(open))
             .or_else(|| place.roots.first())?;
         self.repository(root)
+    }
+
+    /// The changes of `window`'s current document that aren't staged, else its staged ones.
+    pub(super) fn changes_of_document(&self, window: WindowId) -> Option<ShownFile> {
+        let tab = self.places.get(&window)?.current_tab()?;
+        let folder = self.known_folder(tab)?;
+        let repo = self.repository(&folder.around.as_ref()?.location.root)?;
+        let file = folder.real.join(tab.path.file_name()?);
+        let parts = file.strip_prefix(&repo.root).ok()?.components();
+        let parts: Vec<_> = parts
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect();
+        let path = parts.join("/");
+        let is_in = |files: &[ChangedFile]| files.iter().any(|file| file.path == path);
+        let compared = if is_in(&repo.groups.changes) {
+            Compared::WorkingTree
+        } else if is_in(&repo.groups.staged) {
+            Compared::Staged
+        } else {
+            return None;
+        };
+        Some(ShownFile::of_change(repo, &path, compared))
+    }
+
+    /// The Changes tab opened in `window`, unless it was closed.
+    pub(super) fn changes_tab(&self, window: WindowId) -> Option<Entity<ChangesView>> {
+        self.places.get(&window)?.changes.as_ref()?.upgrade()
+    }
+
+    pub(super) fn set_changes_tab(&mut self, window: WindowId, view: &Entity<ChangesView>) {
+        self.places.entry(window).or_default().changes = Some(view.downgrade());
     }
 
     fn known_folder(&self, tab: &Tab) -> Option<&KnownFolder> {
@@ -303,7 +341,7 @@ impl SourceControl {
         }
     }
 
-    fn engine_for(&self, root: &Path, cx: &App) -> GitEngine {
+    pub(super) fn engine_for(&self, root: &Path, cx: &App) -> GitEngine {
         let mut engine = self.engine.clone();
         engine.set_trust(if self.app.is_trusted(root, cx) {
             TrustMode::Trusted
@@ -558,6 +596,10 @@ impl SourceControl {
             }
             RepoEvent::CannotRead(failure) => repo.cannot_read = Some(failure),
             RepoEvent::CannotWatch(_) => repo.is_unwatched = true,
+            RepoEvent::Checked => {
+                cx.emit(RepositoryChecked(root.to_path_buf()));
+                return;
+            }
             RepoEvent::JobStarted(id) => {
                 if let Some(job) = repo.jobs.iter_mut().find(|job| job.id == id) {
                     job.started = Some(Instant::now());

@@ -20,6 +20,8 @@ enum Needs {
     Nothing,
     NewFolder,
     Repository,
+    /// A current document that Git shows as changed.
+    ChangedDocument,
     /// A repository that nothing else changes now and for which the rule holds.
     Idle(fn(&Repository, &SideBar<'_>) -> bool),
 }
@@ -53,6 +55,7 @@ const DISCARD_ALL: &str = "source_control.discard_all";
 const NEW_BRANCH: &str = "source_control.new_branch";
 const SHOW_IN_FOLDER: &str = "source_control.show_in_folder";
 const REFRESH: &str = "source_control.refresh";
+const OPEN_CHANGES: &str = "source_control.open_changes";
 
 const COMMANDS: &[Command] = &[
     Command {
@@ -167,6 +170,13 @@ const COMMANDS: &[Command] = &[
         run: |it, window, cx| it.discard_all(window, cx),
     },
     Command {
+        id: OPEN_CHANGES,
+        name_ftl: "source-control-open-changes",
+        icon: "changes",
+        needs: Needs::ChangedDocument,
+        run: |it, _, cx| it.show_changes_of_document(cx),
+    },
+    Command {
         id: REFRESH,
         name_ftl: "source-control-refresh",
         icon: "refresh",
@@ -220,6 +230,7 @@ impl Command {
             (Needs::NewFolder, repo) => {
                 repo.is_none() && source_control.can_start_repository(shell, cx)
             }
+            (Needs::ChangedDocument, _) => source_control.changes_of_document(shell).is_some(),
             (_, None) => {
                 return CommandAvailability::Disabled(Some("source-control-needs-repository"));
             }

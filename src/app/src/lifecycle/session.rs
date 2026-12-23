@@ -538,7 +538,7 @@ fn active_row(document: DocumentId, cx: &App) -> Option<usize> {
     session.document().lines().position(|l| l.id == active)
 }
 
-fn select_row(document: DocumentId, row: i64, cx: &mut App) {
+pub(crate) fn select_row(document: DocumentId, row: i64, cx: &mut App) {
     let Some(session) = cx
         .try_global::<WorkspaceHandle>()
         .and_then(|h| h.0.read(cx).session_entity(document))

@@ -30,6 +30,23 @@ pub(super) struct Action {
     pub failed: &'static str,
 }
 
+/// Which repository an action works in.
+#[derive(Clone, Copy)]
+pub(super) enum Where<'a> {
+    /// The current one of this shell window.
+    Window(WindowId),
+    Root(&'a Path),
+}
+
+impl Where<'_> {
+    pub fn repository(self, source_control: &SourceControl) -> Option<&Repository> {
+        match self {
+            Self::Window(shell) => source_control.current(shell),
+            Self::Root(root) => source_control.repository(root),
+        }
+    }
+}
+
 /// One action in one repository: its questions, its Git jobs, and its failure.
 pub(super) struct Flow {
     pub source_control: Entity<SourceControl>,
@@ -75,6 +92,7 @@ pub(super) fn show_failure(title: &'static str, failure: &VcsFailure, cx: &mut A
         VcsProblem::PushRejected => tr(cx, "source-control-pull-first"),
         VcsProblem::SignInNeeded => tr(cx, "source-control-not-signed-in"),
         VcsProblem::HostNotTrusted => tr(cx, "source-control-server-not-trusted"),
+        VcsProblem::ChangedMeanwhile => tr(cx, "source-control-changed-meanwhile"),
         _ => failure
             .message
             .lines()
@@ -92,12 +110,12 @@ pub(super) fn show_failure(title: &'static str, failure: &VcsFailure, cx: &mut A
 }
 
 impl Flow {
-    fn in_current(
-        (source_control, shell): (&Entity<SourceControl>, WindowId),
+    fn new(
+        (source_control, place): (&Entity<SourceControl>, Where<'_>),
         action: Action,
         cx: &App,
     ) -> Option<Self> {
-        let current = source_control.read(cx).current(shell)?;
+        let current = place.repository(source_control.read(cx))?;
         (!current.is_busy).then(|| Self {
             source_control: source_control.clone(),
             root: current.root.clone(),
@@ -113,13 +131,13 @@ impl Flow {
 
     /// Starts `work`, and nothing else in the repository until it ends.
     pub fn start(
-        within: (&Entity<SourceControl>, WindowId),
+        within: (&Entity<SourceControl>, Where<'_>),
         action: Action,
         window: &Window,
         cx: &mut App,
         work: impl AsyncFnOnce(&Flow, &mut AsyncWindowContext) -> Result<(), Stop> + 'static,
     ) {
-        let Some(flow) = Self::in_current(within, action, cx) else {
+        let Some(flow) = Self::new(within, action, cx) else {
             return;
         };
         flow.source_control
@@ -138,13 +156,13 @@ impl Flow {
 
     /// Queues one quick `job`. More of them can follow before it ends.
     pub fn queue(
-        within: (&Entity<SourceControl>, WindowId),
+        within: (&Entity<SourceControl>, Where<'_>),
         action: Action,
         window: &Window,
         cx: &mut App,
         job: impl FnOnce(&GitEngine, &Path) -> Result<(), VcsFailure> + Send + 'static,
     ) {
-        let Some(flow) = Self::in_current(within, action, cx) else {
+        let Some(flow) = Self::new(within, action, cx) else {
             return;
         };
         window

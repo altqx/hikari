@@ -1,9 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
-use gpui::Task;
+use gpui::{Task, WeakEntity};
 use hikari_document::DocumentId;
 use hikari_vcs::{GitEngine, RepoLocation};
+
+use super::changes::ChangesView;
 
 const DEEPEST_REPOSITORY: usize = 6;
 
@@ -78,6 +80,7 @@ pub(super) struct Place {
     /// The roots of its open repositories.
     pub roots: Vec<PathBuf>,
     pub search: Task<()>,
+    pub changes: Option<WeakEntity<ChangesView>>,
 }
 
 impl Default for Place {
@@ -90,6 +93,7 @@ impl Default for Place {
             picked: None,
             roots: Vec::new(),
             search: Task::ready(()),
+            changes: None,
         }
     }
 }

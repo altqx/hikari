@@ -1,16 +1,19 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use gpui::{App, AsyncWindowContext, Entity, Window};
 use hikari_settings::WindowId;
 use hikari_shell::{DialogSpec, LogSeverity, PickRequest, QuickPickItem, pick_from, show_dialog};
 use hikari_vcs::{
-    CommitAction, GitEngine, LARGE_FILE_BYTES, LargeFile, RefName, StashEntry, StashedWork,
-    VcsFailure, VcsProblem, starter_gitignore,
+    ChangedPart, CommitAction, Compared, FileChange, GitEngine, LARGE_FILE_BYTES, LargeFile,
+    RefName, StashEntry, StashedWork, TextHunk, VcsFailure, VcsProblem, starter_gitignore,
 };
 
+use super::changes::{ShownFile, show_changes};
 use super::clone::clone_repository;
-use super::flow::{Action, Flow, Stop, ask, say, show_failure};
+use super::flow::{Action, Flow, Stop, Where, ask, say, show_failure};
 use super::questions;
+use super::rows::Section;
 use super::service::{Repository, SourceControl};
 use super::sync::{PUSH, push};
 use super::text::tr;
@@ -106,14 +109,37 @@ impl PickedRef {
     }
 }
 
+/// A changed Line or hunk of a file, picked in the Changes tab.
+#[derive(Clone)]
+pub(super) struct PickedPart {
+    pub of: Arc<FileChange>,
+    pub chosen: ChosenPart,
+}
+
+#[derive(Clone)]
+pub(super) enum ChosenPart {
+    Line([usize; 1]),
+    Hunk([TextHunk; 1]),
+}
+
+impl ChosenPart {
+    fn for_git(&self) -> ChangedPart<'_> {
+        match self {
+            Self::Line(rows) => ChangedPart::Lines(rows),
+            Self::Hunk(hunks) => ChangedPart::Hunks(hunks),
+        }
+    }
+}
+
 fn borrowed(paths: &[String]) -> Vec<&str> {
     paths.iter().map(String::as_str).collect()
 }
 
-/// Actions on the current repository of the shell window `shell`.
+/// Actions on one repository, by default the current one of the shell window `shell`.
 pub(super) struct Actions<'a> {
     pub(super) source_control: &'a Entity<SourceControl>,
     pub(super) shell: WindowId,
+    root: Option<&'a Path>,
 }
 
 impl<'a> Actions<'a> {
@@ -121,15 +147,25 @@ impl<'a> Actions<'a> {
         Self {
             source_control,
             shell,
+            root: None,
         }
     }
 
-    pub(super) fn within(&self) -> (&'a Entity<SourceControl>, WindowId) {
-        (self.source_control, self.shell)
+    pub fn in_repository(self, root: &'a Path) -> Self {
+        Self {
+            root: Some(root),
+            ..self
+        }
+    }
+
+    pub(super) fn within(&self) -> (&'a Entity<SourceControl>, Where<'a>) {
+        let place = self.root.map_or(Where::Window(self.shell), Where::Root);
+        (self.source_control, place)
     }
 
     pub(super) fn current<'b>(&self, cx: &'b App) -> Option<&'b Repository> {
-        self.source_control.read(cx).current(self.shell)
+        let (source_control, place) = self.within();
+        place.repository(source_control.read(cx))
     }
 
     pub fn stage(&self, paths: Vec<String>, window: &Window, cx: &mut App) {
@@ -279,6 +315,52 @@ impl<'a> Actions<'a> {
             .await
         };
         Flow::start(self.within(), SWITCH, window, cx, work);
+    }
+
+    /// Shows a file of the side bar in the Changes tab.
+    pub fn show_changes(&self, section: Section, path: &str, cx: &mut App) {
+        let compared = match section {
+            Section::Staged => Compared::Staged,
+            Section::Changes => Compared::WorkingTree,
+            _ => return,
+        };
+        let file = self
+            .current(cx)
+            .map(|repo| ShownFile::of_change(repo, path, compared));
+        if let Some(file) = file {
+            show_changes(self.source_control, file, self.shell, cx);
+        }
+    }
+
+    pub fn show_changes_of_document(&self, cx: &mut App) {
+        let file = self.source_control.read(cx).changes_of_document(self.shell);
+        if let Some(file) = file {
+            show_changes(self.source_control, file, self.shell, cx);
+        }
+    }
+
+    pub fn stage_part(&self, part: PickedPart, window: &Window, cx: &mut App) {
+        Flow::queue(self.within(), STAGE, window, cx, move |git, root| {
+            git.stage_part(root, &part.of, part.chosen.for_git())
+        });
+    }
+
+    pub fn unstage_part(&self, part: PickedPart, window: &Window, cx: &mut App) {
+        Flow::queue(self.within(), UNSTAGE, window, cx, move |git, root| {
+            git.unstage_part(root, &part.of, part.chosen.for_git())
+        });
+    }
+
+    pub fn discard_part(&self, part: PickedPart, window: &Window, cx: &mut App) {
+        let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
+            let is_line = matches!(part.chosen, ChosenPart::Line(_));
+            ask(cx, |_, cx| questions::discard_part(is_line, cx)).await?;
+            change_files(flow, cx, move |git, root| {
+                git.discard_part(root, &part.of, part.chosen.for_git())
+            })
+            .await
+        };
+        Flow::start(self.within(), DISCARD, window, cx, work);
     }
 
     /// Asks which branch to switch to, or for a new one.

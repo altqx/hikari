@@ -522,6 +522,13 @@ fn run_macro_is_for_plugins_only() {
 
 #[test]
 fn only_a_plugin_with_vcs_write_runs_a_command_that_changes_the_repository() {
+    const VIEW_ONLY: [&str; 4] = [
+        "source_control.next_change",
+        "source_control.open_changes",
+        "source_control.previous_change",
+        "source_control.show",
+    ];
+
     let source_control: Vec<&str> = hotkey_actions()
         .iter()
         .map(|action| action.symbol)
@@ -545,7 +552,7 @@ fn only_a_plugin_with_vcs_write_runs_a_command_that_changes_the_repository() {
     for name in source_control {
         let params = json!({ "command": name });
         let refused = f.call(&without, "commands.run", params.clone());
-        if name == "source_control.show" {
+        if VIEW_ONLY.contains(&name) {
             assert_eq!(refused.unwrap()["ran"], json!(true));
             continue;
         }

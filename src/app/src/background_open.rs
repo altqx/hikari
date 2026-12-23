@@ -29,6 +29,7 @@ use hikari_workspace::{
 };
 use serde_json::json;
 
+use crate::lifecycle::session::select_row;
 use crate::lifecycle::{Wording, after_review, review_then};
 use crate::media_association::offer_associations;
 use crate::media_tabs::give_tab_video;
@@ -77,6 +78,8 @@ pub struct OpenTarget {
     pub tab_videos: Vec<PathBuf>,
     /// Files after one that can't be read still open, as when saved tabs come back.
     pub past_failures: bool,
+    /// The row of the last file to select.
+    pub row: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -98,6 +101,7 @@ struct StagedFiles {
     replaces: Option<DocumentId>,
     video: Option<VideoToOpen>,
     tab_videos: Vec<PathBuf>,
+    row: Option<i64>,
 }
 
 /// Global GPUI handle for the desktop app's background subtitle open coordinator (#1664).
@@ -501,6 +505,7 @@ fn place_files(files: Vec<StagedOpen>, target: OpenTarget, cx: &mut App) {
         replaces,
         video: target.video,
         tab_videos: target.tab_videos,
+        row: target.row,
     };
     match unsaved {
         Some(document) => {
@@ -548,6 +553,9 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
     }
     if let Some(id) = last {
         ws.update(cx, |w, cx| w.set_active(id, cx));
+        if let Some(row) = staged.row {
+            select_row(id, row, cx);
+        }
     }
     let shown = last.filter(|&id| ws.read(cx).active_document() == Some(id));
     if let (Some(live), Some(id)) = (
@@ -587,6 +595,7 @@ pub fn install_background_open(cx: &mut App) {
                     let target = OpenTarget {
                         window: command_window(window.as_deref(), cx),
                         place: OpenPlace::from_args(args),
+                        row: args.get("row").and_then(serde_json::Value::as_i64),
                         ..OpenTarget::default()
                     };
                     let jobs = handle.update(cx, |svc, cx| {

@@ -1,5 +1,6 @@
 mod actions;
 mod app;
+mod changes;
 mod clone;
 mod commands;
 mod flow;

@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_vcs::ass_diff::{AssDiff, LineDiffKind, LineDiffRow, diff_ass};
 use hikari_vcs::ass_merge::{
     AssMergeResult, ConflictResolution, HeaderResolution, merge_ass_three_way,
 };
@@ -137,128 +136,6 @@ impl PullRequestsController {
             .iter()
             .filter(|pr| pr.review_requested)
             .count()
-    }
-}
-
-/// Subtitle vs plain-text display mode in the Changes tab.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChangesViewMode {
-    Lines,
-    RawText,
-}
-
-/// Raw-text diff layout toggle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RawDiffLayout {
-    SideBySide,
-    Inline,
-}
-
-/// State model for the per-Line Changes tab (`ep01.ass · Changes`).
-#[derive(Debug, Clone)]
-pub struct ChangesTabState {
-    pub path: PathBuf,
-    pub comparison_label: String,
-    pub mode: ChangesViewMode,
-    pub raw_layout: RawDiffLayout,
-    pub is_subtitle: bool,
-    pub binary_summary: Option<String>,
-    pub left_text: String,
-    pub right_text: String,
-    pub diff: AssDiff,
-    pub expanded_unchanged_groups: BTreeSet<usize>,
-    pub active_change_index: usize,
-}
-
-impl ChangesTabState {
-    pub fn from_ass(
-        path: PathBuf,
-        comparison_label: impl Into<String>,
-        left_ass: impl Into<String>,
-        right_ass: impl Into<String>,
-    ) -> Self {
-        let left_text = left_ass.into();
-        let right_text = right_ass.into();
-        let diff = diff_ass(left_text.as_bytes(), right_text.as_bytes());
-        Self {
-            path,
-            comparison_label: comparison_label.into(),
-            mode: ChangesViewMode::Lines,
-            raw_layout: RawDiffLayout::SideBySide,
-            is_subtitle: true,
-            binary_summary: None,
-            left_text,
-            right_text,
-            diff,
-            expanded_unchanged_groups: BTreeSet::new(),
-            active_change_index: 0,
-        }
-    }
-
-    pub fn binary(path: PathBuf, comparison_label: impl Into<String>, summary: String) -> Self {
-        Self {
-            path,
-            comparison_label: comparison_label.into(),
-            mode: ChangesViewMode::RawText,
-            raw_layout: RawDiffLayout::Inline,
-            is_subtitle: false,
-            binary_summary: Some(summary),
-            left_text: String::new(),
-            right_text: String::new(),
-            diff: AssDiff::default(),
-            expanded_unchanged_groups: BTreeSet::new(),
-            active_change_index: 0,
-        }
-    }
-
-    pub fn tab_title(&self) -> String {
-        with_bundled_i18n(|i18n| self.tab_title_i18n(i18n))
-    }
-
-    pub fn tab_title_i18n(&self, i18n: &I18n) -> String {
-        let name = self
-            .path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.path.display().to_string());
-        let mut args = FluentArgs::new();
-        args.set("file", name.as_str());
-        i18n.format("source-control-changes-tab-title", &args)
-    }
-
-    pub fn changed_row_indices(&self) -> Vec<usize> {
-        self.diff
-            .lines
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, row)| (row.kind != LineDiffKind::Unchanged).then_some(idx))
-            .collect()
-    }
-
-    pub fn next_change(&mut self) -> Option<usize> {
-        let changed = self.changed_row_indices();
-        if changed.is_empty() {
-            return None;
-        }
-        self.active_change_index = (self.active_change_index + 1) % changed.len();
-        Some(changed[self.active_change_index])
-    }
-
-    pub fn prev_change(&mut self) -> Option<usize> {
-        let changed = self.changed_row_indices();
-        if changed.is_empty() {
-            return None;
-        }
-        self.active_change_index = if self.active_change_index == 0 {
-            changed.len() - 1
-        } else {
-            self.active_change_index - 1
-        };
-        Some(changed[self.active_change_index])
-    }
-
-    pub fn row_at(&self, index: usize) -> Option<&LineDiffRow> {
-        self.diff.lines.get(index)
     }
 }
 

@@ -1,0 +1,335 @@
+use std::ops::Range;
+
+use gpui::{
+    App, Div, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, ParentElement as _,
+    SharedString, Stateful, StrikethroughStyle, Styled as _, StyledText, div,
+    prelude::FluentBuilder as _, px,
+};
+use hikari_shell::controls::{ControlColours, rgba};
+use hikari_shell::{LocaleDirectionExt as _, UiFont, active_theme, colour_to_rgba};
+use hikari_theme::Colour;
+use hikari_vcs::{
+    AssDiff, AssLineSnapshot, ChangeKind, LineDiffKind, LineDiffRow, LineField, PropertyDiff,
+    StyleDiff, TextDiffKind, TextDiffSpan,
+};
+
+use super::super::panel::direction;
+use super::super::text::tr;
+use super::rows::TextRow;
+
+const GLYPH_WIDTH: f32 = 14.0;
+const NUMBER_WIDTH: f32 = 84.0;
+const TEXT_NUMBER_WIDTH: f32 = 44.0;
+const PADDING: f32 = 4.0;
+
+/// A column with one value of each Line. The number and the text have places of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Column {
+    Start,
+    End,
+    Style,
+    Actor,
+    Effect,
+    Layer,
+    Margins,
+}
+
+impl Column {
+    const ALL: [Self; 7] = [
+        Self::Start,
+        Self::End,
+        Self::Style,
+        Self::Actor,
+        Self::Effect,
+        Self::Layer,
+        Self::Margins,
+    ];
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Start => "source-control-column-start",
+            Self::End => "source-control-column-end",
+            Self::Style => "source-control-column-style",
+            Self::Actor => "source-control-column-actor",
+            Self::Effect => "source-control-column-effect",
+            Self::Layer => "source-control-column-layer",
+            Self::Margins => "source-control-column-margins",
+        }
+    }
+
+    fn width(self) -> f32 {
+        match self {
+            Self::Start | Self::End => 76.0,
+            Self::Style | Self::Actor | Self::Effect => 100.0,
+            Self::Layer => 40.0,
+            Self::Margins => 72.0,
+        }
+    }
+
+    fn value(self, line: &AssLineSnapshot) -> String {
+        match self {
+            Self::Start => time(line.start_us),
+            Self::End => time(line.end_us),
+            Self::Style => line.style.clone(),
+            Self::Actor => line.actor.clone(),
+            Self::Effect => line.effect.clone(),
+            Self::Layer => line.layer.to_string(),
+            Self::Margins => format!("{} {} {}", line.margin_l, line.margin_r, line.margin_v),
+        }
+    }
+
+    fn is_plain(self, line: &AssLineSnapshot) -> bool {
+        match self {
+            Self::Start | Self::End | Self::Style => false,
+            Self::Actor => line.actor.is_empty(),
+            Self::Effect => line.effect.is_empty(),
+            Self::Layer => line.layer == 0,
+            Self::Margins => (line.margin_l, line.margin_r, line.margin_v) == (0, 0, 0),
+        }
+    }
+}
+
+/// The columns that say something about at least one changed Line.
+pub(super) fn columns(diff: &AssDiff) -> Vec<Column> {
+    let changed = diff.lines.iter();
+    let changed = changed.filter(|line| line.kind != LineDiffKind::Unchanged);
+    let lines: Vec<&AssLineSnapshot> = changed
+        .flat_map(|line| line.old_line.iter().chain(&line.new_line))
+        .collect();
+    let says_something = |column: &Column| lines.iter().any(|line| !column.is_plain(line));
+    Column::ALL.into_iter().filter(says_something).collect()
+}
+
+fn time(us: i64) -> String {
+    let hundredths = (us.max(0) + 5_000) / 10_000;
+    let (seconds, minutes) = (hundredths / 100, hundredths / 6_000);
+    format!(
+        "{}:{:02}:{:02}.{:02}",
+        minutes / 60,
+        minutes % 60,
+        seconds % 60,
+        hundredths % 100
+    )
+}
+
+fn cell(width: f32) -> Div {
+    div()
+        .flex_shrink_0()
+        .w(px(width))
+        .py(px(PADDING))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+}
+
+fn text_cell() -> Div {
+    div().flex_1().min_w_0().py(px(PADDING))
+}
+
+pub(super) fn header(columns: &[Column], cx: &App) -> Div {
+    let c = ControlColours::active(cx);
+    let titles = columns
+        .iter()
+        .map(|column| cell(column.width()).child(tr(cx, column.title())));
+    div()
+        .flex()
+        .flex_row_for(direction(cx))
+        .flex_shrink_0()
+        .gap(px(8.0))
+        .px(px(8.0))
+        .border_b_1()
+        .border_color(rgba(c.line))
+        .text_color(rgba(c.muted))
+        .child(cell(GLYPH_WIDTH))
+        .child(cell(NUMBER_WIDTH).child("#"))
+        .children(titles)
+        .child(text_cell().child(tr(cx, "source-control-column-text")))
+}
+
+pub(super) fn heading(name: &str) -> Div {
+    div()
+        .py(px(PADDING))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(name.to_owned())
+}
+
+fn struck(value: impl Into<SharedString>, cx: &App) -> Div {
+    let c = ControlColours::active(cx);
+    div()
+        .line_through()
+        .text_color(rgba(c.muted))
+        .child(value.into())
+}
+
+fn glyph(sign: &'static str, colour: Colour) -> Div {
+    cell(GLYPH_WIDTH)
+        .font_weight(FontWeight::BOLD)
+        .text_color(rgba(colour))
+        .child(sign)
+}
+
+fn change_glyph(kind: ChangeKind, cx: &App) -> Div {
+    let roles = active_theme(cx).roles;
+    match kind {
+        ChangeKind::Added => glyph("+", roles.success()),
+        ChangeKind::Removed => glyph("−", roles.danger()),
+        ChangeKind::Changed => glyph("~", roles.accent()),
+    }
+}
+
+pub(super) fn property(base: Stateful<Div>, diff: &PropertyDiff, cx: &App) -> Stateful<Div> {
+    base.child(change_glyph(diff.kind, cx))
+        .child(cell(160.0).child(diff.key.clone()))
+        .child(
+            text_cell()
+                .children(diff.old_value.clone().map(|old| struck(old, cx)))
+                .children(diff.new_value.clone().map(|new| div().child(new))),
+        )
+}
+
+pub(super) fn style(base: Stateful<Div>, diff: &StyleDiff, cx: &App) -> Stateful<Div> {
+    let c = ControlColours::active(cx);
+    let fields = diff.changed_fields.iter().map(|field| {
+        div()
+            .flex()
+            .flex_row_for(direction(cx))
+            .gap(px(PADDING))
+            .child(div().text_color(rgba(c.muted)).child(field.field.clone()))
+            .child(struck(field.old_value.clone(), cx))
+            .child(field.new_value.clone())
+    });
+    let fields = (diff.kind == ChangeKind::Changed).then(|| {
+        div()
+            .flex()
+            .flex_row_for(direction(cx))
+            .flex_wrap()
+            .gap_x(px(12.0))
+            .children(fields)
+    });
+    base.child(change_glyph(diff.kind, cx))
+        .child(cell(160.0).child(diff.name.clone()))
+        .child(text_cell().children(fields))
+}
+
+pub(super) fn line(
+    base: Stateful<Div>,
+    diff: &LineDiffRow,
+    columns: &[Column],
+    cx: &App,
+) -> Stateful<Div> {
+    let c = ControlColours::active(cx);
+    let roles = active_theme(cx).roles;
+    let Some(current) = diff.new_line.as_ref().or(diff.old_line.as_ref()) else {
+        return base;
+    };
+    let was = diff
+        .old_line
+        .as_ref()
+        .filter(|_| diff.kind == LineDiffKind::Changed);
+    let sign = match diff.kind {
+        LineDiffKind::Unchanged => cell(GLYPH_WIDTH),
+        LineDiffKind::Added => glyph("+", roles.success()),
+        LineDiffKind::Removed => glyph("−", roles.danger()),
+        LineDiffKind::Changed => glyph("~", roles.accent()),
+    };
+    let number = match (diff.old_index, diff.new_index) {
+        (Some(old), Some(new)) if old != new => format!("{} → {}", old + 1, new + 1),
+        (old, new) => new
+            .or(old)
+            .map_or_else(String::new, |at| (at + 1).to_string()),
+    };
+    let values = columns.iter().map(|&column| {
+        let value = column.value(current);
+        let old = was.map(|was| column.value(was)).filter(|old| *old != value);
+        cell(column.width())
+            .children(old.map(|old| struck(old, cx)))
+            .child(div().overflow_hidden().text_ellipsis().child(value))
+    });
+    let became = diff
+        .changed_fields
+        .contains(&LineField::Comment)
+        .then(|| match current.comment {
+            true => "source-control-became-comment",
+            false => "source-control-became-dialogue",
+        })
+        .map(|id| div().text_color(rgba(c.accent)).child(tr(cx, id)));
+    let text = match was {
+        Some(was) if was.text != current.text => div().child(changed_text(&diff.text_spans, cx)),
+        _ => div().child(current.text.clone()),
+    };
+    let is_quiet = current.comment || diff.kind == LineDiffKind::Unchanged;
+    base.child(sign)
+        .child(cell(NUMBER_WIDTH).text_color(rgba(c.muted)).child(number))
+        .children(values)
+        .child(text_cell().children(became).child(text))
+        .when(is_quiet, |row| row.text_color(rgba(c.muted)))
+}
+
+fn changed_text(spans: &[TextDiffSpan], cx: &App) -> StyledText {
+    let theme = active_theme(cx);
+    let on = |colour: Colour| Some(Hsla::from(colour_to_rgba(colour)));
+    let removed = HighlightStyle {
+        background_color: on(theme.danger_fill()),
+        strikethrough: Some(StrikethroughStyle {
+            thickness: px(1.0),
+            color: None,
+        }),
+        ..HighlightStyle::default()
+    };
+    let added = HighlightStyle {
+        background_color: on(theme.success_fill()),
+        ..HighlightStyle::default()
+    };
+    let mut text = String::new();
+    let mut marked: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+    for span in spans {
+        let start = text.len();
+        text.push_str(&span.text);
+        match span.kind {
+            TextDiffKind::Equal => {}
+            TextDiffKind::Removed => marked.push((start..text.len(), removed)),
+            TextDiffKind::Added => marked.push((start..text.len(), added)),
+        }
+    }
+    StyledText::new(text).with_highlights(marked)
+}
+
+pub(super) fn text(
+    base: Stateful<Div>,
+    row: &TextRow,
+    (old_text, new_text): (&[String], &[String]),
+    is_side_by_side: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let c = ControlColours::active(cx);
+    let theme = active_theme(cx);
+    let number = |side: Option<usize>| {
+        let number = side.map(|line| (line + 1).to_string());
+        cell(TEXT_NUMBER_WIDTH)
+            .text_color(rgba(c.muted))
+            .children(number)
+    };
+    let side = |text: &[String], at: Option<usize>, tint: Colour| {
+        let is_marked = row.hunk.is_some() && at.is_some();
+        let line = at.and_then(|at| text.get(at)).cloned();
+        text_cell()
+            .font_family(UiFont::mono_family(cx))
+            .when(is_marked, |cell| cell.bg(rgba(tint)))
+            .children(line)
+    };
+    let (removed, added) = (theme.danger_fill(), theme.success_fill());
+    if is_side_by_side {
+        return base
+            .child(number(row.old))
+            .child(side(old_text, row.old, removed))
+            .child(number(row.new))
+            .child(side(new_text, row.new, added));
+    }
+    let shown = match row.new {
+        Some(_) => side(new_text, row.new, added),
+        None => side(old_text, row.old, removed),
+    };
+    base.child(number(row.old))
+        .child(number(row.new))
+        .child(shown)
+}
