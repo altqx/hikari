@@ -1,11 +1,11 @@
 use crate::abi::{
     HIKARI_WEBVIEW_ABI_MAGIC, HIKARI_WEBVIEW_ABI_VERSION, HikariCallbacksV1, HikariCreateConfigV1,
-    HikariErrSink, HikariRect, HikariSlice, HikariSnapshotSink, HikariWebViewAbiV1,
+    HikariErrSink, HikariRect, HikariSlice, HikariSnapshotSink, HikariTextMenu, HikariWebViewAbiV1,
 };
 use hikari_plugin_protocol::{PanelArea, TrustTier, WebViewPanelSpec};
 use hikari_webview_core::{
-    LogicalRect, WebViewBackend, WebViewCallbacks, WebViewCreateConfig, WebViewHandle,
-    WebViewSnapshot,
+    LogicalRect, PageTextCommand, PageTextMenu, WebViewBackend, WebViewCallbacks,
+    WebViewCreateConfig, WebViewHandle, WebViewSnapshot,
 };
 use raw_window_handle::{RawWindowHandle, XlibWindowHandle};
 use std::any::{Any, TypeId};
@@ -90,6 +90,20 @@ impl AddonCallbackGuard {
         if let Some(cb) = self.raw.on_blocked_popup {
             let bytes = url.as_bytes();
             cb(self.raw.ctx, bytes.as_ptr(), bytes.len());
+        }
+    }
+
+    fn emit_text_menu(&self, menu: PageTextMenu) {
+        if let Some(cb) = self.raw.on_text_menu {
+            let menu = HikariTextMenu {
+                at_x: menu.at.0,
+                at_y: menu.at.1,
+                can_undo: u8::from(menu.can_undo),
+                can_redo: u8::from(menu.can_redo),
+                can_copy: u8::from(menu.can_copy),
+                can_paste: u8::from(menu.can_paste),
+            };
+            cb(self.raw.ctx, menu);
         }
     }
 }
@@ -224,10 +238,12 @@ unsafe extern "C" fn create_child_trampoline<B: WebViewBackend + Default + 'stat
         let ipc_guard = Arc::clone(&cb_guard);
         let nav_guard = Arc::clone(&cb_guard);
         let pop_guard = Arc::clone(&cb_guard);
+        let menu_guard = Arc::clone(&cb_guard);
         let rust_callbacks = WebViewCallbacks {
             on_ipc: Arc::new(move |m| ipc_guard.emit_ipc(m)),
             on_blocked_navigation: Arc::new(move |u| nav_guard.emit_blocked_nav(u)),
             on_blocked_popup: Arc::new(move |u| pop_guard.emit_blocked_popup(u)),
+            on_text_menu: Arc::new(move |menu| menu_guard.emit_text_menu(menu)),
         };
 
         let backend = B::default();
@@ -399,6 +415,17 @@ unsafe extern "C" fn focus_parent_trampoline(handle: *mut c_void, err: HikariErr
     run_handle_op_ref(handle, err, |c| c.handle_ref()?.focus_parent())
 }
 
+unsafe extern "C" fn finish_text_menu_trampoline(
+    handle: *mut c_void,
+    chosen: u32,
+    err: HikariErrSink,
+) -> u8 {
+    let chosen = (chosen as usize)
+        .checked_sub(1)
+        .and_then(|place| PageTextCommand::ALL.get(place).copied());
+    run_handle_op_ref(handle, err, |c| c.handle_ref()?.finish_text_menu(chosen))
+}
+
 unsafe extern "C" fn capture_snapshot_trampoline(
     handle: *mut c_void,
     scale_factor: f32,
@@ -474,6 +501,7 @@ pub fn export_backend_v1<B: WebViewBackend + Default + 'static>() -> *const Hika
         pump_events: Some(pump_events_trampoline::<B>),
         cut_out: Some(cut_out_trampoline),
         set_scale: Some(set_scale_trampoline),
+        finish_text_menu: Some(finish_text_menu_trampoline),
     });
     let ptr = Box::into_raw(table) as *const HikariWebViewAbiV1;
     guard.insert(key, ptr as usize);

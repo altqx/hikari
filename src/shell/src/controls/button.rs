@@ -691,6 +691,7 @@ pub struct ToolButton {
     fill: ToolFill,
     icon_size: f32,
     side: Option<f32>,
+    height: Option<f32>,
     checked: bool,
     disabled: bool,
     focus: Option<FocusHandle>,
@@ -712,6 +713,7 @@ impl ToolButton {
             fill: ToolFill::None,
             icon_size: ICON,
             side: None,
+            height: None,
             checked: false,
             disabled: false,
             focus: None,
@@ -739,6 +741,12 @@ impl ToolButton {
     /// Qt's `implicitWidth` and `implicitHeight`, for a button smaller than a control row.
     pub fn side(mut self, side: f32) -> Self {
         self.side = Some(side);
+        self
+    }
+
+    /// Qt's `implicitHeight`, for a button that isn't square.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
         self
     }
 
@@ -802,7 +810,8 @@ impl RenderOnce for ToolButton {
             .items_center()
             .justify_center()
             .flex_shrink_0()
-            .size(px(side))
+            .w(px(side))
+            .h(px(self.height.unwrap_or(side)))
             .rounded(px(RADIUS))
             .bg(base.map_or_else(transparent, rgba));
         if c.high_contrast && !self.disabled && self.checked {

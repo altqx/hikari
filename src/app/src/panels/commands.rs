@@ -588,7 +588,13 @@ pub(super) fn register_panel_commands(reg: &mut CommandRegistry, panel: &str) {
             ok()
         });
         let name = panel.to_owned();
-        reg.set_availability(&id, move |cx| available(&name, cx));
+        reg.set_availability(&id, move |cx| {
+            if name == ids::REVIEW && !ai_is_on(cx) {
+                CommandAvailability::Hidden
+            } else {
+                available(&name, cx)
+            }
+        });
     }
 }
 

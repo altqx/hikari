@@ -568,7 +568,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                     vec![
                         MenuItem::submenu(
                             "view-panels-video",
-                            "main-window-video",
+                            "video-video-86a80ffa",
                             vec![
                                 MenuItem::label_only("main-window-show"),
                                 MenuItem::label_only("main-window-float"),
@@ -576,7 +576,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                                 MenuItem::label_only("main-window-close"),
                             ],
                         ),
-                        MenuItem::submenu("view-panels-audio", "main-window-a-udio", vec![]),
+                        MenuItem::submenu("view-panels-audio", "audio-audio", vec![]),
                         MenuItem::submenu("view-panels-grid", "getting-started-grid", vec![]),
                         MenuItem::submenu(
                             "view-panels-line-editor",
@@ -606,7 +606,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                         ),
                         MenuItem::submenu(
                             "view-panels-history",
-                            "main-window-history-9809277b",
+                            "main-window-history-ad218f7e",
                             vec![],
                         ),
                         MenuItem::submenu("view-panels-find", "search-find", vec![]),
@@ -628,7 +628,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                         ),
                         MenuItem::submenu(
                             "view-panels-automation",
-                            "main-window-automation",
+                            "automation-automation",
                             vec![],
                         ),
                         MenuItem::submenu("view-panels-explorer", "explorer-explorer", vec![]),
@@ -644,6 +644,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                         ),
                         MenuItem::submenu("view-panels-log", "main-window-log", vec![]),
                         MenuItem::Separator,
+                        MenuItem::submenu("view-panels-review", "review-review", vec![]),
                         MenuItem::submenu("view-panels-agent", "agent-agent", vec![]),
                         MenuItem::Separator,
                         MenuItem::submenu(

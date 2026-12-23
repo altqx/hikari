@@ -206,27 +206,23 @@ impl Default for ReadingProblemsSettings {
 }
 
 impl ReadingProblemsSettings {
-    pub fn from_settings(settings: &SettingsEntity) -> Self {
+    pub fn from_settings(settings: &SettingsEntity, window: WindowId) -> Self {
         Self {
-            shown: settings.boolean(ids::PROBLEMS_READING, WindowId(0)),
+            shown: settings.boolean(ids::PROBLEMS_READING, window),
             profile: ReadingLimits {
                 cps_warning: settings
-                    .integer(ids::GRID_CPS_WARNING, WindowId(0))
+                    .integer(ids::GRID_CPS_WARNING, window)
                     .clamp(1, 1000) as i32,
-                cps_error: settings
-                    .integer(ids::GRID_CPS_ERROR, WindowId(0))
-                    .clamp(1, 1000) as i32,
+                cps_error: settings.integer(ids::GRID_CPS_ERROR, window).clamp(1, 1000) as i32,
                 line_length: settings
-                    .integer(ids::GRID_LINE_LENGTH, WindowId(0))
+                    .integer(ids::GRID_LINE_LENGTH, window)
                     .clamp(1, 1000) as i32,
-                max_lines: settings
-                    .integer(ids::GRID_MAX_LINES, WindowId(0))
-                    .clamp(1, 1000) as i32,
+                max_lines: settings.integer(ids::GRID_MAX_LINES, window).clamp(1, 1000) as i32,
             },
             all_chars_for_cps: settings
-                .boolean(ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_CPS, WindowId(0)),
+                .boolean(ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_CPS, window),
             all_chars_for_wraps: settings
-                .boolean(ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_WRAPS, WindowId(0)),
+                .boolean(ids::GRID_CALC_SPACES_AND_PUNCTUATION_FOR_WRAPS, window),
         }
     }
 }
@@ -1014,7 +1010,10 @@ impl ProblemsPanelView {
     ) -> Self {
         let mut reading = ReadingProblemsSource::new();
         let mut store = Problems::new();
-        let reading_settings = ReadingProblemsSettings::from_settings(settings.read(cx));
+        let reading_settings = ReadingProblemsSettings::from_settings(
+            settings.read(cx),
+            workspace.read(cx).active_window(),
+        );
         reading.set_settings(reading_settings, &mut store);
         let _i18n_sub = cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| {
             this.reading.invalidate_cache();
@@ -1220,7 +1219,10 @@ impl ProblemsPanelView {
     }
 
     fn sync_sources_quietly(&mut self, cx: &mut Context<Self>) {
-        let reading_settings = ReadingProblemsSettings::from_settings(self.settings.read(cx));
+        let reading_settings = ReadingProblemsSettings::from_settings(
+            self.settings.read(cx),
+            self.settings_window(cx),
+        );
         self.reading.set_settings(reading_settings, &mut self.store);
 
         let sessions = self.open_sessions(cx);
@@ -1260,6 +1262,10 @@ impl ProblemsPanelView {
         let id = ws.active_document()?;
         let ent = ws.session_entity(id)?;
         Some((id, ent))
+    }
+
+    fn settings_window(&self, cx: &App) -> WindowId {
+        self.workspace.read(cx).active_window()
     }
 
     pub fn severity_filter(&self) -> Option<ProblemSeverity> {
@@ -1662,7 +1668,7 @@ impl ProblemsPanelView {
     pub fn hide_done(&self, cx: &App) -> bool {
         self.settings
             .read(cx)
-            .boolean(ids::QC_NOTES_HIDE_DONE, WindowId(0))
+            .boolean(ids::QC_NOTES_HIDE_DONE, self.settings_window(cx))
     }
 
     fn set_hide_done(&mut self, hide: bool, cx: &mut Context<Self>) {
@@ -1676,7 +1682,7 @@ impl ProblemsPanelView {
         let section = self
             .settings
             .read(cx)
-            .text(ids::QC_NOTES_LAST_SECTION, WindowId(0));
+            .text(ids::QC_NOTES_LAST_SECTION, self.settings_window(cx));
         if section.is_empty() {
             String::from_utf8_lossy(QC_GENERAL_SECTION).into_owned()
         } else {

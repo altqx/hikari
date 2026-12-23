@@ -3,10 +3,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, AsyncApp, Context, Div, Entity, FocusHandle, FontWeight,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, AsyncApp, Context, Div, Entity, FocusHandle, FontWeight, ScrollHandle,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
+use gpui_component::Sizable as _;
 use gpui_component::input::{Textarea, TextareaState};
 use hikari_automation::{
     AutomationReset, AutomationResetOutcome, ReinstallPlan, ResetDate, automation_reset_due,
@@ -14,11 +14,12 @@ use hikari_automation::{
 };
 use hikari_automation_ui::{AutomationRuntime, AutomationRuntimeHandle, PackageState};
 use hikari_settings::UserFolder;
-use hikari_shell::controls::{Button, FooterRole};
+use hikari_shell::controls::{Button, FooterRole, ScrollBar};
 use hikari_shell::{
     DialogContent, DialogWindowSpec, I18nHandle, LocaleDirectionExt as _, Modality, hotkey_id_of,
     hotkey_label, program_direction,
 };
+use hikari_theme::UiFont;
 
 use super::dialog_window::{
     accept, body_text, default_button, footer, icon, icon_text_button, open_hosted, palette, tr,
@@ -28,6 +29,8 @@ use super::star_prompt::something_open;
 
 const ID: &str = "automationReset";
 const TEXT_WIDTH: f32 = 440.0;
+const SCRIPTS_MAX_HEIGHT: f32 = 240.0;
+const TEXT_AREA_INSET: f32 = 4.0;
 const IDLE_CHECK: Duration = Duration::from_millis(250);
 const RESET_ENV: &str = "HIKARISUB_AUTOMATION_RESET";
 
@@ -65,6 +68,7 @@ struct ResetNotice {
     reinstalling: bool,
     backup: Entity<TextareaState>,
     default: FocusHandle,
+    scripts: ScrollHandle,
     _runtime: Subscription,
 }
 
@@ -107,6 +111,7 @@ fn show(reset: AutomationReset, cx: &mut App) {
             reinstalling: false,
             backup,
             default,
+            scripts: ScrollHandle::new(),
         });
         (view, spec)
     });
@@ -170,6 +175,7 @@ impl ResetNotice {
         let namespace = script.namespace.clone();
         let runtime = self.runtime.clone();
         div()
+            .flex_none()
             .mt(px(2.0))
             .flex()
             .flex_row_for(program_direction(cx))
@@ -194,13 +200,38 @@ impl ResetNotice {
             })
     }
 
+    fn script_list(&self, scripts: Vec<AnyElement>, cx: &App) -> Div {
+        let overflows = self.scripts.max_offset().y > px(0.5);
+        let rows = div()
+            .id("automationResetScripts")
+            .max_h(px(SCRIPTS_MAX_HEIGHT))
+            .overflow_y_scroll()
+            .track_scroll(&self.scripts)
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .when(overflows, |rows| {
+                rows.pe_for(program_direction(cx), px(14.0))
+            })
+            .children(scripts);
+        div().relative().child(rows).when(overflows, |list| {
+            list.child(
+                ScrollBar::vertical("automationResetScriptsBar", &self.scripts)
+                    .always_on()
+                    .at_edge(),
+            )
+        })
+    }
+
     fn render_moved(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let p = palette(cx);
         let backup = Textarea::new(&self.backup)
             .appearance(false)
             .bordered(false)
             .readonly(true)
-            .p(px(0.0))
+            .xsmall()
+            .mx(px(-TEXT_AREA_INSET))
+            .text_size(UiFont::current(cx).size)
             .text_color(p.text)
             .aria_label(tr(cx, "automation-backup"));
         let built_in = self.plan.built_in.iter().map(|script| {
@@ -212,32 +243,29 @@ impl ResetNotice {
             )
         });
         let built_in: Vec<SharedString> = built_in.collect();
+        let moved = self.reset.moved.iter();
+        let moved = moved.map(|entry| div().truncate().text_align_by(entry).child(entry.clone()));
         let shown = if self.reinstalling {
             self.plan.queued.len()
         } else {
             0
         };
         let scripts: Vec<_> = (0..shown)
-            .map(|index| self.render_script(index, window, cx))
+            .map(|index| self.render_script(index, window, cx).into_any_element())
             .collect();
         div()
             .flex()
             .flex_col()
             .gap(px(4.0))
             .child(heading("automation-moved", cx))
-            .children(
-                self.reset
-                    .moved
-                    .iter()
-                    .map(|entry| div().truncate().text_align_by(entry).child(entry.clone())),
-            )
+            .child(div().children(moved))
             .child(heading("automation-backup", cx).mt(px(6.0)))
             .child(backup)
             .when(!built_in.is_empty(), |list| {
                 list.child(heading("automation-now-built-in", cx).mt(px(6.0)))
                     .children(built_in)
             })
-            .children(scripts)
+            .when(shown > 0, |list| list.child(self.script_list(scripts, cx)))
             .child(
                 div()
                     .mt(px(6.0))

@@ -13,9 +13,9 @@ mod text_menu;
 #[cfg(target_os = "linux")]
 use hikari_webview_core::LIMITS_MISSING_ERROR;
 use hikari_webview_core::{
-    AllowedNavigation, LimitsProof, LogicalRect, PLUGIN_SCHEME, ProtocolResponse, SnapshotDone,
-    WebViewBackend, WebViewCallbacks, WebViewCreateConfig, WebViewHandle, allow_new_window,
-    serve_plugin_request,
+    AllowedNavigation, LimitsProof, LogicalRect, PLUGIN_SCHEME, PageTextCommand, ProtocolResponse,
+    SnapshotDone, WebViewBackend, WebViewCallbacks, WebViewCreateConfig, WebViewHandle,
+    allow_new_window, serve_plugin_request,
 };
 use http::Response;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -89,6 +89,7 @@ impl WebViewBackend for WryWebViewBackend {
         let on_failure = std::sync::Arc::clone(&on_ipc);
         let on_blocked_nav = callbacks.on_blocked_navigation;
         let on_blocked_popup = callbacks.on_blocked_popup;
+        let on_text_menu = callbacks.on_text_menu;
 
         #[cfg(target_os = "linux")]
         gtk::init().map_err(|e| format!("gtk::init failed: {e}"))?;
@@ -168,6 +169,7 @@ impl WebViewBackend for WryWebViewBackend {
             failure::report(&webview, on_failure);
             let page_window = {
                 use wry::WebViewExtUnix as _;
+                text_menu::install(&webview.webview(), on_text_menu);
                 let app = u32::try_from(xid).map_err(|e| e.to_string())?;
                 page_window::PageWindow::of(&webview.webview(), app).map_err(|e| e.to_string())?
             };
@@ -175,7 +177,7 @@ impl WebViewBackend for WryWebViewBackend {
         };
 
         #[cfg(target_os = "windows")]
-        let (webview, page_window) = {
+        let (webview, page_window, asked_menu) = {
             let hwnd = match parent {
                 RawWindowHandle::Win32(h) => h.hwnd,
                 other => return Err(format!("expected Win32 handle, got {other:?}")),
@@ -189,17 +191,17 @@ impl WebViewBackend for WryWebViewBackend {
             if let Some(engine) = &engine {
                 engine.close_spare_view();
             }
-            text_menu::install(&webview)?;
+            let asked_menu = text_menu::install(&webview, on_text_menu)?;
             failure::report(&webview, on_failure)?;
             let app = windows::Win32::Foundation::HWND(hwnd.get() as _);
             let page_window =
                 page_window::PageWindow::of(&webview, app).map_err(|e| e.to_string())?;
-            (webview, page_window)
+            (webview, page_window, asked_menu)
         };
 
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         let webview = {
-            let _ = (parent, builder, on_failure);
+            let _ = (parent, builder, on_failure, on_text_menu);
             return Err("wry child web views are only supported on Linux X11 and Windows".into());
         };
 
@@ -209,6 +211,8 @@ impl WebViewBackend for WryWebViewBackend {
             zoom: 1.0,
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             page_window,
+            #[cfg(target_os = "windows")]
+            asked_menu,
             #[cfg(target_os = "windows")]
             _engine: engine,
         }))
@@ -249,7 +253,6 @@ fn apply_webkit_limits(webview: &WebView) -> Result<(), String> {
     settings.set_enable_webrtc(false);
     settings.set_enable_media_stream(false);
     settings.set_enable_dns_prefetching(false);
-    text_menu::install(&view);
     Ok(())
 }
 
@@ -275,6 +278,8 @@ struct WryWebViewHandle {
     zoom: f64,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     page_window: std::rc::Rc<page_window::PageWindow>,
+    #[cfg(target_os = "windows")]
+    asked_menu: std::rc::Rc<std::cell::RefCell<Option<text_menu::AskedMenu>>>,
     #[cfg(target_os = "windows")]
     _engine: Option<std::rc::Rc<engine::Engine>>,
 }
@@ -367,6 +372,19 @@ impl WebViewHandle for WryWebViewHandle {
         self.page_window
             .give_keyboard_to_app()
             .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    fn finish_text_menu(&self, chosen: Option<PageTextCommand>) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        if let Some(command) = chosen {
+            use wry::WebViewExtUnix as _;
+            text_menu::run(&self.inner()?.webview(), command);
+        }
+        #[cfg(target_os = "windows")]
+        text_menu::finish(&self.asked_menu, chosen).map_err(|e| e.to_string())?;
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        let _ = chosen;
         Ok(())
     }
 

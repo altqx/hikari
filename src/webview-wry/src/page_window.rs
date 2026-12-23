@@ -1,7 +1,7 @@
 #[cfg(target_os = "linux")]
 pub(crate) use linux::{PageWindow, follow_focus};
 #[cfg(target_os = "windows")]
-pub(crate) use win::{PageWindow, cut_out, follow_focus};
+pub(crate) use win::{PageWindow, container_of, cut_out, follow_focus};
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -339,7 +339,9 @@ mod win {
         }
     }
 
-    fn container_of(controller: &ICoreWebView2Controller) -> windows::core::Result<HWND> {
+    pub(crate) fn container_of(
+        controller: &ICoreWebView2Controller,
+    ) -> windows::core::Result<HWND> {
         let mut container = HWND::default();
         // SAFETY: the controller is a live COM object, and `container` outlives the call.
         unsafe { controller.ParentWindow(&mut container)? };
