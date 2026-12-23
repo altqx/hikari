@@ -68,6 +68,7 @@ use crate::settings::{
     format_split_every, touches_filter_setting,
 };
 use crate::tab_scroll::{GridTopRow, grid_scroll_position, record_grid_scroll_position};
+use crate::wheel::wheel_rows_distance;
 
 pub const PANEL_GRID: &str = "grid";
 
@@ -1816,12 +1817,10 @@ impl GridView {
     }
 
     fn on_scroll(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let step = px(self.layout.geometry.row_height * 3.0);
-        let delta = event.delta.pixel_delta(step);
-        let dx = -f32::from(delta.x);
-        let dy = -f32::from(delta.y);
-        if dx != 0.0 || dy != 0.0 {
-            self.wheel_scroll(dx, dy, cx);
+        let row_height = self.layout.geometry.row_height;
+        let dy = wheel_rows_distance(event.delta, event.modifiers.shift, row_height);
+        if dy != 0.0 {
+            self.wheel_scroll(0.0, dy, cx);
         }
     }
 
