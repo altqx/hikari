@@ -7,7 +7,9 @@ use gpui::{
     SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::InputState;
-use hikari_shell::controls::{Button, CheckBox, FieldError, SpinBox, SpinBoxEvent, TextField};
+use hikari_shell::controls::{
+    Button, CheckBox, ControlColours, FieldError, SpinBox, SpinBoxEvent, TextField, busy_ring,
+};
 use hikari_shell::{colour_to_rgba, dialog_window_handle};
 use hikari_video::analysis::{FramePoint, KeyColour};
 
@@ -117,8 +119,11 @@ impl Render for PointPicker {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_color(p.muted)
-                    .child("…")
+                    .child(busy_ring(
+                        "video-analysis-reading",
+                        32.0,
+                        &ControlColours::active(cx),
+                    ))
             });
             return frame.children(waiting);
         };
