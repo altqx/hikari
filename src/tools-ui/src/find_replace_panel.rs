@@ -16,7 +16,7 @@ use hikari_a11y::AnnouncementHostHandle;
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
-use hikari_document::{DocumentId, DocumentSession, LineId, Selection};
+use hikari_document::{DocumentId, DocumentSession, LineId, Selection, SessionDiff};
 use hikari_i18n::FluentArgs;
 use hikari_seams::{EditorField, NoopRegexEngine, RegexEngine, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
@@ -778,11 +778,19 @@ impl FindReplacePanelView {
             .read(cx)
             .active_session_entity()
             .map(|session| {
-                cx.subscribe(&session, |this, _, _: &DocumentSessionChanged, cx| {
-                    this.recount_soon(cx);
+                cx.subscribe(&session, |this, _, event: &DocumentSessionChanged, cx| {
+                    if this.count_depends_on(&event.diff) {
+                        this.recount_soon(cx);
+                    }
                 })
             });
         self.recount_soon(cx);
+    }
+
+    fn count_depends_on(&self, change: &SessionDiff) -> bool {
+        let only_some_lines =
+            self.opts.scope == FindScope::Document && self.opts.lines != FindLines::All;
+        !self.opts.find.is_empty() && (change.document || (change.selection && only_some_lines))
     }
 
     fn recount_soon(&mut self, cx: &mut Context<Self>) {
@@ -1288,7 +1296,7 @@ impl FindReplacePanelView {
         let before = self.spoken_count(cx);
         let mut host = ReadOnlyFindHost::from_workspace(self.workspace.read(cx), cx);
         self.pattern_error = self.engine.pattern_error(&mut host, &self.opts);
-        self.count = if self.pattern_error.is_empty() {
+        self.count = if self.pattern_error.is_empty() && !self.opts.find.is_empty() {
             self.engine.count(&mut host, &self.opts)
         } else {
             FindCount::default()

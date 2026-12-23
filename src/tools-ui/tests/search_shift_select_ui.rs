@@ -4,15 +4,16 @@ mod common;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use common::{open_ass_in_workspace, setup_env, temp_dir};
 use gpui::{App, AppContext as _, TestAppContext, VisualTestContext};
 use hikari_document::{LineId, Selection};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::{CommandAvailability, CommandRegistry, WorkspaceHandle};
+use hikari_shell::{CommandAvailability, CommandRegistry, SearchHitsGlobal, WorkspaceHandle};
 use hikari_tools::find_replace::{
-    FindAnswer, FindReplaceSettings, FindScope, find_replace_options,
+    FindAnswer, FindLines, FindReplaceSettings, FindScope, find_replace_options,
 };
 use hikari_tools::select_lines::SelectAction;
 use hikari_tools::style_manager::{Tier, document_styles};
@@ -245,6 +246,69 @@ fn replacing_in_open_documents_never_writes_the_reference(cx: &mut TestAppContex
         });
         assert_eq!(first_text(reference, cx), Some(b"one".to_vec()));
     });
+}
+
+#[gpui::test]
+fn marked_matches_follow_the_selection_only_when_the_search_does(cx: &mut TestAppContext) {
+    let dir = temp_dir("find-marks");
+    let env = cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_EPISODE, cx);
+        env
+    });
+    let session = env
+        .workspace
+        .read_with(cx, |ws, _| ws.active_session_entity())
+        .expect("the episode");
+    let ids: Vec<LineId> = session.read_with(cx, |session, _| {
+        session.document().lines().map(|line| line.id).collect()
+    });
+    let window = cx.add_window(|_, cx| {
+        FindReplacePanelView::new(
+            env.workspace.clone(),
+            env.settings.clone(),
+            env.i18n.clone(),
+            env.editor_focus.clone(),
+            cx,
+        )
+    });
+    let marked = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let hits = cx.try_global::<SearchHitsGlobal>()?.0.clone()?;
+            Some(hits.lines.clone())
+        })
+    };
+    let select = |line, cx: &mut TestAppContext| {
+        session.update(cx, |session, cx| {
+            session.set_selection(Selection::single(line), cx);
+        });
+    };
+    let change = |cx: &mut TestAppContext,
+                  edit: &dyn Fn(
+        &mut FindReplacePanelView,
+        &mut gpui::Context<FindReplacePanelView>,
+    )| {
+        window
+            .update(cx, |panel, _, cx| edit(panel, cx))
+            .expect("the Find panel");
+    };
+
+    select(ids[1], cx);
+    change(cx, &|panel, cx| {
+        panel.set_find_text("one", cx);
+        panel.set_lines(FindLines::Selected, cx);
+    });
+    assert_eq!(marked(cx), None);
+    select(ids[0], cx);
+    assert_eq!(marked(cx), Some([ids[0]].into()));
+    change(cx, &|panel, cx| panel.set_lines(FindLines::All, cx));
+    select(ids[1], cx);
+    assert_eq!(marked(cx), Some([ids[0]].into()));
+    change(cx, &|panel, cx| panel.set_find_text("", cx));
+    assert_eq!(marked(cx), None);
 }
 
 #[gpui::test]
