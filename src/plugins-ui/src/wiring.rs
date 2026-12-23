@@ -32,7 +32,7 @@ use crate::processes::{
     take_edit_turn, tell_panel_drawn, tell_plugins_changed,
 };
 use crate::quick_input::{popup_operation, serve_popup};
-use crate::runtime::{PluginRuntimeGlobal, PluginRuntimeState};
+use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeGlobal, PluginRuntimeState};
 use crate::settings_page::set_plugin_setting;
 use crate::status_items::{self, StatusItemOutcome};
 use crate::surface::values::text;
@@ -295,24 +295,44 @@ pub fn report_error(title_ftl: &str, reason: &str, cx: &mut App) {
 pub fn report_sandbox_refusal(plugin_id: &str, why: &str, cx: &mut App) {
     let why = [("arg1", why.to_owned())];
     let reason = tr(cx, "plugins-sandbox-not-applied", &why);
-    report_not_started(plugin_id, "plugins-didn-t-start-6ba6a093", reason, cx);
+    let title = "plugins-didn-t-start-6ba6a093";
+    report_not_started(
+        plugin_id,
+        title,
+        reason,
+        |plugin| &mut plugin.last_error,
+        cx,
+    );
 }
 
 /// Tells the user that a plugin's program wasn't started because it can't be sandboxed here.
 pub fn report_program_refusal(plugin_id: &str, why: &str, cx: &mut App) {
     let why = [("arg1", why.to_owned())];
     let reason = tr(cx, "plugins-its-program-wasn-t-started", &why);
-    report_not_started(plugin_id, "plugins-a-program-didn-t-start", reason, cx);
+    let title = "plugins-a-program-didn-t-start";
+    report_not_started(
+        plugin_id,
+        title,
+        reason,
+        |plugin| &mut plugin.program_error,
+        cx,
+    );
 }
 
 /// Tells the user, once per reason, that a plugin's process wasn't started.
-fn report_not_started(plugin_id: &str, title: &str, reason: String, cx: &mut App) {
+fn report_not_started(
+    plugin_id: &str,
+    title: &str,
+    reason: String,
+    error_of: fn(&mut ManagedPluginSnapshot) -> &mut Option<String>,
+    cx: &mut App,
+) {
     let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
         return;
     };
     let name = rt.with_state_mut(|st, _| {
         let plugin = st.plugins.get_mut(plugin_id)?;
-        let known = plugin.last_error.replace(reason.clone());
+        let known = error_of(plugin).replace(reason.clone());
         (known.as_ref() != Some(&reason)).then(|| plugin.name.clone())
     });
     if let Some(name) = name {
