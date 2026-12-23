@@ -181,7 +181,7 @@ impl NodeEffects {
         let subscriptions = vec![
             cx.observe_global::<WorkspaceHandle>(|this, cx| this.attach_globals(cx)),
             cx.observe_global::<I18nHandle>(|this, cx| this.attach_globals(cx)),
-            cx.observe_global::<MediaSessionHandle>(Self::follow_active_media),
+            cx.observe_global::<MediaSessionHandle>(Self::follow_media),
             cx.observe_global::<ProjectsHandle>(|this, cx| this.attach_globals(cx)),
             cx.observe_global::<ServiceRegistryGlobal>(|this, cx| this.attach_services(cx)),
             cx.observe_global::<LuaTrustGlobal>(|this, cx| {
