@@ -56,11 +56,8 @@ impl TypingSteps {
     }
 
     pub(crate) fn undo(&mut self, session: &mut DocumentSession) -> bool {
-        if session.draft_line().is_none() || !self.can_undo(session) {
-            self.clear();
-            return false;
-        }
-        Self::step(&mut self.undo, &mut self.redo, &mut self.left, session)
+        self.can_undo(session)
+            && Self::step(&mut self.undo, &mut self.redo, &mut self.left, session)
     }
 
     pub(crate) fn redo(&mut self, session: &mut DocumentSession) -> bool {

@@ -41,6 +41,7 @@ pub mod launch;
 pub mod line_advance;
 pub mod line_jumps;
 pub mod line_loop;
+pub mod line_step;
 pub mod line_suggestions;
 pub mod lua_trust;
 pub mod lua_trust_bar;
@@ -192,7 +193,7 @@ pub use inline_overlay::{
 pub use key_router::{
     AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, FULLSCREEN_BAR_COMMAND, GRID_KEY_CONTEXT,
     NODE_GRAPH_KEY_CONTEXT, OWN_ALT_LETTERS_CONTEXT, RECORDS_KEYS_CONTEXT,
-    TAKES_ESCAPE_KEY_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT,
+    TAKES_ESCAPE_KEY_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, command_of_key,
     dispatch_floating_shortcut, dispatch_global_shortcut, escape_is_free, is_user_guide_key,
     keep_shell_keys_reachable, key_dispatch_context, menu_is_open, route_shell_keys,
 };
@@ -216,6 +217,7 @@ pub use launch::{
 };
 pub use line_jumps::{LineJump, LineJumpGlobal, show_line_in_grid};
 pub use line_loop::LineLoop;
+pub use line_step::{LineStep, select_only};
 pub use line_suggestions::{EditedPlace, LineSuggestions, LineSuggestionsHandle, line_suggestions};
 pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
 pub use lua_trust_bar::LuaTrustBar;

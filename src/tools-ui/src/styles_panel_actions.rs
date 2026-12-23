@@ -2,15 +2,13 @@ use gpui::{
     AnyElement, App, Bounds, Context, Pixels, Point, SharedString, Window, div, prelude::*, px,
 };
 use hikari_dock::DockToolbarRoom;
-use hikari_document::Selection;
-use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::controls::ToolButton;
 use hikari_shell::{
-    ContextMenuSpec, LiteralMenuItem, MenuItem, active_theme, colour_to_rgba, show_context_menu,
+    ContextMenuSpec, LineStep, LiteralMenuItem, MenuItem, active_theme, colour_to_rgba,
+    select_only, show_context_menu,
 };
 use hikari_subtitle::LineId;
 
-use crate::shown_lines;
 use crate::style_manager_window::{
     StyleManagerRequest, request_style_manager, style_manager_is_editing,
 };
@@ -104,13 +102,6 @@ impl StyleAction {
             _ => "",
         }
     }
-}
-
-/// Where Enter goes from the active line while "Step through lines" is on.
-struct LineStep {
-    from: LineId,
-    from_number: usize,
-    next: Option<(LineId, usize)>,
 }
 
 impl StylesPanelView {
@@ -298,42 +289,12 @@ impl StylesPanelView {
     }
 
     fn line_step(&self, forward: bool, cx: &App) -> Option<LineStep> {
-        let session = self.active_session(cx)?;
-        let session = session.read(cx).session();
-        let from = session.selection().active?;
-        let shown = shown_lines(cx);
-        let stops: Vec<(LineId, usize)> = session
-            .document()
-            .lines()
-            .zip(1..)
-            .map(|(line, number)| (line.id, number))
-            .collect();
-        let at = stops.iter().position(|(id, _)| *id == from)?;
-        let is_shown =
-            |stop: &&(LineId, usize)| shown.as_ref().is_none_or(|shown| shown.contains(&stop.0));
-        let next = if !is_shown(&&stops[at]) {
-            stops.iter().find(is_shown).filter(|_| forward)
-        } else if forward {
-            stops[at + 1..].iter().find(is_shown)
-        } else {
-            stops[..at].iter().rev().find(is_shown)
-        };
-        Some(LineStep {
-            from,
-            from_number: stops[at].1,
-            next: next.copied(),
-        })
+        LineStep::of(&self.active_session(cx)?, forward, cx)
     }
 
     fn select_line(&self, line: LineId, cx: &mut Context<Self>) {
         if let Some(session) = self.active_session(cx) {
-            let selection = Selection {
-                active: Some(line),
-                anchor: Some(line),
-                extent: None,
-                selected: [line].into(),
-            };
-            session.update(cx, |session, cx| session.set_selection(selection, cx));
+            session.update(cx, |session, cx| select_only(session, line, cx));
         }
     }
 
@@ -366,16 +327,6 @@ impl StylesPanelView {
         let row = self.chosen_row().filter(|_| self.stepping)?;
         let step = self.line_step(true, cx)?;
         let name = String::from_utf8_lossy(&self.rows[row].style.name).into_owned();
-        let mut args = FluentArgs::new();
-        args.set("arg1", FluentValue::from(name));
-        args.set("arg2", FluentValue::from(step.from_number as i64));
-        let key = match step.next {
-            Some((_, number)) => {
-                args.set("arg3", FluentValue::from(number as i64));
-                "styles-enter-applies-to-line-and"
-            }
-            None => "styles-enter-applies-to-line",
-        };
-        Some(self.i18n.read(cx).format(key, &args).into())
+        Some(step.foot(name, self.i18n.read(cx)))
     }
 }

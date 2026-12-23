@@ -88,7 +88,7 @@ mod zoom;
 
 pub use chapter_marks::{ChapterMark, mark_chapters};
 use fullscreen_overlays::FullscreenHint;
-use jump_to::JumpToField;
+use jump_to::{JumpToField, TIME_TEXT_SIZE, TypesettingTime, time_line_height};
 
 pub use fullscreen_window::{
     FULLSCREEN_BAR_IDLE_MS, FullscreenLeave, VideoFullscreenLeaveFn, VideoFullscreenLeaveHandler,
@@ -327,6 +327,7 @@ pub struct VideoPanelView {
     focus_handle: FocusHandle,
     seek_focus: FocusHandle,
     fullscreen_focus_handle: FocusHandle,
+    fullscreen_time: Entity<TypesettingTime>,
     copying_snapshot: Option<Task<()>>,
     main_window: Option<AnyWindowHandle>,
     fullscreen_window: Option<AnyWindowHandle>,
@@ -552,6 +553,10 @@ impl VideoPanelView {
             focus_handle: cx.focus_handle(),
             seek_focus: cx.focus_handle().tab_stop(true),
             fullscreen_focus_handle: cx.focus_handle(),
+            fullscreen_time: {
+                let panel = cx.weak_entity();
+                cx.new(|_| TypesettingTime(panel))
+            },
             copying_snapshot: None,
             main_window: None,
             fullscreen_window: None,
@@ -3171,19 +3176,22 @@ impl VideoPanelView {
                 window,
                 cx,
             ))
-            .child(self.render_time_field(
-                pal,
-                TimeFieldProps {
-                    ink: pal.text,
-                    row_id: "video-time-row",
-                    field_id: "video-time-field",
-                    time_id: "video-time",
-                    editable_here: !self.fullscreen,
-                },
-                has_video,
-                window,
-                cx,
-            ));
+            .child(
+                margin_before(div(), 4.0, program_direction(cx)).child(self.render_time_field(
+                    pal,
+                    TimeFieldProps {
+                        ink: pal.text,
+                        row_id: "video-time-row",
+                        field_id: "video-time-field",
+                        time_id: "video-time",
+                        editable_here: !self.fullscreen,
+                        text_size: TIME_TEXT_SIZE,
+                    },
+                    has_video,
+                    window,
+                    cx,
+                )),
+            );
 
         let readout = if has_video {
             self.frame_status_text(cx)
@@ -3427,7 +3435,7 @@ impl VideoPanelView {
         let ink = if keyframe { pal.warning } else { props.ink };
         let (hover, control) = (pal.hover, pal.control);
         let dir = program_direction(cx);
-        let mut field = margin_before(div(), 4.0, dir)
+        let mut field = div()
             .id(props.row_id)
             .flex()
             .flex_row_for(dir)
@@ -3448,8 +3456,8 @@ impl VideoPanelView {
                 .py(px(2.0))
                 .rounded(px(2.0))
                 .font_family("monospace")
-                .text_size(px(jump_to::TIME_TEXT_SIZE))
-                .line_height(px(jump_to::TIME_LINE_HEIGHT))
+                .text_size(px(props.text_size))
+                .line_height(px(time_line_height(props.text_size)))
                 .text_color(colour_to_rgba(ink))
                 .a11y_button(self.time_accessible_name(&time, cx))
                 .child(SharedString::from(time));
@@ -3620,6 +3628,7 @@ fn active_line_span_ms(shell: WindowId, cx: &App) -> Option<(i64, i64)> {
 
 #[derive(Clone, Copy)]
 pub(super) struct TimeFieldProps {
+    pub text_size: f32,
     pub ink: hikari_theme::Colour,
     pub row_id: &'static str,
     pub field_id: &'static str,
@@ -3675,6 +3684,10 @@ pub fn register_video_panel(cx: &mut App) {
             Some(view.update(cx, |v, cx| v.apply_fullscreen_request(request, window, cx)))
         }),
         state: Rc::new(|shell, cx| Some(video_panel_in(shell, cx)?.read(cx).fullscreen_state(cx))),
+        time_field: Rc::new(|shell, cx| {
+            let panel = video_panel_in(shell, cx)?;
+            Some(panel.read(cx).fullscreen_time.clone().into())
+        }),
     });
 }
 

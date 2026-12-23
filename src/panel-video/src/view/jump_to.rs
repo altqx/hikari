@@ -1,9 +1,11 @@
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Stateful, Styled as _, Subscription, Window, div, px,
+    ParentElement as _, Render, SharedString, Stateful, Styled as _, Subscription, WeakEntity,
+    Window, div, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use hikari_grid_core::{JumpTarget, jump_frame, parse_jump_target};
+use hikari_shell::controls::BODY_TEXT;
 use hikari_shell::{
     LocaleDirectionExt as _, TEXT_INPUT_KEY_CONTEXT, active_theme, colour_to_rgba,
     program_direction, with_text_menu,
@@ -13,7 +15,33 @@ use super::{TimeFieldProps, VideoPanelView};
 use crate::transport::{TransportPalette, icon};
 
 pub(super) const TIME_TEXT_SIZE: f32 = 20.0;
-pub(super) const TIME_LINE_HEIGHT: f32 = 27.0;
+
+pub(super) fn time_line_height(text_size: f32) -> f32 {
+    (text_size * 1.35).round()
+}
+
+pub(super) struct TypesettingTime(pub WeakEntity<VideoPanelView>);
+
+impl Render for TypesettingTime {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pal = TransportPalette::from_app(cx);
+        let field = self.0.update(cx, |panel, cx| {
+            let props = TimeFieldProps {
+                ink: pal.text,
+                row_id: "fullscreen-typesetting-time-row",
+                field_id: "fullscreen-typesetting-time-field",
+                time_id: "fullscreen-typesetting-time",
+                editable_here: panel.fullscreen,
+                text_size: BODY_TEXT,
+            };
+            let has_video = panel.has_video(cx);
+            panel
+                .render_time_field(&pal, props, has_video, window, cx)
+                .into_any_element()
+        });
+        div().children(field.ok())
+    }
+}
 
 #[derive(Default)]
 pub(super) enum JumpToField {
@@ -172,6 +200,7 @@ impl VideoPanelView {
         if !props.editable_here {
             return None;
         }
+        let line_height = time_line_height(props.text_size);
         let roles = active_theme(cx).roles;
         let edge = if error.is_some() {
             roles.danger()
@@ -184,9 +213,9 @@ impl VideoPanelView {
             .py(px(0.0))
             .size_full()
             .font_family("monospace")
-            .text_size(px(TIME_TEXT_SIZE))
-            .h(px(TIME_LINE_HEIGHT))
-            .line_height(px(TIME_LINE_HEIGHT))
+            .text_size(px(props.text_size))
+            .h(px(line_height))
+            .line_height(px(line_height))
             .selection_colors(
                 colour_to_rgba(roles.accent()),
                 colour_to_rgba(roles.on_accent()),
@@ -205,8 +234,8 @@ impl VideoPanelView {
                 .border_color(colour_to_rgba(edge))
                 .bg(pal.field)
                 .font_family("monospace")
-                .text_size(px(TIME_TEXT_SIZE))
-                .line_height(px(TIME_LINE_HEIGHT))
+                .text_size(px(props.text_size))
+                .line_height(px(line_height))
                 .child(div().invisible().child(self.timecode_text()))
                 .child(
                     div()

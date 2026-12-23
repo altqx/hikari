@@ -8,7 +8,11 @@ use gpui::{
     Point, Render, SharedString, Subscription, Window, canvas, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_shell::{LocaleDirectionExt as _, WorkspaceHandle, media_session_in};
+use hikari_shell::{
+    LocaleDirectionExt as _, VideoFullscreenControl, VideoFullscreenRequest, WorkspaceHandle,
+    media_session_in,
+};
+use hikari_subtitle::LineId;
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{Family, ToolOption, ToolOptionKind, ToolValue, ValueEdit};
 
@@ -16,6 +20,7 @@ use crate::controller::VisualToolsController;
 use crate::guide::render_guide;
 use crate::host::session_entity;
 use crate::rail::{SharedHint, observe_visual_sources};
+use crate::value_fields::{HasValueFields, ShownValue, ValueFields, value_field, value_field_room};
 use crate::views::{
     entry_text, family_hint, group_label_text, option_tooltip_text, translate, translate_count,
 };
@@ -123,14 +128,6 @@ enum Popup {
     },
 }
 
-struct Edit {
-    name: String,
-    draft: String,
-    caret: usize,
-    all: bool,
-    edited: bool,
-}
-
 struct Scrub {
     name: String,
     last_x: f32,
@@ -138,6 +135,13 @@ struct Scrub {
     step: f64,
     active: bool,
     sent: String,
+}
+
+#[derive(Default, PartialEq, Eq)]
+struct EditTarget {
+    document: Option<EntityId>,
+    line: Option<LineId>,
+    batch: usize,
 }
 
 /// Option and value row for the active visual tool, drawn above the Video transport the way
@@ -148,14 +152,14 @@ pub struct VisualSubBar {
     subs: Option<Vec<Subscription>>,
     session: Option<(EntityId, Subscription)>,
     focus: Option<FocusHandle>,
-    blur: Option<Subscription>,
     area: BoundsCell,
     picker: BoundsCell,
     widths: Vec<BoundsCell>,
     anchors: HashMap<String, BoundsCell>,
     popup: Option<Popup>,
     more: Option<Point<Pixels>>,
-    edit: Option<Edit>,
+    fields: ValueFields,
+    edit_target: EditTarget,
     scrub: Option<Scrub>,
     hint: SharedHint,
     family: Family,
@@ -177,14 +181,14 @@ impl VisualSubBar {
             subs: None,
             session: None,
             focus: None,
-            blur: None,
             area: cell(),
             picker: cell(),
             widths: Vec::new(),
             anchors: HashMap::new(),
             popup: None,
             more: None,
-            edit: None,
+            fields: ValueFields::default(),
+            edit_target: EditTarget::default(),
             scrub: None,
             hint,
             family: Family::Crosshair,
@@ -250,21 +254,21 @@ impl VisualSubBar {
         }
     }
 
-    pub(crate) fn ensure_focus(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> FocusHandle {
-        if let Some(f) = &self.focus {
-            return f.clone();
+    pub(crate) fn ensure_focus(&mut self, cx: &mut Context<Self>) -> FocusHandle {
+        self.focus.get_or_insert_with(|| cx.focus_handle()).clone()
+    }
+
+    fn drop_edits_of_other_lines(&mut self, batch: usize, cx: &App) {
+        let session = session_entity(self.tools.read(cx).shell(), cx);
+        let target = EditTarget {
+            document: session.as_ref().map(Entity::entity_id),
+            line: session.and_then(|session| session.read(cx).selection().active),
+            batch,
+        };
+        if target != self.edit_target {
+            self.edit_target = target;
+            self.fields.drop_edits();
         }
-        let f = cx.focus_handle();
-        self.blur = Some(cx.on_blur(&f, window, |this, _window, cx| {
-            this.edit = None;
-            cx.notify();
-        }));
-        self.focus = Some(f.clone());
-        f
     }
 
     fn set_option(name: &str, value: i32, window: &mut Window, cx: &mut App) {
@@ -302,117 +306,19 @@ impl VisualSubBar {
         }
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if ev.keystroke.key == "escape" && self.edit.is_none() {
-            match self.popup {
-                Some(Popup::Choice { .. } | Popup::Guide { .. }) => {
-                    self.close_popup(cx);
-                    return;
-                }
-                None if self.more.take().is_some() => {
-                    cx.notify();
-                    return;
-                }
+    fn on_key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        match ev.keystroke.key.as_str() {
+            "escape" => match self.popup {
+                Some(Popup::Choice { .. } | Popup::Guide { .. }) => self.close_popup(cx),
+                None if self.more.take().is_some() => cx.notify(),
                 _ => {}
-            }
-        }
-        let Some(edit) = self.edit.as_mut() else {
-            if ev.keystroke.key == "enter" && self.popup.is_none() && self.more.take().is_some() {
+            },
+            "enter" if self.popup.is_none() && self.more.take().is_some() => {
                 cx.stop_propagation();
                 cx.notify();
             }
-            return;
-        };
-        let ks = &ev.keystroke;
-        let plain = !ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.platform;
-        match ks.key.as_str() {
-            "escape" => {
-                let edited = edit.edited;
-                self.edit = None;
-                window.blur(cx);
-                if !edited {
-                    self.tools.update(cx, |tools, cx| {
-                        tools.escape(cx);
-                    });
-                }
-            }
-            "enter" => {
-                let name = edit.name.clone();
-                let text = edit.draft.clone();
-                self.edit = None;
-                self.more = None;
-                self.set_value(&name, &text, ValueEdit::Commit, cx);
-            }
-            "backspace" => {
-                edit.edited = true;
-                if edit.all {
-                    edit.draft.clear();
-                    edit.caret = 0;
-                    edit.all = false;
-                } else if edit.caret > 0 {
-                    let prev = edit.draft[..edit.caret]
-                        .char_indices()
-                        .last()
-                        .map_or(0, |(i, _)| i);
-                    edit.draft.replace_range(prev..edit.caret, "");
-                    edit.caret = prev;
-                }
-            }
-            "delete" => {
-                edit.edited = true;
-                if edit.all {
-                    edit.draft.clear();
-                    edit.caret = 0;
-                    edit.all = false;
-                } else if edit.caret < edit.draft.len() {
-                    let next = edit.draft[edit.caret..]
-                        .char_indices()
-                        .nth(1)
-                        .map_or(edit.draft.len(), |(i, _)| edit.caret + i);
-                    edit.draft.replace_range(edit.caret..next, "");
-                }
-            }
-            "left" => {
-                edit.all = false;
-                edit.caret = edit.draft[..edit.caret]
-                    .char_indices()
-                    .last()
-                    .map_or(0, |(i, _)| i);
-            }
-            "right" => {
-                edit.all = false;
-                edit.caret = edit.draft[edit.caret..]
-                    .char_indices()
-                    .nth(1)
-                    .map_or(edit.draft.len(), |(i, _)| edit.caret + i);
-            }
-            "home" => {
-                edit.all = false;
-                edit.caret = 0;
-            }
-            "end" => {
-                edit.all = false;
-                edit.caret = edit.draft.len();
-            }
-            "a" if ks.modifiers.control || ks.modifiers.platform => {
-                edit.all = true;
-            }
-            _ => {
-                let Some(ch) = ks.key_char.as_deref().filter(|c| !c.is_empty() && plain) else {
-                    return;
-                };
-                if edit.all {
-                    edit.draft.clear();
-                    edit.caret = 0;
-                    edit.all = false;
-                }
-                edit.edited = true;
-                edit.draft.insert_str(edit.caret, ch);
-                edit.caret += ch.len();
-            }
+            _ => {}
         }
-        cx.stop_propagation();
-        cx.notify();
     }
 
     fn scrub_move(&mut self, x: f32, shift: bool, cx: &mut Context<Self>) {
@@ -799,9 +705,8 @@ impl VisualSubBar {
                     MouseButton::Left,
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                         this.mark_value(&name, cx);
-                        let focus = this.ensure_focus(window, cx);
-                        window.focus(&focus, cx);
-                        this.edit = None;
+                        this.fields.drop_edit(&name);
+                        this.fields.focus(&name, window, cx);
                         this.scrub = Some(Scrub {
                             name: name.clone(),
                             last_x: f32::from(ev.position.x),
@@ -819,108 +724,25 @@ impl VisualSubBar {
         row = row.child(label_el);
 
         if val.editable {
-            let editing = live && self.edit.as_ref().is_some_and(|e| e.name == val.name);
-            let (text, caret, all) = match (&self.edit, editing) {
-                (Some(e), true) => (e.draft.clone(), Some(e.caret), e.all),
-                _ => (
-                    self.scrub
-                        .as_ref()
-                        .filter(|s| live && s.name == val.name && s.active)
-                        .map_or_else(|| val.text.clone(), |s| s.sent.clone()),
-                    None,
-                    false,
-                ),
+            let scrubbed = self
+                .scrub
+                .as_ref()
+                .filter(|scrub| scrubbing && !scrub.sent.is_empty())
+                .map(|scrub| scrub.sent.clone());
+            let text = scrubbed.as_deref().unwrap_or(&val.text);
+            let value = ShownValue {
+                name: &val.name,
+                text,
+                label,
+                unit: &val.unit,
+                enabled: enabled_tools,
+                width: None,
             };
-            let mut content = div()
-                .flex()
-                .flex_row_for(p.dir)
-                .items_center()
-                .justify_end()
-                .flex_1();
-            match caret {
-                Some(at) => {
-                    let (before, after) = text.split_at(at.min(text.len()));
-                    let before_el = div().child(SharedString::from(before.to_owned()));
-                    content = content
-                        .child(if all {
-                            before_el.bg(p.select)
-                        } else {
-                            before_el
-                        })
-                        .child(div().w(px(1.0)).h(px(14.0)).bg(p.text))
-                        .child(SharedString::from(after.to_owned()));
-                }
-                None => content = content.child(SharedString::from(text)),
-            }
-            let unit = val.unit.clone();
-            let mut field = div()
-                .id(SharedString::from(format!(
-                    "visual-value-{}-{}",
-                    val.name,
-                    if live { "l" } else { "m" }
-                )))
-                .h(px(BUTTON))
-                .w(px(78.0
-                    + if unit.is_empty() {
-                        0.0
-                    } else {
-                        7.0 * unit.chars().count() as f32 + 4.0
-                    }))
-                .ps_for(p.dir, px(8.0))
-                .pe_for(p.dir, px(6.0))
-                .gap(px(4.0))
-                .flex()
-                .flex_row_for(p.dir)
-                .items_center()
-                .rounded(px(ThemeMetrics::RADIUS))
-                .border_1()
-                .bg(p.field)
-                .border_color(if !enabled_tools {
-                    p.disabled
-                } else if editing {
-                    p.accent
-                } else {
-                    p.control
-                })
-                .text_color(if enabled_tools { p.text } else { p.disabled })
-                .role(gpui::accesskit::Role::TextInput)
-                .aria_label(label)
-                .child(content);
-            if !unit.is_empty() {
-                field = field.child(div().text_color(p.muted).child(unit));
-            }
-            if live && enabled_tools {
-                let hover = p.text;
-                if !editing {
-                    field = field.hover(move |s| s.border_color(hover));
-                }
-                let name = val.name.clone();
-                let text = val.text.clone();
-                field = field.cursor(gpui::CursorStyle::IBeam).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                        if this.edit.as_ref().is_some_and(|e| e.name == name) {
-                            if let Some(e) = this.edit.as_mut() {
-                                e.all = false;
-                            }
-                            cx.notify();
-                            return;
-                        }
-                        this.mark_value(&name, cx);
-                        let focus = this.ensure_focus(window, cx);
-                        window.focus(&focus, cx);
-                        this.edit = Some(Edit {
-                            name: name.clone(),
-                            draft: text.clone(),
-                            caret: text.len(),
-                            all: true,
-                            edited: false,
-                        });
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                );
-            }
+            let field = if live {
+                value_field(self, value, window, cx)
+            } else {
+                value_field_room(&value, window, cx)
+            };
             row = row.child(field);
         } else {
             row = row.child(
@@ -1116,6 +938,32 @@ fn tag_popup(at: Point<Pixels>, picker: Entity<TagPicker>) -> AnyElement {
     .into_any_element()
 }
 
+impl HasValueFields for VisualSubBar {
+    fn value_fields(&mut self) -> &mut ValueFields {
+        &mut self.fields
+    }
+
+    fn value_focused(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.mark_value(name, cx);
+    }
+
+    fn value_entered(&mut self, name: &str, text: &str, cx: &mut Context<Self>) {
+        self.more = None;
+        self.set_value(name, text, ValueEdit::Commit, cx);
+    }
+
+    fn escape_without_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.scrub = None;
+        if self.tools.update(cx, |tools, cx| tools.escape(cx)) {
+            return true;
+        }
+        if self.column {
+            VideoFullscreenControl::request(VideoFullscreenRequest::FocusPicture, Some(window), cx);
+        }
+        self.column
+    }
+}
+
 impl Focusable for VisualSubBar {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.focus.clone().unwrap_or_else(|| cx.focus_handle())
@@ -1135,7 +983,7 @@ impl Render for VisualSubBar {
             self.subs = Some(subs);
         }
         self.observe_session(cx);
-        let focus = self.ensure_focus(window, cx);
+        let focus = self.ensure_focus(cx);
         let p = Palette::of(cx);
 
         let (family, options, values, enabled, batch_count, target_count) =
@@ -1153,9 +1001,10 @@ impl Render for VisualSubBar {
             self.family = family;
             self.popup = None;
             self.more = None;
-            self.edit = None;
             self.scrub = None;
+            self.fields.drop_edits();
         }
+        self.drop_edits_of_other_lines(batch_count, cx);
         let hint = family_hint(family, &options, cx);
         if self.column {
             return self.render_column(
@@ -1247,7 +1096,7 @@ impl Render for VisualSubBar {
             .gap(px(GROUP_SPACING));
         for (i, seg) in segments.iter().enumerate() {
             let el = self
-                .render_segment(seg, i, true, false, enabled, window, cx)
+                .render_segment(seg, i, i < fit, false, enabled, window, cx)
                 .relative()
                 .child(bounds_probe(self.widths[i].clone(), Some(entity)));
             groups = groups.child(if i >= fit { el.invisible() } else { el });
@@ -1304,7 +1153,7 @@ impl Render for VisualSubBar {
                 this.more = match this.more {
                     Some(_) => None,
                     None => {
-                        let focus = this.ensure_focus(window, cx);
+                        let focus = this.ensure_focus(cx);
                         window.focus(&focus, cx);
                         Some(below(more_cell.get()))
                     }

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod active_line;
 mod all_tags_window;
 mod bar;
 mod blur_glow_window;
@@ -13,15 +14,18 @@ mod grid_lines;
 mod guide;
 mod host;
 mod interpolate_window;
+mod line_box;
 mod motion_window;
 pub mod overlay;
 pub mod paint;
 mod preset_lists;
 mod rail;
 mod shapes_window;
+mod style_picker;
 mod tracking_file;
 mod tracking_window;
 mod typeset_commands;
+mod value_fields;
 mod video_analysis;
 pub mod views;
 mod widgets;

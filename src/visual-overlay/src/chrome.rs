@@ -1,9 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, App, AppContext as _, Context, Entity, FocusHandle, Global, IntoElement, KeyDownEvent,
-    Pixels, Point, Render, SharedString, Subscription, Window, anchored, deferred, div, point,
-    prelude::*, px,
+    AnyView, App, AppContext as _, Context, Entity, Global, IntoElement, Pixels, Point, Render,
+    SharedString, Subscription, Window, anchored, deferred, div, point, prelude::*, px,
 };
 use hikari_settings::WindowId;
 use hikari_shell::{LocaleDirectionExt as _, VideoToolChrome, VideoToolChromeFactory};
@@ -13,6 +12,7 @@ use hikari_visual_tools::{Family, LastChange, ToolValue};
 use crate::bar::VisualSubBar;
 use crate::controller::VisualToolsController;
 use crate::rail::{SharedHint, VisualToolRail, observe_visual_sources};
+use crate::value_fields::{HasValueFields, ShownValue, ValueFields, value_field};
 use crate::views::{group_label_text, translate, warning_text};
 use crate::widgets::{Palette, tip_builder, tool_button};
 use crate::window_tools::visual_tools;
@@ -88,36 +88,10 @@ pub fn close_stage_popover(cx: &mut App) {
 pub struct VisualStageOverlay {
     tools: Entity<VisualToolsController>,
     subs: Option<Vec<Subscription>>,
-    focus: Option<FocusHandle>,
-    editing: Option<(String, String)>,
+    fields: ValueFields,
 }
 
 impl VisualStageOverlay {
-    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some((name, draft)) = self.editing.as_mut() else {
-            return;
-        };
-        let ks = &ev.keystroke;
-        match ks.key.as_str() {
-            "escape" => self.editing = None,
-            "enter" => {
-                let (name, text) = (name.clone(), draft.clone());
-                self.editing = None;
-                self.tools
-                    .update(cx, |c, cx| c.edit_last_change(&name, &text, cx));
-            }
-            "backspace" => {
-                draft.pop();
-            }
-            _ => match ks.key_char.as_deref() {
-                Some(ch) if !ks.modifiers.control && !ks.modifiers.alt => draft.push_str(ch),
-                _ => return,
-            },
-        }
-        cx.stop_propagation();
-        cx.notify();
-    }
-
     fn last_change_card(
         &mut self,
         last: LastChange,
@@ -126,7 +100,6 @@ impl VisualStageOverlay {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let p = Palette::of(cx);
-        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         let change = match last.change {
             1 => "visual-tools-add",
             2 => "visual-tools-multiply",
@@ -139,14 +112,10 @@ impl VisualStageOverlay {
             translate(cx, "visual-tools-1-line").to_string()
         };
         let summary = format!("{} · {} · {lines}", last.tag, translate(cx, change));
+        let title = translate(cx, "visual-tools-last-change");
         let close_text = translate(cx, "visual-tools-close");
         let mut values = div().flex().flex_row_for(p.dir).flex_wrap().gap(px(8.0));
         for v in &last.values {
-            let editing = self
-                .editing
-                .as_ref()
-                .filter(|(n, _)| *n == v.name)
-                .map(|(_, d)| d.clone());
             let label = [v.group.as_str(), v.label.as_str()]
                 .iter()
                 .filter(|s| !s.is_empty())
@@ -165,41 +134,17 @@ impl VisualStageOverlay {
                         .bg(crate::paint::argb_to_rgba(v.swatch | 0xff00_0000)),
                 );
             }
-            let name = v.name.clone();
-            let text = v.text.clone();
-            let focus_for_click = focus.clone();
+            let shown = ShownValue {
+                name: &v.name,
+                text: &v.text,
+                label: format!("{title} {}", group_label_text(&v.label, cx)).into(),
+                unit: "",
+                enabled,
+                width: Some(64.0),
+            };
             entry = entry
                 .child(div().text_color(p.muted).child(SharedString::from(label)))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("visual-last-change-{}", v.name)))
-                        .w(px(64.0))
-                        .h(px(24.0))
-                        .px(px(8.0))
-                        .flex()
-                        .flex_row_for(p.dir)
-                        .items_center()
-                        .justify_end()
-                        .rounded(px(4.0))
-                        .border_1()
-                        .bg(p.field)
-                        .border_color(if editing.is_some() {
-                            p.accent
-                        } else {
-                            p.control
-                        })
-                        .text_color(if enabled { p.text } else { p.disabled })
-                        .child(SharedString::from(editing.unwrap_or(text.clone())))
-                        .when(enabled, |d| {
-                            d.cursor(gpui::CursorStyle::IBeam).on_click(cx.listener(
-                                move |this, _, window, cx| {
-                                    window.focus(&focus_for_click, cx);
-                                    this.editing = Some((name.clone(), text.clone()));
-                                    cx.notify();
-                                },
-                            ))
-                        }),
-                );
+                .child(value_field(self, shown, window, cx));
             values = values.child(entry);
         }
         div()
@@ -207,8 +152,6 @@ impl VisualStageOverlay {
             .text_align_for(p.dir)
             .occlude()
             .child(hikari_shell::covers_web_views())
-            .track_focus(&focus)
-            .on_key_down(cx.listener(Self::on_key))
             .absolute()
             .top(px(14.0))
             .end_for(p.dir, px(14.0))
@@ -232,11 +175,7 @@ impl VisualStageOverlay {
                     .flex_row_for(p.dir)
                     .items_center()
                     .gap(px(8.0))
-                    .child(
-                        div()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child(translate(cx, "visual-tools-last-change")),
-                    )
+                    .child(div().font_weight(gpui::FontWeight::BOLD).child(title))
                     .child(
                         div()
                             .flex_1()
@@ -271,6 +210,21 @@ impl VisualStageOverlay {
     }
 }
 
+impl HasValueFields for VisualStageOverlay {
+    fn value_fields(&mut self) -> &mut ValueFields {
+        &mut self.fields
+    }
+
+    fn value_entered(&mut self, name: &str, text: &str, cx: &mut Context<Self>) {
+        self.tools
+            .update(cx, |tools, cx| tools.edit_last_change(name, text, cx));
+    }
+
+    fn escape_without_edit(&mut self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        true
+    }
+}
+
 impl Render for VisualStageOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.subs.is_none() {
@@ -300,7 +254,7 @@ impl Render for VisualStageOverlay {
         let has_video = hikari_shell::media_session_in(shell, cx)
             .is_some_and(|media| media.read(cx).timeline().video().is_some());
         if !has_video {
-            self.editing = None;
+            self.fields.drop_edits();
             return root;
         }
         let (family, warning, rect, last, enabled, hovered) = self.tools.update(cx, |c, cx| {
@@ -370,7 +324,7 @@ impl Render for VisualStageOverlay {
             Some(last) if family == Family::Hydra && !last.values.is_empty() => {
                 root = root.child(self.last_change_card(last, enabled, window, cx));
             }
-            _ => self.editing = None,
+            _ => self.fields.drop_edits(),
         }
         root
     }
@@ -452,8 +406,7 @@ pub(crate) fn build_chrome(shell: WindowId, cx: &mut App) -> VideoToolChrome {
     let stage = cx.new(|_| VisualStageOverlay {
         tools: tools.clone(),
         subs: None,
-        focus: None,
-        editing: None,
+        fields: ValueFields::default(),
     });
     VideoToolChrome {
         rail: rail.into(),

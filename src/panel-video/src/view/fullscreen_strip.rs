@@ -226,6 +226,7 @@ impl VideoPanelView {
                         field_id: "video-fullscreen-time-field",
                         time_id: "video-fullscreen-time",
                         editable_here: self.fullscreen,
+                        text_size: super::jump_to::TIME_TEXT_SIZE,
                     },
                     has_video,
                     window,

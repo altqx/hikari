@@ -341,6 +341,16 @@ impl TextField {
     }
 }
 
+fn shown_text(state: &Entity<InputState>, cx: &App) -> SharedString {
+    let state = state.read(cx);
+    let typed = state.value();
+    if typed.is_empty() {
+        state.presentation().placeholder().clone()
+    } else {
+        typed
+    }
+}
+
 impl RenderOnce for TextField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
@@ -391,16 +401,7 @@ impl RenderOnce for TextField {
             input = input.italic();
         }
         input = match self.align {
-            FieldAlign::Natural => {
-                let state = self.state.read(cx);
-                let typed = state.value();
-                let shown = if typed.is_empty() {
-                    state.presentation().placeholder().clone()
-                } else {
-                    typed
-                };
-                input.text_align_by(&shown)
-            }
+            FieldAlign::Natural => input.text_align_by(&shown_text(&self.state, cx)),
             FieldAlign::Centre => input.text_center(),
             FieldAlign::Right => input.text_right(),
         };
@@ -503,6 +504,7 @@ pub struct TextArea {
     label: Option<SharedString>,
     description: Option<SharedString>,
     disabled: bool,
+    read_only: bool,
     error: bool,
     font: Option<(SharedString, f32)>,
     line_height: Option<Pixels>,
@@ -518,6 +520,7 @@ impl TextArea {
             label: None,
             description: None,
             disabled: false,
+            read_only: false,
             error: false,
             font: None,
             line_height: None,
@@ -540,6 +543,11 @@ impl TextArea {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
         self
     }
 
@@ -593,6 +601,7 @@ impl RenderOnce for TextArea {
             .appearance(false)
             .bordered(false)
             .disabled(self.disabled)
+            .readonly(self.read_only)
             .dims_disabled(false)
             .selection_colors(rgba(c.accent), rgba(c.on_accent))
             .text_size(px(size))
@@ -1269,7 +1278,7 @@ impl RenderOnce for EditableComboBox {
         .left(px(-1.0))
         .right(px(-1.0));
         let dir = program_direction(cx);
-        input = input.text_align_by(&text);
+        input = input.text_align_by(&shown_text(&self.state, cx));
         let opener = div()
             .id(ElementId::from((self.id.clone(), "opener")))
             .absolute()

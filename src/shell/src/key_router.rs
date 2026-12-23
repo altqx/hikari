@@ -2,6 +2,8 @@ use gpui::{
     AnyWindowHandle, App, Context, FocusHandle, Global, InteractiveElement, KeyBinding, KeyContext,
     KeyDownEvent, Keystroke, ModifiersChangedEvent, Subscription, Window, WindowId,
 };
+#[cfg(not(target_os = "macos"))]
+use gpui_component::input::Redo;
 use serde_json::Value;
 
 use crate::commands::{CommandRegistry, CommandVia, KeyDispatchContext, note_command_use};
@@ -93,6 +95,8 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("shift-f10", ShowFocusedContextMenu, None),
         KeyBinding::new("menu", ShowFocusedContextMenu, None),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-shift-z", Redo, Some(COMPONENT_INPUT_KEY_CONTEXT)),
     ]);
 }
 
@@ -120,8 +124,13 @@ fn resolve(ks: &Keystroke, key_ctx: KeyDispatchContext, cx: &App) -> Option<Stri
 
 /// Whether `keystroke` is the user's shortcut for Help > User guide, in any window.
 pub fn is_user_guide_key(keystroke: &Keystroke, window: &Window, cx: &App) -> bool {
+    command_of_key(keystroke, window, cx).as_deref() == Some(USER_GUIDE_COMMAND)
+}
+
+/// The command `keystroke` runs where the focus of `window` is.
+pub fn command_of_key(keystroke: &Keystroke, window: &Window, cx: &App) -> Option<String> {
     let key_ctx = key_dispatch_context(&window.context_stack(), cx);
-    resolve(keystroke, key_ctx, cx).as_deref() == Some(USER_GUIDE_COMMAND)
+    resolve(keystroke, key_ctx, cx)
 }
 
 /// Whether a menu of `window` is open and takes the keys.

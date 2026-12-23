@@ -1382,8 +1382,11 @@ impl ExtendTrackingWindow {
     }
 
     fn set_frames(&mut self, frames: i32, cx: &mut Context<Self>) {
-        self.frames = frames.clamp(1, 999);
-        self.failure.clear();
+        let frames = frames.clamp(1, 999);
+        if frames != self.frames {
+            self.frames = frames;
+            self.failure.clear();
+        }
         cx.notify();
     }
 }

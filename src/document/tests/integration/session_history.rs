@@ -637,6 +637,26 @@ fn session_commit_to_selected_with_one_line_is_an_ordinary_commit() {
 }
 
 #[test]
+fn session_commit_to_selected_writes_the_edited_line_outside_the_selection_too() {
+    let (mut session, l1, l2, l3) = session_three();
+    session.set_selection(Selection {
+        active: Some(l2),
+        selected: BTreeSet::from([l1, l3]),
+        anchor: Some(l1),
+        extent: None,
+    });
+    let typed = DraftChange {
+        text: Some(b"typed".to_vec()),
+        ..DraftChange::default()
+    };
+    assert!(session.edit_draft(l2, &typed));
+    assert!(session.commit_draft_to_selected("Edit Line", false, None, None));
+    for line in [l1, l2, l3] {
+        assert_eq!(session.document().line(line).unwrap().text, b"typed");
+    }
+}
+
+#[test]
 fn session_restored_draft_texts_leave_out_what_the_draft_did_not_change_then() {
     let (mut session, l1, l2, _) = session_three();
     session.set_selection(Selection {
