@@ -144,7 +144,7 @@ impl Global for Waiting {}
 
 type Act = fn(&Open, Place, EditableLine, &mut App);
 
-/// `false` when they can't get more places than they have.
+/// `false` when they were asked for before.
 fn will_act_when_made(open: &Open, place: Place, act: Act, cx: &mut App) -> bool {
     let binding = HssBinding::of(open.session.read(cx).document());
     let source = binding.and_then(|binding| binding.hss_id(place.source));
@@ -176,7 +176,7 @@ fn line_at(open: &Open, place: Place, cx: &App) -> Result<EditableLine, Generate
 fn act_on(open: &Open, place: Place, act: Act, cx: &mut App) {
     match line_at(open, place, cx) {
         Ok(line) => act(open, place, line, cx),
-        Err(GeneratedEditError::NoPlace(_)) if will_act_when_made(open, place, act, cx) => {}
+        Err(GeneratedEditError::NotMade(_)) if will_act_when_made(open, place, act, cx) => {}
         Err(why) => tell(open, &why, cx),
     }
 }

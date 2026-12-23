@@ -42,6 +42,7 @@ pub use blocks::OpenBlock;
 pub use change_follow::LeftOut;
 pub use changes::{
     EditableLine, change_generated_line, editable_line, remove_changes, remove_generated_line,
+    syllable_of_line,
 };
 pub use convert::{Conversion, ConvertError, NotCarried, convert_to_hss};
 pub use edit::{HssEditError, edit_hss};

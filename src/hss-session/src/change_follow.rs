@@ -10,6 +10,44 @@ use hikari_subtitle::{Line, LineId, NativeSource};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// The syllable of `karaoke` that `place` is about, counted from 0, or the one its word, reading or character starts in.
+pub(crate) fn syllable_of(karaoke: &KaraokeBlock, place: &ChangePlace) -> Option<usize> {
+    let at = place.unit_number()?.checked_sub(1)?;
+    let written = syllables(karaoke);
+    let late = written.len() - karaoke.syllables.len();
+    let holding = |units_in: fn(&str) -> usize| {
+        let mut end = 0;
+        written.iter().position(|text| {
+            end += units_in(text);
+            at < end
+        })
+    };
+    let sung = |text: &str| text.split('|').next().unwrap_or_default().chars().count();
+    let syllable = match place.unit_word()? {
+        "syl" => Some(at),
+        "furi" => {
+            holding(|text| usize::from(text.split_once('|').is_some_and(|(_, it)| !it.is_empty())))
+        }
+        "char" => holding(sung),
+        "word" => {
+            let breaks = karaoke.syllables.iter().map(|it| it.word_break_after);
+            let mut word = 0;
+            let mut words = breaks.map(|breaks| {
+                let own = word;
+                word += usize::from(breaks);
+                own
+            });
+            words
+                .position(|word| word == at)
+                .map(|syllable| syllable + late)
+        }
+        _ => None,
+    };
+    syllable?
+        .checked_sub(late)
+        .filter(|at| *at < karaoke.syllables.len())
+}
+
 /// What the places in a source count: its text and its times.
 pub(crate) enum Counted<'a> {
     Karaoke(&'a KaraokeBlock),
@@ -438,4 +476,38 @@ pub(crate) fn follow_changes(before: &SubtitleDocument, after: &mut SubtitleDocu
     });
     note_left_out(after, left_out);
     edited.is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hikari_hss::{PlaceNumber, PlacePart, parse_hss};
+
+    #[test]
+    fn a_place_says_its_syllable() {
+        let file = "HikariSub Source 1\n\n[karaoke r6m2q4za] 5 7\n~ 20 a|x\n~ 50 ki\n/\n~ 90\n~ 120 ra|y\n";
+        let document = parse_hss(file.as_bytes()).document;
+        let HssBlock::Karaoke(karaoke) = &document.blocks[0] else {
+            panic!("not karaoke");
+        };
+        let place = |word: &str, number| ChangePlace {
+            parts: vec![PlacePart {
+                word: word.to_owned(),
+                name: None,
+                number: Some(PlaceNumber::whole(number)),
+            }],
+            ..ChangePlace::default()
+        };
+        let syllables = |word: &str| -> Vec<Option<usize>> {
+            let numbers = 1..=5;
+            numbers
+                .map(|number| syllable_of(karaoke, &place(word, number)))
+                .collect()
+        };
+        assert_eq!(syllables("syl"), [None, Some(0), Some(1), Some(2), Some(3)]);
+        assert_eq!(syllables("furi"), [Some(0), Some(3), None, None, None]);
+        assert_eq!(syllables("word"), [Some(0), Some(2), None, None, None]);
+        let of_characters = [Some(0), Some(1), Some(1), Some(3), Some(3)];
+        assert_eq!(syllables("char"), of_characters);
+    }
 }

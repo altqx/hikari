@@ -1,5 +1,6 @@
 use crate::bake::{GeneratedEditError, without_direction_marks};
 use crate::binding::HssBinding;
+use crate::change_follow::syllable_of;
 use crate::edit::edit_hss;
 use crate::effects::insert_block;
 use crate::generated::{GeneratedView, MadeLines, SourceState};
@@ -202,6 +203,20 @@ pub fn editable_line(
         line,
         change: target.change.map(|change| change.id.clone()),
     })
+}
+
+/// The syllable of the karaoke Line `source`, counted from 0, that its generated Line `index` is made for. `None` when it
+/// is for the whole Line, or its maker doesn't say.
+pub fn syllable_of_line(
+    document: &SubtitleDocument,
+    view: &GeneratedView,
+    source: LineId,
+    index: usize,
+) -> Option<usize> {
+    let karaoke = HssBinding::of(document)?.karaoke_block(source)?;
+    let target = Target::of(document, view, source, index).ok()?;
+    let (_, place) = change_place(target.made, target.at, target.times)?;
+    syllable_of(karaoke, &place)
 }
 
 fn put_change(

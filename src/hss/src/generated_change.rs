@@ -224,7 +224,8 @@ impl ChangePlace {
             .then(|| self.with_unit_number(number + joined.len() - units.len()))
     }
 
-    fn unit_number(&self) -> Option<usize> {
+    /// The number of its first unit.
+    pub fn unit_number(&self) -> Option<usize> {
         let unit = self.parts.iter().find(|part| part.is_unit())?;
         let number = usize::try_from(unit.number?.0 / 1_000_000).ok()?;
         Some(number).filter(|number| *number > 0)
