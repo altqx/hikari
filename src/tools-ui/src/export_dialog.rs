@@ -23,7 +23,7 @@ use hikari_export::{
 };
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, TextOffsetSpace};
-use hikari_settings::WindowId;
+use hikari_settings::{SettingValue, SettingsStorage as _, WindowId, find_setting, ids};
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, FieldError, Segment, SegmentedButtons, TextField,
 };
@@ -43,7 +43,7 @@ use hikari_tools::export_steps::{
     export_filters_line, lua_step_parts, new_step_list,
 };
 use hikari_workspace::nearest_project_root;
-use hikari_workspace::project_file::ProjectFile;
+use hikari_workspace::project_file::{ProjectFile, current_export_format};
 use serde_json::{Map, Value, json};
 
 use run::{ExportJob, ExportOutcome, PROGRESS_INTERVAL, RunSignals, RunningExport, WrittenExport};
@@ -1364,7 +1364,7 @@ impl ExportDialogView {
     fn load_remembered_choice(&self, key: &str, cx: &App) -> Value {
         let settings = self.settings.read(cx);
         let rows = settings.list("export.choices", WindowId(0));
-        let user_format = settings.text("export.format", WindowId(0));
+        let user_format = users_own_format(settings);
         let mut base = remembered_row(&rows, "").unwrap_or_else(|| json!({}));
         if !user_format.is_empty()
             && let Some(obj) = base.as_object_mut()
@@ -2108,6 +2108,13 @@ fn remembered_fps(choice: &Map<String, Value>) -> Option<f64> {
 fn fps_text(fps: f64) -> String {
     let text = format!("{fps:.3}");
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+fn users_own_format(settings: &SettingsEntity) -> String {
+    match find_setting(ids::EXPORT_FORMAT).and_then(|s| settings.hub().user().read(s)) {
+        Some(SettingValue::Text(format)) => current_export_format(&format).to_owned(),
+        _ => String::new(),
+    }
 }
 
 fn remembered_row(rows: &[String], key: &str) -> Option<Value> {
