@@ -26,7 +26,7 @@ use super::super::changes::cells::{self, Column};
 use super::super::changes::rows::{Row, line_rows, step};
 use super::super::changes::{LineChanges, NEXT_CHANGE, PREVIOUS_CHANGE};
 use super::super::flow::ask;
-use super::super::panel::direction;
+use super::super::panel::{PANEL_SOURCE_CONTROL, direction};
 use super::super::questions;
 use super::super::rows::can_change;
 use super::super::service::{Repository, RepositoryChecked, SourceControl};
@@ -421,6 +421,7 @@ impl TabView for MergeView {
             tooltip: Some(path.clone().into()),
             changed: self.editing.is_some() || self.answers.iter().any(Option::is_some),
             commands: vec![(NEXT_CHANGE, has_stops), (PREVIOUS_CHANGE, has_stops)],
+            guide_panel: Some(PANEL_SOURCE_CONTROL),
         }
     }
 

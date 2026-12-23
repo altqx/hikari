@@ -203,6 +203,26 @@ pub const GUIDE_LINKS: &[GuideLink] = &[
         path: "/en/docs/basics/files-and-formats",
     },
     GuideLink {
+        kind: GuideSurface::Panel,
+        id: "SourceControl",
+        path: "/en/docs/basics/source-control",
+    },
+    GuideLink {
+        kind: GuideSurface::Panel,
+        id: "PullRequests",
+        path: "/en/docs/basics/source-control",
+    },
+    GuideLink {
+        kind: GuideSurface::Panel,
+        id: "MuxQueue",
+        path: "/en/docs/basics/muxing-and-chapters",
+    },
+    GuideLink {
+        kind: GuideSurface::Panel,
+        id: "Chapters",
+        path: "/en/docs/basics/muxing-and-chapters",
+    },
+    GuideLink {
         kind: GuideSurface::Window,
         id: "allTagsEdition",
         path: "/en/docs/typesetting/shapes-and-tags-editors",
@@ -211,6 +231,11 @@ pub const GUIDE_LINKS: &[GuideLink] = &[
         kind: GuideSurface::Window,
         id: "automation",
         path: "/en/docs/automation/running-scripts",
+    },
+    GuideLink {
+        kind: GuideSurface::Window,
+        id: "chapterEditor",
+        path: "/en/docs/basics/muxing-and-chapters",
     },
     GuideLink {
         kind: GuideSurface::Window,
@@ -266,6 +291,11 @@ pub const GUIDE_LINKS: &[GuideLink] = &[
         kind: GuideSurface::Window,
         id: "motionData",
         path: "/en/docs/typesetting/motion-tracking#applying-motion-data",
+    },
+    GuideLink {
+        kind: GuideSurface::Window,
+        id: "muxToMkv",
+        path: "/en/docs/basics/muxing-and-chapters",
     },
     GuideLink {
         kind: GuideSurface::Window,

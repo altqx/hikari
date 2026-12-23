@@ -450,7 +450,7 @@ pub static SETTING_APPLY_AUDIT: &[SettingApplyAuditEntry] = &[
     entry("video.fullscreenOverlays", ApplyMode::Live { owner: "hikari-panel-video" }),
     entry("video.gpuConversion", ApplyMode::OnAction { owner: "hikari-settings::legacy_import" }),
     entry("video.handleSize", ApplyMode::Live { owner: "hikari-visual-overlay::VisualToolsController::sync_from_settings" }),
-    entry("video.hardwareDecoding", ApplyMode::OnAction { owner: "hikari-app::video_wiring" }),
+    entry("video.hardwareDecoding", ApplyMode::NextOpen { owner: "hikari-app::video_wiring", notice_ftl: "options-applies-when-the-video-opens" }),
     entry("video.hdrWarning", ApplyMode::OnAction { owner: "hikari-panel-video" }),
     entry("video.index", ApplyMode::OnAction { owner: "hikari-settings::legacy_import" }),
     entry("video.layoutResMismatch", ApplyMode::OnAction { owner: "hikari-panel-video" }),
