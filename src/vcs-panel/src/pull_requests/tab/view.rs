@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, ListAlignment, ListState, ParentElement as _, Render, ScrollHandle, SharedString,
-    Styled as _, Subscription, Task, Window, accesskit, px,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, accesskit, px,
 };
 use gpui_component::input::TextareaState;
 use hikari_settings::WindowId;

@@ -1,9 +1,8 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Div, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, ParentElement as _,
-    SharedString, Stateful, StrikethroughStyle, Styled as _, StyledText, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, Div, FontWeight, HighlightStyle, Hsla, ParentElement as _, SharedString, Stateful,
+    StrikethroughStyle, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 use hikari_shell::controls::{ControlColours, ICON, icon_element, rgba};
 use hikari_shell::{LocaleDirectionExt as _, UiFont, active_theme, colour_to_rgba};

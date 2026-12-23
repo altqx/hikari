@@ -1,10 +1,8 @@
 use gpui::{
-    App, Bounds, ClickEvent, ClipboardItem, Context, Div, FontWeight, InteractiveElement as _,
-    ParentElement as _, Pixels, SharedString, Styled as _, Window, div, px,
+    App, Bounds, ClickEvent, ClipboardItem, Context, Div, FontWeight, ParentElement as _, Pixels,
+    SharedString, Styled as _, Window, div, px,
 };
-use hikari_shell::controls::{
-    Button, ControlColours, ICON, ToolButton, icon_element, rgba, with_tooltip,
-};
+use hikari_shell::controls::{Button, ControlColours, ICON, ToolButton, icon_element, rgba};
 use hikari_shell::{
     ContextMenuSpec, DialogButton, DialogButtonRole, DialogSpec, LocaleDirectionExt as _, MenuItem,
     panel_padding_px, show_context_menu,

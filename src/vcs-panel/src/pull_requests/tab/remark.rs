@@ -3,7 +3,8 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, App, Context, Div, ElementId, Entity, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString, Stateful,
-    Styled as _, Window, accesskit, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::TextareaState;
 use hikari_shell::controls::{Button, ControlColours, LinkButton, TextArea, rgba};

@@ -656,7 +656,7 @@ impl MergeView {
                 };
                 cells::line(base, &diff.lines[*at], &all.columns, &others, cx)
             }
-            Row::Text(_) => base,
+            Row::Text(_) | Row::Remark(_) => base,
         };
         row.into_any_element()
     }
