@@ -187,6 +187,7 @@ pub fn layout(command: Command, answer: Answer) -> Option<&'static [Shape]> {
         (C::PcmNext, Terminal(Ok)) => &[I64("frames"), U8("end"), Bytes("samples")],
         (C::OpenDisplayAudio, Terminal(Ok)) => OPEN_DISPLAY_AUDIO,
         (C::Probe, Terminal(Ok)) => PROBE,
+        (C::Index, Terminal(Ok)) => NOTHING,
         (C::Open | C::Probe | C::OpenDisplayAudio | C::Index, Terminal(_)) => STAGED,
         (C::DisplayRead, Terminal(Ok)) => &[I64("start"), I64("frames"), Bytes("samples")],
         (C::DisplayRead, Terminal(Failed)) => &[U8("stage"), Str("text"), Bytes("samples")],
@@ -209,7 +210,7 @@ pub fn layout(command: Command, answer: Answer) -> Option<&'static [Shape]> {
             Bytes("data"),
         ],
         (C::Attachments | C::FrameBatch, Terminal(Ok)) => COUNT,
-        (C::InputMatrix | C::Close | C::Index, Terminal(Ok)) => NOTHING,
+        (C::InputMatrix | C::Close, Terminal(Ok)) => NOTHING,
         (C::FrameBatch, Reply) => &[I32("frame"), I32("width"), I32("height"), Bytes("pixels")],
         (C::FrameBatchDecoders, Terminal(Ok)) => &[I32("open")],
         (_, Terminal(_)) => TEXT,
@@ -424,7 +425,12 @@ mod tests {
             .collect();
         assert_eq!(
             progress,
-            [Command::Open, Command::OpenDisplayAudio, Command::Subtitles]
+            [
+                Command::Open,
+                Command::OpenDisplayAudio,
+                Command::Subtitles,
+                Command::Index,
+            ]
         );
     }
 }
