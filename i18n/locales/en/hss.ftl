@@ -271,6 +271,47 @@ hss-generated-remove = Remove effect
 
 hss-generated-undo = Undo
 
+hss-change-line = Change only this line
+
+# { $line } is the number of the source line
+hss-change-stays = Line { $line } makes this line. Your change stays when its lines are made again.
+
+hss-change-text = Text
+
+hss-change-start = Start
+
+hss-change-end = End
+
+hss-change-layer = Layer
+
+hss-change-style = Style
+
+# The button that applies what was typed
+hss-change-apply = Change
+
+hss-change-leave-out = Leave this line out
+
+# Undo step
+hss-change-step-leave-out = Leave one generated line out
+
+hss-undo-this-change = Undo this change
+
+# Takes back every change the user made in single lines that this line makes, also the lines left out
+hss-undo-its-changes = Undo changes in its generated lines
+
+hss-change-not-ready = Not changed: the lines aren’t made yet. Try again when they are.
+
+hss-change-stale = Not changed: the line is a different one now. Close this window and open it again.
+
+hss-change-no-place = This line can’t be changed on its own: what makes it doesn’t say what it is for. Bake it instead.
+
+# Changes the user made in single generated lines
+hss-changes-left-out =
+    { $count ->
+        [one] { $count } change of a generated line went away with it. Undo brings it back.
+       *[other] { $count } changes of generated lines went away with them. Undo brings them back.
+    }
+
 hss-edit-gradient = Edit gradient…
 
 hss-edit-layers = Edit layers…

@@ -133,10 +133,10 @@ pub struct LeftOut {
 
 impl LeftOut {
     fn new(changes: usize) -> Option<Self> {
-        static LAST: AtomicU64 = AtomicU64::new(0);
+        static NEXT: AtomicU64 = AtomicU64::new(1);
         (changes > 0).then(|| Self {
             changes,
-            edit: LAST.fetch_add(1, Ordering::Relaxed),
+            edit: NEXT.fetch_add(1, Ordering::Relaxed),
         })
     }
 }
