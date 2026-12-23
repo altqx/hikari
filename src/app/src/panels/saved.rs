@@ -1188,6 +1188,7 @@ pub(super) mod tests {
             title: title.into(),
             folder: dir.clone(),
             file: file.into(),
+            changed: None,
         };
         let mut layouts = SavedLayouts::read(Some(&dir), None, &i18n);
         layouts.set_plugin_layouts(
