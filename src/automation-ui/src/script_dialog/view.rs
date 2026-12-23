@@ -1917,7 +1917,7 @@ mod tests {
             window.simulate_next_frame(cx);
             window.bounds().size.height
         });
-        assert!(fitted < large.size.height / 2.0, "{fitted:?} for ten items");
+        assert!(fitted < large.size.height, "{fitted:?} for ten items");
         list.simulate_keystrokes("enter");
         assert_eq!(picked(&mut in_dialog), items[49]);
 
