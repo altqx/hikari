@@ -40,7 +40,6 @@ pub(super) struct FilePicks {
     pub own: MuxPicks,
     /// What the series files that a `.hss` includes choose.
     pub series: MuxPicks,
-    /// Why the series files can't be read.
     pub series_unread: Option<IncludeError>,
     /// Set when the file isn't in a trusted project.
     pub confined_to: Option<PathBuf>,

@@ -17,7 +17,6 @@ pub(super) struct PresetList {
     project_file_unread: Option<PresetUnread>,
 }
 
-/// Why a mux without a window can't know its preset.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum PresetUnread {
     ProjectFile {

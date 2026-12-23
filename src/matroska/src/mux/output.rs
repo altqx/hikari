@@ -1,5 +1,5 @@
 use std::fs::{self, File, TryLockError};
-use std::io;
+use std::io::{self, ErrorKind};
 use std::path::{self, Component, Path, PathBuf};
 
 use crate::mux::MuxError;
@@ -40,15 +40,32 @@ pub fn resolved(file: &Path) -> PathBuf {
 }
 
 /// Subtitles are what a mux is made from, so it never takes their place, whatever it may replace.
+/// A link counts as the file it leads to.
 pub fn refuse_subtitles_as_output(output: &Path) -> Result<(), MuxError> {
     const SUBTITLES: [&str; 3] = ["hss", "ass", "ssa"];
-    let ending = output.extension().unwrap_or_default();
-    if SUBTITLES.iter().any(|own| ending.eq_ignore_ascii_case(own)) {
-        return Err(MuxError::OutputIsSubtitles {
-            file: output.to_path_buf(),
-        });
+    for file in [output, &follow_links(output)?] {
+        let ending = file.extension().unwrap_or_default();
+        if SUBTITLES.iter().any(|own| ending.eq_ignore_ascii_case(own)) {
+            return Err(MuxError::OutputIsSubtitles {
+                file: file.to_path_buf(),
+            });
+        }
     }
     Ok(())
+}
+
+pub(super) fn follow_links(output: &Path) -> Result<PathBuf, MuxError> {
+    const MOST_LINKS: usize = 40;
+    let mut target = output.to_path_buf();
+    for _ in 0..MOST_LINKS {
+        let Ok(link) = fs::read_link(&target) else {
+            return Ok(target);
+        };
+        target = target.parent().unwrap_or(Path::new("")).join(link);
+    }
+    Err(not_writable(output)(io::Error::from(
+        ErrorKind::InvalidInput,
+    )))
 }
 
 /// Keeps every other mux, also one of another HikariSub, from the same unfinished file.

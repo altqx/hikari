@@ -296,6 +296,13 @@ pub(super) fn preset_unread(why: &PresetUnread, cx: &App) -> SharedString {
 pub(super) fn not_queued(why: &NotQueued, name: &str, cx: &App) -> SharedString {
     match why {
         NotQueued::NoVideo => tr(cx, "matroska-mux-not-queued-no-video"),
+        NotQueued::VideoOutside => tr(cx, "matroska-mux-picks-video-outside"),
+        NotQueued::VideoMissing(video) => tr_args(
+            cx,
+            "matroska-mux-picks-video-missing",
+            &[("file", video.clone())],
+        ),
+        NotQueued::NotAdded(file, why) => not_added(why, &self::name(file), cx),
         NotQueued::TracksGone(tracks) => tr_args(
             cx,
             "matroska-mux-error-picked-tracks-gone",
