@@ -316,6 +316,7 @@ fn activities(shell: Option<AnyWindowHandle>, cx: &mut App) -> BTreeSet<Activity
     if cx
         .try_global::<FontCollectorHandle>()
         .is_some_and(|fonts| fonts.0.read(cx).stage() == CollectorStage::Running)
+        || crate::mux::is_muxing()
     {
         going.insert(Activity::Exporting);
     }

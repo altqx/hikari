@@ -10,9 +10,10 @@ use hikari_hss_mux::chapters_of;
 use hikari_hss_session::HssBinding;
 use hikari_matroska::mux::chapters::{ChapterAtom, ChapterSet};
 use hikari_workspace::nearest_project_root;
+use serde::{Deserialize, Serialize};
 
 /// What a `.hss` gives a mux besides its compiled subtitles.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct FromHss {
     pub chapters: ChapterSet,
     pub language: String,

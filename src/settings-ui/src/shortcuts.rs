@@ -39,7 +39,7 @@ const GLOBAL_OFF_MENU_GROUPS: &[StaticGroupSpec] = &[
     },
     StaticGroupSpec {
         title_ftl: "hotkeys-group-view-panels-and-layouts",
-        ids: &[5029, 5398],
+        ids: &[5029, 5398, 5395],
     },
     StaticGroupSpec {
         title_ftl: "hotkeys-group-tools-and-automation",

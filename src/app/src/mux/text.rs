@@ -2,6 +2,8 @@ use std::path::Path;
 
 use gpui::{App, SharedString};
 use hikari_fonts::FontError;
+use hikari_matroska::mux::queue::MuxJobState;
+use hikari_matroska::mux::runner::MuxRunOutcome;
 use hikari_matroska::mux::{MuxError, MuxMismatch, TrackFlag, TrackMismatch, TrackType};
 
 use super::fonts::FontCheckError;
@@ -58,6 +60,10 @@ pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {
         MuxError::OutputExists { file } => {
             with("matroska-mux-error-output-exists", &[("file", name(file))])
         }
+        MuxError::OutputInQueue { file } => with(
+            "matroska-mux-error-output-in-queue",
+            &[("file", name(file))],
+        ),
         MuxError::NotEnoughSpace { needed, free } => with(
             "matroska-mux-error-not-enough-space",
             &[("needed", gigabytes(*needed)), ("free", gigabytes(*free))],
@@ -156,6 +162,28 @@ fn flag(flag: TrackFlag) -> &'static str {
         TrackFlag::TextDescriptions => "matroska-mux-flag-text-descriptions",
         TrackFlag::Original => "matroska-mux-flag-original",
         TrackFlag::Commentary => "matroska-mux-flag-commentary",
+    }
+}
+
+/// What to say below the headline of a mux that ended.
+pub(super) fn notes_of(outcome: &MuxRunOutcome, cx: &App) -> Vec<SharedString> {
+    let own = |lines: &[String]| -> Vec<SharedString> {
+        lines.iter().cloned().map(SharedString::from).collect()
+    };
+    match outcome.state() {
+        MuxJobState::DoneWithWarnings => own(&outcome.warnings),
+        MuxJobState::Failed => {
+            let mut lines = own(&outcome.errors);
+            lines.extend(outcome.mismatches.iter().map(|m| mismatch(m, cx)));
+            if lines.is_empty() {
+                lines = own(&outcome.log_lines);
+            }
+            if outcome.partial_output.is_some() {
+                lines.push(tr(cx, "matroska-mux-partial-kept"));
+            }
+            lines
+        }
+        _ => Vec::new(),
     }
 }
 

@@ -4,11 +4,11 @@ use std::path::{self, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crc32fast::Hasher as Crc32Hasher;
-use serde::{Deserialize, Serialize};
 
 use crate::mux::check::check_against_plan;
 use crate::mux::error::{not_writable, refuse_redirected_messages, unreadable};
 use crate::mux::input_hash::tags_xml;
+use crate::mux::queue::MuxJobState;
 use crate::mux::recipes::build_mkvmerge_options;
 use crate::mux::tool::{
     DONE_WITH_WARNINGS, TempFile, path_argument, run_for_lines, run_to_its_end, tool_name,
@@ -355,7 +355,6 @@ fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
 
 const CRC_TOKEN: &str = "{crc32}";
 const STREAM_HASH_CHUNK_BYTES: usize = 64 * 1024;
-const MAX_QUEUE_FILE_BYTES: u64 = 16 << 20;
 
 /// Computes uppercase 8-hex-digit CRC-32 for a file (`{crc32}` output token).
 pub fn compute_file_crc32_hex(
@@ -569,110 +568,6 @@ fn run_propedit(tools: &MkvToolNixTools, args: &[String]) -> Result<(), MuxError
         });
     }
     Ok(())
-}
-
-/// Lifecycle state of one job in [`MuxQueue`] (Q925/Q938).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MuxJobState {
-    Pending,
-    Running,
-    Done,
-    DoneWithWarnings,
-    Failed,
-    Cancelled,
-}
-
-/// One queued mux job persisted across app restarts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MuxJob {
-    pub id: u64,
-    pub label: String,
-    pub plan: MuxPlan,
-    pub state: MuxJobState,
-    pub progress: u8,
-    pub warnings: Vec<String>,
-    pub log: Vec<String>,
-}
-
-/// Persistent mux queue (saves across restarts and resets `Running` → `Pending`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MuxQueue {
-    pub next_id: u64,
-    pub jobs: Vec<MuxJob>,
-}
-
-impl MuxQueue {
-    pub fn enqueue(&mut self, label: impl Into<String>, plan: MuxPlan) -> u64 {
-        self.next_id += 1;
-        let id = self.next_id;
-        self.jobs.push(MuxJob {
-            id,
-            label: label.into(),
-            plan,
-            state: MuxJobState::Pending,
-            progress: 0,
-            warnings: Vec::new(),
-            log: Vec::new(),
-        });
-        id
-    }
-
-    pub fn active_count(&self) -> usize {
-        self.jobs
-            .iter()
-            .filter(|j| matches!(j.state, MuxJobState::Pending | MuxJobState::Running))
-            .count()
-    }
-
-    pub fn clear_finished(&mut self) {
-        self.jobs.retain(|j| {
-            !matches!(
-                j.state,
-                MuxJobState::Done | MuxJobState::DoneWithWarnings | MuxJobState::Cancelled
-            )
-        });
-    }
-
-    /// Removes and returns a job so the Mux window can edit it again.
-    pub fn take_for_edit(&mut self, id: u64) -> Option<MuxJob> {
-        let pos = self.jobs.iter().position(|j| j.id == id)?;
-        Some(self.jobs.remove(pos))
-    }
-
-    pub fn save_to_path(&self, path: &Path) -> Result<(), MuxError> {
-        let json = serde_json::to_vec_pretty(self).map_err(bad_queue_file)?;
-        let staged = path.with_extension("json.new");
-        fs::write(&staged, json)
-            .and_then(|()| fs::rename(&staged, path))
-            .map_err(not_writable(path))
-    }
-
-    /// Loads a persisted queue, resetting any `Running` job back to `Pending` per Q925.
-    pub fn load_from_path(path: &Path) -> Result<Self, MuxError> {
-        let file = fs::File::open(path).map_err(unreadable(path))?;
-        let mut bytes = Vec::new();
-        file.take(MAX_QUEUE_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(unreadable(path))?;
-        if bytes.len() as u64 > MAX_QUEUE_FILE_BYTES {
-            return Err(bad_queue_file("too large"));
-        }
-        let mut q: Self = serde_json::from_slice(&bytes).map_err(bad_queue_file)?;
-        for job in &mut q.jobs {
-            if job.state == MuxJobState::Running {
-                job.state = MuxJobState::Pending;
-                job.progress = 0;
-            }
-        }
-        Ok(q)
-    }
-}
-
-fn bad_queue_file(reason: impl std::fmt::Display) -> MuxError {
-    MuxError::BadQueueFile {
-        reason: reason.to_string(),
-    }
 }
 
 /// Parsed `hikarisub mux` CLI arguments (ADR 0037 / docs/ux/mkv-mux.md).

@@ -648,6 +648,11 @@ pub fn default_menu_bar() -> MenuBarModel {
                             "matroska-mux-chapters-title",
                             vec![],
                         ),
+                        MenuItem::submenu(
+                            "view-panels-mux-queue",
+                            "matroska-mux-queue-title",
+                            vec![],
+                        ),
                         MenuItem::submenu("view-panels-log", "main-window-log", vec![]),
                         MenuItem::Separator,
                         MenuItem::submenu("view-panels-review", "review-review", vec![]),

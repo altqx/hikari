@@ -172,10 +172,10 @@ Q925, Q928, Q938:
 
 - **The Mux queue** is a side bar panel (panel 22), in the tools side bar after Source control. Its strip tab has a badge with the number of pending and running jobs.
 - **Rows:** the output name, the source in `muted`, a progress bar while running, and the state with its glyph: Pending, Running, Done, Done with warnings (`warning`), Failed (`danger`), Cancelled (`muted`).
-- **Per row:** **Cancel** while running; **Retry** after Failed or Cancelled; **Edit**, which takes the job back into the Mux window and out of the queue; **Show in folder**; **Show log** (mkvmerge's output and the check's report).
+- **Per row:** **Cancel** while pending or running; **Retry** after Failed or Cancelled; **Edit**, which takes the job back into the Mux window and out of the queue; **Show in folder**; **Show log** (mkvmerge's output and the check's report).
 - **One job at a time** by default. **Settings › Conversion › Muxing › Jobs at once** takes 1–4.
 - **Saved across restarts** in the User folder. A job that was running starts again as Pending.
-- **Header:** **Mux all** and **Mux changed**, the Mux all episodes and Mux changed episodes commands (Q928), then ⋯ with **Clear finished**. A line under it says what the last run queued: "Mux changed episodes: 3 queued · 9 up to date, skipped".
+- **Header:** **Mux all** and **Mux changed**, the Mux all episodes and Mux changed episodes commands (Q928), then ⋯ with **Clear finished**, which removes every job that ended. A line under it says what the last run queued: "Mux changed episodes: 3 queued · 9 up to date, skipped".
   - **Mux all episodes** queues every `.hss` in the Project that has a recipe, its own or included. It skips outputs that are up to date.
   - **Mux changed episodes** queues only the ones whose inputs changed since their output was made.
   - **Up to date** means the output exists and holds the same input hash. That hash is the SHA-256 of the resolved recipe and the content of every input: video, subtitles, fonts, chapter files. HikariSub writes it into the output's global tags as `HIKARISUB_MUX_INPUT`. Video hashes are cached in the user cache folder by path, size and modified time.

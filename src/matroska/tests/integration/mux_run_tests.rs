@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use hikari_matroska::mux::runner::{GuiMessage, MuxJobState, MuxRunOutcome, run_mkvmerge};
+use hikari_matroska::mux::queue::MuxJobState;
+use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::{
     ChapterSourceChoice, MkvToolNixTools, MkvToolNixVersion, MuxError, MuxMismatch, MuxPlan,
     MuxTrackPlan, TrackFlags, TrackType,

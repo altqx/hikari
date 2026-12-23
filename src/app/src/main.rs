@@ -965,6 +965,9 @@ fn install_standard_globals(
     hikari_panel_workspace::app_log(cx);
     secondary_panels::install(cx);
     chapters_panel::install(cx);
+    if let Some(folder) = user_folder {
+        mux::install_queue(folder.join("mux-queue"), cx);
+    }
     install_ai_runtime(cx, user_folder, credentials);
     hikari_visual_overlay::register(cx);
     if !cx.has_global::<PluginRuntimeGlobal>() {

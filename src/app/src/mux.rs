@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::thread;
 
 use futures::channel::oneshot;
@@ -8,6 +8,7 @@ use gpui::{App, BorrowAppContext as _, SharedString, Window};
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::SubtitleDocument;
 use hikari_fonts::FontAttachment;
+use hikari_fonts_ui::FontCatalogsHandle;
 use hikari_matroska::mux::chapters::write_chapters_xml;
 use hikari_matroska::mux::picks::{PicksLeftOut, apply_picks};
 use hikari_matroska::mux::presets::stays_inside;
@@ -31,6 +32,7 @@ mod fonts;
 mod hss;
 mod picks;
 mod presets;
+mod queue;
 mod template;
 mod text;
 mod window;
@@ -38,14 +40,16 @@ mod window;
 use hss::FromHss;
 use picks::FilePicks;
 use presets::{AllowedPreset, PresetList};
-use window::MuxWindow;
+use window::{MuxWindow, Start};
 
+pub(crate) use queue::install as install_queue;
 pub(crate) use window::language_box;
 #[cfg(test)]
 pub(crate) use window::pick_language;
 
 const COMMAND: &str = "GLOBAL_MUX_TO_MKV";
 const DEFAULT_OUTPUT: &str = "mux/{video}.mkv";
+const ASS_FILE: &str = "subtitles.ass";
 
 pub(crate) fn register(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
@@ -65,7 +69,7 @@ pub(crate) fn register(cx: &mut App) {
             let picks = shell_window
                 .filter(|_| exported.is_none())
                 .map_or(Ok(None), |shell| picks_of_active_document(shell, cx));
-            MuxWindow::open(script, presets, picks, video, cx);
+            MuxWindow::open(script, presets, Start::File { picks, video }, cx);
             Ok(json!({ "opened": true }))
         });
         reg.set_needs(COMMAND, &[Need::Document]);
@@ -174,7 +178,7 @@ impl Script {
         let folder = std::env::temp_dir().join(name);
         fs::create_dir(&folder)?;
         let script = Self {
-            ass: folder.join("subtitles.ass"),
+            ass: folder.join(ASS_FILE),
             folder,
             fonts,
             title,
@@ -251,6 +255,34 @@ fn on_own_thread<T: Send + 'static>(
         let _ = done.send(work());
     });
     result
+}
+
+static MUXES: AtomicUsize = AtomicUsize::new(0);
+
+/// A mux that runs for as long as this value lives.
+struct CountedMux;
+
+impl CountedMux {
+    fn new() -> Self {
+        MUXES.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for CountedMux {
+    fn drop(&mut self) {
+        MUXES.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn is_muxing() -> bool {
+    MUXES.load(Ordering::Relaxed) > 0
+}
+
+fn fonts_in_folders(cx: &App) -> Vec<FontAttachment> {
+    cx.try_global::<FontCatalogsHandle>()
+        .map(|catalogs| catalogs.0.read(cx).environment().external_fonts)
+        .unwrap_or_default()
 }
 
 pub(crate) fn error_text(error: &MuxError, cx: &App) -> SharedString {

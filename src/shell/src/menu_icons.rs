@@ -179,6 +179,7 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("GLOBAL_SHOW_AI_REVIEW", "show"),
     ("GLOBAL_SHOW_EXPLORER", "explorer"),
     ("GLOBAL_SHOW_CHAPTERS", "chapters"),
+    ("GLOBAL_SHOW_MUX_QUEUE", "mux-queue"),
     ("GLOBAL_SHOW_LOG", "log"),
     ("GLOBAL_SHOW_QC_NOTES", "qc-notes"),
     ("GLOBAL_SHOW_SHIFT_TIMES", "shift-times"),

@@ -292,6 +292,9 @@ options-font = Font
 options-active-line = Active line
 
 options-export = Export
+options-muxing = Muxing
+options-jobs-at-once = Jobs at once
+options-how-many-queued-muxes-run = How many muxes from the queue run together
 
 options-keys = Keys
 

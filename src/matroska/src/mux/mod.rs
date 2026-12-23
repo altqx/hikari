@@ -6,6 +6,7 @@ pub mod identify;
 mod input_hash;
 pub mod picks;
 pub mod presets;
+pub mod queue;
 pub mod recipes;
 pub mod runner;
 mod tool;

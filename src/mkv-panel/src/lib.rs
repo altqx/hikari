@@ -3,12 +3,12 @@
 pub mod chapter_draft;
 pub mod chapters;
 pub mod chapters_view;
-pub mod controller;
-pub mod views;
+pub mod queue_view;
 
 pub use chapters_view::{
     ADD_CHAPTER_COMMAND, ChaptersPanelRegistration, ChaptersPanelView, EDIT_CHAPTERS_COMMAND,
-    SeekVideo, chapter_time, chapters_not_changed,
+    PANEL_CHAPTERS, SeekVideo, chapter_time, chapters_not_changed,
 };
-pub use controller::MuxQueueController;
-pub use views::{MuxQueuePanelRegistration, MuxQueuePanelView, PANEL_CHAPTERS, PANEL_MUX_QUEUE};
+pub use queue_view::{
+    MuxQueueAction, MuxQueueHandle, MuxQueuePanelRegistration, MuxQueuePanelView, PANEL_MUX_QUEUE,
+};

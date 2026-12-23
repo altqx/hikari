@@ -15,9 +15,8 @@ use hikari_matroska::mux::recipes::{
 #[cfg(windows)]
 use hikari_matroska::mux::runner::run_mkvmerge;
 use hikari_matroska::mux::runner::{
-    AttachmentEdit, GuiMessage, InPlaceTrackEdit, MuxCliCommand, MuxJobState, MuxQueue,
-    build_attachment_propedit_args, build_header_propedit_args, edit_attachments_in_place,
-    parse_gui_line, parse_mux_cli_args,
+    AttachmentEdit, GuiMessage, InPlaceTrackEdit, MuxCliCommand, build_attachment_propedit_args,
+    build_header_propedit_args, edit_attachments_in_place, parse_gui_line, parse_mux_cli_args,
 };
 use hikari_matroska::mux::{
     ChapterSourceChoice, ENABLED_FLAG_MIN_VERSION, LEGACY_FONT_TYPES_MIN_VERSION,
@@ -506,17 +505,6 @@ fn verifier_propedit_queue_and_cli_work() {
             },
         ]
     );
-
-    let mut q = MuxQueue::default();
-    let jid = q.enqueue("ep01", plan.clone());
-    q.jobs[0].state = MuxJobState::Running;
-    let qpath = tmp.path.join("queue.json");
-    q.save_to_path(&qpath).unwrap();
-    let reloaded = MuxQueue::load_from_path(&qpath).unwrap();
-    assert_eq!(reloaded.jobs[0].state, MuxJobState::Pending);
-    assert_eq!(reloaded.active_count(), 1);
-    let mut q2 = reloaded;
-    assert_eq!(q2.take_for_edit(jid).unwrap().id, jid);
 
     let mut cache = VideoHashCache::default();
     let mut hash = |plan: &MuxPlan| compute_mux_input_hash(plan, &mut cache, None).unwrap();

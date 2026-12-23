@@ -1,0 +1,618 @@
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use futures::StreamExt as _;
+use futures::channel::{mpsc, oneshot};
+use futures::future::join_all;
+use gpui::{App, AppContext as _, BorrowAppContext as _, Context, Entity, Global, SharedString};
+use hikari_dock::DockWorkspace;
+use hikari_fonts::{FontAttachment, FontServicePort};
+use hikari_matroska::mux::queue::{MuxJob, MuxJobState, MuxQueue, keep_files};
+use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
+use hikari_matroska::mux::{MkvToolNixTools, MuxError, MuxMismatch, MuxPlan, read_source};
+use hikari_mkv_panel::{
+    MuxQueueAction, MuxQueueHandle, MuxQueuePanelRegistration, PANEL_MUX_QUEUE,
+};
+use hikari_settings::{WindowId, ids};
+use hikari_shell::{
+    CommandAvailability, CommandDescriptor, CommandRegistry, HotkeyWindow, LogSeverity, MenuItem,
+    PanelRegistrationStore, SettingsChanged, SettingsHandle, command_window, log_notice,
+    register_panel_menu,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::fonts::{FontInputs, FontProof};
+use super::hss::FromHss;
+use super::presets::PresetList;
+use super::window::{MUX_WINDOW, MuxWindow, Start};
+use super::{
+    ASS_FILE, CountedMux, Script, chosen_folder, find_tools, fonts_in_folders, on_own_thread, text,
+    window::font_service,
+};
+use crate::lifecycle::dialog_window::{self, tr, tr_args};
+use crate::panels;
+
+const CLEAR_FINISHED: &str = "muxQueue.clearFinished";
+const MOST_AT_ONCE: i64 = 4;
+
+/// The muxes that run now, and where the queue is kept.
+struct Runner {
+    folder: PathBuf,
+    running: HashMap<u64, Running>,
+    quitting: bool,
+}
+
+struct Running {
+    cancel: Arc<AtomicBool>,
+    ended: oneshot::Receiver<()>,
+}
+
+impl Global for Runner {}
+
+impl Runner {
+    fn queue_file(&self) -> PathBuf {
+        self.folder.join("queue.json")
+    }
+
+    fn job_folder(&self, job: u64) -> PathBuf {
+        self.folder.join(job.to_string())
+    }
+
+    fn log_file(&self, job: u64) -> PathBuf {
+        self.folder.join(format!("{job}.log"))
+    }
+
+    fn forget(&self, job: u64) {
+        let _ = fs::remove_dir_all(self.job_folder(job));
+        let _ = fs::remove_file(self.log_file(job));
+    }
+}
+
+/// Shows the queue kept in `folder` and goes on with its pending jobs.
+pub(crate) fn install(folder: PathBuf, cx: &mut App) {
+    let runner = Runner {
+        folder,
+        running: HashMap::new(),
+        quitting: false,
+    };
+    let loaded = MuxQueue::load(&runner.queue_file());
+    if loaded.is_err() {
+        let file = runner.queue_file();
+        let _ = fs::rename(&file, file.with_extension("json.unreadable"));
+    }
+    cx.set_global(runner);
+    let (kept, unreadable) = match loaded {
+        Ok(queue) => (queue, None),
+        Err(why) => (MuxQueue::default(), Some(why)),
+    };
+    let queue = cx.new(|_| kept);
+    cx.set_global(MuxQueueHandle {
+        queue: queue.clone(),
+        act,
+        log: read_log,
+    });
+    cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
+        panels.register(MuxQueuePanelRegistration);
+    });
+    register_clear_finished(cx);
+    cx.observe(&queue, |_, cx| {
+        for window in panels::windows(cx) {
+            if let Some(dock) = panels::dock(window, cx) {
+                dock.update(cx, show_count);
+            }
+        }
+    })
+    .detach();
+    cx.observe_new(|dock: &mut DockWorkspace, _, cx| show_count(dock, cx))
+        .detach();
+    if let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) {
+        cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
+            if event.full_reload || event.changed_ids.contains(&ids::MUX_JOBS_AT_ONCE) {
+                start_more(cx);
+            }
+        })
+        .detach();
+    }
+    cx.on_app_quit(|cx| {
+        let runner = cx.global_mut::<Runner>();
+        runner.quitting = true;
+        let running = runner.running.drain().map(|(_, job)| {
+            job.cancel.store(true, Ordering::SeqCst);
+            job.ended
+        });
+        let ended = join_all(running.collect::<Vec<_>>());
+        async move {
+            ended.await;
+        }
+    })
+    .detach();
+    cx.defer(move |cx| {
+        if let Some(why) = unreadable {
+            log_notice(cx, LogSeverity::Warning, text::error(&why, cx), "");
+        }
+        queue.update(cx, |_, cx| cx.notify());
+        start_more(cx);
+    });
+}
+
+fn show_count(dock: &mut DockWorkspace, cx: &mut Context<DockWorkspace>) {
+    let count = queue(cx).map_or(0, |queue| queue.read(cx).active_count());
+    dock.set_badge(PANEL_MUX_QUEUE, count, cx);
+}
+
+fn register_clear_finished(cx: &mut App) {
+    cx.update_global::<CommandRegistry, _>(|registry, _| {
+        registry.register(CommandDescriptor::custom(
+            CLEAR_FINISHED,
+            HotkeyWindow::Global,
+        ));
+        registry.register_handler(CLEAR_FINISHED, |_, _, cx| {
+            let ended = change(cx, MuxQueue::clear_finished).unwrap_or_default();
+            for job in ended {
+                cx.global::<Runner>().forget(job);
+            }
+            Ok(Value::Null)
+        });
+        registry.set_availability(CLEAR_FINISHED, |cx| {
+            let jobs = queue(cx).map(|queue| &queue.read(cx).jobs);
+            if jobs.is_some_and(|jobs| jobs.iter().any(|job| !job.state.is_active())) {
+                CommandAvailability::Enabled
+            } else {
+                CommandAvailability::Disabled(None)
+            }
+        });
+    });
+    register_panel_menu(cx, PANEL_MUX_QUEUE, |cx| {
+        let label = tr(cx, "matroska-mux-clear-finished");
+        vec![
+            MenuItem::literal(CLEAR_FINISHED, label)
+                .icon("clear")
+                .into(),
+        ]
+    });
+}
+
+fn queue(cx: &App) -> Option<&Entity<MuxQueue>> {
+    Some(&cx.try_global::<MuxQueueHandle>()?.queue)
+}
+
+/// Changes the queue and saves it. `None` without a queue.
+fn change<R>(cx: &mut App, change: impl FnOnce(&mut MuxQueue) -> R) -> Option<R> {
+    let queue = queue(cx)?.clone();
+    let (result, saved) = queue.update(cx, |queue, cx| {
+        let result = change(queue);
+        cx.notify();
+        let runner = cx.global::<Runner>();
+        let saved = fs::create_dir_all(&runner.folder)
+            .map_err(|error| MuxError::NotWritable {
+                file: runner.folder.clone(),
+                reason: error.to_string(),
+            })
+            .and_then(|()| queue.save(&runner.queue_file()));
+        (result, saved)
+    });
+    if let Err(why) = saved {
+        let title = tr(cx, "matroska-mux-queue-not-saved");
+        log_notice(cx, LogSeverity::Warning, title, text::error(&why, cx));
+    }
+    Some(result)
+}
+
+pub(super) fn is_here(cx: &App) -> bool {
+    cx.has_global::<MuxQueueHandle>()
+}
+
+pub(super) fn will_write(output: &Path, cx: &App) -> bool {
+    queue(cx).is_some_and(|queue| queue.read(cx).will_write(output))
+}
+
+/// A mux that the window hands to the queue.
+pub(super) struct NewJob {
+    pub plan: MuxPlan,
+    pub script: Arc<Script>,
+    pub proves_fonts: bool,
+    pub may_replace: bool,
+}
+
+/// Copies what the job needs from its window, then puts it in line.
+pub(super) fn add(job: NewJob, cx: &mut App) -> oneshot::Receiver<Result<(), MuxError>> {
+    let (done, answer) = oneshot::channel();
+    let Some(queue) = queue(cx).cloned() else {
+        return answer;
+    };
+    let id = queue.update(cx, |queue, cx| {
+        let runner = cx.global::<Runner>();
+        loop {
+            let id = queue.new_id();
+            if !runner.job_folder(id).exists() {
+                return id;
+            }
+        }
+    });
+    let folder = cx.global::<Runner>().job_folder(id);
+    let NewJob {
+        mut plan,
+        script,
+        proves_fonts,
+        may_replace,
+    } = job;
+    let label = script.title.clone();
+    let kept = on_own_thread(move || {
+        let kept = script
+            .keep_in(&folder, proves_fonts)
+            .and_then(|()| keep_files(&mut plan, &script.folder, &folder));
+        if kept.is_err() {
+            let _ = fs::remove_dir_all(&folder);
+        }
+        kept.map(|()| plan)
+    });
+    cx.spawn(async move |cx| {
+        let Ok(kept) = kept.await else { return };
+        let added = kept.map(|plan| {
+            cx.update(|cx| {
+                change(cx, |queue| queue.add(id, label, plan, may_replace));
+                start_more(cx);
+            });
+        });
+        let _ = done.send(added);
+    })
+    .detach();
+    answer
+}
+
+fn at_once(cx: &App) -> usize {
+    let set = cx.try_global::<SettingsHandle>().map(|settings| {
+        let settings = settings.0.read(cx);
+        settings.integer(ids::MUX_JOBS_AT_ONCE, WindowId(0))
+    });
+    usize::try_from(set.unwrap_or(1).clamp(1, MOST_AT_ONCE)).unwrap_or(1)
+}
+
+fn start_more(cx: &mut App) {
+    if cx
+        .try_global::<Runner>()
+        .is_none_or(|runner| runner.quitting)
+    {
+        return;
+    }
+    let most = at_once(cx);
+    while let Some(id) = queue(cx).and_then(|queue| queue.read(cx).next_to_start(most)) {
+        start(id, cx);
+    }
+}
+
+fn start(id: u64, cx: &mut App) {
+    let started = change(cx, |queue| {
+        let job = queue.job_mut(id)?;
+        job.state = MuxJobState::Running;
+        Some((job.plan.clone(), job.may_replace))
+    });
+    let Some((plan, may_replace)) = started.flatten() else {
+        return;
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (ending, ended) = oneshot::channel();
+    let runner = cx.global_mut::<Runner>();
+    let folder = runner.job_folder(id);
+    let running = Running {
+        cancel: Arc::clone(&cancel),
+        ended,
+    };
+    runner.running.insert(id, running);
+    let tools_folder = chosen_folder(cx);
+    let fonts = font_service(cx).map(|service| (service, fonts_in_folders(cx)));
+    let (sender, mut progress) = mpsc::unbounded();
+    let outcome = on_own_thread(move || {
+        let _counted = (ending, CountedMux::new());
+        let mut last = None;
+        let report = |message: &GuiMessage| {
+            if let GuiMessage::Progress(percent) = message
+                && last.replace(*percent) != Some(*percent)
+            {
+                let _ = sender.unbounded_send(*percent);
+            }
+        };
+        let tools = find_tools(tools_folder.as_deref())?;
+        let prove = |muxed: &Path| match fonts {
+            Some((service, in_folders)) => {
+                prove_fonts(&tools, &service, in_folders, &plan, &folder, muxed, &cancel)
+            }
+            None => Ok(Vec::new()),
+        };
+        run_mkvmerge(&tools, &plan, may_replace, Some(&cancel), report, prove)
+    });
+    cx.spawn(async move |cx| {
+        while let Some(percent) = progress.next().await {
+            cx.update(|cx| {
+                if let Some(queue) = queue(cx).cloned() {
+                    queue.update(cx, |queue, cx| {
+                        if let Some(job) = queue.job_mut(id) {
+                            job.progress = Some(percent);
+                        }
+                        cx.notify();
+                    });
+                }
+            });
+        }
+        let Ok(outcome) = outcome.await else { return };
+        cx.update(|cx| finish(id, outcome, cx));
+    })
+    .detach();
+}
+
+/// Draws the kept tracks again with the fonts of the muxed file, when the window saw them look right.
+fn prove_fonts(
+    tools: &MkvToolNixTools,
+    service: &Arc<dyn FontServicePort>,
+    in_folders: Vec<FontAttachment>,
+    plan: &MuxPlan,
+    folder: &Path,
+    muxed: &Path,
+    cancel: &AtomicBool,
+) -> Result<Vec<MuxMismatch>, MuxError> {
+    let kept = KeptScript::read(folder)?;
+    let Some(video) = plan.video_file().filter(|_| kept.proves_fonts) else {
+        return Ok(Vec::new());
+    };
+    let source = read_source(tools, video, Some(cancel))?;
+    let fonts = kept.fonts_in(folder)?;
+    let place = folder.join("check");
+    let checked = FontInputs::read(tools, &source, plan, &fonts, &place, in_folders, cancel)
+        .and_then(|inputs| {
+            let proof = FontProof {
+                service: Arc::clone(service),
+                inputs: Arc::new(inputs),
+                plan: plan.clone(),
+            };
+            proof.check(tools, muxed, cancel)
+        });
+    let _ = fs::remove_dir_all(&place);
+    checked
+}
+
+fn finish(id: u64, outcome: Result<MuxRunOutcome, MuxError>, cx: &mut App) {
+    let runner = cx.global_mut::<Runner>();
+    runner.running.remove(&id);
+    if runner.quitting {
+        return;
+    }
+    let mut said = Vec::new();
+    let mut written = None;
+    let (state, notes) = match outcome {
+        Ok(outcome) => {
+            let notes = text::notes_of(&outcome, cx);
+            let state = outcome.state();
+            said = outcome.log_lines;
+            written = match state {
+                MuxJobState::Failed => outcome.partial_output,
+                _ => Some(outcome.final_output),
+            };
+            (state, notes)
+        }
+        Err(MuxError::Cancelled) => (MuxJobState::Cancelled, Vec::new()),
+        Err(why) => (MuxJobState::Failed, vec![text::error(&why, cx)]),
+    };
+    let notes: Vec<String> = notes.iter().map(SharedString::to_string).collect();
+    said.splice(0..0, notes.iter().cloned());
+    let runner = cx.global::<Runner>();
+    let _ = fs::write(runner.log_file(id), said.join("\n"));
+    if matches!(state, MuxJobState::Done | MuxJobState::DoneWithWarnings) {
+        let _ = fs::remove_dir_all(runner.job_folder(id));
+    }
+    let output = change(cx, |queue| {
+        let job = queue.job_mut(id)?;
+        job.state = state;
+        job.progress = None;
+        job.notes = notes.clone();
+        job.written = written;
+        Some(job.plan.output_path.clone())
+    });
+    if state == MuxJobState::Failed
+        && let Some(output) = output.flatten()
+    {
+        let file = output.file_name().unwrap_or_default();
+        let args = [("file", file.to_string_lossy().into_owned())];
+        let title = tr_args(cx, "matroska-mux-failed", &args);
+        let why = notes.into_iter().next().unwrap_or_default();
+        log_notice(cx, LogSeverity::Error, title, why);
+    }
+    start_more(cx);
+}
+
+fn act(action: MuxQueueAction, id: u64, cx: &mut App) {
+    match action {
+        MuxQueueAction::Cancel => {
+            let running = cx.global::<Runner>().running.get(&id);
+            if let Some(running) = running {
+                running.cancel.store(true, Ordering::SeqCst);
+                return;
+            }
+            change(cx, |queue| {
+                let waiting = queue.job_mut(id);
+                if let Some(job) = waiting.filter(|job| job.state == MuxJobState::Pending) {
+                    job.state = MuxJobState::Cancelled;
+                }
+            });
+        }
+        MuxQueueAction::Retry => {
+            change(cx, |queue| queue.retry(id));
+            start_more(cx);
+        }
+        MuxQueueAction::Edit => edit(id, cx),
+        MuxQueueAction::ShowInFolder => {
+            let job = queue(cx).and_then(|queue| queue.read(cx).job(id));
+            if let Some(file) = job.and_then(|job| job.written.clone()) {
+                cx.reveal_path(&file);
+            }
+        }
+    }
+}
+
+/// Takes the job out of the queue and into a Mux window.
+fn edit(id: u64, cx: &mut App) {
+    let is_running = queue(cx)
+        .and_then(|queue| queue.read(cx).job(id))
+        .is_none_or(|job| job.state == MuxJobState::Running);
+    if is_running {
+        return;
+    }
+    if let Some(open) = dialog_window::handle(MUX_WINDOW, cx) {
+        let _ = open.update(cx, |_, window, _| window.activate_window());
+        let title = tr(cx, "matroska-mux-close-the-window-first");
+        log_notice(cx, LogSeverity::Info, title, "");
+        return;
+    }
+    let runner = cx.global::<Runner>();
+    let script = match Script::kept_in(runner.job_folder(id)) {
+        Ok(script) => script,
+        Err(why) => {
+            let title = tr(cx, "matroska-mux-job-not-opened");
+            log_notice(cx, LogSeverity::Error, title, text::error(&why, cx));
+            return;
+        }
+    };
+    let log = runner.log_file(id);
+    let Some(MuxJob { plan, .. }) = change(cx, |queue| queue.take(id)).flatten() else {
+        return;
+    };
+    let _ = fs::remove_file(log);
+    let shell = command_window(None, cx);
+    let presets = PresetList::for_window(shell, cx);
+    MuxWindow::open(script, presets, Start::Job(Box::new(plan)), cx);
+}
+
+fn read_log(job: u64, cx: &App) -> String {
+    let runner = cx.try_global::<Runner>();
+    runner
+        .and_then(|runner| fs::read_to_string(runner.log_file(job)).ok())
+        .unwrap_or_default()
+}
+
+/// What a window needs besides the plan when it takes a job back.
+#[derive(Serialize, Deserialize)]
+struct KeptScript {
+    title: String,
+    document: Option<PathBuf>,
+    hss: Option<FromHss>,
+    fonts: Vec<String>,
+    proves_fonts: bool,
+}
+
+const SCRIPT_FILE: &str = "script.json";
+
+fn font_file(folder: &Path, index: usize) -> PathBuf {
+    folder.join(format!("attached-{index}"))
+}
+
+fn not_writable(file: &Path) -> impl Fn(std::io::Error) -> MuxError + '_ {
+    move |error| MuxError::NotWritable {
+        file: file.to_path_buf(),
+        reason: error.to_string(),
+    }
+}
+
+impl KeptScript {
+    fn read(folder: &Path) -> Result<Self, MuxError> {
+        let file = folder.join(SCRIPT_FILE);
+        let unreadable = |reason: String| MuxError::Unreadable {
+            file: file.clone(),
+            reason,
+        };
+        let json = fs::read(&file).map_err(|error| unreadable(error.to_string()))?;
+        serde_json::from_slice(&json).map_err(|error| unreadable(error.to_string()))
+    }
+
+    fn fonts_in(&self, folder: &Path) -> Result<Vec<FontAttachment>, MuxError> {
+        let read = |(index, name): (usize, &String)| {
+            let file = font_file(folder, index);
+            let bytes = fs::read(&file).map_err(|error| MuxError::Unreadable {
+                file,
+                reason: error.to_string(),
+            })?;
+            Ok(FontAttachment {
+                name: name.clone(),
+                bytes: bytes.into(),
+            })
+        };
+        self.fonts.iter().enumerate().map(read).collect()
+    }
+}
+
+impl Script {
+    /// Writes what the script has besides the files that its plan names.
+    fn keep_in(&self, folder: &Path, proves_fonts: bool) -> Result<(), MuxError> {
+        fs::create_dir_all(folder).map_err(not_writable(folder))?;
+        for (index, font) in self.fonts.iter().enumerate() {
+            let file = font_file(folder, index);
+            fs::write(&file, &font.bytes).map_err(not_writable(&file))?;
+        }
+        let ass = folder.join(ASS_FILE);
+        fs::copy(&self.ass, &ass).map_err(not_writable(&ass))?;
+        let kept = KeptScript {
+            title: self.title.clone(),
+            document: self.document.clone(),
+            hss: self.hss.clone(),
+            fonts: self.fonts.iter().map(|font| font.name.clone()).collect(),
+            proves_fonts,
+        };
+        let file = folder.join(SCRIPT_FILE);
+        serde_json::to_vec(&kept)
+            .map_err(std::io::Error::other)
+            .and_then(|json| fs::write(&file, json))
+            .map_err(not_writable(&file))
+    }
+
+    /// The script that [`keep_in`](Self::keep_in) left in `folder`. The folder goes with it.
+    fn kept_in(folder: PathBuf) -> Result<Self, MuxError> {
+        let kept = KeptScript::read(&folder)?;
+        Ok(Self {
+            fonts: kept.fonts_in(&folder)?,
+            ass: folder.join(ASS_FILE),
+            title: kept.title,
+            document: kept.document,
+            hss: kept.hss,
+            folder,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_ass::load_ass;
+    use hikari_subtitle::Document;
+
+    use super::*;
+
+    #[test]
+    fn a_job_taken_back_has_its_script_with_its_fonts_and_chapters() {
+        let folder = std::env::temp_dir().join(format!("hikari-mux-job-{}", std::process::id()));
+        let ass = b"[Script Info]\nTitle: a\n\n[Fonts]\nfontname: a_0.ttf\n!!!!\n";
+        let subtitles = Document::new(load_ass(ass).document);
+        let document = Some(PathBuf::from("/subs/ep04.hss"));
+        let mut script = Script::write(subtitles, "ep04.hss".into(), document).unwrap();
+        script.hss = Some(FromHss {
+            language: "pl".into(),
+            seed: Some("q4m7d2xa".into()),
+            ..FromHss::default()
+        });
+        script.keep_in(&folder, true).unwrap();
+        let ass = fs::read(&script.ass).unwrap();
+        let hss = script.hss.clone();
+        drop(script);
+
+        assert!(KeptScript::read(&folder).unwrap().proves_fonts);
+        let again = Script::kept_in(folder.clone()).unwrap();
+        assert_eq!(again.title, "ep04.hss");
+        assert_eq!(again.document.as_deref(), Some(Path::new("/subs/ep04.hss")));
+        assert_eq!(again.hss, hss);
+        assert_eq!(fs::read(&again.ass).unwrap(), ass);
+        assert_eq!(again.fonts[0].name, "a_0.ttf");
+        assert_eq!(*again.fonts[0].bytes, [0, 0, 0]);
+        drop(again);
+        assert!(!folder.exists());
+    }
+}

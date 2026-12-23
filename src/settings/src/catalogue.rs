@@ -372,6 +372,11 @@ pub const CATALOGUE_SECTIONS: &[CatalogueSection] = &[
         keywords_ftl: None,
     },
     CatalogueSection {
+        id: "conversion.muxing",
+        title_ftl: "options-muxing",
+        keywords_ftl: None,
+    },
+    CatalogueSection {
         id: "subtitleProperties.credits",
         title_ftl: "script-properties-credits",
         keywords_ftl: None,
@@ -1199,6 +1204,12 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         section: "conversion.export",
         label_ftl: "project-export-format",
         description_ftl: Some("project-used-for-files-that-haven"),
+    },
+    CatalogueRow {
+        setting: "mux.jobsAtOnce",
+        section: "conversion.muxing",
+        label_ftl: "options-jobs-at-once",
+        description_ftl: Some("options-how-many-queued-muxes-run"),
     },
     CatalogueRow {
         setting: "scriptProperties.askForChange",

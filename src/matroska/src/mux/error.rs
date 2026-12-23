@@ -29,6 +29,10 @@ pub enum MuxError {
     OutputExists {
         file: PathBuf,
     },
+    /// A job of the queue writes the same output.
+    OutputInQueue {
+        file: PathBuf,
+    },
     NotEnoughSpace {
         needed: u64,
         free: u64,
