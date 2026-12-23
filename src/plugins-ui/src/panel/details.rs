@@ -10,7 +10,9 @@ use hikari_plugin_runtime::process::ProcessState;
 use hikari_seams::MarkColour;
 use hikari_settings::ids;
 use hikari_shell::controls::{Button, CheckBox, LinkButton, ScrollBar};
-use hikari_shell::{LocaleDirectionExt as _, active_theme, colour_to_rgba, program_direction};
+use hikari_shell::{
+    I18nHandle, LocaleDirectionExt as _, active_theme, colour_to_rgba, program_direction,
+};
 use hikari_theme::{IconBridge, ThemeMetrics};
 
 use super::installed_list::trust_text;
