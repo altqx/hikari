@@ -127,6 +127,40 @@ fn a_line_is_followed_through_merged_branches_moves_and_renames() {
 }
 
 #[test]
+fn the_history_a_thread_reads_ends_where_the_file_had_a_name_kept_from_ai() {
+    let repo = TestRepo::new();
+    repo.commit("open.ass", &episode(&["d", "e", "f"]), "Create");
+    repo.git(&["mv", "open.ass", "kept.ass"]);
+    repo.commit("kept.ass", &episode(&["d", "e", "f"]), "Move away");
+    let before_move = episode(&["d", "e unseen", "f"]);
+    repo.commit("kept.ass", &before_move, "Edit e");
+    repo.git(&["mv", "kept.ass", "ep01.ass"]);
+    let shown = episode(&["d", "e seen", "f"]);
+    repo.commit("ep01.ass", &shown, "Move back and edit e");
+
+    let told_of = |line| {
+        let around = WorkAround {
+            line: Some(AskedLine {
+                path: "ep01.ass".to_owned(),
+                document: Document::new(load_ass(shown.as_bytes()).document),
+                line,
+            }),
+            is_kept_back: &|path| path == "kept.ass",
+            trash: &|_| Ok(()),
+        };
+        let asked = GitWork::LineHistory { limit: None };
+        asked.run(&crate::engine(), &repo.0, around).unwrap()
+    };
+    let told = told_of(1);
+    let entries = told["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["summary"], "Move back and edit e");
+    assert!(entries[0].get("before").is_none());
+    assert_eq!(told["end"], "kept_from_ai");
+    assert!(!told.to_string().contains("unseen"));
+}
+
+#[test]
 fn a_line_is_followed_by_id_in_hss_and_through_its_conversion() {
     let repo = TestRepo::new();
     repo.commit("ep01.ass", &episode(&["d", "e"]), "Create");
@@ -161,7 +195,7 @@ fn a_line_is_followed_by_id_in_hss_and_through_its_conversion() {
     };
     let mut texts = fields.iter().map(|field| (&field.old, &field.new));
     assert!(texts.any(|text| text == (&Some("e2".to_owned()), &Some("all new".to_owned()))));
-    let converted_from = history.entries[1].converted_from.as_deref();
+    let converted_from = history.entries[1].converted_from();
     assert_eq!(converted_from, Some("ep01.ass"));
 }
 

@@ -2821,13 +2821,17 @@ impl AgentThreads {
             }
         };
         let params = staging.as_ref().map_or(params, |staging| &staging.params);
-        let loses_staged = staging.as_ref().is_some_and(|staging| staging.must_ask);
-        let reason = if loses_staged {
-            "It loses a version of a file that was staged before."
-        } else {
-            &risk.reason
+        let must_ask = staging.as_ref().filter(|staging| staging.must_ask);
+        let resolves = |staging: &SettledCall| {
+            let mut told = staging.about.iter();
+            told.any(|(what, _)| what.starts_with("resolves"))
         };
-        let is_risky = risk.risk != Risk::None || loses_staged;
+        let reason = match must_ask {
+            Some(staging) if resolves(staging) => "It marks a conflict as resolved.",
+            Some(_) => "It loses a version of a file that was staged before.",
+            None => &risk.reason,
+        };
+        let is_risky = risk.risk != Risk::None || must_ask.is_some();
         let allowed = thread.allowed.contains(&allowance_key(operation, params));
         match decide(thread.mode, operation, is_risky, allowed) {
             Decision::Run => self.admit_call(&thread.id, operation, params, false, admit),
@@ -3292,8 +3296,8 @@ impl AgentThreads {
         params: &Value,
     ) -> Result<Option<SettledCall>, ApiError> {
         let api = self.state.wiring.api.as_ref();
-        let Some(api) = api.filter(|_| kind == Decision::AlwaysAsk && is_git_change(operation))
-        else {
+        let is_told = is_staging(operation) || kind == Decision::AlwaysAsk;
+        let Some(api) = api.filter(|_| is_told && is_git_change(operation)) else {
             return Ok(None);
         };
         let caller = {

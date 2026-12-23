@@ -38,20 +38,37 @@ pub async fn settle_thread_work(
 ) -> Result<SettledWork, VcsFailure> {
     let work = asked.work.clone();
     let found = cx.update(|cx| find(asked, cx))?;
-    let is_request = matches!(work, GitWork::CreatePullRequest { .. });
-    let at = match is_request {
-        true => Some(cx.update(|cx| site(&found, cx))?.0),
-        false => None,
+    let at = match work {
+        GitWork::CreatePullRequest { .. } => Some(cx.update(|cx| site(&found, cx))?),
+        _ => None,
     };
+    let has_target = matches!(
+        work,
+        GitWork::CreatePullRequest {
+            target: Some(_),
+            ..
+        }
+    );
     let root = found.root.clone();
     let git = found
         .source_control
         .read_with(cx, |it, cx| it.engine_for(&root, cx));
     let settled = cx.background_spawn(async move { work.settle(&git, &root) });
     let mut settled = settled.await?;
-    if let Some(at) = at {
+    if let Some((at, hosts)) = at {
         settled.pin("to", place_of(&at));
         settled.tell("to", place_of(&at));
+        if !has_target {
+            let read = cx.background_spawn(async move {
+                let client = hosts.client(at.instance);
+                client.overview(&at.repo, None, 1)
+            });
+            let target = read.await?.default_branch;
+            if !target.is_empty() {
+                settled.pin("target", &*target);
+                settled.tell("target", target);
+            }
+        }
     }
     Ok(settled)
 }
@@ -170,7 +187,11 @@ async fn run(found: Found, work: GitWork, cx: &mut AsyncApp) -> Result<Value, Vc
             .message
             .split(|c: char| c.is_whitespace() || "'\"“”:,".contains(c));
         let mut lines = failure.message.lines().map(str::trim);
-        if { names }.any(|name| hides(name)) || lines.any(|line| hides(line)) {
+        let mut quoted = failure.message.split(|c: char| "'\"“”\n".contains(c));
+        if { names }.any(|name| hides(name))
+            || lines.any(|line| hides(line))
+            || quoted.any(|name| hides(name))
+        {
             failure.message = "Git refused because of files that are kept from AI.".to_owned();
         }
         failure

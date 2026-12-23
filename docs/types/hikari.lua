@@ -1422,6 +1422,7 @@ function Change:set_info(key, value) end
 ---@class hikari.VcsStageParams
 ---@field paths string[] Paths from vcs.status, '/'-separated.
 ---@field loses? string[] The files whose staged version the user agreed to lose. HikariSub sets it.
+---@field resolves? string[] The files in conflict that the user agreed to call resolved. HikariSub sets it.
 ---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
 
 ---The result of vcs.stage.
@@ -1449,6 +1450,7 @@ function Change:set_info(key, value) end
 ---@field message string The first line is a summary.
 ---@field amend? boolean Replaces the last commit.
 ---@field current? string The branch that has to be checked out. Without it, the current one.
+---@field head? string The commit that has to be the last one of the current branch.
 ---@field staged? string[] The files that have to be the staged ones.
 ---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
 
@@ -1460,6 +1462,8 @@ function Change:set_info(key, value) end
 ---@class hikari.VcsBranchCreateParams
 ---@field name string The branch's name.
 ---@field from? string The branch to start from. Defaults to the last commit.
+---@field current? string The branch that has to be checked out. Without it, the current one.
+---@field head? string The commit that has to be the last one of the current branch.
 ---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
 
 ---The result of vcs.branch_create.
@@ -1477,6 +1481,7 @@ function Change:set_info(key, value) end
 ---@class hikari.VcsStashPushParams
 ---@field message? string
 ---@field current? string The branch that has to be checked out. Without it, the current one.
+---@field head? string The commit that has to be the last one of the current branch.
 ---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
 
 ---The result of vcs.stash_push.
@@ -1485,6 +1490,8 @@ function Change:set_info(key, value) end
 ---The params of vcs.stash_apply.
 ---@class hikari.VcsStashApplyParams
 ---@field stash string From vcs.status.
+---@field current? string The branch that has to be checked out. Without it, the current one.
+---@field head? string The commit that has to be the last one of the current branch.
 ---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
 
 ---The result of vcs.stash_apply.
@@ -1502,6 +1509,7 @@ function Change:set_info(key, value) end
 ---@class hikari.VcsPullParams
 ---@field rebase? boolean Puts the user's commits on top instead of merging.
 ---@field current? string The branch that has to be checked out. Without it, the current one.
+---@field head? string The commit that has to be the last one of the current branch.
 ---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
 
 ---The result of vcs.pull.
@@ -1510,6 +1518,7 @@ function Change:set_info(key, value) end
 ---The params of vcs.push.
 ---@class hikari.VcsPushParams
 ---@field current? string The branch that has to be checked out. Without it, the current one.
+---@field head? string The commit that has to be the last one of the current branch.
 ---@field to? string Where it has to go, such as origin/signs.
 ---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
 

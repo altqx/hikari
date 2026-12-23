@@ -2422,6 +2422,7 @@ Stages files for the next commit. A file that still has conflict marks is refuse
 | --- | --- | --- | --- |
 | `paths` | array of string | yes | Paths from vcs.status, '/'-separated. 1 to 1000 items. |
 | `loses` | array of string |  | The files whose staged version the user agreed to lose. HikariSub sets it. |
+| `resolves` | array of string |  | The files in conflict that the user agreed to call resolved. HikariSub sets it. |
 | `repository` | string |  | The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. Not empty. |
 
 **Result**: none.
@@ -2470,6 +2471,7 @@ Commits what is staged.
 | `message` | string | yes | The first line is a summary. 1 to 65536 characters. |
 | `amend` | boolean |  | Replaces the last commit. |
 | `current` | string |  | The branch that has to be checked out. Without it, the current one. |
+| `head` | string |  | The commit that has to be the last one of the current branch. |
 | `staged` | array of string |  | The files that have to be the staged ones. |
 | `repository` | string |  | The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. Not empty. |
 
@@ -2491,6 +2493,8 @@ Creates a branch, without switching to it.
 | --- | --- | --- | --- |
 | `name` | string | yes | The branch's name. 1 to 256 characters. |
 | `from` | string |  | The branch to start from. Defaults to the last commit. 1 to 256 characters. |
+| `current` | string |  | The branch that has to be checked out. Without it, the current one. |
+| `head` | string |  | The commit that has to be the last one of the current branch. |
 | `repository` | string |  | The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. Not empty. |
 
 **Result**: none.
@@ -2522,6 +2526,7 @@ Puts all changes to files Git knows into a stash. Refused while a tab of the rep
 | --- | --- | --- | --- |
 | `message` | string |  | At most 1000 characters. |
 | `current` | string |  | The branch that has to be checked out. Without it, the current one. |
+| `head` | string |  | The commit that has to be the last one of the current branch. |
 | `repository` | string |  | The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. Not empty. |
 
 **Result**: none.
@@ -2537,6 +2542,8 @@ Brings a stash's changes back and drops the stash. Refused while a tab of the re
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `stash` | string | yes | From vcs.status. Not empty. |
+| `current` | string |  | The branch that has to be checked out. Without it, the current one. |
+| `head` | string |  | The commit that has to be the last one of the current branch. |
 | `repository` | string |  | The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. Not empty. |
 
 **Result**
@@ -2571,6 +2578,7 @@ Pulls the current branch. Refused while a tab of the repository has unsaved chan
 | --- | --- | --- | --- |
 | `rebase` | boolean |  | Puts the user's commits on top instead of merging. |
 | `current` | string |  | The branch that has to be checked out. Without it, the current one. |
+| `head` | string |  | The commit that has to be the last one of the current branch. |
 | `repository` | string |  | The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. Not empty. |
 
 **Result**: none.
@@ -2586,6 +2594,7 @@ Pushes the current branch. It never replaces commits on the remote.
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `current` | string |  | The branch that has to be checked out. Without it, the current one. |
+| `head` | string |  | The commit that has to be the last one of the current branch. |
 | `to` | string |  | Where it has to go, such as origin/signs. |
 | `repository` | string |  | The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. Not empty. |
 

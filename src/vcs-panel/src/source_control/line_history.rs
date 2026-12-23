@@ -132,7 +132,7 @@ fn pick_version(
         let file = ShownFile {
             root,
             path: entry.path.clone(),
-            old_path: entry.converted_from.clone(),
+            old_path: entry.path_before.clone(),
             compared: Compared::Commit(entry.commit.commit.clone()),
         };
         show_changes_at(&source_control, file, Some(entry.line), window, cx);
@@ -141,7 +141,7 @@ fn pick_version(
 }
 
 fn what_changed(entry: &LineHistoryEntry, cx: &App) -> String {
-    if let Some(path) = &entry.converted_from {
+    if let Some(path) = entry.converted_from() {
         return tr_name(cx, "source-control-line-converted-from", path).to_string();
     }
     let mut fields: Vec<String> = match &entry.change {

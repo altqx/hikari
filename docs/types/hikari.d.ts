@@ -2197,6 +2197,8 @@ export interface VcsStageParams {
     paths: string[];
     /** The files whose staged version the user agreed to lose. HikariSub sets it. */
     loses?: string[];
+    /** The files in conflict that the user agreed to call resolved. HikariSub sets it. */
+    resolves?: string[];
     /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
     repository?: string;
 }
@@ -2236,6 +2238,8 @@ export interface VcsCommitParams {
     amend?: boolean;
     /** The branch that has to be checked out. Without it, the current one. */
     current?: string;
+    /** The commit that has to be the last one of the current branch. */
+    head?: string;
     /** The files that have to be the staged ones. */
     staged?: string[];
     /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
@@ -2253,6 +2257,10 @@ export interface VcsBranchCreateParams {
     name: string;
     /** The branch to start from. Defaults to the last commit. */
     from?: string;
+    /** The branch that has to be checked out. Without it, the current one. */
+    current?: string;
+    /** The commit that has to be the last one of the current branch. */
+    head?: string;
     /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
     repository?: string;
 }
@@ -2276,6 +2284,8 @@ export interface VcsStashPushParams {
     message?: string;
     /** The branch that has to be checked out. Without it, the current one. */
     current?: string;
+    /** The commit that has to be the last one of the current branch. */
+    head?: string;
     /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
     repository?: string;
 }
@@ -2287,6 +2297,10 @@ export type VcsStashPushResult = Record<string, never>;
 export interface VcsStashApplyParams {
     /** From vcs.status. */
     stash: string;
+    /** The branch that has to be checked out. Without it, the current one. */
+    current?: string;
+    /** The commit that has to be the last one of the current branch. */
+    head?: string;
     /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
     repository?: string;
 }
@@ -2312,6 +2326,8 @@ export interface VcsPullParams {
     rebase?: boolean;
     /** The branch that has to be checked out. Without it, the current one. */
     current?: string;
+    /** The commit that has to be the last one of the current branch. */
+    head?: string;
     /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
     repository?: string;
 }
@@ -2323,6 +2339,8 @@ export type VcsPullResult = Record<string, never>;
 export interface VcsPushParams {
     /** The branch that has to be checked out. Without it, the current one. */
     current?: string;
+    /** The commit that has to be the last one of the current branch. */
+    head?: string;
     /** Where it has to go, such as origin/signs. */
     to?: string;
     /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */

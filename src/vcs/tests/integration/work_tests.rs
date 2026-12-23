@@ -1,7 +1,7 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use hikari_vcs::{GitEngine, GitWork, TrustMode, VcsFailure, VcsProblem, WorkAround};
+use hikari_vcs::{GitEngine, GitWork, SettledWork, TrustMode, VcsFailure, VcsProblem, WorkAround};
 use serde_json::{Value, json};
 
 const HEAD: &str = "[Script Info]\n\n[Events]\n\
@@ -17,28 +17,116 @@ fn work(git: &GitEngine, repo: &Path, operation: &str, params: Value) -> Result<
     work.run(git, repo, around)
 }
 
+struct Repo {
+    git: GitEngine,
+    folder: PathBuf,
+}
+
+impl Repo {
+    fn new(name: &str) -> Self {
+        let folder = format!("{name}-{}", std::process::id());
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(folder);
+        fs::create_dir_all(&folder).unwrap();
+        let mut git = crate::engine();
+        git.set_trust(TrustMode::Trusted);
+        git.init(&folder, "main").unwrap();
+        for (key, value) in [
+            ("user.name", "Ana"),
+            ("user.email", "ana@example.com"),
+            ("commit.gpgSign", "false"),
+            ("core.autocrlf", "false"),
+        ] {
+            git.config_set_local(&folder, key, value).unwrap();
+        }
+        Self { git, folder }
+    }
+
+    fn commit(&self, name: &str, contents: &[u8], message: &str) -> String {
+        fs::write(self.folder.join(name), contents).unwrap();
+        self.git.stage_files(&self.folder, &[name]).unwrap();
+        self.git.commit(&self.folder, message, false).unwrap()
+    }
+
+    fn settled(&self, operation: &str, mut params: Value) -> (Value, SettledWork) {
+        let work = GitWork::read(operation, &params).unwrap();
+        let settled = work.settle(&self.git, &self.folder).unwrap();
+        let known = params.as_object_mut().unwrap();
+        known.extend(settled.params.clone());
+        (params, settled)
+    }
+
+    fn run(&self, operation: &str, params: Value) -> Result<Value, VcsFailure> {
+        work(&self.git, &self.folder, operation, params)
+    }
+}
+
+impl Drop for Repo {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.folder);
+    }
+}
+
+#[test]
+fn what_the_user_allowed_is_refused_once_the_branch_has_another_commit() {
+    let repo = Repo::new("moved-head");
+    repo.commit("notes.txt", b"one", "First");
+    let amend = json!({ "message": "First, reworded", "amend": true });
+    let asked = [
+        ("vcs.commit", amend.clone()),
+        ("vcs.branch_create", json!({ "name": "signs" })),
+        ("vcs.stash_push", json!({})),
+    ];
+    let asked = asked.map(|(operation, params)| (operation, repo.settled(operation, params).0));
+    let second = repo.commit("notes.txt", b"two", "Second");
+    for (operation, params) in asked {
+        let refused = repo.run(operation, params).unwrap_err();
+        assert_eq!(refused.problem, VcsProblem::ChangedMeanwhile, "{operation}");
+    }
+    let log = repo.git.log(&repo.folder, None, 5).unwrap();
+    assert_eq!((&*log[0].commit, log.len()), (&*second, 2));
+    let (asked, _) = repo.settled("vcs.commit", amend);
+    repo.run("vcs.commit", asked).unwrap();
+}
+
+#[test]
+fn a_file_in_conflict_is_only_staged_once_the_user_was_asked() {
+    let repo = Repo::new("staged-conflict");
+    let sign = |version: u8| [0, 159, 146, version];
+    repo.commit("sign.png", &sign(0), "First");
+    repo.git.create_branch(&repo.folder, "side", None).unwrap();
+    repo.commit("sign.png", &sign(1), "Ours");
+    repo.git.switch_branch(&repo.folder, "side").unwrap();
+    repo.commit("sign.png", &sign(2), "Theirs");
+    repo.git.switch_branch(&repo.folder, "main").unwrap();
+    let merge = crate::git_command()
+        .args(["merge", "-q", "side"])
+        .current_dir(&repo.folder)
+        .output()
+        .unwrap();
+    assert!(!merge.status.success());
+
+    let sign = json!({ "paths": ["sign.png"] });
+    let refused = repo.run("vcs.stage", sign.clone()).unwrap_err();
+    assert_eq!(refused.problem, VcsProblem::Conflict);
+    let status = repo.run("vcs.status", json!({})).unwrap();
+    assert_eq!(status["conflicts"][0]["path"], "sign.png");
+    let (asked, settled) = repo.settled("vcs.stage", sign);
+    assert!(settled.must_ask);
+    let mut about = settled.about.iter();
+    assert!(about.any(|it| it.what == "resolves_one_side" && it.text == "sign.png"));
+    repo.run("vcs.stage", asked).unwrap();
+}
+
 #[test]
 fn a_thread_reads_and_commits_but_never_sees_kept_files_or_loses_commits() {
-    let folder = format!("work-{}", std::process::id());
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(folder);
-    fs::create_dir_all(&folder).unwrap();
-    let mut git = crate::engine();
-    git.set_trust(TrustMode::Trusted);
-    git.init(&folder, "main").unwrap();
-    for (key, value) in [
-        ("user.name", "Ana"),
-        ("user.email", "ana@example.com"),
-        ("commit.gpgSign", "false"),
-        ("core.autocrlf", "false"),
-    ] {
-        git.config_set_local(&folder, key, value).unwrap();
-    }
+    let repo = Repo::new("work");
+    let Repo { git, folder } = &repo;
     let write = |name: &str, text: &str| fs::write(folder.join(name), text).unwrap();
     let line = |text: &str| {
         let line = "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,";
         format!("{HEAD}{line}{text}\n")
     };
-    let run = |operation: &str, params| work(&git, &folder, operation, params);
+    let run = |operation: &str, params| work(git, folder, operation, params);
     let refused = |operation: &str, params| run(operation, params).unwrap_err().problem;
 
     write("ep01.ass", &line("One"));
@@ -61,7 +149,7 @@ fn a_thread_reads_and_commits_but_never_sees_kept_files_or_loses_commits() {
     let settle = |operation: &str, params: &Value| {
         let work = GitWork::read(operation, params).unwrap();
         let mut params = params.clone();
-        let settled = work.settle(&git, &folder).unwrap();
+        let settled = work.settle(git, folder).unwrap();
         params.as_object_mut().unwrap().extend(settled.params);
         params
     };
@@ -80,7 +168,7 @@ fn a_thread_reads_and_commits_but_never_sees_kept_files_or_loses_commits() {
     for operation in ["vcs.stage", "vcs.unstage"] {
         assert_eq!(refused(operation, episode.clone()), VcsProblem::Failed);
         let work = GitWork::read(operation, &episode).unwrap();
-        assert!(work.settle(&git, &folder).unwrap().must_ask);
+        assert!(work.settle(git, folder).unwrap().must_ask);
     }
     run("vcs.unstage", settle("vcs.unstage", &episode)).unwrap();
     let diff = run("vcs.diff", json!({})).unwrap();
@@ -112,7 +200,6 @@ fn a_thread_reads_and_commits_but_never_sees_kept_files_or_loses_commits() {
 
     let mut untrusted = git.clone();
     untrusted.set_trust(TrustMode::Untrusted);
-    let push = work(&untrusted, &folder, "vcs.push", json!({})).unwrap_err();
+    let push = work(&untrusted, folder, "vcs.push", json!({})).unwrap_err();
     assert_eq!(push.problem, VcsProblem::Untrusted);
-    fs::remove_dir_all(&folder).unwrap();
 }

@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::Path;
 
 use hikari_hss::{BlockKey, HssConflict, HssMerge, HssResolutionError, Resolution, merge_hss};
@@ -318,11 +319,17 @@ impl GitEngine {
     /// it is exactly one side's version.
     pub fn looks_unmerged(&self, repo: &Path, path: &str) -> bool {
         let is_one_side = || -> Result<bool, VcsFailure> {
-            let FileVersion::Text(text) = self.on_disk(repo, path)? else {
-                return Ok(false);
-            };
+            let on_disk = self.on_disk(repo, path)?;
             let stages = self.index_stages(repo, path)?;
-            let sides = [&stages.ours, &stages.theirs].into_iter().flatten();
+            let mut sides = [&stages.ours, &stages.theirs].into_iter().flatten();
+            let text = match on_disk {
+                FileVersion::Text(text) => text,
+                FileVersion::Missing | FileVersion::TooLarge { .. } => return Ok(false),
+                _ => {
+                    let file = fs::read(repo.join(path)).unwrap_or_default();
+                    return Ok(sides.any(|side| *side == file));
+                }
+            };
             let as_lf = |text: &[u8]| String::from_utf8_lossy(text).replace("\r\n", "\n");
             Ok({ sides }.any(|side| as_lf(side) == as_lf(&text)))
         };

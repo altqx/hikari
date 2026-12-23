@@ -7453,6 +7453,13 @@
             },
             "description": "The files whose staged version the user agreed to lose. HikariSub sets it."
           },
+          "resolves": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The files in conflict that the user agreed to call resolved. HikariSub sets it."
+          },
           "repository": {
             "type": "string",
             "minLength": 1,
@@ -7572,6 +7579,10 @@
             "type": "string",
             "description": "The branch that has to be checked out. Without it, the current one."
           },
+          "head": {
+            "type": "string",
+            "description": "The commit that has to be the last one of the current branch."
+          },
           "staged": {
             "type": "array",
             "items": {
@@ -7622,6 +7633,14 @@
             "minLength": 1,
             "maxLength": 256,
             "description": "The branch to start from. Defaults to the last commit."
+          },
+          "current": {
+            "type": "string",
+            "description": "The branch that has to be checked out. Without it, the current one."
+          },
+          "head": {
+            "type": "string",
+            "description": "The commit that has to be the last one of the current branch."
           },
           "repository": {
             "type": "string",
@@ -7689,6 +7708,10 @@
             "type": "string",
             "description": "The branch that has to be checked out. Without it, the current one."
           },
+          "head": {
+            "type": "string",
+            "description": "The commit that has to be the last one of the current branch."
+          },
           "repository": {
             "type": "string",
             "minLength": 1,
@@ -7716,6 +7739,14 @@
             "type": "string",
             "minLength": 1,
             "description": "From vcs.status."
+          },
+          "current": {
+            "type": "string",
+            "description": "The branch that has to be checked out. Without it, the current one."
+          },
+          "head": {
+            "type": "string",
+            "description": "The commit that has to be the last one of the current branch."
           },
           "repository": {
             "type": "string",
@@ -7781,6 +7812,10 @@
             "type": "string",
             "description": "The branch that has to be checked out. Without it, the current one."
           },
+          "head": {
+            "type": "string",
+            "description": "The commit that has to be the last one of the current branch."
+          },
           "repository": {
             "type": "string",
             "minLength": 1,
@@ -7807,6 +7842,10 @@
           "current": {
             "type": "string",
             "description": "The branch that has to be checked out. Without it, the current one."
+          },
+          "head": {
+            "type": "string",
+            "description": "The commit that has to be the last one of the current branch."
           },
           "to": {
             "type": "string",

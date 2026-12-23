@@ -55,6 +55,8 @@ pub enum GitWork {
         paths: Vec<String>,
         #[serde(default)]
         loses: Vec<String>,
+        #[serde(default)]
+        resolves: Vec<String>,
     },
     #[serde(rename = "vcs.unstage")]
     Unstage {
@@ -70,19 +72,30 @@ pub enum GitWork {
         #[serde(default)]
         amend: bool,
         current: Option<String>,
+        head: Option<String>,
         staged: Option<Vec<String>>,
     },
     #[serde(rename = "vcs.branch_create")]
-    CreateBranch { name: String, from: Option<String> },
+    CreateBranch {
+        name: String,
+        from: Option<String>,
+        current: Option<String>,
+        head: Option<String>,
+    },
     #[serde(rename = "vcs.switch")]
     Switch { branch: String },
     #[serde(rename = "vcs.stash_push")]
     PushStash {
         message: Option<String>,
         current: Option<String>,
+        head: Option<String>,
     },
     #[serde(rename = "vcs.stash_apply")]
-    ApplyStash { stash: String },
+    ApplyStash {
+        stash: String,
+        current: Option<String>,
+        head: Option<String>,
+    },
     #[serde(rename = "vcs.fetch")]
     Fetch {},
     #[serde(rename = "vcs.pull")]
@@ -90,10 +103,12 @@ pub enum GitWork {
         #[serde(default)]
         rebase: bool,
         current: Option<String>,
+        head: Option<String>,
     },
     #[serde(rename = "vcs.push")]
     Push {
         current: Option<String>,
+        head: Option<String>,
         to: Option<String>,
     },
     #[serde(rename = "hosts.pull_requests")]
@@ -223,12 +238,7 @@ impl GitWork {
     ) -> Result<Value, VcsFailure> {
         let done = || Ok(json!({}));
         let is_kept_back = around.is_kept_back;
-        if let Some(asked) = self.current() {
-            let head = git.status(repo)?.branch.head.unwrap_or_default();
-            if head != *asked {
-                return Err(changed_meanwhile());
-            }
-        }
+        self.require_same_place(git, repo)?;
         match self {
             Self::Status {} => Ok(status(git, &git.snapshot(repo)?, around.is_kept_back)),
             Self::Diff {
@@ -255,7 +265,8 @@ impl GitWork {
                 limit,
             } => {
                 let (rev, limit) = (branch.as_deref(), limit.unwrap_or(COMMITS));
-                if path.as_deref().is_some_and(is_kept_back) {
+                let is_kept = |path: &str| is_kept_back(path) || is_kept_back(&format!("{path}/"));
+                if path.as_deref().is_some_and(is_kept) {
                     return Err(kept_from_ai());
                 }
                 let commits = match path {
@@ -279,14 +290,22 @@ impl GitWork {
                     is_kept_back,
                 )
             }
-            Self::Stage { paths, loses } => {
+            Self::Stage {
+                paths,
+                loses,
+                resolves,
+            } => {
                 let groups = ChangeGroups::new(&git.status(repo)?);
                 require_listed(paths, &[&groups.changes, &groups.conflicts])?;
-                if let Some(path) = paths.iter().find(|path| git.has_conflict_marks(repo, path)) {
-                    let message = format!("“{path}” still has conflict marks in it.");
+                require_no_conflict_marks(git, repo, paths)?;
+                require_known_losses(paths, loses, &groups)?;
+                let mut settles = in_conflict(paths, &groups).into_iter();
+                if let Some(path) = settles.find(|path| !resolves.contains(path)) {
+                    let message = format!(
+                        "“{path}” is in conflict, and the user wasn't asked whether it is resolved."
+                    );
                     return Err(VcsFailure::new(VcsProblem::Conflict, message));
                 }
-                require_known_losses(paths, loses, &groups)?;
                 git.stage_files(repo, &borrowed(paths))?;
                 done()
             }
@@ -312,7 +331,7 @@ impl GitWork {
                 let asked = staged.as_deref();
                 commit(git, repo, (message, *amend, asked), is_kept_back)
             }
-            Self::CreateBranch { name, from } => {
+            Self::CreateBranch { name, from, .. } => {
                 git.create_branch(repo, name, from.as_deref().map(RefName::Branch))?;
                 done()
             }
@@ -328,7 +347,7 @@ impl GitWork {
                 git.stash_push(repo, message.as_deref(), false)?;
                 done()
             }
-            Self::ApplyStash { stash } => {
+            Self::ApplyStash { stash, .. } => {
                 let stashes = git.stashes(repo)?;
                 let found = stashes.iter().find(|entry| entry.commit == *stash);
                 let found = found.ok_or_else(no_such_stash)?;
@@ -346,15 +365,28 @@ impl GitWork {
 }
 
 impl GitWork {
-    fn current(&self) -> Option<&String> {
-        match self {
-            Self::Commit { current, .. }
-            | Self::PushStash { current, .. }
-            | Self::Pull { current, .. }
-            | Self::Push { current, .. }
-            | Self::CreatePullRequest { current, .. } => current.as_ref(),
-            _ => None,
+    fn require_same_place(&self, git: &GitEngine, repo: &Path) -> Result<(), VcsFailure> {
+        let (Self::Commit { current, head, .. }
+        | Self::CreateBranch { current, head, .. }
+        | Self::PushStash { current, head, .. }
+        | Self::ApplyStash { current, head, .. }
+        | Self::Pull { current, head, .. }
+        | Self::Push { current, head, .. }) = self
+        else {
+            return Ok(());
+        };
+        if current.is_none() && head.is_none() {
+            return Ok(());
         }
+        let now = git.status(repo)?.branch;
+        let is_other = |asked: &Option<String>, now: Option<String>| {
+            let asked = asked.as_ref();
+            asked.is_some_and(|asked| *asked != now.unwrap_or_default())
+        };
+        if is_other(current, now.head) || is_other(head, now.oid) {
+            return Err(changed_meanwhile());
+        }
+        Ok(())
     }
 
     /// Reads what it would do in `repo` now, for the question to the user.
@@ -365,8 +397,10 @@ impl GitWork {
         settled.tell("repository", folder);
         let status = git.status(repo)?;
         let head = status.branch.head.clone().unwrap_or_default();
+        let commit = status.branch.oid.clone().unwrap_or_default();
         let on_branch = |settled: &mut SettledWork| {
             settled.pin("current", &*head);
+            settled.pin("head", &*commit);
             settled.tell("branch", &*head);
         };
         match self {
@@ -382,14 +416,23 @@ impl GitWork {
             }
             Self::Stage { paths, .. } | Self::Unstage { paths, .. } => {
                 settled.tell("files", paths.join("\n"));
-                let loses = in_two_versions(paths, &ChangeGroups::new(&status));
+                let groups = ChangeGroups::new(&status);
+                let loses = in_two_versions(paths, &groups);
                 settled.tell("loses", loses.join("\n"));
                 settled.must_ask = !loses.is_empty();
                 settled.pin("loses", loses);
+                if matches!(self, Self::Stage { .. }) {
+                    require_no_conflict_marks(git, repo, paths)?;
+                    settle_conflicts(&mut settled, git, repo, in_conflict(paths, &groups));
+                }
             }
             Self::Discard { paths } => settled.tell("files", paths.join("\n")),
-            Self::CreateBranch { name, from } => {
+            Self::CreateBranch { name, from, .. } => {
                 settled.tell("new_branch", name);
+                if from.is_none() {
+                    settled.pin("current", &*head);
+                    settled.pin("head", &*commit);
+                }
                 settled.tell("from", from.clone().unwrap_or(head));
             }
             Self::Switch { branch } => {
@@ -400,20 +443,22 @@ impl GitWork {
                 on_branch(&mut settled);
                 settled.tell("message", message.clone().unwrap_or_default());
             }
-            Self::ApplyStash { stash } => {
+            Self::ApplyStash { stash, .. } => {
                 let stashes = git.stashes(repo)?;
                 let found = stashes.iter().find(|entry| entry.commit == *stash);
                 settled.tell("stash", found.ok_or_else(no_such_stash)?.message.clone());
-                settled.tell("branch", head);
-            }
-            Self::Pull { .. } => {
                 on_branch(&mut settled);
-                settled.tell("from", status.branch.upstream.unwrap_or_default());
+            }
+            Self::Pull { rebase, .. } => {
+                on_branch(&mut settled);
+                let what = if *rebase { "rebases_onto" } else { "from" };
+                settled.tell(what, status.branch.upstream.unwrap_or_default());
             }
             Self::Push { .. } => {
                 let (branch, target) = push_target(git, repo)?;
                 let to = format!("{}/{}", target.remote, target.branch);
                 settled.pin("current", &*branch);
+                settled.pin("head", &*commit);
                 settled.tell("branch", branch);
                 settled.pin("to", &*to);
                 settled.tell("to", to);
@@ -424,7 +469,8 @@ impl GitWork {
                 target,
                 ..
             } => {
-                on_branch(&mut settled);
+                settled.pin("current", &*head);
+                settled.tell("branch", &*head);
                 settled.tell("target", target.clone().unwrap_or_default());
                 settled.tell("title", title);
                 settled.tell("text", body);
@@ -472,6 +518,39 @@ fn in_two_versions(paths: &[String], groups: &ChangeGroups) -> Vec<String> {
     let is_in = |list: &[ChangedFile], path: &str| list.iter().any(|it| it.path == path);
     let both = |path: &&String| is_in(&groups.staged, path) && is_in(&groups.changes, path);
     paths.iter().filter(both).cloned().collect()
+}
+
+fn require_no_conflict_marks(
+    git: &GitEngine,
+    repo: &Path,
+    paths: &[String],
+) -> Result<(), VcsFailure> {
+    match paths.iter().find(|path| git.has_conflict_marks(repo, path)) {
+        Some(path) => {
+            let message = format!("“{path}” still has conflict marks in it.");
+            Err(VcsFailure::new(VcsProblem::Conflict, message))
+        }
+        None => Ok(()),
+    }
+}
+
+fn in_conflict(paths: &[String], groups: &ChangeGroups) -> Vec<String> {
+    let is_open = |path: &&String| groups.conflicts.iter().any(|it| it.path == **path);
+    paths.iter().filter(is_open).cloned().collect()
+}
+
+fn settle_conflicts(
+    settled: &mut SettledWork,
+    git: &GitEngine,
+    repo: &Path,
+    resolves: Vec<String>,
+) {
+    let (one_side, others): (Vec<_>, Vec<_>) =
+        { resolves.iter().cloned() }.partition(|path| git.looks_unmerged(repo, path));
+    settled.tell("resolves", others.join("\n"));
+    settled.tell("resolves_one_side", one_side.join("\n"));
+    settled.must_ask |= !resolves.is_empty();
+    settled.pin("resolves", resolves);
 }
 
 fn require_known_losses(
@@ -648,10 +727,11 @@ fn line_history(
         history.entries.truncate(kept);
         end = KEPT_FROM_AI;
     }
-    if let Some(last) = history.entries.last_mut()
-        && last.converted_from.as_deref().is_some_and(is_kept_back)
-    {
-        last.before = None;
+    let came_from_kept =
+        |entry: &LineHistoryEntry| entry.path_before.as_deref().is_some_and(is_kept_back);
+    if let Some(moved) = history.entries.iter().position(came_from_kept) {
+        history.entries.truncate(moved + 1);
+        history.entries[moved].before = None;
         end = KEPT_FROM_AI;
     }
     let told = |line: &AssLineSnapshot| whole_line(line, LIMITS.characters_in_value);
