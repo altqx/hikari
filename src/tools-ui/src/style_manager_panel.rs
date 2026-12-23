@@ -353,7 +353,7 @@ pub struct StyleManagerView {
     focus_handle: FocusHandle,
     pub(crate) workspace: Entity<WorkspaceEntity>,
     pub(crate) document: Option<DocumentId>,
-    settings: Entity<SettingsEntity>,
+    pub(crate) settings: Entity<SettingsEntity>,
     pub(crate) i18n: Entity<I18nEntity>,
     pub(crate) catalogs: StyleCatalogs,
     pub(crate) doc_selected: Vec<usize>,
@@ -781,19 +781,22 @@ impl StyleManagerView {
         Some(style)
     }
 
+    pub(crate) fn style_at(&self, in_store: bool, row: usize, cx: &App) -> Option<StyleValues> {
+        if in_store {
+            return self.catalogs.styles().get(row).cloned();
+        }
+        let session = self.active_session(cx)?;
+        let styles = document_styles(session.read(cx).session())?;
+        styles.into_iter().nth(row)
+    }
+
     pub(crate) fn open_edit(
         &mut self,
         in_store: bool,
         row: usize,
         cx: &mut Context<Self>,
     ) -> Option<StyleValues> {
-        let style = if in_store {
-            self.catalogs.styles().get(row)?.clone()
-        } else {
-            let session_entity = self.active_session(cx)?;
-            let styles = document_styles(session_entity.read(cx).session())?;
-            styles.get(row)?.clone()
-        };
+        let style = self.style_at(in_store, row, cx)?;
         self.bind_document(cx);
         self.editor.active = true;
         self.editor.in_store = in_store;
@@ -841,13 +844,7 @@ impl StyleManagerView {
         row: usize,
         cx: &mut Context<Self>,
     ) -> Option<StyleValues> {
-        let mut copy = if in_store {
-            self.catalogs.styles().get(row)?.clone()
-        } else {
-            let session = self.active_session(cx)?;
-            let styles = document_styles(session.read(cx).session())?;
-            styles.get(row)?.clone()
-        };
+        let mut copy = self.style_at(in_store, row, cx)?;
         let source = copy.name.clone();
         let mut args = FluentArgs::new();
         let shown = String::from_utf8_lossy(&source).into_owned();
@@ -973,6 +970,7 @@ impl StyleManagerView {
                 })
             })
             .map_err(|e| format!("{e:?}"))?;
+        self.see_document_styles(cx);
         self.editor.row = Some(row);
         self.editor.original = Some(values.clone());
         self.editor.draft = values;
@@ -1022,7 +1020,9 @@ impl StyleManagerView {
             return Vec::new();
         };
         cx.notify();
-        Self::add_styles_to(&session, styles, choices, cx)
+        let landed = Self::add_styles_to(&session, styles, choices, cx);
+        self.see_document_styles(cx);
+        landed
     }
 
     pub(crate) fn add_styles_to(
