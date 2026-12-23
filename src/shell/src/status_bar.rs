@@ -493,6 +493,8 @@ pub struct PluginStatusItem {
     pub visible: bool,
     /// Command run when the item is clicked; `None` draws plain text.
     pub command: Option<String>,
+    /// The shell windows without the item, where its plugin is off.
+    pub absent_in: BTreeSet<SettingsWindowId>,
 }
 
 /// Command the status bar's right-click menu runs with `{"key": …}` to hide or show a plugin item.
@@ -518,7 +520,7 @@ pub fn install_status_bar(window: SettingsWindowId, bar: Entity<StatusBarHost>, 
     bar.update(cx, |bar, cx| {
         bar.set_hidden_items(hidden, cx);
         bar.set_review_waiting(waiting, cx);
-        bar.set_plugin_items(items, cx);
+        bar.set_plugin_items(items_in(window, &items), cx);
         if let Some((working, stop)) = working {
             bar.set_working_plugins(working, stop, cx);
         }
@@ -554,9 +556,17 @@ pub fn set_review_waiting(waiting: usize, cx: &mut App) {
 pub fn set_plugin_status_items(items: Vec<PluginStatusItem>, cx: &mut App) {
     let bars = cx.default_global::<StatusBars>();
     bars.plugin_items.clone_from(&items);
-    for bar in status_bars(cx) {
-        bar.update(cx, |bar, cx| bar.set_plugin_items(items.clone(), cx));
+    for (window, bar) in bars.bars.clone() {
+        let items = items_in(window, &items);
+        bar.update(cx, |bar, cx| bar.set_plugin_items(items, cx));
     }
+}
+
+fn items_in(window: SettingsWindowId, items: &[PluginStatusItem]) -> Vec<PluginStatusItem> {
+    let shown = items
+        .iter()
+        .filter(|item| !item.absent_in.contains(&window));
+    shown.cloned().collect()
 }
 
 /// [`StatusBarHost::set_working_plugins`] in every window, also in those opened later.

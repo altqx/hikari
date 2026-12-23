@@ -40,11 +40,15 @@ use crate::style_catalogue_actions::CatalogueUi;
 pub use crate::style_catalogue_actions::CopyTarget;
 use crate::style_choice::ListCursor;
 use crate::style_manager_panel::{StyleColourSlot, StyleManagerView};
-use crate::style_row::{RowData, RowMarks, StyleRowOptions, missing_font, rgb, style_row};
+use crate::style_row::{
+    RowData, RowMarks, StyleRowOptions, missing_font, missing_font_text, rgb, style_row,
+};
 
 pub const STYLE_MANAGER_DIALOG_ID: &str = "styleManager";
 const WIDTH: f32 = 1021.0;
 const HEIGHT: f32 = 630.0;
+const SIDEBAR_WIDTH: f32 = 340.0;
+const SIDEBAR_MARGIN: f32 = 12.0;
 const PREVIEW_HEIGHT: f32 = 116.0;
 const BORDER_CODES: [i32; 3] = [1, 3, 4];
 const ALIGNMENTS: [&[u8]; 9] = [b"7", b"8", b"9", b"4", b"5", b"6", b"1", b"2", b"3"];
@@ -255,6 +259,7 @@ pub(crate) struct WindowUi {
     more_button_bounds: [Rc<Cell<Bounds<Pixels>>>; 2],
     pub(crate) catalogue: CatalogueUi,
     initial_focus_given: bool,
+    sidebar_width: Pixels,
     pub(crate) cursors: [ListCursor; 2],
     pub(crate) list_scroll: [gpui::ScrollHandle; 2],
 }
@@ -1302,6 +1307,11 @@ impl StyleManagerView {
             .into_any_element()
     }
 
+    pub(crate) fn edited_list_focus(&self) -> Option<gpui::FocusHandle> {
+        let lists = self.ui.list_focus.as_ref()?;
+        Some(lists[usize::from(self.editor.in_store)].clone())
+    }
+
     pub(crate) fn list_focus(&mut self, store: bool, cx: &mut Context<Self>) -> gpui::FocusHandle {
         let handles = self
             .ui
@@ -1438,6 +1448,21 @@ impl StyleManagerView {
         elements
     }
 
+    /// Makes room for the catalogue row beside its tier chip, and the window wider by as much.
+    fn widen_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Pixels {
+        let shown = self.ui.sidebar_width.max(px(SIDEBAR_WIDTH));
+        let row = self.catalogue_row_width(window, cx);
+        let width = (row + px(2.0 * SIDEBAR_MARGIN)).max(px(SIDEBAR_WIDTH));
+        if width > shown {
+            window.on_next_frame(move |window, _| {
+                let size = window.viewport_size();
+                window.resize(gpui::size(size.width + width - shown, size.height));
+            });
+        }
+        self.ui.sidebar_width = width.max(shown);
+        width
+    }
+
     fn sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let dir = program_direction(cx);
         let roles = active_theme(cx).roles;
@@ -1476,6 +1501,7 @@ impl StyleManagerView {
             Button::new(id, label)
                 .flat()
                 .icon(role)
+                .elide()
                 .tooltip(tip)
                 .disabled(!enabled)
                 .on_click(move |_, window, cx| {
@@ -1489,9 +1515,9 @@ impl StyleManagerView {
         let search_colour = roles.muted();
         div()
             .flex_none()
-            .w(px(340.0))
+            .w(self.widen_sidebar(window, cx))
             .h_full()
-            .p(px(12.0))
+            .p(px(SIDEBAR_MARGIN))
             .flex()
             .flex_col()
             .gap(px(6.0))
@@ -1556,6 +1582,7 @@ impl StyleManagerView {
             )
             .child(self.catalogue_row(
                 heading(self.t("styles-catalogue", cx)).into_any_element(),
+                window,
                 cx,
             ))
             .children(self.catalogue_note(cx))
@@ -1671,7 +1698,7 @@ impl StyleManagerView {
             .flex()
             .flex_row_for(dir)
             .items_center()
-            .justify_end()
+            .justify_end_for(dir)
             .pe_for(dir, px(11.0))
             .when(mixed, |d| {
                 d.child(several_colours_hatch(roles.field(), roles.muted()))
@@ -1967,13 +1994,8 @@ impl StyleManagerView {
                         });
                     })
             });
-        let missing = missing_font(&self.editor.draft, cx).map(|shown| {
-            self.tf(
-                "styles-font-not-installed-shown-in",
-                &[("arg1", FluentValue::from(shown))],
-                cx,
-            )
-        });
+        let missing = missing_font(&self.editor.draft, cx)
+            .map(|shown| missing_font_text(&shown, self.i18n.read(cx)));
         let small = role_px(TypeRole::SMALL, cx);
         let problem_row = move |text: SharedString, colour: Colour| {
             div()

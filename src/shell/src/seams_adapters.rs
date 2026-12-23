@@ -80,6 +80,11 @@ impl MediaSessionEntity {
         }
     }
 
+    pub(crate) fn with_font_environment(mut self, fonts: FontEnvironment) -> Self {
+        self.font_environment = fonts;
+        self
+    }
+
     pub fn clock(&self) -> &PlaybackClock {
         &self.clock
     }

@@ -291,14 +291,14 @@ mod tests {
         );
         cx.update(|cx| {
             load_installed_plugins(&rt, cx);
-            assert!(!rt.with_state(|st| st.plugins[ID].enabled));
+            assert!(!rt.with_state(|st| st.runs(&st.plugins[ID])));
             assert!(set_plugin_enabled(ID, true, cx).is_err());
 
             let installer = plugin_installer(cx).unwrap();
             let review = installer.review_dev(&folder).unwrap();
             installer.install_dev(&review, &folder).unwrap();
             load_installed_plugins(&rt, cx);
-            assert!(rt.with_state(|st| st.plugins[ID].enabled));
+            assert!(rt.with_state(|st| st.runs(&st.plugins[ID])));
         });
         std::fs::remove_dir_all(&root).unwrap();
     }

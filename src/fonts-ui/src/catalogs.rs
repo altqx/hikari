@@ -26,8 +26,8 @@ use hikari_settings::{ClashChoice, Tier, WindowId, ids};
 use hikari_shell::controls::TierTransfer;
 use hikari_shell::{
     ActiveDocumentChanged, DocumentSessionEntity, I18nEntity, LogNoticeRequest, LogSeverity,
-    MediaSessionEntity, ProjectChanged, ProjectsHandle, SettingsChanged, SettingsEntity,
-    WorkspaceEntity, window_project,
+    ProjectChanged, ProjectsHandle, SettingsChanged, SettingsEntity, WorkspaceEntity,
+    media_sessions, window_project,
 };
 use hikari_subtitle::{DocumentParts, SharedLine};
 use hikari_workspace::list_files::font_catalogs_from_text;
@@ -591,7 +591,6 @@ pub struct FontCatalogsEntity {
     last_checks: HashMap<u64, BTreeMap<String, FamilyCheck>>,
     i18n: Option<Entity<I18nEntity>>,
     workspace: Option<Entity<WorkspaceEntity>>,
-    media: Option<Entity<MediaSessionEntity>>,
     active_doc_sub: Option<Subscription>,
     worker_polling: bool,
     _subs: Vec<Subscription>,
@@ -606,7 +605,6 @@ impl FontCatalogsEntity {
         settings: Option<Entity<SettingsEntity>>,
         i18n: Option<Entity<I18nEntity>>,
         workspace: Option<Entity<WorkspaceEntity>>,
-        media: Option<Entity<MediaSessionEntity>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut tiers = TieredCatalogs::open(&catalog_dir);
@@ -684,7 +682,6 @@ impl FontCatalogsEntity {
             last_checks: HashMap::new(),
             i18n,
             workspace: workspace.clone(),
-            media,
             active_doc_sub: None,
             worker_polling: false,
             _subs: subs,
@@ -1511,7 +1508,7 @@ impl FontCatalogsEntity {
         count
     }
 
-    /// Updates document-attached fonts in [`SessionFonts`] and publishes to [`MediaSessionEntity`].
+    /// Updates document-attached fonts in [`SessionFonts`] and publishes to every window's media session.
     pub fn sync_document_attachments(
         &mut self,
         parts: Option<&DocumentParts<SharedLine>>,
@@ -1728,13 +1725,12 @@ impl FontCatalogsEntity {
     }
 
     fn publish_media_font_environment(&self, cx: &mut Context<Self>) {
-        let Some(ref media) = self.media else {
-            return;
-        };
         let snapshot = (*self.session_fonts.snapshot()).clone();
-        media.update(cx, |m, cx| {
-            m.set_font_environment(snapshot, cx);
-        });
+        for media in media_sessions(cx) {
+            media.update(cx, |media, cx| {
+                media.set_font_environment(snapshot.clone(), cx);
+            });
+        }
     }
 
     fn fonts_came_from(&self, all_open_files: bool, cx: &App) -> String {

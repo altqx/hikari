@@ -42,7 +42,8 @@ pub fn register_shell_window(window: &mut Window, cx: &mut App) -> WindowId {
         let media = if id == active_shell_window(cx) {
             active
         } else {
-            cx.new(|_| MediaSessionEntity::new())
+            let fonts = active.read(cx).font_environment().clone();
+            cx.new(|_| MediaSessionEntity::new().with_font_environment(fonts))
         };
         let windows = cx.default_global::<ShellWindows>();
         windows.media.insert(id, media);
@@ -166,6 +167,19 @@ pub fn media_session_in(window: WindowId, cx: &App) -> Option<Entity<MediaSessio
     (open && window == active_shell_window(cx)).then(|| active.0.clone())
 }
 
+/// The media session of every shell window.
+pub fn media_sessions(cx: &App) -> Vec<Entity<MediaSessionEntity>> {
+    let windows = cx.try_global::<ShellWindows>();
+    match windows.map(|windows| windows.media.values().cloned().collect::<Vec<_>>()) {
+        Some(sessions) if !sessions.is_empty() => sessions,
+        _ => cx
+            .try_global::<MediaSessionHandle>()
+            .map(|active| active.0.clone())
+            .into_iter()
+            .collect(),
+    }
+}
+
 struct WindowPanels<V>(Vec<(GpuiWindowId, WeakEntity<V>)>);
 
 impl<V: 'static> Global for WindowPanels<V> {}
@@ -205,6 +219,12 @@ pub fn next_shell_window(closing: WindowId, cx: &App) -> WindowId {
     cx.try_global::<ShellWindows>()
         .and_then(|windows| windows.open.iter().copied().find(|&open| open != closing))
         .unwrap_or(closing)
+}
+
+/// Every open shell window, the first window first.
+pub fn open_shell_windows(cx: &App) -> Vec<WindowId> {
+    cx.try_global::<ShellWindows>()
+        .map_or_else(Vec::new, |windows| windows.open.iter().copied().collect())
 }
 
 /// The other open shell windows, the first window first: where a tab of `window` can move to.

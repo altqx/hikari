@@ -70,7 +70,7 @@ pub use program_control::{
 pub use quick_input::PluginQuickInput;
 pub use runtime::{
     DeclarativePanelState, ManagedPluginSnapshot, PluginRuntimeGlobal, PluginRuntimeState,
-    ProjectPluginCues, RememberedFolder, RetiredBuiltInPlugin, StatusItemState,
+    RememberedFolder, RetiredBuiltInPlugin, StatusItemState, WindowProject,
     resolved_panel_icon_role,
 };
 pub use settings_page::{
@@ -89,7 +89,7 @@ pub use wiring::{
     PluginAnswer, PluginApi, PluginApiFallback, PluginMarks, PluginsUnsandboxed, QuestionAnswer,
     ShowPanel, call_from_page, clear_plugin_marks, keep_plugin_setting, open_plugins_panel,
     plugin_marks, plugin_name, plugins_changed, register_plugins_wiring, report_program_refusal,
-    report_sandbox_refusal, set_plugin_enabled,
+    report_sandbox_refusal, set_plugin_enabled, set_window_projects,
 };
 
 /// Installs [`PluginRuntimeGlobal`] and registers the right-side-bar Plugins panel (#1657)

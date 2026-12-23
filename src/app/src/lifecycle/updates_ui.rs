@@ -16,10 +16,12 @@ use gpui::{
     ScrollHandle, SharedString, Stateful, Styled, Subscription, Window, div, prelude::*, px,
 };
 use hikari_settings::{SettingDefinition, SettingValue, Settings, SettingsStorage, WindowId};
-use hikari_shell::controls::{ScrollBar, scroll_area};
+use hikari_shell::controls::{ScrollBar, focus_as_tab, scroll_area};
 use hikari_shell::{
-    CommandError, CommandRegistry, SettingsChanged, SettingsHandle, ToastHandle, ToastLevel,
+    CommandError, CommandRegistry, LocaleDirectionExt as _, SettingsChanged, SettingsHandle,
+    ToastHandle, ToastLevel,
     markdown::{OpenLink, markdown},
+    program_direction,
 };
 use hikari_updates::{
     BoxedStorage, CheckEvent, DownloadOutcome, ExitAction, InstallerState, OfferInfo, OfferKind,
@@ -31,8 +33,8 @@ use hikari_updates::{ShellRun, WindowsHost};
 use serde_json::{Value, json};
 
 use super::dialog_window::{
-    BODY_TEXT_PX, DialogChrome, DialogSpec, dialog_chrome, field_box, icon, icon_text_button,
-    open_dialog, palette, plain_button, primary_button, retitle_with_language, tr, tr_args,
+    BODY_TEXT_PX, DialogChrome, DialogSpec, default_button, dialog_chrome, field_box, icon,
+    icon_text_button, open_dialog, palette, plain_button, retitle_with_language, row, tr, tr_args,
 };
 use crate::update_transport::{HttpsUpdateTransport, ProgressSink, origin_of};
 
@@ -850,6 +852,7 @@ const AUR_ROWS: f32 = 82.0;
 
 pub(crate) struct UpdateAvailableDialog {
     focus: FocusHandle,
+    default: FocusHandle,
     updates: Entity<UpdatesUi>,
     copied: bool,
     extra_height: f32,
@@ -873,13 +876,12 @@ impl UpdateAvailableDialog {
         };
         open_dialog(spec, cx, move |window, cx| {
             retitle_with_language(title, window, cx);
-            let focus = cx.focus_handle();
-            if !quiet {
-                window.focus(&focus, cx);
-            }
+            let default = cx.focus_handle().tab_stop(true);
+            focus_as_tab(&default, window, cx);
             let observe = cx.observe(&updates, |_, _, cx| cx.notify());
             Self {
-                focus,
+                focus: cx.focus_handle(),
+                default,
                 updates,
                 copied: false,
                 extra_height: 0.0,
@@ -931,7 +933,7 @@ impl Render for UpdateAvailableDialog {
         }
 
         let mut body: Vec<gpui::AnyElement> = Vec::new();
-        let mut header = div().flex().items_center().gap(px(14.0)).w_full();
+        let mut header = row(cx).items_center().gap(px(14.0)).w_full();
         if let Some(glyph) = icon("check-updates", 32.0, p.raw_text, p.raw_accent, window, cx) {
             header = header.child(glyph);
         }
@@ -947,6 +949,7 @@ impl Render for UpdateAvailableDialog {
                         .text_size(px(BODY_TEXT_PX * 18.0 / 13.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate()
+                        .text_align_by(&release.name)
                         .child(SharedString::from(release.name.clone())),
                 )
                 .child(div().text_color(p.muted).child(you_have)),
@@ -1009,8 +1012,7 @@ impl Render for UpdateAvailableDialog {
                             .child(tr(cx, "main-window-you-installed-hikarisub-from-the")),
                     )
                     .child(
-                        div()
-                            .flex()
+                        row(cx)
                             .gap(px(8.0))
                             .mt(px(4.0))
                             .child(
@@ -1019,6 +1021,7 @@ impl Render for UpdateAvailableDialog {
                                     .px(px(6.0))
                                     .py(px(3.0))
                                     .font_family("monospace")
+                                    .text_align_by(&command_text)
                                     .child(SharedString::from(command_text)),
                             )
                             .child(icon_text_button(
@@ -1061,8 +1064,7 @@ impl Render for UpdateAvailableDialog {
         }
         if downloading {
             body.push(
-                div()
-                    .flex()
+                row(cx)
                     .items_center()
                     .gap(px(12.0))
                     .child(progress_bar(progress, cx))
@@ -1105,7 +1107,7 @@ impl Render for UpdateAvailableDialog {
             let url = release.url.clone();
             let updates = updates.clone();
             buttons.push(
-                primary_button("updateOffer", label, true, cx, move |_, _, cx| {
+                default_button("updateOffer", label, &self.default, move |_, _, cx| {
                     if installs {
                         updates.update(cx, |ui, cx| {
                             ui.installer.state = InstallerState::Downloading;
@@ -1143,11 +1145,10 @@ impl Render for UpdateAvailableDialog {
             buttons.push(div().w(px(80.0)).into_any_element());
         } else {
             buttons.push(
-                primary_button(
+                default_button(
                     "updateClose",
                     tr(cx, "main-window-close"),
-                    true,
-                    cx,
+                    &self.default,
                     |_, w, _| w.remove_window(),
                 )
                 .into_any_element(),
@@ -1186,7 +1187,7 @@ impl Render for UpdateAvailableDialog {
 
 fn warning_row(text: SharedString, window: &Window, cx: &App) -> gpui::AnyElement {
     let p = palette(cx);
-    let mut row = div().flex().gap(px(8.0)).w_full();
+    let mut line = row(cx).gap(px(8.0)).w_full();
     if let Some(glyph) = icon(
         "notice-warning",
         16.0,
@@ -1195,9 +1196,9 @@ fn warning_row(text: SharedString, window: &Window, cx: &App) -> gpui::AnyElemen
         window,
         cx,
     ) {
-        row = row.child(glyph);
+        line = line.child(glyph);
     }
-    row.child(div().flex_1().child(text)).into_any_element()
+    line.child(div().flex_1().child(text)).into_any_element()
 }
 
 fn progress_bar(progress: f64, cx: &App) -> impl IntoElement {
@@ -1207,6 +1208,8 @@ fn progress_bar(progress: f64, cx: &App) -> impl IntoElement {
         ..p.accent
     };
     div()
+        .flex()
+        .justify_start_for(program_direction(cx))
         .flex_1()
         .h(px(24.0))
         .rounded(px(2.0))
@@ -1367,8 +1370,7 @@ impl Render for UpdateInstallingWindow {
                 &[("arg1", self.version.clone())],
             )
         };
-        let body = div()
-            .flex()
+        let body = row(cx)
             .gap(px(16.0))
             .w(px(392.0))
             .child(busy_indicator(self.turn, cx))
@@ -1499,6 +1501,7 @@ fn apply_update(version: &str, all_users: bool, arguments: &[String]) -> i32 {
 
 pub(crate) struct WhatsNewDialog {
     focus: FocusHandle,
+    default: FocusHandle,
     updates: Entity<UpdatesUi>,
     notes_focus: FocusHandle,
     scroll: ScrollHandle,
@@ -1522,11 +1525,12 @@ impl WhatsNewDialog {
         };
         open_dialog(spec, cx, move |window, cx| {
             retitle_with_language(title, window, cx);
-            let focus = cx.focus_handle();
-            window.focus(&focus, cx);
+            let default = cx.focus_handle().tab_stop(true);
+            focus_as_tab(&default, window, cx);
             let observe = cx.observe(&updates, |_, _, cx| cx.notify());
             Self {
-                focus,
+                focus: cx.focus_handle(),
+                default,
                 updates,
                 notes_focus: cx.focus_handle().tab_stop(true),
                 scroll: ScrollHandle::new(),
@@ -1598,11 +1602,10 @@ impl Render for WhatsNewDialog {
             cx,
             |_, _, cx| cx.open_url(&UpdatesUi::all_release_notes_url()),
         );
-        let close = primary_button(
+        let close = default_button(
             "whatsNewClose",
             tr(cx, "main-window-close"),
-            true,
-            cx,
+            &self.default,
             |_, w, _| w.remove_window(),
         );
         dialog_chrome(
@@ -1692,10 +1695,11 @@ fn notes_list(snapshot: &WhatsNewSnapshot, scroll: &ScrollHandle, cx: &App) -> S
         .flex()
         .flex_col();
     for (index, release) in snapshot.releases.iter().enumerate() {
-        let mut header = div().flex().items_start().gap(px(8.0)).mt(px(12.0)).child(
+        let mut header = row(cx).items_start().gap(px(8.0)).mt(px(12.0)).child(
             div()
                 .flex_1()
                 .font_weight(FontWeight::SEMIBOLD)
+                .text_align_by(&release.name)
                 .child(SharedString::from(release.name.clone())),
         );
         if release.prerelease {

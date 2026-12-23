@@ -4537,9 +4537,7 @@ impl GridPanelView {
                 _ => None,
             };
             if let Some(id) = clipboard {
-                if CommandRegistry::dispatch_global(id, &Value::Null, Some(window), cx).is_ok() {
-                    note_command_use(id, CommandVia::Key, cx);
-                }
+                run_after_key(id.to_owned(), window, cx);
                 cx.stop_propagation();
                 return;
             }
@@ -4562,11 +4560,18 @@ impl GridPanelView {
         {
             return;
         }
-        if CommandRegistry::dispatch_global(&action_id, &Value::Null, Some(window), cx).is_ok() {
-            note_command_use(&action_id, CommandVia::Key, cx);
-        }
+        run_after_key(action_id, window, cx);
         cx.stop_propagation();
     }
+}
+
+/// Runs `command` once the key's listener has let go of its panel, because a command may read every panel.
+fn run_after_key(command: String, window: &mut Window, cx: &mut App) {
+    window.defer(cx, move |window, cx| {
+        if CommandRegistry::dispatch_global(&command, &Value::Null, Some(window), cx).is_ok() {
+            note_command_use(&command, CommandVia::Key, cx);
+        }
+    });
 }
 
 impl Focusable for GridPanelView {

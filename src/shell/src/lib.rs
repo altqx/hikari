@@ -23,6 +23,7 @@ pub mod file_dialog;
 pub mod file_drop;
 pub mod focus;
 pub mod font_catalog_bar;
+pub mod font_checks;
 pub mod font_family_box;
 pub mod fonts;
 pub mod guide;
@@ -316,9 +317,9 @@ pub use settings_page::{
 };
 pub use shell_windows::{
     ActiveShellWindow, active_shell_window, adopt_window, command_window, is_shell_window_open,
-    media_session_in, next_shell_window, note_window_panel, other_shell_windows, panel_in,
-    panel_window, register_shell_window, shared_session, shell_window_handle, shell_window_of,
-    window_of_panel,
+    media_session_in, media_sessions, next_shell_window, note_window_panel, open_shell_windows,
+    other_shell_windows, panel_in, panel_window, register_shell_window, shared_session,
+    shell_window_handle, shell_window_of, window_of_panel,
 };
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
 pub use status_actions::StatusAction;

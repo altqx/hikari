@@ -6,6 +6,7 @@ use gpui::{
     ParentElement, SharedString, Styled, StyledText, UnderlineStyle, div,
     prelude::FluentBuilder as _, px,
 };
+use hikari_shell::{LocaleDirectionExt as _, text_direction};
 use hikari_updates::render_markdown;
 
 use crate::controls::{ControlColours, rgba};
@@ -239,6 +240,14 @@ fn flush_loose(loose: &mut Vec<Run>, blocks: &mut Vec<Block>) {
     loose.clear();
 }
 
+fn first_text(blocks: &[Block]) -> &str {
+    let runs = match blocks.first() {
+        Some(Block::Paragraph { runs, .. }) => runs.as_slice(),
+        _ => &[],
+    };
+    runs.first().map_or("", |run| run.text.as_str())
+}
+
 fn parse(markdown: &str) -> Vec<Block> {
     let html = render_markdown(markdown, "muted", "link", "code");
     let body = html
@@ -300,6 +309,7 @@ impl Renderer<'_> {
         }
         let trimmed_end = text.trim_end().len();
         text.truncate(trimmed_end);
+        let line = div().text_align_by(&text);
         let highlights = highlights
             .into_iter()
             .filter_map(|(r, s)| {
@@ -311,17 +321,16 @@ impl Renderer<'_> {
         self.next_id += 1;
         let id = ElementId::Name(format!("{}-{}", self.prefix, self.next_id).into());
         if links.is_empty() {
-            return div().child(styled).into_any_element();
+            return line.child(styled).into_any_element();
         }
         let (ranges, urls): (Vec<_>, Vec<_>) = links.into_iter().unzip();
         let open = Arc::clone(&self.open);
-        InteractiveText::new(id, styled)
-            .on_click(ranges, move |ix, _, cx| {
-                if let Some(url) = urls.get(ix) {
-                    open(url, cx);
-                }
-            })
-            .into_any_element()
+        let text = InteractiveText::new(id, styled).on_click(ranges, move |ix, _, cx| {
+            if let Some(url) = urls.get(ix) {
+                open(url, cx);
+            }
+        });
+        line.child(text).into_any_element()
     }
 
     fn blocks(&mut self, blocks: &[Block]) -> Vec<AnyElement> {
@@ -337,12 +346,15 @@ impl Renderer<'_> {
                     .child(SharedString::from(text.trim_end().to_owned()))
                     .into_any_element(),
                 Block::List(items) => {
-                    let mut list = div().flex().flex_col().gap(px(6.0)).pl(px(30.0));
+                    let mut list = div().flex().flex_col().gap(px(6.0));
                     for item in items {
+                        let dir = text_direction(first_text(item));
                         let children = self.blocks(item);
                         list = list.child(
                             div()
                                 .flex()
+                                .flex_row_for(dir)
+                                .ps_for(dir, px(30.0))
                                 .gap(px(4.0))
                                 .child(div().flex_shrink_0().child("•"))
                                 .child(
@@ -351,6 +363,7 @@ impl Renderer<'_> {
                                         .flex_col()
                                         .gap(px(4.0))
                                         .flex_1()
+                                        .min_w_0()
                                         .children(children),
                                 ),
                         );
@@ -383,6 +396,7 @@ impl Renderer<'_> {
                             line = line.child(
                                 div()
                                     .flex_1()
+                                    .min_w_0()
                                     .px(px(4.0))
                                     .when(row_ix == 0, |d| d.font_weight(FontWeight::SEMIBOLD))
                                     .child(rendered),

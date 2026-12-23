@@ -21,6 +21,7 @@ use hikari_shell::{
     LayoutDirection, LocaleDirectionExt as _, SettingsHandle, active_theme, colour_to_rgba,
     type_role_size,
 };
+use hikari_theme::UiFont;
 
 use super::{tr, tr_args};
 use crate::home_view::direction;
@@ -28,7 +29,7 @@ use crate::home_view::direction;
 const ROW_HEIGHT: f32 = 28.0;
 const VALUE_COLUMN: f32 = 160.0;
 const STATUS_COLUMN: f32 = 84.0;
-const DETAIL_LINE: f32 = 15.0;
+const DETAIL_LINES: f32 = 3.0;
 
 pub(crate) type Importer = SettingsImportController<Settings<MemoryStorage>>;
 
@@ -355,19 +356,19 @@ impl Render for ImportReview {
             .border_color(colour_to_rgba(roles.line()))
             .child(header)
             .child(list);
+        let line = UiFont::label_height(cx);
         let details = div()
             .flex_none()
-            .h(px(68.0))
-            .px(px(10.0))
-            .py(px(8.0))
+            .px(px(9.0))
+            .py(px(7.0))
             .bg(colour_to_rgba(roles.raised()))
             .border_1()
             .border_color(colour_to_rgba(roles.line()))
             .overflow_hidden()
             .child(
                 div()
-                    .line_height(px(DETAIL_LINE))
-                    .h(px(3.0 * DETAIL_LINE))
+                    .line_height(line)
+                    .h(line * DETAIL_LINES)
                     .overflow_hidden()
                     .child(details(current.and_then(|i| shown.get(i)), cx)),
             );

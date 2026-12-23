@@ -97,7 +97,9 @@ fn run_grid_hotkey(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> b
         .try_global::<CommandRegistry>()
         .is_some_and(|registry| registry.has_handler(&action));
     if handled {
-        let _ = CommandRegistry::dispatch_global(&action, &Value::Null, Some(window), cx);
+        window.defer(cx, move |window, cx| {
+            let _ = CommandRegistry::dispatch_global(&action, &Value::Null, Some(window), cx);
+        });
     }
     handled
 }

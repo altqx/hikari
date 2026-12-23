@@ -315,6 +315,12 @@ options-mark-lines-on-the-current = Mark lines on the current frame
 
 options-tints-the-lines-that-show = Tints the lines that show on the current video frame.
 
+options-scroll-bar = Scroll bar
+
+options-minimap = Minimap
+
+options-the-minimap-shows-the-whole = The minimap shows the whole file in miniature at the right edge of the Grid. In a narrow or very short Grid it’s a plain scroll bar.
+
 options-separated-by-semicolons-applies-when = Separated by semicolons. Applies when the audio opens again.
 
 options-applies-when-the-audio-opens = Applies when the audio opens again.

@@ -770,6 +770,12 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: Some("options-tints-the-lines-that-show"),
     },
     CatalogueRow {
+        setting: "grid.scrollBar",
+        section: "grid.display",
+        label_ftl: "options-scroll-bar",
+        description_ftl: Some("options-the-minimap-shows-the-whole"),
+    },
+    CatalogueRow {
         setting: "video.fullscreenBarPosition",
         section: "video.fullscreen",
         label_ftl: "options-bar-position",

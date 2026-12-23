@@ -82,3 +82,6 @@ HikariSub.Layers	%n lines have no border and skip Border.	title-case	names the B
 HikariSub.SourceControl	GitHub, GitLab, Codeberg, Forgejo, Gitea, sign in, token	title-case	search words with the sites’ own names
 HikariSub.SourceControl	Make a token under Settings › Applications, with write:repository, write:issue, read:user and read:organization. To publish new repositories, add write:user or write:organization.	spelling	Forgejo’s own names of the scopes
 HikariSub.Matroska	Spanish (Latin America)	title-case	names a region
+HikariSub.Documents	HikariSub Source (*.hss)	title-case	name of the file format
+HikariSub.Options	HikariSub Source (*.hss)	title-case	name of the file format
+HikariSub.Options	ASS Subtitles (*.ass)	title-case	as the file type in the save dialog
