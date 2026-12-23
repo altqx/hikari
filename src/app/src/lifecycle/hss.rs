@@ -790,7 +790,8 @@ style: Default
     #[gpui::test]
     fn an_edited_ass_stays_until_its_edits_are_baked_or_given_up(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            let effect = "\n[effect f4m2c7qa] gradient\nsource: k3m5x2qa\n";
+            let effect = "\n[effect f4m2c7qa] gradient\nsource: k3m5x2qa\nmode: by-char\n\
+                tag: 1c &H000000FF &H00FF0000\n";
             let opened = Opened::with("edited-ass", &format!("{EPISODE}{effect}"), cx);
             crate::lifecycle::autosave::install(Some(&opened.dir.join("user")), cx);
             let settings = cx.global::<SettingsHandle>().0.clone();
@@ -846,7 +847,16 @@ style: Default
 
             hss_finished::bake_edits(opened.id, cx);
             assert_eq!(buttons(cx), None);
+            let session = opened.workspace.read(cx).session_entity(opened.id).unwrap();
+            session.update(cx, |session, cx| session.undo(cx));
             save_document(opened.id, None, cx).unwrap();
+            assert!(opened.file().contains("[effect"));
+            assert_eq!(fs::read_to_string(&ass).unwrap(), by_hand);
+            assert!(buttons(cx).is_some(), "an undone bake settles nothing");
+
+            session.update(cx, |session, cx| session.redo(cx));
+            save_document(opened.id, None, cx).unwrap();
+            assert_eq!(buttons(cx), None);
             assert!(opened.file().contains("> By hand"));
             assert!(!opened.file().contains("[effect"));
             let written = fs::read_to_string(&ass).unwrap();
@@ -860,7 +870,7 @@ style: Default
                 Some(1),
                 "Lines of another version aren't baked"
             );
-            hss_finished::settle(opened.id, cx);
+            hss_finished::settle(opened.id, BTreeSet::new(), cx);
             save_document(opened.id, None, cx).unwrap();
             assert_eq!(fs::read_to_string(&ass).unwrap(), written);
         });

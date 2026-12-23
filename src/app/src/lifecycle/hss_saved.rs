@@ -1,13 +1,15 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use gpui::{App, Global, SharedString};
 use hikari_ass::load_ass;
 use hikari_document::{DocumentId, RecoveryStore, SaveTarget, SubtitleDocument};
 use hikari_export::ExportOptions;
-use hikari_hss::{GeneratorProvider, SOURCE_STAMP_KEY, has_changed_generated_lines};
+use hikari_hss::{
+    GeneratorProvider, HssId, SOURCE_STAMP_KEY, decode_generated, has_changed_generated_lines,
+};
 use hikari_hss_compile::{
     CompileFailure, CompileJob, Compiled, ProblemKind, Target, compile_document,
 };
@@ -61,30 +63,49 @@ pub(crate) enum NoAss {
     NotCompiled(CompileFailure),
 }
 
-type Contents = Arc<Mutex<HashMap<SaveTarget, [u8; 20]>>>;
+/// The user's edits in an ASS are baked or given up, so one save may replace this content of it.
+struct Settled {
+    content: [u8; 20],
+    baked: BTreeSet<HssId>,
+}
 
 #[derive(Clone, Default)]
 struct WrittenAss {
-    ours: Contents,
-    settled: Contents,
+    ours: Arc<Mutex<HashMap<SaveTarget, [u8; 20]>>>,
+    settled: Arc<Mutex<HashMap<SaveTarget, Settled>>>,
 }
 
 impl Global for WrittenAss {}
 
-fn is_known(contents: &Contents, target: &Path, bytes: &[u8]) -> bool {
-    let contents = contents.lock().unwrap_or_else(PoisonError::into_inner);
-    contents.get(&SaveTarget::of(target)) == Some(&digest(bytes))
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn set_known(contents: &Contents, target: &Path, content: [u8; 20]) {
-    let mut contents = contents.lock().unwrap_or_else(PoisonError::into_inner);
-    contents.insert(SaveTarget::of(target), content);
+impl WrittenAss {
+    fn is_ours(&self, target: &Path, bytes: &[u8]) -> bool {
+        lock(&self.ours).get(&SaveTarget::of(target)) == Some(&digest(bytes))
+    }
+
+    /// The sources whose edits in `bytes` were baked, or `None` when the edits aren't settled.
+    fn settled(&self, target: &Path, bytes: &[u8]) -> Option<BTreeSet<HssId>> {
+        let settled = lock(&self.settled);
+        let settled = settled.get(&SaveTarget::of(target));
+        let settled = settled.filter(|settled| settled.content == digest(bytes))?;
+        Some(settled.baked.clone())
+    }
+
+    fn wrote(&self, target: &Path, bytes: &[u8]) {
+        lock(&self.ours).insert(SaveTarget::of(target), digest(bytes));
+        lock(&self.settled).remove(&SaveTarget::of(target));
+    }
 }
 
-/// The user settled the edits in `ass`, so a save may replace this content of it.
-pub(super) fn let_replace(ass: &Path, content: [u8; 20], cx: &mut App) {
+/// The user settled the edits in `ass`, so the next save may replace this content of it. After an
+/// undo that makes the Lines of a `baked` source again, it may not.
+pub(super) fn let_replace(ass: &Path, content: [u8; 20], baked: BTreeSet<HssId>, cx: &mut App) {
     if let Ok(target) = save_target_of(ass) {
-        set_known(&cx.default_global::<WrittenAss>().settled, &target, content);
+        let settled = &cx.default_global::<WrittenAss>().settled;
+        lock(settled).insert(SaveTarget::of(&target), Settled { content, baked });
     }
 }
 
@@ -121,18 +142,25 @@ impl AssCopy {
             return Err(NoAss::AnotherFile);
         }
         let target = save_target_of(&ass).map_err(|_| NoAss::NotWritten)?;
-        let is_ours = |bytes: &[u8]| is_known(&self.written.ours, &target, bytes);
-        if let Some(bytes) = &before
-            && !is_ours(bytes)
-            && !is_known(&self.written.settled, &target, bytes)
-            && has_changed_generated_lines(bytes)
-        {
-            return Err(NoAss::WasEdited(digest(bytes)));
-        }
+        let is_ours = |bytes: &[u8]| self.written.is_ours(&target, bytes);
+        let edited = before
+            .as_deref()
+            .filter(|bytes| !is_ours(bytes) && has_changed_generated_lines(bytes));
+        let baked = edited.map(|bytes| {
+            let baked = self.written.settled(&target, bytes);
+            baked.ok_or_else(|| NoAss::WasEdited(digest(bytes)))
+        });
+        let baked = baked.transpose()?.unwrap_or_default();
         let compiled = self.generators.run(&self.file, |generators| {
             compile(document, &self.file, &ass, generators)
         });
         let compiled = compiled.map_err(NoAss::NotCompiled)?;
+        if let Some(bytes) = edited.filter(|_| !baked.is_empty()) {
+            let made = decode_generated(&compiled.bytes).lines;
+            if baked.iter().any(|source| made.contains_key(source)) {
+                return Err(NoAss::WasEdited(digest(bytes)));
+            }
+        }
         if before.as_ref() != Some(&compiled.bytes) {
             let kept = before.clone();
             if let Some(before) = kept.filter(|before| !is_ours(before)) {
@@ -141,10 +169,7 @@ impl AssCopy {
             }
             replace(&target, before, &compiled.bytes, stop).map_err(|_| NoAss::NotWritten)?;
         }
-        set_known(&self.written.ours, &target, digest(&compiled.bytes));
-        let settled = self.written.settled.lock();
-        let mut settled = settled.unwrap_or_else(PoisonError::into_inner);
-        settled.remove(&SaveTarget::of(&target));
+        self.written.wrote(&target, &compiled.bytes);
         Ok(())
     }
 }
@@ -199,6 +224,7 @@ fn name_of(path: &Path) -> String {
 fn tell_ass(id: DocumentId, file: &Path, written: Result<(), NoAss>, cx: &mut App) {
     let Err(why) = written else {
         cx.default_global::<Told>().0.remove(&id);
+        super::hss_finished::replaced_by_save(id, &ass_beside(file), cx);
         return;
     };
     let ass = name_of(&ass_beside(file));

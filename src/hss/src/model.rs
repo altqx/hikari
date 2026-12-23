@@ -1118,6 +1118,9 @@ impl HssBlock {
         }
     }
 
+    pub const MUX_ORDER: u8 = 12;
+    pub const MUX_ATTACHMENT_ORDER: u8 = 14;
+
     /// Canonical sort rank per `docs/formats/hss.md#blocks`.
     pub const fn canonical_order(&self) -> u8 {
         match self {
@@ -1132,9 +1135,9 @@ impl HssBlock {
             Self::Effect(_) => 9,
             Self::Motion(_) => 10,
             Self::Change(_) => 11,
-            Self::Mux(_) => 12,
+            Self::Mux(_) => Self::MUX_ORDER,
             Self::MuxTrack(_) => 13,
-            Self::MuxAttachment(_) => 14,
+            Self::MuxAttachment(_) => Self::MUX_ATTACHMENT_ORDER,
             Self::Plugin(_) => 15,
             Self::Ass(_) => 16,
             Self::Unknown(_) | Self::Comment(_) => 17,

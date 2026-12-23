@@ -1,15 +1,16 @@
 //! The finished `.ass` of an open `.hss`: its generated Lines are used again, and the bar over one that was edited.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _, Global};
 use hikari_document::{Command, DocumentId, SubtitleDocument};
+use hikari_hss::{HssBlock, HssId};
 use hikari_hss_compile::finished_lines;
 use hikari_hss_generate::{CacheSetup, FinishedLines};
-use hikari_hss_session::{GeneratedView, bake_all};
+use hikari_hss_session::{GeneratedView, HssBinding, bake_all};
 use hikari_settings::ids;
 use hikari_shell::{
     BarCommand, CommandRegistry, InlineBarAction, InlineBarSeverity, InlineBarSpec,
@@ -148,6 +149,17 @@ pub(super) fn found_by_save(id: DocumentId, ass: &Path, content: [u8; 20], cx: &
     }
 }
 
+pub(super) fn replaced_by_save(id: DocumentId, ass: &Path, cx: &mut App) {
+    let finished = cx.default_global::<FinishedAss>();
+    if finished
+        .edited
+        .get(&id)
+        .is_some_and(|edited| edited.ass == ass)
+    {
+        finished.edited.remove(&id);
+    }
+}
+
 fn name_of(path: &Path) -> String {
     let name = path.file_name().unwrap_or_default();
     name.to_string_lossy().into_owned()
@@ -186,13 +198,13 @@ pub(super) fn bar(id: DocumentId, cx: &App) -> Option<InlineBarSpec> {
 }
 
 /// The edits aren't needed any more: the next save may replace the file.
-pub(super) fn settle(id: DocumentId, cx: &mut App) {
+pub(super) fn settle(id: DocumentId, baked: BTreeSet<HssId>, cx: &mut App) {
     let settled = cx.update_global::<FinishedAss, _>(|finished, _| {
         finished.lines.remove(&id);
         finished.edited.remove(&id)
     });
     if let Some(edited) = settled {
-        let_replace(&edited.ass, edited.content, cx);
+        let_replace(&edited.ass, edited.content, baked, cx);
         crate::generated_lines::make_all_again(id, cx);
     }
 }
@@ -215,7 +227,7 @@ fn make_again(id: DocumentId, cx: &mut App) {
     };
     let answered = move |yes, cx: &mut App| {
         if yes {
-            settle(id, cx);
+            settle(id, BTreeSet::new(), cx);
         }
     };
     ask(message, Box::new(answered), cx);
@@ -228,6 +240,7 @@ pub(super) fn bake_edits(id: DocumentId, cx: &mut App) {
         return;
     };
     let made = lines.output();
+    let mut own_sources = BTreeSet::new();
     let mut baked = None;
     let mut bake = |document: &mut SubtitleDocument| {
         let view = GeneratedView {
@@ -235,6 +248,13 @@ pub(super) fn bake_edits(id: DocumentId, cx: &mut App) {
             ..GeneratedView::read_back(document, made.lines.clone())
         };
         baked = bake_all(document, &view).ok();
+        if let Some(binding) = HssBinding::of(document) {
+            let own = binding.hss().blocks.iter().filter_map(HssBlock::id);
+            own_sources = own
+                .filter(|id| made.lines.contains_key(*id))
+                .cloned()
+                .collect();
+        }
         baked.is_some()
     };
     let name = tr(cx, "hss-bar-bake-the-edits").to_string();
@@ -245,7 +265,7 @@ pub(super) fn bake_edits(id: DocumentId, cx: &mut App) {
     });
     match baked.filter(|_| ran.is_ok()) {
         Some(baked) => {
-            settle(id, cx);
+            settle(id, own_sources, cx);
             tell_baked(baked.line_count(), cx);
         }
         None => {
