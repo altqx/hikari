@@ -21,6 +21,7 @@ use hikari_hss_session::{
     Conversion, HSS_EXTENSION, HssBinding, HssSave, HssSaveRefusal, NameOnDisk, NotCarried,
     convert_to_hss, hss_save_as_path, karaoke_to_blocks, templates_to_blocks,
 };
+use hikari_node_effects::GraphLines;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::FooterRole;
 use hikari_shell::{
@@ -291,8 +292,10 @@ fn makers_to_blocks(document: &mut SubtitleDocument) -> bool {
         Some(Mode::KaraOK) => TemplaterKind::Karaok,
         _ => TemplaterKind::Aegisub,
     };
+    let graphs = GraphLines::of(document);
     let karaoke = karaoke_to_blocks(document);
-    karaoke + templates_to_blocks(document, templater) > 0
+    let templates = templates_to_blocks(document, templater);
+    karaoke + templates + graphs.into_blocks(document) > 0
 }
 
 /// The paths that `save` leaves out or that lead nowhere from its folder, each with the text that says so.

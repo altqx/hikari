@@ -51,7 +51,7 @@ pub struct GeneratorsOf(pub fn(DocumentId, &App) -> WithGenerators);
 
 impl Global for GeneratorsOf {}
 
-type Answered = Box<dyn FnOnce(bool, &mut App)>;
+pub type Answered = Box<dyn FnOnce(bool, &mut App)>;
 
 /// Asks whether the Lua of an open `.hss` may run, and tells the answer.
 pub struct AskAboutLua(pub fn(DocumentId, Answered, &mut App));

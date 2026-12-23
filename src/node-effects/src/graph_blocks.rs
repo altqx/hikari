@@ -5,7 +5,11 @@ use hikari_hss::{BlockMeta, GraphBlock, HssBlock, HssDocument, HssId, derive_lin
 use hikari_hss_session::{HssBinding, edit_hss, insert_block};
 use hikari_subtitle::{Line, LineId};
 
-use crate::graph::{DocumentGraph, GraphLineRef, NodeGraph, graph_json, line_ref, parse_graph};
+use crate::eval::graph_candidates;
+use crate::graph::{
+    DocumentGraph, GraphLineRef, GraphTarget, NodeGraph, graph_json, graph_name_of, line_ref,
+    parse_graph, resolve_line_refs,
+};
 
 /// Block ids stand above every real Line's id, and stay exact as a JavaScript number.
 const FIRST_BLOCK_ID: u64 = 1 << 52;
@@ -155,6 +159,68 @@ pub(crate) fn delete_block(
         }
         Ok(())
     })
+}
+
+/// The graph Lines of an `.ass` Document on its way to a `.hss`, with the Lines each one names.
+pub struct GraphLines(Vec<(LineId, GraphBlock, BTreeSet<LineId>)>);
+
+impl GraphLines {
+    /// Read it before karaoke goes into blocks: a graph finds its Lines by their text.
+    pub fn of(document: &SubtitleDocument) -> Self {
+        let block = |line: &Line| {
+            let name = graph_name_of(line)?;
+            let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+            let (source, style) = (text(&line.text), text(&line.style));
+            let named = parse_graph(&source).map(|graph| {
+                let refs = graph.sources.iter().chain(&graph.skip).cloned();
+                let candidates = graph_candidates(document, &style, &graph);
+                resolve_line_refs(&candidates, &refs.collect::<Vec<_>>()).lines
+            });
+            let block = GraphBlock {
+                id: HssId::generate().ok()?,
+                name,
+                style: Some(style).filter(|style| !style.is_empty()),
+                seed: None,
+                body: source.split('\n').map(str::to_owned).collect(),
+                meta: BlockMeta::edited_default(),
+            };
+            Some((
+                line.id,
+                block,
+                named.unwrap_or_default().into_iter().collect(),
+            ))
+        };
+        Self(document.lines().filter_map(|line| block(line)).collect())
+    }
+
+    /// Puts them in blocks of `document`, which is a `.hss` by now. Run it in a Command. Gives how many it put in.
+    pub fn into_blocks(self, document: &mut SubtitleDocument) -> usize {
+        let mut blocks = Vec::with_capacity(self.0.len());
+        let mut taken = BTreeSet::new();
+        for (line, mut block, named) in self.0 {
+            if let Ok(mut graph) = parse_graph(&block.body.join("\n")) {
+                let lines = document.lines().filter(|line| named.contains(&line.id));
+                let refs = lines.map(|line| line_ref_in(document, line)).collect();
+                match graph.target {
+                    GraphTarget::Lines => graph.sources = refs,
+                    GraphTarget::Karaoke => graph.skip = refs,
+                }
+                block.body = graph_body(&graph);
+            }
+            blocks.push(block);
+            taken.insert(line);
+        }
+        let added = edit_hss(document, |hss| {
+            for block in blocks {
+                insert_block(hss, HssBlock::Graph(block));
+            }
+            Ok::<_, CommandRefusal>(())
+        });
+        if added.is_err() {
+            return 0;
+        }
+        document.remove_lines_if(|line| taken.contains(&line.id))
+    }
 }
 
 /// What the chance in a `[graph]` block's nodes starts from.

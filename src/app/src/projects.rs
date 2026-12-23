@@ -446,7 +446,9 @@ fn window_empty(window: WindowId, cx: &App) -> bool {
         [] => true,
         [only] => {
             let ws = ws.read(cx);
-            ws.destination(*only).is_none() && ws.session(*only, cx).is_none_or(|s| !s.is_dirty())
+            ws.destination(*only).is_none()
+                && !ws.is_loading(*only)
+                && ws.session(*only, cx).is_none_or(|s| !s.is_dirty())
         }
         _ => false,
     }

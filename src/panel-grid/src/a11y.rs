@@ -5,9 +5,8 @@ use gpui::{Bounds, Pixels, SharedString};
 use hikari_a11y::core::{
     A11yColumnKey, A11yLineKey, FoldState, ViewportWindow, VirtualTableSource,
 };
-use hikari_grid_core::{FoldState as GridFoldState, GridColumn};
+use hikari_grid_core::{FoldState as GridFoldState, GridColumn, ShownRow};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
-use hikari_subtitle::LineId;
 
 use crate::view::GridView;
 
@@ -188,13 +187,11 @@ impl VirtualTableSource for GridTableSource<'_> {
     }
 
     fn line_key(&self, visible_row: usize) -> Option<A11yLineKey> {
-        self.view
-            .line_at_row(visible_row)
-            .map(|id| A11yLineKey(id.0))
+        self.view.key_at_row(visible_row).map(A11yLineKey)
     }
 
     fn row_of_line(&self, line: A11yLineKey) -> Option<usize> {
-        self.view.row_of_line(LineId(line.0))
+        self.view.row_of_key(line.0)
     }
 
     fn cell_text(&self, visible_row: usize, visible_col: usize) -> String {
@@ -209,10 +206,11 @@ impl VirtualTableSource for GridTableSource<'_> {
         if self.view.layout.column(visible_col) != Some(GridColumn::Text) {
             return FoldState::None;
         }
-        let Some(src) = self.view.filter.source_row(visible_row) else {
-            return FoldState::None;
+        let state = match self.view.filter.shown_row(visible_row) {
+            Some(ShownRow::Line(row)) => self.view.row_fold_state(row),
+            Some(ShownRow::Made(_)) | None => GridFoldState::NotRunFirst,
         };
-        match self.view.model.fold_state(src) {
+        match state {
             GridFoldState::NotRunFirst => FoldState::None,
             GridFoldState::Folded => FoldState::Collapsed,
             GridFoldState::Unfolded => FoldState::Expanded,
@@ -220,10 +218,11 @@ impl VirtualTableSource for GridTableSource<'_> {
     }
 
     fn is_row_selected(&self, visible_row: usize) -> bool {
-        self.view
-            .filter
-            .source_row(visible_row)
-            .is_some_and(|src| self.view.model.is_selected(src))
+        match self.view.filter.shown_row(visible_row) {
+            Some(ShownRow::Line(row)) => self.view.model.is_selected(row),
+            Some(ShownRow::Made(row)) => self.view.made.cursor() == Some(row),
+            None => false,
+        }
     }
 
     fn hidden_selected_count(&self) -> usize {

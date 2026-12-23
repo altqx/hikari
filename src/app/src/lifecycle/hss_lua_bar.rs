@@ -13,6 +13,7 @@ use hikari_shell::{
     PushButtonKind, SettingsHandle, WaitingLua, WorkspaceHandle, allow_hss_lua, close_hss_lua_bar,
     install_hss_lua, is_hss_lua_bar_closed, waiting_hss_lua,
 };
+use hikari_tools_ui::hss_export::Answered;
 use serde_json::Value;
 
 use super::dialog_window::{tr, tr_args, tr_count};
@@ -117,11 +118,7 @@ fn trust_folder(folder: &Path, cx: &mut App) {
 }
 
 /// Asks before `id` is compiled, when some of its Lua may not run yet. `then` hears whether all may.
-pub(crate) fn ask_before_compile(
-    id: DocumentId,
-    then: Box<dyn FnOnce(bool, &mut App)>,
-    cx: &mut App,
-) {
+pub(crate) fn ask_before_compile(id: DocumentId, then: Answered, cx: &mut App) {
     let Some(waiting) = waiting_hss_lua(id, cx) else {
         then(true, cx);
         return;

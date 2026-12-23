@@ -1789,7 +1789,7 @@ impl StyleManagerView {
             .child(
                 canvas(move |at, _, _| bounds.set(at), |_, _, _, _| {})
                     .absolute()
-                    .size_full(),
+                    .inset_0(),
             )
             .when(mixed, |d| {
                 d.child(several_colours_hatch(roles.field(), roles.muted()))

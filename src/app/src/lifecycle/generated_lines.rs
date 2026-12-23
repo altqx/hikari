@@ -687,7 +687,14 @@ mod tests {
                 let bar = inline_bars(WindowId(0), cx).remove(0);
                 bar.actions.into_iter().map(|action| action.label).collect()
             };
-            assert_eq!(labels(cx), ["Edit line 1", "Bake into ordinary lines"]);
+            assert_eq!(
+                labels(cx),
+                [
+                    "Edit line 1",
+                    "Change only this line",
+                    "Bake into ordinary lines"
+                ]
+            );
             run(CLOSE_BAR, Value::Null, cx);
             assert!(!shown_bars(cx).contains(&"hss-bake-bar".to_owned()));
 

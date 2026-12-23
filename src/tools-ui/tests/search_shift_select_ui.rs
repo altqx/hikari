@@ -23,6 +23,7 @@ use hikari_tools_ui::{
     OpenFoundFile, OpenedFound, ProblemsPanelView, RESAMPLE_COMMAND_ID, ResampleDialogView,
     SCRIPT_PROPERTIES_COMMAND_ID, SELECT_LINES_COMMAND_ID, STYLE_MANAGER_COMMAND_ID,
     ScriptPropertiesDialogView, SelectLinesDialogView, ShownLines, StyleManagerView, StyleStep,
+    select_lines_with_style,
 };
 use serde_json::{Value, json};
 
@@ -1237,6 +1238,40 @@ fn select_lines_cuts_once_and_only_lines_the_grid_shows(cx: &mut TestAppContext)
     .expect("ignore filtering");
     cx.simulate_keystrokes("enter");
     assert_eq!(texts(&mut cx), [b""], "one empty line stays");
+}
+
+#[gpui::test]
+fn lines_with_a_style_leave_out_the_ones_the_grid_hides(cx: &mut TestAppContext) {
+    let dir = temp_dir("style-lines-shown");
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        let (document, _) =
+            open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_EPISODE, cx);
+        cx.set_global(ShownLines(|cx| {
+            let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+            let session = workspace.active_session_entity()?;
+            let second = session.read(cx).document().lines().nth(1)?.id;
+            Some([second].into())
+        }));
+        let selected_rows = |cx: &mut App| {
+            select_lines_with_style(document, b"Default", cx);
+            let session = env.workspace.read(cx).session_entity(document).unwrap();
+            let session = session.read(cx);
+            let selected = &session.selection().selected;
+            let lines = session.document().lines().enumerate();
+            lines
+                .filter(|(_, line)| selected.contains(&line.id))
+                .map(|(row, _)| row)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(selected_rows(cx), [1]);
+        env.settings
+            .update(cx, |s, cx| {
+                s.set(ids::GRID_IGNORE_FILTERING, SettingValue::Bool(true), cx)
+            })
+            .expect("ignore filtering");
+        assert_eq!(selected_rows(cx), [0, 1]);
+    });
 }
 
 #[gpui::test]

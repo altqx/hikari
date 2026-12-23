@@ -28,6 +28,7 @@ pub mod font_family_box;
 pub mod font_scan;
 pub mod fonts;
 pub mod generated_lines;
+mod generator_failure;
 pub mod guide;
 pub mod header_tools;
 pub mod held_key;
@@ -170,6 +171,7 @@ pub use generated_lines::{
     picture_shows_generated_lines, ready_generated_lines, remembered_unseen_sources,
     shows_generated_lines, unseen_generated_sources,
 };
+pub use generator_failure::generator_failure_text;
 pub use guide::{
     GUIDE_HOME_PATH, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface, guide_links, guide_page,
     guide_surface_name, guide_url, has_guide_page, open_guide,
@@ -211,8 +213,8 @@ pub use key_router::{
     NODE_GRAPH_KEY_CONTEXT, OWN_ALT_LETTERS_CONTEXT, RECORDS_KEYS_CONTEXT,
     TAKES_ESCAPE_KEY_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, command_of_key,
     dispatch_floating_shortcut, dispatch_global_shortcut, escape_is_free, is_user_guide_key,
-    keep_shell_keys_reachable, key_dispatch_context, menu_is_open, move_focus_by_tab,
-    route_shell_keys,
+    keep_shell_keys_reachable, key_dispatch_context, menu_is_open, menu_took_press,
+    move_focus_by_tab, route_shell_keys,
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,

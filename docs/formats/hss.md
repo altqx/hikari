@@ -424,7 +424,7 @@ body:
 - **The graph is the file's own copy** (Q914). The `.hikari/node-effects/` and User folder libraries are presets: **Save to library** and **Insert from library** copy, with no live link.
 - `style:` selects karaoke as the `graph <name>` Comment line's Style does today ([node-effects.md](../node-effects.md)). `seed:` overrides the header's.
 - **The body** is the graph's JSON as the node engine writes it, pretty-printed: two-space indent, one member per text line, nodes and links in the engine's order. So two edits to different nodes merge.
-- **Chosen Lines.** An entry of the graph's `sources` or `skip` also has the Line's or karaoke block's `id`, and then only the id counts: the Line stays chosen when its text or times change. An entry without one, as an imported graph has it, finds the Line by its times, style and text.
+- **Chosen Lines.** An entry of the graph's `sources` or `skip` also has the Line's or karaoke block's `id`, and then only the id counts: the Line stays chosen when its text or times change. An entry without one, as an imported graph has it, finds the Line by its times, style and text. Convert to .hss writes the ids.
 - **What a source shows.** A karaoke block that a graph made at least one Line from doesn't show its own `\k` Line. A kanji or translation Line goes too when the graph takes its style. An ordinary Line that a graph made Lines from is written as a Comment. A source with the `comment` flag makes nothing.
 - **A `.hss` has no Apply.** The Node effects mode edits the block, and the graph's Lines follow each edit.
 

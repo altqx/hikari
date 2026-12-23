@@ -134,6 +134,7 @@ impl Staged {
     }
 }
 
+#[expect(clippy::large_enum_variant)]
 pub(crate) enum Entry {
     Info(MacroInfoLine),
     Style(MacroStyleLine),

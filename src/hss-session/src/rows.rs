@@ -3,9 +3,12 @@ use crate::line_kinds::{LineKind, LineKinds};
 use crate::project::{KaraokePart, Origin, OriginKind};
 use hikari_document::SubtitleDocument;
 use hikari_grid_core::RowKind;
-use hikari_hss::{EffectKind, GeneratedAssLine, HssBlock, HssId, TemplateClass};
+use hikari_hss::{
+    EffectKind, GeneratedAssLine, GraphBlock, HssBlock, HssId, TemplateBlock, TemplateClass,
+};
 use hikari_subtitle::{DocumentTime, GroupMarker, Line, LineId, LockReason};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 /// Generated Lines by the id of their source, as a compile or a read-back gives them.
 pub type GeneratedLines = BTreeMap<HssId, Vec<GeneratedAssLine>>;
@@ -95,54 +98,126 @@ impl RowFacts {
     }
 }
 
-impl HssBinding {
-    fn generator_for(&self, source: &HssId) -> Generator {
-        let blocks = &self.hss.blocks;
-        let source_block = blocks.iter().find(|b| b.id() == Some(source)).or_else(|| {
-            self.included
-                .iter()
-                .flat_map(|i| i.blocks.iter().map(|(b, _)| b))
-                .find(|b| b.id() == Some(source))
-        });
-        for block in blocks {
-            match block {
-                HssBlock::Effect(e) if e.sources.contains(source) => {
-                    return Generator::Effect(e.kind.clone());
-                }
-                HssBlock::Motion(m) if m.sources.contains(source) => {
-                    return Generator::Motion {
-                        frames: m.track.len(),
-                    };
-                }
-                _ => {}
+/// Finds what makes the Lines of a source.
+struct Makers<'a> {
+    binding: &'a HssBinding,
+    sources: HashMap<&'a HssId, &'a HssBlock>,
+    by_source: HashMap<&'a HssId, Generator>,
+    templates: Vec<&'a TemplateBlock>,
+    graphs: Vec<&'a GraphBlock>,
+}
+
+impl<'a> Makers<'a> {
+    fn of(binding: &'a HssBinding) -> Self {
+        let included = binding.included.iter();
+        let included = included.flat_map(|file| file.blocks.iter().map(|(block, _)| block));
+        let mut makers = Self {
+            binding,
+            sources: HashMap::new(),
+            by_source: HashMap::new(),
+            templates: Vec::new(),
+            graphs: Vec::new(),
+        };
+        for block in included.chain(&binding.hss.blocks) {
+            if let Some(id) = block.id() {
+                makers.sources.insert(id, block);
             }
         }
-        let (style, is_karaoke) = match (self.karaoke.blocks.get(source), source_block) {
-            (Some(k), _) => (&k.style, true),
-            (None, Some(HssBlock::Karaoke(k))) => (&k.style, true),
+        for block in &binding.hss.blocks {
+            let (sources, generator) = match block {
+                HssBlock::Effect(e) => (&e.sources, Generator::Effect(e.kind.clone())),
+                HssBlock::Motion(m) => {
+                    let frames = m.track.len();
+                    (&m.sources, Generator::Motion { frames })
+                }
+                HssBlock::Template(t) => {
+                    makers.templates.push(t);
+                    continue;
+                }
+                HssBlock::Graph(g) => {
+                    makers.graphs.push(g);
+                    continue;
+                }
+                _ => continue,
+            };
+            for source in sources {
+                makers
+                    .by_source
+                    .entry(source)
+                    .or_insert_with(|| generator.clone());
+            }
+        }
+        makers
+    }
+
+    fn maker(&self, source: &HssId) -> Generator {
+        if let Some(generator) = self.by_source.get(source) {
+            return generator.clone();
+        }
+        let karaoke = self.binding.karaoke.blocks.get(source).map(Arc::as_ref);
+        let (style, is_karaoke) = match (karaoke, self.sources.get(source)) {
+            (Some(k), _) | (None, Some(HssBlock::Karaoke(k))) => (&k.style, true),
             (None, Some(HssBlock::Line(l))) => (&l.style, false),
             _ => return Generator::Unknown,
         };
-        if is_karaoke
-            && let Some(template) = blocks.iter().find_map(|b| match b {
-                HssBlock::Template(t) if t.selects(style) => Some(t),
-                _ => None,
-            })
-        {
+        let mut templates = self.templates.iter().filter(|_| is_karaoke);
+        let template = templates.find(|template| template.selects(style));
+        if let Some(template) = template {
             return Generator::Template {
                 class: template.class,
                 style: style.clone(),
             };
         }
-        blocks
-            .iter()
-            .find_map(|b| match b {
-                HssBlock::Graph(g) if g.selects(style) => Some(Generator::Graph {
-                    name: g.name.clone(),
-                }),
-                _ => None,
-            })
-            .unwrap_or(Generator::Unknown)
+        match self.graphs.iter().find(|graph| graph.selects(style)) {
+            Some(graph) => Generator::Graph {
+                name: graph.name.clone(),
+            },
+            None => Generator::Unknown,
+        }
+    }
+}
+
+/// Where the Lines made for one source belong.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunPlace<'a> {
+    pub id: &'a HssId,
+    pub source: LineId,
+    /// The source itself, or the last part of its karaoke block.
+    pub last: LineId,
+    pub generator: Generator,
+}
+
+impl HssBinding {
+    /// The places of the runs of these sources, in Document order.
+    pub fn run_places<'a>(
+        &self,
+        document: &SubtitleDocument,
+        sources: impl IntoIterator<Item = &'a HssId>,
+    ) -> Vec<RunPlace<'a>> {
+        let sources = self.lines_of(sources.into_iter().collect());
+        if sources.is_empty() {
+            return Vec::new();
+        }
+        let makers = Makers::of(self);
+        let mut places: Vec<RunPlace<'a>> = Vec::with_capacity(sources.len());
+        let mut open = false;
+        for line in document.lines() {
+            if let Some(&id) = sources.get(&line.id) {
+                places.push(RunPlace {
+                    id,
+                    source: line.id,
+                    last: line.id,
+                    generator: makers.maker(id),
+                });
+                open = true;
+            } else if open && let Some(place) = places.last_mut() {
+                open = self.origin(line.id).map(|origin| &origin.id) == Some(place.id);
+                if open {
+                    place.last = line.id;
+                }
+            }
+        }
+        places
     }
 
     fn origin_row(&self, line: &Line, origin: Option<&Origin>, depth: usize) -> RowFacts {
@@ -175,10 +250,13 @@ impl HssBinding {
         rows: &mut Vec<RowFacts>,
         source: LineId,
         id: &HssId,
-        generated: Option<&GeneratedLines>,
+        made: Option<&(&GeneratedLines, Makers<'_>)>,
         depth: usize,
     ) {
-        let Some(output) = generated.and_then(|g| g.get(id)).filter(|o| !o.is_empty()) else {
+        let Some((generated, makers)) = made else {
+            return;
+        };
+        let Some(output) = generated.get(id).filter(|output| !output.is_empty()) else {
             return;
         };
         rows.push(RowFacts {
@@ -188,7 +266,7 @@ impl HssBinding {
             include: None,
             depth,
             run: Some(GeneratedRun {
-                generator: self.generator_for(id),
+                generator: makers.maker(id),
                 count: output.len(),
                 start: output.iter().map(|g| g.start).min().unwrap_or_default(),
                 end: output.iter().map(|g| g.end).max().unwrap_or_default(),
@@ -211,6 +289,7 @@ impl HssBinding {
         generated: Option<&GeneratedLines>,
     ) -> Vec<RowFacts> {
         let sources = self.lines_of(generated.into_iter().flat_map(|g| g.keys()).collect());
+        let made = generated.map(|generated| (generated, Makers::of(self)));
 
         let mut rows = Vec::with_capacity(document.lines().size_hint().0);
         let mut pending: Option<(LineId, &HssId, usize)> = None;
@@ -220,7 +299,7 @@ impl HssBinding {
             if let Some((source, id, depth)) = pending
                 && origin.map(|origin| &origin.id) != Some(id)
             {
-                self.push_run(&mut rows, source, id, generated, depth);
+                self.push_run(&mut rows, source, id, made.as_ref(), depth);
                 pending = None;
             }
             let depth = line.group_depth();
@@ -230,7 +309,7 @@ impl HssBinding {
             }
         }
         if let Some((source, id, depth)) = pending {
-            self.push_run(&mut rows, source, id, generated, depth);
+            self.push_run(&mut rows, source, id, made.as_ref(), depth);
         }
         rows
     }
