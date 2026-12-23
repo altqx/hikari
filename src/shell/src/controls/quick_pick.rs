@@ -772,7 +772,7 @@ impl Render for QuickPick {
             + if title.is_some() { TITLE } else { 0.0 }
             + if empty.is_some() { ROW } else { 0.0 }
             + if foot.is_some() { ROW } else { 0.0 };
-        let panel = quick_panel("quickPick", width, &c)
+        let panel = quick_panel("quickPick", width, &c, cx)
             .h(px(height))
             .key_context(CONTROL_SCOPE_CONTEXT)
             .on_action(cx.listener(|this, _: &FocusNext, window, cx| {
