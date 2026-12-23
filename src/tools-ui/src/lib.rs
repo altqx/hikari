@@ -83,12 +83,12 @@ pub(crate) fn with_app_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
 pub use export_dialog::{
     BASE_DIALOG_HEIGHT_PX, BeforeExportState, EXPORT_COMMAND_ID, EXPORT_ENCODINGS, EXPORT_FORMATS,
     EncodedBytes, ExportDialogEvent, ExportDialogView, ExportFormatMeta, ExportFrameTimes,
-    ExportLineScope, ExportQuestion, ExportQuestionKind, ExportReport, ExportReportLineNote,
-    ExportReportLossRow, FOOTER_BUTTON_GAP_PX, NOTHING_LOST_BANNER_HEIGHT_PX, PluginExport,
-    PluginExportDone, PluginExportFormat, PluginExported, PluginExports, REPORT_EXTRA_HEIGHT_PX,
-    SavedExportRecipe, Srv3ColourPopoverState, Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse,
-    TextEncodingEntry, deserialize_recipe, encode_text_for_export, export_filters_to_save,
-    format_meta, format_meta_by_id, format_takes_encoding, format_uses_frames, is_ttml_format,
+    ExportLineScope, ExportLossGroup, ExportQuestion, ExportQuestionKind, ExportReport,
+    FOOTER_BUTTON_GAP_PX, NOTHING_LOST_BANNER_HEIGHT_PX, PluginExport, PluginExportDone,
+    PluginExportFormat, PluginExported, PluginExports, REPORT_EXTRA_HEIGHT_PX, SavedExportRecipe,
+    Srv3ColourPopoverState, Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse, TextEncodingEntry,
+    deserialize_recipe, encode_text_for_export, export_filters_to_save, format_meta,
+    format_meta_by_id, format_takes_encoding, format_uses_frames, is_ttml_format,
     is_valid_language_tag, loss_description, loss_description_with, loss_kind_label,
     loss_kind_label_with, open_export_window, save_export_recipe_to_settings, serialize_recipe,
 };
