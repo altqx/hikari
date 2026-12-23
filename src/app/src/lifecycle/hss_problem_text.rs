@@ -74,6 +74,7 @@ pub(crate) fn diagnostic_text(kind: &HssDiagnosticKind, cx: &App) -> SharedStrin
         Kind::IncludeCycle { .. } => tr(cx, "hss-problem-include-cycle"),
         Kind::IncludePlayResMismatch { .. } => tr(cx, "hss-problem-playres"),
         Kind::IncludeChaptersDropped { .. } => tr(cx, "hss-problem-chapters-dropped"),
+        Kind::ChangeWithoutLine { .. } => tr(cx, "hss-problem-change-without-line"),
         Kind::ScriptPathDoesNotFitAss { path } => with(cx, "hss-problem-script-path", "file", path),
         Kind::ScriptFoundByImport { path } => with(cx, "hss-problem-script-found", "file", path),
     }

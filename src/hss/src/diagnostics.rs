@@ -137,6 +137,11 @@ pub enum HssDiagnosticKind {
     IncludeChaptersDropped {
         file: String,
     },
+    /// The generated Line that the user changed isn't made any more.
+    ChangeWithoutLine {
+        change: HssId,
+        source: HssId,
+    },
     /// An `automation:` path that an ASS can't hold, left out of the compiled one.
     ScriptPathDoesNotFitAss {
         path: String,

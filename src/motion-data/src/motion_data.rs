@@ -75,6 +75,11 @@ impl FrameTimes {
         self.numerator as f64 / TIMECODES_DENOMINATOR as f64
     }
 
+    /// The table as Aegisub's scripts get it: the rate, the last frame's place and each start.
+    pub fn table(&self) -> (i64, i64, &[i64]) {
+        (self.numerator, self.last, &self.starts)
+    }
+
     pub fn frame_at(&self, ms: i64) -> i64 {
         if ms < 0 {
             return (ms.saturating_mul(self.numerator) / TIMECODES_DENOMINATOR - 999) / 1000;
@@ -1072,7 +1077,8 @@ pub fn extend_track(track: &MotionTrack, before: i32, after: i32) -> ExtendedTra
     out
 }
 
-fn is_animated(text: &str) -> bool {
+/// Whether a Line's text changes while it shows, which frames added to it would shift.
+pub fn is_animated(text: &str) -> bool {
     for piece in parse_text(text) {
         for tag in piece.tags {
             for name in ["\\t(", "\\move(", "\\fad", "\\k", "\\K"] {

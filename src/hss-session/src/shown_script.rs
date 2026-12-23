@@ -92,10 +92,7 @@ impl ShownScript {
                 .cloned()
                 .collect::<Vec<_>>(),
         );
-        let mut head = encode_ass(&head, options);
-        if is_added(events) {
-            drop_last_newline(&mut head);
-        }
+        let head = encode_to_continue(&head, options);
         let tail = all.get(head.len()..).unwrap_or_default();
 
         let one_chunk = OneChunk::new(parts, setup.script_info.clone(), options);
@@ -163,6 +160,15 @@ impl ShownScript {
     }
 }
 
+/// `parts` without the empty line that ends its last section, so that more Lines can follow.
+fn encode_to_continue(parts: &Parts, options: SaveOptions) -> Vec<u8> {
+    let mut script = encode_ass(parts, options);
+    if script.ends_with(b"\n\n") {
+        script.pop();
+    }
+    script
+}
+
 /// Writes some Lines as [`encode_ass`] does in a whole file.
 struct OneChunk {
     parts: Parts,
@@ -194,7 +200,7 @@ impl OneChunk {
         let mut head = encode_ass(&parts, options);
         drop_last_newline(&mut head);
         Self {
-            head: head.len(),
+            head: encode_to_continue(&parts, options).len(),
             parts,
             options,
         }
@@ -238,15 +244,8 @@ impl OneChunk {
             *records = Chunked::from(lines);
             records.len()
         });
-        let mut script = encode_ass(&parts, self.options);
-        drop_last_newline(&mut script);
-        script.split_off(self.head)
+        encode_to_continue(&parts, self.options).split_off(self.head)
     }
-}
-
-/// [`encode_ass`] ends such a section with an empty line.
-fn is_added(section: &Section<SharedLine>) -> bool {
-    section.header_span.is_none() && !section.header.is_empty()
 }
 
 fn drop_last_newline(script: &mut Vec<u8>) {
@@ -275,6 +274,7 @@ mod tests {
             effect: String::new(),
             text: text.to_owned(),
             extradata: Vec::new(),
+            place: None,
         }
     }
 

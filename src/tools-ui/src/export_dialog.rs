@@ -48,7 +48,7 @@ use hikari_shell::{
 };
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_view};
-use crate::hss_export::{HssExport, HssVersion, srv3_options_to_save};
+use crate::hss_export::{HssExport, HssVersion, remember_finished_ass, srv3_options_to_save};
 use crate::qt_controls::{role_px, text_width, text_width_at};
 use hikari_subtitle::SubtitleFormat;
 use hikari_tools::AegisubFrameTimes;
@@ -1903,6 +1903,9 @@ impl ExportDialogView {
             BASE_DIALOG_HEIGHT_PX + REPORT_EXTRA_HEIGHT_PX
         };
         for export in written {
+            if let Some(hss) = job.hss.as_ref().filter(|_| export.is_finished_ass) {
+                remember_finished_ass(hss, &export.file, cx);
+            }
             cx.emit(ExportDialogEvent::Exported(export.file.clone()));
         }
         if job.mux {

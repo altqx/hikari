@@ -5,6 +5,7 @@ use crate::timebase::AudioVideoFrame;
 use crate::view::AudioView;
 
 pub const KARAOKE_ROW_HEIGHT: i32 = 26;
+pub const READINGS_ROW_HEIGHT: i32 = 16;
 const PREVIOUS_FRAME_ALPHA: u32 = 55;
 const CURRENT_FRAME_ALPHA: u32 = 95;
 
@@ -829,7 +830,7 @@ pub fn audio_cursor(
     x: f32,
     playing: bool,
     options: &AudioDisplayOptions,
-    karaoke: bool,
+    karaoke_rows: Option<i32>,
 ) -> Vec<AudioShape> {
     let mut out = Vec::new();
     let mut cursor = line(x, 0.0, x, view.height() as f32, options.cursor, 2.0);
@@ -837,11 +838,7 @@ pub fn audio_cursor(
     out.push(cursor);
     if !playing && options.draw_time_cursor {
         let ms = view.ms_at_x(x as i64);
-        let top = if karaoke {
-            (KARAOKE_ROW_HEIGHT + 2) as f32
-        } else {
-            5.0
-        };
+        let top = karaoke_rows.map_or(5.0, |height| (height + 2) as f32);
         let left = ((x - 150.0) as i64) as f32;
         out.push(text_shape(
             legacy_ass_time(ms),
@@ -1120,7 +1117,7 @@ mod tests {
         let right = &scene[scene.len() - 3];
         assert_eq!(right.x1, 999.0);
 
-        let cursor = audio_cursor(&view, 100.0, false, &o, false);
+        let cursor = audio_cursor(&view, 100.0, false, &o, None);
         assert_eq!(cursor.len(), 2);
         assert!(cursor[0].smooth);
         assert_eq!(cursor[0].width, 2.0);
@@ -1128,7 +1125,7 @@ mod tests {
         assert_eq!(cursor[1].x1, -50.0);
         assert_eq!(cursor[1].x2, 250.0);
         assert_eq!(cursor[1].y1, 5.0);
-        assert_eq!(audio_cursor(&view, 100.0, true, &o, false).len(), 1);
+        assert_eq!(audio_cursor(&view, 100.0, true, &o, None).len(), 1);
     }
 
     #[test]

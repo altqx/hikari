@@ -1,12 +1,19 @@
 #![forbid(unsafe_code)]
 
 mod cache;
+mod chance;
+#[cfg(test)]
+mod effect_tests;
+mod fields;
 mod frames;
 mod gradient;
 mod graph;
+mod installed_fonts;
 mod layers;
+mod lua_code;
 mod motion;
 mod motion_edit;
+mod quicker;
 mod scratch;
 mod services;
 mod templates;
@@ -19,12 +26,20 @@ use hikari_motion_data::FrameTimes;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub use cache::{
-    CacheSetup, CachedGenerators, FinishedLines, FontContents, GeneratedCache, read_back,
+pub use cache::{CacheSetup, CachedGenerators, FinishedLines, GeneratedCache, read_back};
+pub use chance::uses_chance;
+pub use frames::{frames_animations, frames_items};
+pub use gradient::{gradient_spec, settled_gradient, write_gradient};
+pub use installed_fonts::InstalledFonts;
+pub use layers::{layer_items, layer_options};
+pub use lua_code::{LuaCodeId, LuaPermission, graph_code, lua_codes, templates_code};
+pub use motion_edit::{
+    MotionExtension, MotionRefusal, SelectedMotion, check_extend_motion, extend_motion,
+    remove_motion, selected_motion, set_motion,
 };
-pub use motion_edit::{MotionRefusal, SelectedMotion, remove_motion, selected_motion, set_motion};
+pub use quicker::quicker_blocks;
 pub use scratch::{WholeFile, generated_line, source_document};
-pub use services::{AudioPeaks, Services};
+pub use services::{AudioPeaks, LuaHelper, Services};
 
 /// `None` when this version can't run the block at all.
 pub type Made = Result<Option<Vec<GeneratedAssLine>>, GeneratorFailure>;
@@ -45,14 +60,6 @@ impl Stop {
     pub(crate) fn flag(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.0)
     }
-}
-
-/// Whether the Lua in this file, as it is now, may run.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum LuaPermission {
-    Allowed,
-    #[default]
-    Denied,
 }
 
 /// What the generators read besides the file.
@@ -99,11 +106,7 @@ impl GeneratorProvider for Generators {
         karaoke: &KaraokeBlock,
         ctx: &GeneratorContext<'_>,
     ) -> Result<OutLines, CompileError> {
-        let Some(first) = templates.first() else {
-            return Ok(None);
-        };
-        let made = templates::lines(templates, karaoke, ctx, &self.inputs);
-        self.finish(&first.id, &karaoke.id, made)
+        templates::lines(templates, karaoke, ctx, &self.inputs)
     }
 
     fn run_graph(

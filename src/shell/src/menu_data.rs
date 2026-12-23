@@ -256,6 +256,26 @@ pub fn default_menu_bar() -> MenuBarModel {
                     "main-window-build-layers-with-the-last",
                 ),
                 MenuItem::command("GLOBAL_TYPESETTING_GRAPH", "main-window-t-ypesetting-graph"),
+                MenuItem::submenu(
+                    "subtitles-generated-lines",
+                    "main-window-generated-lines",
+                    vec![
+                        MenuItem::command(
+                            "GLOBAL_BAKE_ALL_GENERATED_LINES",
+                            "main-window-bake-all",
+                        ),
+                        MenuItem::command(
+                            "GLOBAL_REROLL_ALL_GENERATED_LINES",
+                            "main-window-reroll-all",
+                        ),
+                        MenuItem::command(
+                            "GLOBAL_UPDATE_GENERATED_LINE_RULES",
+                            "main-window-update-rules",
+                        ),
+                        MenuItem::command("app.hss.run_templates", "main-window-run-templates"),
+                    ],
+                )
+                .submenu_needs(&[Need::Document]),
                 MenuItem::Separator,
                 MenuItem::command("GLOBAL_OPEN_STYLE_MANAGER", "main-window-style-manager"),
                 MenuItem::command(

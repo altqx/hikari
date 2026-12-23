@@ -44,6 +44,7 @@ mod launch_handover;
 mod layout_modes;
 mod library_check;
 mod lifecycle;
+mod line_generators;
 mod mcp_switch;
 mod media_association;
 mod media_commands;
@@ -64,6 +65,7 @@ mod reference_wiring;
 mod sample_frame;
 mod secondary_panels;
 mod settings_start;
+mod slow_lines;
 mod source_control;
 mod system_appearance;
 mod tab_media;
@@ -115,6 +117,7 @@ use hikari_editor::{ScreenSamplerFactoryGlobal, bind_ass_input_keys, register_ed
 use hikari_ffms2::Ffms2DecoderFactory;
 use hikari_font_sys::LibassFontService;
 use hikari_fonts_ui::{FontCatalogsHandle, register_fonts_ui};
+use hikari_hss_generate::LuaHelper;
 use hikari_hunspell::hunspell_spelling_loader;
 use hikari_i18n::FluentArgs;
 use hikari_libass::LibassRendererFactory;
@@ -175,6 +178,7 @@ mod docs_export;
 
 use ai_agents::ProjectFolders;
 use background_save::Awaited;
+use line_generators::LineGenerators;
 use mcp_switch::McpSwitch;
 
 const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
@@ -721,6 +725,13 @@ fn build_service_registry_with_audio(
     (registry, audio_peaks)
 }
 
+fn template_helper() -> LuaHelper {
+    LuaHelper {
+        path: helper_path("hikari-lua-helper"),
+        include: automation_include_dir().to_string_lossy().into_owned(),
+    }
+}
+
 fn lua_node_helper() -> LuaNodeHelper {
     let helper = helper_path("hikari-lua-helper");
     let sandbox = lua_node_sandbox(&helper);
@@ -866,6 +877,9 @@ fn install_standard_globals(
         cx.set_global(MediaSessionHandle(media));
     }
     let folders = user_folder.map(|_| UserFolder::current());
+    if let Some(folders) = &folders {
+        line_generators::install_cache(folders.cache(), cx);
+    }
     let index_file = folders
         .as_ref()
         .map(|folders| audio_wiring::index_files_in(folders.cache()));
@@ -885,8 +899,9 @@ fn install_standard_globals(
     video_wiring::install_video_wiring(cx, decoders.clone(), subtitle_factory);
     generated_lines::install(cx);
     picture_click::install(cx);
-    cx.set_global(hikari_tools_ui::hss_export::GeneratorInputs(
-        generated_lines::inputs,
+    slow_lines::install(cx);
+    cx.set_global(hikari_tools_ui::hss_export::GeneratorsOf(
+        LineGenerators::for_export,
     ));
     video_dialogs::install(cx);
     motion_wiring::install(decoders, cx);

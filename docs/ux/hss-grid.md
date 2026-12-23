@@ -44,6 +44,16 @@ A switch for each tab, **Show generated lines**, on at first. It is for everythi
 - **The tab remembers it** across restarts.
 - **Where:** a toggle button in the Grid's header and one in the Video panel's bar, both only while the file makes Lines; Subtitles › Generated lines › Show generated lines, with a tick; and Ctrl+Shift+L. A screen reader hears its name and whether it is on.
 
+## Source lines that are slow to play
+
+When the generated lines of one source line alone make playback miss frames, its label gets a clock: "Slow to play: 2,400 lines". It is a measured time, never a guess from the number of lines.
+
+- **How it is measured:** a second renderer, with the picture's size and fonts, draws the busiest frames of that one source line twice. The faster time of each frame counts, and the source line is slow when two or more frames come too late for the video's frame rate. A result is kept until those generated lines change.
+- **When:** only while the video is stopped, a second after the generated lines are ready. An edit or Play stops it. There is no pop-up and nothing moves.
+- **Quicker settings:** the row's context menu lists up to three changes to the source line's own settings (wider strips, mask lines further apart, fewer glows or shadow steps, fewer loops or copies), each with the time it saves for a frame. Every change was really made and drawn on a copy first; one that saves less than 1 ms and 10 % isn't offered.
+- **Preview first:** a change shows in the picture with a bar that has **Use it** and ×, which goes back. The document stays as it is until **Use it**, which is one undo step. When the change also reaches other source lines, for example through a shared template, the bar says how many.
+- **Don't warn about this line** keeps that source line quiet for good, also after a restart. It is stored in the user's settings, not in the file.
+
 ## From the picture to the Line
 
 A click on generated text in the picture selects its source line. When its generated lines are unfolded in the Grid, the one under the pointer is marked too.
@@ -52,9 +62,10 @@ A click on generated text in the picture selects its source line. When its gener
 
 Typing in, pasting into or deleting a generated Line doesn't change it. The shared bar under the tabs shows instead ([hss-app.md](hss-app.md#the-bars-3)):
 
-> This line is made from line 12. **Edit line 12** · **Bake into ordinary lines** · ×
+> This line is made from line 12. **Edit line 12** · **Change only this line** · **Bake into ordinary lines** · ×
 
 - **Edit line 12** is the primary button. It goes to the source line, for karaoke to the right syllable. Enter on a generated Line does the same.
+- **Change only this line** keeps the line generated, and lays the change over it each time it is made (["Changes to generated Lines"](../formats/hss.md#changes-to-generated-lines)).
 - **Bake into ordinary lines** bakes that source line's whole output in one undo step (["Bake"](../formats/hss.md#generated-lines)) and then applies the keystroke.
 - The context menu on a source line or its generated lines has **Bake** too, and the Template editor's ⋯ has **Bake all**.
 - **Generated lines update live.** In a `.hss` there's no Apply templates: output follows its source lines, and the Template editor's header shows "Up to date" or the generator's progress.
@@ -63,10 +74,11 @@ Typing in, pasting into or deleting a generated Line doesn't change it. The shar
 
 Q901:
 
-- **The syllable bar** (the audio view's karaoke row, [karaoke-layout.md](karaoke-layout.md#the-syllable-bar)) edits the block directly. Moving a boundary changes the `~` offsets, and split and join add or remove syllables. A second 16-unit row under it holds the readings; double-clicking it edits the syllable's reading. Highlights are drawn as thinner boxes after their syllable, split at their start.
+- **The syllable bar** (the audio view's karaoke row, [karaoke-layout.md](karaoke-layout.md#the-syllable-bar)) edits the block directly. Moving a boundary changes the `~` offsets, and split and join add or remove syllables. A second 16-unit row under it holds the readings; double-clicking it edits the syllable's reading. Highlights are drawn as thinner boxes after their syllable, split at their start. Shift+click selects from the current syllable to the clicked one. A block has one tag kind, so the command that switches long syllables between `\k` and `\kf` switches the whole block.
 - **The Line editor** shows a karaoke block as syllable text: syllables separated by `|`, a word break as `_`, and a reading in brackets after its syllable, for example `明日[あした]|ま|た_`. Typing changes syllable text and keeps each syllable's time. Typing a `|` splits a syllable, sharing its time by text length as Aegisub's split does, and deleting one joins two. The block's start and end are the editor's time fields as for any Line.
-- **The kanji timer** pairs the block's syllables with its kanji text and writes `kanji:`, so the pairing is kept. Skip writes `kanji-skip`.
-- **Inline-fx** is set on the selected syllables from the syllable bar's context menu (**Set inline-fx…**, **Clear inline-fx**).
+- **The kanji timer** pairs the block's syllables with its kanji text and writes `kanji:`, so the pairing is kept. A kanji Line of its own moves into the block when the two have the same times, layer, margins, actor and effect; otherwise it becomes a karaoke block in its own style. Skip writes `kanji-skip`.
+- **Inline-fx** is set on the selected syllables from the syllable bar's context menu (**Edit reading…**, **Set inline-fx…**, **Clear inline-fx**), which the **Syllable commands** menu has too.
+- **A Line that gets `\k` tags** becomes a karaoke block, whether they are typed, pasted or set in the audio panel, unless it has something that a block can't hold, such as a bookmark.
 
 ## Done when
 

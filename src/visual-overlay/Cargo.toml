@@ -17,7 +17,9 @@ hikari-a11y.workspace = true
 hikari-ass.workspace = true
 hikari-document.workspace = true
 hikari-editor-core = { path = "../editor-core" }
+hikari-hss.workspace = true
 hikari-hss-generate = { path = "../hss-generate" }
+hikari-hss-session = { path = "../hss-session" }
 hikari-i18n.workspace = true
 hikari-motion-data = { path = "../motion-data" }
 hikari-seams.workspace = true

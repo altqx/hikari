@@ -60,6 +60,7 @@ fn copy_to_read(documents: &dyn DocumentHost) -> DocumentsPort {
         editing_target: documents.editing_target(),
         reference: documents.reference(),
         sessions,
+        generated: HashMap::new(),
     }
 }
 

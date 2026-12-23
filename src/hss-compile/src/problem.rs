@@ -54,6 +54,9 @@ impl Problem {
             HssDiagnosticKind::ScriptPathDoesNotFitAss { path } => {
                 field_line(source, "automation", path)
             }
+            HssDiagnosticKind::ChangeWithoutLine { change, .. } => {
+                block_line(source, change).unwrap_or(1)
+            }
             _ => diagnostic.pos.line.max(1),
         };
         Self {

@@ -1766,6 +1766,45 @@ function Change:set_info(key, value) end
 ---@field total integer How many blocks match, on all pages.
 ---@field blocks hikari.Block[]
 
+---The params of generated.bake.
+---@class hikari.GeneratedBakeParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field lines? hikari.LineId[] The source Lines. Without it, every source of the file whose Lines are made and that no included file has.
+
+---The result of generated.bake.
+---@class hikari.GeneratedBakeResult
+---@field revision hikari.Revision
+---@field baked { source: hikari.LineId, lines: hikari.LineId[] }[] The new Lines of each source, in the order they were generated.
+---@field left integer How many sources with generated Lines weren't baked.
+
+---The params of generated.remove.
+---@class hikari.GeneratedRemoveParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field lines hikari.LineId[] The source Lines.
+
+---The result of generated.remove.
+---@class hikari.GeneratedRemoveResult
+---@field revision hikari.Revision
+---@field removed integer How many blocks went.
+
+---The params of generated.reroll.
+---@class hikari.GeneratedRerollParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field lines? hikari.LineId[] The source Lines. A block's other sources change too. Without it, the file's own seed and that of each block that has one.
+
+---The result of generated.reroll.
+---@class hikari.GeneratedRerollResult
+---@field revision hikari.Revision
+
+---The params of generated.update_rules.
+---@class hikari.GeneratedUpdateRulesParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+
+---The result of generated.update_rules.
+---@class hikari.GeneratedUpdateRulesResult
+---@field revision hikari.Revision
+---@field changed boolean False when the file has them already.
+
 ---The window the user works in opened or closed a Project, or the user moved to a window with another one.
 ---@class hikari.ProjectChangedData
 ---@field project hikari.Project
@@ -2335,6 +2374,10 @@ function hikari.presence.set_text(text) end
 ---@overload fun(operation: "hosts.checks", params?: hikari.HostsChecksParams): hikari.HostsChecksResult?, hikari.Error?
 ---@overload fun(operation: "hosts.checks_rerun", params?: hikari.HostsChecksRerunParams): hikari.HostsChecksRerunResult?, hikari.Error?
 ---@overload fun(operation: "blocks.list", params?: hikari.BlocksListParams): hikari.BlocksListResult?, hikari.Error?
+---@overload fun(operation: "generated.bake", params?: hikari.GeneratedBakeParams): hikari.GeneratedBakeResult?, hikari.Error?
+---@overload fun(operation: "generated.remove", params: hikari.GeneratedRemoveParams): hikari.GeneratedRemoveResult?, hikari.Error?
+---@overload fun(operation: "generated.reroll", params?: hikari.GeneratedRerollParams): hikari.GeneratedRerollResult?, hikari.Error?
+---@overload fun(operation: "generated.update_rules", params?: hikari.GeneratedUpdateRulesParams): hikari.GeneratedUpdateRulesResult?, hikari.Error?
 ---@param operation string
 ---@param params? table
 ---@return any result

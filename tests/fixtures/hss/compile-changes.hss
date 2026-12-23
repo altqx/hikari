@@ -1,0 +1,58 @@
+HikariSub Source 1
+seed: a2b3c4d5
+playres: 1920 1080
+
+[style Sign]
+font: 60 Arial
+
+# Shown for the frames 600 to 603, the track's 1 to 4.
+@s2d4n2ce 1:00 1:00.4
+style: Sign
+> {\pos(100,100)\blur2}SHOP
+
+[motion m2k7d4qa]
+source: s2d4n2ce
+fps: 10
+size: 1920 1080
+frames: 600 603
+frame-times: fps 10
+playres: 1920 1080
+generator: 1
+track:
+  100 100 100 100 0
+  110 100 100 100 0
+  120 100 100 100 0
+  130 100 100 100 0
+
+# Made as it was: it gets the changed values.
+[change c3p6m2qa]
+source: s2d4n2ce
+by: m2k7d4qa
+at: frame 2
+end: 0.05
+was-layer: 0
+layer: 3
+was-text: {\fscx100\fscy100\bord2\shad2\pos(110,100)\blur2}SHOP
+> {\fscx100\fscy100\bord2\shad2\pos(110,90)\blur2}SHOP
+
+# The Line had \blur1 and the track was elsewhere then: only the colour is the user's.
+[change c3p6m2qb]
+source: s2d4n2ce
+by: m2k7d4qa
+at: frame 3
+was-text: {\pos(300,100)\blur1}SHOP
+> {\pos(300,100)\blur1\c&H0000FF&}SHOP
+
+[change c3p6m2qc]
+source: s2d4n2ce
+by: m2k7d4qa
+at: frame 4
+removed
+
+# There is no such frame: it stays here, and compile warns.
+[change c3p6m2qd]
+source: s2d4n2ce
+by: m2k7d4qa
+at: frame 9
+was-text: SHOP
+> SHOPS

@@ -14,12 +14,14 @@ use hikari_document::{SaveTarget, atomic_write};
 use hikari_export::{ExportFormat, ExportOptions};
 use hikari_font_sys::LibassFontService;
 use hikari_hss_compile::{CompileFailure, CompileJob, Problem, Target, compile_file};
-use hikari_hss_generate::{Generators, Inputs, LuaPermission, Services};
+use hikari_hss_generate::{Inputs, LuaPermission, Services};
 use hikari_hss_session::HSS_EXTENSION;
+use hikari_settings::UserFolder;
 use hikari_tools_ui::hss_export::refusal_text;
 use hikari_workspace::nearest_project_root;
 
 use crate::lifecycle::dialog_window::{tr, tr_args};
+use crate::line_generators::{LineGenerators, install_cache};
 use crate::projects::trusted;
 use problem_text::{is_warning, problem_text, read_only_text};
 
@@ -60,6 +62,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     gpui_platform::headless().run(move |cx: &mut App| {
         // Only the language of the messages comes from the settings.
         let _ = crate::mux::install_for_command(cx);
+        install_cache(UserFolder::current().cache(), cx);
         ending.set(compile(&args, cx));
         // The event loop on Linux forgets a quit from before it runs.
         cx.spawn(async move |cx| cx.update(|cx| cx.quit())).detach();
@@ -225,26 +228,28 @@ impl Wanted {
         let project = nearest_project_root(&full_input);
         let folder = project.as_deref().or(full_input.parent());
         let may_run_lua = self.trust || folder.is_some_and(|folder| trusted(folder, cx));
-        let generators = Generators {
-            inputs: Inputs {
-                lua: match may_run_lua {
-                    true => LuaPermission::Allowed,
-                    false => LuaPermission::Denied,
-                },
-                services: generator_services(),
-                ..Inputs::default()
+        let inputs = Inputs {
+            lua: match may_run_lua {
+                true => LuaPermission::Allowed,
+                false => LuaPermission::Denied,
             },
+            services: generator_services(),
+            ..Inputs::default()
         };
-        let compiled = compile_file(&CompileJob {
-            file: &self.input,
-            project: project.as_deref(),
-            output: &self.output,
-            target,
-            forced_only: false,
-            no_sdh: false,
-            app_version: &crate::app_version(),
-            export: ExportOptions::default(),
-            generators: &generators,
+        let fonts = Arc::new(LibassFontService::new());
+        let generators = LineGenerators::for_command(inputs, fonts, cx);
+        let compiled = generators.run(&self.input, |generators| {
+            compile_file(&CompileJob {
+                file: &self.input,
+                project: project.as_deref(),
+                output: &self.output,
+                target,
+                forced_only: false,
+                no_sdh: false,
+                app_version: &crate::app_version(),
+                export: ExportOptions::default(),
+                generators,
+            })
         });
         let compiled = compiled.map_err(|why| match why {
             CompileFailure::Refused { problems, .. } if !problems.is_empty() => {
@@ -292,6 +297,7 @@ fn generator_services() -> Services {
         glyphs: Some(Arc::new(fonts.glyph_outline_port())),
         audio: None,
         lua_nodes: Some(Arc::new(crate::lua_node_helper())),
+        templater: Some(crate::template_helper()),
     }
 }
 

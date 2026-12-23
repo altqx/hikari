@@ -3,14 +3,18 @@ use crate::{
 };
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
-    CompileError, CompileRun, EffectBlock, GeneratedAssLine, GeneratorContext, GeneratorFailure,
-    GeneratorProvider, GraphBlock, HssBlock, HssId, KaraokeBlock, LineMaker, LiveBlocks,
-    LiveSource, MadeFrom, MotionBlock, SourceLines, TemplateBlock,
+    ChangeBlock, CompileError, CompileRun, EffectBlock, GeneratedAssLine, GeneratorContext,
+    GeneratorFailure, GeneratorProvider, GraphBlock, HssBlock, HssId, KaraokeBlock, LineMaker,
+    LiveBlocks, LiveSource, MadeFrom, MotionBlock, SourceLines, TemplateBlock,
 };
-use hikari_hss_session::{BlockFailure, GeneratedView, SourceState};
+use hikari_hss_session::{BlockFailure, BlockLines, GeneratedView, MadeLines, SourceState};
 use hikari_subtitle::StyleRecord;
 use std::collections::BTreeMap;
+use std::iter::once_with;
+use std::ops::ControlFlow;
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 type Made = Result<Option<Vec<GeneratedAssLine>>, CompileError>;
@@ -24,11 +28,20 @@ pub struct LiveLines {
     made: BTreeMap<HssId, MadeSource>,
 }
 
+struct Finished {
+    id: HssId,
+    made: Result<SourceLines, CompileError>,
+    failures: Vec<BlockFailure>,
+    from: MadeSource,
+}
+
 #[derive(Debug, Clone)]
 struct MadeSource {
     source: HssBlock,
     effect: Option<EffectBlock>,
     motion: Option<MotionBlock>,
+    changes: Vec<ChangeBlock>,
+    calls: Arc<Vec<BlockLines>>,
     file: Arc<LiveBlocks>,
 }
 
@@ -70,17 +83,26 @@ impl LiveLines {
         let run = CompileRun::default();
         let maker = blocks.maker(&run, &options);
 
-        job.generators.outside_inputs(&blocks.file());
-
         let known = Known::new(&self.made, &blocks);
         let mut next = LiveLines::default();
         let mut to_make: Vec<LiveSource<'_>> = Vec::new();
+        let mut has_other_changes = false;
         for source in maker.sources() {
             let id = source.id;
             if let Some(made) = known.unchanged(&maker, &source) {
-                next.take(id, &self.view, self.view.sources[id].clone());
-                next.made.insert(id.clone(), made);
-                continue;
+                let state = self.view.sources[id].clone();
+                next.take(id, &self.view, state.clone());
+                if made.changes.iter().eq(source.changes.iter().copied()) {
+                    next.made.insert(id.clone(), made);
+                    continue;
+                }
+                if have_places(&made.calls) {
+                    let again = maker.make(&source, &Replay(&made.calls));
+                    next.put(id, again.map_err(refused)?, state, Arc::clone(&made.calls));
+                    next.made.insert(id.clone(), made.with_changes(&source));
+                    has_other_changes = true;
+                    continue;
+                }
             }
             let before = self.view.lines.get(id).map(Vec::len).filter(|n| *n > 0);
             let track = source.bare.2.map(|motion| motion.track.len());
@@ -90,7 +112,7 @@ impl LiveLines {
         }
         next.view.styles = Arc::clone(&self.view.styles);
         if to_make.is_empty() {
-            if next.view.sources.len() == self.view.sources.len() {
+            if !has_other_changes && next.view.sources.len() == self.view.sources.len() {
                 next.view = self.view.clone();
             }
             return Ok(Some(next));
@@ -101,29 +123,71 @@ impl LiveLines {
         };
         to_make.sort_by_key(place);
 
+        job.generators.outside_inputs(&blocks.file());
         tell(&next);
         let mut told = Instant::now();
-        for source in to_make {
-            let id = source.id;
+        let make = |source: LiveSource<'_>| {
             let each = EachAlone::new(job.generators);
             let made = maker.make(&source, &each);
-            let failures = each.failures();
-            if failures
-                .iter()
-                .any(|failure| failure.failure == GeneratorFailure::Stopped)
-            {
-                return Ok(None);
+            let (calls, failures) = each.finish();
+            Finished {
+                id: source.id.clone(),
+                from: MadeSource::new(&source, Arc::new(calls), &blocks),
+                made,
+                failures,
             }
-            next.put(id, made.map_err(refused)?, failures);
-            next.made
-                .insert(id.clone(), MadeSource::new(&source, &blocks));
+        };
+        let mut keep = |finished: Finished| -> Result<ControlFlow<()>, CompileFailure> {
+            let Finished { id, failures, .. } = finished;
+            let is_stopped = |failed: &BlockFailure| failed.failure == GeneratorFailure::Stopped;
+            if failures.iter().any(is_stopped) {
+                return Ok(ControlFlow::Break(()));
+            }
+            let state = if failures.is_empty() {
+                SourceState::Ready
+            } else {
+                SourceState::Failed(failures)
+            };
+            let calls = Arc::clone(&finished.from.calls);
+            next.put(&id, finished.made.map_err(refused)?, state, calls);
+            next.made.insert(id, finished.from);
             next.view.styles = Arc::new(newer_styles(run.added_styles(), &self.view.styles));
             if told.elapsed() >= BETWEEN_NEWS {
                 tell(&next);
                 told = Instant::now();
             }
-        }
-        Ok(Some(next))
+            Ok(ControlFlow::Continue(()))
+        };
+        let (whole_runs, own_runs): (Vec<_>, Vec<_>) = to_make
+            .into_iter()
+            .partition(|source| maker.is_in_a_whole_run(source));
+        let all = thread::scope(|scope| {
+            let (done, finished) = channel();
+            if !whole_runs.is_empty() {
+                scope.spawn(|| {
+                    let done = done;
+                    let mut made = whole_runs.into_iter().map(make);
+                    made.try_for_each(|made| done.send(made).ok())
+                });
+            } else {
+                drop(done);
+            }
+            for source in own_runs {
+                let ready = finished.try_iter();
+                for made in ready.chain(once_with(|| make(source))) {
+                    if keep(made)?.is_break() {
+                        return Ok(ControlFlow::Break(()));
+                    }
+                }
+            }
+            for made in finished {
+                if keep(made)?.is_break() {
+                    return Ok(ControlFlow::Break(()));
+                }
+            }
+            Ok(ControlFlow::Continue(()))
+        })?;
+        Ok(all.is_continue().then_some(next))
     }
 
     fn take(&mut self, id: &HssId, from: &GeneratedView, state: SourceState) {
@@ -133,25 +197,45 @@ impl LiveLines {
         if let Some(own) = from.before_own.get(id) {
             Arc::make_mut(&mut self.view.before_own).insert(id.clone(), *own);
         }
+        if let Some(made) = from.made.get(id) {
+            Arc::make_mut(&mut self.view.made).insert(id.clone(), Arc::clone(made));
+        }
         Arc::make_mut(&mut self.view.sources).insert(id.clone(), state);
     }
 
-    fn put(&mut self, id: &HssId, made: SourceLines, failures: Vec<BlockFailure>) {
-        if failures.is_empty() || !made.lines.is_empty() {
+    fn put(
+        &mut self,
+        id: &HssId,
+        made: SourceLines,
+        state: SourceState,
+        calls: Arc<Vec<BlockLines>>,
+    ) {
+        let has_failed = matches!(state, SourceState::Failed(_));
+        if !has_failed || !made.lines.is_empty() {
             Arc::make_mut(&mut self.view.lines).insert(id.clone(), made.lines);
+            let made_lines = MadeLines {
+                calls,
+                origins: made.origins,
+                removed: made.removed,
+            };
+            Arc::make_mut(&mut self.view.made).insert(id.clone(), Arc::new(made_lines));
             let before_own = Arc::make_mut(&mut self.view.before_own);
             match made.before_own {
                 Some(own) => before_own.insert(id.clone(), own),
                 None => before_own.remove(id),
             };
         }
-        let state = if failures.is_empty() {
-            SourceState::Ready
-        } else {
-            SourceState::Failed(failures)
-        };
         Arc::make_mut(&mut self.view.sources).insert(id.clone(), state);
     }
+}
+
+/// Without places the Lines are from a compiled ASS, where the changes they had then are in them.
+fn have_places(calls: &[BlockLines]) -> bool {
+    let mut lines = calls
+        .iter()
+        .filter_map(|call| call.lines.as_ref())
+        .flatten();
+    lines.all(|line| line.place.is_some())
 }
 
 fn newer_styles(mut styles: Vec<StyleRecord>, before: &[StyleRecord]) -> Vec<StyleRecord> {
@@ -164,13 +248,22 @@ fn newer_styles(mut styles: Vec<StyleRecord>, before: &[StyleRecord]) -> Vec<Sty
 }
 
 impl MadeSource {
-    fn new(source: &LiveSource<'_>, file: &Arc<LiveBlocks>) -> Self {
+    fn new(source: &LiveSource<'_>, calls: Arc<Vec<BlockLines>>, file: &Arc<LiveBlocks>) -> Self {
         let (block, effect, motion) = source.bare;
         Self {
             source: block.clone(),
             effect: effect.cloned(),
             motion: motion.cloned(),
+            changes: source.changes.iter().copied().cloned().collect(),
+            calls,
             file: Arc::clone(file),
+        }
+    }
+
+    fn with_changes(self, source: &LiveSource<'_>) -> Self {
+        Self {
+            changes: source.changes.iter().copied().cloned().collect(),
+            ..self
         }
     }
 
@@ -239,6 +332,7 @@ impl<'a> Known<'a> {
 
 struct EachAlone<'a> {
     inner: &'a dyn GeneratorProvider,
+    calls: Mutex<Vec<BlockLines>>,
     failures: Mutex<Vec<BlockFailure>>,
 }
 
@@ -246,16 +340,30 @@ impl<'a> EachAlone<'a> {
     fn new(inner: &'a dyn GeneratorProvider) -> Self {
         Self {
             inner,
+            calls: Mutex::default(),
             failures: Mutex::default(),
         }
     }
 
-    fn failures(self) -> Vec<BlockFailure> {
+    fn finish(self) -> (Vec<BlockLines>, Vec<BlockFailure>) {
+        let calls = self.calls.into_inner();
         let failures = self.failures.into_inner();
-        failures.unwrap_or_else(PoisonError::into_inner)
+        (
+            calls.unwrap_or_else(PoisonError::into_inner),
+            failures.unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
+    fn keep(&self, block: &HssId, lines: Option<Vec<GeneratedAssLine>>) {
+        let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+        calls.push(BlockLines {
+            block: block.clone(),
+            lines,
+        });
     }
 
     fn note(&self, block: &HssId, made: Made) -> Made {
+        self.keep(block, made.as_ref().ok().cloned().flatten());
         let failure = match made {
             Ok(None) => BlockFailure {
                 block: block.clone(),
@@ -303,5 +411,39 @@ impl GeneratorProvider for EachAlone<'_> {
         ctx: &GeneratorContext<'_>,
     ) -> Made {
         self.note(&motion.id, self.inner.run_motion(motion, source, ctx))
+    }
+}
+
+/// Gives again what each block gave before.
+struct Replay<'a>(&'a [BlockLines]);
+
+impl Replay<'_> {
+    fn of(&self, block: Option<&HssId>) -> Made {
+        let mut calls = self.0.iter();
+        let call = calls.find(|call| Some(&call.block) == block);
+        Ok(call.and_then(|call| call.lines.clone()))
+    }
+}
+
+impl GeneratorProvider for Replay<'_> {
+    fn run_templates(
+        &self,
+        templates: &[&TemplateBlock],
+        _: &KaraokeBlock,
+        _: &GeneratorContext<'_>,
+    ) -> Made {
+        self.of(templates.first().map(|template| &template.id))
+    }
+
+    fn run_graph(&self, graph: &GraphBlock, _: &HssBlock, _: &GeneratorContext<'_>) -> Made {
+        self.of(Some(&graph.id))
+    }
+
+    fn run_effect(&self, effect: &EffectBlock, _: &HssBlock, _: &GeneratorContext<'_>) -> Made {
+        self.of(Some(&effect.id))
+    }
+
+    fn run_motion(&self, motion: &MotionBlock, _: &HssBlock, _: &GeneratorContext<'_>) -> Made {
+        self.of(Some(&motion.id))
     }
 }

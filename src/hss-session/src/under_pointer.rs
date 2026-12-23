@@ -139,6 +139,7 @@ mod tests {
                 effect: String::new(),
                 text: format!("<{source} {nth}>"),
                 extradata: Vec::new(),
+                place: None,
             };
             let id = HssId::parse(source).unwrap();
             (id, (0..count).map(line).collect::<Vec<_>>())

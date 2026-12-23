@@ -30,9 +30,10 @@ use hikari_settings_ui::{SubtitleRenderers, subtitle_renderers};
 use hikari_shell::{
     CommandError, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
     GeneratedLinesChanged, GeneratedLinesStore, LogNoticeRequest, LogSeverity, MediaSessionChanged,
-    SettingsChanged, SettingsHandle, WindowDocumentChanged, WorkspaceHandle, active_shell_window,
-    document_on_video, generated_lines, log_line, picture_shows_generated_lines, post_notice,
-    shell_window_of, unseen_generated_sources, window_value,
+    SettingsChanged, SettingsHandle, SlowLinesStore, TriedLinesChanged, WindowDocumentChanged,
+    WorkspaceHandle, active_shell_window, document_on_video, generated_lines, log_line,
+    picture_shows_generated_lines, post_notice, shell_window_of, tried_lines,
+    unseen_generated_sources, window_value,
 };
 use hikari_subtitle::{
     AttachedFontsKey, DocumentParts, LineFields, attached_fonts, attached_fonts_key,
@@ -206,7 +207,8 @@ pub(crate) fn shown_script(id: DocumentId, session: &DocumentSession, cx: &App) 
     if HssBinding::of(&document).is_none() {
         return renderer_script(document.parts(), cx);
     }
-    let view = generated_lines(id, cx).filter(|_| picture_shows_generated_lines(id, cx));
+    let view = tried_lines(id, cx).or_else(|| generated_lines(id, cx));
+    let view = view.filter(|_| picture_shows_generated_lines(id, cx));
     let unseen = unseen_generated_sources(id, cx);
     let options = renderer_options(cx);
     let Some(scripts) = cx.try_global::<HssScripts>() else {
@@ -292,6 +294,16 @@ fn sync_edits(cx: &mut App) {
     }
 }
 
+fn sync_where_shown(document: DocumentId, cx: &mut App) {
+    for_every_window(cx, |cx| {
+        let shown = cx.try_global::<WorkspaceHandle>();
+        let shown = shown.and_then(|ws| ws.0.read(cx).active_in(media_window(cx)));
+        if shown == Some(document) {
+            sync_edits(cx);
+        }
+    });
+}
+
 fn follow_edits(
     session: Option<Entity<DocumentSessionEntity>>,
     cx: &mut App,
@@ -349,16 +361,13 @@ pub fn install_video_wiring(
     let generated = GeneratedLinesStore::global(cx);
     subscriptions.push(
         cx.subscribe(&generated, |_, event: &GeneratedLinesChanged, cx| {
-            let document = event.document;
-            for_every_window(cx, |cx| {
-                let shown = cx.try_global::<WorkspaceHandle>();
-                let shown = shown.and_then(|ws| ws.0.read(cx).active_in(media_window(cx)));
-                if shown == Some(document) {
-                    sync_edits(cx);
-                }
-            });
+            sync_where_shown(event.document, cx);
         }),
     );
+    let tried = SlowLinesStore::global(cx);
+    subscriptions.push(cx.subscribe(&tried, |_, event: &TriedLinesChanged, cx| {
+        sync_where_shown(event.document, cx);
+    }));
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         subscriptions.push(
             cx.subscribe(&workspace, |_, event: &WindowDocumentChanged, cx| {
