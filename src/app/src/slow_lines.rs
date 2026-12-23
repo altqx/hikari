@@ -493,3 +493,107 @@ fn ignore(document: DocumentId, line: LineId, cx: &mut App) {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::background_save::tests::Desk;
+    use gpui::TestAppContext;
+    use hikari_hss::GeneratedAssLine;
+    use hikari_hss_session::QuickerChange;
+    use hikari_shell::tried_lines;
+    use std::fs;
+
+    const FILE: &str = "HikariSub Source 1
+
+[style Sign]
+font: 50 Arial
+
+@aaaaaaaa 0:01.000 0:02.000
+style: Sign
+> Sign
+
+[effect eeeeeeee] layers
+source: aaaaaaaa
+glow: 4 3 - &H80
+glow: 12 6 - &HA0
+";
+
+    #[gpui::test]
+    fn trying_a_quicker_way_changes_nothing_and_using_it_is_one_undo_step(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let desk = Desk::new("slow-lines", cx);
+            install(cx);
+            let file = desk.folder.join("ep.hss");
+            fs::write(&file, FILE).unwrap();
+            let run = |command: &str, args: Value, cx: &mut App| {
+                CommandRegistry::dispatch_global(command, &args, None, cx).unwrap();
+            };
+            run("document.open_sync", json!({ "file": file }), cx);
+            let id = desk.workspace.read(cx).active_document().unwrap();
+            let session = desk.workspace.read(cx).session_entity(id).unwrap();
+            let shown = session.read(cx).document().clone();
+            let line = shown.lines().next().unwrap().id;
+            let source = HssId::parse("aaaaaaaa").unwrap();
+            let glows = |cx: &App| {
+                let binding = HssBinding::of(session.read(cx).document()).unwrap();
+                match generator_of(binding.hss(), &source) {
+                    Some(HssBlock::Effect(effect)) => effect.items.len(),
+                    _ => 0,
+                }
+            };
+
+            let copies = quicker_copies(&shown, &source);
+            let (change, block, _) = copies.into_iter().next().unwrap();
+            assert_eq!(change, QuickerChange::Glows { from: 2, to: 1 });
+            let view = GeneratedView {
+                lines: Arc::new([(source.clone(), Vec::<GeneratedAssLine>::new())].into()),
+                ..GeneratedView::default()
+            };
+            let way = QuickerWay {
+                change,
+                block,
+                frame_ms: 20.0,
+                lines: 1,
+                other_sources: 0,
+                view: view.clone(),
+            };
+            let slow = SlowSource {
+                lines: 3,
+                frame_ms: 60.0,
+                budget_ms: 40.0,
+                ways: vec![way],
+                is_trying: false,
+            };
+            show(id, vec![(source.clone(), slow.clone())], cx);
+
+            let try_it = json!({ "line": line.0, "way": 0 });
+            run(TRY_QUICKER_LINES, try_it.clone(), cx);
+            assert_eq!(tried_lines(id, cx), Some(view));
+            assert_eq!(
+                (glows(cx), session.read(cx).session().can_undo()),
+                (2, false)
+            );
+            run(END_TRY, Value::Null, cx);
+            assert_eq!((tried_lines(id, cx), glows(cx)), (None, 2));
+
+            run(TRY_QUICKER_LINES, try_it, cx);
+            run(USE_TRIED, Value::Null, cx);
+            assert_eq!((tried_lines(id, cx), glows(cx)), (None, 1));
+            session.update(cx, |session, cx| session.undo(cx));
+            assert_eq!(
+                (glows(cx), session.read(cx).session().can_undo()),
+                (2, false)
+            );
+
+            run(IGNORE_SLOW_LINES, json!({ "line": line.0 }), cx);
+            assert_eq!(slow_line(id, line, cx), None);
+            show(id, vec![(source.clone(), slow)], cx);
+            assert_eq!(
+                slow_line(id, line, cx),
+                None,
+                "stays quiet after a new search"
+            );
+        });
+    }
+}
