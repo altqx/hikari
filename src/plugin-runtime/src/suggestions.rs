@@ -39,7 +39,7 @@ fn range(item: &Value, length: usize, otherwise: (usize, usize)) -> Option<(usiz
     (from <= to && to <= length).then_some((from, to))
 }
 
-/// The usable items of a completion answer for a text of `length` with the caret at `caret`.
+/// The usable items of a completion answer, `{"items": […]}` or the bare list.
 pub fn read_completions(
     answer: &Value,
     length: usize,
@@ -67,7 +67,8 @@ pub fn read_completions(
             is_snippet,
         })
     };
-    let items = answer.as_array().into_iter().flatten();
+    let listed = answer.get("items").unwrap_or(answer);
+    let items = listed.as_array().into_iter().flatten();
     items.filter_map(read).take(MAX_COMPLETIONS).collect()
 }
 
@@ -109,6 +110,8 @@ mod tests {
             .collect();
         assert_eq!(places, [("\\fad", 1, 3, true), ("here", 4, 4, false)]);
         assert_eq!(read[1].insert, "here");
+        let documented = json!({ "items": answer });
+        assert_eq!(read_completions(&documented, 5, 4, "Tags"), read);
 
         let many = Value::from(vec![json!({ "label": "x" }); MAX_COMPLETIONS + 1]);
         assert_eq!(read_completions(&many, 5, 4, "").len(), MAX_COMPLETIONS);
