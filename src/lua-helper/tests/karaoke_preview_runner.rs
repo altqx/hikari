@@ -120,7 +120,8 @@ fn a_stopped_apply_ends_without_a_result() {
     let script = b"[Events]\n\
         Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
         Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}Ha\n\
-        Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,code once,while true do end\n";
+        Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,code once,while true do end\n\
+        Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,{\\blur2}\n";
     let document = SubtitleDocument::new(load_ass(script).document);
     let mut session = DocumentSession::new(document, false);
     let snapshot = snapshot_for_macro(&mut session).expect("snapshot");
