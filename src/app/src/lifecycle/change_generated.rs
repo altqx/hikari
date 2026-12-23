@@ -138,7 +138,9 @@ fn undo_changes_of_active(open: &Open, cx: &mut App) {
 
 /// Waits for the Lines a change was asked for, while they are made with their places.
 #[derive(Default)]
-struct Waiting(Option<Subscription>);
+struct Waiting {
+    _for_lines: Option<Subscription>,
+}
 
 impl Global for Waiting {}
 
@@ -156,14 +158,16 @@ fn will_act_when_made(open: &Open, place: Place, act: Act, cx: &mut App) -> bool
         if ready.document != place.document {
             return;
         }
-        cx.set_global(Waiting(None));
+        cx.set_global(Waiting::default());
         let open = Open::of(place.document, cx);
         let open = open.filter(|open| place.revision == revision_of(open, cx));
         if let Some(open) = open {
             act_on(&open, place, act, cx);
         }
     });
-    cx.set_global(Waiting(Some(waiting)));
+    cx.set_global(Waiting {
+        _for_lines: Some(waiting),
+    });
     true
 }
 
