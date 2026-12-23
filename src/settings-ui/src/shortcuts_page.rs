@@ -18,8 +18,8 @@ use hikari_shell::controls::{
 };
 use hikari_shell::keymap_data::{
     FIRST_SCRIPT_HOTKEY_ID, HiddenBlockState, Hotkey, HotkeyAnswer, HotkeyFilterMode, HotkeyKey,
-    HotkeyMap, HotkeySourceFilter, PLUGIN_COMMAND_PREFIX, default_hotkeys, hotkey_names,
-    is_plugin_command,
+    HotkeyMap, HotkeySourceFilter, MacroProblem, PLUGIN_COMMAND_PREFIX, default_hotkeys,
+    hotkey_names, is_plugin_command,
 };
 use hikari_shell::{
     HotkeyCaptureConflict, HotkeyCaptureMode, HotkeyCapturePopup, HotkeyCaptureRequest,
@@ -206,7 +206,11 @@ impl LiveShortcuts {
                 script,
                 title: saved_titles.get(&saved.id).cloned().unwrap_or_default(),
                 problem: i18n
-                    .get("automation-no-loaded-script-has-this")
+                    .get(
+                        registry
+                            .macro_problem(&saved.id)
+                            .map_or("automation-no-loaded-script-has-this", MacroProblem::ftl_id),
+                    )
                     .into_owned(),
                 id: saved.id,
             };

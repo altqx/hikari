@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use hikari_automation::{AutomationRegistry, MacroIdentity};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_lua_protocol::{
-    DialogRequest, DialogResult, DialogValue, DialogValueType, dialog_value_type,
+    DialogControl, DialogRequest, DialogResult, DialogValue, DialogValueType, dialog_value_type,
     initial_dialog_result,
 };
 use hikari_settings::{Settings, SettingsStorage, ids};
@@ -59,27 +59,46 @@ pub fn same_dialog_shape(a: &DialogRequest, b: &DialogRequest) -> bool {
         })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ValueBearingControlSummary {
-    pub kind: String,
+/// A control whose value an answer carries, as the `macro.ran` event describes it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DialogControlInfo {
     pub name: String,
+    pub kind: String,
     pub label: String,
+    pub hint: String,
     pub items: Vec<String>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: Option<f64>,
 }
 
-/// Lists only value-bearing named controls from `request` (omitting labels) for plugin `macro.ran` events.
-pub fn value_bearing_controls(request: &DialogRequest) -> Vec<ValueBearingControlSummary> {
-    request
-        .controls
-        .iter()
-        .filter(|c| dialog_value_type(&c.kind) != DialogValueType::None && !c.name.is_empty())
-        .map(|c| ValueBearingControlSummary {
-            kind: c.kind.clone(),
+pub fn controls_with_values(request: &DialogRequest) -> Vec<DialogControlInfo> {
+    let with_value = |c: &&DialogControl| dialog_value_type(&c.kind) != DialogValueType::None;
+    let described = |c: &DialogControl| {
+        let mut info = DialogControlInfo {
             name: c.name.clone(),
-            label: c.label.clone(),
-            items: c.items.clone(),
-        })
-        .collect()
+            kind: c.kind.clone(),
+            hint: c.hint.clone(),
+            ..DialogControlInfo::default()
+        };
+        match c.kind.as_str() {
+            "checkbox" => info.label.clone_from(&c.label),
+            "dropdown" => info.items.clone_from(&c.items),
+            "intedit" => {
+                info.min = (c.int_min != i32::MIN).then_some(f64::from(c.int_min));
+                info.max = (c.int_max != i32::MAX).then_some(f64::from(c.int_max));
+            }
+            "floatedit" => {
+                info.min = (c.number_min > f64::MIN).then_some(c.number_min);
+                info.max = (c.number_max < f64::MAX).then_some(c.number_max);
+                info.step = Some(c.step);
+            }
+            _ => {}
+        }
+        info
+    };
+    let controls = request.controls.iter().filter(with_value);
+    controls.map(described).collect()
 }
 
 pub fn shown_button_label(request: &DialogRequest, pressed: i32) -> String {
@@ -107,7 +126,7 @@ pub struct RecordedDialogAnswer {
     pub result: DialogResult,
     pub button_label: String,
     pub values: NamedDialogValues,
-    pub controls: Vec<ValueBearingControlSummary>,
+    pub controls: Vec<DialogControlInfo>,
 }
 
 impl RecordedDialogAnswer {
@@ -115,7 +134,7 @@ impl RecordedDialogAnswer {
         let key = dialog_memory_key(script, &request);
         let button_label = shown_button_label(&request, result.pressed);
         let values = named_dialog_values(&request, &result);
-        let controls = value_bearing_controls(&request);
+        let controls = controls_with_values(&request);
         Self {
             key,
             request,
@@ -127,13 +146,63 @@ impl RecordedDialogAnswer {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct PluginDialogAnswerSpec {
-    pub key: Option<String>,
-    pub button: String,
+/// The answer to one dialog, prepared by an API caller.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GivenAnswer {
+    /// The dialog it answers; without one, `controls` tell.
+    pub key: String,
     pub values: NamedDialogValues,
-    pub controls: Vec<String>,
+    pub button: String,
+    pub controls: Vec<DialogControlInfo>,
+}
+
+impl GivenAnswer {
+    fn is_for(&self, key: &str, request: &DialogRequest) -> bool {
+        if !self.key.is_empty() {
+            return self.key == key;
+        }
+        let controls = controls_with_values(request);
+        let same =
+            |(a, b): (&DialogControlInfo, &DialogControlInfo)| a.kind == b.kind && a.name == b.name;
+        self.controls.len() == controls.len() && self.controls.iter().zip(&controls).all(same)
+    }
+}
+
+/// The answers for the dialogs of one run, in order.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GivenAnswers {
+    pub dialogs: Vec<GivenAnswer>,
+    /// Shows the dialogs filled in, for the user to answer.
     pub show: bool,
+}
+
+impl GivenAnswers {
+    /// What happens to the run's dialog number `step`. A question is always the user's to answer.
+    pub fn answer(&self, step: usize, key: &str, request: &DialogRequest) -> DialogReplayDecision {
+        let given = self.dialogs.get(step);
+        let mut prefill = initial_dialog_result(request);
+        if let Some(given) = given {
+            prefill = filled_by_name(request, prefill, &given.values);
+        }
+        let Some(given) = given.filter(|given| given.is_for(key, request)) else {
+            return DialogReplayDecision::ShowDialog {
+                prefill,
+                notice: tr("automation-this-dialog-has-changed-since-b36a51dc"),
+                changed: true,
+            };
+        };
+        match button_index(request, &given.button) {
+            Some(pressed) if !self.show && !is_question(request) => {
+                prefill.pressed = pressed;
+                DialogReplayDecision::AutoReply(prefill)
+            }
+            _ => DialogReplayDecision::ShowDialog {
+                prefill,
+                notice: String::new(),
+                changed: false,
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -156,13 +225,7 @@ pub enum DialogReplayDecision {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PluginRunRefusal {
-    AiCallerNotAllowed,
-    MacroAlreadyRunning,
-}
-
-/// Manages "Repeat last run", plugin dialog replay, and safe prefill of last answers.
+/// Manages "Repeat last run" and safe prefill of last answers.
 #[derive(Debug, Default)]
 pub struct AutomationRepeatController {
     last_run: Option<LastMacroRun>,
@@ -232,19 +295,6 @@ impl AutomationRepeatController {
         registry.resolve(&run.alias, None).identity
     }
 
-    pub fn check_plugin_run_macro(
-        caller_is_ai: bool,
-        macro_running: bool,
-    ) -> Result<(), PluginRunRefusal> {
-        if caller_is_ai {
-            return Err(PluginRunRefusal::AiCallerNotAllowed);
-        }
-        if macro_running {
-            return Err(PluginRunRefusal::MacroAlreadyRunning);
-        }
-        Ok(())
-    }
-
     /// Evaluates dialog step `step` during Repeat Last Run. `own` is the dialog's remembered answer,
     /// which a changed dialog is filled from before the recorded one.
     pub fn replay_step(
@@ -289,40 +339,6 @@ impl AutomationRepeatController {
         }
     }
 
-    /// Evaluates a plugin-supplied dialog answer against `request`.
-    /// When `spec.key` is provided it takes precedence over control-name matching.
-    pub fn replay_plugin_answer(
-        script: &str,
-        spec: &PluginDialogAnswerSpec,
-        request: &DialogRequest,
-    ) -> DialogReplayDecision {
-        let actual_key = dialog_memory_key(script, request);
-        let prefill = filled_by_name(request, initial_dialog_result(request), &spec.values);
-        let pressed = resolve_button_index(request, &spec.button);
-
-        let key_matches = if let Some(expected_key) = &spec.key {
-            expected_key == &actual_key
-        } else {
-            let actual_controls: Vec<String> = value_bearing_controls(request)
-                .into_iter()
-                .map(|c| c.name)
-                .collect();
-            !spec.controls.is_empty() && spec.controls == actual_controls
-        };
-
-        if spec.show || !key_matches || pressed.is_none() {
-            return DialogReplayDecision::ShowDialog {
-                prefill,
-                notice: tr("automation-this-dialog-has-changed-since-b36a51dc"),
-                changed: true,
-            };
-        }
-
-        let mut replay = prefill;
-        replay.pressed = pressed.unwrap();
-        DialogReplayDecision::AutoReply(replay)
-    }
-
     /// Applies `automation.fillLastAnswers` prefill without clobbering script-computed dynamic defaults.
     pub fn fill_last_answers_prefill(
         request: &DialogRequest,
@@ -348,19 +364,17 @@ impl AutomationRepeatController {
     }
 }
 
-fn resolve_button_index(request: &DialogRequest, label: &str) -> Option<i32> {
-    if request.buttons.is_empty() {
-        let ok = tr("automation-ok");
-        if label.is_empty() || label == ok {
-            return Some(0);
-        }
-        return None;
-    }
-    request
-        .buttons
-        .iter()
-        .position(|b| b == label || parse_mnemonic_label(b).plain == label)
-        .map(|i| i as i32)
+fn button_index(request: &DialogRequest, label: &str) -> Option<i32> {
+    let plain = |text: &str| text.replace('&', "");
+    let label = plain(label);
+    let default = ["OK".to_owned(), "Cancel".to_owned()];
+    let buttons = if request.buttons.is_empty() {
+        &default[..]
+    } else {
+        &request.buttons[..]
+    };
+    let at = buttons.iter().position(|button| plain(button) == label)?;
+    (!label.is_empty()).then(|| i32::try_from(at).ok())?
 }
 
 pub fn dialog_values_as_map(
@@ -373,19 +387,9 @@ pub fn dialog_values_as_map(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hikari_lua_protocol::DialogControl;
 
     #[test]
-    fn repeat_replays_unchanged_dialog_and_refuses_ai_or_busy_runs() {
-        assert_eq!(
-            AutomationRepeatController::check_plugin_run_macro(true, false),
-            Err(PluginRunRefusal::AiCallerNotAllowed)
-        );
-        assert_eq!(
-            AutomationRepeatController::check_plugin_run_macro(false, true),
-            Err(PluginRunRefusal::MacroAlreadyRunning)
-        );
-
+    fn only_an_unchanged_dialog_gets_its_recorded_or_given_answer() {
         let req = DialogRequest {
             controls: vec![DialogControl {
                 kind: "edit".into(),
@@ -415,8 +419,40 @@ mod tests {
         );
         assert_eq!(
             repeat.replay_step(0, false, None, &req),
-            DialogReplayDecision::AutoReply(answer)
+            DialogReplayDecision::AutoReply(answer.clone())
         );
+
+        let key = dialog_memory_key("/work/a.lua", &req);
+        let given = |key: &str, button: &str| GivenAnswer {
+            key: key.to_owned(),
+            values: named_dialog_values(&req, &answer),
+            button: button.to_owned(),
+            ..GivenAnswer::default()
+        };
+        let decide = |given: GivenAnswer, show: bool, request: &DialogRequest| {
+            let dialogs = vec![given];
+            GivenAnswers { dialogs, show }.answer(0, &key, request)
+        };
+        assert_eq!(
+            decide(given(&key, "Apply"), false, &req),
+            DialogReplayDecision::AutoReply(answer.clone())
+        );
+        let question = DialogRequest {
+            buttons: req.buttons.clone(),
+            ..DialogRequest::default()
+        };
+        let shown = [
+            (given(&key, "Apply"), true, &req, false),
+            (given(&key, "Gone"), false, &req, false),
+            (given("another", "Apply"), false, &req, true),
+            (given(&key, "Apply"), false, &question, false),
+        ];
+        for (given, show, request, expected) in shown {
+            let decision = decide(given, show, request);
+            assert!(
+                matches!(decision, DialogReplayDecision::ShowDialog { changed, .. } if changed == expected)
+            );
+        }
 
         let mut changed = req;
         changed.controls.push(DialogControl {

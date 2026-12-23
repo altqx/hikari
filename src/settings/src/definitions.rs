@@ -395,6 +395,7 @@ pub static SETTING_DEFINITIONS: &[SettingDefinition] = &[
     setting("nodeEffects.exportFormat", "", SettingType::String, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Text("karaOK"), Anyone),
     setting("grammar.language", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(0), Anyone),
     setting("trust.folders", "", SettingType::StringList, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::List(&[]), UserOnly(Trust)),
+    setting("trust.scripts", "", SettingType::StringList, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::List(&[]), UserOnly(Trust)),
     setting("ai.mcp.server", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false), UserOnly(AiRights)),
     setting("ai.mcp.http", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false), UserOnly(AiRights)),
     setting("ai.mcp.skills", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false), UserOnly(AiRights)),

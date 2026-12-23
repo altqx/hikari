@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use gpui::{
     App, Bounds, Context, Entity, EventEmitter, Global, Keystroke, KeystrokeEvent, Modifiers,
@@ -8,8 +8,8 @@ use gpui::{
 use hikari_hotkeys::{
     AUDIO_COMMIT_ID, AUDIO_NEXT_ID, Hotkey, HotkeyAnswer, HotkeyConflict, HotkeyMap,
     HotkeyNowResult, RegisteredMacroCommand, RegisteredPluginCommand, SavedScriptBinding,
-    ScriptShortcutRegistry, VIDEO_5_SECONDS_BACKWARD_ID, default_hotkey, default_hotkeys,
-    invalid_hotkey_key, map_hotkey_now, map_hotkey_now_conflict, same_chord,
+    ScriptShortcutRegistry, UnusableMacro, VIDEO_5_SECONDS_BACKWARD_ID, default_hotkey,
+    default_hotkeys, invalid_hotkey_key, map_hotkey_now, map_hotkey_now_conflict, same_chord,
 };
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{AutomationHotkey, HotkeyOverride, ids};
@@ -729,7 +729,11 @@ impl Keymap {
 
     fn rebuild_dispatch(&mut self) {
         self.dispatch.clear();
-        for (action, slots) in &self.bindings {
+        let (scripts, built_ins): (Vec<_>, Vec<_>) = self
+            .bindings
+            .iter()
+            .partition(|(action, _)| action.starts_with(SCRIPT_ACTION));
+        for (action, slots) in scripts.into_iter().chain(built_ins) {
             for (idx, slot) in slots.iter().enumerate() {
                 if let Some(accel) = slot.as_deref()
                     && let Some(ks) = parse_accel(accel)
@@ -754,6 +758,11 @@ fn normalize_hotkey_accel(shortcut: &str) -> String {
     } else {
         trimmed.to_owned()
     }
+}
+
+/// Whether two shortcuts are the same keys. qt-final's files join them with `+`, the keymap with `-`.
+fn same_keys(a: &str, b: &str) -> bool {
+    same_chord(&normalize_hotkey_accel(a), &normalize_hotkey_accel(b))
 }
 
 /// Event emitted by [`KeymapEntity`] whenever live bindings, overrides, or script shortcuts change.
@@ -802,6 +811,11 @@ impl KeymapEntity {
 
     pub fn keymap(&self) -> &Keymap {
         &self.keymap
+    }
+
+    /// The key press being handled, as stored shortcuts name it. Use it before [`capture_hotkey`].
+    pub fn pressed<'a>(&self, ks: &'a Keystroke) -> Cow<'a, Keystroke> {
+        pressed_keystroke(ks, self.keymap.last_press)
     }
 
     pub(crate) fn set_last_press(&mut self, details: PressDetails) {
@@ -926,6 +940,96 @@ impl KeymapEntity {
         self.emit_changed(cx);
     }
 
+    /// Replaces the loaded macros that can hold a shortcut, and those whose saved shortcut can't
+    /// be used.
+    pub fn set_macros(
+        &mut self,
+        macros: impl IntoIterator<Item = RegisteredMacroCommand>,
+        unusable: BTreeMap<String, UnusableMacro>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.scripts.set_macros(macros, unusable) {
+            self.scripts.resolve(&self.hotkey_map);
+            self.sync_script_bindings_into_keymap();
+            self.emit_changed(cx);
+        }
+    }
+
+    /// The saved shortcut of a macro or plugin command, whether or not its script is loaded.
+    pub fn saved_script_binding(&self, id: &str) -> Option<&AutomationHotkey> {
+        self.saved_automation.iter().find(|saved| saved.id == id)
+    }
+
+    pub fn saved_script_bindings(&self) -> &[AutomationHotkey] {
+        &self.saved_automation
+    }
+
+    /// The names of what `accel` runs besides the script command `except`, with the hotkey window
+    /// of those that work only there.
+    pub fn holders_of(&self, accel: &str, except: &str, i18n: &I18n) -> Vec<String> {
+        self.keymap
+            .conflicts_for(accel)
+            .into_iter()
+            .filter(|(_, action)| action.strip_prefix(SCRIPT_ACTION) != Some(except))
+            .map(|(window, action)| {
+                let name = self.holder_name(&action, i18n);
+                if window == HotkeyWindow::Global {
+                    return name;
+                }
+                format!("{name} ({})", i18n.get(hotkey_window_short_ftl_id(window)))
+            })
+            .collect()
+    }
+
+    /// The built-in command that takes `accel` everywhere, before any macro.
+    pub fn built_in_holder(&self, accel: &str, i18n: &I18n) -> Option<String> {
+        let holders = self.keymap.conflicts_for(accel).into_iter();
+        holders
+            .filter(|(window, _)| *window == HotkeyWindow::Global)
+            .find(|(_, action)| !action.starts_with(SCRIPT_ACTION))
+            .map(|(_, action)| self.holder_name(&action, i18n))
+    }
+
+    fn holder_name(&self, action: &str, i18n: &I18n) -> String {
+        if let Some(id) = action.strip_prefix(SCRIPT_ACTION) {
+            let saved = || {
+                self.saved_script_binding(id)
+                    .map(|saved| saved.name.as_str())
+                    .filter(|name| !name.is_empty())
+            };
+            return self
+                .scripts
+                .title_of(id)
+                .or_else(saved)
+                .unwrap_or(id)
+                .to_owned();
+        }
+        let id = hotkey_id_of(action);
+        id.and_then(|id| hotkey_label(id, i18n))
+            .map_or_else(|| action.to_owned(), Cow::into_owned)
+    }
+
+    /// Takes `accel` from the commands that have it: those that work everywhere if there are any,
+    /// else those of every hotkey window.
+    pub fn take_keys(&mut self, accel: &str, cx: &mut Context<Self>) {
+        let mut holders = self.keymap.conflicts_for(accel);
+        if holders.iter().any(|(w, _)| *w == HotkeyWindow::Global) {
+            holders.retain(|(w, _)| *w == HotkeyWindow::Global);
+        }
+        let mut built_ins = self.hotkey_map.clone();
+        for (window, action) in holders {
+            if let Some(id) = action.strip_prefix(SCRIPT_ACTION) {
+                self.scripts.clear_keys(id);
+            } else if let Some(id) = hotkey_id_of(&action)
+                && let Some(hotkey) = built_ins.get_mut(&HotkeyKey { id, window })
+            {
+                hotkey.accel.clear();
+            }
+        }
+        self.persist_scripts(cx);
+        self.apply_hotkey_map(built_ins, cx);
+    }
+
     pub fn unregister_macro(&mut self, id: &str, cx: &mut Context<Self>) {
         self.scripts.unregister_macro(id);
         self.scripts.resolve(&self.hotkey_map);
@@ -933,7 +1037,8 @@ impl KeymapEntity {
         self.emit_changed(cx);
     }
 
-    /// Assigns an explicit shortcut to a macro or plugin command and persists it if bound to settings.
+    /// Sets a user binding for a macro or plugin command. A macro whose script changed stays held
+    /// back when its keys stay the same.
     pub fn set_script_binding(
         &mut self,
         id: &str,
@@ -941,7 +1046,36 @@ impl KeymapEntity {
         shortcut: &str,
         cx: &mut Context<Self>,
     ) {
+        let saved = self.saved_script_binding(id);
+        let unchanged = saved.is_some_and(|saved| same_keys(&saved.shortcut, shortcut));
+        self.save_script_binding(id, window, shortcut, !unchanged, cx);
+    }
+
+    /// Sets a shortcut the user just recorded for a macro, which accepts its script as it is now.
+    pub fn record_macro_shortcut(&mut self, id: &str, shortcut: &str, cx: &mut Context<Self>) {
+        self.save_script_binding(id, HotkeyWindow::Global, shortcut, true, cx);
+    }
+
+    fn save_script_binding(
+        &mut self,
+        id: &str,
+        window: HotkeyWindow,
+        shortcut: &str,
+        accept_script: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.scripts.set_keys(id, window, shortcut);
+        if accept_script && let Some(command) = self.scripts.macro_command(id) {
+            let binding = AutomationHotkey {
+                id: id.to_owned(),
+                shortcut: shortcut.to_owned(),
+                window: window.toml_table_name().to_owned(),
+                name: command.title.clone(),
+                script_sha256: command.script_sha256.clone(),
+            };
+            self.saved_automation.retain(|saved| saved.id != id);
+            self.saved_automation.push(binding);
+        }
         self.scripts.resolve(&self.hotkey_map);
         self.sync_script_bindings_into_keymap();
         self.persist_scripts(cx);
@@ -1077,7 +1211,11 @@ impl KeymapEntity {
             });
         }
         for saved in &self.saved_automation {
-            if !seen.contains(&saved.id) && !saved.shortcut.trim().is_empty() {
+            let window =
+                HotkeyWindow::from_toml_table_name(&saved.window).unwrap_or(HotkeyWindow::Global);
+            let mut active = self.scripts.active_bindings().values();
+            let taken = active.any(|(w, accel)| *w == window && same_keys(accel, &saved.shortcut));
+            if !taken && !seen.contains(&saved.id) && !saved.shortcut.trim().is_empty() {
                 merged.push(saved.clone());
             }
         }
