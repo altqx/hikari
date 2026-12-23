@@ -52,8 +52,12 @@ impl PluginQuestions {
         Ok(())
     }
 
-    fn close(&mut self, plugin: &str, is_allowed: bool, now: Instant) {
+    /// `answer` is `None` when no window could show the question.
+    fn close(&mut self, plugin: &str, answer: Option<bool>, now: Instant) {
         self.open.remove(plugin);
+        let Some(is_allowed) = answer else {
+            return;
+        };
         let last = self.pauses.remove(plugin);
         if is_allowed {
             return;
@@ -125,12 +129,12 @@ async fn ask_user(
             });
         });
     });
-    let is_allowed = answered.await.unwrap_or(false);
+    let answer = answered.await.ok();
     cx.update(|cx| {
         let questions = cx.default_global::<PluginQuestions>();
-        questions.close(&caller.id, is_allowed, Instant::now());
+        questions.close(&caller.id, answer, Instant::now());
     });
-    if is_allowed {
+    if answer == Some(true) {
         return Ok(Value::Null);
     }
     fail_with(
@@ -389,12 +393,7 @@ mod tests {
                 about("to", "github.com/a/b"),
             ],
         };
-        let spec = question(
-            &Caller::default(),
-            "vcs.push",
-            &settled,
-            &I18n::bundled(),
-        );
+        let spec = question(&Caller::default(), "vcs.push", &settled, &I18n::bundled());
         let shown = spec.detail.unwrap();
         assert!(shown.find("github.com") < shown.find("aaa") && shown.ends_with('…'));
         assert!(spec.details.unwrap().contains(&"a".repeat(500)));
@@ -407,14 +406,14 @@ mod tests {
         let after = |seconds| start + Duration::from_secs(seconds);
         questions.open("a", start).unwrap();
         assert!(questions.open("a", start).is_err());
-        questions.close("a", false, start);
+        questions.close("a", Some(false), start);
         assert!(questions.open("a", after(4)).is_err());
         questions.open("b", after(4)).unwrap();
         questions.open("a", after(6)).unwrap();
-        questions.close("a", false, after(6));
+        questions.close("a", Some(false), after(6));
         assert!(questions.open("a", after(15)).is_err());
         questions.open("a", after(17)).unwrap();
-        questions.close("a", true, after(17));
+        questions.close("a", Some(true), after(17));
         questions.open("a", after(17)).unwrap();
     }
 
