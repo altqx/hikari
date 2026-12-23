@@ -25,6 +25,7 @@ mod document_commands;
 mod file_bars;
 mod file_io;
 mod launch_handover;
+mod library_check;
 mod lifecycle;
 mod mcp_switch;
 mod media_association;
@@ -233,6 +234,7 @@ fn default_karaoke_templater() -> Option<PathBuf> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum AppMode {
     Version,
+    CheckLibraries,
     ExportDocs(Option<PathBuf>),
     CrashMonitor { socket: PathBuf, dump_dir: PathBuf },
     Mcp(McpSwitch),
@@ -302,6 +304,7 @@ impl Config {
             match arg {
                 "--" => after_double_dash = true,
                 "--version" => return AppMode::Version,
+                "--check-libraries" => return AppMode::CheckLibraries,
                 "--export-docs" => {
                     let target = collected
                         .get(idx + 1)
@@ -1368,6 +1371,15 @@ fn run() -> ExitCode {
                 format_version_line(&app_version(), info.kind, cfg!(windows))
             );
             return ExitCode::SUCCESS;
+        }
+        AppMode::CheckLibraries => {
+            print_to_callers_terminal();
+            let program = env::current_exe().unwrap_or_default();
+            let program_dir = program.parent().unwrap_or(Path::new(""));
+            return match library_check::check_libraries(program_dir) {
+                true => ExitCode::SUCCESS,
+                false => ExitCode::FAILURE,
+            };
         }
         AppMode::ExportDocs(output_dir) => {
             print_to_callers_terminal();

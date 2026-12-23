@@ -415,7 +415,7 @@ fn decode_wav_pcm16(path: &Path) -> Result<Arc<DisplayAudio>, String> {
 }
 
 #[cfg(feature = "vcpkg")]
-fn decode_ffms2_audio(
+pub fn decode_ffms2_audio(
     path: &Path,
     index_file: Option<&IndexFileOf>,
 ) -> Result<Arc<DisplayAudio>, String> {
@@ -496,7 +496,7 @@ fn decode_ffms2_audio(
 }
 
 #[cfg(not(feature = "vcpkg"))]
-fn decode_ffms2_audio(
+pub fn decode_ffms2_audio(
     path: &Path,
     _index_file: Option<&IndexFileOf>,
 ) -> Result<Arc<DisplayAudio>, String> {

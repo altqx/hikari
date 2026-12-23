@@ -95,7 +95,7 @@ class LinuxPackagingTests(unittest.TestCase):
             native_mod.parent.mkdir(parents=True)
             native_mod.write_bytes(b"\x7fELFmod")
             vcpkg = root / "vcpkg"
-            for pkg in ("hikari-ffms2", "ffmpeg", "zlib", "dav1d", "luajit", "pcre2", "clipper2", "curl", "libass", "libva", "ffnvcodec"):
+            for pkg in (*STAGE_PAYLOAD.REQUIRED_VCPKG_LICENSES, "dav1d"):
                 c = vcpkg / "share" / pkg / "copyright"
                 c.parent.mkdir(parents=True)
                 c.write_text(f"{pkg} license\n", encoding="utf-8")
