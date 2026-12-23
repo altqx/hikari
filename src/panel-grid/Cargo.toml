@@ -19,6 +19,7 @@ hikari-document.workspace = true
 hikari-editor-core = { path = "../editor-core" }
 hikari-grid-core.workspace = true
 hikari-hss.workspace = true
+hikari-hss-generate = { path = "../hss-generate" }
 hikari-hss-session = { path = "../hss-session" }
 hikari-i18n.workspace = true
 hikari-seams.workspace = true

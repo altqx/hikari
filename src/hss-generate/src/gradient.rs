@@ -368,7 +368,7 @@ pub(crate) fn lines(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Generators, Measure};
+    use crate::Generators;
     use hikari_ass::load_ass;
     use hikari_document::{CommandRefusal, DocumentSession, SubtitleDocument};
     use hikari_hss::{

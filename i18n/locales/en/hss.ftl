@@ -298,3 +298,11 @@ hss-problem-bad-field = The “{ $field }” of this block is missing or can’t
 hss-problem-script = This block’s script failed: { $text }
 
 hss-problem-file-changed = { $file } isn’t the file that this .hss was saved with.
+
+hss-effect-not-split = Not split into frames
+
+hss-effect-other-generator = Another effect already makes lines from one of these. Bake or remove it first.
+
+hss-effect-not-a-line = Karaoke, included lines and group names can’t have an effect.
+
+hss-effect-not-saved = The effect can’t be added to this file.

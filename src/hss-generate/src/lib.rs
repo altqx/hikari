@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod effect_tests;
+mod fields;
 mod frames;
 mod gradient;
 mod graph;
@@ -18,7 +21,9 @@ use hikari_motion_data::FrameTimes;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use frames::{frames_animations, frames_items};
 pub use gradient::{gradient_spec, settled_gradient, write_gradient};
+pub use layers::{layer_items, layer_options};
 pub use motion_edit::{MotionRefusal, SelectedMotion, remove_motion, selected_motion, set_motion};
 pub use scratch::{WholeFile, generated_line, source_document};
 pub use services::{AudioPeaks, Services};
