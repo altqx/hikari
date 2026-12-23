@@ -178,11 +178,12 @@ impl DockWorkspace {
             Some(Border::Dock { edge, size, reach })
         };
         match placement {
-            DockPlacement::Center => {
+            DockPlacement::Center if only_group(node) == Some(target) => {
                 width = across(DockPlacement::Right, Axis::Horizontal)
                     .or_else(|| across(DockPlacement::Left, Axis::Horizontal));
                 height = across(DockPlacement::Bottom, Axis::Vertical);
             }
+            DockPlacement::Center => {}
             DockPlacement::Left | DockPlacement::Right => {
                 width = across(placement, Axis::Horizontal);
             }
@@ -233,6 +234,16 @@ fn side<'a, T>(axis: Axis, width: &'a mut T, height: &'a mut T) -> &'a mut T {
     match axis {
         Axis::Horizontal => width,
         Axis::Vertical => height,
+    }
+}
+
+fn only_group(node: &gpui_component::dock::PaneNode) -> Option<NodeId> {
+    match node.kind() {
+        PaneRef::Tabs { .. } => Some(node.id()),
+        PaneRef::Split { children, .. } => match children {
+            [child] => only_group(child),
+            _ => None,
+        },
     }
 }
 

@@ -647,4 +647,37 @@ mod tests {
             assert!(has_no_bars(stage, WIDE), "{grid_at:?}: {stage:?}");
         }
     }
+
+    #[gpui::test]
+    fn a_video_above_the_grid_leaves_the_side_dock_alone(cx: &mut TestAppContext) {
+        let (dock, video, vcx) = docked_video(DockPlacement::Center, DockPlacement::Center, cx);
+        let side_width = |vcx: &mut VisualTestContext| {
+            vcx.run_until_parked();
+            dock.read_with(vcx, |dock, cx| {
+                dock.dock_area().read(cx).dock_size(DockPlacement::Right)
+            })
+        };
+        vcx.update(|window, cx| {
+            let editor = dock.read(cx).catalog().get("editor").unwrap();
+            let area = dock.read(cx).dock_area().clone();
+            area.update(cx, |area, cx| {
+                editor.remove_from_dock(area, window, cx);
+                let size = Some(px(300.0));
+                area.add_panel_view(editor.panel_view(), DockPlacement::Right, size, window, cx);
+            });
+        });
+        let before = side_width(vcx);
+        video.update(vcx, |video, cx| {
+            video.set_dummy_video(640, 480, cx);
+            let settings = VideoScrollSettings {
+                always_fit: true,
+                ..video.scroll_settings()
+            };
+            video.set_scroll_settings(settings, cx);
+        });
+        assert_eq!(side_width(vcx), before);
+        assert!(before.is_some());
+        vcx.simulate_resize(size(px(1400.0), px(1000.0)));
+        assert_eq!(side_width(vcx), before);
+    }
 }
