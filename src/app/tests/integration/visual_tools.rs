@@ -256,6 +256,7 @@ fn all_tags_writes_at_the_line_editors_caret(cx: &mut TestAppContext) {
         let i18n = cx.global::<I18nHandle>().0.clone();
         let editor = cx.new(|cx| EditorPanel::new(i18n, window, cx));
         register_editor_commands(editor.clone(), cx);
+        activate_family(WindowId(0), Family::Hydra, cx);
         editor
     });
     vcx.run_until_parked();
@@ -265,8 +266,6 @@ fn all_tags_writes_at_the_line_editors_caret(cx: &mut TestAppContext) {
         let caret = LineSpan::Raw(after_two_letters..after_two_letters);
         select_in_line(WindowId(0), LineText::OnVideo, caret, cx);
     });
-    vcx.run_until_parked();
-    vcx.update(|_, cx| activate_family(WindowId(0), Family::Hydra, cx));
     let session = session_of(vcx, document);
     for value in ["3", "5"] {
         vcx.update(|_, cx| {
