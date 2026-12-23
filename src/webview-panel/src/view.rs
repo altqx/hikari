@@ -15,7 +15,6 @@ use gpui::{
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPanelMeta, Panel, PanelEvent, PanelInfo, PanelState,
-    SIDEBAR_GRIP_OVER_BODY,
 };
 use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::{PluginApiBridge, PluginLifecycleEvent, WebViewPanelSpec};
@@ -1009,9 +1008,10 @@ impl Render for WebViewPanelView {
             .clone()
             .map(|image| img(image).size_full().absolute().top_0().left_0());
 
-        let page = div()
+        div()
             .relative()
             .size_full()
+            .bg(colour_to_rgba(resolved_theme.roles.background()))
             .children(snapshot_layer)
             .children(self.loading_shown.then(|| self.render_loading(cx)))
             .child(
@@ -1032,12 +1032,7 @@ impl Render for WebViewPanelView {
                     },
                 )
                 .size_full(),
-            );
-        div()
-            .size_full()
-            .p(px(SIDEBAR_GRIP_OVER_BODY))
-            .bg(colour_to_rgba(resolved_theme.roles.background()))
-            .child(page)
+            )
     }
 }
 
