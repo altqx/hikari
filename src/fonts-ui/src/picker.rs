@@ -1033,6 +1033,8 @@ impl FontPickerView {
                             let picked = name.clone();
                             div()
                                 .id(("font-picker-row", index))
+                                .role(accesskit::Role::ListItem)
+                                .aria_label(name.clone())
                                 .w_full()
                                 .h(px(LIST_ROW_HEIGHT))
                                 .flex()
@@ -1085,6 +1087,8 @@ impl FontPickerView {
         };
         let mut frame = div()
             .id("font-picker-list-frame")
+            .role(accesskit::Role::List)
+            .aria_label(crate::collector_view::tr(cx, "fonts-fonts-fd226a15"))
             .flex_1()
             .min_h(px(160.0))
             .flex()
@@ -1371,7 +1375,10 @@ impl Render for FontPickerView {
                 )
                 .w(px(96.0))
                 .px(px(4.0))
-                .child(body_input(&self.size, cx)),
+                .child(
+                    body_input(&self.size, cx)
+                        .aria_label(crate::collector_view::tr(cx, "fonts-font-size")),
+                ),
             )
             .child(
                 small_label(crate::collector_view::tr(cx, "fonts-style"), rgba(c.muted))

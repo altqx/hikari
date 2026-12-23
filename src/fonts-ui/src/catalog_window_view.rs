@@ -1313,6 +1313,7 @@ impl FontCatalogWindowView {
                     .child(tr(cx, "fonts-sample")),
             );
         let count = shown.len();
+        let catalogue = chosen.clone();
         let rows = uniform_list(
             "font-catalog-list",
             count,
@@ -1332,8 +1333,15 @@ impl FontCatalogWindowView {
                             held.join(", ")
                         };
                         let toggled = font.clone();
+                        let member_name = tr_args(
+                            cx,
+                            "fonts-in-b901f49a",
+                            &[("arg1", font.clone()), ("arg2", catalogue.clone())],
+                        );
                         div()
                             .id(("font-catalog-row", index))
+                            .role(accesskit::Role::ListItem)
+                            .aria_label(font.clone())
                             .relative()
                             .w_full()
                             .h(px(ROW_HEIGHT))
@@ -1368,6 +1376,7 @@ impl FontCatalogWindowView {
                                 let view = view.clone();
                                 div().id(("font-catalog-member", index)).w(px(20.0)).child(
                                     CheckBox::new(("font-catalog-member-box", index), "")
+                                        .aria_label(member_name)
                                         .checked(member)
                                         .disabled(!can_toggle)
                                         .on_toggle(move |checked, _, cx| {
@@ -1408,6 +1417,8 @@ impl FontCatalogWindowView {
         .flex_1();
         let mut table = div()
             .id("font-catalog-table")
+            .role(accesskit::Role::List)
+            .aria_label(tr(cx, "fonts-fonts-fd226a15"))
             .flex_1()
             .min_h(px(200.0))
             .flex()
