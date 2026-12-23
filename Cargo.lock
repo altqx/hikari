@@ -4319,6 +4319,7 @@ dependencies = [
  "hikari-seams",
  "hikari-subtitle",
  "hikari-visual-tools",
+ "serde_json",
 ]
 
 [[package]]
@@ -5024,6 +5025,7 @@ dependencies = [
  "hikari-editor-core",
  "hikari-fonts",
  "hikari-hotkeys",
+ "hikari-hss",
  "hikari-hss-session",
  "hikari-i18n",
  "hikari-perf",

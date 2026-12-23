@@ -20,6 +20,7 @@ mod project;
 mod reconcile;
 mod rows;
 mod save_as;
+mod slow;
 mod styles;
 mod tool_info;
 
@@ -49,3 +50,4 @@ pub use rows::{
     infer_ass_rows,
 };
 pub use save_as::{HSS_EXTENSION, SaveAsOffer, SaveAsRefusal, hss_save_as_path, save_as_offer};
+pub use slow::{QuickerChange, QuickerWay, SlowSource, SourcesAlone, replace_block};

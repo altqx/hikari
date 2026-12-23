@@ -9,6 +9,7 @@ mod graph;
 mod layers;
 mod motion;
 mod motion_edit;
+mod quicker;
 mod scratch;
 mod services;
 mod templates;
@@ -25,6 +26,7 @@ pub use frames::{frames_animations, frames_items};
 pub use gradient::{gradient_spec, settled_gradient, write_gradient};
 pub use layers::{layer_items, layer_options};
 pub use motion_edit::{MotionRefusal, SelectedMotion, remove_motion, selected_motion, set_motion};
+pub use quicker::quicker_blocks;
 pub use scratch::{WholeFile, generated_line, source_document};
 pub use services::{AudioPeaks, Services};
 

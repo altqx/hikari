@@ -145,7 +145,7 @@ pub fn with_generated_lines(document: &SubtitleDocument, view: &GeneratedView) -
     SubtitleDocument::new(parts)
 }
 
-fn push_generated(shown: &mut Vec<Record<SharedLine>>, lines: &[GeneratedAssLine], next: &mut u64) {
+pub(crate) fn push_generated(shown: &mut Vec<Record<SharedLine>>, lines: &[GeneratedAssLine], next: &mut u64) {
     shown.extend(lines.iter().map(|made| {
         let line = shown_line(made, LineId(*next));
         *next += 1;
