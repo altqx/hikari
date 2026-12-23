@@ -392,7 +392,11 @@ impl Edits<'_> {
             let place = |wanted: usize| order.iter().position(|&placed| placed == wanted);
             let group = &siblings[item.siblings];
             let nth = group.partition_point(|&sibling| sibling < i);
-            let before_next = group[nth + 1..].iter().find_map(|&next| place(next));
+            let placed = |next: &&usize| items[**next].kept.is_some();
+            let before_next = group[nth + 1..]
+                .iter()
+                .filter(placed)
+                .find_map(|&next| place(next));
             let after_previous = nth.checked_sub(1).and_then(|previous| {
                 let previous = group[previous];
                 order

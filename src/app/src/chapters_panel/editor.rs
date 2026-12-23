@@ -9,15 +9,16 @@ use gpui_component::input::{InputEvent, InputState};
 use hikari_i18n::FluentArgs;
 use hikari_matroska::mux::chapters::{ChapterDisplay, ChapterSet};
 use hikari_mkv_panel::chapter_draft::{
-    ChapterDraft, DraftFault, DraftRow, Place, from_ms, parse_time, to_ms,
+    ChapterDraft, DraftFault, DraftRow, Place, from_ms, parse_time,
 };
-use hikari_mkv_panel::chapters::{change_chapters, chapters_in, names_language};
+use hikari_mkv_panel::chapters::{
+    change_chapters, chapters_in, drop_empty_names, names_language, nearest_ms,
+};
 use hikari_mkv_panel::{chapter_time, chapters_not_changed};
 use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, CheckBox, FooterRole, ScrollBar, TextField};
 use hikari_shell::{
-    DocumentSessionEntity, I18nHandle, LocaleDirectionExt as _, WorkspaceHandle, active_theme,
-    program_direction,
+    DocumentSessionEntity, I18nHandle, WorkspaceHandle, active_theme, program_direction,
 };
 use hikari_tools_ui::is_valid_language_tag;
 
@@ -41,7 +42,6 @@ struct NameFields {
     language: Entity<InputState>,
 }
 
-/// The text fields for what is selected in the tree.
 #[derive(Default)]
 struct Fields {
     start: Option<Entity<InputState>>,
@@ -50,7 +50,6 @@ struct Fields {
     subscriptions: Vec<Subscription>,
 }
 
-/// A change to many chapters that asks for one value first.
 struct Asking {
     what: Bulk,
     value: Entity<InputState>,
@@ -80,7 +79,6 @@ impl Render for DraggedChapter {
     }
 }
 
-/// The chapter editor: a copy of the open `.hss`'s editions and chapters, saved as one undo step.
 pub(super) struct ChapterEditor {
     window: WindowId,
     session: Entity<DocumentSessionEntity>,
@@ -164,7 +162,7 @@ impl ChapterEditor {
         if let Place::Chapter(uid) = self.selected
             && let Some(chapter) = self.draft.chapter(uid)
         {
-            let time = |ns| chapter_time(to_ms(ns)).to_string();
+            let time = |ns| chapter_time(nearest_ms(ns)).to_string();
             start = Some(field(time(chapter.start_ns), cx));
             end = Some(field(chapter.end_ns.map(time).unwrap_or_default(), cx));
         }
@@ -213,7 +211,6 @@ impl ChapterEditor {
         cx.notify();
     }
 
-    /// Text in a field that the draft can't take, which is then not what is shown.
     fn unread_field(&self, cx: &App) -> Option<&'static str> {
         let text = |field: &Entity<InputState>| field.read(cx).value().to_string();
         let no_time = |field: &Option<Entity<InputState>>, may_be_empty: bool| {
@@ -261,7 +258,7 @@ impl ChapterEditor {
 
     fn add_chapter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let beside = match self.selected {
-            Place::Chapter(uid) => self.draft.chapter(uid).map(|c| to_ms(c.start_ns)),
+            Place::Chapter(uid) => self.draft.chapter(uid).map(|c| nearest_ms(c.start_ns)),
             Place::Edition(_) => None,
         };
         let here = crate::window_media::for_window(self.window, cx, |cx| {
@@ -399,7 +396,8 @@ impl ChapterEditor {
             cx.notify();
             return;
         }
-        let set = self.draft.clone().into_set();
+        let mut set = self.draft.clone().into_set();
+        drop_empty_names(&mut set);
         let name = tr("matroska-edit-chapters-title", cx);
         match change_chapters(&self.session, &name, |open| *open = set, cx) {
             Ok(()) => close_window(window),
@@ -852,7 +850,6 @@ impl ChapterEditor {
     }
 }
 
-/// [`parse_time`] with a `-` or `+` before it.
 fn signed_time(text: &str) -> Option<i64> {
     let text = text.trim();
     match text.strip_prefix(['-', '\u{2212}']) {

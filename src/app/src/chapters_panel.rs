@@ -1,14 +1,15 @@
 mod editor;
 mod import;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use gpui::{App, BorrowAppContext as _, Entity, SharedString};
-use hikari_document::{Command, LineId};
+use gpui::{App, BorrowAppContext as _, Entity, Global, SharedString};
+use hikari_document::{Command, LineId, NativeSource};
 use hikari_i18n::FluentArgs;
 use hikari_mkv_panel::chapters::{
-    ChaptersNotChanged, add_chapter, change_chapters, chapter_rows, chapters_in, names_language,
+    Added, ChaptersNotChanged, add_chapter, can_hold_chapters, change_chapters, chapter_rows,
+    chapter_source, chapters_in, names_language, same_source,
 };
 use hikari_mkv_panel::{ADD_CHAPTER_COMMAND, ChaptersPanelRegistration, chapters_not_changed};
 use hikari_panel_video::{ChapterMark, mark_chapters};
@@ -23,7 +24,6 @@ use serde_json::{Value, json};
 use crate::chapters_wiring::position_ms;
 use crate::window_media::{for_window, media_window, window_video_panel};
 
-/// Adds the Chapters panel, "Add chapter here" and the open `.hss`'s chapters on the seek bar.
 pub(crate) fn install(cx: &mut App) {
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
         panels.register(ChaptersPanelRegistration {
@@ -80,7 +80,7 @@ fn tr(id: &str, cx: &App) -> SharedString {
 fn has_chapters_file(cx: &App) -> CommandAvailability {
     match session_in(media_window(cx), cx) {
         None => CommandAvailability::Disabled(None),
-        Some(session) if chapters_in(session.read(cx)).is_none() => {
+        Some(session) if !can_hold_chapters(session.read(cx)) => {
             CommandAvailability::Disabled(Some("matroska-mux-chapters-need-hss"))
         }
         Some(_) => CommandAvailability::Enabled,
@@ -110,7 +110,8 @@ fn delete_lines(
             document.remove_lines_if(|line| lines.contains(&line.id)) > 0
         });
         if let Err(why) = session.run(command, cx) {
-            log_notice(cx, LogSeverity::Warning, "", format!("{why:?}"));
+            let title = tr("matroska-lines-not-deleted", cx);
+            log_notice(cx, LogSeverity::Warning, title, format!("{why:?}"));
         }
     });
 }
@@ -126,7 +127,7 @@ fn add_chapter_here(cx: &mut App) -> Result<Value, CommandError> {
     args.set("arg1", count + 1);
     let i18n = cx.global::<I18nHandle>().0.read(cx).runtime();
     let name = i18n.format("matroska-mux-chapter-number", &args);
-    let mut added = false;
+    let mut added = Added::StartIsTaken;
     let changed = change_chapters(
         &session,
         &undo_name,
@@ -134,10 +135,14 @@ fn add_chapter_here(cx: &mut App) -> Result<Value, CommandError> {
         cx,
     );
     match changed {
-        Ok(()) if added => Ok(json!({ "ms": ms })),
+        Ok(()) if added == Added::Yes => Ok(json!({ "ms": ms })),
         Ok(()) => {
-            let taken = tr("matroska-chapter-starts-here-already", cx);
-            log_notice(cx, LogSeverity::Info, taken, "");
+            let why = if added == Added::EditionIsOrdered {
+                "matroska-chapters-edition-is-ordered"
+            } else {
+                "matroska-chapter-starts-here-already"
+            };
+            log_notice(cx, LogSeverity::Info, tr(why, cx), "");
             Ok(Value::Null)
         }
         Err(why) => {
@@ -151,6 +156,11 @@ fn refusal(why: &ChaptersNotChanged) -> CommandError {
     CommandError::Execution(format!("the chapters weren't changed: {why:?}"))
 }
 
+#[derive(Default)]
+struct Marked(HashMap<WindowId, NativeSource>);
+
+impl Global for Marked {}
+
 fn mark_chapters_where_shown(session: &Entity<DocumentSessionEntity>, cx: &mut App) {
     let window = cx.try_global::<WorkspaceHandle>().and_then(|workspace| {
         let workspace = workspace.0.read(cx);
@@ -158,6 +168,10 @@ fn mark_chapters_where_shown(session: &Entity<DocumentSessionEntity>, cx: &mut A
     });
     if let Some(window) = window
         && session_in(window, cx).as_ref() == Some(session)
+        && !same_source(
+            cx.try_global::<Marked>().and_then(|m| m.0.get(&window)),
+            chapter_source(session.read(cx)).as_ref(),
+        )
     {
         mark_chapters_of(window, Some(session), cx);
     }
@@ -168,12 +182,20 @@ fn mark_chapters_of(
     session: Option<&Entity<DocumentSessionEntity>>,
     cx: &mut App,
 ) {
+    let source = session.and_then(|session| chapter_source(session.read(cx)));
+    let marked = &mut cx.default_global::<Marked>().0;
+    match source {
+        Some(source) => marked.insert(window, source),
+        None => marked.remove(&window),
+    };
     let chapters = session.and_then(|session| chapters_in(session.read(cx)));
     let rows = chapters.map(|set| chapter_rows(&set)).unwrap_or_default();
     let marks = rows
         .into_iter()
-        .filter(|row| !row.hidden)
-        .map(|row| ChapterMark {
+        .zip(1..)
+        .filter(|(row, _)| !row.hidden)
+        .map(|(row, number)| ChapterMark {
+            number,
             start_ms: row.start_ms,
             name: row.name.map(Into::into),
         })

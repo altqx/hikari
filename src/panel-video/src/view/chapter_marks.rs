@@ -9,6 +9,8 @@ use crate::transport::{SliderMark, slider_marks};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChapterMark {
     pub start_ms: i64,
+    /// Its place among the chapters, shown for one without a name.
+    pub number: usize,
     pub name: Option<SharedString>,
 }
 
@@ -44,13 +46,18 @@ impl VideoPanelView {
         let chapters = cx.try_global::<ChapterMarks>()?.0.get(&self.shell)?;
         let last = frame_count - 1;
         let end = self.frame_pts_ms(last, cx).filter(|_| last > 0)?;
-        let shown = chapters.iter().enumerate();
-        let marks = shown
-            .filter(|(_, chapter)| chapter.start_ms <= end)
-            .map(|(index, chapter)| {
+        let marks = chapters
+            .iter()
+            .filter(|chapter| chapter.start_ms <= end)
+            .map(|chapter| {
                 let frame = self.first_frame_at_ms(chapter.start_ms, cx);
-                let number =
-                    || self.t1("matroska-mux-chapter-number", &(index + 1).to_string(), cx);
+                let number = || {
+                    self.t1(
+                        "matroska-mux-chapter-number",
+                        &chapter.number.to_string(),
+                        cx,
+                    )
+                };
                 SliderMark {
                     ratio: frame as f32 / last as f32,
                     name: chapter.name.clone().unwrap_or_else(number),

@@ -109,6 +109,15 @@ matroska-chapter-starts-here-already = A chapter already starts at this frame.
 matroska-chapters-not-changed = Couldn’t change the chapters
 matroska-chapters-file-is-read-only = This file is read-only.
 matroska-chapters-cant-be-kept = A .hss file can’t hold this change.
+matroska-chapter-cant-be-kept = A .hss file can’t hold the chapter “{ $name }” at { $time }. It may have two names in one language.
+matroska-chapters-edition-is-ordered = The default edition is ordered, so a new chapter needs an end and a place in the order.
+matroska-too-many-chapters = A file can have up to { $count } chapters.
+matroska-lines-not-deleted = Couldn’t delete the lines
+matroska-chapters-left-out =
+    { $count ->
+        [one] { $count } chapter wasn’t added: one starts there already.
+       *[other] { $count } chapters weren’t added: others start there already.
+    }
 matroska-import-chapters = Import chapters
 matroska-import-chapter-file = Import chapter file…
 matroska-chapter-files = Chapter files
@@ -126,6 +135,11 @@ matroska-file-has-chapters =
     { $count ->
         [one] This file already has { $count } chapter.
        *[other] This file already has { $count } chapters.
+    }
+matroska-default-edition-has-chapters =
+    { $count ->
+        [one] The default edition already has { $count } chapter. Other editions stay as they are.
+       *[other] The default edition already has { $count } chapters. Other editions stay as they are.
     }
 matroska-chapters-keep-both = Keep both
 matroska-chapters-replace = Replace

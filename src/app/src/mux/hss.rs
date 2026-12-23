@@ -71,7 +71,7 @@ pub(super) fn compile(
         .ok_or(NotCompiled::NotSaveable)?;
     let hss = parse_hss(&saved.bytes).document;
     let mut chapters = chapters_of(&hss);
-    for edition in &mut chapters.editions {
+    for edition in chapters.editions.iter_mut().filter(|e| !e.ordered) {
         sort_by_start(&mut edition.atoms);
     }
     let dropped =

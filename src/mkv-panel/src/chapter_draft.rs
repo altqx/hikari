@@ -4,7 +4,7 @@ use hikari_matroska::mux::chapters::{
     ChapterAtom, ChapterDisplay, ChapterEdition, ChapterSet, shift_chapters,
 };
 
-use crate::chapters::{snap_starts, sort_by_start};
+use crate::chapters::{keep_in_time_order, nearest_ms, snap_starts};
 
 const NS_PER_MS: u64 = 1_000_000;
 
@@ -65,7 +65,7 @@ impl ChapterDraft {
                 rows.push(DraftRow {
                     place: Place::Chapter(atom.uid.unwrap_or(0)),
                     depth,
-                    start_ms: Some(to_ms(atom.start_ns)),
+                    start_ms: Some(nearest_ms(atom.start_ns)),
                     name: first_name(&atom.displays),
                     hidden: atom.hidden,
                 });
@@ -132,6 +132,7 @@ impl ChapterDraft {
     pub fn change_edition(&mut self, index: usize, change: impl FnOnce(&mut ChapterEdition)) {
         if let Some(edition) = self.set.editions.get_mut(index) {
             change(edition);
+            self.sort();
         }
     }
 
@@ -181,7 +182,6 @@ impl ChapterDraft {
         }
     }
 
-    /// The edition or chapter that holds `place`; an edition holds itself.
     fn holder_of(&self, place: Place) -> Option<Place> {
         fn find(atoms: &[ChapterAtom], uid: u64, holder: Place) -> Option<Place> {
             atoms.iter().find_map(|atom| {
@@ -326,9 +326,7 @@ impl ChapterDraft {
     }
 
     fn sort(&mut self) {
-        for edition in &mut self.set.editions {
-            sort_by_start(&mut edition.atoms);
-        }
+        keep_in_time_order(&mut self.set);
     }
 
     /// The first place that keeps the draft from being saved.
@@ -364,10 +362,6 @@ fn two_in_one_language(names: &[ChapterDisplay]) -> Option<DraftFault> {
 
 fn first_name(names: &[ChapterDisplay]) -> Option<String> {
     names.first().map(|name| name.title.clone())
-}
-
-pub fn to_ms(ns: u64) -> i64 {
-    i64::try_from(ns / NS_PER_MS).unwrap_or(i64::MAX)
 }
 
 pub fn from_ms(ms: i64) -> u64 {
