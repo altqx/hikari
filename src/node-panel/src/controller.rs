@@ -1865,7 +1865,7 @@ impl NodeEffectsController {
                 updated.comment = false;
                 out.replace_line(SharedLine::new(updated));
             } else if let Some(source) = own.line(source_id) {
-                out.append_lines(&[source.clone()]);
+                out.append_lines(std::slice::from_ref(source));
             }
             return Some(out);
         }
