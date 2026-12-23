@@ -1321,6 +1321,9 @@ impl ShellWindow {
         cx.set_global(hikari_tools_ui::ShownLines(
             hikari_panel_grid::grid_action_lines,
         ));
+        cx.set_global(hikari_tools_ui::ExportScripts(
+            automation_plugins::export_scripts,
+        ));
         cx.set_global(hikari_tools_ui::ExportFrameTimes(
             media_commands::active_frame_times,
         ));

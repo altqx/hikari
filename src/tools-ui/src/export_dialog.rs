@@ -1,3 +1,4 @@
+mod failed_steps;
 mod line_counts;
 mod plugin_formats;
 mod report;
@@ -89,6 +90,23 @@ pub fn export_filters_to_save(document: DocumentId, cx: &App) -> Option<Vec<u8>>
 pub struct ExportFrameTimes(pub fn(&App) -> Option<AegisubFrameTimes>);
 
 impl Global for ExportFrameTimes {}
+
+/// The loaded scripts whose export filters can run before an export.
+#[derive(Default)]
+pub struct LoadedExportScripts {
+    pub scripts: Vec<ExportScriptInfo>,
+    pub runner: Option<Arc<dyn ExportFilterRunner>>,
+}
+
+pub struct ExportScripts(pub fn(&App) -> LoadedExportScripts);
+
+impl Global for ExportScripts {}
+
+fn loaded_scripts(cx: &App) -> LoadedExportScripts {
+    (cx.try_global::<ExportScripts>())
+        .map(|scripts| (scripts.0)(cx))
+        .unwrap_or_default()
+}
 
 pub(crate) fn export_frame_times(cx: &App) -> Option<AegisubFrameTimes> {
     cx.try_global::<ExportFrameTimes>()
@@ -708,8 +726,8 @@ pub struct BeforeExportState {
     pub recipe_tier: String,
     pub saved_snapshot: Option<Vec<ExportStep>>,
     pub missing_script_count: usize,
-    pub failed_step_index: Option<usize>,
-    pub failed_step_title: String,
+    /// What each step did in a run that a failed step ended.
+    pub outcome: Vec<ExportStepOutcome>,
 }
 
 impl BeforeExportState {
@@ -782,8 +800,7 @@ impl BeforeExportState {
         self.saved_snapshot = None;
         self.missing_script_count = 0;
         self.steps_visible = false;
-        self.failed_step_index = None;
-        self.failed_step_title.clear();
+        self.outcome.clear();
     }
 
     pub fn set_on(&mut self, index: usize, on: bool) -> bool {
@@ -843,8 +860,7 @@ impl BeforeExportState {
         self.recipe_tier = recipe.tier.clone();
         self.saved_snapshot = Some(self.steps.clone());
         self.steps_visible = !self.steps.is_empty();
-        self.failed_step_index = None;
-        self.failed_step_title.clear();
+        self.outcome.clear();
     }
 }
 
@@ -951,8 +967,6 @@ pub struct ExportDialogView {
     workspace: Entity<WorkspaceEntity>,
     settings: Entity<SettingsEntity>,
     editor_focus: Entity<EditorFocusEntity>,
-    filter_runner: Option<Arc<dyn ExportFilterRunner>>,
-    scripts: Vec<ExportScriptInfo>,
 
     visible: bool,
     document_id: Option<DocumentId>,
@@ -1014,12 +1028,10 @@ impl ExportDialogView {
             .map(|h| h.0.clone())
             .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_stop(true),
             workspace,
             settings,
             editor_focus,
-            filter_runner: None,
-            scripts: Vec::new(),
             visible: false,
             document_id: None,
             document_key: String::new(),
@@ -1056,16 +1068,6 @@ impl ExportDialogView {
             widget_subs: Vec::new(),
             _i18n_sub,
         }
-    }
-
-    pub fn set_filter_runner(
-        &mut self,
-        runner: Option<Arc<dyn ExportFilterRunner>>,
-        scripts: Vec<ExportScriptInfo>,
-    ) {
-        self.filter_runner = runner;
-        self.scripts = scripts;
-        self.before_export.available = available_steps(&self.scripts);
     }
 
     pub fn is_visible(&self) -> bool {
@@ -1309,7 +1311,7 @@ impl ExportDialogView {
         self.encoding_index = 0;
         self.srv3_show_all = false;
         self.srv3_popover = Srv3ColourPopoverState::default();
-        self.before_export = BeforeExportState::new(&self.scripts);
+        self.before_export = BeforeExportState::new(&loaded_scripts(cx).scripts);
         self.mux = false;
         self.formats = formats_for(session_entity.read(cx).document().parts().format);
 
@@ -1746,15 +1748,6 @@ impl ExportDialogView {
         self.export_with(consent, cx);
     }
 
-    pub fn turn_off_failed_step_and_retry(&mut self, cx: &mut Context<Self>) {
-        if let Some(idx) = self.before_export.failed_step_index {
-            self.before_export.set_on(idx, false);
-            self.before_export.failed_step_index = None;
-            self.before_export.failed_step_title.clear();
-            self.run_export(cx);
-        }
-    }
-
     pub fn click_loss_row(&mut self, row_index: usize, cx: &mut Context<Self>) -> bool {
         let Some((line_id, _)) = self.report.line(row_index) else {
             return false;
@@ -1831,8 +1824,7 @@ impl ExportDialogView {
         self.write_failed = false;
         self.write_failed_text.clear();
         self.problem_details.clear();
-        self.before_export.failed_step_index = None;
-        self.before_export.failed_step_title.clear();
+        self.before_export.outcome.clear();
         match self.plugin_format.clone() {
             Some(format) => self.export_with_plugin(format, consent, cx),
             None => match self.export_job(consent, cx) {
@@ -1905,7 +1897,7 @@ impl ExportDialogView {
             },
             available: self.before_export.available.clone(),
             frame_times: with_steps.then(|| export_frame_times(cx)).flatten(),
-            filters: self.filter_runner.clone(),
+            filters: with_steps.then(|| loaded_scripts(cx).runner).flatten(),
             srv3_changed,
             consent,
             mux: self.mux && self.mux_visible(),
@@ -1958,7 +1950,7 @@ impl ExportDialogView {
         self.destination = job.destination.to_string_lossy().into_owned();
         match outcome {
             ExportOutcome::NotCompiled(why) => self.problem = why.text(cx),
-            ExportOutcome::StepsFailed(steps) => self.show_failed_step(&steps, cx),
+            ExportOutcome::StepsFailed(steps) => self.before_export.outcome = steps,
             ExportOutcome::Stopped => self.stopped = true,
             ExportOutcome::Refused(reason) => self.problem = refusal_text(&reason, cx),
             ExportOutcome::Unencodable(characters) => {
@@ -1987,25 +1979,6 @@ impl ExportDialogView {
             detail,
             destination: job.destination,
             consent: job.consent,
-        });
-    }
-
-    fn show_failed_step(&mut self, steps: &[ExportStepOutcome], cx: &App) {
-        let Some(failed) = steps
-            .iter()
-            .find(|step| step.state == ExportStepState::Failed)
-        else {
-            return;
-        };
-        self.before_export.failed_step_index = self
-            .before_export
-            .steps
-            .iter()
-            .position(|step| step.id == failed.id);
-        self.before_export.failed_step_title = crate::with_app_i18n(cx, |rt| {
-            let mut args = FluentArgs::new();
-            args.set("arg1", FluentValue::from(failed.name.as_str()));
-            rt.format("export-not-saved-failed", &args)
         });
     }
 
@@ -2282,7 +2255,7 @@ fn build_export_report(
     dest: &Path,
     format: ExportFormat,
     exported: &ExportResult,
-    ran_before: &[String],
+    ran_before: &[ExportStepOutcome],
     srv3_saved_count: usize,
     i18n: &I18n,
 ) -> ExportReport {
@@ -2359,8 +2332,11 @@ fn build_export_report(
     let ran_before_text = if ran_before.is_empty() {
         String::new()
     } else {
+        let names: Vec<_> = (ran_before.iter())
+            .map(|step| failed_steps::ran_name(step, i18n))
+            .collect();
         let mut args = FluentArgs::new();
-        args.set("arg1", FluentValue::from(ran_before.join(", ")));
+        args.set("arg1", FluentValue::from(names.join(", ")));
         i18n.format("export-ran-before-export", &args)
     };
 
@@ -2787,7 +2763,7 @@ impl ExportDialogView {
         col
     }
 
-    fn before_export_column(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+    fn before_export_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let dir = program_direction(cx);
         let t = |key: &str, cx: &App| {
             SharedString::from(crate::with_app_i18n(cx, |i| i.get(key).into_owned()))
@@ -2875,27 +2851,7 @@ impl ExportDialogView {
                 );
             }
         }
-        if self.before_export.failed_step_index.is_some() {
-            col = col
-                .child(
-                    div()
-                        .text_color(colour_to_rgba(active_theme(cx).roles.danger()))
-                        .child(self.before_export.failed_step_title.clone()),
-                )
-                .child(
-                    div().flex().flex_row_for(program_direction(cx)).child(
-                        Button::new(
-                            "beforeExportTurnOff",
-                            t("export-turn-it-off-and-export", cx),
-                        )
-                        .min_width(0.0)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.turn_off_failed_step_and_retry(cx);
-                        })),
-                    ),
-                );
-        }
-        col
+        col.children(self.failed_steps_panel(window, cx))
     }
 }
 
@@ -3177,7 +3133,7 @@ impl Render for ExportDialogView {
             form = form.child(row(
                 labels[5].clone(),
                 true,
-                self.before_export_column(cx).into_any_element(),
+                self.before_export_column(window, cx).into_any_element(),
                 cx,
             ));
         }
