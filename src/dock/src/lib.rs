@@ -11,6 +11,7 @@ pub mod geometry;
 mod group_header;
 pub mod header;
 pub mod panel;
+mod panel_drag;
 pub mod place;
 mod pointer;
 mod room;
@@ -33,9 +34,7 @@ actions!(
 
 pub use chrome::{DockLabels, DockPalette, create_dock_area};
 pub use drag::{
-    DockDragSession, DropHighlight, FLOATING_RESIZE_GRIPS, FloatingHeaderHit, FloatingResizeGrip,
-    FloatingWindowMenuAction, ScaleSizeGuard, drop_highlight_rect, hit_test_drop_zone,
-    hit_test_floating_header,
+    FLOATING_RESIZE_GRIPS, FloatingResizeGrip, FloatingWindowMenuAction, ScaleSizeGuard,
 };
 pub use envelope::{
     DEFAULT_MAX_PANELS, ENVELOPE_SCHEMA_VERSION, FloatingPanelState, FloatingWindowState,
@@ -53,8 +52,8 @@ pub use focus::{
 };
 pub use freed_space::set_space_sharing;
 pub use geometry::{
-    DropZone, ResizeEdges, ScreenRect, drop_keeps_its_group, groups_by_nearness, mostly_on_screens,
-    resized_from, whole_on_screen_at, whole_on_screens,
+    ResizeEdges, ScreenRect, groups_by_nearness, mostly_on_screens, resized_from,
+    whole_on_screen_at, whole_on_screens,
 };
 pub use header::{
     ComputedTab, DOCK_CUTOFF_TAB_WIDTH, DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET,
@@ -71,6 +70,7 @@ pub use panel::{
     find_panel_placement, panel_handle, register_catalog_panels, register_panel,
     register_window_catalog, unregister_window_catalog, window_catalog,
 };
+pub use panel_drag::{FrontWindowFinder, set_front_window_finder};
 pub use place::PanelPlace;
 pub use room::{PanelRoom, Reach, shown_sizes};
 pub use sidebars::{

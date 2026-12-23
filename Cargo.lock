@@ -4061,6 +4061,7 @@ dependencies = [
  "hikari-a11y",
  "hikari-i18n",
  "hikari-theme",
+ "raw-window-handle",
  "serde",
  "serde_json",
 ]
