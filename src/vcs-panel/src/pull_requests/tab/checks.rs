@@ -60,7 +60,7 @@ impl PullRequestView {
                         window,
                         cx,
                         move |client, repo| client.run_failed_checks_again(repo, &commit),
-                        |_, _, _| {},
+                        |_, (), _, _| {},
                     );
                 }));
             buttons(cx)
