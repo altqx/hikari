@@ -547,9 +547,11 @@ impl Render for InterpolateLinesWindow {
                 p.roles.warning()
             };
             body = body.child(
-                row(6.0, dir)
-                    .items_start()
+                div()
                     .w_full()
+                    .flex()
+                    .flex_row_for(dir)
+                    .gap(px(6.0))
                     .children(icon(
                         if error {
                             "notice-error"
