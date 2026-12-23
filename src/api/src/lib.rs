@@ -49,11 +49,13 @@ pub use hikari_node_effects::NODE_GRAPH_FOLDER;
 pub use hikari_tools::problems::{
     Problem, ProblemEdit, ProblemField, ProblemFix, ProblemSeverity, Problems,
 };
-pub use hikari_vcs::{VcsCommit, VcsFailure, VcsFile, VcsPort, VcsProblem, VcsRef, VcsRefs};
+pub use hikari_vcs::{
+    AskedGit, VcsCommit, VcsFailure, VcsFile, VcsPort, VcsProblem, VcsRef, VcsRefs,
+};
 pub use host::{
     APP_SETTINGS, AiReviewHost, AlignRequest, AlignResult, AlignedWord, ApiHost, AudioInfo,
     AudioPeaks, AudioPeaksError, AutomationHost, CommandHost, CommandState, DialogAnswer,
-    DialogControlInfo, DocumentHost, EffectsHost, FileHost, FormatInfo, KaraokeHost,
+    DialogControlInfo, DocumentHost, EffectsHost, FileHost, FormatInfo, GitHost, KaraokeHost,
     KaraokeTemplaterHost, KeyframesHost, LuaRun, LuaScript, LuaStart, MacroInfo, MacroRequest,
     MacroStart, MediaHost, OperationDelegate, OverlayFrame, PanelHost, PanelState, PixelRect,
     PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun, PluginState, PresenceHost,

@@ -264,6 +264,12 @@ impl SourceControl {
         self.file_of_tab(tabs.find(|tab| tab.document == document)?)
     }
 
+    /// The repository of an open file, and the file's path in it.
+    pub(super) fn file_at(&self, path: &Path) -> Option<(&Repository, String)> {
+        let mut tabs = self.places.values().flat_map(|place| &place.tabs);
+        self.file_of_tab(tabs.find(|tab| tab.path == path)?)
+    }
+
     fn file_of_tab(&self, tab: &Tab) -> Option<(&Repository, String)> {
         let folder = self.known_folder(tab)?;
         let repo = self.repository(&folder.around.as_ref()?.location.root)?;

@@ -189,6 +189,8 @@ pub const READ_OPERATIONS: &[&str] = &[
     "files.list",
     "files.read",
     "formats.list",
+    "hosts.pull_request",
+    "hosts.pull_requests",
     "info.list",
     "karaoke.check",
     "karaoke.furigana",
@@ -224,8 +226,12 @@ pub const READ_OPERATIONS: &[&str] = &[
     "typeset.hydra",
     "typeset.perspective",
     "typeset.shift",
+    "vcs.diff",
+    "vcs.line_history",
+    "vcs.log",
     "vcs.refs",
     "vcs.show",
+    "vcs.status",
     "video.colours",
     "video.frame",
     "video.frame_at_time",
@@ -314,6 +320,20 @@ pub fn tool_name(operation: &str) -> String {
     operation.replace('.', "_")
 }
 
+fn exchanges_commits() -> RiskCheck {
+    RiskCheck {
+        risk: Risk::Network,
+        reason: "It exchanges commits with a Git server.".to_owned(),
+    }
+}
+
+fn changes_the_repository() -> RiskCheck {
+    RiskCheck {
+        risk: Risk::Files,
+        reason: "It changes the Git repository.".to_owned(),
+    }
+}
+
 pub fn always_ask<F>(
     operation: &str,
     params: &Value,
@@ -387,16 +407,10 @@ where
             };
         }
         if reaches_git_server(command) {
-            return RiskCheck {
-                risk: Risk::Network,
-                reason: "It exchanges commits with a Git server.".to_owned(),
-            };
+            return exchanges_commits();
         }
         if changes_repository(command) {
-            return RiskCheck {
-                risk: Risk::Files,
-                reason: "It changes the Git repository.".to_owned(),
-            };
+            return changes_the_repository();
         }
         let named = named(RISKY_COMMANDS, command);
         return if named.risk == Risk::None {
@@ -404,6 +418,15 @@ where
         } else {
             named
         };
+    }
+    if matches!(
+        operation,
+        "vcs.fetch" | "vcs.pull" | "vcs.push" | "hosts.pull_request_create"
+    ) {
+        return exchanges_commits();
+    }
+    if operation.starts_with("vcs.") && !matches!(operation, "vcs.stage" | "vcs.unstage") {
+        return changes_the_repository();
     }
     if operation == "plugins.run" {
         return RiskCheck {
@@ -653,6 +676,24 @@ mod tests {
         assert!(asks_permission("document.apply"));
         assert!(asks_permission("settings.set"));
         assert!(asks_permission("commands.run"));
+    }
+
+    #[test]
+    fn agent_policy_changes_to_a_repository_ask_in_every_mode_except_staging() {
+        let reference: Value =
+            serde_json::from_str(include_str!("../../api/data/reference-v1.json")).unwrap();
+        let mut asked = 0;
+        for op in reference["operations"].as_array().unwrap() {
+            let name = string_at(op, "name");
+            let is_git = name.starts_with("vcs.") || name.starts_with("hosts.");
+            if !is_git || !is_change(name) {
+                continue;
+            }
+            let stages = matches!(name, "vcs.stage" | "vcs.unstage");
+            assert_eq!(risk_of(name, json!({})) == Risk::None, stages, "{name}");
+            asked += usize::from(!stages);
+        }
+        assert_eq!(asked, 10);
     }
 
     #[test]

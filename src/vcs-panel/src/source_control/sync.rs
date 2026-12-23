@@ -9,11 +9,11 @@ use super::flow::{Action, Flow, Stop, ask, say};
 use super::questions;
 use super::service::Repository;
 
-const FETCH: Action = Action {
+pub(super) const FETCH: Action = Action {
     doing: "source-control-fetching",
     failed: "source-control-fetch-failed",
 };
-const PULL: Action = Action {
+pub(super) const PULL: Action = Action {
     doing: "source-control-pulling",
     failed: "source-control-pull-failed",
 };

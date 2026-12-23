@@ -6,8 +6,8 @@ use std::thread::JoinHandle;
 use futures::channel::oneshot;
 use hikari_ai::StillWaiting;
 use hikari_api::{
-    AlignRequest, AlignResult, AlignedWord, OverlayFrame, PixelRect, SmallFrames, VideoFrameData,
-    VideoFrameRequest, composite_overlay,
+    AlignRequest, AlignResult, AlignedWord, AskedGit, OverlayFrame, PixelRect, SmallFrames,
+    VcsFailure, VideoFrameData, VideoFrameRequest, composite_overlay,
 };
 use hikari_audio_core::{DisplayAudio, detect_vocal_onsets};
 use hikari_external_aligner::{AlignJob, AlignOutcomeKind, AlignProgram, AudioSource, run_aligner};
@@ -19,6 +19,7 @@ use hikari_seams::{
 use hikari_video::frame::{VideoDecoder, VideoDecoderFactory};
 use hikari_video::overlay::FontLease;
 use hikari_video::properties::MatrixInput;
+use serde_json::Value;
 
 /// The renderer the video's subtitles are drawn with, and its fonts besides the installed ones.
 #[derive(Clone)]
@@ -81,16 +82,17 @@ pub(super) enum Wanted {
         request: AlignRequest,
         audio: Option<Arc<DisplayAudio>>,
     },
+    Git(Arc<AskedGit>),
 }
 
 impl Wanted {
-    /// Whether `other`'s answer serves this too. The user approves each run of an aligner, so one
-    /// call never gets a second run, even when its Lines change meanwhile.
+    /// Whether `other`'s answer serves this too. The user approves each run of an aligner and each
+    /// change to a repository, so one call never gets a second one, whatever changes meanwhile.
     fn is_same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Video(work), Self::Video(other)) => work == other,
             (Self::Onsets(audio), Self::Onsets(other)) => Arc::ptr_eq(audio, other),
-            (Self::Align { .. }, Self::Align { .. }) => true,
+            (Self::Align { .. }, Self::Align { .. }) | (Self::Git(_), Self::Git(_)) => true,
             _ => false,
         }
     }
@@ -104,6 +106,7 @@ pub(super) enum Done {
     Overlay(Option<OverlayFrame>),
     Onsets(Option<Vec<i32>>),
     Align(AlignResult),
+    Git(Result<Value, VcsFailure>),
 }
 
 /// Slow work for one API call: the call asks, stops at the first answer that isn't here yet, and
@@ -234,6 +237,7 @@ impl Studio {
                 aligners.retain(|aligner| !aligner.is_finished());
                 aligners.extend(started);
             }
+            Wanted::Git(_) => {}
         }
         done
     }

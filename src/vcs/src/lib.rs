@@ -35,6 +35,7 @@ pub mod sync;
 pub mod text_diff;
 pub mod types;
 pub mod watch;
+mod work;
 
 pub use address::{clone_folder_name, is_folder_name, without_credentials};
 pub use ai_review::{ReviewComment, ReviewedChanges, WrittenReview};
@@ -96,3 +97,4 @@ pub use types::{
     VcsFile, VcsPort, VcsRef, VcsRefs,
 };
 pub use watch::{RepoWatcher, watch_for_repository};
+pub use work::{AskedGit, AskedLine, GitWork, WorkAround};

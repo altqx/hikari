@@ -130,19 +130,45 @@ impl GitEngine {
                 "The two branches have no commit in common here.",
             ));
         }
-        let args = svec(&[
-            "diff-tree",
-            "-r",
-            "-z",
-            "-M",
-            "--name-status",
-            &since,
-            &request.head_commit,
-        ]);
+        let files = self.files_between(repo, &since, &request.head_commit)?;
+        Ok(RequestedChanges { since, files })
+    }
+
+    pub(crate) fn files_between(
+        &self,
+        repo: &Path,
+        base: &str,
+        head: &str,
+    ) -> Result<Vec<RequestedFile>, VcsFailure> {
+        self.files_of_diff(repo, &[base, head])
+    }
+
+    /// The files that `commit` changed since its first parent.
+    pub(crate) fn files_in_commit(
+        &self,
+        repo: &Path,
+        commit: &str,
+    ) -> Result<Vec<RequestedFile>, VcsFailure> {
+        self.files_of_diff(repo, &[commit])
+    }
+
+    fn files_of_diff(
+        &self,
+        repo: &Path,
+        commits: &[&str],
+    ) -> Result<Vec<RequestedFile>, VcsFailure> {
+        let mut args = svec(&["diff-tree", "-r", "-z", "-M", "--name-status"]);
+        if commits.len() == 1 {
+            args.extend(svec(&["--root", "--no-commit-id", "-m", "--first-parent"]));
+        }
+        for commit in commits {
+            validate_ref_syntax(commit)?;
+        }
+        args.extend(svec(commits));
+        args.push("--".to_owned());
         let out = self.run_untrusted(repo, &args, self.list_bytes(), b"")?;
         check_output(&out, repo)?;
-        let files = requested_files(&String::from_utf8_lossy(&out.stdout));
-        Ok(RequestedChanges { since, files })
+        Ok(requested_files(&String::from_utf8_lossy(&out.stdout)))
     }
 
     /// Switches to the pull request's branch. One that isn't on the remote gets a local

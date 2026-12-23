@@ -22,6 +22,7 @@ mod sync;
 #[cfg(test)]
 mod tests;
 mod text;
+mod thread_work;
 mod write_message;
 
 pub(crate) use actions::Actions;
@@ -43,3 +44,4 @@ pub use places::Tab;
 pub use row_marks::{RowMarks, RowMarksHandle, install_row_marks};
 pub use service::{GitState, Repository, RunningJob, SourceControl, SourceControlHandle};
 pub use status::status_actions;
+pub use thread_work::do_thread_work;

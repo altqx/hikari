@@ -1360,6 +1360,200 @@ function Change:set_info(key, value) end
 ---@class hikari.ProgramsStopResult
 ---@field process hikari.ProgramProcess
 
+---The params of vcs.status.
+---@class hikari.VcsStatusParams
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.status.
+---@class hikari.VcsStatusResult
+---@field repositories string[] The folders of the repositories that are open.
+---@field repository string The folder of the one this is about.
+---@field trusted boolean In an untrusted folder Git only reads.
+---@field branch string|hikari.Null
+---@field commit string|hikari.Null
+---@field operation? "merge"|"rebase" What waits for its conflicts.
+---@field conflicts { path: string, change: "modified"|"added"|"new"|"deleted"|"renamed"|"conflict" }[]
+---@field staged { path: string, change: "modified"|"added"|"new"|"deleted"|"renamed"|"conflict" }[]
+---@field changes { path: string, change: "modified"|"added"|"new"|"deleted"|"renamed"|"conflict" }[]
+---@field leftOut integer How many files are left out because of ai.exclude.
+---@field branches { name: string, current: boolean, upstream?: string, ahead?: integer, behind?: integer }[]
+---@field remotes string[]
+---@field tags string[]
+---@field stashes { stash: string, message: string, time: integer }[]
+
+---The params of vcs.diff.
+---@class hikari.VcsDiffParams
+---@field paths? string[] Only these files, or the files in these folders.
+---@field staged? boolean What the next commit would change.
+---@field commit? string What this commit changed.
+---@field since? string What changed from this branch, tag or commit to the last commit.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.diff.
+---@class hikari.VcsDiffResult
+---@field text string Each file with its changes. #12 is a Line's number.
+---@field leftOut integer How many files are left out because of ai.exclude.
+---@field shortened boolean Some changes didn't fit.
+
+---The params of vcs.log.
+---@class hikari.VcsLogParams
+---@field path? string Only the commits that changed this file.
+---@field branch? string A branch, tag or commit. Defaults to the last commit.
+---@field limit? integer 30 when omitted.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.log.
+---@class hikari.VcsLogResult
+---@field commits { commit: string, summary: string, author: string, time: integer }[]
+
+---The params of vcs.line_history.
+---@class hikari.VcsLineHistoryParams
+---@field line hikari.LineId
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field limit? integer 20 when omitted.
+
+---The result of vcs.line_history.
+---@class hikari.VcsLineHistoryResult
+---@field uncommitted boolean The Line has changes that aren't committed.
+---@field entries { commit: string, summary: string, author: string, time: integer, path: string, number: integer, added: boolean, before?: string, after: string }[]
+---@field end "file_created"|"not_found_before"|"more_before"|"shallow_clone" Why it goes no further back.
+
+---The params of vcs.stage.
+---@class hikari.VcsStageParams
+---@field paths string[] Paths from vcs.status, '/'-separated.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.stage.
+---@alias hikari.VcsStageResult table<string, any>
+
+---The params of vcs.unstage.
+---@class hikari.VcsUnstageParams
+---@field paths string[] Paths from vcs.status, '/'-separated.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.unstage.
+---@alias hikari.VcsUnstageResult table<string, any>
+
+---The params of vcs.discard.
+---@class hikari.VcsDiscardParams
+---@field paths string[] Paths from vcs.status, '/'-separated.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.discard.
+---@alias hikari.VcsDiscardResult table<string, any>
+
+---The params of vcs.commit.
+---@class hikari.VcsCommitParams
+---@field message string The first line is a summary.
+---@field amend? boolean Replaces the last commit.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.commit.
+---@class hikari.VcsCommitResult
+---@field commit string
+
+---The params of vcs.branch_create.
+---@class hikari.VcsBranchCreateParams
+---@field name string The branch's name.
+---@field from? string The branch to start from. Defaults to the last commit.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.branch_create.
+---@alias hikari.VcsBranchCreateResult table<string, any>
+
+---The params of vcs.switch.
+---@class hikari.VcsSwitchParams
+---@field branch string The branch's name.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.switch.
+---@alias hikari.VcsSwitchResult table<string, any>
+
+---The params of vcs.stash_push.
+---@class hikari.VcsStashPushParams
+---@field message? string
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.stash_push.
+---@alias hikari.VcsStashPushResult table<string, any>
+
+---The params of vcs.stash_apply.
+---@class hikari.VcsStashApplyParams
+---@field stash string From vcs.status.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.stash_apply.
+---@class hikari.VcsStashApplyResult
+---@field staged boolean What was staged is staged again.
+
+---The params of vcs.fetch.
+---@class hikari.VcsFetchParams
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.fetch.
+---@alias hikari.VcsFetchResult table<string, any>
+
+---The params of vcs.pull.
+---@class hikari.VcsPullParams
+---@field rebase? boolean Puts the user's commits on top instead of merging.
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.pull.
+---@alias hikari.VcsPullResult table<string, any>
+
+---The params of vcs.push.
+---@class hikari.VcsPushParams
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of vcs.push.
+---@class hikari.VcsPushResult
+---@field remote string
+---@field branch string
+
+---The params of hosts.pull_requests.
+---@class hikari.HostsPullRequestsParams
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of hosts.pull_requests.
+---@class hikari.HostsPullRequestsResult
+---@field pullRequests { number: integer, title: string, state: "open"|"draft"|"merged"|"closed", author: string, url: string, branch: string, target: string, checks?: "passed"|"failed"|"running"|"neutral", review?: "approved"|"changes_requested"|"waiting" }[]
+---@field waiting integer[] The numbers of the ones that wait for the user's review.
+---@field more boolean The site has more than these.
+
+---The params of hosts.pull_request.
+---@class hikari.HostsPullRequestParams
+---@field number integer
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of hosts.pull_request.
+---@class hikari.HostsPullRequestResult
+---@field number integer
+---@field title string
+---@field state "open"|"draft"|"merged"|"closed"
+---@field author string
+---@field url string
+---@field branch string The branch it comes from.
+---@field target string The branch it goes into.
+---@field checks? "passed"|"failed"|"running"|"neutral" All its Checks together, when it has any.
+---@field review? "approved"|"changes_requested"|"waiting"
+---@field body string
+---@field events { author: string, time: integer, kind: "comment"|"review"|"commit"|"note", verdict?: "approved"|"changes_requested"|"commented"|"dismissed", text: string }[]
+---@field threads { path: string, line?: integer, resolved: boolean, outdated: boolean, comments: { author: string, text: string }[] }[]
+---@field runs { name: string, status: "passed"|"failed"|"running"|"neutral", url?: string }[] Its Checks.
+
+---The params of hosts.pull_request_create.
+---@class hikari.HostsPullRequestCreateParams
+---@field title string
+---@field body? string
+---@field target? string The branch it goes into. Defaults to the repository's default branch.
+---@field draft? boolean
+---@field repository? string The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's.
+
+---The result of hosts.pull_request_create.
+---@class hikari.HostsPullRequestCreateResult
+---@field number integer
+---@field url string
+
 ---The window the user works in opened or closed a Project, or the user moved to a window with another one.
 ---@class hikari.ProjectChangedData
 ---@field project hikari.Project
@@ -1887,6 +2081,24 @@ function hikari.presence.set_text(text) end
 ---@overload fun(operation: "programs.start", params: hikari.ProgramsStartParams): hikari.ProgramsStartResult?, hikari.Error?
 ---@overload fun(operation: "programs.send", params: hikari.ProgramsSendParams): hikari.ProgramsSendResult?, hikari.Error?
 ---@overload fun(operation: "programs.stop", params: hikari.ProgramsStopParams): hikari.ProgramsStopResult?, hikari.Error?
+---@overload fun(operation: "vcs.status", params?: hikari.VcsStatusParams): hikari.VcsStatusResult?, hikari.Error?
+---@overload fun(operation: "vcs.diff", params?: hikari.VcsDiffParams): hikari.VcsDiffResult?, hikari.Error?
+---@overload fun(operation: "vcs.log", params?: hikari.VcsLogParams): hikari.VcsLogResult?, hikari.Error?
+---@overload fun(operation: "vcs.line_history", params: hikari.VcsLineHistoryParams): hikari.VcsLineHistoryResult?, hikari.Error?
+---@overload fun(operation: "vcs.stage", params: hikari.VcsStageParams): hikari.VcsStageResult?, hikari.Error?
+---@overload fun(operation: "vcs.unstage", params: hikari.VcsUnstageParams): hikari.VcsUnstageResult?, hikari.Error?
+---@overload fun(operation: "vcs.discard", params: hikari.VcsDiscardParams): hikari.VcsDiscardResult?, hikari.Error?
+---@overload fun(operation: "vcs.commit", params: hikari.VcsCommitParams): hikari.VcsCommitResult?, hikari.Error?
+---@overload fun(operation: "vcs.branch_create", params: hikari.VcsBranchCreateParams): hikari.VcsBranchCreateResult?, hikari.Error?
+---@overload fun(operation: "vcs.switch", params: hikari.VcsSwitchParams): hikari.VcsSwitchResult?, hikari.Error?
+---@overload fun(operation: "vcs.stash_push", params?: hikari.VcsStashPushParams): hikari.VcsStashPushResult?, hikari.Error?
+---@overload fun(operation: "vcs.stash_apply", params: hikari.VcsStashApplyParams): hikari.VcsStashApplyResult?, hikari.Error?
+---@overload fun(operation: "vcs.fetch", params?: hikari.VcsFetchParams): hikari.VcsFetchResult?, hikari.Error?
+---@overload fun(operation: "vcs.pull", params?: hikari.VcsPullParams): hikari.VcsPullResult?, hikari.Error?
+---@overload fun(operation: "vcs.push", params?: hikari.VcsPushParams): hikari.VcsPushResult?, hikari.Error?
+---@overload fun(operation: "hosts.pull_requests", params?: hikari.HostsPullRequestsParams): hikari.HostsPullRequestsResult?, hikari.Error?
+---@overload fun(operation: "hosts.pull_request", params: hikari.HostsPullRequestParams): hikari.HostsPullRequestResult?, hikari.Error?
+---@overload fun(operation: "hosts.pull_request_create", params: hikari.HostsPullRequestCreateParams): hikari.HostsPullRequestCreateResult?, hikari.Error?
 ---@param operation string
 ---@param params? table
 ---@return any result

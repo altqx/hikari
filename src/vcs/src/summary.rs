@@ -255,12 +255,14 @@ fn moved_together(rows: &[LineDiffRow]) -> Vec<(MovedBy, Vec<usize>)> {
     moves
 }
 
+pub(crate) fn whole_line(line: &AssLineSnapshot, most: usize) -> String {
+    let (start, end) = (time(line.start_us), time(line.end_us));
+    let text = shortened(&line.text, most);
+    format!("{start}–{end} {} “{text}”", line.style)
+}
+
 fn line_row(row: &LineDiffRow, most: usize) -> Option<String> {
-    let whole = |line: &AssLineSnapshot| {
-        let (start, end) = (time(line.start_us), time(line.end_us));
-        let text = shortened(&line.text, most);
-        format!("{start}–{end} {} “{text}”", line.style)
-    };
+    let whole = |line: &AssLineSnapshot| whole_line(line, most);
     match row.kind {
         LineDiffKind::Unchanged => None,
         LineDiffKind::Added => {

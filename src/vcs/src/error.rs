@@ -28,6 +28,8 @@ pub enum VcsProblem {
     ChangedMeanwhile,
     /// A change can only be staged or discarded as a whole.
     NotInParts,
+    /// Open documents have changes that aren't saved.
+    UnsavedEdits,
     Failed,
 }
 

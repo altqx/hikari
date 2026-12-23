@@ -11,3 +11,4 @@ mod session_tests;
 mod snapshot_tests;
 mod summary_tests;
 mod sync_tests;
+mod work_tests;

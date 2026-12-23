@@ -1,12 +1,14 @@
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use hikari_vcs::{VcsFailure, VcsPort, VcsProblem, VcsRef, VcsRefs};
+use hikari_document::SubtitleDocument;
+use hikari_subtitle::LineId;
+use hikari_vcs::{AskedGit, GitWork, VcsFailure, VcsPort, VcsProblem, VcsRef, VcsRefs};
 use serde_json::{Value, json};
 
 use crate::host::ApiHost;
-use crate::operations::resolve_document;
-use crate::registry::{ApiError, ApiResult, Caller, err, errors, fail_with};
+use crate::operations::{resolve_document, target};
+use crate::registry::{ApiError, ApiResult, Caller, err, err_with, errors, fail, fail_with};
 
 const DEFAULT_COMMITS: usize = 50;
 
@@ -37,6 +39,7 @@ fn failure(failure: VcsFailure) -> Box<ApiError> {
         VcsProblem::Locked => (errors::BUSY, "locked"),
         VcsProblem::ChangedMeanwhile => (errors::REFUSED, "changed_meanwhile"),
         VcsProblem::NotInParts => (errors::REFUSED, "not_in_parts"),
+        VcsProblem::UnsavedEdits => (errors::REFUSED, "unsaved_edits"),
         VcsProblem::SignInNeeded => (errors::REFUSED, "sign_in_needed"),
         VcsProblem::Unreachable => (errors::UNAVAILABLE, "unreachable"),
         VcsProblem::PushRejected => (errors::REFUSED, "push_rejected"),
@@ -159,4 +162,66 @@ pub(crate) fn op_vcs_show(host: &ApiHost<'_>, caller: &Caller, params: &Value) -
         "path": shown.path,
         "text": shown.text,
     }))
+}
+
+/// The Git operations that only AI threads and MCP agents have. The gate before this asks the user.
+pub(crate) fn op_git(
+    host: &mut ApiHost<'_>,
+    caller: &Caller,
+    operation: &str,
+    params: &Value,
+) -> ApiResult {
+    if caller.is_plugin() {
+        return fail(
+            errors::NOT_GRANTED,
+            "Plugins read git with vcs.refs and vcs.show.",
+        );
+    }
+    let Some(work) = GitWork::read(operation, params) else {
+        return fail(errors::INVALID_PARAMS, "The parameters don't fit together.");
+    };
+    let is_line_history = matches!(work, GitWork::LineHistory { .. });
+    let line = if is_line_history {
+        Some(asked_line(host, caller, params)?)
+    } else {
+        None
+    };
+    let file = if is_line_history {
+        let path = document_path(host, caller, params)?;
+        let Some(path) = path else { return no_path() };
+        Some(path)
+    } else {
+        document_path(host, caller, params).ok().flatten()
+    };
+    let asked = AskedGit {
+        work,
+        repository: params["repository"].as_str().map(PathBuf::from),
+        project: Some(PathBuf::from(&caller.project)).filter(|root| !root.as_os_str().is_empty()),
+        file: file.map(PathBuf::from),
+        line,
+    };
+    let git = host.git.as_deref_mut();
+    let done = git
+        .ok_or_else(|| err(errors::UNAVAILABLE, "Git isn't available here."))?
+        .work(asked);
+    done.unwrap_or_else(|| Err(VcsFailure::new(VcsProblem::Cancelled, "Git was stopped.")))
+        .map_err(failure)
+}
+
+fn asked_line(
+    host: &ApiHost<'_>,
+    caller: &Caller,
+    params: &Value,
+) -> Result<(SubtitleDocument, usize), Box<ApiError>> {
+    let (_, session) = target(host, caller, params)?;
+    let id = LineId(params["line"].as_u64().unwrap_or_default());
+    let document = session.document();
+    match document.row(id) {
+        Some(index) => Ok((document.clone(), index)),
+        None => Err(err_with(
+            errors::NOT_FOUND,
+            format!("The Document has no Line {}.", id.0),
+            json!({ "line": id.0 }),
+        )),
+    }
 }

@@ -42,7 +42,7 @@ use crate::typeset_ops::{
     op_typeset_apply, op_typeset_check, op_typeset_clip, op_typeset_drawing, op_typeset_hydra,
     op_typeset_perspective, op_typeset_shift,
 };
-use crate::vcs_ops::{op_vcs_refs, op_vcs_show};
+use crate::vcs_ops::{op_git, op_vcs_refs, op_vcs_show};
 use crate::write_ops::{op_document_apply, op_group_begin, op_group_end, op_selection_set};
 
 #[inline]
@@ -87,6 +87,7 @@ pub(crate) fn dispatch_operation(
         OpKind::PresenceSetText => op_presence_set_text(host, caller, params),
         OpKind::VcsRefs => op_vcs_refs(host, caller, params),
         OpKind::VcsShow => op_vcs_show(host, caller, params),
+        OpKind::Git => op_git(host, caller, op, params),
         OpKind::PluginsList => op_plugins_list(host),
         OpKind::PluginsManifest => op_plugins_manifest(host, params),
         OpKind::PluginsScaffold => op_plugins_scaffold(host, caller, params),

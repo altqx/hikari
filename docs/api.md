@@ -44,6 +44,10 @@ Schemas use a subset of JSON Schema 2020-12: `type`, `properties`, `required`, `
 | `effects.apply` | write | A graph Line's generated Lines, as the editor's Apply writes them, as one undo step; Lua nodes don't run. |
 | `plugins.list`, `plugins.manifest` | read | The installed plugins with their tier and commands, and one plugin's `hikari-plugin.json`. |
 | `vcs.refs`, `vcs.show` | read | Plugins with `vcs.read` only: the branches, tags and recent commits of the git repository holding a Document, and the Document's file at a ref, read-only ([Git](plugins.md#git)). |
+| `vcs.status`, `vcs.diff`, `vcs.log`, `vcs.line_history` | read | AI threads and MCP agents only: a repository's state, its changes per Line, its commits and one Line's history. Files on the `ai.exclude` list are left out and counted. |
+| `vcs.stage`, `vcs.unstage`, `vcs.discard`, `vcs.commit`, `vcs.branch_create`, `vcs.switch`, `vcs.stash_push`, `vcs.stash_apply`, `vcs.fetch`, `vcs.pull`, `vcs.push` | write | AI threads only, in a trusted folder, one after the user's own jobs. What would change open files is refused with reason `unsaved_edits` while a tab of the repository has unsaved changes. A push never replaces commits, a large file isn't committed, and commits on no branch aren't left behind. |
+| `hosts.pull_requests`, `hosts.pull_request` | read | AI threads and MCP agents only: the open pull requests of a repository, and one with its texts, threads and Checks, read with the user's Account. The token is never given out. |
+| `hosts.pull_request_create` | write | AI threads only: opens a pull request of the current branch, once all its commits are pushed. |
 | `plugins.review` | read | A scaffolded or granted package as the install question shows it, with its text files and SHA-256. |
 | `plugins.scaffold` | write | A new plugin from the guide's template in the AI plugins folder, packed as a `.hikariplugin`; nothing installs. |
 | `plugins.install` | write | Installs the package the user approved in the agent's card; any other caller gets `not_granted` ([AI-written plugins](ai-agent.md#ai-written-plugins)). |

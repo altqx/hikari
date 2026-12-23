@@ -25,9 +25,9 @@ use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, StillWaiting, api_erro
 use hikari_ai_ui::review::AiReviewHub;
 use hikari_api::folder_skills::{SkillHost, SkillTiers};
 use hikari_api::{
-    AiReviewHost, Api, ApiError as HikariApiError, ApiHost, ApiResult, Caller, CommandHost,
-    DocumentHost, EventBus, FROZEN_REFERENCE_JSON, PanelHost, Registry, RowMarks, SettingsHost,
-    WorkspaceDocument, check_write_place,
+    AiReviewHost, Api, ApiError as HikariApiError, ApiHost, ApiResult, AskedGit, Caller,
+    CommandHost, DocumentHost, EventBus, FROZEN_REFERENCE_JSON, GitHost, PanelHost, Registry,
+    RowMarks, SettingsHost, VcsFailure, WorkspaceDocument, check_write_place,
 };
 use hikari_document::{DocumentId, SessionGenerations};
 use hikari_i18n::I18n;
@@ -39,6 +39,7 @@ use hikari_shell::{
 };
 use hikari_tools_ui::{SharedProblemsChanged, shared_problems};
 use hikari_vcs::GitEngine;
+use hikari_vcs_panel::source_control::do_thread_work;
 use hikari_video::frame::VideoDecoderFactory;
 use serde_json::Value;
 
@@ -55,7 +56,7 @@ use ports::{
     AppCell, DocumentsPort, FilesPort, ProjectPort, ReviewPort, SettingsPort, TranslationPort,
 };
 pub(crate) use ports::{app_places, project_ai_exclude};
-use slow::{SlowWork, Studio};
+use slow::{Done, SlowWork, Studio, Wanted};
 
 fn with_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
     match cx.try_global::<I18nHandle>() {
@@ -119,6 +120,17 @@ impl AppApi {
 fn is_api_busy(cx: &App) -> bool {
     cx.try_global::<AppApi>()
         .is_none_or(|app_api| app_api.state.is_none())
+}
+
+struct GitPort<'a>(&'a RefCell<SlowWork>);
+
+impl GitHost for GitPort<'_> {
+    fn work(&mut self, asked: AskedGit) -> Option<Result<Value, VcsFailure>> {
+        match self.0.borrow_mut().ask(Wanted::Git(Arc::new(asked)))? {
+            Done::Git(done) => Some(done),
+            _ => None,
+        }
+    }
 }
 
 struct TakenSession {
@@ -254,6 +266,7 @@ fn with_slow_work<R>(
         let project_port = ProjectPort(app);
         let translation_port = TranslationPort { cx: app, paths };
         let mut keyframes_port = KeyframesPort(app);
+        let mut git_port = GitPort(slow);
         let mut commands_port = CommandsPort {
             cx: app,
             after: Rc::clone(&after),
@@ -293,6 +306,7 @@ fn with_slow_work<R>(
             effects: Some(&effects_port),
             typeset: Some(&effects_port),
             vcs: Some(&git),
+            git: Some(&mut git_port),
             ..ApiHost::default()
         };
         let out = f(&mut api, &mut host);
@@ -601,11 +615,16 @@ pub(crate) async fn call_api(
         let Some(wanted) = missing.filter(|_| waiting()) else {
             break;
         };
-        let Some(studio) = cx.update(studio) else {
-            break;
-        };
-        let Ok(done) = studio.run(wanted.clone(), waiting).await else {
-            break;
+        let done = if let Wanted::Git(asked) = &wanted {
+            Done::Git(do_thread_work((**asked).clone(), cx).await)
+        } else {
+            let Some(studio) = cx.update(studio) else {
+                break;
+            };
+            let Ok(done) = studio.run(wanted.clone(), waiting).await else {
+                break;
+            };
+            done
         };
         slow.borrow_mut().give(wanted, done);
         (result, missing) = call(cx);
