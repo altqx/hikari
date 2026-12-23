@@ -228,6 +228,8 @@ pub struct GeneratorContext<'a> {
     pub derived_seed: u64,
     pub lua_seed_53: u64,
     pub include_sources_for_aegisub: bool,
+    pub forced_only: bool,
+    pub no_sdh: bool,
 }
 
 /// A file as its generators see it, includes and all.
@@ -242,6 +244,11 @@ impl GeneratorContext<'_> {
     /// The seed of a block: its own `seed:`, or the file's.
     pub fn block_seed(&self, own: Option<&HssId>) -> HssId {
         own.cloned().unwrap_or_else(|| self.doc.seed())
+    }
+
+    /// Whether a Line is in this version of the file and isn't a comment.
+    pub fn shows(&self, line: &LineBlock) -> bool {
+        !line.comment && is_exported(line, self.forced_only, self.no_sdh)
     }
 }
 
@@ -744,6 +751,8 @@ impl<'a> Plan<'a> {
             derived_seed,
             lua_seed_53: lua_seed_53(derived_seed),
             include_sources_for_aegisub: self.options.include_sources_for_aegisub,
+            forced_only: self.options.forced_only,
+            no_sdh: self.options.no_sdh,
         }
     }
 
@@ -818,7 +827,7 @@ impl<'a> Plan<'a> {
     ) -> Result<(), CompileError> {
         match block {
             HssBlock::Line(line) => {
-                if !passes_export_filters(line, self.options) {
+                if !is_exported(line, self.options.forced_only, self.options.no_sdh) {
                     laying.leave_out(&line.id);
                     return Ok(());
                 }
@@ -1057,6 +1066,31 @@ impl LiveBlocks {
         made_from_blocks(&self.bare).eq(made_from_blocks(&other.bare))
     }
 
+    /// The effects with several sources of which one is not the same.
+    pub fn effects_with_changed_sources(&self, other: &Self) -> HashSet<&HssId> {
+        let effects = || {
+            let blocks = self.bare.iter();
+            blocks.filter_map(|block| match block {
+                HssBlock::Effect(effect) if effect.sources.len() > 1 => Some(effect),
+                _ => None,
+            })
+        };
+        let sources: HashSet<&HssId> = effects().flat_map(|effect| &effect.sources).collect();
+        if sources.is_empty() {
+            return HashSet::new();
+        }
+        let [now, before] = [self, other].map(|file| blocks_by_id(&file.bare, &sources));
+        effects()
+            .filter(|effect| {
+                effect
+                    .sources
+                    .iter()
+                    .any(|id| now.get(id) != before.get(id))
+            })
+            .map(|effect| &effect.id)
+            .collect()
+    }
+
     pub fn maker<'a>(
         &'a self,
         run: &'a CompileRun,
@@ -1067,6 +1101,19 @@ impl LiveBlocks {
             bare: Plan::new(&self.doc, &self.bare_styles, &self.bare, run, options),
         }
     }
+}
+
+fn blocks_by_id<'a>(
+    blocks: &'a [HssBlock],
+    wanted: &HashSet<&HssId>,
+) -> HashMap<&'a HssId, &'a HssBlock> {
+    let mut found = HashMap::new();
+    for block in blocks {
+        if let Some(id) = block.id().filter(|id| wanted.contains(id)) {
+            found.entry(id).or_insert(block);
+        }
+    }
+    found
 }
 
 fn shared_blocks(blocks: &[HssBlock]) -> impl Iterator<Item = &HssBlock> {
@@ -1590,14 +1637,8 @@ struct PlannedEvent {
     is_for_aegisub: bool,
 }
 
-fn passes_export_filters(line: &LineBlock, options: &CompileOptions<'_>) -> bool {
-    if options.forced_only && !line.forced {
-        return false;
-    }
-    if options.no_sdh && line.sound {
-        return false;
-    }
-    true
+fn is_exported(line: &LineBlock, forced_only: bool, no_sdh: bool) -> bool {
+    (line.forced || !forced_only) && !(line.sound && no_sdh)
 }
 
 fn sanitize_ass_field(bytes: &[u8]) -> Vec<u8> {

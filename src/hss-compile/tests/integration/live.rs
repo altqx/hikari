@@ -246,6 +246,14 @@ fn an_edit_makes_only_what_it_changed() {
     let restyled = ordinary.replace("50 Arial", "60 Arial");
     let (_, ran) = next(&made, &restyled, &[]);
     assert_eq!(ran, ["aaaaaaaa", "bbbbbbbb", "cccccccc"]);
+
+    let between = ordinary.replace("source: aaaaaaaa", "source: aaaaaaaa\nsource: dddddddd");
+    let (made, ran) = next(&made, &between, &[]);
+    assert_eq!(ran, ["aaaaaaaa", "dddddddd"]);
+    let (made, ran) = next(&made, &between.replace("> gradient", "> other"), &[]);
+    assert_eq!(ran, ["aaaaaaaa", "dddddddd"], "each Line of one gradient");
+    let (_, ran) = next(&made, &between.replace("> layers", "> other"), &[]);
+    assert_eq!(ran, ["aaaaaaaa", "bbbbbbbb", "dddddddd"]);
 }
 
 const SONG: &str = "HikariSub Source 1

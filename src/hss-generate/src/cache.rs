@@ -897,7 +897,14 @@ impl GeneratorProvider for CachedGenerators<'_> {
         source: &HssBlock,
         ctx: &GeneratorContext<'_>,
     ) -> Made {
-        let call = self.call(MadeBy::EffectOrMotion(&effect.id), source, ctx);
+        let mut call = self.call(MadeBy::EffectOrMotion(&effect.id), source, ctx);
+        if let Some(call) = &mut call
+            && effect.sources.len() > 1
+            && (ctx.forced_only || ctx.no_sdh)
+        {
+            let version = [ctx.forced_only, ctx.no_sdh].map(u8::from);
+            call.key = Hasher::default().part(call.key).part(version).finish();
+        }
         self.lines(call, ctx, || {
             self.setup.generators.run_effect(effect, source, ctx)
         })
@@ -1266,6 +1273,13 @@ style: Song
             compiled(setup, &FILE.replace(from, to));
             assert_eq!(runs.count(), reruns, "{to}");
         }
+        let options = CompileOptions {
+            no_sdh: true,
+            ..CompileOptions::default()
+        };
+        let cached = CachedGenerators::new(setup);
+        compile_to_ass(&document(FILE), None, &cached, &options).unwrap();
+        assert_eq!(runs.count(), 2, "Lines left out move a gradient's strips");
     }
 
     #[test]
