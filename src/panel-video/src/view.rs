@@ -100,6 +100,7 @@ const WHEEL_LINES_PER_NOTCH: f64 = 3.0;
 const PAN_THRESHOLD: f64 = 3.0;
 const RECENT_FILES_SHOWN: usize = 20;
 const PICTURE_POLL_INTERVAL: Duration = Duration::from_millis(8);
+const SLOW_SEEK: Duration = Duration::from_millis(250);
 
 fn wheel_notches(ev: &ScrollEvent) -> (f64, f64) {
     match ev.delta {
@@ -358,6 +359,7 @@ pub struct VideoPanelView {
     media_playing_seen: Option<bool>,
     seek_settle: Option<Task<()>>,
     picture_wait: Option<Task<()>>,
+    seek_is_slow: bool,
     pts_ms: i64,
     volume: f32,
     volume_steps: i32,
@@ -574,6 +576,7 @@ impl VideoPanelView {
             media_playing_seen: None,
             seek_settle: None,
             picture_wait: None,
+            seek_is_slow: false,
             pts_ms: 0,
             volume: video_volume_gain(initial_volume_steps) as f32,
             volume_steps: initial_volume_steps,
@@ -1890,12 +1893,25 @@ impl VideoPanelView {
         if self.picture_wait.is_some() || self.playing || !self.is_seeking(cx) {
             return;
         }
+        let mut last_picture = self.active_source(cx).and_then(|s| s.presented_frame());
+        let mut last_picture_at = cx.background_executor().now();
         self.picture_wait = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(PICTURE_POLL_INTERVAL).await;
+                let now = cx.background_executor().now();
                 let waiting = this.update(cx, |view, cx| {
                     view.poll_vsync_now(cx);
                     let waiting = !view.playing && view.is_seeking(cx);
+                    let picture = view.active_source(cx).and_then(|s| s.presented_frame());
+                    if last_picture != picture {
+                        last_picture = picture;
+                        last_picture_at = now;
+                    }
+                    let slow = waiting && now - last_picture_at >= SLOW_SEEK;
+                    if view.seek_is_slow != slow {
+                        view.seek_is_slow = slow;
+                        cx.notify();
+                    }
                     if !waiting {
                         view.picture_wait = None;
                     }
@@ -3852,11 +3868,18 @@ mod tests {
         let session_frame =
             |vcx: &mut VisualTestContext| media.read_with(vcx, |media, _| media.current_frame());
         assert_eq!(session_frame(vcx), Some(104));
+        let wait = |vcx: &mut VisualTestContext, time| {
+            vcx.executor().advance_clock(time);
+            vcx.run_until_parked();
+            view.read_with(vcx, |v, _| (v.picture_wait.is_some(), v.seek_is_slow))
+        };
+        assert_eq!(wait(vcx, super::PICTURE_POLL_INTERVAL), (true, false));
+        assert_eq!(wait(vcx, super::SLOW_SEEK), (true, true));
+        source.show_slowly(50, true);
+        assert_eq!(wait(vcx, super::PICTURE_POLL_INTERVAL), (true, false));
         source.show_slowly(10, false);
-        vcx.executor().advance_clock(super::PICTURE_POLL_INTERVAL);
-        vcx.run_until_parked();
+        assert_eq!(wait(vcx, super::PICTURE_POLL_INTERVAL), (false, false));
         assert_eq!(session_frame(vcx), Some(10));
-        view.read_with(vcx, |v, _| assert!(v.picture_wait.is_none()));
     }
 
     #[gpui::test]
