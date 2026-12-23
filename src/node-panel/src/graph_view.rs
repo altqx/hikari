@@ -978,7 +978,10 @@ impl NodeGraphView {
         let selection = self.snap.selection.clone();
         let (vw, vh) = self.viewport();
         match symbol {
-            "NODE_GRAPH_ADD_NODE" => self.open_add(None, "", cx),
+            "NODE_GRAPH_ADD_NODE" => {
+                window.focus(&self.focus, cx);
+                self.open_add(None, "", cx);
+            }
             "NODE_GRAPH_SELECT_ALL" => {
                 let all = self.snap.nodes.iter().map(|n| n.id.clone()).collect();
                 self.set_selection(all, cx);
@@ -998,6 +1001,7 @@ impl NodeGraphView {
                 if selection.len() != 1 {
                     return false;
                 }
+                window.focus(&self.focus, cx);
                 self.start_rename(&selection[0], cx);
             }
             "NODE_GRAPH_COPY" => return self.copy(cx),
@@ -2442,6 +2446,14 @@ impl NodeGraphView {
                 let _ = view.update(cx, act);
             }
         };
+        let add = {
+            let view = view.clone();
+            move |window: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |this, cx| {
+                    this.run_hotkey("NODE_GRAPH_ADD_NODE", window, cx);
+                });
+            }
+        };
         let mut tools: Vec<HeaderTool> = crumbs
             .into_iter()
             .enumerate()
@@ -2459,13 +2471,9 @@ impl NodeGraphView {
             })
             .collect();
         tools.push(
-            HeaderTool::new(
-                ADD,
-                tr(cx, "node-effects-add-node-cfb3ebda"),
-                does(|this, cx| this.open_add(None, "", cx)),
-            )
-            .icon("add")
-            .enabled(has_graph && editable),
+            HeaderTool::new(ADD, tr(cx, "node-effects-add-node-cfb3ebda"), add)
+                .icon("add")
+                .enabled(has_graph && editable),
         );
         if has_graph {
             tools.extend([
