@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,9 +10,10 @@ use hikari_fonts::{
     FontCollector, FontError, FontServiceEnvironment, FontServicePort, NoteKind, UsedFaceStatus,
     sha256_hex,
 };
+use hikari_matroska::mux::picks::free_name;
 use hikari_matroska::mux::{
     MatroskaPart, MkvToolNixTools, MuxAttachmentPlan, MuxError, MuxMismatch, MuxPlan, MuxSource,
-    SourceAttachment, TrackType, extract_to_files, font_mime_type, read_source,
+    MuxTrackPlan, SourceAttachment, TrackType, extract_to_files, font_mime_type, read_source,
 };
 use hikari_subtitle::{Document, SharedLine, embedding_restricted};
 
@@ -23,8 +24,15 @@ const MATROSKA: &str = "Matroska";
 
 /// An ASS track of the plan and its text, without fonts of its own.
 struct Text {
-    track: usize,
+    file: PathBuf,
+    id: u64,
     script: Vec<u8>,
+}
+
+impl Text {
+    fn is_of(&self, track: &MuxTrackPlan) -> bool {
+        track.source_track_id == self.id && track.source_file == self.file
+    }
 }
 
 struct Font {
@@ -92,13 +100,13 @@ impl FontInputs {
             }
             let file = &planned.source_file;
             if file.extension().is_some_and(|ending| ending == "ass") {
-                inputs.add_text(track, file)?;
+                inputs.add_text(planned, file)?;
                 continue;
             }
             let text = inputs.folder.join(format!("track-{track}.ass"));
             let part = [(planned.source_track_id, text.clone())];
             extract_to_files(tools, file, MatroskaPart::Tracks, &part, Some(cancel))?;
-            inputs.add_text(track, &text)?;
+            inputs.add_text(planned, &text)?;
         }
         Ok(inputs)
     }
@@ -114,7 +122,7 @@ impl FontInputs {
         for (index, font) in extract_fonts(tools, video, source, &self.folder, cancel)? {
             self.in_video.push((index, font));
         }
-        let texts: Vec<(usize, u64, PathBuf)> = plan
+        let texts: Vec<(&MuxTrackPlan, PathBuf)> = plan
             .tracks
             .iter()
             .enumerate()
@@ -123,23 +131,27 @@ impl FontInputs {
             .filter(|(_, track)| track.codec == ASS_CODEC)
             .map(|(index, track)| {
                 let file = self.folder.join(format!("track-{index}.ass"));
-                (index, track.source_track_id, file)
+                (track, file)
             })
             .collect();
         let files: Vec<_> = texts
             .iter()
-            .map(|(_, id, file)| (*id, file.clone()))
+            .map(|(track, file)| (track.source_track_id, file.clone()))
             .collect();
         extract_to_files(tools, video, MatroskaPart::Tracks, &files, Some(cancel))?;
-        for (track, _, file) in &texts {
-            self.add_text(*track, file)?;
+        for (track, file) in &texts {
+            self.add_text(track, file)?;
         }
         Ok(())
     }
 
-    fn add_text(&mut self, track: usize, file: &Path) -> Result<(), MuxError> {
+    fn add_text(&mut self, track: &MuxTrackPlan, file: &Path) -> Result<(), MuxError> {
         let script = fs::read(file).map_err(unreadable(file))?;
-        self.texts.push(Text { track, script });
+        self.texts.push(Text {
+            file: track.source_file.clone(),
+            id: track.source_track_id,
+            script,
+        });
         Ok(())
     }
 
@@ -154,9 +166,11 @@ impl FontInputs {
     }
 
     fn kept<'a>(&'a self, plan: &'a MuxPlan) -> impl Iterator<Item = &'a Text> {
-        self.texts
-            .iter()
-            .filter(|text| plan.tracks.get(text.track).is_some_and(|track| track.keep))
+        let is_kept = |text: &&Text| {
+            let mut kept = plan.tracks.iter().filter(|track| track.keep);
+            kept.any(|track| text.is_of(track))
+        };
+        self.texts.iter().filter(is_kept)
     }
 }
 
@@ -289,6 +303,25 @@ impl FontCheck {
         self.looks_the_same && !self.waits_for_a_tick(ticks)
     }
 
+    pub(super) fn ticks_of(&self, chosen: &BTreeMap<String, bool>) -> FontTicks {
+        let named = self.fonts.iter().filter_map(|font| {
+            let keep = chosen.get(&font.name)?;
+            Some((font.place.clone(), *keep))
+        });
+        named.collect()
+    }
+
+    pub(super) fn against_the_check(&self, ticks: &FontTicks) -> Vec<(String, Option<bool>)> {
+        let fonts = self.fonts.iter().map(|font| {
+            let tick = is_ticked(font, ticks);
+            (
+                font.name.clone(),
+                (tick != font.starts_ticked()).then_some(tick),
+            )
+        });
+        fonts.collect()
+    }
+
     /// The ticks that made `plan`, whichever folder its fonts were written to.
     pub(super) fn ticks_in(&self, plan: &MuxPlan) -> FontTicks {
         let attached = |file: &Path| {
@@ -309,8 +342,9 @@ impl FontCheck {
     }
 
     pub(super) fn apply(&self, ticks: &FontTicks, plan: &mut MuxPlan) {
-        plan.attachments.clear();
-        let mut names: BTreeSet<String> = BTreeSet::new();
+        plan.attachments.retain(|attachment| !attachment.is_font);
+        let others = plan.attachments.iter();
+        let mut names: BTreeSet<String> = others.map(|other| other.name.to_lowercase()).collect();
         for font in &self.fonts {
             let ticked = is_ticked(font, ticks);
             match &font.place {
@@ -340,19 +374,6 @@ impl FontCheck {
     }
 }
 
-/// Players that write attachments to a folder would lose one of two fonts with one name.
-fn free_name(name: &str, taken: &BTreeSet<String>) -> String {
-    let (stem, ending) = match name.rsplit_once('.') {
-        Some((stem, ending)) => (stem, format!(".{ending}")),
-        None => (name, String::new()),
-    };
-    let numbered = (2..).map(|number| format!("{stem} ({number}){ending}"));
-    std::iter::once(name.to_owned())
-        .chain(numbered)
-        .find(|name| !taken.contains(&name.to_lowercase()))
-        .unwrap_or_default()
-}
-
 /// Finds the fonts the kept ASS tracks use, by Collect fonts' rules.
 pub(super) fn check_fonts(
     service: &dyn FontServicePort,
@@ -366,8 +387,9 @@ pub(super) fn check_fonts(
         .collect();
     let documents: Vec<_> = loaded
         .iter()
-        .map(|(text, document)| CollectorDocument {
-            tab: i32::try_from(text.track).unwrap_or(i32::MAX),
+        .enumerate()
+        .map(|(tab, (text, document))| CollectorDocument {
+            tab: i32::try_from(tab).unwrap_or(i32::MAX),
             ass: true,
             script: text.script.clone(),
             document: Some(document),
@@ -596,12 +618,9 @@ impl FontProof {
                 drawn => drawn.is_ok_and(|drawn| drawn.identical),
             };
             if !looks_the_same {
-                let kept_before = self.plan.tracks[..text.track]
-                    .iter()
-                    .filter(|track| track.keep);
-                mismatches.push(MuxMismatch::Fonts {
-                    number: kept_before.count() + 1,
-                });
+                let mut kept = self.plan.tracks.iter().filter(|track| track.keep);
+                let number = kept.position(|track| text.is_of(track));
+                mismatches.extend(number.map(|at| MuxMismatch::Fonts { number: at + 1 }));
             }
         }
         Ok(mismatches)
@@ -611,7 +630,7 @@ impl FontProof {
 #[cfg(test)]
 mod tests {
     use hikari_font_sys::LibassFontService;
-    use hikari_matroska::mux::{MuxTrackPlan, SourceAttachmentPlan};
+    use hikari_matroska::mux::SourceAttachmentPlan;
 
     use super::*;
 
@@ -653,7 +672,8 @@ Dialogue: 0,0:00:00.00,0:00:02.00,A,,0,0,0,,Abc\n";
         };
         let inputs = FontInputs {
             texts: vec![Text {
-                track: 1,
+                file: "subtitles.ass".into(),
+                id: 0,
                 script: SCRIPT.to_vec(),
             }],
             in_video: in_video.into_iter().enumerate().collect(),

@@ -756,6 +756,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
         id: 5268,
     },
     HotkeyActionDef {
+        symbol: "GLOBAL_IMPORT_MTXCFG",
+        id: 5399,
+    },
+    HotkeyActionDef {
         symbol: "GLOBAL_IMPORT_TEXT",
         id: 5375,
     },
@@ -2588,6 +2592,7 @@ pub const HOTKEY_SYMBOLS_BY_ID: &[(i32, &str)] = &[
     (5396, "GLOBAL_MUX_ALL"),
     (5397, "GLOBAL_MUX_CHANGED"),
     (5398, "GLOBAL_SHOW_CHAPTERS"),
+    (5399, "GLOBAL_IMPORT_MTXCFG"),
     (5400, "GLOBAL_CONVERT_TO_HSS"),
     (6001, "NODE_GRAPH_ADD_NODE"),
     (6002, "NODE_GRAPH_COPY"),
@@ -3113,6 +3118,7 @@ pub const HOTKEY_NAMES: &[(i32, &str)] = &[
     (5396, "Mux all episodes"),
     (5397, "Mux changed episodes"),
     (5398, "Chapters"),
+    (5399, "Import MKVToolNix settings…"),
     (5400, "Convert to .hss…"),
     (6001, "Add node…"),
     (6002, "Copy"),
@@ -4128,9 +4134,9 @@ pub const GLOBAL_ORDER: &[i32] = &[
     5266, 5267, 5282, 5271, 5272, 5273, 5274, 5275, 5276, 5277, 5278, 5279, 5280, 5281, 5307, 5306,
     5309, 5308, 5311, 5310, 5313, 5312, 5315, 5314, 5317, 5316, 5285, 5286, 5287, 5288, 5289, 5290,
     5291, 5292, 5293, 5294, 5295, 5296, 5297, 5298, 5299, 5334, 5335, 5303, 5336, 5168, 5373, 5167,
-    5158, 5159, 5304, 5305, 5300, 5215, 5029, 5398, 5395, 5396, 5397, 5283, 5284, 5252, 5253, 5251,
-    5248, 5247, 5245, 5246, 5249, 5250, 5254, 5243, 5242, 5345, 5379, 5380, 5381, 5382, 5383, 5384,
-    5385, 5386, 5387, 5388, 5389, 5390, 5391, 5392, 5393,
+    5158, 5159, 5304, 5305, 5300, 5215, 5029, 5398, 5395, 5396, 5397, 5399, 5283, 5284, 5252, 5253,
+    5251, 5248, 5247, 5245, 5246, 5249, 5250, 5254, 5243, 5242, 5345, 5379, 5380, 5381, 5382, 5383,
+    5384, 5385, 5386, 5387, 5388, 5389, 5390, 5391, 5392, 5393,
 ];
 pub const GRID_ORDER: &[i32] = &[
     4514, 4515, 4516, 4517, 4518, 4519, 4527, 4526, 4559, 4560, 4528, 4529, 4530, 4547, 4521, 4522,
@@ -4624,6 +4630,7 @@ pub const HOTKEY_FTL_IDS: &[(i32, &str)] = &[
     (5396, "hotkeys-mux-all-episodes"),
     (5397, "hotkeys-mux-changed-episodes"),
     (5398, "hotkeys-chapters"),
+    (5399, "hotkeys-import-mkvtoolnix-settings"),
     (5400, "hotkeys-convert-to-hss"),
     (6001, "hotkeys-add-node"),
     (6002, "hotkeys-copy"),

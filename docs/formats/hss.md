@@ -187,7 +187,7 @@ The first text line is `HikariSub Source 1`. The script properties follow as fie
 - **Editing.** Included Lines show in the Grid as read-only rows with the file's name. **Open include** opens that file in its own tab. Editing an included style asks: **Change shared file** or **Override here** (Q872).
 - **A styles-only file** is a `.hss` with styles and no Lines. It is the way to share styles across episodes.
 - **Chapters** in an included file are dropped, with a note in Problems (Q931).
-- **Mux blocks** in an included file are the series recipe, the usual one being `series.hss`. This file's `[mux]` and `[mux-track]` blocks override them field by field, by track key (Q926). The include's offset doesn't apply to them.
+- **Mux blocks** in an included file are the series recipe, the usual one being `series.hss`. This file's `[mux]` and `[mux-track]` blocks override them field by field, by track key (Q926), and a `[mux-attachment]` block takes the place of theirs with the same name. The include's offset doesn't apply to them.
 
 ## Blocks
 
@@ -594,7 +594,7 @@ mime: image/jpeg
 description: Episode 4 cover
 ```
 
-An attachment besides the collected fonts, by its name in the MKV. Collected fonts aren't written: the font check finds them again (Q920).
+An attachment besides the collected fonts, by its name in the MKV. It replaces the source's attachment of the same name. Collected fonts aren't written: the font check finds them again (Q920). A block without `file:` and `drop` keeps the source's attachment or font of this name, whatever the font check says. A `file:` that is missing or has another hash is left out, and the Mux window says so.
 
 | Field | Value | Default |
 | --- | --- | --- |
