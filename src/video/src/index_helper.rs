@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
-use std::{env, fs, io, process};
+use std::{env, fs, io, process, thread};
 
 use hikari_helper_framing::{Outcome, kind};
 use hikari_helper_host::{Event, HelperHost, HostError, HostEvent, Limits};
@@ -44,6 +44,7 @@ impl IndexHelper {
         let audio_track = first_audio_track(&helper.ask(&Request::Probe { path }, progress)?)?;
         let kept = kept_at(audio_track.unwrap_or(NO_AUDIO));
         if let Some(file) = kept.as_ref().filter(|file| is_current(file)) {
+            helper.stop_in_background();
             return Ok(MediaIndex::saved(file.clone(), audio_track));
         }
 
@@ -64,13 +65,14 @@ impl IndexHelper {
             },
             progress,
         );
-        drop(helper);
         if let Err(error) = indexed {
+            drop(helper);
             if let Some(kept) = kept {
                 let _ = fs::remove_file(kept);
             }
             return Err(error);
         }
+        helper.stop_in_background();
         Ok(match kept {
             Some(kept) if !temporary.file().exists() => MediaIndex::saved(kept, audio_track),
             _ => temporary,
@@ -117,6 +119,11 @@ impl Helper {
                 format!("cannot start {}", program.display()),
             )),
         }
+    }
+
+    /// Lets the caller go on while the finished process ends.
+    fn stop_in_background(self) {
+        thread::spawn(move || drop(self));
     }
 
     fn ask(
