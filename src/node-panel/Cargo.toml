@@ -18,6 +18,8 @@ hikari-ass.workspace = true
 hikari-automation.workspace = true
 hikari-dock.workspace = true
 hikari-document.workspace = true
+hikari-hss-generate = { path = "../hss-generate" }
+hikari-hss-session = { path = "../hss-session" }
 hikari-i18n.workspace = true
 hikari-node-effects = { path = "../node-effects" }
 hikari-seams.workspace = true
@@ -32,7 +34,6 @@ smallvec.workspace = true
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform.workspace = true
-hikari-hss-session = { path = "../hss-session" }
 hikari-test-support.workspace = true
 
 [lints]

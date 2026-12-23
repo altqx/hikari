@@ -98,11 +98,9 @@ pub fn set_gradient(
         return Err(GradientRefusal::NotOwnLine);
     }
     let made_by = |id: &HssId| generator_of(binding.hss(), id);
-    if sources
-        .iter()
-        .filter_map(made_by)
-        .any(|block| !is_gradient(block))
-    {
+    let chosen = binding.hss().lines_chosen_by_graphs();
+    let is_others = |id: &HssId| made_by(id).map_or(chosen.contains(id), |by| !is_gradient(by));
+    if sources.iter().any(is_others) {
         return Err(GradientRefusal::AnotherTool);
     }
     let new_ids: Vec<HssId> = sources

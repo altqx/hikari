@@ -3,6 +3,7 @@ use hikari_hss::{
     CompileError, GeneratedAssLine, GeneratorContext, GeneratorFailure, GraphBlock, HssBlock,
     HssId, MadePlace,
 };
+use hikari_hss_session::shown_style_name;
 use hikari_node_effects::karaoke_layout::Resolution;
 use hikari_node_effects::{
     AudioPeaksInput, BlockSeeds, GeneratedPlace, NodeEffectOptions, NodeEffectProblem,
@@ -123,7 +124,7 @@ fn run(
     line_seeds: BTreeMap<LineId, u64>,
     inputs: &Inputs,
 ) -> NodeEffectRun {
-    let style = block.style.as_deref().unwrap_or_default();
+    let style = &shown_style_name(block.style.as_deref().unwrap_or_default());
     let document = file.document();
     let services = &inputs.services;
     let progress = NodeEffectProgress {
@@ -210,8 +211,8 @@ mod tests {
     use hikari_ass::load_ass;
     use hikari_document::SubtitleDocument;
     use hikari_hss::{
-        CompileError, CompileOptions, CompiledAss, GeneratorFailure, HssId, compile_to_ass,
-        derive_line_seed, parse_hss,
+        CompileError, CompileOptions, CompiledAss, GeneratorFailure, HssDiagnosticKind, HssId,
+        compile_to_ass, derive_line_seed, parse_hss,
     };
     use hikari_hss_session::open_hss;
     use hikari_node_effects::{
@@ -313,6 +314,55 @@ mod tests {
             applied,
             "and no karaoke Line is left to show twice"
         );
+    }
+
+    #[test]
+    fn a_graph_finds_a_style_that_has_a_comma_in_its_name() {
+        let graph = SPARKLES.replace("SCOPE", "graph");
+        let plain = file(&graph, &karaoke("p7d4n2ce", "1"));
+        let comma = plain.replace("Romaji", "Romaji, top");
+        let made =
+            |source: &str| texts(&compiled(source, LuaPermission::Denied).expect("compiles"));
+        assert_eq!(made(&comma), made(&plain));
+    }
+
+    #[test]
+    fn a_line_with_an_effect_gets_no_lines_from_a_graph_and_the_file_says_so() {
+        let graph = SPARKLES.replace("SCOPE", "graph").replacen(
+            '{',
+            r#"{"target": "lines", "sources": [{"id": "k3m5x2qa"}], "#,
+            1,
+        );
+        let line = "@k3m5x2qa 0:01 0:02\nstyle: Plain\n> Bakery\n\n";
+        let effect = "[effect e2a3b4c5] gradient\nsource: k3m5x2qa\nmode: by-char\ntag: 1c &H000000FF &H00FF0000\n";
+        let made =
+            |source: &str| texts(&compiled(source, LuaPermission::Denied).expect("compiles"));
+        let both = file(&graph, &format!("{line}{effect}"));
+        let effect_only = both.replace("k3m5x2qa\"", "k3m5x2qb\"");
+        assert_eq!(made(&both), made(&effect_only));
+        assert_ne!(made(&both), made(&file(&graph, line)));
+
+        let told = |source: &str| {
+            let found = parse_hss(source.as_bytes()).diagnostics.into_iter();
+            let is_second =
+                |kind: &_| matches!(kind, HssDiagnosticKind::DuplicateGeneratorForLine { .. });
+            found
+                .filter(|d| is_second(&d.kind))
+                .map(|d| d.pos.line)
+                .collect::<Vec<_>>()
+        };
+        let block = both.lines().position(|line| line.starts_with("[graph"));
+        assert_eq!(told(&both), [block.expect("a graph") + 1]);
+        assert!(told(&effect_only).is_empty());
+        let by_style = file(
+            &SPARKLES.replace("SCOPE", "graph"),
+            &format!("{line}{effect}"),
+        );
+        let by_style = by_style.replace("style: Plain", "style: Romaji");
+        assert!(told(&by_style).is_empty(), "its style may have other Lines");
+        assert_eq!(made(&by_style), made(&both));
+        let sung = by_style.replace("Bakery", "{\\k50}Ba{\\k50}kery");
+        assert_eq!(told(&sung).len(), 1);
     }
 
     #[test]
