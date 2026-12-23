@@ -1072,7 +1072,8 @@ pub fn extend_track(track: &MotionTrack, before: i32, after: i32) -> ExtendedTra
     out
 }
 
-fn is_animated(text: &str) -> bool {
+/// Whether a Line's text changes while it shows, which frames added to it would shift.
+pub fn is_animated(text: &str) -> bool {
     for piece in parse_text(text) {
         for tag in piece.tags {
             for name in ["\\t(", "\\move(", "\\fad", "\\k", "\\K"] {
