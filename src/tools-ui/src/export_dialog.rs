@@ -39,11 +39,11 @@ use hikari_shell::controls::{
     Button, CheckBox, ComboBox, FieldAlign, FieldError, Segment, SegmentedButtons, TextField,
 };
 use hikari_shell::{
-    CommandRegistry, DocumentSessionEntity, EditorFocusEntity, FileDialogOutcome, FileDialogRole,
-    FileDialogService, FileFilter, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
-    SaveFileRequest, SettingsEntity, TypeRole, UiFont, WorkspaceEntity, active_theme,
-    all_files_filter, colour_to_rgba, commit_pending_edits, program_direction, show_line_in_grid,
-    shown_lines,
+    BackgroundRun, CommandRegistry, DocumentSessionEntity, EditorFocusEntity, FileDialogOutcome,
+    FileDialogRole, FileDialogService, FileFilter, I18nHandle, LocaleChanged,
+    LocaleDirectionExt as _, RunCard, SaveFileRequest, SettingsEntity, TypeRole, UiFont,
+    WorkspaceEntity, active_theme, all_files_filter, colour_to_rgba, commit_pending_edits,
+    program_direction, run_line, show_line_in_grid, shown_lines,
 };
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_view};
@@ -87,6 +87,60 @@ impl Global for ExportFiltersToSave {}
 struct RunsOn(Option<Entity<ExportDialogView>>);
 
 impl Global for RunsOn {}
+
+const RUN_CARD_PLACE: u32 = 20;
+
+struct ExportRunCard(Entity<RunCard>);
+
+impl Global for ExportRunCard {}
+
+fn run_without_window(cx: &App) -> Option<BackgroundRun> {
+    let view = cx.try_global::<RunsOn>()?.0.as_ref()?.read(cx);
+    let has_window = view.visible && is_dialog_open(DIALOG_ID, cx);
+    if has_window || !view.exporting() {
+        return None;
+    }
+    let (doing, progress) = view.run_progress(cx);
+    let title = crate::with_app_i18n(cx, |i| i.get("export-exporting").into_owned());
+    Some(BackgroundRun {
+        title: title.into(),
+        doing: doing.into(),
+        progress,
+        can_stop: view.plugin_format.is_none(),
+    })
+}
+
+fn stop_run_without_window(cx: &mut App) {
+    let running = cx.try_global::<RunsOn>().and_then(|runs| runs.0.clone());
+    if let Some(view) = running {
+        view.update(cx, |view, cx| view.stop_export(cx));
+    }
+}
+
+fn refresh_run_card(cx: &mut App) {
+    let run = run_without_window(cx);
+    let pinned = cx.try_global::<ExportRunCard>().map(|card| card.0.clone());
+    let card = match pinned {
+        Some(card) => card,
+        None if run.is_none() => return,
+        None => {
+            let open = |window: &mut Window, cx: &mut App| {
+                let _ = open_export_window(Some(window), cx);
+            };
+            let card = RunCard::pin(
+                RUN_CARD_PLACE,
+                "exportRunCard",
+                "export",
+                stop_run_without_window,
+                open,
+                cx,
+            );
+            cx.set_global(ExportRunCard(card.clone()));
+            card
+        }
+    };
+    card.update(cx, |card, cx| card.show(run, cx));
+}
 
 /// The `[Aegisub Project Garbage]` `Export Filters` value qt-final writes when `document` is saved:
 /// the Before Export steps that were on in its last successful export, `|`-separated in Aegisub's
@@ -819,6 +873,7 @@ impl ExportDialogView {
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
             .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+        cx.observe_self(|_, cx| cx.defer(refresh_run_card)).detach();
         Self {
             focus_handle: cx.focus_handle().tab_stop(true),
             workspace,
@@ -2581,27 +2636,26 @@ impl ExportDialogView {
             .is_some_and(|running| running.progress_shown)
     }
 
+    /// What the run does now and how far it is, once it is known.
+    fn run_progress(&self, cx: &App) -> (String, Option<f32>) {
+        let started = (self.running.as_ref()).and_then(|running| running.signals.started());
+        let Some(step) = started else {
+            let exporting = crate::with_app_i18n(cx, |i| i.get("export-exporting").into_owned());
+            return (exporting, None);
+        };
+        let mut args = FluentArgs::new();
+        args.set("arg1", FluentValue::from(step.name.as_str()));
+        args.set("arg2", FluentValue::from(step.step as i64));
+        args.set("arg3", FluentValue::from(step.count as i64));
+        let doing = crate::with_app_i18n(cx, |i| i.format("export-before-export-step-of", &args));
+        (doing, Some((step.step - 1) as f32 / step.count as f32))
+    }
+
     fn running_row(&self, cx: &mut Context<Self>) -> gpui::Div {
         let dir = program_direction(cx);
         let roles = active_theme(cx).roles;
         let t = |key: &str, cx: &App| crate::with_app_i18n(cx, |i| i.get(key).into_owned());
-        let step = self
-            .running
-            .as_ref()
-            .and_then(|running| running.signals.started());
-        let (doing, progress) = match step {
-            None => (t("export-exporting", cx), 0.0),
-            Some(step) => {
-                let mut args = FluentArgs::new();
-                args.set("arg1", FluentValue::from(step.name.as_str()));
-                args.set("arg2", FluentValue::from(step.step as i64));
-                args.set("arg3", FluentValue::from(step.count as i64));
-                (
-                    crate::with_app_i18n(cx, |i| i.format("export-before-export-step-of", &args)),
-                    (step.step - 1) as f32 / step.count as f32,
-                )
-            }
-        };
+        let (doing, progress) = self.run_progress(cx);
         let closing = t("export-closing-the-window-keeps-it", cx);
         div()
             .flex()
@@ -2629,18 +2683,7 @@ impl ExportDialogView {
                         )
                     }),
             )
-            .child(
-                div()
-                    .h(px(2.0))
-                    .w_full()
-                    .bg(colour_to_rgba(roles.line()))
-                    .child(
-                        div()
-                            .h_full()
-                            .w(gpui::relative(progress))
-                            .bg(colour_to_rgba(roles.accent())),
-                    ),
-            )
+            .child(run_line(Some(progress.unwrap_or_default()), cx))
     }
 
     fn show_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
