@@ -202,6 +202,33 @@ fn is_same_track(a: &MotionBlock, b: &MotionBlock) -> bool {
     as_b == *b
 }
 
+/// Adds `block`, a copy of an effect or motion block, as the block `id` of `sources`. Motion joins the block of the
+/// file that has the same track.
+pub fn give_copy(hss: &mut HssDocument, mut block: HssBlock, id: HssId, sources: Vec<HssId>) {
+    match &mut block {
+        HssBlock::Effect(effect) => {
+            effect.id = id;
+            effect.sources = sources;
+            effect.meta = BlockMeta::edited_default();
+        }
+        HssBlock::Motion(motion) => {
+            let held = hss.blocks.iter_mut().find_map(|held| match held {
+                HssBlock::Motion(held) if is_same_track(motion, held) => Some(held),
+                _ => None,
+            });
+            if let Some(held) = held {
+                held.sources.extend(sources);
+                return;
+            }
+            motion.id = id;
+            motion.sources = sources;
+            motion.meta = BlockMeta::edited_default();
+        }
+        _ => return,
+    }
+    insert_block(hss, block);
+}
+
 /// Gives `lines`, the Lines just pasted, the effects [`copied_effects`] put in `copied`. `false` when there is nothing
 /// to give, or the file isn't a `.hss`. Run it in a Command.
 pub fn paste_effects(document: &mut SubtitleDocument, lines: &[LineId], copied: &str) -> bool {
@@ -233,31 +260,12 @@ pub fn paste_effects(document: &mut SubtitleDocument, lines: &[LineId], copied: 
         pasted.into_iter().map(|(_, from)| from).zip(ids).collect();
     let mut changed = false;
     let edited = edit_hss(document, |hss| {
-        for mut block in file.blocks {
-            let (id, sources, meta) = match &mut block {
-                HssBlock::Effect(effect) => (&mut effect.id, &mut effect.sources, &mut effect.meta),
-                HssBlock::Motion(motion) => (&mut motion.id, &mut motion.sources, &mut motion.meta),
-                _ => continue,
-            };
-            *sources = sources
-                .iter()
-                .filter_map(|source| new_ids.get(source).cloned())
-                .collect();
-            if sources.is_empty() {
-                continue;
-            }
-            *id = block_ids.pop().ok_or(())?;
-            *meta = BlockMeta::edited_default();
-            changed = true;
-            let held = hss.blocks.iter_mut().find_map(|held| match (held, &block) {
-                (HssBlock::Motion(held), HssBlock::Motion(new)) => {
-                    is_same_track(new, held).then_some(&mut held.sources)
-                }
-                _ => None,
-            });
-            match held {
-                Some(held) => held.extend_from_slice(sources_of(&block)),
-                None => insert_block(hss, block),
+        for block in file.blocks {
+            let sources = sources_of(&block).iter();
+            let sources: Vec<HssId> = sources.filter_map(|id| new_ids.get(id).cloned()).collect();
+            if !sources.is_empty() {
+                give_copy(hss, block, block_ids.pop().ok_or(())?, sources);
+                changed = true;
             }
         }
         Ok::<(), ()>(())

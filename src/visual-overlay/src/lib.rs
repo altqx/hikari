@@ -46,7 +46,7 @@ pub use dialogs::{
 pub use grid_lines::GridFilterSource;
 pub use hikari_visual_tools::HikariShapeClipper;
 pub use motion_window::{
-    ExtendTrackingWindow, MotionDataWindow, open_extend_tracking, open_motion_data,
+    ExtendTrackingWindow, MotionDataWindow, motion_times, open_extend_tracking, open_motion_data,
 };
 pub use overlay::VisualToolAdapter;
 pub use paint::{argb_to_rgba, paint_overlay, pointer_shape_to_cursor, sync_video_view};

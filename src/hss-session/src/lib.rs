@@ -39,7 +39,7 @@ pub use effects::{
     EffectRefusal, apply_effect, check_effect, effect_of, generator_of, insert_block,
     release_sources, set_effect,
 };
-pub use follow::{copied_effects, paste_effects};
+pub use follow::{copied_effects, give_copy, paste_effects};
 pub use fs_includes::FsIncludeResolver;
 pub use generated::{BlockFailure, GeneratedView, SourceState, with_generated_lines};
 pub use hikari_subtitle::LockReason;

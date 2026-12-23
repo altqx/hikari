@@ -13,6 +13,7 @@ mod ai_files;
 mod ass_conversion;
 pub(crate) mod automation_reset;
 mod autosave;
+mod copy_effect;
 mod crash_window;
 pub(crate) mod dialog_window;
 #[cfg(target_os = "linux")]

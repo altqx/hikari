@@ -69,7 +69,7 @@ use crate::commands::{RowNotes, active_grid, active_window};
 use crate::comparison_source::{GridComparisonTables, grid_comparison};
 use crate::context_menu::{
     self, GeneratedMenu, GeneratorKind, GridMenuToggles, KEEP_AI_CHANGE, LINE_HISTORY,
-    OPEN_REVIEW_THREAD, grid_group_menu, grid_row_menu,
+    OPEN_REVIEW_THREAD, PASTE_EFFECT, grid_group_menu, grid_row_menu,
 };
 use crate::folds::{
     GridToggleRequested, RowLabels, paint_block_mark, paint_fold_arrow, paint_folded_edges,
@@ -1910,6 +1910,9 @@ impl GridView {
                 commands.availability(KEEP_AI_CHANGE, cx) == CommandAvailability::Enabled
             }),
             generated: self.generated_menu(cx),
+            can_paste_effect: cx.try_global::<CommandRegistry>().is_some_and(|commands| {
+                commands.availability(PASTE_EFFECT, cx) == CommandAvailability::Enabled
+            }),
         };
         let selected = self.selected_count();
         let mut items = self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles));

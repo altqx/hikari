@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod chance;
+mod copy_effect;
 #[cfg(test)]
 mod effect_tests;
 mod fields;
@@ -23,6 +24,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use chance::uses_chance;
+pub use copy_effect::{CopiedEffect, PastedEffect, copy_effect, paste_effect};
 pub use frames::{frames_animations, frames_items};
 pub use layers::{layer_items, layer_options};
 pub use motion_edit::{MotionRefusal, SelectedMotion, remove_motion, selected_motion, set_motion};
