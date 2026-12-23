@@ -55,14 +55,14 @@ impl DragPress {
     const DISTANCE: f64 = 8.0;
 }
 
-pub type FrontWindowFinder = fn(x: i32, y: i32, except: Option<isize>) -> Option<isize>;
+pub type FrontWindowFinder = fn(x: i32, y: i32, except: Option<isize>) -> Option<Option<isize>>;
 
 struct FrontWindow(FrontWindowFinder);
 
 impl Global for FrontWindow {}
 
 /// Sets how to find the frontmost window of any program at a point in device pixels, leaving out
-/// one window, where gpui doesn't know the order of the windows.
+/// one window. It gives `None` where the system doesn't tell, and gpui's own order is used then.
 pub fn set_front_window_finder(finder: FrontWindowFinder, cx: &mut App) {
     cx.set_global(FrontWindow(finder));
 }
@@ -485,6 +485,10 @@ fn edge_at(
         .drag
         .as_ref()
         .map(|drag| (drag.at, drag.size))?;
+    let ws = workspace_for_window(target.window_id(), cx)?;
+    if !ws.read(cx).shows_docked_panels(target.window_id()) {
+        return None;
+    }
     let area = host.read(cx).area_in(target.window_id())?;
     let position = if target == window.window_handle() {
         position
@@ -754,9 +758,12 @@ fn frontmost_at(
                 handle.update(cx, |_, window, _| native_id(window)).ok()?
             }
         };
-        let except = except.as_ref().and_then(&mut native);
-        let front = finder(at.x as i32, at.y as i32, except)?;
-        return ours.into_iter().find(|own| native(own) == Some(front));
+        let left_out = except.as_ref().and_then(&mut native);
+        if let Some(front) = finder(at.x as i32, at.y as i32, left_out) {
+            return ours
+                .into_iter()
+                .find(|own| native(own) == front && front.is_some());
+        }
     }
     let front = cx
         .window_stack()
@@ -780,6 +787,7 @@ fn native_id(window: &Window) -> Option<isize> {
     let handle = raw_window_handle::HasWindowHandle::window_handle(window).ok()?;
     match handle.as_raw() {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        RawWindowHandle::Xcb(handle) => Some(handle.window.get() as isize),
         _ => None,
     }
 }

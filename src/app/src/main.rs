@@ -1710,7 +1710,7 @@ fn run() -> ExitCode {
                 .detach();
             }
 
-            if cfg!(windows) {
+            if cfg!(windows) || cx.compositor_name() == "X11" {
                 hikari_dock::set_front_window_finder(hikari_os_hooks::front_window_at, cx);
             }
             let bounds =

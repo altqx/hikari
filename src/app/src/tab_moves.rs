@@ -6,7 +6,7 @@ use hikari_settings::WindowId;
 use hikari_shell::{TabId, WorkspaceHandle, is_shell_window_open, shell_window_of};
 
 use crate::ShellWindow;
-use crate::windows::{close_emptied, handle_of, handles, is_wayland, open_sized};
+use crate::windows::{close_emptied, handle_of, is_wayland, open_sized};
 
 pub(crate) fn move_tab(tab: TabId, window: WindowId, index: usize, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.clone()) else {
@@ -81,20 +81,18 @@ fn drop_where_the_pointer_enters(
     cx.spawn(async move |cx| {
         cx.background_executor().timer(ENTERS_WITHIN).await;
         cx.update(|cx| {
-            let inside = source.update(cx, |_, window, _| {
-                Bounds::new(Point::default(), window.viewport_size()).contains(&position)
-            });
-            if inside.unwrap_or(true) {
-                return;
-            }
-            let entered = handles(cx).into_iter().find_map(|(_, handle)| {
+            let entered = cx.windows().into_iter().find_map(|handle| {
                 let at = handle.update(cx, |_, window, _| {
                     window.is_window_hovered().then(|| window.mouse_position())
                 });
                 Some((handle, at.ok()??))
             });
+            let inside = source.update(cx, |_, window, _| {
+                Bounds::new(Point::default(), window.viewport_size()).contains(&position)
+            });
             match entered {
                 Some((over, at)) => drop_on(tab, over, at, cx),
+                None if inside.unwrap_or(true) => {}
                 None => move_to_new_window(tab, None, cx).detach(),
             }
         });
