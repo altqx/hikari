@@ -1575,10 +1575,8 @@ fn open_window(font: Option<String>, then_new: bool, cx: &mut App) {
         handle.raise(cx);
         return;
     }
-    let mut spec = DialogWindowSpec::new(
-        FONT_CATALOGS_DIALOG_ID,
-        tr(cx, "fonts-manage-font-catalogues"),
-    );
+    let mut spec =
+        DialogWindowSpec::titled(FONT_CATALOGS_DIALOG_ID, "fonts-manage-font-catalogues");
     spec.resizable = true;
     let closed = state.clone();
     spec.on_reject = Some(Rc::new(move |_, cx| {

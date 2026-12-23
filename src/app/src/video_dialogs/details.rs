@@ -376,7 +376,7 @@ pub(crate) fn open_video_details(window: &mut Window, cx: &mut App) -> bool {
     let handle: DialogHandle = Rc::default();
     let view = cx.new(|cx| VideoDetailsWindow::new(details, handle.clone(), cx));
     let enter = handle.clone();
-    let mut spec = DialogWindowSpec::new("videoDetails", tr(cx, "video-video-details"));
+    let mut spec = DialogWindowSpec::titled("videoDetails", "video-video-details");
     spec.modality = Modality::None;
     spec.resizable = false;
     spec.default_button = Some(view.read(cx).close_focus.clone());

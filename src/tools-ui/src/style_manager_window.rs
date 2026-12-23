@@ -302,6 +302,7 @@ impl StyleManagerView {
             let i18n = self.i18n.clone();
             let mut subs = vec![
                 cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, window, cx| {
+                    window.set_window_title(&this.t("styles-style-manager", cx));
                     let placeholder = this.t("styles-filter-styles", cx);
                     let font_label = this.t("styles-font-dfe3b88c", cx);
                     if let Some(w) = &this.ui.widgets {

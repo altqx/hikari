@@ -1456,10 +1456,7 @@ pub fn open_font_picker(selection: Option<EditboxSelection>, cx: &mut App) -> bo
     if !opened {
         return false;
     }
-    let mut spec = DialogWindowSpec::new(
-        FONT_PICKER_DIALOG_ID,
-        crate::collector_view::tr(cx, "fonts-choose-font"),
-    );
+    let mut spec = DialogWindowSpec::titled(FONT_PICKER_DIALOG_ID, "fonts-choose-font");
     spec.modality = Modality::Window;
     spec.resizable = true;
     let accepted = state.clone();

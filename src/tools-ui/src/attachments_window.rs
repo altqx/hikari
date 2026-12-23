@@ -200,7 +200,7 @@ pub fn open_attachments_window(window: &mut Window, cx: &mut App) {
         open.raise(cx);
         return;
     }
-    let mut spec = DialogWindowSpec::new("attachments", tr(cx, "attachments-attachments-67eef1e3"));
+    let mut spec = DialogWindowSpec::titled("attachments", "attachments-attachments-67eef1e3");
     spec.resizable = true;
     spec.initial_focus = Some(view.read(cx).focus.clone());
     let closing = view.downgrade();
@@ -240,13 +240,7 @@ impl AttachmentsWindow {
                     }
                 },
             ),
-            cx.observe(&i18n, |this, _, cx| {
-                if let Some(dialog) = this.dialog.clone() {
-                    let title = tr(cx, "attachments-attachments-67eef1e3");
-                    cx.defer(move |cx| dialog.set_title(title, cx));
-                }
-                cx.notify();
-            }),
+            cx.observe(&i18n, |_, _, cx| cx.notify()),
             cx.on_window_closed(move |cx, _| {
                 if !is_shell_window_open(shell, cx) {
                     let windows = cx.default_global::<AttachmentsWindows>();

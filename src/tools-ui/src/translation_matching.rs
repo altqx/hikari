@@ -272,12 +272,11 @@ fn open_translation_matching_window(window: &mut Window, cx: &mut App) -> bool {
     let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
         return false;
     };
-    let title = i18n
-        .read(cx)
-        .get("translation-translation-matching-options")
-        .into_owned();
     let view = cx.new(|cx| TranslationMatchingView::new(i18n, cx));
-    let mut spec = DialogWindowSpec::new("translationShift", title);
+    let mut spec = DialogWindowSpec::titled(
+        "translationShift",
+        "translation-translation-matching-options",
+    );
     spec.default_button = Some(view.read(cx).close_focus.clone());
     spec.on_enter = Some(Rc::new(|_, cx| close_matching_window(cx)));
     match open_dialog_window(window, cx, view, spec) {

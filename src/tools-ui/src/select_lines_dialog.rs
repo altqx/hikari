@@ -129,13 +129,18 @@ impl SelectLinesDialogView {
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
             .map(|i18n| {
-                cx.subscribe(&i18n, |this, entity, _: &LocaleChanged, cx| {
-                    this.title = entity
-                        .read(cx)
-                        .get("select-lines-select-lines")
-                        .into_owned();
-                    cx.notify();
-                })
+                cx.subscribe_in(
+                    &i18n,
+                    window,
+                    |this, entity, _: &LocaleChanged, window, cx| {
+                        this.title = entity
+                            .read(cx)
+                            .get("select-lines-select-lines")
+                            .into_owned();
+                        window.set_window_title(&this.title);
+                        cx.notify();
+                    },
+                )
             });
         let find_input = cx.new(|cx| InputState::new(window, cx));
         let subs = vec![cx.subscribe_in(

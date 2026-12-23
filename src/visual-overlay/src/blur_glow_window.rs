@@ -1873,10 +1873,7 @@ pub(crate) fn open_blur_and_glow(window: &mut Window, cx: &mut App) -> bool {
     let handle: DialogHandle = Rc::default();
     let view = cx.new(|cx| BlurGlowWindow::new(handle.clone(), cx));
     let enter = view.downgrade();
-    let mut spec = DialogWindowSpec::new(
-        "blurAndGlowLayers",
-        translate(cx, "layers-blur-and-glow-layers"),
-    );
+    let mut spec = DialogWindowSpec::titled("blurAndGlowLayers", "layers-blur-and-glow-layers");
     spec.modality = Modality::None;
     spec.resizable = false;
     spec.default_button = Some(view.read(cx).build_focus.clone());

@@ -64,10 +64,6 @@ impl SettingsDialogView {
                 this.search.update(cx, |search, cx| {
                     search.set_placeholder(placeholder, window, cx);
                 });
-                if let Some(handle) = dialog_window_handle(SETTINGS_DIALOG_ID, cx) {
-                    let title = i18n.read(cx).get("options-settings").into_owned();
-                    handle.set_title(title, cx);
-                }
             },
         );
         Self {
@@ -244,11 +240,7 @@ fn open_settings_with(step: Option<PanelStep>, cx: &mut App) {
         }
         return;
     }
-    let title = cx
-        .try_global::<I18nHandle>()
-        .map(|h| h.0.read(cx).get("options-settings").into_owned())
-        .unwrap_or_else(|| "Settings".to_owned());
-    let mut spec = DialogWindowSpec::new(SETTINGS_DIALOG_ID, title);
+    let mut spec = DialogWindowSpec::titled(SETTINGS_DIALOG_ID, "options-settings");
     spec.modality = Modality::Window;
     spec.resizable = true;
     spec.flush = true;
