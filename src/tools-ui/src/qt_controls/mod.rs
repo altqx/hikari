@@ -8,7 +8,10 @@ use gpui::{
 use hikari_a11y::ControlA11yExt as _;
 use hikari_seams::FontQuery;
 use hikari_shell::controls::icon_element;
-use hikari_shell::{ServiceRegistryGlobal, TypeRole, UiFont, active_theme, colour_to_rgba};
+use hikari_shell::{
+    LayoutDirection, LocaleDirectionExt as _, ServiceRegistryGlobal, TypeRole, UiFont,
+    active_theme, colour_to_rgba, program_direction,
+};
 use hikari_theme::Colour;
 
 pub const CONTROL_HEIGHT: f32 = 24.0;
@@ -102,6 +105,20 @@ impl RenderOnce for ThemedIcon {
     }
 }
 
+pub fn margin_start(row: Div, margin: f32, dir: LayoutDirection) -> Div {
+    match dir {
+        LayoutDirection::Ltr => row.ml(px(margin)),
+        LayoutDirection::Rtl => row.mr(px(margin)),
+    }
+}
+
+pub fn pad_start<E: gpui::Styled>(row: E, padding: f32, dir: LayoutDirection) -> E {
+    match dir {
+        LayoutDirection::Ltr => row.pl(px(padding)),
+        LayoutDirection::Rtl => row.pr(px(padding)),
+    }
+}
+
 /// qt-final's `Icon`: `ink` with the theme's accent, or all in the disabled colour.
 pub fn icon(role: &'static str, size: f32, ink: Colour) -> AnyElement {
     ThemedIcon { role, size, ink }.into_any_element()
@@ -122,19 +139,21 @@ pub fn field_label(text: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 pub fn form_row(label_text: impl Into<SharedString>, field: impl IntoElement, cx: &App) -> Div {
+    let dir = program_direction(cx);
     div()
         .flex()
-        .flex_row()
+        .flex_row_for(dir)
         .items_center()
         .gap(px(12.0))
         .child(field_label(label_text, cx))
         .child(field)
 }
 
-pub fn form_row_no_label(field: impl IntoElement) -> Div {
+pub fn form_row_no_label(field: impl IntoElement, cx: &App) -> Div {
+    let dir = program_direction(cx);
     div()
         .flex()
-        .flex_row()
+        .flex_row_for(dir)
         .items_center()
         .gap(px(12.0))
         .child(div().w(px(104.0)).flex_none())
@@ -200,6 +219,7 @@ impl FormSection {
 
     pub fn render(self, cx: &App) -> Stateful<Div> {
         let roles = active_theme(cx).roles;
+        let dir = program_direction(cx);
         let ink = roles.text().to_hsla();
         let expanded = self.expanded;
         let arrow = canvas(
@@ -208,6 +228,8 @@ impl FormSection {
                 let o = bounds.origin;
                 let pts: [(f32, f32); 3] = if expanded {
                     [(4.5, 6.5), (8.0, 10.0), (11.5, 6.5)]
+                } else if dir.is_rtl() {
+                    [(9.5, 4.5), (6.0, 8.0), (9.5, 11.5)]
                 } else {
                     [(6.5, 4.5), (10.0, 8.0), (6.5, 11.5)]
                 };
@@ -227,7 +249,7 @@ impl FormSection {
             .a11y_checkbox(self.title.clone(), expanded)
             .h(px(20.0))
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(4.0))
             .cursor_pointer()
@@ -241,7 +263,7 @@ impl FormSection {
             .when(!self.summary.is_empty(), |d| {
                 d.child(
                     div()
-                        .ml(px(4.0))
+                        .map(|d| margin_start(d, 4.0, dir))
                         .text_color(colour_to_rgba(roles.muted()))
                         .whitespace_nowrap()
                         .child(self.summary.clone()),

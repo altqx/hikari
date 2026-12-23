@@ -20,9 +20,10 @@ use hikari_editor_core::colour::PALETTE_COLOURS;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, ContextMenuHost, DialogButton, DialogButtonRole,
-    DialogHost, DialogSpec, Keymap, KeymapHandle, NoticeSeverity, ServiceRegistryGlobal,
-    SettingsHandle, ToastHandle, ToastLevel, TypeRole, UiFont, WorkspaceHandle, active_theme,
-    colour_to_rgba, document_settings_window,
+    DialogHost, DialogSpec, Keymap, KeymapHandle, LayoutDirection, LocaleDirectionExt as _,
+    NoticeSeverity, ServiceRegistryGlobal, SettingsHandle, ToastHandle, ToastLevel, TypeRole,
+    UiFont, WorkspaceHandle, active_theme, colour_to_rgba, document_settings_window,
+    program_direction,
 };
 use hikari_subtitle::{Colour as StyleColour, StyleValues};
 use hikari_theme::{Colour, Roles};
@@ -34,7 +35,7 @@ use hikari_tools::style_manager::{
 use crate::dialog_window::{
     DialogLayout, DialogWindowSpec, open_dialog_handle, open_dialog_window,
 };
-use crate::qt_controls::{RADIUS, icon, role_px};
+use crate::qt_controls::{RADIUS, icon, margin_start, pad_start, role_px};
 use crate::style_catalogue_actions::CatalogueUi;
 pub use crate::style_catalogue_actions::CopyTarget;
 use crate::style_choice::ListCursor;
@@ -1225,6 +1226,7 @@ fn separator(roles: &Roles) -> AnyElement {
 
 impl StyleManagerView {
     fn list_tools(&self, store: bool, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
+        let dir = program_direction(cx);
         let roles = active_theme(cx).roles;
         let selected = if store {
             !self.store_selected.is_empty()
@@ -1243,7 +1245,7 @@ impl StyleManagerView {
             };
         div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(2.0))
             .flex_1()
@@ -1469,6 +1471,7 @@ impl StyleManagerView {
     }
 
     fn sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let dir = program_direction(cx);
         let roles = active_theme(cx).roles;
         let w = self.window_widgets(window, cx);
         let filter = w.filter.clone();
@@ -1490,7 +1493,7 @@ impl StyleManagerView {
         let heading = |label: SharedString| {
             div()
                 .font_weight(FontWeight::SEMIBOLD)
-                .mr(px(8.0))
+                .map(|heading| margin_start(heading, 8.0, dir.flipped()))
                 .whitespace_nowrap()
                 .child(label)
         };
@@ -1535,7 +1538,7 @@ impl StyleManagerView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(4.0))
                     .child(heading(self.t("styles-this-file-9b623a01", cx)))
@@ -1545,7 +1548,7 @@ impl StyleManagerView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(4.0))
                     .text_size(role_px(TypeRole::SMALL, cx))
@@ -1591,7 +1594,7 @@ impl StyleManagerView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .child(self.list_tools(true, !read_only, cx)),
             )
             .child(self.list_frame(true, store_focus, store_elements, None, cx))
@@ -1599,6 +1602,7 @@ impl StyleManagerView {
     }
 
     fn field_label(&self, key: &str, fields: u32, cx: &mut Context<Self>) -> AnyElement {
+        let dir = program_direction(cx);
         let label = self.t(key, cx);
         let changed = self.changed_fields() & fields != 0;
         let reset = changed.then(|| {
@@ -1620,7 +1624,7 @@ impl StyleManagerView {
             .mt(px(4.0))
             .h(px(16.0))
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .gap(px(2.0))
             .text_size(role_px(TypeRole::SMALL, cx))
             .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
@@ -1658,8 +1662,7 @@ impl StyleManagerView {
             .italic(self.is_mixed(field.style_field()));
         if !unit.is_empty() {
             input = input.trailing(
-                div()
-                    .pr(px(6.0))
+                pad_start(div(), 6.0, program_direction(cx).flipped())
                     .text_color(colour_to_rgba(roles.muted()))
                     .child(unit),
                 24.0,
@@ -1673,6 +1676,7 @@ impl StyleManagerView {
     }
 
     fn colour_field(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let dir = program_direction(cx);
         let roles = active_theme(cx).roles;
         let slot = COLOUR_SLOTS[index];
         let colour = self.editor.colour_of(slot);
@@ -1696,9 +1700,10 @@ impl StyleManagerView {
             .bg(rgb(colour))
             .cursor_pointer()
             .flex()
+            .flex_row_for(dir)
             .items_center()
             .justify_end()
-            .pr(px(4.0))
+            .map(|swatch| pad_start(swatch, 11.0, dir.flipped()))
             .when(mixed, |d| {
                 d.child(several_colours_hatch(roles.field(), roles.muted()))
             })
@@ -1729,7 +1734,7 @@ impl StyleManagerView {
         div()
             .flex_1()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(4.0))
             .child(swatch)
@@ -1800,6 +1805,7 @@ impl StyleManagerView {
     }
 
     fn emphasis(&self, cx: &mut Context<Self>) -> AnyElement {
+        let dir = program_direction(cx);
         let roles = active_theme(cx).roles;
         let d = &self.editor.draft;
         let toggles: [(&str, &'static str, &str, bool); 4] = [
@@ -1866,13 +1872,16 @@ impl StyleManagerView {
             });
         div()
             .flex_1()
+            .flex()
+            .flex_row_for(dir)
             .child(
                 div()
                     .rounded(px(2.0))
                     .border_1()
                     .border_color(colour_to_rgba(roles.control()))
+                    .flex_none()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .w(px(24.0 * 4.0 + 2.0))
                     .children(buttons),
             )
@@ -1880,12 +1889,19 @@ impl StyleManagerView {
     }
 
     fn alignment_grid(&self, cx: &mut Context<Self>) -> AnyElement {
+        let dir = program_direction(cx);
         let roles = active_theme(cx).roles;
         let current = self.editor.draft.alignment.clone();
         let mixed = self.is_mixed(style_field::ALIGNMENT);
         let hover = colour_to_rgba(roles.raised());
-        let cells = ALIGNMENTS.iter().enumerate().map(|(i, code)| {
-            let checked = !mixed && current.as_slice() == *code;
+        let columns = match dir {
+            LayoutDirection::Ltr => [0, 1, 2],
+            LayoutDirection::Rtl => [2, 1, 0],
+        };
+        let places = (0..3).flat_map(|row| columns.map(|column| row * 3 + column));
+        let cells = places.map(|i| {
+            let code = ALIGNMENTS[i];
+            let checked = !mixed && current.as_slice() == code;
             let tip = self.t(ALIGNMENT_TIPS[i], cx);
             div()
                 .id(("styleAlignment", i))
@@ -1915,8 +1931,11 @@ impl StyleManagerView {
         });
         div()
             .flex_1()
+            .flex()
+            .flex_row_for(dir)
             .child(
                 div()
+                    .flex_none()
                     .w(px(22.0 * 3.0 + 2.0))
                     .rounded(px(2.0))
                     .border_1()
@@ -1930,6 +1949,7 @@ impl StyleManagerView {
     }
 
     fn editor_form(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let dir = program_direction(cx);
         let roles = active_theme(cx).roles;
         let w = self.window_widgets(window, cx);
         let (name, sample, font) = (w.name.clone(), w.sample.clone(), w.font.clone());
@@ -1939,7 +1959,7 @@ impl StyleManagerView {
             self.font_catalog_box(cx),
         );
         let grid_total = f32::from(self.ui.editor_scroll.bounds().size.width) - 48.0;
-        let grid = GridCells::new(grid_total);
+        let grid = GridCells::new(grid_total, dir);
         let row4 = |cells: Vec<AnyElement>| grid.row(cells.into_iter().map(|c| (1, c)).collect());
         let lbl = |this: &Self, key: &str, fields: u32, cx: &mut Context<Self>| {
             this.field_label(key, fields, cx)
@@ -1989,7 +2009,7 @@ impl StyleManagerView {
         let problem_row = move |text: SharedString, colour: Colour| {
             div()
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .gap(px(4.0))
                 .text_size(small)
                 .text_color(colour_to_rgba(colour))
@@ -2146,7 +2166,7 @@ impl StyleManagerView {
             .flex_1()
             .min_h(px(120.0))
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .child(
                 div()
                     .id("styleEditorScroll")
@@ -2234,6 +2254,7 @@ impl StyleManagerView {
     }
 
     fn editor_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let dir = program_direction(cx);
         let roles = active_theme(cx).roles;
         let muted = colour_to_rgba(roles.muted());
         if !self.editor.active {
@@ -2256,7 +2277,7 @@ impl StyleManagerView {
                     div()
                         .mt(px(4.0))
                         .flex()
-                        .flex_row()
+                        .flex_row_for(dir)
                         .gap(px(8.0))
                         .child(
                             Button::new("styleNoneNew", self.t("styles-new-style-bf78622e", cx))
@@ -2311,7 +2332,7 @@ impl StyleManagerView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
                     .child(
@@ -2365,7 +2386,10 @@ impl StyleManagerView {
                     .children(preview_note.map(|note| {
                         div()
                             .absolute()
-                            .left(px(6.0))
+                            .map(|note| match dir {
+                                LayoutDirection::Ltr => note.left(px(6.0)),
+                                LayoutDirection::Rtl => note.right(px(6.0)),
+                            })
                             .bottom(px(6.0))
                             .px(px(6.0))
                             .py(px(2.0))
@@ -2392,16 +2416,17 @@ impl StyleManagerView {
 struct GridCells {
     total: f32,
     cells: Option<Vec<(f32, f32)>>,
+    dir: LayoutDirection,
 }
 
 impl GridCells {
-    fn new(total: f32) -> Self {
+    fn new(total: f32, dir: LayoutDirection) -> Self {
         let cells = (total > 0.0).then(|| hikari_shell::controls::qt_uniform_cells(total, 4, 12.0));
-        Self { total, cells }
+        Self { total, cells, dir }
     }
 
     fn row(&self, spans: Vec<(usize, AnyElement)>) -> gpui::Div {
-        let mut row = div().flex().flex_row().items_start();
+        let mut row = div().flex().flex_row_for(self.dir).items_start();
         let Some(cells) = self.cells.as_ref() else {
             return row
                 .gap(px(12.0))
@@ -2421,9 +2446,8 @@ impl GridCells {
             let x = cells[column.min(last)].0;
             let right = cells[last].0 + cells[last].1;
             row = row.child(
-                div()
+                margin_start(div(), x - end, self.dir)
                     .flex_none()
-                    .ml(px(x - end))
                     .w(px(right - x))
                     .child(child),
             );
@@ -2452,6 +2476,7 @@ impl GridCells {
 
 impl Render for StyleManagerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = program_direction(cx);
         let roles = active_theme(cx).roles;
         self.build_font_catalog_bar(window, cx);
         if !self.ui.initial_focus_given {
@@ -2476,7 +2501,7 @@ impl Render for StyleManagerView {
             .flex_1()
             .min_h(px(0.0))
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .child(sidebar)
             .child(div().w(px(1.0)).h_full().bg(colour_to_rgba(roles.line())))
             .child(editor)

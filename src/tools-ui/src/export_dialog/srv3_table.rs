@@ -16,11 +16,14 @@ use hikari_shell::controls::{
     Button, CheckBox, ControlColours, ToolButton, focus_as_tab, focus_outline, tab_focused,
     with_tooltip,
 };
-use hikari_shell::{TypeRole, UiFontStyled as _, colour_to_rgba};
+use hikari_shell::{
+    LayoutDirection, LocaleDirectionExt as _, TypeRole, UiFontStyled as _, colour_to_rgba,
+    program_direction,
+};
 use hikari_subtitle::decode_styles;
 
 use super::{ExportDialogView, Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse, format_hex_rgb};
-use crate::qt_controls::{CONTROL_HEIGHT, POPUP_RADIUS, RADIUS, icon, role_px};
+use crate::qt_controls::{CONTROL_HEIGHT, POPUP_RADIUS, RADIUS, icon, pad_start, role_px};
 
 const SHADOW_WIDTH: f32 = 220.0;
 const KARAOKE_WIDTH: f32 = 62.0;
@@ -145,6 +148,7 @@ fn t_for(key: &str, value: impl Into<FluentValue<'static>>, cx: &App) -> SharedS
 
 impl ExportDialogView {
     pub(super) fn srv3_table(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let dir = program_direction(cx);
         let c = ControlColours::active(cx);
         let rows: Vec<_> = (0..self.srv3_rows.len())
             .filter(|index| self.srv3_row_visible(*index))
@@ -167,7 +171,7 @@ impl ExportDialogView {
                 div()
                     .relative()
                     .p(px(8.0))
-                    .pl(px(12.0))
+                    .map(|note| pad_start(note, 12.0, dir))
                     .text_size(role_px(TypeRole::SMALL, cx))
                     .text_color(colour_to_rgba(c.muted))
                     .child(rule(&c).top(px(-1.0)))
@@ -187,6 +191,7 @@ impl ExportDialogView {
     }
 
     fn srv3_row(&self, index: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let dir = program_direction(cx);
         let c = ControlColours::active(cx);
         let row = &self.srv3_rows[index];
         let focus = &self.srv3_focus[index].0;
@@ -242,7 +247,7 @@ impl ExportDialogView {
             .flex_1()
             .min_w(px(0.0))
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(6.0))
             .child(
@@ -258,7 +263,10 @@ impl ExportDialogView {
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .items_start()
+                    .map(|names| match dir {
+                        LayoutDirection::Ltr => names.items_start(),
+                        LayoutDirection::Rtl => names.items_end(),
+                    })
                     .child(one_line().child(name))
                     .when(row.built_in, |d| {
                         d.child(
@@ -279,10 +287,9 @@ impl ExportDialogView {
             .role(accesskit::Role::Row)
             .relative()
             .min_h(px(CONTROL_HEIGHT + 8.0))
-            .pl(px(12.0))
-            .pr(px(4.0))
+            .map(|row| pad_start(pad_start(row, 12.0, dir), 4.0, dir.flipped()))
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(12.0))
             .when(has_focus, |d| d.bg(colour_to_rgba(c.select)))
@@ -293,7 +300,7 @@ impl ExportDialogView {
                     .w(px(SHADOW_WIDTH))
                     .flex_none()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(3.0))
                     .text_size(role_px(TypeRole::SMALL, cx))
                     .children(shadows),
@@ -304,7 +311,7 @@ impl ExportDialogView {
                     .w(px(COLOURS_WIDTH))
                     .flex_none()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(6.0))
                     .children((0..COLOURS.len()).map(|i| self.srv3_swatch(index, i, window, cx))),
             )
@@ -433,12 +440,12 @@ fn one_line() -> gpui::Div {
 }
 
 fn srv3_header(c: &ControlColours, cx: &App) -> gpui::Div {
+    let dir = program_direction(cx);
     div()
         .h(px(CONTROL_HEIGHT))
-        .pl(px(12.0))
-        .pr(px(4.0))
+        .map(|row| pad_start(pad_start(row, 12.0, dir), 4.0, dir.flipped()))
         .flex()
-        .flex_row()
+        .flex_row_for(dir)
         .items_center()
         .gap(px(12.0))
         .text_size(role_px(TypeRole::CAPTION, cx))
@@ -462,7 +469,7 @@ fn srv3_header(c: &ControlColours, cx: &App) -> gpui::Div {
                 .w(px(COLOURS_WIDTH))
                 .flex_none()
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .gap(px(6.0))
                 .children(COLOURS.iter().enumerate().map(|(i, column)| {
                     let cell = div()

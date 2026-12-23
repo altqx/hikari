@@ -16,6 +16,7 @@ use gpui::{App, AppContext as _, Entity, TestAppContext, VisualTestContext, px};
 use hikari_document::LineId;
 use hikari_document::document_files::ProjectGarbageEdit;
 use hikari_export::srv3_style_options;
+use hikari_i18n::Pseudo;
 use hikari_shell::{CommandRegistry, UiFont, WorkspaceHandle};
 use hikari_tools_ui::dialog_window::is_dialog_open;
 use hikari_tools_ui::{
@@ -99,8 +100,16 @@ fn the_srv3_table_stays_inside_the_dialog(cx: &mut TestAppContext) {
     let script = K_SUBTITLES.replace("Default,", &format!("{},", long_name.trim()));
     let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
     cx.update(|cx| open_ass_in_workspace(&env.workspace, &dir, "episode.ass", &script, cx));
-    for points in [10.0, 14.0] {
-        cx.update(|cx| UiFont::install("Tahoma".into(), points, cx));
+    let layouts = [
+        (10.0, Pseudo::None),
+        (14.0, Pseudo::None),
+        (10.0, Pseudo::RightToLeft),
+    ];
+    for (points, pseudo) in layouts {
+        cx.update(|cx| {
+            UiFont::install("Tahoma".into(), points, cx);
+            env.i18n.update(cx, |i18n, cx| i18n.set_pseudo(pseudo, cx));
+        });
         let (_, cx) = cx.add_window_view(|_, cx| {
             let mut dialog = ExportDialogView::new(
                 env.workspace.clone(),
@@ -113,11 +122,20 @@ fn the_srv3_table_stays_inside_the_dialog(cx: &mut TestAppContext) {
             dialog.toggle_srv3_karaoke(0, cx);
             dialog
         });
-        let mut right_edge = |selector| cx.debug_bounds(selector).expect(selector).right();
-        let options = right_edge("exportOptions");
-        assert_eq!(right_edge("exportSrv3Styles"), options, "{points} pt");
-        assert_eq!(options, px(24.0 + 712.0), "{points} pt");
-        assert_eq!(right_edge("beforeExport"), options, "{points} pt");
+        let mut end_edge = |selector| {
+            let bounds = cx.debug_bounds(selector).expect(selector);
+            match pseudo {
+                Pseudo::RightToLeft => px(760.0) - bounds.left(),
+                _ => bounds.right(),
+            }
+        };
+        for part in ["exportOptions", "exportSrv3Styles", "beforeExport"] {
+            assert_eq!(
+                end_edge(part),
+                px(24.0 + 712.0),
+                "{part}, {points} pt, {pseudo:?}"
+            );
+        }
     }
 }
 

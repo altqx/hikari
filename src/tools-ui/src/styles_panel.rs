@@ -15,8 +15,9 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{ScrollBar, TextField, ToolButton, focus_as_tab, tab_focused};
 use hikari_shell::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, EmptyStateView,
-    I18nEntity, LocaleChanged, SettingsChanged, SettingsEntity, ShowFocusedContextMenu,
-    UiFontStyled as _, WorkspaceEntity, active_theme, colour_to_rgba,
+    I18nEntity, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, SettingsChanged,
+    SettingsEntity, ShowFocusedContextMenu, UiFontStyled as _, WorkspaceEntity, active_theme,
+    colour_to_rgba, program_direction,
 };
 use hikari_subtitle::{LineId, StyleValues};
 use hikari_tools::style_manager::{document_styles, set_document_styles};
@@ -572,6 +573,7 @@ impl Panel for StylesPanelView {
 
 impl Render for StylesPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = program_direction(cx);
         let placeholder = self.t("styles-filter", cx);
         if self.filter_placeholder != placeholder {
             self.filter_placeholder = placeholder.clone();
@@ -587,7 +589,7 @@ impl Render for StylesPanelView {
             .w_full()
             .flex_none()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(2.0))
             .child(
@@ -643,6 +645,7 @@ impl Render for StylesPanelView {
             .size_full()
             .gap(px(4.0))
             .ui_font(cx)
+            .text_align_for(dir)
             .bg(colour_to_rgba(roles.field()))
             .text_color(colour_to_rgba(roles.text()))
             .child(filter_row);
@@ -766,7 +769,10 @@ impl Render for StylesPanelView {
                         .absolute()
                         .top_0()
                         .bottom_0()
-                        .right_0()
+                        .map(|bar| match dir {
+                            LayoutDirection::Ltr => bar.right_0(),
+                            LayoutDirection::Rtl => bar.left_0(),
+                        })
                         .child(ScrollBar::vertical("stylesScrollBar", &self.list_scroll)),
                 )
             });

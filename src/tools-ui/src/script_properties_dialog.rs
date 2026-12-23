@@ -9,7 +9,8 @@ use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, CheckBox, ComboBox, SpinBox, SpinBoxEvent, TextField};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, DocumentSessionEntity, I18nHandle, LocaleChanged,
-    MediaSessionHandle, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
+    LocaleDirectionExt as _, MediaSessionHandle, SettingsEntity, SettingsHandle, WorkspaceEntity,
+    WorkspaceHandle, program_direction,
 };
 use hikari_tools::reading_limits::{ReadingLimits, script_reading_limits};
 use hikari_tools::script_properties::{
@@ -679,10 +680,11 @@ impl ScriptPropertiesDialogView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let enabled = (!layout || !self.link_resolutions) && self.video_size.is_some();
+        let dir = program_direction(cx);
         let numbers = &self.widgets.as_ref().expect("widgets built").numbers;
         div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(6.0))
             .child(div().w(px(110.0)).child(numbers[first].clone()))
@@ -819,7 +821,7 @@ impl Render for ScriptPropertiesDialogView {
             cx,
         ))
         .child(form_row(t("script-properties-layout", cx), layout_row, cx))
-        .child(form_row_no_label(link_box))
+        .child(form_row_no_label(link_box, cx))
         .child(form_row(
             t("script-properties-ycbcr-matrix", cx),
             div().w(px(200.0)).child(self.matrix_box(cx)),
@@ -853,7 +855,7 @@ impl Render for ScriptPropertiesDialogView {
                     div().w(px(200.0)).child(self.collisions_box(cx)),
                     cx,
                 ))
-                .child(form_row_no_label(border_box))
+                .child(form_row_no_label(border_box, cx))
                 .render(cx);
         let use_mine = CheckBox::new(
             "propUseMyLimits",
@@ -868,7 +870,7 @@ impl Render for ScriptPropertiesDialogView {
             "propReadingLimitsHeader",
             t("script-properties-reading-limits", cx),
         )
-        .child(form_row_no_label(use_mine))
+        .child(form_row_no_label(use_mine, cx))
         .child(form_row(
             t("script-properties-cps-warning", cx),
             limit(4),

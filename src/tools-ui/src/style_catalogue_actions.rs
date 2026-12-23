@@ -18,8 +18,9 @@ use hikari_shell::controls::{
 use hikari_shell::{
     ChooseStylesEvent, ChooseStylesPopover, ClashAction as Answer, ClashReviewSpec, ClashRow,
     ClashRowResult, DialogButton, DialogButtonRole, DialogSpec, FileDialogOutcome, FileDialogRole,
-    FileDialogService, FileFilter, LogSeverity, NoticeSeverity, OpenFileRequest, active_theme,
-    colour_to_rgba, log_notice, open_clash_review, show_context_menu, show_dialog,
+    FileDialogService, FileFilter, LocaleDirectionExt as _, LogSeverity, NoticeSeverity,
+    OpenFileRequest, active_theme, colour_to_rgba, log_notice, open_clash_review,
+    program_direction, show_context_menu, show_dialog,
 };
 use hikari_tools::style_manager::{
     ClashAction, ClashChoice, ClashChoices, StyleClash, StyleList, Tier, document_styles,
@@ -813,7 +814,13 @@ impl StyleManagerView {
                 ),
         )
         .children(problem)
-        .child(div().flex().justify_end().child(save));
+        .child(
+            div()
+                .flex()
+                .flex_row_for(program_direction(cx))
+                .justify_end()
+                .child(save),
+        );
         Some(popover.into_any_element())
     }
 
@@ -855,6 +862,7 @@ impl StyleManagerView {
     }
 
     pub(crate) fn catalogue_row(&self, heading: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        let dir = program_direction(cx);
         let in_tiers = self.catalogs.has_project() && !self.catalogs.from_plugin();
         let tier = self.catalogs.current_tier();
         let deletable = !self.catalogs.from_plugin()
@@ -883,7 +891,7 @@ impl StyleManagerView {
         div()
             .mt(px(8.0))
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(4.0))
             .child(heading)

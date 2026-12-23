@@ -29,13 +29,13 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     DocumentSessionEntity, EditorFocusEntity, FileDialogOutcome, FileDialogRole, FileDialogService,
-    FileFilter, I18nHandle, LocaleChanged, SaveFileRequest, SettingsEntity, TypeRole, UiFont,
-    WorkspaceEntity, active_theme, all_files_filter, colour_to_rgba, commit_pending_edits,
-    shown_lines,
+    FileFilter, I18nHandle, LocaleChanged, LocaleDirectionExt as _, SaveFileRequest,
+    SettingsEntity, TypeRole, UiFont, WorkspaceEntity, active_theme, all_files_filter,
+    colour_to_rgba, commit_pending_edits, program_direction, shown_lines,
 };
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_view};
-use crate::qt_controls::{role_px, text_width, text_width_at};
+use crate::qt_controls::{pad_start, role_px, text_width, text_width_at};
 use hikari_tools::AegisubFrameTimes;
 use hikari_tools::export_steps::{
     AvailableStep, ExportFilterRunner, ExportRecipe, ExportScriptInfo, ExportStep,
@@ -2456,6 +2456,7 @@ impl ExportDialogView {
     }
 
     fn options_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let dir = program_direction(cx);
         let t = |key: &str, cx: &App| {
             SharedString::from(crate::with_app_i18n(cx, |i| i.get(key).into_owned()))
         };
@@ -2571,10 +2572,9 @@ impl ExportDialogView {
             let language = self.widgets(window, cx).language.clone();
             let language_label = t("export-language", cx);
             col = col.child(
-                div()
-                    .pl(px(20.0))
+                pad_start(div(), 20.0, dir)
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
                     .child(export_hint(language_label.clone(), cx).w_auto())
@@ -2595,10 +2595,9 @@ impl ExportDialogView {
             let fps = self.widgets(window, cx).fps.clone();
             let fps_label = t("export-frame-rate", cx);
             col = col.child(
-                div()
-                    .pl(px(20.0))
+                pad_start(div(), 20.0, dir)
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
                     .child(export_hint(fps_label.clone(), cx).w_auto())
@@ -2641,6 +2640,7 @@ impl ExportDialogView {
     }
 
     fn before_export_column(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let dir = program_direction(cx);
         let t = |key: &str, cx: &App| {
             SharedString::from(crate::with_app_i18n(cx, |i| i.get(key).into_owned()))
         };
@@ -2655,7 +2655,7 @@ impl ExportDialogView {
         };
         let header = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(8.0))
             .child(
@@ -2768,7 +2768,12 @@ fn label_cell(text: SharedString, width: Pixels, top: bool, cx: &App) -> gpui::D
         .w(width)
         .flex_none()
         .whitespace_nowrap()
-        .when(top, |d| d.h(px(24.0)).flex().items_center())
+        .when(top, |d| {
+            d.h(px(24.0))
+                .flex()
+                .flex_row_for(program_direction(cx))
+                .items_center()
+        })
 }
 
 impl ExportDialogView {
@@ -2779,6 +2784,7 @@ impl ExportDialogView {
     }
 
     fn running_row(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let dir = program_direction(cx);
         let roles = active_theme(cx).roles;
         let t = |key: &str, cx: &App| crate::with_app_i18n(cx, |i| i.get(key).into_owned());
         let step = self
@@ -2806,7 +2812,7 @@ impl ExportDialogView {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
                     .child(
@@ -2846,6 +2852,7 @@ impl ExportDialogView {
 
 impl Render for ExportDialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = program_direction(cx);
         if !self.visible {
             window.defer(cx, |window, _| window.remove_window());
         }
@@ -2948,7 +2955,7 @@ impl Render for ExportDialogView {
         let save_to = div()
             .flex_1()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(8.0))
             .child(
@@ -2966,7 +2973,7 @@ impl Render for ExportDialogView {
         let row = |label: SharedString, top: bool, content: gpui::AnyElement, cx: &App| {
             div()
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .when(!top, |d| d.items_center())
                 .gap(px(12.0))
                 .child(label_cell(label, label_w, top, cx))
@@ -3034,7 +3041,7 @@ impl Render for ExportDialogView {
             layout = layout.child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
                     .child(crate::qt_controls::icon(
@@ -3079,7 +3086,7 @@ impl Render for ExportDialogView {
             layout = layout.child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
                     .p(px(8.0))
@@ -3108,6 +3115,7 @@ impl Render for ExportDialogView {
                         .h(px(NOTHING_LOST_BANNER_HEIGHT_PX))
                         .px(px(12.0))
                         .flex()
+                        .flex_row_for(dir)
                         .items_center()
                         .rounded(px(6.0))
                         .bg(colour_to_rgba(active_theme(cx).success_fill()))
@@ -3122,6 +3130,7 @@ impl Render for ExportDialogView {
                             .h(px(24.0))
                             .px(px(8.0))
                             .flex()
+                            .flex_row_for(dir)
                             .items_center()
                             .rounded(px(4.0))
                             .cursor_pointer()
