@@ -6,7 +6,7 @@ use hikari_document::DocumentId;
 use hikari_panel_video::{VideoPanelView, video_panel_in};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    ActiveShellWindow, MediaSessionEntity, WorkspaceHandle, active_shell_window,
+    ActiveShellWindow, MediaSessionEntity, WorkspaceChanged, WorkspaceHandle, active_shell_window,
     drop_window_values, is_shell_window_open, media_session_in, set_window_value, window_of_panel,
     window_value, window_value_mut, window_value_or_default, windows_with_value,
 };
@@ -115,6 +115,16 @@ pub(crate) fn install(cx: &mut App) {
     .detach();
     cx.on_window_closed(|cx, _| cx.defer(forget_closed_windows))
         .detach();
+    if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        cx.subscribe(&workspace, |_, event: &WorkspaceChanged, cx| {
+            if let WorkspaceChanged::Opened(document) = *event {
+                cx.defer(move |cx| {
+                    for_document(document, cx, video_questions::check_waiting_video);
+                });
+            }
+        })
+        .detach();
+    }
 }
 
 /// Gives a new shell window its own media, with nothing loaded.
