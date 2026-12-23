@@ -17,10 +17,10 @@ use hikari_shell::{
     LiteralMenuItem, MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity,
     OpenFolderRequest, RunCard, SaveFileRequest,
     controls::{
-        Button, ButtonKind, CheckBox, ControlColours, FieldLook, ProgressBar, field_frame,
-        icon_element, rgba,
+        Button, ButtonKind, CheckBox, ControlColours, FieldLook, field_frame, icon_element, rgba,
     },
-    dialog_body, dialog_window_handle, show_context_menu, show_dialog_window, with_text_menu,
+    dialog_body, dialog_window_handle, run_line, show_context_menu, show_dialog_window,
+    with_text_menu,
 };
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFontStyled as _};
 
@@ -572,7 +572,7 @@ impl FontCollectorView {
                             ),
                         ),
                 )
-                .child(ProgressBar::new("font-collector-progress", fraction))
+                .child(run_line(Some(fraction.unwrap_or_default()), cx))
                 .into_any_element(),
         )
     }
@@ -927,6 +927,7 @@ impl Render for FontCollectorView {
                         .child(summary),
                 )
             })
+            .when(working, |body| body.track_focus(&self.start_focus))
             .children(self.render_running(cx))
             .children(self.render_attach_warnings(window, cx))
             .children(self.render_review(window, cx))
