@@ -2,14 +2,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, BorrowAppContext as _, Global, Subscription, Task, Window};
+use gpui::{App, AppContext as _, BorrowAppContext as _, Global, Subscription, Task, Window};
 use hikari_document::{Command, DocumentId, SubtitleDocument};
 use hikari_hss::{HssBlock, HssId};
 use hikari_hss_generate::{Stop, quicker_blocks};
 use hikari_hss_session::{
     GeneratedView, HssBinding, QuickerWay, SlowSource, SourcesAlone, generator_of, replace_block,
 };
-use hikari_panel_video::VideoFrameSource;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     BarCommand, CommandError, CommandRegistry, DocumentSessionChanged, GeneratedLinesReady,

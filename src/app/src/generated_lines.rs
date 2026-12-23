@@ -324,9 +324,10 @@ impl Work {
     }
 
     fn with_job<R>(&self, run: impl FnOnce(&SubtitleDocument, &CompileJob<'_>) -> R) -> R {
+        let project = nearest_project_root(&self.file);
         let job = CompileJob {
             file: &self.file,
-            project: nearest_project_root(&self.file).as_deref(),
+            project: project.as_deref(),
             output: &self.file,
             target: Target::Ass {
                 include_sources: false,
@@ -348,7 +349,7 @@ pub(crate) fn lines_of_copy(
     document: SubtitleDocument,
     stop: Stop,
     cx: &App,
-) -> Option<impl FnOnce() -> Option<GeneratedView> + Send + 'static> {
+) -> Option<impl FnOnce() -> Option<GeneratedView> + Send + use<>> {
     let work = Work {
         document,
         ..Work::of(id, stop, cx)?
@@ -363,7 +364,7 @@ fn looked_at(id: DocumentId, document: &SubtitleDocument, cx: &App) -> Vec<HssId
     };
     let workspace = cx.try_global::<WorkspaceHandle>();
     let session = workspace.and_then(|workspace| workspace.0.read(cx).session(id, cx));
-    let active = session.and_then(|session| session.active_line());
+    let active = session.and_then(|session| session.selection().active);
     let window = media_window(cx);
     let is_on_video =
         workspace.is_some_and(|workspace| workspace.0.read(cx).active_in(window) == Some(id));
