@@ -277,9 +277,11 @@ fn close_bar(id: DocumentId, cx: &mut App) {
     });
 }
 
+type TabCommand = fn(DocumentId, &mut App);
+
 pub(super) fn register(cx: &mut App) {
     cx.default_global::<FinishedAss>();
-    let commands: [(&str, fn(DocumentId, &mut App)); 3] = [
+    let commands: [(&str, TabCommand); 3] = [
         (BAKE_EDITS, bake_edits),
         (MAKE_AGAIN, make_again),
         (CLOSE_BAR, close_bar),
