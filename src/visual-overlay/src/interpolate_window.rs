@@ -43,6 +43,10 @@ fn format(cx: &App, id: &str, count: Option<i64>, args: &[(&'static str, String)
         .unwrap_or_else(|| id.to_owned())
 }
 
+const BODY_WIDTH: f32 = 560.0;
+const NOTICE_ICON: f32 = 14.0;
+const NOTICE_GAP: f32 = 6.0;
+
 fn problem_text(problem: Problem, cx: &App) -> SharedString {
     match problem {
         Problem::TooFewLines => translate(cx, "interpolate-select-at-least-three-lines"),
@@ -512,7 +516,7 @@ impl Render for InterpolateLinesWindow {
         let p = Palette::of(cx);
         let t = |id: &'static str, cx: &App| translate(cx, id);
         let dir = p.dir;
-        let mut body = column(10.0, dir).w(px(560.0));
+        let mut body = column(10.0, dir).w(px(BODY_WIDTH));
 
         if self.plan.count > 0 {
             body = body.child(div().w_full().text_color(p.muted).child(SharedString::from(
@@ -551,19 +555,27 @@ impl Render for InterpolateLinesWindow {
                     .w_full()
                     .flex()
                     .flex_row_for(dir)
-                    .gap(px(6.0))
-                    .children(icon(
-                        if error {
-                            "notice-error"
-                        } else {
-                            "notice-warning"
-                        },
-                        14.0,
-                        tint,
-                        window,
-                        cx,
-                    ))
-                    .child(div().flex_1().min_w_0().child(notice)),
+                    .gap(px(NOTICE_GAP))
+                    .children(
+                        icon(
+                            if error {
+                                "notice-error"
+                            } else {
+                                "notice-warning"
+                            },
+                            NOTICE_ICON,
+                            tint,
+                            window,
+                            cx,
+                        )
+                        .map(|icon| div().mt(px(2.0)).child(icon)),
+                    )
+                    .child(
+                        div()
+                            .w(px(BODY_WIDTH - NOTICE_ICON - NOTICE_GAP))
+                            .flex_none()
+                            .child(notice),
+                    ),
             );
         }
 

@@ -14,13 +14,42 @@ use hikari_hotkeys::{
     VIDEO_PLAY_PAUSE_ID, hotkey_id_of,
 };
 use hikari_i18n::I18n;
-use hikari_settings::{AutomationHotkey, Defaults};
+use hikari_settings::{AutomationHotkey, Defaults, HotkeyOverride};
 use hikari_shell::{
     CommandRegistry, DialogHost, HotkeyCaptureHandle, HotkeyWindow, I18nEntity, I18nHandle, Keymap,
     KeymapChanged, KeymapEntity, KeymapHandle, LogPost, LogSeverity, SettingsEntity,
     check_stored_shortcuts, ensure_theme_initialized, install_shell_globals, open_shortcut_gesture,
     parse_accel, route_shell_keys, set_app_log_sink, text_field_owns_key,
 };
+
+#[test]
+fn the_same_one_of_two_equal_shortcuts_always_wins() {
+    let own = |action: &str, shortcut: &str| HotkeyOverride {
+        window: "global".to_owned(),
+        action: action.to_owned(),
+        shortcut: shortcut.to_owned(),
+    };
+    let overrides = [
+        own("GLOBAL_INTERPOLATE_LINES", "Ctrl+Alt+Y"),
+        own("GLOBAL_BLUR_AND_GLOW_LAYERS_REPEAT", "Ctrl+Alt+Y"),
+        own("GLOBAL_BLUR_AND_GLOW_LAYERS", "Ctrl+Alt+G"),
+    ];
+    for _ in 0..16 {
+        let mut keymap = Keymap::with_defaults();
+        let default = keymap.owner_of_accel("Ctrl-Alt-G").unwrap().1;
+        assert_eq!(default, "source_control.show");
+        keymap.apply_overrides(&overrides);
+        let runs = |accel| {
+            let pressed = parse_accel(accel).unwrap();
+            keymap.resolve_keystroke(HotkeyWindow::Grid, &pressed, false, false)
+        };
+        assert_eq!(runs("Ctrl-Alt-G"), Some("GLOBAL_BLUR_AND_GLOW_LAYERS"));
+        assert_eq!(
+            runs("Ctrl-Alt-Y"),
+            Some("GLOBAL_BLUR_AND_GLOW_LAYERS_REPEAT")
+        );
+    }
+}
 
 #[gpui::test]
 fn keymap_entity_syncs_overrides_plugins_gestures_and_text_field_guard(cx: &mut TestAppContext) {
