@@ -10,6 +10,7 @@ mod ai_agents;
 mod ai_channel;
 mod ai_mcp_project;
 mod ai_ports;
+mod ai_questions;
 mod ai_review;
 #[cfg(all(test, target_os = "linux"))]
 mod ai_sandbox;
@@ -532,6 +533,7 @@ fn install_ai_runtime(
     );
     agent_host::bind_agent_host(agent_host, agent_controller.clone(), agent_requests, cx);
     api_host::watch_proposals(agent_controller.clone(), cx);
+    ai_questions::install(features.clone(), agent_controller.clone(), cx);
     let ai_review = ai_review::install_ai_review(
         features.clone(),
         Arc::clone(&settings),
@@ -1513,6 +1515,9 @@ fn could_not_open_text(error: String, cx: &App) -> String {
 const LONGEST_WAIT_FOR_GIT: Duration = Duration::from_secs(30);
 
 fn main() -> ExitCode {
+    if let Some(answered) = hikari_vcs::run_as_git_helper(print_to_callers_terminal) {
+        return answered;
+    }
     let code = run();
     hikari_ffms2::exit_past_drivers(i32::from(code != ExitCode::SUCCESS));
     code
@@ -1660,6 +1665,7 @@ fn run() -> ExitCode {
     gpui_platform::application()
         .with_assets(HikariAssets)
         .run(move |cx: &mut App| {
+            let credentials = Arc::clone(services.credential_store());
             install_standard_globals(cx, user_folder_for_app.as_deref(), services, plugin_runtime);
             if let Some(moved) = &moved_in {
                 earlier_folders::report(moved, cx);
@@ -1669,7 +1675,7 @@ fn run() -> ExitCode {
             comparison::install(cx);
             freed_memory::return_on_close(cx);
             projects::install(user_folder_for_app.as_deref(), Some(windows::open_for), cx);
-            source_control::install(cx);
+            source_control::install(credentials, user_folder_for_app.as_deref(), cx);
             lifecycle::install(
                 lifecycle::LifecycleConfig {
                     user_folder: user_folder_for_app.clone(),

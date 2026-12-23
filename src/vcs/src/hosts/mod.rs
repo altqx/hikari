@@ -1,15 +1,28 @@
 pub mod accounts;
 pub mod api;
+mod checks;
 pub mod client;
+pub mod discussion;
+pub mod flows;
+pub mod overview;
+mod read;
+pub mod repositories;
+pub mod review;
+pub mod shared;
 pub mod sign_in;
 pub mod transport;
+pub mod words;
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{VcsFailure, VcsProblem};
+use crate::hosts::discussion::{Discussion, Thread};
+use crate::hosts::overview::PullRequestRow;
+use crate::hosts::review::{NewReview, Unsent};
 
 /// Supported Git hosting platforms per ADR 0035 (Q832).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -68,6 +81,72 @@ impl HostInstance {
 }
 
 impl HostInstance {
+    /// The sites that HikariSub knows from the start.
+    pub fn built_in() -> [Self; 3] {
+        [Self::github_com(), Self::gitlab_com(), Self::codeberg_org()]
+    }
+
+    /// Reads what [`Self::saved`] wrote. A saved site has no client ID, so it takes a token only.
+    pub fn read_saved(text: &str) -> Option<Self> {
+        let (kind, api_url) = text.split_once(' ')?;
+        let kind = match kind {
+            "github" => HostKind::GitHub,
+            "gitlab" => HostKind::GitLab,
+            "forgejo" => HostKind::Forgejo,
+            _ => return None,
+        };
+        let api_url = api_url.trim().trim_end_matches('/');
+        let rest = validate_https_url(api_url).ok()?.strip_prefix("https://")?;
+        let (_, host) = normalize_https_origin(rest.split('/').next()?).ok()?;
+        Some(Self {
+            host,
+            kind,
+            api_url: api_url.to_owned(),
+            client_id: None,
+        })
+    }
+
+    /// This site as one entry of the `hosts.instances` setting.
+    pub fn saved(&self) -> String {
+        let kind = match self.kind {
+            HostKind::GitHub => "github",
+            HostKind::GitLab => "gitlab",
+            HostKind::Forgejo => "forgejo",
+        };
+        format!("{kind} {}", self.api_url)
+    }
+
+    pub(crate) fn device_code_url(&self) -> Option<String> {
+        let path = match self.kind {
+            HostKind::GitHub => "/login/device/code",
+            HostKind::GitLab => "/oauth/authorize_device",
+            HostKind::Forgejo => return None,
+        };
+        Some(format!("{}{path}", self.web_url()))
+    }
+
+    pub(crate) fn authorize_url(&self) -> Option<String> {
+        let path = match self.kind {
+            HostKind::GitHub => return None,
+            HostKind::GitLab => "/oauth/authorize",
+            HostKind::Forgejo => "/login/oauth/authorize",
+        };
+        Some(format!("{}{path}", self.web_url()))
+    }
+
+    /// The ways to sign in here, the best one first.
+    pub fn sign_in_methods(&self) -> Vec<SignInMethod> {
+        let has_app = self.client_id.is_some();
+        let by_code = self.device_code_url().filter(|_| has_app);
+        let in_browser = self.authorize_url().filter(|_| has_app);
+        let methods = [
+            by_code.map(|_| SignInMethod::DeviceCode),
+            in_browser.map(|_| SignInMethod::BrowserPkce),
+            Some(SignInMethod::Token),
+        ];
+        methods.into_iter().flatten().collect()
+    }
+
     /// The address of the site itself, where people sign in.
     pub fn web_url(&self) -> &str {
         let api = self.api_url.trim_end_matches('/');
@@ -78,6 +157,16 @@ impl HostInstance {
             .iter()
             .find_map(|end| api.strip_suffix(end))
             .unwrap_or(api)
+    }
+
+    /// The page where the user makes a repository.
+    pub fn new_repository_page(&self) -> String {
+        let page = match self.kind {
+            HostKind::GitHub => "new",
+            HostKind::GitLab => "projects/new",
+            HostKind::Forgejo => "repo/create",
+        };
+        format!("{}/{page}", self.web_url())
     }
 
     /// Whether Git may get this Host's token for `address`: over HTTPS, and for the same host and
@@ -111,7 +200,6 @@ impl HostInstance {
     }
 }
 
-/// The public ID the owner registered with `tools/human/oauth-apps/register.py`, if any.
 fn registered_client_id(host: &str) -> Option<String> {
     let ids: BTreeMap<String, Option<String>> =
         serde_json::from_str(include_str!("client_ids.json")).expect("client_ids.json is valid");
@@ -379,44 +467,11 @@ pub enum PullRequestState {
     Closed,
 }
 
-/// Pull request / merge request summary and metadata.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PullRequest {
+/// A pull request that was just made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CreatedPullRequest {
     pub number: u64,
-    pub title: String,
-    pub body: String,
-    pub state: PullRequestState,
-    pub author: String,
-    pub head_branch: String,
-    pub head_sha: String,
-    pub base_branch: String,
     pub url: String,
-    pub mergeable: bool,
-    pub merge_blocked_reason: Option<String>,
-    pub review_requested: bool,
-}
-
-/// One comment inside a pull request conversation or inline review thread.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PullRequestComment {
-    pub id: String,
-    pub author: String,
-    pub body: String,
-    pub path: Option<String>,
-    pub line: Option<u32>,
-    pub commit_id: Option<String>,
-    pub outdated: bool,
-}
-
-/// Inline review thread anchored to a file and text line.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReviewThread {
-    pub id: String,
-    pub path: String,
-    pub line: Option<u32>,
-    pub resolved: bool,
-    pub outdated: bool,
-    pub comments: Vec<PullRequestComment>,
 }
 
 /// Review submission verdict.
@@ -448,13 +503,24 @@ pub enum CheckStatus {
 }
 
 /// One CI Check run, commit status, or pipeline job.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CheckItem {
-    pub id: String,
     pub name: String,
     pub status: CheckStatus,
-    pub details_url: Option<String>,
-    pub can_rerun: bool,
+    /// Its page at the site, or where the reporter keeps the log.
+    pub url: Option<String>,
+    /// Seconds since 1970.
+    pub started: Option<i64>,
+    pub ended: Option<i64>,
+    /// What the site runs again for it, if the user may do that.
+    #[serde(skip)]
+    pub(crate) run: Option<String>,
+}
+
+impl CheckItem {
+    pub fn can_run_again(&self) -> bool {
+        self.status == CheckStatus::Failed && self.run.is_some()
+    }
 }
 
 /// Parameters for creating a pull request / merge request.
@@ -463,18 +529,11 @@ pub struct CreatePullRequest {
     pub title: String,
     pub body: String,
     pub head_branch: String,
+    /// The owner and name of the repository that has the head branch, if it is another one.
+    #[serde(default)]
+    pub head_repository: Option<String>,
     pub base_branch: String,
     pub draft: bool,
-}
-
-/// Parameters for posting a PR conversation or inline review comment.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NewComment {
-    pub body: String,
-    pub path: Option<String>,
-    pub line: Option<u32>,
-    pub commit_id: Option<String>,
-    pub reply_to: Option<String>,
 }
 
 /// Outbound HTTP request executed by [`HttpTransport`].
@@ -544,50 +603,49 @@ pub trait HttpTransport: Send + Sync {
     fn send(&self, request: HttpRequest) -> Result<HttpResponse, VcsFailure>;
 }
 
+impl<T: HttpTransport + ?Sized> HttpTransport for Arc<T> {
+    fn send(&self, request: HttpRequest) -> Result<HttpResponse, VcsFailure> {
+        (**self).send(request)
+    }
+}
+
 /// Unified pull-request and CI-checks client across GitHub, GitLab, and Forgejo.
 pub trait GitHostClient: Send + Sync {
-    fn list_pull_requests(&self, repo: &RemoteRepoRef) -> Result<Vec<PullRequest>, VcsFailure>;
-    fn get_pull_request(
-        &self,
-        repo: &RemoteRepoRef,
-        number: u64,
-    ) -> Result<(PullRequest, Vec<ReviewThread>), VcsFailure>;
+    fn open_pull_requests(&self, repo: &RemoteRepoRef) -> Result<Vec<PullRequestRow>, VcsFailure>;
     fn create_pull_request(
         &self,
         repo: &RemoteRepoRef,
         req: &CreatePullRequest,
-    ) -> Result<PullRequest, VcsFailure>;
-    fn add_comment(
+    ) -> Result<CreatedPullRequest, VcsFailure>;
+    fn discussion(&self, repo: &RemoteRepoRef, number: u64) -> Result<Discussion, VcsFailure>;
+    fn comment(&self, repo: &RemoteRepoRef, number: u64, body: &str) -> Result<(), VcsFailure>;
+    fn reply(
         &self,
         repo: &RemoteRepoRef,
         number: u64,
-        comment: &NewComment,
-    ) -> Result<PullRequestComment, VcsFailure>;
+        thread: &Thread,
+        body: &str,
+    ) -> Result<(), VcsFailure>;
+    fn set_resolved(
+        &self,
+        repo: &RemoteRepoRef,
+        number: u64,
+        thread: &str,
+        is_resolved: bool,
+    ) -> Result<(), VcsFailure>;
     fn submit_review(
         &self,
         repo: &RemoteRepoRef,
-        number: u64,
-        event: ReviewEvent,
-        body: &str,
-    ) -> Result<(), VcsFailure>;
-    fn set_thread_resolved(
+        about: &Discussion,
+        review: &NewReview,
+    ) -> Result<Option<Unsent>, VcsFailure>;
+    fn merge(
         &self,
         repo: &RemoteRepoRef,
-        number: u64,
-        thread_id: &str,
-        resolved: bool,
-    ) -> Result<(), VcsFailure>;
-    fn merge_pull_request(
-        &self,
-        repo: &RemoteRepoRef,
-        number: u64,
+        about: &Discussion,
         method: MergeMethod,
-        commit_title: Option<&str>,
     ) -> Result<(), VcsFailure>;
-    fn list_checks(
-        &self,
-        repo: &RemoteRepoRef,
-        git_ref: &str,
-    ) -> Result<Vec<CheckItem>, VcsFailure>;
-    fn rerun_failed_check(&self, repo: &RemoteRepoRef, check_id: &str) -> Result<(), VcsFailure>;
+    fn checks_of(&self, repo: &RemoteRepoRef, commit: &str) -> Result<Vec<CheckItem>, VcsFailure>;
+    fn run_failed_checks_again(&self, repo: &RemoteRepoRef, commit: &str)
+    -> Result<(), VcsFailure>;
 }

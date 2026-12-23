@@ -30,6 +30,7 @@ hikari-settings.workspace = true
 hikari-subtitle.workspace = true
 hikari-task-pool.workspace = true
 hikari-theme.workspace = true
+hikari-updates.workspace = true
 hikari-workspace = { path = "../workspace" }
 image.workspace = true
 notify.workspace = true

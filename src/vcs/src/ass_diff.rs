@@ -2,10 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 use hikari_ass::{ass_line_text, load_ass};
-use hikari_seams::{RowMark, RowMarkKind, RowMarksStore};
-use hikari_subtitle::{
-    DocumentParts, LineFields, LineId, Record, SectionKind, SharedLine, SourceSpan,
-};
+use hikari_subtitle::{DocumentParts, LineFields, Record, SectionKind, SharedLine, SourceSpan};
 use serde::{Deserialize, Serialize};
 
 /// Canonical snapshot of one ASS event line for per-Line diffing, merging, and history tracing.
@@ -247,8 +244,6 @@ pub(crate) struct ParsedStyleSection {
 }
 
 impl ParsedAss {
-    /// Whether nothing, such as a comment, stands between `line` and the Line or field order
-    /// before it.
     fn follows_a_line(&self, line: usize) -> bool {
         let before = match line.checked_sub(1) {
             Some(before) => Some(self.line_spans[before].full_end()),
@@ -542,7 +537,6 @@ fn diff_style_sections(
     diffs
 }
 
-/// Computes ordered identical anchors in O(N log N) via prefix/suffix trim + Patience LIS + bounded DP.
 pub(crate) fn match_identical_lines(
     old: &[AssLineSnapshot],
     new: &[AssLineSnapshot],
@@ -1132,101 +1126,4 @@ fn copy_lines(
     }
     out.extend_from_slice(&target[copied..]);
     Some(out)
-}
-
-/// Source key used when publishing VCS row marks into [`hikari_seams::RowMarksStore`].
-pub const VCS_ROW_MARKS_SOURCE: &str = "vcs.diff";
-
-/// Anchor for one or more removed lines between live Grid rows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemovedAnchor {
-    pub anchor_line: Option<LineId>,
-    pub removed_count: usize,
-}
-
-/// Result of projecting an [`AssDiff`] onto live [`LineId`]s for the Grid gutter.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct VcsRowMarksProjection {
-    pub marks: Vec<RowMark>,
-    pub removed_anchors: Vec<RemovedAnchor>,
-}
-
-/// Projects an [`AssDiff`] (`ref` → live document) onto live [`LineId`]s for [`RowMarksStore`].
-pub fn project_vcs_row_marks(diff: &AssDiff, live_line_ids: &[LineId]) -> VcsRowMarksProjection {
-    let mut marks = Vec::new();
-    let mut removed_anchors = Vec::new();
-    let mut pending_removed = 0usize;
-
-    for row in &diff.lines {
-        match row.kind {
-            LineDiffKind::Removed => {
-                pending_removed += 1;
-            }
-            LineDiffKind::Unchanged | LineDiffKind::Added | LineDiffKind::Changed => {
-                let live_id = row
-                    .new_index
-                    .and_then(|idx| live_line_ids.get(idx).copied());
-                if pending_removed > 0 {
-                    removed_anchors.push(RemovedAnchor {
-                        anchor_line: live_id,
-                        removed_count: pending_removed,
-                    });
-                    if let Some(id) = live_id {
-                        marks.push(RowMark {
-                            line: id,
-                            kind: RowMarkKind::Removed,
-                            command_id: None,
-                        });
-                    }
-                    pending_removed = 0;
-                }
-                if let Some(id) = live_id {
-                    match row.kind {
-                        LineDiffKind::Added => marks.push(RowMark {
-                            line: id,
-                            kind: RowMarkKind::Added,
-                            command_id: None,
-                        }),
-                        LineDiffKind::Changed => marks.push(RowMark {
-                            line: id,
-                            kind: RowMarkKind::Changed,
-                            command_id: None,
-                        }),
-                        _ => {}
-                    }
-                }
-            }
-        }
-    }
-
-    if pending_removed > 0 {
-        let trailing_anchor = live_line_ids.last().copied();
-        removed_anchors.push(RemovedAnchor {
-            anchor_line: trailing_anchor,
-            removed_count: pending_removed,
-        });
-        if let Some(id) = trailing_anchor {
-            marks.push(RowMark {
-                line: id,
-                kind: RowMarkKind::Removed,
-                command_id: None,
-            });
-        }
-    }
-
-    VcsRowMarksProjection {
-        marks,
-        removed_anchors,
-    }
-}
-
-/// Publishes VCS diff row marks into `store` under [`VCS_ROW_MARKS_SOURCE`].
-pub fn publish_vcs_row_marks(
-    store: &mut RowMarksStore,
-    diff: &AssDiff,
-    live_line_ids: &[LineId],
-) -> VcsRowMarksProjection {
-    let projection = project_vcs_row_marks(diff, live_line_ids);
-    store.replace_source(VCS_ROW_MARKS_SOURCE, projection.marks.clone());
-    projection
 }

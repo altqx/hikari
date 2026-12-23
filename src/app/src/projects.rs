@@ -516,7 +516,14 @@ pub(crate) fn open_folder(
 }
 
 fn pick_folder(window: WindowId, cx: &mut App) {
-    let initial = cx.try_global::<SettingsHandle>().and_then(|s| {
+    choose_folder("project-open-folder", cx, move |folder, cx| {
+        open_folder(&folder, window, WindowRequest::Default, Vec::new(), cx);
+    });
+}
+
+/// Where the last project folder was picked.
+pub(crate) fn picker_folder(cx: &App) -> PathBuf {
+    let remembered = cx.try_global::<SettingsHandle>().and_then(|s| {
         s.0.read(cx).file_store().map(|store| {
             cx.global::<LastDirMemory>().resolve(
                 FileDialogRole::Project,
@@ -527,25 +534,34 @@ fn pick_folder(window: WindowId, cx: &mut App) {
             )
         })
     });
-    let initial = initial.unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-    let prompt = tr(cx, "project-open-folder", &[]);
+    remembered.unwrap_or_else(|| std::env::current_dir().unwrap_or_default())
+}
+
+pub(crate) fn choose_folder(
+    prompt: &'static str,
+    cx: &mut App,
+    chosen: impl FnOnce(PathBuf, &mut App) + 'static,
+) {
+    let initial = picker_folder(cx);
+    let text = tr(cx, prompt, &[]);
     let backend = Arc::clone(cx.global::<FileDialogService>().backend());
     backend.open_folders(
         OpenFolderRequest {
             role: FileDialogRole::Project,
-            prompt_ftl: "project-open-folder".into(),
+            prompt_ftl: prompt.into(),
             multiple: false,
             initial_dir: Some(initial.clone()),
         },
         initial,
-        prompt.into(),
+        text.into(),
         cx,
         Box::new(move |outcome: FileDialogOutcome, cx: &mut App| {
-            if let FileDialogOutcome::Selected(paths) = outcome
-                && let Some(folder) = paths.first()
+            if let FileDialogOutcome::Selected(mut paths) = outcome
+                && !paths.is_empty()
             {
-                remember_picker_folder(folder, cx);
-                open_folder(folder, window, WindowRequest::Default, Vec::new(), cx);
+                let folder = paths.swap_remove(0);
+                remember_picker_folder(&folder, cx);
+                chosen(folder, cx);
             }
         }),
     );

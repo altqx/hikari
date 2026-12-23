@@ -38,7 +38,7 @@ Four tiles and **More**, in one row 8 apart. Each tile is a `panel` box 12 insid
 
 - **New** is the default: it has a 1-unit `accent` boundary and its glyph is `accent`. In high contrast the boundary is 2 units.
 - **A tile with no key** leaves the key line out; the tile keeps its height.
-- **More** is a narrow tile with ⋯ and "More". It opens a menu at the tile: **Import text…** (`GLOBAL_IMPORT_TEXT`, 5375), **Import settings…** (`GLOBAL_IMPORT_LEGACY_SETTINGS`, 5223), **Load session from file…** (`GLOBAL_LOAD_EXTERNAL_SESSION`, 5053), a separator, and **New files use: *catalogue*…**. That last item opens Settings at `new.styleCatalog` and reads "New files use no catalogue…" when the setting is empty.
+- **More** is a narrow tile with ⋯ and "More". It opens a menu at the tile: **Clone repository…** (`source_control.clone`, 5378), **Import text…** (`GLOBAL_IMPORT_TEXT`, 5375), **Import settings…** (`GLOBAL_IMPORT_LEGACY_SETTINGS`, 5223), **Load session from file…** (`GLOBAL_LOAD_EXTERNAL_SESSION`, 5053), a separator, and **New files use: *catalogue*…**. That last item opens Settings at `new.styleCatalog` and reads "New files use no catalogue…" when the setting is empty.
 
 ## Continue
 

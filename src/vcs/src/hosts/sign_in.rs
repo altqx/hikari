@@ -145,7 +145,13 @@ impl HostSignIns {
             .transpose()
     }
 
+    /// Waits for a renewal under way, which would store its new token afterwards.
     pub fn sign_out(&self, host: &str) -> Result<bool, VcsFailure> {
+        let _lock = self.lock(host);
+        self.forget(host)
+    }
+
+    fn forget(&self, host: &str) -> Result<bool, VcsFailure> {
         let was_in_memory = self.memory().remove(host).is_some();
         let was_stored = self
             .credentials
@@ -192,7 +198,7 @@ impl HostSignIns {
                 if let Some(latest) = latest.filter(|it| it.access_token != stored.access_token) {
                     return Ok(latest);
                 }
-                self.sign_out(host)?;
+                self.forget(host)?;
                 return Err(sign_in_again());
             }
             Err(failure) => return Err(failure),

@@ -43,6 +43,7 @@ Hikari AI's threads also get `update_plan` ([AI agent](ai-agent.md)) and `read_s
 | `automation` | `automation_run`, which asks the user on every run ([AI-written Lua](ai-agent.md#ai-written-lua)) |
 | `translate` | `translation_project`: the Document's Honya project files ([AI translation pipeline](ai-translation.md)). |
 | `plugins` | `plugins_list`, `plugins_manifest`, `plugins_review`, `plugins_install`, which asks the user on every install, and `plugins_run` ([AI-written plugins](ai-agent.md#ai-written-plugins)) |
+| `git` | `vcs_status`, `vcs_diff`, `vcs_log`, `vcs_line_history`, `hosts_pull_requests`, `hosts_pull_request`; `vcs_stage`, `vcs_unstage`; and, asking every time, `vcs_discard`, `vcs_commit`, `vcs_branch_create`, `vcs_switch`, `vcs_stash_push`, `vcs_stash_apply`, `vcs_fetch`, `vcs_pull`, `vcs_push`, `hosts_pull_request_create` ([always-ask list](ai-agent.md#modes)) |
 | `web` | `web_search`, `web_fetch`, while a search service is chosen ([Web search](#web-search)). |
 | `mcp_<id>` | one group per [MCP server](ai-mcp-clients.md) you added, with its tools. |
 | `plugin_tools` | the [AI tools](ai-mcp-clients.md#plugins-ai-tools) of the plugins that run. |

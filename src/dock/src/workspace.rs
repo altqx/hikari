@@ -321,6 +321,19 @@ impl DockWorkspace {
             .collect();
     }
 
+    /// Shows `count` on the panel's side bar icon; 0 takes it off.
+    pub fn set_badge(&mut self, panel_name: &str, count: usize, cx: &mut Context<Self>) {
+        let mut badges = self.a11y.header.badges.borrow_mut();
+        let before = if count == 0 {
+            badges.remove(panel_name)
+        } else {
+            badges.insert(panel_name.to_owned(), count)
+        };
+        if before.unwrap_or(0) != count {
+            cx.notify();
+        }
+    }
+
     pub fn panel_meta(&self, panel_name: &str) -> Option<DockPanelMeta> {
         self.catalog
             .get(panel_name)

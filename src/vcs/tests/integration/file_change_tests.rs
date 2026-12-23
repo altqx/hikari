@@ -1,11 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_vcs::{
-    ChangedPart, Compared, FileChange, FileVersion, GitEngine, TrustMode, VcsProblem, diff_ass,
-    diff_text, find_git_executable,
+    ChangedPart, Compared, FileChange, FileVersion, GitEngine, HssChanges, MergeAnswer, TrustMode,
+    VcsProblem, diff_ass, diff_text,
 };
 
 const EPISODE: &str = "\u{FEFF}[Script Info]\r\n; a comment\r\nTitle: One\r\n\r\n\
@@ -29,7 +28,7 @@ impl TestRepo {
         let name = format!("file-change-{}-{id}", std::process::id());
         let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
         fs::create_dir_all(&folder).unwrap();
-        let mut engine = GitEngine::new();
+        let mut engine = crate::engine();
         engine.set_trust(TrustMode::Trusted);
         engine.init(&folder, "main").unwrap();
         let repo = Self { folder, engine };
@@ -45,8 +44,7 @@ impl TestRepo {
     }
 
     fn git(&self, args: &[&str]) -> Vec<u8> {
-        let git = find_git_executable(None, None).expect("git");
-        let mut command = Command::new(git);
+        let mut command = crate::git_command();
         let out = command.args(args).current_dir(&self.folder).output();
         let out = out.unwrap();
         assert!(out.status.success(), "{args:?}: {out:?}");
@@ -143,6 +141,36 @@ fn staging_unstaging_and_discarding_a_line_leave_every_other_byte_alone() {
     let on_disk = fs::read_to_string(folder.join("[v2],1.ass")).unwrap();
     let with_second = edited.replace(added, &format!("{second}{added}"));
     assert_eq!(on_disk, with_second);
+}
+
+#[test]
+fn an_hss_block_is_staged_unstaged_and_discarded_on_its_own() {
+    let block = |id: &str, second: usize, text: &str| {
+        format!("@{id} {second} {}\nstyle: Default\n> {text}\n", second + 1)
+    };
+    let (a, b) = (block("aaaaaaaa", 1, "One"), block("bbbbbbbb", 3, "Two"));
+    let file = |a: &str, b: &str| format!("HikariSub Source 1\n\n{a}\n{b}");
+    let changed = [&a, &b].map(|block| block.replace("> ", "> New "));
+    let repo = TestRepo::new();
+    let (folder, engine) = (&repo.folder, &repo.engine);
+    repo.commit("ep01.hss", file(&a, &b));
+    repo.write("ep01.hss", file(&changed[0], &changed[1]));
+
+    let change = repo.change("ep01.hss", Compared::WorkingTree);
+    let (old, new) = texts(&change);
+    let changes = HssChanges::new(old, new).unwrap();
+    let first = ChangedPart::Block(changes.of_line(0).unwrap());
+    engine.stage_part(folder, &change, first).unwrap();
+    assert_eq!(repo.staged("ep01.hss"), file(&changed[0], &b));
+
+    let change = repo.change("ep01.hss", Compared::Staged);
+    engine.unstage_part(folder, &change, first).unwrap();
+    assert_eq!(repo.staged("ep01.hss"), file(&a, &b));
+
+    let change = repo.change("ep01.hss", Compared::WorkingTree);
+    engine.discard_part(folder, &change, first).unwrap();
+    let on_disk = fs::read_to_string(folder.join("ep01.hss")).unwrap();
+    assert_eq!(on_disk, file(&a, &changed[1]));
 }
 
 #[test]
@@ -248,6 +276,67 @@ fn line_endings_that_git_converts_are_no_change_and_hunks_are_stored_converted()
         .unwrap();
     let on_disk = fs::read(repo.folder.join("notes.txt")).unwrap();
     assert_eq!(on_disk, b"one\r\ntwo\r\nTHREE\r\n");
+
+    repo.git(&["config", "core.autocrlf", "false"]);
+    repo.commit("old.txt", "one\r\ntwo\r\nthree\r\n");
+    repo.git(&["config", "core.autocrlf", "true"]);
+    repo.write("old.txt", "ONE\r\ntwo\r\nTHREE\r\n");
+    let change = repo.change("old.txt", Compared::WorkingTree);
+    let (old, new) = texts(&change);
+    let hunks = diff_text(old, new);
+    let part = ChangedPart::Hunks(&hunks[1..]);
+    repo.engine.stage_part(&repo.folder, &change, part).unwrap();
+    assert_eq!(repo.staged("old.txt"), "one\r\ntwo\r\nTHREE\r\n");
+}
+
+#[test]
+fn a_finished_merge_is_staged_and_on_disk_unless_the_file_changed() {
+    let repo = TestRepo::new();
+    let (folder, engine) = (&repo.folder, &repo.engine);
+    repo.commit("[v2] ep01.ass", EPISODE);
+    repo.git(&["switch", "-q", "-c", "side"]);
+    let theirs = EPISODE
+        .replace("First", "Theirs")
+        .replace("Third", "Third, too");
+    repo.commit("[v2] ep01.ass", &theirs);
+    repo.git(&["switch", "-q", "main"]);
+    repo.commit("[v2] ep01.ass", EPISODE.replace("First", "Yours"));
+    let merged = engine.merge(folder, hikari_vcs::RefName::Branch("side"));
+    assert_eq!(merged.unwrap_err().problem, VcsProblem::Conflict);
+
+    let merge = engine.open_merge(folder, "[v2] ep01.ass").unwrap().unwrap();
+    assert_eq!((merge.conflicts.len(), merge.merged_alone), (1, 1));
+    let result = merge.result(&[MergeAnswer::Theirs]).unwrap();
+    let with_markers = fs::read(folder.join("[v2] ep01.ass")).unwrap();
+    repo.write("[v2] ep01.ass", "written by hand");
+    let refused = engine.finish_merge(folder, &merge, &result).unwrap_err();
+    assert_eq!(refused.problem, VcsProblem::ChangedMeanwhile);
+
+    repo.write("[v2] ep01.ass", with_markers);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let allow = |mode| fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o555);
+        if fs::write(folder.join("root.txt"), "").is_err() {
+            engine.finish_merge(folder, &merge, &result).unwrap_err();
+        }
+        allow(0o755);
+        let again = engine.open_merge(folder, "[v2] ep01.ass").unwrap().unwrap();
+        assert!(
+            again.is_same_conflict_as(&merge) && engine.looks_unmerged(folder, "[v2] ep01.ass")
+        );
+    }
+    engine.finish_merge(folder, &merge, &result).unwrap();
+    assert_eq!(repo.staged("[v2] ep01.ass"), theirs);
+    let on_disk = fs::read_to_string(folder.join("[v2] ep01.ass")).unwrap();
+    assert_eq!(on_disk, theirs);
+    assert!(
+        engine
+            .open_merge(folder, "[v2] ep01.ass")
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

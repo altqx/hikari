@@ -459,5 +459,10 @@ pub static SETTING_DEFINITIONS: &[SettingDefinition] = &[
     setting("documents.alsoWriteAss", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false), Anyone),
     setting("workspace.toldHssPlayers", "", SettingType::Bool, SettingScope::Workspace, SettingDisposition::Mapped, false, DefaultValue::Bool(false), Anyone),
     setting("scm.gitPath", "", SettingType::String, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Text(""), UserOnly(Programs)),
+    setting("scm.fetchAutomatically", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false), Anyone),
+    setting("scm.notifications", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false), Anyone),
+    setting("scm.rowMarks", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(true), Anyone),
+    setting("scm.lineHistoryHover", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(true), Anyone),
+    setting("hosts.instances", "", SettingType::StringList, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::List(&[]), UserOnly(Network)),
     setting("mux.mkvToolNixFolder", "", SettingType::String, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Text(""), UserOnly(Programs)),
 ];

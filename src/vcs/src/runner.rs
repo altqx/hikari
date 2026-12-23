@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use hikari_tool_process::{ToolEnd, ToolLimits, ToolStream, run_tool};
 
-use crate::progress::{GitProgress, ProgressReader};
+use crate::progress::{ErrorText, GitProgress, ProgressReader};
 
 /// Raw outcome of running one Git subprocess.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -74,7 +74,7 @@ pub fn run_git_command(opts: RunOptions<'_>) -> GitCommandOutput {
     };
 
     let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
+    let mut stderr = ErrorText::new(opts.stderr_cap);
     let mut progress = ProgressReader::default();
     let end = run_tool(command, opts.stdin.to_vec(), limits, |stream, bytes| {
         match stream {
@@ -88,8 +88,7 @@ pub fn run_git_command(opts: RunOptions<'_>) -> GitCommandOutput {
                 if let Some(on_progress) = opts.on_progress {
                     progress.read(bytes, on_progress);
                 }
-                let room = opts.stderr_cap.saturating_sub(stderr.len());
-                stderr.extend_from_slice(&bytes[..room.min(bytes.len())]);
+                stderr.push(bytes);
             }
         }
         ControlFlow::Continue(())
@@ -106,7 +105,7 @@ pub fn run_git_command(opts: RunOptions<'_>) -> GitCommandOutput {
             started: true,
             exit_code: status.code().unwrap_or(-1),
             stdout,
-            stderr,
+            stderr: stderr.bytes,
             ..Default::default()
         },
         Ok(ToolEnd::Cancelled) => GitCommandOutput {

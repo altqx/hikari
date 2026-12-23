@@ -39,6 +39,7 @@ use crate::automation_plugins::formats::{
 };
 use crate::background_save::{Awaited, after_saves, target_of, was_written_since, writes_so_far};
 use crate::lifecycle::hss::{is_hss_extension, load_hss};
+use crate::lifecycle::session::select_row;
 use crate::lifecycle::{Wording, after_review, review_then};
 use crate::media_association::offer_associations;
 use crate::media_tabs::give_tab_video;
@@ -86,6 +87,8 @@ pub struct OpenTarget {
     pub tab_videos: Vec<PathBuf>,
     /// Files after one that can't be read still open, as when saved tabs come back.
     pub past_failures: bool,
+    /// The row of the last file to select.
+    pub row: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -660,6 +663,9 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
     }
     if let Some(id) = last {
         ws.update(cx, |w, cx| w.set_active(id, cx));
+        if let Some(row) = staged.target.row {
+            select_row(id, row, cx);
+        }
     }
     let shown = last.filter(|&id| ws.read(cx).active_in(staged.window) == Some(id));
     if let Some(live) = for_window(staged.window, cx, |cx| live_video(cx)).flatten()
@@ -761,6 +767,7 @@ pub fn install_background_open(cx: &mut App) {
                     let target = OpenTarget {
                         window: command_window(window.as_deref(), cx),
                         place: OpenPlace::from_args(args),
+                        row: args.get("row").and_then(serde_json::Value::as_i64),
                         ..OpenTarget::default()
                     };
                     let jobs = handle.update(cx, |svc, cx| {

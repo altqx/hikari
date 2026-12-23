@@ -97,7 +97,6 @@ impl GitEngine {
         })
     }
 
-    /// Whether the watched folders changed. What happened in between may have gone unseen then.
     fn follow_folders(&self, watching: &Watching, scope: &mut Scope, change: Change) -> bool {
         if !change.has_new_folder && change.stale != Stale::Everything {
             return false;
@@ -143,7 +142,6 @@ impl GitEngine {
         Ok(self.ignored_folders(repo, &folders))
     }
 
-    /// The repository's own Git folder, and the one it shares when it is a linked worktree.
     fn git_dirs(&self, repo: &Path) -> Result<Vec<PathBuf>, VcsFailure> {
         let args = svec(&["rev-parse", "--absolute-git-dir", "--git-common-dir"]);
         let out = self.run_untrusted(repo, &args, 64 << 10, b"")?;
@@ -239,7 +237,6 @@ impl Scope {
         found
     }
 
-    /// Reading a repository opens its files, so an access can't count as a change.
     fn change_after(&self, event: &Event) -> Option<Change> {
         if event.kind.is_access() {
             return None;
@@ -290,7 +287,6 @@ impl Scope {
     }
 }
 
-/// A branch can be called `objects` too, but no folder of branches holds a `HEAD`.
 fn is_git_store(folder: &Path) -> bool {
     let has_store_name = GIT_STORES
         .iter()

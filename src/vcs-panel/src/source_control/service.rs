@@ -1,25 +1,35 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures::channel::{mpsc, oneshot};
 use futures::{FutureExt as _, StreamExt as _};
-use gpui::{App, AppContext as _, Context, Entity, Global, Task, Window};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task, Window};
 use hikari_document::DocumentId;
 use hikari_settings::WindowId;
-use hikari_shell::show_dialog;
+use hikari_shell::{LogNoticeRequest, LogSeverity, post_notice, show_dialog};
+use hikari_vcs::hosts::shared::Hosts;
 use hikari_vcs::{
-    ChangeGroups, GitEngine, GitProgress, GitVersion, JobId, RepoEvent, RepoLocation, RepoSession,
-    RepoSnapshot, SideBar, TrustMode, VcsFailure, VcsProblem, watch_for_repository,
+    ChangeGroups, ChangedFile, Compared, GitEngine, GitProgress, GitVersion, JobId, RepoEvent,
+    RepoLocation, RepoSession, RepoSnapshot, SideBar, TrustMode, VcsFailure, VcsProblem,
+    watch_for_repository,
 };
 
 use super::app::{SourceControlApp, UnsavedDocument};
-use super::places::{Around, Found, KnownFolder, Place, Tab, is_too_wide};
+use super::changes::{ChangesView, ShownFile};
+use super::create_pull_request::Draft;
+use super::places::{Around, Found, KnownFolder, Place, Tab, is_too_wide, real_path};
 use super::questions;
+use super::sign_in::{Answers, PromptSender, with_prompts};
+use super::sync::is_sync;
+use super::text::tr;
 
 const SHOW_JOB_AFTER: Duration = Duration::from_millis(400);
+const BETWEEN_FETCHES: Duration = Duration::from_secs(5 * 60);
+const LEAST_BETWEEN_FETCHES: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 pub struct SourceControlHandle(pub Entity<SourceControl>);
@@ -55,8 +65,14 @@ pub struct Repository {
     pub is_unwatched: bool,
     /// The commit message being written.
     pub message: String,
+    /// The AI at work on the message.
+    writing_message: Option<Task<()>>,
     /// Something is under way that no other change may cross, such as a commit or a switch.
     pub is_busy: bool,
+    /// Where it was just published to, which the snapshot may not show yet.
+    published_to: Option<String>,
+    /// The branch and texts of a pull request whose push met a conflict.
+    pub(super) unsent_request: Option<(String, Draft)>,
     jobs: Vec<RunningJob>,
     session: RepoSession,
     _events: Task<()>,
@@ -67,6 +83,10 @@ fn locked(removed: &Mutex<Vec<DocumentId>>) -> MutexGuard<'_, Vec<DocumentId>> {
 }
 
 impl Repository {
+    pub fn is_writing_message(&self) -> bool {
+        self.writing_message.is_some()
+    }
+
     pub fn name(&self) -> String {
         let name = self.root.file_name().unwrap_or(self.root.as_os_str());
         name.to_string_lossy().into_owned()
@@ -80,6 +100,12 @@ impl Repository {
         })
     }
 
+    /// The current branch, unless HEAD is detached.
+    pub fn branch(&self) -> Option<&str> {
+        let head = self.snapshot.as_ref()?.status.branch.head.as_deref();
+        head.filter(|head| *head != "(detached)")
+    }
+
     /// The branch, or the short commit of a detached HEAD.
     pub fn head(&self) -> Option<String> {
         let branch = &self.snapshot.as_ref()?.status.branch;
@@ -88,6 +114,25 @@ impl Repository {
             (_, Some(commit)) => Some(commit.chars().take(7).collect()),
             _ => None,
         }
+    }
+
+    fn addresses(&self) -> Vec<String> {
+        let remotes = self.snapshot.iter().flat_map(|it| &it.remotes);
+        remotes
+            .flat_map(|remote| [remote.fetch_url.clone(), remote.push_url.clone()])
+            .chain(self.published_to.clone())
+            .collect()
+    }
+
+    pub(super) fn staged_from(&self, path: &str) -> Option<&str> {
+        let mut entries = self.snapshot.as_ref()?.status.entries.iter();
+        let entry = entries.find(|entry| entry.path == path)?;
+        entry.orig_path.as_deref()
+    }
+
+    /// A fetch, pull or push is at work.
+    pub fn is_syncing(&self) -> bool {
+        self.jobs.iter().any(|job| is_sync(job.doing))
     }
 
     /// The job at work, once it has run long enough to be worth showing.
@@ -117,7 +162,18 @@ pub struct SourceControl {
     /// Watches folders without a repository, which `git init` could make one.
     waiting: BTreeMap<PathBuf, Task<()>>,
     _check: Task<()>,
+    hosts: Option<Hosts>,
+    /// The sites where the user answers Git instead of signing in, until HikariSub closes.
+    password_sites: HashSet<String>,
+    /// `None` while the user fetches by hand.
+    fetching: Option<Task<()>>,
+    last_fetch: Option<Instant>,
 }
+
+/// The repository at this path was read again, so its files may have changed.
+pub(super) struct RepositoryChecked(pub PathBuf);
+
+impl EventEmitter<RepositoryChecked> for SourceControl {}
 
 impl SourceControl {
     pub fn new(app: Rc<dyn SourceControlApp>, engine: GitEngine, cx: &mut Context<Self>) -> Self {
@@ -133,9 +189,30 @@ impl SourceControl {
             was_shown: false,
             waiting: BTreeMap::new(),
             _check: Task::ready(()),
+            hosts: None,
+            password_sites: HashSet::new(),
+            fetching: None,
+            last_fetch: None,
         };
         this.check_git(cx);
         this
+    }
+
+    /// Git gets the user's accounts at these sites when it asks for a sign-in.
+    pub fn set_hosts(&mut self, hosts: Hosts) {
+        self.hosts = Some(hosts);
+    }
+
+    pub(super) fn hosts(&self) -> Option<Hosts> {
+        self.hosts.clone()
+    }
+
+    pub(super) fn uses_password_at(&self, host: &str) -> bool {
+        self.password_sites.contains(host)
+    }
+
+    pub(super) fn use_password_at(&mut self, host: String) {
+        self.password_sites.insert(host);
     }
 
     pub fn app(&self) -> Rc<dyn SourceControlApp> {
@@ -159,7 +236,6 @@ impl SourceControl {
         self.has_project(window) && self.folder(window).is_none()
     }
 
-    /// `window`'s Project folder, once it was searched.
     pub(super) fn folder(&self, window: WindowId) -> Option<&Path> {
         let found = self.places.get(&window)?.found.as_ref()?;
         Some(&found.folder)
@@ -171,11 +247,15 @@ impl SourceControl {
         roots.filter_map(|root| self.repository(root))
     }
 
+    pub fn repositories(&self) -> &[Repository] {
+        &self.repositories
+    }
+
     pub fn repository(&self, root: &Path) -> Option<&Repository> {
         self.repositories.iter().find(|repo| repo.root == root)
     }
 
-    fn repository_mut(&mut self, root: &Path) -> Option<&mut Repository> {
+    pub(super) fn repository_mut(&mut self, root: &Path) -> Option<&mut Repository> {
         self.repositories.iter_mut().find(|repo| repo.root == root)
     }
 
@@ -192,6 +272,49 @@ impl SourceControl {
             .or_else(|| of_tab().filter(open))
             .or_else(|| place.roots.first())?;
         self.repository(root)
+    }
+
+    pub(crate) fn file_of(&self, document: DocumentId) -> Option<(&Repository, String)> {
+        let mut tabs = self.places.values().flat_map(|place| &place.tabs);
+        self.file_of_tab(tabs.find(|tab| tab.document == document)?)
+    }
+
+    pub(super) fn file_at(&self, path: &Path) -> Option<(&Repository, String)> {
+        let mut tabs = self.places.values().flat_map(|place| &place.tabs);
+        self.file_of_tab(tabs.find(|tab| tab.path == path)?)
+    }
+
+    fn file_of_tab(&self, tab: &Tab) -> Option<(&Repository, String)> {
+        let folder = self.known_folder(tab)?;
+        let repo = self.repository(&folder.around.as_ref()?.location.root)?;
+        let file = folder.real.join(tab.path.file_name()?);
+        let parts = file.strip_prefix(&repo.root).ok()?.components();
+        let parts: Vec<_> = parts
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect();
+        Some((repo, parts.join("/")))
+    }
+
+    pub(super) fn changes_of_document(&self, window: WindowId) -> Option<ShownFile> {
+        let tab = self.places.get(&window)?.current_tab()?;
+        let (repo, path) = self.file_of_tab(tab)?;
+        let is_in = |files: &[ChangedFile]| files.iter().any(|file| file.path == path);
+        let compared = if is_in(&repo.groups.changes) {
+            Compared::WorkingTree
+        } else if is_in(&repo.groups.staged) {
+            Compared::Staged
+        } else {
+            return None;
+        };
+        Some(ShownFile::of_change(repo, &path, compared))
+    }
+
+    pub(super) fn changes_tab(&self, window: WindowId) -> Option<Entity<ChangesView>> {
+        self.places.get(&window)?.changes.as_ref()?.upgrade()
+    }
+
+    pub(super) fn set_changes_tab(&mut self, window: WindowId, view: &Entity<ChangesView>) {
+        self.places.entry(window).or_default().changes = Some(view.downgrade());
     }
 
     fn known_folder(&self, tab: &Tab) -> Option<&KnownFolder> {
@@ -214,6 +337,26 @@ impl SourceControl {
             repo.message = message;
             cx.notify();
         }
+    }
+
+    pub(super) fn set_writing_message(
+        &mut self,
+        root: &Path,
+        writing: Task<()>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(repo) = self.repository_mut(root) {
+            repo.writing_message = Some(writing);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn stop_writing_message(&mut self, root: &Path, cx: &mut Context<Self>) -> bool {
+        let writing = self
+            .repository_mut(root)
+            .and_then(|repo| repo.writing_message.take());
+        cx.notify();
+        writing.is_some()
     }
 
     /// Uses the Git at `path`, or finds one when it is `None`.
@@ -261,13 +404,55 @@ impl SourceControl {
         cx.notify();
     }
 
+    /// Fetches every few minutes from now on, or no longer.
+    pub fn set_fetches_by_itself(&mut self, is_on: bool, cx: &mut Context<Self>) {
+        self.fetching = is_on.then(|| {
+            cx.spawn(async move |this, cx| {
+                while this.update(cx, |it, _| it.fetch_quietly()).is_ok() {
+                    cx.background_executor().timer(BETWEEN_FETCHES).await;
+                }
+            })
+        });
+    }
+
+    /// Fetches when the user comes back to the app, if it fetches by itself.
+    pub fn app_got_focus(&mut self) {
+        let is_recent = |at: Instant| at.elapsed() < LEAST_BETWEEN_FETCHES;
+        if self.fetching.is_some() && !self.last_fetch.is_some_and(is_recent) {
+            self.fetch_quietly();
+        }
+    }
+
+    fn fetch_quietly(&mut self) {
+        self.last_fetch = Some(Instant::now());
+        for repo in &self.repositories {
+            let can_fetch = repo.side_bar().is_some_and(|bar| bar.can_fetch());
+            if can_fetch && !repo.is_busy && repo.jobs.is_empty() {
+                let answers = Answers {
+                    helper: self.app.askpass_helper(),
+                    accounts: self.hosts.clone().map(|hosts| (hosts, repo.addresses())),
+                    user: None,
+                };
+                repo.session.run(move |git, root| {
+                    with_prompts(git, root, answers, |git| git.fetch_in_background(root))
+                });
+            }
+        }
+    }
+
     pub fn refresh(&self, window: WindowId) {
         if let Some(repo) = self.current(window) {
             repo.session.refresh();
         }
     }
 
-    fn engine_for(&self, root: &Path, cx: &App) -> GitEngine {
+    pub fn untrusted_git(&self) -> GitEngine {
+        let mut engine = self.engine.clone();
+        engine.set_trust(TrustMode::Untrusted);
+        engine
+    }
+
+    pub(crate) fn engine_for(&self, root: &Path, cx: &App) -> GitEngine {
         let mut engine = self.engine.clone();
         engine.set_trust(if self.app.is_trusted(root, cx) {
             TrustMode::Trusted
@@ -386,14 +571,12 @@ impl SourceControl {
         self.was_shown
     }
 
-    /// Opens the repositories of files outside the Projects too, from now on.
     pub(super) fn note_shown(&mut self, cx: &mut Context<Self>) {
         if !std::mem::replace(&mut self.was_shown, true) {
             self.open_and_close_repositories(cx);
         }
     }
 
-    /// A repository around `window`'s Project or current file that opens only when the user asks.
     pub(super) fn offered(&self, window: WindowId) -> Option<&Path> {
         let place = self.places.get(&window)?;
         let around_project = place.found.as_ref().and_then(|found| found.around.as_ref());
@@ -503,7 +686,10 @@ impl SourceControl {
             cannot_read: None,
             is_unwatched: false,
             message,
+            writing_message: None,
             is_busy: false,
+            published_to: None,
+            unsent_request: None,
             jobs: Vec::new(),
             session,
             _events: events,
@@ -516,12 +702,24 @@ impl SourceControl {
         };
         match event {
             RepoEvent::Changed(snapshot) => {
-                repo.groups = ChangeGroups::new(&snapshot.status);
-                repo.snapshot = Some(*snapshot);
+                let is_first = repo.snapshot.is_none();
                 repo.cannot_read = None;
+                repo.groups = ChangeGroups::new(&snapshot.status);
+                let newest = snapshot.stashes.first().map(|stash| stash.message.clone());
+                repo.snapshot = Some(*snapshot);
+                let put_aside = tr(cx, "source-control-stash-message");
+                if is_first && newest.is_some_and(|newest| newest.ends_with(&*put_aside)) {
+                    let title = tr(cx, "source-control-panel-title");
+                    let text = tr(cx, "source-control-stash-left-behind");
+                    post_notice(cx, LogNoticeRequest::new(LogSeverity::Warning, title, text));
+                }
             }
             RepoEvent::CannotRead(failure) => repo.cannot_read = Some(failure),
             RepoEvent::CannotWatch(_) => repo.is_unwatched = true,
+            RepoEvent::Checked => {
+                cx.emit(RepositoryChecked(root.to_path_buf()));
+                return;
+            }
             RepoEvent::JobStarted(id) => {
                 if let Some(job) = repo.jobs.iter_mut().find(|job| job.id == id) {
                     job.started = Some(Instant::now());
@@ -550,7 +748,6 @@ impl SourceControl {
         cx.notify();
     }
 
-    /// Every window's tabs with files in the repository at `root`, and their folders' real paths.
     fn tabs_in(&self, root: &Path) -> impl Iterator<Item = (&Tab, &Path)> {
         let tabs = self.places.values().flat_map(|place| &place.tabs);
         tabs.filter_map(move |tab| {
@@ -560,7 +757,6 @@ impl SourceControl {
         })
     }
 
-    /// The open documents in the repository at `root` with changes that aren't on disk.
     pub(super) fn unsaved_documents(&self, root: &Path, cx: &App) -> Vec<UnsavedDocument> {
         let tabs = self.tabs_in(root);
         let unsaved = tabs.filter(|(tab, _)| self.app.is_unsaved(tab.document, cx));
@@ -575,11 +771,12 @@ impl SourceControl {
             .collect()
     }
 
-    /// Runs `job` after the repository's earlier ones.
     pub(super) fn run<T, J>(
         &mut self,
         root: &Path,
         doing: &'static str,
+        reaches_server: bool,
+        prompts: PromptSender,
         job: J,
         cx: &mut Context<Self>,
     ) -> impl Future<Output = Result<T, VcsFailure>> + use<T, J>
@@ -588,6 +785,8 @@ impl SourceControl {
         J: FnOnce(&GitEngine, &Path) -> Result<T, VcsFailure> + Send + 'static,
     {
         let (answer, answered) = oneshot::channel();
+        let helper = self.app.askpass_helper();
+        let hosts = self.hosts.clone().filter(|_| reaches_server);
         let tabs = self
             .tabs_in(root)
             .map(|(tab, _)| (tab.document, tab.path.clone()));
@@ -595,9 +794,14 @@ impl SourceControl {
         let removed: Arc<Mutex<Vec<DocumentId>>> = Arc::default();
         let noted = Arc::clone(&removed);
         if let Some(repo) = self.repository_mut(root) {
+            let answers = Answers {
+                helper,
+                accounts: hosts.map(|hosts| (hosts, repo.addresses())),
+                user: Some(prompts),
+            };
             let id = repo.session.run(move |git, root| {
                 let there: Vec<_> = tabs.into_iter().filter(|(_, path)| path.exists()).collect();
-                let result = job(git, root);
+                let result = with_prompts(git, root, answers, |git| job(git, root));
                 let gone = there.into_iter().filter(|(_, path)| !path.exists());
                 *locked(&noted) = gone.map(|(document, _)| document).collect();
                 let outcome = result.as_ref().map(|_| ()).map_err(Clone::clone);
@@ -631,11 +835,42 @@ impl SourceControl {
         }
     }
 
+    pub(super) fn set_published(&mut self, root: &Path, address: String) {
+        if let Some(repo) = self.repository_mut(root) {
+            repo.published_to = Some(address);
+        }
+    }
+
     pub(super) fn set_busy(&mut self, root: &Path, is_busy: bool, cx: &mut Context<Self>) {
         if let Some(repo) = self.repository_mut(root) {
             repo.is_busy = is_busy;
             cx.notify();
         }
+    }
+
+    pub(super) fn clone_repository(
+        &self,
+        address: String,
+        dest: PathBuf,
+        prompts: PromptSender,
+        cancel: Arc<AtomicBool>,
+        on_progress: impl Fn(GitProgress) + Send + Sync + 'static,
+        cx: &App,
+    ) -> Task<Result<PathBuf, VcsFailure>> {
+        let mut engine = self.engine.for_job(cancel, on_progress);
+        engine.set_trust(TrustMode::Trusted);
+        let answers = Answers {
+            helper: self.app.askpass_helper(),
+            accounts: self.hosts.clone().map(|it| (it, vec![address.clone()])),
+            user: Some(prompts),
+        };
+        cx.background_spawn(async move {
+            let engine = engine.begin_clone(&dest)?;
+            with_prompts(&engine, &dest, answers, |git| {
+                git.clone_into(&address, &dest)?;
+                Ok(real_path(&dest))
+            })
+        })
     }
 
     pub fn trust_folder(&mut self, root: &Path, window: &mut Window, cx: &mut Context<Self>) {
@@ -671,7 +906,6 @@ impl SourceControl {
         folder.is_some_and(|folder| self.app.is_trusted(folder, cx))
     }
 
-    /// Makes the project folder a repository.
     pub(super) fn start_repository(
         &self,
         folder: PathBuf,

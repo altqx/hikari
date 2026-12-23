@@ -1,19 +1,15 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{App, BorrowAppContext as _, Bounds, ClipboardItem, Entity, Pixels, Point, Window};
+use gpui::{App, Bounds, ClipboardItem, Entity, Pixels, Point, Window};
 use hikari_settings::WindowId;
-use hikari_shell::{
-    CommandDescriptor, CommandRegistry, ContextMenuSpec, HotkeyWindow, MenuItem, command_window,
-    register_panel_menu, show_context_menu,
-};
+use hikari_shell::{ContextMenuSpec, MenuItem, show_context_menu};
 use hikari_vcs::{FileState, in_repo};
 
 use super::actions::{Actions, PickedRef};
 use super::rows::{Row, Section, can_change};
-use super::service::{SourceControl, SourceControlHandle};
+use super::service::SourceControl;
 use super::text::tr;
-use crate::views::PANEL_SOURCE_CONTROL;
 
 type RowAction = Rc<dyn Fn(&Actions<'_>, &mut Window, &mut App)>;
 
@@ -48,7 +44,6 @@ impl<'a> Menu<'a> {
         self.actions.insert(label, Rc::new(action));
     }
 
-    /// A row that changes the repository.
     fn change(
         &mut self,
         label: &'static str,
@@ -101,6 +96,22 @@ pub(super) fn show_row_menu(
             let one = vec![path.clone()];
             let app = source_control.app();
             let opened = full.clone();
+            let (shown, of) = (path.clone(), *section);
+            if of == Section::Conflicts {
+                menu.row(
+                    "source-control-resolve-conflicts",
+                    "merge",
+                    true,
+                    move |it, window, cx| it.open_merge(&shown, window, cx),
+                );
+            } else {
+                menu.row(
+                    "source-control-open-changes",
+                    "changes",
+                    true,
+                    move |it, _, cx| it.show_changes(of, &shown, cx),
+                );
+            }
             menu.row("source-control-open-file", "open-subtitles", true, {
                 let app = Rc::clone(&app);
                 move |_, window, cx| app.open_file(&opened, window, cx)
@@ -266,171 +277,26 @@ pub(super) fn show_commit_menu(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let can_amend = can_amend(within, cx);
-    let mut menu = Menu::new(can_amend, cx);
-    menu.change("source-control-amend", "commit-amend", |it, window, cx| {
-        it.amend(window, cx);
-    });
-    let spec = menu.spec(within, below.bottom_left());
-    show_context_menu(window, cx, spec.below(below));
-}
-
-fn can_amend((source_control, shell): (&Entity<SourceControl>, WindowId), cx: &App) -> bool {
-    source_control.read(cx).current(shell).is_some_and(|repo| {
-        let bar = repo.side_bar();
-        !repo.is_busy && bar.is_some_and(|bar| bar.can_amend(&repo.message))
-    })
-}
-
-type Run = fn(&Actions<'_>, &mut Window, &mut App);
-
-const AMEND: &str = "source_control.amend";
-const UNDO_COMMIT: &str = "source_control.undo_last_commit";
-const STASH: &str = "source_control.stash";
-const STASH_STAGED: &str = "source_control.stash_staged";
-const APPLY_LATEST_STASH: &str = "source_control.apply_latest_stash";
-const POP_LATEST_STASH: &str = "source_control.pop_latest_stash";
-const DISCARD_ALL: &str = "source_control.discard_all";
-const NEW_BRANCH: &str = "source_control.new_branch";
-const SHOW_IN_FOLDER: &str = "source_control.show_in_folder";
-const REFRESH: &str = "source_control.refresh";
-
-const COMMANDS: [(&str, Run); 10] = [
-    (AMEND, |it, window, cx| it.amend(window, cx)),
-    (UNDO_COMMIT, |it, window, cx| {
-        it.undo_last_commit(window, cx)
-    }),
-    (STASH, |it, window, cx| it.stash(false, window, cx)),
-    (STASH_STAGED, |it, window, cx| it.stash(true, window, cx)),
-    (APPLY_LATEST_STASH, |it, window, cx| {
-        it.apply_latest_stash(false, window, cx);
-    }),
-    (POP_LATEST_STASH, |it, window, cx| {
-        it.apply_latest_stash(true, window, cx);
-    }),
-    (DISCARD_ALL, |it, window, cx| it.discard_all(window, cx)),
-    (NEW_BRANCH, |it, window, cx| it.new_branch(None, window, cx)),
-    (SHOW_IN_FOLDER, |it, _, cx| it.show_in_folder(cx)),
-    (REFRESH, |it, _, cx| it.refresh(cx)),
-];
-
-/// Registers the panel's commands and the rows of its ⋯ menu.
-pub fn install_source_control_commands(cx: &mut App) {
-    if cx.has_global::<CommandRegistry>() {
-        cx.update_global::<CommandRegistry, _>(|registry, _| {
-            for (id, run) in COMMANDS {
-                registry.register(CommandDescriptor::custom(id, HotkeyWindow::Global));
-                registry.register_handler(id, move |_, window, cx| {
-                    run_command(run, window, cx);
-                    Ok(serde_json::Value::Null)
-                });
-            }
-        });
-    }
-    register_panel_menu(cx, PANEL_SOURCE_CONTROL, panel_rows);
-}
-
-fn run_command(run: Run, window: Option<&mut Window>, cx: &mut App) {
-    let Some(handle) = cx.try_global::<SourceControlHandle>().cloned() else {
+    let Some(repo) = within.0.read(cx).current(within.1) else {
         return;
     };
-    let run = move |window: &mut Window, cx: &mut App| {
-        if let Some(shell) = command_window(Some(&*window), cx) {
-            run(&Actions::new(&handle.0, shell), window, cx);
-        }
+    let Some(bar) = repo.side_bar().filter(|_| !repo.is_busy) else {
+        return;
     };
-    match window {
-        Some(window) => run(window, cx),
-        None => {
-            let Some(window) = cx.active_window() else {
-                return;
-            };
-            cx.defer(move |cx| {
-                let _ = window.update(cx, |_, window, cx| run(window, cx));
-            });
-        }
-    }
-}
-
-fn panel_rows(cx: &mut App) -> Vec<MenuItem> {
-    let shell = command_window(None, cx);
-    let (Some(shell), Some(handle)) = (shell, cx.try_global::<SourceControlHandle>()) else {
-        return Vec::new();
-    };
-    let source_control = handle.0.read(cx);
-    let Some(repo) = source_control.current(shell) else {
-        return Vec::new();
-    };
-    let bar = repo.side_bar().filter(|_| !repo.is_busy);
-    let row = |command: &'static str, label: &str, icon: &'static str, is_enabled: bool| {
-        MenuItem::from(
-            MenuItem::literal(command, tr(cx, label))
-                .icon(icon)
-                .enabled(is_enabled),
-        )
-    };
-    let has_stash = bar.is_some_and(|bar| bar.latest_stash().is_some());
-    let stash_rows = vec![
-        row(
-            STASH,
-            "source-control-stash-changes",
-            "stash",
-            bar.is_some_and(|bar| bar.can_stash()),
-        ),
-        row(
-            STASH_STAGED,
-            "source-control-stash-staged",
-            "stash",
-            bar.is_some_and(|bar| bar.can_stash_staged()),
-        ),
-        row(
-            APPLY_LATEST_STASH,
-            "source-control-stash-apply-latest",
-            "stash-apply",
-            has_stash,
-        ),
-        row(
-            POP_LATEST_STASH,
-            "source-control-stash-pop-latest",
-            "stash-pop",
-            has_stash,
-        ),
-    ];
-    vec![
-        row(
-            AMEND,
-            "source-control-amend",
-            "commit-amend",
-            bar.is_some_and(|bar| bar.can_amend(&repo.message)),
-        ),
-        row(
-            UNDO_COMMIT,
-            "source-control-undo-commit",
-            "undo",
-            bar.is_some_and(|bar| bar.can_change_last_commit()),
-        ),
-        MenuItem::Separator,
-        row(
-            NEW_BRANCH,
-            "source-control-new-branch",
-            "branch",
-            can_change(repo),
-        ),
-        MenuItem::submenu("source-control-stash", "source-control-stash", stash_rows)
-            .submenu_icon("stash"),
-        row(
-            DISCARD_ALL,
-            "source-control-discard-all",
-            "discard",
-            can_change(repo) && !repo.groups.changes.is_empty(),
-        ),
-        MenuItem::Separator,
-        row(REFRESH, "source-control-refresh", "refresh", true),
-        row(
-            SHOW_IN_FOLDER,
-            "source-control-show-in-folder",
-            "show-in-folder",
-            true,
-        ),
-    ]
+    let can_commit = bar.commit_button(&repo.message).blocked.is_none();
+    let mut menu = Menu::new(true, cx);
+    menu.row(
+        "source-control-commit-and-push",
+        "commit-push",
+        can_commit && bar.pushed_branch().is_some(),
+        |it, window, cx| it.commit_and_push(window, cx),
+    );
+    menu.row(
+        "source-control-amend",
+        "commit-amend",
+        bar.can_amend(&repo.message),
+        |it, window, cx| it.amend(window, cx),
+    );
+    let spec = menu.spec(within, below.bottom_left());
+    show_context_menu(window, cx, spec.below(below));
 }

@@ -17,11 +17,21 @@ pub enum VcsProblem {
     Conflict,
     /// The repository's index lock is taken, or was left behind.
     Locked,
+    /// The remote branch has commits the pushed one lacks.
+    PushRejected,
+    SignInNeeded,
+    /// The network or the site is down.
+    Unreachable,
+    /// The site wants to be asked less often.
+    TooManyRequests,
+    /// The SSH server's key isn't known, or isn't the one it had before.
+    HostNotTrusted,
     /// A file isn't as the user saw it any more.
     ChangedMeanwhile,
     /// A change can only be staged or discarded as a whole.
     NotInParts,
-    SignInNeeded,
+    /// Open documents have changes that aren't saved.
+    UnsavedEdits,
     Failed,
 }
 

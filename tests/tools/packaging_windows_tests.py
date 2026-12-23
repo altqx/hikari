@@ -131,6 +131,10 @@ class WindowsPackagingTests(unittest.TestCase):
             (vsfm / "vsfiltermod.dll").write_bytes(b"MZvsfm")
             (vsfm / "LICENSE").write_text("GPL\n", encoding="utf-8")
 
+            git = root / "git"
+            (git / "cmd").mkdir(parents=True)
+            (git / "cmd/git.exe").write_bytes(b"MZgit")
+
             payload_dir = root / "payload" / "HikariSub"
             symbols_dir = root / "symbols" / "HikariSub"
             files = STAGE_WIN.stage_windows_payload(
@@ -143,6 +147,7 @@ class WindowsPackagingTests(unittest.TestCase):
                 crt_dir=root / "redist",
                 run_dumpbin=False,
                 vsfiltermod=vsfm,
+                git=git,
             )
 
             CHECK_HELPERS.check_notices(payload_dir)
@@ -167,6 +172,7 @@ class WindowsPackagingTests(unittest.TestCase):
             self.assertIn("licenses/pcre2/LICENSE", files)
             self.assertEqual((payload_dir / "Csri/VSFiltermod.dll").read_bytes(), b"MZvsfm")
             self.assertIn("licenses/vsfiltermod/LICENSE", files)
+            self.assertIn("git/cmd/git.exe", files)
             self.assertIn("licenses/vsfiltermod/NOTICE.txt", files)
             self.assertIn("licenses/vsfiltermod/CSRI.txt", files)
             self.assertFalse(list(payload_dir.rglob("*.pdb")))

@@ -42,7 +42,6 @@ impl GitEngine {
         )
     }
 
-    /// The new stash, which can be there even when the push failed or was cancelled halfway.
     fn stash_changes(
         &self,
         repo: &Path,

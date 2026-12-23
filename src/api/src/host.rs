@@ -1,11 +1,14 @@
+use std::path::Path;
+
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_seams::RegexEngine;
 use hikari_tools::problems::Problems;
-use hikari_vcs::VcsPort;
+use hikari_vcs::{AskedGit, VcsFailure, VcsPort};
 use serde_json::Value;
 
 use crate::folder_skills::SkillHost;
 use crate::guarded_places::AppPlaces;
+use crate::kept_files::ProjectList;
 use crate::marks::RowMarks;
 use crate::registry::{ApiResult, Caller};
 
@@ -117,7 +120,10 @@ pub trait ProjectHost {
     fn project(&self) -> Option<ProjectState>;
     /// The Project of the main window that has `document` open.
     fn project_of(&self, document: DocumentId) -> Option<ProjectState>;
-    fn ai_exclude(&self, project_root: &str) -> Vec<String>;
+    /// What the Project in `folder` keeps from AI, if there is one.
+    fn kept_from_ai(&self, folder: &Path) -> ProjectList;
+    /// Tells the user that `settings_file` can't be read and what that keeps from AI.
+    fn unreadable_settings(&self, settings_file: &Path) -> String;
 }
 
 pub trait TranslationHost {
@@ -588,6 +594,11 @@ pub trait OperationDelegate {
     fn handle(&mut self, operation: &str, caller: &Caller, params: &Value) -> Option<ApiResult>;
 }
 
+pub trait GitHost {
+    /// `None` while it still runs. The host makes the call again when it is done.
+    fn work(&mut self, asked: AskedGit) -> Option<Result<Value, VcsFailure>>;
+}
+
 /// Aggregate L0 host ports; any missing port causes its operations to answer `unavailable`.
 #[derive(Default)]
 pub struct ApiHost<'a> {
@@ -602,6 +613,7 @@ pub struct ApiHost<'a> {
     pub translation: Option<&'a dyn TranslationHost>,
     pub plugins: Option<&'a mut dyn PluginHost>,
     pub vcs: Option<&'a dyn VcsPort>,
+    pub git: Option<&'a mut dyn GitHost>,
     pub presence: Option<&'a mut dyn PresenceHost>,
     pub programs: Option<&'a mut dyn ProgramHost>,
     pub automation: Option<&'a mut dyn AutomationHost>,
