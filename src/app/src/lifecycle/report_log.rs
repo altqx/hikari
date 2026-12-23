@@ -239,7 +239,8 @@ mod tests {
     ) -> DocumentId {
         let file = folder.join(name);
         std::fs::write(&file, SUBTITLES).expect("subtitles");
-        let (_, loaded) = start_background_load(&TaskPool::new(1), file, None, None);
+        let pool = TaskPool::new(1);
+        let (_, loaded) = start_background_load(&pool, file, None, None);
         let Ok(LoadCompletion::Loaded(staged)) = loaded.recv() else {
             panic!("{name} loads");
         };
