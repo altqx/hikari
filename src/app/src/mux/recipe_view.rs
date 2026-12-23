@@ -1,7 +1,7 @@
 use std::borrow::Cow;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Div, IntoElement as _, ParentElement as _,
@@ -16,13 +16,16 @@ use super::on_own_thread;
 use super::picks::FilePicks;
 use super::recipe::{Chosen, Export, Exported, Part, import};
 use super::window::{MuxWindow, Stage, dialogs};
-use crate::lifecycle::dialog_window::{check_box, footer, plain_button, primary_button, tr};
+use crate::lifecycle::dialog_window::{
+    check_box, footer, palette, plain_button, primary_button, tr,
+};
 
 impl Part {
     fn label(self) -> &'static str {
         match self {
             Self::Recipe => "matroska-mux-export-recipe-file",
             Self::Options => "matroska-mux-export-options-file",
+            Self::Command if cfg!(windows) => "matroska-mux-export-powershell-file",
             Self::Command => "matroska-mux-export-command-file",
         }
     }
@@ -120,7 +123,14 @@ impl MuxWindow {
                 });
             })
         });
-        div().flex().flex_col().gap(px(10.0)).children(rows)
+        let note = tr(cx, "matroska-mux-export-paths");
+        let note = div().text_color(palette(cx).muted).child(note);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .children(rows)
+            .child(note)
     }
 
     pub(super) fn choose_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -139,20 +149,34 @@ impl MuxWindow {
         let start = self.script.output_folder(&video.file);
         let prompt = tr(cx, &request.prompt_ftl);
         let done = self.on_picked(window, cx, |this, file, window, cx| {
-            this.export(&file, window, cx);
+            if let Stage::Exporting(parts) = &this.stage {
+                let parts = parts.clone();
+                this.export(file, parts, false, window, cx);
+            }
         });
         if let Some(dialogs) = dialogs(cx) {
             dialogs.save_file(request, start, prompt, cx, done);
         }
     }
 
-    fn export(&mut self, file: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let (Stage::Exporting(parts), Some(video), Some(tools)) =
-            (&self.stage, &self.video, &self.tools)
-        else {
+    pub(super) fn replace_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Stage::AskingToReplaceExport { file, parts, .. } = &self.stage {
+            let (file, parts) = (file.clone(), parts.clone());
+            self.export(file, parts, true, window, cx);
+        }
+    }
+
+    fn export(
+        &mut self,
+        file: PathBuf,
+        parts: Vec<Part>,
+        may_replace: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(video), Some(tools)) = (&self.video, &self.tools) else {
             return;
         };
-        let parts = parts.clone();
         let plan = self.current_plan(cx);
         let chosen = Chosen {
             plan: &plan,
@@ -160,17 +184,23 @@ impl MuxWindow {
             script: &self.script,
             fonts: &self.fonts_against_the_check(),
         };
-        let export = Export::new(file, parts.clone(), chosen, &self.script, tools);
+        let export = Export::new(&file, parts.clone(), chosen, &self.script, tools);
         let export = match export {
-            Ok(export) => {
-                let agreed = file.exists() && export.first_file().as_deref() == Some(file);
-                export.replacing(agreed)
-            }
+            Ok(export) => export,
             Err(problem) => {
+                self.stage = Stage::Exporting(parts);
                 self.problem = Some(problem);
                 return;
             }
         };
+        let taken = export.taken();
+        let is_asked_already = may_replace || taken.iter().all(|taken| *taken == file);
+        if !is_asked_already {
+            self.stage = Stage::AskingToReplaceExport { file, parts, taken };
+            cx.notify();
+            return;
+        }
+        let export = export.replacing(!taken.is_empty());
         self.problem = None;
         let cancel = Arc::new(AtomicBool::new(false));
         self.stage = Stage::WritingExport {
@@ -214,7 +244,6 @@ impl MuxWindow {
         .into_any_element()
     }
 
-    /// Makes the choices of a MKVToolNix settings file the window's, over the ones of its file.
     pub(super) fn import_settings(
         &mut self,
         settings: PathBuf,
@@ -227,7 +256,11 @@ impl MuxWindow {
         self.problem = None;
         self.reading = Some(settings.clone());
         let place = folder.clone();
-        let imported = on_own_thread(move || import(&settings, &place, document.as_deref()));
+        self.importing.store(true, Ordering::SeqCst);
+        self.importing = Arc::default();
+        let cancel = Arc::clone(&self.importing);
+        let imported =
+            on_own_thread(move || import(&settings, &place, document.as_deref(), &cancel));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(imported) = imported.await else {
                 return;
@@ -240,6 +273,7 @@ impl MuxWindow {
                             .picks
                             .get_or_insert_with(|| Box::new(FilePicks::none_in(&folder)));
                         picks.imported = imported.picks;
+                        this.imported_from_elsewhere = picks.imported_from_elsewhere();
                         this.not_imported = imported.not_imported;
                         let shown = this.video.as_ref().map(|video| video.file.clone());
                         match imported.video.or(shown) {
@@ -257,9 +291,8 @@ impl MuxWindow {
     }
 }
 
-/// The files that were written, for a headline that names their folder.
-pub(super) fn exported_lines(exported: &Exported) -> Vec<SharedString> {
-    let names = exported.files.iter().filter_map(|file| file.file_name());
+pub(super) fn file_names(files: &[PathBuf]) -> Vec<SharedString> {
+    let names = files.iter().filter_map(|file| file.file_name());
     names
         .map(|name| name.to_string_lossy().into_owned().into())
         .collect()

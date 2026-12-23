@@ -14,7 +14,7 @@ use gpui_component::input::{InputEvent, InputState};
 use hikari_fonts::FontServicePort;
 use hikari_fonts_ui::FontServiceGlobal;
 use hikari_matroska::mux::mtxcfg::NotImported;
-use hikari_matroska::mux::picks::{AttachedFile, PicksLeftOut, mime_type_of};
+use hikari_matroska::mux::picks::{AttachedFile, PicksLeftOut, free_name, mime_type_of};
 use hikari_matroska::mux::presets::{PresetId, preset_from_plan};
 use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
@@ -44,7 +44,7 @@ use super::picks::{Choices, FilePicks, KeptIn, NotRemembered, PickedVideo};
 use super::presets::{NotSaved, PresetList};
 use super::queue::{self, NewJob};
 use super::recipe::{Exported, Part};
-use super::recipe_view::exported_lines;
+use super::recipe_view::file_names;
 use super::template::{TemplateForm, preset_name};
 use super::{
     Added, CountedMux, LeftOut, OtherFiles, Planned, Script, Video, attached_file, chosen_folder,
@@ -54,7 +54,7 @@ use super::{
 use crate::lifecycle::dialog_window::{
     DialogChrome, DialogSpec, check_box, close_window, dialog_chrome, footer, icon,
     icon_text_button, open_dialog, palette, plain_button, primary_button, retitle_with_language,
-    tr, tr_args, tr_count,
+    row, tr, tr_args, tr_count,
 };
 
 pub(super) const MUX_WINDOW: &str = "muxToMkv";
@@ -105,6 +105,11 @@ pub(super) enum Stage {
     Editing,
     SavingTemplate(TemplateForm),
     Exporting(Vec<Part>),
+    AskingToReplaceExport {
+        file: PathBuf,
+        parts: Vec<Part>,
+        taken: Vec<PathBuf>,
+    },
     WritingExport {
         cancel: Arc<AtomicBool>,
     },
@@ -152,7 +157,6 @@ pub(super) enum Start {
     File {
         picks: Result<Option<Box<FilePicks>>, String>,
         video: Option<PathBuf>,
-        /// A MKVToolNix settings file to import.
         settings: Option<PathBuf>,
     },
     /// A job taken back from the queue.
@@ -184,7 +188,6 @@ pub(super) struct MuxWindow {
     focus: FocusHandle,
     pub(super) script: Arc<Script>,
     pub(super) tools: Option<MkvToolNixTools>,
-    /// The file being read, and which answer still counts.
     pub(super) reading: Option<PathBuf>,
     read_count: u64,
     pub(super) video: Option<Video>,
@@ -195,6 +198,8 @@ pub(super) struct MuxWindow {
     job_confined_to: Option<PathBuf>,
     to_import: Option<PathBuf>,
     pub(super) not_imported: Vec<NotImported>,
+    pub(super) imported_from_elsewhere: Vec<PathBuf>,
+    pub(super) importing: Arc<AtomicBool>,
     picks_unreadable: Option<String>,
     picks_left_out: PicksLeftOut,
     picked_video: Option<PickedVideo>,
@@ -307,6 +312,8 @@ impl MuxWindow {
                 left_out: LeftOut::default(),
                 to_import,
                 not_imported: Vec::new(),
+                imported_from_elsewhere: Vec::new(),
+                importing: Arc::default(),
                 picks,
                 job_confined_to,
                 picks_unreadable,
@@ -337,7 +344,7 @@ impl MuxWindow {
                 chooser_failure: None,
                 not_added: None,
             };
-            this.make_room(window);
+            this.make_room(window, cx);
             this.look_for_tools(video, window, cx);
             this
         });
@@ -535,7 +542,6 @@ impl MuxWindow {
         self.check_the_fonts(cx);
     }
 
-    /// Adds the tracks of `files` to the ones of the video.
     pub(super) fn add_files(
         &mut self,
         files: Vec<PathBuf>,
@@ -604,7 +610,6 @@ impl MuxWindow {
         video.push(added);
     }
 
-    /// Whether the window added this file, not the kept choices.
     pub(super) fn may_remove(&self, muxed: &Path) -> bool {
         let named = self.picks.as_ref().map(|picks| picks.other_files());
         let named = named.unwrap_or_default().tracks;
@@ -771,6 +776,8 @@ impl MuxWindow {
             if attachments.iter().any(|a| a.path == attached.file) {
                 continue;
             }
+            let taken = attachments.iter().map(|a| a.name.to_lowercase()).collect();
+            let name = free_name(&name, &taken);
             let in_sources = self.plan.source_attachments.iter_mut();
             for replaced in in_sources.filter(|attachment| attachment.name == name) {
                 replaced.keep = false;
@@ -788,7 +795,6 @@ impl MuxWindow {
         self.show_plan_in_fields(window, cx);
     }
 
-    /// The places of the plan's source attachments that the font check lists.
     pub(super) fn attachments_in_font_check(&self) -> Vec<usize> {
         let fonts = self
             .fonts
@@ -928,7 +934,6 @@ impl MuxWindow {
                 .all(|(step, _)| self.problem_of(*step, plan, cx).is_none())
     }
 
-    /// The fonts of the check, and the ones that are kept or left out against it.
     pub(super) fn fonts_against_the_check(&self) -> Vec<(String, Option<bool>)> {
         match &self.fonts {
             Fonts::Checked(check) => check.against_the_check(&self.font_ticks),
@@ -1144,6 +1149,7 @@ impl MuxWindow {
             Stage::AskingToReplace { .. }
             | Stage::SavingTemplate(_)
             | Stage::Exporting(_)
+            | Stage::AskingToReplaceExport { .. }
             | Stage::Exported(_) => {
                 self.problem = None;
                 self.stage = Stage::Editing;
@@ -1837,8 +1843,7 @@ impl MuxWindow {
                 let _ = weak.update(cx, |this, cx| this.choose_preset(preset, window, cx));
             });
         Some(
-            div()
-                .flex()
+            row(cx)
                 .items_center()
                 .justify_end()
                 .gap(px(10.0))
@@ -1864,6 +1869,18 @@ impl MuxWindow {
         }
         let not_imported = self.not_imported.iter();
         notes.extend(not_imported.map(|what| text::not_imported(what, cx)));
+        if let Some(picks) = &self.picks {
+            let folder = picks.folder.display();
+            for file in &self.imported_from_elsewhere {
+                let file = file.display().to_string();
+                let args = [("file", file), ("folder", folder.to_string())];
+                notes.push(tr_args(cx, "matroska-mux-imported-file", &args));
+            }
+            for options in picks.imported_options() {
+                let args = [("options", options)];
+                notes.push(tr_args(cx, "matroska-mux-imported-options", &args));
+            }
+        }
         let sets_more = self
             .picks
             .as_ref()
@@ -1949,7 +1966,13 @@ impl MuxWindow {
                 "karaoke-check",
                 p.raw_accent,
                 tr(cx, "matroska-mux-exported"),
-                exported_lines(exported),
+                file_names(&exported.files),
+            ),
+            (Stage::AskingToReplaceExport { taken, .. }, _) => (
+                "notice-warning",
+                p.raw_warning,
+                tr(cx, "matroska-mux-export-exists"),
+                file_names(taken),
             ),
             (Stage::WritingExport { .. }, _) => (
                 "mux",
@@ -2108,6 +2131,23 @@ impl MuxWindow {
                 .into_any_element(),
             ),
             Stage::Exported(exported) => return self.exported_buttons(exported, cx),
+            Stage::AskingToReplaceExport { .. } => (
+                primary_button(
+                    "mux-export-replace",
+                    tr(cx, "matroska-mux-replace"),
+                    can_mux,
+                    cx,
+                    act(Self::replace_export),
+                ),
+                plain_button(
+                    "mux-export-keep-old",
+                    tr(cx, "matroska-cancel"),
+                    true,
+                    cx,
+                    act(Self::escape),
+                )
+                .into_any_element(),
+            ),
             Stage::AskingToReplace { .. } => (
                 primary_button(
                     "mux-replace",
@@ -2285,6 +2325,7 @@ fn finished(
 impl Drop for MuxWindow {
     fn drop(&mut self) {
         self.fonts.stop();
+        self.importing.store(true, Ordering::SeqCst);
         if let Stage::Running { cancel, .. } | Stage::WritingExport { cancel } = &self.stage {
             cancel.store(true, Ordering::SeqCst);
         }
@@ -2309,8 +2350,7 @@ impl Render for MuxWindow {
             }
         }
         let (head, notes) = if is_editing {
-            let head = div()
-                .flex()
+            let head = row(cx)
                 .flex_none()
                 .items_center()
                 .justify_between()

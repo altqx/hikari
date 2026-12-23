@@ -278,7 +278,6 @@ fn mux_file(cli: &MuxCli, file: &Path, cx: &App) -> Ended {
     }
 }
 
-/// Writes every file of an export, beside `file` when no other place is named.
 fn export_recipe(
     cli: &MuxCli,
     file: &Path,
@@ -311,7 +310,7 @@ fn export_recipe(
 
 fn import_settings(cli: &MuxCli, settings: &Path, cx: &App) -> Ended {
     let recipe = full_path(cli.output.as_deref().unwrap_or(settings));
-    let imported = match import_as_recipe(&full_path(settings), &recipe, cli.force) {
+    let imported = match import_as_recipe(&full_path(settings), &recipe, cli.force, &STOPPED) {
         Ok(imported) => imported,
         Err(why) => return not_written(settings, &why, cx),
     };
@@ -584,7 +583,7 @@ mod tests {
         assert_eq!(export(), Ended::Done);
         assert_eq!(export(), Ended::Failed);
         let recipe = fs::read_to_string(folder.join("ep01.mux.hss")).unwrap();
-        assert!(recipe.contains("[mux]\nsource: raw.mkv\n"), "{recipe}");
+        assert!(!recipe.contains("source: "), "{recipe}");
         fs::remove_file(&output).unwrap();
         let options = format!("@{}", folder.join("ep01.options.json").display());
         let ran = Command::new(&tools.mkvmerge).arg(options).output().unwrap();

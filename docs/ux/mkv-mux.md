@@ -223,19 +223,19 @@ Q943. **Edit this file in place** (the Advanced view's ⋯) changes an existing 
 
 Q929, Q946. **Export recipe…** (the window's footer) writes, side by side, with each one ticked by default:
 
-- **`<name>.mux.hss`**, a `.hss` holding only the `[mux]` blocks, which a series can include as its `series.hss`;
+- **`<name>.mux.hss`**, a `.hss` holding only the `[mux]` blocks, which a series can include as its `series.hss`. It doesn't name the video, so each episode keeps its own;
 - **`<name>.options.json`**, mkvmerge's `@options.json`, a JSON array of strings;
-- **`<name>.command.txt`**, the same as one command line, quoted for the platform.
+- **`<name>.command.txt`**, the same as one command line, quoted for a POSIX shell, or for PowerShell on Windows.
 
 **Copy command** puts the command line on the clipboard once its files are written.
 
 The recipe has every choice that differs from a mux without a preset, so it needs no preset either, and names files from its own folder. The JSON and the command line use the paths of this run, and the compiled ASS and the fonts in a folder beside them (`<name>.mux-files/`), so they run without HikariSub and make the same file.
 
-A file that is there already is never replaced, except when the user agrees to it in the file dialog, or gives `--force`.
+A file that is there already is never replaced, except when the user agrees to it, or gives `--force`. The file dialog asks only about the file chosen there, so the window asks about the others.
 
 ### Import MKVToolNix settings
 
-Owner addition after Q949. **Import MKVToolNix settings…** (Global 5399, and a button at the top of the Mux window) reads a MKVToolNix GUI `.mtxcfg` file into the window. What it sets goes over the file's own choices, and is remembered or exported like the user's.
+Owner addition after Q949. **Import MKVToolNix settings…** (Global 5399, and a button at the top of the Mux window) reads a MKVToolNix GUI `.mtxcfg` file into the window. What it sets goes over the file's own choices, and is remembered or exported like the user's. Both views name each imported file from outside the folder of the `.hss` or `.ass`, and the imported additional options, since a settings file from someone else can attach any file.
 
 **The format**, read from MKVToolNix 104.0 (`release-104.0`, commit [`2836ac01a`](https://codeberg.org/mbunkus/mkvtoolnix/src/commit/2836ac01aa18cabf13fb37b9d2fc1afc5fb5408a/)):
 
@@ -270,7 +270,7 @@ Owner addition after Q949. **Import MKVToolNix settings…** (Global 5399, and a
 | `appendedFiles`, `additionalParts` | Not kept until **Append files** is there |
 | `isPlaylist`, `playlistFiles` (Blu-ray playlists) | Not kept: the import says "Playlists aren't supported" |
 | `destinationAuto`, `destinationUniquenessSuffix`, `firstInputFileName`, `probeRangePercentage`, `setAspectRatio`, `…WasPresent`, `aacSbrWasDetected`, `size` | GUI state, not kept |
-| A file that is missing, or that no relative path leads to | Not kept |
+| A file that is missing, that no relative path leads to, or on a network share where neither the settings file nor the `.hss` or `.ass` is | Not kept |
 
 ## Output names
 

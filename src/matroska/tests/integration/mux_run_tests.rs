@@ -61,7 +61,11 @@ impl Bench {
         let dir = std::env::temp_dir().join(format!("hikari-mux-run-{}-{id}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         for (name, script) in [("mkvmerge", FAKE_MKVMERGE), ("mkvextract", FAKE_MKVEXTRACT)] {
-            fs::write(dir.join(name), script).unwrap();
+            // Linux doesn't run a file that a process started by another test inherited for writing.
+            let written = dir.join(format!("{name}.sh"));
+            fs::write(&written, script).unwrap();
+            let copied = Command::new("cp").arg(written).arg(dir.join(name)).status();
+            assert!(copied.unwrap().success());
             fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o755)).unwrap();
         }
         fs::write(dir.join("identify.json"), IDENTIFY).unwrap();

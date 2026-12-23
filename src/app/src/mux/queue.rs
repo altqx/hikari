@@ -881,7 +881,6 @@ fn act(action: MuxQueueAction, id: u64, cx: &mut App) {
     }
 }
 
-/// Shows the Mux window that is open already, if there is one, and says that it has to go first.
 pub(super) fn is_window_open(cx: &mut App) -> bool {
     let Some(open) = dialog_window::handle(MUX_WINDOW, cx) else {
         return false;

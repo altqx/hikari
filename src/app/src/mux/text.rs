@@ -175,7 +175,6 @@ pub(super) fn not_added(why: &NotAdded, name: &str, cx: &App) -> SharedString {
     }
 }
 
-/// What an imported settings file has that the window doesn't.
 pub(super) fn not_imported(what: &NotImported, cx: &App) -> SharedString {
     let id = match what {
         NotImported::AppendedFiles => "matroska-mux-not-imported-appended",

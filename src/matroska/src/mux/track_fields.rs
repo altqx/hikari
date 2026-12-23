@@ -22,7 +22,6 @@ pub enum TrackField {
     Property(&'static str),
 }
 
-/// How a field is edited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldKind {
     Text,
@@ -195,7 +194,7 @@ impl TrackField {
             Property("white-colour-coordinates") => is_list(text, 2),
             Property("chromaticity-coordinates") => is_list(text, 6),
             Property("projection-private") => {
-                text.len() % 2 == 0 && text.bytes().all(|b| b.is_ascii_hexdigit())
+                text.len().is_multiple_of(2) && text.bytes().all(|b| b.is_ascii_hexdigit())
             }
             Property(_) => text.parse::<f64>().is_ok_and(f64::is_finite),
             _ => !text.contains(['\n', '\r']),

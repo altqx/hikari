@@ -10,6 +10,7 @@ use hikari_fonts::{
     FontCollector, FontError, FontServiceEnvironment, FontServicePort, NoteKind, UsedFaceStatus,
     sha256_hex,
 };
+use hikari_matroska::mux::picks::free_name;
 use hikari_matroska::mux::{
     MatroskaPart, MkvToolNixTools, MuxAttachmentPlan, MuxError, MuxMismatch, MuxPlan, MuxSource,
     MuxTrackPlan, SourceAttachment, TrackType, extract_to_files, font_mime_type, read_source,
@@ -302,7 +303,6 @@ impl FontCheck {
         self.looks_the_same && !self.waits_for_a_tick(ticks)
     }
 
-    /// The ticks for the fonts that the kept choices name.
     pub(super) fn ticks_of(&self, chosen: &BTreeMap<String, bool>) -> FontTicks {
         let named = self.fonts.iter().filter_map(|font| {
             let keep = chosen.get(&font.name)?;
@@ -311,7 +311,6 @@ impl FontCheck {
         named.collect()
     }
 
-    /// The fonts by name, and whether `ticks` keep one or leave it out against the check.
     pub(super) fn against_the_check(&self, ticks: &FontTicks) -> Vec<(String, Option<bool>)> {
         let fonts = self.fonts.iter().map(|font| {
             let tick = is_ticked(font, ticks);
@@ -373,19 +372,6 @@ impl FontCheck {
             }
         }
     }
-}
-
-/// Players that write attachments to a folder would lose one of two fonts with one name.
-fn free_name(name: &str, taken: &BTreeSet<String>) -> String {
-    let (stem, ending) = match name.rsplit_once('.') {
-        Some((stem, ending)) => (stem, format!(".{ending}")),
-        None => (name, String::new()),
-    };
-    let numbered = (2..).map(|number| format!("{stem} ({number}){ending}"));
-    std::iter::once(name.to_owned())
-        .chain(numbered)
-        .find(|name| !taken.contains(&name.to_lowercase()))
-        .unwrap_or_default()
 }
 
 /// Finds the fonts the kept ASS tracks use, by Collect fonts' rules.

@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::mem;
 use std::path::{Path, PathBuf};
 
 use gpui::{
@@ -15,7 +16,9 @@ use hikari_matroska::mux::{
 use hikari_shell::controls::{
     Button, ComboBox, ScrollBar, Segment, SegmentedButtons, Tab, TabBar, TextField,
 };
-use hikari_shell::{FileDialogRole, FileFilter, OpenFileRequest, active_theme, dialog_text_size};
+use hikari_shell::{
+    FileDialogRole, FileFilter, OpenFileRequest, active_theme, dialog_text_size, program_direction,
+};
 
 use super::text;
 use super::window::{MuxWindow, dialogs, language_box};
@@ -38,7 +41,6 @@ pub(super) enum View {
     Advanced,
 }
 
-/// The view the last Mux window had.
 #[derive(Clone, Copy, Default)]
 struct LastView(View);
 
@@ -52,11 +54,17 @@ enum Page {
     Chapters,
 }
 
-struct FieldBox {
-    field: TrackField,
+struct FieldBox<F> {
+    field: F,
     input: Entity<InputState>,
     is_read: bool,
     _changed: Subscription,
+}
+
+fn unread_text<F: PartialEq>(boxes: &[FieldBox<F>], field: &F, cx: &App) -> Option<String> {
+    let mut boxes = boxes.iter();
+    let unread = boxes.find(|shown| shown.field == *field && !shown.is_read)?;
+    Some(unread.input.read(cx).value().to_string())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -64,13 +72,6 @@ enum OutputField {
     GlobalTags,
     SegmentInfo,
     Options,
-}
-
-struct OutputBox {
-    field: OutputField,
-    input: Entity<InputState>,
-    is_read: bool,
-    _changed: Subscription,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -116,13 +117,12 @@ struct AttachmentBox {
     inputs: Vec<(Entity<InputState>, Subscription)>,
 }
 
-/// What only the Advanced view shows.
 pub(super) struct Advanced {
     pub view: View,
     page: Page,
     track: Option<usize>,
-    fields: Vec<FieldBox>,
-    outputs: Vec<OutputBox>,
+    fields: Vec<FieldBox<TrackField>>,
+    outputs: Vec<FieldBox<OutputField>>,
     attachments: Vec<AttachmentBox>,
     tree_focus: FocusHandle,
     tree_scroll: ScrollHandle,
@@ -160,7 +160,6 @@ impl Advanced {
         }
     }
 
-    /// Whether the plan has everything that the fields say.
     pub(super) fn is_read(&self, plan: &MuxPlan) -> bool {
         let is_filled =
             |added: &MuxAttachmentPlan| !added.name.is_empty() && !added.mime_type.is_empty();
@@ -270,7 +269,6 @@ const FLAGS: [(&str, Flag); 8] = [
     }),
 ];
 
-/// A flag that isn't set is off, except that a track is enabled.
 fn is_on(track: &MuxTrackPlan, flag: Flag, name: &str) -> bool {
     let mut flags = track.flags;
     flag(&mut flags).unwrap_or(name == "matroska-mux-flag-enabled")
@@ -309,7 +307,7 @@ impl MuxWindow {
                 };
                 let _ = weak.update(cx, |this, cx| {
                     this.advanced.view = view;
-                    this.make_room(window);
+                    this.make_room(window, cx);
                     this.show_plan_in_fields(window, cx);
                     cx.set_global(LastView(view));
                     cx.notify();
@@ -318,18 +316,20 @@ impl MuxWindow {
         div().flex_none().child(switch)
     }
 
-    pub(super) fn make_room(&self, window: &mut Window) {
+    pub(super) fn make_room(&self, window: &mut Window, cx: &App) {
         let now = window.bounds().size;
+        let least = size(px(LEAST_WIDTH), px(LEAST_HEIGHT));
+        let screen = window.display(cx);
+        let screen = screen.map_or(least, |display| display.visible_bounds().size);
         let wanted = size(
-            now.width.max(px(LEAST_WIDTH)),
-            now.height.max(px(LEAST_HEIGHT)),
+            now.width.max(least.width.min(screen.width)),
+            now.height.max(least.height.min(screen.height)),
         );
         if self.advanced.view == View::Advanced && now != wanted {
             window.resize(wanted);
         }
     }
 
-    /// Makes the fields of the Advanced view for a new plan.
     pub(super) fn show_plan_in_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let track = self.advanced.track.unwrap_or(0);
         let track = (track < self.plan.tracks.len()).then_some(track);
@@ -351,6 +351,9 @@ impl MuxWindow {
         self.advanced.outputs = texts
             .into_iter()
             .map(|(field, text)| {
+                let unread = unread_text(&self.advanced.outputs, &field, cx);
+                let is_read = unread.is_none();
+                let text = unread.unwrap_or(text);
                 let input = cx.new(|cx| InputState::new(window, cx).default_value(text));
                 let changed = cx.subscribe(&input, move |this, input, event, cx| {
                     if matches!(event, InputEvent::Change) {
@@ -359,10 +362,10 @@ impl MuxWindow {
                         cx.notify();
                     }
                 });
-                OutputBox {
+                FieldBox {
                     field,
                     input,
-                    is_read: true,
+                    is_read,
                     _changed: changed,
                 }
             })
@@ -402,11 +405,20 @@ impl MuxWindow {
             .collect();
     }
 
-    /// The file that `text` names from the folder of the script. `None` when it isn't there.
     fn named_file(&self, text: &str) -> Option<PathBuf> {
         let video = self.video.as_ref()?;
         let file = self.script.output_folder(&video.file).join(text.trim());
         file.is_file().then_some(file)
+    }
+
+    fn stop_attaching(&mut self, path: &Path) {
+        let attachments = &mut self.plan.attachments;
+        let removed = attachments.extract_if(.., |added| added.path == path);
+        let mut names: Vec<String> = removed.map(|added| added.name).collect();
+        names.push(name_of(path));
+        for replaced in &mut self.plan.source_attachments {
+            replaced.keep |= names.contains(&replaced.name);
+        }
     }
 
     fn change_output(&mut self, field: OutputField, text: &str) {
@@ -435,7 +447,7 @@ impl MuxWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.advanced.track = track;
+        let is_same = mem::replace(&mut self.advanced.track, track) == track;
         let planned = track.and_then(|at| self.plan.tracks.get(at));
         let Some(planned) = planned else {
             self.advanced.fields = Vec::new();
@@ -450,6 +462,10 @@ impl MuxWindow {
         self.advanced.fields = fields
             .into_iter()
             .map(|(field, text)| {
+                let unread = unread_text(&self.advanced.fields, &field, cx);
+                let unread = unread.filter(|_| is_same);
+                let is_read = unread.is_none();
+                let text = unread.unwrap_or(text);
                 let input = cx.new(|cx| InputState::new(window, cx).default_value(text));
                 let changed = cx.subscribe(&input, move |this, input, event, cx| {
                     if matches!(event, InputEvent::Change) {
@@ -461,12 +477,17 @@ impl MuxWindow {
                 FieldBox {
                     field,
                     input,
-                    is_read: true,
+                    is_read,
                     _changed: changed,
                 }
             })
             .collect();
         cx.notify();
+    }
+
+    // MUST KILL: another track can't be selected while a field of this one isn't valid
+    fn are_fields_read(&self) -> bool {
+        self.advanced.fields.iter().all(|field| field.is_read)
     }
 
     fn change_field(&mut self, field: TrackField, text: &str) {
@@ -487,9 +508,9 @@ impl MuxWindow {
         }
     }
 
-    /// Puts the track `from` in the place of the track `to` in the output's order.
     fn move_track(&mut self, from: usize, to: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if from == to || from.max(to) >= self.plan.tracks.len() {
+        let is_there = from.max(to) < self.plan.tracks.len();
+        if from == to || !is_there || !self.are_fields_read() {
             return;
         }
         let track = self.plan.tracks.remove(from);
@@ -510,7 +531,6 @@ impl MuxWindow {
         cx.notify();
     }
 
-    /// The tracks as the tree shows them: by file, each file's in the output's order.
     fn tree_order(&self) -> Vec<(PathBuf, Vec<usize>)> {
         let mut files: Vec<(PathBuf, Vec<usize>)> = Vec::new();
         let video = self.video.iter().map(|video| video.file.clone());
@@ -549,13 +569,12 @@ impl MuxWindow {
             "end" => order.len().saturating_sub(1),
             _ => return,
         };
-        if let Some(index) = order.get(to) {
+        if let Some(index) = order.get(to).filter(|_| self.are_fields_read()) {
             self.select_track(Some(*index), window, cx);
         }
         cx.stop_propagation();
     }
 
-    /// What a file is called in the tree: the chosen file, not the ASS made of it.
     fn shown_file(&self, file: &Path) -> String {
         if file == self.script.ass {
             return self.script.title.clone();
@@ -675,7 +694,9 @@ impl MuxWindow {
             )
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 window.focus(&this.advanced.tree_focus, cx);
-                this.select_track(Some(index), window, cx);
+                if this.are_fields_read() {
+                    this.select_track(Some(index), window, cx);
+                }
             }))
             .drag_over::<DraggedTrack>(move |line, _, _, _| line.bg(p.hover))
             .on_drop(
@@ -755,7 +776,10 @@ impl MuxWindow {
             .flex_none()
             .flex()
             .flex_col()
-            .border_r_1()
+            .map(|tree| match program_direction(cx).is_rtl() {
+                true => tree.border_l_1(),
+                false => tree.border_r_1(),
+            })
             .border_color(p.line)
             .child(
                 row(cx)
@@ -1143,7 +1167,7 @@ impl MuxWindow {
             let remove = Button::new(("mux-remove-attachment", at), remove).on_click(
                 move |_, window, cx| {
                     let _ = weak.update(cx, |this, cx| {
-                        this.plan.attachments.retain(|added| added.path != path);
+                        this.stop_attaching(&path);
                         this.show_attachments_in_fields(window, cx);
                         cx.notify();
                     });

@@ -61,7 +61,6 @@ pub(super) struct Ready {
     pub plan: MuxPlan,
     pub script: Arc<Script>,
     pub video: Video,
-    /// The fonts of the check, and the ones that are kept or left out against it.
     pub chosen_fonts: Vec<(String, Option<bool>)>,
     pub all_fonts: Vec<FontAttachment>,
     pub fonts: Option<FontCheck>,
@@ -448,7 +447,14 @@ exit 2
         }
         let folder = folder.canonicalize().unwrap();
         let mkvmerge = folder.join("mkvmerge");
-        fs::write(&mkvmerge, FAKE_MKVMERGE).unwrap();
+        // Linux doesn't run a file that a process started by another test inherited for writing.
+        let written = folder.join("mkvmerge.sh");
+        fs::write(&written, FAKE_MKVMERGE).unwrap();
+        let copied = std::process::Command::new("cp")
+            .arg(written)
+            .arg(&mkvmerge)
+            .status();
+        assert!(copied.unwrap().success());
         fs::set_permissions(&mkvmerge, fs::Permissions::from_mode(0o755)).unwrap();
         fs::write(folder.join("identify.json"), IDENTIFY).unwrap();
         fs::write(folder.join("raw.mkv"), "raw").unwrap();

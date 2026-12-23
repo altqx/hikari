@@ -459,14 +459,20 @@ impl Options {
     }
 }
 
-/// Formats `mkvmerge` arguments into a single platform-quoted shell command line.
+/// The arguments as one command line: for PowerShell on Windows, and for a POSIX shell elsewhere.
 pub fn format_command_line(mkvmerge_program: &str, options: &[String]) -> String {
-    let mut parts = Vec::with_capacity(options.len() + 1);
-    parts.push(quote_arg(mkvmerge_program));
-    for opt in options {
-        parts.push(quote_arg(opt));
-    }
-    parts.join(" ")
+    let quote = if cfg!(windows) {
+        quote_for_powershell
+    } else {
+        quote_for_posix
+    };
+    let program = quote(mkvmerge_program);
+    let program = cfg!(windows)
+        .then(|| "&".to_owned())
+        .into_iter()
+        .chain([program]);
+    let parts = program.chain(options.iter().map(|option| quote(option)));
+    parts.collect::<Vec<_>>().join(" ")
 }
 
 fn is_hss_path(p: &Path) -> bool {
@@ -512,17 +518,60 @@ pub(super) fn join_shell_options(options: &[String]) -> String {
     quoted.collect::<Vec<_>>().join(" ")
 }
 
-fn quote_arg(s: &str) -> String {
-    if !s.is_empty()
-        && s.chars().all(|c| {
-            c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '=' | ',')
-        })
-    {
-        return s.to_owned();
+fn is_plain_option(argument: &str) -> bool {
+    argument.strip_prefix("--").is_some_and(|name| {
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    })
+}
+
+fn quote_for_posix(argument: &str) -> String {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=,".contains(c);
+    if !argument.is_empty() && argument.chars().all(is_plain) {
+        return argument.to_owned();
     }
-    if cfg!(windows) {
-        format!("\"{}\"", s.replace('"', "\\\""))
-    } else {
-        format!("'{}'", s.replace('\'', "'\\''"))
+    format!("'{}'", argument.replace('\'', "'\\''"))
+}
+
+/// PowerShell ends a quoted text at typographic quotes too, and Windows PowerShell leaves the
+/// quotes in it to the program that reads its command line.
+fn quote_for_powershell(argument: &str) -> String {
+    if is_plain_option(argument) {
+        return argument.to_owned();
+    }
+    let mut quoted = String::from("'");
+    let mut backslashes = 0;
+    for c in argument.chars() {
+        if c == '"' {
+            quoted.extend(std::iter::repeat_n('\\', backslashes + 1));
+        }
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+        quoted.push(c);
+        if matches!(c, '\'' | '\u{2018}'..='\u{201B}') {
+            quoted.push(c);
+        }
+    }
+    if argument.contains(char::is_whitespace) {
+        quoted.extend(std::iter::repeat_n('\\', backslashes));
+    }
+    quoted.push('\'');
+    quoted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_track_name_stays_text_in_powershell() {
+        for (name, quoted) in [
+            ("0:$(calc) & x", "'0:$(calc) & x'"),
+            ("0:it’s 'this'; calc", "'0:it’’s ''this''; calc'"),
+            (r#"0:a\" --attach-file b"#, r#"'0:a\\\" --attach-file b'"#),
+            (r"C:\my show\", r"'C:\my show\\'"),
+            ("--no-audio", "--no-audio"),
+            ("--x;calc", "'--x;calc'"),
+        ] {
+            assert_eq!(quote_for_powershell(name), quoted);
+        }
     }
 }

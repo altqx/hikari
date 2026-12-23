@@ -1,15 +1,18 @@
-use std::path::{Path, PathBuf};
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf, Prefix};
+use std::sync::atomic::AtomicBool;
 
 use serde_json::{Map, Value};
 
 use super::VideoHashCache;
-use super::picks::{AttachmentPicks, MuxPicks, TrackPicks, mime_type_of};
+use super::picks::{AttachmentPicks, MuxPicks, TrackPicks, free_name, mime_type_of};
 use super::recipes::{REDUCE_TO_CORE, REMOVE_DIALOG_NORMALIZATION_GAIN, join_shell_options};
 use super::{ChapterSourceChoice, MuxError, TrackType};
 
 const NEWEST_VERSION: u64 = 3;
 const BASE_GROUP: &str = "MKVToolNix GUI Settings";
 const MOST_ENTRIES: u64 = 10_000;
+const MOST_ATTACHMENTS: usize = 1_000;
 const DEEPEST_KEY: usize = 32;
 
 /// The settings of a MKVToolNix GUI `.mtxcfg` file as the choices for one mux.
@@ -43,6 +46,23 @@ pub struct MtxcfgPlace<'a> {
     pub this: Option<&'a Path>,
     /// Gives a file's path from the folder of the choices.
     pub relative: &'a dyn Fn(&Path) -> Option<String>,
+    /// A file on a network share is only looked at when one of these is on that share.
+    pub known: &'a [&'a Path],
+    pub cancel: &'a AtomicBool,
+}
+
+/// The network share that a Windows path is on. `None` for a drive.
+fn share_of(path: &Path) -> Option<[OsString; 2]> {
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return None;
+    };
+    match prefix.kind() {
+        Prefix::Disk(_) | Prefix::VerbatimDisk(_) => None,
+        Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+            Some([server, share].map(|name| name.to_ascii_lowercase()))
+        }
+        _ => Some([prefix.as_os_str().to_owned(), OsString::new()]),
+    }
 }
 
 fn bad(reason: impl std::fmt::Display) -> MuxError {
@@ -74,6 +94,7 @@ pub fn import_mtxcfg(bytes: &[u8], place: MtxcfgPlace<'_>) -> Result<ImportedMtx
     let import = Import {
         version,
         place,
+        hashes: VideoHashCache::default(),
         done: ImportedMtxcfg::default(),
     };
     Ok(import.run(settings))
@@ -92,7 +113,6 @@ impl<'a> Group<'a> {
         Self(self.0.get(key).unwrap_or(&Value::Null))
     }
 
-    /// The numbered groups in the group `key`.
     fn list(self, key: &str) -> impl Iterator<Item = Self> + 'a {
         let list = self.group(key);
         let count = list.number("numberOfEntries").unwrap_or(0);
@@ -223,6 +243,7 @@ const ROTATIONS: [(&str, &str, &str); 3] = [
 struct Import<'a> {
     version: u64,
     place: MtxcfgPlace<'a>,
+    hashes: VideoHashCache,
     done: ImportedMtxcfg,
 }
 
@@ -254,7 +275,7 @@ impl Import<'_> {
         }
         tracks.sort_by_key(|(at, _)| *at);
         self.done.picks.track = tracks.into_iter().map(|(_, track)| track).collect();
-        for attachment in input.list("attachments") {
+        for attachment in input.list("attachments").take(MOST_ATTACHMENTS) {
             self.attach(attachment);
         }
         self.output(settings.group("global"), may_have_title);
@@ -267,16 +288,24 @@ impl Import<'_> {
         }
     }
 
+    fn may_look_at(&self, file: &Path) -> bool {
+        let share = share_of(file);
+        let mut known = self.place.known.iter().map(|known| share_of(known));
+        share.is_none() || known.any(|known| known == share)
+    }
+
     fn named(&mut self, file: Option<String>) -> Option<String> {
         let file = PathBuf::from(file?);
-        let named = (self.place.relative)(&file);
+        let named = self
+            .may_look_at(&file)
+            .then(|| (self.place.relative)(&file));
+        let named = named.flatten();
         if named.is_none() {
             self.leave_out(NotImported::File(file));
         }
         named
     }
 
-    /// [`named`](Self::named) for a file that the mux reads.
     fn input(&mut self, file: Option<String>) -> Option<String> {
         let path = PathBuf::from(file.as_ref()?);
         let named = self.named(file)?;
@@ -307,7 +336,7 @@ impl Import<'_> {
         let is_video = has_video && self.done.video.is_none();
         let is_this = self.place.this == Some(path.as_path());
         let name = if is_video {
-            self.done.video = Some(path.clone());
+            self.done.video = Some(path.clone()).filter(|path| self.may_look_at(path));
             self.done.picks.source = self.input(file.text("fileName"));
             String::new()
         } else if is_this {
@@ -444,10 +473,16 @@ impl Import<'_> {
         let of_file = path.file_name().unwrap_or_default().to_string_lossy();
         let name = attachment.text("name");
         let name = name.unwrap_or_else(|| of_file.into_owned());
+        let attached = self.done.picks.attachment.iter();
+        let attached = attached.filter(|other| other.file.is_some());
+        let name = free_name(
+            &name,
+            &attached.map(|other| other.name.to_lowercase()).collect(),
+        );
         let Some(file) = self.input(attachment.text("fileName")) else {
             return;
         };
-        let Ok(sha256) = VideoHashCache::default().hash_file(&path, None) else {
+        let Ok(sha256) = self.hashes.hash_file(&path, Some(self.place.cancel)) else {
             return self.leave_out(NotImported::File(path));
         };
         self.done.picks.attachment.push(AttachmentPicks {
@@ -810,6 +845,8 @@ attachments\1\fileName=/gone.pdf
             let place = MtxcfgPlace {
                 this,
                 relative: &relative,
+                known: &[],
+                cancel: &AtomicBool::new(false),
             };
             import_mtxcfg(text.as_bytes(), place)
         };

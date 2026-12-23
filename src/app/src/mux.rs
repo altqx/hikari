@@ -7,7 +7,7 @@ use futures::channel::oneshot;
 use gpui::{App, BorrowAppContext as _, SharedString, Window};
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::SubtitleDocument;
-use hikari_fonts::{FontAttachment, sha256_hex};
+use hikari_fonts::FontAttachment;
 use hikari_fonts_ui::FontCatalogsHandle;
 use hikari_hss_session::open_hss_file;
 use hikari_matroska::mux::chapters::write_chapters_xml;
@@ -16,8 +16,8 @@ use hikari_matroska::mux::presets::stays_inside;
 use hikari_matroska::mux::recipes::{AddedSubtitle, MuxInputs, build_plan_from_preset};
 use hikari_matroska::mux::{
     AddedFile, MkvToolNixTools, MkvToolNixVersion, MuxError, MuxPlan, MuxSource, OutputTokens,
-    deterministic_seed, expand_output_pattern, find_mkvtoolnix, output_place, read_source,
-    refuse_subtitles_as_output,
+    VideoHashCache, deterministic_seed, expand_output_pattern, find_mkvtoolnix, output_place,
+    read_source, refuse_subtitles_as_output,
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
@@ -454,11 +454,9 @@ struct Video {
     added_fonts: Vec<(PathBuf, Vec<FontAttachment>)>,
     not_added: Vec<(PathBuf, NotAdded)>,
     effects_left_out: Vec<(PathBuf, usize)>,
-    /// The files that can be attached.
     attached: Vec<AttachedFile>,
 }
 
-/// The files besides the video that a mux is asked to use.
 #[derive(Default)]
 struct OtherFiles {
     tracks: Vec<PathBuf>,
@@ -466,9 +464,8 @@ struct OtherFiles {
 }
 
 fn attached_file(file: PathBuf) -> Result<AttachedFile, MuxError> {
-    let bytes = fs::read(&file).map_err(unreadable(&file))?;
     Ok(AttachedFile {
-        sha256: sha256_hex(&bytes),
+        sha256: VideoHashCache::default().hash_file(&file, None)?,
         file,
     })
 }
@@ -553,7 +550,6 @@ struct Planned {
     plan: MuxPlan,
     /// The plan without the file's own choices.
     without_own: MuxPlan,
-    /// The plan without imported choices.
     as_kept: MuxPlan,
     preset_left_out: LeftOut,
     picks_left_out: PicksLeftOut,

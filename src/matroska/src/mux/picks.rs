@@ -190,6 +190,18 @@ impl MuxPicks {
         .collect()
     }
 
+    /// Every file that these picks read besides the video, as they name it.
+    pub fn read_files(&self) -> BTreeSet<&str> {
+        let of_tracks = self.track.iter();
+        let of_tracks = of_tracks.flat_map(|track| [&track.timestamps, &track.tags]);
+        let attached = self.attachment.iter().map(|picks| &picks.file);
+        let others = of_tracks.chain(attached);
+        let others = others.chain([&self.global_tags, &self.segment_info]);
+        let mut files = self.files();
+        files.extend(others.filter_map(|file| file.as_deref()));
+        files
+    }
+
     /// Whether it sets more than a file's source, output, title, chapters and splitting, and its
     /// tracks' names, languages and places.
     pub fn sets_more_than_the_basics(&self) -> bool {
@@ -955,6 +967,20 @@ fn keep_attachment(
             ..plain
         }),
     }
+}
+
+/// `name`, numbered when it is one of `taken`, which are in lower case. Players that write
+/// attachments to a folder would lose one of two files with one name.
+pub fn free_name(name: &str, taken: &BTreeSet<String>) -> String {
+    let (stem, ending) = match name.rsplit_once('.') {
+        Some((stem, ending)) => (stem, format!(".{ending}")),
+        None => (name, String::new()),
+    };
+    let numbered = (2..).map(|number| format!("{stem} ({number}){ending}"));
+    std::iter::once(name.to_owned())
+        .chain(numbered)
+        .find(|name| !taken.contains(&name.to_lowercase()))
+        .unwrap_or_default()
 }
 
 /// The MIME type of an attachment that names none, by the ending of its name.

@@ -2,7 +2,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use hikari_hss::{encode_hss, parse_hss};
 use hikari_hss_mux::set_picks;
@@ -19,7 +19,6 @@ use super::{Script, Video, not_writable, plan_for_file, unreadable};
 const MOST_SETTINGS_BYTES: u64 = 16 << 20;
 const FILES: &str = "mux-files";
 
-/// What an export writes, by the ending of its file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Part {
     Recipe,
@@ -43,18 +42,15 @@ impl Part {
     }
 }
 
-/// A mux whose choices a recipe has.
 #[derive(Clone, Copy)]
 pub(super) struct Chosen<'a> {
     pub plan: &'a MuxPlan,
     pub video: &'a Video,
     pub script: &'a Script,
-    /// The fonts of the check, and the ones that are kept or left out against it.
     pub fonts: &'a [(String, Option<bool>)],
 }
 
 impl Chosen<'_> {
-    /// Every choice that differs from a mux without a preset, for a file in `folder`.
     fn picks(self, folder: &Path) -> Result<MuxPicks, MuxError> {
         let without = plan_for_file(AllowedPreset::default(), None, self.video, self.script)?;
         let before = PicksBefore {
@@ -72,25 +68,20 @@ impl Chosen<'_> {
             attached: &self.video.attached,
             confined_to: None,
         };
-        let from_folder = |file: &Path| name_from(folder, file);
-        let mut picks = changed_picks(self.plan, before, place, from_folder)?;
-        picks.source = from_folder(&self.video.file);
-        Ok(picks)
+        changed_picks(self.plan, before, place, |file| name_from(folder, file))
     }
 }
 
-/// A `.hss` that has only `picks`.
-fn recipe_file(picks: &MuxPicks) -> Result<Vec<u8>, MuxError> {
+fn recipe_file(mut picks: MuxPicks) -> Result<Vec<u8>, MuxError> {
     let mut hss = parse_hss(b"HikariSub Source 1\n").document;
-    set_picks(&mut hss, picks).map_err(|why| MuxError::BadRecipe {
+    picks.source = None;
+    set_picks(&mut hss, &picks).map_err(|why| MuxError::BadRecipe {
         reason: format!("{why:?}"),
     })?;
     Ok(encode_hss(&hss))
 }
 
-/// The files that an export writes.
 pub(super) struct Export {
-    /// Their path without the endings.
     name: PathBuf,
     parts: Vec<Part>,
     recipe: Vec<u8>,
@@ -103,12 +94,10 @@ pub(super) struct Export {
 #[derive(Debug)]
 pub(super) struct Exported {
     pub files: Vec<PathBuf>,
-    /// Set when its files were written.
     pub command_line: Option<String>,
 }
 
 impl Export {
-    /// Writes beside `file`, whose own ending says nothing about the others.
     pub(super) fn new(
         file: &Path,
         parts: Vec<Part>,
@@ -119,7 +108,7 @@ impl Export {
         let name = without_ending(file);
         let folder = name.parent().unwrap_or(Path::new(""));
         Ok(Self {
-            recipe: recipe_file(&chosen.picks(folder)?)?,
+            recipe: recipe_file(chosen.picks(folder)?)?,
             name,
             parts,
             plan: chosen.plan.clone(),
@@ -134,28 +123,31 @@ impl Export {
         self
     }
 
-    pub(super) fn first_file(&self) -> Option<PathBuf> {
-        let first = self.parts.first()?;
-        Some(first.file(&self.name))
+    fn files(&self) -> Vec<PathBuf> {
+        let parts = self.parts.iter();
+        parts.map(|part| part.file(&self.name)).collect()
+    }
+
+    fn files_folder(&self) -> Option<PathBuf> {
+        let runs = self.parts.iter().any(|part| *part != Part::Recipe);
+        runs.then(|| self.name.with_added_extension(FILES))
+    }
+
+    pub(super) fn taken(&self) -> Vec<PathBuf> {
+        let written = self.files().into_iter().chain(self.files_folder());
+        written
+            .filter(|file| file.symlink_metadata().is_ok())
+            .collect()
     }
 
     pub(super) fn write(mut self, cancel: &AtomicBool) -> Result<Exported, MuxError> {
-        let files: Vec<PathBuf> = self
-            .parts
-            .iter()
-            .map(|part| part.file(&self.name))
-            .collect();
-        let beside = self.name.with_added_extension(FILES);
-        let runs = self.parts.iter().any(|part| *part != Part::Recipe);
-        let mut written = files.iter().chain(runs.then_some(&beside));
+        let files = self.files();
         if !self.may_replace
-            && let Some(taken) = written.find(|file| file.symlink_metadata().is_ok())
+            && let Some(file) = self.taken().into_iter().next()
         {
-            return Err(MuxError::OutputExists {
-                file: taken.clone(),
-            });
+            return Err(MuxError::OutputExists { file });
         }
-        let run = if runs {
+        let run = if let Some(beside) = self.files_folder() {
             self.plan.input_hash = Some(input_hash(&self.plan, cancel)?);
             let from = &self.script.folder;
             Some(export_mux(self.plan, from, &beside, &self.tools)?)
@@ -214,11 +206,11 @@ fn write(file: &Path, bytes: &[u8], may_replace: bool) -> Result<(), MuxError> {
     })
 }
 
-/// The choices of a MKVToolNix GUI settings file, for a file in `folder`.
 pub(super) fn import(
     settings: &Path,
     folder: &Path,
     document: Option<&Path>,
+    cancel: &AtomicBool,
 ) -> Result<ImportedMtxcfg, MuxError> {
     let mut bytes = Vec::new();
     fs::File::open(settings)
@@ -232,18 +224,24 @@ pub(super) fn import(
     let place = MtxcfgPlace {
         this: document,
         relative: &|file| name_from(folder, file),
+        known: &[folder, settings],
+        cancel,
     };
-    import_mtxcfg(&bytes, place)
+    let imported = import_mtxcfg(&bytes, place)?;
+    if cancel.load(Ordering::SeqCst) {
+        return Err(MuxError::Cancelled);
+    }
+    Ok(imported)
 }
 
-/// Writes the choices of a settings file as a recipe.
 pub(super) fn import_as_recipe(
     settings: &Path,
     recipe: &Path,
     may_replace: bool,
+    cancel: &AtomicBool,
 ) -> Result<ImportedMtxcfg, MuxError> {
     let folder = recipe.parent().unwrap_or(Path::new(""));
-    let imported = import(settings, folder, None)?;
-    write(recipe, &recipe_file(&imported.picks)?, may_replace)?;
+    let imported = import(settings, folder, None, cancel)?;
+    write(recipe, &recipe_file(imported.picks.clone())?, may_replace)?;
     Ok(imported)
 }

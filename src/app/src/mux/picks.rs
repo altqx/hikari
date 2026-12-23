@@ -41,7 +41,6 @@ pub(super) struct FilePicks {
     /// What the series files that a `.hss` includes choose.
     pub series: MuxPicks,
     pub series_unread: Option<IncludeError>,
-    /// The ones of a settings file that the user chose, over the others.
     pub imported: MuxPicks,
     /// Set when the file isn't in a trusted project.
     pub confined_to: Option<PathBuf>,
@@ -156,7 +155,6 @@ impl FilePicks {
         }
     }
 
-    /// No choices yet, for imported ones that name files from `folder`.
     pub(super) fn none_in(folder: &Path) -> Self {
         let nothing = MuxPicks::default();
         Self::new(
@@ -213,7 +211,6 @@ impl FilePicks {
         }
     }
 
-    /// The attachments that are kept or left out whatever the font check says.
     pub(super) fn chosen_attachments(&self) -> BTreeMap<String, bool> {
         let all = [&self.series, &self.own, &self.imported].into_iter();
         all.flat_map(|picks| &picks.attachment)
@@ -223,7 +220,22 @@ impl FilePicks {
     }
 
     pub(super) fn sets_more_than_shown(&self) -> bool {
-        self.own.sets_more_than_the_basics() || self.series.sets_more_than_the_basics()
+        let all = [&self.own, &self.series, &self.imported].into_iter();
+        all.into_iter().any(MuxPicks::sets_more_than_the_basics)
+    }
+
+    pub(super) fn imported_options(&self) -> Vec<String> {
+        let of_tracks = self.imported.track.iter().map(|track| &track.options);
+        let all = of_tracks.chain([&self.imported.options]);
+        all.flatten().cloned().collect()
+    }
+
+    pub(super) fn imported_from_elsewhere(&self) -> Vec<PathBuf> {
+        let files = self.imported.read_files().into_iter();
+        files
+            .map(|file| named_file(&self.folder, file))
+            .filter(|file| !stays_inside(file, &self.folder))
+            .collect()
     }
 
     pub(super) fn place<'a>(&'a self, video: &'a Video, script: &'a Script) -> PicksPlace<'a> {
@@ -301,7 +313,6 @@ impl FilePicks {
     }
 }
 
-/// How choices in `folder` name `file`. `None` when no name leads there from it.
 pub(super) fn name_from(folder: &Path, file: &Path) -> Option<String> {
     let name = relative_file_path(folder, file)?;
     Some(name).filter(|name| !name.contains('\\'))
