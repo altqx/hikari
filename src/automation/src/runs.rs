@@ -391,6 +391,11 @@ impl AutomationRuns {
         }
     }
 
+    /// Whether [`Self::clear`] has a run to remove: one that has ended.
+    pub fn can_clear(&self) -> bool {
+        self.runs.iter().any(|run| run.duration_ms.is_some())
+    }
+
     pub fn clear(&mut self) -> Vec<i32> {
         let mut removed = Vec::new();
         let mut i = self.runs.len();
