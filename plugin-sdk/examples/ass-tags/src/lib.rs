@@ -73,10 +73,14 @@ impl HikariPlugin for AssTagsPlugin {
 
     fn provide_completion(request: Value) -> Result<Option<Value>, String> {
         let text = request.get("text").and_then(Value::as_str).unwrap_or("");
-        let prefix = text.rsplit(['{', ' ', '}']).next().unwrap_or(text);
-        if !prefix.starts_with('\\') {
+        let caret = request.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let typed: Vec<u16> = text.encode_utf16().take(caret).collect();
+        let typed = String::from_utf16_lossy(&typed);
+        let Some(tag_start) = typed.rfind('\\') else {
             return Ok(None);
-        }
+        };
+        let prefix = &typed[tag_start..];
+        let from = typed[..tag_start].encode_utf16().count();
         let items: Vec<Value> = TAGS
             .iter()
             .filter(|(name, _, _)| name.starts_with(prefix))
@@ -85,6 +89,8 @@ impl HikariPlugin for AssTagsPlugin {
                     "label": name,
                     "insert": insert,
                     "detail": detail,
+                    "from": from,
+                    "to": caret,
                 })
             })
             .collect();
