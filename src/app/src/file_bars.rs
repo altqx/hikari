@@ -261,7 +261,7 @@ fn disk_change_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
 }
 
 fn encoding_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
-    if !DocumentTabBar::shown(cx) {
+    if !DocumentTabBar::shown(window, cx) {
         return Vec::new();
     }
     let Some((id, path)) = active_in(window, cx) else {
@@ -459,7 +459,7 @@ pub(crate) fn choose_encoding(window: &mut Window, cx: &mut App) {
     let Some((id, _)) = active(cx) else {
         return;
     };
-    let Some(dialogs) = crate::chrome::dialog_host(cx) else {
+    let Some(dialogs) = crate::chrome::dialog_host(Some(window), cx) else {
         return;
     };
     let suggested = cx.global::<FileBars>().encodings.get(&id).and_then(|name| {

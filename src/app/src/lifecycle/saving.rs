@@ -14,9 +14,9 @@ use hikari_settings::ids;
 use hikari_shell::controls::FooterRole;
 use hikari_shell::{
     CommandError, CommandRegistry, DialogContent, DialogWindowSpec, FileDialogOutcome,
-    FileDialogRole, FileDialogService, FileFilter, LastDirMemory, MediaSessionHandle, Modality,
-    SaveAnswer, SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle,
-    all_files_filter, document_settings_window,
+    FileDialogRole, FileDialogService, FileFilter, LastDirMemory, Modality, SaveAnswer,
+    SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, all_files_filter,
+    document_settings_window, media_session_in, shell_window_handle,
 };
 use hikari_tools::script_properties::{ScriptInfoChange, script_info_changes};
 use hikari_workspace::needs_save_dialog_for_video_name;
@@ -26,7 +26,7 @@ use super::ass_conversion::{
     self, ending_in, format_of, native_extension, own_extension, save_target,
 };
 use super::dialog_window::{
-    accept, body_text, check_box, close, default_button, footer, main_window, open_hosted, palette,
+    accept, body_text, check_box, close, default_button, footer, open_hosted, palette,
     plain_button, tr, tr_args,
 };
 use super::file_menu::{Unsaved, edited_documents, save_failed};
@@ -167,11 +167,13 @@ pub(super) fn warn_read_only(name: String, answered: Answered, cx: &mut App) {
 }
 
 pub(super) fn ask_for_encoding(id: DocumentId, done: SaveAnswer, cx: &mut App) {
-    let can_reopen = cx.try_global::<WorkspaceHandle>().is_some_and(|h| {
+    let own_window = cx.try_global::<WorkspaceHandle>().and_then(|h| {
         let ws = h.0.read(cx);
-        ws.active_document() == Some(id) && ws.destination(id).is_some()
+        let shell = ws.window_of(id)?;
+        let shown = ws.active_document() == Some(id) && ws.destination(id).is_some();
+        shell_window_handle(shell, cx).filter(|_| shown)
     });
-    let (accept, reject) = if can_reopen {
+    let (accept, reject) = if own_window.is_some() {
         ("documents-other-encoding", Some(tr(cx, "documents-cancel")))
     } else {
         ("documents-ok", None)
@@ -191,7 +193,7 @@ pub(super) fn ask_for_encoding(id: DocumentId, done: SaveAnswer, cx: &mut App) {
         message,
         Box::new(move |accepted, cx| {
             done(false, cx);
-            if let Some(window) = main_window(cx).filter(|_| accepted && can_reopen) {
+            if let Some(window) = own_window.filter(|_| accepted) {
                 let _ = window.update(cx, |_, window, cx| choose_encoding(window, cx));
             }
         }),
@@ -439,13 +441,14 @@ fn video_to_name_after(id: DocumentId, cx: &App) -> Option<PathBuf> {
         .try_global::<WorkspaceHandle>()?
         .0
         .read(cx)
-        .active_document()
+        .active_in(window)
         == Some(id);
     if !on || !shown {
         return None;
     }
-    let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
-    media.timeline().video_path().map(Path::to_path_buf)
+    let media = media_session_in(window, cx)?;
+    let video = media.read(cx).timeline().video_path();
+    video.map(Path::to_path_buf)
 }
 
 fn needs_dialog(id: DocumentId, cx: &App) -> bool {

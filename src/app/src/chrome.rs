@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
@@ -8,10 +8,10 @@ use crate::lifecycle::Wording;
 use crate::panels::{current_preset, current_saved_layout, layout_rows};
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle,
-    Focusable as _, Global, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
+    Focusable as _, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, ParentElement as _, Pixels, Point, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
-    WindowControlArea, accesskit, canvas, div, img, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowControlArea,
+    accesskit, canvas, div, img, prelude::FluentBuilder as _, px,
 };
 use hikari_dock::{CenterOverlay, DockWorkspace, set_tab_focus_marker};
 use hikari_i18n::FluentArgs;
@@ -34,7 +34,8 @@ use hikari_shell::{
     KeymapHandle, LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent,
     MenuBarHost, SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, ViewTabId,
     WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba, command_window,
-    icon_tool_button, keep_shell_keys_reachable, shell_window_handle, text_tooltip, type_role_size,
+    dialog_host_for, icon_tool_button, keep_shell_keys_reachable, shell_window_handle,
+    text_tooltip, type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
@@ -70,15 +71,32 @@ fn open_setting(setting: &str, window: &mut Window, cx: &mut App) {
     }
 }
 
-struct ChromeHandle {
-    quick_open: WeakEntity<QuickOpenPopupView>,
-    dialogs: WeakEntity<DialogHost>,
+/// The dialogs of the main window a command from `window` acts on.
+pub(crate) fn dialog_host(window: Option<&Window>, cx: &mut App) -> Option<Entity<DialogHost>> {
+    let shell = command_window(window, cx)?;
+    dialog_host_for(shell_window_handle(shell, cx)?.window_id(), cx)
 }
 
-impl Global for ChromeHandle {}
-
-pub(crate) fn dialog_host(cx: &App) -> Option<Entity<DialogHost>> {
-    cx.try_global::<ChromeHandle>()?.dialogs.upgrade()
+/// Runs `act` with the chrome of the main window a command from `window` acts on, after the command.
+fn with_chrome(
+    window: Option<&Window>,
+    cx: &mut App,
+    act: impl FnOnce(&Entity<WindowChrome>, &mut Window, &mut App) + 'static,
+) -> Result<(), CommandError> {
+    let handle = command_window(window, cx)
+        .and_then(|shell| shell_window_handle(shell, cx))
+        .ok_or_else(|| CommandError::Execution("no main window".into()))?;
+    cx.defer(move |cx| {
+        handle
+            .update(cx, |root, window, cx| {
+                if let Ok(root) = root.downcast::<crate::ShellWindow>() {
+                    let chrome = root.read(cx).chrome.clone();
+                    act(&chrome, window, cx);
+                }
+            })
+            .ok();
+    });
+    Ok(())
 }
 
 fn register_chrome_commands(cx: &mut App) {
@@ -96,9 +114,11 @@ fn register_chrome_commands(cx: &mut App) {
             ("GLOBAL_COMMAND_PALETTE", QuickOpenShortcut::CommandPalette),
         ] {
             reg.register_handler(command, move |args, window, cx| {
-                let window = window.ok_or_else(|| CommandError::Execution("no window".into()))?;
                 let typed = args.get("text").and_then(Value::as_str).unwrap_or_default();
-                show_quick_open(shortcut, typed, window, cx)?;
+                let typed = typed.to_owned();
+                with_chrome(window.as_deref(), cx, move |chrome, window, cx| {
+                    show_quick_open(chrome, shortcut, &typed, window, cx);
+                })?;
                 Ok(Value::Null)
             });
         }
@@ -108,19 +128,9 @@ fn register_chrome_commands(cx: &mut App) {
             Ok(Value::Null)
         });
         reg.register_handler("GLOBAL_MOVE_TAB_TO_WINDOW", |_, window, cx| {
-            let (shell, handle) = command_window(window.as_deref(), cx)
-                .and_then(|shell| Some((shell, shell_window_handle(shell, cx)?)))
-                .ok_or_else(|| CommandError::Execution("no main window".into()))?;
-            cx.defer(move |cx| {
-                handle
-                    .update(cx, |root, _, cx| {
-                        if let Ok(root) = root.downcast::<crate::ShellWindow>() {
-                            let chrome = root.read(cx).chrome.clone();
-                            chrome.update(cx, |chrome, cx| chrome.open_move_tab_menu(shell, cx));
-                        }
-                    })
-                    .ok();
-            });
+            with_chrome(window.as_deref(), cx, |chrome, _, cx| {
+                chrome.update(cx, |chrome, cx| chrome.open_move_tab_menu(cx));
+            })?;
             Ok(Value::Null)
         });
         reg.register_handler("GLOBAL_GETTING_STARTED", |_, window, cx| {
@@ -309,6 +319,7 @@ enum TitleStop {
 
 /// Qt's `MainTitleBar`, plus the Home page over the dock while no document is open.
 pub struct WindowChrome {
+    shell: WindowId,
     dock: Entity<DockWorkspace>,
     menu_bar: Entity<MenuBarHost>,
     context_menu: Entity<ContextMenuHost>,
@@ -335,13 +346,13 @@ enum Center {
 }
 
 impl Center {
-    fn now(cx: &App) -> Self {
+    fn now(shell: WindowId, cx: &App) -> Self {
         let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.read(cx)) else {
             return Self::Home;
         };
-        match ws.current_tab(ws.active_window()) {
+        match ws.current_tab(shell) {
             Some(TabId::View(id)) => Self::View(id),
-            _ if ws.tabs().is_empty() => Self::Home,
+            _ if ws.tabs_in(shell).next().is_none() => Self::Home,
             _ => Self::Documents,
         }
     }
@@ -349,10 +360,10 @@ impl Center {
 
 impl WindowChrome {
     pub fn new(
+        shell: WindowId,
         dock: Entity<DockWorkspace>,
         menu_bar: Entity<MenuBarHost>,
         context_menu: Entity<ContextMenuHost>,
-        dialogs: Entity<DialogHost>,
         version: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -363,17 +374,13 @@ impl WindowChrome {
         crate::file_bars::install(cx);
         set_tab_focus_marker(mark_focused_as_tab, cx);
         let strip = cx.new(BannerStrip::new);
-        let tabs = cx.new(DocumentTabBar::new);
+        let tabs = cx.new(|cx| DocumentTabBar::new(shell, cx));
         let home =
             cx.new(|cx| HomePageView::new(version, hikari_os_hooks::is_remote_drive, window, cx));
         let quick_open =
             cx.new(|cx| QuickOpenPopupView::new(new_quick_open_controller(cx), window, cx));
-        cx.set_global(ChromeHandle {
-            quick_open: quick_open.downgrade(),
-            dialogs: dialogs.downgrade(),
-        });
         let mut subscriptions = vec![
-            cx.subscribe(&tabs, |this, _, event, cx| match event {
+            cx.subscribe(&tabs, move |this, _, event, cx| match event {
                 DocumentTabBarEvent::CloseRequested(tab) => {
                     crate::tab_menu::close_tabs(vec![*tab], Wording::Tab, cx);
                 }
@@ -382,7 +389,7 @@ impl WindowChrome {
                     first_visible,
                     position,
                 } => {
-                    let items = crate::tab_menu::tab_menu_items(*tab, *first_visible, cx);
+                    let items = crate::tab_menu::tab_menu_items(shell, *tab, *first_visible, cx);
                     let spec = ContextMenuSpec::new(*position, items);
                     let bounds = Bounds::new(*position, gpui::size(px(1.0), px(1.0)));
                     this.context_menu
@@ -421,6 +428,7 @@ impl WindowChrome {
             cx.notify();
         }));
         Self {
+            shell,
             dock,
             menu_bar,
             context_menu,
@@ -502,7 +510,7 @@ impl WindowChrome {
 
     /// Covers the document panels with Home or the current view tab, or uncovers them.
     fn sync_center(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let center = Center::now(cx);
+        let center = Center::now(self.shell, cx);
         if self.center == Some(center) {
             return;
         }
@@ -537,10 +545,10 @@ impl WindowChrome {
         }
     }
 
-    fn open_move_tab_menu(&mut self, shell: WindowId, cx: &mut Context<Self>) {
+    fn open_move_tab_menu(&mut self, cx: &mut Context<Self>) {
         let current = cx
             .try_global::<WorkspaceHandle>()
-            .and_then(|ws| ws.0.read(cx).current_tab(shell));
+            .and_then(|ws| ws.0.read(cx).current_tab(self.shell));
         let Some((tab, bounds)) =
             current.and_then(|tab| Some((tab, self.tabs.read(cx).tab_bounds(tab)?)))
         else {
@@ -838,15 +846,14 @@ pub(crate) fn title_height(window: &Window, cx: &App) -> f32 {
 }
 
 fn show_quick_open(
+    chrome: &Entity<WindowChrome>,
     shortcut: QuickOpenShortcut,
     typed: &str,
     window: &mut Window,
     cx: &mut App,
-) -> Result<(), CommandError> {
-    let quick_open = cx
-        .try_global::<ChromeHandle>()
-        .and_then(|chrome| chrome.quick_open.upgrade())
-        .ok_or_else(|| CommandError::Execution("the main window is not open".into()))?;
+) {
+    let shell = chrome.read(cx).shell;
+    let quick_open = chrome.read(cx).quick_open();
     let recent: Vec<PathBuf> = {
         let mut files = RecentFiles::new();
         if let Some(settings) = cx.try_global::<SettingsHandle>() {
@@ -867,9 +874,8 @@ fn show_quick_open(
         .try_global::<WorkspaceHandle>()
         .map(|ws| {
             let ws = ws.0.read(cx);
-            ws.open_documents()
-                .iter()
-                .filter_map(|id| ws.destination(*id).map(|p| p.to_path_buf()))
+            ws.tabs_in(shell)
+                .filter_map(|tab| ws.destination(tab.document()?).map(Path::to_path_buf))
                 .collect()
         })
         .unwrap_or_default();
@@ -884,7 +890,6 @@ fn show_quick_open(
         }
         view.show(shortcut, typed, window, cx);
     });
-    Ok(())
 }
 
 fn new_quick_open_controller(cx: &App) -> QuickOpenController {
@@ -959,7 +964,7 @@ impl WindowChrome {
             Rc::clone(&self.switcher_bounds),
             Rc::clone(&self.tail_bounds),
         );
-        let (tabs, menu_bar) = (self.tabs.clone(), self.menu_bar.clone());
+        let (shell, tabs, menu_bar) = (self.shell, self.tabs.clone(), self.menu_bar.clone());
         canvas(
             move |row, window, cx| {
                 let (lead, switcher) = (lead.get(), switcher.get());
@@ -968,7 +973,7 @@ impl WindowChrome {
                 } else {
                     (lead.left() - row.left(), lead.right() - switcher.right())
                 };
-                let tabs = if DocumentTabBar::shown(cx) {
+                let tabs = if DocumentTabBar::shown(shell, cx) {
                     tabs.read(cx).minimum_width(cx) + px(2.0 * TAB_GAP)
                 } else {
                     px(0.0)
@@ -1005,7 +1010,7 @@ impl Render for WindowChrome {
         let node_checked = cx.global::<CommandRegistry>().is_checked(NODE_EFFECTS, cx);
         let has_document = cx
             .try_global::<WorkspaceHandle>()
-            .is_some_and(|ws| ws.0.read(cx).active_document().is_some());
+            .is_some_and(|ws| ws.0.read(cx).active_in(self.shell).is_some());
         let layout_locked = cx
             .global::<CommandRegistry>()
             .is_checked("GLOBAL_TOGGLE_LOCK_LAYOUT", cx);
@@ -1204,7 +1209,7 @@ mod tests {
         std::fs::create_dir_all(&new).expect("new profile");
         std::fs::create_dir_all(&existing).expect("existing profile");
         std::fs::write(existing.join("settings.toml"), "version = 1\n").expect("settings file");
-        let due_after_opening = |folder: &std::path::Path| {
+        let due_after_opening = |folder: &Path| {
             cx.update(|cx| {
                 let settings = cx.new(|_| crate::settings_start::open(folder, Defaults::default()));
                 cx.set_global(SettingsHandle(settings));
@@ -1312,6 +1317,85 @@ mod tests {
             Ok(())
         })
         .expect("Quick Open opens");
+    }
+
+    #[test]
+    fn each_window_shows_its_own_tabs_home_and_quick_open() {
+        run_headless_no_gpu(|session| async move {
+            session.update(|cx| {
+                let plugins = PluginRuntimeGlobal::new(None);
+                let services = build_service_registry(&plugins, None);
+                install_standard_globals(cx, None, services, plugins);
+            });
+            let (first, second) = (WindowId(0), WindowId(1));
+            let mut windows = Vec::new();
+            for _ in [first, second] {
+                let window = session
+                    .open_window(viewport(1280, 800), |window, cx| {
+                        cx.new(|cx| ShellWindow::new(window, cx))
+                    })
+                    .await?;
+                windows.push(window);
+            }
+            let tabs = session.update(|cx| {
+                let workspace = cx.global::<WorkspaceHandle>().0.clone();
+                workspace.update(cx, |ws, cx| {
+                    let tabs = [(); 2].map(|()| TabId::from(ws.create_new_in(first, cx)));
+                    ws.activate_window(second, cx);
+                    tabs
+                })
+            });
+            for &window in &windows {
+                session.draw_window(window)?;
+            }
+            let chrome_of = |window| {
+                session.update_window(window, |root, _, cx| {
+                    let shell = root.downcast::<ShellWindow>().ok().unwrap();
+                    shell.read(cx).chrome.clone()
+                })
+            };
+            let (first_chrome, second_chrome) = (chrome_of(windows[0])?, chrome_of(windows[1])?);
+            session.update(|cx| {
+                let center = |chrome: &Entity<WindowChrome>| chrome.read(cx).center;
+                assert!(center(&first_chrome) == Some(Center::Documents));
+                assert!(center(&second_chrome) == Some(Center::Home));
+                let shown = |window| -> Vec<_> {
+                    let tabs = DocumentTabBar::tabs(window, cx).into_iter();
+                    tabs.map(|tab| (tab.id, tab.current)).collect()
+                };
+                assert_eq!(shown(first), [(tabs[0], false), (tabs[1], true)]);
+                assert!(shown(second).is_empty());
+                let switch_rows = |window, cx: &mut App| {
+                    let items = crate::tab_menu::tab_menu_items(window, None, None, cx);
+                    items.into_iter().find_map(|item| match item {
+                        MenuItem::Submenu { id, items, .. } if id == "tabMenuSwitchTo" => {
+                            Some(items.len())
+                        }
+                        _ => None,
+                    })
+                };
+                assert_eq!(switch_rows(first, cx), Some(2));
+                assert_eq!(switch_rows(second, cx), Some(0));
+            });
+            session.update_window(windows[0], |_, window, cx| {
+                CommandRegistry::dispatch_global(
+                    "GLOBAL_QUICK_OPEN",
+                    &Value::Null,
+                    Some(window),
+                    cx,
+                )
+                .expect("runs");
+            })?;
+            session.update(|cx| {
+                let visible = |chrome: &Entity<WindowChrome>| {
+                    let quick_open = chrome.read(cx).quick_open();
+                    quick_open.read(cx).controller().visible()
+                };
+                assert!(visible(&first_chrome) && !visible(&second_chrome));
+            });
+            Ok(())
+        })
+        .expect("both windows open");
     }
 
     #[test]

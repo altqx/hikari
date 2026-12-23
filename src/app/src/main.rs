@@ -1249,10 +1249,10 @@ impl ShellWindow {
 
         let chrome = cx.new(|cx| {
             chrome::WindowChrome::new(
+                shell_window,
                 dock.clone(),
                 menu_bar,
                 context_menu.clone(),
-                dialogs.clone(),
                 app_version(),
                 window,
                 cx,
