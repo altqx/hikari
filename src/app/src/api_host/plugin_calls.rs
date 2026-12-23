@@ -157,8 +157,10 @@ pub(crate) fn subscribe_caller(
 
 /// Tells the plugins that may know it that the repository in this folder changed.
 pub(crate) fn tell_repository_changed(event: &str, repository: &Path, cx: &App) {
-    if let Some(app_api) = cx.try_global::<AppApi>() {
-        let event = ApiEvent::new(event, None, json!({ "repository": repository }));
+    let app_api = cx.try_global::<AppApi>();
+    if let Some(app_api) = app_api.filter(|it| it.events.has_listener(event)) {
+        let data = json!({ "repository": repository.to_string_lossy() });
+        let event = ApiEvent::new(event, None, data);
         app_api.events.clone().emit(&event, None);
     }
 }

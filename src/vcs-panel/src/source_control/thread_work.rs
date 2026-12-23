@@ -104,7 +104,7 @@ fn open_repositories(cx: &App) -> Value {
         .flat_map(|it| it.0.read(cx).repositories());
     let open = open.map(|repo| {
         let trusted = repo.trust == TrustMode::Trusted;
-        let mut told = json!({ "repository": repo.root, "trusted": trusted });
+        let mut told = json!({ "repository": repo.root.to_string_lossy(), "trusted": trusted });
         if let Some(branch) = repo.branch() {
             told["branch"] = json!(branch);
         }
@@ -283,10 +283,12 @@ async fn run(found: Found, work: GitWork, cx: &mut AsyncApp) -> Result<Value, Vc
     if wants_list {
         let roots = source_control.read_with(cx, |it, _| {
             let roots = it.repositories().iter();
-            roots.map(|repo| json!(repo.root)).collect::<Vec<_>>()
+            roots
+                .map(|repo| json!(repo.root.to_string_lossy()))
+                .collect::<Vec<_>>()
         });
         told["repositories"] = json!(roots);
-        told["repository"] = json!(root);
+        told["repository"] = json!(root.to_string_lossy());
     }
     Ok(told)
 }

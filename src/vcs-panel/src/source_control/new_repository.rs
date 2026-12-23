@@ -82,7 +82,7 @@ async fn start(asked: &AskedGit, gitignore: bool, cx: &mut AsyncApp) -> Result<V
         Ok(source_control.update(cx, |it, cx| it.start_repository(folder, gitignore, cx)))
     });
     started?.await?;
-    Ok(json!({ "repository": folder }))
+    Ok(json!({ "repository": folder.to_string_lossy() }))
 }
 
 async fn clone(address: String, folder: PathBuf, cx: &mut AsyncApp) -> Result<Value, VcsFailure> {
@@ -95,7 +95,7 @@ async fn clone(address: String, folder: PathBuf, cx: &mut AsyncApp) -> Result<Va
         Ok(it.clone_repository(address, folder, nobody, never, |_| {}, cx))
     });
     let folder = cloned?.await?;
-    Ok(json!({ "repository": folder }))
+    Ok(json!({ "repository": folder.to_string_lossy() }))
 }
 
 /// `None` when `asked` is about a repository that is there.
