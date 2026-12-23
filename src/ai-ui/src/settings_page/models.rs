@@ -75,11 +75,7 @@ impl FileSetting {
         .map(|(setting, label)| Self {
             setting,
             label,
-            text: cx.new(|cx| {
-                let mut state = InputState::new(window, cx);
-                state.set_readonly(true, cx);
-                state
-            }),
+            text: cx.new(|cx| InputState::new(window, cx)),
         })
     }
 }
@@ -192,6 +188,7 @@ impl AiSettingsPageView {
             .icon("folder-open")
             .on_click(|_, _, cx| open_settings_file(cx));
             let field = TextField::new(format!("setting_{}", setting.setting), &setting.text)
+                .readonly(true)
                 .aria_label(label.clone());
             rows = rows.child(form_row(
                 setting.setting,

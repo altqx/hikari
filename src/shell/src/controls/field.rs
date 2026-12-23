@@ -159,6 +159,7 @@ pub struct TextField {
     label: Option<SharedString>,
     description: Option<SharedString>,
     disabled: bool,
+    readonly: bool,
     error: bool,
     invalid: bool,
     align: FieldAlign,
@@ -181,6 +182,7 @@ impl TextField {
             label: None,
             description: None,
             disabled: false,
+            readonly: false,
             error: false,
             invalid: false,
             align: FieldAlign::Left,
@@ -224,6 +226,11 @@ impl TextField {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    pub fn readonly(mut self, readonly: bool) -> Self {
+        self.readonly = readonly;
         self
     }
 
@@ -312,6 +319,7 @@ impl RenderOnce for TextField {
         let mut input = Input::new(&self.state)
             .appearance(false)
             .disabled(self.disabled)
+            .readonly(self.readonly)
             .dims_disabled(false)
             .selection_colors(rgba(c.accent), rgba(c.on_accent))
             .px(px(0.0))
