@@ -1,3 +1,4 @@
+mod line_counts;
 mod plugin_formats;
 mod report;
 mod run;
@@ -51,6 +52,7 @@ use hikari_workspace::nearest_project_root;
 use hikari_workspace::project_file::{ProjectFile, current_export_format};
 use serde_json::{Map, Value, json};
 
+use line_counts::LineCounts;
 use plugin_formats::plugin_formats;
 pub use plugin_formats::{
     PluginExport, PluginExportDone, PluginExportFormat, PluginExported, PluginExports,
@@ -960,6 +962,7 @@ pub struct ExportDialogView {
     destination: String,
     line_scope: ExportLineScope,
     shown_lines: Option<BTreeSet<LineId>>,
+    line_counts: LineCounts,
     options: ExportOptions,
     fps_text: String,
     language_text: String,
@@ -1025,6 +1028,7 @@ impl ExportDialogView {
             destination: String::new(),
             line_scope: ExportLineScope::All,
             shown_lines: None,
+            line_counts: LineCounts::new(cx),
             options: ExportOptions::default(),
             fps_text: "23.976".to_owned(),
             language_text: String::new(),
@@ -2503,30 +2507,6 @@ impl ExportDialogView {
         }
     }
 
-    fn line_counts(&self, cx: &App) -> (usize, usize, usize) {
-        let Some(session) = self.target_session(cx) else {
-            return (0, 0, 0);
-        };
-        let session = session.read(cx);
-        let selected = &session.selection().selected;
-        let mut all = 0;
-        let mut chosen = 0;
-        let mut shown = 0;
-        for line in session.document().lines() {
-            if (line.comment || line.unparsed) && self.format != ExportFormat::Ass {
-                continue;
-            }
-            all += 1;
-            if selected.contains(&line.id) {
-                chosen += 1;
-            }
-            if (self.shown_lines.as_ref()).is_none_or(|lines| lines.contains(&line.id)) {
-                shown += 1;
-            }
-        }
-        (all, chosen, shown)
-    }
-
     pub fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(backend) = cx
             .try_global::<FileDialogService>()
@@ -2592,11 +2572,13 @@ impl ExportDialogView {
             SharedString::from(crate::with_app_i18n(cx, |i| i.get(key).into_owned()))
         };
         let weak = cx.entity().downgrade();
+        let reported = self.reported;
         let check =
             |id: &'static str, label: SharedString, on: bool, set: fn(&mut ExportOptions, bool)| {
                 let weak = weak.clone();
                 CheckBox::new(id, label)
                     .checked(on)
+                    .disabled(reported)
                     .on_toggle(move |on, _, cx| {
                         let _ = weak.update(cx, |this, cx| {
                             set(&mut this.options, on);
@@ -2713,9 +2695,13 @@ impl ExportDialogView {
                     .items_center()
                     .gap(px(8.0))
                     .child(export_hint(language_label.clone(), cx).w_auto())
-                    .child(div().w(px(80.0)).child(
-                        TextField::new("exportLanguage", &language).aria_label(language_label),
-                    )),
+                    .child(
+                        div().w(px(80.0)).child(
+                            TextField::new("exportLanguage", &language)
+                                .disabled(reported)
+                                .aria_label(language_label),
+                        ),
+                    ),
             );
         }
         if self.merge_visible() {
@@ -2738,9 +2724,11 @@ impl ExportDialogView {
                     .gap(px(8.0))
                     .child(export_hint(fps_label.clone(), cx).w_auto())
                     .child(
-                        div()
-                            .w(px(80.0))
-                            .child(TextField::new("exportFps", &fps).aria_label(fps_label)),
+                        div().w(px(80.0)).child(
+                            TextField::new("exportFps", &fps)
+                                .disabled(reported)
+                                .aria_label(fps_label),
+                        ),
                     )
                     .child(export_hint(t("export-fps", cx), cx).w_auto()),
             );
@@ -2771,6 +2759,7 @@ impl ExportDialogView {
                 .child(
                     CheckBox::new("exportMux", t("export-mux-into-the-video", cx))
                         .checked(self.mux)
+                        .disabled(reported)
                         .on_toggle({
                             let weak = weak.clone();
                             move |on, _, cx| {
@@ -2811,6 +2800,7 @@ impl ExportDialogView {
             .child(
                 Button::new("beforeExportRecipe", label)
                     .min_width(0.0)
+                    .disabled(self.reported)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.before_export.choose_none();
                         cx.notify();
@@ -2823,6 +2813,7 @@ impl ExportDialogView {
             .child(
                 Button::new("beforeExportToggle", toggle_label)
                     .flat()
+                    .disabled(self.reported)
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.before_export.steps.is_empty() {
                             this.before_export.add_steps();
@@ -2865,6 +2856,7 @@ impl ExportDialogView {
                 col = col.child(
                     CheckBox::new(("beforeExportStep", i), name)
                         .checked(on)
+                        .disabled(self.reported)
                         .on_toggle(move |on, _, cx| {
                             let _ = weak.update(cx, |this, cx| {
                                 this.before_export.set_on(i, on);
@@ -2874,29 +2866,24 @@ impl ExportDialogView {
                 );
             }
         }
-        if let Some(index) = self.before_export.failed_step_index {
-            let mut args = FluentArgs::new();
-            args.set(
-                "arg1",
-                FluentValue::from(self.before_export.failed_step_title.clone()),
-            );
-            let failed = crate::with_app_i18n(cx, |i| i.format("export-not-saved-failed", &args));
-            let _ = index;
+        if self.before_export.failed_step_index.is_some() {
             col = col
                 .child(
                     div()
                         .text_color(colour_to_rgba(active_theme(cx).roles.danger()))
-                        .child(failed),
+                        .child(self.before_export.failed_step_title.clone()),
                 )
                 .child(
-                    Button::new(
-                        "beforeExportTurnOff",
-                        t("export-turn-it-off-and-export", cx),
-                    )
-                    .min_width(0.0)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.turn_off_failed_step_and_retry(cx);
-                    })),
+                    div().flex().flex_row_for(program_direction(cx)).child(
+                        Button::new(
+                            "beforeExportTurnOff",
+                            t("export-turn-it-off-and-export", cx),
+                        )
+                        .min_width(0.0)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.turn_off_failed_step_and_retry(cx);
+                        })),
+                    ),
                 );
         }
         col
@@ -3019,8 +3006,7 @@ impl Render for ExportDialogView {
         let roles = active_theme(cx).roles;
         let w = self.widgets(window, cx);
         let destination_box = w.destination.clone();
-        self.take_shown_lines_while_active(cx);
-        let (all, selected, shown) = self.line_counts(cx);
+        let (all, selected, shown) = self.count_lines(cx);
         let labels = [
             t("export-format", cx),
             t("export-encoding", cx),
@@ -3066,7 +3052,10 @@ impl Render for ExportDialogView {
         let format_index = choices.iter().position(|(id, _)| id == self.format_id());
         let format_box = ComboBox::new("exportFormat", format_items, format_index)
             .aria_label(labels[0].clone())
-            .track_focus(&self.focus_handle)
+            .disabled(self.reported)
+            .when(!self.reported, |format| {
+                format.track_focus(&self.focus_handle)
+            })
             .on_select({
                 let weak = weak.clone();
                 move |i, window, cx| {
@@ -3081,6 +3070,7 @@ impl Render for ExportDialogView {
         let encoding_box =
             ComboBox::new("exportEncoding", encoding_items, Some(self.encoding_index))
                 .aria_label(labels[1].clone())
+                .disabled(self.reported)
                 .on_select({
                     let weak = weak.clone();
                     move |i, _, cx| {
@@ -3101,6 +3091,7 @@ impl Render for ExportDialogView {
             ],
             scope_index,
         )
+        .disabled(self.reported)
         .on_activate({
             let weak = weak.clone();
             move |i, _, cx| {
@@ -3122,12 +3113,14 @@ impl Render for ExportDialogView {
                 div().flex_1().min_w(px(0.0)).child(
                     TextField::new("exportDestination", &destination_box)
                         .aria_label(labels[3].clone())
+                        .disabled(self.reported)
                         .font(crate::qt_controls::mono_font_family(cx), small_px.into()),
                 ),
             )
             .child(
                 Button::new("exportBrowse", t("export-browse", cx))
                     .flat()
+                    .disabled(self.reported)
                     .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx))),
             );
         let row = |label: SharedString, top: bool, content: gpui::AnyElement, cx: &App| {
@@ -3139,45 +3132,45 @@ impl Render for ExportDialogView {
                 .child(label_cell(label, label_w, top, cx))
                 .child(content)
         };
-        let enabled = !self.reported;
-        let mut form = div().flex().flex_col().gap(px(12.0)).w(px(712.0));
-        if enabled {
-            form = form
-                .child(row(
-                    labels[0].clone(),
+        let mut form = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .w(px(712.0))
+            .child(row(
+                labels[0].clone(),
+                false,
+                div().w(format_w).child(format_box).into_any_element(),
+                cx,
+            ))
+            .when(self.encoding_visible(), |d| {
+                d.child(row(
+                    labels[1].clone(),
                     false,
-                    div().w(format_w).child(format_box).into_any_element(),
+                    div().w(encoding_w).child(encoding_box).into_any_element(),
                     cx,
                 ))
-                .when(self.encoding_visible(), |d| {
-                    d.child(row(
-                        labels[1].clone(),
-                        false,
-                        div().w(encoding_w).child(encoding_box).into_any_element(),
-                        cx,
-                    ))
-                })
-                .child(row(labels[2].clone(), false, lines.into_any_element(), cx))
-                .child(row(
-                    labels[3].clone(),
-                    false,
-                    save_to.into_any_element(),
-                    cx,
-                ))
-                .child(row(
-                    labels[4].clone(),
-                    true,
-                    self.options_column(window, cx).into_any_element(),
-                    cx,
-                ));
-            if self.plugin_format.is_none() {
-                form = form.child(row(
-                    labels[5].clone(),
-                    true,
-                    self.before_export_column(cx).into_any_element(),
-                    cx,
-                ));
-            }
+            })
+            .child(row(labels[2].clone(), false, lines.into_any_element(), cx))
+            .child(row(
+                labels[3].clone(),
+                false,
+                save_to.into_any_element(),
+                cx,
+            ))
+            .child(row(
+                labels[4].clone(),
+                true,
+                self.options_column(window, cx).into_any_element(),
+                cx,
+            ));
+        if self.plugin_format.is_none() {
+            form = form.child(row(
+                labels[5].clone(),
+                true,
+                self.before_export_column(cx).into_any_element(),
+                cx,
+            ));
         }
         let mut layout = DialogLayout::new(760.0);
         layout = if self.exporting() {
