@@ -137,7 +137,7 @@ fn star(cx: &mut App) {
     cx.open_url(REPOSITORY_URL);
 }
 
-fn something_open(cx: &App) -> bool {
+pub(super) fn something_open(cx: &App) -> bool {
     dialog_window::any_open(cx)
         || dialog_window::main_window(cx).is_some_and(|window| {
             let id = window.window_id();

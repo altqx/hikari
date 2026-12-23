@@ -1597,6 +1597,9 @@ fn run() -> ExitCode {
     }
 
     let moved_in = interactive.then(earlier_folders::move_in);
+    let automation_reset = interactive
+        .then(|| lifecycle::automation_reset::reset(&located_folder, &app_version()))
+        .unwrap_or_default();
     let seed_from = interactive.then(hikari_settings_import::program_folder);
     let seeded_automation = seed_from
         .as_deref()
@@ -1639,6 +1642,7 @@ fn run() -> ExitCode {
                     interactive,
                     health_launch: health_file.is_some(),
                     started_with_paths: !initial_request.files.is_empty(),
+                    automation_reset,
                 },
                 cx,
             );
