@@ -79,7 +79,7 @@ impl HiddenWork {
 fn names(workspace: &WorkspaceEntity, cx: &App) -> Vec<String> {
     let mut names = Vec::new();
     for &id in workspace.open_documents() {
-        names.extend(workspace.title(id).map(str::to_owned));
+        names.extend(workspace.name(id));
         if let Some(media) = tab_media(id, cx) {
             let audio = [&media.audio, &media.opened_audio];
             let others = [&media.video, &media.keyframes, &media.timecodes];
