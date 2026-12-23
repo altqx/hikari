@@ -2,9 +2,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyBinding, KeyDownEvent, Keystroke, Modifiers, MouseButton, ParentElement, Render, Styled,
-    Subscription, TestAppContext, VisualTestContext, Window, actions, div, point, px, size,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, KeyBinding, KeyDownEvent, Keystroke, Modifiers, MouseButton, ParentElement,
+    Render, Styled, Subscription, TestAppContext, VisualTestContext, Window, actions, div, point,
+    px, size,
 };
 use gpui_component::input::InputState;
 use hikari_dock::{
@@ -15,13 +16,14 @@ use hikari_i18n::{I18n, Pseudo};
 use hikari_settings::Tier;
 use hikari_shell::controls::{TextField, TierTransfer, tier_transfer_menu};
 use hikari_shell::{
-    CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogContent, DialogHost, DialogWindowSpec,
-    GRID_KEY_CONTEXT, HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyCaptureRequest, HotkeyWindow,
-    I18nEntity, Keymap, KeymapHandle, LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem,
-    RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, ToastHost, ToastLevel, TopMenu,
-    ensure_theme_initialized, escape_is_free, focus_stays, hotkey_id_of, install_shell_globals,
-    keep_shell_keys_reachable, open_dialog_window, register_submenu_closed,
-    register_submenu_provider, route_shell_keys, update_context_menu,
+    AppDialog, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogContent, DialogHost,
+    DialogWindowSpec, GRID_KEY_CONTEXT, HotkeyCaptureHandle, HotkeyCaptureMode,
+    HotkeyCaptureRequest, HotkeyWindow, I18nEntity, Keymap, KeymapHandle, LiteralMenuItem,
+    MenuBarHost, MenuBarModel, MenuItem, RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, ToastHost,
+    ToastLevel, TopMenu, dialog_window_handle, ensure_theme_initialized, escape_is_free,
+    focus_stays, hotkey_id_of, install_shell_globals, keep_shell_keys_reachable,
+    open_dialog_window, register_submenu_closed, register_submenu_provider, route_shell_keys,
+    show_dialog_window, update_context_menu,
 };
 
 actions!(menu_keys_tests, [PanelDown]);
@@ -649,6 +651,51 @@ fn a_menu_in_a_dialog_window_runs_its_choice_and_escape_closes_only_the_menu(
     in_dialog.run_until_parked();
     assert_eq!(chosen.lock().unwrap().len(), 2);
     assert!(!vcx.update(|_, cx| dialog.is_open(cx)));
+}
+
+struct FocusedNote(FocusHandle);
+
+impl Render for FocusedNote {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().track_focus(&self.0)
+    }
+}
+
+impl Focusable for FocusedNote {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.0.clone()
+    }
+}
+
+impl DialogContent for FocusedNote {}
+impl AppDialog for FocusedNote {}
+
+#[gpui::test]
+fn a_dialog_asked_for_twice_at_once_opens_once_and_closes(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ensure_theme_initialized(cx);
+        cx.set_global(CommandRegistry::with_builtin_actions());
+    });
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let (_, vcx) = cx.add_window_view(|_, cx| DialogOpener(cx.new(|_| DialogHost::new(i18n))));
+    vcx.update(|_, cx| {
+        for _ in 0..2 {
+            show_dialog_window(
+                DialogWindowSpec::new("settings", "Settings"),
+                |_, cx| cx.new(|cx| FocusedNote(cx.focus_handle())),
+                cx,
+            );
+        }
+    });
+    vcx.run_until_parked();
+    assert_eq!(vcx.windows().len(), 2);
+    let window = vcx
+        .update(|_, cx| dialog_window_handle("settings", cx)?.window(cx))
+        .expect("the dialog opened");
+    let mut in_dialog = VisualTestContext::from_window(window, vcx);
+    in_dialog.simulate_keystrokes("escape");
+    in_dialog.run_until_parked();
+    assert_eq!(vcx.windows().len(), 1);
 }
 
 struct ClosingPanel {
