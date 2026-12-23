@@ -4,13 +4,14 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
-    Render, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Window,
-    accesskit, canvas, div, img, prelude::FluentBuilder as _, px,
+    Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Subscription, TextRun, Window, accesskit, canvas, div, font, img, prelude::FluentBuilder as _,
+    px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::controls::{
-    Button, ControlColours, LinkButton, ToolButton, control_focus, focus_outline,
+    Button, ControlColours, LinkButton, ScrollBar, ToolButton, control_focus, focus_outline,
     mark_focused_as_tab, tab_focused,
 };
 use hikari_shell::menu_bar::MenuItem;
@@ -19,7 +20,7 @@ use hikari_shell::{
     CommandRegistry, I18nHandle, KeymapHandle, LayoutDirection, LocaleChanged,
     LocaleDirectionExt as _, SettingsHandle, active_theme, colour_to_rgba, text_tooltip,
 };
-use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled as _};
+use hikari_theme::{ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
 use serde_json::Value;
 
 mod recent;
@@ -27,12 +28,19 @@ mod recent;
 use recent::RecentState;
 
 use crate::continue_card::{HomeContinue, render_continue_card};
-use crate::home_page::WhatsNewContent;
+use crate::home_page::{WhatsNewContent, WhatsNewItem};
 
 const WIDE_PAGE: f32 = 1120.0;
 const NARROW_BELOW: f32 = 1000.0;
 const NEWS_WIDTH: f32 = 320.0;
 const NARROW_NEWS_HEIGHT: f32 = 200.0;
+const NEWS_GAP: f32 = 12.0;
+const NEWS_ITEM_GAP: f32 = 10.0;
+const NEWS_ITEM_DIVIDER: f32 = 1.0;
+const NEWS_ITEM_TOP: f32 = 8.0;
+const NEWS_NAME_GAP: f32 = 2.0;
+const NEWS_ICON: f32 = 16.0;
+const NEWS_ICON_GAP: f32 = 8.0;
 const BORDER: f32 = 1.0;
 pub(crate) const CARD_INSET: f32 = 12.0 - BORDER;
 
@@ -76,6 +84,7 @@ pub struct HomePageView {
     new_focus: FocusHandle,
     width: Rc<Cell<f32>>,
     more_bounds: Rc<Cell<Bounds<Pixels>>>,
+    news_scroll: [ScrollHandle; 3],
     continue_card: Option<HomeContinue>,
     restore_always: bool,
     recent: RecentState,
@@ -200,6 +209,97 @@ fn flat_link(button: Button, cx: &App) -> gpui::Div {
     .child(button.flat())
 }
 
+fn wrapped_height(
+    text: String,
+    role: TypeRole,
+    width: f32,
+    ui_font: &UiFont,
+    window: &Window,
+) -> f32 {
+    let mut face = font(ui_font.family.clone());
+    face.weight = role.weight;
+    let run = TextRun {
+        len: text.len(),
+        font: face,
+        ..Default::default()
+    };
+    let line_height = ui_font.role_line_height(role);
+    window
+        .text_system()
+        .shape_text(
+            text.into(),
+            ui_font.role_size(role),
+            &[run],
+            Some(px(width)),
+            None,
+        )
+        .unwrap_or_default()
+        .iter()
+        .map(|line| f32::from(line.size(line_height).height))
+        .sum()
+}
+
+struct NarrowNews {
+    item_heights: Vec<f32>,
+    height_without_items: f32,
+}
+
+impl NarrowNews {
+    fn measure(items: Vec<WhatsNewItem>, card_width: f32, window: &Window, cx: &App) -> Self {
+        let ui_font = UiFont::current(cx);
+        let inset = 2.0 * (CARD_INSET + BORDER);
+        let text_width = (card_width - inset - NEWS_ICON - NEWS_ICON_GAP).max(1.0);
+        let heading = ThemeMetrics::CONTROL_HEIGHT.max(f32::from(ui_font.line_height));
+        let all_news =
+            ThemeMetrics::CONTROL_HEIGHT.max(f32::from(ui_font.role_line_height(TEXT)) + 6.0);
+        let item_heights = items
+            .into_iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let top = if index > 0 {
+                    NEWS_ITEM_DIVIDER + NEWS_ITEM_TOP
+                } else {
+                    0.0
+                };
+                top + wrapped_height(
+                    item.name,
+                    TypeRole::BODY_STRONG,
+                    text_width,
+                    &ui_font,
+                    window,
+                ) + NEWS_NAME_GAP
+                    + wrapped_height(item.text, TEXT, text_width, &ui_font, window)
+            })
+            .collect();
+        Self {
+            item_heights,
+            height_without_items: inset + heading + all_news + 2.0 * NEWS_ITEM_GAP,
+        }
+    }
+
+    fn row_height(&self) -> f32 {
+        let gaps = NEWS_ITEM_GAP * self.item_heights.len().saturating_sub(1) as f32;
+        (self.height_without_items + self.item_heights.iter().sum::<f32>() + gaps)
+            .min(NARROW_NEWS_HEIGHT)
+    }
+
+    fn fitting_items(&self) -> usize {
+        let room = self.row_height() - self.height_without_items + 0.5;
+        let mut used = -NEWS_ITEM_GAP;
+        self.item_heights
+            .iter()
+            .take_while(|height| {
+                used += NEWS_ITEM_GAP + **height;
+                used <= room
+            })
+            .count()
+    }
+}
+
+fn news_column(spacing: f32) -> gpui::Div {
+    div().flex().flex_col().gap(px(spacing))
+}
+
 impl HomePageView {
     /// Files on a drive that `is_remote_drive` knows never count as missing.
     pub fn new(
@@ -231,6 +331,7 @@ impl HomePageView {
             new_focus: cx.focus_handle().tab_stop(true),
             width: Rc::new(Cell::new(1280.0)),
             more_bounds: Rc::new(Cell::new(Bounds::default())),
+            news_scroll: Default::default(),
             continue_card: None,
             restore_always: false,
             recent: RecentState::new(window, cx),
@@ -550,21 +651,49 @@ impl HomePageView {
             )
     }
 
-    fn card(id: &'static str, name: String, spacing: f32, cx: &App) -> gpui::Stateful<gpui::Div> {
+    fn card(
+        id: &'static str,
+        name: String,
+        column: gpui::Div,
+        scroll: Option<&ScrollHandle>,
+        cx: &App,
+    ) -> gpui::Stateful<gpui::Div> {
         let roles = active_theme(cx).roles;
-        div()
+        let card = div()
             .id(id)
             .role(accesskit::Role::Group)
             .aria_label(name)
             .flex()
             .flex_col()
-            .gap(px(spacing))
+            .flex_1()
+            .min_w_0()
             .p(px(CARD_INSET))
             .overflow_hidden()
             .rounded(px(ThemeMetrics::POPUP_RADIUS))
             .bg(colour_to_rgba(roles.panel()))
             .border_1()
-            .border_color(colour_to_rgba(roles.line()))
+            .border_color(colour_to_rgba(roles.line()));
+        let Some(scroll) = scroll else {
+            return card.child(column);
+        };
+        card.relative()
+            .child(
+                div()
+                    .id((id, 0usize))
+                    .flex_auto()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(scroll)
+                    .child(column),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(CARD_INSET))
+                    .bottom(px(CARD_INSET))
+                    .end_for(direction(cx), px(0.0))
+                    .child(ScrollBar::vertical((id, 1usize), scroll).always_on()),
+            )
     }
 
     fn card_heading(
@@ -607,8 +736,8 @@ impl HomePageView {
 
     fn render_whats_new(
         &self,
-        narrow: bool,
         item_count: usize,
+        scroll: Option<&ScrollHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -616,7 +745,7 @@ impl HomePageView {
         let mut args = FluentArgs::new();
         args.set("arg1", self.version.clone());
         let heading = tr_with("home-new-in", &args, cx);
-        let picture = (!narrow).then(|| self.whats_new.picture()).flatten();
+        let picture = scroll.is_none().then(|| self.whats_new.picture()).flatten();
         let (caption, items) = {
             let i18n = cx.global::<I18nHandle>().0.read(cx);
             (
@@ -625,19 +754,18 @@ impl HomePageView {
             )
         };
         let credit = self.whats_new.credit().to_owned();
-        let mut card =
-            Self::card("home-whats-new", heading.clone(), 10.0, cx).child(self.card_heading(
-                "whats-new",
-                heading,
-                Some((
-                    "whats-new-close",
-                    tr("home-close-until-the-next-version", cx),
-                )),
-                window,
-                cx,
-            ));
+        let mut column = news_column(NEWS_ITEM_GAP).child(self.card_heading(
+            "whats-new",
+            heading.clone(),
+            Some((
+                "whats-new-close",
+                tr("home-close-until-the-next-version", cx),
+            )),
+            window,
+            cx,
+        ));
         if let Some(picture) = picture {
-            card = card.child(
+            column = column.child(
                 div()
                     .id("home-whats-new-picture")
                     .role(accesskit::Role::Image)
@@ -668,33 +796,39 @@ impl HomePageView {
             );
         }
         for (index, item) in items.into_iter().take(item_count).enumerate() {
-            card = card.child(
+            column = column.child(
                 div()
                     .flex()
                     .flex_row_for(direction(cx))
                     .flex_none()
-                    .gap(px(8.0))
+                    .gap(px(NEWS_ICON_GAP))
                     .w_full()
                     .when(index > 0, |d| {
                         d.border_t_1()
                             .border_color(colour_to_rgba(roles.line()))
-                            .pt(px(8.0))
+                            .pt(px(NEWS_ITEM_TOP))
                     })
-                    .child(div().flex_none().w(px(16.0)).pt(px(1.0)).children(icon(
-                        &item.icon,
-                        16.0,
-                        roles.accent(),
-                        roles.accent(),
-                        window,
-                        cx,
-                    )))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(NEWS_ICON))
+                            .pt(px(1.0))
+                            .children(icon(
+                                &item.icon,
+                                16.0,
+                                roles.accent(),
+                                roles.accent(),
+                                window,
+                                cx,
+                            )),
+                    )
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(2.0))
+                            .gap(px(NEWS_NAME_GAP))
                             .child(div().font_weight(FontWeight::SEMIBOLD).child(item.name))
                             .child(
                                 div()
@@ -707,10 +841,16 @@ impl HomePageView {
         }
         let all_news = Button::new("whats-new-all", tr("home-all-that-s-new", cx))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::AllNews)));
-        card.child(flat_link(all_news, cx).type_role(TEXT, cx))
+        let column = column.child(flat_link(all_news, cx).type_role(TEXT, cx));
+        Self::card("home-whats-new", heading, column, scroll, cx)
     }
 
-    fn render_plugins(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_plugins(
+        &self,
+        scroll: Option<&ScrollHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let roles = active_theme(cx).roles;
         let summary = &self.plugins;
         let checks_updates = setting("plugins.checkUpdates", cx) == SettingValue::Bool(true);
@@ -746,7 +886,7 @@ impl HomePageView {
         let mut updates_args = FluentArgs::new();
         updates_args.set("count", updates as i64);
         let updates_text = tr_with("home-updates", &updates_args, cx);
-        Self::card("home-plugins", tr("home-plugins", cx), 8.0, cx)
+        let column = news_column(8.0)
             .child(
                 div()
                     .flex()
@@ -816,12 +956,18 @@ impl HomePageView {
                         .flex_row_for(direction(cx))
                         .child(market.flat())
                 })
-            })
+            });
+        Self::card("home-plugins", tr("home-plugins", cx), column, scroll, cx)
     }
 
-    fn render_ai(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_ai(
+        &self,
+        scroll: Option<&ScrollHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let roles = active_theme(cx).roles;
-        Self::card("home-ai", tr("home-ai-is-off", cx), 8.0, cx)
+        let column = news_column(8.0)
             .child(self.card_heading(
                 "ai-assistant",
                 tr("home-ai-is-off", cx),
@@ -839,65 +985,82 @@ impl HomePageView {
                 Button::new("home-ai-turn-on", tr("home-turn-on", cx))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::TurnOnAi))),
                 cx,
-            ))
+            ));
+        Self::card("home-ai", tr("home-ai-is-off", cx), column, scroll, cx)
     }
 
     fn render_news(
         &self,
-        narrow: bool,
+        narrow_width: Option<f32>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let (whats_new, plugins, ai) = (
+            self.whats_new_shown(cx),
+            self.plugins_shown(),
+            Self::ai_card_shown(cx),
+        );
+        let count = [whats_new, plugins, ai]
+            .into_iter()
+            .filter(|shown| *shown)
+            .count();
+        if count == 0 {
+            return None;
+        }
+        let narrow_news = narrow_width.filter(|_| whats_new).map(|width| {
+            let card_width = (width - NEWS_GAP * (count - 1) as f32) / count as f32;
+            let items = self
+                .whats_new
+                .items(cx.global::<I18nHandle>().0.read(cx).runtime());
+            NarrowNews::measure(items, card_width, window, cx)
+        });
+        let [whats_new_scroll, plugins_scroll, ai_scroll] = self
+            .news_scroll
+            .each_ref()
+            .map(|scroll| narrow_width.map(|_| scroll));
         let mut cards: Vec<AnyElement> = Vec::new();
-        if self.whats_new_shown(cx) {
-            let count = if narrow {
-                1
-            } else if self.continue_card.is_some() {
-                2
-            } else {
-                self.whats_new.item_count()
+        if whats_new {
+            let items = match &narrow_news {
+                Some(news) => news.fitting_items(),
+                None if self.continue_card.is_some() => 2,
+                None => self.whats_new.item_count(),
             };
             cards.push(
-                self.render_whats_new(narrow, count, window, cx)
+                self.render_whats_new(items, whats_new_scroll, window, cx)
                     .into_any_element(),
             );
         }
-        if self.plugins_shown() {
-            cards.push(self.render_plugins(window, cx).into_any_element());
+        if plugins {
+            cards.push(
+                self.render_plugins(plugins_scroll, window, cx)
+                    .into_any_element(),
+            );
         }
-        if Self::ai_card_shown(cx) {
-            cards.push(self.render_ai(window, cx).into_any_element());
+        if ai {
+            cards.push(self.render_ai(ai_scroll, window, cx).into_any_element());
         }
-        if cards.is_empty() {
-            return None;
-        }
-        let grid = if narrow {
+        let grid = if narrow_width.is_some() {
             div()
                 .flex()
                 .flex_row_for(direction(cx))
                 .flex_none()
-                .gap(px(12.0))
+                .gap(px(NEWS_GAP))
                 .w_full()
-                .h(px(NARROW_NEWS_HEIGHT))
-                .children(cards.into_iter().map(|card| {
-                    div()
-                        .grid()
-                        .grid_cols(1)
-                        .grid_rows(1)
-                        .flex_1()
-                        .flex_basis(px(1.0))
-                        .min_w_0()
-                        .h_full()
-                        .child(card)
-                }))
+                .max_h(px(NARROW_NEWS_HEIGHT))
+                .when_some(narrow_news, |row, news| row.min_h(px(news.row_height())))
+                .children(cards)
         } else {
             div()
                 .flex()
                 .flex_col()
                 .flex_none()
-                .gap(px(12.0))
+                .gap(px(NEWS_GAP))
                 .w(px(NEWS_WIDTH))
-                .children(cards.into_iter().map(|card| div().flex_none().child(card)))
+                .children(
+                    cards
+                        .into_iter()
+                        .map(|card| div().flex().flex_none().child(card)),
+                )
         };
         Some(grid.into_any_element())
     }
@@ -909,7 +1072,7 @@ impl Render for HomePageView {
         let width = self.width.get();
         let narrow = width < NARROW_BELOW;
         let side = ((width - WIDE_PAGE) / 2.0).max(24.0);
-        let news = self.render_news(narrow, window, cx);
+        let news = self.render_news(narrow.then_some(width - 2.0 * side), window, cx);
         let width_slot = Rc::clone(&self.width);
         let entity = cx.entity().downgrade();
         let mut main = div()
@@ -992,5 +1155,25 @@ impl Render for HomePageView {
                     .child(main)
                     .children(wide_news),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_narrow_card_shows_only_items_that_leave_room_for_all_that_s_new() {
+        let news = |heights: &[f32]| {
+            let news = NarrowNews {
+                item_heights: heights.to_vec(),
+                height_without_items: 92.0,
+            };
+            (news.row_height(), news.fitting_items())
+        };
+        assert_eq!(news(&[126.0, 40.0]), (200.0, 0));
+        assert_eq!(news(&[92.0, 60.0]), (200.0, 1));
+        assert_eq!(news(&[49.0, 49.0, 49.0]), (200.0, 2));
+        assert_eq!(news(&[40.0]), (132.0, 1));
     }
 }
