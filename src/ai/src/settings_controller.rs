@@ -1019,13 +1019,21 @@ impl AiSettingsController {
     }
 
     pub fn sign_out_codex(&self) {
-        if let Some(sign_in) = self.features.sign_in() {
-            let _ = sign_in.sign_out_codex();
+        let Some(sign_in) = self.features.sign_in() else {
+            return;
+        };
+        let signed_out = sign_in.sign_out_codex();
+        {
+            let mut st = self.inner.lock().expect("settings ctrl");
+            if signed_out.is_err() {
+                st.codex.error = "keychain".to_owned();
+                return;
+            }
+            st.codex.signed_in = Some(false);
+            st.codex.email.clear();
+            st.codex.error.clear();
         }
-        let mut st = self.inner.lock().expect("settings ctrl");
-        st.codex.signed_in = Some(false);
-        st.codex.email.clear();
-        st.codex.error.clear();
+        self.features.end_agent("codex");
     }
 
     pub fn sign_in_open_router(&self) -> Result<String, SignInFailure> {

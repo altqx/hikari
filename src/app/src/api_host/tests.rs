@@ -19,7 +19,7 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
-use super::{AppApi, install_api_host, with_api_host};
+use super::{AppApi, holds_code_or_settings, install_api_host, with_api_host};
 
 const SAMPLE_ASS: &[u8] = concat!(
     "[Script Info]\n",
@@ -566,6 +566,14 @@ fn plugins_write_only_where_the_app_reads_no_settings_or_code(cx: &mut TestAppCo
         "linked.txt",
     ] {
         write_as(&plugin, path, cx).expect(path);
+    }
+    for (path, holds) in [
+        ("user/automation/new.lua", true),
+        ("episode/ep01.ass", false),
+    ] {
+        let asked = dir.join(path);
+        let answer = cx.update(|cx| holds_code_or_settings(&asked.to_string_lossy(), cx));
+        assert_eq!(answer, holds, "{path}");
     }
     assert_eq!(fs::read_to_string(&settings).unwrap(), "kept");
     let _ = fs::remove_dir_all(&dir);
