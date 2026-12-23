@@ -2,10 +2,13 @@
 
 mod frames;
 mod gradient;
+mod gradient_edit;
 mod graph;
 mod layers;
 mod motion;
+mod motion_edit;
 mod scratch;
+mod services;
 mod templates;
 
 use hikari_hss::{
@@ -13,13 +16,14 @@ use hikari_hss::{
     GeneratorProvider, GraphBlock, HssBlock, HssId, KaraokeBlock, MotionBlock, TemplateBlock,
 };
 use hikari_motion_data::FrameTimes;
-use hikari_seams::TextMeasurePort;
-use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub use gradient::{gradient_spec, settled_gradient, write_gradient};
-pub use scratch::{generated_line, source_document};
+pub use gradient::settled_gradient;
+pub use gradient_edit::{kept_gradients, set_gradient};
+pub use motion_edit::{MotionRefusal, SelectedMotion, remove_motion, selected_motion, set_motion};
+pub use scratch::{WholeFile, generated_line, source_document};
+pub use services::{AudioPeaks, Services};
 
 /// `None` when this version can't run the block at all.
 pub type Made = Result<Option<Vec<GeneratedAssLine>>, GeneratorFailure>;
@@ -36,6 +40,10 @@ impl Stop {
     pub fn is_stopped(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
+
+    pub(crate) fn flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.0)
+    }
 }
 
 /// Whether the Lua in this file, as it is now, may run.
@@ -46,23 +54,13 @@ pub enum LuaPermission {
     Denied,
 }
 
-/// Measures text in the user's fonts and the file's own. Without one, a tool that needs a size fails.
-#[derive(Clone, Default)]
-pub struct Measure(pub Option<Arc<dyn TextMeasurePort>>);
-
-impl fmt::Debug for Measure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("Measure").field(&self.0.is_some()).finish()
-    }
-}
-
 /// What the generators read besides the file.
 #[derive(Debug, Clone, Default)]
 pub struct Inputs {
     pub frame_times: Option<FrameTimes>,
     pub video_size: Option<(u32, u32)>,
-    pub measure: Measure,
     pub lua: LuaPermission,
+    pub services: Services,
     pub stop: Stop,
 }
 

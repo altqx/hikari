@@ -9,7 +9,7 @@ use std::collections::HashMap;
 pub enum HssEditError<E> {
     NotHss,
     ReadOnly,
-    /// The edit changed something other than chapters, editions and mux blocks.
+    /// The edit changed something other than chapters, editions, mux blocks and generators.
     OtherBlocks,
     Edit(E),
 }
@@ -22,6 +22,10 @@ fn is_editable(block: &HssBlock) -> bool {
             | HssBlock::Mux(_)
             | HssBlock::MuxTrack(_)
             | HssBlock::MuxAttachment(_)
+            | HssBlock::Template(_)
+            | HssBlock::Graph(_)
+            | HssBlock::Effect(_)
+            | HssBlock::Motion(_)
     )
 }
 
@@ -60,7 +64,7 @@ fn mark_changed(before: &HssDocument, after: &mut HssDocument) {
     }
 }
 
-/// Changes the chapters, editions and mux blocks of a `.hss` Document. Run it in a Command, so that undo brings them back.
+/// Changes the chapters, editions, mux blocks, templates, graphs, effects and motion of a `.hss` Document. Run it in a Command, so that undo brings them back.
 ///
 /// [`HssBinding::hss`] then gives the changed blocks. On an error the Document is unchanged.
 pub fn edit_hss<E>(

@@ -143,7 +143,7 @@ fn tag_stops(text: &str) -> Option<GradientTagStops> {
 }
 
 /// The gradient tool's settings in an `[effect]` block.
-pub fn gradient_spec(effect: &EffectBlock) -> Result<GradientSpec, GeneratorFailure> {
+pub(crate) fn gradient_spec(effect: &EffectBlock) -> Result<GradientSpec, GeneratorFailure> {
     read_items(&effect.items, effect.sources.len())
 }
 
@@ -275,7 +275,7 @@ fn fields(spec: &GradientSpec) -> Vec<(&'static str, Option<String>)> {
 }
 
 /// Gives the block these settings. Its comments stay on the settings they were written for.
-pub fn write_gradient(effect: &mut EffectBlock, spec: &GradientSpec) {
+pub(crate) fn write_gradient(effect: &mut EffectBlock, spec: &GradientSpec) {
     write_items(&mut effect.items, spec);
 }
 
@@ -303,7 +303,11 @@ fn write_items(items: &mut Vec<ExtraItem>, spec: &GradientSpec) {
 /// `spec` as the block or blocks of that many Lines hold it: only what its mode reads, numbers with
 /// three decimals, whole colour values.
 pub fn settled_gradient(spec: &GradientSpec, lines: usize) -> GradientSpec {
-    let sources = if gradient_shares_a_block(spec) { lines } else { 1 };
+    let sources = if gradient_shares_a_block(spec) {
+        lines
+    } else {
+        1
+    };
     let mut items = Vec::new();
     write_items(&mut items, spec);
     read_items(&items, sources).unwrap_or_else(|_| spec.clone())
@@ -327,14 +331,14 @@ pub(crate) fn lines(
         return Ok(Some(Vec::new()));
     }
     let blocks = if is_between {
-        let stop = |id| ctx.doc.blocks.iter().find(|block| block.id() == Some(id));
+        let stop = |id| ctx.blocks.iter().find(|block| block.id() == Some(id));
         let stops: Option<Vec<_>> = effect.sources.iter().map(|id| stop(id).cloned()).collect();
         stops.ok_or_else(|| bad("source"))?
     } else {
         vec![source.clone()]
     };
     let document = source_document(blocks, ctx).map_err(|_| bad("source"))?;
-    let measure = inputs.measure.0.as_deref();
+    let measure = inputs.services.text.as_deref();
     let sources: Vec<GradientSource> = document
         .lines()
         .map(|line| {
@@ -356,7 +360,7 @@ pub(crate) fn lines(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Generators, Measure};
+    use crate::Generators;
     use hikari_ass::load_ass;
     use hikari_document::{CommandRefusal, DocumentSession, SubtitleDocument};
     use hikari_hss::{
@@ -470,7 +474,7 @@ mod tests {
 
     fn generators() -> Generators {
         let mut generators = Generators::default();
-        generators.inputs.measure = Measure(Some(Arc::new(HalfEm)));
+        generators.inputs.services.text = Some(Arc::new(HalfEm));
         generators
     }
 

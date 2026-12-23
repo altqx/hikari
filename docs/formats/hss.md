@@ -433,7 +433,7 @@ A Line-making tool's settings and its source Line, generated at compile (Q899). 
 | `frames` | `animations:` (`keep` or `bake`) | One Line for each frame, in place of the source Line |
 
 - **A gradient's settings.** `tag:` is a tag's name and its first and last value, `tag: 1c &H000000FF &H00FF0000`: a colour as elsewhere in the file, an alpha as `&HFF`, any other tag a number. Points are `x y` in script pixels, and `mask:` is the mask's two or three points in a row. The tool writes at most three decimals and only what its mode uses. The two flags are on when they are there: `merge` joins equal strips, `measured` spaces characters by their width instead of their count. A value the tool wouldn't take is an error in the block.
-- **A gradient with more than one `source:`** blends from Line to Line in the strip modes, with no `tag:`: all its strips come at the last Line and the others give none. In `by-line` each Line gets one step of the `tag:` values. A Line that moves (`\move`) is measured where it starts.
+- **A gradient with more than one `source:`** blends from Line to Line in the strip modes, with no `tag:`: all its strips come at the last Line and the others give none. In `by-line` each Line gets one step of the `tag:` values. In the other modes each Line gets the whole gradient, and the tool writes one block for each Line. A Line that moves (`\move`) is measured where it starts.
 - **One generator for each Line** (Q918). A Line is the source of at most one effect or motion block. A second one is listed in Problems. To chain (motion over gradient strips, say), Bake the first.
 - Lua macros that add Lines, Gradient Factory among them, still make real Lines (Q892).
 
@@ -475,6 +475,8 @@ Motion data and its options, generated at compile (Q892, Q911):
 | `generator:` | The motion generator's version | — |
 | `track:` | One frame for each body line: x, y, scale x, scale y and rotation (Q885) | — |
 | `clip-track:` | The separate clip track, the same way | none |
+
+A source Line with a frame outside `frames:` can't follow the track: the block is listed in Problems and nothing is compiled. A comment Line stays as it is.
 
 ### `[edition id]`
 

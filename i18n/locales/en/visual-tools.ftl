@@ -894,7 +894,7 @@ visual-tools-strips-along-the-clip-need = Strips along the clip need a clip on t
 
 visual-tools-gradients-do-not-work-on = Gradients do not work on an inverse clip
 
-visual-tools-line-has-another-tools-lines = This line already has layers, frames or motion. Bake them before you add a gradient.
+visual-tools-line-has-another-tools-lines = A line already has layers, frames or motion. Bake or remove them first.
 
 visual-tools-line-cant-have-a-gradient = Karaoke lines and lines from an included file can’t have a gradient
 

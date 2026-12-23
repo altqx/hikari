@@ -13,7 +13,6 @@ mod fullscreen_typesetting;
 mod grid_lines;
 mod guide;
 mod host;
-mod hss_gradient;
 mod interpolate_window;
 mod line_box;
 mod motion_window;

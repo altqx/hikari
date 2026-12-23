@@ -431,6 +431,22 @@ impl HssBinding {
         }
     }
 
+    /// As [`hss_id`](Self::hss_id), giving a Line added since the file was opened the id its first save writes.
+    pub fn id_for(&self, line: LineId) -> Result<HssId, IdError> {
+        if let Some(id) = self.hss_id(line) {
+            return Ok(id);
+        }
+        let mut ids = self.new_ids();
+        let id = unused_id(&mut self.ids_in_use(&ids))?;
+        ids.lines.insert(line, id.clone());
+        Ok(id)
+    }
+
+    /// An id for a new block, which nothing in the file has.
+    pub fn id_for_block(&self) -> Result<HssId, IdError> {
+        unused_id(&mut self.ids_in_use(&self.new_ids()))
+    }
+
     fn new_ids(&self) -> MutexGuard<'_, NewIds> {
         self.new_ids.lock().unwrap_or_else(PoisonError::into_inner)
     }

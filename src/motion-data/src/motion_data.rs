@@ -16,6 +16,7 @@ use crate::motion_tags::{
 
 const TIMECODES_DENOMINATOR: i64 = 1_000_000;
 const AMO_KEY: &[u8] = b"a-mo";
+const MAX_FPS: f64 = 1000.0;
 const MAX_FRAME_OUTPUTS: i64 = 100_000;
 
 /// Frame-to-millisecond timing table matching Aegisub's VFR/CFR frame-time arithmetic.
@@ -51,6 +52,16 @@ impl FrameTimes {
             starts: starts_ms,
             numerator,
             last,
+        })
+    }
+
+    /// A constant rate from time 0.
+    pub fn from_fps(fps: f64) -> Option<Self> {
+        let numerator = (fps * TIMECODES_DENOMINATOR as f64).round();
+        (numerator >= 1.0 && fps <= MAX_FPS).then(|| Self {
+            starts: vec![0],
+            numerator: numerator as i64,
+            last: 0,
         })
     }
 
@@ -464,6 +475,7 @@ fn tracked_outputs(
     times: &FrameTimes,
     track: &MotionTrack,
     options: &MotionOptions,
+    new_set: &dyn Fn() -> String,
 ) -> Vec<Line> {
     let res = script_resolution(doc);
     let res_x = f64::from(res.width);
@@ -525,7 +537,7 @@ fn tracked_outputs(
         if signature_of(line).is_none() {
             let payload = serde_json::json!({
                 "originalText": text,
-                "uuid": new_uuid(),
+                "uuid": new_set(),
             })
             .to_string();
             base.extra = with_extradata(&base.extra, AMO_KEY, payload.as_bytes());
@@ -628,6 +640,57 @@ fn replace_lines(
     Ok(())
 }
 
+/// The Lines [`apply_motion`] puts in the place of `line`, one of the Lines of `doc` that `track` was made for.
+///
+/// `track` starts at the video's frame `first_frame`. `set` names the outputs as Aegisub-Motion's uuid does. `None` when
+/// `track` doesn't cover the Line's frames.
+pub fn follow_track(
+    doc: &SubtitleDocument,
+    line: &Line,
+    first_frame: i64,
+    times: &FrameTimes,
+    track: &MotionTrack,
+    options: &MotionOptions,
+    set: &str,
+) -> Option<Vec<Line>> {
+    let start = times.frame_from_ms(ms_of(line.start.value));
+    let end = times.frame_from_ms(ms_of(line.end.value));
+    let covered = start >= first_frame && end <= first_frame + i64::from(track.frames());
+    let set = || set.to_owned();
+    covered.then(|| tracked_outputs(doc, &[line], first_frame, times, track, options, &set))
+}
+
+/// What [`apply_motion`] works on: the selected shown dialogue Lines, whose first frame the track starts at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MotionTarget {
+    pub lines: Vec<LineId>,
+    pub first_frame: i64,
+    /// The script resolution the outputs are laid out for.
+    pub play_res: (i32, i32),
+}
+
+/// `None` when [`apply_motion`] would refuse `track` and `options`.
+pub fn motion_target(
+    session: &DocumentSession,
+    times: &FrameTimes,
+    track: &MotionTrack,
+    options: &MotionOptions,
+    visible: LineVisible<'_>,
+) -> Option<MotionTarget> {
+    let check = check_motion(session, times, track.frames(), visible);
+    let clip = options.clip_track.as_ref();
+    if check.problem.is_some() || clip.is_some_and(|clip| clip.frames() != track.frames()) {
+        return None;
+    }
+    let resolution = script_resolution(session.document());
+    let lines = tracked_lines(session, visible).into_iter();
+    Some(MotionTarget {
+        lines: lines.map(|line| line.id).collect(),
+        first_frame: check.first_frame,
+        play_res: (resolution.width, resolution.height),
+    })
+}
+
 /// Applies `track` to the selected shown dialogue lines in one undo step (`"Apply motion data"`).
 pub fn apply_motion(
     session: &mut DocumentSession,
@@ -636,30 +699,22 @@ pub fn apply_motion(
     options: &MotionOptions,
     visible: LineVisible<'_>,
 ) -> Result<(), CommandRefusal> {
-    let check = check_motion(session, times, track.frames(), visible);
-    if check.problem.is_some()
-        || options
-            .clip_track
-            .as_ref()
-            .is_some_and(|ct| ct.frames() != track.frames())
-    {
-        return Err(CommandRefusal::Invalid);
-    }
-    let lines: Vec<Line> = tracked_lines(session, visible)
+    let target =
+        motion_target(session, times, track, options, visible).ok_or(CommandRefusal::Invalid)?;
+    let lines: Vec<&Line> = tracked_lines(session, visible)
         .into_iter()
-        .map(|l| (**l).clone())
+        .map(|line| &**line)
         .collect();
-    let line_refs: Vec<&Line> = lines.iter().collect();
-    let line_ids: Vec<LineId> = lines.iter().map(|l| l.id).collect();
     let merged = tracked_outputs(
         session.document(),
-        &line_refs,
-        check.first_frame,
+        &lines,
+        target.first_frame,
         times,
         track,
         options,
+        &new_uuid,
     );
-    replace_lines(session, "Apply motion data", &line_ids, &merged)
+    replace_lines(session, "Apply motion data", &target.lines, &merged)
 }
 
 /// Reverts every line sharing an `"a-mo"` UUID with a selected line back to its original line in
@@ -1165,6 +1220,7 @@ pub fn extend_tracked_lines(
         times,
         &plan.track,
         &options,
+        &new_uuid,
     );
     if replace_lines(session, "Extend tracked lines", &[plan.target_id], &outputs).is_err() {
         return Err(ExtendFailure {
