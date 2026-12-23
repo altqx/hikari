@@ -78,7 +78,6 @@ fn saved_as(document: &SubtitleDocument, file: &Path) -> Result<HssSave, Compile
 }
 
 /// What an export of an open `.hss` starts from.
-#[derive(Debug, Clone)]
 pub struct ExportSource {
     /// The compiled ASS. A Line that comes from a Line of the `.hss` has that Line's id.
     pub document: SubtitleDocument,
