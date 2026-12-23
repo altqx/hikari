@@ -9,6 +9,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+const LONGEST_CLIP_MS: i64 = 30 * 60 * 1000;
 const MAX_MESSAGE_CHARS: usize = 2000;
 const MAX_CAPTURED_OUTPUT_BYTES: usize = 256 * 1024;
 const MAX_JSON_OUTPUT_BYTES: u64 = 32 * 1024 * 1024;
@@ -76,6 +77,7 @@ pub struct AlignOutcome {
 /// Mono 16-bit PCM audio source read by [`run_aligner`].
 pub trait AudioSource: Send + Sync {
     fn sample_rate(&self) -> u32;
+    fn sample_count(&self) -> usize;
     fn is_finished(&self) -> bool;
     fn read_pcm_i16(&self, start_sample: usize, out: &mut [i16]);
 }
@@ -277,6 +279,23 @@ pub fn run_aligner(
             "No audio is open, or it is still loading.",
         );
     };
+    let rate = audio.sample_rate();
+    let audio_ms = audio.sample_count() as u128 * 1000 / u128::from(rate);
+    let audio_ms = i64::try_from(audio_ms).unwrap_or(i64::MAX);
+    let start_ms = job.start_ms.clamp(0, audio_ms);
+    let clip_ms = job.end_ms.clamp(start_ms, audio_ms) - start_ms;
+    if clip_ms == 0 {
+        return ended(
+            AlignOutcomeKind::Failed,
+            "The audio has nothing at the Lines' times.",
+        );
+    }
+    if clip_ms > LONGEST_CLIP_MS {
+        return ended(
+            AlignOutcomeKind::Failed,
+            "The Lines cover more than 30 minutes of the audio. Check their times, or ask for fewer Lines.",
+        );
+    }
 
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -291,13 +310,9 @@ pub fn run_aligner(
     }
     let _guard = DirGuard(work_dir.clone());
 
-    let rate = audio.sample_rate();
-    let first = (job.start_ms.max(0) as u128 * rate as u128 / 1000) as usize;
-    let count = ((job.end_ms - job.start_ms).max(0) as u128 * rate as u128 / 1000) as usize;
-    let mut samples = vec![0i16; count];
-    if count > 0 {
-        audio.read_pcm_i16(first, &mut samples);
-    }
+    let samples_in = |ms: i64| (ms as u128 * u128::from(rate) / 1000) as usize;
+    let mut samples = vec![0i16; samples_in(clip_ms)];
+    audio.read_pcm_i16(samples_in(start_ms), &mut samples);
     if std::fs::write(work_dir.join("clip.wav"), wav_bytes(&samples, rate)).is_err()
         || std::fs::write(work_dir.join("clip.txt"), job.text.as_bytes()).is_err()
     {
@@ -350,8 +365,8 @@ pub fn run_aligner(
         );
     };
     let words = match job.program {
-        AlignProgram::WhisperX => whisperx_words(&json, job.start_ms),
-        AlignProgram::Mfa => mfa_words(&json, job.start_ms),
+        AlignProgram::WhisperX => whisperx_words(&json, start_ms),
+        AlignProgram::Mfa => mfa_words(&json, start_ms),
     };
     if words.is_empty() {
         return ended(AlignOutcomeKind::Failed, format!("{name} found no words."));
@@ -368,11 +383,16 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    struct Silence;
+    /// Seconds of silence.
+    struct Silence(usize);
 
     impl AudioSource for Silence {
         fn sample_rate(&self) -> u32 {
             16_000
+        }
+
+        fn sample_count(&self) -> usize {
+            self.0 * 16_000
         }
 
         fn is_finished(&self) -> bool {
@@ -405,21 +425,29 @@ esac
         std::fs::write(&program, FAKE_ALIGNER).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        let run = |kind, language: &str, cancelled| {
+        let run_at = |(start_ms, end_ms), seconds, kind, language: &str, cancelled| {
             let job = AlignJob {
                 program: kind,
-                start_ms: 1000,
-                end_ms: 3000,
+                start_ms,
+                end_ms,
                 text: "twinkle star".to_owned(),
                 language: language.to_owned(),
                 dictionary: "words".to_owned(),
                 acoustic_model: "model".to_owned(),
             };
             let cancel = AtomicBool::new(cancelled);
-            let outcome = run_aligner(&work, Some(&program), &job, Some(&Silence), &cancel);
+            let outcome = run_aligner(
+                &work,
+                Some(&program),
+                &job,
+                Some(&Silence(seconds)),
+                &cancel,
+            );
             assert_eq!(std::fs::read_dir(&work).unwrap().count(), 0);
             outcome
         };
+        let run =
+            |kind, language: &str, cancelled| run_at((1000, 3000), 10, kind, language, cancelled);
         let word = |text: &str, start_ms, end_ms| {
             vec![AlignedSpan {
                 text: text.to_owned(),
@@ -439,6 +467,17 @@ esac
         );
         let stopped = run(AlignProgram::WhisperX, "sleepy", true);
         assert_eq!(stopped.message, "whisperx was stopped.");
+
+        let hour = 3_600_000;
+        let whisperx = |times, seconds| run_at(times, seconds, AlignProgram::WhisperX, "en", false);
+        let mistyped_end = whisperx((8000, 100 * hour), 10);
+        assert_eq!(mistyped_end.words, word("twinkle", 8100, 8600));
+        assert_eq!(
+            whisperx((11_000, 100 * hour), 10).kind,
+            AlignOutcomeKind::Failed
+        );
+        let too_long = whisperx((0, 100 * hour), 100 * 3600);
+        assert!(too_long.message.contains("30 minutes"), "{too_long:?}");
 
         std::fs::remove_dir_all(&root).unwrap();
     }

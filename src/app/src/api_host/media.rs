@@ -140,11 +140,13 @@ impl MediaHost for MediaPort<'_> {
     }
 
     fn frame_shown(&self) -> u64 {
-        self.video
-            .as_ref()
-            .and_then(|video| video.live.presented_frame())
-            .and_then(|frame| u64::try_from(frame).ok())
-            .unwrap_or_default()
+        self.slow.borrow_mut().frame_shown(|| {
+            self.video
+                .as_ref()
+                .and_then(|video| video.live.presented_frame())
+                .and_then(|frame| u64::try_from(frame).ok())
+                .unwrap_or_default()
+        })
     }
 
     fn frame_from_ms(&self, ms: i64) -> Option<u64> {
