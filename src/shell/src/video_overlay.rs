@@ -587,6 +587,15 @@ impl VideoOverlayRegistry {
         window: &mut Window,
         cx: &mut App,
     ) -> VideoOverlayOutcome {
+        if let Some(active_id) = self.active_tool.as_deref()
+            && let Some(tool) = self.tools.iter_mut().find(|t| t.tool_id() == active_id)
+            && tool.is_enabled()
+        {
+            let outcome = tool.handle_wheel(event, viewport, window, cx);
+            if outcome.is_consumed() {
+                return outcome;
+            }
+        }
         for slot in self.overlays.iter_mut().rev() {
             if slot.overlay.is_enabled() {
                 let outcome = slot.overlay.handle_wheel(event, viewport, window, cx);
