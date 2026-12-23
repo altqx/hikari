@@ -13,7 +13,7 @@ use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 use crate::service::{FontAttachment, NameMatch, SystemFace};
 
-const MAX_FACES: u32 = 256;
+pub(crate) const MAX_FACES: u32 = 256;
 const MAX_NAMES: usize = 4096;
 const MAX_RECORDS: usize = 16384;
 const MAX_NAME_BYTES: usize = 1 << 20;
@@ -56,6 +56,22 @@ fn take_budget(bytes_left: &mut usize, len: usize) -> bool {
     }
     *bytes_left -= len;
     true
+}
+
+/// The names of a face by their ids, in the table's order.
+pub(crate) fn raw_names(bytes: &[u8], index: u32) -> Vec<(u16, String)> {
+    let Ok(face) = FontRef::from_index(bytes, index) else {
+        return Vec::new();
+    };
+    let Ok(table) = face.name() else {
+        return Vec::new();
+    };
+    let named = table.name_record().iter().take(MAX_RECORDS);
+    let named = named.filter_map(|record| {
+        let text = decode_sfnt_name(record.platform_id(), raw_name_bytes(&table, record)?);
+        (!text.is_empty()).then(|| (record.name_id().to_u16(), text))
+    });
+    named.collect()
 }
 
 /// Extracts bounded unique family, typographic family, full, and PostScript names from an SFNT/TTC binary.

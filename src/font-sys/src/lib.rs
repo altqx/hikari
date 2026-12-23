@@ -6,6 +6,8 @@ mod dwrite;
 mod engine;
 #[cfg(all(feature = "vcpkg", not(windows)))]
 mod fontconfig;
+#[cfg(feature = "vcpkg")]
+mod subset;
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -13,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, LazyLock, Mutex};
 
+use hikari_fonts::subset::SubsetNames;
 use hikari_fonts::{
     CachedTextMeasurePort, FaceListProgress, FontCollection, FontError, FontReport, FontRequest,
     FontServiceEnvironment, FontServicePort, ReimportCheck, SfntGlyphOutlinePort, SystemFace,
@@ -269,6 +272,24 @@ impl FontServicePort for LibassFontService {
         {
             let _ = (script, collection, default_family);
             Err(FontError::RendererUnavailable)
+        }
+    }
+
+    fn subset_face(
+        &self,
+        font: &[u8],
+        index: u32,
+        text: &str,
+        names: &SubsetNames,
+    ) -> Option<Vec<u8>> {
+        #[cfg(feature = "vcpkg")]
+        {
+            subset::subset_face(font, index, text, names)
+        }
+        #[cfg(not(feature = "vcpkg"))]
+        {
+            let _ = (font, index, text, names);
+            None
         }
     }
 
