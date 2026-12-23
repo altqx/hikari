@@ -1,6 +1,7 @@
 use gpui::{App, Entity, Window};
 use hikari_dock::DockWorkspace;
-use hikari_shell::follows_pointer;
+use hikari_settings::WindowId;
+use hikari_shell::{WorkspaceHandle, follows_pointer};
 use hikari_spelling_ui::{CheckPanelMode, SpellCheckerPanel};
 
 use super::saved::qt_panel_name;
@@ -9,16 +10,26 @@ use super::{dock, ids, shell_of};
 const GRAMMAR_PAGE: &str = "Spellchecker.grammar";
 
 pub(crate) fn focused_guide_page(window: &Window, cx: &App) -> Option<String> {
-    let dock = dock(shell_of(window, cx)?, cx)?;
+    let shell = shell_of(window, cx)?;
+    let dock = dock(shell, cx)?;
     let dock = dock.read(cx);
     let hovered = follows_pointer(cx)
         .then(|| dock.hovered_panel(cx))
         .flatten();
     let panel = match hovered {
         Some(panel) => panel.to_owned(),
-        None => dock.focused_panel_or_header(window, cx)?,
+        None => match dock.focused_panel_or_header(window, cx) {
+            Some(panel) => panel,
+            None => view_tab_panel(shell, cx)?.to_owned(),
+        },
     };
     Some(guide_page_id(&panel, checks_grammar(dock, cx)).to_owned())
+}
+
+fn view_tab_panel(shell: WindowId, cx: &App) -> Option<&'static str> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let tab = workspace.current_tab(shell)?.view()?;
+    workspace.view_state(tab)?.guide_panel
 }
 
 fn guide_page_id(panel: &str, checks_grammar: bool) -> &str {
