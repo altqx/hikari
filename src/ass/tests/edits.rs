@@ -3,8 +3,8 @@ mod common;
 use common::{Golden, dump, inputs, repository_root};
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_subtitle::{
-    Arranged, AttachmentKind, Document, DocumentTime, Line, LineId, PropertySlot, Record,
-    SharedLine, StyleSlot,
+    Arranged, AttachedFontSections, AttachmentKind, Document, DocumentTime, Line, LineId,
+    PropertySlot, Record, SharedLine, StyleSlot,
 };
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -664,4 +664,31 @@ fn only_line_reflects_header_style_attachment_and_line_mutations() {
 
     assert!(doc.add_attachment(AttachmentKind::Font, b"extra.ttf", b"ABC"));
     assert_only_line_matches_remove(&doc, inserted);
+}
+
+#[test]
+fn only_a_change_to_the_attached_fonts_changes_their_sections() {
+    let mut versions = Versions(0);
+    let script = b"[Script Info]\nScriptType: v4.00+\n\n[Events]\n\
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+        Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,First\n";
+    let mut doc: SharedDocument = Document::new(load_ass(script).document);
+    assert!(AttachedFontSections::of(doc.parts()).is_none());
+
+    assert!(doc.add_attachment(AttachmentKind::Font, b"a.ttf", b"ABC"));
+    let attached = AttachedFontSections::of(doc.parts());
+    assert!(attached.is_some());
+
+    let first = doc.lines().next().expect("line").id;
+    assert!(edit(&mut doc, first, None, |line| line.text = b"Typed".to_vec()));
+    assert!(
+        doc.insert_line_after(first, &new_line("Next", 3_000, &mut versions))
+            .is_some()
+    );
+    assert!(doc.set_script_info(b"Title", b"New".to_vec()));
+    assert!(AttachedFontSections::of(doc.parts()) == attached);
+
+    assert!(doc.remove_attachment(0));
+    assert!(doc.add_attachment(AttachmentKind::Font, b"a.ttf", b"XYZ"));
+    assert!(AttachedFontSections::of(doc.parts()) != attached);
 }
