@@ -50,7 +50,7 @@ pub(crate) fn follow(before: &SubtitleDocument, after: &mut SubtitleDocument) ->
 }
 
 fn follow_effects(before: &SubtitleDocument, after: &mut SubtitleDocument) -> bool {
-    let Some(binding) = HssBinding::of(after) else {
+    let (Some(was), Some(binding)) = (HssBinding::of(before), HssBinding::of(after)) else {
         return true;
     };
     let sources = effect_sources(&binding.hss);
@@ -59,7 +59,7 @@ fn follow_effects(before: &SubtitleDocument, after: &mut SubtitleDocument) -> bo
     }
 
     let is_part = |line: &LineId| {
-        let origin = binding.origin(*line);
+        let origin = was.origin(*line);
         origin.is_some_and(|origin| matches!(origin.kind, OriginKind::KaraokePart(_)))
     };
     let removed: Vec<HssId> = after
@@ -67,7 +67,7 @@ fn follow_effects(before: &SubtitleDocument, after: &mut SubtitleDocument) -> bo
         .iter()
         .filter(|&&line| after.line(line).is_none() && before.line(line).is_some())
         .filter(|line| !is_part(line))
-        .filter_map(|&line| binding.hss_id(line))
+        .filter_map(|&line| was.hss_id(line))
         .filter(|id| sources.contains(id))
         .collect();
     let copied: Vec<(LineId, HssId)> = after

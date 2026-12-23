@@ -1,5 +1,5 @@
 use crate::{MemoryIncludes, encode, line_of, open};
-use hikari_document::{Command, DocumentSession, SubtitleDocument};
+use hikari_document::{Command, DocumentSession, DraftChange, SubtitleDocument};
 use hikari_grid_core::{
     JoinKind, LegacyTimebase, SplitTimes, delete_lines, duplicate_lines, join_lines,
     split_at_cursor,
@@ -12,7 +12,7 @@ use hikari_hss_session::{
     BlockLines, GeneratedView, HssBinding, MadeLines, SourceState, bake, change_generated_line,
     edit_karaoke, editable_line, remove_changes, remove_effects, remove_generated_line,
 };
-use hikari_subtitle::LineId;
+use hikari_subtitle::{DocumentTime, LineId};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -376,7 +376,13 @@ fn changes_go_with_the_part_of_the_line_they_are_for() {
     let mut twice = [all, ["1 second char 7", "2 second time 3", "3 second"]].concat();
     twice.sort_unstable();
     assert_eq!(places(session.document()), twice);
-    assert!(session.undo());
+    let rows: Vec<LineId> = session.document().lines().map(|line| line.id).collect();
+    select(&mut session, &rows[..2]);
+    join_lines(&mut session, JoinKind::Join, None).unwrap();
+    let with_the_same_times = [&["1 first char 17"], &all[..]].concat();
+    assert_eq!(places(session.document()), with_the_same_times);
+    assert_eq!(left_out(&session), Some(2));
+    assert!(session.undo() && session.undo());
     assert_eq!(saved(&session), SPLIT_FILE);
 
     let timebase = LegacyTimebase::default();
@@ -408,6 +414,94 @@ fn changes_go_with_the_part_of_the_line_they_are_for() {
     });
     assert_eq!(places(session.document()), ["1 first char 7", "3 first"]);
     assert_eq!(left_out(&session), Some(1));
+}
+
+#[test]
+fn changes_stay_on_their_lines_through_the_line_editor() {
+    let document = open(SPLIT_FILE, &MemoryIncludes(HashMap::new()));
+    let mut session = DocumentSession::new(document, false);
+    let rows: Vec<LineId> = session.document().lines().map(|line| line.id).collect();
+    let line = rows[0];
+    session.edit_draft_text(line, b"wow {\\b1}Hello wo".to_vec());
+    assert!(session.commit_draft());
+    let typed_before = ["1 first char 11", "2 first time 3", "3 first"];
+    assert_eq!(places(session.document()), typed_before);
+
+    let at = |seconds: i64| DocumentTime::from_microseconds(seconds * 1_000_000);
+    let start = DraftChange {
+        start: Some(at(2)),
+        ..DraftChange::default()
+    };
+    session.edit_draft(line, &start);
+    assert!(session.commit_draft());
+    select(&mut session, &rows);
+    let end = DraftChange {
+        end: Some(at(9)),
+        ..DraftChange::default()
+    };
+    session.edit_draft(line, &end);
+    assert!(session.commit_draft_to_selected("End", true, None, None));
+    let same_moment = ["1 first char 11", "2 first time 2", "3 first"];
+    assert_eq!(places(session.document()), same_moment);
+    assert!(saved(&session).contains("source-times: 2 9\n"));
+    assert!(session.undo() && session.undo());
+    assert_eq!(places(session.document()), typed_before);
+}
+
+const TWO_KARAOKE: &str = "
+[karaoke r6m2q4zb] 7 9
+style: Hebrew
+~ 0 mo
+~ 50 no
+
+[change c2aaaaaa]
+source: r6m2q4za
+by: t4m7k2qa
+at: syl 2
+unit: ra
+was-layer: 0
+layer: 1
+
+[change c2bbbbbb]
+source: r6m2q4zb
+by: t4m7k2qa
+at: syl 2
+unit: no
+was-layer: 0
+layer: 2
+
+[effect e2b3c4d5] frames
+source: r6m2q4za
+source: r6m2q4zb
+";
+
+#[test]
+fn changes_go_with_the_karaoke_line_that_is_deleted_or_joined() {
+    let start = || {
+        let file = format!("{FILE}{TWO_KARAOKE}");
+        let document = open(&file, &MemoryIncludes(HashMap::new()));
+        let session = DocumentSession::new(document, false);
+        let rows: Vec<LineId> = session.document().lines().map(|line| line.id).collect();
+        assert_eq!(
+            places(session.document()),
+            ["1 first syl 2", "2 second syl 2"]
+        );
+        (session, rows)
+    };
+    let (mut session, rows) = start();
+    select(&mut session, &rows[1..]);
+    delete_lines(&mut session).unwrap();
+    assert_eq!(places(session.document()), ["1 first syl 2"]);
+    assert!(!saved(&session).contains("r6m2q4zb"));
+
+    let (mut session, rows) = start();
+    select(&mut session, &rows);
+    join_lines(&mut session, JoinKind::Join, None).unwrap();
+    assert_eq!(
+        places(session.document()),
+        ["1 first syl 2", "2 first syl 5"]
+    );
+    assert_eq!(left_out(&session), None);
 }
 
 #[test]
