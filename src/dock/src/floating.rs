@@ -2,14 +2,15 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Decorations, DisplayId, Edges,
     ElementId, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
     MouseButton, ParentElement as _, Pixels, PlatformDisplay, Point, Render, SharedString, Size,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, Window,
-    WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, accesskit, div, point,
-    prelude::FluentBuilder as _, px, size,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, WeakEntity,
+    Window, WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, accesskit, div,
+    point, prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::dock::{DockEvent, DockLayout, InsertTarget, PaneNode, PaneRef, PanelId};
 use gpui_component::{Root, v_flex, window_paddings};
@@ -118,6 +119,46 @@ fn make_room_for_shadow(
     let least = with_shadow(Bounds::new(frame.origin, min_frame), window);
     window.set_min_size(Some(least.size));
     window.set_position(outer.origin);
+}
+
+fn frame_reached(window: AnyWindowHandle, wanted: WindowBounds, cx: &mut App) -> bool {
+    let WindowBounds::Windowed(wanted) = wanted else {
+        return true;
+    };
+    window
+        .update(cx, |_, window, _| {
+            let shown = frame_size(window);
+            (shown.width - wanted.size.width).abs() < px(1.0)
+                && (shown.height - wanted.size.height).abs() < px(1.0)
+        })
+        .unwrap_or(true)
+}
+
+fn wait_for_frame(
+    host: WeakEntity<FloatingHost>,
+    window: AnyWindowHandle,
+    wanted: WindowBounds,
+    cx: &mut App,
+) {
+    const STEP: Duration = Duration::from_millis(50);
+    const MOST_STEPS: usize = 20;
+    cx.spawn(async move |cx| {
+        for _ in 0..MOST_STEPS {
+            cx.background_executor().timer(STEP).await;
+            if cx.update(|cx| frame_reached(window, wanted, cx)) {
+                break;
+            }
+        }
+        cx.update(|cx| {
+            let _ = host.update(cx, |host, _| {
+                if let Some(record) = host.windows.get_mut(&window.window_id()) {
+                    record.growing = false;
+                }
+            });
+            let _ = window.update(cx, |_, window, _| window.refresh());
+        });
+    })
+    .detach();
 }
 
 /// The sides without a line of the kit's own, which it draws where it draws a shadow.
@@ -256,6 +297,7 @@ pub struct FloatingWindowRecord {
     panels: Vec<String>,
     group_count: usize,
     header: Rc<HeaderState>,
+    growing: bool,
 }
 
 enum FloatingAreaInit {
@@ -811,6 +853,13 @@ impl FloatingHost {
         self.floating_group_panels(panel_name).len() == 1
     }
 
+    /// Whether the window `panel_name` floats in still grows to make room for its shadow.
+    pub fn is_growing(&self, panel_name: &str) -> bool {
+        self.floating_window(panel_name)
+            .and_then(|window| self.windows.get(&window.window_id()))
+            .is_some_and(|record| record.growing)
+    }
+
     pub fn floating_count(&self) -> usize {
         self.entries.len()
     }
@@ -1229,6 +1278,7 @@ impl FloatingHost {
                         area_tab_group_count(area_ref),
                     )
                 };
+                let growing = !frame_reached(any_handle, bounds.to_gpui(), cx);
                 host.update(cx, |host, cx| {
                     host.windows.insert(
                         win_id,
@@ -1239,6 +1289,7 @@ impl FloatingHost {
                             panels: layout_panels,
                             group_count,
                             header,
+                            growing,
                         },
                     );
                     for (entry, last_placement) in panels {
@@ -1258,6 +1309,11 @@ impl FloatingHost {
                     }
                     cx.notify();
                 });
+                if growing {
+                    wait_for_frame(host.downgrade(), any_handle, bounds.to_gpui(), cx);
+                } else {
+                    let _ = any_handle.update(cx, |_, window, _| window.refresh());
+                }
             });
             Ok(any_handle)
         })
