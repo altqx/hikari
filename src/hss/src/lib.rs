@@ -3,6 +3,7 @@
 mod compile;
 mod diagnostics;
 mod fields;
+mod graph_scope;
 mod id;
 mod import;
 mod includes;
@@ -22,6 +23,7 @@ pub use compile::{
 };
 pub use diagnostics::{HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity, ReadOnlyReason};
 pub use fields::BlockField;
+pub use graph_scope::GraphScope;
 pub use hikari_subtitle::AttachmentKind;
 pub use id::{HssId, IdError, derive_line_seed, is_base32_char, lua_seed_53};
 pub use import::{

@@ -189,6 +189,7 @@ fn line_references_round_trip_and_find_their_lines_by_times_style_and_text() {
     graph.sources = vec![
         sign_ref.clone(),
         GraphLineRef {
+            id: None,
             start: Some("0:00:01.00".to_owned()),
             end: None,
             style: Some("Sign".to_owned()),
@@ -196,6 +197,7 @@ fn line_references_round_trip_and_find_their_lines_by_times_style_and_text() {
         },
     ];
     graph.skip = vec![GraphLineRef {
+        id: None,
         start: Some("0:00:05.00".to_owned()),
         end: Some("0:00:07.00".to_owned()),
         style: Some("Romaji".to_owned()),
@@ -225,6 +227,7 @@ fn line_references_round_trip_and_find_their_lines_by_times_style_and_text() {
     let mut was_edited = line_ref(&edited);
     was_edited.text = line_ref(&line_at(2, 1000, "Sign", "Before the edit")).text;
     let gone = GraphLineRef {
+        id: None,
         start: Some("0:09:00.00".to_owned()),
         end: Some("0:09:02.00".to_owned()),
         style: Some("Sign".to_owned()),

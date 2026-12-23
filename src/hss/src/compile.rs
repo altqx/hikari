@@ -1,6 +1,7 @@
 use crate::diagnostics::{
     HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity, ReadOnlyReason,
 };
+use crate::graph_scope::GraphScope;
 use crate::id::{HssId, derive_line_seed, lua_seed_53};
 use crate::includes::{IncludeError, IncludeLimits, IncludeResolver, path_from, resolve_includes};
 use crate::model::{
@@ -341,10 +342,10 @@ pub fn compile_to_ass(
             _ => None,
         })
         .collect();
-    let graphs: Vec<PlacedGraph<'_>> = blocks
+    let graphs: Vec<(&GraphBlock, GraphScope)> = blocks
         .iter()
         .filter_map(|b| match b {
-            HssBlock::Graph(g) => Some(PlacedGraph::new(g)),
+            HssBlock::Graph(g) => Some((g, g.scope())),
             _ => None,
         })
         .collect();
@@ -424,7 +425,7 @@ pub fn compile_to_ass(
                 is_for_aegisub: true,
             });
         }
-        for PlacedGraph { graph, .. } in &graphs {
+        for (graph, _) in &graphs {
             events.push(PlannedEvent {
                 line: graph_as_comment_line(graph),
                 source: graph.id.clone(),
@@ -1186,47 +1187,12 @@ fn map_generated_lines(
         .collect()
 }
 
-struct PlacedGraph<'a> {
-    graph: &'a GraphBlock,
-    all_styles: bool,
-}
-
-impl<'a> PlacedGraph<'a> {
-    fn new(graph: &'a GraphBlock) -> Self {
-        let body: Option<serde_json::Value> = serde_json::from_str(&graph.body.join("\n")).ok();
-        let all_styles = body.is_some_and(|body| body["allStyles"] == true);
-        Self { graph, all_styles }
-    }
-
-    fn takes(&self, style: &str) -> bool {
-        self.all_styles || self.graph.style.as_deref().is_none_or(|own| own == style)
-    }
-}
-
-/// The styles of the Lines `source` shows as when nothing generates them.
-fn shown_styles(source: &HssBlock) -> Vec<&str> {
-    match source {
-        HssBlock::Line(line) => vec![&line.style],
-        HssBlock::Karaoke(kara) => {
-            let mut styles = vec![kara.style.as_str()];
-            if !kara.kanji.is_empty() {
-                styles.push(kara.kanji_style.as_deref().unwrap_or(&kara.style));
-            }
-            if kara.translation.is_some() {
-                styles.push(kara.translation_style.as_deref().unwrap_or(&kara.style));
-            }
-            styles
-        }
-        _ => Vec::new(),
-    }
-}
-
 /// Runs the graphs on `source`, whose own events start at `first_event`. What a graph made Lines from no longer
 /// shows, as after Apply in an `.ass`: a Line turns into a comment, and karaoke Lines aren't written.
 #[allow(clippy::too_many_arguments)]
 fn append_matching_graphs<'a>(
     source: &HssBlock,
-    graphs: &[PlacedGraph<'_>],
+    graphs: &[(&GraphBlock, GraphScope)],
     first_event: usize,
     generators: &dyn GeneratorProvider,
     style_dirs: &HashMap<&str, TextDirection>,
@@ -1237,18 +1203,16 @@ fn append_matching_graphs<'a>(
     let Some(source_id) = source.id() else {
         return Ok(());
     };
-    let styles = shown_styles(source);
     let mut made = Vec::new();
     let mut effective = Vec::new();
-    for placed in graphs {
-        if !styles.iter().any(|style| placed.takes(style)) {
+    for (graph, scope) in graphs {
+        if !scope.runs_on(source) {
             continue;
         }
-        let graph = placed.graph;
         match generators.run_graph(graph, source, &context(graph, source_id))? {
             Some(lines) if lines.is_empty() => {}
             Some(lines) => {
-                effective.push(placed);
+                effective.push(scope);
                 made.extend(map_generated_lines(
                     lines,
                     KARA_FROM_KEY,
@@ -1265,7 +1229,7 @@ fn append_matching_graphs<'a>(
         let style = String::from_utf8_lossy(&event.line.style);
         !event.generated
             && !event.is_for_aegisub
-            && effective.iter().any(|placed| placed.takes(&style))
+            && effective.iter().any(|scope| scope.takes_style(&style))
     };
     let mut own = events.split_off(first_event);
     if matches!(source, HssBlock::Karaoke(_)) {

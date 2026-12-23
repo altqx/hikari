@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hikari_ass::ass_time_text;
 use hikari_document::SubtitleDocument;
@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use crate::catalogue::{
     PortSpec, PortType, field_spec, node_spec, plugin_node_problem, port_type_named,
 };
+use crate::graph_blocks::hss_graphs;
 use crate::tags::{node_tag_port_type, node_tag_spec};
 
 /// Add-only node-effect graph JSON format version.
@@ -94,6 +95,8 @@ pub struct GraphFrame {
 /// Serializable reference to a subtitle Line stored in `sources` or `skip`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GraphLineRef {
+    /// The id of the Line or karaoke block in a `.hss`. Where it is given, only it decides.
+    pub id: Option<String>,
     pub start: Option<String>,
     pub end: Option<String>,
     pub style: Option<String>,
@@ -410,6 +413,9 @@ fn refs_json(refs: &[GraphLineRef]) -> Value {
         .iter()
         .map(|r| {
             let mut obj = Map::new();
+            if let Some(v) = &r.id {
+                obj.insert("id".to_owned(), json!(v));
+            }
             if let Some(v) = &r.start {
                 obj.insert("start".to_owned(), json!(v));
             }
@@ -442,7 +448,7 @@ fn refs_of(value: &Value, key: &str) -> Result<Vec<GraphLineRef>, GraphProblem> 
                 format!("{where_str} is not an object"),
             ));
         };
-        if let Some(unknown) = first_unknown_key(obj, &["start", "end", "style", "text"]) {
+        if let Some(unknown) = first_unknown_key(obj, &["id", "start", "end", "style", "text"]) {
             return Err(GraphProblem::new(
                 "",
                 "",
@@ -451,6 +457,7 @@ fn refs_of(value: &Value, key: &str) -> Result<Vec<GraphLineRef>, GraphProblem> 
         }
         let mut r = GraphLineRef::default();
         for (part, slot) in [
+            ("id", &mut r.id),
             ("start", &mut r.start),
             ("end", &mut r.end),
             ("style", &mut r.style),
@@ -1145,6 +1152,7 @@ pub fn graph_line(name: &str, style: &str, graph: &NodeGraph) -> Line {
 /// Builds a serializable [`GraphLineRef`] from a subtitle [`Line`].
 pub fn line_ref(line: &Line) -> GraphLineRef {
     GraphLineRef {
+        id: None,
         start: Some(ass_time_text(line.start.value.microseconds() / 1000)),
         end: Some(ass_time_text(line.end.value.microseconds() / 1000)),
         style: Some(String::from_utf8_lossy(&line.style).into_owned()),
@@ -1154,10 +1162,32 @@ pub fn line_ref(line: &Line) -> GraphLineRef {
 
 /// Matches serialized `refs` to `candidates`: exact `(start, end, style, text)` first, then `(start, style)`.
 pub fn resolve_line_refs(candidates: &[&Line], refs: &[GraphLineRef]) -> ResolvedLineRefs {
+    resolve_line_refs_with(candidates, refs, &|_| None)
+}
+
+/// [`resolve_line_refs`], where `id_of` gives the ids that references with one are matched by.
+pub fn resolve_line_refs_with(
+    candidates: &[&Line],
+    refs: &[GraphLineRef],
+    id_of: &dyn Fn(LineId) -> Option<String>,
+) -> ResolvedLineRefs {
     let own: Vec<GraphLineRef> = candidates.iter().map(|l| line_ref(l)).collect();
     let mut taken = vec![false; candidates.len()];
     let mut found: Vec<Option<LineId>> = vec![None; refs.len()];
 
+    if refs.iter().any(|r| r.id.is_some()) {
+        let ids = candidates.iter().enumerate();
+        let mut by_id: HashMap<String, usize> = HashMap::new();
+        for (c_idx, id) in ids.filter_map(|(c_idx, line)| Some((c_idx, id_of(line.id)?))) {
+            by_id.entry(id).or_insert(c_idx);
+        }
+        for (r_idx, r) in refs.iter().enumerate() {
+            if let Some(&c_idx) = r.id.as_ref().and_then(|id| by_id.get(id)) {
+                taken[c_idx] = true;
+                found[r_idx] = Some(candidates[c_idx].id);
+            }
+        }
+    }
     for (r_idx, r) in refs.iter().enumerate() {
         for (c_idx, o) in own.iter().enumerate() {
             if !taken[c_idx] && r == o {
@@ -1168,7 +1198,7 @@ pub fn resolve_line_refs(candidates: &[&Line], refs: &[GraphLineRef]) -> Resolve
         }
     }
     for (r_idx, r) in refs.iter().enumerate() {
-        if found[r_idx].is_some() {
+        if found[r_idx].is_some() || r.id.is_some() {
             continue;
         }
         for (c_idx, o) in own.iter().enumerate() {
@@ -1191,8 +1221,11 @@ pub fn resolve_line_refs(candidates: &[&Line], refs: &[GraphLineRef]) -> Resolve
     out
 }
 
-/// Returns every `graph <name>` comment line found in `document` in document order.
+/// Returns every `graph <name>` comment line found in `document` in document order, or every `[graph]` block of a `.hss`.
 pub fn document_graphs(document: &SubtitleDocument) -> Vec<DocumentGraph> {
+    if let Some(graphs) = hss_graphs(document) {
+        return graphs;
+    }
     let mut out = Vec::new();
     for shared in document.lines() {
         let line: &Line = shared;

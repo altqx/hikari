@@ -29,8 +29,9 @@ use crate::catalogue::{
 use crate::graph::{
     GraphNode, GraphProblem, GraphTarget, NodeGraph, NodePorts, document_graphs, flatten_graph,
     generated_effect, graph_name_of, is_generated_by, is_graph_name, node_field, node_ports,
-    resolve_line_refs,
+    resolve_line_refs_with,
 };
+use crate::graph_blocks::block_id;
 use crate::karaoke_layout::{
     ExtentsCache, LaidLine, Layout, LineOptions, MacroDialogueLine, Resolution, StyleColour,
     StyleInfo, Unit, lacks_script_resolution, layout_resolution_doc, stamp_script_resolution,
@@ -3994,6 +3995,17 @@ pub fn stored_choice(
     style: &str,
     graph: &NodeGraph,
 ) -> GraphChoice {
+    let id_of = |line| block_id(document, line);
+    stored_choice_with(document, name, style, graph, &id_of)
+}
+
+fn stored_choice_with(
+    document: &SubtitleDocument,
+    name: &str,
+    style: &str,
+    graph: &NodeGraph,
+    id_of: &dyn Fn(LineId) -> Option<String>,
+) -> GraphChoice {
     let typesetting = graph.target == GraphTarget::Lines;
     let refs = if typesetting {
         &graph.sources
@@ -4001,7 +4013,7 @@ pub fn stored_choice(
         &graph.skip
     };
     let cands = graph_candidates(document, style, graph);
-    let found = resolve_line_refs(&cands, refs);
+    let found = resolve_line_refs_with(&cands, refs, id_of);
     let mut choice = GraphChoice {
         lines: found.lines.into_iter().collect(),
         missing: found.missing,
@@ -4032,7 +4044,19 @@ pub fn chosen_sources(
     style: &str,
     graph: &NodeGraph,
 ) -> Option<BTreeSet<LineId>> {
-    let choice = stored_choice(document, name, style, graph);
+    let id_of = |line| block_id(document, line);
+    chosen_sources_with(document, name, style, graph, &id_of)
+}
+
+/// [`chosen_sources`], for a Document whose Lines have the `.hss` ids that `id_of` gives.
+pub fn chosen_sources_with(
+    document: &SubtitleDocument,
+    name: &str,
+    style: &str,
+    graph: &NodeGraph,
+    id_of: &dyn Fn(LineId) -> Option<String>,
+) -> Option<BTreeSet<LineId>> {
+    let choice = stored_choice_with(document, name, style, graph, id_of);
     if graph.target == GraphTarget::Lines {
         return Some(choice.lines);
     }

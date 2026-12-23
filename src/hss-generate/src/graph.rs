@@ -1,12 +1,12 @@
 use crate::{Inputs, LuaPermission, Made, WholeFile, generated_line};
 use hikari_hss::{
-    CompileError, GeneratedAssLine, GeneratorContext, GeneratorFailure, GraphBlock, HssBlock,
-    HssId, derive_line_seed,
+    CompileError, GeneratedAssLine, GeneratorContext, GeneratorFailure, GraphBlock, HssBlock, HssId,
 };
 use hikari_node_effects::karaoke_layout::Resolution;
 use hikari_node_effects::{
-    AudioPeaksInput, NodeEffectOptions, NodeEffectProblem, NodeEffectProgress, NodeEffectRun,
-    NodeGraph, ProblemSeverity, chosen_sources, holds_lua, parse_graph, run_node_effect,
+    AudioPeaksInput, BlockSeeds, NodeEffectOptions, NodeEffectProblem, NodeEffectProgress,
+    NodeEffectRun, NodeGraph, ProblemSeverity, chosen_sources_with, holds_lua, parse_graph,
+    run_node_effect,
 };
 use hikari_subtitle::{LineId, StyleRecord};
 use std::collections::{BTreeMap, HashMap};
@@ -38,11 +38,6 @@ pub(crate) fn lines(
     made.unwrap_or_else(|| Ok(Vec::new())).map(Some)
 }
 
-/// The seed of a graph's own draws. The seed in the graph's settings still tells two versions of it apart.
-fn graph_seed(block: &GraphBlock, seed: &HssId, settings: i64) -> i64 {
-    derive_line_seed(seed, &block.id, None).wrapping_add_signed(settings) as i64
-}
-
 fn run_graph(
     block: &GraphBlock,
     ctx: &GeneratorContext<'_>,
@@ -59,18 +54,17 @@ fn run_graph(
         other => GeneratorFailure::Script(other.to_string()),
     })?;
     let fallback = HssId::parse("aaaaaaaa").map_err(|_| GeneratorFailure::Field("seed".into()))?;
-    let seed = block.seed.as_ref().or(ctx.doc.header.seed.as_ref());
-    let seed = seed.unwrap_or(&fallback);
-    graph.seed = graph_seed(block, seed, graph.seed);
+    let seeds = BlockSeeds::new(block, ctx.doc.header.seed.as_ref().unwrap_or(&fallback));
+    graph.seed = seeds.of_graph(graph.seed);
     graph.all_styles |= block.style.is_none();
 
     let block_of: HashMap<LineId, &HssId> = file.lines().iter().map(|(l, id)| (*l, id)).collect();
     let line_seeds: BTreeMap<LineId, u64> = file
         .lines()
         .iter()
-        .map(|(line, source)| (*line, derive_line_seed(seed, &block.id, Some(source))))
+        .map(|(line, source)| (*line, seeds.of_source(source)))
         .collect();
-    let run = run(block, &graph, &file, line_seeds, inputs);
+    let run = run(block, &graph, &file, &block_of, line_seeds, inputs);
     if inputs.stop.is_stopped() {
         return Err(GeneratorFailure::Stopped);
     }
@@ -117,6 +111,7 @@ fn run(
     block: &GraphBlock,
     graph: &NodeGraph,
     file: &WholeFile,
+    block_of: &HashMap<LineId, &HssId>,
     line_seeds: BTreeMap<LineId, u64>,
     inputs: &Inputs,
 ) -> NodeEffectRun {
@@ -141,7 +136,9 @@ fn run(
                 height: height.try_into().ok()?,
             })
         }),
-        sources: chosen_sources(&document, &block.name, style, graph),
+        sources: chosen_sources_with(&document, &block.name, style, graph, &|line| {
+            block_of.get(&line).map(|id| id.to_string())
+        }),
         line_seeds,
         trust_lua: inputs.lua == LuaPermission::Allowed,
         threads: 0,

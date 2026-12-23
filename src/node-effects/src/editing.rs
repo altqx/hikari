@@ -8,10 +8,14 @@ use crate::catalogue::{
     FieldKind, FieldSpec, PortSpec, PortType, field_spec, node_spec, port_type_name,
     port_types_connect,
 };
+use crate::eval::graph_candidates;
 use crate::graph::{
     GraphEnd, GraphFrame, GraphNode, GraphWire, NODE_GRAPH_FORMAT, NodeGraph, NodePorts,
     document_graphs, generated_effect, graph_from_json, graph_json, graph_line, graph_name_of,
     graph_text, is_generated_by, is_graph_name, is_node_id, node_field, node_ports,
+};
+use crate::graph_blocks::{
+    add_block, delete_block, edit_block, graph_block, graph_body, runs_its_own_graphs,
 };
 use crate::math_ops::{self, Operation};
 use crate::tags::{TagValueKind, node_tag_spec};
@@ -940,6 +944,16 @@ pub fn free_graph_name(document: &SubtitleDocument, base: &str) -> String {
     name
 }
 
+fn first_karaoke_style(document: &SubtitleDocument) -> String {
+    let every_style = NodeGraph {
+        all_styles: true,
+        ..NodeGraph::default()
+    };
+    let lines = graph_candidates(document, "", &every_style);
+    let style = lines.first().map_or(&b"Default"[..], |line| &line.style);
+    String::from_utf8_lossy(style).into_owned()
+}
+
 fn run_on_graph_line<F>(
     session: &mut DocumentSession,
     graph_line_id: LineId,
@@ -979,6 +993,10 @@ pub fn add_graph(
     if !is_graph_name(name) || named_graph(session.document(), name, None) {
         return Err(CommandRefusal::Invalid);
     }
+    if runs_its_own_graphs(session.document()) {
+        let command_name = command_name.unwrap_or("New graph");
+        return add_block(session, name, style, graph, command_name);
+    }
     let new_line = SharedLine::new(graph_line(name, style, graph));
     let mut added: Option<LineId> = None;
     let cmd = Command::new(
@@ -1009,6 +1027,20 @@ pub fn edit_graph(
     graph_line_id: LineId,
     graph: &NodeGraph,
 ) -> Result<(), CommandRefusal> {
+    if let Some(block) = graph_block(session.document(), graph_line_id) {
+        let body = graph_body(graph);
+        let all_styles = graph.all_styles;
+        if block.body == body {
+            return Ok(());
+        }
+        let style = first_karaoke_style(session.document());
+        return edit_block(session, graph_line_id, "Edit graph", |block| {
+            block.body = body;
+            if !all_styles {
+                block.style.get_or_insert(style);
+            }
+        });
+    }
     let text = graph_text(graph).into_bytes();
     let unchanged = session.draft_line() != Some(graph_line_id)
         && session
@@ -1037,6 +1069,11 @@ pub fn set_graph_style(
     graph_line_id: LineId,
     style: &str,
 ) -> Result<(), CommandRefusal> {
+    if graph_block(session.document(), graph_line_id).is_some() {
+        return edit_block(session, graph_line_id, "Edit graph", |block| {
+            block.style = Some(style.to_owned());
+        });
+    }
     let style_bytes = style.as_bytes().to_vec();
     run_on_graph_line(session, graph_line_id, "Edit graph", |doc| {
         let Some(existing) = doc.line(graph_line_id) else {
@@ -1056,6 +1093,11 @@ pub fn rename_graph(
 ) -> Result<(), CommandRefusal> {
     if !is_graph_name(name) || named_graph(session.document(), name, Some(graph_line_id)) {
         return Err(CommandRefusal::Invalid);
+    }
+    if graph_block(session.document(), graph_line_id).is_some() {
+        return edit_block(session, graph_line_id, "Rename graph", |block| {
+            block.name = name.to_owned();
+        });
     }
     let new_effect = format!("graph {name}").into_bytes();
     let new_gen_effect = generated_effect(name).into_bytes();
@@ -1091,6 +1133,9 @@ pub fn delete_graph(
     session: &mut DocumentSession,
     graph_line_id: LineId,
 ) -> Result<(), CommandRefusal> {
+    if graph_block(session.document(), graph_line_id).is_some() {
+        return delete_block(session, graph_line_id);
+    }
     run_on_graph_line(session, graph_line_id, "Delete graph", |doc| {
         let Some(existing) = doc.line(graph_line_id) else {
             return false;
