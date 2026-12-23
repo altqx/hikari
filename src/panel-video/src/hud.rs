@@ -1,69 +1,43 @@
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_theme::Colour;
+use hikari_video::overlay::RenderCost;
 
-/// Timing breakdown recorded for one presented video frame in the Render Cost HUD.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct RenderCostSample {
-    pub frame: i64,
-    pub decode_ms: f64,
-    pub subtitle_ms: f64,
-    pub composite_ms: f64,
-    pub total_ms: f64,
-    pub dropped: bool,
-}
-
-/// State of the toggleable per-frame Render Cost overlay (`GLOBAL_VIDEO_RENDER_COST`).
-#[derive(Clone, Debug, Default)]
-pub struct RenderCostOverlayState {
-    visible: bool,
-    latest: Option<RenderCostSample>,
-    frames_recorded: u64,
-}
-
-impl RenderCostOverlayState {
-    pub fn is_visible(&self) -> bool {
-        self.visible
-    }
-
-    pub fn set_visible(&mut self, visible: bool) {
-        self.visible = visible;
-    }
-
-    pub fn toggle(&mut self) -> bool {
-        self.visible = !self.visible;
-        self.visible
-    }
-
-    pub fn record(&mut self, sample: RenderCostSample) {
-        self.latest = Some(sample);
-        self.frames_recorded = self.frames_recorded.saturating_add(1);
-    }
-
-    pub fn latest(&self) -> Option<RenderCostSample> {
-        self.latest
-    }
-
-    pub fn frames_recorded(&self) -> u64 {
-        self.frames_recorded
-    }
-
-    /// Formats the HUD readout text using the localized `video-render-cost` title and frame ms.
-    pub fn formatted_text(&self, i18n: &I18n) -> String {
-        let heading = i18n.get("video-render-cost");
-        match self.latest {
-            Some(s) => {
-                let mut args = FluentArgs::new();
-                args.set("arg1", heading.into_owned());
-                args.set("arg2", s.frame.to_string());
-                args.set("arg3", format!("{:.2}", s.total_ms));
-                args.set("arg4", format!("{:.2}", s.decode_ms));
-                args.set("arg5", format!("{:.2}", s.subtitle_ms));
-                args.set("arg6", format!("{:.2}", s.composite_ms));
-                i18n.format("video-render-cost-readout", &args)
-            }
-            None => heading.into_owned(),
+/// The lines drawn over the video while "Render cost" is on.
+pub fn render_cost_lines(cost: Option<&RenderCost>, i18n: &I18n) -> Vec<String> {
+    let Some(cost) = cost else {
+        return vec![i18n.get("video-no-subtitles-on-this-frame").into_owned()];
+    };
+    let line = |id: &str, values: &[String]| {
+        let mut args = FluentArgs::new();
+        for (name, value) in ["arg1", "arg2", "arg3"].into_iter().zip(values) {
+            args.set(name, value.clone());
+        }
+        i18n.format(id, &args)
+    };
+    let ms = cost.milliseconds;
+    let ms = if ms < 10.0 {
+        format!("{ms:.1}")
+    } else {
+        format!("{ms:.0}")
+    };
+    let mut lines = vec![line("video-subtitles-drawn-in-ms", &[ms])];
+    if cost.counted {
+        lines.push(line(
+            "video-event-s-bitmap-s-mpx",
+            &[
+                cost.events.to_string(),
+                cost.images.to_string(),
+                format!("{:.2}", cost.area as f64 / 1e6),
+            ],
+        ));
+        if cost.blurred > 0 || cost.vector_clips > 0 {
+            lines.push(line(
+                "video-with-blur-with-a-vector",
+                &[cost.blurred.to_string(), cost.vector_clips.to_string()],
+            ));
         }
     }
+    lines
 }
 
 /// Formats a millisecond position as `H:MM:SS.cc` for the Video transport timecode button.

@@ -35,16 +35,29 @@ fn becomes_ass(format: SubtitleFormat, path: &Path) -> bool {
     own_extension(format) != "ass" && has_extension(path, "ass")
 }
 
-/// qt-final's `saveTargetFor`: `path`, ending in `.ass` or in the format's own extension.
-pub(super) fn save_target(format: SubtitleFormat, path: PathBuf) -> PathBuf {
-    let extension = own_extension(format);
-    if becomes_ass(format, &path) || has_extension(&path, extension) {
+/// The extension of a document whose format holds more than a Document shows, such as `.hss`.
+pub(super) fn native_extension(id: DocumentId, cx: &App) -> Option<&'static str> {
+    let entity = session(id, cx)?;
+    let native = entity.read(cx).parts().native.as_ref()?;
+    Some(native.format().extension())
+}
+
+pub(super) fn ending_in(path: PathBuf, extension: &str) -> PathBuf {
+    if has_extension(&path, extension) {
         return path;
     }
     let mut name = path.into_os_string();
     name.push(".");
     name.push(extension);
     name.into()
+}
+
+/// qt-final's `saveTargetFor`: `path`, ending in `.ass` or in the format's own extension.
+pub(super) fn save_target(format: SubtitleFormat, path: PathBuf) -> PathBuf {
+    if becomes_ass(format, &path) {
+        return path;
+    }
+    ending_in(path, own_extension(format))
 }
 
 fn session(id: DocumentId, cx: &App) -> Option<gpui::Entity<DocumentSessionEntity>> {

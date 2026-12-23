@@ -8,6 +8,7 @@ pub mod fixture;
 pub mod matroska;
 pub mod output;
 pub mod picker;
+pub mod place;
 pub mod service;
 pub mod session;
 pub mod sfnt;
@@ -33,13 +34,16 @@ pub use matroska::{
     MatroskaFontsSaved, fonts_from_mkv_enabled, is_font_mimetype, is_mkv_extension, matroska_fonts,
     matroska_fonts_from_attachments, read_matroska_fonts, save_matroska_fonts,
 };
-pub use output::{FolderCollectorOutput, INCOMPLETE_LABEL, ZipCollectorOutput};
+pub use output::{
+    FolderCollectorOutput, INCOMPLETE_LABEL, ZipCollectorOutput, existing_files, is_taken,
+};
 pub use picker::{
     ExternalFontsLoad, FamilyCheck, FontFamilies, FontListPlatform, PickerResolution,
     PickerResolutionKind, catalog_choices, catalog_list_partial_index, catalog_view, family_check,
     filter_characters, font_list_name_index, font_list_partial_index, listed_family,
     load_external_fonts, picker_resolution,
 };
+pub use place::{CollectorPlace, PlaceProblem, archive_path};
 pub use service::{
     CollectedFont, FaceListProgress, FontAttachment, FontCollection, FontError, FontReport,
     FontRequest, FontServiceEnvironment, FontServicePort, NameMatch, ReimportCheck, RequestReport,

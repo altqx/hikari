@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, ClickEvent, Div, ElementId, Entity, FocusHandle, Global, InteractiveElement, KeyBinding,
-    KeyDownEvent, KeyUpEvent, KeyboardButton, KeyboardClickEvent, Stateful, Subscription,
-    WeakFocusHandle, Window, WindowId, actions,
+    KeyDownEvent, KeyUpEvent, KeyboardButton, KeyboardClickEvent, Stateful,
+    StatefulInteractiveElement as _, Subscription, WeakFocusHandle, Window, WindowId, actions,
 };
 
 actions!(hikari_controls, [FocusNext, FocusPrevious]);
@@ -147,6 +147,32 @@ pub(crate) fn space_activates(
             activate(window, cx);
             cx.stop_propagation();
         })
+}
+
+/// Makes `element` press like qt-final's `AbstractButton`: a Tab stop that the mouse and Space
+/// press, while Enter stays with the dialog. The flag says whether to draw its [`focus_outline`].
+///
+/// [`focus_outline`]: super::focus_outline
+pub fn pressable(
+    id: &ElementId,
+    element: Stateful<Div>,
+    on_press: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Stateful<Div>, bool) {
+    let focus = control_focus(id, None, true, window, cx);
+    let ring = tab_focused(&focus, window, cx);
+    let held = space_held(id, window, cx);
+    let on_press: Activate = Rc::new(on_press);
+    let on_space = Rc::clone(&on_press);
+    let element = space_activates(element.track_focus(&focus), held, on_space).on_click(
+        move |event, window, cx| {
+            if !is_keyboard_click(event) {
+                on_press(window, cx);
+            }
+        },
+    );
+    (element, ring)
 }
 
 /// gpui's own Space click, which [`space_activates`] replaces.

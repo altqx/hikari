@@ -9,7 +9,7 @@ use gpui::{App, BorrowAppContext as _, Window};
 use hikari_ass::{encode_subtitle, with_generator_comment};
 use hikari_document::{
     Command, DocumentId, DocumentSession, LineId, PermitId, SaveCompletion, SavePlan, SaveTarget,
-    SubtitleFormat, WriteOutcome, atomic_write, document_with_save_extras,
+    SubtitleDocument, SubtitleFormat, WriteOutcome, atomic_write, document_with_save_extras,
 };
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_shell::{
@@ -18,17 +18,15 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
-use crate::video_wiring::{LiveVideoHandle, open_subtitle_file, session_script};
+use crate::lifecycle::hss::{encode_for_save, tell_local_paths, tell_not_saved};
+use crate::video_wiring::{LiveVideoHandle, open_subtitle_file, shown_script};
 
 const GENERATOR_URL: &[u8] = b"https://github.com/altqx/hikari";
 const MAX_DUPLICATE_COUNT: usize = 5_000;
 static NEXT_SAVE_PERMIT: AtomicU64 = AtomicU64::new(1);
 
-fn encode_save_plan(plan: &SavePlan) -> Vec<u8> {
-    let mut bytes = match document_with_save_extras(plan) {
-        Some(doc) => encode_subtitle(doc.parts(), plan.options),
-        None => encode_subtitle(&plan.snapshot.parts, plan.options),
-    };
+fn encode_save_plan(plan: &SavePlan, document: &SubtitleDocument) -> Vec<u8> {
+    let mut bytes = encode_subtitle(document.parts(), plan.options);
 
     if plan.snapshot.parts.format == SubtitleFormat::Ass
         && let Some(ref version) = plan.generator_version
@@ -181,6 +179,27 @@ fn unsafe_to_write(
     (owner == Some(id) && crate::file_bars::differs_on_disk(id, cx)).then_some(CHANGED_ON_DISK)
 }
 
+fn completion_of(
+    plan: SavePlan,
+    outcome: WriteOutcome,
+    written_bytes: Option<Vec<u8>>,
+) -> SaveCompletion {
+    SaveCompletion {
+        permit: PermitId(NEXT_SAVE_PERMIT.fetch_add(1, Ordering::Relaxed)),
+        document: plan.document,
+        generation: plan.generation,
+        content: plan.snapshot.content,
+        destination: plan.destination,
+        save_as: plan.save_as,
+        outcome,
+        written_bytes,
+        previous_bytes: None,
+        active_line: plan.active_line,
+        layout: plan.layout,
+        error: None,
+    }
+}
+
 /// Writes `id` to its destination, or to `save_as`, and marks the document saved.
 pub(crate) fn try_save_document(
     id: DocumentId,
@@ -210,26 +229,27 @@ pub(crate) fn try_save_document(
             )))
         })?;
     let target = save_target_of(&plan.destination).map_err(SaveFailure::Refused)?;
-    let bytes = encode_save_plan(&plan);
+    let document = document_with_save_extras(&plan)
+        .unwrap_or_else(|| SubtitleDocument::new(plan.snapshot.parts.clone()));
+    let (bytes, local_paths) = match encode_for_save(&document, &target) {
+        Some(Err(why)) => {
+            let text = tell_not_saved(id, &document, &plan.destination, &why, cx);
+            let refused = completion_of(plan, WriteOutcome::Failed, None);
+            ws.update(cx, |w, cx| w.apply_save_completion(refused, cx));
+            return Err(SaveFailure::NotWritten(CommandError::Execution(
+                text.to_string(),
+            )));
+        }
+        Some(Ok(save)) => (save.bytes, save.local_paths),
+        None => (encode_save_plan(&plan, &document), Vec::new()),
+    };
     let previous = crate::lifecycle::earlier_save_source(&plan.destination, cx);
     let written = atomic_write(&target, &bytes, None);
     let byte_count = bytes.len();
     let dest_display = plan.destination.display().to_string();
-    let completion = SaveCompletion {
-        permit: PermitId(NEXT_SAVE_PERMIT.fetch_add(1, Ordering::Relaxed)),
-        document: plan.document,
-        generation: plan.generation,
-        content: plan.snapshot.content,
-        destination: plan.destination,
-        save_as: plan.save_as,
-        outcome: *written.as_ref().unwrap_or(&WriteOutcome::Failed),
-        written_bytes: Some(bytes),
-        previous_bytes: None,
-        active_line: plan.active_line,
-        layout: plan.layout,
-        error: None,
-    };
-    let saved_to = completion.destination.clone();
+    let saved_to = plan.destination.clone();
+    let outcome = *written.as_ref().unwrap_or(&WriteOutcome::Failed);
+    let completion = completion_of(plan, outcome, Some(bytes));
     ws.update(cx, |w, cx| w.apply_save_completion(completion, cx));
     if let Err(err) = written {
         tell_not_written(id, &saved_to, SAVE_FAILED, cx);
@@ -239,6 +259,7 @@ pub(crate) fn try_save_document(
     }
     crate::file_bars::saved(id, cx);
     crate::lifecycle::document_saved(id, &saved_to, previous, cx);
+    tell_local_paths(id, &saved_to, local_paths, cx);
     Ok(json!({
         "bytes": byte_count,
         "path": dest_display,
@@ -247,24 +268,24 @@ pub(crate) fn try_save_document(
 
 fn switch_tab(step: isize, cx: &mut App) -> Result<Value, CommandError> {
     let ws = workspace_entity(cx)?;
-    let (docs, active) = {
-        let guard = ws.read(cx);
-        (guard.open_documents().to_vec(), guard.active_document())
+    let (tabs, current) = {
+        let ws = ws.read(cx);
+        (ws.tabs().to_vec(), ws.current_tab(ws.active_window()))
     };
-    if docs.is_empty() {
+    if tabs.is_empty() {
         return Err(CommandError::Execution("no open tabs".into()));
     }
-    let current_idx = active
-        .and_then(|id| docs.iter().position(|&d| d == id))
+    let current_idx = current
+        .and_then(|current| tabs.iter().position(|&tab| tab == current))
         .unwrap_or(0);
-    let len = docs.len() as isize;
+    let len = tabs.len() as isize;
     let next_idx = ((current_idx as isize + step).rem_euclid(len)) as usize;
-    let target = docs[next_idx];
-    ws.update(cx, |w, cx| w.set_active(target, cx));
+    let target = tabs[next_idx];
+    ws.update(cx, |ws, cx| ws.select_tab(target, cx));
     Ok(json!({
-        "document": target.0,
+        "document": target.document().map(|id| id.0),
         "index": next_idx,
-        "tabs": docs.len(),
+        "tabs": tabs.len(),
     }))
 }
 
@@ -392,14 +413,18 @@ fn duplicate_lines(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
     }))
 }
 
-fn sync_live_video_draft(session: &hikari_document::DocumentSession, cx: &App) -> bool {
+fn sync_live_video_draft(cx: &App) -> bool {
     let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) else {
         return false;
     };
-    if live.metadata().is_none() {
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
         return false;
-    }
-    live.set_subtitles(session_script(session, cx)).is_ok()
+    };
+    let (Some(id), Some(session)) = (workspace.active_document(), workspace.active_session(cx))
+    else {
+        return false;
+    };
+    live.metadata().is_some() && live.set_subtitles(shown_script(id, session, cx)).is_ok()
 }
 
 fn editor_type(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
@@ -415,7 +440,7 @@ fn editor_type(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
         .unwrap_or(false)
     {
         session.update(cx, |s, cx| s.discard_draft(cx));
-        let synced = sync_live_video_draft(session.read(cx).session(), cx);
+        let synced = sync_live_video_draft(cx);
         return Ok(json!({
             "discarded": true,
             "video_synced": synced,
@@ -465,7 +490,7 @@ fn editor_type(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
     };
 
     let video_synced = if !committed && edited {
-        sync_live_video_draft(session.read(cx).session(), cx)
+        sync_live_video_draft(cx)
     } else {
         false
     };

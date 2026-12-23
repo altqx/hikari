@@ -65,12 +65,10 @@ fn legacy_fps(timecodes: &Timecodes) -> f32 {
         Timecodes::Cfr {
             fps_num, fps_den, ..
         } => *fps_num as f32 / *fps_den as f32,
-        Timecodes::Vfr { pts_ms, .. } => match (pts_ms.first(), pts_ms.last()) {
-            (Some(first), Some(last)) if last > first => {
-                ((pts_ms.len() - 1) as f64 * 1000.0 / (last - first) as f64) as f32
-            }
-            _ => 0.0,
-        },
+        Timecodes::Vfr {
+            default_frame_ms, ..
+        } if *default_frame_ms > 0.0 => (1000.0 / default_frame_ms) as f32,
+        Timecodes::Vfr { .. } => 0.0,
     }
 }
 

@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::{App, BorrowAppContext, Entity, Global, Subscription, Window};
-use hikari_ass::{SaveOptions, encode_ass, load_subtitle};
+use hikari_ass::{SaveOptions, encode_ass};
 use hikari_dock::DockWorkspace;
 use hikari_document::{
     DocumentId, DocumentSession, Selection, SharedLine, StagedOpen, SubtitleDocument,
+    parse_subtitle_file,
 };
 use hikari_editor::EDITOR_PANEL_NAME;
 use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
@@ -25,7 +26,7 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, CommandRegistry, DocumentSessionChanged,
     DocumentSessionEntity, MediaSessionChanged, MediaSessionHandle, SettingsChanged,
-    SettingsHandle, WorkspaceHandle,
+    SettingsHandle, WorkspaceHandle, document_on_video,
 };
 use hikari_subtitle::{
     AttachedFontsKey, DocumentParts, LineFields, attached_fonts, attached_fonts_key,
@@ -38,9 +39,10 @@ use hikari_video::timing::line_at_video_time;
 use hikari_vsfiltermod::{PROVIDER as VSFILTERMOD_PROVIDER, VsFilterModRendererFactory};
 use serde_json::json;
 
+use crate::background_open::load_options;
 use crate::media_tabs::{media_path, video_asked, video_shown};
 use crate::video_open::VideoAudio;
-use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot};
+use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot, SubtitleDrawing};
 use crate::windows::video_fullscreen;
 
 pub const MAX_SUBTITLE_BYTES: u64 = 64 << 20;
@@ -157,28 +159,21 @@ pub(crate) fn renderer_script<L: LineFields + Clone>(
     encode_ass(document, options)
 }
 
-/// As [`renderer_script`], with the line being typed as it is now.
-pub(crate) fn session_script(session: &DocumentSession, cx: &App) -> Vec<u8> {
-    let draft = session
-        .draft_record()
-        .filter(|_| !setting(ids::VIDEO_DISABLE_LIVE_EDITING, cx));
-    let Some(draft) = draft else {
-        return renderer_script(session.parts(), cx);
-    };
-    let mut document = SubtitleDocument::new(session.parts().clone());
-    let _ = document.replace_line(SharedLine::from(draft));
-    renderer_script(document.parts(), cx)
+fn typed_document(session: &DocumentSession, cx: &App) -> SubtitleDocument {
+    let mut document = session.document().clone();
+    if !setting(ids::VIDEO_DISABLE_LIVE_EDITING, cx)
+        && let Some(draft) = session.draft_record()
+    {
+        let _ = document.replace_line(SharedLine::from(draft));
+    }
+    document
 }
 
-fn shown_script(session: &DocumentSession, cx: &App) -> Vec<u8> {
-    let preview = cx
-        .try_global::<MediaSessionHandle>()
-        .map(|media| media.0.read(cx).preview_override())
-        .filter(|preview| preview.active);
-    match preview {
-        Some(preview) => preview.ass_bytes.to_vec(),
-        None => session_script(session, cx),
-    }
+/// As [`renderer_script`], with the line being typed as it is now and what the open tools and
+/// windows preview for this document.
+pub(crate) fn shown_script(id: DocumentId, session: &DocumentSession, cx: &App) -> Vec<u8> {
+    let document = document_on_video(id, typed_document(session, cx), cx);
+    renderer_script(document.parts(), cx)
 }
 
 fn sync_active_subtitles(
@@ -217,7 +212,7 @@ fn sync_active_subtitles(
     }
     source.set_document_matrix(&session_video_matrix(session));
     sync_fonts(dedupe, source, Some((doc_id, session.document())), cx);
-    let _ = source.set_subtitles(shown_script(session, cx));
+    let _ = source.set_subtitles(shown_script(doc_id, session, cx));
 }
 
 fn sync_edits(dedupe: &Arc<Mutex<SyncDedupe>>, source: &Arc<LiveVideoFrameSource>, cx: &mut App) {
@@ -371,9 +366,14 @@ pub fn install_subtitle_providers(cx: &mut App) {
                 if event.full_reload || event.changed_ids.contains(&ids::VIDEO_SUBTITLE_PROVIDER) {
                     apply_subtitle_provider_setting(cx);
                 }
+                let drawn_by = [ids::VIDEO_PREVIEW_SUBTITLES_AT, ids::VIDEO_RENDER_COST];
+                if event.full_reload || drawn_by.iter().any(|id| event.changed_ids.contains(id)) {
+                    apply_subtitle_drawing_settings(cx);
+                }
             })
         });
     cx.set_global(SubtitleProviderGuard { subscription });
+    apply_subtitle_drawing_settings(cx);
     cx.spawn(async move |cx| {
         let found = cx
             .background_executor()
@@ -394,6 +394,19 @@ pub fn install_subtitle_providers(cx: &mut App) {
         });
     })
     .detach();
+}
+
+fn apply_subtitle_drawing_settings(cx: &mut App) {
+    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.read(cx)) else {
+        return;
+    };
+    let drawing = SubtitleDrawing {
+        at_screen_size: settings.integer(ids::VIDEO_PREVIEW_SUBTITLES_AT, WindowId(0)) == 1,
+        count_cost: settings.boolean(ids::VIDEO_RENDER_COST, WindowId(0)),
+    };
+    if let Some(live) = cx.try_global::<LiveVideoHandle>() {
+        live.0.set_subtitle_drawing(drawing);
+    }
 }
 
 fn apply_subtitle_provider_setting(cx: &mut App) {
@@ -534,9 +547,8 @@ fn sync_media_timeline(source: &LiveVideoFrameSource, cx: &mut App) {
 /// Opens a regular subtitle file (bounded to [`MAX_SUBTITLE_BYTES`]) into `WorkspaceEntity` and pushes ASS bytes to [`LiveVideoHandle`].
 pub fn open_subtitle_file(path: &Path, cx: &mut App) -> Result<usize, String> {
     let bytes = read_bounded_regular_file(path, MAX_SUBTITLE_BYTES)?;
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("ass");
-    let loaded = load_subtitle(&bytes, ext)
-        .ok_or_else(|| format!("unrecognized subtitle format: {}", path.display()))?;
+    let loaded = parse_subtitle_file(&bytes, path, &load_options())
+        .map_err(|_| format!("unrecognized subtitle format: {}", path.display()))?;
     let line_count = loaded.document.lines().count();
     let encoded = renderer_script(&loaded.document, cx);
 
@@ -699,10 +711,12 @@ mod tests {
     use super::*;
     use crate::video_open::{cancel_video_open, open_video_then};
     use gpui::AppContext as _;
+    use hikari_ass::load_subtitle;
     use hikari_seams::{
         FontDiagnostic, ServiceError, SubtitleAtlas, SubtitleAtlasStatus, SubtitleDirtyRect,
         SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer, SubtitleSurface,
     };
+    use hikari_shell::{PreviewSource, VideoChange, hide_from_video, show_on_video};
     use hikari_video::sources::DummyVideoDecoder;
 
     struct UnusedDecoderFactory;
@@ -1029,6 +1043,66 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(shown().contains("Hello") && !shown().contains("Typed"));
+    }
+
+    #[gpui::test]
+    fn previews_show_on_their_own_document_with_the_tool_on_top(cx: &mut gpui::TestAppContext) {
+        let session = cx.update(|cx| {
+            hikari_shell::install_shell_globals(cx);
+            let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(media));
+            let open = |text: &str, cx: &mut App| {
+                let line = format!("[Events]\nDialogue: 0,0:00:00.00,0:00:02.00,,,0,0,0,,{text}\n");
+                let document = load_subtitle(line.as_bytes(), "ass")
+                    .expect("subtitles")
+                    .document;
+                workspace.update(cx, |workspace, cx| {
+                    workspace.create_unsaved(SubtitleDocument::new(document), cx)
+                })
+            };
+            let (first, second) = (open("saved", cx), open("other", cx));
+            let session = workspace.read(cx).session_entity(first).expect("session");
+            (first, second, workspace, session)
+        });
+        let (first, second, workspace, session) = session;
+        let append = |suffix: &'static str| -> VideoChange {
+            Rc::new(move |document, _| {
+                let mut changed = document.clone();
+                let mut line = (**document.lines().next().expect("line")).clone();
+                line.text.extend_from_slice(suffix.as_bytes());
+                changed.replace_line(SharedLine::new(line));
+                changed
+            })
+        };
+        let shown = |id, cx: &mut gpui::TestAppContext| {
+            cx.read(|cx| {
+                let session = workspace.read(cx).session(id, cx).expect("session");
+                let script = String::from_utf8(shown_script(id, session, cx)).expect("UTF-8");
+                let line = script.lines().last().expect("line");
+                line.rsplit(',').next().expect("text").to_owned()
+            })
+        };
+
+        session.update(cx, |session, cx| {
+            let line = session.document().lines().next().expect("line").id;
+            session.edit_draft_text(line, b"typed".to_vec(), cx)
+        });
+        cx.update(|cx| {
+            for (source, suffix) in [
+                (PreviewSource::VisualTool, "+tool"),
+                (PreviewSource::Interpolate, "+interpolate"),
+                (PreviewSource::NodeEffects(WindowId(0)), "+nodes"),
+            ] {
+                show_on_video(source, &session, append(suffix), cx);
+            }
+        });
+        assert_eq!(shown(first, cx), "typed+nodes+tool");
+        assert_eq!(shown(second, cx), "other");
+
+        cx.update(|cx| hide_from_video(PreviewSource::NodeEffects(WindowId(0)), cx));
+        assert_eq!(shown(first, cx), "typed+interpolate+tool");
     }
 
     #[test]

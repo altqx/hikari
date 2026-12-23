@@ -801,7 +801,7 @@ impl HomePageView {
         }
         let scrolls = self.recent.scroll.max_offset().y > px(0.0);
         div().relative().size_full().child(list).when(scrolls, |d| {
-            let bar = ScrollBar::vertical("home-recent-scroll", &self.recent.scroll);
+            let bar = ScrollBar::vertical("home-recent-scroll", &self.recent.scroll).always_on();
             d.child(div().absolute().top_0().bottom_0().right_0().child(bar))
         })
     }

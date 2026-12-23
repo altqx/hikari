@@ -202,6 +202,7 @@ impl VisualStageOverlay {
         div()
             .id("visual-last-change")
             .occlude()
+            .child(hikari_shell::covers_web_views())
             .track_focus(&focus)
             .on_key_down(cx.listener(Self::on_key))
             .absolute()

@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyWindowHandle, App, AppContext, BorrowAppContext, Bounds, Entity, Global, Pixels,
-    PlatformDisplay, Size, Task, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowId,
-    WindowOptions, point, px, size,
+    PlatformDisplay, QuitMode, Size, Task, TitlebarOptions, Window, WindowBounds, WindowHandle,
+    WindowId, WindowOptions, point, px, size,
 };
 use hikari_a11y::AnnouncementHostHandle;
 use hikari_dock::{ScreenRect, mostly_on_screens, whole_on_screens};
@@ -383,8 +383,14 @@ fn on_window_closed(cx: &mut App, id: WindowId) {
         Some(false)
     });
     if last.flatten() == Some(true) {
-        cx.quit();
+        crate::lifecycle::quit(cx);
     }
+}
+
+// MUST KILL: the app stays open without windows after this, until the caller calls `cx.quit()`.
+pub(crate) fn begin_quit(cx: &mut App) {
+    with_windows(cx, |windows| windows.quitting = true);
+    cx.set_quit_mode(QuitMode::Explicit);
 }
 
 fn close_window(window: Option<&mut Window>, cx: &mut App) {
@@ -415,10 +421,17 @@ pub(crate) fn remove(shell: hikari_settings::WindowId, cx: &mut App) {
 }
 
 pub(crate) fn handle_of(shell: hikari_settings::WindowId, cx: &App) -> Option<AnyWindowHandle> {
-    let windows = cx.try_global::<ShellWindows>()?;
-    let mut open = windows.open.iter();
-    open.find(|w| shell_window_of(w.id, cx) == Some(shell))
-        .map(|w| w.handle)
+    hikari_shell::shell_window_handle(shell, cx)
+}
+
+/// The open shell windows, oldest first.
+pub(crate) fn handles(cx: &App) -> Vec<(hikari_settings::WindowId, AnyWindowHandle)> {
+    cx.try_global::<ShellWindows>()
+        .map_or_else(Vec::new, |windows| {
+            let open = windows.open.iter();
+            open.filter_map(|w| Some((shell_window_of(w.id, cx)?, w.handle)))
+                .collect()
+        })
 }
 
 /// The shell window used last, or the newest one.
@@ -448,9 +461,15 @@ fn open_at(
 }
 
 fn show_title(window: &mut Window, cx: &App) {
-    let shell = shell_window_of(window.window_handle().window_id(), cx);
-    let title = shell.map(|shell| crate::projects::window_title(shell, cx));
-    window.set_window_title(title.as_deref().unwrap_or(APP_NAME));
+    window.set_window_title(&title_of(window, cx));
+}
+
+/// The title of the main window `window`, with its own tab and project.
+pub(crate) fn title_of(window: &Window, cx: &App) -> String {
+    shell_window_of(window.window_handle().window_id(), cx).map_or_else(
+        || APP_NAME.to_owned(),
+        |shell| crate::projects::window_title(shell, cx),
+    )
 }
 
 fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, cx: &mut App) {
@@ -616,13 +635,15 @@ fn names_only_files(request: &ForwardedRequest) -> bool {
 /// Routes launches forwarded by a second process: `-n` with files opens them in a new window,
 /// everything else goes to the window used last, which comes to the front.
 pub(crate) fn take_forwarded(requests: Vec<ForwardedRequest>, cx: &mut App) {
+    let quitting = with_windows(cx, |windows| windows.quitting) == Some(true);
     let mut into_new = false;
     let mut into_active = false;
     for request in requests {
-        if request.files.is_empty() && crate::lifecycle::is_quit_review_open(cx) {
+        if request.files.is_empty() && (quitting || crate::lifecycle::is_quit_review_open(cx)) {
             crate::launch_handover::asked_while_quitting(cx);
         }
-        if cx.has_global::<MultipleWindows>()
+        if !quitting
+            && cx.has_global::<MultipleWindows>()
             && request.window == WindowRequest::New
             && names_only_files(&request)
         {
@@ -658,7 +679,7 @@ fn open_queued_in_last_used(cx: &mut App) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use gpui::{Empty, TestAppContext};
     use hikari_ass::load_ass;
@@ -697,9 +718,10 @@ mod tests {
         );
     }
 
-    fn shell_window(cx: &mut TestAppContext) -> AnyWindowHandle {
+    pub(crate) fn shell_window(cx: &mut TestAppContext) -> AnyWindowHandle {
         let handle: AnyWindowHandle = cx.add_window(|_, _| Empty).into();
         cx.update(|cx| {
+            install(cx);
             let _ = handle.update(cx, |_, window, cx| register_shell_window(window, cx));
             with_windows(cx, |windows| {
                 windows.open.push(OpenShellWindow {
