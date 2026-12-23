@@ -185,9 +185,7 @@ fn a_line_that_a_block_cannot_take_in_stays_a_line() {
     let line = line_of(session.document(), "k3m5x2qa", 0).id;
     assert!(session.edit_draft_text(line, b"{\\k50}ha{\\kf40}na".to_vec()));
     assert!(session.commit_draft());
-    assert!(
-        saved(&session).contains("@k3m5x2qa 8 9.5\nstyle: Romaji\n> {\\k50}ha{\\kf40}na\n")
-    );
+    assert!(saved(&session).contains("@k3m5x2qa 8 9.5\nstyle: Romaji\n> {\\k50}ha{\\kf40}na\n"));
 }
 
 #[test]
