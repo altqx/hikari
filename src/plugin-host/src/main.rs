@@ -2,9 +2,11 @@
 
 use hikari_helper_framing::{Decoder, kind};
 use hikari_plugin_host::harness::{HarnessArgs, run_plugin_tests};
-use hikari_plugin_host::{DEFAULT_MEMORY_CAP_BYTES, ipc};
+use hikari_plugin_host::ipc;
 use hikari_plugin_protocol::manifest::TrustTier;
-use hikari_plugin_protocol::wire::{HostReply, HostRequest, encode_request_frame};
+use hikari_plugin_protocol::wire::{
+    HostReply, HostRequest, MAX_PLUGIN_MEMORY_BYTES, encode_request_frame,
+};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -77,7 +79,7 @@ fn measure_per_plugin_memory(
             locale: "en".into(),
             tier: TrustTier::Restricted,
             settings_json: "{}".into(),
-            memory_cap_bytes: DEFAULT_MEMORY_CAP_BYTES,
+            memory_cap_bytes: MAX_PLUGIN_MEMORY_BYTES,
             background: false,
         };
         let reply = ipc_roundtrip(&mut stdin, &mut stdout, 1, &load_req)?;

@@ -160,6 +160,7 @@ struct CheckJob {
 }
 
 struct ScanJob {
+    installed: bool,
     environment: FontServiceEnvironment,
     cancel: Arc<AtomicBool>,
 }
@@ -167,7 +168,8 @@ struct ScanJob {
 enum WorkerOutput {
     ScanProgress(FontScanProgress),
     ScanDone {
-        faces: Vec<SystemFace>,
+        installed: Option<Vec<SystemFace>>,
+        memory: Vec<SystemFace>,
     },
     Resolved {
         id: u64,
@@ -244,15 +246,23 @@ impl FontWorker {
     }
 
     fn enqueue_scan(&self, environment: FontServiceEnvironment) {
+        self.enqueue_scan_job(environment, true);
+    }
+
+    fn enqueue_memory_scan(&self, environment: FontServiceEnvironment) {
+        self.enqueue_scan_job(environment, false);
+    }
+
+    fn enqueue_scan_job(&self, environment: FontServiceEnvironment, installed: bool) {
         let (lock, cvar) = &*self.shared;
         if let Ok(mut guard) = lock.lock() {
-            if let Some(active) = &guard.active_scan_cancel {
+            let installed =
+                installed || guard.pending_scan.as_ref().is_some_and(|job| job.installed);
+            if installed && let Some(active) = &guard.active_scan_cancel {
                 active.store(true, Ordering::Relaxed);
             }
-            if let Some(prev) = &guard.pending_scan {
-                prev.cancel.store(true, Ordering::Relaxed);
-            }
             guard.pending_scan = Some(ScanJob {
+                installed,
                 environment,
                 cancel: Arc::new(AtomicBool::new(false)),
             });
@@ -401,11 +411,14 @@ impl FontWorker {
                 }
                 true
             };
-            let mut faces = if job.environment.system_fonts {
-                service.list_system_faces(Some(&mut on_progress))
-            } else {
-                Vec::new()
-            };
+            let installed = job.installed.then(|| {
+                if job.environment.system_fonts {
+                    service.list_system_faces(Some(&mut on_progress))
+                } else {
+                    Vec::new()
+                }
+            });
+            let mut memory = Vec::new();
             if !job.cancel.load(Ordering::Relaxed) {
                 for font in &job.environment.external_fonts {
                     let parsed = hikari_fonts::external_faces(font);
@@ -415,7 +428,7 @@ impl FontWorker {
                             .and_then(|n| n.to_str())
                             .unwrap_or(&font.name);
                         let label = format!("External {stem}");
-                        faces.push(SystemFace {
+                        memory.push(SystemFace {
                             families: vec![label.clone()],
                             listed_family: label,
                             external_file: font.name.clone(),
@@ -423,14 +436,14 @@ impl FontWorker {
                             ..SystemFace::default()
                         });
                     } else {
-                        faces.extend(parsed);
+                        memory.extend(parsed);
                     }
                 }
                 for att in &job.environment.attachments {
                     let parsed = hikari_fonts::external_faces(att);
                     if parsed.is_empty() {
                         let label = format!("Attached {}", att.name);
-                        faces.push(SystemFace {
+                        memory.push(SystemFace {
                             families: vec![label.clone()],
                             listed_family: label,
                             external_file: att.name.clone(),
@@ -438,7 +451,7 @@ impl FontWorker {
                             ..SystemFace::default()
                         });
                     } else {
-                        faces.extend(parsed);
+                        memory.extend(parsed);
                     }
                 }
             }
@@ -447,7 +460,9 @@ impl FontWorker {
                 guard.scan_active = false;
                 guard.active_scan_cancel = None;
                 if !job.cancel.load(Ordering::Relaxed) {
-                    guard.outputs.push_back(WorkerOutput::ScanDone { faces });
+                    guard
+                        .outputs
+                        .push_back(WorkerOutput::ScanDone { installed, memory });
                 }
                 cvar.notify_all();
             }
@@ -573,6 +588,7 @@ pub struct FontCatalogsEntity {
     worker: FontWorker,
     session_fonts: SessionFonts,
     faces: Vec<SystemFace>,
+    installed_faces: usize,
     system_watch: Option<FolderWatch>,
     system_loading: Option<Task<()>>,
     external_watch: Option<FolderWatch>,
@@ -664,6 +680,7 @@ impl FontCatalogsEntity {
             worker,
             session_fonts: SessionFonts::new(),
             faces: Vec::new(),
+            installed_faces: 0,
             system_watch: None,
             system_loading: None,
             external_watch: None,
@@ -1476,8 +1493,13 @@ impl FontCatalogsEntity {
                 WorkerOutput::ScanProgress(progress) => {
                     cx.emit(FontCatalogsEvent::ScanProgress(progress));
                 }
-                WorkerOutput::ScanDone { faces } => {
-                    self.faces = faces;
+                WorkerOutput::ScanDone { installed, memory } => {
+                    if let Some(installed) = installed {
+                        self.installed_faces = installed.len();
+                        self.faces = installed;
+                    }
+                    self.faces.truncate(self.installed_faces);
+                    self.faces.extend(memory);
                     cx.emit(FontCatalogsEvent::FacesUpdated);
                 }
                 WorkerOutput::Resolved { id, resolution } => {
@@ -1525,6 +1547,16 @@ impl FontCatalogsEntity {
         true
     }
 
+    fn memory_fonts_changed(&mut self, cx: &mut Context<Self>) {
+        self.publish_media_font_environment(cx);
+        let scanned_before = self.generation > 0;
+        if scanned_before {
+            self.worker.enqueue_memory_scan(self.environment());
+            self.poll_worker_while_busy(cx);
+        }
+        self.announce_fonts(cx);
+    }
+
     /// Follows the active window's Project; false when its fonts are the same.
     fn sync_project_fonts(&mut self, cx: &mut Context<Self>) -> bool {
         let window = self
@@ -1534,8 +1566,7 @@ impl FontCatalogsEntity {
         let fonts = self.project_fonts.read(cx).for_session(window);
         let changed = self.session_fonts.set_project_fonts(fonts);
         if changed {
-            self.publish_media_font_environment(cx);
-            self.announce_fonts(cx);
+            self.memory_fonts_changed(cx);
         }
         changed
     }
@@ -1551,8 +1582,7 @@ impl FontCatalogsEntity {
             .unwrap_or_default();
         let changed = self.session_fonts.set_video_fonts(fonts);
         if changed {
-            self.publish_media_font_environment(cx);
-            self.announce_fonts(cx);
+            self.memory_fonts_changed(cx);
         }
         changed
     }

@@ -28,10 +28,10 @@ use hikari_shell::{
     InlineAiHandle, KeymapChanged, KeymapHandle, LineSelection, LineSpan, LineText,
     LiteralMenuItem, LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor,
     PanelRegistration, PanelRegistrationStore, PluginContent, ProblemsChanged, ProblemsHandle,
-    ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences,
-    TextMenuAction, TextMenuCapabilities, TypingStep, WindowDocumentChanged, WindowGrammar,
-    WindowSpelling, WorkspaceHandle, active_theme, build_text_menu_rows, clipboard_has_text,
-    colour_to_rgba, menu_is_open, plugin_content, register_typing_history, shared_session,
+    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, TextMenuAction,
+    TextMenuCapabilities, TypingStep, WindowDocumentChanged, WindowGrammar, WindowSpelling,
+    WorkspaceHandle, active_theme, build_text_menu_rows, clipboard_has_text, colour_to_rgba,
+    line_suggestions, menu_is_open, plugin_content, register_typing_history, shared_session,
     shell_window_of, show_context_menu, window_spell_checker,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
@@ -51,6 +51,7 @@ use crate::remove_tags_options::{
     RememberedRemoveTagsOptions, load_remove_tags_options,
     save_remove_tags_options as persist_remove_tags_options,
 };
+use crate::suggestions::PointerRested;
 use crate::tag_buttons::{
     TagButtonEditorEvent, TagButtonEditorPopover, TagButtonsModel, can_move_visual,
     visual_button_indices,
@@ -115,7 +116,7 @@ pub struct EditorPanel {
     focus_handle: FocusHandle,
     controls_focus: FocusHandle,
     tab_entry: FocusHandle,
-    i18n: Entity<I18nEntity>,
+    pub(crate) i18n: Entity<I18nEntity>,
     settings: Entity<SettingsEntity>,
     pub(crate) settings_window: WindowId,
     pub(crate) active_session: Option<Entity<DocumentSessionEntity>>,
@@ -388,6 +389,14 @@ impl EditorPanel {
                 this.handle_input_event(EditorTextRole::Translation, event, window, cx);
             },
         );
+        let sub_orig_hover =
+            cx.subscribe(&original_input, |this, _, rested: &PointerRested, cx| {
+                this.ask_hover_text(EditorTextRole::Original, rested.at_utf16, cx);
+            });
+        let sub_trans_hover =
+            cx.subscribe(&translation_input, |this, _, rested: &PointerRested, cx| {
+                this.ask_hover_text(EditorTextRole::Translation, rested.at_utf16, cx);
+            });
         let sub_tag_pop = cx.subscribe(
             &tag_button_popover,
             |this, _, event: &TagButtonEditorEvent, cx| {
@@ -551,6 +560,8 @@ impl EditorPanel {
             sub_focus,
             sub_orig,
             sub_trans,
+            sub_orig_hover,
+            sub_trans_hover,
             sub_tag_pop,
             sub_colour,
             sub_tag_list,
@@ -3635,25 +3646,12 @@ impl EditorPanel {
             EditorTextRole::Original => EditorField::Text,
             EditorTextRole::Translation => EditorField::Translation,
         };
-        let provider = cx
-            .global::<ServiceRegistryGlobal>()
-            .editor_completion()
-            .clone();
         let (_, query) = self
             .state
             .tag_list_mut()
             .trigger(&text, caret_utf16, field, true);
-        if let Some(q) = query {
-            let items = provider.completions(q.field, &q.text, q.caret, q.trigger);
-            let rows: Vec<_> = items
-                .into_iter()
-                .map(|item| {
-                    hikari_editor_core::ProviderRow::from_seam_item(item, &q.text, "plugin", false)
-                })
-                .collect();
-            self.state
-                .tag_list_mut()
-                .deliver_completions(q.request_id, rows);
+        if let Some(query) = query {
+            self.ask_for_completions(role, query, cx);
         }
         self.sync_tag_list_overlay(anchor_rect, cx);
     }
@@ -3699,8 +3697,12 @@ impl EditorPanel {
         cx.notify();
     }
 
-    fn close_tag_list(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn close_tag_list(&mut self, cx: &mut Context<Self>) {
         self.state.tag_list_mut().close();
+        self.hide_tag_list(cx);
+    }
+
+    fn hide_tag_list(&mut self, cx: &mut Context<Self>) {
         self.original_input
             .update(cx, |view, _| view.set_popup_open(false));
         self.translation_input
@@ -3710,9 +3712,17 @@ impl EditorPanel {
         cx.notify();
     }
 
-    fn sync_tag_list_overlay(&mut self, anchor_rect: Bounds<Pixels>, cx: &mut Context<Self>) {
+    pub(crate) fn sync_tag_list_overlay(
+        &mut self,
+        anchor_rect: Bounds<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.state.tag_list().popup_shown() {
-            self.close_tag_list(cx);
+            if self.state.tag_list().awaits_rows() {
+                self.hide_tag_list(cx);
+            } else {
+                self.close_tag_list(cx);
+            }
             return;
         }
         self.input_for(self.active_role)
@@ -3795,36 +3805,19 @@ impl EditorPanel {
                                 EditorTextRole::Original => EditorField::Text,
                                 EditorTextRole::Translation => EditorField::Translation,
                             };
-                            let provider = cx
-                                .global::<ServiceRegistryGlobal>()
-                                .editor_completion()
-                                .clone();
-                            let triggers = provider.trigger_chars(field);
-                            let has_provider = !triggers.is_empty();
+                            let asks = line_suggestions(cx)
+                                .is_some_and(|offers| offers.completes_after(key, field, cx));
+                            let triggers: &[char] = if asks { &[key] } else { &[] };
                             let (_, query) = self.state.tag_list_mut().typed(
                                 &effective_text,
                                 effective_caret,
                                 key,
                                 field,
-                                has_provider,
+                                true,
                                 triggers,
                             );
-                            if let Some(q) = query {
-                                let caret_utf8 =
-                                    utf16_range_to_utf8(&q.text, q.caret..q.caret).start;
-                                let items =
-                                    provider.completions(q.field, &q.text, caret_utf8, q.trigger);
-                                let rows: Vec<_> = items
-                                    .into_iter()
-                                    .map(|item| {
-                                        hikari_editor_core::ProviderRow::from_seam_item(
-                                            item, &q.text, "plugin", false,
-                                        )
-                                    })
-                                    .collect();
-                                self.state
-                                    .tag_list_mut()
-                                    .deliver_completions(q.request_id, rows);
+                            if let Some(query) = query {
+                                self.ask_for_completions(role, query, cx);
                             }
                             self.sync_tag_list_overlay(anchor_rect, cx);
                         } else if self.state.tag_list().open() {

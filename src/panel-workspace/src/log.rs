@@ -522,7 +522,7 @@ fn pop_notice(request: &LogNoticeRequest, entry: Option<i32>, cx: &mut App) {
     };
     let details = entry.filter(|_| !request.details.is_empty());
     toasts.update(cx, |host, cx| {
-        host.push_logged(level, title, text, details, cx);
+        host.push_logged(level, title, text, details, request.window, cx);
     });
 }
 

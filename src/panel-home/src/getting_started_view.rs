@@ -29,7 +29,7 @@ use hikari_shell::window_frame::{Desktop, uses_system_title_bar};
 use hikari_shell::{
     CommandRegistry, DialogAction, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle,
     LayoutDirection, LocaleDirectionExt as _, Modality, SettingsHandle, active_theme,
-    colour_to_rgba, open_dialog_window, set_active_theme, text_tooltip, type_role_size,
+    colour_to_rgba, dialog_text_size, open_dialog_window, set_active_theme, text_tooltip,
 };
 use hikari_theme::{
     BuiltinTheme, HikariTheme, ResolvedTheme, ThemeMetrics, TypeRole, UiFont, UiFontStyled as _,
@@ -802,7 +802,7 @@ fn preview_language(tag: &str, cx: &mut App) {
 
 fn muted_text(text: impl Into<gpui::SharedString>, reference: f32, cx: &App) -> gpui::Div {
     div()
-        .text_size(type_role_size(reference, cx))
+        .text_size(dialog_text_size(reference, cx))
         .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
         .child(text.into())
 }
@@ -874,7 +874,7 @@ impl GettingStartedView {
                             .when(circle.is_none(), |d| {
                                 d.border_1().border_color(colour_to_rgba(roles.line()))
                             })
-                            .text_size(type_role_size(10.0, cx))
+                            .text_size(dialog_text_size(10.0, cx))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(colour_to_rgba(circle_ink))
                             .child(if done {
@@ -1131,7 +1131,7 @@ impl GettingStartedView {
                                 .border_1()
                                 .border_color(colour_to_rgba(roles.accent()))
                                 .text_color(colour_to_rgba(roles.accent()))
-                                .text_size(type_role_size(11.0, cx))
+                                .text_size(dialog_text_size(11.0, cx))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(badge),
                         )
@@ -2383,9 +2383,10 @@ impl FormLabel {
             ..TextRun::default()
         };
         let line = SharedString::from(text.to_owned());
-        let shaped = window
-            .text_system()
-            .shape_line(line, type_role_size(size, cx), &[run], None);
+        let shaped =
+            window
+                .text_system()
+                .shape_line(line, dialog_text_size(size, cx), &[run], None);
         f32::from(shaped.width).ceil()
     }
 
@@ -2489,7 +2490,7 @@ fn block(label: String, kind: u8, grow: f32, cx: &App) -> gpui::Div {
         .bg(fill)
         .border_1()
         .border_color(colour_to_rgba(roles.line()))
-        .text_size(type_role_size(9.0, cx))
+        .text_size(dialog_text_size(9.0, cx))
         .text_color(ink)
         .overflow_hidden()
         .child(div().truncate().child(label))
@@ -2610,7 +2611,7 @@ impl Render for GettingStartedView {
             .min_h_0()
             .flex()
             .flex_row_for(direction(cx))
-            .text_size(type_role_size(13.0, cx))
+            .text_size(dialog_text_size(13.0, cx))
             .text_align_for(direction(cx))
             .line_height(gpui::relative(ui.line_height / ui.size))
             .child(self.render_steps(cx))
@@ -2629,7 +2630,7 @@ impl Render for GettingStartedView {
                             .id("getting-started-heading")
                             .role(Role::Heading)
                             .aria_label(title.clone())
-                            .text_size(type_role_size(19.0, cx))
+                            .text_size(dialog_text_size(19.0, cx))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title),
                     )

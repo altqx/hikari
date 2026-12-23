@@ -5,10 +5,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, ClickEvent, Context, CursorStyle, Div, Entity, EntityId, EventEmitter,
-    FocusHandle, Focusable, Global, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Render, RenderImage, ScrollEvent, SharedString, Stateful,
-    Subscription, WeakEntity, Window, accesskit, canvas, div, prelude::*, px,
+    AnyWindowHandle, App, Bounds, ClickEvent, Context, CursorStyle, Div, Entity, EntityId,
+    EventEmitter, FocusHandle, Focusable, Global, KeyDownEvent, Keystroke, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, RenderImage, ScrollEvent,
+    SharedString, Stateful, Subscription, WeakEntity, Window, accesskit, canvas, div, prelude::*,
+    px,
 };
 use hikari_audio_core::{
     AudioAdjacent, AudioCommitRequest, AudioDisplayOptions, AudioKaraoke, AudioKaraokeMarks,
@@ -29,11 +30,12 @@ use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::line_advance::note_line_advanced;
 use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuEvent, ContextMenuSpec, EmptyStateView, HotkeyWindow,
-    I18nEntity, I18nHandle, KeymapChanged, KeymapHandle, LocaleChanged, MenuItem, PlayingWindow,
-    SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, ShownLines,
-    WorkspaceHandle, active_shell_window, active_theme, colour_to_rgba, context_menu_for,
-    is_playback_taken, open_button_shortcut_gesture, panel_in, shared_session, show_context_menu,
-    shown_keys, shown_lines, shown_session, take_playback, window_of_panel, window_or_app_value,
+    I18nEntity, I18nHandle, KeymapChanged, KeymapHandle, LocaleChanged, MenuItem, PanelCommands,
+    PlayingWindow, SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle,
+    ShownLines, WorkspaceHandle, active_shell_window, active_theme, colour_to_rgba,
+    context_menu_for, is_playback_taken, offer_panel_commands, open_button_shortcut_gesture,
+    panel_in, shared_session, show_context_menu, shown_keys, shown_lines, shown_session,
+    take_playback, window_of_panel, window_or_app_value, window_value,
 };
 use hikari_theme::ThemeRole;
 
@@ -97,6 +99,13 @@ pub(crate) fn other_panels_pass(
     policy.allows_other_panels(timing_layout_active)
         && !moves_in_panels(ks)
         && (!typing || m.control || m.alt || m.platform)
+}
+
+/// Whether an audio command moves the keyboard focus to the waveform.
+fn takes_focus(action: &str) -> bool {
+    !["AUDIO_SCROLL_", "AUDIO_SPEED_", "AUDIO_KARAOKE_"]
+        .iter()
+        .any(|kind| action.starts_with(kind))
 }
 
 /// Audio that is still being opened.
@@ -318,6 +327,7 @@ pub struct AudioPanelView {
     live: LiveSession,
     hidden_lines: HashSet<LineId>,
     hidden_lines_stale: bool,
+    shown_in: Option<AnyWindowHandle>,
 }
 
 /// Snapshot of the workspace's active document read by the audio display between session events.
@@ -349,6 +359,62 @@ impl BasePanel for AudioPanelView {
 
     fn dump(&self, _: &App) -> PanelState {
         PanelState::new(crate::panel::AUDIO_PANEL_ID)
+    }
+
+    fn set_active(&mut self, active: bool, _: &mut Window, _: &mut Context<Self>) {
+        if !active {
+            self.shown_in = None;
+        }
+    }
+
+    fn on_removed(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        self.shown_in = None;
+    }
+}
+
+impl PanelCommands for AudioPanelView {
+    const PANEL: &'static str = crate::panel::AUDIO_PANEL_ID;
+    const COMMANDS: &'static [&'static str] = &[
+        "AUDIO_COMMIT",
+        "AUDIO_COMMIT_ALT",
+        "AUDIO_COMMIT_DEFAULT",
+        "AUDIO_GOTO",
+        "AUDIO_GOTO_END",
+        "AUDIO_GOTO_START",
+        "AUDIO_KARAOKE_KF",
+        "AUDIO_KARAOKE_SPLIT",
+        "AUDIO_LEAD_IN",
+        "AUDIO_LEAD_OUT",
+        "AUDIO_NEXT",
+        "AUDIO_NEXT_ALT",
+        "AUDIO_PLAY",
+        "AUDIO_PLAY_500MS_AFTER",
+        "AUDIO_PLAY_500MS_BEFORE",
+        "AUDIO_PLAY_500MS_FIRST",
+        "AUDIO_PLAY_500MS_LAST",
+        "AUDIO_PLAY_AFTER_MARK",
+        "AUDIO_PLAY_ALT",
+        "AUDIO_PLAY_BEFORE_MARK",
+        "AUDIO_PLAY_LINE",
+        "AUDIO_PLAY_LINE_ALT",
+        "AUDIO_PLAY_TO_END",
+        "AUDIO_PREVIOUS",
+        "AUDIO_PREVIOUS_ALT",
+        "AUDIO_SCROLL_LEFT",
+        "AUDIO_SCROLL_RIGHT",
+        "AUDIO_SPEED_DOWN",
+        "AUDIO_SPEED_UP",
+        "AUDIO_STOP",
+        "AUDIO_TAP",
+    ];
+
+    fn has_target(window: WindowId, cx: &App) -> bool {
+        window_value::<AudioPanelShared>(window, cx)
+            .is_some_and(|shared| shared.audio.lock().is_ok_and(|audio| audio.is_some()))
+    }
+
+    fn run_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.repeats_too_soon(command) || self.run_key_action(command, window, cx)
     }
 }
 
@@ -466,6 +532,7 @@ impl AudioPanelView {
             },
             hidden_lines: HashSet::new(),
             hidden_lines_stale: true,
+            shown_in: None,
         };
         panel._session_sub = shared_session(shell, cx)
             .or_else(|| cx.try_global::<SharedSessionHandle>().map(|h| h.0.clone()))
@@ -1531,6 +1598,9 @@ impl AudioPanelView {
         cx: &mut Context<Self>,
     ) -> bool {
         if action.starts_with("AUDIO_") {
+            if self.shown_in == Some(window.window_handle()) && takes_focus(action) {
+                window.focus(&self.focus_handle, cx);
+            }
             return self.dispatch_audio_action(action, cx);
         }
         let action = action.to_owned();
@@ -1792,6 +1862,8 @@ impl Focusable for AudioPanelView {
 
 impl Render for AudioPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        offer_panel_commands(window, cx);
+        self.shown_in = Some(window.window_handle());
         let theme = active_theme(cx);
         apply_theme_audio_colours(&theme, &mut self.display_options);
         let options = self.display_options.clone();

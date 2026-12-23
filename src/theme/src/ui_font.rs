@@ -16,6 +16,8 @@ pub enum RoleScale {
     /// `TypeRoles.sized(font, reference)`: program points × reference / 13, at least 8 pt, which Qt
     /// rounds to half points before the whole pixel.
     Reference(f32),
+    /// `DialogWindow.fontAt(reference)`: as [`RoleScale::Reference`], without the least size.
+    Unbounded(f32),
     /// `Math.round(Qt.application.font.pixelSize * factor)`.
     PixelFactor(f32),
     /// `Math.max(min, Qt.application.font.pixelSize - by)`.
@@ -31,7 +33,7 @@ pub struct TypeRole {
 
 impl TypeRole {
     /// `DialogWindow.fontAt(14, Font.DemiBold)`: the text a dialog asks or states first.
-    pub const DIALOG_TITLE: Self = Self::new(14.0, FontWeight::SEMIBOLD);
+    pub const DIALOG_TITLE: Self = Self::dialog(14.0, FontWeight::SEMIBOLD);
     pub const BODY: Self = Self::new(13.0, FontWeight::NORMAL);
     pub const BODY_STRONG: Self = Self::new(13.0, FontWeight::SEMIBOLD);
     pub const SMALL: Self = Self::new(12.0, FontWeight::NORMAL);
@@ -46,6 +48,14 @@ impl TypeRole {
     pub const fn new(reference: f32, weight: FontWeight) -> Self {
         Self {
             scale: RoleScale::Reference(reference),
+            weight,
+        }
+    }
+
+    /// A text of a qt-final `DialogWindow`, sized by its `fontAt`.
+    pub const fn dialog(reference: f32, weight: FontWeight) -> Self {
+        Self {
+            scale: RoleScale::Unbounded(reference),
             weight,
         }
     }
@@ -151,13 +161,18 @@ impl UiFont {
         Self::current(cx).line_height
     }
 
+    fn scaled_size(&self, reference: f32) -> f32 {
+        let points = self.points * reference / BODY_REFERENCE;
+        points_to_px((points * 2.0).round() / 2.0)
+    }
+
     pub fn role_size(&self, role: TypeRole) -> Pixels {
         let body = f32::from(self.size);
         px(match role.scale {
-            RoleScale::Reference(reference) => {
-                let points = self.points * reference / BODY_REFERENCE;
-                points_to_px((points.max(MIN_ROLE_POINTS) * 2.0).round() / 2.0)
-            }
+            RoleScale::Reference(reference) => self
+                .scaled_size(reference)
+                .max(points_to_px(MIN_ROLE_POINTS)),
+            RoleScale::Unbounded(reference) => self.scaled_size(reference),
             RoleScale::PixelFactor(factor) => (body * factor).round(),
             RoleScale::PixelsLess { by, min } => (body - by).max(min),
         })
@@ -277,6 +292,7 @@ mod tests {
             (14.0, menu_less, 18.0),
             (8.0, TypeRole::TINY, 11.0),
             (8.0, TypeRole::NOTE, 9.0),
+            (8.0, TypeRole::dialog(12.0, FontWeight::NORMAL), 10.0),
             (8.0, menu_less, 10.0),
         ];
         for (points, role, want) in cases {
