@@ -1,19 +1,23 @@
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable,
-    KeyDownEvent, MouseButton, MouseDownEvent, SharedString, Window, div, prelude::*, px,
+    KeyDownEvent, MouseButton, MouseDownEvent, ScrollHandle, SharedString, Window, accesskit, div,
+    prelude::*, px,
 };
 
 use std::rc::Rc;
 
+use gpui_component::input::InputEvent;
+use hikari_shell::controls::TextField;
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, I18nEntity, I18nHandle, MessageBoxSpec,
     MessageChoice, MessageChoiceRole, MessageHost, Modality, NoticeSeverity, open_dialog_window,
 };
 use hikari_theme::ui_font::{TypeRole, UiFontStyled as _};
 
+use crate::field_inputs::{FieldInputs, FieldKey, FieldText, with_field_keys};
 use crate::state::NodeEffects;
 use crate::text::{tr, tr_args};
-use crate::widgets::{Pal, TextInput, TextKey, button, text_field, tool_button};
+use crate::widgets::{Pal, button, tool_button};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Row {
@@ -26,7 +30,10 @@ pub struct NodeLibraryDialog {
     effects: Entity<NodeEffects>,
     focus: FocusHandle,
     current: Option<usize>,
-    renaming: Option<TextInput>,
+    scroll: ScrollHandle,
+    show_current: bool,
+    renaming: Option<String>,
+    fields: FieldInputs<()>,
     refusal: String,
     messages: Entity<MessageHost>,
     dialog: Option<DialogWindowHandle>,
@@ -34,7 +41,7 @@ pub struct NodeLibraryDialog {
 
 /// Opens the Manage library dialog over `window`, which must render a [`hikari_shell::DialogHost`].
 pub fn open_library_dialog(window: &mut Window, cx: &mut App) {
-    let effects = NodeEffects::global(cx);
+    let effects = NodeEffects::of(window, cx);
     let view = cx.new(|cx| NodeLibraryDialog::new(effects, cx));
     let mut spec = DialogWindowSpec::new(
         "nodeLibrary",
@@ -50,20 +57,27 @@ pub fn open_library_dialog(window: &mut Window, cx: &mut App) {
     view.update(cx, |this, _| this.dialog = dialog);
 }
 
+pub(crate) fn message_host(cx: &mut App) -> Entity<MessageHost> {
+    let i18n = cx
+        .try_global::<I18nHandle>()
+        .map(|handle| handle.0.clone())
+        .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
+    cx.new(|cx| MessageHost::new(i18n, cx))
+}
+
 impl NodeLibraryDialog {
     fn new(effects: Entity<NodeEffects>, cx: &mut Context<Self>) -> Self {
         cx.observe(&effects, |_, _, cx| cx.notify()).detach();
-        let i18n = cx
-            .try_global::<I18nHandle>()
-            .map(|handle| handle.0.clone())
-            .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
         let mut this = Self {
             effects,
             focus: cx.focus_handle(),
             current: None,
+            scroll: ScrollHandle::new(),
+            show_current: false,
             renaming: None,
+            fields: FieldInputs::default(),
             refusal: String::new(),
-            messages: cx.new(|cx| MessageHost::new(i18n, cx)),
+            messages: message_host(cx),
             dialog: None,
         };
         this.current = (!this.rows(cx).is_empty()).then_some(0);
@@ -107,6 +121,7 @@ impl NodeLibraryDialog {
         if i != self.current {
             self.renaming = None;
             self.refusal.clear();
+            self.show_current = true;
         }
         self.current = i;
     }
@@ -117,7 +132,7 @@ impl NodeLibraryDialog {
                 .effects
                 .read(cx)
                 .controller()
-                .library_name_problem(&row.tier, &row.name, input.trimmed())
+                .library_name_problem(&row.tier, &row.name, input.trim())
                 .map(|p| tr(cx, p.message_id()))
                 .unwrap_or_default(),
             _ => self.refusal.clone(),
@@ -127,7 +142,7 @@ impl NodeLibraryDialog {
     fn start_rename(&mut self, cx: &mut Context<Self>) {
         if let Some(row) = self.current_row(cx) {
             self.refusal.clear();
-            self.renaming = Some(TextInput::selected_all(row.name));
+            self.renaming = Some(row.name);
             cx.notify();
         }
     }
@@ -139,7 +154,7 @@ impl NodeLibraryDialog {
         if !self.problem(cx).is_empty() {
             return;
         }
-        let name = input.trimmed().to_owned();
+        let name = input.trim().to_owned();
         self.renaming = None;
         if name != row.name
             && self
@@ -259,16 +274,25 @@ impl NodeLibraryDialog {
         cx.notify();
     }
 
+    fn name_event(&mut self, _: &(), event: &InputEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if matches!(event, InputEvent::Change) && self.renaming.is_some() {
+            self.renaming = self.fields.text(&(), cx);
+            cx.notify();
+        }
+    }
+
+    fn name_key(&mut self, key: FieldKey, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        match key {
+            FieldKey::Accept { .. } => self.rename(cx),
+            FieldKey::Cancel => self.renaming = None,
+            _ => return false,
+        }
+        true
+    }
+
     fn key_down(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
-        if let Some(input) = self.renaming.as_mut() {
-            match input.handle_key_with_clipboard(ks, cx) {
-                TextKey::Accept => self.rename(cx),
-                TextKey::Cancel => self.renaming = None,
-                _ => {}
-            }
-            cx.stop_propagation();
-            cx.notify();
+        if self.renaming.is_some() {
             return;
         }
         let n = self.rows(cx).len();
@@ -320,10 +344,14 @@ impl Render for NodeLibraryDialog {
         let headed = self.effects.read(cx).controller().has_project_library();
         let mut list = div()
             .id("node-library-list")
+            .role(accesskit::Role::List)
+            .aria_label(tr(cx, "node-effects-saved-graphs"))
             .size_full()
             .flex()
             .flex_col()
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll);
+        let mut drawn = 0;
         for (i, r) in rows.iter().enumerate() {
             if headed && (i == 0 || rows[i - 1].tier != r.tier) {
                 list = list.child(
@@ -342,11 +370,15 @@ impl Render for NodeLibraryDialog {
                             },
                         ))),
                 );
+                drawn += 1;
             }
             let lit = self.current == Some(i);
             let editing = lit && self.renaming.is_some();
             let mut row = div()
                 .id(("node-library-row", i))
+                .role(accesskit::Role::ListItem)
+                .aria_label(r.name.clone())
+                .aria_selected(lit)
                 .relative()
                 .w_full()
                 .flex_shrink_0()
@@ -380,11 +412,26 @@ impl Render for NodeLibraryDialog {
                 );
             }
             if editing {
-                if let Some(input) = &self.renaming {
-                    row =
-                        row.child(div().flex_1().child(
-                            text_field("node-library-name", input, true, "", &pal).w_full(),
-                        ));
+                if let Some(name) = self.renaming.clone() {
+                    let state = self.fields.opened(
+                        &(),
+                        FieldText {
+                            text: name,
+                            ..FieldText::default()
+                        },
+                        true,
+                        Self::name_event,
+                        window,
+                        cx,
+                    );
+                    let field = TextField::new("node-library-name", &state)
+                        .aria_label(tr(cx, "node-effects-name"))
+                        .aria_description(problem.clone());
+                    row = row.child(div().flex_1().child(with_field_keys(
+                        field,
+                        Self::name_key,
+                        cx,
+                    )));
                 }
             } else {
                 row = row.child(
@@ -422,7 +469,7 @@ impl Render for NodeLibraryDialog {
                             tool_button(
                                 "node-library-rename",
                                 "edit",
-                                None,
+                                tr(cx, "node-effects-rename-194fe08b"),
                                 true,
                                 false,
                                 &pal,
@@ -437,7 +484,7 @@ impl Render for NodeLibraryDialog {
                             tool_button(
                                 "node-library-delete",
                                 "delete",
-                                None,
+                                tr(cx, "node-effects-delete"),
                                 true,
                                 false,
                                 &pal,
@@ -450,8 +497,13 @@ impl Render for NodeLibraryDialog {
                         );
                 }
             }
+            if lit && std::mem::take(&mut self.show_current) {
+                self.scroll.scroll_to_item(drawn);
+            }
             list = list.child(row);
+            drawn += 1;
         }
+        self.fields.drop_undrawn(&self.focus, window, cx);
         let mut body = div()
             .id("node-library-dialog")
             .relative()
@@ -478,6 +530,9 @@ impl Render for NodeLibraryDialog {
                 .gap(px(8.0))
                 .child(
                     div()
+                        .id("node-library-problem")
+                        .role(accesskit::Role::Alert)
+                        .aria_label(problem.clone())
                         .flex_1()
                         .min_w_0()
                         .text_color(pal.danger)

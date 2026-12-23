@@ -251,7 +251,7 @@ mod tests {
 
     use super::*;
 
-    const LINE: &[u8] = b"[Events]\nDialogue: 0,0:01:00.00,0:01:02.00,Default,,0,0,0,,a\n";
+    const LINE: &[u8] = b"[Events]\nFormat: Start, End, Text\nDialogue: 0:01:00.00,0:01:02.00,a\n";
 
     #[gpui::test]
     fn retimes_its_own_windows_document_while_another_window_is_active(cx: &mut TestAppContext) {

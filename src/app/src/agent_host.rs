@@ -206,12 +206,12 @@ pub(crate) fn bind_agent_host(
 
 #[cfg(test)]
 mod tests {
-    use gpui::{AppContext as _, TestAppContext};
+    use gpui::TestAppContext;
     use hikari_ai::features::{AiFeaturePorts, AiFeatures};
     use hikari_ai::{ApiCaller, ApiError};
     use hikari_ai_ui::new_ai_settings_store;
-    use hikari_settings::{Defaults, WindowId};
-    use hikari_shell::{OpenProject, SettingsEntity, SettingsHandle, install_shell_globals};
+    use hikari_settings::WindowId;
+    use hikari_shell::{OpenProject, SettingsHandle, install_shell_globals};
     use serde_json::Value;
 
     use super::*;
@@ -231,8 +231,6 @@ mod tests {
         let second = WindowId(1);
         cx.update(|cx| {
             install_shell_globals(cx);
-            let workspace = cx.new(|_| WorkspaceEntity::new());
-            cx.set_global(WorkspaceHandle(workspace));
             let projects = cx.global::<ProjectsHandle>().0.clone();
             for (window, root) in [(WindowId(0), "/first"), (second, "/second")] {
                 let project = OpenProject {
@@ -242,8 +240,7 @@ mod tests {
                 };
                 projects.update(cx, |p, cx| p.set_project(window, Some(project), cx));
             }
-            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
-            cx.set_global(SettingsHandle(settings.clone()));
+            let settings = cx.global::<SettingsHandle>().0.clone();
             let store = new_ai_settings_store(settings.read(cx));
             let features = AiFeatures::new(Arc::clone(&store), AiFeaturePorts::default());
             let controller = AgentController::new(features, store, host.clone(), None);

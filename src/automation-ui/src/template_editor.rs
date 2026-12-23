@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::rc::Rc;
 
 use hikari_ass::ass_line_text;
@@ -186,6 +187,11 @@ fn parse_report(report: &str) -> Option<serde_json::Map<String, serde_json::Valu
     (obj.get("report").and_then(|v| v.as_str()) == Some("karaoke-templater")).then(|| obj.clone())
 }
 
+/// An ASS line ends at a line break, so each one becomes a space.
+fn on_one_line(text: &str) -> String {
+    text.replace("\r\n", " ").replace(['\r', '\n'], " ")
+}
+
 fn edited_line(mut line: Line, pending: &PendingEdit) -> Line {
     let mut changed = false;
     if let Some(ref text) = pending.text {
@@ -217,6 +223,10 @@ fn edited_line(mut line: Line, pending: &PendingEdit) -> Line {
     line
 }
 
+fn number_of(id: LineId, session: &DocumentSession) -> usize {
+    session.document().row(id).map_or(0, |row| row + 1)
+}
+
 fn template_key_of(line: &Line) -> String {
     format!(
         "{}\x1f{}\x1f{}\x1f{}\x1f{}",
@@ -246,12 +256,44 @@ fn generated_key(doc: &SubtitleDocument) -> String {
     out
 }
 
+struct DocumentScan {
+    document: SessionSerial,
+    revision: u64,
+    templates: Vec<LineId>,
+    template_count: usize,
+    karaoke_count: usize,
+    mode: Option<Mode>,
+}
+
+impl DocumentScan {
+    fn of(session: &DocumentSession) -> Self {
+        let mut scan = Self {
+            document: session.serial(),
+            revision: session.revision(),
+            templates: Vec::new(),
+            template_count: 0,
+            karaoke_count: 0,
+            mode: document_decided_mode(session.document()),
+        };
+        for line in session.document().lines() {
+            let kind = template_kind_of(line);
+            if kind.is_some() {
+                scan.templates.push(line.id);
+            }
+            scan.template_count += usize::from(kind == Some(TemplateKind::Template));
+            scan.karaoke_count += usize::from(is_karaoke_line(line));
+        }
+        scan
+    }
+}
+
 /// Controller for the Karaoke Template Editor panel: debounced edits, live preview,
 /// unmarked generated-line owner matching, completions, effect picker, mode switching, and presets.
 pub struct TemplateEditorController {
     trust: SharedLuaTrust,
     host_state: Option<Box<dyn Fn() -> String>>,
     host_seen: String,
+    scan: RefCell<Option<Rc<DocumentScan>>>,
     templater: Option<SharedTemplater>,
     plugin_presets: Vec<PluginKaraokePreset>,
     editable: bool,
@@ -315,6 +357,7 @@ impl TemplateEditorController {
             trust,
             host_state: None,
             host_seen: String::new(),
+            scan: RefCell::new(None),
             templater: None,
             plugin_presets: Vec::new(),
             editable: false,
@@ -547,34 +590,38 @@ impl TemplateEditorController {
         self.editable
     }
 
+    fn scan(&self, session: &DocumentSession) -> Rc<DocumentScan> {
+        let mut kept = self.scan.borrow_mut();
+        let now = (session.serial(), session.revision());
+        if let Some(scan) = &*kept
+            && (scan.document, scan.revision) == now
+        {
+            return Rc::clone(scan);
+        }
+        Rc::clone(kept.insert(Rc::new(DocumentScan::of(session))))
+    }
+
     pub fn template_count(&self, session: &DocumentSession) -> usize {
-        session
-            .document()
-            .lines()
-            .filter(|l| template_kind_of(l) == Some(TemplateKind::Template))
-            .count()
+        self.scan(session).template_count
     }
 
     pub fn code_count(&self, session: &DocumentSession) -> usize {
-        session
-            .document()
-            .lines()
-            .filter(|l| template_kind_of(l) == Some(TemplateKind::Code))
-            .count()
+        let scan = self.scan(session);
+        scan.templates.len() - scan.template_count
     }
 
     pub fn karaoke_count(&self, session: &DocumentSession) -> usize {
-        session
-            .document()
-            .lines()
-            .filter(|l| is_karaoke_line(l))
-            .count()
+        self.scan(session).karaoke_count
     }
 
     pub fn templates(&self, session: &DocumentSession) -> Vec<TemplateListRow> {
         let baseline = self.baselines.get(&session.serial());
         let mut out = Vec::new();
-        for (idx, line) in session.document().lines().enumerate() {
+        let document = session.document();
+        for &id in &self.scan(session).templates {
+            let Some(line) = document.line(id) else {
+                continue;
+            };
             let Some(kind) = template_kind_of(line) else {
                 continue;
             };
@@ -601,7 +648,7 @@ impl TemplateEditorController {
             };
             out.push(TemplateListRow {
                 id: line.id,
-                number: idx + 1,
+                number: number_of(id, session),
                 kind,
                 effect: String::from_utf8_lossy(&record.effect).into_owned(),
                 style: String::from_utf8_lossy(&record.style).into_owned(),
@@ -631,14 +678,7 @@ impl TemplateEditorController {
     }
 
     pub fn current_number(&self, session: &DocumentSession) -> usize {
-        let Some(cur) = self.current else {
-            return 0;
-        };
-        session
-            .document()
-            .lines()
-            .position(|l| l.id == cur)
-            .map_or(0, |i| i + 1)
+        self.current.map_or(0, |id| number_of(id, session))
     }
 
     pub fn current_is_code(&self, session: &DocumentSession) -> bool {
@@ -744,14 +784,7 @@ impl TemplateEditorController {
     }
 
     pub fn source_number(&self, session: &DocumentSession) -> usize {
-        let Some(source_id) = self.source else {
-            return 0;
-        };
-        session
-            .document()
-            .lines()
-            .position(|l| l.id == source_id)
-            .map_or(0, |i| i + 1)
+        self.source.map_or(0, |id| number_of(id, session))
     }
 
     pub fn source_style(&self, session: &DocumentSession) -> String {
@@ -781,13 +814,19 @@ impl TemplateEditorController {
         self.source_record(session).map_or(0, |r| line_ms(&r).1)
     }
 
-    pub fn preview_lines(&self) -> Vec<PreviewLineRow> {
+    pub fn preview_count(&self) -> usize {
+        self.preview.as_ref().map_or(0, Vec::len)
+    }
+
+    pub fn preview_rows(&self, rows: Range<usize>) -> Vec<PreviewLineRow> {
         let Some(ref preview) = self.preview else {
             return Vec::new();
         };
         preview
             .iter()
             .enumerate()
+            .take(rows.end)
+            .skip(rows.start)
             .map(|(k, l)| {
                 let (start_ms, end_ms) = line_ms(l);
                 let text_bytes = if l.translation.is_empty() {
@@ -960,20 +999,6 @@ impl TemplateEditorController {
         self.schedule_preview(session);
     }
 
-    pub fn changed_number(&self, session: &DocumentSession) -> usize {
-        self.templates(session)
-            .into_iter()
-            .find(|row| row.changed)
-            .map_or(0, |row| row.number)
-    }
-
-    pub fn changed_count(&self, session: &DocumentSession) -> usize {
-        self.templates(session)
-            .into_iter()
-            .filter(|row| row.changed)
-            .count()
-    }
-
     pub fn last_apply(&self) -> Option<&TemplateApplySummary> {
         self.last_apply.as_ref()
     }
@@ -1017,7 +1042,7 @@ impl TemplateEditorController {
     }
 
     fn decided_mode(&self, session: &DocumentSession) -> Option<Mode> {
-        document_decided_mode(session.document())
+        self.scan(session).mode
     }
 
     pub fn mode_undecided(&self, session: &DocumentSession) -> bool {
@@ -1135,7 +1160,7 @@ impl TemplateEditorController {
     }
 
     pub fn set_text(&mut self, text: impl Into<String>, session: &mut DocumentSession) {
-        let text = text.into();
+        let text = on_one_line(&text.into());
         if text != self.text(session) {
             self.edit(
                 PendingEdit {
@@ -2339,7 +2364,10 @@ impl TemplateEditorController {
 
     pub fn ln_use(&self, session: &DocumentSession) -> LnUse {
         let mut use_state = LnUse::default();
-        for line in session.document().lines() {
+        for &id in &self.scan(session).templates {
+            let Some(line) = session.document().line(id) else {
+                continue;
+            };
             if template_kind_of(line) != Some(TemplateKind::Code) {
                 continue;
             }
@@ -2435,7 +2463,7 @@ impl TemplateEditorController {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hikari_ass::load_ass;
+    use hikari_ass::{SaveOptions, encode_ass, load_ass};
     use hikari_document::{DocumentSession, Selection};
 
     const SAMPLE_ASS: &str = "\
@@ -2626,6 +2654,24 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}Ha{\\k50}lo
         session.set_selection(Selection::single(ids[0]));
         ctrl.refresh(&mut session);
         assert_eq!(ctrl.current(), Some(ids[0]));
+    }
+
+    #[test]
+    fn a_line_break_in_the_text_keeps_the_template_on_one_line_of_the_file() {
+        let mut session = sample_session();
+        let mut ctrl = shown_for(&mut session);
+        let template = ctrl.templates(&session)[1].id;
+        ctrl.set_current(Some(template), &mut session);
+        ctrl.set_text("{\\blur2}\r\n{\\bord1}\n{\\shad0}", &mut session);
+        ctrl.commit(&mut session);
+
+        let texts = |document: &SubtitleDocument| -> Vec<Vec<u8>> {
+            document.lines().map(|line| line.text.clone()).collect()
+        };
+        let saved = encode_ass(session.document().parts(), SaveOptions::default());
+        let reopened = SubtitleDocument::new(load_ass(&saved).document);
+        assert_eq!(texts(&reopened), texts(session.document()));
+        assert!(texts(&reopened).contains(&b"{\\blur2} {\\bord1} {\\shad0}".to_vec()));
     }
 
     #[test]

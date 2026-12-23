@@ -2,20 +2,33 @@ use crate::script_host::{
     LuaScriptHost, RunOutcome, ScriptHostEvent, ScriptHostState, ServiceHandler, ServiceReply,
 };
 use crate::template_preview::{PreviewRun, is_preview_service};
-use hikari_lua_protocol::{HostServiceReply, HostServiceRequest, MacroSnapshot};
+use hikari_lua_protocol::{HostServiceReply, HostServiceRequest, MacroResult, MacroSnapshot};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+const ALL_LINES_MACRO: usize = 0;
 const SELECTED_LINES_MACRO: usize = 1;
 
+/// How a run started with [`KaraokePreviewRunner::apply`] ended.
+#[derive(Debug, Clone)]
+pub struct TemplaterRun {
+    pub outcome: RunOutcome,
+    pub macro_name: String,
+    pub result: Option<MacroResult>,
+    pub message: String,
+}
+
+pub type TemplaterDone = Box<dyn FnOnce(TemplaterRun) + Send + 'static>;
+pub type ProgressHandler = Arc<dyn Fn(f64) + Send + Sync + 'static>;
 pub type PreviewDone = Box<dyn FnOnce(PreviewRun) + Send + 'static>;
 pub type ReadyChangedHandler = Arc<dyn Fn() + Send + Sync + 'static>;
 
 struct Pending {
+    macro_index: usize,
     snapshot: MacroSnapshot,
-    done: PreviewDone,
+    done: TemplaterDone,
 }
 
 struct RunnerState {
@@ -27,8 +40,9 @@ struct RunnerState {
     on_ready_changed: Option<ReadyChangedHandler>,
     host: Option<Arc<LuaScriptHost>>,
     host_generation: u64,
+    on_progress: Option<ProgressHandler>,
     pending: Option<Pending>,
-    running: Option<PreviewDone>,
+    running: Option<(String, TemplaterDone)>,
     busy: bool,
 }
 
@@ -65,13 +79,14 @@ impl RunnerShared {
                 return;
             }
             let next = st.pending.take().unwrap();
+            let macro_name = host.info().macros[next.macro_index].name.clone();
             st.busy = true;
-            st.running = Some(next.done);
-            (host, next.snapshot)
+            st.running = Some((macro_name, next.done));
+            (host, next.macro_index, next.snapshot)
         };
 
-        let (host, snapshot) = to_start;
-        if !host.run(SELECTED_LINES_MACRO as i32, &snapshot, true) {
+        let (host, macro_index, snapshot) = to_start;
+        if !host.run(macro_index as i32, &snapshot, true) {
             let err = host.last_error();
             let done = {
                 let mut st = self.lock();
@@ -79,12 +94,26 @@ impl RunnerShared {
                 st.running.take()
             };
             self.changed.notify_all();
-            if let Some(done) = done {
-                done(PreviewRun {
+            if let Some((macro_name, done)) = done {
+                done(TemplaterRun {
+                    outcome: RunOutcome::Failed,
+                    macro_name,
                     result: None,
-                    error: err,
+                    message: err,
                 });
             }
+        }
+    }
+
+    fn on_unavailable(&self, message: String) {
+        let pending = self.lock().pending.take();
+        if let Some(pending) = pending {
+            (pending.done)(TemplaterRun {
+                outcome: RunOutcome::HelperLost,
+                macro_name: String::new(),
+                result: None,
+                message,
+            });
         }
     }
 
@@ -114,36 +143,27 @@ impl RunnerShared {
                         }
                     }
                 });
-            if let Some(done) = done {
-                done(PreviewRun {
+            if let Some((macro_name, done)) = done {
+                done(TemplaterRun {
+                    outcome,
+                    macro_name,
                     result: None,
-                    error: message,
+                    message,
                 });
             }
             return;
         }
 
-        if let Some(done) = done {
-            let preview = if outcome == RunOutcome::Ok {
-                let result = host_for_result.and_then(|h| h.last_result());
-                if result.is_some() {
-                    PreviewRun {
-                        result,
-                        error: String::new(),
-                    }
-                } else {
-                    PreviewRun {
-                        result: None,
-                        error: message,
-                    }
-                }
-            } else {
-                PreviewRun {
-                    result: None,
-                    error: message,
-                }
-            };
-            done(preview);
+        if let Some((macro_name, done)) = done {
+            let result = (outcome == RunOutcome::Ok)
+                .then(|| host_for_result.and_then(|h| h.last_result()))
+                .flatten();
+            done(TemplaterRun {
+                outcome,
+                macro_name,
+                result,
+                message,
+            });
         }
 
         self.start_next();
@@ -165,6 +185,7 @@ impl KaraokePreviewRunner {
                     grace_ms: 3000,
                     services: None,
                     on_ready_changed: None,
+                    on_progress: None,
                     host: None,
                     host_generation: 0,
                     pending: None,
@@ -182,6 +203,10 @@ impl KaraokePreviewRunner {
 
     pub fn on_ready_changed(&self, handler: ReadyChangedHandler) {
         self.shared.lock().on_ready_changed = Some(handler);
+    }
+
+    pub fn on_progress(&self, handler: ProgressHandler) {
+        self.shared.lock().on_progress = Some(handler);
     }
 
     pub fn set_grace_period(&self, ms: u64) {
@@ -246,11 +271,25 @@ impl KaraokePreviewRunner {
                             shared.emit_ready_changed();
                             shared.start_next();
                         }
-                        ScriptHostEvent::LoadFailed(_) | ScriptHostEvent::Unavailable(_) => {
+                        ScriptHostEvent::LoadFailed(message)
+                        | ScriptHostEvent::Unavailable(message) => {
                             if shared.lock().host_generation != generation {
                                 return;
                             }
                             shared.emit_ready_changed();
+                            shared.on_unavailable(message);
+                        }
+                        ScriptHostEvent::Progress(percent) => {
+                            let handler = {
+                                let st = shared.lock();
+                                if st.host_generation != generation {
+                                    return;
+                                }
+                                st.on_progress.clone()
+                            };
+                            if let Some(handler) = handler {
+                                handler(percent);
+                            }
                         }
                         ScriptHostEvent::Finished { outcome, message } => {
                             shared.on_finished(generation, outcome, message);
@@ -331,9 +370,53 @@ impl KaraokePreviewRunner {
     }
 
     pub fn run(&self, snapshot: MacroSnapshot, done: PreviewDone) {
+        let done: TemplaterDone = Box::new(move |run| {
+            let ran = run.result.is_some();
+            done(PreviewRun {
+                result: run.result,
+                error: if ran { String::new() } else { run.message },
+            });
+        });
+        self.start(SELECTED_LINES_MACRO, snapshot, done);
+    }
+
+    /// Runs the templater for the whole document or its selected lines. `done` also hears of a run
+    /// that [`Self::stop`] ended.
+    pub fn apply(&self, selected_only: bool, snapshot: MacroSnapshot, done: TemplaterDone) {
+        let macro_index = if selected_only {
+            SELECTED_LINES_MACRO
+        } else {
+            ALL_LINES_MACRO
+        };
+        self.start(macro_index, snapshot, done);
+    }
+
+    pub fn stop(&self) {
+        let (pending, host) = {
+            let mut st = self.shared.lock();
+            (st.pending.take(), st.host.clone().filter(|_| st.busy))
+        };
+        if let Some(pending) = pending {
+            (pending.done)(TemplaterRun {
+                outcome: RunOutcome::Cancelled,
+                macro_name: String::new(),
+                result: None,
+                message: String::new(),
+            });
+        }
+        if let Some(host) = host {
+            host.cancel();
+        }
+    }
+
+    fn start(&self, macro_index: usize, snapshot: MacroSnapshot, done: TemplaterDone) {
         let cancel_host = {
             let mut st = self.shared.lock();
-            st.pending = Some(Pending { snapshot, done });
+            st.pending = Some(Pending {
+                macro_index,
+                snapshot,
+                done,
+            });
             if st.busy {
                 st.running = None;
                 st.host.clone()

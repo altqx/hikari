@@ -481,7 +481,7 @@ impl PanelRegistration for HistoryPanelRegistration {
 mod tests {
     use gpui::{App, AppContext as _, Entity};
     use hikari_settings::WindowId;
-    use hikari_shell::{I18nEntity, WorkspaceEntity, install_shell_globals};
+    use hikari_shell::{I18nHandle, WorkspaceEntity, install_shell_globals};
 
     use super::HistoryPanelView;
 
@@ -508,7 +508,7 @@ mod tests {
                     w.create_new_in(SECOND, cx);
                     w.activate_window(SECOND, cx);
                 });
-                let i18n = cx.new(|_| I18nEntity::bundled());
+                let i18n = cx.global::<I18nHandle>().0.clone();
                 let history =
                     cx.new(|cx| HistoryPanelView::new(workspace.clone(), FIRST, i18n, cx));
                 (workspace, history)

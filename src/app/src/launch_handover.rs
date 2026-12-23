@@ -276,10 +276,7 @@ mod tests {
     }
 
     fn handover(folder: &Path) -> Handover {
-        Handover {
-            kept: Some(folder.join("HandedOn-test.json")),
-            ..Handover::new(folder, location(folder))
-        }
+        Handover::new(folder, location(folder))
     }
 
     fn start(folder: &Path) -> Handover {

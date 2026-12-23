@@ -175,23 +175,6 @@ fn pending_count(timer: &KanjiTimer) -> usize {
     timer.pending().len() + timer.pending_skips().len()
 }
 
-fn read_timer_lines(timer: &mut KanjiTimer, styles: [&String; 2], session: &DocumentSession) {
-    let [romaji, kanji] = styles.map(|style| style.as_bytes());
-    let (romaji, kanji) = kanji_timer_lines(session.document(), romaji, kanji);
-    timer.set_lines(romaji, kanji);
-}
-
-fn write_pending(
-    timer: &mut KanjiTimer,
-    styles: [&String; 2],
-    session: &mut DocumentSession,
-) -> Result<(), CommandRefusal> {
-    apply_kanji_timer(timer, session)?;
-    timer.applied();
-    read_timer_lines(timer, styles, session);
-    Ok(())
-}
-
 pub struct KanjiTimerController {
     options: KanjiTimerOptions,
     open: bool,
@@ -839,8 +822,14 @@ impl KanjiTimerController {
         if !timer.has_pending() {
             return Ok(true);
         }
-        let styles = [&self.romaji_style, &self.kanji_style];
-        write_pending(timer, styles, session)?;
+        apply_kanji_timer(timer, session)?;
+        timer.applied();
+        let (romaji, kanji) = kanji_timer_lines(
+            session.document(),
+            self.romaji_style.as_bytes(),
+            self.kanji_style.as_bytes(),
+        );
+        timer.set_lines(romaji, kanji);
         Ok(true)
     }
 
@@ -881,10 +870,15 @@ impl KanjiTimerController {
         let Some(timer) = &mut kept.timer else {
             return Ok(());
         };
-        let styles = [&kept.romaji_style, &kept.kanji_style];
-        read_timer_lines(timer, styles, session);
+        let (romaji, kanji) = kanji_timer_lines(
+            session.document(),
+            kept.romaji_style.as_bytes(),
+            kept.kanji_style.as_bytes(),
+        );
+        timer.set_lines(romaji, kanji);
         if timer.has_pending() {
-            write_pending(timer, styles, session)?;
+            apply_kanji_timer(timer, session)?;
+            timer.applied();
         }
         Ok(())
     }

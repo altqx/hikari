@@ -444,10 +444,13 @@ fn many_new_lines_go_where_one_after_another_would() {
     let (mut together, mut one_by_one) = (doc_from(source), doc_from(source));
     let b = one_by_one.lines().nth(1).expect("b").id;
 
-    assert!(together.insert_lines_before(b, &new) && together.append_lines(&new));
+    assert!(together.insert_lines_before(b, &new));
     for line in &new {
         assert!(one_by_one.insert_line_before(b, line).is_some());
     }
+    let appended = together.append_lines(&new).expect("an Events section");
+    let ids: Vec<_> = together.lines().skip(5).map(|l| l.id).collect();
+    assert_eq!(appended, ids);
     for line in &new {
         assert!(one_by_one.append_line(line).is_some());
     }
