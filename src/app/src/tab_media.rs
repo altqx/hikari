@@ -9,6 +9,7 @@ use hikari_workspace::TabMediaPaths;
 
 use crate::media_tabs::{audio_of_video, media_document};
 use crate::video_wiring::LiveVideoHandle;
+use crate::window_media::window_state;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MediaFile {
@@ -160,7 +161,7 @@ pub(crate) fn shown_video_position(document: DocumentId, cx: &App) -> Option<i64
     if media_document(cx) != Some(document) {
         return None;
     }
-    let live = &cx.try_global::<LiveVideoHandle>()?.0;
+    let live = &window_state::<LiveVideoHandle>(cx)?.0;
     if live.path()? != Path::new(&tab_media(document, cx)?.video) {
         return None;
     }

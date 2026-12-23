@@ -1,7 +1,8 @@
 use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Global, Task, Window};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, WorkspaceHandle, command_window, panel_in,
+    CommandAvailability, CommandError, CommandRegistry, active_shell_window, command_window,
+    panel_in,
 };
 use serde_json::{Value, json};
 
@@ -13,16 +14,9 @@ pub fn video_panel_in(window: WindowId, cx: &App) -> Option<Entity<VideoPanelVie
     panel_in(window, cx)
 }
 
-pub(crate) fn active_window(cx: &App) -> WindowId {
-    cx.try_global::<WorkspaceHandle>()
-        .map_or(WindowId(0), |workspace| {
-            workspace.0.read(cx).active_window()
-        })
-}
-
 /// The Video panel of the active shell window, if that window has one.
 pub fn active_video_panel(cx: &App) -> Option<Entity<VideoPanelView>> {
-    video_panel_in(active_window(cx), cx)
+    video_panel_in(active_shell_window(cx), cx)
 }
 
 fn panel_for(window: Option<&Window>, cx: &mut App) -> Option<Entity<VideoPanelView>> {

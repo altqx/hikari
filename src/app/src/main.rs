@@ -58,6 +58,7 @@ mod video_open;
 mod video_questions;
 mod video_source;
 mod video_wiring;
+mod window_media;
 mod windows;
 
 use std::env;
@@ -105,7 +106,8 @@ use hikari_os_hooks::{
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
 use hikari_panel_video::{
-    DockVideoResizeSink, install_video_resize_sink, register_video_commands, register_video_panel,
+    DockVideoResizeSink, VideoResizeSink, VideoResizeSinkHandle, install_video_resize_sink,
+    register_video_commands, register_video_panel,
 };
 use hikari_panel_workspace::LogPanelRegistration;
 use hikari_pcre2::Pcre2Engine;
@@ -127,6 +129,7 @@ use hikari_shell::{
     SheetHost, StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost,
     WindowRequest, WorkspaceEntity, WorkspaceHandle, active_theme, check_stored_shortcuts,
     colour_to_rgba, default_menu_bar, install_shell_globals, launch_files, register_shell_window,
+    set_window_value,
 };
 use hikari_spelling::{
     SharedSpellChecker, SpellChecker, legacy_spelling_text, merge_dictionary_folder,
@@ -159,8 +162,14 @@ const PENDING_1B_SERVICES: &[(&str, &str)] = &[
 
 const AUTOMATION_INCLUDE_ENV: &str = "HIKARISUB_AUTOMATION_INCLUDE";
 
-fn lua_helper_path() -> PathBuf {
-    let name = format!("hikari-lua-helper{}", env::consts::EXE_SUFFIX);
+/// `None` in a debug build without a media helper beside it, which then indexes videos itself.
+fn media_helper_path() -> Option<PathBuf> {
+    let helper = helper_path("hikari-media-helper");
+    (!cfg!(debug_assertions) || helper.is_file()).then_some(helper)
+}
+
+fn helper_path(program: &str) -> PathBuf {
+    let name = format!("{program}{}", env::consts::EXE_SUFFIX);
     if let Ok(exe) = env::current_exe()
         && let Some(dir) = exe.parent()
     {
@@ -644,7 +653,7 @@ fn build_service_registry_with_audio(
         .ok()
         .and_then(|path| path.parent().map(Path::to_path_buf));
     let unidic_dirs = unidic_candidate_dirs(env_dir.as_deref(), user_folder, exe_dir.as_deref());
-    let lua_helper = lua_helper_path();
+    let lua_helper = helper_path("hikari-lua-helper");
     let registry = ServiceRegistry::new()
         .with_shape_clipper(Arc::new(HikariShapeClipper))
         .with_audio_peaks(Arc::clone(&audio_peaks) as Arc<dyn hikari_seams::AudioPeaksPort>)
@@ -802,8 +811,13 @@ fn install_standard_globals(
         let folders = UserFolder::locate(&UserFolderEnv::current(false, None));
         audio_wiring::index_files_in(folders.cache())
     });
-    let decoders = Arc::new(Ffms2DecoderFactory::new(0, index_file.clone()));
+    let decoders = Arc::new(Ffms2DecoderFactory::new(
+        0,
+        media_helper_path(),
+        index_file.clone(),
+    ));
     video_wiring::follow_hardware_setting(decoders.hardware_switch(), cx);
+    window_media::install(cx);
     video_wiring::install_video_wiring(cx, decoders.clone(), subtitle_factory);
     video_dialogs::install(cx);
     motion_wiring::install(decoders, cx);
@@ -813,7 +827,7 @@ fn install_standard_globals(
     chapters_wiring::install_chapters_wiring(cx);
     audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()), index_file);
     audio_wiring::register_app_audio_commands(cx);
-    audio_wiring::follow_media_timeline(cx);
+    audio_wiring::follow_shown_video(cx);
     media_commands::register_media_commands(cx);
     audio_player::install_audio_player(cx);
     document_commands::register_document_commands(cx);
@@ -914,13 +928,13 @@ fn install_standard_globals(
     assistant_wiring::register_assistant_commands(cx);
     if !cx.has_global::<AutomationCommandsGlobal>() {
         register_automation_commands(
-            lua_helper_path(),
+            helper_path("hikari-lua-helper"),
             automation_include_dir(),
             default_karaoke_templater(),
             cx,
         );
         automation_plugins::install(
-            lua_helper_path(),
+            helper_path("hikari-lua-helper"),
             &automation_include_dir(),
             user_folder,
             cx,
@@ -1185,6 +1199,7 @@ impl ShellWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let win_id = window.window_handle().window_id();
         let shell_window = register_shell_window(window, cx);
+        window_media::open_window_media(shell_window, cx);
         if shell_window != WindowId(0) {
             projects::open_launch_folders(shell_window, cx);
         }
@@ -1232,7 +1247,13 @@ impl ShellWindow {
         dock.update(cx, |dock, cx| {
             dock.set_panel_description(PANEL_GRID, initial_grid_desc, cx);
         });
-        install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
+        let resize_sink = Arc::new(DockVideoResizeSink::new(&dock));
+        set_window_value(
+            shell_window,
+            VideoResizeSinkHandle(Arc::clone(&resize_sink) as Arc<dyn VideoResizeSink>),
+            cx,
+        );
+        install_video_resize_sink(resize_sink, cx);
         audio_wiring::bind_audio_dock(&dock, cx);
         assistant_wiring::bind_assistant_hosts(&dialogs, cx);
         cx.set_global(hikari_tools_ui::ShownLines(
@@ -1241,7 +1262,7 @@ impl ShellWindow {
         cx.set_global(hikari_tools_ui::ExportFrameTimes(
             media_commands::active_frame_times,
         ));
-        video_wiring::bind_fullscreen_leave(&dock, cx);
+        video_wiring::install_fullscreen_leave(cx);
         hikari_editor::bind_editor_dock(&dock, window, cx);
         let node_mode = node_mode::NodeModeHost::new(dock.clone(), window, cx);
         file_io::open_queued(file_io::Queued::NewWindow, window, cx);

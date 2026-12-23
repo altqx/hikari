@@ -1,8 +1,6 @@
-use gpui::{App, Global};
-use hikari_audio_panel::active_audio_panel;
+use gpui::App;
 use hikari_document::{DocumentId, DocumentSession, Line, LineId, SubtitleFormat};
 use hikari_panel_grid::{GridClickEvent, GridView, grid_action_lines};
-use hikari_panel_video::active_video_panel;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::line_advance::take_line_advanced;
 use hikari_shell::{SettingsHandle, WorkspaceHandle};
@@ -13,14 +11,18 @@ use hikari_video::timing::{
 use hikari_visual_overlay::tools_in;
 use hikari_visual_tools::Family;
 
+use crate::audio_wiring::AppAudioHandle;
+use crate::window_media::{
+    default_window_state, for_window, main_window, media_window, window_audio_panel, window_state,
+    window_video_panel,
+};
+
 /// The active line as the video last followed it.
 #[derive(Default)]
 struct LineFollow {
     document: Option<DocumentId>,
     line: Option<Line>,
 }
-
-impl Global for LineFollow {}
 
 #[derive(Clone, Copy, Default)]
 struct LineChangeOrigin {
@@ -33,8 +35,11 @@ pub(crate) fn install_video_follow(cx: &mut App) {
     cx.observe_new(|_: &mut GridView, _, cx| {
         cx.subscribe_self(|_, press: &GridClickEvent, cx| {
             let press = *press;
+            let window = media_window(cx);
             let before = active_line(cx).map(|(_, line)| line.id);
-            cx.defer(move |cx| grid_pressed(press, before, cx));
+            cx.defer(move |cx| {
+                for_window(window, cx, |cx| grid_pressed(press, before, cx));
+            });
         })
         .detach();
     })
@@ -103,7 +108,7 @@ fn follow_active_line(origin: LineChangeOrigin, cx: &mut App) -> bool {
         return false;
     };
     let id = line.id;
-    let last = cx.default_global::<LineFollow>();
+    let last = default_window_state::<LineFollow>(cx);
     let same_document = last.document.replace(document) == Some(document);
     let Some(seen) = last.line.replace(line.clone()).filter(|_| same_document) else {
         return false;
@@ -149,11 +154,7 @@ fn follow_edited(line: LineId, cx: &mut App) {
     let Some(line) = with_session(cx, |session, cx| followed_line(session, line, cx)) else {
         return;
     };
-    let shell = cx
-        .try_global::<WorkspaceHandle>()
-        .map(|workspace| workspace.0.read(cx).active_window());
-    let visual_tool = shell
-        .and_then(|shell| tools_in(shell, cx))
+    let visual_tool = tools_in(media_window(cx), cx)
         .is_some_and(|tools| tools.read(cx).active_family() != Family::Crosshair);
     apply(
         follow_edit(seek_after(cx), video_state(cx), visual_tool, line),
@@ -165,9 +166,8 @@ fn apply(follow: VideoFollow, cx: &mut App) {
     if follow == VideoFollow::default() {
         return;
     }
-    if let Some(panel) = active_video_panel(cx) {
-        let window = cx.active_window().or_else(|| cx.windows().first().copied());
-        let followed = window.is_some_and(|window| {
+    if let Some(panel) = window_video_panel(cx) {
+        let followed = main_window(cx).is_some_and(|window| {
             window
                 .update(cx, |_, window, cx| {
                     panel.update(cx, |panel, cx| panel.follow(&follow, Some(window), cx));
@@ -178,7 +178,7 @@ fn apply(follow: VideoFollow, cx: &mut App) {
             panel.update(cx, |panel, cx| panel.follow(&follow, None, cx));
         }
     }
-    if let Some(panel) = active_audio_panel(cx) {
+    if let Some(panel) = window_audio_panel(cx) {
         panel.update(cx, |panel, cx| {
             if let Some(to_end) = follow.audio_update {
                 panel.scroll_to_line(to_end, cx);
@@ -192,7 +192,8 @@ fn apply(follow: VideoFollow, cx: &mut App) {
 
 fn with_session<R>(cx: &App, read: impl FnOnce(&DocumentSession, &App) -> Option<R>) -> Option<R> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    read(workspace.active_session(cx)?, cx)
+    let document = workspace.active_in(media_window(cx))?;
+    read(workspace.session(document, cx)?, cx)
 }
 
 fn line_now(session: &DocumentSession, id: LineId) -> Option<Line> {
@@ -207,7 +208,7 @@ fn active_line(cx: &App) -> Option<(DocumentId, Line)> {
         .try_global::<WorkspaceHandle>()?
         .0
         .read(cx)
-        .active_document()?;
+        .active_in(media_window(cx))?;
     let line = with_session(cx, |session, _| {
         line_now(session, session.selection().active?)
     })?;
@@ -282,7 +283,7 @@ fn play_after(cx: &App) -> PlayAfter {
 }
 
 fn video_state(cx: &App) -> VideoState {
-    match active_video_panel(cx) {
+    match window_video_panel(cx) {
         Some(panel) if panel.read(cx).has_video(cx) => {
             let panel = panel.read(cx);
             if panel.is_playing() {
@@ -298,6 +299,5 @@ fn video_state(cx: &App) -> VideoState {
 }
 
 fn has_audio(cx: &App) -> bool {
-    cx.try_global::<crate::audio_wiring::AppAudioHandle>()
-        .is_some_and(|audio| audio.path.is_some())
+    window_state::<AppAudioHandle>(cx).is_some_and(|audio| audio.path.is_some())
 }

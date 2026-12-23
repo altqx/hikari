@@ -27,13 +27,14 @@ use hikari_shell::controls::{
 use hikari_shell::{
     CommandRegistry, EmptyStateView, FULLSCREEN_BAR_COMMAND, HotkeyWindow, I18nEntity, Keymap,
     KeymapChanged, KeymapHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    MediaSessionChanged, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
+    MediaSessionChanged, PanelDescriptor, PanelRegistration, PanelRegistrationStore, PlayingWindow,
     SettingsChanged, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
     VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState, VideoOverlayOutcome,
     VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoRequest, VideoToolChrome,
     VideoToolChromeFactory, VideoWheelEvent, WorkspaceHandle, active_theme, colour_to_rgba,
-    command_window, media_session_in, note_window_panel, open_shortcut_gesture, program_direction,
-    run_timing_key, shared_session,
+    command_window, is_playback_taken, media_session_in, note_window_panel, open_shortcut_gesture,
+    program_direction, run_timing_key, shared_session, shown_session, take_playback,
+    window_or_app_value,
 };
 use hikari_video::fullscreen::{
     FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
@@ -53,7 +54,7 @@ use hikari_visual_tools::ScrollAction;
 use hikari_workspace::RecentFiles;
 use serde_json::json;
 
-use crate::commands::{active_window, video_panel_in};
+use crate::commands::video_panel_in;
 use crate::context_menu::{
     FULLSCREEN_BAR_MODE, FULLSCREEN_BAR_POSITION, FULLSCREEN_ON_MONITOR, FULLSCREEN_SETTINGS,
     VideoContextMenuInputs, VideoContextMenuModel, VideoFilterEntry, build_video_context_menu,
@@ -423,6 +424,11 @@ impl VideoPanelView {
     /// A Video panel for the shell window `shell`.
     pub fn new(shell: WindowId, i18n: Entity<I18nEntity>, cx: &mut Context<Self>) -> Self {
         let mut subscriptions = Vec::new();
+        subscriptions.push(cx.observe_global::<PlayingWindow>(|this, cx| {
+            if this.playing && is_playback_taken(this.shell, cx) {
+                this.toggle_play_pause_opt(None, cx);
+            }
+        }));
         subscriptions.push(
             cx.subscribe(&i18n, |_this, _i18n, _event: &LocaleChanged, cx| {
                 cx.notify();
@@ -476,6 +482,10 @@ impl VideoPanelView {
             subscriptions.push(cx.subscribe(
                 &media_handle,
                 |this, entity, event: &MediaSessionChanged, cx| {
+                    let starts = event.clock_changed && entity.read(cx).is_playing();
+                    if starts && !this.playing {
+                        take_playback(this.shell, cx);
+                    }
                     let media = entity.read(cx);
                     if event.clock_changed {
                         this.playing = media.is_playing();
@@ -1138,15 +1148,13 @@ impl VideoPanelView {
 
     fn active_source(&self, cx: &App) -> Option<Arc<dyn VideoFrameSource>> {
         self.local_source.clone().or_else(|| {
-            cx.try_global::<VideoFrameSourceHandle>()
-                .map(|h| Arc::clone(&h.0))
+            window_or_app_value::<VideoFrameSourceHandle>(self.shell, cx).map(|h| Arc::clone(&h.0))
         })
     }
 
     fn active_resize_sink(&self, cx: &App) -> Option<Arc<dyn VideoResizeSink>> {
         self.local_resize_sink.clone().or_else(|| {
-            cx.try_global::<VideoResizeSinkHandle>()
-                .map(|h| Arc::clone(&h.0))
+            window_or_app_value::<VideoResizeSinkHandle>(self.shell, cx).map(|h| Arc::clone(&h.0))
         })
     }
 
@@ -1735,6 +1743,9 @@ impl VideoPanelView {
         cx: &mut Context<Self>,
     ) {
         self.playing = playing;
+        if playing {
+            take_playback(self.shell, cx);
+        }
         if playing && let Some(win) = window {
             self.schedule_vsync_tick(win, cx);
         }
@@ -1749,7 +1760,9 @@ impl VideoPanelView {
         self.playing = !self.playing;
         self.stopped &= !self.playing;
         self.play_on_to_the_end();
-        if !self.playing {
+        if self.playing {
+            take_playback(self.shell, cx);
+        } else {
             self.adopt_presented_frame(cx);
         }
         if let Some(source) = self.active_source(cx) {
@@ -1989,8 +2002,12 @@ impl VideoPanelView {
         Some(source.presented_frame().unwrap_or(self.current_frame))
     }
 
+    fn is_its_windows_panel(&self, cx: &Context<Self>) -> bool {
+        video_panel_in(self.shell, cx).is_none_or(|panel| panel.entity_id() == cx.entity_id())
+    }
+
     fn report_shown_frame(&mut self, cx: &mut Context<Self>) {
-        if active_window(cx) != self.shell {
+        if !self.is_its_windows_panel(cx) {
             return;
         }
         let loops = self.playing && self.loop_span_ms.is_some();
@@ -3304,7 +3321,7 @@ impl VideoPanelView {
     }
 
     fn carry_out(&mut self, request: VideoRequest, cx: &mut Context<Self>) {
-        if active_window(cx) != self.shell {
+        if !self.is_its_windows_panel(cx) {
             return;
         }
         match request {
@@ -3525,8 +3542,7 @@ fn write_picture_to_clipboard(png: Vec<u8>, cx: &App) {
 }
 
 fn active_line_span_ms(shell: WindowId, cx: &App) -> Option<(i64, i64)> {
-    let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    let session = ws.active_session_in(shell)?.read(cx).session();
+    let session = shown_session(shell, cx)?.read(cx).session();
     let line = session.document().line(session.selection().active?)?;
     Some((
         line.start.value.microseconds() / 1_000,
@@ -3968,7 +3984,7 @@ mod tests {
             let plays = view.read_with(vcx, |v, _| v.is_playing());
             (plays, media.read_with(vcx, |media, _| media.video_loops()))
         };
-        let mut line = LineLoop::default();
+        let mut line = LineLoop::new(WindowId(0));
 
         vcx.update(|_, cx| line.start((1_000, 2_000), cx));
         assert_eq!(state(vcx), (true, true));

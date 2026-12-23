@@ -19,7 +19,8 @@ use hikari_shell::{
 use hikari_subtitle::{AttachmentKind, Document, SharedLine, attachment_bytes, attachments};
 use serde_json::json;
 
-use crate::video_wiring::LiveVideoHandle;
+use crate::video_wiring::live_video;
+use crate::window_media::for_window;
 
 mod fonts;
 mod text;
@@ -37,9 +38,8 @@ pub(crate) fn register(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler(COMMAND, |_, window, cx| {
             let script = Script::of_active_document(window.as_deref(), cx)?;
-            let video = cx
-                .try_global::<LiveVideoHandle>()
-                .and_then(|live| live.0.path());
+            let video = command_window(window.as_deref(), cx)
+                .and_then(|shell| for_window(shell, cx, |cx| live_video(cx)?.path()).flatten());
             MuxWindow::open(script, video, cx);
             Ok(json!({ "opened": true }))
         });
