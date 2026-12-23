@@ -18,6 +18,7 @@ use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DocumentSessionChanged,
     DocumentSessionEntity, I18nHandle, LogSeverity, Need, PanelRegistrationStore,
     WindowDocumentChanged, WorkspaceHandle, command_window, log_notice, needs_met,
+    register_unapplied_work,
 };
 use serde_json::{Value, json};
 
@@ -39,6 +40,7 @@ pub(crate) fn install(cx: &mut App) {
         registry.set_availability(ADD_CHAPTER_COMMAND, can_add);
     });
     import::install(cx);
+    register_unapplied_work(editor::EditedChapters, cx);
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) else {
         return;
     };
