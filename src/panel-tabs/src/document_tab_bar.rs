@@ -10,6 +10,7 @@ use gpui::{
 };
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
+use hikari_settings::WindowId;
 use hikari_shell::controls::{control_scope, focus_as_tab, tab_focused};
 use hikari_shell::widgets::icon;
 use hikari_shell::{
@@ -81,6 +82,7 @@ fn dragged_place(widths: &[f32], from: usize, x: f32) -> usize {
 /// Qt's `DocumentTabBar`: the open tabs in the title row, with the current tab's accent line,
 /// modified mark, AI-review badge, close button and the new-tab button. Hidden while Home shows.
 pub struct DocumentTabBar {
+    window: WindowId,
     scroll: ScrollHandle,
     drawn: Vec<TabId>,
     shown_tab: Option<TabId>,
@@ -92,18 +94,21 @@ pub struct DocumentTabBar {
 impl EventEmitter<DocumentTabBarEvent> for DocumentTabBar {}
 
 impl DocumentTabBar {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: WindowId, cx: &mut Context<Self>) -> Self {
         let mut subscriptions = Vec::new();
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             subscriptions.push(
                 cx.subscribe(&ws, |this, ws, change: &WorkspaceChanged, cx| {
-                    let shown = ws.read(cx).current_tab(ws.read(cx).active_window());
-                    if std::mem::replace(&mut this.shown_tab, shown) != shown
-                        || matches!(
-                            change,
-                            WorkspaceChanged::Activated(_) | WorkspaceChanged::Opened(_)
-                        )
-                    {
+                    let ws = ws.read(cx);
+                    let shown = ws.current_tab(this.window);
+                    let document = match change {
+                        WorkspaceChanged::Activated(id) => *id,
+                        WorkspaceChanged::Opened(id) => Some(*id),
+                        _ => None,
+                    };
+                    let came_forward =
+                        document.is_some_and(|id| ws.window_of(id) == Some(this.window));
+                    if std::mem::replace(&mut this.shown_tab, shown) != shown || came_forward {
                         this.keep_current_in_view(cx);
                     }
                     cx.notify();
@@ -115,6 +120,7 @@ impl DocumentTabBar {
             subscriptions.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         }
         Self {
+            window,
             scroll: ScrollHandle::new(),
             drawn: Vec::new(),
             shown_tab: None,
@@ -124,15 +130,14 @@ impl DocumentTabBar {
         }
     }
 
-    pub fn tabs(cx: &App) -> Vec<DocumentTab> {
+    pub fn tabs(window: WindowId, cx: &App) -> Vec<DocumentTab> {
         let Some(ws) = cx.try_global::<WorkspaceHandle>() else {
             return Vec::new();
         };
         let ws = ws.0.read(cx);
-        let current = ws.current_tab(ws.active_window());
-        ws.tabs()
-            .iter()
-            .filter_map(|&id| {
+        let current = ws.current_tab(window);
+        ws.tabs_in(window)
+            .filter_map(|id| {
                 let mut tab = match id {
                     TabId::Document(document) => Self::document_tab(document, ws, cx)?,
                     TabId::View(view) => {
@@ -171,15 +176,15 @@ impl DocumentTabBar {
         })
     }
 
-    /// Whether the strip shows: Qt hides it while the window shows Home, which is whenever no tab is open.
-    pub fn shown(cx: &App) -> bool {
+    /// Whether `window` shows the strip: Qt hides it while the window shows Home, which is whenever it has no tab.
+    pub fn shown(window: WindowId, cx: &App) -> bool {
         cx.try_global::<WorkspaceHandle>()
-            .is_some_and(|ws| !ws.0.read(cx).tabs().is_empty())
+            .is_some_and(|ws| ws.0.read(cx).tabs_in(window).next().is_some())
     }
 
     /// The width that shows the current tab whole beside the new-tab button, as last drawn.
     pub fn minimum_width(&self, cx: &App) -> Pixels {
-        let tabs = Self::tabs(cx);
+        let tabs = Self::tabs(self.window, cx);
         let drawn = |index| {
             self.scroll
                 .bounds_for_item(index)
@@ -190,7 +195,7 @@ impl DocumentTabBar {
     }
 
     fn keep_current_in_view(&self, cx: &App) {
-        if let Some(index) = Self::tabs(cx).iter().position(|t| t.current) {
+        if let Some(index) = Self::tabs(self.window, cx).iter().position(|t| t.current) {
             self.scroll.scroll_to_item(index);
         }
     }
@@ -596,7 +601,7 @@ fn keep_focus_and_window(_: &MouseDownEvent, window: &mut Window, cx: &mut App) 
 
 impl Render for DocumentTabBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs = Self::tabs(cx);
+        let tabs = Self::tabs(self.window, cx);
         self.sync_focus(&tabs, window, cx);
         self.drawn = tabs.iter().map(|tab| tab.id).collect();
         if tabs.is_empty() {

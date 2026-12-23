@@ -5,16 +5,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use gpui::{App, BorrowAppContext as _, Window};
-use hikari_ass::{encode_subtitle, with_generator_comment};
+use hikari_ass::{SaveOptions, encode_subtitle, with_generator_comment};
 use hikari_document::{
     Command, DocumentId, DocumentSession, LineId, PermitId, SaveCompletion, SavePlan, SaveTarget,
     SubtitleDocument, SubtitleFormat, WriteOutcome, atomic_write, document_with_save_extras,
 };
 use hikari_panel_video::VideoFrameSource as _;
+use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, I18nHandle, LogNoticeRequest, LogSeverity,
-    Need, WorkspaceEntity, WorkspaceHandle, command_window, post_notice,
+    Need, TypingStep, WorkspaceEntity, WorkspaceHandle, command_window, post_notice, step_typing,
 };
+use hikari_text_encoding::is_wide_text;
 use serde_json::{Value, json};
 
 use crate::lifecycle::hss::{encode_for_save, tell_local_paths, tell_not_saved};
@@ -109,6 +111,7 @@ pub(crate) fn document_to_save(
 
 const SAVE_FAILED: &str = "editor-save-failed-the-file-on";
 const CHANGED_ON_DISK: &str = "editor-the-file-changed-on-disk";
+pub(crate) const ENCODING_NOT_CHOSEN: &str = "documents-not-saved-choose-the-encoding";
 const USED_BY_ANOTHER_TAB: &str = "editor-another-open-document-uses-that";
 
 pub(crate) fn save_failed_notice(title: &str, cx: &App) -> LogNoticeRequest {
@@ -204,6 +207,26 @@ fn unsafe_to_write(
     (owner == Some(id) && crate::file_bars::differs_on_disk(id, cx)).then_some(CHANGED_ON_DISK)
 }
 
+fn would_mix_encodings(source: &[u8], written: &[u8], known: Option<&[u8]>) -> bool {
+    is_wide_text(source) && (known.is_none() || written != source)
+}
+
+pub(crate) fn mixes_encodings(id: DocumentId, cx: &App) -> bool {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
+        return false;
+    };
+    let Some(session) = ws.session(id, cx) else {
+        return false;
+    };
+    let parts = session.document().parts();
+    is_wide_text(&parts.source)
+        && would_mix_encodings(
+            &parts.source,
+            &encode_subtitle(parts, SaveOptions::default()),
+            ws.known_bytes(id),
+        )
+}
+
 fn completion_of(
     plan: SavePlan,
     outcome: WriteOutcome,
@@ -269,7 +292,21 @@ pub(crate) fn try_save_document(
             )));
         }
         Some(Ok(save)) => (save.bytes, save.local_paths),
-        None => (encode_save_plan(&plan, &document), Vec::new()),
+        None => {
+            let bytes = encode_save_plan(&plan, &document);
+            let source = &plan.snapshot.parts.source;
+            if would_mix_encodings(source, &bytes, ws.read(cx).known_bytes(id)) {
+                tell_not_written(id, &plan.destination, ENCODING_NOT_CHOSEN, cx);
+                let why = format!(
+                    "nothing was written to {}: its encoding was not chosen",
+                    plan.destination.display()
+                );
+                let refused = completion_of(plan, WriteOutcome::Failed, None);
+                ws.update(cx, |w, cx| w.apply_save_completion(refused, cx));
+                return Err(SaveFailure::NotWritten(CommandError::Execution(why)));
+            }
+            (bytes, Vec::new())
+        }
     };
     let previous = crate::lifecycle::earlier_save_source(&plan.destination, cx);
     let written = atomic_write(&target, &bytes, None);
@@ -294,11 +331,20 @@ pub(crate) fn try_save_document(
     }))
 }
 
-fn switch_tab(step: isize, cx: &mut App) -> Result<Value, CommandError> {
+fn window_for_tabs(window: Option<&Window>, cx: &mut App) -> Result<WindowId, CommandError> {
+    command_window(window, cx)
+        .ok_or_else(|| CommandError::Execution("the command came from no shell window".into()))
+}
+
+fn switch_tab(step: isize, window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> {
+    let window = window_for_tabs(window, cx)?;
     let ws = workspace_entity(cx)?;
     let (tabs, current) = {
         let ws = ws.read(cx);
-        (ws.tabs().to_vec(), ws.current_tab(ws.active_window()))
+        (
+            ws.tabs_in(window).collect::<Vec<_>>(),
+            ws.current_tab(window),
+        )
     };
     if tabs.is_empty() {
         return Err(CommandError::Execution("no open tabs".into()));
@@ -317,10 +363,15 @@ fn switch_tab(step: isize, cx: &mut App) -> Result<Value, CommandError> {
     }))
 }
 
-fn close_active_tab(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
+fn close_active_tab(
+    args: &Value,
+    window: Option<&Window>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
+    let window = window_for_tabs(window, cx)?;
     let active = workspace_entity(cx)?
         .read(cx)
-        .active_document()
+        .active_in(window)
         .ok_or_else(|| CommandError::Execution("no active tab to close".into()))?;
     close_tab(active, args.get("close_video").and_then(Value::as_bool), cx)
 }
@@ -348,14 +399,23 @@ fn close_tab(
     }))
 }
 
-fn undo_or_redo(is_undo: bool, cx: &mut App) -> Result<Value, CommandError> {
+fn undo_or_redo(
+    step: TypingStep,
+    window: Option<&mut Window>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
     let ws = workspace_entity(cx)?;
     let session = ws
         .read(cx)
         .active_session_entity()
         .ok_or_else(|| CommandError::Execution("no active document session".into()))?;
+    let typed = window.is_some_and(|window| step_typing(&session, step, window, cx));
     let (applied, can_undo, can_redo) = session.update(cx, |s, cx| {
-        let applied = if is_undo { s.undo(cx) } else { s.redo(cx) };
+        let applied = typed
+            || match step {
+                TypingStep::Undo => s.undo(cx),
+                TypingStep::Redo => s.redo(cx),
+            };
         (applied, s.can_undo(), s.can_redo())
     });
     Ok(json!({
@@ -565,15 +625,21 @@ pub fn register_document_commands(cx: &mut App) {
         reg.register_handler("GLOBAL_SAVE_SUBS", |_args, window, cx| {
             crate::lifecycle::save_active(window.as_deref(), cx)
         });
-        reg.register_handler("GLOBAL_NEXT_TAB", |_args, _window, cx| switch_tab(1, cx));
-        reg.register_handler("GLOBAL_PREVIOUS_TAB", |_args, _window, cx| {
-            switch_tab(-1, cx)
+        reg.register_handler("GLOBAL_NEXT_TAB", |_args, window, cx| {
+            switch_tab(1, window.as_deref(), cx)
         });
-        reg.register_handler("GLOBAL_CLOSE_TAB", |args, _window, cx| {
-            close_active_tab(args, cx)
+        reg.register_handler("GLOBAL_PREVIOUS_TAB", |_args, window, cx| {
+            switch_tab(-1, window.as_deref(), cx)
         });
-        reg.register_handler("GLOBAL_UNDO", |_args, _window, cx| undo_or_redo(true, cx));
-        reg.register_handler("GLOBAL_REDO", |_args, _window, cx| undo_or_redo(false, cx));
+        reg.register_handler("GLOBAL_CLOSE_TAB", |args, window, cx| {
+            close_active_tab(args, window.as_deref(), cx)
+        });
+        reg.register_handler("GLOBAL_UNDO", |_args, window, cx| {
+            undo_or_redo(TypingStep::Undo, window, cx)
+        });
+        reg.register_handler("GLOBAL_REDO", |_args, window, cx| {
+            undo_or_redo(TypingStep::Redo, window, cx)
+        });
         reg.register_handler("GLOBAL_UNDO_TO_LAST_SAVE", |_args, _window, cx| {
             undo_to_last_save(cx)
         });
@@ -611,10 +677,11 @@ pub fn register_document_commands(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::background_open::load_options;
     use gpui::{AppContext as _, TestAppContext};
-    use hikari_ass::load_ass;
-    use hikari_document::{Selection, SubtitleDocument};
-    use hikari_settings::{Defaults, SettingValue, WindowId, ids};
+    use hikari_ass::{load_ass, load_subtitle};
+    use hikari_document::{Selection, SubtitleDocument, load_subtitle_file_sync};
+    use hikari_settings::{Defaults, SettingValue, ids};
     use hikari_shell::{
         I18nEntity, OpenProject, ProjectsHandle, SettingsEntity, SettingsHandle, WorkspaceEntity,
         install_shell_globals, put_project_setting, register_shell_window, set_app_log_sink,
@@ -814,6 +881,103 @@ mod tests {
             assert!(save_document(ids[0], Some(spelled), cx).is_err());
             assert_eq!(fs::read(&two).unwrap(), before);
             save_document(ids[0], Some(tmp.join("three.ass")), cx).unwrap();
+        });
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[gpui::test]
+    fn a_save_before_the_encoding_is_chosen_never_damages_the_file(cx: &mut TestAppContext) {
+        const TIMES: &str = "1\r\n00:00:01,000 --> 00:00:02,000\r\n";
+        const NEXT: &str = "\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\nplain\r\n";
+        const ASS: &str = "[Script Info]\r\nActive Line: 0\r\n\r\n\
+            [Aegisub Project Garbage]\r\nActive Line: 0\r\n\r\n[Events]\r\n";
+        const DIALOGUE: &str = "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,";
+        let accented = |text: &str| text.chars().map(|c| c as u8).collect::<Vec<u8>>();
+        let utf_16 = |text: &str, bom: &str, unit: fn(u16) -> [u8; 2]| {
+            let text = format!("{bom}{text}");
+            text.encode_utf16().flat_map(unit).collect::<Vec<u8>>()
+        };
+        let ass = format!("{ASS}{DIALOGUE}caf\u{e9}\r\n{DIALOGUE}plain");
+        let srt = format!("{TIMES}caf\u{e9}{NEXT}");
+        let mostly_japanese = format!("{TIMES}{}{NEXT}", "日本語の字幕".repeat(60));
+        let japanese: &[u8] = b"\x82\xb1\x82\xf1\x82\xc9\x82\xbf\x82\xcd";
+        let shift_jis = |text: &[u8]| [TIMES.as_bytes(), text, NEXT.as_bytes()].concat();
+        let bom = "\u{feff}";
+        let utf_32: Vec<u8> = format!("{bom}{ass}")
+            .chars()
+            .flat_map(|c| u32::from(c).to_be_bytes())
+            .collect();
+        let cases = [
+            (
+                "jp.srt",
+                shift_jis(japanese),
+                Some(shift_jis(&[b"abc\r\n".as_slice(), japanese].concat())),
+            ),
+            (
+                "accents.ass",
+                accented(&ass),
+                Some(accented(&ass.replace("plain", "abc"))),
+            ),
+            ("le.ass", utf_16(&ass, bom, u16::to_le_bytes), None),
+            ("be.ass", utf_16(&ass, bom, u16::to_be_bytes), None),
+            ("no-bom.ass", utf_16(&ass, "", u16::to_le_bytes), None),
+            ("le.srt", utf_16(&srt, bom, u16::to_le_bytes), None),
+            (
+                "no-bom.srt",
+                utf_16(&mostly_japanese, "", u16::to_le_bytes),
+                None,
+            ),
+            ("utf32.ass", utf_32, None),
+        ];
+        let tmp = std::env::temp_dir().join(format!("hikari-save-encoding-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).expect("create temp dir");
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            crate::file_bars::install(cx);
+            for (name, bytes, edited) in cases {
+                let path = tmp.join(name);
+                let copy = tmp.join(format!("copy-of-{name}"));
+                fs::write(&path, &bytes).unwrap();
+                let staged = load_subtitle_file_sync(&path, None, &load_options()).unwrap();
+                let id = ws
+                    .update(cx, |ws, cx| ws.activate_staged(staged, cx))
+                    .unwrap();
+
+                save_document(id, None, cx).unwrap();
+                assert_eq!(fs::read(&path).unwrap(), bytes, "{name} saved unedited");
+
+                if edited.is_none() {
+                    let as_ass = tmp.join(format!("unedited-{name}.ass"));
+                    save_document(id, Some(as_ass.clone()), cx).unwrap();
+                    assert_eq!(fs::read(&as_ass).unwrap(), bytes, "{name} as .ass");
+                    save_document(id, Some(path.clone()), cx).unwrap();
+                }
+
+                let session = ws.read(cx).session_entity(id).unwrap();
+                session.update(cx, |s, cx| {
+                    let line = s.document().lines().next().expect("a row").id;
+                    assert!(s.edit_draft_text(line, b"abc".to_vec(), cx));
+                });
+                assert_eq!(save_document(id, None, cx).is_ok(), edited.is_some());
+                let refused = edited.is_none();
+                assert_eq!(fs::read(&path).unwrap(), edited.unwrap_or(bytes), "{name}");
+                if !refused {
+                    continue;
+                }
+                assert!(save_document(id, Some(copy.clone()), cx).is_err());
+                let parts = session.read(cx).document().parts().clone();
+                let recovered =
+                    load_subtitle(&encode_subtitle(&parts, SaveOptions::default()), "ass")
+                        .expect("a recovered copy opens");
+                let recovered = ws.update(cx, |ws, cx| {
+                    ws.create_unsaved(SubtitleDocument::new(recovered.document), cx)
+                });
+                assert!(save_document(recovered, Some(copy.clone()), cx).is_err());
+                assert!(!copy.exists(), "{name} saved as a copy");
+            }
         });
         let _ = fs::remove_dir_all(&tmp);
     }

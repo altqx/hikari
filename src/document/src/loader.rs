@@ -5,6 +5,7 @@ use hikari_ass::lyrics_import::{
     read_lyrics,
 };
 use hikari_ass::{Loaded, load_ass, load_ass_cancellable, load_subtitle};
+use hikari_subtitle::{DiagnosticKind, Record, SectionKind, SubtitleFormat};
 use hikari_task_pool::TaskPool;
 use std::fmt;
 use std::fs;
@@ -203,6 +204,37 @@ fn lowercase_extension(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+fn is_blank(bytes: &[u8]) -> bool {
+    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    text.trim_ascii().is_empty()
+}
+
+fn has_ass_section(loaded: &Loaded) -> bool {
+    loaded
+        .document
+        .sections
+        .iter()
+        .any(|section| !matches!(section.kind, SectionKind::Preamble | SectionKind::Unknown))
+}
+
+fn has_line(loaded: &Loaded) -> bool {
+    loaded
+        .document
+        .sections
+        .iter()
+        .flat_map(|section| section.records.iter())
+        .any(|record| matches!(record, Record::Line(_)))
+}
+
+fn has_unreadable_bytes(loaded: &Loaded) -> bool {
+    loaded.diagnostics.iter().any(|diagnostic| {
+        matches!(
+            diagnostic.kind,
+            DiagnosticKind::InvalidUtf8 | DiagnosticKind::UnsupportedEncoding
+        )
+    })
+}
+
 fn parse_loaded_bytes(
     bytes: &[u8],
     ext: &str,
@@ -242,8 +274,20 @@ fn parse_loaded_bytes(
         return result;
     }
     if ext.is_empty() || ext == "ass" || ext == "ssa" {
-        return load_ass_cancellable(bytes, &shared.cancel, &shared.bytes_processed)
-            .ok_or(LoadError::Cancelled);
+        let loaded = load_ass_cancellable(bytes, &shared.cancel, &shared.bytes_processed)
+            .ok_or(LoadError::Cancelled)?;
+        if has_line(&loaded) {
+            return Ok(loaded);
+        }
+        let other = load_subtitle(bytes, "ass");
+        if has_unreadable_bytes(&loaded) {
+            return Ok(other.unwrap_or(loaded));
+        }
+        return match other {
+            Some(other) if other.document.format != SubtitleFormat::PlainText => Ok(other),
+            _ if is_blank(bytes) || has_ass_section(&loaded) => Ok(loaded),
+            _ => Err(LoadError::InvalidFormat),
+        };
     }
     load_subtitle(bytes, ext).ok_or(LoadError::InvalidFormat)
 }

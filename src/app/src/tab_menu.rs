@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::path::Path;
 
-use gpui::{App, BorrowAppContext as _, ClipboardItem, Entity};
+use gpui::{App, BorrowAppContext as _, ClipboardItem, Entity, Window};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
@@ -106,7 +106,7 @@ fn close_now(tabs: Vec<TabId>, cx: &mut App) {
     }
 }
 
-fn confirm_close_all(cx: &mut App) -> Result<Value, CommandError> {
+fn confirm_close_all(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> {
     let count = workspace(cx)?.read(cx).tabs().len();
     if count == 0 {
         return Ok(Value::Null);
@@ -147,7 +147,7 @@ fn confirm_close_all(cx: &mut App) -> Result<Value, CommandError> {
                 close_tabs(tabs.unwrap_or_default(), Wording::All, cx);
             }
         });
-    let dialogs = crate::chrome::dialog_host(cx)
+    let dialogs = crate::chrome::dialog_host(window, cx)
         .ok_or_else(|| CommandError::Execution("the main window is not open".into()))?;
     dialogs.update(cx, |dialogs, cx| dialogs.open(spec, cx));
     Ok(Value::Null)
@@ -197,9 +197,10 @@ fn move_to_window_submenu(tab: TabId, cx: &App) -> MenuItem {
     }
 }
 
-/// Builds qt-final's `DocumentTabMenu` rows for a right-clicked tab or the empty tab strip.
+/// Builds qt-final's `DocumentTabMenu` rows for a right-clicked tab or the empty tab strip of `window`.
 /// "Switch to" puts the chosen tab in the place of `first_visible`, so it can be seen.
 pub fn tab_menu_items(
+    window: WindowId,
     tab: Option<TabId>,
     first_visible: Option<TabId>,
     cx: &mut App,
@@ -212,7 +213,8 @@ pub fn tab_menu_items(
         .try_global::<WorkspaceHandle>()
         .map(|handle| {
             let ws = handle.0.read(cx);
-            let current = ws.current_tab(ws.active_window());
+            let current = ws.current_tab(window);
+            let tabs: Vec<TabId> = ws.tabs_in(window).collect();
             let dirty = match tab {
                 Some(TabId::Document(id)) => ws.session(id, cx).is_some_and(|s| s.is_dirty()),
                 Some(TabId::View(id)) => ws
@@ -223,8 +225,7 @@ pub fn tab_menu_items(
             let destination = tab
                 .and_then(TabId::document)
                 .and_then(|id| ws.destination(id).map(|p| p.display().to_string()));
-            let switch_rows = ws
-                .tabs()
+            let switch_rows = tabs
                 .iter()
                 .filter_map(|&open| {
                     let name = tab_title(ws, open, cx)?;
@@ -237,7 +238,7 @@ pub fn tab_menu_items(
                     )))
                 })
                 .collect::<Vec<_>>();
-            (ws.tabs().to_vec(), dirty, destination, switch_rows)
+            (tabs, dirty, destination, switch_rows)
         })
         .unwrap_or_default();
 
@@ -377,7 +378,9 @@ pub fn register_tab_menu_commands(cx: &mut App) {
             close_tabs(tabs_arg(args)?, Wording::Tab, cx);
             Ok(Value::Null)
         });
-        reg.register_handler(CLOSE_ALL_CMD, |_, _, cx| confirm_close_all(cx));
+        reg.register_handler(CLOSE_ALL_CMD, |_, window, cx| {
+            confirm_close_all(window.as_deref(), cx)
+        });
     });
 }
 
@@ -520,7 +523,7 @@ mod tests {
             assert_eq!(workspace.read(cx).tab_window(merge.into()), Some(third));
             assert_eq!(window_rows(document, cx)[0].label, "Merge");
             let compares = |item: &MenuItem| matches!(item, MenuItem::Submenu { id, .. } if *id == "subtitleComparisonMenu");
-            assert!(!tab_menu_items(Some(merge.into()), None, cx).iter().any(compares));
+            assert!(!tab_menu_items(third, Some(merge.into()), None, cx).iter().any(compares));
         });
     }
 }
