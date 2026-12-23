@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -7,6 +8,7 @@ use std::sync::Arc;
 const MAX_SCAN_DEPTH: usize = 64;
 
 use hikari_document::DEFAULT_ASS_SCRIPT;
+use hikari_hss::{ImportOptions, encode_hss, import_ass};
 use hikari_settings::{Hub, Settings, SettingsStorage, WindowId, ids};
 
 use crate::explorer::{
@@ -72,6 +74,20 @@ pub enum NameProblem {
     DotEntry,
     InvalidCharacters,
     AlreadyExists,
+}
+
+fn empty_subtitles(path: &Path) -> Option<Cow<'static, [u8]>> {
+    let is_hss = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("hss"));
+    if !is_hss {
+        return Some(DEFAULT_ASS_SCRIPT.into());
+    }
+    let mut document = import_ass(DEFAULT_ASS_SCRIPT, &ImportOptions::default())
+        .ok()?
+        .document;
+    document.header.title = None;
+    Some(encode_hss(&document).into())
 }
 
 /// Failure from an explorer filesystem operation.
@@ -487,7 +503,7 @@ impl ExplorerModel {
         Ok(())
     }
 
-    /// Creates a new untitled ASS file in `folder`, expanding `folder` and selecting the new file.
+    /// Creates a new untitled subtitle file in `folder`, `.hss` or ASS by its name, expanding `folder` and selecting the new file.
     pub fn new_subtitle_file(
         &mut self,
         folder: &Path,
@@ -498,6 +514,7 @@ impl ExplorerModel {
             return Err(ExplorerOpError::InvalidName(problem));
         }
         let target = clean_path(&clean_folder.join(name.trim()));
+        let contents = empty_subtitles(&target).ok_or(ExplorerOpError::CreateFailed)?;
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -510,7 +527,7 @@ impl ExplorerModel {
                 }
             })?;
         if file
-            .write_all(DEFAULT_ASS_SCRIPT)
+            .write_all(&contents)
             .and_then(|()| file.flush())
             .is_err()
         {
@@ -980,6 +997,36 @@ mod tests {
             visible_names(&model),
             vec!["ep01.ass".to_owned(), "ep01.bak.ass".to_owned()]
         );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_new_hss_file_holds_a_source_file_and_an_ass_file_the_default_script() {
+        let root =
+            std::env::temp_dir().join(format!("hikari-explorer-new-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut model = ExplorerModel::new();
+        model.set_folder(&root);
+        let mut created = |name: &str| {
+            let path = model.new_subtitle_file(&root, name).unwrap();
+            std::fs::read(path).unwrap()
+        };
+
+        assert_eq!(created("ep01.ass"), hikari_document::DEFAULT_ASS_SCRIPT);
+        let seeds = ["ep02.hss", "ep03.HSS"].map(|name| {
+            let parsed = hikari_hss::parse_hss(&created(name));
+            assert_eq!(parsed.diagnostics, [], "{name}");
+            assert!(!parsed.document.is_read_only(), "{name}");
+            assert_eq!(parsed.document.header.title, None);
+            assert_eq!(parsed.document.header.playres, Some((1280, 720)));
+            let lines = parsed.document.blocks.iter();
+            let lines = lines.filter(|b| matches!(b, hikari_hss::HssBlock::Line(_)));
+            assert_eq!(lines.count(), 1, "{name}");
+            parsed.document.header.seed
+        });
+        assert_ne!(seeds[0], seeds[1]);
 
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -5115,6 +5115,7 @@ dependencies = [
  "hikari-document",
  "hikari-editor-core",
  "hikari-export",
+ "hikari-hss-session",
  "hikari-i18n",
  "hikari-line-measures",
  "hikari-node-effects",
@@ -5338,6 +5339,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-hss",
  "hikari-settings",
  "hikari-subtitle",
  "hikari-task-pool",

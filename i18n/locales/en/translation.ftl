@@ -17,7 +17,7 @@ translation-karaoke-line-the-tags-before = Karaoke line: the tags before its tex
 
 translation-choose-subtitle-file = Choose subtitle file
 
-translation-subtitle-files-ass-srt-sub = Subtitle files (*.ass *.srt *.sub *.txt)
+translation-subtitle-files-ass-srt-sub = Subtitle files (*.hss *.ass *.srt *.sub *.txt)
 
 translation-translation-matching-options = Translation matching options
 
