@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -7,23 +7,21 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{App, ClipboardItem, Context, SharedString};
 use hikari_automation::{
-    AegisubFrameTimes, AutomationPathContext, AutomationServiceRouter, ClipboardPort, EditorPort,
-    FilePickerMode, FilePickerPort, FilePickerRequest, MacroMediaPort, ProjectProperties,
-    Resolution, RouterMemory, ScriptResolutionPort, ScriptResolutionRequest, ServiceHandler,
-    ServiceReply, VideoFrame, VideoSetup, VideoSize, lacks_script_resolution, layout_resolution,
-    script_file_name,
+    AutomationPathContext, AutomationServiceRouter, ClipboardPort, EditorPort, FilePickerMode,
+    FilePickerPort, FilePickerRequest, MacroMediaPort as _, Resolution, RouterMemory,
+    ScriptResolutionPort, ScriptResolutionRequest, ServiceHandler, ServiceReply,
+    lacks_script_resolution, layout_resolution, script_file_name,
 };
 use hikari_document::SubtitleFormat;
 use hikari_lua_protocol::{HostService, HostServiceReply, HostServiceRequest};
-use hikari_seams::{MediaTimeline, Timecodes};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nHandle, LineSpan,
-    LineText, MediaSessionHandle, OpenFileRequest, SaveFileRequest, SettingsHandle,
-    SharedSessionHandle, StatusAlignment, StatusBarHandle, WorkspaceHandle,
-    document_settings_window, line_selection, select_in_line,
+    LineText, OpenFileRequest, SaveFileRequest, SettingsHandle, StatusAlignment, StatusBarHandle,
+    line_selection, select_in_line,
 };
 
+use super::media::{Media, MediaPlace, path_text};
 use super::{AutomationRuntime, AutomationRuntimeConfig};
 use crate::resolution_ui::{ResolutionAnswer, ResolutionQuestion, open_resolution_question};
 
@@ -57,131 +55,6 @@ impl Later {
     }
 }
 
-struct Media<'a>(&'a App);
-
-impl Media<'_> {
-    fn timeline<R>(&self, read: impl FnOnce(&MediaTimeline) -> Option<R>) -> Option<R> {
-        let media = self.0.try_global::<MediaSessionHandle>()?;
-        read(media.0.read(self.0).timeline())
-    }
-}
-
-fn frame_starts(timecodes: &Timecodes) -> Vec<i64> {
-    match timecodes {
-        Timecodes::Vfr { pts_ms, .. } => pts_ms.clone(),
-        _ => (0..timecodes.frame_count())
-            .map_while(|frame| timecodes.ms_at_frame(frame))
-            .collect(),
-    }
-}
-
-fn path_text(path: Option<&Path>) -> String {
-    path.map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
-fn greatest_common_divisor(a: i32, b: i32) -> i32 {
-    if b == 0 {
-        a.max(1)
-    } else {
-        greatest_common_divisor(b, a % b)
-    }
-}
-
-fn subtitle_path(cx: &App) -> Option<PathBuf> {
-    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    workspace
-        .destination(workspace.active_document()?)
-        .map(Path::to_path_buf)
-}
-
-impl MacroMediaPort for Media<'_> {
-    fn frame_from_ms(&self, ms: i64) -> Option<i64> {
-        Some(self.frame_times()?.frame_from_ms(ms))
-    }
-
-    fn ms_from_frame(&self, frame: i64) -> Option<i64> {
-        Some(self.frame_times()?.ms_from_frame(frame))
-    }
-
-    fn frame_times(&self) -> Option<AegisubFrameTimes> {
-        self.timeline(|timeline| {
-            AegisubFrameTimes::from_frame_starts(frame_starts(timeline.timecodes()))
-        })
-    }
-
-    fn video_size(&self) -> Option<VideoSize> {
-        self.timeline(|timeline| {
-            let video = timeline.video().filter(|v| v.width > 0 && v.height > 0)?;
-            let divisor = greatest_common_divisor(video.width, video.height);
-            Some(VideoSize {
-                width: video.width,
-                height: video.height,
-                ar_x: video.width / divisor,
-                ar_y: video.height / divisor,
-            })
-        })
-    }
-
-    fn keyframes(&self) -> Option<Vec<i64>> {
-        self.timeline(|timeline| {
-            timeline.video()?;
-            Some(
-                timeline
-                    .keyframes()
-                    .iter()
-                    .copied()
-                    .map(i64::from)
-                    .collect(),
-            )
-        })
-    }
-
-    fn frame(&mut self, _: i64, _: bool, reply: Box<dyn FnOnce(Option<VideoFrame>)>) {
-        reply(None);
-    }
-
-    fn audio_selection(&self) -> Option<(i64, i64)> {
-        self.timeline(|timeline| timeline.audio_path().map(|_| ()))?;
-        let shared = self.0.try_global::<SharedSessionHandle>()?;
-        let session = shared.0.read(self.0).active_session()?;
-        let session = session.read(self.0).session();
-        let active = session.selection().active?;
-        let draft = session.draft_record().filter(|line| line.id == active);
-        let line = match &draft {
-            Some(line) => line,
-            None => session.document().line(active)?,
-        };
-        Some((
-            line.start.value.microseconds() / 1000,
-            line.end.value.microseconds() / 1000,
-        ))
-    }
-
-    fn project(&self) -> Option<ProjectProperties> {
-        Some(
-            self.timeline(|timeline| {
-                // MUST KILL: nobody says yet which keyframes or timecodes file is open, or the zoom
-                let nothing_open = timeline.video().is_none()
-                    && timeline.keyframes().is_empty()
-                    && timeline.timecodes().frame_count() == 0;
-                Some(ProjectProperties {
-                    video_frame_shown: timeline.current_frame().unwrap_or(0),
-                    audio_file: path_text(timeline.audio_path()),
-                    video_file: path_text(timeline.video_path()),
-                    video_setup: nothing_open.then(VideoSetup::default),
-                })
-            })
-            .unwrap_or_default(),
-        )
-    }
-
-    fn file_name(&self) -> Option<String> {
-        let path = subtitle_path(self.0)?;
-        Some(path.file_name()?.to_string_lossy().into_owned())
-    }
-}
-
 struct Clipboard<'a>(&'a App);
 
 impl ClipboardPort for Clipboard<'_> {
@@ -201,27 +74,27 @@ impl ClipboardPort for Clipboard<'_> {
 
 struct Editor<'a> {
     cx: &'a App,
-    window: WindowId,
+    place: MediaPlace,
     later: Later,
 }
 
 impl EditorPort for Editor<'_> {
     fn selection(&self) -> Option<(i64, i64)> {
-        let shown = line_selection(self.window, LineText::Edited, self.cx)?.shown_utf16;
+        let shown = line_selection(self.place.window, LineText::Edited, self.cx)?.shown_utf16;
         Some((shown.start.try_into().ok()?, shown.end.try_into().ok()?))
     }
 
     fn set_selection(&mut self, start: i64, end: i64) {
         let at = |offset: i64| usize::try_from(offset).unwrap_or(0);
         let shown = LineSpan::Shown(at(start.min(end))..at(start.max(end)));
-        self.later.add(Task::SelectInEditor(self.window, shown));
+        self.later
+            .add(Task::SelectInEditor(self.place.window, shown));
     }
 
     fn modified(&self) -> bool {
-        self.cx
-            .try_global::<SharedSessionHandle>()
-            .and_then(|shared| shared.0.read(self.cx).active_session())
-            .is_some_and(|session| session.read(self.cx).session().draft_line().is_some())
+        self.place
+            .session(self.cx)
+            .is_some_and(|session| session.draft_line().is_some())
     }
 
     fn set_status_text(&mut self, text: &str) {
@@ -245,17 +118,20 @@ impl ScriptResolutionPort for Later {
     fn withdraw(&mut self) {}
 }
 
-fn path_context(config: &AutomationRuntimeConfig, cx: &App) -> AutomationPathContext {
+fn path_context(
+    config: &AutomationRuntimeConfig,
+    place: MediaPlace,
+    cx: &App,
+) -> AutomationPathContext {
     let shipped = &config.shipped_dir;
     let dictionaries = [shipped.parent().unwrap_or(shipped), shipped]
         .map(|dir| dir.join("Dictionary"))
         .into_iter()
         .find(|dir| dir.is_dir());
     AutomationPathContext {
-        subtitle_path: path_text(subtitle_path(cx).as_deref()),
-        video_path: Media(cx)
-            .project()
-            .map(|project| project.video_file)
+        subtitle_path: path_text(place.subtitle_path(cx).as_deref()),
+        video_path: Media::new(place, cx)
+            .timeline(|timeline| Some(path_text(timeline.video_path())))
             .unwrap_or_default(),
         automation_dir: path_text(Some(&config.shipped_dir)),
         dictionary_dir: path_text(dictionaries.as_deref()),
@@ -275,11 +151,12 @@ pub struct MediaAnswers {
 
 impl MediaAnswers {
     pub fn now(cx: &App) -> Self {
-        let media = Media(cx);
+        let place = MediaPlace::active(cx);
+        let media = Media::new(place, cx);
         Self {
             timeline: media.timeline(|timeline| Some(timeline.generation())),
             audio_selection: media.audio_selection(),
-            subtitles: subtitle_path(cx),
+            subtitles: place.subtitle_path(cx),
         }
     }
 }
@@ -296,14 +173,20 @@ fn answer_templater(
     config: &AutomationRuntimeConfig,
     request: &HostServiceRequest,
     reply: ServiceReply,
-    cx: &App,
+    cx: &mut App,
 ) {
-    let mut media = Media(cx);
+    let place = MediaPlace::active(cx);
+    let app: &App = cx;
+    let mut media = Media::new(place, app);
     let mut router = AutomationServiceRouter::new();
     router.set_media(Some(&mut media));
-    router.set_path_context(|| path_context(config, cx));
-    router.set_translation(|source| translated(source, cx));
+    router.set_path_context(|| path_context(config, place, app));
+    router.set_translation(|source| translated(source, app));
     router.handle(request, reply);
+    drop(router);
+    if let Some(frame) = media.asked_frame {
+        frame.read(cx);
+    }
 }
 
 /// The name filters of an Aegisub wildcard, `"Text files (*.txt)|*.txt|All|*.*"`.
@@ -420,13 +303,14 @@ impl AutomationRuntime {
         cx: &mut Context<Self>,
     ) {
         let later = Later::default();
-        {
+        let place = self.run_place(cx);
+        let asked_frame = {
             let app: &App = cx;
-            let mut media = Media(app);
+            let mut media = Media::new(place, app);
             let mut clipboard = Clipboard(app);
             let mut editor = Editor {
                 cx: app,
-                window: self.run_window(app),
+                place,
                 later: later.clone(),
             };
             let (mut picker, mut resolution) = (later.clone(), later.clone());
@@ -436,9 +320,14 @@ impl AutomationRuntime {
             router.set_editor(Some(&mut editor));
             router.set_file_picker(Some(&mut picker));
             router.set_script_resolution(Some(&mut resolution));
-            router.set_path_context(|| path_context(&self.config, app));
+            router.set_path_context(|| path_context(&self.config, place, app));
             router.set_translation(|source| translated(source, app));
             router.handle(request, reply);
+            drop(router);
+            media.asked_frame
+        };
+        if let Some(frame) = asked_frame {
+            frame.read(cx);
         }
         for task in later.0.take() {
             match task {
@@ -455,14 +344,10 @@ impl AutomationRuntime {
         }
     }
 
-    fn run_window(&self, cx: &App) -> WindowId {
+    fn run_place(&self, cx: &App) -> MediaPlace {
         match self.run.as_ref().and_then(|run| run.document) {
-            Some(document) => document_settings_window(document, cx),
-            None => cx
-                .try_global::<WorkspaceHandle>()
-                .map_or(WindowId(0), |workspace| {
-                    workspace.0.read(cx).active_window()
-                }),
+            Some(document) => MediaPlace::of_document(document, cx),
+            None => MediaPlace::active(cx),
         }
     }
 
@@ -490,10 +375,11 @@ impl AutomationRuntime {
         reply: ResolutionReply,
         cx: &mut Context<Self>,
     ) {
+        let media = Media::new(self.run_place(cx), cx);
         let session = self.run.as_ref().and_then(|run| run.session.upgrade());
         let layout = session.and_then(|session| {
             let document = session.read(cx).session().document();
-            let video = Media(cx).video_size().map(|video| Resolution {
+            let video = media.video_size().map(|video| Resolution {
                 width: video.width,
                 height: video.height,
             });
@@ -506,10 +392,9 @@ impl AutomationRuntime {
         };
         let settings = cx.try_global::<SettingsHandle>().map(|s| s.0.clone());
         let from_video = settings.as_ref().is_some_and(|settings| {
-            settings.read(cx).boolean(
-                ids::AUTOMATION_SCRIPT_RESOLUTION_FROM_VIDEO,
-                hikari_settings::WindowId(0),
-            )
+            settings
+                .read(cx)
+                .boolean(ids::AUTOMATION_SCRIPT_RESOLUTION_FROM_VIDEO, WindowId(0))
         });
         if let Some(video) = video.filter(|_| from_video) {
             run.resolution = Some(video);
@@ -571,11 +456,44 @@ pub(super) type ServiceMemory = RouterMemory;
 #[cfg(test)]
 mod tests {
     use gpui::{AppContext as _, Entity, TestAppContext};
+    use hikari_automation::{VideoFrame, VideoSetup};
     use hikari_lua_protocol::{HostServiceReply, HostServiceStatus};
-    use hikari_seams::VideoMetadata;
-    use hikari_shell::MediaSessionEntity;
+    use hikari_seams::{Timecodes, VideoMetadata};
+    use hikari_shell::{MediaSessionEntity, MediaSessionHandle};
 
+    use super::super::media::{FrameReply, MacroMediaHandle, MacroMediaSource, MacroSound};
     use super::*;
+
+    struct OpenMedia;
+
+    impl MacroMediaSource for OpenMedia {
+        fn video_setup(&self, _: MediaPlace, _: &App) -> VideoSetup {
+            VideoSetup {
+                keyframes_file: "/v/keys.txt".to_owned(),
+                timecodes_file: "/v/times.txt".to_owned(),
+                zoom: 0.5,
+            }
+        }
+
+        fn sound(&self, _: MediaPlace, _: &App) -> MacroSound {
+            MacroSound::Opening
+        }
+
+        fn frame(
+            &self,
+            _: MediaPlace,
+            number: i64,
+            with_subtitles: bool,
+            reply: FrameReply,
+            _: &mut App,
+        ) {
+            reply(Some(VideoFrame {
+                width: 1,
+                height: 1,
+                bgra: vec![number as u8, u8::from(with_subtitles), 0, 255],
+            }));
+        }
+    }
 
     fn ask(
         runtime: &Entity<AutomationRuntime>,
@@ -662,8 +580,23 @@ mod tests {
 
         let properties = ask(&runtime, HostService::ProjectProperties, "", &[], cx);
         let properties = properties.expect("answered");
-        assert_eq!(properties.strings, ["", "/v/ep1.mkv"]);
-        assert!(properties.numbers.is_empty());
+        assert_eq!(properties.strings, ["", "/v/ep1.mkv", "", ""]);
+        assert_eq!(properties.numbers, [1.0]);
+
+        assert!(ask(&runtime, HostService::Frame, "", &[3, 1], cx).is_none());
+        assert!(ask(&runtime, HostService::FrequencyPeaks, "", &[], cx).is_none());
+        cx.update(|cx| cx.set_global(MacroMediaHandle(Rc::new(OpenMedia))));
+        let properties = ask(&runtime, HostService::ProjectProperties, "", &[], cx);
+        let properties = properties.expect("answered");
+        assert_eq!(properties.strings[2..], ["/v/keys.txt", "/v/times.txt"]);
+        assert_eq!(properties.numbers, [0.5]);
+        let frame = ask(&runtime, HostService::Frame, "", &[3, 1], cx).expect("answered");
+        assert_eq!(
+            (frame.integers, frame.pixels),
+            (vec![1, 1], vec![3, 1, 0, 255])
+        );
+        let peaks = ask(&runtime, HostService::FrequencyPeaks, "", &[], cx);
+        assert_eq!(integers(peaks), [1]);
 
         let separator = std::path::MAIN_SEPARATOR;
         for (asked, folder) in [

@@ -1,3 +1,4 @@
+mod macro_media;
 mod plugin_content;
 mod plugin_programs;
 mod project_plugin_settings;
@@ -73,6 +74,7 @@ pub(crate) fn install(
         )
     };
     register_automation_runtime(config, Arc::new(show_panel), cx);
+    macro_media::install(cx);
     cx.update_global::<CommandRegistry, _>(|registry, _| {
         registry.register_handler(COMMAND_SHORTCUTS_IN_SETTINGS, |_, _, cx| {
             open_shortcut_settings(HotkeyFilterMode::Automation, cx);

@@ -46,6 +46,7 @@ pub struct AppAudioHandle {
     pub path: Option<PathBuf>,
     modified: Option<SystemTime>,
     open_request: u64,
+    opening: bool,
     dock: Option<(WeakEntity<DockWorkspace>, GpuiWindowId)>,
 }
 
@@ -60,7 +61,11 @@ impl AppAudioHandle {
         }
     }
 
-    fn loaded(&self) -> Option<Arc<DisplayAudio>> {
+    pub(crate) fn is_opening(&self) -> bool {
+        self.opening
+    }
+
+    pub(crate) fn loaded(&self) -> Option<Arc<DisplayAudio>> {
         self.shared.audio.lock().ok()?.clone()
     }
 }
@@ -108,6 +113,7 @@ pub(crate) fn add_window_audio(shared: AudioPanelShared, cx: &mut App) {
             path: None,
             modified: None,
             open_request: 0,
+            opening: false,
             dock: None,
         },
         cx,
@@ -331,6 +337,7 @@ pub fn close_audio(cx: &mut App) {
     };
     handle.path = None;
     handle.open_request += 1;
+    handle.opening = false;
     handle.unload();
     publish_peaks(None, cx);
     if let Some(media) = window_session(cx) {
@@ -649,6 +656,7 @@ fn begin_open(cx: &mut App) -> (u64, Option<IndexFileOf>) {
         return (0, None);
     };
     handle.open_request += 1;
+    handle.opening = false;
     let request = handle.open_request;
     let services = cx.try_global::<AudioServices>();
     let index_file = services.and_then(|services| services.index_file.clone());
@@ -684,6 +692,9 @@ pub(crate) fn open_audio_of_video(video: &Path, cx: &mut App) {
 
 pub(crate) fn decode_in_background(path: PathBuf, on_failure: fn(&mut App), cx: &mut App) {
     let (request, index_file) = begin_open(cx);
+    if let Some(handle) = window_state_mut::<AppAudioHandle>(cx) {
+        handle.opening = true;
+    }
     let window = media_window(cx);
     let shared = audio_of_another_window(&path, cx);
     cx.spawn(async move |cx| {
@@ -712,8 +723,9 @@ fn show_decoded(
     on_failure: fn(&mut App),
     cx: &mut App,
 ) {
-    if window_state::<AppAudioHandle>(cx).map(|h| h.open_request) != Some(request) {
-        return;
+    match window_state_mut::<AppAudioHandle>(cx) {
+        Some(handle) if handle.open_request == request => handle.opening = false,
+        _ => return,
     }
     let audio = match decoded {
         Ok(audio) => audio,

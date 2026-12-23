@@ -29,7 +29,7 @@ pub struct ProjectProperties {
     pub audio_file: String,
     pub video_file: String,
     /// `None` when the app can't tell: a script then finds none of these keys.
-    pub video_setup: Option<VideoSetup>,
+    pub video_setup: VideoSetup,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -55,7 +55,7 @@ impl Default for ProjectProperties {
             video_frame_shown: 0,
             audio_file: String::new(),
             video_file: String::new(),
-            video_setup: Some(VideoSetup::default()),
+            video_setup: VideoSetup::default(),
         }
     }
 }
@@ -426,11 +426,9 @@ impl<'a> AutomationServiceRouter<'a> {
                 };
                 let mut out = integers_reply(vec![v.video_frame_shown]);
                 out.strings = vec![v.audio_file, v.video_file];
-                if let Some(setup) = v.video_setup {
-                    out.strings
-                        .extend([setup.keyframes_file, setup.timecodes_file]);
-                    out.numbers.push(setup.zoom);
-                }
+                out.strings
+                    .extend([v.video_setup.keyframes_file, v.video_setup.timecodes_file]);
+                out.numbers.push(v.video_setup.zoom);
                 reply(out);
             }
             HostService::FileName => {
