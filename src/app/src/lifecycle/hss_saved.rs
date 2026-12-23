@@ -11,7 +11,6 @@ use hikari_document::{DocumentId, RecoveryStore, SaveTarget, SubtitleDocument, a
 use hikari_export::ExportOptions;
 use hikari_hss::{NoopGeneratorProvider, SOURCE_STAMP_KEY};
 use hikari_hss_compile::{CompileFailure, CompileJob, Compiled, Target, compile_document};
-use hikari_hss_session::HssBinding;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandRegistry, LogNoticeRequest, LogSeverity, SettingsHandle, ToastButton, ToastHandle,
@@ -24,23 +23,16 @@ use super::autosave::{keep_replaced_file, replaced_files};
 use super::dialog_window::{tr, tr_args};
 use crate::document_commands::save_target_of;
 
-/// Call it once `id` was written to `file`; `first_save` when it had no file before.
-pub(crate) fn after_save(id: DocumentId, file: &Path, first_save: bool, cx: &mut App) {
-    let session = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|ws| ws.0.read(cx).session_entity(id));
-    let Some(document) = session.map(|session| session.read(cx).document().clone()) else {
-        return;
-    };
-    if HssBinding::of(&document).is_none() {
-        return;
-    }
-    if setting(
-        ids::DOCUMENTS_ALSO_WRITE_ASS,
-        document_settings_window(id, cx),
-        cx,
-    ) {
-        let written = AssCopy::new(document, file, cx).write();
+/// Call it once `id` was written to `file` as a `.hss`; `first_save` when it had no file before, `ass` when its
+/// `.ass` was wanted too.
+pub(crate) fn after_save(
+    id: DocumentId,
+    file: &Path,
+    first_save: bool,
+    ass: Option<Result<(), NoAss>>,
+    cx: &mut App,
+) {
+    if let Some(written) = ass {
         tell_ass(id, file, written, cx);
     } else if first_save && !setting(ids::WORKSPACE_TOLD_HSS_PLAYERS, WindowId(0), cx) {
         turn_on(ids::WORKSPACE_TOLD_HSS_PLAYERS, cx);
@@ -60,7 +52,7 @@ fn turn_on(id: &str, cx: &mut App) {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum NoAss {
+pub(crate) enum NoAss {
     AnotherFile,
     NotWritten,
     GeneratedLines,
@@ -92,24 +84,24 @@ fn digest(bytes: &[u8]) -> Digest {
 }
 
 /// The `.ass` beside a saved `.hss`, ready to be made on any thread.
-struct AssCopy {
-    document: SubtitleDocument,
+pub(crate) struct AssCopy {
     file: PathBuf,
     written: WrittenAss,
     replaced: Option<RecoveryStore>,
 }
 
 impl AssCopy {
-    fn new(document: SubtitleDocument, file: &Path, cx: &mut App) -> Self {
-        Self {
-            document,
+    /// `None` when the user doesn't want one beside the files of `id`.
+    pub(crate) fn wanted(id: DocumentId, file: &Path, cx: &mut App) -> Option<Self> {
+        let window = document_settings_window(id, cx);
+        setting(ids::DOCUMENTS_ALSO_WRITE_ASS, window, cx).then(|| Self {
             file: file.to_path_buf(),
             written: cx.default_global::<WrittenAss>().clone(),
             replaced: replaced_files(cx),
-        }
+        })
     }
 
-    fn write(&self) -> Result<(), NoAss> {
+    pub(crate) fn write(&self, document: &SubtitleDocument) -> Result<(), NoAss> {
         let ass = self.file.with_extension("ass");
         let before = match fs::read(&ass) {
             Ok(bytes) => Some(bytes),
@@ -119,7 +111,7 @@ impl AssCopy {
         if before.as_deref().is_some_and(|bytes| !is_compiled(bytes)) {
             return Err(NoAss::AnotherFile);
         }
-        let compiled = compile(&self.document, &self.file, &ass).map_err(NoAss::NotCompiled)?;
+        let compiled = compile(document, &self.file, &ass).map_err(NoAss::NotCompiled)?;
         if !compiled.not_run.is_empty() {
             return Err(NoAss::GeneratedLines);
         }

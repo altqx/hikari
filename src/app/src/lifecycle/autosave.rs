@@ -6,7 +6,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
@@ -59,17 +59,40 @@ struct Autosave {
     lock: Option<(File, PathBuf)>,
     due: HashMap<DocumentId, Instant>,
     written: HashMap<DocumentId, u64>,
-    writing: HashMap<DocumentId, Receiver<AutosaveResult>>,
+    changing: HashMap<DocumentId, Change>,
     pool: Arc<TaskPool>,
 }
 
 impl Global for Autosave {}
 
+/// What the pool does last to a document's autosaves. Each one starts after the one before it.
+enum Change {
+    Write(Receiver<AutosaveResult>),
+    Discard(Receiver<()>),
+}
+
+impl Change {
+    fn is_over(&self) -> bool {
+        let state = match self {
+            Self::Write(write) => write.try_recv().err(),
+            Self::Discard(discard) => discard.try_recv().err(),
+        };
+        state != Some(TryRecvError::Empty)
+    }
+
+    fn wait(self) {
+        match self {
+            Self::Write(write) => drop(write.recv()),
+            Self::Discard(discard) => drop(discard.recv()),
+        }
+    }
+}
+
 impl Autosave {
-    /// Qt's `finishWrites`: waits for the write of `id` that is under way.
-    fn finish_write(&mut self, id: DocumentId) {
-        if let Some(write) = self.writing.remove(&id) {
-            let _ = write.recv();
+    /// Qt's `finishWrites`.
+    fn finish_changes(&mut self) {
+        for (_, change) in self.changing.drain() {
+            change.wait();
         }
     }
 }
@@ -176,7 +199,7 @@ pub(crate) fn install(user_folder: Option<&Path>, cx: &mut App) {
         lock,
         due: HashMap::new(),
         written: HashMap::new(),
-        writing: HashMap::new(),
+        changing: HashMap::new(),
         pool,
     });
     register(cx);
@@ -254,7 +277,11 @@ fn write_autosave(id: DocumentId, cx: &mut App) {
     };
     let title = super::saving::tab_title(id, cx);
     let state = cx.global::<Autosave>();
-    if !state.store.enabled() {
+    let under_way = state
+        .changing
+        .get(&id)
+        .is_some_and(|change| !change.is_over());
+    if !state.store.enabled() || under_way {
         return;
     }
     let workspace = ws.read(cx);
@@ -280,20 +307,16 @@ fn write_autosave(id: DocumentId, cx: &mut App) {
     let version = request.version;
     let (pool, store) = (Arc::clone(&state.pool), Arc::clone(&state.store));
     let state = cx.global_mut::<Autosave>();
-    state.finish_write(id);
     let write = start_background_autosave(&pool, store, request, None);
-    state.writing.insert(id, write);
+    state.changing.insert(id, Change::Write(write));
     state.written.insert(id, version);
     show_status_message(tr(cx, "session-autosave"), STATUS_TIME, cx);
 }
 
-/// The file as it was before a save replaced it, when `autosave.savedCopies` keeps any.
-pub(crate) fn earlier_save_source(destination: &Path, cx: &App) -> Option<Vec<u8>> {
-    let state = cx.try_global::<Autosave>()?;
-    if !state.saves.enabled() {
-        return None;
-    }
-    std::fs::read(destination).ok()
+/// Whether `autosave.savedCopies` keeps the file a save replaces.
+pub(crate) fn keeps_earlier_saves(cx: &App) -> bool {
+    cx.try_global::<Autosave>()
+        .is_some_and(|state| state.saves.enabled())
 }
 
 fn earlier_save_key(destination: &str) -> String {
@@ -366,13 +389,25 @@ pub(crate) fn document_saved(
 
 fn discard(id: DocumentId, cx: &mut App) {
     let state = cx.global_mut::<Autosave>();
-    state.finish_write(id);
     state.due.remove(&id);
-    state.written.remove(&id);
-    state.store.discard(&key(&state.session, id));
+    if state.written.remove(&id).is_none() {
+        return;
+    }
+    let earlier = state.changing.remove(&id);
+    let (store, key) = (Arc::clone(&state.store), key(&state.session, id));
+    let (done, discarded) = channel();
+    state.pool.submit(move || {
+        if let Some(earlier) = earlier {
+            earlier.wait();
+        }
+        store.discard(&key);
+        let _ = done.send(());
+    });
+    state.changing.insert(id, Change::Discard(discarded));
 }
 
 fn quit(cx: &mut App) {
+    let not_saved = crate::background_save::drain(cx);
     if !cx.has_global::<Autosave>() {
         return;
     }
@@ -380,9 +415,10 @@ fn quit(cx: &mut App) {
         .try_global::<WorkspaceHandle>()
         .map(|h| h.0.read(cx).open_documents().to_vec())
         .unwrap_or_default();
-    for id in open {
+    for id in open.into_iter().filter(|id| !not_saved.contains(id)) {
         discard(id, cx);
     }
+    cx.global_mut::<Autosave>().finish_changes();
     if let Some((file, path)) = cx.global_mut::<Autosave>().lock.take() {
         let _ = file.unlock();
         drop(file);
@@ -1344,7 +1380,7 @@ mod tests {
         });
         cx.update(|cx| {
             let state = cx.global_mut::<Autosave>();
-            state.finish_write(kept);
+            state.finish_changes();
             let left: Vec<_> = state.store.list().into_iter().map(|b| b.key).collect();
             assert_eq!(left, [key(&state.session, kept)]);
         });

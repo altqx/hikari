@@ -34,6 +34,7 @@ use super::dialog_window::{
     open_dialog, palette, plain_button, primary_button, retitle_with_language, tr, tr_args,
 };
 use super::release_notes::{OpenLink, release_notes};
+use crate::background_save::{Awaited, after_saves, quit_after_saves};
 use crate::update_transport::{HttpsUpdateTransport, ProgressSink, origin_of};
 
 const MIRRORED: [&str; 5] = [
@@ -1260,6 +1261,10 @@ fn problem_text(problem: UpdateProblem, cx: &App) -> SharedString {
 }
 
 pub(crate) fn quit(cx: &mut App) {
+    after_saves(Awaited::All, quit_now, cx);
+}
+
+fn quit_now(cx: &mut App) {
     let Some(ui) = updates(cx).filter(|ui| ui.read(cx).installs_with_busy_window()) else {
         cx.quit();
         return;
@@ -1279,7 +1284,7 @@ pub(crate) fn quit(cx: &mut App) {
         let action = rx.next().await.unwrap_or_default();
         cx.update(|cx| {
             let _ = weak.update(cx, |ui, _| ui.exit_action = Some(action));
-            cx.quit();
+            quit_after_saves(cx);
         });
     })
     .detach();

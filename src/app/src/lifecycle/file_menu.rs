@@ -1,6 +1,8 @@
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, BorrowAppContext as _, Context, FocusHandle, FontWeight,
@@ -14,7 +16,7 @@ use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality,
     Need, SettingsHandle, TabId, ViewTabId, WorkspaceHandle, apply_unapplied_work, command_window,
     commit_pending_edits, discard_unapplied_work, has_unapplied_work, next_shell_window,
-    set_save_document, shell_window_of,
+    set_save_document, shell_window_of, show_status_message,
 };
 use hikari_tools_ui::{translation_mode_on, turn_off_translation_mode_of};
 use serde_json::{Value, json};
@@ -30,15 +32,16 @@ use super::saving::{
     save_then, tab_title,
 };
 use super::view_close;
+use crate::background_save::{Awaited, after_saves, are_over};
 use crate::document_commands::{
-    SaveFailure, close_document, document_to_save, is_saved_by_plugin, mixes_encodings,
-    save_and_then,
+    SaveFailure, close_document, document_to_save, mixes_encodings, save_and_then,
 };
 use crate::tab_media::carry_tab_media;
 
 const QUESTION: &str = "closeQuestion";
 const REVIEW: &str = "unsavedChanges";
 const ROW_HEIGHT: f32 = 48.0;
+const STATUS_TIME: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CloseKind {
@@ -99,26 +102,38 @@ fn run_waiting(cx: &mut App) {
     });
 }
 
-/// Asks about the listed documents with unsaved changes, then runs `then`; Cancel drops it.
-/// Gives how many it asks about.
+/// Asks about the listed documents with unsaved changes once their saves are over, then runs `then`; Cancel drops it.
 pub(crate) fn review_then(
     listed: &[DocumentId],
     wording: Wording,
     then: impl FnOnce(&mut App) + 'static,
     cx: &mut App,
-) -> usize {
+) {
+    let listed = listed.to_vec();
+    let awaited = Awaited::Of(listed.clone());
+    after_saves(
+        awaited,
+        move |cx| review_saved(&listed, wording, then, cx),
+        cx,
+    );
+}
+
+fn review_saved(
+    listed: &[DocumentId],
+    wording: Wording,
+    then: impl FnOnce(&mut App) + 'static,
+    cx: &mut App,
+) {
     let docs: Vec<Unsaved> = unsaved_documents(cx)
         .into_iter()
         .filter(|doc| listed.contains(&doc.id))
         .collect();
-    let count = docs.len();
-    if count == 0 {
+    if docs.is_empty() {
         then(cx);
     } else {
         cx.set_global(PendingStep(Box::new(then)));
         review(CloseKind::Command(wording), docs, cx);
     }
-    count
 }
 
 /// [`review_then`] over the documents among `tabs`, after the view tabs among them agreed to close.
@@ -335,57 +350,71 @@ fn shown_document(window: Option<&Window>, cx: &mut App) -> Result<DocumentId, C
 
 type ChosenSaved = Box<dyn FnOnce(Result<(), SharedString>, &mut App)>;
 
-/// Saves the chosen documents; `Err` is qt-final's text for why none may close.
-fn save_chosen(choices: &[Choice], done: ChosenSaved, cx: &mut App) {
-    let chosen: Vec<Choice> = choices.iter().filter(|c| c.save).cloned().collect();
-    save_next_chosen(chosen.into_iter(), Vec::new(), done, cx);
+struct ChosenSaves {
+    running: usize,
+    kept: Vec<String>,
+    stopped: Option<SharedString>,
+    done: Option<ChosenSaved>,
 }
 
-fn save_next_chosen(
-    mut chosen: std::vec::IntoIter<Choice>,
-    mut kept: Vec<String>,
-    done: ChosenSaved,
-    cx: &mut App,
-) {
-    let Some(Choice { doc, path, .. }) = chosen.next() else {
-        let saved = if kept.is_empty() {
-            Ok(())
-        } else {
+/// Saves the chosen documents; `Err` is qt-final's text for why none may close. `done` runs once every save is over.
+fn save_chosen(choices: &[Choice], done: ChosenSaved, cx: &mut App) {
+    let saves = Rc::new(RefCell::new(ChosenSaves {
+        running: 1,
+        kept: Vec::new(),
+        stopped: None,
+        done: Some(done),
+    }));
+    for Choice { doc, path, .. } in choices.iter().filter(|c| c.save).cloned() {
+        if !apply_unapplied_work(doc.id, cx) {
+            saves.borrow_mut().stopped = Some(tr(cx, "documents-a-document-could-not-be"));
+        }
+        if saves.borrow().stopped.is_some() {
+            break;
+        }
+        saves.borrow_mut().running += 1;
+        let state = Rc::clone(&saves);
+        let saved = move |saved: Result<Value, SaveFailure>, cx: &mut App| {
+            match saved {
+                Ok(_) => {}
+                Err(SaveFailure::Refused(_) | SaveFailure::NotConverted(_)) => {
+                    let why = tr(cx, "documents-a-document-could-not-be");
+                    state.borrow_mut().stopped = Some(why);
+                }
+                Err(SaveFailure::NotWritten(_)) => state.borrow_mut().kept.push(doc.title),
+            }
+            chosen_save_is_over(&state, cx);
+        };
+        save_and_then(doc.id, path, Box::new(saved), cx);
+    }
+    chosen_save_is_over(&saves, cx);
+}
+
+fn chosen_save_is_over(saves: &RefCell<ChosenSaves>, cx: &mut App) {
+    let (kept, stopped, done) = {
+        let mut saves = saves.borrow_mut();
+        saves.running -= 1;
+        if saves.running > 0 {
+            return;
+        }
+        let kept = std::mem::take(&mut saves.kept);
+        (kept, saves.stopped.take(), saves.done.take())
+    };
+    let saved = match stopped {
+        Some(why) => Err(why),
+        None if kept.is_empty() => Ok(()),
+        None => {
             let kept = [("arg1", kept.join(", "))];
             Err(tr_args(
                 cx,
                 "documents-not-closed-because-saving-failed",
                 &kept,
             ))
-        };
-        done(saved, cx);
-        return;
-    };
-    if !apply_unapplied_work(doc.id, cx) {
-        let why = tr(cx, "documents-a-document-could-not-be");
-        done(Err(why), cx);
-        return;
-    }
-    let saved = move |saved: Result<Value, SaveFailure>, cx: &mut App| {
-        match saved {
-            Ok(_) => {}
-            Err(SaveFailure::Refused(_) | SaveFailure::NotConverted(_)) => {
-                let why = tr(cx, "documents-a-document-could-not-be");
-                done(Err(why), cx);
-                return;
-            }
-            Err(SaveFailure::NotWritten(_)) => kept.push(doc.title),
         }
-        save_next_chosen(chosen, kept, done, cx);
     };
-    save_and_then(doc.id, path, Box::new(saved), cx);
-}
-
-/// Whether saving `choices` waits for a plugin, so that the user can edit on meanwhile.
-fn waits_for_plugins(choices: &[Choice], cx: &App) -> bool {
-    choices
-        .iter()
-        .any(|c| c.save && is_saved_by_plugin(c.doc.id, c.path.as_deref(), cx))
+    if let Some(done) = done {
+        done(saved, cx);
+    }
 }
 
 /// What `kind` would lose although the user chose to save.
@@ -519,12 +548,8 @@ fn cancel_unless_reviewing(cx: &mut App) {
     }
 }
 
-fn close_saved(kind: CloseKind, choices: &[Choice], waited: bool, cx: &mut App) {
-    let edited = if waited {
-        edited_while_saving(kind, choices, cx)
-    } else {
-        Vec::new()
-    };
+fn close_saved(kind: CloseKind, choices: &[Choice], cx: &mut App) {
+    let edited = edited_while_saving(kind, choices, cx);
     if edited.is_empty() {
         let dropped = choices.iter().filter(|c| !c.save).map(|c| c.doc.id);
         close_without_saving(kind, dropped, cx);
@@ -581,9 +606,12 @@ fn resolve(kind: CloseKind, choices: Vec<Choice>, cx: &mut App) {
                         saving,
                         Box::new(move |cx| {
                             let listed = choices.clone();
-                            let waited = waits_for_plugins(&choices, cx);
                             let saved = move |saved, cx: &mut App| match saved {
-                                Ok(()) => close_saved(kind, &choices, waited, cx),
+                                Ok(()) => after_saves(
+                                    awaited_by(kind, cx),
+                                    move |cx| close_saved(kind, &choices, cx),
+                                    cx,
+                                ),
                                 Err(problem) => show_problem(kind, choices, problem, cx),
                             };
                             save_chosen(&listed, Box::new(saved), cx);
@@ -1009,16 +1037,7 @@ fn request_close_active(
     cx: &mut App,
 ) -> Result<Value, CommandError> {
     let id = shown_document(window, cx)?;
-    match unsaved_documents(cx).into_iter().find(|doc| doc.id == id) {
-        Some(doc) => {
-            review(kind(id), vec![doc], cx);
-            Ok(json!({ "unsaved": 1 }))
-        }
-        None => {
-            finish_close(kind(id), cx);
-            Ok(json!({ "unsaved": 0 }))
-        }
-    }
+    Ok(json!({ "unsaved": close_documents(kind(id), cx) }))
 }
 
 fn toggle_setting(id: &'static str, cx: &mut App) -> Result<Value, CommandError> {
@@ -1056,10 +1075,63 @@ fn request_close(kind: CloseKind, cx: &mut App) -> Value {
     json!({ "unsaved": close_documents(kind, cx) })
 }
 
+/// The closes that wait for a save.
+#[derive(Default)]
+struct WaitingCloses(Vec<CloseKind>);
+
+impl Global for WaitingCloses {}
+
+fn awaited_by(kind: CloseKind, cx: &App) -> Awaited {
+    match kind {
+        CloseKind::Tab(id) | CloseKind::New(id) => Awaited::Of(vec![id]),
+        CloseKind::Window(shell) => {
+            let workspace = cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.read(cx));
+            let documents = workspace.map(|ws| {
+                let documents = ws.documents().into_iter();
+                documents
+                    .filter(|&id| ws.window_of(id) == Some(shell))
+                    .collect()
+            });
+            Awaited::Of(documents.unwrap_or_default())
+        }
+        CloseKind::Quit | CloseKind::Session => Awaited::All,
+        CloseKind::Command(_) => Awaited::Of(Vec::new()),
+    }
+}
+
+/// Puts the close off while a save of what it closes runs, so that only what isn't saved is asked about.
+fn waits_for_saves(kind: CloseKind, cx: &mut App) -> bool {
+    let awaited = awaited_by(kind, cx);
+    if are_over(&awaited, cx) {
+        return false;
+    }
+    let waiting = &mut cx.default_global::<WaitingCloses>().0;
+    if !waiting.contains(&kind) {
+        waiting.push(kind);
+        let text = tr(cx, "documents-closes-after-saving");
+        show_status_message(text, STATUS_TIME, cx);
+        let close = move |cx: &mut App| {
+            let waiting = &mut cx.default_global::<WaitingCloses>().0;
+            waiting.retain(|&other| other != kind);
+            close_documents(kind, cx);
+        };
+        after_saves(awaited, close, cx);
+    }
+    true
+}
+
 /// Closes, after asking about unsaved documents if there are any. Gives how many it asks about.
 fn close_documents(kind: CloseKind, cx: &mut App) -> usize {
+    if waits_for_saves(kind, cx) {
+        return 0;
+    }
     let docs = match kind {
         CloseKind::Window(shell) => unsaved_documents_in(shell, cx),
+        CloseKind::Tab(id) | CloseKind::New(id) => {
+            let mut docs = unsaved_documents(cx);
+            docs.retain(|doc| doc.id == id);
+            docs
+        }
         _ => unsaved_documents(cx),
     };
     let count = docs.len();
@@ -1111,6 +1183,9 @@ pub(crate) fn admit_window_close(closing: gpui::WindowId, cx: &mut App) -> bool 
             },
             cx,
         );
+        return false;
+    }
+    if waits_for_saves(kind, cx) {
         return false;
     }
     let docs = match shell {

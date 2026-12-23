@@ -19,6 +19,7 @@ use hikari_text_encoding::{encoding_label, reopen_encodings, suggested_encoding,
 use serde_json::{Value, json};
 
 use crate::background_open::load_options;
+use crate::background_save::is_writing;
 
 mod chooser;
 
@@ -177,6 +178,9 @@ pub fn check_external_change(cx: &mut App) {
     let Some(&known) = cx.global::<FileBars>().read_at.get(&id) else {
         return;
     };
+    if is_writing(&path, cx) {
+        return;
+    }
     if !path.exists() {
         if update_bars(cx, |bars| bars.removed.insert(id)) {
             mark_unsaved(id, cx);
@@ -378,6 +382,9 @@ pub fn differs_on_disk(id: DocumentId, cx: &mut App) -> bool {
     let Some(known) = ws.known_bytes(id) else {
         return false;
     };
+    if is_writing(path, cx) {
+        return false;
+    }
     let on_disk = fs::read(path).ok();
     let differs = on_disk.as_deref() != Some(known);
     if differs && on_disk.is_some() && cx.has_global::<FileBars>() {

@@ -192,6 +192,7 @@ documents-save-the-changes-to-documents-c7156dc9 =
 documents-save-the-changes-to-before-395937c7 = Save the changes to “{ $arg1 }” before closing?
 
 documents-save-and-close = Save and close
+documents-closes-after-saving = This closes when the save has finished.
 
 documents-close-without-saving = Close without saving
 

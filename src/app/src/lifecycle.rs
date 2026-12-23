@@ -295,8 +295,8 @@ pub(crate) fn before_save(id: hikari_document::DocumentId, cx: &mut App) {
     saving::apply_script_info_on_save(id, cx);
 }
 
-pub(crate) fn earlier_save_source(destination: &std::path::Path, cx: &App) -> Option<Vec<u8>> {
-    autosave::earlier_save_source(destination, cx)
+pub(crate) fn keeps_earlier_saves(cx: &App) -> bool {
+    autosave::keeps_earlier_saves(cx)
 }
 
 pub(crate) fn document_saved(
