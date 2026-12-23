@@ -17,12 +17,13 @@ use hikari_shell::controls::{
     BODY_TEXT, ControlColours, HkTooltip as _, ICON, RADIUS, ScrollBar, icon_element, list_surface,
     rgba, with_opacity,
 };
-use hikari_shell::{TextMenu, menu_is_open};
+use hikari_shell::{LocaleDirectionExt as _, TextMenu, menu_is_open, program_direction};
 use hikari_theme::Colour;
 use hikari_workspace::quick_pick::{
     QuickPickItem, QuickPickMatchField, QuickPickModel, QuickPickRow,
 };
 
+use crate::direction::{flow_row, padded};
 use crate::{tr_cx, tr_fmt_cx};
 
 const ROW: f32 = 24.0;
@@ -304,12 +305,10 @@ impl ModelPickerView {
         self.scroll.set_offset(point(px(0.0), px(-offset)));
     }
 
-    fn heading(label: &str, first: bool, c: &ControlColours) -> AnyElement {
-        div()
+    fn heading(label: &str, first: bool, c: &ControlColours, cx: &App) -> AnyElement {
+        padded(flow_row(cx), PADDING, 0.0, cx)
             .size_full()
-            .flex()
             .items_center()
-            .pl(px(PADDING))
             .text_size(px(SMALL_TEXT))
             .text_color(rgba(c.muted))
             .child(div().truncate().child(SharedString::from(label.to_owned())))
@@ -356,10 +355,9 @@ impl ModelPickerView {
             .then(|| icon_element(&item.icon, ICON, c.text, unavailable, window, cx))
             .flatten();
         let text = width - ROW - PADDING;
-        let mut row = div()
+        let mut row = flow_row(cx)
             .id(("quickPickRow", index))
             .size_full()
-            .flex()
             .items_center()
             .rounded(px(RADIUS))
             .child(
@@ -380,14 +378,15 @@ impl ModelPickerView {
                     .child(matched_text(&item.label, label_match)),
             )
             .child(
-                div()
+                padded(div(), 12.0, 12.0 + PADDING, cx)
                     .flex_1()
                     .min_w_0()
-                    .ml(px(12.0))
-                    .mr(px(12.0 + PADDING))
-                    .truncate()
-                    .text_color(rgba(c.muted))
-                    .child(matched_text(description, description_match)),
+                    .child(
+                        div()
+                            .truncate()
+                            .text_color(rgba(c.muted))
+                            .child(matched_text(description, description_match)),
+                    ),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.model.set_current(Some(index));
@@ -428,7 +427,7 @@ impl ModelPickerView {
                     QuickPickRow::Heading {
                         label,
                         first_heading,
-                    } => Some(Self::heading(label, *first_heading, &c)),
+                    } => Some(Self::heading(label, *first_heading, &c, cx)),
                     QuickPickRow::Item { .. } => self.item(index, width, &c, window, cx),
                 };
                 content = content.child(
@@ -532,6 +531,7 @@ impl Render for ModelPickerView {
             .p(px(PADDING - 1.0))
             .flex()
             .flex_col()
+            .text_align_for(program_direction(cx))
             .text_size(px(BODY_TEXT))
             .text_color(rgba(c.text))
             .when(!c.high_contrast, |panel| panel.shadow(vec![drop_shadow()]))
@@ -546,10 +546,8 @@ impl Render for ModelPickerView {
             .child(self.list(inner, window, cx))
             .when(empty, |panel| {
                 panel.child(
-                    div()
+                    padded(flow_row(cx), PADDING, 0.0, cx)
                         .h(px(ROW))
-                        .pl(px(PADDING))
-                        .flex()
                         .items_center()
                         .text_color(rgba(c.muted))
                         .child(
