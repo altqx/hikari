@@ -3848,6 +3848,7 @@ dependencies = [
  "hikari-hotkeys",
  "hikari-hss",
  "hikari-hss-compile",
+ "hikari-hss-generate",
  "hikari-hss-mux",
  "hikari-hss-session",
  "hikari-hunspell",

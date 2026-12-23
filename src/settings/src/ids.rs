@@ -426,6 +426,7 @@ pub const VIDEO_HDR_WARNING: &str = "video.hdrWarning";
 pub const AUTOSAVE_INTERVAL_SECONDS: &str = "autosave.intervalSeconds";
 pub const AUTOSAVE_SAVED_COPIES: &str = "autosave.savedCopies";
 pub const DOCUMENTS_ALSO_WRITE_ASS: &str = "documents.alsoWriteAss";
+pub const WORKSPACE_FINISHED_ASS: &str = "workspace.finishedAss";
 pub const WORKSPACE_TOLD_HSS_PLAYERS: &str = "workspace.toldHssPlayers";
 pub const WORKSPACE_OFFERED_HSS: &str = "workspace.offeredHss";
 pub const DOCUMENTS_NEW_FORMAT: &str = "documents.newFormat";
@@ -865,6 +866,7 @@ pub const ALL_IDS: &[&str] = &[
     DOCUMENTS_NEW_FORMAT,
     DOCUMENTS_ALSO_WRITE_ASS,
     DOCUMENTS_GENERATED_LINES,
+    WORKSPACE_FINISHED_ASS,
     WORKSPACE_TOLD_HSS_PLAYERS,
     WORKSPACE_OFFERED_HSS,
     SCM_GIT_PATH,

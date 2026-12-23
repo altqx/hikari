@@ -622,8 +622,8 @@ impl FinishedLines {
         self.is_edited
     }
 
-    pub fn by_source(&self) -> &BTreeMap<HssId, Vec<GeneratedAssLine>> {
-        &self.output.lines
+    pub fn output(&self) -> &GeneratedOutput {
+        &self.output
     }
 
     fn of(&self, call: &Call<'_>) -> Option<(Lines, Vec<StyleRecord>)> {
@@ -809,7 +809,7 @@ impl GeneratorProvider for CachedGenerators<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hikari_hss::{CompiledAss, parse_hss};
+    use hikari_hss::{CompiledAss, has_changed_generated_lines, parse_hss};
     use hikari_motion_data::FrameTimes;
     use hikari_subtitle::DocumentTime;
     use std::sync::atomic::AtomicUsize;
@@ -1142,6 +1142,7 @@ style: Song
 
         let finished = back(&made.ass_bytes, FILE).unwrap();
         assert!(!finished.is_edited());
+        assert!(!has_changed_generated_lines(&made.ass_bytes));
         let from_finished = CacheSetup {
             finished: Some(&finished),
             ..setup
@@ -1161,6 +1162,7 @@ style: Song
         let text = String::from_utf8(made.ass_bytes).unwrap();
         let edited = text.replacen("e2b3c4d5 ", "by hand ", 1);
         assert_ne!(edited, text);
+        assert!(has_changed_generated_lines(edited.as_bytes()));
         let edited = back(edited.as_bytes(), FILE).unwrap();
         assert!(edited.is_edited());
         let from_edited = CacheSetup {

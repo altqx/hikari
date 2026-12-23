@@ -59,6 +59,8 @@ hss-saved-without-ass = Saved { $file }, but not { $ass }
 
 hss-ass-is-another-file = { $ass } wasn’t made from a .hss file, so it stays as it is. Rename or move it to have an .ass written here.
 
+hss-ass-was-changed = { $ass } was changed in another program, so it stays as it is.
+
 hss-ass-not-written = { $ass } couldn’t be written. If there was one before, it is unchanged.
 
 hss-ass-has-generated-lines = It has templates, graphs or effects that HikariSub can’t turn into lines yet.
@@ -237,3 +239,24 @@ hss-problem-chapters-dropped = The chapters of this included file aren’t used.
 hss-problem-script-path = An ASS file can’t name { $file }, so the script was left out.
 
 hss-problem-script-found = The script { $file } was found beside the file.
+
+hss-bar-ass-was-changed = { $ass } was changed in another program. Making its lines again would lose those changes.
+
+hss-bar-bake-the-edits = Bake the edits
+
+hss-bar-make-them-again = Make them again…
+
+hss-make-the-lines-again = Make the lines again?
+
+hss-changes-in-the-ass-are-lost = The changes in { $ass } are lost.
+
+hss-make-them-again = Make them again
+
+hss-baked-lines = { $count ->
+    [one] Baked { $count } line
+   *[other] Baked { $count } lines
+}
+
+hss-edits-not-baked = Couldn’t bake the edits
+
+hss-file-and-ass-are-unchanged = The .hss and the .ass are unchanged.

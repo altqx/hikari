@@ -15,6 +15,7 @@ use hikari_shell::{
 use serde_json::{Value, json};
 
 use super::dialog_window::{tr, tr_args, tr_count};
+use super::hss_finished;
 use super::hss_problem_text::diagnostic_text;
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use super::saving::pick_save_path;
@@ -117,7 +118,7 @@ fn bars(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
         .try_global::<WorkspaceHandle>()
         .and_then(|ws| ws.0.read(cx).active_in(window));
     shown
-        .and_then(|id| read_only_bar(id, cx))
+        .and_then(|id| read_only_bar(id, cx).or_else(|| hss_finished::bar(id, cx)))
         .into_iter()
         .collect()
 }
@@ -235,6 +236,7 @@ pub(super) fn register(cx: &mut App) {
             Ok(json!({ "picker": true }))
         });
     });
+    hss_finished::register(cx);
     register_inline_bar_source(inline_bar_order::HSS_FILE, bars, cx);
 }
 

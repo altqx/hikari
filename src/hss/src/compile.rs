@@ -950,6 +950,65 @@ fn as_generated(
     }
 }
 
+fn stamp_of<L: LineFields + Clone>(document: &DocumentParts<L>) -> Option<(&str, &str)> {
+    let stamp = document.script_info(SOURCE_STAMP_KEY.as_bytes())?;
+    let mut parts = std::str::from_utf8(stamp).ok()?.split_whitespace();
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(input), Some(output), None) => Some((input, output)),
+        _ => None,
+    }
+}
+
+/// The generated Lines of `document`, and the hash of them.
+fn generated_lines_in<L: LineFields + Clone>(
+    document: &DocumentParts<L>,
+    directions: &HashMap<String, TextDirection>,
+) -> (BTreeMap<HssId, Vec<GeneratedAssLine>>, Sha256) {
+    let mut hasher = Sha256::new();
+    let mut lines: BTreeMap<HssId, Vec<GeneratedAssLine>> = BTreeMap::new();
+    for line in document.lines() {
+        let Some(source) = generated_from(line) else {
+            continue;
+        };
+        let v = line.view();
+        let prefix = extradata_prefix_text(v.extradata_ids);
+        let mut rendered = Vec::new();
+        ass_line_text(line, &v, &prefix, &mut rendered);
+        rendered.push(b'\n');
+        hasher.update(&rendered);
+        let made = as_generated(line, directions);
+        lines.entry(source).or_default().push(made);
+    }
+    (lines, hasher)
+}
+
+/// Whether the generated Lines of a compiled ASS are other ones than its stamp says.
+pub fn has_changed_generated_lines(ass: &[u8]) -> bool {
+    let document = load_ass(ass).document;
+    let Some((_, stamped)) = stamp_of(&document) else {
+        return false;
+    };
+    let (_, lines) = generated_lines_in(&document, &HashMap::new());
+    let styles = styles_of(&document);
+    let is_stamped = |first_added: usize| {
+        let mut hasher = lines.clone();
+        hash_added_styles(&mut hasher, &styles[first_added..]);
+        hex_lower(&hasher.finalize()) == stamped
+    };
+    !(0..=styles.len()).rev().any(is_stamped)
+}
+
+/// `ass` without the line that names its source.
+pub fn without_source_stamp(ass: &[u8]) -> Vec<u8> {
+    let is_stamp = |line: &&[u8]| {
+        let key = line.strip_prefix(SOURCE_STAMP_KEY.as_bytes());
+        key.is_some_and(|rest| rest.starts_with(b":"))
+    };
+    let mut lines = ass.split_inclusive(|byte| *byte == b'\n');
+    let before: Vec<&[u8]> = lines.by_ref().take_while(|line| !is_stamp(line)).collect();
+    before.into_iter().chain(lines).flatten().copied().collect()
+}
+
 /// Verifies a previously compiled ASS file against `doc` via its `HikariSub Source:` stamp
 /// and splits generated Lines by their `_hikari_kara_from` / `_hikari_from` extradata links. They
 /// are as their generators made them, without compile's direction marks.
@@ -967,14 +1026,7 @@ pub fn verify_compiled_ass(
     let InEffect { styles, blocks, .. } = in_effect(doc, includes, options)?;
     let expected_input_hash = compute_input_hash(doc, &styles, &blocks, generators, options);
     let loaded = load_ass(compiled_ass);
-    let Some(stamp_raw) = loaded.document.script_info(SOURCE_STAMP_KEY.as_bytes()) else {
-        return Ok(CompiledAssReadBack::MissingStamp);
-    };
-    let Ok(stamp) = std::str::from_utf8(stamp_raw) else {
-        return Ok(CompiledAssReadBack::MissingStamp);
-    };
-    let mut parts = stamp.split_whitespace();
-    let (Some(found_in), Some(found_out), None) = (parts.next(), parts.next(), parts.next()) else {
+    let Some((found_in, found_out)) = stamp_of(&loaded.document) else {
         return Ok(CompiledAssReadBack::MissingStamp);
     };
     if found_in != expected_input_hash {
@@ -984,42 +1036,22 @@ pub fn verify_compiled_ass(
         });
     }
 
-    let mut hasher = Sha256::new();
-    let mut lines_by_source: BTreeMap<HssId, Vec<GeneratedAssLine>> = BTreeMap::new();
     let directions = styles
         .iter()
         .map(|style| (style.name.replace(',', ";"), style.direction));
-    let directions: HashMap<String, TextDirection> = directions.collect();
-
-    for line in loaded.document.lines() {
-        let Some(src_id) = generated_from(line) else {
-            continue;
-        };
-
-        let v = line.view();
-        let prefix = extradata_prefix_text(v.extradata_ids);
-        let mut rendered = Vec::new();
-        ass_line_text(line, &v, &prefix, &mut rendered);
-        rendered.push(b'\n');
-        hasher.update(&rendered);
-
-        let made = as_generated(line, &directions);
-        lines_by_source.entry(src_id).or_default().push(made);
-    }
-
     let own_styles: HashSet<Vec<u8>> = styles
         .iter()
         .map(|style| sanitize_ass_field(style.name.as_bytes()))
         .collect();
     let mut added_styles = styles_of(&loaded.document);
     added_styles.retain(|style| !own_styles.contains(&style.name));
+    let (lines, mut hasher) = generated_lines_in(&loaded.document, &directions.collect());
     hash_added_styles(&mut hasher, &added_styles);
+    let actual_output_hash = hex_lower(&hasher.finalize());
     let generated = GeneratedOutput {
-        lines: lines_by_source,
+        lines,
         styles: added_styles,
     };
-
-    let actual_output_hash = hex_lower(&hasher.finalize());
     if actual_output_hash != found_out {
         return Ok(CompiledAssReadBack::OutputEdited {
             expected_output_hash: found_out.to_owned(),

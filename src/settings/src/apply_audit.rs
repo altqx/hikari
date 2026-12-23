@@ -491,6 +491,7 @@ pub static SETTING_APPLY_AUDIT: &[SettingApplyAuditEntry] = &[
     entry("workspace.styleManagerDetachEditWindow", ApplyMode::OnAction { owner: "hikari-settings::legacy_import" }),
     entry("workspace.styleManagerPosition", ApplyMode::OnAction { owner: "hikari-settings::legacy_import" }),
     entry("workspace.toldHssPlayers", ApplyMode::OnAction { owner: "hikarisub::lifecycle::hss_saved" }),
+    entry("workspace.finishedAss", ApplyMode::OnAction { owner: "hikari-tools-ui::hss_export" }),
     entry("workspace.videoWindowSize", ApplyMode::OnAction { owner: "hikari-settings::legacy_import" }),
     entry("workspace.windowMaximized", ApplyMode::OnAction { owner: "hikari-settings::legacy_import" }),
     entry("workspace.windowPosition", ApplyMode::OnAction { owner: "hikari-settings::legacy_import" }),
