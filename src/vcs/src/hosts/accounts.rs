@@ -103,6 +103,10 @@ pub enum DevicePollStatus {
     Pending,
     SlowDown,
     Authorized(TokenGrant),
+    /// The user said no on the site.
+    Denied,
+    /// The code wasn't used in time.
+    Ended,
 }
 
 impl fmt::Debug for DevicePollStatus {
@@ -111,6 +115,8 @@ impl fmt::Debug for DevicePollStatus {
             Self::Pending => f.write_str("Pending"),
             Self::SlowDown => f.write_str("SlowDown"),
             Self::Authorized(grant) => f.debug_tuple("Authorized").field(grant).finish(),
+            Self::Denied => f.write_str("Denied"),
+            Self::Ended => f.write_str("Ended"),
         }
     }
 }
@@ -299,19 +305,24 @@ fn asked_scope(scope: &str) -> Result<&str, VcsFailure> {
     Ok(scope)
 }
 
-/// Starts an OAuth device-code sign-in flow against `device_endpoint`.
+/// Starts an OAuth device-code sign-in flow against `device_endpoint`. `None` when the site has
+/// none, as GitLab before 17.3.
 pub fn start_device_code(
     transport: &dyn HttpTransport,
     device_endpoint: &str,
     client_id: &str,
     scope: &str,
-) -> Result<DeviceCodeChallenge, VcsFailure> {
+) -> Result<Option<DeviceCodeChallenge>, VcsFailure> {
+    const NOT_FOUND: u16 = 404;
     let scope = asked_scope(scope)?;
     let resp = post_form(
         transport,
         device_endpoint,
         &[("client_id", client_id), ("scope", scope)],
     )?;
+    if resp.status == NOT_FOUND {
+        return Ok(None);
+    }
     if resp.status < 200 || resp.status >= 300 {
         return Err(VcsFailure::new(
             VcsProblem::Failed,
@@ -321,7 +332,7 @@ pub fn start_device_code(
     let v: Value = serde_json::from_slice(&resp.body).map_err(|e| {
         VcsFailure::new(VcsProblem::Failed, format!("Invalid device code JSON: {e}"))
     })?;
-    Ok(DeviceCodeChallenge {
+    Ok(Some(DeviceCodeChallenge {
         device_code: v["device_code"].as_str().unwrap_or_default().to_owned(),
         user_code: v["user_code"].as_str().unwrap_or_default().to_owned(),
         verification_uri: v["verification_uri"]
@@ -330,7 +341,7 @@ pub fn start_device_code(
             .to_owned(),
         expires_in: v["expires_in"].as_u64().unwrap_or(900),
         interval: v["interval"].as_u64().unwrap_or(5),
-    })
+    }))
 }
 
 /// Polls `token_endpoint` once for a pending device-code sign-in.
@@ -357,6 +368,8 @@ pub fn poll_device_code(
     match v.get("error").and_then(Value::as_str) {
         Some("authorization_pending") => Ok(DevicePollStatus::Pending),
         Some("slow_down") => Ok(DevicePollStatus::SlowDown),
+        Some("access_denied") => Ok(DevicePollStatus::Denied),
+        Some("expired_token") => Ok(DevicePollStatus::Ended),
         Some(err) => Err(VcsFailure::new(
             VcsProblem::Failed,
             format!("Device sign-in failed: {err}"),

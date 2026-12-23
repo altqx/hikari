@@ -89,14 +89,18 @@ fn failed(message: impl Into<String>) -> VcsFailure {
     VcsFailure::new(VcsProblem::Failed, message)
 }
 
+fn unreachable(message: impl Into<String>) -> VcsFailure {
+    VcsFailure::new(VcsProblem::Unreachable, message)
+}
+
 fn explain(error: &ureq::Error) -> VcsFailure {
     match error {
         ureq::Error::Timeout(_) => VcsFailure::new(
             VcsProblem::TimedOut,
             "The site didn't answer within the time limit.",
         ),
-        ureq::Error::HostNotFound => failed("The site wasn't found."),
-        other => failed(format!("The site can't be reached: {other}")),
+        ureq::Error::HostNotFound => unreachable("The site wasn't found."),
+        other => unreachable(format!("The site can't be reached: {other}")),
     }
 }
 

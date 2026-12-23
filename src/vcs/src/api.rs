@@ -85,6 +85,7 @@ fn map_failure(f: VcsFailure) -> VcsApiError {
         VcsProblem::ChangedMeanwhile => ("refused", "changed_meanwhile"),
         VcsProblem::NotInParts => ("refused", "not_in_parts"),
         VcsProblem::Failed => ("unavailable", "failed"),
+        VcsProblem::Unreachable => ("unavailable", "unreachable"),
     };
     VcsApiError {
         code,

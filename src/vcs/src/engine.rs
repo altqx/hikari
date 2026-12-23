@@ -52,6 +52,8 @@ pub struct GitEngine {
     limits: GitLimits,
     trust: TrustMode,
     environment: Vec<(String, String)>,
+    /// `-c` settings of a trusted folder's Git, on top of the user's own.
+    settings: Vec<String>,
     prompts_open: Option<Arc<AtomicUsize>>,
     cancel: Option<Arc<AtomicBool>>,
     on_progress: Option<ProgressHandler>,
@@ -72,6 +74,7 @@ impl GitEngine {
             limits: GitLimits::default(),
             trust: TrustMode::Untrusted,
             environment: Vec::new(),
+            settings: Vec::new(),
             prompts_open: None,
             cancel: None,
             on_progress: None,
@@ -179,6 +182,24 @@ impl GitEngine {
         let mut engine = self.clone();
         engine.environment.push((name.to_owned(), value));
         engine
+    }
+
+    /// Whether the user's own credential helpers have a sign-in for the site at `address`, which is
+    /// its origin. It asks nobody.
+    pub(crate) fn has_own_sign_in(&self, folder: &Path, address: &str) -> bool {
+        let Some((scheme, host)) = address.split_once("://") else {
+            return false;
+        };
+        let asked = format!("protocol={scheme}\nhost={host}\n\n");
+        let args = svec(&["credential", "fill"]);
+        let git = self.without_prompts();
+        let found = git.run_trusted(folder, &args, asked.as_bytes(), TimeLimit::Read);
+        found.is_ok_and(|found| found.exit_code == 0)
+    }
+
+    /// Git asks for a sign-in at the site at `address` without the user's credential helpers.
+    pub(crate) fn leave_out_credential_helpers(&mut self, address: &str) {
+        self.settings.push(format!("credential.{address}.helper="));
     }
 
     /// The askpass helper still runs, so that nothing else asks, but it has nobody to ask.
@@ -310,6 +331,9 @@ impl GitEngine {
         self.use_home_override(&mut env);
         let mut full_args = Vec::with_capacity(args.len() + 1);
         full_args.push("--no-pager".to_owned());
+        for setting in &self.settings {
+            full_args.extend(["-c".to_owned(), setting.clone()]);
+        }
         full_args.extend(args.iter().cloned());
         Ok(run_git_command(RunOptions {
             program: &program,

@@ -20,6 +20,8 @@ pub enum VcsProblem {
     /// The remote branch has commits the pushed one lacks.
     PushRejected,
     SignInNeeded,
+    /// The network or the site is down.
+    Unreachable,
     /// The SSH server's key isn't known, or isn't the one it had before.
     HostNotTrusted,
     /// A file isn't as the user saw it any more.

@@ -1,11 +1,14 @@
 pub mod accounts;
 pub mod api;
 pub mod client;
+pub mod flows;
+pub mod shared;
 pub mod sign_in;
 pub mod transport;
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -68,6 +71,72 @@ impl HostInstance {
 }
 
 impl HostInstance {
+    /// The sites that HikariSub knows from the start.
+    pub fn built_in() -> [Self; 3] {
+        [Self::github_com(), Self::gitlab_com(), Self::codeberg_org()]
+    }
+
+    /// Reads what [`Self::saved`] wrote. A saved site has no client ID, so it takes a token only.
+    pub fn read_saved(text: &str) -> Option<Self> {
+        let (kind, api_url) = text.split_once(' ')?;
+        let kind = match kind {
+            "github" => HostKind::GitHub,
+            "gitlab" => HostKind::GitLab,
+            "forgejo" => HostKind::Forgejo,
+            _ => return None,
+        };
+        let api_url = api_url.trim().trim_end_matches('/');
+        let (_, host) = normalize_https_origin(api_url).ok()?;
+        Some(Self {
+            host,
+            kind,
+            api_url: api_url.to_owned(),
+            client_id: None,
+        })
+    }
+
+    /// This site as one entry of the `hosts.instances` setting.
+    pub fn saved(&self) -> String {
+        let kind = match self.kind {
+            HostKind::GitHub => "github",
+            HostKind::GitLab => "gitlab",
+            HostKind::Forgejo => "forgejo",
+        };
+        format!("{kind} {}", self.api_url)
+    }
+
+    pub(crate) fn device_code_url(&self) -> Option<String> {
+        let path = match self.kind {
+            HostKind::GitHub => "/login/device/code",
+            HostKind::GitLab => "/oauth/authorize_device",
+            HostKind::Forgejo => return None,
+        };
+        Some(format!("{}{path}", self.web_url()))
+    }
+
+    /// GitHub takes a browser sign-in only from apps with a client secret.
+    pub(crate) fn authorize_url(&self) -> Option<String> {
+        let path = match self.kind {
+            HostKind::GitHub => return None,
+            HostKind::GitLab => "/oauth/authorize",
+            HostKind::Forgejo => "/login/oauth/authorize",
+        };
+        Some(format!("{}{path}", self.web_url()))
+    }
+
+    /// The ways to sign in here, the best one first.
+    pub fn sign_in_methods(&self) -> Vec<SignInMethod> {
+        let has_app = self.client_id.is_some();
+        let by_code = self.device_code_url().filter(|_| has_app);
+        let in_browser = self.authorize_url().filter(|_| has_app);
+        let methods = [
+            by_code.map(|_| SignInMethod::DeviceCode),
+            in_browser.map(|_| SignInMethod::BrowserPkce),
+            Some(SignInMethod::Token),
+        ];
+        methods.into_iter().flatten().collect()
+    }
+
     /// The address of the site itself, where people sign in.
     pub fn web_url(&self) -> &str {
         let api = self.api_url.trim_end_matches('/');
@@ -542,6 +611,12 @@ impl HttpResponse {
 /// another site.
 pub trait HttpTransport: Send + Sync {
     fn send(&self, request: HttpRequest) -> Result<HttpResponse, VcsFailure>;
+}
+
+impl<T: HttpTransport + ?Sized> HttpTransport for Arc<T> {
+    fn send(&self, request: HttpRequest) -> Result<HttpResponse, VcsFailure> {
+        (**self).send(request)
+    }
 }
 
 /// Unified pull-request and CI-checks client across GitHub, GitLab, and Forgejo.

@@ -370,6 +370,7 @@ fn device_code_pkce_and_keychain_signin_store_tokens_only_in_credential_store() 
         "cid",
         "repo read:user",
     )
+    .unwrap()
     .unwrap();
     assert_eq!(challenge.user_code, "ABCD-1234");
 
