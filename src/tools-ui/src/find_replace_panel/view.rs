@@ -10,13 +10,13 @@ use hikari_shell::controls::{
     with_tooltip,
 };
 use hikari_shell::{
-    LayoutDirection, LocaleDirectionExt as _, TypeRole, UiFont, UiFontStyled as _, active_theme,
+    LayoutDirection, LocaleDirectionExt as _, UiFont, UiFontStyled as _, active_theme,
     colour_to_rgba, program_direction,
 };
 use hikari_tools::find_replace::{FindField, FindInText, FindLines, FindMatchAt, FindScope};
 
 use super::{FindReplacePanelView, RecentField};
-use crate::qt_controls::{mono_font_family, role_px, text_width};
+use crate::qt_controls::{mono_font_family, text_width};
 
 const EDITOR_PANEL: &str = "Editor";
 const WIDE: f32 = 640.0;
@@ -225,7 +225,7 @@ impl FindReplacePanelView {
             .rounded(px(RADIUS))
             .border_1()
             .border_color(gpui::transparent_black())
-            .text_size(role_px(TypeRole::CAPTION, cx))
+            .text_size(px(11.0))
             .font_weight(FontWeight::BOLD)
             .text_color(colour_to_rgba(if on {
                 roles.text()
@@ -441,6 +441,7 @@ impl FindReplacePanelView {
         let find = self
             .text_field("findText", &fields.find, self.tr("search-find", cx), cx)
             .error(!self.pattern_error.is_empty())
+            .height(f32::from(UiFont::label_height(cx)) + 6.0)
             .trailing(toggles, 56.0);
         let shown = self.opts.replace_shown;
         let fold = ToolButton::new(

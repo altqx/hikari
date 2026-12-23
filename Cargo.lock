@@ -3875,6 +3875,7 @@ dependencies = [
  "hikari-plugin-protocol",
  "hikari-plugin-runtime",
  "hikari-plugins-ui",
+ "hikari-presence",
  "hikari-seams",
  "hikari-settings",
  "hikari-settings-import",
@@ -4924,6 +4925,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-hotkeys",
  "hikari-i18n",
+ "hikari-package-info",
  "serde_json",
  "sha2 0.11.3",
  "toml 1.2.3+spec-1.1.0",

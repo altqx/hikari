@@ -610,19 +610,19 @@ impl SettingsImportWindow {
                     .flex_1()
                     .min_w_0()
                     .gap(px(6.0))
-                    .child(heading(result))
+                    .child(heading(result, cx))
                     .child(muted(status_text(importer.status(), cx), cx)),
             )
             .into_any_element()
     }
 }
 
-fn heading(text: String) -> gpui::Stateful<gpui::Div> {
+fn heading(text: String, cx: &App) -> gpui::Stateful<gpui::Div> {
     div()
         .id("settings-import-heading")
         .role(Role::Heading)
         .aria_label(text.clone())
-        .text_size(type_role_size(14.0))
+        .text_size(type_role_size(14.0, cx))
         .font_weight(FontWeight::SEMIBOLD)
         .child(text)
 }
@@ -733,7 +733,7 @@ impl Render for SettingsImportWindow {
                     .min_h(px(PAGE_HEIGHT))
                     .gap(px(6.0))
                     .when(!title.is_empty(), |d| {
-                        d.child(heading(tr(title, cx)))
+                        d.child(heading(tr(title, cx), cx))
                             .child(muted(tr(about, cx), cx))
                     })
                     .children(page),

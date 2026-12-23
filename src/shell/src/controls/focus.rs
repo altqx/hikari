@@ -3,8 +3,9 @@ use std::rc::Rc;
 
 use gpui::{
     App, ClickEvent, Div, ElementId, Entity, FocusHandle, Global, InteractiveElement, KeyBinding,
-    KeyDownEvent, KeyUpEvent, KeyboardButton, KeyboardClickEvent, Stateful,
-    StatefulInteractiveElement as _, Subscription, WeakFocusHandle, Window, WindowId, actions,
+    KeyDownEvent, KeyUpEvent, KeyboardButton, KeyboardClickEvent, SharedString, Stateful,
+    StatefulInteractiveElement as _, Subscription, WeakFocusHandle, Window, WindowId, accesskit,
+    actions, div,
 };
 
 actions!(hikari_controls, [FocusNext, FocusPrevious]);
@@ -152,6 +153,29 @@ pub(crate) fn space_activates(
             activate(window, cx);
             cx.stop_propagation();
         })
+}
+
+/// An unstyled radio button for the caller to draw, as qt-final's bare `AbstractButton`s are,
+/// with whether its focus outline shows.
+pub fn drawn_radio(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    checked: bool,
+    on_activate: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Stateful<Div>, bool) {
+    let id = id.into();
+    let button = div()
+        .id(id.clone())
+        .role(accesskit::Role::RadioButton)
+        .aria_label(label.into())
+        .aria_toggled(if checked {
+            accesskit::Toggled::True
+        } else {
+            accesskit::Toggled::False
+        });
+    pressable(&id, button, on_activate, window, cx)
 }
 
 /// Makes `element` press like qt-final's `AbstractButton`: a Tab stop that the mouse and Space

@@ -12,7 +12,7 @@ use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaSta
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::Tier;
-use hikari_theme::Colour;
+use hikari_theme::{Colour, UiFont};
 
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 use crate::text_menu::TextMenu;
@@ -21,8 +21,8 @@ use super::choice_list::{ChoiceDetail, ChoiceList, ChoiceSearch};
 use super::focus::{control_focus, tab_focused, tab_key_focused};
 use super::range::requested_number;
 use super::style::{
-    BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, button_outline, focus_outline,
-    highlighted_outline, label_height, offset_shadow, over, paint_chevron, rgba,
+    CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, body_text, button_height, button_outline,
+    focus_outline, highlighted_outline, label_height, offset_shadow, over, paint_chevron, rgba,
 };
 use super::tier_chip::TierChip;
 use super::tooltip::with_tooltip;
@@ -299,7 +299,7 @@ impl TextField {
         self
     }
 
-    /// Overrides the 24 px frame height, for fields qt-final sizes explicitly.
+    /// Overrides the frame height, for fields qt-final sizes explicitly.
     pub fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
         self
@@ -329,7 +329,7 @@ impl RenderOnce for TextField {
         }
         let (family, size) = match self.font {
             Some((family, size)) => (Some(family), size),
-            None => (None, BODY_TEXT),
+            None => (None, f32::from(body_text(cx))),
         };
         let mut input = Input::new(&self.state)
             .appearance(false)
@@ -340,6 +340,7 @@ impl RenderOnce for TextField {
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
+            .line_height(UiFont::label_height(cx))
             .text_size(px(size))
             .text_color(rgba(if self.disabled {
                 c.disabled
@@ -382,10 +383,8 @@ impl RenderOnce for TextField {
                 menu.attach(frame, cx)
             };
         }
-        if let Some(height) = self.height {
-            frame = frame.h(px(height));
-        }
-        let mut frame = frame.id(self.id).relative().child(input);
+        let height = self.height.unwrap_or_else(|| button_height(window, cx));
+        let mut frame = frame.id(self.id).relative().h(px(height)).child(input);
         let dir = program_direction(cx);
         frame = padded_for(
             frame,
@@ -533,7 +532,7 @@ impl RenderOnce for TextArea {
         };
         let (family, size) = match self.font {
             Some((family, size)) => (Some(family), size),
-            None => (None, BODY_TEXT),
+            None => (None, f32::from(body_text(cx))),
         };
         let mut input = padded_text_area(Textarea::new(&self.state))
             .appearance(false)
@@ -887,6 +886,7 @@ impl RenderOnce for ComboBox {
             COMBO_TEXT_LEFT * zoom,
             COMBO_TEXT_RIGHT * zoom,
         )
+        .h(px(combo_box_height(window, cx)))
         .id(self.id.clone())
         .a11y_combobox(self.label.clone(), current_text.clone(), open)
         .when_some(self.description.clone(), |face, text| {
@@ -1106,7 +1106,7 @@ impl EditableComboBox {
         self
     }
 
-    /// Overrides the 24 px frame height, for boxes qt-final sizes explicitly.
+    /// Overrides the frame height, for boxes qt-final sizes explicitly.
     pub fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
         self
@@ -1154,7 +1154,12 @@ impl RenderOnce for EditableComboBox {
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
-            .text_size(px(self.font.as_ref().map_or(BODY_TEXT, |(_, size)| *size)))
+            .line_height(UiFont::label_height(cx))
+            .text_size(
+                self.font
+                    .as_ref()
+                    .map_or(body_text(cx), |(_, size)| px(*size)),
+            )
             .text_color(rgba(if enabled { c.text } else { c.disabled }));
         if let Some((family, _)) = self.font {
             input = input.font_family(family);
@@ -1222,7 +1227,9 @@ impl RenderOnce for EditableComboBox {
             frame = menu.attach(frame, cx);
         }
         let mut face = frame
-            .when_some(self.height, |face, height| face.h(px(height)))
+            .h(px(self
+                .height
+                .unwrap_or_else(|| combo_box_height(window, cx))))
             .id(self.id.clone())
             .a11y_combobox(self.label.unwrap_or_default(), text.clone(), open)
             .role(accesskit::Role::EditableComboBox)
@@ -1854,7 +1861,8 @@ impl Render for SpinBox {
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
-            .text_size(px(BODY_TEXT))
+            .line_height(UiFont::label_height(cx))
+            .text_size(body_text(cx))
             .text_center()
             .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
         if let Some(label) = self.aria_label.clone() {
@@ -1909,6 +1917,11 @@ impl Render for SpinBox {
         }
         frame
     }
+}
+
+/// qt-final `ComboBox`: only the text line itself grows the 24 px box.
+fn combo_box_height(window: &Window, cx: &App) -> f32 {
+    CONTROL_HEIGHT.max(label_height(window, cx))
 }
 
 /// qt-final's `SpinBox` is Fusion's, which keeps its 4 px top and bottom padding around the

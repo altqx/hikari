@@ -22,7 +22,7 @@ use crate::qt_page::{HEADING_TEXT, body_text_px, line_of};
 use crate::section_views::has_own_view;
 use crate::sidebar::{SidebarEntryKind, parent_page_of};
 
-const CONTENT_X: f32 = 24.0;
+pub(crate) const CONTENT_X: f32 = 24.0;
 const CONTENT_TOP: f32 = 12.0;
 const CONTENT_BOTTOM: f32 = 36.0;
 const HEADING_TOP: f32 = 12.0;
@@ -47,7 +47,7 @@ pub(crate) enum Anchor {
 /// What the column drew last, where it is scrolled and where it should go next.
 #[derive(Default)]
 pub(crate) struct ColumnScroll {
-    handle: ScrollHandle,
+    pub(crate) handle: ScrollHandle,
     drawn: Vec<Drawn>,
     followed: Pixels,
     target: Option<Anchor>,

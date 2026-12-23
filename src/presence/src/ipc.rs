@@ -2,8 +2,10 @@ use std::collections::BTreeMap;
 use std::io::{self, ErrorKind, Read, Write};
 #[cfg(not(windows))]
 use std::path::Path;
+use std::time::Duration;
 
-use interprocess::local_socket::{Stream, prelude::*};
+use interprocess::ConnectWaitMode;
+use interprocess::local_socket::{ConnectOptions, Stream, prelude::*};
 use serde_json::{Map, Value, json};
 
 use crate::uuid_v4;
@@ -244,7 +246,11 @@ impl IpcTransport for LocalSocketTransport {
             let Ok(name) = candidate_to_name(candidate) else {
                 continue;
             };
-            if let Ok(stream) = Stream::connect(name) {
+            let connected = ConnectOptions::new()
+                .name(name)
+                .wait_mode(ConnectWaitMode::Timeout(Duration::ZERO))
+                .connect_sync();
+            if let Ok(stream) = connected {
                 if stream.set_nonblocking(true).is_err() {
                     continue;
                 }

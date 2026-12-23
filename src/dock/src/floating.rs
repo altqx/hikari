@@ -24,7 +24,7 @@ use crate::error::DockError;
 use crate::focus::panel_initial_focus;
 use crate::geometry::{ResizeEdges, ScreenRect, reachable_on_screens, resized_from};
 use crate::group_header::{
-    FloatToggler, HEADER_FONT_SIZE, HeaderState, MenuRequester, TITLE_X, activates_control,
+    FloatToggler, HeaderState, MenuRequester, TITLE_X, activates_control, header_text_size,
     window_move_strip,
 };
 use crate::header::{
@@ -552,7 +552,7 @@ impl Render for FloatingWindowView {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .text_size(px(HEADER_FONT_SIZE))
+                                .text_size(header_text_size(cx))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(palette.text)
                                 .child(title.clone()),

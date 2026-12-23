@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use hikari_ai::mcp_bridge::{MCP_TOKEN_VARIABLE, relay_http, relay_local};
 use hikari_ai::mcp_server::{McpEndpoint, mcp_endpoint_file, read_mcp_endpoint};
-use hikari_settings::{UserFolder, UserFolderEnv};
+use hikari_settings::UserFolder;
 
 /// `--mcp` and the private channel of the agent session that started it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -69,6 +69,6 @@ fn relay_channel(name: String, token: String) -> Result<(), String> {
 }
 
 fn running_app() -> McpEndpoint {
-    let folder = UserFolder::locate(&UserFolderEnv::current(false, None));
+    let folder = UserFolder::current();
     read_mcp_endpoint(&mcp_endpoint_file(folder.root())).unwrap_or_default()
 }
