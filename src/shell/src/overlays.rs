@@ -2854,6 +2854,7 @@ impl Render for ToastHost {
             let dismisser = entity.clone();
             let card = toast_surface(&colours)
                 .id(("hikari-toast", id as usize))
+                .occlude()
                 .child(crate::cuts_into_web_views())
                 .track_focus(&toast.focus)
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
@@ -2922,6 +2923,7 @@ impl Render for ToastHost {
             let opener = entity.clone();
             stack = stack.child(
                 div()
+                    .occlude()
                     .w_full()
                     .py(px(4.0))
                     .pl(px(12.0))
