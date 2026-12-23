@@ -234,6 +234,8 @@ hss-problem-playres = This file has another script resolution than the one that 
 
 hss-problem-chapters-dropped = The chapters of this included file aren’t used.
 
+hss-problem-change-without-line = This change has no generated line any more, so it isn’t used. It is still in the file.
+
 hss-problem-script-path = An ASS file can’t name { $file }, so the script was left out.
 
 hss-problem-script-found = The script { $file } was found beside the file.

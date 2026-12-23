@@ -3,6 +3,7 @@
 mod compile;
 mod diagnostics;
 mod fields;
+mod generated_change;
 mod id;
 mod import;
 mod includes;
@@ -10,6 +11,7 @@ mod merge;
 mod model;
 mod parser;
 mod script_paths;
+mod text_merge;
 mod time;
 mod tool_info;
 mod writer;
@@ -22,6 +24,10 @@ pub use compile::{
 };
 pub use diagnostics::{HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity, ReadOnlyReason};
 pub use fields::BlockField;
+pub use generated_change::{
+    ChangeBlock, ChangePlace, Changed, Laid, LaidLine, LineChange, MadePlace, PlaceNumber,
+    PlacePart, SourceTimes, change_place, lay_changes,
+};
 pub use hikari_subtitle::AttachmentKind;
 pub use id::{HssId, IdError, derive_line_seed, is_base32_char, lua_seed_53};
 pub use import::{

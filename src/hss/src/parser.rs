@@ -1,3 +1,5 @@
+mod change;
+
 use crate::diagnostics::{
     HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity, ReadOnlyReason,
 };
@@ -872,6 +874,7 @@ impl<'a> Parser<'a> {
                     Some(self.parse_effect_block(head_line, label, title, &raw_items, meta))
                 }
                 "motion" => Some(self.parse_motion_block(head_line, label, &raw_items, meta)),
+                "change" => Some(self.parse_change_block(head_line, label, &raw_items, meta)),
                 "mux" => Some(self.parse_mux_block(&raw_items, meta)),
                 "mux-track" => Some(self.parse_mux_track_block(head_line, label, &raw_items, meta)),
                 "mux-attachment" => {
@@ -4079,6 +4082,16 @@ impl<'a> Parser<'a> {
             }
         }
 
+        let makers = doc.blocks.iter().filter(|block| {
+            matches!(
+                block,
+                HssBlock::Template(_)
+                    | HssBlock::Graph(_)
+                    | HssBlock::Effect(_)
+                    | HssBlock::Motion(_)
+            )
+        });
+        let maker_ids: HashSet<HssId> = makers.filter_map(HssBlock::id).cloned().collect();
         let in_parent_cycle = ids_in_parent_cycles(&chapter_parents);
         for block in &doc.blocks {
             match block {
@@ -4126,6 +4139,13 @@ impl<'a> Parser<'a> {
                                 s.as_str(),
                             );
                         }
+                    }
+                }
+                HssBlock::Change(c) => {
+                    let offset = c.meta.span.offset;
+                    self.check_ref("source", &c.source, &line_or_kara_ids, offset);
+                    if doc.header.includes.is_empty() {
+                        self.check_ref("by", &c.by, &maker_ids, offset);
                     }
                 }
                 HssBlock::Chapter(c) => {
@@ -4235,6 +4255,7 @@ fn reassign_block_id(block: &mut HssBlock, new_id: HssId) {
         HssBlock::Graph(b) => b.id = new_id,
         HssBlock::Effect(b) => b.id = new_id,
         HssBlock::Motion(b) => b.id = new_id,
+        HssBlock::Change(b) => b.id = new_id,
         _ => {}
     }
 }

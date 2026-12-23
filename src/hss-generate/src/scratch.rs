@@ -139,6 +139,7 @@ pub fn generated_line(line: &Line) -> GeneratedAssLine {
             .iter()
             .map(|entry| (text(&entry.key), entry.value.clone()))
             .collect(),
+        place: None,
     }
 }
 
