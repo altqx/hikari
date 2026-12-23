@@ -537,7 +537,14 @@ impl Render for ProviderFormView {
                 tr_cx(cx, "options-your-first-provider-downloads-the-0f4a36f6")
             };
             let text = tr_cx(cx, "options-test-connection-and-add-download");
-            form = form.child(download_notice(&download, title, text, window, cx));
+            form = form.child(download_notice(
+                &download,
+                title,
+                text,
+                Vec::new(),
+                window,
+                cx,
+            ));
         }
         form.child(self.status_row(&draft, busy, cx))
     }

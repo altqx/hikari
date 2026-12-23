@@ -82,5 +82,4 @@ pub use settings_bridge::{
 };
 pub use settings_page::{
     AI_SETTINGS_PAGE_ID, AI_SETTINGS_PAGE_ORDER, AiSettingsPageRegistration, AiSettingsPageView,
-    LOW_RIGHTS_WARNING_TEXT,
 };
