@@ -238,23 +238,31 @@ fn join(into: &mut Vec<ChapterAtom>, more: Vec<ChapterAtom>, taken: &BTreeSet<i6
     left_out
 }
 
-/// Moves each start and end to what `start_of` gives for its millisecond.
-pub fn snap_times(chapters: &mut ChapterSet, start_of: impl Fn(i64) -> Option<i64>) {
-    fn snap(atoms: &mut [ChapterAtom], start_of: &impl Fn(i64) -> Option<i64>) {
+/// Moves each start and end to what `start_of` and `end_of` give for its millisecond.
+pub fn snap_times(
+    chapters: &mut ChapterSet,
+    start_of: impl Fn(i64) -> Option<i64>,
+    end_of: impl Fn(i64) -> Option<i64>,
+) {
+    fn snap(
+        atoms: &mut [ChapterAtom],
+        start_of: &impl Fn(i64) -> Option<i64>,
+        end_of: &impl Fn(i64) -> Option<i64>,
+    ) {
         for atom in atoms {
             if let Some(start) = start_of(start_ms(atom)).and_then(|ms| u64::try_from(ms).ok()) {
                 atom.start_ns = start * NS_PER_MS;
             }
-            let end = atom.end_ns.and_then(|end| start_of(nearest_ms(end)));
+            let end = atom.end_ns.and_then(|end| end_of(nearest_ms(end)));
             let end = end.and_then(|ms| u64::try_from(ms).ok());
             if let Some(end) = end.filter(|end| end * NS_PER_MS > atom.start_ns) {
                 atom.end_ns = Some(end * NS_PER_MS);
             }
-            snap(&mut atom.children, start_of);
+            snap(&mut atom.children, start_of, end_of);
         }
     }
     for edition in &mut chapters.editions {
-        snap(&mut edition.atoms, &start_of);
+        snap(&mut edition.atoms, &start_of, &end_of);
     }
 }
 
