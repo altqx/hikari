@@ -1,6 +1,7 @@
 use crate::attachments::{AttachmentKind, encode_ass_attachment};
 use crate::chunked::{ChunkSet, Chunked};
 use crate::line::{Line, LineFields, LineId, SharedLine, same_line};
+use crate::native::NativeSource;
 use crate::parts::DocumentParts;
 use crate::records::{
     OpaqueRecord, PropertyRecord, Record, Section, SectionKind, SourceSpan, StyleRecord,
@@ -337,6 +338,11 @@ impl<L: LinePayload> Document<L> {
         &self.parts
     }
 
+    /// The next new Line gets the id `next` or a later one.
+    pub(crate) fn reserve_line_ids(&mut self, next: u64) {
+        self.parts.next_line_id = self.parts.next_line_id.max(next);
+    }
+
     /// For builders: a section after the last one.
     pub fn push_section(&mut self, section: Section<L>) {
         self.parts.sections.push(section);
@@ -360,6 +366,10 @@ impl<L: LinePayload> Document<L> {
 
     pub fn set_format(&mut self, format: SubtitleFormat) {
         self.parts.format = format;
+    }
+
+    pub fn set_native(&mut self, native: Option<NativeSource>) {
+        self.parts.native = native;
     }
 
     /// Only the rate: callers re-time the Lines authored in frames.
@@ -434,6 +444,11 @@ impl<L: LinePayload> Document<L> {
     /// The Lines [`Self::take_touched`] would return, left in place.
     pub fn touched(&self) -> &BTreeSet<LineId> {
         &self.touched.lines
+    }
+
+    /// Whether Lines moved since the last [`take_touched`](Self::take_touched), or since this copy was made.
+    pub fn reordered(&self) -> bool {
+        self.touched.reordered
     }
 
     /// The Lines added, removed, changed or moved since the last call, or since this copy was made.
@@ -640,12 +655,24 @@ impl<L: LinePayload> Document<L> {
     }
 
     fn insert_at(&mut self, s: usize, r: usize, line: &L, offset: usize) -> LineId {
+        let id = self.place_new_line(s, r, line, offset);
+        self.moved();
+        id
+    }
+
+    fn insert_all_at(&mut self, s: usize, r: usize, lines: &[L], offset: usize) {
+        for (i, line) in lines.iter().enumerate() {
+            self.place_new_line(s, r + i, line, offset);
+        }
+        self.moved();
+    }
+
+    fn place_new_line(&mut self, s: usize, r: usize, line: &L, offset: usize) -> LineId {
         let id = self.take_line_id();
         self.parts.sections[s]
             .records
             .insert(r, Record::Line(line.inserted_as(id, offset)));
         self.touched.lines.insert(id);
-        self.moved();
         id
     }
 
@@ -661,6 +688,19 @@ impl<L: LinePayload> Document<L> {
         Some(self.insert_at(s, r, line, offset))
     }
 
+    /// Like [`Self::insert_line_before`] for each of `lines` in order, but looks the place up once. False when
+    /// `before` is unknown.
+    pub fn insert_lines_before(&mut self, before: LineId, lines: &[L]) -> bool {
+        let Some((s, r)) = self.position(before) else {
+            return false;
+        };
+        let Some(offset) = self.line(before).map(|line| line.span().offset) else {
+            return false;
+        };
+        self.insert_all_at(s, r, lines, offset);
+        true
+    }
+
     fn last_events(&self) -> Option<usize> {
         self.parts
             .sections
@@ -674,6 +714,18 @@ impl<L: LinePayload> Document<L> {
         let section = &self.parts.sections[s];
         let (offset, r) = (end_of_section(section), section.records.len());
         Some(self.insert_at(s, r, line, offset))
+    }
+
+    /// Like [`Self::append_line`] for each of `lines` in order, but looks the end up once. False without an Events
+    /// section.
+    pub fn append_lines(&mut self, lines: &[L]) -> bool {
+        let Some(s) = self.last_events() else {
+            return false;
+        };
+        let section = &self.parts.sections[s];
+        let (offset, r) = (end_of_section(section), section.records.len());
+        self.insert_all_at(s, r, lines, offset);
+        true
     }
 
     pub fn remove_line(&mut self, id: LineId) -> bool {

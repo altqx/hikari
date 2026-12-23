@@ -351,22 +351,24 @@ impl MediaHost for FakeMedia {
         })
     }
 
-    fn small_frames(&mut self, req: VideoFrameRequest) -> Option<SmallFrames> {
+    fn small_frames(
+        &mut self,
+        request: VideoFrameRequest,
+        with_subtitles: bool,
+    ) -> Option<Result<SmallFrames, u64>> {
         if !self.offer_small_frames {
             return None;
         }
-        self.small_asked.push(req);
+        self.last_with_subtitles = with_subtitles;
+        self.small_asked.push(request);
         if self.small_frames_fail {
-            return None;
+            return Some(Err(request.from));
         }
-        Some(SmallFrames {
+        Some(Ok(SmallFrames {
             width: 3,
             height: 2,
-            pixels: (req.from..=req.to)
-                .step_by(req.stride as usize)
-                .map(|frame| vec![frame as u8; 6])
-                .collect(),
-        })
+            pixels: request.frames().map(|frame| vec![frame as u8; 6]).collect(),
+        }))
     }
 }
 

@@ -1,17 +1,20 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui::{AppContext as _, Context, Entity, Render, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    AppContext as _, Context, Entity, Render, SharedString, TestAppContext, Window, div,
+    prelude::*, px,
+};
 use hikari_dock::DockLabels;
 use hikari_i18n::{I18n, Pseudo};
 use hikari_shell::keymap_data::HOTKEY_NAMES;
 use hikari_shell::{
-    DialogHost, DialogSpec, I18nEntity, Keymap, LocaleChanged, LogNoticeRequest, LogPost,
-    LogSeverity, MenuBarHost, MenuItem, SheetHost, StatusBarHost, assert_pseudo_localized,
-    default_menu_bar, hotkey_ftl_id, hotkey_label, install_shell_globals, is_pseudo_localized,
-    parse_mnemonic, set_app_log_sink,
+    DialogContent, DialogHost, DialogSpec, DialogWindowSpec, I18nEntity, Keymap, LocaleChanged,
+    LogNoticeRequest, LogPost, LogSeverity, MenuBarHost, MenuItem, SheetHost, StatusBarHost,
+    assert_pseudo_localized, default_menu_bar, hotkey_ftl_id, hotkey_label, install_shell_globals,
+    is_pseudo_localized, open_dialog_window, parse_mnemonic, set_app_log_sink,
 };
 use hikari_theme::{DEFAULT_UI_FONT_FAMILY, UiFont};
 
@@ -238,6 +241,60 @@ impl Render for FontScaledDialogRoot {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div().relative().size_full().child(self.dialogs.clone())
     }
+}
+
+struct EmptyDialog;
+
+impl Render for EmptyDialog {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+impl DialogContent for EmptyDialog {}
+
+#[gpui::test]
+fn a_dialog_that_refuses_to_close_stays_until_it_admits(cx: &mut TestAppContext) {
+    cx.update(install_shell_globals);
+    let window = cx.add_window(|_, cx| {
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        FontScaledDialogRoot {
+            dialogs: cx.new(|_| DialogHost::new(i18n)),
+        }
+    });
+    cx.run_until_parked();
+
+    let admits = Rc::new(Cell::new(false));
+    let rejected = Rc::new(Cell::new(0));
+    let dialogs = window
+        .read_with(cx, |root, _| root.dialogs.clone())
+        .expect("root");
+    let handle = window
+        .update(cx, |_, window, cx| {
+            let view = cx.new(|_| EmptyDialog);
+            let mut spec = DialogWindowSpec::new("refusing", "Refusing");
+            let answer = Rc::clone(&admits);
+            spec.admit_close = Some(Rc::new(move |_| answer.get()));
+            let count = Rc::clone(&rejected);
+            spec.on_reject = Some(Rc::new(move |_, _| count.set(count.get() + 1)));
+            open_dialog_window(window, cx, view, spec)
+        })
+        .expect("opener")
+        .expect("dialog");
+    cx.run_until_parked();
+
+    let escape_handled = dialogs.update(cx, |host, cx| host.dismiss_escape(cx));
+    cx.update(|cx| handle.reject(cx));
+    cx.run_until_parked();
+    assert!(escape_handled);
+    assert!(cx.update(|cx| handle.is_open(cx)));
+    assert_eq!(rejected.get(), 0);
+
+    admits.set(true);
+    cx.update(|cx| handle.reject(cx));
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| handle.is_open(cx)));
+    assert_eq!(rejected.get(), 1);
 }
 
 fn install_program_font(size_px: f32, cx: &mut gpui::App) {

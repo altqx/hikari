@@ -1,3 +1,4 @@
+use crate::MediaIndex;
 use hikari_subtitle::{DocumentTime, FrameRate, FrameTimeline, Provenance, VideoFrameIndex};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -172,6 +173,19 @@ impl Timecodes {
         }
     }
 
+    /// The nominal frame rate, `None` without timecodes.
+    pub fn frames_per_second(&self) -> Option<f64> {
+        match self {
+            Self::None => None,
+            Self::Cfr {
+                fps_num, fps_den, ..
+            } => Some(*fps_num as f64 / *fps_den as f64),
+            Self::Vfr {
+                default_frame_ms, ..
+            } => Some(1000.0 / default_frame_ms),
+        }
+    }
+
     pub const fn has_exact_timebase(&self) -> bool {
         !matches!(self, Self::None)
     }
@@ -299,12 +313,20 @@ impl Timecodes {
     }
 }
 
+const CENTISECOND_MARGIN: i64 = 5;
+
+fn keyframe_times_without_video(frame: i32) -> (i64, i64) {
+    let frame_ms = 1000.0 / (24_000.0_f32 / 1_001.0_f32);
+    let shown = (f64::from(frame.max(0)) * f64::from(frame_ms)) as i64;
+    (shown, (shown - 21) / 10 * 10)
+}
+
 /// Shared attached-media metadata, timecodes, chapters, and keyframes across panels.
 #[derive(Clone, Debug)]
 pub struct MediaTimeline {
     video_path: Option<PathBuf>,
     audio_path: Option<PathBuf>,
-    handed_over_index: Option<PathBuf>,
+    video_index: Option<MediaIndex>,
     video: Option<VideoMetadata>,
     audio: Option<AudioMetadata>,
     audio_tracks: Arc<[AudioTrackMeta]>,
@@ -313,6 +335,7 @@ pub struct MediaTimeline {
     frame_timeline: Option<FrameTimeline>,
     keyframes: Vec<i32>,
     keyframes_ms: Arc<[i64]>,
+    keyframe_snap_ms: Arc<[i64]>,
     current_frame: Option<i64>,
     generation: u64,
     video_openings: u64,
@@ -324,18 +347,12 @@ impl Default for MediaTimeline {
     }
 }
 
-/// Without a video, frames count at 23.976 fps.
-fn ms_without_video(frame: i32) -> i64 {
-    let frame_ms = 1000.0 / (24_000.0_f32 / 1_001.0_f32);
-    (f64::from(frame.max(0)) * f64::from(frame_ms)) as i64
-}
-
 impl MediaTimeline {
     pub fn new() -> Self {
         Self {
             video_path: None,
             audio_path: None,
-            handed_over_index: None,
+            video_index: None,
             video: None,
             audio: None,
             audio_tracks: Arc::from([]),
@@ -344,6 +361,7 @@ impl MediaTimeline {
             frame_timeline: None,
             keyframes: Vec::new(),
             keyframes_ms: Arc::from([]),
+            keyframe_snap_ms: Arc::from([]),
             current_frame: None,
             generation: 1,
             video_openings: 0,
@@ -358,8 +376,9 @@ impl MediaTimeline {
         self.audio_path.as_deref()
     }
 
-    pub fn handed_over_index(&self) -> Option<&Path> {
-        self.handed_over_index.as_deref()
+    /// The open video's index, for opening its audio.
+    pub fn video_index(&self) -> Option<&MediaIndex> {
+        self.video_index.as_ref()
     }
 
     pub const fn video(&self) -> Option<VideoMetadata> {
@@ -399,15 +418,9 @@ impl MediaTimeline {
         &self.keyframes_ms
     }
 
-    /// The times lines snap to near keyframes.
-    pub fn keyframe_snap_ms(&self) -> Vec<i64> {
-        if self.frame_timeline.is_some() {
-            return self.keyframes_ms.to_vec();
-        }
-        self.keyframes_ms
-            .iter()
-            .map(|ms| (ms - 21) / 10 * 10)
-            .collect()
+    /// The time a line boundary takes when it snaps to each keyframe.
+    pub fn keyframe_snap_ms(&self) -> &Arc<[i64]> {
+        &self.keyframe_snap_ms
     }
 
     pub const fn current_frame(&self) -> Option<i64> {
@@ -544,11 +557,11 @@ impl MediaTimeline {
         self.bump();
     }
 
-    pub fn set_handed_over_index(&mut self, index_path: Option<PathBuf>) {
-        if self.handed_over_index == index_path {
+    pub fn set_video_index(&mut self, index: Option<MediaIndex>) {
+        if self.video_index == index {
             return;
         }
-        self.handed_over_index = index_path;
+        self.video_index = index;
         self.bump();
     }
 
@@ -569,7 +582,7 @@ impl MediaTimeline {
     pub fn clear_video(&mut self) {
         if self.video_path.is_none()
             && self.video.is_none()
-            && self.handed_over_index.is_none()
+            && self.video_index.is_none()
             && self.audio_tracks.is_empty()
             && self.chapters.is_empty()
             && matches!(self.timecodes, Timecodes::None)
@@ -579,7 +592,7 @@ impl MediaTimeline {
             return;
         }
         self.video_path = None;
-        self.handed_over_index = None;
+        self.video_index = None;
         self.video = None;
         self.audio_tracks = Arc::from([]);
         self.chapters = Arc::from([]);
@@ -587,6 +600,7 @@ impl MediaTimeline {
         self.frame_timeline = None;
         self.keyframes.clear();
         self.keyframes_ms = Arc::from([]);
+        self.keyframe_snap_ms = Arc::from([]);
         self.current_frame = None;
         self.video_openings = self.video_openings.wrapping_add(1);
         self.bump();
@@ -627,18 +641,28 @@ impl MediaTimeline {
     }
 
     fn rebuild_keyframes_ms(&mut self) {
-        let ms: Vec<i64> = if self.frame_timeline.is_some() {
-            self.keyframes
-                .iter()
-                .filter_map(|&kf| self.ms_at_frame(i64::from(kf)))
-                .collect()
-        } else {
-            self.keyframes
-                .iter()
-                .map(|&kf| ms_without_video(kf))
-                .collect()
-        };
-        self.keyframes_ms = Arc::from(ms);
+        let times: Vec<(i64, i64)> = self
+            .keyframes
+            .iter()
+            .filter_map(|&frame| {
+                if self.frame_timeline.is_none() {
+                    return Some(keyframe_times_without_video(frame));
+                }
+                let frame = i64::from(frame);
+                Some((self.ms_at_frame(frame)?, self.line_start_at_frame(frame)?))
+            })
+            .collect();
+        self.keyframes_ms = times.iter().map(|&(shown, _)| shown).collect();
+        self.keyframe_snap_ms = times.iter().map(|&(_, snap)| snap).collect();
+    }
+
+    fn line_start_at_frame(&self, frame: i64) -> Option<i64> {
+        if frame <= 0 {
+            return Some(0);
+        }
+        let start = self.ms_at_frame(frame)?;
+        let previous = self.ms_at_frame(frame - 1)?;
+        Some((previous + (start - previous) / 2 + CENTISECOND_MARGIN).min(start))
     }
 
     fn bump(&mut self) {

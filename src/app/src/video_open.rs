@@ -5,21 +5,23 @@ use std::time::Instant;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use gpui::{App, BorrowAppContext as _, Global, SharedString};
+use gpui::{App, BorrowAppContext as _, SharedString};
 use hikari_i18n::FluentArgs;
-use hikari_panel_video::{
-    CANCEL_VIDEO_OPEN_COMMAND, VideoIndexing, VideoSourceMeta, active_video_panel,
-};
-use hikari_shell::{CommandRegistry, MediaSessionHandle, ToastLevel};
+use hikari_panel_video::{CANCEL_VIDEO_OPEN_COMMAND, VideoIndexing, VideoSourceMeta};
+use hikari_shell::{CommandRegistry, ToastLevel};
 use hikari_video::frame::{VideoDecodeError, VideoDecoder, VideoOpenStage};
 use hikari_video::sources::{DummyVideoDecoder, is_dummy_video};
 use serde_json::json;
 
 use crate::audio_wiring::main_dock;
 use crate::media_association::withdraw_offer;
+use crate::media_commands::next_file::withdraw_walk_question;
 use crate::media_commands::{close_timecodes, post_notice, translate, translate_args};
 use crate::media_tabs::{asked_video_not_shown, media_path, video_asked};
-use crate::video_wiring::{LiveVideoHandle, ensure_video_panel_visible, show_opened_video};
+use crate::video_wiring::{ensure_video_panel_visible, live_video, show_opened_video};
+use crate::window_media::{
+    default_window_state, for_window, main_window, media_window, window_session, window_video_panel,
+};
 
 /// The audio an opened video comes with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,13 +43,17 @@ struct OpeningVideo {
     opened_for: OpenedFor,
 }
 
+impl Drop for OpeningVideo {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 #[derive(Default)]
 struct VideoOpening {
     request: u64,
     current: Option<OpeningVideo>,
 }
-
-impl Global for VideoOpening {}
 
 pub fn register_video_open_commands(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|registry, _| {
@@ -91,11 +97,12 @@ pub(crate) fn start_video_open(
     then: impl FnOnce(VideoSourceMeta, &mut App) + 'static,
     cx: &mut App,
 ) {
-    let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) else {
+    let Some(live) = live_video(cx) else {
         return;
     };
+    let window = media_window(cx);
     let stop = Arc::new(AtomicBool::new(false));
-    let opening = cx.default_global::<VideoOpening>();
+    let opening = default_window_state::<VideoOpening>(cx);
     let request = opening.request;
     let name = path.file_name().unwrap_or(path.as_os_str());
     let indexing = VideoIndexing {
@@ -128,22 +135,28 @@ pub(crate) fn start_video_open(
     });
     cx.spawn(async move |cx| {
         while let Some(fraction) = reports.next().await {
-            cx.update(|cx| report_progress(request, fraction, cx));
+            cx.update(|cx| {
+                for_window(window, cx, |cx| report_progress(request, fraction, cx));
+            });
         }
         let opened = opened.await;
         cx.update(|cx| {
-            if !finish(request, cx) {
-                return;
-            }
-            match opened.and_then(|decoder| show_opened_video(&live, &path, decoder, audio, cx)) {
-                Ok(meta) => then(meta, cx),
-                Err(error) => {
-                    if opened_for == OpenedFor::User {
-                        asked_video_not_shown(cx);
-                    }
-                    tell_not_opened(&error, cx);
+            for_window(window, cx, |cx| {
+                if !finish(request, cx) {
+                    return;
                 }
-            }
+                let shown =
+                    opened.and_then(|decoder| show_opened_video(&live, &path, decoder, audio, cx));
+                match shown {
+                    Ok(meta) => then(meta, cx),
+                    Err(error) => {
+                        if opened_for == OpenedFor::User {
+                            asked_video_not_shown(cx);
+                        }
+                        tell_not_opened(&error, cx);
+                    }
+                }
+            });
         });
     })
     .detach();
@@ -151,16 +164,15 @@ pub(crate) fn start_video_open(
 
 /// Stops the open that is under way, leaving no video open.
 pub(crate) fn cancel_video_open(cx: &mut App) -> Option<OpenedFor> {
-    let opening = cx.default_global::<VideoOpening>();
+    let opening = default_window_state::<VideoOpening>(cx);
     opening.request += 1;
-    let stopped = opening.current.take()?;
-    stopped.stop.store(true, Ordering::Relaxed);
+    let stopped_for = opening.current.take()?.opened_for;
     show_indexing(cx);
-    Some(stopped.opened_for)
+    Some(stopped_for)
 }
 
 fn finish(request: u64, cx: &mut App) -> bool {
-    let opening = cx.default_global::<VideoOpening>();
+    let opening = default_window_state::<VideoOpening>(cx);
     if opening.request != request {
         return false;
     }
@@ -170,7 +182,7 @@ fn finish(request: u64, cx: &mut App) -> bool {
 }
 
 fn report_progress(request: u64, fraction: Option<f32>, cx: &mut App) {
-    let opening = cx.default_global::<VideoOpening>();
+    let opening = default_window_state::<VideoOpening>(cx);
     if opening.request != request {
         return;
     }
@@ -181,47 +193,47 @@ fn report_progress(request: u64, fraction: Option<f32>, cx: &mut App) {
 }
 
 fn show_indexing(cx: &mut App) {
-    let indexing = cx
-        .default_global::<VideoOpening>()
+    let indexing = default_window_state::<VideoOpening>(cx)
         .current
         .as_ref()
         .map(|current| current.indexing.clone());
-    if let Some(panel) = active_video_panel(cx) {
+    if let Some(panel) = window_video_panel(cx) {
         panel.update(cx, |panel, cx| panel.set_indexing(indexing, cx));
     }
 }
 
 fn show_video_panel(cx: &mut App) {
-    let window = cx.active_window().or_else(|| cx.windows().first().copied());
-    let Some((dock, window)) = main_dock(cx).zip(window) else {
+    let Some((dock, window)) = main_dock(cx).zip(main_window(cx)) else {
         return;
     };
+    let shell = media_window(cx);
     cx.defer(move |cx| {
         let _ = window.update(cx, |_, window, cx| {
             ensure_video_panel_visible(&dock, window, cx);
         });
-        show_indexing(cx);
+        for_window(shell, cx, show_indexing);
     });
 }
 
 /// Closes the video that is shown. Its document keeps the record of it.
 pub fn close_shown_video(cx: &mut App) {
-    if let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) {
+    if let Some(live) = live_video(cx) {
         live.close(Instant::now());
         live.set_replaced_timecodes(None);
     }
-    if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+    if let Some(media) = window_session(cx) {
         media.update(cx, |media, cx| {
             media.update_timeline(|timeline| timeline.clear_video(), cx);
         });
     }
-    if let Some(view) = active_video_panel(cx) {
+    if let Some(view) = window_video_panel(cx) {
         view.update(cx, |view, cx| {
             view.set_keyframes(Vec::new(), cx);
             view.set_unavailable(None, cx);
             view.stop_playback(cx);
         });
     }
+    withdraw_walk_question(cx);
 }
 
 fn tell_not_opened(error: &VideoDecodeError, cx: &mut App) {
@@ -233,6 +245,10 @@ fn tell_not_opened(error: &VideoDecodeError, cx: &mut App) {
     let reason = match error {
         VideoDecodeError::Open(VideoOpenStage::Read, _) => "video-the-file-could-not-be",
         VideoDecodeError::Open(VideoOpenStage::NoVideoTrack, _) => "video-the-file-has-no-usable",
+        VideoDecodeError::Open(VideoOpenStage::HelperEnded, _) => "video-the-media-helper-ended",
+        VideoDecodeError::Open(VideoOpenStage::HelperMissing, _) => {
+            "video-a-media-component-is-missing"
+        }
         _ => "video-the-video-could-not-be",
     };
     let text = match error {
@@ -249,7 +265,7 @@ fn tell_not_opened(error: &VideoDecodeError, cx: &mut App) {
     };
     let title = translate("video-open-video-2904ad10", cx);
     post_notice(ToastLevel::Error, title, text, cx);
-    if let Some(panel) = active_video_panel(cx) {
+    if let Some(panel) = window_video_panel(cx) {
         panel.update(cx, |panel, cx| panel.set_unavailable(Some(reason), cx));
     }
 }

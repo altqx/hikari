@@ -50,7 +50,7 @@ pub use state::{
     COMMAND_NODE_EFFECTS, NodeEffects, NodeEffectsEvent, NodeEffectsHandle,
     register_node_effects_command,
 };
-pub use video_badge::{VideoNodeOverlay, video_node_badge, video_node_overlay};
+pub use video_badge::install_video_node_cover;
 
 thread_local! {
     static BUNDLED_I18N: hikari_i18n::I18n = hikari_i18n::I18n::bundled();

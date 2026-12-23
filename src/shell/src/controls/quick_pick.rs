@@ -544,7 +544,11 @@ impl QuickPick {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_align_for(dir)
+                    .text_align_by(if unavailable {
+                        &item.disabled
+                    } else {
+                        &item.description
+                    })
                     .text_color(rgba(c.muted))
                     .child(description),
             )
@@ -595,7 +599,7 @@ impl QuickPick {
                         .left(px(left))
                         .right(px(right))
                         .truncate()
-                        .text_align_for(dir)
+                        .text_align_by(&item.detail)
                         .text_size(px(SMALL_TEXT))
                         .text_color(rgba(c.muted))
                         .child(SharedString::from(item.detail.clone())),
@@ -665,9 +669,10 @@ impl QuickPick {
             )
             .when(top > height, |list| {
                 list.child(
-                    div().absolute().top_0().right_0().h_full().child(
-                        ScrollBar::vertical("quickPickScrollBar", &self.scroll).thickness(2.0),
-                    ),
+                    ScrollBar::vertical("quickPickScrollBar", &self.scroll)
+                        .thickness(2.0)
+                        .always_on()
+                        .at_edge(),
                 )
             })
             .into_any_element()

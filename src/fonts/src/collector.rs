@@ -752,7 +752,7 @@ fn name_file(
         return;
     }
     file.shown = font.name.clone();
-    file.name = font.name.clone();
+    file.name = file_basename(&font.name);
     let mut candidates = Vec::new();
     for sel in &from.selections {
         if sel.sha256 != font.sha256 || sel.postscript_name.is_empty() {
@@ -1415,7 +1415,7 @@ impl<'a> FontCollector<'a> {
             }
             r.written = output.commit();
             if !r.written {
-                refuse_attached(&mut r);
+                refuse_all(&mut r, NoteKind::Attached, NoteKind::CannotAttach);
             }
         } else if zip {
             if r.cancelled {
@@ -1428,6 +1428,7 @@ impl<'a> FontCollector<'a> {
             r.written = output.commit();
             if !r.written {
                 r.labelled = false;
+                refuse_all(&mut r, NoteKind::AddedToArchive, NoteKind::CannotZip);
             }
         } else {
             r.written = true;
@@ -1549,15 +1550,15 @@ impl<'a> FontCollector<'a> {
     }
 }
 
-fn refuse_attached(r: &mut CollectorResult) {
+fn refuse_all(r: &mut CollectorResult, done: NoteKind, failed: NoteKind) {
     for blocks in [&mut r.found, &mut r.not_found] {
         for block in blocks.values_mut() {
             let mut remaining = Vec::with_capacity(block.infos.len());
             for info in block.infos.drain(..) {
-                if info.kind == NoteKind::Attached {
+                if info.kind == done {
                     block
                         .warnings
-                        .push(Note::new(NoteKind::CannotAttach, info.family).with_a(info.a));
+                        .push(Note::new(failed, info.family).with_a(info.a));
                     r.found_count -= 1;
                     r.not_copied_count += 1;
                 } else {

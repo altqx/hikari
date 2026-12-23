@@ -5,6 +5,7 @@ The shipped HikariSub icon design (#803). These SVGs are the masters for every a
 | File | Use | viewBox |
 | --- | --- | --- |
 | `app.svg` | app icon, in-app icon | 876 × 734 |
+| `hss.svg` | `.hss` file icon; `text-x-hikarisub-source` on Linux | 628 × 934 |
 | `ass.svg` | `.ass` file icon; `text-x-ssa` on Linux | 628 × 934 |
 | `srt.svg` | `.srt` file icon | 628 × 934 |
 | `ssa.svg` | `.ssa` file icon (Windows) | 628 × 934 |
@@ -30,7 +31,7 @@ The sources are the raster masters in the icon source package: a 1024 px app mas
 
 The file-icon badge is drawn by hand, not traced. It is one path with a straight top edge and rounded bottom corners fitted to the page outline. The paws overlap its top edge, as in the source. The source has a faint page edge beside the badge, which is left out.
 
-`ssa.svg` is `ass.svg`, and `sub.svg` and `txt.svg` are `srt.svg`, with only the badge letters changed. The letters keep the scale, spacing, baseline and centre of the letters they replace.
+`ssa.svg` and `hss.svg` are `ass.svg`, and `sub.svg` and `txt.svg` are `srt.svg`, with only the badge letters changed. The letters keep the scale, spacing, baseline and centre of the letters they replace.
 
 ## Fonts
 

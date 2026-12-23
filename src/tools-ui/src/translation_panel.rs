@@ -11,8 +11,8 @@ use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::{SettingValue, WindowId};
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, DocumentSessionEntity, I18nEntity, KeymapChanged,
-    KeymapHandle, LocaleChanged, PanelDescriptor, PanelRegistration, SettingsHandle,
+    CommandAvailability, CommandRegistry, DocumentSessionEntity, I18nEntity, InlineAiHandle,
+    KeymapChanged, KeymapHandle, LocaleChanged, PanelDescriptor, PanelRegistration, SettingsHandle,
     WorkspaceHandle, active_theme, colour_to_rgba, document_settings_window,
 };
 use hikari_subtitle::SubtitleFormat;
@@ -161,6 +161,7 @@ pub struct OriginalTextPanelView {
     i18n: Entity<I18nEntity>,
     original_input: Option<AnyView>,
     tools: OriginalTextTools,
+    ai_run: Option<AnyView>,
     session_sub: Option<(gpui::EntityId, Subscription)>,
     _subs: Vec<Subscription>,
 }
@@ -190,6 +191,7 @@ impl OriginalTextPanelView {
             i18n,
             original_input: None,
             tools: OriginalTextTools::default(),
+            ai_run: None,
             session_sub: None,
             _subs: subs,
         };
@@ -209,6 +211,10 @@ impl OriginalTextPanelView {
             });
         }
         cx.notify();
+    }
+
+    pub fn original_input(&self) -> Option<&AnyView> {
+        self.original_input.as_ref()
     }
 
     pub fn set_original_input(&mut self, input: Option<AnyView>, cx: &mut Context<Self>) {
@@ -266,6 +272,9 @@ impl Panel for OriginalTextPanelView {
 
 impl Render for OriginalTextPanelView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.ai_run.is_none() {
+            self.ai_run = InlineAiHandle::when_on(cx).map(|ai| ai.translation_run(cx));
+        }
         let roles = active_theme(cx).roles;
         let content = div().flex().flex_col().flex_grow(1.0).flex_shrink_0();
         let content = match self.original_input.clone() {
@@ -282,6 +291,7 @@ impl Render for OriginalTextPanelView {
             .flex_col()
             .size_full()
             .text_color(colour_to_rgba(roles.text()))
+            .children(self.ai_run.clone())
             .child(
                 div()
                     .relative()

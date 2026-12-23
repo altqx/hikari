@@ -7,13 +7,14 @@ use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, Context,
     Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Global, InteractiveElement,
     IntoElement, MouseButton, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, canvas, div,
-    prelude::FluentBuilder as _, px, relative, size,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, accesskit,
+    canvas, div, prelude::FluentBuilder as _, px, relative, size,
 };
 use gpui_component::input::{InputEvent, InputState};
+use hikari_a11y::ControlA11yExt as _;
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelState};
 use hikari_grammar::project;
-use hikari_i18n::{FluentArgs, I18n};
+use hikari_i18n::FluentArgs;
 use hikari_settings::{Tier, WindowId, ids};
 use hikari_shell::controls::{
     Button, ComboPopupList, ControlColours, FieldLook, TextField, TierSaveArrow, field_frame, over,
@@ -21,10 +22,10 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CommandRegistry, CurrentMisspell, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
-    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
+    LocaleDirectionExt as _, Need, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
     SettingsChanged, SettingsHandle, SharedSessionHandle, ToastButton, ToastHandle, ToastLevel,
-    WorkspaceHandle, active_theme, dictionary_tier, panel_padding_px, remember_dictionary_tier,
-    set_current_misspell, shell_window_of,
+    WorkspaceHandle, active_theme, dictionary_tier, panel_padding_px, register_panel_menu,
+    remember_dictionary_tier, set_current_misspell, shell_window_of, show_line_in_grid,
 };
 use hikari_spelling::WordTier;
 use hikari_theme::Colour;
@@ -38,12 +39,13 @@ use crate::grammar::{
     GrammarProblem, GrammarServiceEntity, GrammarServiceHandle, GrammarUiEvent,
     GrammarWalkViewState,
 };
+use crate::panel_menu::{register_menu_commands, spellchecker_menu_rows};
 use crate::windows::window_spelling_service;
 
 pub const SPELLCHECKER_PANEL_NAME: &str = "spellchecker";
 
 // MUST KILL: body text size duplicated until the typography UiFont reaches L3 crates.
-const BODY_TEXT_PX: f32 = 13.33;
+pub(crate) const BODY_TEXT_PX: f32 = 13.33;
 
 /// Active tab inside the Spellchecker dock panel (`Spelling` or `Grammar`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -51,51 +53,6 @@ pub enum CheckPanelMode {
     #[default]
     Spelling,
     Grammar,
-}
-
-/// View model for the "Words added to dictionary" management dialog.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AddedWordsDialogState {
-    pub open: bool,
-    pub filter: String,
-    pub words: Vec<String>,
-    pub selected: Vec<String>,
-}
-
-impl AddedWordsDialogState {
-    pub fn open_with_words(&mut self, words: Vec<String>) {
-        self.open = true;
-        self.filter.clear();
-        self.words = words;
-        self.selected.clear();
-    }
-
-    pub fn filtered_words(&self) -> Vec<&str> {
-        let query = self.filter.trim().to_lowercase();
-        self.words
-            .iter()
-            .filter(|w| query.is_empty() || w.to_lowercase().contains(&query))
-            .map(String::as_str)
-            .collect()
-    }
-
-    pub fn empty_label(&self, i18n: &I18n) -> String {
-        if self.words.is_empty() {
-            i18n.get("spelling-no-words-added").into_owned()
-        } else {
-            i18n.get("spelling-no-matching-words").into_owned()
-        }
-    }
-
-    pub fn remove_button_label(&self, i18n: &I18n) -> String {
-        if self.selected.is_empty() {
-            i18n.get("spelling-remove").into_owned()
-        } else {
-            let mut args = FluentArgs::new();
-            args.set("count", self.selected.len() as i64);
-            i18n.format("spelling-remove-word-s", &args)
-        }
-    }
 }
 
 /// L3 GPUI Spellchecker & Grammar dock panel view.
@@ -107,7 +64,6 @@ pub struct SpellCheckerPanel {
     grammar_walk: GrammarWalkViewState,
     replacement_text: String,
     selected_suggestion: Option<usize>,
-    added_words_dialog: AddedWordsDialogState,
     focus_handle: FocusHandle,
     checking: bool,
     walk: Option<SpellingWalkViewState>,
@@ -162,7 +118,6 @@ impl SpellCheckerPanel {
             grammar_walk: GrammarWalkViewState::default(),
             replacement_text: String::new(),
             selected_suggestion: None,
-            added_words_dialog: AddedWordsDialogState::default(),
             focus_handle: cx.focus_handle(),
             checking: false,
             walk: None,
@@ -236,20 +191,6 @@ impl SpellCheckerPanel {
 
     pub fn selected_suggestion(&self) -> Option<usize> {
         self.selected_suggestion
-    }
-
-    pub fn open_added_words(&mut self, cx: &mut Context<Self>) {
-        let words = self.spelling.read(cx).added_words();
-        self.added_words_dialog.open_with_words(words);
-        cx.notify();
-    }
-
-    pub fn added_words_dialog(&self) -> &AddedWordsDialogState {
-        &self.added_words_dialog
-    }
-
-    pub fn added_words_dialog_mut(&mut self) -> &mut AddedWordsDialogState {
-        &mut self.added_words_dialog
     }
 }
 
@@ -342,6 +283,12 @@ impl SpellCheckerPanel {
         if next.finding.is_some() && next.finding != self.grammar_walk.finding {
             self.show_suggestions(next.finding.iter().flat_map(|found| &found.suggestions));
             self.focus_replacement = true;
+            let document = cx
+                .try_global::<WorkspaceHandle>()
+                .and_then(|workspace| workspace.0.read(cx).active_in(window));
+            if let (Some(document), Some(mark)) = (document, mark) {
+                show_line_in_grid(document, mark.line, cx);
+            }
         }
         self.grammar_walk = next;
         cx.notify();
@@ -547,6 +494,9 @@ impl SpellCheckerPanel {
         let (context, mark) = found.unwrap_or_default();
         self.context = context;
         set_current_misspell(mark, cx);
+        if let Some(mark) = mark {
+            show_line_in_grid(doc, mark.line, cx);
+        }
         self.sync_replacement_from_walk(&state);
         self.pending_replacement = Some(self.replacement_text.clone());
         self.walk = Some(state);
@@ -714,6 +664,8 @@ impl SpellCheckerPanel {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let open = self.language_open;
+        let name = self.i18n.read(cx).get("spelling-dictionary-language");
+        let name = SharedString::from(name.into_owned());
         let anchor = self.language_anchor.clone();
         let chevron = rgba(c.muted);
         let look = FieldLook {
@@ -724,6 +676,7 @@ impl SpellCheckerPanel {
         let down = over(c.pressed, Some(c.raised));
         field_frame(look, c)
             .id("spell-language")
+            .a11y_combobox(name, shown.clone(), open)
             .bg(rgba(c.raised))
             .pl(px(8.0))
             .pr(px(26.0))
@@ -872,11 +825,22 @@ impl SpellCheckerPanel {
         if std::mem::take(&mut self.focus_replacement)
             && (!grammar || self.focus_handle.contains_focused(window, cx))
         {
-            replacement.update(cx, |state, cx| state.focus(window, cx));
+            let field = replacement.clone();
+            window.defer(cx, move |window, cx| {
+                field.update(cx, |state, cx| state.focus(window, cx));
+            });
         }
         let i18n = self.i18n.read(cx).runtime();
         let replace_with = i18n.get("spelling-replace-with").into_owned();
         let no_suggestions = i18n.get("spelling-no-suggestions").into_owned();
+        let suggestions_name = i18n.get("spelling-suggestions").into_owned();
+        let word_name = if grammar {
+            found.text.clone()
+        } else {
+            let mut args = FluentArgs::new();
+            args.set("arg1", found.text.clone());
+            i18n.format("spelling-misspelled-word", &args)
+        };
         let labels = [
             i18n.get("spelling-replace").into_owned(),
             i18n.get("spelling-replace-all").into_owned(),
@@ -911,7 +875,10 @@ impl SpellCheckerPanel {
                     .gap(px(8.0))
                     .child(
                         div()
+                            .id("spell-found-text")
+                            .a11y_static_text(word_name)
                             .text_size(px(20.0))
+                            .line_height(relative(1.4))
                             .font_weight(FontWeight::SEMIBOLD)
                             .truncate()
                             .child(found.text.clone()),
@@ -961,6 +928,8 @@ impl SpellCheckerPanel {
             );
         let mut list = div()
             .id("spell-suggestions")
+            .role(accesskit::Role::List)
+            .aria_label(suggestions_name)
             .flex()
             .flex_col()
             .size_full()
@@ -980,6 +949,9 @@ impl SpellCheckerPanel {
             list = list.child(
                 div()
                     .id(("spell-suggestion", i))
+                    .role(accesskit::Role::ListItem)
+                    .aria_label(text.clone())
+                    .aria_selected(on)
                     .relative()
                     .h(px(22.0))
                     .flex_shrink_0()
@@ -1148,7 +1120,8 @@ impl Render for SpellCheckerPanel {
 impl SpellCheckerPanel {
     fn render_grammar_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.checking && std::mem::take(&mut self.focus_replacement) {
-            window.focus(&self.focus_handle, cx);
+            let panel = self.focus_handle.clone();
+            window.defer(cx, move |window, cx| window.focus(&panel, cx));
             self.focus_replacement = self.grammar_walk.walking;
         }
         let holder = div()
@@ -1335,12 +1308,15 @@ pub fn register_spellchecker_panel(
     cx.update_global::<PanelRegistrationStore, _>(|store, _| {
         store.register(SpellCheckerPanelRegistration::new(spelling, grammar));
     });
+    register_panel_menu(cx, SPELLCHECKER_PANEL_NAME, spellchecker_menu_rows);
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|registry, _| {
             registry.register_handler(SPELL_CHECK_COMMAND_ID, |_, _, cx| {
                 open_spellchecker(cx);
                 Ok(json!({ "panel": SPELLCHECKER_PANEL_NAME }))
             });
+            registry.set_needs(SPELL_CHECK_COMMAND_ID, &[Need::Document]);
+            register_menu_commands(registry);
         });
     }
 }

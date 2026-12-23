@@ -177,6 +177,9 @@ video-full-screen-video = Full screen video
 
 video-seeking = Seeking…
 
+# The Log, when a video can't be decoded on the graphics card while it plays: %1 the technical reason
+video-plays-without-graphics-card = The graphics card can’t decode this video, so the processor does: { $arg1 }
+
 # Full screen, when a frame can't be decoded: %1 the frame number, %2 the video's file name
 video-can-t-decode-frame-of = Can’t decode frame { $arg1 } of { $arg2 }. Playback stopped.
 
@@ -280,10 +283,6 @@ video-no-video-is-open = No video is open.
 video-the-keyframes-file-could-not = The keyframes file could not be written.
 
 video-invalid-fps-value = Invalid FPS value.
-
-video-the-file-is-not-a =
-    The file is not a valid video file or is corrupted,
-    or codecs or a splitter may be missing
 
 video-no-video-open = No video open
 
@@ -564,4 +563,8 @@ video-100 = 100 %
 # A zoom level in the video zoom readout's menu
 video-200 = 200 %
 
-video-render-cost-readout = { $arg1 }: #{ $arg2 } · total { $arg3 } ms (decode { $arg4 } · sub { $arg5 } · gpu { $arg6 })
+# $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
+video-subtitle-renderer-not-installed = The subtitle renderer { $name } is not installed; libass is used.
+
+# $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
+video-subtitle-renderer-not-loaded = The subtitle renderer { $name } could not be loaded; libass is used.

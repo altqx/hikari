@@ -1,12 +1,13 @@
 #![cfg(feature = "vcpkg")]
 
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
+use hikari_fonts::reload_subtitle_fonts;
 use hikari_libass::renderer::{LibassRenderer, library_version};
 use hikari_libass::sys;
 use hikari_subtitle::{SectionKind, encode_ass_attachment};
 use hikari_video::overlay::{
     FontLease, OverlayFrame, OverlayPixels, PixelOrder, PixelRect, RenderError, RenderSnapshot,
-    blend_ass_bitmap_plain, overlay_bounds, reload_subtitle_fonts,
+    blend_ass_bitmap_plain, overlay_bounds,
 };
 use hikari_video::selection::SubtitleRendererSelection;
 use hikari_video::subtitle_render::{
@@ -30,12 +31,14 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn fork_fixture(name: &str) -> Arc<Vec<u8>> {
+fn fork_fixture(name: &str) -> Arc<[u8]> {
     let path = repo_root().join("tests/fixtures/libass-fork").join(name);
-    Arc::new(fs::read(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display())))
+    fs::read(&path)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
+        .into()
 }
 
-fn test_font() -> Arc<Vec<u8>> {
+fn test_font() -> Arc<[u8]> {
     fork_fixture("forktest-sym0020.ttf")
 }
 
@@ -620,6 +623,21 @@ fn prepare_keeps_the_renderer_while_the_fonts_stay() {
 }
 
 #[test]
+fn edits_keep_the_renderer_while_the_fonts_stay() {
+    let font = test_font();
+    let mut renderer = LibassRenderer::new();
+    let mut edit = |text: &str| {
+        renderer.clear_memory_fonts();
+        renderer.add_memory_font(TEST_FONT_FAMILY, &font);
+        let line = format!("Dialogue: 0,0:00:01.00,0:00:02.00,D,,0,0,0,,{text}\n");
+        renderer.set_script(&script_of(&line)).expect("set_script");
+        renderer.engine_identity()
+    };
+    let first = edit("Hi");
+    assert_eq!(edit("Hi there"), first);
+}
+
+#[test]
 fn a_reload_of_the_system_fonts_makes_the_renderer_anew() {
     let font = test_font();
     let snap = || RenderSnapshot {
@@ -805,7 +823,7 @@ fn draws_the_scripts_attached_fonts() {
                     if let Some(name) = cur_name.take() {
                         leases.push(FontLease {
                             family: name,
-                            bytes: Arc::new(decode_ass_attachment_bytes(&cur_lines)),
+                            bytes: decode_ass_attachment_bytes(&cur_lines).into(),
                         });
                         cur_lines.clear();
                     }
@@ -818,7 +836,7 @@ fn draws_the_scripts_attached_fonts() {
         if let Some(name) = cur_name.take() {
             leases.push(FontLease {
                 family: name,
-                bytes: Arc::new(decode_ass_attachment_bytes(&cur_lines)),
+                bytes: decode_ass_attachment_bytes(&cur_lines).into(),
             });
         }
     }

@@ -156,12 +156,9 @@ impl Render for ListChooser {
                     .flex_row_for(dir)
                     .child(list)
                     .when(scrolls, |d| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .h(px(visible * ROW_HEIGHT))
-                                .child(ScrollBar::vertical("list-chooser-scroll", &bar_handle)),
-                        )
+                        d.child(div().flex_none().h(px(visible * ROW_HEIGHT)).child(
+                            ScrollBar::vertical("list-chooser-scroll", &bar_handle).always_on(),
+                        ))
                     }),
             )
     }

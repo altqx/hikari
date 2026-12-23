@@ -406,7 +406,7 @@ impl SpellCheckWalk {
                     true
                 },
             );
-            session.run(command)?;
+            session.run_on_unlocked(command)?;
             self.tally.replaced += replaced_count;
         }
         self.next(checker, session, options);

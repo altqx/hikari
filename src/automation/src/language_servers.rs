@@ -208,6 +208,7 @@ impl LanguageProblemsStore {
                     code: Cow::Owned(p.code.clone()),
                     message_ftl: Cow::Borrowed(""),
                     fallback_text: p.message.clone(),
+                    source_name: None,
                     fixes,
                 });
             }

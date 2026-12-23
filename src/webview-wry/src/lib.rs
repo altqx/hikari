@@ -4,6 +4,8 @@
 mod engine;
 mod failure;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
+mod keyboard;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod page_window;
 mod snapshot;
 mod text_menu;
@@ -19,7 +21,7 @@ use http::Response;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::borrow::Cow;
 use std::sync::LazyLock;
-use wry::{NewWindowResponse, PermissionResponse, Rect, WebView, WebViewBuilder};
+use wry::{NewWindowResponse, PermissionResponse, Rect, WebContext, WebView, WebViewBuilder};
 
 static LIMITS: LazyLock<LimitsProof> = LazyLock::new(LimitsProof::default);
 const DISCARD_HOST: &str = "127.0.0.1";
@@ -67,8 +69,11 @@ impl WebViewBackend for WryWebViewBackend {
     }
 
     #[cfg(target_os = "windows")]
-    fn begin_start(&self) -> Option<Box<dyn hikari_webview_core::WebViewStart>> {
-        Some(Box::new(engine::Start::begin()))
+    fn begin_start(
+        &self,
+        data_folder: &std::path::Path,
+    ) -> Option<Box<dyn hikari_webview_core::WebViewStart>> {
+        Some(Box::new(engine::Start::begin(data_folder)))
     }
 
     fn create_child(
@@ -85,7 +90,13 @@ impl WebViewBackend for WryWebViewBackend {
         let on_blocked_nav = callbacks.on_blocked_navigation;
         let on_blocked_popup = callbacks.on_blocked_popup;
 
-        let builder = WebViewBuilder::new()
+        #[cfg(target_os = "linux")]
+        gtk::init().map_err(|e| format!("gtk::init failed: {e}"))?;
+        let mut context = std::fs::create_dir_all(&config.data_folder)
+            .and_then(|()| std::path::absolute(&config.data_folder))
+            .map(|folder| WebContext::new(Some(folder)))
+            .map_err(|e| format!("the web view's data folder: {e}"))?;
+        let builder = WebViewBuilder::new_with_web_context(&mut context)
             .with_bounds(to_wry_rect(config.initial_bounds, 1.0))
             .with_visible(true)
             .with_focused(false)
@@ -140,7 +151,6 @@ impl WebViewBackend for WryWebViewBackend {
 
         #[cfg(target_os = "linux")]
         let (webview, page_window) = {
-            gtk::init().map_err(|e| format!("gtk::init failed: {e}"))?;
             let xid = match parent {
                 RawWindowHandle::Xcb(h) => h.window.get() as std::ffi::c_ulong,
                 RawWindowHandle::Xlib(h) => h.window,
@@ -165,7 +175,7 @@ impl WebViewBackend for WryWebViewBackend {
         };
 
         #[cfg(target_os = "windows")]
-        let (webview, app) = {
+        let (webview, page_window) = {
             let hwnd = match parent {
                 RawWindowHandle::Win32(h) => h.hwnd,
                 other => return Err(format!("expected Win32 handle, got {other:?}")),
@@ -181,7 +191,10 @@ impl WebViewBackend for WryWebViewBackend {
             }
             text_menu::install(&webview)?;
             failure::report(&webview, on_failure)?;
-            (webview, hwnd)
+            let app = windows::Win32::Foundation::HWND(hwnd.get() as _);
+            let page_window =
+                page_window::PageWindow::of(&webview, app).map_err(|e| e.to_string())?;
+            (webview, page_window)
         };
 
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
@@ -194,10 +207,8 @@ impl WebViewBackend for WryWebViewBackend {
             webview: Some(webview),
             last_bounds: config.initial_bounds,
             zoom: 1.0,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             page_window,
-            #[cfg(target_os = "windows")]
-            app,
             #[cfg(target_os = "windows")]
             _engine: engine,
         }))
@@ -217,6 +228,8 @@ impl WebViewBackend for WryWebViewBackend {
                 page_window::follow_focus();
             }
         }
+        #[cfg(target_os = "windows")]
+        page_window::follow_focus();
     }
 }
 
@@ -260,10 +273,8 @@ struct WryWebViewHandle {
     last_bounds: LogicalRect,
     /// How much larger the app draws than the web view would.
     zoom: f64,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     page_window: std::rc::Rc<page_window::PageWindow>,
-    #[cfg(target_os = "windows")]
-    app: std::num::NonZeroIsize,
     #[cfg(target_os = "windows")]
     _engine: Option<std::rc::Rc<engine::Engine>>,
 }
@@ -352,12 +363,10 @@ impl WebViewHandle for WryWebViewHandle {
 
     fn focus_parent(&self) -> Result<(), String> {
         self.inner()?;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         self.page_window
             .give_keyboard_to_app()
             .map_err(|e| e.to_string())?;
-        #[cfg(target_os = "windows")]
-        page_window::give_keyboard_to_app(windows::Win32::Foundation::HWND(self.app.get() as _))?;
         Ok(())
     }
 

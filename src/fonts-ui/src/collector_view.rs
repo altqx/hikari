@@ -1,33 +1,40 @@
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, Size};
-use hikari_fonts::CollectorAction;
+use hikari_fonts::{CollectorAction, archive_path};
 use hikari_i18n::FluentArgs;
 use hikari_shell::{
-    AppDialog, DialogContent, DialogWindowSpec, I18nHandle,
+    AppDialog, ContextMenuSpec, DialogContent, DialogWindowSpec, FileDialogCallback,
+    FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nEntity, I18nHandle,
+    LiteralMenuItem, MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity,
+    OpenFolderRequest, SaveFileRequest,
     controls::{
-        Button, ButtonKind, CheckBox, ControlColours, FieldLook, JoinedEdges, field_frame,
+        Button, ButtonKind, CheckBox, ControlColours, FieldLook, ProgressBar, field_frame,
         icon_element, rgba,
     },
-    dialog_body, dialog_window_handle, show_dialog_window,
+    dialog_body, dialog_window_handle, show_context_menu, show_dialog_window, with_text_menu,
 };
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFontStyled as _};
 
-use crate::collector::{CollectorRowView, CollectorStage, FontCollectorEntity};
-use crate::widgets::{below, menu_row, popup_frame};
+use crate::collector::{
+    CollectorConflict, CollectorRowState, CollectorRowView, CollectorStage, CollectorStop,
+    FontCollectorEntity,
+};
 
 // MUST KILL: body text size duplicated until the typography UiFont reaches L3 crates.
 pub(crate) const BODY_TEXT_PX: f32 = 13.33;
 const NATURAL_WIDTH: f32 = 725.0;
 
 pub const FONT_COLLECTOR_DIALOG_ID: &str = "fontCollector";
+const START_ON_ALL_TABS: &str = "font-collector-start-on-tabs";
 
 const SEGMENT_ACTIONS: [CollectorAction; 5] = [
     CollectorAction::Check,
@@ -43,12 +50,16 @@ pub(crate) fn tr(cx: &App, id: &str) -> String {
         .unwrap_or_else(|| id.to_owned())
 }
 
+fn tr_format(cx: &App, id: &str, args: &FluentArgs) -> String {
+    cx.try_global::<I18nHandle>()
+        .map(|h| h.0.read(cx).runtime().format(id, args))
+        .unwrap_or_else(|| id.to_owned())
+}
+
 pub(crate) fn tr_count(cx: &App, id: &str, count: usize) -> String {
     let mut args = FluentArgs::new();
     args.set("count", count as i64);
-    cx.try_global::<I18nHandle>()
-        .map(|h| h.0.read(cx).runtime().format(id, &args))
-        .unwrap_or_else(|| id.to_owned())
+    tr_format(cx, id, &args)
 }
 
 pub(crate) fn tr_args(cx: &App, id: &str, pairs: &[(&str, String)]) -> String {
@@ -66,8 +77,8 @@ pub struct FontCollectorView {
     controller: Entity<FontCollectorEntity>,
     path: Entity<InputState>,
     acknowledge: bool,
-    start_menu_open: bool,
     start_focus: FocusHandle,
+    messages: Entity<MessageHost>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -88,12 +99,16 @@ impl FontCollectorView {
                 }
             });
         let observe = cx.observe(&controller, |_, _, cx| cx.notify());
+        let i18n = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.clone())
+            .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
         Self {
             controller,
             path,
             acknowledge: false,
-            start_menu_open: false,
             start_focus: cx.focus_handle().tab_stop(true),
+            messages: cx.new(|cx| MessageHost::new(i18n, cx)),
             _subscriptions: vec![path_sub, observe],
         }
     }
@@ -102,29 +117,111 @@ impl FontCollectorView {
         &self.controller
     }
 
-    fn start(&mut self, all_tabs: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn start(
+        &mut self,
+        all_tabs: bool,
+        replace: Option<&Path>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.acknowledge = false;
-        self.start_menu_open = false;
-        let path = self.path.read(cx).value().to_string();
-        let refused = self
+        let stopped = self
             .controller
-            .update(cx, |c, cx| c.start(Some(&path), all_tabs, cx))
+            .update(cx, |c, cx| c.start(all_tabs, replace, cx))
             .err();
-        if let Some(refusal) = refused {
-            drop(window.prompt(
-                gpui::PromptLevel::Warning,
-                &refusal.title,
-                Some(&refusal.message),
-                &[tr(cx, "fonts-close").as_str()],
-                cx,
-            ));
+        match stopped {
+            None => {}
+            Some(CollectorStop::ArchiveExists(archive)) => {
+                let spec = archive_question(&archive, cx);
+                self.ask(spec, window, cx, move |this, answer, window, cx| {
+                    if answer == REPLACE {
+                        this.start(all_tabs, Some(&archive), window, cx);
+                    }
+                });
+            }
+            Some(CollectorStop::Refused {
+                message,
+                path_needed,
+            }) => {
+                let spec = MessageBoxSpec {
+                    title: tr(cx, "fonts-collect-fonts"),
+                    text: message,
+                    severity: if path_needed {
+                        NoticeSeverity::Warning
+                    } else {
+                        NoticeSeverity::Error
+                    },
+                    ..MessageBoxSpec::default()
+                };
+                self.ask(spec, window, cx, move |this, _, window, cx| {
+                    if path_needed {
+                        let field = this.path.read(cx).focus_handle(cx);
+                        field.focus(window, cx);
+                    }
+                });
+            }
         }
     }
 
-    fn apply(&mut self, cx: &mut Context<Self>) {
-        let acknowledge = self.acknowledge;
-        self.controller
-            .update(cx, |c, cx| c.apply(acknowledge, false, cx));
+    fn apply(
+        &mut self,
+        answered: Option<&CollectorConflict>,
+        keep_existing: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let acknowledged = self.acknowledge;
+        let conflict = self.controller.update(cx, |c, cx| {
+            c.apply(acknowledged, answered, keep_existing, cx)
+        });
+        let Some(conflict) = conflict else {
+            return;
+        };
+        let spec = match &conflict {
+            CollectorConflict::Archive(archive) => archive_question(archive, cx),
+            CollectorConflict::Files { place, names } => {
+                existing_question("fonts-font-files-already-exist-in", place, names, cx)
+            }
+            CollectorConflict::Attached { place, names } => {
+                existing_question("fonts-font-s-already-attached-to", place, names, cx)
+            }
+        };
+        self.ask(
+            spec,
+            window,
+            cx,
+            move |this, answer, window, cx| match answer {
+                REPLACE => this.apply(Some(&conflict), false, window, cx),
+                KEEP => this.apply(Some(&conflict), true, window, cx),
+                _ => {}
+            },
+        );
+    }
+
+    fn ask(
+        &mut self,
+        spec: MessageBoxSpec,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        answered: impl FnOnce(&mut Self, &str, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let this = cx.entity().downgrade();
+        let window = window.window_handle();
+        self.messages.update(cx, |messages, cx| {
+            let answered = move |answer: hikari_shell::MessageBoxOutcome,
+                                 _: &mut MessageHost,
+                                 cx: &mut Context<MessageHost>| {
+                cx.defer(move |cx| {
+                    let _ = window.update(cx, |_, window, cx| {
+                        this.update(cx, |this, cx| {
+                            answered(this, &answer.choice_id, window, cx);
+                        })
+                    });
+                });
+            };
+            messages.ask(spec, Some(Box::new(answered)), cx);
+        });
+        cx.notify();
     }
 
     fn summary(&self, cx: &App) -> String {
@@ -133,15 +230,12 @@ impl FontCollectorView {
         if rows.is_empty() {
             return String::new();
         }
-        let missing = rows.iter().filter(|r| r.status == "missing").count();
-        let bold = rows
-            .iter()
-            .filter(|r| r.status == "simulated" && r.simulated_bold)
-            .count();
-        let italic = rows
-            .iter()
-            .filter(|r| r.status == "simulated" && !r.simulated_bold)
-            .count();
+        let count =
+            |wanted: &dyn Fn(&CollectorRowView) -> bool| rows.iter().filter(|r| wanted(r)).count();
+        let simulated = |r: &CollectorRowView| r.state == CollectorRowState::Simulated;
+        let missing = count(&|r| r.state == CollectorRowState::Missing);
+        let bold = count(&|r| simulated(r) && r.simulated_bold);
+        let italic = count(&|r| simulated(r) && !r.simulated_bold);
         let mut parts = vec![tr_count(cx, "fonts-font-s", rows.len())];
         if missing > 0 {
             parts.push(tr_count(cx, "fonts-missing", missing));
@@ -152,20 +246,23 @@ impl FontCollectorView {
         if italic > 0 {
             parts.push(tr_count(cx, "fonts-made-italic-by-the-renderer", italic));
         }
-        let files = match ctrl.files_to_write() {
-            0 => rows
-                .iter()
-                .filter(|r| !r.missing && !r.file.is_empty())
-                .map(|r| r.file.as_str())
-                .collect::<std::collections::BTreeSet<_>>()
-                .len(),
-            staged => staged,
-        };
-        let action = if ctrl.stage() == CollectorStage::Running || files == 0 {
+        let files = ctrl.files_to_write();
+        let copied_instead = ctrl.files_copied_instead();
+        let action = if !ctrl.outcome_text().is_empty() {
+            ctrl.outcome_text().to_owned()
+        } else if ctrl.stage() == CollectorStage::Running || files == 0 {
             String::new()
         } else {
-            match ctrl.action() {
+            match ctrl.review_action() {
                 CollectorAction::Zip => tr_count(cx, "fonts-zip-archive-adds-file-s", files),
+                CollectorAction::LinkToFolder if copied_instead > 0 => tr_args(
+                    cx,
+                    "fonts-link-to-a-folder-links-b4f21238",
+                    &[
+                        ("arg1", tr_count(cx, "fonts-file-s", files - copied_instead)),
+                        ("arg2", tr_count(cx, "fonts-file-s", copied_instead)),
+                    ],
+                ),
                 CollectorAction::LinkToFolder => {
                     tr_count(cx, "fonts-link-to-a-folder-links-aeb7f28a", files)
                 }
@@ -202,9 +299,11 @@ impl FontCollectorView {
     }
 
     fn file_text(row: &CollectorRowView, cx: &App) -> String {
-        match row.status.as_str() {
-            "missing" => tr(cx, "fonts-not-on-this-computer"),
-            "simulated" => {
+        match &row.state {
+            CollectorRowState::Found => row.file.clone(),
+            CollectorRowState::Missing => tr(cx, "fonts-not-on-this-computer"),
+            CollectorRowState::NotWritten(reason) => reason.clone(),
+            CollectorRowState::Simulated => {
                 let what = if row.simulated_bold && row.simulated_italic {
                     tr(cx, "fonts-simulated-bold-and-italic")
                 } else if row.simulated_bold {
@@ -214,7 +313,6 @@ impl FontCollectorView {
                 };
                 format!("{} · {what}", row.file)
             }
-            _ => row.file.clone(),
         }
     }
 
@@ -270,10 +368,7 @@ impl FontCollectorView {
                     .text_color(rgba(if working { c.disabled } else { c.text }))
                     .on_click(move |_, _, cx| {
                         if !working {
-                            ctrl.update(cx, |c, cx| {
-                                let from_mkv = c.from_mkv();
-                                c.change_options(action, from_mkv, cx);
-                            });
+                            ctrl.update(cx, |c, cx| c.set_action(action, cx));
                         }
                     })
                     .child(label),
@@ -333,8 +428,8 @@ impl FontCollectorView {
         let danger = c.danger;
         let warning = c.warning;
         for (index, row) in rows.iter().enumerate() {
-            let found = row.status == "found";
-            let simulated = row.status == "simulated";
+            let found = row.state == CollectorRowState::Found;
+            let simulated = row.state == CollectorRowState::Simulated;
             let status_colour = if found {
                 colour(cx, |r| r.success())
             } else if simulated {
@@ -439,6 +534,80 @@ impl FontCollectorView {
             .into_any_element()
     }
 
+    fn render_running(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ctrl = self.controller.read(cx);
+        if ctrl.stage() != CollectorStage::Running {
+            return None;
+        }
+        let c = ControlColours::active(cx);
+        let (checked, total) = (ctrl.rows().len(), ctrl.faces_to_check());
+        let doing = if total > 0 {
+            let mut args = FluentArgs::new();
+            args.set("arg1", checked.to_string());
+            args.set("count", total as i64);
+            tr_format(cx, "fonts-checking-of-font-s", &args)
+        } else {
+            tr(cx, "fonts-checking-fonts")
+        };
+        let fraction = (total > 0).then(|| checked as f32 / total as f32);
+        let controller = self.controller.clone();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .text_size(px(12.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(div().flex_1().min_w_0().truncate().child(doing))
+                        .child(
+                            div()
+                                .text_color(rgba(c.muted))
+                                .child(tr(cx, "fonts-closing-the-window-keeps-it")),
+                        )
+                        .child(
+                            div().text_size(px(13.0)).child(
+                                Button::new("font-collector-stop", tr(cx, "fonts-stop"))
+                                    .flat()
+                                    .on_click(move |_, _, cx| controller.read(cx).stop()),
+                            ),
+                        ),
+                )
+                .child(ProgressBar::new("font-collector-progress", fraction))
+                .into_any_element(),
+        )
+    }
+
+    fn render_attach_warnings(&self, window: &Window, cx: &App) -> Option<AnyElement> {
+        let ctrl = self.controller.read(cx);
+        if ctrl.stage() != CollectorStage::Review || ctrl.attach_warnings().is_empty() {
+            return None;
+        }
+        let warning = ControlColours::active(cx).warning;
+        let row = |text: &String| {
+            let icon = icon_element("notice-warning", 16.0, warning, false, window, cx);
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(8.0))
+                .children(icon)
+                .child(div().flex_1().min_w_0().child(text.clone()))
+        };
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .text_size(px(12.0))
+                .children(ctrl.attach_warnings().iter().map(row))
+                .into_any_element(),
+        )
+    }
+
     fn render_review(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ctrl = self.controller.read(cx);
         if ctrl.stage() != CollectorStage::Review {
@@ -446,7 +615,7 @@ impl FontCollectorView {
         }
         let c = ControlColours::active(cx);
         let incomplete = ctrl.review_incomplete();
-        let action = ctrl.action();
+        let action = ctrl.review_action();
         let warning = c.warning;
         let text = if incomplete {
             tr(cx, "fonts-some-fonts-were-not-found")
@@ -507,12 +676,68 @@ impl FontCollectorView {
                         Button::new("font-collector-apply", tr(cx, apply_id))
                             .kind(ButtonKind::Highlighted)
                             .disabled(!can_apply)
-                            .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.apply(None, false, window, cx)
+                            })),
                     ),
                 )
                 .into_any_element(),
         )
     }
+}
+
+const REPLACE: &str = "replace";
+const KEEP: &str = "keep";
+const CANCEL: &str = "cancel";
+
+fn archive_question(archive: &Path, cx: &App) -> MessageBoxSpec {
+    let name = archive.file_name().unwrap_or_default().to_string_lossy();
+    MessageBoxSpec {
+        title: tr(cx, "fonts-collect-fonts"),
+        text: tr_args(cx, "fonts-already-exists", &[("arg1", name.into_owned())]),
+        detail: Some(tr(cx, "fonts-writing-the-new-archive-replaces")),
+        severity: NoticeSeverity::Warning,
+        choices: replace_choices(false, cx),
+        ..MessageBoxSpec::default()
+    }
+}
+
+fn existing_question(id: &str, place: &str, names: &[String], cx: &App) -> MessageBoxSpec {
+    const SHOWN: usize = 10;
+    let mut args = FluentArgs::new();
+    args.set("count", names.len() as i64);
+    args.set("arg1", place);
+    let text = tr_format(cx, id, &args);
+    let mut detail = names[..names.len().min(SHOWN)].join("\n");
+    if names.len() > SHOWN {
+        detail.push('\n');
+        detail.push_str(&tr_count(cx, "fonts-and-more", names.len() - SHOWN));
+    }
+    MessageBoxSpec {
+        title: tr(cx, "fonts-collect-fonts"),
+        text,
+        detail: Some(detail),
+        severity: NoticeSeverity::Warning,
+        choices: replace_choices(true, cx),
+        ..MessageBoxSpec::default()
+    }
+}
+
+fn replace_choices(can_keep: bool, cx: &App) -> Vec<MessageChoice> {
+    let choice = |id, label, role, default| MessageChoice::new(id, tr(cx, label), role, default);
+    let mut choices = vec![choice(
+        REPLACE,
+        "fonts-replace",
+        MessageChoiceRole::Destructive,
+        false,
+    )];
+    if can_keep {
+        let action = MessageChoiceRole::Action;
+        choices.push(choice(KEEP, "fonts-keep-existing", action, false));
+    }
+    let reject = MessageChoiceRole::Reject;
+    choices.push(choice(CANCEL, "fonts-cancel", reject, true));
+    choices
 }
 
 fn colour(cx: &App, role: impl Fn(&hikari_theme::Roles) -> Colour) -> Colour {
@@ -584,13 +809,18 @@ impl Render for FontCollectorView {
                     .items_center()
                     .gap(px(8.0))
                     .child(
-                        field_frame(
-                            FieldLook {
-                                disabled: !path_enabled,
-                                editing: path_focused,
-                                ..FieldLook::default()
-                            },
-                            &c,
+                        with_text_menu(
+                            field_frame(
+                                FieldLook {
+                                    disabled: !path_enabled,
+                                    editing: path_focused,
+                                    ..FieldLook::default()
+                                },
+                                &c,
+                            ),
+                            &self.path,
+                            window,
+                            cx,
                         )
                         .flex_1()
                         .min_w(px(150.0))
@@ -620,6 +850,7 @@ impl Render for FontCollectorView {
                 )
                 .checked(subs_dir)
                 .disabled(!path_enabled)
+                .tooltip(tr(cx, "fonts-beside-the-video-when-the"))
                 .on_toggle(move |checked, _, cx| {
                     ctrl_subs.update(cx, |c, cx| c.set_use_subs_directory(checked, cx));
                 }),
@@ -644,6 +875,11 @@ impl Render for FontCollectorView {
                 )
             });
         let summary = self.summary(cx);
+        let summary_colour = if self.controller.read(cx).outcome_failed() {
+            c.warning
+        } else {
+            c.muted
+        };
         let body = div()
             .id("font-collector-dialog")
             .flex()
@@ -652,15 +888,10 @@ impl Render for FontCollectorView {
             .text_color(rgba(c.text))
             .font_family(font)
             .text_size(font_size)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
-                    if this.start_menu_open {
-                        this.start_menu_open = false;
-                        cx.notify();
-                    } else {
-                        close_collector(cx);
-                    }
+                    close_collector(cx);
                 }
             }))
             .child(
@@ -697,11 +928,14 @@ impl Render for FontCollectorView {
                 el.child(
                     div()
                         .text_size(small)
-                        .text_color(rgba(c.muted))
+                        .text_color(rgba(summary_colour))
                         .child(summary),
                 )
             })
-            .children(self.render_review(window, cx));
+            .children(self.render_running(cx))
+            .children(self.render_attach_warnings(window, cx))
+            .children(self.render_review(window, cx))
+            .child(self.messages.read(cx).box_view().clone());
         dialog_body(NATURAL_WIDTH, body)
     }
 }
@@ -715,7 +949,7 @@ fn close_collector(cx: &mut App) {
 impl AppDialog for FontCollectorView {
     fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.controller.read(cx).stage() != CollectorStage::Running {
-            self.start(false, window, cx);
+            self.start(false, None, window, cx);
         }
     }
 }
@@ -727,7 +961,7 @@ impl DialogContent for FontCollectorView {
             (
                 ctrl.action(),
                 ctrl.stage() == CollectorStage::Running,
-                ctrl.output_folder().is_some_and(|p| p.is_dir()),
+                ctrl.output_folder().is_some_and(Path::is_dir),
             )
         };
         if action == CollectorAction::Check || action == CollectorAction::Attach {
@@ -738,7 +972,8 @@ impl DialogContent for FontCollectorView {
                 .flat()
                 .disabled(!(can_show && !working))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(folder) = this.controller.read(cx).output_folder() {
+                    let folder = this.controller.read(cx).output_folder();
+                    if let Some(folder) = folder.map(Path::to_path_buf) {
                         cx.open_with_system(&folder);
                     }
                 }))
@@ -748,56 +983,18 @@ impl DialogContent for FontCollectorView {
 
     fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let working = self.controller.read(cx).stage() == CollectorStage::Running;
-        let start_menu = self.start_menu_open.then(|| {
-            let enabled = !working && self.controller.read(cx).action() != CollectorAction::Attach;
-            popup_frame("font-collector-start-menu-popup", cx)
-                .min_w(px(180.0))
-                .child(
-                    menu_row("font-collector-start-on-tabs", enabled, cx)
-                        .child(tr(cx, "fonts-start-on-all-tabs"))
-                        .when(enabled, |row| {
-                            row.on_click(cx.listener(|this, _, window, cx| {
-                                this.start(true, window, cx);
-                            }))
-                        }),
-                )
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.start_menu_open = false;
-                    cx.notify();
-                }))
-                .into_any_element()
-        });
-        let start = div()
-            .flex()
-            .flex_row()
-            .child(
-                Button::new("font-collector-start", tr(cx, "fonts-start"))
-                    .primary()
-                    .track_focus(&self.start_focus)
-                    .joined(JoinedEdges {
-                        left: false,
-                        right: true,
-                    })
-                    .disabled(working)
-                    .on_click(cx.listener(|this, _, window, cx| this.start(false, window, cx))),
-            )
-            .child(below(
-                Button::new("font-collector-start-menu", "▾")
-                    .primary()
-                    .min_width(24.0)
-                    .joined(JoinedEdges {
-                        left: true,
-                        right: false,
-                    })
-                    .disabled(working)
-                    .no_focus()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.start_menu_open = !this.start_menu_open;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                start_menu,
-            ));
+        let view = cx.entity().downgrade();
+        let start = Button::new("font-collector-start", tr(cx, "fonts-start"))
+            .primary()
+            .track_focus(&self.start_focus)
+            .disabled(working)
+            .on_click(cx.listener(|this, _, window, cx| this.start(false, None, window, cx)))
+            .menu(
+                tr(cx, "fonts-more-ways-to-start"),
+                move |button, window, cx| {
+                    let _ = view.update(cx, |this, cx| this.open_start_menu(button, window, cx));
+                },
+            );
         vec![
             start.into_any_element(),
             Button::new("font-collector-close", tr(cx, "fonts-close"))
@@ -808,50 +1005,83 @@ impl DialogContent for FontCollectorView {
 }
 
 impl FontCollectorView {
+    fn open_start_menu(
+        &mut self,
+        button: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let on_all_tabs =
+            LiteralMenuItem::new(START_ON_ALL_TABS, tr(cx, "fonts-start-on-all-tabs"))
+                .enabled(self.controller.read(cx).action() != CollectorAction::Attach);
+        let view = cx.entity().downgrade();
+        let menu = ContextMenuSpec::new(button.origin, vec![on_all_tabs.into()])
+            .below(button)
+            .on_activate(move |command, _, window, cx| {
+                command == START_ON_ALL_TABS
+                    && view
+                        .update(cx, |this, cx| this.start(true, None, window, cx))
+                        .is_ok()
+            });
+        show_context_menu(window, cx, menu);
+    }
+
     fn choose_path(&mut self, zip: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let current = std::path::PathBuf::from(self.path.read(cx).value().trim());
-        let start = if current.is_dir() {
-            current.clone()
-        } else {
-            current
-                .parent()
-                .filter(|p| p.is_dir())
-                .map(std::path::Path::to_path_buf)
-                .unwrap_or_else(|| std::env::current_dir().unwrap_or_default())
+        let Some(backend) = cx
+            .try_global::<FileDialogService>()
+            .map(|service| service.backend().clone())
+        else {
+            return;
         };
-        let chosen = if zip {
+        let role = FileDialogRole::FontCollector;
+        let current = PathBuf::from(self.path.read(cx).value().trim());
+        let (folder, name) = if current.is_dir() {
+            (Some(current), None)
+        } else {
             let name = current
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned());
-            let receiver = cx.prompt_for_new_path(&start, name.as_deref());
-            cx.spawn_in(window, async move |this, cx| {
-                let Ok(Ok(Some(path))) = receiver.await else {
-                    return;
-                };
-                let _ = this.update_in(cx, |this, window, cx| this.set_path(path, window, cx));
-            })
-        } else {
-            let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
-                files: false,
-                directories: true,
-                multiple: false,
-                prompt: None,
-                ..Default::default()
-            });
-            cx.spawn_in(window, async move |this, cx| {
-                let Ok(Ok(Some(paths))) = receiver.await else {
-                    return;
-                };
-                let Some(path) = paths.into_iter().next() else {
-                    return;
-                };
-                let _ = this.update_in(cx, |this, window, cx| this.set_path(path, window, cx));
-            })
+            let parent = current.parent().filter(|p| p.is_dir());
+            (parent.map(Path::to_path_buf), name)
         };
-        chosen.detach();
+        let start = folder.unwrap_or_default();
+        let (this, window) = (cx.weak_entity(), window.window_handle());
+        let done: FileDialogCallback = Box::new(move |outcome, cx| {
+            let FileDialogOutcome::Selected(paths) = outcome else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let path = if zip { archive_path(path) } else { path };
+            let _ = window.update(cx, |_, window, cx| {
+                this.update(cx, |this, cx| this.set_path(path, window, cx))
+            });
+        });
+        if zip {
+            let title = "fonts-select-the-name-of-the";
+            let request = SaveFileRequest {
+                role,
+                prompt_ftl: title.into(),
+                filters: vec![FileFilter::new("fonts-archive-files-zip", ["zip"])],
+                suggested_name: name,
+                default_extension: Some("zip".to_owned()),
+                initial_dir: None,
+            };
+            backend.save_file(request, start, tr(cx, title).into(), cx, done);
+        } else {
+            let title = "fonts-choose-save-folder";
+            let request = OpenFolderRequest {
+                role,
+                prompt_ftl: title.into(),
+                multiple: false,
+                initial_dir: None,
+            };
+            backend.open_folders(request, start, tr(cx, title).into(), cx, done);
+        }
     }
 
-    fn set_path(&mut self, path: std::path::PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let text = path.to_string_lossy().into_owned();
         self.path
             .update(cx, |state, cx| state.set_value(text.clone(), window, cx));
@@ -873,7 +1103,7 @@ pub fn open_font_collector(cx: &mut App) {
         return;
     }
     controller.update(cx, |c, cx| c.open(cx));
-    let mut spec = DialogWindowSpec::new(FONT_COLLECTOR_DIALOG_ID, tr(cx, "fonts-collect-fonts"));
+    let mut spec = DialogWindowSpec::titled(FONT_COLLECTOR_DIALOG_ID, "fonts-collect-fonts");
     spec.resizable = true;
     let closed = controller.clone();
     spec.on_reject = Some(Rc::new(move |_, cx| {

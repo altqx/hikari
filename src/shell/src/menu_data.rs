@@ -1,3 +1,4 @@
+use crate::command_needs::Need;
 use crate::menu_bar::{MenuBarModel, MenuItem, TopMenu};
 
 /// Default HikariSub menu bar matching `qt-final`'s menu tree and Fluent message IDs.
@@ -33,6 +34,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                 MenuItem::command("GLOBAL_SAVE_ALL_SUBS", "main-window-save-a-ll"),
                 MenuItem::command("GLOBAL_SAVE_TRANSLATION", "main-window-save-translation"),
                 MenuItem::command("GLOBAL_EXPORT_SUBS_AS", "main-window-export-as"),
+                MenuItem::command("GLOBAL_MUX_TO_MKV", "main-window-mux-to-mkv"),
                 MenuItem::command(
                     "GLOBAL_SAVE_WITH_VIDEO_NAME",
                     "main-window-name-new-files-after-the",
@@ -90,6 +92,21 @@ pub fn default_menu_bar() -> MenuBarModel {
                 MenuItem::command("GLOBAL_HISTORY", "main-window-history-9809277b"),
                 MenuItem::Separator,
                 MenuItem::command("EDIT_SET_UP_AGENT", "agent-turn-on-ai-2d9447b4"),
+                MenuItem::submenu(
+                    "edit-review",
+                    "review-re-view",
+                    vec![
+                        MenuItem::command("GLOBAL_KEEP_AI_CHANGE", "review-keep-ai-change"),
+                        MenuItem::command("GLOBAL_UNDO_AI_CHANGE", "review-undo-ai-change"),
+                        MenuItem::command("GLOBAL_NEXT_AI_CHANGE", "review-next-ai-change"),
+                        MenuItem::command("GLOBAL_PREVIOUS_AI_CHANGE", "review-previous-ai-change"),
+                        MenuItem::Separator,
+                        MenuItem::command("GLOBAL_KEEP_ALL_AI_CHANGES", "review-keep-all"),
+                        MenuItem::command("GLOBAL_UNDO_ALL_AI_CHANGES", "review-undo-all"),
+                        MenuItem::Separator,
+                        MenuItem::command("GLOBAL_SHOW_AI_REVIEW", "review-show-in-review-panel"),
+                    ],
+                ),
                 MenuItem::Separator,
                 MenuItem::command("GLOBAL_SEARCH", "main-window-find"),
                 MenuItem::command("GLOBAL_FIND_REPLACE", "main-window-re-place"),
@@ -116,7 +133,8 @@ pub fn default_menu_bar() -> MenuBarModel {
                             "main-window-text-without-tags",
                         ),
                     ],
-                ),
+                )
+                .submenu_needs(&[Need::EditableLine]),
                 MenuItem::submenu(
                     "edit-sort-selected-lines",
                     "main-window-sort-s-elected-lines",
@@ -139,7 +157,8 @@ pub fn default_menu_bar() -> MenuBarModel {
                             "main-window-text-without-tags",
                         ),
                     ],
-                ),
+                )
+                .submenu_needs(&[Need::EditableLine]),
                 MenuItem::Separator,
                 MenuItem::command("GLOBAL_INSERT_HARD_SPACE", "main-window-insert-hard-space"),
             ],
@@ -260,7 +279,8 @@ pub fn default_menu_bar() -> MenuBarModel {
                             "main-window-set-fps-from-video",
                         ),
                     ],
-                ),
+                )
+                .submenu_needs(&[Need::Document]),
                 MenuItem::command(
                     "GLOBAL_CONVERT_FOLDS_TO_GROUPS",
                     "main-window-convert-aegisub-fol-ds-to",
@@ -301,7 +321,8 @@ pub fn default_menu_bar() -> MenuBarModel {
                     "video-recently-opened-keyframes",
                     "main-window-recently-opened-keyframes",
                     vec![MenuItem::label_only("main-window-none")],
-                ),
+                )
+                .submenu_needs(&[Need::Video]),
                 MenuItem::command("GLOBAL_SAVE_KEYFRAMES", "main-window-save-keyframes"),
                 MenuItem::command("GLOBAL_CLOSE_KEYFRAMES", "main-window-close-keyframes"),
                 MenuItem::command("GLOBAL_OPEN_TIMECODES", "main-window-open-timecodes"),
@@ -368,7 +389,8 @@ pub fn default_menu_bar() -> MenuBarModel {
                             "main-window-following-lines-end-at-video",
                         ),
                     ],
-                ),
+                )
+                .submenu_needs(&[Need::Video, Need::Document]),
                 MenuItem::command(
                     "GLOBAL_CENTER_TIMES_IN_FRAMES",
                     "main-window-centre-times-within-frames",
@@ -416,7 +438,8 @@ pub fn default_menu_bar() -> MenuBarModel {
                             "main-window-revert-motion-data",
                         ),
                     ],
-                ),
+                )
+                .submenu_needs(&[Need::Document]),
                 MenuItem::Separator,
                 MenuItem::command("VIDEO_FULL_SCREEN", "main-window-full-screen"),
                 MenuItem::command("VIDEO_ASPECT_RATIO", "main-window-change-aspect-ratio"),

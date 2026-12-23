@@ -1,17 +1,16 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use gpui::{App, BorrowAppContext as _, Global, SharedString, Window};
-use hikari_audio_core::{DisplayAudio, SaveAudioError, save_selected_audio_wav};
-use hikari_audio_panel::active_audio_panel;
+use gpui::{App, BorrowAppContext as _, SharedString, Window};
+use hikari_audio_core::{AudioBox, DisplayAudio, SaveAudioError, save_selected_audio_wav};
 use hikari_document::{DocumentSession, Selection, atomic_write};
 use hikari_i18n::FluentArgs;
-use hikari_panel_video::{active_video_panel, video_loaded};
+use hikari_panel_video::video_loaded;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole,
-    FileDialogService, FileFilter, I18nHandle, LastDirMemory, MediaSessionHandle, OpenFileRequest,
+    FileDialogService, FileFilter, I18nHandle, LastDirMemory, Need, OpenFileRequest,
     SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, audio_filters,
     keyframes_filters, picker_folder, video_filters, with_picker_folder,
 };
@@ -20,7 +19,7 @@ use hikari_tools::center_times_in_frames;
 use hikari_tools::subtitle_boundary::{
     LineFrames, next_boundary_in_line, previous_boundary_in_line,
 };
-use hikari_video::sources::{NextFileStep, NextFileWalker, is_dummy_video};
+use hikari_video::sources::is_dummy_video;
 use hikari_video::timing::{
     FrameShift, LegacyTimebase, legacy_insert_time_from_video, set_times_from_video,
     shift_frames_to_video,
@@ -28,6 +27,7 @@ use hikari_video::timing::{
 use serde_json::{Value, json};
 
 mod audio_video;
+pub(crate) mod next_file;
 mod recent;
 mod timecodes;
 
@@ -47,22 +47,20 @@ use crate::video_open::{
     VideoAudio, cancel_video_open, close_shown_video, open_video, open_video_then,
     register_video_open_commands,
 };
-use crate::video_wiring::LiveVideoHandle;
-
-#[derive(Default)]
-struct NextVideoFile(Mutex<NextFileWalker>);
-
-impl Global for NextVideoFile {}
+use crate::video_wiring::live_video;
+use crate::window_media::{
+    for_window, media_window, window_audio_panel, window_session, window_state, window_video_panel,
+};
 
 type Handler = fn(&Value, Option<&mut Window>, &mut App) -> Result<Value, CommandError>;
 
 /// Registers the Video and Audio menu commands that open, reload, unload and walk media files.
 pub fn register_media_commands(cx: &mut App) {
-    cx.set_global(NextVideoFile::default());
     crate::media_tabs::install_media_tabs(cx);
     crate::video_follow::install_video_follow(cx);
     crate::project_garbage::install_project_garbage(cx);
     crate::media_association::install_media_association(cx);
+    recent::fill_recent_menus(cx);
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
@@ -71,9 +69,11 @@ pub fn register_media_commands(cx: &mut App) {
         ("GLOBAL_OPEN_VIDEO", open_video_command),
         ("GLOBAL_RELOAD_VIDEO", reload_video_command),
         ("VIDEO_DELETE_FILE", unload_video_command),
-        ("VIDEO_NEXT_FILE", |_, _, cx| walk_video_files(true, cx)),
-        ("VIDEO_PREVIOUS_FILE", |_, _, cx| {
-            walk_video_files(false, cx)
+        ("VIDEO_NEXT_FILE", |_, window, cx| {
+            next_file::ask_to_walk(true, window, cx)
+        }),
+        ("VIDEO_PREVIOUS_FILE", |_, window, cx| {
+            next_file::ask_to_walk(false, window, cx)
         }),
         ("GLOBAL_OPEN_AUDIO", open_audio_command),
         ("GLOBAL_AUDIO_FROM_VIDEO", audio_from_video_command),
@@ -141,7 +141,6 @@ pub fn register_media_commands(cx: &mut App) {
             "GLOBAL_SET_VIDEO_AT_END_TIME",
             "GLOBAL_PREVIOUS_SUBTITLE_BOUNDARY",
             "GLOBAL_NEXT_SUBTITLE_BOUNDARY",
-            "GLOBAL_RELOAD_VIDEO",
             "VIDEO_DELETE_FILE",
             "GLOBAL_AUDIO_FROM_VIDEO",
             "GLOBAL_SAVE_KEYFRAMES",
@@ -162,6 +161,18 @@ pub fn register_media_commands(cx: &mut App) {
                 enabled_if(video_loaded(cx) && has_editing_target(cx))
             });
         }
+        reg.set_availability("GLOBAL_RELOAD_VIDEO", |cx| {
+            let is_file =
+                current_video_path(cx).is_some_and(|path| !is_dummy_video(&path.to_string_lossy()));
+            enabled_if(video_loaded(cx) && is_file)
+        });
+        reg.set_needs("GLOBAL_CLOSE_AUDIO", &[Need::Audio]);
+        reg.set_availability("GLOBAL_RELOAD_AUDIO", |cx| {
+            enabled_if(
+                open_audio_path(cx)
+                    .is_some_and(|path| !AudioBox::is_dummy_name(&path.to_string_lossy())),
+            )
+        });
         reg.register_handler("GLOBAL_SAVE_KEYFRAMES", |_, _, cx| {
             save_keyframes_command(cx)
         });
@@ -208,20 +219,18 @@ fn write_active_session<R>(
 ) -> Result<R, CommandError> {
     let entity = cx
         .try_global::<WorkspaceHandle>()
-        .and_then(|ws| ws.0.read(cx).active_session_entity())
+        .and_then(|ws| ws.0.read(cx).active_session_in(media_window(cx)))
         .ok_or_else(|| CommandError::Execution("no subtitle document".into()))?;
     Ok(entity.update(cx, |entity, cx| entity.update_session(cx, f)))
 }
 
 fn active_session(cx: &App) -> Option<&DocumentSession> {
-    cx.try_global::<WorkspaceHandle>()?
-        .0
-        .read(cx)
-        .active_session(cx)
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    workspace.session(workspace.active_in(media_window(cx))?, cx)
 }
 
 fn loaded_audio(cx: &App) -> Option<Arc<DisplayAudio>> {
-    cx.try_global::<AppAudioHandle>()?
+    window_state::<AppAudioHandle>(cx)?
         .shared
         .audio
         .lock()
@@ -330,10 +339,9 @@ fn save_keyframes_command(cx: &mut App) -> Result<Value, CommandError> {
         start,
         cx,
         |path, cx| {
-            let frames: Vec<i64> = cx
-                .try_global::<MediaSessionHandle>()
+            let frames: Vec<i64> = window_session(cx)
                 .map(|media| {
-                    let keyframes = media.0.read(cx).timeline().keyframes();
+                    let keyframes = media.read(cx).timeline().keyframes();
                     keyframes.iter().copied().map(i64::from).collect()
                 })
                 .unwrap_or_default();
@@ -375,6 +383,7 @@ pub(super) fn pick_save_file(
         .ok_or_else(|| CommandError::Execution("FileDialogService is not installed".into()))?;
     let kind = request.role.key();
     let prompt = translate(&request.prompt_ftl, cx);
+    let window = media_window(cx);
     backend.save_file(
         request,
         start.unwrap_or_default(),
@@ -385,7 +394,7 @@ pub(super) fn pick_save_file(
                 && let Some(path) = paths.into_iter().next()
             {
                 remember_picker_folder(kind, &path, cx);
-                on_pick(path, cx);
+                for_window(window, cx, |cx| on_pick(path, cx));
             }
         }),
     );
@@ -483,7 +492,7 @@ fn active_line_ms(cx: &App) -> Option<(i64, i64)> {
 fn step_subtitle_boundary(forward: bool, cx: &mut App) -> Result<Value, CommandError> {
     let live = live_video(cx).ok_or_else(|| CommandError::Execution("no video is open".into()))?;
     let view =
-        active_video_panel(cx).ok_or_else(|| CommandError::Execution("no video panel".into()))?;
+        window_video_panel(cx).ok_or_else(|| CommandError::Execution("no video panel".into()))?;
     let (_, _, shown) = timing_snapshot(cx)?;
     let in_line = active_line_ms(cx)
         .and_then(|(start, end)| live.line_frames(start, end))
@@ -537,10 +546,6 @@ fn shown_line_beside_active(session: &DocumentSession, forward: bool) -> Option<
     }
 }
 
-pub(super) fn live_video(cx: &App) -> Option<Arc<crate::video_source::LiveVideoFrameSource>> {
-    cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0))
-}
-
 pub(super) fn current_video_path(cx: &App) -> Option<PathBuf> {
     live_video(cx)?.path()
 }
@@ -576,6 +581,7 @@ pub(super) fn pick_file_from(
         .unwrap_or_default();
     let kind = role.key();
     let prompt = translate(prompt_ftl, cx);
+    let window = media_window(cx);
     let request = OpenFileRequest {
         role,
         prompt_ftl: Cow::Borrowed(prompt_ftl),
@@ -599,7 +605,7 @@ pub(super) fn pick_file_from(
                     });
                 }
                 remember_picker_folder(kind, &path, cx);
-                on_pick(path, cx);
+                for_window(window, cx, |cx| on_pick(path, cx));
             }
         }),
     );
@@ -635,7 +641,7 @@ fn reload_video_command(
 ) -> Result<Value, CommandError> {
     let path =
         current_video_path(cx).ok_or_else(|| CommandError::Execution("no video is open".into()))?;
-    let frame = active_video_panel(cx).map(|panel| panel.read(cx).current_frame());
+    let frame = window_video_panel(cx).map(|panel| panel.read(cx).current_frame());
     let back_to_frame = move |cx: &mut App| {
         if let Some(frame) = frame {
             seek_shown_video(frame, cx);
@@ -662,38 +668,6 @@ fn unload_video_command(
     Ok(json!({ "unloaded": true }))
 }
 
-fn walk_video_files(next: bool, cx: &mut App) -> Result<Value, CommandError> {
-    let current =
-        current_video_path(cx).ok_or_else(|| CommandError::Execution("no video is open".into()))?;
-    let listing = current
-        .parent()
-        .and_then(|dir| std::fs::read_dir(dir).ok())
-        .map(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-                .map(|e| e.path().to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-        });
-    let step = {
-        let walker = &cx.global::<NextVideoFile>().0;
-        let mut walker = walker.lock().unwrap_or_else(|e| e.into_inner());
-        walker.step(listing, &current.to_string_lossy(), next)
-    };
-    match step {
-        NextFileStep::Open(path) => {
-            open_video(PathBuf::from(&path), cx);
-            Ok(json!({ "opening": path }))
-        }
-        NextFileStep::Restart => {
-            if let Some(view) = active_video_panel(cx) {
-                view.update(cx, |view, cx| view.seek_to_frame(0, cx));
-            }
-            Ok(json!({ "restarted": true }))
-        }
-    }
-}
-
 fn open_audio_command(
     args: &Value,
     _: Option<&mut Window>,
@@ -709,7 +683,7 @@ fn open_audio_command(
     }
     pick_file(
         FileDialogRole::Audio,
-        "main-window-open-audio-3fbfe0dd",
+        "audio-choose-audio-file",
         audio_filters(),
         cx,
         open_audio,
@@ -734,15 +708,17 @@ fn audio_from_video_command(
     Ok(json!({ "opening": true }))
 }
 
+fn open_audio_path(cx: &App) -> Option<PathBuf> {
+    window_state::<AppAudioHandle>(cx)?.path.clone()
+}
+
 fn reload_audio_command(
     _: &Value,
     _: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    let path = cx
-        .try_global::<AppAudioHandle>()
-        .and_then(|h| h.path.clone())
-        .ok_or_else(|| CommandError::Execution("no audio is open".into()))?;
+    let path =
+        open_audio_path(cx).ok_or_else(|| CommandError::Execution("no audio is open".into()))?;
     open_audio_file_in_background(path, cx);
     Ok(json!({ "opening": true }))
 }
@@ -758,17 +734,17 @@ fn close_audio_command(
 }
 
 fn apply_keyframes(keyframes: Vec<i32>, cx: &mut App) {
-    if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+    if let Some(media) = window_session(cx) {
         let kfs = keyframes.clone();
         media.update(cx, |media, cx| {
             media.update_timeline(|timeline| timeline.set_keyframes(kfs), cx);
         });
     }
-    if let Some(view) = active_video_panel(cx) {
+    if let Some(view) = window_video_panel(cx) {
         let frames = keyframes.iter().map(|&k| i64::from(k)).collect();
         view.update(cx, |view, cx| view.set_keyframes(frames, cx));
     }
-    if let Some(panel) = active_audio_panel(cx) {
+    if let Some(panel) = window_audio_panel(cx) {
         panel.update(cx, |_, cx| cx.notify());
     }
 }
@@ -835,15 +811,13 @@ fn tell_invalid_keyframes(level: ToastLevel, cx: &mut App) {
 
 /// Why [`replace_keyframes`] kept the old keyframes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum ReplaceKeyframesError {
     NoVideo,
     NotWritten,
-    NotOpened(String),
+    NotOpened,
 }
 
 /// Replaces the open video's keyframes. With `file`, writes them there first and opens that file.
-#[allow(dead_code)]
 pub fn replace_keyframes(
     frames: &[i32],
     file: Option<&Path>,
@@ -863,7 +837,7 @@ pub fn replace_keyframes(
     let rows: Vec<i64> = frames.iter().copied().map(i64::from).collect();
     atomic_write(path, hikari_keyframes::format(&rows).as_bytes(), None)
         .map_err(|_| ReplaceKeyframesError::NotWritten)?;
-    load_keyframes_file(path, cx).map_err(ReplaceKeyframesError::NotOpened)
+    load_keyframes_file(path, cx).map_err(|_| ReplaceKeyframesError::NotOpened)
 }
 
 fn open_keyframes_command(
@@ -881,7 +855,7 @@ fn open_keyframes_command(
     }
     pick_file(
         FileDialogRole::Keyframes,
-        "main-window-open-keyframes-4d60f3c2",
+        "video-choose-keyframes-file",
         keyframes_filters(),
         cx,
         open_keyframes,
@@ -908,7 +882,7 @@ fn close_keyframes_command(
 
 fn step_keyframe(next: bool, cx: &mut App) -> Result<Value, CommandError> {
     let view =
-        active_video_panel(cx).ok_or_else(|| CommandError::Execution("no video panel".into()))?;
+        window_video_panel(cx).ok_or_else(|| CommandError::Execution("no video panel".into()))?;
     let frame = view.update(cx, |view, cx| {
         let target = view.adjacent_keyframe(next);
         if let Some(target) = target {
@@ -921,7 +895,7 @@ fn step_keyframe(next: bool, cx: &mut App) -> Result<Value, CommandError> {
 
 fn seek_to_line(start: bool, cx: &mut App) -> Result<Value, CommandError> {
     let view =
-        active_video_panel(cx).ok_or_else(|| CommandError::Execution("no video panel".into()))?;
+        window_video_panel(cx).ok_or_else(|| CommandError::Execution("no video panel".into()))?;
     let moved = view.update(cx, |view, cx| view.seek_to_active_line(start, cx));
     Ok(json!({ "moved": moved }))
 }

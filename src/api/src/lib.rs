@@ -63,6 +63,7 @@ pub use host::{
     VideoFrameRequest, WorkspaceDocument,
 };
 pub use marks::{MOST_MARKS_PER_DOCUMENT, RowMark, RowMarks, ShownMark};
+pub use media_ops::composite_overlay;
 pub use nodes::{NodeCatalogue, NodePort, NodeType, node_catalogue};
 pub use ordered_json::OrderedJson;
 pub use reference::{

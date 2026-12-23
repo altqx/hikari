@@ -2,7 +2,7 @@ use gpui::{
     AnyElement, App, Div, ElementId, FontWeight, Hsla, IntoElement, Keystroke, ParentElement as _,
     Pixels, Rgba, SharedString, Stateful, Styled as _, Window, div, prelude::*, px,
 };
-use hikari_shell::active_theme;
+use hikari_shell::{active_theme, program_direction};
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
 use hikari_theme::{Colour, IconBridge, PortKind, ResolvedTheme};
 
@@ -146,7 +146,7 @@ pub fn icon(
                 px(size),
                 pal.colour(colour),
                 pal.colour(accent),
-                false,
+                program_direction(cx).is_rtl(),
                 window,
             )
         })

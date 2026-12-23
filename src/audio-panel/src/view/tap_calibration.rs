@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
@@ -13,11 +12,11 @@ use hikari_audio_core::{
 use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, ids};
 use hikari_shell::controls::{Button, FooterRole, SpinBox, SpinBoxEvent, footer_order};
-use hikari_shell::{I18nEntity, LocaleChanged, SettingsHandle};
+use hikari_shell::{I18nEntity, LocaleChanged, SettingsHandle, take_playback};
 use hikari_theme::{TypeRole, UiFont, UiFontStyled};
 
+use super::AudioPanelView;
 use super::tap::{TapPalette, TapState, render_keycap};
-use super::{AudioPanelPlayer, AudioPanelView};
 
 const MIN_TAP_LATENCY_MS: i32 = -200;
 const MAX_TAP_LATENCY_MS: i32 = 500;
@@ -165,12 +164,12 @@ impl AudioPanelView {
         let Some(play) = self.tap.calibration_play else {
             return (0.0, false);
         };
-        let Some(player) = cx.try_global::<AudioPanelPlayer>() else {
+        let Some(player) = self.player(cx) else {
             return (0.0, false);
         };
-        let playing = player.0.current_play() == Some(play);
+        let playing = player.current_play() == Some(play);
         let pos = if playing {
-            player.0.position_ms().unwrap_or(0).max(0) as f64
+            player.position_ms().unwrap_or(0).max(0) as f64
         } else {
             0.0
         };
@@ -178,12 +177,10 @@ impl AudioPanelView {
     }
 
     pub fn start_calibration(&mut self, cx: &mut Context<Self>) {
-        let Some(player) = cx
-            .try_global::<AudioPanelPlayer>()
-            .map(|p| Arc::clone(&p.0))
-        else {
+        let Some(player) = self.player(cx) else {
             return;
         };
+        take_playback(self.shell, cx);
         if self.tap.state == TapState::Tapping {
             self.tap_stop(cx);
         }
@@ -243,10 +240,10 @@ impl AudioPanelView {
 
     pub fn stop_calibration(&mut self, cx: &mut Context<Self>) {
         if let Some(play) = self.tap.calibration_play.take()
-            && let Some(player) = cx.try_global::<AudioPanelPlayer>()
-            && player.0.current_play() == Some(play)
+            && let Some(player) = self.player(cx)
+            && player.current_play() == Some(play)
         {
-            player.0.stop();
+            player.stop();
         }
         self.tap.calibration_tick = None;
         self.tap.calibration.stop();

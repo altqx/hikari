@@ -92,6 +92,8 @@ fn a_continued_line_follows_the_filter() {
 #[test]
 fn save_writes_the_lines_shown_headed_by_the_run() {
     let mut runs = AutomationRuns::new();
+    let now = runs.begin("now", "timing.lua", "");
+    assert!(runs.run(now).unwrap().started.year >= 2026);
     runs.set_wall_clock(|| RunTimestamp::new(2026, 10, 22, 16, 42, 5));
     let id = runs.begin("Fix: overlaps?", "timing.lua", "e.ass");
     runs.append(id, "kept\n", RunLineLevel::Debug(1));

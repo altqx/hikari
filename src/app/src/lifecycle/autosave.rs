@@ -15,7 +15,6 @@ use gpui::{
     SharedString, Styled, Subscription, Window, canvas, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use hikari_ass::load_subtitle;
 use hikari_document::document_files::select_saved_active_line;
 use hikari_document::{
     AutosaveRequest, AutosaveResult, DocumentId, RecoveryContent, RecoveryEntry, RecoveryStore,
@@ -25,12 +24,12 @@ use hikari_settings::{MemoryStorage, Settings, WindowId, ids};
 use hikari_settings_import::SettingsImportStore;
 use hikari_shell::controls::{
     Button, ButtonKind, ComboBox, DatePicker, DatePickerEvent, DateShortcut, FooterRole, Popover,
-    TextField, ToolButton, local_today,
+    ScrollBar, TextField, ToolButton, local_today,
 };
 use hikari_shell::{
     CalendarDate, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
-    SettingsHandle, TaskPoolGlobal, ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle,
-    show_status_message,
+    LocaleChanged, LogNoticeRequest, LogSeverity, SettingsChanged, SettingsHandle, TaskPoolGlobal,
+    ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle, post_notice, show_status_message,
 };
 use hikari_subtitle::{FrameRate, LineFields as _, Provenance};
 use hikari_task_pool::TaskPool;
@@ -127,6 +126,32 @@ fn session_ended(dir: &Path, session: &str) -> bool {
     }
 }
 
+fn stores(dir: &Path, session: &str, cx: &App) -> (Arc<RecoveryStore>, Arc<RecoveryStore>) {
+    let max_files = setting(ids::AUTOSAVE_MAX_FILES, cx).clamp(2, 1_000_000) as usize;
+    let copies = setting(ids::AUTOSAVE_SAVED_COPIES, cx).clamp(0, 100) as usize;
+    let store = RecoveryStore::new(dir.to_path_buf(), session.to_owned(), max_files);
+    let saves = RecoveryStore::new(dir.join("saves"), "saves".into(), copies);
+    (Arc::new(store), Arc::new(saves))
+}
+
+fn follow_limits(cx: &mut App) {
+    let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) else {
+        return;
+    };
+    cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
+        let limits = [ids::AUTOSAVE_MAX_FILES, ids::AUTOSAVE_SAVED_COPIES];
+        if !event.full_reload && !limits.iter().any(|id| event.changed_ids.contains(id)) {
+            return;
+        }
+        let state = cx.global::<Autosave>();
+        let (store, saves) = stores(&state.dir, &state.session, cx);
+        let state = cx.global_mut::<Autosave>();
+        state.store = store;
+        state.saves = saves;
+    })
+    .detach();
+}
+
 pub(crate) fn install(user_folder: Option<&Path>, cx: &mut App) {
     let Some(root) = user_folder else {
         return;
@@ -134,15 +159,8 @@ pub(crate) fn install(user_folder: Option<&Path>, cx: &mut App) {
     let dir = root.join("recovery");
     let session = new_session_id();
     let lock = lock_session(&dir, &session);
-    let max_files = setting(ids::AUTOSAVE_MAX_FILES, cx).clamp(2, 1_000_000) as usize;
-    let copies = setting(ids::AUTOSAVE_SAVED_COPIES, cx).clamp(0, 100) as usize;
-    let store = Arc::new(RecoveryStore::new(dir.clone(), session.clone(), max_files));
+    let (store, saves) = stores(&dir, &session, cx);
     store.prune(SystemTime::now(), PRUNE_AGE);
-    let saves = Arc::new(RecoveryStore::new(
-        dir.join("saves"),
-        "saves".into(),
-        copies,
-    ));
     let pool = cx
         .try_global::<TaskPoolGlobal>()
         .map_or_else(|| Arc::new(TaskPool::new(1)), |p| Arc::clone(&p.0));
@@ -159,6 +177,7 @@ pub(crate) fn install(user_folder: Option<&Path>, cx: &mut App) {
         pool,
     });
     register(cx);
+    follow_limits(cx);
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         cx.subscribe(&workspace, |_, event: &WorkspaceChanged, cx| {
             if let WorkspaceChanged::Closed(document) = event {
@@ -309,6 +328,7 @@ pub(crate) fn document_saved(
             draft_row: None,
             draft: None,
             frame_rate: None,
+            files: Vec::new(),
         };
         let saves = Arc::clone(&state.saves);
         let key = earlier_save_key(&original);
@@ -368,8 +388,8 @@ fn now_ms() -> i64 {
 
 /// Qt's `openRecovered`: the copy opens as a new unsaved tab named `title`, its uncommitted
 /// edit restored.
-fn open_recovered(content: &RecoveryContent, title: String, cx: &mut App) -> bool {
-    let Some(loaded) = load_subtitle(&content.bytes, &content.extension) else {
+fn open_recovered(kind: Kind, content: &RecoveryContent, title: String, cx: &mut App) -> bool {
+    let Some(loaded) = super::hss::load_recovered(content) else {
         return false;
     };
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
@@ -388,6 +408,9 @@ fn open_recovered(content: &RecoveryContent, title: String, cx: &mut App) -> boo
     let id = ws.update(cx, |ws, cx| {
         let id = ws.create_unsaved(document, cx);
         ws.set_title(id, title, cx);
+        if kind == Kind::Save {
+            ws.set_known_bytes(id, content.bytes.clone());
+        }
         id
     });
     if let Some(entity) = ws.read(cx).session_entity(id) {
@@ -544,9 +567,16 @@ fn notify_open_autosave(notice: Option<SharedString>, cx: &mut App) {
 
 /// Qt's `openLegacyAutosave`: the file opens as a new unsaved "name (recovered)" tab.
 fn open_legacy(file: &Path, cx: &mut App) -> bool {
-    let Ok(bytes) = std::fs::read(file) else {
-        return false;
-    };
+    let opened = std::fs::read(file).is_ok_and(|bytes| open_legacy_bytes(file, bytes, cx));
+    if !opened {
+        let title = tr(cx, "session-open-autosave");
+        let text = tr(cx, "session-failed-to-load-autosave");
+        post_notice(cx, LogNoticeRequest::new(LogSeverity::Error, title, text));
+    }
+    opened
+}
+
+fn open_legacy_bytes(file: &Path, bytes: Vec<u8>, cx: &mut App) -> bool {
     let name = file
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -563,9 +593,10 @@ fn open_legacy(file: &Path, cx: &mut App) -> bool {
         draft_row: None,
         draft: None,
         frame_rate: None,
+        files: Vec::new(),
     };
     let title = tr_args(cx, "session-recovered", &[("arg1", name)]).to_string();
-    open_recovered(&content, title, cx)
+    open_recovered(Kind::Legacy, &content, title, cx)
 }
 
 fn days_from_civil(y: i32, m: u8, d: u8) -> i64 {
@@ -655,13 +686,9 @@ fn date_start_ms(date: CalendarDate, now: i64) -> i64 {
     )
 }
 
-fn date_picker(name: SharedString, window: &mut Window, cx: &mut App) -> Entity<DatePicker> {
+fn date_picker(window: &mut Window, cx: &mut App) -> Entity<DatePicker> {
     let i18n = cx.global::<I18nHandle>().0.clone();
-    cx.new(|cx| {
-        let mut picker = DatePicker::new(i18n, month_ago(), window, cx);
-        picker.set_accessible_name(name);
-        picker
-    })
+    cx.new(|cx| DatePicker::new(i18n, month_ago(), window, cx))
 }
 
 impl AutosavesWindow {
@@ -699,20 +726,13 @@ impl AutosavesWindow {
         let smallest_width = help_width(cx);
         let shrink = if entries.is_empty() { 0.0 } else { 108.0 };
         open_hosted(DIALOG, cx, move |window, cx| {
-            let placeholder = tr(cx, "session-search-autosaves");
-            let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-            let before = date_picker(tr(cx, "session-saved-before"), window, cx);
-            let older = date_picker(tr(cx, "session-delete-autosaves-saved-before"), window, cx);
-            let shortcuts = vec![
-                DateShortcut::days(tr(cx, "session-a-week-ago"), 7),
-                DateShortcut::months(tr(cx, "session-a-month-ago"), 1),
-                // MUST KILL: days: -1 (tomorrow) is the "Everything" shortcut, as in qt-final.
-                DateShortcut::days(tr(cx, "session-everything"), -1),
-            ];
-            older.update(cx, |picker, _| picker.set_shortcuts(shortcuts));
+            let search = cx.new(|cx| InputState::new(window, cx));
+            let before = date_picker(window, cx);
+            let older = date_picker(window, cx);
             let initial = search.read(cx).focus_handle(cx);
+            let i18n = cx.global::<I18nHandle>().0.clone();
             notify_open_autosave(notice, cx);
-            let view = cx.new(|cx| {
+            let view = cx.new(|cx: &mut Context<Self>| {
                 let subscriptions = vec![
                     cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
                         if matches!(event, InputEvent::Change) {
@@ -721,6 +741,11 @@ impl AutosavesWindow {
                     }),
                     cx.subscribe(&before, |_, _, _: &DatePickerEvent, cx| cx.notify()),
                     cx.subscribe(&older, |_, _, _: &DatePickerEvent, cx| cx.notify()),
+                    cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, window, cx| {
+                        this.translate_fields(window, cx);
+                        window.set_window_title(&this.title(cx));
+                        cx.notify();
+                    }),
                 ];
                 let mut this = Self {
                     default: cx.focus_handle().tab_stop(true),
@@ -737,6 +762,7 @@ impl AutosavesWindow {
                     now: now_ms(),
                     _subscriptions: subscriptions,
                 };
+                this.translate_fields(window, cx);
                 if deleting {
                     this.open_delete_older(window, cx);
                 }
@@ -751,6 +777,26 @@ impl AutosavesWindow {
             spec.default_button = Some(default);
             spec.on_enter = Some(Rc::new(|_, cx| close(DIALOG, cx)));
             (view, spec)
+        });
+    }
+
+    fn translate_fields(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let search = tr(cx, "session-search-autosaves");
+        let before = tr(cx, "session-saved-before");
+        let older = tr(cx, "session-delete-autosaves-saved-before");
+        let shortcuts = vec![
+            DateShortcut::days(tr(cx, "session-a-week-ago"), 7),
+            DateShortcut::months(tr(cx, "session-a-month-ago"), 1),
+            // MUST KILL: days: -1 (tomorrow) is the "Everything" shortcut, as in qt-final.
+            DateShortcut::days(tr(cx, "session-everything"), -1),
+        ];
+        self.search
+            .update(cx, |field, cx| field.set_placeholder(search, window, cx));
+        self.before
+            .update(cx, |picker, _| picker.set_accessible_name(before));
+        self.older.update(cx, |picker, _| {
+            picker.set_accessible_name(older);
+            picker.set_shortcuts(shortcuts);
         });
     }
 
@@ -835,6 +881,7 @@ impl AutosavesWindow {
         self.deleting = false;
         self.older_open = false;
         self.reload(cx);
+        crate::banners::changed(cx);
     }
 
     fn remove(&mut self, row: &Row, cx: &mut Context<Self>) {
@@ -846,6 +893,7 @@ impl AutosavesWindow {
             }
         }
         self.reload(cx);
+        crate::banners::changed(cx);
     }
 
     fn open_copy(&mut self, row: &Row, cx: &mut Context<Self>) {
@@ -870,7 +918,7 @@ impl AutosavesWindow {
                 return;
             };
             let title = tr_args(cx, format, &[("arg1", content.title.clone())]).to_string();
-            open_recovered(&content, title, cx)
+            open_recovered(row.kind, &content, title, cx)
         };
         if opened {
             accept(DIALOG, cx);
@@ -937,6 +985,7 @@ impl AutosavesWindow {
         );
         let w = weak.clone();
         let open_button = Button::new(("autosave-open", index), tr(cx, "session-open-copy"))
+            .aria_description(tr(cx, "session-opens-it-as-a-new"))
             .on_click(move |_, _, cx| {
                 let _ = w.update(cx, |this, cx| this.open_copy(&open, cx));
             });
@@ -1031,6 +1080,7 @@ impl AutosavesWindow {
             div().flex_1().min_h_0(),
             "autosaves-list",
             &self.scroll,
+            ScrollBar::vertical("autosaves-list-scroll-bar", &self.scroll),
             0.0,
             rows,
         );
@@ -1248,7 +1298,8 @@ fn register(cx: &mut App) {
 mod tests {
     use super::*;
     use gpui::TestAppContext;
-    use hikari_shell::WorkspaceEntity;
+    use hikari_settings::Defaults;
+    use hikari_shell::{SettingsEntity, WorkspaceEntity};
 
     #[gpui::test]
     fn closing_a_tab_drops_its_autosave_and_keeps_the_others(cx: &mut TestAppContext) {
@@ -1278,6 +1329,52 @@ mod tests {
             let left: Vec<_> = state.store.list().into_iter().map(|b| b.key).collect();
             assert_eq!(left, [key(&state.session, kept)]);
         });
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
+    fn new_limits_count_from_the_next_autosave(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hk-autosave-max-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        cx.update(|cx| {
+            cx.set_global(SettingsHandle(settings.clone()));
+            cx.set_global(CommandRegistry::with_builtin_actions());
+            install(Some(&folder), cx);
+        });
+        let kept_after_five_writes = |cx: &mut TestAppContext| {
+            cx.read(|cx| {
+                let store = &cx.global::<Autosave>().store;
+                for text in ["1", "2", "3", "4", "5"] {
+                    let content = RecoveryContent {
+                        extension: "ass".into(),
+                        title: "episode".into(),
+                        original_path: String::new(),
+                        written_ms: 1,
+                        bytes: text.into(),
+                        draft_row: None,
+                        draft: None,
+                        frame_rate: None,
+                        files: Vec::new(),
+                    };
+                    store.write("episode", &content).expect("written");
+                }
+                store.bundles()[0].generations.len()
+            })
+        };
+        assert_eq!(kept_after_five_writes(cx), 3);
+        assert!(cx.read(|cx| cx.global::<Autosave>().saves.enabled()));
+
+        settings.update(cx, |settings, cx| {
+            settings
+                .set(ids::AUTOSAVE_MAX_FILES, 2_i64, cx)
+                .expect("set");
+            settings
+                .set(ids::AUTOSAVE_SAVED_COPIES, 0_i64, cx)
+                .expect("set");
+        });
+        assert_eq!(kept_after_five_writes(cx), 2);
+        assert!(!cx.read(|cx| cx.global::<Autosave>().saves.enabled()));
         let _ = std::fs::remove_dir_all(&folder);
     }
 

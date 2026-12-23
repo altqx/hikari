@@ -5,9 +5,10 @@ use gpui::{App, BorrowAppContext as _, Entity, Global, WeakEntity, Window};
 use hikari_editor_core::SplitTimeMode;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, EditboxSelection, EditboxSelectionSource,
-    EditedCaretSource, I18nHandle, LineSelectionPort, MediaSessionHandle, MenuItem, SettingsHandle,
-    WorkspaceHandle, command_window, register_panel_menu, shell_window_of,
+    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, EDITOR_AI_MENU,
+    EditboxSelection, EditboxSelectionSource, EditedCaretSource, HotkeyWindow, I18nHandle,
+    LineSelectionPort, MediaSessionHandle, MenuItem, SettingsHandle, WorkspaceHandle,
+    command_window, register_panel_menu, shell_window_of,
 };
 use serde_json::{Value, json};
 
@@ -197,13 +198,9 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
         register_panel_action(reg, "EDITBOX_PASTE_ALL_TO_TRANSLATION", |p, _, cx| {
             json!(p.paste_all_to_translation(cx))
         });
-        register_panel_action(reg, "EDITBOX_TRIGGER_COMPLETION", |p, w, cx| {
-            if let Some(window) = w {
-                p.trigger_completion(window, cx);
-                json!(true)
-            } else {
-                json!(false)
-            }
+        register_panel_action(reg, "EDITBOX_TRIGGER_COMPLETION", |p, _, cx| {
+            p.trigger_completion(cx);
+            json!(true)
         });
 
         let tag_button_ids: [&'static str; 20] = [
@@ -234,6 +231,9 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
             });
         }
 
+        register_panel_action(reg, "EDITBOX_PLACE_NEXT_RUN", |p, w, cx| {
+            json!(p.place_run_in_translation(0, w.as_deref(), cx))
+        });
         let place_run_ids: [&'static str; 9] = [
             "EDITBOX_PLACE_RUN_1",
             "EDITBOX_PLACE_RUN_2",
@@ -247,7 +247,7 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
         ];
         for (idx, cmd_id) in place_run_ids.into_iter().enumerate() {
             register_panel_action(reg, cmd_id, move |p, w, cx| {
-                json!(p.place_run_in_translation(idx, w.as_deref(), cx))
+                json!(p.place_run_in_translation(idx + 1, w.as_deref(), cx))
             });
         }
 
@@ -292,6 +292,24 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
             json!(p.split_line_here(role, SplitTimeMode::AtVideoMs(ms), cx))
         });
 
+        reg.register(CommandDescriptor::custom(
+            EDITOR_AI_MENU,
+            HotkeyWindow::Editor,
+        ));
+        reg.register_handler(EDITOR_AI_MENU, |_args, window, cx| {
+            let panel = command_panel(window.as_deref(), cx)?;
+            let opened = window.is_some_and(|window| {
+                panel.update(cx, |panel, cx| {
+                    let opens =
+                        panel.has_ai_actions(cx) && panel.line_text_has_keyboard(window, cx);
+                    if opens {
+                        panel.open_ai_menu(window, cx);
+                    }
+                    opens
+                })
+            });
+            Ok(json!(opened))
+        });
         reg.register_handler("EDITBOX_EDIT_STYLE", |_args, window, cx| {
             let style = {
                 let panel = command_panel(window.as_deref(), cx)?;

@@ -174,6 +174,7 @@ pub const UPDATER_CHECK_FOR_STABLE: &str = "updater.checkForStable";
 pub const UPDATER_NEXT_CHECK: &str = "updater.nextCheck";
 pub const VIDEO_FULL_SCREEN_ON_START: &str = "video.fullScreenOnStart";
 pub const VIDEO_GPU_CONVERSION: &str = "video.gpuConversion";
+pub const VIDEO_HARDWARE_DECODING: &str = "video.hardwareDecoding";
 pub const VIDEO_INDEX: &str = "video.index";
 pub const VIDEO_PAUSE_ON_CLICK: &str = "video.pauseOnClick";
 pub const VIDEO_PROGRESS_BAR: &str = "video.progressBar";
@@ -337,6 +338,8 @@ pub const GRID_AUTO_HIDE_COLUMNS: &str = "grid.autoHideColumns";
 pub const GRID_COLUMN_WIDTHS: &str = "grid.columnWidths";
 pub const GRID_FOLD_GENERATED: &str = "grid.foldGenerated";
 pub const GRID_MARK_CURRENT_FRAME: &str = "grid.markCurrentFrame";
+/// 0 shows the minimap, 1 the plain scroll bar.
+pub const GRID_SCROLL_BAR: &str = "grid.scrollBar";
 pub const GRID_CPS_WARNING: &str = "grid.cpsWarning";
 pub const GRID_CPS_ERROR: &str = "grid.cpsError";
 pub const GRID_LINE_LENGTH: &str = "grid.lineLength";
@@ -363,6 +366,7 @@ pub const AUTOMATION_DIALOG_PRESETS: &str = "automation.dialogPresets";
 pub const NODE_EFFECTS_EXPORT_FORMAT: &str = "nodeEffects.exportFormat";
 pub const GRAMMAR_LANGUAGE: &str = "grammar.language";
 pub const TRUST_FOLDERS: &str = "trust.folders";
+pub const TRUST_SCRIPTS: &str = "trust.scripts";
 pub const AI_MCP_SERVER: &str = "ai.mcp.server";
 pub const AI_MCP_HTTP: &str = "ai.mcp.http";
 pub const AI_MCP_SKILLS: &str = "ai.mcp.skills";
@@ -422,6 +426,7 @@ pub const VIDEO_HDR_WARNING: &str = "video.hdrWarning";
 pub const AUTOSAVE_INTERVAL_SECONDS: &str = "autosave.intervalSeconds";
 pub const AUTOSAVE_SAVED_COPIES: &str = "autosave.savedCopies";
 pub const SCM_GIT_PATH: &str = "scm.gitPath";
+pub const MUX_MKVTOOLNIX_FOLDER: &str = "mux.mkvToolNixFolder";
 
 pub const ALL_IDS: &[&str] = &[
     AUDIO_AUTO_COMMIT,
@@ -596,6 +601,7 @@ pub const ALL_IDS: &[&str] = &[
     UPDATER_NEXT_CHECK,
     VIDEO_FULL_SCREEN_ON_START,
     VIDEO_GPU_CONVERSION,
+    VIDEO_HARDWARE_DECODING,
     VIDEO_INDEX,
     VIDEO_PAUSE_ON_CLICK,
     VIDEO_PROGRESS_BAR,
@@ -759,6 +765,7 @@ pub const ALL_IDS: &[&str] = &[
     GRID_COLUMN_WIDTHS,
     GRID_FOLD_GENERATED,
     GRID_MARK_CURRENT_FRAME,
+    GRID_SCROLL_BAR,
     GRID_CPS_WARNING,
     GRID_CPS_ERROR,
     GRID_LINE_LENGTH,
@@ -785,6 +792,7 @@ pub const ALL_IDS: &[&str] = &[
     NODE_EFFECTS_EXPORT_FORMAT,
     GRAMMAR_LANGUAGE,
     TRUST_FOLDERS,
+    TRUST_SCRIPTS,
     AI_MCP_SERVER,
     AI_MCP_HTTP,
     AI_MCP_SKILLS,
@@ -844,4 +852,5 @@ pub const ALL_IDS: &[&str] = &[
     AUTOSAVE_INTERVAL_SECONDS,
     AUTOSAVE_SAVED_COPIES,
     SCM_GIT_PATH,
+    MUX_MKVTOOLNIX_FOLDER,
 ];

@@ -121,7 +121,7 @@ class WindowsPackagingTests(unittest.TestCase):
                 (crt_dir / dll).write_bytes(b"MZ")
 
             vcpkg = root / "vcpkg"
-            for pkg in ("hikari-ffms2", "ffmpeg", "zlib", "luajit", "pcre2", "clipper2", "curl", "libass"):
+            for pkg in STAGE_WIN.REQUIRED_VCPKG_LICENSES:
                 c = vcpkg / "share" / pkg / "copyright"
                 c.parent.mkdir(parents=True)
                 c.write_text(f"{pkg} license\n", encoding="utf-8")
@@ -197,6 +197,8 @@ class WindowsPackagingTests(unittest.TestCase):
                     "qt",
                     "--icon",
                     str(TREE / "assets/windows/HikariLargeIcon.ico"),
+                    "--icon-header",
+                    str(TREE / "assets/windows/FileTypeIcons.h"),
                     "--out",
                     str(nsis_out),
                 ],
@@ -206,6 +208,7 @@ class WindowsPackagingTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             nsh = (nsis_out / "payload.nsh").read_text(encoding="utf-8")
             self.assertIn('!define HS_VERSION "0.1.0-beta.7"', nsh)
+            self.assertIn('!define HS_ICON_IDS ".ass=109,.ssa=110,.srt=111,.sub=112,.hss=127"', nsh)
             self.assertIn("HikariSub.exe", nsh)
             self.assertIn("hikari-media-helper.exe", nsh)
             self.assertIn("hikari-plugin-host.exe", nsh)

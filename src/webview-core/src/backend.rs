@@ -1,5 +1,6 @@
 use hikari_plugin_protocol::WebViewPanelSpec;
 use raw_window_handle::RawWindowHandle;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::limits::{LimitsProof, LimitsToken};
@@ -70,6 +71,8 @@ pub struct WebViewCreateConfig {
     pub initial_url: String,
     pub initial_bounds: LogicalRect,
     pub https_scheme: bool,
+    /// Where the engine keeps what it stores for the pages.
+    pub data_folder: PathBuf,
 }
 
 pub type IpcCallback = Arc<dyn Fn(String) + Send + Sync>;
@@ -120,7 +123,7 @@ pub trait WebViewBackend: Send + Sync {
     fn name(&self) -> &'static str;
     fn uses_https_scheme(&self) -> bool;
     /// Starts the engine in the background, if it is slow to start.
-    fn begin_start(&self) -> Option<Box<dyn WebViewStart>> {
+    fn begin_start(&self, _data_folder: &Path) -> Option<Box<dyn WebViewStart>> {
         None
     }
     fn create_child(

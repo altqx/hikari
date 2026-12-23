@@ -83,7 +83,7 @@ pub fn retime(
         unchanged = !changed;
         changed
     });
-    let ran = session.run(command);
+    let ran = session.run_on_unlocked(command);
     if unchanged {
         return Ok(false);
     }

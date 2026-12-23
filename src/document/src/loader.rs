@@ -5,6 +5,7 @@ use hikari_ass::lyrics_import::{
     read_lyrics,
 };
 use hikari_ass::{Loaded, load_ass, load_ass_cancellable, load_subtitle};
+use hikari_subtitle::{DiagnosticKind, Record, SectionKind, SubtitleFormat};
 use hikari_task_pool::TaskPool;
 use std::fmt;
 use std::fs;
@@ -20,8 +21,9 @@ pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
 /// Optional decoder that turns raw non-UTF-8 lyrics bytes into UTF-8 before parsing.
 pub type LyricsDecodeFn = Arc<dyn Fn(&[u8]) -> Option<Vec<u8>> + Send + Sync>;
 
-/// Optional format importer invoked on the worker thread for formats handled outside `hikari-ass` (for example SRV3/YTT or `.hss`).
-pub type ImportHookFn = Arc<dyn Fn(&[u8], &str) -> Option<Result<Loaded, LoadError>> + Send + Sync>;
+/// Optional format importer invoked on the worker thread with the bytes, the lowercase extension and the path, for formats handled outside `hikari-ass` (for example SRV3/YTT or `.hss`).
+pub type ImportHookFn =
+    Arc<dyn Fn(&[u8], &str, &Path) -> Option<Result<Loaded, LoadError>> + Send + Sync>;
 
 const WAKE_INTERVAL: Duration = Duration::from_millis(16);
 const WAKE_STRIDE_BYTES: u64 = 256 * 1024;
@@ -189,6 +191,7 @@ pub fn parse_subtitle_file(
     parse_loaded_bytes(
         bytes,
         &lowercase_extension(path),
+        path,
         options,
         &LoadShared::default(),
     )
@@ -201,9 +204,41 @@ fn lowercase_extension(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+fn is_blank(bytes: &[u8]) -> bool {
+    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    text.trim_ascii().is_empty()
+}
+
+fn has_ass_section(loaded: &Loaded) -> bool {
+    loaded
+        .document
+        .sections
+        .iter()
+        .any(|section| !matches!(section.kind, SectionKind::Preamble | SectionKind::Unknown))
+}
+
+fn has_line(loaded: &Loaded) -> bool {
+    loaded
+        .document
+        .sections
+        .iter()
+        .flat_map(|section| section.records.iter())
+        .any(|record| matches!(record, Record::Line(_)))
+}
+
+fn has_unreadable_bytes(loaded: &Loaded) -> bool {
+    loaded.diagnostics.iter().any(|diagnostic| {
+        matches!(
+            diagnostic.kind,
+            DiagnosticKind::InvalidUtf8 | DiagnosticKind::UnsupportedEncoding
+        )
+    })
+}
+
 fn parse_loaded_bytes(
     bytes: &[u8],
     ext: &str,
+    path: &Path,
     options: &BackgroundLoadOptions,
     shared: &LoadShared,
 ) -> Result<Loaded, LoadError> {
@@ -234,13 +269,25 @@ fn parse_loaded_bytes(
             .map_err(|problem| LoadError::MalformedLyrics(Box::new(problem)));
     }
     if let Some(hook) = &options.import_hook
-        && let Some(result) = hook(bytes, ext)
+        && let Some(result) = hook(bytes, ext, path)
     {
         return result;
     }
     if ext.is_empty() || ext == "ass" || ext == "ssa" {
-        return load_ass_cancellable(bytes, &shared.cancel, &shared.bytes_processed)
-            .ok_or(LoadError::Cancelled);
+        let loaded = load_ass_cancellable(bytes, &shared.cancel, &shared.bytes_processed)
+            .ok_or(LoadError::Cancelled)?;
+        if has_line(&loaded) {
+            return Ok(loaded);
+        }
+        let other = load_subtitle(bytes, "ass");
+        if has_unreadable_bytes(&loaded) {
+            return Ok(other.unwrap_or(loaded));
+        }
+        return match other {
+            Some(other) if other.document.format != SubtitleFormat::PlainText => Ok(other),
+            _ if is_blank(bytes) || has_ass_section(&loaded) => Ok(loaded),
+            _ => Err(LoadError::InvalidFormat),
+        };
     }
     load_subtitle(bytes, ext).ok_or(LoadError::InvalidFormat)
 }
@@ -323,7 +370,7 @@ pub fn start_background_load_with_options(
         notify(&wake);
 
         let ext = lowercase_extension(&path);
-        let parsed = parse_loaded_bytes(&bytes, &ext, &options, &shared);
+        let parsed = parse_loaded_bytes(&bytes, &ext, &path, &options, &shared);
         if shared.cancel.load(Ordering::Relaxed) {
             shared
                 .phase

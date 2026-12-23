@@ -37,8 +37,7 @@ impl VideoPanelView {
         };
         let on_change = has_video.then(|| {
             Self::on_slider_value(cx, |this, steps, cx| {
-                this.set_volume_steps(steps as i32, cx);
-                cx.notify();
+                this.change_volume(Some(steps as i32), cx);
             })
         });
         accessible_slider(

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{self, UnboundedSender};
+use futures::channel::oneshot;
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, Global, SharedString, Task,
 };
@@ -24,16 +25,19 @@ use hikari_shell::{
 };
 use hikari_task_pool::TaskPool;
 use hikari_text_encoding::{detect_lyrics_encoding, lyrics_utf8};
+use hikari_tools_ui::{OpenFoundFile, OpenedFound};
 use hikari_workspace::{
     BackgroundOpenCoordinator, OpenEntryPoint, OpenJobId, PROGRESS_TOAST_DELAY, TabMediaPaths,
 };
 use serde_json::json;
 
+use crate::lifecycle::hss::{is_hss_extension, load_hss};
 use crate::lifecycle::{Wording, after_review, review_then};
 use crate::media_association::offer_associations;
 use crate::media_tabs::give_tab_video;
 use crate::tab_media::{carry_tab_media, tab_media, tab_media_paths};
-use crate::video_wiring::{LiveVideoHandle, shown_script};
+use crate::video_wiring::{live_video, shown_script};
+use crate::window_media::for_window;
 
 const ERROR_TOAST_TTL: Duration = Duration::from_secs(6);
 
@@ -86,10 +90,14 @@ enum LoadedFile {
     Cancelled,
 }
 
+/// Gets the last document that opened; dropped when nothing did.
+type OpenedSender = Option<oneshot::Sender<DocumentId>>;
+
 struct OpenRequest {
     jobs: Vec<OpenJobId>,
     done: HashMap<OpenJobId, LoadedFile>,
     target: OpenTarget,
+    opened: OpenedSender,
 }
 
 struct StagedFiles {
@@ -98,6 +106,7 @@ struct StagedFiles {
     replaces: Option<DocumentId>,
     video: Option<VideoToOpen>,
     tab_videos: Vec<PathBuf>,
+    opened: OpenedSender,
 }
 
 /// Global GPUI handle for the desktop app's background subtitle open coordinator (#1664).
@@ -245,6 +254,7 @@ impl BackgroundOpenService {
                 jobs: jobs.clone(),
                 done: HashMap::new(),
                 target,
+                opened: None,
             });
         }
         jobs
@@ -307,6 +317,7 @@ impl BackgroundOpenService {
                     jobs: vec![*job],
                     done: HashMap::from([(*job, file)]),
                     target: OpenTarget::default(),
+                    opened: None,
                 });
             }
         }
@@ -316,6 +327,7 @@ impl BackgroundOpenService {
             .collect::<Vec<_>>()
         {
             show_loaded(request, cx);
+            cx.defer(crate::launch_handover::kept_files_opened);
         }
 
         if self.coordinator.active_count() == 0 {
@@ -343,18 +355,28 @@ impl BackgroundOpenService {
     }
 }
 
+/// Whether subtitles that were asked for are still loading.
+pub(crate) fn is_loading(cx: &App) -> bool {
+    cx.try_global::<BackgroundOpenHandle>()
+        .is_some_and(|handle| !handle.0.read(cx).requests.is_empty())
+}
+
 fn task_pool(cx: &App) -> Arc<TaskPool> {
     cx.try_global::<TaskPoolGlobal>()
         .map(|g| Arc::clone(&g.0))
         .unwrap_or_else(|| Arc::new(TaskPool::new(2)))
 }
 
+/// How the app reads every file it opens as a subtitle document.
 pub(crate) fn load_options() -> BackgroundLoadOptions {
     BackgroundLoadOptions {
         lyrics_decoder: Some(Arc::new(|bytes| {
             lyrics_utf8(bytes, detect_lyrics_encoding(bytes))
         })),
-        import_hook: Some(Arc::new(|bytes, extension| {
+        import_hook: Some(Arc::new(|bytes, extension, path| {
+            if is_hss_extension(extension) {
+                return Some(Ok(load_hss(bytes, path)));
+            }
             is_srv3_extension(extension).then(|| {
                 ass_from_srv3(bytes)
                     .map(|ass| load_ass(&ass))
@@ -477,10 +499,11 @@ fn show_loaded(mut request: OpenRequest, cx: &mut App) {
     if files.is_empty() && target.tab_videos.is_empty() {
         return;
     }
-    after_review(move |cx| place_files(files, target, cx), cx);
+    let opened = request.opened;
+    after_review(move |cx| place_files(files, target, opened, cx), cx);
 }
 
-fn place_files(files: Vec<StagedOpen>, target: OpenTarget, cx: &mut App) {
+fn place_files(files: Vec<StagedOpen>, target: OpenTarget, opened: OpenedSender, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
@@ -501,6 +524,7 @@ fn place_files(files: Vec<StagedOpen>, target: OpenTarget, cx: &mut App) {
         replaces,
         video: target.video,
         tab_videos: target.tab_videos,
+        opened,
     };
     match unsaved {
         Some(document) => {
@@ -549,17 +573,47 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
     if let Some(id) = last {
         ws.update(cx, |w, cx| w.set_active(id, cx));
     }
-    let shown = last.filter(|&id| ws.read(cx).active_document() == Some(id));
-    if let (Some(live), Some(id)) = (
-        cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)),
-        shown,
-    ) && let Some(session) = ws.read(cx).session(id, cx)
+    let shown = last.filter(|&id| ws.read(cx).active_in(staged.window) == Some(id));
+    if let Some(live) = for_window(staged.window, cx, |cx| live_video(cx)).flatten()
+        && let Some(id) = shown
+        && let Some(session) = ws.read(cx).session(id, cx)
     {
         let _ = live.set_subtitles(shown_script(id, session, cx));
     }
     if let Some(video) = staged.video.filter(|_| last.is_some()) {
         crate::file_io::open_video(video.path, video.full_screen, staged.window, cx);
     }
+    if let (Some(opened), Some(id)) = (staged.opened, last) {
+        let _ = opened.send(id);
+    }
+}
+
+/// Opens a file Find found something in, as qt-final's `FindHost::openFile`: in the untitled tab
+/// `window` shows, or else in a new one.
+fn open_found_file(path: PathBuf, window: WindowId, then: OpenedFound, cx: &mut App) {
+    let Some(handle) = cx.try_global::<BackgroundOpenHandle>().map(|h| h.0.clone()) else {
+        then(None, cx);
+        return;
+    };
+    let (sender, opened) = oneshot::channel();
+    handle.update(cx, |service, cx| {
+        let target = OpenTarget {
+            window: Some(window),
+            place: OpenPlace::UntitledTab,
+            ..OpenTarget::default()
+        };
+        let jobs = service.open_files(vec![path], OpenEntryPoint::FileOpen, target, cx);
+        if !jobs.is_empty()
+            && let Some(request) = service.requests.last_mut()
+        {
+            request.opened = Some(sender);
+        }
+    });
+    cx.spawn(async move |cx| {
+        let document = opened.await.ok();
+        cx.update(|cx| then(document, cx));
+    })
+    .detach();
 }
 
 /// Installs [`BackgroundOpenHandle`], registers `GLOBAL_OPEN_SUBS`, and cancels in-flight opens on app quit.
@@ -568,6 +622,7 @@ pub fn install_background_open(cx: &mut App) {
         let entity = cx.new(BackgroundOpenService::new);
         cx.set_global(BackgroundOpenHandle(entity));
     }
+    cx.set_global(OpenFoundFile(open_found_file));
 
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|reg, _| {
@@ -673,7 +728,7 @@ pub fn open_subtitles(
         return;
     }
     if paths.is_empty() {
-        after_review(move |cx| place_files(Vec::new(), target, cx), cx);
+        after_review(move |cx| place_files(Vec::new(), target, None, cx), cx);
         return;
     }
     if entry_point != OpenEntryPoint::CommandLine
@@ -764,7 +819,7 @@ mod tests {
             let svc = cx.global::<BackgroundOpenHandle>().0.clone();
             svc.update(cx, |s, _| {
                 s.set_load_options(BackgroundLoadOptions {
-                    import_hook: Some(Arc::new(move |_, ext| {
+                    import_hook: Some(Arc::new(move |_, ext, _| {
                         if ext != "ytt" {
                             return None;
                         }

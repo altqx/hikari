@@ -1,15 +1,19 @@
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Stateful, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Stateful, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
-use hikari_grid_core::{jump_frame, parse_jump_target};
-use hikari_shell::{TEXT_INPUT_KEY_CONTEXT, active_theme, colour_to_rgba, with_text_menu};
+use hikari_grid_core::{JumpTarget, jump_frame, parse_jump_target};
+use hikari_shell::{
+    LocaleDirectionExt as _, TEXT_INPUT_KEY_CONTEXT, active_theme, colour_to_rgba,
+    program_direction, with_text_menu,
+};
 
 use super::{TimeFieldProps, VideoPanelView};
 use crate::transport::{TransportPalette, icon};
 
-const TIME_TEXT_SIZE: f32 = 20.0;
+pub(super) const TIME_TEXT_SIZE: f32 = 20.0;
+pub(super) const TIME_LINE_HEIGHT: f32 = 27.0;
 
 #[derive(Default)]
 pub(super) enum JumpToField {
@@ -126,23 +130,29 @@ impl VideoPanelView {
             self.set_jump_to_error(Some(message), cx);
             return;
         };
-        let frame_count = self.active_meta(cx).map_or(0, |meta| meta.frame_count);
-        let time_of = |frame| self.frame_pts_ms(frame, cx).unwrap_or(0);
-        let frame = jump_frame(
-            target,
-            frame_count,
-            self.shown_frame(cx).unwrap_or(0),
-            |ms| {
-                let after = self.first_frame_at_ms(ms, cx);
-                if after > 0 && time_of(after) > ms {
-                    after - 1
-                } else {
-                    after
-                }
-            },
-            time_of,
-        );
+        let frame = self.resolve_jump(target, cx).map_or(0, |(frame, _)| frame);
         self.leave_jump_to(window, cx);
+        self.stop_at_frame(frame, window, cx);
+    }
+
+    /// The frame `target` leads to and the time it starts at in ms; `None` without a video.
+    pub fn resolve_jump(&self, target: JumpTarget, cx: &App) -> Option<(i64, i64)> {
+        let frame_count = self.active_meta(cx)?.frame_count;
+        let time_of = |frame| self.frame_pts_ms(frame, cx).unwrap_or(0);
+        let frame_at = |ms| {
+            let after = self.first_frame_at_ms(ms, cx);
+            if after > 0 && time_of(after) > ms {
+                after - 1
+            } else {
+                after
+            }
+        };
+        let shown = self.shown_frame(cx).unwrap_or(0);
+        let frame = jump_frame(target, frame_count, shown, frame_at, time_of);
+        Some((frame, time_of(frame)))
+    }
+
+    pub fn stop_at_frame(&mut self, frame: i64, window: &mut Window, cx: &mut Context<Self>) {
         if self.playing {
             self.toggle_play_pause(window, cx);
         }
@@ -172,9 +182,11 @@ impl VideoPanelView {
             .appearance(false)
             .px(px(0.0))
             .py(px(0.0))
-            .h_full()
+            .size_full()
             .font_family("monospace")
             .text_size(px(TIME_TEXT_SIZE))
+            .h(px(TIME_LINE_HEIGHT))
+            .line_height(px(TIME_LINE_HEIGHT))
             .selection_colors(
                 colour_to_rgba(roles.accent()),
                 colour_to_rgba(roles.on_accent()),
@@ -194,8 +206,16 @@ impl VideoPanelView {
                 .bg(pal.field)
                 .font_family("monospace")
                 .text_size(px(TIME_TEXT_SIZE))
+                .line_height(px(TIME_LINE_HEIGHT))
                 .child(div().invisible().child(self.timecode_text()))
-                .child(div().absolute().inset_0().px(px(4.0)).child(field)),
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .px(px(4.0))
+                        .py(px(2.0))
+                        .child(field),
+                ),
         )
     }
 
@@ -210,7 +230,7 @@ impl VideoPanelView {
             div()
                 .id("video-jump-error")
                 .flex()
-                .flex_row()
+                .flex_row_for(program_direction(cx))
                 .items_center()
                 .gap(px(4.0))
                 .w_full()

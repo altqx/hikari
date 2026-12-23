@@ -27,6 +27,49 @@ fn respond(stdout: &mut io::BufWriter<io::StdoutLock<'_>>, id: &Value, result: V
     );
 }
 
+/// The sidecar's `checkedTranslate` (src/ai-sidecar/src/translate/run.ts).
+fn translate_params_fault(params: &Value) -> Option<&'static str> {
+    if !params.get("stream").is_some_and(Value::is_number) {
+        return Some("needs a stream");
+    }
+    if !params
+        .get("language")
+        .and_then(Value::as_str)
+        .is_some_and(|l| !l.trim().is_empty())
+    {
+        return Some("needs a language");
+    }
+    let is_model = |role: &str| {
+        params
+            .get("models")
+            .and_then(|m| m.get(role))
+            .is_some_and(|m| {
+                m.get("providerId").is_some_and(Value::is_string)
+                    && m.get("model").is_some_and(Value::is_string)
+            })
+    };
+    if !is_model("translator") || !is_model("reviewer") {
+        return Some("needs translator and reviewer models");
+    }
+    let lines_ok = params
+        .get("lines")
+        .and_then(Value::as_array)
+        .is_some_and(|lines| {
+            !lines.is_empty()
+                && lines.iter().all(|l| {
+                    l.get("key").is_some_and(Value::is_number)
+                        && l.get("text").is_some_and(Value::is_string)
+                        && l.get("start").is_some_and(Value::is_number)
+                        && l.get("end").is_some_and(Value::is_number)
+                        && l.get("speaker").is_none_or(Value::is_string)
+                })
+        });
+    if !lines_ok {
+        return Some("needs lines, each with a key, a text, a start and an end");
+    }
+    None
+}
+
 fn respond_error(
     stdout: &mut io::BufWriter<io::StdoutLock<'_>>,
     id: &Value,
@@ -251,6 +294,30 @@ fn scripted_reply(replies_path: &str, prompt: &str) -> Option<Value> {
     val.get(prompt).cloned()
 }
 
+/// Reports its arguments and three variables, then echoes each line; a message whose params hold
+/// `emit` prints that instead.
+fn run_as_agent(args: &[String]) {
+    let variable = |name: &str| env::var(name).unwrap_or_default();
+    let stdout = io::stdout();
+    let mut out = io::BufWriter::new(stdout.lock());
+    send(
+        &mut out,
+        &json!({ "started": {
+            "args": args,
+            "entry": variable("CLAUDE_CODE_ENTRYPOINT"),
+            "secret": variable("HIKARI_TEST_SECRET"),
+            "mcpToken": variable("HIKARI_MCP_TOKEN"),
+            "inherited": variable("CARGO_MANIFEST_DIR"),
+        } }),
+    );
+    for line in io::stdin().lines() {
+        let Ok(message) = line.and_then(|line| Ok(serde_json::from_str::<Value>(&line)?)) else {
+            break;
+        };
+        send(&mut out, message["params"].get("emit").unwrap_or(&message));
+    }
+}
+
 fn main() {
     let raw_args: Vec<String> = env::args().collect();
     let self_exe = raw_args.first().cloned().unwrap_or_default();
@@ -260,6 +327,13 @@ fn main() {
         && let Ok(contents) = fs::read_to_string(&args[0])
     {
         args = contents.split_whitespace().map(str::to_owned).collect();
+    }
+
+    if let Some(("agent", rest)) = args
+        .split_first()
+        .map(|(first, rest)| (first.as_str(), rest))
+    {
+        return run_as_agent(rest);
     }
 
     let mut mode = "ok".to_owned();
@@ -1070,11 +1144,21 @@ fn main() {
                 );
             }
             "_hikari/translate" => {
+                if let Some(why) = translate_params_fault(&params) {
+                    respond_error(
+                        &mut out,
+                        req_id,
+                        -32602,
+                        &format!("_hikari/translate {why}"),
+                        None,
+                    );
+                    continue;
+                }
                 let stream = params.get("stream").cloned().unwrap_or(json!(0));
                 let translator_model = params
                     .get("models")
                     .and_then(|m| m.get("translator"))
-                    .and_then(|t| t.get("modelId"))
+                    .and_then(|t| t.get("model"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
                 if translator_model == "hang" {

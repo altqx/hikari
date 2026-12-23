@@ -1,4 +1,4 @@
-use hikari_seams::{Timecodes, VideoMetadata};
+use hikari_seams::{MediaIndex, Timecodes, VideoMetadata};
 use std::any::Any;
 use std::collections::VecDeque;
 use std::fmt;
@@ -527,6 +527,8 @@ pub enum VideoOpenStage {
     NoVideoTrack,
     Source,
     Convert,
+    HelperMissing,
+    HelperEnded,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -562,11 +564,32 @@ pub trait VideoDecoder: Send {
 
     fn keyframes(&self) -> &[i64];
 
+    /// The index the video was opened with. A decoder that wraps another passes it on.
+    fn index(&self) -> Option<&MediaIndex> {
+        None
+    }
+
     fn decode_frame(
         &mut self,
         frame: i64,
         pool: &mut FramePool,
     ) -> Result<VideoFrame, VideoDecodeError>;
+
+    /// [`Self::decode_frame`] for frames shown while playing, possibly from a faster decoder with the same pictures.
+    fn decode_playing_frame(
+        &mut self,
+        frame: i64,
+        pool: &mut FramePool,
+    ) -> Result<VideoFrame, VideoDecodeError> {
+        self.decode_frame(frame, pool)
+    }
+
+    fn playback_paused(&mut self) {}
+
+    /// Why playing went back to the slower decoder, told once.
+    fn take_fallback_reason(&mut self) -> Option<String> {
+        None
+    }
 
     fn decode_bgra(
         &mut self,

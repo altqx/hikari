@@ -64,6 +64,8 @@ pub enum LineText {
     Edited,
     /// The text the video shows: like [`Self::Edited`], but the text while the translation is empty.
     OnVideo,
+    /// The text, also while translating.
+    Original,
 }
 
 /// A selection in the line editor; both ranges are empty at a plain caret.
@@ -73,6 +75,8 @@ pub struct LineSelection {
     pub raw_utf16: Range<usize>,
     /// UTF-16 offsets into the text as the field shows it.
     pub shown_utf16: Range<usize>,
+    /// The selected text as the field shows it.
+    pub shown_text: String,
 }
 
 /// A selection to set, as UTF-16 offsets; offsets past the end stop at the end.

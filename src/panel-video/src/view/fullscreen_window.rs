@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui::{
     Global, WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, point, rgba,
 };
-use hikari_shell::{ContextMenuEvent, ContextMenuHost};
+use hikari_shell::{ContextMenuEvent, ContextMenuHost, DialogHost, adopt_window};
 use hikari_theme::UiFontStyled as _;
 
 use super::*;
@@ -58,6 +58,7 @@ pub struct VideoFullscreenRoot {
     panel: Entity<VideoPanelView>,
     focus_handle: FocusHandle,
     context_menu: Entity<ContextMenuHost>,
+    dialogs: Entity<DialogHost>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -75,6 +76,8 @@ pub fn video_fullscreen_root(
 ) -> Entity<VideoFullscreenRoot> {
     let win_handle = window.window_handle();
     let win_id = win_handle.window_id();
+    let main_window = panel.read(cx).main_window.map(|main| main.window_id());
+    adopt_window(window, main_window, cx);
     let (focus_handle, i18n, still_fullscreen, prior_window) = panel.update(cx, |p, _| {
         let active = p.is_fullscreen();
         let prior = if active {
@@ -110,6 +113,7 @@ pub fn video_fullscreen_root(
         .try_global::<KeymapHandle>()
         .map(|h| h.0.read(cx).keymap().clone())
         .unwrap_or_else(Keymap::with_defaults);
+    let dialogs = cx.new(|_| DialogHost::new(i18n.clone()));
     let context_menu = cx.new(|_| {
         let mut host = ContextMenuHost::new(i18n, keymap);
         host.bind_window(win_id);
@@ -163,6 +167,7 @@ pub fn video_fullscreen_root(
             panel,
             focus_handle,
             context_menu,
+            dialogs,
             _subscriptions: subscriptions,
         }
     })
@@ -173,6 +178,7 @@ impl Render for VideoFullscreenRoot {
         let content = self
             .panel
             .update(cx, |panel, cx| panel.render_fullscreen_window(window, cx));
+        let name = self.panel.read(cx).t("video-full-screen-video", cx);
         let panel_move = self.panel.clone();
         let panel_hover = self.panel.clone();
         let panel_key_down = self.panel.clone();
@@ -180,6 +186,8 @@ impl Render for VideoFullscreenRoot {
         let panel_menu_key = self.panel.clone();
         div()
             .id("video-fullscreen-root")
+            .role(gpui::accesskit::Role::Pane)
+            .aria_label(name)
             .relative()
             .size_full()
             .ui_font(cx)
@@ -215,6 +223,8 @@ impl Render for VideoFullscreenRoot {
             })
             .child(content)
             .child(self.context_menu.clone())
+            .child(self.dialogs.clone())
+            .children(hikari_shell::question_layer(window, cx))
     }
 }
 
@@ -321,10 +331,10 @@ impl VideoPanelView {
         self.fullscreen_window = Some(handle);
     }
 
-    /// Playback position and video length in milliseconds.
+    /// Playback position and the start of the last frame, in milliseconds.
     pub fn time_and_length_ms(&self, cx: &App) -> Option<(i64, i64)> {
-        let meta = self.active_meta(cx)?;
-        Some((self.pts_ms, frame_ms(meta.frame_count.max(0), &meta)?))
+        let last_frame = self.active_meta(cx)?.frame_count.saturating_sub(1).max(0);
+        Some((self.pts_ms, self.frame_pts_ms(last_frame, cx)?))
     }
 
     pub(super) fn leave_fullscreen_for(
@@ -460,7 +470,7 @@ impl VideoPanelView {
         if !self.fullscreen {
             return root;
         }
-        self.stage.borrow_mut().pending_snap_stage = None;
+        self.stage.borrow_mut().fit_wanted = false;
         self.schedule_vsync_tick(window, cx);
 
         let pal = TransportPalette::from_app(cx);
@@ -468,7 +478,12 @@ impl VideoPanelView {
         let frame_count = meta.as_ref().map_or(0, |m| m.frame_count.max(0));
         let has_video = meta.is_some();
 
-        let mut stage_wrap = self.render_stage_wrap(&pal, has_video, cx);
+        let mut stage_wrap = self
+            .render_stage_wrap(&pal, has_video, cx)
+            .children(self.render_seeking(cx))
+            .children(self.render_undecodable_frame(window, cx))
+            .children(self.render_fullscreen_progress(window, cx));
+        let hint = self.render_fullscreen_hint(cx);
         root = root.child(self.slider_drag_tracker(cx));
 
         let fs_bar_shown = self.fullscreen_bar_shown();
@@ -480,14 +495,14 @@ impl VideoPanelView {
                 if fs_bar_over {
                     stage_wrap = stage_wrap
                         .child(div().absolute().bottom_0().left_0().right_0().child(strip));
-                    root.child(stage_wrap)
+                    root.child(stage_wrap.children(hint))
                 } else {
-                    root.child(stage_wrap).child(strip)
+                    root.child(stage_wrap.children(hint)).child(strip)
                 }
             }
             FullscreenMode::Typesetting => {
                 let Some(chrome) = self.tool_chrome(cx).map(|chrome| chrome.typesetting) else {
-                    return root.child(stage_wrap);
+                    return root.child(stage_wrap.children(hint));
                 };
                 let split = || div().flex_shrink_0().bg(pal.line);
                 let picture = div()
@@ -496,7 +511,7 @@ impl VideoPanelView {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(stage_wrap.min_h_0())
+                    .child(stage_wrap.children(hint).min_h_0())
                     .child(split().h(px(1.0)).w_full())
                     .child(chrome.line_box);
                 let body = div()
@@ -517,7 +532,7 @@ impl VideoPanelView {
                     .child(split().h(px(1.0)).w_full())
                     .child(chrome.status)
             }
-            FullscreenMode::Simple => root.child(stage_wrap),
+            FullscreenMode::Simple => root.child(stage_wrap.children(hint)),
         }
     }
 }
@@ -528,9 +543,55 @@ mod tests {
 
     use gpui::{Keystroke, TestAppContext};
     use hikari_settings::Defaults;
-    use hikari_shell::{I18nHandle, SettingsEntity, install_shell_globals};
+    use hikari_shell::{
+        I18nHandle, SettingsEntity, WorkspaceEntity, command_window, dialog_host_for,
+        install_shell_globals, register_shell_window, route_shell_keys, shell_window_of,
+    };
 
     use super::*;
+
+    struct DockedPanel(Entity<VideoPanelView>);
+
+    impl Render for DockedPanel {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            route_shell_keys(div().size_full()).child(self.0.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn tab_in_the_docked_panel_moves_the_focus_and_leaves_the_full_screen_bar(
+        cx: &mut TestAppContext,
+    ) {
+        let i18n = cx.update(|cx| {
+            install_shell_globals(cx);
+            crate::commands::register_video_commands(cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
+            cx.new(|_| I18nEntity::bundled())
+        });
+        let (root, vcx) = cx.add_window_view(|_, cx| {
+            DockedPanel(cx.new(|cx| VideoPanelView::new(hikari_settings::WindowId(0), i18n, cx)))
+        });
+        let view = root.read_with(vcx, |root, _| root.0.clone());
+        let (panel, seek_bar, bar_mode) = view.update(vcx, |v, cx| {
+            let _ = v.set_dummy_video(1280, 720, cx);
+            (
+                v.focus_handle.clone(),
+                v.seek_focus.clone(),
+                v.fullscreen_settings.bar_mode,
+            )
+        });
+        vcx.update(|window, cx| window.focus(&panel, cx));
+        vcx.run_until_parked();
+
+        vcx.simulate_keystrokes("tab");
+        assert!(vcx.update(|window, _| seek_bar.is_focused(window)));
+        vcx.simulate_keystrokes("tab");
+        assert!(!vcx.update(|window, _| seek_bar.is_focused(window)));
+        view.read_with(vcx, |v, _| {
+            assert_eq!(v.fullscreen_settings.bar_mode, bar_mode);
+        });
+    }
 
     #[gpui::test]
     fn fullscreen_window_opener_idle_timer_and_leave_paths(cx: &mut TestAppContext) {
@@ -540,9 +601,14 @@ mod tests {
             let i18n = cx.new(|_| I18nEntity::bundled());
             cx.set_global(SettingsHandle(settings));
             cx.set_global(I18nHandle(i18n.clone()));
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(hikari_shell::WorkspaceHandle(workspace));
             i18n
         });
-        let (view, vcx) = cx.add_window_view(|_window, cx| VideoPanelView::new(i18n, cx));
+        let (view, vcx) = cx.add_window_view(|_window, cx| {
+            VideoPanelView::new(hikari_settings::WindowId(0), i18n, cx)
+        });
+        let shell_window = vcx.update(register_shell_window);
 
         let opened_calls: Rc<RefCell<Vec<(i32, WindowId)>>> = Rc::default();
         let calls_for_hook = Rc::clone(&opened_calls);
@@ -608,6 +674,15 @@ mod tests {
             v.fullscreen_window().expect("fullscreen window handle")
         });
         assert_ne!(fs_handle.window_id(), main_id);
+        assert_eq!(
+            vcx.update(|_, cx| shell_window_of(fs_handle.window_id(), cx)),
+            Some(shell_window)
+        );
+        let commands_act_on = fs_handle
+            .update(vcx, |_, win, cx| command_window(Some(win), cx))
+            .expect("full-screen window");
+        assert_eq!(commands_act_on, Some(shell_window));
+        assert!(vcx.update(|_, cx| dialog_host_for(fs_handle.window_id(), cx).is_some()));
 
         vcx.executor()
             .advance_clock(Duration::from_millis(FULLSCREEN_BAR_IDLE_MS));
@@ -670,6 +745,20 @@ mod tests {
             .advance_clock(Duration::from_millis(FULLSCREEN_BAR_IDLE_MS));
         vcx.run_until_parked();
         view.read_with(vcx, |v, _| assert!(!v.fullscreen_bar_shown()));
+
+        let tab = KeyDownEvent {
+            keystroke: Keystroke::parse("tab").expect("tab keystroke"),
+            is_held: false,
+            prefer_character_input: false,
+            numpad: false,
+        };
+        let bar_mode = view.read_with(vcx, |v, _| v.fullscreen_settings.bar_mode);
+        let _ = fs_handle.update(vcx, |_, win, cx| {
+            view.update(cx, |v, cx| v.handle_key_down(&tab, win, cx));
+        });
+        view.read_with(vcx, |v, _| {
+            assert_ne!(v.fullscreen_settings.bar_mode, bar_mode);
+        });
 
         let pick_cancelled = Arc::new(AtomicBool::new(false));
         let pick_flag = Arc::clone(&pick_cancelled);

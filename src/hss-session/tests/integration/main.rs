@@ -32,6 +32,8 @@ pub fn open(text: &str, includes: &MemoryIncludes) -> SubtitleDocument {
             Some(IncludeSource {
                 root_path: "ep.hss",
                 resolver: includes,
+                unsaved: false,
+                folder: None,
             }),
         )
         .document,

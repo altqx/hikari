@@ -7,9 +7,9 @@ use hikari_seams::{
     AudioMetadata, AudioPeakBuckets, AudioPeaksError, AudioPeaksPort, AudioTrackMeta,
     ChapterMarker, CombineOp, ComparisonSnapshot, CompiledRegex, CredentialStore, EditorField,
     EditorFocusChannel, FontDiagnostic, FontEnvironment, FontFaceInfo, FontQuery, FontResolver,
-    GlyphOutlinePort, GlyphStyle, JoinType, LineComparisonMarks, LuaNodeExecutor, MediaTimeline,
-    MemoryFont, MemoryFontSource, MorphAnalyzer, MorphToken, NodeCall, NodeFailure,
-    NodePluginDescriptor, NodePluginProvider, NodePortSpec, NodePortType, NodeRows, NodeValue,
+    GlyphOutlinePort, GlyphStyle, JoinType, LineComparisonMarks, LuaNodeExecutor, MediaIndex,
+    MediaTimeline, MemoryFont, MemoryFontSource, MorphAnalyzer, MorphToken, NodeCall, NodeFailure,
+    NodePluginListing, NodePluginProvider, NodePortSpec, NodePortType, NodeRows, NodeValue,
     PlaybackClock, PlaybackRangeUs, Point2D, ProblemFix, ProblemMarker, ProblemMarkersSnapshot,
     ProblemMarkersStore, ProblemSeverity, Rect2D, RegexCompileError, RegexEngine, RegexFlags,
     RegexMatch, RegexMatchError, RowMark, RowMarkKind, RowMarksStore, SERVICE_SLOTS, ServiceError,
@@ -84,7 +84,8 @@ fn media_timeline_maps_cfr_vfr_and_keyframes() {
     assert!(timeline.generation() > gen0);
     assert!(timeline.has_exact_timebase());
     assert_eq!(timeline.keyframes(), &[0, 48, 96]);
-    assert_eq!(timeline.keyframes_ms().len(), 3);
+    assert_eq!(timeline.keyframes_ms()[..], [0, 2_002, 4_004]);
+    assert_eq!(timeline.keyframe_snap_ms()[..], [0, 1_986, 3_988]);
     assert_eq!(timeline.nearest_keyframe(50, -1), Some(48));
     assert_eq!(timeline.nearest_keyframe(50, 1), Some(96));
     assert_eq!(timeline.nearest_keyframe(50, 0), Some(48));
@@ -92,6 +93,11 @@ fn media_timeline_maps_cfr_vfr_and_keyframes() {
     assert_eq!(timeline.ms_at_frame(24), Some(1_001));
     assert_eq!(timeline.frame_at_ms(1_001), Some(24));
     assert_eq!(timeline.frame_at_ms_for(1_001, true), Some(23));
+
+    let mut audio_only = MediaTimeline::new();
+    audio_only.set_keyframes(vec![24]);
+    assert_eq!(audio_only.keyframes_ms()[..], [1_000]);
+    assert_eq!(audio_only.keyframe_snap_ms()[..], [970]);
 
     let vfr = Timecodes::vfr(vec![0, 42, 83, 125, 200], 41.7);
     timeline.set_timecodes(vfr);
@@ -104,7 +110,10 @@ fn media_timeline_maps_cfr_vfr_and_keyframes() {
     assert_eq!(timeline.frame_bounds_ms(4), Some((200, 242)));
     assert_eq!(timeline.ms_at_frame_for(3, true), Some(200));
 
-    timeline.set_handed_over_index(Some(PathBuf::from("/tmp/ep01.ffindex")));
+    timeline.set_video_index(Some(MediaIndex::saved(
+        PathBuf::from("ep01.ffindex"),
+        Some(1),
+    )));
     timeline.set_audio_tracks(vec![AudioTrackMeta {
         track: 1,
         language: "jpn".to_owned(),
@@ -208,6 +217,7 @@ fn editor_focus_problems_and_row_marks_isolate_sources() {
             code: Cow::Borrowed("cps"),
             message_ftl: Cow::Borrowed("problems-cps"),
             fallback_text: "high CPS".to_owned(),
+            source_name: None,
             fixes: Vec::new(),
         }],
         1,
@@ -222,6 +232,7 @@ fn editor_focus_problems_and_row_marks_isolate_sources() {
             code: Cow::Borrowed("spell"),
             message_ftl: Cow::Borrowed("grammar-typo"),
             fallback_text: "typo".to_owned(),
+            source_name: None,
             fixes: vec![ProblemFix {
                 label: "Fix".to_owned(),
                 replacement: "test".to_owned(),
@@ -277,6 +288,7 @@ fn editor_focus_problems_and_row_marks_isolate_sources() {
             code: Cow::Borrowed("hint"),
             message_ftl: Cow::Borrowed("problems-hint"),
             fallback_text: "suggestion".to_owned(),
+            source_name: None,
             fixes: Vec::new(),
         }],
         3,
@@ -366,7 +378,7 @@ impl SubtitleRenderer for StubSubRenderer {
     fn configure(&mut self, _cfg: &SubtitleRenderConfig) -> Result<(), ServiceError> {
         Ok(())
     }
-    fn add_memory_font(&mut self, _name: &str, _bytes: &[u8]) {}
+    fn add_memory_font(&mut self, _name: &str, _bytes: &Arc<[u8]>) {}
     fn clear_memory_fonts(&mut self) {}
     fn set_script(&mut self, _ass_bytes: &[u8]) -> Result<(), ServiceError> {
         Ok(())
@@ -463,8 +475,8 @@ impl TextMeasurePort for StubTextMeasure {
 
 struct StubNodePlugins;
 impl NodePluginProvider for StubNodePlugins {
-    fn list_nodes(&self) -> Vec<NodePluginDescriptor> {
-        Vec::new()
+    fn list_nodes(&self) -> NodePluginListing {
+        NodePluginListing::default()
     }
     fn generation(&self) -> u64 {
         1
@@ -594,5 +606,5 @@ fn keyframes_get_times_and_snap_points_without_a_video() {
         timeline.keyframes_ms().to_vec(),
         [0, 1000, 10_009, 1_367_073]
     );
-    assert_eq!(timeline.keyframe_snap_ms(), [-20, 970, 9980, 1_367_050]);
+    assert_eq!(timeline.keyframe_snap_ms()[..], [-20, 970, 9980, 1_367_050]);
 }

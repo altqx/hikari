@@ -1,4 +1,4 @@
-use crate::folders::{choose_autoload_scripts, join_all, script_in_folder};
+use crate::folders::{BehindDrive, choose_autoload_scripts, folder_holding, join_all};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -78,13 +78,11 @@ pub fn include_folders_for(
     base: &[String],
     trusted_roots: &[String],
     windows: bool,
+    behind_drive: Option<BehindDrive>,
 ) -> Vec<String> {
     let mut folders = Vec::with_capacity(base.len() + 1);
-    for root in trusted_roots {
-        if script_in_folder(script, root, windows) {
-            folders.push(project_include_folder(root, windows));
-            break;
-        }
+    if let Some(at) = folder_holding(script, trusted_roots, windows, behind_drive) {
+        folders.push(project_include_folder(&trusted_roots[at], windows));
     }
     folders.extend(base.iter().cloned());
     folders

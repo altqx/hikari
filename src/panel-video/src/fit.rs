@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use gpui::{App, Entity, Global, Modifiers, Pixels, Size, WeakEntity, Window, px, size};
-use hikari_dock::{DockPlacement, DockWorkspace, ScreenRect, find_panel_placement};
+use hikari_dock::{DockWorkspace, Reach, frame_size, resize_frame};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::SettingsEntity;
 use hikari_video_panel_fit::{
-    Bounds as FitBounds, Size as FitSize, SnapAxis, snap_size, wheel_step_size,
+    Bounds as FitBounds, Size as FitSize, SnapAxis, has_no_bars, snap_size, wheel_step_size,
 };
 use hikari_visual_tools::{ScrollAction, ZoomModel};
 
@@ -78,7 +78,8 @@ impl VideoScrollSettings {
     }
 }
 
-/// Geometry constraints for resizing the Video panel (docked split or floating window).
+/// Geometry constraints for resizing the Video panel (docked split or floating window). A side the
+/// panel can't change has its current size as both limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResizeContext {
     pub axis: SnapAxis,
@@ -118,7 +119,14 @@ impl ResizeContext {
 
 /// Hook connecting the L3 Video panel to dock split / floating window resizing (`#1672`).
 pub trait VideoResizeSink: Send + Sync + 'static {
-    fn resize_context(&self, panel_name: &str, window: &Window, cx: &App) -> Option<ResizeContext>;
+    /// The limits for `panel_name`, which now shows a picture stage of size `stage`.
+    fn resize_context(
+        &self,
+        panel_name: &str,
+        stage: FitSize,
+        window: &Window,
+        cx: &App,
+    ) -> Option<ResizeContext>;
 
     fn apply_panel_size(
         &self,
@@ -149,8 +157,6 @@ pub fn install_video_resize_sink(sink: Arc<dyn VideoResizeSink>, cx: &mut App) {
     cx.set_global(VideoResizeSinkHandle(sink));
 }
 
-const DEFAULT_MIN_PANEL_WIDTH: i32 = 240;
-const DEFAULT_MIN_PANEL_HEIGHT: i32 = 180;
 const DEFAULT_MAX_PANEL_EXTENT: i32 = 4096;
 
 /// [`VideoResizeSink`] backed by a live [`DockWorkspace`] (handling both docked edge splits via
@@ -182,87 +188,53 @@ impl VideoResizeSink for DockVideoResizeSink {
         }
     }
 
-    fn resize_context(&self, panel_name: &str, window: &Window, cx: &App) -> Option<ResizeContext> {
+    fn resize_context(
+        &self,
+        panel_name: &str,
+        stage: FitSize,
+        window: &Window,
+        cx: &App,
+    ) -> Option<ResizeContext> {
         let dock = self.dock.upgrade()?;
         let ws = dock.read(cx);
-        let (min_w, min_h) = ws.panel_min_size(panel_name).map_or(
-            (DEFAULT_MIN_PANEL_WIDTH, DEFAULT_MIN_PANEL_HEIGHT),
-            |s| {
-                (
-                    (f32::from(s.width).round() as i32).max(DEFAULT_MIN_PANEL_WIDTH),
-                    (f32::from(s.height).round() as i32).max(DEFAULT_MIN_PANEL_HEIGHT),
-                )
-            },
-        );
-        let chrome_height = CHROME_HEIGHT;
-
-        if ws.floating_host().read(cx).is_floating(panel_name) {
-            return Some(ResizeContext {
-                axis: SnapAxis::Both,
-                panel_bounds: FitBounds {
-                    min_width: min_w,
-                    min_height: min_h,
-                    max_width: DEFAULT_MAX_PANEL_EXTENT,
-                    max_height: DEFAULT_MAX_PANEL_EXTENT,
-                },
-                chrome_width: CHROME_WIDTH,
-                chrome_height,
-                floating: true,
-            });
-        }
-
-        let entry = ws.catalog().get(panel_name)?;
-        let placement = find_panel_placement(ws.dock_area().read(cx), entry.panel_id(cx))?;
-        let dock_min = f32::from(ws.dock_min_extent(placement, cx)).round() as i32;
-        let win_size = window.bounds().size;
-        let win_w = f32::from(win_size.width);
-        let win_h = f32::from(win_size.height);
-        let (axis, min_width, min_height, max_width, max_height) = match placement {
-            DockPlacement::Left | DockPlacement::Right => {
-                let min_width = min_w.max(dock_min);
-                let max_width = if win_w > 0.0 {
-                    (win_w * 0.85).round() as i32
-                } else {
-                    DEFAULT_MAX_PANEL_EXTENT
-                }
-                .max(min_width);
-                let max_height = if win_h > 0.0 {
-                    win_h.round() as i32
-                } else {
-                    DEFAULT_MAX_PANEL_EXTENT
-                }
-                .max(min_h);
-                (SnapAxis::Width, min_width, min_h, max_width, max_height)
+        let floating_host = ws.floating_host().read(cx);
+        let floating = floating_host.is_floating(panel_name);
+        let (panel, width, height) = if floating {
+            let shown_in = floating_host.floating_window(panel_name)?;
+            if shown_in.window_id() != window.window_handle().window_id() {
+                return None;
             }
-            DockPlacement::Bottom => {
-                let min_height = min_h.max(dock_min);
-                let max_width = if win_w > 0.0 {
-                    win_w.round() as i32
-                } else {
-                    DEFAULT_MAX_PANEL_EXTENT
-                }
-                .max(min_w);
-                let max_height = if win_h > 0.0 {
-                    (win_h * 0.85).round() as i32
-                } else {
-                    DEFAULT_MAX_PANEL_EXTENT
-                }
-                .max(min_height);
-                (SnapAxis::Height, min_w, min_height, max_width, max_height)
-            }
-            DockPlacement::Center => return None,
+            let least = ws.panel_least_size(panel_name)?;
+            let free = |least: Pixels| Some((whole(least), DEFAULT_MAX_PANEL_EXTENT));
+            (frame_size(window), free(least.width), free(least.height))
+        } else {
+            let room = ws.panel_room(panel_name, cx)?;
+            let limits = |reach: Reach| (reach.least.ceil() as i32, reach.most.floor() as i32);
+            (room.size, room.width.map(limits), room.height.map(limits))
         };
+        let axis = match (width, height) {
+            (Some(_), Some(_)) => SnapAxis::Both,
+            (Some(_), None) => SnapAxis::Width,
+            (None, Some(_)) => SnapAxis::Height,
+            (None, None) => return None,
+        };
+        let panel = FitSize {
+            width: whole(panel.width),
+            height: whole(panel.height),
+        };
+        let (min_width, max_width) = width.unwrap_or((panel.width, panel.width));
+        let (min_height, max_height) = height.unwrap_or((panel.height, panel.height));
         Some(ResizeContext {
             axis,
             panel_bounds: FitBounds {
                 min_width,
                 min_height,
-                max_width,
-                max_height,
+                max_width: max_width.max(min_width),
+                max_height: max_height.max(min_height),
             },
-            chrome_width: CHROME_WIDTH,
-            chrome_height,
-            floating: false,
+            chrome_width: (panel.width - stage.width).max(0),
+            chrome_height: (panel.height - stage.height).max(0),
+            floating,
         })
     }
 
@@ -276,62 +248,25 @@ impl VideoResizeSink for DockVideoResizeSink {
         let Some(dock) = self.dock.upgrade() else {
             return false;
         };
+        let target = size(px(panel_size.width as f32), px(panel_size.height as f32));
         let floating_host = dock.read(cx).floating_host().clone();
-        if floating_host.read(cx).is_floating(panel_name) {
-            let current = floating_host
-                .read(cx)
-                .floating_bounds(panel_name)
-                .unwrap_or_else(|| ScreenRect::new(0, 0, panel_size.width, panel_size.height));
-            let target = ScreenRect::new(
-                current.x,
-                current.y,
-                panel_size.width.max(DEFAULT_MIN_PANEL_WIDTH),
-                panel_size.height.max(DEFAULT_MIN_PANEL_HEIGHT),
-            );
-            let floating_win = floating_host.read(cx).floating_window(panel_name);
-            let applied = floating_host
-                .update(cx, |fh, cx| fh.set_floating_bounds(panel_name, target, cx))
-                .is_ok();
-            if applied && let Some(win_handle) = floating_win {
-                let target_size = size(px(target.width as f32), px(target.height as f32));
-                if win_handle.window_id() == window.window_handle().window_id() {
-                    window.resize(target_size);
-                } else {
-                    let _ = win_handle.update(cx, |_, win, _| win.resize(target_size));
-                }
-            }
-            return applied;
+        let Some(shown_in) = floating_host.read(cx).floating_window(panel_name) else {
+            return dock.update(cx, |ws, cx| {
+                ws.resize_docked_panel(panel_name, target, window, cx)
+            });
+        };
+        if shown_in.window_id() == window.window_handle().window_id() {
+            resize_frame(window, target);
+            return true;
         }
-
-        let placement = {
-            let ws = dock.read(cx);
-            let Some(entry) = ws.catalog().get(panel_name) else {
-                return false;
-            };
-            find_panel_placement(ws.dock_area().read(cx), entry.panel_id(cx))
-        };
-        let Some(placement) = placement else {
-            return false;
-        };
-
-        let win_size = window.bounds().size;
-        let requested = match placement {
-            DockPlacement::Left | DockPlacement::Right => {
-                let max_w = (f32::from(win_size.width) * 0.85).max(DEFAULT_MIN_PANEL_WIDTH as f32);
-                px((panel_size.width as f32).min(max_w))
-            }
-            DockPlacement::Bottom => {
-                let max_h =
-                    (f32::from(win_size.height) * 0.85).max(DEFAULT_MIN_PANEL_HEIGHT as f32);
-                px((panel_size.height as f32).min(max_h))
-            }
-            DockPlacement::Center => return false,
-        };
-        dock.update(cx, |ws, cx| {
-            let _ = ws.resize_dock_clamped(placement, requested, window, cx);
-        });
-        true
+        shown_in
+            .update(cx, |_, window, _| resize_frame(window, target))
+            .is_ok()
     }
+}
+
+fn whole(length: Pixels) -> i32 {
+    f32::from(length).round() as i32
 }
 
 /// Computes the target panel size (including chrome) after `notches` wheel steps so only the
@@ -352,17 +287,404 @@ pub fn compute_wheel_panel_size(
     ctx.panel_size_from_stage(target_stage)
 }
 
-/// Computes the bar-less snapped panel size (including chrome) for `current_stage`.
+/// Computes the bar-less snapped panel size (including chrome) for `stage`. A side the user just
+/// changed since `before` keeps its size when the other side can follow it. Otherwise the picture
+/// covers as much area as the stage, so going back and forth between two shapes ends where it began.
 pub fn compute_snapped_panel_size(
-    current_stage: FitSize,
+    stage: FitSize,
+    before: Option<FitSize>,
     aspect_height_over_width: f64,
     ctx: ResizeContext,
 ) -> FitSize {
-    let target_stage = snap_size(
-        current_stage,
-        aspect_height_over_width,
-        ctx.axis,
-        ctx.stage_bounds(),
-    );
-    ctx.panel_size_from_stage(target_stage)
+    let snapped =
+        |stage, axis| snap_size(stage, aspect_height_over_width, axis, ctx.stage_bounds());
+    let follower = before
+        .filter(|_| ctx.axis == SnapAxis::Both)
+        .and_then(|before| {
+            let wider = (stage.width - before.width).abs() > 1;
+            let taller = (stage.height - before.height).abs() > 1;
+            match (wider, taller) {
+                (true, false) => Some(SnapAxis::Height),
+                (false, true) => Some(SnapAxis::Width),
+                _ => None,
+            }
+        });
+    let target = follower
+        .map(|axis| snapped(stage, axis))
+        .filter(|&stage| has_no_bars(stage, aspect_height_over_width))
+        .unwrap_or_else(|| match ctx.axis {
+            SnapAxis::Both => snapped(
+                same_area_in_shape(stage, aspect_height_over_width),
+                SnapAxis::Both,
+            ),
+            axis => snapped(stage, axis),
+        });
+    ctx.panel_size_from_stage(target)
+}
+
+fn same_area_in_shape(stage: FitSize, aspect_height_over_width: f64) -> FitSize {
+    let width =
+        (f64::from(stage.width) * f64::from(stage.height) / aspect_height_over_width).sqrt();
+    FitSize {
+        width: width.round() as i32,
+        height: (width * aspect_height_over_width).round() as i32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{
+        AppContext as _, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
+        TestAppContext, VisualTestContext, div,
+    };
+    use hikari_dock::{
+        BasePanel, DockAreaState, DockLayout, DockPanelEntry, DockPanelMeta, DockPlacement,
+        FloatingWindowConfig, Panel, PanelCatalog, PanelEvent, SideBarFrameState,
+        WorkspaceEnvelope,
+    };
+    use hikari_seams::Point2D;
+    use hikari_settings::Defaults;
+    use hikari_shell::{I18nEntity, I18nHandle, SettingsHandle, install_shell_globals};
+
+    use super::*;
+    use crate::source::{DummyVideoFrameSource, VideoSourceMeta, install_video_frame_source};
+    use crate::view::{AspectChoice, PANEL_VIDEO, VideoPanelView};
+
+    const WIDE: f64 = 9.0 / 16.0;
+
+    fn context(axis: SnapAxis, max_width: i32, max_height: i32) -> ResizeContext {
+        ResizeContext {
+            axis,
+            panel_bounds: FitBounds {
+                min_width: 360,
+                min_height: 280,
+                max_width,
+                max_height,
+            },
+            chrome_width: 40,
+            chrome_height: 100,
+            floating: false,
+        }
+    }
+
+    #[test]
+    fn the_side_the_user_changed_stays_and_the_other_follows() {
+        let size = |width, height| FitSize { width, height };
+        let roomy = context(SnapAxis::Both, 2000, 2000);
+        let before = Some(size(640, 360));
+        for (stage, before, ctx, expected) in [
+            (size(800, 360), before, roomy, size(840, 550)),
+            (size(640, 450), before, roomy, size(840, 550)),
+            (size(480, 360), before, roomy, size(520, 370)),
+            (size(640, 450), None, roomy, size(756, 502)),
+            (
+                size(800, 360),
+                before,
+                context(SnapAxis::Both, 2000, 460),
+                size(680, 460),
+            ),
+        ] {
+            let snapped = compute_snapped_panel_size(stage, before, WIDE, ctx);
+            assert_eq!(snapped, expected, "{stage:?} {before:?}");
+        }
+    }
+
+    #[test]
+    fn going_back_and_forth_between_two_shapes_does_not_shrink_the_panel() {
+        let ctx = context(SnapAxis::Both, 2000, 2000);
+        let stage = |panel: FitSize| FitSize {
+            width: panel.width - ctx.chrome_width,
+            height: panel.height - ctx.chrome_height,
+        };
+        let start = FitSize {
+            width: 640,
+            height: 360,
+        };
+        let mut shown = start;
+        for aspect in [0.75, WIDE, 0.75, WIDE] {
+            shown = stage(compute_snapped_panel_size(shown, Some(shown), aspect, ctx));
+            assert!(has_no_bars(shown, aspect), "{shown:?}");
+        }
+        assert!((shown.width - start.width).abs() <= 2, "{shown:?}");
+    }
+
+    struct Neighbour {
+        name: &'static str,
+        focus: FocusHandle,
+    }
+
+    impl EventEmitter<PanelEvent> for Neighbour {}
+
+    impl Focusable for Neighbour {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl BasePanel for Neighbour {
+        fn panel_name(&self) -> &'static str {
+            self.name
+        }
+    }
+
+    impl Panel for Neighbour {
+        fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            self.name
+        }
+    }
+
+    impl Render for Neighbour {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    fn docked_video(
+        video_at: DockPlacement,
+        grid_at: DockPlacement,
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<DockWorkspace>,
+        Entity<VideoPanelView>,
+        &mut VisualTestContext,
+    ) {
+        let i18n = cx.update(|cx| {
+            install_shell_globals(cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(SettingsHandle(settings));
+            cx.set_global(I18nHandle(i18n.clone()));
+            i18n
+        });
+        let mut video = None;
+        let (dock, vcx) = cx.add_window_view(|window, cx| {
+            let catalog = PanelCatalog::new();
+            let view = cx.new(|cx| VideoPanelView::new(WindowId(0), i18n, cx));
+            video = Some(view.clone());
+            catalog.insert(DockPanelEntry::new(
+                DockPanelMeta::new(PANEL_VIDEO, PANEL_VIDEO),
+                view,
+            ));
+            for name in ["editor", "grid"] {
+                let panel = cx.new(|cx| Neighbour {
+                    name,
+                    focus: cx.focus_handle(),
+                });
+                catalog.insert(DockPanelEntry::new(DockPanelMeta::new(name, name), panel));
+            }
+            let panels = catalog.clone();
+            DockWorkspace::new(
+                "test-dock",
+                catalog,
+                1,
+                move |area, window, cx| {
+                    area.update(cx, |area, cx| {
+                        let view = |name| panels.get(name).unwrap().panel_view();
+                        let group = |name| DockLayout::tabs().panel_view(view(name), cx);
+                        if video_at == grid_at {
+                            let top = DockLayout::h_split()
+                                .child(group(PANEL_VIDEO), Some(px(500.0)))
+                                .child(group("editor"), Some(px(899.0)));
+                            let layout = DockLayout::v_split()
+                                .child(top, Some(px(500.0)))
+                                .child(group("grid"), Some(px(399.0)));
+                            area.set_center(layout, window, cx);
+                        } else {
+                            let (middle, side, at) = if grid_at == DockPlacement::Center {
+                                ("grid", PANEL_VIDEO, video_at)
+                            } else {
+                                (PANEL_VIDEO, "grid", grid_at)
+                            };
+                            area.set_center(group(middle), window, cx);
+                            let size = Some(px(420.0));
+                            area.add_panel_view(view(side), at, size, window, cx);
+                        }
+                    });
+                    WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
+                },
+                WorkspaceEnvelope::new("Translation", DockAreaState::default()),
+                SideBarFrameState::with_defaults(&[], &[], 2400.0),
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            )
+        });
+        vcx.update(|_, cx| {
+            install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
+        });
+        vcx.simulate_resize(size(px(1400.0), px(900.0)));
+        vcx.run_until_parked();
+        (dock, video.unwrap(), vcx)
+    }
+
+    fn shown_stage(video: &Entity<VideoPanelView>, vcx: &mut VisualTestContext) -> FitSize {
+        vcx.run_until_parked();
+        let stage = video.read_with(vcx, |video, _| video.viewport().stage_rect);
+        FitSize {
+            width: stage.width.round() as i32,
+            height: stage.height.round() as i32,
+        }
+    }
+
+    #[gpui::test]
+    fn the_default_layout_leaves_no_bars_and_only_when_asked(cx: &mut TestAppContext) {
+        let (_dock, video, vcx) = docked_video(DockPlacement::Center, DockPlacement::Center, cx);
+        let empty = shown_stage(&video, vcx);
+        let anamorphic = VideoSourceMeta {
+            sar_num: 32,
+            sar_den: 27,
+            ..VideoSourceMeta::dummy(720, 480)
+        };
+        let source = Arc::new(DummyVideoFrameSource::empty());
+        vcx.update(|_, cx| install_video_frame_source(source.clone(), cx));
+        let open = |meta, vcx: &mut VisualTestContext| {
+            source.set_solid_video(meta, 0, 128, 128);
+            video.update(vcx, |_, cx| cx.notify());
+        };
+        open(VideoSourceMeta::dummy(1280, 720), vcx);
+        assert_eq!(shown_stage(&video, vcx), empty);
+
+        video.update(vcx, |video, cx| {
+            let settings = VideoScrollSettings {
+                always_fit: true,
+                ..video.scroll_settings()
+            };
+            video.set_scroll_settings(settings, cx);
+        });
+        let fits = |shape: f64, what: &str, vcx: &mut VisualTestContext| {
+            let stage = shown_stage(&video, vcx);
+            assert!(has_no_bars(stage, 1.0 / shape), "{what}: {stage:?}");
+        };
+        fits(16.0 / 9.0, "turned on", vcx);
+        open(VideoSourceMeta::dummy(640, 480), vcx);
+        fits(4.0 / 3.0, "4:3", vcx);
+        open(anamorphic, vcx);
+        fits(720.0 * 32.0 / 27.0 / 480.0, "anamorphic", vcx);
+        video.update(vcx, |video, cx| {
+            video.set_aspect_choice(AspectChoice::Standard4x3, cx);
+        });
+        fits(4.0 / 3.0, "aspect override", vcx);
+        vcx.simulate_resize(size(px(1700.0), px(820.0)));
+        fits(4.0 / 3.0, "window resize", vcx);
+    }
+
+    #[gpui::test]
+    fn quick_wheel_steps_end_at_one_size_without_bars(cx: &mut TestAppContext) {
+        let (_dock, video, vcx) = docked_video(DockPlacement::Center, DockPlacement::Center, cx);
+        video.update(vcx, |video, cx| {
+            video.set_dummy_video(1280, 720, cx);
+            let settings = VideoScrollSettings {
+                wheel: ScrollAction::ResizeBox,
+                ..video.scroll_settings()
+            };
+            video.set_scroll_settings(settings, cx);
+        });
+        let before = shown_stage(&video, vcx);
+        for _ in 0..3 {
+            video.update_in(vcx, |video, window, cx| {
+                let over = video.viewport().image_rect;
+                let at = Point2D::new(over.x + 20.0, over.y + 20.0);
+                assert!(video.handle_wheel_notches(
+                    at,
+                    Modifiers::default(),
+                    0.0,
+                    -1.0,
+                    window,
+                    cx
+                ));
+            });
+        }
+        let after = shown_stage(&video, vcx);
+        assert!(after.width < before.width, "{before:?} {after:?}");
+        assert!(has_no_bars(after, WIDE), "{after:?}");
+        for _ in 0..3 {
+            video.update(vcx, |_, cx| cx.notify());
+            assert_eq!(shown_stage(&video, vcx), after);
+        }
+    }
+
+    #[gpui::test]
+    fn a_fitted_panel_leaves_the_grid_its_least_size(cx: &mut TestAppContext) {
+        for (video_at, grid_at) in [
+            (DockPlacement::Right, DockPlacement::Center),
+            (DockPlacement::Bottom, DockPlacement::Center),
+            (DockPlacement::Center, DockPlacement::Bottom),
+        ] {
+            let (dock, video, vcx) = docked_video(video_at, grid_at, cx);
+            let least = vcx.update(|window, cx| {
+                dock.update(cx, |dock, cx| {
+                    let body = size(px(400.0), px(300.0));
+                    dock.set_panel_min_size("grid", Some(body), window, cx);
+                    dock.panel_least_size("grid").unwrap()
+                })
+            });
+            video.update(vcx, |video, cx| {
+                video.set_dummy_video(1280, 720, cx);
+                let settings = VideoScrollSettings {
+                    always_fit: true,
+                    ..video.scroll_settings()
+                };
+                video.set_scroll_settings(settings, cx);
+            });
+            vcx.run_until_parked();
+            let grid = dock.read_with(vcx, |dock, cx| dock.panel_room("grid", cx).unwrap().size);
+            assert!(grid.width >= least.width, "{video_at:?}: {grid:?}");
+            assert!(grid.height >= least.height, "{video_at:?}: {grid:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_video_alone_in_the_middle_moves_the_dock_next_to_it(cx: &mut TestAppContext) {
+        for (grid_at, room) in [
+            (DockPlacement::Right, size(px(1400.0), px(700.0))),
+            (DockPlacement::Left, size(px(1400.0), px(700.0))),
+            (DockPlacement::Bottom, size(px(900.0), px(900.0))),
+        ] {
+            let (_dock, video, vcx) = docked_video(DockPlacement::Center, grid_at, cx);
+            vcx.simulate_resize(room);
+            video.update(vcx, |video, cx| {
+                video.set_dummy_video(1280, 720, cx);
+                let settings = VideoScrollSettings {
+                    always_fit: true,
+                    ..video.scroll_settings()
+                };
+                video.set_scroll_settings(settings, cx);
+            });
+            let stage = shown_stage(&video, vcx);
+            assert!(has_no_bars(stage, WIDE), "{grid_at:?}: {stage:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_video_above_the_grid_leaves_the_side_dock_alone(cx: &mut TestAppContext) {
+        let (dock, video, vcx) = docked_video(DockPlacement::Center, DockPlacement::Center, cx);
+        let side_width = |vcx: &mut VisualTestContext| {
+            vcx.run_until_parked();
+            dock.read_with(vcx, |dock, cx| {
+                dock.dock_area().read(cx).dock_size(DockPlacement::Right)
+            })
+        };
+        vcx.update(|window, cx| {
+            let editor = dock.read(cx).catalog().get("editor").unwrap();
+            let area = dock.read(cx).dock_area().clone();
+            area.update(cx, |area, cx| {
+                editor.remove_from_dock(area, window, cx);
+                let size = Some(px(300.0));
+                area.add_panel_view(editor.panel_view(), DockPlacement::Right, size, window, cx);
+            });
+        });
+        let before = side_width(vcx);
+        video.update(vcx, |video, cx| {
+            video.set_dummy_video(640, 480, cx);
+            let settings = VideoScrollSettings {
+                always_fit: true,
+                ..video.scroll_settings()
+            };
+            video.set_scroll_settings(settings, cx);
+        });
+        assert_eq!(side_width(vcx), before);
+        assert!(before.is_some());
+        vcx.simulate_resize(size(px(1400.0), px(1000.0)));
+        assert_eq!(side_width(vcx), before);
+    }
 }
