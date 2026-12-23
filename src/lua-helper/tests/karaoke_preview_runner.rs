@@ -47,7 +47,6 @@ impl PreviewHarness {
     }
 
     fn apply(&self, snapshot: MacroSnapshot, once_started: impl FnOnce()) -> TemplaterRun {
-        assert!(self.runner.wait_ready(Duration::from_secs(10)));
         let (tx, rx) = mpsc::channel();
         self.runner.apply(
             false,
@@ -56,6 +55,7 @@ impl PreviewHarness {
                 let _ = tx.send(run);
             }),
         );
+        assert!(self.runner.wait_ready(Duration::from_secs(10)));
         once_started();
         rx.recv_timeout(Duration::from_secs(30)).expect("ends")
     }
@@ -117,7 +117,11 @@ fn karaoke_preview_a_preview_is_what_apply_writes_for_the_line() {
 
 #[test]
 fn a_stopped_apply_ends_without_a_result() {
-    let script = b"[Events]\n\
+    let script = b"[V4+ Styles]\n\
+        Format: Name, Fontname, Fontsize\n\
+        Style: Default,Arial,20\n\
+        \n\
+        [Events]\n\
         Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
         Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}Ha\n\
         Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,code once,while true do end\n\
@@ -132,8 +136,9 @@ fn a_stopped_apply_ends_without_a_result() {
             run.outcome,
             RunOutcome::Cancelled | RunOutcome::ForceStopped
         ),
-        "{:?}",
-        run.outcome
+        "{:?}: {}",
+        run.outcome,
+        run.message
     );
     assert!(run.result.is_none());
 }
