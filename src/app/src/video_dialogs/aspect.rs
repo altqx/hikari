@@ -8,7 +8,7 @@ use gpui::{
     Point, Render, SharedString, Stateful, Subscription, Window, canvas, div, prelude::*, px,
 };
 use hikari_i18n::FluentValue;
-use hikari_panel_video::{AspectChoice, VideoFrameSource as _, active_video_panel};
+use hikari_panel_video::{AspectChoice, VideoFrameSource as _, active_video_panel, video_loaded};
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionChanged, MediaSessionEntity,
     MediaSessionHandle, Modality, active_theme, open_dialog_window, program_direction,
@@ -171,6 +171,7 @@ impl AspectRatioWindow {
                 self.accept(cx);
                 cx.stop_propagation();
             }
+            _ if !video_loaded(cx) => {}
             "left" | "down" => {
                 self.moved(self.slider + step, cx);
                 cx.stop_propagation();
