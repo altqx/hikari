@@ -86,6 +86,12 @@ fn style_catalog_folder(cx: &App) -> PathBuf {
         )
 }
 
+/// The User folder's personal mux presets.
+pub(crate) fn mux_preset_folder(cx: &App) -> Option<PathBuf> {
+    let user_folder = cx.try_global::<Lifecycle>()?.user_folder.as_deref()?;
+    Some(user_folder.join("mux-presets"))
+}
+
 /// Whether What's new has release notes to show.
 pub(crate) fn has_release_notes(cx: &App) -> bool {
     updates(cx).is_some_and(|updates| !updates.read(cx).whats_new.releases.is_empty())
