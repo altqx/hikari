@@ -1,5 +1,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[cfg(windows)]
+mod agent_pipe;
 pub mod console;
 pub mod crash;
 pub mod credentials;
@@ -21,6 +23,8 @@ mod stack;
 pub mod user_alone;
 pub mod win_update;
 
+#[cfg(windows)]
+pub use agent_pipe::{AgentPipe, AgentPipeStream, connect_agent_pipe};
 pub use console::print_to_callers_terminal;
 pub use crash::{
     CRASH_MONITOR_FLAG, CRASH_RECORD_FILE, CrashError, CrashGuard, discover_pending_dumps,
@@ -39,7 +43,7 @@ pub use hang_watchdog::{
 pub use locale_formats::{UserLocaleFormats, user_locale_formats};
 pub use message_box::show_error_box;
 pub use os_sandbox::{OsSandbox, lua_node_sandbox};
-pub use private_pipe::{PipeAdmitsFn, PrivatePipeServer, PrivatePipeStream, channel_problem};
+pub use private_pipe::channel_problem;
 pub use protocol_channel::{ProtocolWriter, protect_protocol_channel};
 #[cfg(windows)]
 pub use reveal::can_resolve_shell_item;
