@@ -11,7 +11,6 @@ use crate::reconcile::{
     Slot, StyleNames, apply_line, arrange_line_blocks, is_line_region, kept_line, new_line_block,
     reconcile_data, same_line, text, unused_id,
 };
-use crate::rows::LockReason;
 use crate::save_as::HSS_EXTENSION;
 use crate::styles::{lost_styles, reconcile_styles};
 use crate::tool_info::{NewNote, ToolInfo, reconcile_notes, reconcile_srv3};
@@ -21,8 +20,8 @@ use hikari_hss::{
     IncludeLimits, IncludeResolver, ReadOnlyReason, encode_block, parse_hss, resolve_includes,
 };
 use hikari_subtitle::{
-    DocumentParts, GroupMarker, Line, LineId, NativeCopy, NativeFormat, NativeSource, Record,
-    SectionKind, SharedLine, StyleRecord,
+    DocumentParts, GroupMarker, Line, LineId, LockReason, LockedLine, NativeCopy, NativeFormat,
+    NativeSource, Record, SectionKind, SharedLine, StyleRecord,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -240,6 +239,48 @@ impl NativeFormat for HssBinding {
             files: files.map(|file| (file.path, file.bytes)).collect(),
         })
     }
+
+    fn lock_of(&self, line: LineId) -> Option<LockReason> {
+        self.origins.get(&line).and_then(Self::lock_of_origin)
+    }
+
+    fn locked_changes(
+        &self,
+        before: &SubtitleDocument,
+        after: &SubtitleDocument,
+    ) -> Vec<LockedLine> {
+        let mut locked: Vec<LockedLine> = after
+            .touched()
+            .iter()
+            .filter_map(|&line| {
+                let lock = NativeFormat::lock_of(self, line)?;
+                let was = before.line(line)?;
+                let kept = after.line(line).is_some_and(|now| {
+                    let included = lock == LockReason::Included;
+                    same_line(was, now) && !(included && was.group_depth() != now.group_depth())
+                });
+                (!kept).then_some(LockedLine { line, lock })
+            })
+            .collect();
+        if locked.is_empty() && after.reordered() {
+            let included = |document: &SubtitleDocument| -> Vec<LineId> {
+                let lines = document.lines().map(|line| line.id);
+                lines
+                    .filter(|&line| NativeFormat::lock_of(self, line) == Some(LockReason::Included))
+                    .collect()
+            };
+            let order = included(before).into_iter().zip(included(after));
+            locked.extend(
+                order
+                    .filter(|(was, now)| was != now)
+                    .map(|(_, line)| LockedLine {
+                        line,
+                        lock: LockReason::Included,
+                    }),
+            );
+        }
+        locked
+    }
 }
 
 impl HssBinding {
@@ -326,7 +367,7 @@ impl HssBinding {
         first.into_iter().map(|(id, line)| (line, id)).collect()
     }
 
-    pub(crate) fn lock_of(origin: &Origin) -> Option<LockReason> {
+    pub(crate) fn lock_of_origin(origin: &Origin) -> Option<LockReason> {
         match origin.kind {
             OriginKind::Own { .. } | OriginKind::Group { .. } => None,
             OriginKind::Karaoke { .. } => Some(LockReason::Karaoke),
@@ -522,7 +563,7 @@ impl HssBinding {
                     unread.included.push(line);
                 }
             }
-            if !unchanged && let Some(lock) = Self::lock_of(origin) {
+            if !unchanged && let Some(lock) = Self::lock_of_origin(origin) {
                 problems.push(UnsupportedEdit::LockedLineEdited {
                     line: line.id,
                     lock,
@@ -532,7 +573,7 @@ impl HssBinding {
         let mut removed_groups = Vec::new();
         if known_lines < self.origins.len() {
             for (line, origin) in self.removed_lines(document) {
-                match (Self::lock_of(origin), &origin.kind) {
+                match (Self::lock_of_origin(origin), &origin.kind) {
                     (Some(lock), _) => {
                         problems.push(UnsupportedEdit::LockedLineRemoved { line, lock });
                     }

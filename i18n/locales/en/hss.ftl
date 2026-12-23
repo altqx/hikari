@@ -36,3 +36,5 @@ hss-lost-more = { $count ->
     [one] and { $count } more
    *[other] and { $count } more
 }
+
+hss-locked-lines = These lines stay as they are:

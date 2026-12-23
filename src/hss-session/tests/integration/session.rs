@@ -1,8 +1,10 @@
 use crate::{MemoryIncludes, encode, fixtures, line_of, open, replace};
-use hikari_document::{Command, DocumentSession, SubtitleDocument};
+use hikari_document::{
+    Command, CommandRefusal, DocumentSession, Selection, SessionEvent, SubtitleDocument,
+};
 use hikari_hss::{HssBlock, parse_hss};
 use hikari_hss_session::{HssBinding, HssSaveRefusal, LockReason, UnsupportedEdit, open_hss};
-use hikari_subtitle::{Line, SharedLine};
+use hikari_subtitle::{Line, LineId, LockedLine, SharedLine};
 use std::collections::{BTreeSet, HashMap};
 
 fn lf_without_bom(bytes: &[u8]) -> Vec<u8> {
@@ -163,6 +165,69 @@ fn locked_lines_refuse_to_save_instead_of_dropping_edits() {
             "{id} #{nth}"
         );
     }
+}
+
+#[test]
+fn an_edit_of_a_locked_line_is_refused_when_it_is_made() {
+    let op = format!("{OP}\n@c2b3c4d5 1 2\nstyle: Default\n> Do re\n");
+    let includes = MemoryIncludes(HashMap::from([("op.hss", op.leak() as &str)]));
+    let source = LOCKED.to_owned() + "\n@m2m2m2m2 9 10\nstyle: Default\n> Own\n";
+    let mut session = DocumentSession::new(open(&source, &includes), false);
+    let id_of = |session: &DocumentSession, id, nth| line_of(session.document(), id, nth).id;
+    let own = id_of(&session, "m2m2m2m2", 0);
+    let song = id_of(&session, "b2b3c4d5", 0);
+    let karaoke = id_of(&session, "r6m2q4za", 0);
+    let opened = encode(session.document()).unwrap().bytes;
+
+    fn run(
+        session: &mut DocumentSession,
+        edit: impl FnOnce(&mut SubtitleDocument) -> bool,
+    ) -> Result<(), CommandRefusal> {
+        let revision = session.revision();
+        session.run(Command::new("Edit", revision, BTreeSet::new(), false, edit))
+    }
+    fn retyped(doc: &mut SubtitleDocument, id: LineId) -> bool {
+        let mut line = Line::clone(doc.line(id).unwrap());
+        line.text.push(b'!');
+        doc.replace_line(SharedLine::new(line))
+    }
+    let locked = |line, lock| [LockedLine { line, lock }];
+    let refused = Err(CommandRefusal::LockedLines);
+
+    let both = run(&mut session, |doc| retyped(doc, own) && retyped(doc, song));
+    assert_eq!(both, refused);
+    assert_eq!(
+        session.last_locked_lines(),
+        locked(song, LockReason::Included)
+    );
+    assert_eq!(run(&mut session, |doc| doc.remove_line(karaoke)), refused);
+    assert_eq!(
+        session.last_locked_lines(),
+        locked(karaoke, LockReason::Karaoke)
+    );
+    assert_eq!(run(&mut session, |doc| doc.move_line(song, None)), refused);
+    assert!(!session.edit_draft_text(song, b"Typed".to_vec()));
+    assert_eq!(encode(session.document()).unwrap().bytes, opened);
+
+    assert!(run(&mut session, |doc| retyped(doc, own)).is_ok());
+    session.set_selection(Selection {
+        active: Some(own),
+        selected: BTreeSet::from([own, song]),
+        ..Selection::single(own)
+    });
+    session.drain_events();
+    assert!(session.edit_draft_text(own, b"Typed".to_vec()));
+    assert!(session.commit_draft_to_selected("Edit", true, None, None));
+    let text = |id| session.document().line(id).unwrap().text.clone();
+    assert_eq!(
+        (text(own), text(song)),
+        (b"Typed".to_vec(), b"La la".to_vec())
+    );
+    let told = session.drain_events().into_iter().any(|event| {
+        matches!(event, SessionEvent::LinesLocked { lines } if lines == locked(song, LockReason::Included))
+    });
+    assert!(told);
+    encode(session.document()).unwrap();
 }
 
 #[test]

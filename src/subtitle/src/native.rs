@@ -1,4 +1,5 @@
-use crate::line::SharedLine;
+use crate::document::Document;
+use crate::line::{LineId, SharedLine};
 use crate::parts::DocumentParts;
 use std::any::Any;
 use std::fmt;
@@ -12,12 +13,37 @@ pub struct NativeCopy {
     pub files: Vec<(String, Vec<u8>)>,
 }
 
+/// Why a row can't be edited in place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LockReason {
+    Included,
+    Karaoke,
+    KaraokePart,
+    Generated,
+}
+
+/// A Line that an edit may not change here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LockedLine {
+    pub line: LineId,
+    pub lock: LockReason,
+}
+
 /// What a file format holds that a Document can't show, for the crate that reads and writes that format.
 pub trait NativeFormat: Any + Send + Sync {
     fn extension(&self) -> &'static str;
 
     /// `None` when the format can't hold `parts` as they are now.
     fn copy_of(&self, parts: &DocumentParts<SharedLine>) -> Option<NativeCopy>;
+
+    fn lock_of(&self, line: LineId) -> Option<LockReason>;
+
+    /// The locked Lines that `after`, an edited copy of `before`, changed, removed or moved.
+    fn locked_changes(
+        &self,
+        before: &Document<SharedLine>,
+        after: &Document<SharedLine>,
+    ) -> Vec<LockedLine>;
 }
 
 /// The [`NativeFormat`] of a Document. Every clone and undo step of the Document shares it.

@@ -441,6 +441,11 @@ impl<L: LinePayload> Document<L> {
         &self.touched.lines
     }
 
+    /// Whether Lines moved since the last [`take_touched`](Self::take_touched), or since this copy was made.
+    pub fn reordered(&self) -> bool {
+        self.touched.reordered
+    }
+
     /// The Lines added, removed, changed or moved since the last call, or since this copy was made.
     pub fn take_touched(&mut self) -> Touched {
         std::mem::take(&mut self.touched)

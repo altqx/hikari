@@ -235,6 +235,7 @@ fn register_commands(cx: &mut App) {
 
 /// Installs updates, help commands, the hang watchdog and crash reports, as qt-final's `runWindow` did.
 pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
+    hss::install_lock_notices(cx);
     let watchdog = match (&config.user_folder, config.interactive) {
         (Some(folder), true) => {
             let crashes = crash_folder(folder);

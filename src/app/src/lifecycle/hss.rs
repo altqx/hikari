@@ -5,15 +5,18 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Global, SharedString};
+use gpui::{App, Entity, Global, SharedString};
 use hikari_ass::{Loaded, load_subtitle};
-use hikari_document::{DocumentId, RecoveryContent, SubtitleDocument, atomic_write};
+use hikari_document::{DocumentId, RecoveryContent, SessionEvent, SubtitleDocument, atomic_write};
 use hikari_hss::{IncludeError, IncludeResolver};
 use hikari_hss_session::{
     FsIncludeResolver, HSS_EXTENSION, HssBinding, HssSave, HssSaveRefusal, IncludeSource,
     LocalPath, LockReason, NameOnDisk, UnsupportedEdit, open_hss, open_hss_file,
 };
-use hikari_shell::{LogNoticeRequest, LogSeverity, WorkspaceHandle, post_notice};
+use hikari_shell::{
+    DocumentSessionChanged, DocumentSessionEntity, LogNoticeRequest, LogSeverity, WorkspaceHandle,
+    post_notice,
+};
 use hikari_subtitle::LineId;
 use hikari_workspace::nearest_project_root;
 
@@ -243,6 +246,47 @@ pub(crate) fn tell_not_saved(
     };
     notify(id, target, LogSeverity::Error, text.clone(), details, cx);
     text
+}
+
+/// Names the Lines an edit left alone because an included file or a karaoke block holds them.
+pub(crate) fn install_lock_notices(cx: &mut App) {
+    cx.observe_new(|_: &mut DocumentSessionEntity, _, cx| {
+        cx.subscribe_self(|session, event: &DocumentSessionChanged, cx| {
+            let locked = event.events.iter().filter_map(|event| match event {
+                SessionEvent::LinesLocked { lines } => Some(lines),
+                _ => None,
+            });
+            let problems: Vec<UnsupportedEdit> = locked
+                .flatten()
+                .map(|locked| UnsupportedEdit::LockedLineEdited {
+                    line: locked.line,
+                    lock: locked.lock,
+                })
+                .collect();
+            if problems.is_empty() {
+                return;
+            }
+            let list = problem_list(&problems, session.document(), cx);
+            let session = cx.entity();
+            cx.defer(move |cx| tell_locked(&session, &list, cx));
+        })
+        .detach();
+    })
+    .detach();
+}
+
+fn tell_locked(session: &Entity<DocumentSessionEntity>, list: &[String], cx: &mut App) {
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.clone()) else {
+        return;
+    };
+    let workspace = workspace.read(cx);
+    let Some(id) = workspace.document_of(session) else {
+        return;
+    };
+    let target = workspace.destination(id).map(Path::to_path_buf);
+    let (text, details) = with_list(tr(cx, "hss-locked-lines"), list, cx);
+    let target = target.unwrap_or_default();
+    notify(id, &target, LogSeverity::Warning, text, details, cx);
 }
 
 #[derive(Default)]
