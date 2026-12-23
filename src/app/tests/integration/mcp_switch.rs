@@ -10,10 +10,6 @@ use hikari_ai::mcp_server::{
 };
 use serde_json::Value;
 
-#[cfg(windows)]
-#[path = "../../src/agent_pipe.rs"]
-mod agent_pipe;
-
 const TOKEN: &str = "session-token";
 const TWO_REQUESTS: &str = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n\n\
                             {\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}";
@@ -108,18 +104,24 @@ fn a_bridge_without_a_channel_says_why_and_fails() {
 #[test]
 fn an_agent_reaches_its_private_pipe_only_with_the_token() {
     use hikari_ai::mcp_bridge::relay_pipe;
+    use hikari_os_hooks::{AgentPipe, connect_agent_pipe};
     use std::io::{BufRead, BufReader, Read};
 
     let folder = user_folder("pipe");
-    let pipe = agent_pipe::open(None).expect("open the agent's pipe");
+    let pipe = Arc::new(AgentPipe::open(None).expect("open the agent's pipe"));
     let name = pipe.name().to_owned();
     let server = McpServer::new(Arc::new(|| None), TOKEN);
     server.set_channel("t1");
     server.listen_pipe(pipe, Box::new(|_| true));
 
-    let app = agent_pipe::connect(&name).expect("connect to the pipe");
+    let app = connect_agent_pipe(&name).expect("connect to the pipe");
     let mut refused = Vec::new();
-    let _ = relay_pipe(app, "guess", TWO_REQUESTS.as_bytes(), &mut refused);
+    let _ = relay_pipe(
+        Box::new(app),
+        "guess",
+        TWO_REQUESTS.as_bytes(),
+        &mut refused,
+    );
     assert!(refused.is_empty());
 
     let mut bridge = Command::new(env!("CARGO_BIN_EXE_hikarisub"))
