@@ -183,6 +183,7 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("GLOBAL_SHOW_MUX_QUEUE", "mux-queue"),
     ("GLOBAL_MUX_ALL", "mux-all"),
     ("GLOBAL_MUX_CHANGED", "mux-changed"),
+    ("GLOBAL_SHOW_GENERATED_LINES", "show"),
     ("GLOBAL_SHOW_LOG", "log"),
     ("GLOBAL_SHOW_QC_NOTES", "qc-notes"),
     ("GLOBAL_SHOW_SHIFT_TIMES", "shift-times"),

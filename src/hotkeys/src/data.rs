@@ -1180,6 +1180,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
         id: 5337,
     },
     HotkeyActionDef {
+        symbol: "GLOBAL_SHOW_GENERATED_LINES",
+        id: 5408,
+    },
+    HotkeyActionDef {
         symbol: "GLOBAL_SHOW_MUX_QUEUE",
         id: 5395,
     },
@@ -2594,6 +2598,7 @@ pub const HOTKEY_SYMBOLS_BY_ID: &[(i32, &str)] = &[
     (5398, "GLOBAL_SHOW_CHAPTERS"),
     (5399, "GLOBAL_IMPORT_MTXCFG"),
     (5400, "GLOBAL_CONVERT_TO_HSS"),
+    (5408, "GLOBAL_SHOW_GENERATED_LINES"),
     (6001, "NODE_GRAPH_ADD_NODE"),
     (6002, "NODE_GRAPH_COPY"),
     (6003, "NODE_GRAPH_CUT"),
@@ -3120,6 +3125,7 @@ pub const HOTKEY_NAMES: &[(i32, &str)] = &[
     (5398, "Chapters"),
     (5399, "Import MKVToolNix settings…"),
     (5400, "Convert to .hss…"),
+    (5408, "Show generated lines"),
     (6001, "Add node…"),
     (6002, "Copy"),
     (6003, "Cut"),
@@ -3169,6 +3175,12 @@ pub const MAIN_DEFAULTS: &[HotkeyDefaultDef] = &[
         window: HotkeyWindow::Global,
         name: "Close tab",
         accel: "Ctrl-W",
+    },
+    HotkeyDefaultDef {
+        id: 5408,
+        window: HotkeyWindow::Global,
+        name: "Show generated lines",
+        accel: "Ctrl-Shift-L",
     },
     HotkeyDefaultDef {
         id: 5030,
@@ -4632,6 +4644,7 @@ pub const HOTKEY_FTL_IDS: &[(i32, &str)] = &[
     (5398, "hotkeys-chapters"),
     (5399, "hotkeys-import-mkvtoolnix-settings"),
     (5400, "hotkeys-convert-to-hss"),
+    (5408, "hotkeys-show-generated-lines"),
     (6001, "hotkeys-add-node"),
     (6002, "hotkeys-copy"),
     (6003, "hotkeys-cut"),

@@ -10,6 +10,7 @@ mod edit;
 mod effects;
 mod fs_includes;
 mod generated;
+mod includes;
 mod info;
 mod karaoke;
 mod line_details;
@@ -21,6 +22,7 @@ mod project;
 mod reconcile;
 mod rows;
 mod save_as;
+mod shown_script;
 mod styles;
 mod tool_info;
 
@@ -39,8 +41,11 @@ pub use effects::{
     EffectRefusal, effect_of, generator_of, insert_block, release_sources, set_effect,
 };
 pub use fs_includes::FsIncludeResolver;
-pub use generated::{BlockFailure, GeneratedView, SourceState, with_generated_lines};
+pub use generated::{
+    BlockFailure, BlockLines, GeneratedView, MadeLines, SourceState, with_generated_lines,
+};
 pub use hikari_subtitle::LockReason;
+pub use includes::ChangedIncludes;
 pub use karaoke::{KaraokeEditError, edit_karaoke, karaoke_to_blocks};
 pub use line_details::LineDetails;
 pub use line_kinds::{LineKind, LineKinds};
@@ -52,3 +57,4 @@ pub use rows::{
     infer_ass_rows,
 };
 pub use save_as::{HSS_EXTENSION, SaveAsOffer, SaveAsRefusal, hss_save_as_path, save_as_offer};
+pub use shown_script::ShownScript;

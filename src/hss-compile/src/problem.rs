@@ -1,5 +1,7 @@
+use crate::SourceFiles;
 use hikari_hss::{
-    CompileError, GeneratorFailure, HssDiagnostic, HssDiagnosticKind, IncludeError, ReadOnlyReason,
+    CompileError, GeneratorFailure, HssDiagnostic, HssDiagnosticKind, HssId, IncludeError,
+    IncludeResolver, ReadOnlyReason,
 };
 use hikari_hss_session::HssSaveRefusal;
 use std::path::{Path, PathBuf};
@@ -53,7 +55,7 @@ impl Problem {
                 field_line(source, "automation", path)
             }
             HssDiagnosticKind::ChangeWithoutLine { change, .. } => {
-                block_line(source, change.as_str())
+                block_line(source, change).unwrap_or(1)
             }
             _ => diagnostic.pos.line.max(1),
         };
@@ -65,7 +67,12 @@ impl Problem {
         }
     }
 
-    pub(crate) fn of_compile_error(root: &Path, source: &[u8], error: CompileError) -> Self {
+    pub(crate) fn of_compile_error(
+        root: &Path,
+        source: &[u8],
+        error: CompileError,
+        files: &SourceFiles<'_>,
+    ) -> Self {
         let in_root = |line, kind| Self {
             file: root.to_path_buf(),
             line,
@@ -92,14 +99,51 @@ impl Problem {
                     ProblemKind::File(error),
                 )
             }
-            CompileError::Generator { block, failure, .. } => in_root(
-                block_line(source, block.as_str()),
-                ProblemKind::Generator(failure),
-            ),
+            CompileError::Generator { block, failure, .. } => {
+                Self::of_block(root, source, &block, failure, files)
+            }
             CompileError::CannotCompile(reasons) => in_root(1, ProblemKind::CannotCompile(reasons)),
             CompileError::IncludeResolverRequired => in_root(1, ProblemKind::IncludesNotLoaded),
         }
     }
+}
+
+impl Problem {
+    /// At the block, in `root` or in what it includes.
+    pub(crate) fn of_block(
+        root: &Path,
+        source: &[u8],
+        block: &HssId,
+        failure: GeneratorFailure,
+        files: &SourceFiles<'_>,
+    ) -> Self {
+        let in_root = block_line(source, block).map(|line| (root.to_path_buf(), line));
+        let in_included = || {
+            files.loaded().into_iter().find_map(|path| {
+                let line = block_line(&files.load(&path).ok()?, block)?;
+                Some((root.with_file_name(path), line))
+            })
+        };
+        let (file, line) = in_root
+            .or_else(in_included)
+            .unwrap_or_else(|| (root.to_path_buf(), 1));
+        Self {
+            file,
+            line,
+            column: 1,
+            kind: ProblemKind::Generator(failure),
+        }
+    }
+}
+
+/// The text line of the block with `id`.
+fn block_line(source: &[u8], id: &HssId) -> Option<usize> {
+    let source = String::from_utf8_lossy(source);
+    let names_id = |line: &str| {
+        let head = line.strip_prefix('[').and_then(|line| line.split_once(']'));
+        head.is_some_and(|(head, _)| head.split_whitespace().any(|word| word == id.as_str()))
+    };
+    source.lines().position(names_id).map(|at| at + 1)
 }
 
 /// The text line of the `key` field that names `path`, or of the first one with that key.
@@ -115,15 +159,4 @@ pub(crate) fn field_line(source: &[u8], key: &str, path: &str) -> usize {
         .find(|(_, value)| value.starts_with(path))
         .or_else(|| fields().next())
         .map_or(1, |(line, _)| line)
-}
-
-/// The text line of the header of the block with this id.
-fn block_line(source: &[u8], id: &str) -> usize {
-    String::from_utf8_lossy(source)
-        .lines()
-        .position(|line| {
-            let header = line.strip_prefix('[').and_then(|rest| rest.split_once(']'));
-            header.is_some_and(|(header, _)| header.split(' ').nth(1) == Some(id))
-        })
-        .map_or(1, |at| at + 1)
 }

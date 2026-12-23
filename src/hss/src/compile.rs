@@ -5,9 +5,9 @@ use crate::generated_change::{ChangeBlock, MadePlace, SourceTimes, lay_changes};
 use crate::id::{HssId, derive_line_seed, lua_seed_53};
 use crate::includes::{IncludeError, IncludeLimits, IncludeResolver, path_from, resolve_includes};
 use crate::model::{
-    AssBlock, EffectBlock, EffectKind, GraphBlock, HssBlock, HssDocument, HssHeader, KaraokeBlock,
-    LineBlock, MotionBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock, TemplaterKind,
-    TextDirection,
+    AssBlock, BlockMeta, EffectBlock, EffectKind, GraphBlock, HssBlock, HssDocument, HssHeader,
+    KaraokeBlock, LineBlock, MotionBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
+    TemplaterKind, TextDirection,
 };
 use crate::script_paths::{script_path_fits_ass, script_paths_value};
 use crate::time::format_hss_number;
@@ -115,6 +115,30 @@ pub struct GeneratedAssLine {
     pub extradata: Vec<(String, Vec<u8>)>,
     /// Where a change finds the Line again. `None` when its maker can't say.
     pub place: Option<MadePlace>,
+}
+
+impl From<&Line> for GeneratedAssLine {
+    fn from(line: &Line) -> Self {
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        let extra = line.extra.iter();
+        Self {
+            comment: line.comment,
+            layer: line.layer.value,
+            start: line.start.value,
+            end: line.end.value,
+            style: text(&line.style),
+            actor: text(&line.actor),
+            margin_left: line.margin_left.value,
+            margin_right: line.margin_right.value,
+            margin_vertical: line.margin_vertical.value,
+            effect: text(&line.effect),
+            text: text(&line.text),
+            extradata: extra
+                .map(|entry| (text(&entry.key), entry.value.clone()))
+                .collect(),
+            place: None,
+        }
+    }
 }
 
 /// Generated Lines by their source, and the styles they need that the file doesn't have.
@@ -397,98 +421,19 @@ pub fn compile_to_ass(
     } = in_effect(doc, includes, options)?;
 
     let input_hash = compute_input_hash(doc, &styles, &blocks, generators, options);
-    let style_dirs: HashMap<&str, TextDirection> = styles
-        .iter()
-        .map(|s| (s.name.as_str(), s.direction))
-        .collect();
-
-    let templates: Vec<&TemplateBlock> = blocks
-        .iter()
-        .filter_map(|b| match b {
-            HssBlock::Template(t) => Some(t),
-            _ => None,
-        })
-        .collect();
-    let graphs: Vec<PlacedGraph<'_>> = blocks
-        .iter()
-        .filter_map(|b| match b {
-            HssBlock::Graph(g) => Some(PlacedGraph::new(g)),
-            _ => None,
-        })
-        .collect();
-
-    let mut effect_by_source: HashMap<HssId, &EffectBlock> = HashMap::new();
-    let mut motion_by_source: HashMap<HssId, &MotionBlock> = HashMap::new();
-    let mut ass_blocks: Vec<&AssBlock> = Vec::new();
-
-    for b in &blocks {
-        match b {
-            HssBlock::Effect(e) => {
-                for src in &e.sources {
-                    effect_by_source.entry(src.clone()).or_insert(e);
-                }
-            }
-            HssBlock::Motion(m) => {
-                for src in &m.sources {
-                    motion_by_source.entry(src.clone()).or_insert(m);
-                }
-            }
-            HssBlock::Ass(a) => ass_blocks.push(a),
-            _ => {}
-        }
-    }
-
-    let mut ass_data_by_line: HashMap<&HssId, Vec<&crate::model::AssExtraDataEntry>> =
-        HashMap::new();
-    for entry in ass_blocks.iter().flat_map(|ass| &ass.data) {
-        ass_data_by_line
-            .entry(&entry.line_id)
-            .or_default()
-            .push(entry);
-    }
     let ass_block = doc.blocks.iter().find_map(|b| match b {
         HssBlock::Ass(a) => Some(a),
         _ => None,
     });
-
-    let doc_seed = doc
-        .header
-        .seed
-        .clone()
-        .unwrap_or_else(|| HssId::parse("aaaaaaaa").expect("valid default seed"));
-
     let run = CompileRun::default();
+    let plan = Plan::new(doc, &styles, &blocks, &run, options);
+    let templates = &plan.templates;
     let mut events: Vec<PlannedEvent> = Vec::new();
     let mut not_run: HashSet<HssId> = HashSet::new();
-    let mut changes = Changes::of(&blocks, &run);
-    let context = |derived_seed| GeneratorContext {
-        doc,
-        blocks: &blocks,
-        styles: &styles,
-        run: &run,
-        derived_seed,
-        lua_seed_53: lua_seed_53(derived_seed),
-        include_sources_for_aegisub: options.include_sources_for_aegisub,
-    };
-    let run_graphs =
-        |source: &HssBlock, first_event, events: &mut _, not_run: &mut _, changes: &mut _| {
-            let seed_of =
-                |graph: &GraphBlock| graph.seed.clone().unwrap_or_else(|| doc_seed.clone());
-            append_matching_graphs(
-                source,
-                &graphs,
-                first_event,
-                generators,
-                &style_dirs,
-                events,
-                not_run,
-                changes,
-                |graph, source| context(derive_line_seed(&seed_of(graph), &graph.id, Some(source))),
-            )
-        };
+    let mut laying = Laying::new(&plan);
 
     if options.include_sources_for_aegisub {
-        for t in &templates {
+        for t in templates {
             events.push(PlannedEvent {
                 line: template_as_comment_line(t),
                 source: t.id.clone(),
@@ -496,7 +441,7 @@ pub fn compile_to_ass(
                 is_for_aegisub: true,
             });
         }
-        for PlacedGraph { graph, .. } in &graphs {
+        for PlacedGraph { graph, .. } in &plan.graphs {
             events.push(PlannedEvent {
                 line: graph_as_comment_line(graph),
                 source: graph.id.clone(),
@@ -507,143 +452,7 @@ pub fn compile_to_ass(
     }
 
     for block in &blocks {
-        match block {
-            HssBlock::Line(line) => {
-                if !passes_export_filters(line, options) {
-                    changes.leave_out(&line.id);
-                    continue;
-                }
-                let first_event = events.len();
-                if let Some(effect) = effect_by_source.get(&line.id) {
-                    let seed_ref = effect.seed.as_ref().unwrap_or(&doc_seed);
-                    let derived = derive_line_seed(seed_ref, &effect.id, Some(&line.id));
-                    let ctx = context(derived);
-                    if let Some(gen_lines) = generators.run_effect(effect, block, &ctx)? {
-                        let gen_lines = changes.lay(gen_lines, block);
-                        let mapped =
-                            map_generated_lines(gen_lines, EFFECT_FROM_KEY, &line.id, &style_dirs);
-                        match effect.kind {
-                            EffectKind::Layers => {
-                                events.extend(mapped);
-                                events.push(PlannedEvent {
-                                    line: build_ass_line(
-                                        line,
-                                        &style_dirs,
-                                        ass_data_by_line
-                                            .get(&line.id)
-                                            .map(Vec::as_slice)
-                                            .unwrap_or(&[]),
-                                        options.include_sources_for_aegisub,
-                                    ),
-                                    source: line.id.clone(),
-                                    generated: false,
-                                    is_for_aegisub: false,
-                                });
-                            }
-                            EffectKind::Gradient | EffectKind::Frames | EffectKind::Other(_) => {
-                                events.extend(mapped);
-                            }
-                        }
-                        run_graphs(block, first_event, &mut events, &mut not_run, &mut changes)?;
-                        continue;
-                    }
-                    not_run.insert(effect.id.clone());
-                }
-
-                if let Some(motion) = motion_by_source.get(&line.id) {
-                    let derived = derive_line_seed(&doc_seed, &motion.id, Some(&line.id));
-                    let ctx = context(derived);
-                    if let Some(gen_lines) = generators.run_motion(motion, block, &ctx)? {
-                        let gen_lines = changes.lay(gen_lines, block);
-                        events.extend(map_generated_lines(
-                            gen_lines,
-                            EFFECT_FROM_KEY,
-                            &line.id,
-                            &style_dirs,
-                        ));
-                        continue;
-                    }
-                    not_run.insert(motion.id.clone());
-                }
-
-                events.push(PlannedEvent {
-                    line: build_ass_line(
-                        line,
-                        &style_dirs,
-                        ass_data_by_line
-                            .get(&line.id)
-                            .map(Vec::as_slice)
-                            .unwrap_or(&[]),
-                        options.include_sources_for_aegisub,
-                    ),
-                    source: line.id.clone(),
-                    generated: false,
-                    is_for_aegisub: false,
-                });
-
-                run_graphs(block, first_event, &mut events, &mut not_run, &mut changes)?;
-            }
-            HssBlock::Karaoke(kara) => {
-                if options.forced_only {
-                    changes.leave_out(&kara.id);
-                    continue;
-                }
-                if options.include_sources_for_aegisub {
-                    events.push(PlannedEvent {
-                        line: karaoke_as_source_comment(kara),
-                        source: kara.id.clone(),
-                        generated: false,
-                        is_for_aegisub: true,
-                    });
-                }
-                if kara.comment {
-                    continue;
-                }
-                let first_event = events.len();
-
-                let matching_templates: Vec<&TemplateBlock> = templates
-                    .iter()
-                    .copied()
-                    .filter(|t| t.selects(&kara.style))
-                    .collect();
-
-                let mut generated_from_templates = false;
-                if !matching_templates.is_empty() {
-                    let first = matching_templates[0];
-                    let seed_ref = first.seed.as_ref().unwrap_or(&doc_seed);
-                    let derived = derive_line_seed(seed_ref, &first.id, Some(&kara.id));
-                    let ctx = context(derived);
-                    if let Some(gen_lines) =
-                        generators.run_templates(&matching_templates, kara, &ctx)?
-                    {
-                        let gen_lines = changes.lay(gen_lines, block);
-                        events.extend(map_generated_lines(
-                            gen_lines,
-                            KARA_FROM_KEY,
-                            &kara.id,
-                            &style_dirs,
-                        ));
-                        generated_from_templates = true;
-                    } else {
-                        not_run.extend(matching_templates.iter().map(|t| t.id.clone()));
-                    }
-                }
-
-                if !generated_from_templates {
-                    for line in compile_karaoke_builtin(kara, &style_dirs) {
-                        events.push(PlannedEvent {
-                            line,
-                            source: kara.id.clone(),
-                            generated: false,
-                            is_for_aegisub: false,
-                        });
-                    }
-                }
-
-                run_graphs(block, first_event, &mut events, &mut not_run, &mut changes)?;
-            }
-            _ => {}
-        }
+        plan.events_of(block, generators, &mut events, &mut not_run, &mut laying)?;
     }
 
     let extradata_table = number_lines(&mut events);
@@ -659,7 +468,7 @@ pub fn compile_to_ass(
         &doc.header,
         &styles,
         ass_block,
-        &templates,
+        templates,
         options,
         &input_hash,
         &output_hash,
@@ -681,7 +490,7 @@ pub fn compile_to_ass(
         kind: HssDiagnosticKind::ScriptPathDoesNotFitAss { path: path.clone() },
     }));
 
-    diagnostics.extend(changes.without_line(&not_run));
+    diagnostics.extend(laying.without_line(&not_run));
 
     let garbage_records = build_garbage_records(&doc.header, options.source_folder);
     if !garbage_records.is_empty() {
@@ -791,6 +600,507 @@ pub fn compile_to_ass(
             .collect(),
         styles,
     })
+}
+
+/// What makes the Lines of each block of a file, for a compile and for the picture.
+struct Plan<'a> {
+    doc: &'a HssDocument,
+    blocks: &'a [HssBlock],
+    styles: &'a [StyleBlock],
+    style_dirs: HashMap<&'a str, TextDirection>,
+    templates: Vec<&'a TemplateBlock>,
+    graphs: Vec<PlacedGraph<'a>>,
+    effect_by_source: HashMap<&'a HssId, &'a EffectBlock>,
+    motion_by_source: HashMap<&'a HssId, &'a MotionBlock>,
+    data_by_line: HashMap<&'a HssId, Vec<&'a crate::model::AssExtraDataEntry>>,
+    changes: HashMap<&'a HssId, Vec<&'a ChangeBlock>>,
+    doc_seed: HssId,
+    run: &'a CompileRun,
+    options: &'a CompileOptions<'a>,
+}
+
+impl<'a> Plan<'a> {
+    fn new(
+        doc: &'a HssDocument,
+        styles: &'a [StyleBlock],
+        blocks: &'a [HssBlock],
+        run: &'a CompileRun,
+        options: &'a CompileOptions<'a>,
+    ) -> Self {
+        let mut plan = Self {
+            doc,
+            blocks,
+            styles,
+            style_dirs: styles
+                .iter()
+                .map(|s| (s.name.as_str(), s.direction))
+                .collect(),
+            templates: Vec::new(),
+            graphs: Vec::new(),
+            effect_by_source: HashMap::new(),
+            motion_by_source: HashMap::new(),
+            data_by_line: HashMap::new(),
+            changes: HashMap::new(),
+            doc_seed: doc
+                .header
+                .seed
+                .clone()
+                .unwrap_or_else(|| HssId::parse("aaaaaaaa").expect("valid default seed")),
+            run,
+            options,
+        };
+        for block in blocks {
+            match block {
+                HssBlock::Template(template) => plan.templates.push(template),
+                HssBlock::Graph(graph) => plan.graphs.push(PlacedGraph::new(graph)),
+                HssBlock::Effect(effect) => {
+                    for source in &effect.sources {
+                        plan.effect_by_source.entry(source).or_insert(effect);
+                    }
+                }
+                HssBlock::Motion(motion) => {
+                    for source in &motion.sources {
+                        plan.motion_by_source.entry(source).or_insert(motion);
+                    }
+                }
+                HssBlock::Ass(ass) => {
+                    for entry in &ass.data {
+                        plan.data_by_line
+                            .entry(&entry.line_id)
+                            .or_default()
+                            .push(entry);
+                    }
+                }
+                HssBlock::Change(change) => {
+                    let changes = plan.changes.entry(&change.source).or_default();
+                    changes.push(change);
+                }
+                _ => {}
+            }
+        }
+        plan
+    }
+
+    fn context(&self, derived_seed: u64) -> GeneratorContext<'_> {
+        GeneratorContext {
+            doc: self.doc,
+            blocks: self.blocks,
+            styles: self.styles,
+            run: self.run,
+            derived_seed,
+            lua_seed_53: lua_seed_53(derived_seed),
+            include_sources_for_aegisub: self.options.include_sources_for_aegisub,
+        }
+    }
+
+    fn run_graphs(
+        &self,
+        source: &HssBlock,
+        first_event: usize,
+        generators: &dyn GeneratorProvider,
+        events: &mut Vec<PlannedEvent>,
+        not_run: &mut HashSet<HssId>,
+        laying: &mut Laying<'_>,
+    ) -> Result<(), CompileError> {
+        append_matching_graphs(
+            source,
+            &self.graphs,
+            first_event,
+            generators,
+            &self.style_dirs,
+            events,
+            not_run,
+            laying,
+            |graph, source| {
+                let seed = graph.seed.as_ref().unwrap_or(&self.doc_seed);
+                self.context(derive_line_seed(seed, &graph.id, Some(source)))
+            },
+        )
+    }
+
+    /// Whether a template, graph, effect or motion block makes Lines of `block`.
+    fn takes(&self, block: &HssBlock) -> bool {
+        let has_graph = || {
+            let styles = shown_styles(block);
+            let mut graphs = self.graphs.iter();
+            graphs.any(|graph| styles.iter().any(|style| graph.takes(style)))
+        };
+        match block {
+            HssBlock::Line(line) => {
+                !line.comment
+                    && (self.effect_by_source.contains_key(&line.id)
+                        || self.motion_by_source.contains_key(&line.id)
+                        || has_graph())
+            }
+            HssBlock::Karaoke(karaoke) => {
+                let mut templates = self.templates.iter();
+                !karaoke.comment && (templates.any(|t| t.selects(&karaoke.style)) || has_graph())
+            }
+            _ => false,
+        }
+    }
+
+    fn events_of(
+        &self,
+        block: &HssBlock,
+        generators: &dyn GeneratorProvider,
+        events: &mut Vec<PlannedEvent>,
+        not_run: &mut HashSet<HssId>,
+        laying: &mut Laying<'_>,
+    ) -> Result<(), CompileError> {
+        match block {
+            HssBlock::Line(line) => {
+                if !passes_export_filters(line, self.options) {
+                    laying.leave_out(&line.id);
+                    return Ok(());
+                }
+                let first_event = events.len();
+                if let Some(effect) = self.effect_by_source.get(&line.id) {
+                    let seed_ref = effect.seed.as_ref().unwrap_or(&self.doc_seed);
+                    let derived = derive_line_seed(seed_ref, &effect.id, Some(&line.id));
+                    let ctx = self.context(derived);
+                    if let Some(gen_lines) = generators.run_effect(effect, block, &ctx)? {
+                        let mapped = map_generated_lines(
+                            laying.lay(gen_lines, block),
+                            EFFECT_FROM_KEY,
+                            &line.id,
+                            &self.style_dirs,
+                        );
+                        match effect.kind {
+                            EffectKind::Layers => {
+                                events.extend(mapped);
+                                events.push(PlannedEvent {
+                                    line: build_ass_line(
+                                        line,
+                                        &self.style_dirs,
+                                        self.data_by_line
+                                            .get(&line.id)
+                                            .map(Vec::as_slice)
+                                            .unwrap_or(&[]),
+                                        self.options.include_sources_for_aegisub,
+                                    ),
+                                    source: line.id.clone(),
+                                    generated: false,
+                                    is_for_aegisub: false,
+                                });
+                            }
+                            EffectKind::Gradient | EffectKind::Frames | EffectKind::Other(_) => {
+                                events.extend(mapped);
+                            }
+                        }
+                        self.run_graphs(block, first_event, generators, events, not_run, laying)?;
+                        return Ok(());
+                    }
+                    not_run.insert(effect.id.clone());
+                }
+
+                if let Some(motion) = self.motion_by_source.get(&line.id) {
+                    let derived = derive_line_seed(&self.doc_seed, &motion.id, Some(&line.id));
+                    let ctx = self.context(derived);
+                    if let Some(gen_lines) = generators.run_motion(motion, block, &ctx)? {
+                        events.extend(map_generated_lines(
+                            laying.lay(gen_lines, block),
+                            EFFECT_FROM_KEY,
+                            &line.id,
+                            &self.style_dirs,
+                        ));
+                        return Ok(());
+                    }
+                    not_run.insert(motion.id.clone());
+                }
+
+                events.push(PlannedEvent {
+                    line: build_ass_line(
+                        line,
+                        &self.style_dirs,
+                        self.data_by_line
+                            .get(&line.id)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]),
+                        self.options.include_sources_for_aegisub,
+                    ),
+                    source: line.id.clone(),
+                    generated: false,
+                    is_for_aegisub: false,
+                });
+
+                self.run_graphs(block, first_event, generators, events, not_run, laying)?;
+            }
+            HssBlock::Karaoke(kara) => {
+                if self.options.forced_only {
+                    laying.leave_out(&kara.id);
+                    return Ok(());
+                }
+                if self.options.include_sources_for_aegisub {
+                    events.push(PlannedEvent {
+                        line: karaoke_as_source_comment(kara),
+                        source: kara.id.clone(),
+                        generated: false,
+                        is_for_aegisub: true,
+                    });
+                }
+                if kara.comment {
+                    return Ok(());
+                }
+                let first_event = events.len();
+
+                let matching_templates: Vec<&TemplateBlock> = self
+                    .templates
+                    .iter()
+                    .copied()
+                    .filter(|t| t.selects(&kara.style))
+                    .collect();
+
+                let mut generated_from_templates = false;
+                if !matching_templates.is_empty() {
+                    let first = matching_templates[0];
+                    let seed_ref = first.seed.as_ref().unwrap_or(&self.doc_seed);
+                    let derived = derive_line_seed(seed_ref, &first.id, Some(&kara.id));
+                    let ctx = self.context(derived);
+                    if let Some(gen_lines) =
+                        generators.run_templates(&matching_templates, kara, &ctx)?
+                    {
+                        events.extend(map_generated_lines(
+                            laying.lay(gen_lines, block),
+                            KARA_FROM_KEY,
+                            &kara.id,
+                            &self.style_dirs,
+                        ));
+                        generated_from_templates = true;
+                    } else {
+                        not_run.extend(matching_templates.iter().map(|t| t.id.clone()));
+                    }
+                }
+
+                if !generated_from_templates {
+                    for line in compile_karaoke_builtin(kara, &self.style_dirs) {
+                        events.push(PlannedEvent {
+                            line,
+                            source: kara.id.clone(),
+                            generated: false,
+                            is_for_aegisub: false,
+                        });
+                    }
+                }
+
+                self.run_graphs(block, first_event, generators, events, not_run, laying)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// What one source of an open file shows in place of itself or beside itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceLines {
+    pub lines: Vec<GeneratedAssLine>,
+    /// How many of `lines` come before the source's own Line, when that still shows.
+    pub before_own: Option<usize>,
+    /// Where each of `lines` comes from.
+    pub origins: Vec<GeneratedOrigin>,
+    /// The made Lines that a change removes, by number, with the change.
+    pub removed: Vec<(usize, HssId)>,
+}
+
+/// Which made Line of a source a generated Line is, and the change that is laid over it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneratedOrigin {
+    /// Its number among the Lines that all blocks made of the source, in the order they were asked, from 0.
+    pub made: usize,
+    pub change: Option<HssId>,
+}
+
+/// The part of a file that the Lines of one source are made from, besides the styles, the header,
+/// the templates and the graphs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MadeFrom {
+    /// The source with its effect and motion blocks.
+    Source,
+    /// Every karaoke block: templates run once for all of them and share their variables.
+    Karaoke,
+    File,
+}
+
+/// What the blocks of an open file make Lines from. It makes the Lines of one source at a time,
+/// without an ASS.
+#[derive(Debug)]
+pub struct LiveBlocks {
+    doc: HssDocument,
+    styles: Vec<StyleBlock>,
+    blocks: Vec<HssBlock>,
+    /// The same blocks without their comments and places in the file, to compare.
+    bare_header: HssHeader,
+    bare_styles: Vec<StyleBlock>,
+    bare: Vec<HssBlock>,
+}
+
+impl LiveBlocks {
+    pub fn new(
+        doc: HssDocument,
+        includes: Option<&dyn IncludeResolver>,
+        options: &CompileOptions<'_>,
+    ) -> Result<Self, CompileError> {
+        if !doc.can_compile() {
+            return Err(CompileError::CannotCompile(doc.read_only.clone()));
+        }
+        let InEffect { styles, blocks, .. } = in_effect(&doc, includes, options)?;
+        let mut bare = blocks.clone();
+        for meta in bare.iter_mut().filter_map(HssBlock::meta_mut) {
+            *meta = BlockMeta::default();
+        }
+        let mut bare_styles = styles.clone();
+        for style in &mut bare_styles {
+            style.meta = BlockMeta::default();
+        }
+        let bare_header = HssHeader {
+            meta: BlockMeta::default(),
+            ..doc.header.clone()
+        };
+        Ok(Self {
+            doc,
+            styles,
+            blocks,
+            bare_header,
+            bare_styles,
+            bare,
+        })
+    }
+
+    pub fn file(&self) -> GeneratorFile<'_> {
+        GeneratorFile {
+            doc: &self.doc,
+            styles: &self.styles,
+            blocks: &self.blocks,
+        }
+    }
+
+    /// Whether everything but the sources, their changes and their effect and motion blocks is the same.
+    pub fn has_same_setup(&self, other: &Self) -> bool {
+        self.bare_header == other.bare_header
+            && self.bare_styles == other.bare_styles
+            && shared_blocks(&self.bare).eq(shared_blocks(&other.bare))
+    }
+
+    pub fn has_same_karaoke(&self, other: &Self) -> bool {
+        karaoke_blocks(&self.bare).eq(karaoke_blocks(&other.bare))
+    }
+
+    pub fn has_same_blocks(&self, other: &Self) -> bool {
+        made_from_blocks(&self.bare).eq(made_from_blocks(&other.bare))
+    }
+
+    pub fn maker<'a>(
+        &'a self,
+        run: &'a CompileRun,
+        options: &'a CompileOptions<'a>,
+    ) -> LineMaker<'a> {
+        LineMaker {
+            plan: Plan::new(&self.doc, &self.styles, &self.blocks, run, options),
+            bare: Plan::new(&self.doc, &self.bare_styles, &self.bare, run, options),
+        }
+    }
+}
+
+fn shared_blocks(blocks: &[HssBlock]) -> impl Iterator<Item = &HssBlock> {
+    blocks.iter().filter(|block| {
+        matches!(
+            block,
+            HssBlock::Template(_) | HssBlock::Graph(_) | HssBlock::Ass(_)
+        )
+    })
+}
+
+/// All but the changes, which are laid over what the others make.
+fn made_from_blocks(blocks: &[HssBlock]) -> impl Iterator<Item = &HssBlock> {
+    let blocks = blocks.iter();
+    blocks.filter(|block| !matches!(block, HssBlock::Change(_)))
+}
+
+fn karaoke_blocks(blocks: &[HssBlock]) -> impl Iterator<Item = &HssBlock> {
+    let blocks = blocks.iter();
+    blocks.filter(|block| matches!(block, HssBlock::Karaoke(_)))
+}
+
+/// Makes the Lines of the sources of [`LiveBlocks`].
+pub struct LineMaker<'a> {
+    plan: Plan<'a>,
+    bare: Plan<'a>,
+}
+
+/// A block that others make Lines of.
+#[derive(Clone)]
+pub struct LiveSource<'a> {
+    pub id: &'a HssId,
+    block: &'a HssBlock,
+    /// The block, its effect and its motion without their comments and places, to compare.
+    pub bare: (
+        &'a HssBlock,
+        Option<&'a EffectBlock>,
+        Option<&'a MotionBlock>,
+    ),
+    /// Its changes, without their comments and places.
+    pub changes: Vec<&'a ChangeBlock>,
+}
+
+impl<'a> LineMaker<'a> {
+    /// The blocks that others make Lines of, in file order.
+    pub fn sources(&self) -> impl Iterator<Item = LiveSource<'a>> {
+        let blocks = self.plan.blocks.iter().zip(self.bare.blocks);
+        blocks
+            .filter(|(block, _)| self.plan.takes(block))
+            .filter_map(|(block, bare)| {
+                let id = block.id()?;
+                let effect = self.bare.effect_by_source.get(id).copied();
+                let motion = self.bare.motion_by_source.get(id).copied();
+                Some(LiveSource {
+                    id,
+                    block,
+                    bare: (bare, effect, motion),
+                    changes: self.bare.changes.get(id).cloned().unwrap_or_default(),
+                })
+            })
+    }
+
+    pub fn made_from(&self, source: &LiveSource<'_>) -> MadeFrom {
+        let styles = shown_styles(source.block);
+        let mut graphs = self.plan.graphs.iter();
+        if graphs.any(|graph| styles.iter().any(|style| graph.takes(style))) {
+            MadeFrom::File
+        } else if matches!(source.block, HssBlock::Karaoke(_)) {
+            MadeFrom::Karaoke
+        } else {
+            MadeFrom::Source
+        }
+    }
+
+    pub fn make(
+        &self,
+        source: &LiveSource<'_>,
+        generators: &dyn GeneratorProvider,
+    ) -> Result<SourceLines, CompileError> {
+        let mut events = Vec::new();
+        let mut not_run = HashSet::new();
+        let mut laying = Laying::new(&self.plan);
+        self.plan.events_of(
+            source.block,
+            generators,
+            &mut events,
+            &mut not_run,
+            &mut laying,
+        )?;
+        let mut made = SourceLines::default();
+        for event in events {
+            if event.generated {
+                made.lines.push(GeneratedAssLine::from(&event.line));
+            } else if !event.is_for_aegisub && !event.line.comment {
+                made.before_own.get_or_insert(made.lines.len());
+            }
+        }
+        made.origins = laying.lines;
+        made.removed = laying.removed;
+        Ok(made)
+    }
 }
 
 /// Gives the events their ids, and returns the table of their extradata.
@@ -1354,68 +1664,78 @@ fn map_generated_lines(
         .collect()
 }
 
-/// The file's changes to generated Lines, by source.
-struct Changes<'a> {
-    run: &'a CompileRun,
-    every: Vec<&'a ChangeBlock>,
-    by_source: HashMap<&'a HssId, Vec<&'a ChangeBlock>>,
-    laid: HashSet<HssId>,
+/// Lays the file's changes over what its blocks make, and keeps where each went.
+struct Laying<'a> {
+    plan: &'a Plan<'a>,
+    made: usize,
+    lines: Vec<GeneratedOrigin>,
+    removed: Vec<(usize, HssId)>,
+    in_read_lines: Vec<HssId>,
     left_out: HashSet<HssId>,
 }
 
-impl<'a> Changes<'a> {
-    fn of(blocks: &'a [HssBlock], run: &'a CompileRun) -> Self {
-        let every = blocks.iter().filter_map(|block| match block {
-            HssBlock::Change(change) => Some(change),
-            _ => None,
-        });
-        let every: Vec<&ChangeBlock> = every.collect();
-        let mut by_source: HashMap<_, Vec<_>> = HashMap::new();
-        for &change in &every {
-            by_source.entry(&change.source).or_default().push(change);
-        }
+impl<'a> Laying<'a> {
+    fn new(plan: &'a Plan<'a>) -> Self {
         Self {
-            run,
-            every,
-            by_source,
-            laid: HashSet::new(),
+            plan,
+            made: 0,
+            lines: Vec::new(),
+            removed: Vec::new(),
+            in_read_lines: Vec::new(),
             left_out: HashSet::new(),
         }
     }
 
     fn leave_out(&mut self, source: &HssId) {
-        if self.by_source.contains_key(source) {
+        if self.plan.changes.contains_key(source) {
             self.left_out.insert(source.clone());
         }
     }
 
     fn lay(&mut self, made: Vec<GeneratedAssLine>, source: &HssBlock) -> Vec<GeneratedAssLine> {
-        let changes = source.id().and_then(|id| self.by_source.get(id));
+        let before = self.made;
+        self.made += made.len();
+        let changes = source.id().and_then(|id| self.plan.changes.get(id));
         let Some((changes, times)) = changes.zip(SourceTimes::of(source)) else {
+            let origins = (before..self.made).map(|made| GeneratedOrigin { made, change: None });
+            self.lines.extend(origins);
             return made;
         };
         let (in_them, changes): (Vec<&ChangeBlock>, Vec<_>) = changes
             .iter()
-            .partition(|change| self.run.has_changes_in(change));
-        self.laid
-            .extend(in_them.into_iter().map(|change| change.id.clone()));
+            .partition(|change| self.plan.run.has_changes_in(change));
+        let in_them = in_them.into_iter().map(|change| change.id.clone());
+        self.in_read_lines.extend(in_them);
         let laid = lay_changes(&made, times, changes);
-        self.laid
-            .extend(laid.removed.into_iter().map(|(_, change)| change));
+        let removed = laid.removed.into_iter();
+        self.removed
+            .extend(removed.map(|(made, change)| (before + made, change)));
         let lines = laid.lines.into_iter().map(|laid| {
-            self.laid.extend(laid.change);
+            self.lines.push(GeneratedOrigin {
+                made: before + laid.made,
+                change: laid.change,
+            });
             laid.line
         });
         lines.collect()
     }
 
-    fn without_line(&self, not_run: &HashSet<HssId>) -> impl Iterator<Item = HssDiagnostic> {
-        let lost = self.every.iter().filter(|change| {
-            !self.laid.contains(&change.id)
-                && !self.left_out.contains(&change.source)
-                && !not_run.contains(&change.by)
+    fn without_line(&self, not_run: &HashSet<HssId>) -> Vec<HssDiagnostic> {
+        let shown = self.lines.iter().filter_map(|line| line.change.as_ref());
+        let removed = self.removed.iter().map(|(_, change)| change);
+        let laid: HashSet<&HssId> = shown.chain(removed).chain(&self.in_read_lines).collect();
+        let blocks = self.plan.blocks.iter();
+        let lost = blocks.filter_map(|block| match block {
+            HssBlock::Change(change)
+                if !laid.contains(&change.id)
+                    && !self.left_out.contains(&change.source)
+                    && !not_run.contains(&change.by) =>
+            {
+                Some(change)
+            }
+            _ => None,
         });
-        lost.map(|change| HssDiagnostic {
+        let told = lost.map(|change| HssDiagnostic {
             severity: HssSeverity::Warning,
             pos: HssPosition::default(),
             excerpt: change.id.to_string(),
@@ -1423,7 +1743,8 @@ impl<'a> Changes<'a> {
                 change: change.id.clone(),
                 source: change.source.clone(),
             },
-        })
+        });
+        told.collect()
     }
 }
 
@@ -1473,7 +1794,7 @@ fn append_matching_graphs<'a>(
     style_dirs: &HashMap<&str, TextDirection>,
     events: &mut Vec<PlannedEvent>,
     not_run: &mut HashSet<HssId>,
-    changes: &mut Changes<'_>,
+    laying: &mut Laying<'_>,
     context: impl Fn(&GraphBlock, &HssId) -> GeneratorContext<'a>,
 ) -> Result<(), CompileError> {
     let Some(source_id) = source.id() else {
@@ -1492,7 +1813,7 @@ fn append_matching_graphs<'a>(
             Some(lines) => {
                 effective.push(placed);
                 made.extend(map_generated_lines(
-                    changes.lay(lines, source),
+                    laying.lay(lines, source),
                     KARA_FROM_KEY,
                     source_id,
                     style_dirs,
