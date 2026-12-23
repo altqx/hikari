@@ -8,7 +8,7 @@ use gpui::{
     Rgba, SharedString, Stateful, Window, anchored, canvas, deferred, div, img, point, prelude::*,
     px,
 };
-use hikari_shell::{active_theme, colour_to_rgba};
+use hikari_shell::{active_theme, colour_to_rgba, program_direction};
 use hikari_theme::{Colour, IconBridge, Roles, ThemeMetrics};
 
 #[derive(Clone, Copy)]
@@ -106,7 +106,14 @@ pub(crate) fn icon(
     let bridge = IconBridge::try_global(cx)?;
     let accent = active_theme(cx).roles.accent();
     bridge
-        .icon_element(role, px(size), tint, accent, false, window)
+        .icon_element(
+            role,
+            px(size),
+            tint,
+            accent,
+            program_direction(cx).is_rtl(),
+            window,
+        )
         .map(IntoElement::into_any_element)
 }
 

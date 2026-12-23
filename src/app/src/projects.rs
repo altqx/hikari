@@ -17,10 +17,10 @@ use hikari_shell::{
     BarCommand, CommandAvailability, CommandError, CommandRegistry, FileDialogOutcome,
     FileDialogRole, FileDialogService, ForwardedLaunchQueue, ForwardedRequest, I18nHandle,
     InlineBarAction, InlineBarSeverity, InlineBarSpec, LastDirMemory, LogNoticeRequest,
-    LogSeverity, OpenFolderRequest, OpenProject, ProjectsHandle, PushButtonKind, SettingsHandle,
-    TabId, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle, document_settings_window,
-    inline_bar_order, load_project_tier, path_to_file_url, post_notice, register_inline_bar_source,
-    set_project_trusted, window_project,
+    LogSeverity, OpenFolderRequest, OpenProject, ProjectsHandle, PushButtonKind, SettingsChanged,
+    SettingsHandle, TabId, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle,
+    document_settings_window, inline_bar_order, load_project_tier, path_to_file_url, post_notice,
+    register_inline_bar_source, set_project_trusted, window_project,
 };
 use hikari_workspace::project_credentials::ProjectCredentials;
 use hikari_workspace::project_file::ProjectFile;
@@ -326,6 +326,24 @@ fn trust_project(window: WindowId, root: &Path, cx: &mut App) {
     }
     set_project_trusted(window, true, cx);
     update_bars(window, cx, |bars| bars.trust = None);
+}
+
+/// Applies a change of Settings › Trusted folders to the open projects.
+fn follow_trust(cx: &mut App) {
+    let Some(registry) = projects(cx) else {
+        return;
+    };
+    let changed: Vec<(WindowId, bool)> = registry
+        .read(cx)
+        .open_projects()
+        .map(|(window, project)| (window, project.trusted, trusted(&project.root, cx)))
+        .filter(|(_, before, now)| before != now)
+        .map(|(window, _, now)| (window, now))
+        .collect();
+    for (window, now) in changed {
+        set_project_trusted(window, now, cx);
+        reload(window, cx);
+    }
 }
 
 fn unbind(window: WindowId, cx: &mut App) {
@@ -938,6 +956,10 @@ pub(crate) fn install(user_folder: Option<&Path>, opener: Option<WindowOpener>, 
     }
     if let Some(registry) = projects(cx) {
         cx.observe(&registry, |_, cx| refresh_titles(cx)).detach();
+    }
+    if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+        cx.subscribe(&settings, |_, _: &SettingsChanged, cx| follow_trust(cx))
+            .detach();
     }
     if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
         cx.observe(&i18n, |_, cx| refresh_titles(cx)).detach();

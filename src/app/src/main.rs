@@ -41,7 +41,6 @@ mod reference_wiring;
 mod sample_frame;
 mod secondary_panels;
 mod settings_start;
-mod shell_messages;
 #[cfg(windows)]
 mod system_appearance;
 mod tab_media;
@@ -479,7 +478,7 @@ fn install_ai_runtime(
         agent_host.clone(),
         user_folder.map(Path::to_path_buf),
     );
-    agent_host::bind_agent_host(agent_host, agent_urls, cx);
+    agent_host::bind_agent_host(agent_host, agent_controller.clone(), agent_urls, cx);
     secondary_panels::register_agent_commands(agent_controller.clone(), cx);
     let bridge = AiSettingsBridge::attach(
         settings_entity,
@@ -1303,11 +1302,11 @@ impl Render for ShellWindow {
         .child(self.inline_overlay.clone())
         .child(self.sheets.clone())
         .child(self.dialogs.clone())
+        .children(hikari_shell::question_layer(window, cx))
         .child(self.toasts.clone())
         .child(self.chrome.read(cx).quick_open())
         .child(self.quick_input.clone())
         .child(self.context_menu.clone())
-        .children(shell_messages::message_layer(window, cx))
         .child(self.announcements.read(cx).render_regions())
         .children(chrome::window_edges(window, cx))
     }

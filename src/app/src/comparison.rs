@@ -591,7 +591,12 @@ mod tests {
 
         write(&path, &["one", "2"]);
         compare_with_disk(cx);
-        cx.update(|cx| assert_eq!(differing(target, cx), Some(vec![1])));
+        cx.update(|cx| {
+            assert_eq!(differing(target, cx), Some(vec![1]));
+            let opened = session(reference(cx).unwrap(), cx).unwrap().read(cx);
+            let first = opened.document().lines().next().unwrap().id;
+            assert_eq!(opened.selection().active, Some(first));
+        });
 
         write(&path, &["1", "2"]);
         compare_with_disk(cx);
