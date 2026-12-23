@@ -348,7 +348,8 @@ pub enum Ask {
     Hover(Value),
     Export {
         format: String,
-        snapshot: Value,
+        /// JSON text, so a long document is turned into text before it gets here.
+        snapshot: String,
         options: Value,
     },
     Import {
@@ -387,7 +388,7 @@ impl Ask {
             } => HostRequest::ExportFormat {
                 plugin_id,
                 id: format.clone(),
-                snapshot_json: snapshot.to_string(),
+                snapshot_json: snapshot.clone(),
                 options_json: options.to_string(),
             },
             Self::Import {
@@ -1520,7 +1521,7 @@ mod tests {
         b.process.run("go", json!({}), "menu", b.now).unwrap();
         let export = Ask::Export {
             format: "cues".to_owned(),
-            snapshot: json!({"lines": []}),
+            snapshot: json!({"lines": []}).to_string(),
             options: json!({}),
         };
         b.process.ask(export, b.now).unwrap();

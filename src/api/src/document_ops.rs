@@ -183,11 +183,9 @@ pub(crate) fn op_lines_list(host: &ApiHost<'_>, caller: &Caller, params: &Value)
         .take(limit)
         .map(|(row, line)| line_to_json(line, row + 1, fields.as_deref()))
         .collect();
-    Ok(json!({
-        "revision": session.revision(),
-        "total": total,
-        "lines": lines,
-    }))
+    let mut page = json!({ "revision": session.revision(), "total": total });
+    page["lines"] = Value::Array(lines);
+    Ok(page)
 }
 
 pub(crate) fn op_lines_get(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
@@ -214,10 +212,9 @@ pub(crate) fn op_lines_get(host: &ApiHost<'_>, caller: &Caller, params: &Value) 
         let row = doc.row(lid).unwrap_or(0) + 1;
         lines.push(line_to_json(line, row, fields.as_deref()));
     }
-    Ok(json!({
-        "revision": session.revision(),
-        "lines": lines,
-    }))
+    let mut found = json!({ "revision": session.revision() });
+    found["lines"] = Value::Array(lines);
+    Ok(found)
 }
 
 type LineMatcher = Box<dyn Fn(&str) -> bool>;

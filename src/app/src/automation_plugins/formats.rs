@@ -1,10 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Global, SharedString};
-use hikari_api::{Caller, built_in_formats, document_from_import};
+use gpui::{App, Global, SharedString, Task};
+use hikari_api::host::WorkspaceDocument;
+use hikari_api::{DocumentCopy, built_in_formats, document_from_import};
 use hikari_ass::Loaded;
 use hikari_document::{DocumentId, LineId, StagedOpen};
 use hikari_plugins_ui::{
@@ -17,12 +18,10 @@ use hikari_tools_ui::{
 };
 use serde_json::{Value, json};
 
-use crate::api_host::with_api_host;
 use crate::lifecycle::hss::is_hss_extension;
 use crate::lifecycle::{tr, tr_args, video_frame_ms};
 
 const LARGEST_FILE: u64 = 48 * 1024 * 1024;
-const LINES_AT_ONCE: usize = 5000;
 
 /// The plugin formats that files were read or written with.
 #[derive(Default)]
@@ -306,49 +305,39 @@ pub(crate) fn format_to_save(
         .map(|format| format.id)
 }
 
-/// The document as plugins get it, with only the lines `keeps` accepts.
-fn snapshot(document: DocumentId, keeps: &dyn Fn(u64) -> bool, cx: &mut App) -> Option<Value> {
-    let caller = Caller {
-        id: "hikarisub.formats".to_owned(),
-        all_documents: true,
-        ..Caller::default()
+/// The document as an exporter gets it.
+struct Copied {
+    json: String,
+    lines: usize,
+}
+
+/// Copies the document as it is now, with all lines or only `lines`; the text is made in the
+/// background, because that takes a while for a long document.
+fn copy_document(
+    document: DocumentId,
+    lines: Option<BTreeSet<LineId>>,
+    cx: &App,
+) -> Option<Task<Option<Copied>>> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let session = workspace.session(document, cx)?;
+    let path = workspace.destination(document);
+    let name = workspace.name(document);
+    let copy = DocumentCopy {
+        document: session.document().clone(),
+        revision: session.revision(),
+        listed: WorkspaceDocument {
+            id: document,
+            title: name.unwrap_or_else(|| tr(cx, "documents-untitled").to_string()),
+            path: path.map(|path| path.to_string_lossy().into_owned()),
+            plugin_format: document_format(document, cx),
+        },
     };
-    with_api_host(cx, |api, host| {
-        let mut read = |operation: &str, mut params: Value| {
-            params["document"] = json!(document.0);
-            api.call(host, &caller, operation, &params).ok()
-        };
-        let mut summary = read("documents.get", json!({}))?;
-        let mut styles = read("styles.list", json!({}))?;
-        let mut info = read("info.list", json!({}))?;
-        let mut lines: Vec<Value> = Vec::new();
-        let mut offset = 0;
-        loop {
-            let paging = json!({ "offset": offset, "limit": LINES_AT_ONCE });
-            let mut page = read("lines.list", paging)?;
-            let Value::Array(rows) = page["lines"].take() else {
-                return None;
-            };
-            let count = rows.len();
-            let kept = rows
-                .into_iter()
-                .filter(|line| line["id"].as_u64().is_some_and(keeps));
-            lines.extend(kept);
-            offset += count;
-            if count == 0 || offset as u64 >= page["total"].as_u64()? {
-                break;
-            }
-        }
-        Some(json!({
-            "document": document.0,
-            "revision": summary["revision"].take(),
-            "title": summary["title"].take(),
-            "format": summary["format"].take(),
-            "lines": lines,
-            "styles": styles["styles"].take(),
-            "info": info["info"].take(),
-        }))
-    })
+    Some(cx.background_executor().spawn(async move {
+        let copy = copy.for_exporter(lines.as_ref()).ok()?;
+        let lines = copy["lines"].as_array().map_or(0, Vec::len);
+        let json = copy.to_string();
+        Some(Copied { json, lines })
+    }))
 }
 
 /// What an exporter is told besides the document; `frame_rate` counts while no video is open.
@@ -381,11 +370,7 @@ pub(crate) fn bytes_to_save(
         done(Err(why), cx);
         return;
     };
-    let Some(snapshot) = snapshot(document, &|_| true, cx) else {
-        let why = tr(cx, "documents-the-document-couldn-t-be");
-        done(Err(why), cx);
-        return;
-    };
+    let copy = copy_document(document, None, cx);
     let options = export_options(None, path, cx);
     let plugin = format.plugin_name.clone();
     let written = move |bytes: Result<Vec<u8>, FormatProblem>, cx: &mut App| {
@@ -397,7 +382,22 @@ pub(crate) fn bytes_to_save(
         });
         done(bytes, cx);
     };
-    export_through_plugin(&format, snapshot, options, Box::new(written), cx);
+    cx.spawn(async move |cx| {
+        let copied = match copy {
+            Some(copy) => copy.await,
+            None => None,
+        };
+        cx.update(|cx| match copied {
+            Some(copied) => {
+                export_through_plugin(&format, copied.json, options, Box::new(written), cx);
+            }
+            None => {
+                let why = tr(cx, "documents-the-document-couldn-t-be");
+                written(Err(FormatProblem::Failed(why.to_string())), cx);
+            }
+        });
+    })
+    .detach();
 }
 
 /// Adds the plugins' formats to Export as.
@@ -418,36 +418,45 @@ pub(super) fn install(cx: &mut App) {
 }
 
 fn export_as(export: PluginExport, done: PluginExportDone, cx: &mut App) {
-    let keeps = |line: u64| {
-        let lines = export.lines.as_ref();
-        lines.is_none_or(|lines| lines.contains(&LineId(line)))
-    };
     let mut formats = exporting_formats(cx).into_iter();
     let format = formats.find(|format| format.id == export.format);
-    let snapshot = snapshot(export.document, &keeps, cx);
-    let (Some(format), Some(snapshot)) = (format, snapshot) else {
-        let why = tr(cx, "export-there-is-nothing-to-export");
-        done(Err(why.to_string()), cx);
-        return;
-    };
+    let copy = copy_document(export.document, export.lines, cx);
     let options = export_options(export.frame_rate, &export.destination, cx);
-    let lines = snapshot["lines"].as_array().map_or(0, Vec::len);
-    let plugin = ("arg1", format.plugin_name.clone());
-    let written = move |bytes: Result<Vec<u8>, FormatProblem>, cx: &mut App| {
-        let exported = bytes.map(|bytes| PluginExported { bytes, lines });
-        let exported = exported.map_err(|problem| {
-            let text = match problem {
-                FormatProblem::NotRunning => tr_args(cx, "export-isn-t-running-so-it", &[plugin]),
-                FormatProblem::Failed(why) => {
-                    let args = [plugin, ("arg2", why)];
-                    tr_args(cx, "export-couldn-t-export-this-file", &args)
-                }
+    cx.spawn(async move |cx| {
+        let copied = match copy {
+            Some(copy) => copy.await,
+            None => None,
+        };
+        cx.update(|cx| {
+            let (Some(format), Some(copied)) = (format, copied) else {
+                let why = tr(cx, "export-there-is-nothing-to-export");
+                done(Err(why.to_string()), cx);
+                return;
             };
-            text.to_string()
+            let lines = copied.lines;
+            let plugin = ("arg1", format.plugin_name.clone());
+            let written = move |bytes: Result<Vec<u8>, FormatProblem>, cx: &mut App| {
+                let exported = bytes.map(|bytes| PluginExported { bytes, lines });
+                done(
+                    exported.map_err(|problem| not_exported(problem, plugin, cx)),
+                    cx,
+                );
+            };
+            export_through_plugin(&format, copied.json, options, Box::new(written), cx);
         });
-        done(exported, cx);
+    })
+    .detach();
+}
+
+fn not_exported(problem: FormatProblem, plugin: (&'static str, String), cx: &App) -> String {
+    let text = match problem {
+        FormatProblem::NotRunning => tr_args(cx, "export-isn-t-running-so-it", &[plugin]),
+        FormatProblem::Failed(why) => {
+            let args = [plugin, ("arg2", why)];
+            tr_args(cx, "export-couldn-t-export-this-file", &args)
+        }
     };
-    export_through_plugin(&format, snapshot, options, Box::new(written), cx);
+    text.to_string()
 }
 
 #[cfg(test)]
@@ -464,7 +473,6 @@ mod tests {
     use hikari_shell::WorkspaceEntity;
 
     use super::*;
-    use crate::api_host::install_api_host;
     use crate::document_commands::save_and_then;
 
     const MANIFEST: &str = r#"{
@@ -481,25 +489,9 @@ mod tests {
         let workspace = cx.new(|_| WorkspaceEntity::new());
         cx.update(|cx| {
             cx.set_global(WorkspaceHandle(workspace.clone()));
-            install_api_host(None, cx);
         });
         let document = SubtitleDocument::new(load_ass(script.as_bytes()).document);
         workspace.update(cx, |workspace, cx| workspace.create_unsaved(document, cx))
-    }
-
-    #[gpui::test]
-    fn a_plugin_gets_every_line_or_only_the_chosen_ones(cx: &mut TestAppContext) {
-        let line = "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Text\n";
-        let count = LINES_AT_ONCE + 2;
-        let document = open(&format!("[Events]\n{}", line.repeat(count)), cx);
-
-        let all = cx.update(|cx| snapshot(document, &|_| true, cx)).unwrap();
-        let lines = all["lines"].as_array().unwrap();
-        assert_eq!(lines.len(), count);
-        let last = lines[count - 1]["id"].as_u64().unwrap();
-
-        let chosen = cx.update(|cx| snapshot(document, &|line| line == last, cx));
-        assert_eq!(chosen.unwrap()["lines"], json!([lines[count - 1]]));
     }
 
     #[gpui::test]
@@ -531,6 +523,7 @@ mod tests {
             };
             let path = Some(path.to_path_buf());
             cx.update(|cx| save_and_then(document, path, Box::new(done), cx));
+            cx.run_until_parked();
             saved.take().expect("the save has ended")
         };
         let is_dirty = |cx: &App| {

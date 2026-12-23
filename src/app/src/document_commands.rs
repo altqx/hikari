@@ -1,11 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use gpui::{App, BorrowAppContext as _, Window};
+use gpui::{App, BorrowAppContext as _, Global, Window};
 use hikari_ass::{encode_subtitle, with_generator_comment};
 use hikari_document::{
     Command, DocumentId, DocumentSession, LineId, PermitId, SaveCompletion, SavePlan, SaveTarget,
@@ -29,6 +29,18 @@ use crate::video_wiring::{LiveVideoHandle, open_subtitle_file, shown_script};
 const GENERATOR_URL: &[u8] = b"https://github.com/altqx/hikari";
 const MAX_DUPLICATE_COUNT: usize = 5_000;
 static NEXT_SAVE_PERMIT: AtomicU64 = AtomicU64::new(1);
+static NEXT_SAVE: AtomicU64 = AtomicU64::new(1);
+
+/// The newest save of each document that was written.
+#[derive(Default)]
+struct SavesWritten(HashMap<DocumentId, u64>);
+
+impl Global for SavesWritten {}
+
+struct StartedSave {
+    number: u64,
+    plan: SavePlan,
+}
 
 fn encode_save_plan(plan: &SavePlan, document: &SubtitleDocument) -> Vec<u8> {
     let mut bytes = encode_subtitle(document.parts(), plan.options);
@@ -206,10 +218,10 @@ fn try_save_document(
     save_as: Option<PathBuf>,
     cx: &mut App,
 ) -> Result<Value, SaveFailure> {
-    let plan = start_save(id, save_as, cx)?;
-    let (bytes, local_paths) = encode_own_format(&plan, cx)?;
-    let path = plan.destination.clone();
-    let saved = write_save(plan, bytes, cx)?;
+    let save = start_save(id, save_as, cx)?;
+    let (bytes, local_paths) = encode_own_format(&save.plan, cx)?;
+    let path = save.plan.destination.clone();
+    let saved = write_save(save, bytes, cx)?;
     set_file_format(&path, None, cx);
     tell_local_paths(id, &path, local_paths, cx);
     Ok(saved)
@@ -257,35 +269,41 @@ pub(crate) fn save_and_then(id: DocumentId, save_as: Option<PathBuf>, done: Save
         done(saved, cx);
         return;
     };
-    let plan = match start_save(id, save_as, cx) {
-        Ok(plan) => plan,
+    let save = match start_save(id, save_as, cx) {
+        Ok(save) => save,
         Err(failure) => {
             done(Err(failure), cx);
             return;
         }
     };
-    let path = plan.destination.clone();
+    let path = save.plan.destination.clone();
     let format_id = format.clone();
     let answered: FileBytes = Box::new(move |bytes, cx| {
         let saved = match bytes {
-            Ok(bytes) => write_plugin_save(plan, format, bytes, cx),
-            Err(why) => Err(tell_plugin_failed(&plan, &why, cx)),
+            Ok(bytes) => write_plugin_save(save, format, bytes, cx),
+            Err(why) => Err(tell_plugin_failed(&save.plan, &why, cx)),
         };
         done(saved, cx);
     });
     bytes_to_save(id, &format_id, &path, answered, cx);
 }
 
+/// Writes what the plugin made, unless a save that was asked for later has been written by now.
 fn write_plugin_save(
-    plan: SavePlan,
+    save: StartedSave,
     format: String,
     bytes: Vec<u8>,
     cx: &mut App,
 ) -> Result<Value, SaveFailure> {
     let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
-    let path = plan.destination.clone();
-    refuse_unsafe_write(plan.document, &path, &ws, cx)?;
-    let saved = write_save(plan, bytes, cx)?;
+    let written = cx.default_global::<SavesWritten>();
+    let newest = written.0.get(&save.plan.document);
+    if newest.is_some_and(|newest| *newest > save.number) {
+        return Ok(json!({ "superseded": true }));
+    }
+    let path = save.plan.destination.clone();
+    refuse_unsafe_write(save.plan.document, &path, &ws, cx)?;
+    let saved = write_save(save, bytes, cx)?;
     set_file_format(&path, Some(format), cx);
     Ok(saved)
 }
@@ -310,22 +328,26 @@ fn start_save(
     id: DocumentId,
     save_as: Option<PathBuf>,
     cx: &mut App,
-) -> Result<SavePlan, SaveFailure> {
+) -> Result<StartedSave, SaveFailure> {
     let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
     if let Some(destination) = destination_of(id, save_as.as_deref(), cx) {
         refuse_unsafe_write(id, &destination, &ws, cx)?;
         crate::lifecycle::convert_for_save(id, &destination, cx).map_err(SaveFailure::Refused)?;
     }
     crate::lifecycle::before_save(id, cx);
-    ws.update(cx, |w, cx| w.prepare_save(id, save_as, None, cx))
+    let plan = ws
+        .update(cx, |w, cx| w.prepare_save(id, save_as, None, cx))
         .map_err(|err| {
             SaveFailure::Refused(CommandError::Execution(format!(
                 "cannot save document: {err:?}"
             )))
-        })
+        })?;
+    let number = NEXT_SAVE.fetch_add(1, Ordering::Relaxed);
+    Ok(StartedSave { number, plan })
 }
 
-fn write_save(plan: SavePlan, bytes: Vec<u8>, cx: &mut App) -> Result<Value, SaveFailure> {
+fn write_save(save: StartedSave, bytes: Vec<u8>, cx: &mut App) -> Result<Value, SaveFailure> {
+    let StartedSave { number, plan } = save;
     let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
     let id = plan.document;
     let target = save_target_of(&plan.destination).map_err(SaveFailure::Refused)?;
@@ -355,6 +377,7 @@ fn write_save(plan: SavePlan, bytes: Vec<u8>, cx: &mut App) -> Result<Value, Sav
     };
     let saved_to = completion.destination.clone();
     ws.update(cx, |w, cx| w.apply_save_completion(completion, cx));
+    cx.default_global::<SavesWritten>().0.insert(id, number);
     crate::file_bars::saved(id, cx);
     crate::lifecycle::document_saved(id, &saved_to, previous, cx);
     Ok(json!({

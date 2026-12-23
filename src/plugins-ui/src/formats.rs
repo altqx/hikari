@@ -96,10 +96,10 @@ fn ask<T: 'static>(
     }
 }
 
-/// Has the plugin write `snapshot`, a Document as `lines.list` and its siblings give it.
+/// Has the plugin write `snapshot`, a Document as JSON text.
 pub fn export_through_plugin(
     format: &PluginFormat,
-    snapshot: Value,
+    snapshot: String,
     options: Value,
     done: FormatDone<Vec<u8>>,
     cx: &mut App,

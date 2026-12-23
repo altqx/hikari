@@ -43,7 +43,7 @@ pub use folder_skills::{
     FolderSkills, MAX_SKILL_DEPTH, MAX_SKILL_FILES, MAX_SKILL_MD_BYTES, MAX_SKILLS, SKILL_FILE,
     SkillFolder, SkillHost, SkillOrigin, SkillReport, SkillTiers, is_skill_name,
 };
-pub use formats::{all_formats, built_in_formats, document_from_import};
+pub use formats::{DocumentCopy, all_formats, built_in_formats, document_from_import};
 pub use guarded_places::AppPlaces;
 pub use hikari_node_effects::NODE_GRAPH_FOLDER;
 pub use hikari_tools::problems::{
