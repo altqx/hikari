@@ -15,6 +15,7 @@ mod qc_notes_panel;
 pub mod qt_controls;
 pub mod resample_dialog;
 pub mod resample_interpolate;
+mod resolution_change;
 pub mod script_properties_dialog;
 pub mod select_lines_dialog;
 pub mod shared_problems;
@@ -120,6 +121,7 @@ pub use resample_dialog::{
     Aspect, RESAMPLE_COMMAND_ID, ResampleDialogEvent, ResampleDialogView, open_resample_window,
 };
 pub use resample_interpolate::{ComparisonController, ResolutionMismatchPrompt};
+pub use resolution_change::change_resolution_with_notices;
 pub use script_properties_dialog::{
     SCRIPT_PROPERTIES_COMMAND_ID, ScriptPropertiesDialogView, ScriptPropertiesEvent,
     open_script_properties_window, wrap_style_labels,
