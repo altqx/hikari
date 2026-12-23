@@ -11,6 +11,8 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_document::NativeSource;
+use hikari_hss_mux::ChaptersRefusal;
+use hikari_hss_session::HssEditError;
 use hikari_i18n::FluentArgs;
 use hikari_matroska::mux::chapters::ChapterSet;
 use hikari_settings::WindowId;
@@ -18,9 +20,10 @@ use hikari_shell::controls::{Button, ScrollBar, TextField, scroll_area, theme_ic
 use hikari_shell::{
     CommandAvailability, CommandRegistry, ContextMenuSpec, DocumentSessionChanged,
     DocumentSessionEntity, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
-    LocaleDirectionExt as _, LogSeverity, MenuItem, PanelDescriptor, PanelRegistration,
-    WindowDocumentChanged, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
-    log_notice, panel_padding_px, panel_window, show_context_menu,
+    LocaleDirectionExt as _, LogSeverity, MediaSessionChanged, MenuItem, PanelDescriptor,
+    PanelRegistration, WindowDocumentChanged, WorkspaceEntity, WorkspaceHandle, active_theme,
+    colour_to_rgba, log_notice, media_session_in, panel_padding_px, panel_window,
+    show_context_menu,
 };
 use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled};
 use serde_json::Value;
@@ -37,7 +40,6 @@ const ROW_HEIGHT: f32 = 26.0;
 const NESTED_INDENT: f32 = 16.0;
 const TIME_WIDTH: f32 = 88.0;
 
-/// Shows the frame at a time in a window's video.
 pub type SeekVideo = Arc<dyn Fn(WindowId, i64, &mut App) + Send + Sync>;
 
 struct NameField {
@@ -61,6 +63,7 @@ pub struct ChaptersPanelView {
     scroll: ScrollHandle,
     selected_bounds: Rc<Cell<Bounds<Pixels>>>,
     session_sub: Option<Subscription>,
+    media_sub: Option<Subscription>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -103,6 +106,7 @@ impl ChaptersPanelView {
             scroll: ScrollHandle::new(),
             selected_bounds: Rc::default(),
             session_sub: None,
+            media_sub: None,
             _subscriptions: [document_sub, i18n_sub],
         };
         view.show_document(session, cx);
@@ -118,6 +122,8 @@ impl ChaptersPanelView {
         session: Option<Entity<DocumentSessionEntity>>,
         cx: &mut Context<Self>,
     ) {
+        self.keep_name(cx);
+        self.follow_media(cx);
         self.session_sub = session.as_ref().map(|session| {
             cx.subscribe(session, |this, _, event: &DocumentSessionChanged, cx| {
                 if event.diff.document {
@@ -131,6 +137,19 @@ impl ChaptersPanelView {
         self.selected = None;
         self.name_field = None;
         self.read_chapters(cx);
+    }
+
+    fn follow_media(&mut self, cx: &mut Context<Self>) {
+        if self.media_sub.is_none()
+            && let Some(media) = media_session_in(self.window, cx)
+        {
+            let follow = |_: &mut Self, _, event: &MediaSessionChanged, cx: &mut Context<Self>| {
+                if event.timeline_changed {
+                    cx.notify();
+                }
+            };
+            self.media_sub = Some(cx.subscribe(&media, follow));
+        }
     }
 
     fn read_chapters(&mut self, cx: &mut Context<Self>) {
@@ -265,6 +284,9 @@ impl ChaptersPanelView {
                 cx.stop_propagation();
                 cx.notify();
             }
+            return;
+        }
+        if !self.focus_handle.is_focused(window) {
             return;
         }
         let last = self.rows.as_ref().map_or(0, Vec::len).saturating_sub(1);
@@ -471,22 +493,28 @@ pub fn chapters_not_changed(why: &ChaptersNotChanged, cx: &mut App) {
     let Some(i18n) = cx.try_global::<I18nHandle>().map(|i18n| i18n.0.clone()) else {
         return;
     };
-    let text = |id: &str, cx: &App| i18n.read(cx).get(id).into_owned();
-    let title = text("matroska-chapters-not-changed", cx);
-    let (reason, details) = match why {
-        ChaptersNotChanged::NotHss => ("matroska-mux-chapters-need-hss", None),
-        ChaptersNotChanged::ReadOnly => ("matroska-chapters-file-is-read-only", None),
-        ChaptersNotChanged::Refused(why) => {
-            ("matroska-chapters-cant-be-kept", Some(format!("{why:?}")))
+    let i18n = i18n.read(cx);
+    let title = i18n.get("matroska-chapters-not-changed").into_owned();
+    let reason = match why {
+        ChaptersNotChanged::NotHss => i18n.get("matroska-mux-chapters-need-hss").into_owned(),
+        ChaptersNotChanged::ReadOnly => {
+            i18n.get("matroska-chapters-file-is-read-only").into_owned()
         }
-        ChaptersNotChanged::NotRun(why) => {
-            ("matroska-chapters-cant-be-kept", Some(format!("{why:?}")))
+        ChaptersNotChanged::Refused(HssEditError::Edit(ChaptersRefusal::ChapterNotKept {
+            name,
+            start_ns,
+        })) => {
+            let ms = i64::try_from(start_ns / 1_000_000).unwrap_or(i64::MAX);
+            let mut args = FluentArgs::new();
+            args.set("name", name.clone().unwrap_or_default());
+            args.set("time", chapter_time(ms).to_string());
+            i18n.runtime()
+                .format("matroska-chapter-cant-be-kept", &args)
+        }
+        ChaptersNotChanged::Refused(_) | ChaptersNotChanged::NotRun(_) => {
+            i18n.get("matroska-chapters-cant-be-kept").into_owned()
         }
     };
-    let mut reason = text(reason, cx);
-    if let Some(details) = details {
-        reason = format!("{reason}\n{details}");
-    }
     log_notice(cx, LogSeverity::Warning, title, reason);
 }
 
