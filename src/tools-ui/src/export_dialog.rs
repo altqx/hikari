@@ -1,3 +1,4 @@
+mod line_counts;
 mod plugin_formats;
 mod report;
 mod run;
@@ -51,6 +52,7 @@ use hikari_workspace::nearest_project_root;
 use hikari_workspace::project_file::{ProjectFile, current_export_format};
 use serde_json::{Map, Value, json};
 
+use line_counts::LineCounts;
 use plugin_formats::plugin_formats;
 pub use plugin_formats::{
     PluginExport, PluginExportDone, PluginExportFormat, PluginExported, PluginExports,
@@ -960,6 +962,7 @@ pub struct ExportDialogView {
     destination: String,
     line_scope: ExportLineScope,
     shown_lines: Option<BTreeSet<LineId>>,
+    line_counts: LineCounts,
     options: ExportOptions,
     fps_text: String,
     language_text: String,
@@ -1025,6 +1028,7 @@ impl ExportDialogView {
             destination: String::new(),
             line_scope: ExportLineScope::All,
             shown_lines: None,
+            line_counts: LineCounts::new(cx),
             options: ExportOptions::default(),
             fps_text: "23.976".to_owned(),
             language_text: String::new(),
@@ -2503,30 +2507,6 @@ impl ExportDialogView {
         }
     }
 
-    fn line_counts(&self, cx: &App) -> (usize, usize, usize) {
-        let Some(session) = self.target_session(cx) else {
-            return (0, 0, 0);
-        };
-        let session = session.read(cx);
-        let selected = &session.selection().selected;
-        let mut all = 0;
-        let mut chosen = 0;
-        let mut shown = 0;
-        for line in session.document().lines() {
-            if (line.comment || line.unparsed) && self.format != ExportFormat::Ass {
-                continue;
-            }
-            all += 1;
-            if selected.contains(&line.id) {
-                chosen += 1;
-            }
-            if (self.shown_lines.as_ref()).is_none_or(|lines| lines.contains(&line.id)) {
-                shown += 1;
-            }
-        }
-        (all, chosen, shown)
-    }
-
     pub fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(backend) = cx
             .try_global::<FileDialogService>()
@@ -3019,8 +2999,7 @@ impl Render for ExportDialogView {
         let roles = active_theme(cx).roles;
         let w = self.widgets(window, cx);
         let destination_box = w.destination.clone();
-        self.take_shown_lines_while_active(cx);
-        let (all, selected, shown) = self.line_counts(cx);
+        let (all, selected, shown) = self.count_lines(cx);
         let labels = [
             t("export-format", cx),
             t("export-encoding", cx),
