@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{Context, Entity, EventEmitter, Global};
-use hikari_document::LineId;
+use hikari_document::{DocumentId, LineId};
 use hikari_seams::{
     AudioMetadata, AudioTrackMeta, ChapterMarker, EditorField, EditorFocusChannel,
     EditorFocusRequest, FontEnvironment, MediaTimeline, PlaybackClock, ProblemCounts,
@@ -19,6 +19,7 @@ use crate::inline_overlay::InlineOverlayHost;
 use crate::occlusion::OverlayOcclusion;
 use crate::overlays::ToastHost;
 use crate::status_bar::StatusBarHost;
+use crate::video_preview::{PreviewSource, VideoChange, VideoPreviews};
 
 /// Event emitted by [`MediaSessionEntity`] when clock, timeline, preview, or memory fonts change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +50,7 @@ pub enum VideoRequest {
 pub struct MediaSessionEntity {
     clock: PlaybackClock,
     timeline: MediaTimeline,
+    previews: VideoPreviews,
     video_loops: bool,
     font_environment: FontEnvironment,
 }
@@ -72,6 +74,7 @@ impl MediaSessionEntity {
         Self {
             clock: PlaybackClock::default(),
             timeline: MediaTimeline::new(),
+            previews: VideoPreviews::default(),
             video_loops: false,
             font_environment: FontEnvironment::default(),
         }
@@ -83,6 +86,10 @@ impl MediaSessionEntity {
 
     pub fn timeline(&self) -> &MediaTimeline {
         &self.timeline
+    }
+
+    pub(crate) fn video_previews(&self) -> &VideoPreviews {
+        &self.previews
     }
 
     pub fn font_environment(&self) -> &FontEnvironment {
@@ -303,7 +310,15 @@ impl MediaSessionEntity {
         self.update_timeline(|timeline| timeline.set_keyframes(keyframes), cx)
     }
 
-    pub(crate) fn note_changed_preview(&self, cx: &mut Context<Self>) {
+    pub(crate) fn set_video_change(
+        &mut self,
+        source: PreviewSource,
+        change: Option<(DocumentId, VideoChange)>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.previews.set(source, change) {
+            return;
+        }
         cx.emit(MediaSessionChanged {
             clock_changed: false,
             timeline_changed: false,

@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use gpui::{
-    AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
-    size,
+    App, AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point,
+    px, size,
 };
 use hikari_ass::load_ass;
 use hikari_document::{Command, DocumentId, Selection, SubtitleDocument};
@@ -10,12 +10,14 @@ use hikari_panel_video::{AspectChoice, VideoPanelView};
 use hikari_seams::{Point2D, ServiceRegistry};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    DocumentSessionEntity, I18nEntity, I18nHandle, MediaSessionEntity, MediaSessionHandle,
-    ServiceRegistryGlobal, SharedSessionEntity, SharedSessionHandle, WorkspaceEntity,
-    WorkspaceHandle, install_shell_globals,
+    CommandRegistry, DocumentSessionEntity, I18nEntity, I18nHandle, MediaSessionEntity,
+    MediaSessionHandle, ServiceRegistryGlobal, SharedSessionEntity, SharedSessionHandle,
+    WorkspaceEntity, WorkspaceHandle, install_shell_globals, note_window_panel,
+    register_shell_window,
 };
 use hikari_visual_overlay::{activate_family, register as register_visual};
 use hikari_visual_tools::Family;
+use serde_json::Value;
 
 fn sign(width: i32, height: i32) -> SubtitleDocument {
     let script = format!(
@@ -74,50 +76,103 @@ fn drag(vcx: &mut VisualTestContext, panel: &Entity<VideoPanelView>, from: Point
     vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
 }
 
-#[gpui::test]
-fn tools_write_positions_in_the_documents_own_script_size(cx: &mut TestAppContext) {
-    let (workspace, hd, sd) = cx.update(|cx| {
-        install_shell_globals(cx);
-        cx.set_global(ServiceRegistryGlobal::new(ServiceRegistry::new()));
-        let i18n = cx.new(|_| I18nEntity::bundled());
-        cx.set_global(I18nHandle(i18n));
-        let workspace = cx.new(|_| WorkspaceEntity::new());
-        cx.set_global(WorkspaceHandle(workspace.clone()));
-        let shared = cx.new(|cx| {
-            let mut shared = SharedSessionEntity::new();
-            shared.bind_workspace(&workspace, cx);
-            shared
-        });
-        cx.set_global(SharedSessionHandle(shared));
-        let media = cx.new(|_| MediaSessionEntity::new());
-        cx.set_global(MediaSessionHandle(media));
-        let open = |document: SubtitleDocument, cx: &mut gpui::App| {
-            let line = document.lines().next().expect("sign").id;
-            let id = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
-            let session = workspace.read(cx).session_entity(id).expect("session");
-            let selection = Selection {
-                active: Some(line),
-                selected: BTreeSet::from([line]),
-                anchor: Some(line),
-                extent: None,
-            };
-            session.update(cx, |s, cx| s.set_selection(selection, cx));
-            id
-        };
-        let sd = open(sign(640, 480), cx);
-        let hd = open(sign(1920, 1080), cx);
-        workspace.update(cx, |ws, cx| ws.set_active(hd, cx));
-        register_visual(cx);
-        (workspace, hd, sd)
+fn install_app(cx: &mut App) -> Entity<WorkspaceEntity> {
+    install_shell_globals(cx);
+    cx.set_global(ServiceRegistryGlobal::new(ServiceRegistry::new()));
+    let i18n = cx.new(|_| I18nEntity::bundled());
+    cx.set_global(I18nHandle(i18n));
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    cx.set_global(WorkspaceHandle(workspace.clone()));
+    let shared = cx.new(|cx| {
+        let mut shared = SharedSessionEntity::new();
+        shared.bind_workspace(&workspace, cx);
+        shared
     });
-    let (panel, vcx) = cx.add_window_view(|_, cx| {
+    cx.set_global(SharedSessionHandle(shared));
+    let media = cx.new(|_| MediaSessionEntity::new());
+    cx.set_global(MediaSessionHandle(media));
+    register_visual(cx);
+    workspace
+}
+
+fn open_sign(document: SubtitleDocument, cx: &mut App) -> DocumentId {
+    let workspace = cx.global::<WorkspaceHandle>().0.clone();
+    let line = document.lines().next().expect("sign").id;
+    let id = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
+    let session = workspace.read(cx).session_entity(id).expect("session");
+    let selection = Selection {
+        active: Some(line),
+        selected: BTreeSet::from([line]),
+        anchor: Some(line),
+        extent: None,
+    };
+    session.update(cx, |s, cx| s.set_selection(selection, cx));
+    id
+}
+
+fn open_video_window(cx: &mut TestAppContext) -> (Entity<VideoPanelView>, VisualTestContext) {
+    let window = cx.add_window(|window, cx| {
+        let shell = register_shell_window(window, cx);
         let i18n = cx.global::<I18nHandle>().0.clone();
-        let mut panel = VideoPanelView::new(WindowId(0), i18n, cx);
+        note_window_panel(&cx.entity(), window, cx);
+        let mut panel = VideoPanelView::new(shell, i18n, cx);
         panel.set_dummy_video(1280, 720, cx);
         panel
     });
+    let panel = window.root(cx).expect("open window");
+    let vcx = VisualTestContext::from_window(window.into(), cx);
     vcx.simulate_resize(size(px(1000.0), px(700.0)));
-    vcx.update(|_, cx| activate_family(Family::Position, cx));
+    (panel, vcx)
+}
+
+fn near(at: (f64, f64), x: f64, y: f64) -> bool {
+    (at.0 - x).abs() < 4.0 && (at.1 - y).abs() < 4.0
+}
+
+#[gpui::test]
+fn each_windows_tools_act_on_its_own_document(cx: &mut TestAppContext) {
+    let workspace = cx.update(install_app);
+    let (first_panel, mut first) = open_video_window(cx);
+    let hd = cx.update(|cx| open_sign(sign(1920, 1080), cx));
+    let (second_panel, mut second) = open_video_window(cx);
+    let sd = cx.update(|cx| {
+        workspace.update(cx, |ws, cx| ws.activate_window(WindowId(1), cx));
+        open_sign(sign(640, 480), cx)
+    });
+    let (hd, sd) = (session_of(&first, hd), session_of(&first, sd));
+    second.update(|window, cx| {
+        CommandRegistry::dispatch_global("VIDEO_TOOL_POSITION", &Value::Null, Some(window), cx)
+            .expect("position tool");
+    });
+    cx.run_until_parked();
+
+    let (centre, quarter) = (Point2D::new(0.5, 0.5), Point2D::new(0.25, 0.25));
+    drag(&mut first, &first_panel, centre, quarter);
+    assert_eq!(pos_of(&first, &hd), (960.0, 540.0), "the pointer tool here");
+    assert_eq!(pos_of(&first, &sd), (320.0, 240.0));
+
+    cx.update(|cx| activate_family(WindowId(0), Family::Position, cx));
+    cx.run_until_parked();
+    drag(&mut first, &first_panel, centre, quarter);
+    assert!(near(pos_of(&first, &hd), 480.0, 270.0));
+    assert_eq!(pos_of(&first, &sd), (320.0, 240.0));
+
+    drag(&mut second, &second_panel, centre, quarter);
+    assert!(near(pos_of(&first, &hd), 480.0, 270.0));
+    assert!(near(pos_of(&first, &sd), 160.0, 120.0));
+}
+
+#[gpui::test]
+fn tools_write_positions_in_the_documents_own_script_size(cx: &mut TestAppContext) {
+    let (workspace, hd, sd) = cx.update(|cx| {
+        let workspace = install_app(cx);
+        let sd = open_sign(sign(640, 480), cx);
+        let hd = open_sign(sign(1920, 1080), cx);
+        (workspace, hd, sd)
+    });
+    let (panel, mut window) = open_video_window(cx);
+    let vcx = &mut window;
+    vcx.update(|_, cx| activate_family(WindowId(0), Family::Position, cx));
     vcx.run_until_parked();
 
     let hd_session = session_of(vcx, hd);
@@ -127,10 +182,10 @@ fn tools_write_positions_in_the_documents_own_script_size(cx: &mut TestAppContex
         Point2D::new(0.5, 0.5),
         Point2D::new(0.25, 0.25),
     );
-    let (x, y) = pos_of(vcx, &hd_session);
+    let at = pos_of(vcx, &hd_session);
     assert!(
-        (x - 480.0).abs() < 4.0 && (y - 270.0).abs() < 4.0,
-        "a quarter into 1920x1080, not ({x},{y})"
+        near(at, 480.0, 270.0),
+        "a quarter into 1920x1080, not {at:?}"
     );
 
     panel.update(vcx, |p, cx| {
@@ -144,10 +199,10 @@ fn tools_write_positions_in_the_documents_own_script_size(cx: &mut TestAppContex
         Point2D::new(0.25, 0.25),
         Point2D::new(0.5, 0.5),
     );
-    let (x, y) = pos_of(vcx, &hd_session);
+    let at = pos_of(vcx, &hd_session);
     assert!(
-        (x - 960.0).abs() < 4.0 && (y - 540.0).abs() < 4.0,
-        "the middle of the zoomed picture, not ({x},{y})"
+        near(at, 960.0, 540.0),
+        "the middle of the zoomed picture, not {at:?}"
     );
 
     let script_size = |vcx: &mut VisualTestContext| {

@@ -1333,8 +1333,9 @@ mod tests {
         });
         cx.update(|cx| {
             for (source, suffix) in [
-                (PreviewSource::VisualTool, "+tool"),
-                (PreviewSource::Interpolate, "+interpolate"),
+                (PreviewSource::VisualTool(WindowId(0)), "+tool"),
+                (PreviewSource::VideoAnalysis(WindowId(1)), "+other window"),
+                (PreviewSource::Interpolate(WindowId(0)), "+interpolate"),
                 (PreviewSource::NodeEffects(WindowId(0)), "+nodes"),
             ] {
                 show_on_video(source, &session, append(suffix), cx);

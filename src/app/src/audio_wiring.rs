@@ -17,7 +17,7 @@ use hikari_audio_panel::{
 use hikari_dock::DockWorkspace;
 use hikari_document::DocumentTime;
 use hikari_ffms2::IndexFileOf;
-use hikari_panel_video::VideoPanelView;
+use hikari_panel_video::{VideoPanelView, video_panel_in};
 use hikari_seams::{AudioMetadata, AudioPeaksPort, MediaTimeline};
 use hikari_settings::WindowId;
 use hikari_shell::{
@@ -30,8 +30,8 @@ use serde_json::{Value, json};
 use crate::media_tabs::{audio_of_video, audio_settled};
 use crate::panels::{PRESET_TIMING, current_preset};
 use crate::window_media::{
-    for_window, main_window, media_window, set_window_state, video_panel_of, window_audio_panel,
-    window_session, window_state, window_state_mut, window_video_panel,
+    for_window, main_window, media_window, set_window_state, window_audio_panel, window_session,
+    window_state, window_state_mut, window_video_panel,
 };
 
 const MAX_WAV_BYTES: u64 = 256 << 20;
@@ -164,7 +164,7 @@ struct WindowVideo(WindowId);
 
 impl WindowVideo {
     fn show_frame(&self, cx: &mut App, frame: impl FnOnce(&MediaTimeline, i64) -> Option<i64>) {
-        let Some(video) = video_panel_of(self.0, cx) else {
+        let Some(video) = video_panel_in(self.0, cx) else {
             return;
         };
         let target = media_session_in(self.0, cx).and_then(|media| {
@@ -196,11 +196,11 @@ impl AudioPanelVideo for WindowVideo {
     }
 
     fn is_playing(&self, cx: &App) -> bool {
-        video_panel_of(self.0, cx).is_some_and(|video| video.read(cx).is_playing())
+        video_panel_in(self.0, cx).is_some_and(|video| video.read(cx).is_playing())
     }
 
     fn pause(&self, cx: &mut App) {
-        if let Some(video) = video_panel_of(self.0, cx) {
+        if let Some(video) = video_panel_in(self.0, cx) {
             video.update(cx, |video, cx| {
                 if video.is_playing() {
                     video.toggle_play_pause_opt(None, cx);
