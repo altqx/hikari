@@ -160,7 +160,7 @@ pub use hotkey_capture::{
 };
 pub use i18n_layout::{
     LayoutDirection, LocaleDirectionExt, assert_pseudo_localized, is_pseudo_localized,
-    program_direction,
+    program_direction, text_direction,
 };
 pub use inline_ai::{
     EDITOR_AI_MENU, EDITOR_AI_SUBMENU, EditedText, GRID_AI_MENU, GRID_AI_SUBMENU, InlineAi,

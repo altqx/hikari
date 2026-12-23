@@ -7,7 +7,10 @@ use gpui::{
 };
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::ToolButton;
-use hikari_shell::{ContextMenuSpec, LiteralMenuItem, MenuItem, SettingsTab, show_context_menu};
+use hikari_shell::{
+    ContextMenuSpec, LiteralMenuItem, LocaleDirectionExt as _, MenuItem, SettingsTab,
+    program_direction, show_context_menu,
+};
 
 use crate::panel::SettingsPanelView;
 use crate::questions::Question;
@@ -108,7 +111,7 @@ impl SettingsPanelView {
         bounds
             .around(button)
             .absolute()
-            .right_0()
+            .end_for(program_direction(cx), px(0.0))
             .top(px(-4.0))
             .when(!shown, |el| el.opacity(0.0))
             .into_any_element()
