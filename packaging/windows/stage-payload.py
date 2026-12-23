@@ -19,7 +19,7 @@ import language_data  # noqa: E402
 import notices  # noqa: E402
 
 REQUIRED_VCPKG_LICENSES = (
-    *("hikari-ffms2", "ffmpeg", "zlib", "luajit", "pcre2", "clipper2", "curl"),
+    *("hikari-ffms2", "ffmpeg", "zlib", "luajit", "hikari-cmath", "pcre2", "clipper2", "curl"),
     *("hunspell", "libass", "freetype", "fribidi", "harfbuzz", "libpng", "bzip2", "brotli"),
 )
 OPTIONAL_VCPKG_LICENSES = ("dav1d",)

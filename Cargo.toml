@@ -90,6 +90,7 @@ hikari-audio-library = { path = "src/audio-library" }
 hikari-audio-output = { path = "src/audio-output" }
 hikari-automation = { path = "src/automation" }
 hikari-base64 = { path = "src/base64" }
+hikari-cmath-sys = { path = "src/cmath-sys" }
 hikari-dock = { path = "src/dock" }
 hikari-document = { path = "src/document" }
 hikari-grid-core = { path = "src/grid-core" }
