@@ -65,8 +65,8 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
@@ -93,13 +93,14 @@ use hikari_ffms2::Ffms2DecoderFactory;
 use hikari_font_sys::LibassFontService;
 use hikari_fonts_ui::{FontCatalogsHandle, register_fonts_ui};
 use hikari_hunspell::hunspell_spelling_loader;
+use hikari_i18n::FluentArgs;
 use hikari_libass::LibassRendererFactory;
 use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
     APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashError, CrashGuard, InstanceEndpoint,
     NativeScreenSampler, OsSandbox, SingleInstancePayload, acquire_if_free, acquire_or_forward,
     app_key_store, install_panic_record_hook, lua_node_sandbox, print_to_callers_terminal,
-    run_crash_monitor_server, session_scope_key,
+    run_crash_monitor_server, session_scope_key, show_error_box,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
@@ -1373,6 +1374,13 @@ fn setup_crash_capture(
     })
 }
 
+fn could_not_open_text(error: String, cx: &App) -> String {
+    let mut args = FluentArgs::new();
+    args.set("error", error);
+    let i18n = cx.global::<I18nHandle>().0.read(cx);
+    i18n.format("main-window-could-not-open-its-window", &args)
+}
+
 fn main() -> ExitCode {
     let code = run();
     hikari_ffms2::exit_past_drivers(i32::from(code != ExitCode::SUCCESS));
@@ -1518,7 +1526,7 @@ fn run() -> ExitCode {
     let quit_after_first = config.quit_after_first_frame;
     let health_file = config.health_file.clone();
     let idle_ms = config.idle_ms;
-    let failed = Arc::new(AtomicBool::new(false));
+    let failed = Arc::new(OnceLock::new());
     let failed_for_open = Arc::clone(&failed);
 
     gpui_platform::application()
@@ -1713,16 +1721,21 @@ fn run() -> ExitCode {
             cx.spawn(async move |cx: &mut AsyncApp| {
                 if let Err(err) = opened.await {
                     eprintln!("open_window failed: {err:#}");
-                    failed_for_open.store(true, Ordering::Relaxed);
-                    cx.update(|cx| cx.quit());
+                    cx.update(|cx| {
+                        let _ = failed_for_open.set(could_not_open_text(format!("{err:#}"), cx));
+                        cx.quit();
+                    });
                 }
             })
             .detach();
             cx.activate(true);
         });
 
+    if interactive && let Some(text) = failed.get() {
+        show_error_box(windows::APP_NAME, text);
+    }
     lifecycle::exec_exit_action(handover.and_then(|h| h.start_again()));
-    if failed.load(Ordering::Relaxed) {
+    if failed.get().is_some() {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
