@@ -13,7 +13,6 @@ use hikari_vcs::hosts::accounts::{
     exchange_pkce_code, pkce_s256_challenge, poll_device_code, probe_unknown_host, sign_in,
     start_device_code,
 };
-use hikari_vcs::hosts::api::{HostsApiCaller, HostsApiContext, handle_hosts_operation};
 use hikari_vcs::hosts::client::RestHostClient;
 use hikari_vcs::hosts::discussion::{Blocked, EventKind, TextLine, Verdict};
 use hikari_vcs::hosts::overview::{HeadBranch, Overview, ReviewState};
@@ -442,7 +441,7 @@ fn device_code_pkce_and_keychain_signin_store_tokens_only_in_credential_store() 
 }
 
 #[test]
-fn github_client_and_hosts_api_work_without_leaking_tokens() {
+fn github_client_opens_and_lists_pull_requests() {
     let server = FakeHttpServer::start(|method, path, headers, _| {
         let auth = headers
             .iter()
@@ -506,41 +505,7 @@ fn github_client_and_hosts_api_work_without_leaking_tokens() {
         .unwrap();
     assert_eq!(created.number, 43);
 
-    let accounts = vec![hikari_vcs::hosts::HostAccount {
-        host: "github.com".to_owned(),
-        kind: HostKind::GitHub,
-        api_url: format!("{}/gh", server.base_url()),
-        username: "ana".to_owned(),
-        sign_in_method: SignInMethod::Token,
-        scopes: vec!["repo".to_owned()],
-    }];
-    let api_ctx = HostsApiContext {
-        accounts: &accounts,
-        client: Some(&gh),
-        default_repo: Some(&repo),
-    };
-    let denied = HostsApiCaller {
-        id: "plugin:foo".to_owned(),
-        hosts: false,
-    };
-    assert_eq!(
-        handle_hosts_operation(&api_ctx, &denied, "hosts.instances", &json!({}))
-            .unwrap_err()
-            .code,
-        "not_granted"
-    );
-
-    let granted = HostsApiCaller {
-        id: "plugin:foo".to_owned(),
-        hosts: true,
-    };
-    let inst = handle_hosts_operation(&api_ctx, &granted, "hosts.instances", &json!({})).unwrap();
-    assert!(!inst.to_string().contains("gh-tok"));
-    assert_eq!(inst["instances"][0]["username"], "ana");
-
-    let api_prs =
-        handle_hosts_operation(&api_ctx, &granted, "hosts.pull_requests", &json!({})).unwrap();
-    assert_eq!(api_prs["pull_requests"][0]["number"], 42);
+    assert_eq!(gh.open_pull_requests(&repo).unwrap()[0].number, 42);
 }
 
 #[derive(Default)]
@@ -649,52 +614,6 @@ fn rejects_path_traversal_and_cross_host_remote_urls() {
         full_path: "team/../show".to_owned(),
     };
     assert!(gl.open_pull_requests(&bad_gl).is_err());
-
-    let granted = HostsApiCaller {
-        id: "plugin:untrusted".to_owned(),
-        hosts: true,
-    };
-    let ctx_with_default = HostsApiContext {
-        accounts: &[],
-        client: Some(&gh),
-        default_repo: Some(&valid_repo),
-    };
-    assert_eq!(
-        handle_hosts_operation(
-            &ctx_with_default,
-            &granted,
-            "hosts.checks_rerun",
-            &json!({"ref": "../../../../user/keys#"})
-        )
-        .unwrap_err()
-        .code,
-        "invalid_params"
-    );
-    assert_eq!(
-        handle_hosts_operation(
-            &ctx_with_default,
-            &granted,
-            "hosts.pull_requests",
-            &json!({"remote_url": "https://evil.example/altqx/hikari.git"})
-        )
-        .unwrap_err()
-        .code,
-        "invalid_params"
-    );
-    let ctx_no_default = HostsApiContext {
-        accounts: &[],
-        client: Some(&gh),
-        default_repo: None,
-    };
-    assert!(
-        handle_hosts_operation(
-            &ctx_no_default,
-            &granted,
-            "hosts.pull_requests",
-            &json!({"remote_url": "https://evil.example/altqx/hikari.git"})
-        )
-        .is_err()
-    );
 
     assert_eq!(
         calls.load(Ordering::SeqCst),

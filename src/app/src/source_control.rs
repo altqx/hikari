@@ -29,21 +29,23 @@ use hikari_vcs_panel::accounts::{
 };
 use hikari_vcs_panel::source_control::{AiQuestion, FolderChosen, KeptFromAi, Trash};
 use hikari_vcs_panel::{
-    GitState, PANEL_PULL_REQUESTS, PANEL_SOURCE_CONTROL, PullRequests, PullRequestsHandle,
-    PullRequestsPanelRegistration, SourceControl, SourceControlApp, SourceControlHandle,
-    SourceControlPanelRegistration, Tab, install_line_history, install_row_marks,
-    install_source_control_commands, install_thread_marks, last_change_of_line, status_actions,
+    GitState, PANEL_PULL_REQUESTS, PANEL_SOURCE_CONTROL, PullRequests, PullRequestsChanged,
+    PullRequestsHandle, PullRequestsPanelRegistration, RepositoryChanged, SourceControl,
+    SourceControlApp, SourceControlHandle, SourceControlPanelRegistration, Tab,
+    install_line_history, install_row_marks, install_source_control_commands, install_thread_marks,
+    last_change_of_line, status_actions,
 };
 use hikari_workspace::explorer::{FileKind, classify};
 use hikari_workspace::folder_trusted;
 use serde_json::{Value, json};
 
+use crate::api_host::tell_repository_changed;
 use crate::document_commands::{SaveFailure, save_and_then};
 use crate::{ai_questions, background_open, file_bars, panels, projects};
 
 const ANY_WINDOW: WindowId = WindowId(0);
 
-struct AppAround;
+pub(crate) struct AppAround;
 
 impl SourceControlApp for AppAround {
     fn is_trusted(&self, folder: &Path, cx: &App) -> bool {
@@ -442,6 +444,14 @@ pub(crate) fn install(
         cx.subscribe(&i18n, move |_, _: &LocaleChanged, cx| show_status(&it, cx))
             .detach();
     }
+    cx.subscribe(&source_control, |_, RepositoryChanged(root), cx| {
+        tell_repository_changed("vcs.changed", root, cx);
+    })
+    .detach();
+    cx.subscribe(&pull_requests, |_, PullRequestsChanged(root), cx| {
+        tell_repository_changed("hosts.pull_requests_changed", root, cx);
+    })
+    .detach();
     let mut last_git = source_control.read(cx).git().clone();
     cx.observe(&source_control, move |it, cx| {
         show_status(&it, cx);

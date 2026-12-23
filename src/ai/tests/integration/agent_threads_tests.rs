@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -146,6 +146,8 @@ struct FakeApi {
     state: Arc<Mutex<FakeApiState>>,
     /// The slow calls, which never get an answer.
     slow: Mutex<Vec<StillWaiting>>,
+    /// What the next push waits for before Git has told what it would do.
+    slow_git: Mutex<Option<mpsc::Receiver<()>>>,
 }
 
 impl AiApiHost for FakeApi {
@@ -330,6 +332,10 @@ impl AiApiHost for FakeApi {
             }));
         }
         assert_eq!(operation, "vcs.push");
+        let slow_git = self.slow_git.lock().expect("slow Git").take();
+        if let Some(slow_git) = slow_git {
+            let _ = slow_git.recv();
+        }
         Ok(Some(SettledCall {
             must_ask: true,
             params: json!({ "repository": "/show" }),
@@ -433,6 +439,7 @@ impl Harness {
         let api = Arc::new(FakeApi {
             state: Arc::clone(&api_state),
             slow: Mutex::default(),
+            slow_git: Mutex::default(),
         });
         let host: Arc<Mutex<Option<AiSidecarHost>>> = Arc::new(Mutex::new(None));
         let sidecar_mode = Arc::new(Mutex::new("ok".to_owned()));
@@ -939,6 +946,29 @@ fn a_push_goes_to_the_repository_that_the_user_was_asked_about() {
     h.threads.answer(ask, AgentAnswer::AllowOnce, "");
     assert!(h.idle(&id));
     assert_eq!(h.api_state.lock().unwrap().pushed_to, ["/show"]);
+}
+
+#[test]
+fn a_slow_git_holds_up_no_other_thread_and_asks_nothing_for_a_stopped_turn() {
+    let h = Harness::new("slow-git");
+    let (go_on, waits) = mpsc::channel();
+    *h.api.slow_git.lock().unwrap() = Some(waits);
+    let pushes = h.with_mode(AgentMode::FullAccess);
+    let push = vec![op_call("vcs.push", json!({}))];
+    h.threads.send(&pushes, script(push.clone(), Value::Null));
+    assert!(wait_for(|| h.api.slow_git.lock().unwrap().is_none()));
+
+    let other = h.with_mode(AgentMode::FullAccess);
+    h.threads.send(&other, script(Vec::new(), Value::Null));
+    assert!(h.idle(&other));
+
+    h.threads.stop(&pushes);
+    go_on.send(()).unwrap();
+    assert!(h.idle(&pushes));
+    let asks = h.with_mode(AgentMode::FullAccess);
+    h.threads.send(&asks, script(push, Value::Null));
+    h.open_ask();
+    assert!(h.items(&pushes, "ask").is_empty());
 }
 
 #[test]

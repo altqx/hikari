@@ -123,7 +123,7 @@ pub(super) fn real_path(path: &Path) -> PathBuf {
     }
 }
 
-fn repository_around(folder: &Path) -> Option<Around> {
+pub(super) fn repository_around(folder: &Path) -> Option<Around> {
     folder.ancestors().find_map(|folder| {
         let meta = fs::symlink_metadata(folder.join(".git")).ok()?;
         Some(Around {

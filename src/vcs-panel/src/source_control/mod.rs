@@ -9,6 +9,7 @@ mod flow;
 mod line_history;
 mod menus;
 mod merge;
+mod new_repository;
 mod panel;
 mod places;
 mod publish;
@@ -18,6 +19,7 @@ mod row_marks;
 mod rows;
 mod service;
 mod sign_in;
+mod site_work;
 mod status;
 mod sync;
 #[cfg(test)]
@@ -47,6 +49,8 @@ pub use panel::{PANEL_SOURCE_CONTROL, SourceControlPanelRegistration, SourceCont
 pub use places::Tab;
 pub use replacement::{commit_replacement, repository_to_commit};
 pub use row_marks::{RowMarks, RowMarksHandle, install_row_marks};
-pub use service::{GitState, Repository, RunningJob, SourceControl, SourceControlHandle};
+pub use service::{
+    GitState, Repository, RepositoryChanged, RunningJob, SourceControl, SourceControlHandle,
+};
 pub use status::status_actions;
-pub use thread_work::{do_thread_work, settle_thread_work};
+pub use thread_work::{StillWanted, do_thread_work, settle_thread_work};

@@ -2387,6 +2387,8 @@ export interface VcsPushParams {
     head?: string;
     /** Where it has to go, such as origin/signs. */
     to?: string;
+    /** The address the remote has to have. */
+    address?: string;
     /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
     repository?: string;
 }
@@ -2456,6 +2458,8 @@ export interface HostsPullRequestResult {
         text: string;
     }[];
     threads: {
+        /** For hosts.comment and hosts.thread_resolve. */
+        thread: string;
         path: string;
         /** The text line in the file. */
         line?: number;
@@ -2498,6 +2502,244 @@ export interface HostsPullRequestCreateResult {
     number: number;
     url: string;
 }
+
+/** The params of `vcs.repositories`: The Git repositories that are open, in all windows. Plugins only. */
+export type VcsRepositoriesParams = Record<string, never>;
+
+/** The result of `vcs.repositories`. */
+export interface VcsRepositoriesResult {
+    repositories: {
+        /** Its folder. */
+        repository: string;
+        /** In an untrusted folder Git only reads. */
+        trusted: boolean;
+        /** The branch that is checked out, if there is one. */
+        branch?: string;
+    }[];
+}
+
+/** The params of `vcs.stashes`: The stashes of a repository, the newest first. Plugins only. */
+export interface VcsStashesParams {
+    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
+    repository?: string;
+}
+
+/** The result of `vcs.stashes`. */
+export interface VcsStashesResult {
+    stashes: {
+        /** For vcs.stash_apply and vcs.stash_drop. */
+        stash: string;
+        message: string;
+        /** Seconds since 1970. */
+        time: number;
+    }[];
+}
+
+/** The params of `vcs.remotes`: The remotes of a repository, with their addresses. User names and passwords are left out of web addresses. Plugins only. */
+export interface VcsRemotesParams {
+    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
+    repository?: string;
+}
+
+/** The result of `vcs.remotes`. */
+export interface VcsRemotesResult {
+    remotes: {
+        name: string;
+        /** Where it fetches from. */
+        fetch: string;
+        /** Where it pushes to. */
+        push: string;
+    }[];
+}
+
+/** The params of `vcs.branch_delete`: Deletes a branch of this computer. Without force, only one whose commits are all on another branch. With force, the user is asked. Plugins only. */
+export interface VcsBranchDeleteParams {
+    /** The branch's name. */
+    branch: string;
+    force?: boolean;
+    /** The commit that has to be the branch's last one. */
+    tip?: string;
+    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
+    repository?: string;
+}
+
+/** The result of `vcs.branch_delete`. */
+export type VcsBranchDeleteResult = Record<string, never>;
+
+/** The params of `vcs.stash_drop`: Deletes a stash with its changes. The user is asked. Plugins only. */
+export interface VcsStashDropParams {
+    /** From vcs.stashes. */
+    stash: string;
+    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
+    repository?: string;
+}
+
+/** The result of `vcs.stash_drop`. */
+export type VcsStashDropResult = Record<string, never>;
+
+/** The params of `vcs.init`: Makes the Project's folder a Git repository, if it is trusted, isn't in one and holds none. Plugins only. */
+export interface VcsInitParams {
+    /** Adds a .gitignore that leaves out video, audio and HikariSub's own temporary files. */
+    gitignore?: boolean;
+}
+
+/** The result of `vcs.init`. */
+export interface VcsInitResult {
+    /** Its folder. */
+    repository: string;
+}
+
+/** The params of `vcs.clone`: Clones a repository into a new folder, without opening it. It is trusted only where the folder around it is. The user is asked. Plugins only. */
+export interface VcsCloneParams {
+    /** A user name or password in it is left out. */
+    address: string;
+    /** The full path of the folder to make. The one around it has to exist. */
+    folder: string;
+}
+
+/** The result of `vcs.clone`. */
+export interface VcsCloneResult {
+    /** Its folder. */
+    repository: string;
+}
+
+/** The params of `vcs.merge_resolve`: Resolves the conflict in a subtitle file, and stages it. What only one branch changed is merged by itself, and a file that was edited by hand goes to the trash first. The user is asked. Refused while a tab of the repository has unsaved changes. Plugins only. */
+export interface VcsMergeResolveParams {
+    /** From vcs.status's conflicts. */
+    path: string;
+    /** Whose version wins where both changed the same. Yours is the current branch's. */
+    take?: "yours" | "theirs";
+    /** The whole merged file, instead of take. Only for a file in UTF-8. */
+    text?: string;
+    /** What tells the conflict and the file from later ones. */
+    seen?: string;
+    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
+    repository?: string;
+}
+
+/** The result of `vcs.merge_resolve`. */
+export type VcsMergeResolveResult = Record<string, never>;
+
+/** The params of `hosts.instances`: The Git sites HikariSub knows, with the user's name at the ones they are signed in to. Never a token. Plugins only. */
+export type HostsInstancesParams = Record<string, never>;
+
+/** The result of `hosts.instances`. */
+export interface HostsInstancesResult {
+    instances: {
+        host: string;
+        kind: "github" | "gitlab" | "forgejo";
+        user?: string;
+    }[];
+}
+
+/** The params of `hosts.comment`: Comments on a pull request, on a text line of one of its files, or in a thread. The user is asked. Plugins only. */
+export interface HostsCommentParams {
+    /** The pull request's number. */
+    number: number;
+    text: string;
+    /** The thread to reply in. */
+    thread?: string;
+    /** The file to comment on, with line or oldLine. */
+    path?: string;
+    /** The text line after the change. */
+    line?: number;
+    /** The text line before the change. A line that didn't change has both. */
+    oldLine?: number;
+    /** Where the file was before, if it was renamed. */
+    oldPath?: string;
+    /** Where it has to go, such as github.com/fansub/show. */
+    to?: string;
+    /** The commit that has to be the last one of the pull request. */
+    head?: string;
+    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
+    repository?: string;
+}
+
+/** The result of `hosts.comment`. */
+export type HostsCommentResult = Record<string, never>;
+
+/** The params of `hosts.review_submit`: Reviews a pull request. The user is asked. Plugins only. */
+export interface HostsReviewSubmitParams {
+    /** The pull request's number. */
+    number: number;
+    verdict: "comment" | "approve" | "request_changes";
+    text?: string;
+    /** Where it has to go, such as github.com/fansub/show. */
+    to?: string;
+    /** The commit that has to be the last one of the pull request. */
+    head?: string;
+    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
+    repository?: string;
+}
+
+/** The result of `hosts.review_submit`. */
+export type HostsReviewSubmitResult = Record<string, never>;
+
+/** The params of `hosts.thread_resolve`: Resolves a thread of a pull request, or opens it again. The user is asked. Plugins only. */
+export interface HostsThreadResolveParams {
+    /** The pull request's number. */
+    number: number;
+    thread: string;
+    /** true when omitted. */
+    resolved?: boolean;
+    /** Where it has to go, such as github.com/fansub/show. */
+    to?: string;
+    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
+    repository?: string;
+}
+
+/** The result of `hosts.thread_resolve`. */
+export type HostsThreadResolveResult = Record<string, never>;
+
+/** The params of `hosts.merge`: Merges a pull request at its site. The user is asked. Plugins only. */
+export interface HostsMergeParams {
+    /** The pull request's number. */
+    number: number;
+    /** Defaults to the first way the site allows. */
+    method?: "merge" | "squash" | "rebase";
+    /** Where it has to go, such as github.com/fansub/show. */
+    to?: string;
+    /** The commit that has to be the last one of the pull request. */
+    head?: string;
+    /** The branch it has to go into. */
+    target?: string;
+    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
+    repository?: string;
+}
+
+/** The result of `hosts.merge`. */
+export type HostsMergeResult = Record<string, never>;
+
+/** The params of `hosts.checks`: The Checks of a commit. Plugins only. */
+export interface HostsChecksParams {
+    /** Defaults to the last commit of the current branch that is pushed. */
+    commit?: string;
+    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
+    repository?: string;
+}
+
+/** The result of `hosts.checks`. */
+export interface HostsChecksResult {
+    commit: string;
+    checks: {
+        name: string;
+        status: "passed" | "failed" | "running" | "neutral";
+        url?: string;
+    }[];
+}
+
+/** The params of `hosts.checks_rerun`: Runs the failed Checks of a commit again. The user is asked. Plugins only. */
+export interface HostsChecksRerunParams {
+    /** Defaults to the last commit of the current branch that is pushed. */
+    commit?: string;
+    /** Where it has to go, such as github.com/fansub/show. */
+    to?: string;
+    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
+    repository?: string;
+}
+
+/** The result of `hosts.checks_rerun`. */
+export type HostsChecksRerunResult = Record<string, never>;
 
 /** The params of `blocks.list`: The blocks of an open .hss as they are now, a page at a time; none for other formats. */
 export interface BlocksListParams {
@@ -2633,6 +2875,21 @@ export interface Operations {
     "hosts.pull_requests": { params: HostsPullRequestsParams; result: HostsPullRequestsResult };
     "hosts.pull_request": { params: HostsPullRequestParams; result: HostsPullRequestResult };
     "hosts.pull_request_create": { params: HostsPullRequestCreateParams; result: HostsPullRequestCreateResult };
+    "vcs.repositories": { params: VcsRepositoriesParams; result: VcsRepositoriesResult };
+    "vcs.stashes": { params: VcsStashesParams; result: VcsStashesResult };
+    "vcs.remotes": { params: VcsRemotesParams; result: VcsRemotesResult };
+    "vcs.branch_delete": { params: VcsBranchDeleteParams; result: VcsBranchDeleteResult };
+    "vcs.stash_drop": { params: VcsStashDropParams; result: VcsStashDropResult };
+    "vcs.init": { params: VcsInitParams; result: VcsInitResult };
+    "vcs.clone": { params: VcsCloneParams; result: VcsCloneResult };
+    "vcs.merge_resolve": { params: VcsMergeResolveParams; result: VcsMergeResolveResult };
+    "hosts.instances": { params: HostsInstancesParams; result: HostsInstancesResult };
+    "hosts.comment": { params: HostsCommentParams; result: HostsCommentResult };
+    "hosts.review_submit": { params: HostsReviewSubmitParams; result: HostsReviewSubmitResult };
+    "hosts.thread_resolve": { params: HostsThreadResolveParams; result: HostsThreadResolveResult };
+    "hosts.merge": { params: HostsMergeParams; result: HostsMergeResult };
+    "hosts.checks": { params: HostsChecksParams; result: HostsChecksResult };
+    "hosts.checks_rerun": { params: HostsChecksRerunParams; result: HostsChecksRerunResult };
     "blocks.list": { params: BlocksListParams; result: BlocksListResult };
 }
 
@@ -2723,6 +2980,18 @@ export interface MacroRanData {
     dialogs: DialogAnswer[];
 }
 
+/** The status, the branches or the last commit of an open Git repository changed. Only plugins with vcs.read hear it. */
+export interface VcsChangedData {
+    /** Its folder. */
+    repository: string;
+}
+
+/** The list of a repository's pull requests changed: one was opened, closed or merged, or its reviews or Checks changed. Only plugins with hosts hear it. */
+export interface HostsPullRequestsChangedData {
+    /** Its folder. */
+    repository: string;
+}
+
 /** Every Hikari API event, with its data. */
 export interface Events {
     "project.changed": ProjectChangedData;
@@ -2736,6 +3005,8 @@ export interface Events {
     "panel.changed": PanelChangedData;
     "command.ran": CommandRanData;
     "macro.ran": MacroRanData;
+    "vcs.changed": VcsChangedData;
+    "hosts.pull_requests_changed": HostsPullRequestsChangedData;
 }
 
 /** The program-plugin protocol's version. */

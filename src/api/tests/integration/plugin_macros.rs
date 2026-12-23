@@ -524,6 +524,12 @@ fn only_a_plugin_with_vcs_write_runs_a_command_that_changes_the_repository() {
         "source_control.show",
         "source_control.show_pull_requests",
     ];
+    const NEVER_RUN: [&str; 4] = [
+        "source_control.amend",
+        "source_control.commit_and_push",
+        "source_control.push",
+        "source_control.stash",
+    ];
 
     let source_control: Vec<&str> = hotkey_actions()
         .iter()
@@ -554,13 +560,13 @@ fn only_a_plugin_with_vcs_write_runs_a_command_that_changes_the_repository() {
         }
         assert_eq!(err_code(&refused), errors::NOT_GRANTED, "{name}");
         let ran = f.call(&with, "commands.run", params).is_ok();
-        assert_eq!(ran, name != "source_control.stash", "{name}");
+        assert_eq!(ran, !NEVER_RUN.contains(&name), "{name}");
     }
     assert!(
         !f.commands
             .ran
             .iter()
-            .any(|name| name == "source_control.stash")
+            .any(|name| NEVER_RUN.contains(&name.as_str()))
     );
 }
 

@@ -15,6 +15,11 @@ use crate::registry::{
 };
 
 const AI_EXCLUDE_SETTING: &str = "ai.exclude";
+const SENDS_WITHOUT_ASKING: [&str; 3] = [
+    "source_control.amend",
+    "source_control.commit_and_push",
+    "source_control.push",
+];
 const USER_ONLY_COMMANDS: [&str; 2] = ["GLOBAL_KEEP_AI_CHANGE", "GLOBAL_KEEP_ALL_AI_CHANGES"];
 
 pub(crate) fn op_project_info(host: &ApiHost<'_>) -> ApiResult {
@@ -242,6 +247,13 @@ pub(crate) fn op_commands_run(
         return fail(
             errors::NOT_GRANTED,
             "Only a plugin with vcs.write may change the Git repository.",
+        );
+    }
+    if caller.is_plugin() && SENDS_WITHOUT_ASKING.contains(&command) {
+        return fail_with(
+            errors::REFUSED,
+            "A plugin commits and pushes with vcs.commit and vcs.push, which ask the user.",
+            json!({ "reason": "user_only" }),
         );
     }
     let commands = host

@@ -310,6 +310,8 @@ fn localize_with<'a>(
     replace_opt(&mut m.permissions.all_documents, &mut lookup_locale);
     replace_field(&mut m.permissions.network_reason, &mut lookup_locale);
     replace_opt(&mut m.permissions.vcs_read, &mut lookup_locale);
+    replace_opt(&mut m.permissions.vcs_write, &mut lookup_locale);
+    replace_opt(&mut m.permissions.hosts, &mut lookup_locale);
     replace_opt(&mut m.permissions.background, &mut lookup_locale);
     replace_opt(&mut m.permissions.programs, &mut lookup_locale);
     replace_opt(&mut m.permissions.presence, &mut lookup_locale);
@@ -592,6 +594,8 @@ pub fn missing_text(manifest: &Manifest, english: &Catalog) -> Option<(String, S
             "/permissions/documents.all",
         ),
         (&manifest.permissions.vcs_read, "/permissions/vcs.read"),
+        (&manifest.permissions.vcs_write, "/permissions/vcs.write"),
+        (&manifest.permissions.hosts, "/permissions/hosts"),
         (&manifest.permissions.background, "/permissions/background"),
         (&manifest.permissions.programs, "/permissions/programs"),
         (&manifest.permissions.presence, "/permissions/presence"),

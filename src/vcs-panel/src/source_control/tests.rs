@@ -14,12 +14,13 @@ use hikari_document::{BackgroundLoadOptions, DocumentId, LineId};
 use hikari_settings::WindowId;
 use hikari_shell::install_shell_globals;
 use hikari_test_support::{HeadlessSession, run_headless_no_gpu, viewport};
-use hikari_vcs::{GitEngine, TrustMode};
+use hikari_vcs::{AskedGit, FileStatusKind, GitEngine, GitWork, TrustMode, VcsProblem};
+use serde_json::json;
 
 use super::actions::Actions;
 use super::{
     AiQuestion, FolderChosen, KeptFromAi, Repository, SourceControl, SourceControlApp,
-    SourceControlPanelView, Trash,
+    SourceControlHandle, SourceControlPanelView, Trash, do_thread_work,
 };
 
 const SHELL: WindowId = WindowId(0);
@@ -126,20 +127,73 @@ async fn wait_for(
     }
 }
 
-#[test]
-fn commit_all_commits_new_subtitles_and_leaves_video_out() {
-    let folder = Folder::new();
-    let root = folder.0.clone();
+fn new_repository(root: &Path) -> GitEngine {
     let mut git = GitEngine::new();
     git.set_trust(TrustMode::Trusted);
-    git.init(&root, "main").unwrap();
+    git.init(root, "main").unwrap();
     for (key, value) in [
         ("user.name", "Ana"),
         ("user.email", "ana@example.com"),
         ("commit.gpgSign", "false"),
     ] {
-        git.config_set_local(&root, key, value).unwrap();
+        git.config_set_local(root, key, value).unwrap();
     }
+    git
+}
+
+#[test]
+fn a_thread_or_plugin_changes_nothing_during_the_users_own_change_or_after_it_stopped() {
+    let folder = Folder::new();
+    let git = new_repository(&folder.0);
+    fs::write(folder.0.join("ep01.ass"), "signs").unwrap();
+    let opened = folder.0.clone();
+    run_headless_no_gpu(move |session| async move {
+        let source_control = session.update(|cx| {
+            install_shell_globals(cx);
+            let made = cx.new(|cx| SourceControl::new(Rc::new(TestApp), GitEngine::new(), cx));
+            cx.set_global(SourceControlHandle(made.clone()));
+            made.update(cx, |it, cx| it.set_project(SHELL, Some(opened), cx));
+            made
+        });
+        let is_read = |repo: &Repository| repo.groups.changes.len() == 1;
+        wait_for(&session, &source_control, is_read).await;
+        let root = session.update(|cx| {
+            let repo = source_control.read(cx).current(SHELL).unwrap();
+            repo.root.clone()
+        });
+        let stage = |is_busy: bool, is_wanted: bool| {
+            let params = json!({ "paths": ["ep01.ass"] });
+            let asked = AskedGit {
+                work: GitWork::read("vcs.stage", &params).unwrap(),
+                repository: Some(root.clone()),
+                project: None,
+                file: None,
+                line: None,
+            };
+            session.update(|cx| {
+                source_control.update(cx, |it, cx| it.set_busy(&root, is_busy, cx));
+                cx.spawn(async move |cx| {
+                    let done = do_thread_work(asked, Arc::new(move || is_wanted), cx).await;
+                    done.map_err(|failure| failure.problem)
+                })
+            })
+        };
+        assert_eq!(stage(true, true).await, Err(VcsProblem::Locked));
+        assert_eq!(stage(false, false).await, Err(VcsProblem::Cancelled));
+        let staged = || git.status(&root).unwrap().entries[0].kind != FileStatusKind::Untracked;
+        assert!(!staged());
+        assert_eq!(stage(false, true).await, Ok(json!({})));
+        assert!(staged());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn commit_all_commits_new_subtitles_and_leaves_video_out() {
+    let folder = Folder::new();
+    let root = folder.0.clone();
+    let git = new_repository(&root);
     fs::write(root.join("ep01.ass"), "signs").unwrap();
     fs::write(root.join("ep01.mkv"), "video").unwrap();
 

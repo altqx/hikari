@@ -1368,7 +1368,7 @@ pub(crate) fn validate_ref_syntax(wanted: &str) -> Result<(), VcsFailure> {
     {
         return Err(VcsFailure::new(
             VcsProblem::NoRef,
-            format!("\"{wanted}\" isn't a ref."),
+            format!("\"{}\" isn't a ref.", without_credentials(wanted)),
         ));
     }
     Ok(())
