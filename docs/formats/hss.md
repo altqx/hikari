@@ -854,7 +854,7 @@ A change of an included file's Line is made in that file, as any other edit of i
   - each font it uses, by content;
   - the seed;
   - the file's `engine:` level and `requires:` features;
-  - the app version and LuaJIT's `jit.version`.
+  - the app version and LuaJIT's version.
 - **The hash** is SHA-256.
 - **The cache lives in the user cache folder** (Q904), not the User folder: `~/.cache/hikarisub/generated` (`$XDG_CACHE_HOME`), or `%LOCALAPPDATA%\HikariSub\cache\generated`. It is capped at 2 GB, least recently used first, and has a `CACHEDIR.TAG`.
 - **An entry** is the generated Lines as ASS event lines, each with its [place](#places), with the styles they add and a hash of them. An entry that is damaged, cut off or over 256 MB is made again. They are the Lines as made: changes are laid over them afterwards, and are in no key.
