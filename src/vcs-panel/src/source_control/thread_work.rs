@@ -239,9 +239,17 @@ fn find(asked: AskedGit, cx: &App) -> Result<Found, VcsFailure> {
                 .max_by_key(|repo| repo.root.components().count())
                 .or_else(|| inside.min_by_key(|repo| repo.root.components().count()))
         });
-        of_project
-            .or(of_file.map(|(repo, _)| repo))
-            .ok_or_else(none)?
+        let names_nothing = asked.project.is_none() && asked.file.is_none();
+        let may_guess = asked.by_plugin && names_nothing && !is_line_history;
+        match (of_project.or(of_file.map(|(repo, _)| repo)), known) {
+            (Some(repo), _) => repo,
+            (None, [only]) if may_guess => only,
+            (None, [_, _, ..]) if may_guess => {
+                let message = "Name one of the open repositories. vcs.repositories lists them.";
+                return Err(failed(VcsProblem::NoRepository, message));
+            }
+            _ => return Err(none()),
+        }
     };
     let is_change = !asked.work.only_reads();
     if is_change && root.trust != TrustMode::Trusted {

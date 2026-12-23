@@ -154,12 +154,12 @@ fn a_plugin_finds_the_repository_of_an_open_file_before_the_panel_was_shown() {
             cx.set_global(SourceControlHandle(made.clone()));
             made
         });
-        let status = || {
+        let status = |file: Option<PathBuf>| {
             let asked = AskedGit {
                 work: GitWork::Status {},
                 repository: None,
                 project: None,
-                file: Some(file.clone()),
+                file,
                 line: None,
                 by_plugin: true,
             };
@@ -167,7 +167,9 @@ fn a_plugin_finds_the_repository_of_an_open_file_before_the_panel_was_shown() {
                 cx.spawn(async move |cx| do_thread_work(asked, Arc::new(|| true), cx).await)
             })
         };
-        let nothing_open = status().await.map_err(|failure| failure.problem);
+        let nothing_open = status(Some(file.clone()))
+            .await
+            .map_err(|failure| failure.problem);
         assert_eq!(nothing_open, Err(VcsProblem::NoRepository));
         session.update(|cx| {
             let tab = Tab {
@@ -176,11 +178,13 @@ fn a_plugin_finds_the_repository_of_an_open_file_before_the_panel_was_shown() {
             };
             source_control.update(cx, |it, cx| it.set_tabs(SHELL, vec![tab], None, cx));
         });
-        let told = status().await.unwrap();
-        assert_eq!(
-            (&told["branch"], &told["leftOut"]),
-            (&json!("main"), &json!(1))
-        );
+        for current in [Some(file.clone()), None] {
+            let told = status(current).await.unwrap();
+            assert_eq!(
+                (&told["branch"], &told["leftOut"]),
+                (&json!("main"), &json!(1))
+            );
+        }
         Ok(())
     })
     .unwrap();
