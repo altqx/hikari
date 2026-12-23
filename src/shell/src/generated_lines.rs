@@ -35,6 +35,7 @@ pub struct GeneratedLinesStore {
     made_from: HashMap<DocumentId, u64>,
     switched_off: HashSet<DocumentId>,
     unseen: HashMap<DocumentId, UnseenSources>,
+    compared: Option<DocumentId>,
 }
 
 /// The sources whose generated Lines a tab leaves out of the picture. It shows their own Lines.
@@ -154,6 +155,18 @@ impl GeneratedLinesStore {
         cx.notify();
     }
 
+    /// While `document` is compared, its picture shows what the switch has turned off.
+    pub fn compare(&mut self, compared: Option<DocumentId>, cx: &mut Context<Self>) {
+        let before = std::mem::replace(&mut self.compared, compared);
+        if before == compared {
+            return;
+        }
+        for document in before.into_iter().chain(compared) {
+            cx.emit(GeneratedLinesChanged { document });
+        }
+        cx.notify();
+    }
+
     pub fn close(&mut self, document: DocumentId, cx: &mut Context<Self>) {
         self.set(document, None, cx);
         self.switched_off.remove(&document);
@@ -213,6 +226,13 @@ pub fn ready_generated_lines(document: DocumentId, cx: &App) -> GeneratedLines {
 pub fn shows_generated_lines(document: DocumentId, cx: &App) -> bool {
     cx.try_global::<GeneratedLinesGlobal>()
         .is_none_or(|store| !store.0.read(cx).switched_off.contains(&document))
+}
+
+/// As [`shows_generated_lines`], for the picture: the other view while the user compares them.
+pub fn picture_shows_generated_lines(document: DocumentId, cx: &App) -> bool {
+    let store = cx.try_global::<GeneratedLinesGlobal>();
+    let is_compared = store.is_some_and(|store| store.0.read(cx).compared == Some(document));
+    shows_generated_lines(document, cx) != is_compared
 }
 
 /// The sources whose generated Lines the tab leaves out of the picture while it shows the others.

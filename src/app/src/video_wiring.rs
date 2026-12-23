@@ -31,8 +31,8 @@ use hikari_shell::{
     CommandError, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
     GeneratedLinesChanged, GeneratedLinesStore, LogNoticeRequest, LogSeverity, MediaSessionChanged,
     SettingsChanged, SettingsHandle, WindowDocumentChanged, WorkspaceHandle, active_shell_window,
-    document_on_video, generated_lines, log_line, post_notice, shell_window_of,
-    shows_generated_lines, unseen_generated_sources, window_value,
+    document_on_video, generated_lines, log_line, picture_shows_generated_lines, post_notice,
+    shell_window_of, unseen_generated_sources, window_value,
 };
 use hikari_subtitle::{
     AttachedFontsKey, DocumentParts, LineFields, attached_fonts, attached_fonts_key,
@@ -206,7 +206,7 @@ pub(crate) fn shown_script(id: DocumentId, session: &DocumentSession, cx: &App) 
     if HssBinding::of(&document).is_none() {
         return renderer_script(document.parts(), cx);
     }
-    let view = generated_lines(id, cx).filter(|_| shows_generated_lines(id, cx));
+    let view = generated_lines(id, cx).filter(|_| picture_shows_generated_lines(id, cx));
     let unseen = unseen_generated_sources(id, cx);
     let options = renderer_options(cx);
     let Some(scripts) = cx.try_global::<HssScripts>() else {

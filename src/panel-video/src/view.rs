@@ -34,8 +34,8 @@ use hikari_shell::{
     VideoPointerKind, VideoRequest, VideoToolChrome, VideoToolChromeFactory, VideoWheelEvent,
     WorkspaceHandle, active_theme, colour_to_rgba, command_window, generated_lines,
     is_playback_taken, key_dispatch_context, media_session_in, note_window_panel,
-    open_shortcut_gesture, program_direction, run_timing_key, shared_session, shown_session,
-    shows_generated_lines, take_playback, window_or_app_value,
+    open_shortcut_gesture, picture_shows_generated_lines, program_direction, run_timing_key,
+    shared_session, shown_session, shows_generated_lines, take_playback, window_or_app_value,
 };
 use hikari_video::fullscreen::{
     FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
@@ -3045,6 +3045,7 @@ impl VideoPanelView {
         if show_render_cost {
             stage_wrap = stage_wrap.child(self.render_cost_overlay(cx));
         }
+        stage_wrap = stage_wrap.children(self.render_source_lines_label(cx));
         if !self.fullscreen
             && let Some(offer) = self.render_association_offer(pal, cx)
         {
@@ -3242,7 +3243,8 @@ impl VideoPanelView {
                 )
                 .children(tool_chrome.as_ref().map(|chrome| chrome.readout.clone())),
         );
-        transport = transport.children(self.generated_lines_button(pal, window, cx));
+        let generated = self.generated_lines_buttons(pal, window, cx);
+        transport = transport.children(generated.into_iter().flatten());
         if has_video {
             transport = transport.child(self.render_zoom_readout(pal, pal.text, window, cx));
         }
@@ -3284,34 +3286,55 @@ impl VideoPanelView {
         }
     }
 
-    /// The switch between generated and source Lines, while the document has a block that makes some.
-    fn generated_lines_button(
+    /// The switch between generated and source Lines and the button that compares them while it is
+    /// held, for a document with a block that makes Lines.
+    fn generated_lines_buttons(
         &self,
         pal: &TransportPalette,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
-        let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-        let document = workspace.active_in(self.shell)?;
-        generated_lines(document, cx)?;
+    ) -> Option<[Stateful<Div>; 2]> {
+        let document = self.document_with_generated_lines(cx)?;
         let shown = shows_generated_lines(document, cx);
         let label = self.t("video-show-generated-lines", cx);
         let tooltip = self.button_tooltip("video-show-generated-lines", SHOW_GENERATED_LINES, cx);
         let id = "video-generated-lines-btn";
-        let button = icon_button(id, "compare", label, true, shown, pal, window, cx)
+        let switch = icon_button(id, "show", label, true, shown, pal, window, cx)
             .aria_toggled(shown.into())
-            .hk_tooltip(tooltip);
-        Some(button.on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                let at = ev.position;
-                if !this.trigger_button_gesture(SHOW_GENERATED_LINES, ev.modifiers, at, window, cx)
-                {
-                    this.run_transport_action(SHOW_GENERATED_LINES, window, cx);
-                }
-            }),
-        ))
+            .hk_tooltip(tooltip)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    let (keys, at) = (ev.modifiers, ev.position);
+                    if !this.trigger_button_gesture(SHOW_GENERATED_LINES, keys, at, window, cx) {
+                        this.run_transport_action(SHOW_GENERATED_LINES, window, cx);
+                    }
+                }),
+            );
+        let is_compared = picture_shows_generated_lines(document, cx) != shown;
+        let label = self.t("video-hold-to-compare", cx);
+        let tooltip = self.button_tooltip("video-hold-to-compare", cover::COMPARE_ACTION, cx);
+        let id = "video-compare-generated-lines-btn";
+        let release =
+            |this: &mut Self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>| {
+                this.compare_generated_lines(false, cx);
+            };
+        let compare = icon_button(id, "compare", label, true, is_compared, pal, window, cx)
+            .hk_tooltip(tooltip)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    let (keys, at) = (ev.modifiers, ev.position);
+                    if !this.trigger_button_gesture(cover::COMPARE_ACTION, keys, at, window, cx) {
+                        this.compare_generated_lines(true, cx);
+                    }
+                }),
+            )
+            .on_mouse_up(MouseButton::Left, cx.listener(release))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(release));
+        Some([switch, compare])
     }
 
     #[allow(clippy::too_many_arguments)]
