@@ -11,8 +11,9 @@ use hikari_document::SubtitleDocument;
 use hikari_motion_data::Track as MotionTrack;
 use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandRegistry, DialogAction, DialogWindowSpec, LogSeverity, Modality, PreviewSource,
-    dialog_window_handle, hide_from_video, log_notice, media_session_in, show_on_video,
+    CommandError, CommandRegistry, DialogAction, DialogWindowSpec, LogNoticeRequest, LogSeverity,
+    Modality, PreviewSource, dialog_window_handle, hide_from_video, media_session_in,
+    show_on_video,
 };
 use hikari_subtitle::LineId;
 use hikari_tools::AegisubFrameTimes;
@@ -756,17 +757,11 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
     ];
     for (id, mode, open) in commands {
         reg.register_handler(id, move |_args, window, cx| {
-            let opened = open(shell_for(id, window.as_deref(), cx)?, cx);
-            if let Err(problem) = &opened {
+            open(shell_for(id, window.as_deref(), cx)?, cx).map_err(|problem| {
                 let title = translate(cx, mode.title());
-                log_notice(
-                    cx,
-                    LogSeverity::Error,
-                    title.to_string(),
-                    problem.to_string(),
-                );
-            }
-            Ok(json!({ "opened": opened.is_ok() }))
+                CommandError::Failed(LogNoticeRequest::new(LogSeverity::Error, title, problem))
+            })?;
+            Ok(json!({ "opened": true }))
         });
         reg.set_availability(id, when_video_and_editing);
     }

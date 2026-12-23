@@ -1,12 +1,55 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui::{AppContext as _, Bounds, TestAppContext, point, px, size};
 use hikari_document::Selection;
 use hikari_seams::{AudioMetadata, Timecodes, VideoMetadata};
+use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandRegistry, InlineOverlayPlacement, MediaSessionEntity, MediaSessionHandle, MenuItem,
-    Need, WorkspaceEntity, WorkspaceHandle, compute_inline_overlay_bounds, install_shell_globals,
-    row_state,
+    CommandAvailability, CommandError, CommandRegistry, InlineOverlayPlacement, LogNoticeRequest,
+    LogPost, LogSeverity, MediaSessionEntity, MediaSessionHandle, MenuItem, Need, WorkspaceEntity,
+    WorkspaceHandle, compute_inline_overlay_bounds, install_shell_globals, register_shell_window,
+    row_state, set_app_log_sink,
 };
 use serde_json::Value;
+
+#[gpui::test]
+fn only_a_failed_command_shows_a_notice_once_and_in_its_own_window(cx: &mut TestAppContext) {
+    let posts: Rc<RefCell<Vec<LogPost>>> = Rc::default();
+    let sink = Rc::clone(&posts);
+    let notice = LogNoticeRequest::new(LogSeverity::Error, "Align to video", "Select a line.");
+    let failure = CommandError::Failed(notice.clone());
+    cx.update(|cx| {
+        install_shell_globals(cx);
+        set_app_log_sink(cx, move |post, _| sink.borrow_mut().push(post));
+        let mut reg = CommandRegistry::new();
+        for id in ["fails", "cannot_run_now"] {
+            let failure = failure.clone();
+            reg.register_handler(id, move |_, _, _| Err(failure.clone()));
+        }
+        reg.set_availability("cannot_run_now", |_| CommandAvailability::Disabled(None));
+        reg.register_handler("internal", |_, _, _| {
+            Err(CommandError::Execution("no panel".into()))
+        });
+        cx.set_global(reg);
+    });
+    let [_, second] = [WindowId(0), WindowId(1)].map(|expected| {
+        let window = cx.add_window(|_, _| gpui::Empty);
+        let shell = window.update(cx, |_, window, cx| register_shell_window(window, cx));
+        assert_eq!(shell.expect("open"), expected);
+        window
+    });
+    for id in ["fails", "cannot_run_now", "internal"] {
+        let ran = second.update(cx, |_, window, cx| {
+            CommandRegistry::dispatch_global(id, &Value::Null, Some(window), cx)
+        });
+        assert!(ran.expect("open").is_err(), "{id}");
+    }
+    assert_eq!(
+        *posts.borrow(),
+        [LogPost::Notice(notice.window(WindowId(1)))]
+    );
+}
 
 #[gpui::test]
 fn a_command_is_refused_until_everything_it_needs_is_there(cx: &mut TestAppContext) {
