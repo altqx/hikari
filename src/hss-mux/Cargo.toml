@@ -1,6 +1,6 @@
 [package]
 name = "hikari-hss-mux"
-description = "Converts the chapters of a .hss file to and from the mux engine's types"
+description = "Converts the chapters and mux choices of a .hss file to and from the mux engine's types"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

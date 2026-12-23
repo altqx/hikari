@@ -2,6 +2,7 @@ use std::cmp::Reverse;
 use std::fs;
 use std::path::{Component, Path};
 
+use crate::mux::picks::has_language;
 use crate::mux::recipes::{
     MuxPreset, MuxRule, join_shell_options, track_from_source, track_to_add,
 };
@@ -118,29 +119,90 @@ pub fn is_preset_file_name(name: &str) -> bool {
         && !name.contains(|c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c))
 }
 
-/// Whether writing `file` stays in `folder`, links followed. `file` may not exist yet.
+/// Whether `file` is in `folder` or would be when it is made, links followed.
+///
+/// Each part is looked at in turn, so a path that leads away is refused before anything outside
+/// `folder` is touched.
 pub fn stays_inside(file: &Path, folder: &Path) -> bool {
-    let Ok(folder) = folder.canonicalize() else {
+    let climbs = if cfg!(windows) {
+        Climbs::BeforeLinks
+    } else {
+        Climbs::FromLinkTargets
+    };
+    leads_inside(file, folder, climbs)
+}
+
+/// Where `..` behind a link leads.
+#[derive(Clone, Copy, PartialEq)]
+enum Climbs {
+    /// Windows takes `..` out of a path before it follows any link.
+    BeforeLinks,
+    FromLinkTargets,
+}
+
+fn leads_inside(file: &Path, folder: &Path, climbs: Climbs) -> bool {
+    const MOST_LINKS: usize = 40;
+    let Ok(real_folder) = folder.canonicalize() else {
         return false;
     };
-    let mut existing = file;
+    let below = |path: &Path| {
+        let rest = path.strip_prefix(folder);
+        let rest = rest.or_else(|_| path.strip_prefix(&real_folder));
+        let rest = rest.or_else(|_| path.strip_prefix(without_verbatim_prefix(&real_folder)));
+        Some(rest.ok()?.to_path_buf())
+    };
+    let Some(mut rest) = below(file) else {
+        return false;
+    };
+    let mut real = real_folder.clone();
+    let mut links = 0;
     loop {
-        if let Ok(real) = existing.canonicalize() {
-            let new_part = file.strip_prefix(existing).unwrap_or(Path::new(""));
-            return real.starts_with(&folder)
-                && new_part
-                    .components()
-                    .all(|part| matches!(part, Component::Normal(_)));
-        }
-        let is_dangling_link = existing.symlink_metadata().is_ok();
-        match existing.parent() {
-            Some(parent) if !is_dangling_link => existing = parent,
-            _ => return false,
+        let mut parts = rest.components();
+        let Some(part) = parts.next() else {
+            return true;
+        };
+        let after = parts.as_path().to_path_buf();
+        match part {
+            Component::CurDir => rest = after,
+            Component::ParentDir
+                if real != real_folder && (climbs == Climbs::FromLinkTargets || links == 0) =>
+            {
+                real.pop();
+                rest = after;
+            }
+            Component::Normal(name) => {
+                let next = real.join(name);
+                let Ok(target) = fs::read_link(&next) else {
+                    real = next;
+                    rest = after;
+                    continue;
+                };
+                links += 1;
+                if links > MOST_LINKS {
+                    return false;
+                }
+                if target.is_relative() && !target.has_root() {
+                    rest = target.join(after);
+                } else {
+                    let Some(target) = below(&target) else {
+                        return false;
+                    };
+                    real.clone_from(&real_folder);
+                    rest = target.join(after);
+                }
+            }
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return false,
         }
     }
 }
 
-type Expand = fn(&str, &OutputTokens) -> Result<String, MuxError>;
+/// Windows gives the real path of a folder as `\\?\C:\…`, but the target of a link as `C:\…`.
+fn without_verbatim_prefix(path: &Path) -> &Path {
+    let plain = path.to_str().and_then(|path| path.strip_prefix(r"\\?\"));
+    plain.map_or(path, Path::new)
+}
+
+pub(super) type Expand = fn(&str, &OutputTokens) -> Result<String, MuxError>;
 
 /// Turns the choices made for one video into rules for other videos ("Save as template…").
 /// `used` is the preset the plan started from, and `output` the output as the user sees it.
@@ -205,8 +267,8 @@ fn rule_for(track: &MuxTrackPlan, source: &MuxSource) -> Option<MuxRule> {
 
 /// `text` with the video's and the script's names as name parts; `None` when braces in it would be
 /// read as one.
-fn pattern_for(text: &str, tokens: &OutputTokens) -> Option<String> {
-    if text.is_empty() || text.contains(['{', '}']) {
+pub(super) fn pattern_for(text: &str, tokens: &OutputTokens) -> Option<String> {
+    if text.is_empty() || text.replace("{crc32}", "").contains(['{', '}']) {
         return None;
     }
     [("{video}", &tokens.video), ("{hss}", &tokens.hss)]
@@ -240,16 +302,13 @@ impl MuxRule {
     pub(super) fn matches(&self, track: &MuxTrackPlan) -> bool {
         let is_wanted = |wanted: TrackType| wanted == track.track_type;
         let comes_from = |from: &str| from.eq_ignore_ascii_case(FROM_SOURCE) == track.from_source;
-        let has_language = |prefix: &str| {
-            let language = track.language.as_deref().unwrap_or(NO_LANGUAGE);
-            let (language, prefix) = (language.to_ascii_lowercase(), prefix.to_ascii_lowercase());
-            language
-                .strip_prefix(&prefix)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
-        };
+        let language = track.language.as_deref().unwrap_or(NO_LANGUAGE);
         self.track_type.is_none_or(is_wanted)
             && self.from.as_deref().is_none_or(comes_from)
-            && self.language.as_deref().is_none_or(has_language)
+            && self
+                .language
+                .as_deref()
+                .is_none_or(|prefix| has_language(language, prefix))
     }
 }
 
@@ -277,6 +336,20 @@ mod tests {
             symlink(base.join("not-there.mkv"), project.join("later.mkv")).unwrap();
             assert!(!inside("away/ep04.mkv"));
             assert!(!inside("later.mkv"));
+            symlink("../../other/ep04.mkv", project.join("subs/up.mkv")).unwrap();
+            symlink(project.join("subs"), project.join("in")).unwrap();
+            symlink("round", project.join("round")).unwrap();
+            assert!(!inside("subs/up.mkv"));
+            assert!(inside("in/ep04.mkv"));
+            let climbing = |file: &str, climbs| leads_inside(&project.join(file), &project, climbs);
+            assert!(climbing("in/../ep04.mkv", Climbs::FromLinkTargets));
+            assert!(!climbing("in/../../ep04.mkv", Climbs::BeforeLinks));
+            fs::create_dir_all(project.join("a/b")).unwrap();
+            symlink(project.join("a/b"), project.join("deep")).unwrap();
+            assert!(climbing("deep/../../ep04.mkv", Climbs::FromLinkTargets));
+            assert!(!climbing("deep/../../ep04.mkv", Climbs::BeforeLinks));
+            assert!(climbing("a/../deep/ep04.mkv", Climbs::BeforeLinks));
+            assert!(!inside("round/ep04.mkv"));
         }
         fs::remove_dir_all(base).unwrap();
     }

@@ -288,19 +288,31 @@ impl ResolverState {
                     dropped_chapters = true;
                 }
                 HssBlock::Mux(m) => {
+                    let mut m = m.clone();
+                    if is_included {
+                        let paths = [&mut m.source, &mut m.global_tags, &mut m.segment_info];
+                        make_relative_to_root(paths, file_path);
+                    }
                     self.mux = Some(match self.mux.take() {
-                        Some(base) => merge_mux(base, m),
-                        None => m.clone(),
+                        Some(base) => merge_mux(base, &m),
+                        None => m,
                     });
                 }
                 HssBlock::MuxTrack(t) => {
+                    let mut t = t.clone();
+                    if is_included {
+                        make_relative_to_root([&mut t.timestamps, &mut t.tags], file_path);
+                        if t.names_a_file() {
+                            t.key = resolve_relative(file_path, &t.key);
+                        }
+                    }
                     if let Some(&pos) = self.mux_track_positions.get(&t.key) {
-                        let merged = merge_mux_track(&self.mux_tracks[pos], t);
+                        let merged = merge_mux_track(&self.mux_tracks[pos], &t);
                         self.mux_tracks[pos] = merged;
                     } else {
                         let pos = self.mux_tracks.len();
                         self.mux_track_positions.insert(t.key.clone(), pos);
-                        self.mux_tracks.push(t.clone());
+                        self.mux_tracks.push(t);
                     }
                 }
                 HssBlock::Line(l) => {
@@ -392,6 +404,14 @@ fn resolve_relative(base_file: &str, rel: &str) -> String {
         }
     }
     parts.join("/")
+}
+
+fn make_relative_to_root<const N: usize>(paths: [&mut Option<String>; N], file_path: &str) {
+    for path in paths.into_iter().flatten() {
+        if !is_absolute_path(path) {
+            *path = resolve_relative(file_path, path);
+        }
+    }
 }
 
 fn merge_mux(base: MuxBlock, over: &MuxBlock) -> MuxBlock {
