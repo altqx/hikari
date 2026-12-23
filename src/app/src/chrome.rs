@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use crate::banners::{self, BannerStrip};
+use crate::lifecycle::Wording;
 use crate::panels::{current_preset, current_saved_layout, layout_rows};
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle,
@@ -31,9 +32,9 @@ use hikari_shell::window_frame::{FrameMode, current_desktop, granted_frame, resi
 use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogHost, I18nHandle,
     KeymapHandle, LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent,
-    MenuBarHost, SettingsHandle, ToastHandle, ToastLevel, ToolButtonState, WorkspaceChanged,
-    WorkspaceHandle, active_theme, colour_to_rgba, icon_tool_button, keep_shell_keys_reachable,
-    text_tooltip, type_role_size,
+    MenuBarHost, SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, ViewTabId,
+    WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba, icon_tool_button,
+    keep_shell_keys_reachable, text_tooltip, type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
@@ -133,15 +134,9 @@ fn style_catalogue_item(cx: &App) -> MenuItem {
         .into()
 }
 
-/// Opens Getting started after the first frame when `workspace.gettingStarted` is unset or due, as Qt's first start does.
-pub fn open_getting_started_if_due(window: &mut Window, cx: &mut App) {
-    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    let state = settings
-        .read(cx)
-        .text(ids::WORKSPACE_GETTING_STARTED, WindowId(0));
-    if !state.is_empty() && state != hikari_onboarding::GETTING_STARTED_DUE {
+pub fn mark_getting_started_on_first_start(cx: &mut App) {
+    let settings = cx.global::<SettingsHandle>().0.clone();
+    if !settings.read(cx).first_start() {
         return;
     }
     settings.update(cx, |s, cx| {
@@ -151,7 +146,19 @@ pub fn open_getting_started_if_due(window: &mut Window, cx: &mut App) {
             cx,
         );
     });
-    show_getting_started(true, window, cx);
+}
+
+fn getting_started_due(cx: &App) -> bool {
+    cx.try_global::<SettingsHandle>().is_some_and(|settings| {
+        hikari_onboarding::is_getting_started_due_for_window(settings.0.read(cx).hub(), WindowId(0))
+    })
+}
+
+/// Opens Getting started after the first frame when it is due: from the first start until it is answered.
+pub fn open_getting_started_if_due(window: &mut Window, cx: &mut App) {
+    if getting_started_due(cx) {
+        show_getting_started(true, window, cx);
+    }
 }
 
 fn show_getting_started(due: bool, window: &mut Window, cx: &mut App) {
@@ -292,7 +299,7 @@ pub struct WindowChrome {
     quick_open: Entity<QuickOpenPopupView>,
     home_view: Entity<HomePageView>,
     strip: Entity<BannerStrip>,
-    home_shown: Option<bool>,
+    center: Option<Center>,
     custom: bool,
     switcher_bounds: Rc<Cell<Bounds<Pixels>>>,
     lead_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -300,6 +307,27 @@ pub struct WindowChrome {
     title_stops: Vec<TitleStop>,
     fallback_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
+}
+
+/// What fills the window between its side bars.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Center {
+    Documents,
+    Home,
+    View(ViewTabId),
+}
+
+impl Center {
+    fn now(cx: &App) -> Self {
+        let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.read(cx)) else {
+            return Self::Home;
+        };
+        match ws.current_tab(ws.active_window()) {
+            Some(TabId::View(id)) => Self::View(id),
+            _ if ws.tabs().is_empty() => Self::Home,
+            _ => Self::Documents,
+        }
+    }
 }
 
 impl WindowChrome {
@@ -329,7 +357,9 @@ impl WindowChrome {
         });
         let mut subscriptions = vec![
             cx.subscribe(&tabs, |this, _, event, cx| match event {
-                DocumentTabBarEvent::CloseRequested(id) => crate::tab_menu::close_tab(*id, cx),
+                DocumentTabBarEvent::CloseRequested(tab) => {
+                    crate::tab_menu::close_tabs(vec![*tab], Wording::Tab, cx);
+                }
                 DocumentTabBarEvent::MenuRequested {
                     tab,
                     first_visible,
@@ -360,7 +390,7 @@ impl WindowChrome {
                 &ws,
                 window,
                 |this, _, _: &WorkspaceChanged, window, cx| {
-                    this.sync_home(window, cx);
+                    this.sync_center(window, cx);
                     cx.notify();
                 },
             ));
@@ -381,7 +411,7 @@ impl WindowChrome {
             quick_open,
             home_view: home,
             strip,
-            home_shown: None,
+            center: None,
             custom: draws_own_frame(window, cx),
             switcher_bounds: Rc::default(),
             lead_bounds: Rc::default(),
@@ -453,23 +483,40 @@ impl WindowChrome {
         }
     }
 
-    fn sync_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = !DocumentTabBar::shown(cx);
-        if self.home_shown == Some(shown) {
+    /// Covers the document panels with Home or the current view tab, or uncovers them.
+    fn sync_center(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let center = Center::now(cx);
+        if self.center == Some(center) {
             return;
         }
-        self.home_shown = Some(shown);
-        let overlay = shown.then(|| CenterOverlay {
-            view: self.home_view.clone().into(),
-            focus: self.home_view.focus_handle(cx),
-        });
+        self.center = Some(center);
+        let overlay = match center {
+            Center::Documents => None,
+            Center::Home => Some(CenterOverlay {
+                view: self.home_view.clone().into(),
+                focus: self.home_view.focus_handle(cx),
+            }),
+            Center::View(id) => cx
+                .try_global::<WorkspaceHandle>()
+                .and_then(|ws| ws.0.read(cx).view(id, cx))
+                .map(|(view, focus)| CenterOverlay { view, focus }),
+        };
+        let focus = overlay.as_ref().map(|overlay| overlay.focus.clone());
         self.dock
             .update(cx, |dock, cx| dock.set_center_overlay(overlay, window, cx));
-        if shown {
-            let home = self.home_view.clone();
-            window.defer(cx, move |window, cx| {
-                home.update(cx, |home, cx| home.show(window, cx))
-            });
+        match center {
+            Center::Documents => {}
+            Center::Home => {
+                let home = self.home_view.clone();
+                window.defer(cx, move |window, cx| {
+                    home.update(cx, |home, cx| home.show(window, cx))
+                });
+            }
+            Center::View(_) => {
+                if let Some(focus) = focus {
+                    window.defer(cx, move |window, cx| window.focus(&focus, cx));
+                }
+            }
         }
     }
 
@@ -906,7 +953,7 @@ impl WindowChrome {
 
 impl Render for WindowChrome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_home(window, cx);
+        self.sync_center(window, cx);
         banners::refresh_startup_offer(window, cx);
         let card = banners::home_continue(cx);
         self.home_view
@@ -1087,6 +1134,7 @@ mod tests {
         point, size,
     };
     use hikari_plugins_ui::PluginRuntimeGlobal;
+    use hikari_settings::Defaults;
     use hikari_test_support::{run_headless_no_gpu, viewport};
 
     struct FramedWindow {
@@ -1106,6 +1154,31 @@ mod tests {
                 )
                 .children(window_edges(window, cx))
         }
+    }
+
+    #[gpui::test]
+    fn getting_started_is_due_from_a_first_start_until_answered(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("hikari-first-start-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (new, existing) = (root.join("new"), root.join("existing"));
+        std::fs::create_dir_all(&new).expect("new profile");
+        std::fs::create_dir_all(&existing).expect("existing profile");
+        std::fs::write(existing.join("settings.toml"), "version = 1\n").expect("settings file");
+        let due_after_opening = |folder: &std::path::Path| {
+            cx.update(|cx| {
+                let settings = cx.new(|_| crate::settings_start::open(folder, Defaults::default()));
+                cx.set_global(SettingsHandle(settings));
+                mark_getting_started_on_first_start(cx);
+                getting_started_due(cx)
+            })
+        };
+        assert!(due_after_opening(&new), "new profile");
+        assert!(due_after_opening(&new), "stored as due");
+        assert!(
+            !due_after_opening(&existing),
+            "existing profile without the value"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[gpui::test]

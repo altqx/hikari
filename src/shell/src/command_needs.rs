@@ -1,12 +1,15 @@
 use gpui::App;
 use hikari_document::SubtitleFormat;
 
+use crate::adapters::WorkspaceEntity;
 use crate::commands::{CommandAvailability, CommandRegistry};
 use crate::seams_adapters::{MediaSessionHandle, WorkspaceHandle};
 
 /// What a command needs before it can do anything. See [`CommandRegistry::set_needs`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Need {
+    Tab,
+    OpenDocument,
     Document,
     AssDocument,
     /// Any open document but the protected reference.
@@ -22,6 +25,8 @@ pub enum Need {
 impl Need {
     fn is_met(self, cx: &App) -> bool {
         match self {
+            Self::Tab => workspace_has(cx, |ws| ws.current_tab(ws.active_window()).is_some()),
+            Self::OpenDocument => workspace_has(cx, |ws| !ws.open_documents().is_empty()),
             Self::Video => media_has(cx, |timeline| timeline.video().is_some()),
             Self::Audio => media_has(cx, |timeline| timeline.audio().is_some()),
             Self::Document
@@ -53,6 +58,11 @@ impl Need {
             }
         }
     }
+}
+
+fn workspace_has(cx: &App, has: impl FnOnce(&WorkspaceEntity) -> bool) -> bool {
+    cx.try_global::<WorkspaceHandle>()
+        .is_some_and(|ws| has(ws.0.read(cx)))
 }
 
 fn media_has(cx: &App, has: impl FnOnce(&hikari_seams::MediaTimeline) -> bool) -> bool {

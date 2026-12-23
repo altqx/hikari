@@ -277,7 +277,10 @@ pub struct Profile {
 pub fn is_path_setting(id: &str) -> bool {
     matches!(
         id,
-        "fonts.externalDirectory" | "fontCollector.directory" | "automation.scriptEditor"
+        "fonts.externalDirectory"
+            | "fontCollector.directory"
+            | "automation.scriptEditor"
+            | "mux.mkvToolNixFolder"
     )
 }
 
