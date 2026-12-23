@@ -17,6 +17,7 @@ pub mod guards;
 pub mod history;
 pub mod hosts;
 mod hss_changes;
+pub mod line_places;
 pub mod porcelain;
 pub mod progress;
 pub mod prompts;
@@ -67,6 +68,7 @@ pub use guards::{
 pub use hikari_hss::{HssDiffRow, HssFieldChange};
 pub use history::{FileCommit, HistoryEnd, LineChange, LineHistory, LineHistoryEntry};
 pub use hss_changes::HssChanges;
+pub use line_places::{LinePlaces, distance_to_change, text_line_after};
 pub use porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 pub use progress::GitProgress;
 pub use prompts::SignInPrompt;
