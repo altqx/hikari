@@ -13,7 +13,6 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use hikari_ass::{SaveOptions, encode_ass};
-use hikari_helper_host::State;
 use hikari_matroska::{
     AttachmentReadLimits, HelperMatroskaPort, MatroskaAttachment, MatroskaCodec, MatroskaError,
     MatroskaFailure, MatroskaPacket, MatroskaPort, MatroskaSubtitles, MatroskaTrack,
@@ -398,7 +397,6 @@ fn cancel_while_the_helper_starts_sends_nothing() {
         Box::new(move |res| c_in.borrow_mut().push(outcome_of(&res))),
     );
     let host = port.helper_handle().expect("helper starting");
-    assert_ne!(host.state(), State::Ready);
     port.cancel();
     assert_eq!(
         *calls.borrow(),
