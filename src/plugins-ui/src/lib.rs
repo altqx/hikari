@@ -20,6 +20,7 @@ pub mod quick_input;
 pub mod runtime;
 pub mod settings_page;
 pub mod status_items;
+mod suggestions;
 mod surface;
 pub mod widget_panel;
 pub mod wiring;
@@ -68,6 +69,9 @@ pub use settings_page::{
     ProjectPluginSettingsGlobal, plugin_secrets, set_plugin_setting,
 };
 pub use status_items::{StatusItemOutcome, set_status_item};
+pub use suggestions::{
+    EditorPlace, complete_with_plugins, hover_with_plugins, plugins_complete, plugins_hover,
+};
 pub use widget_panel::{PluginWidgetPanelRegistration, PluginWidgetPanelView};
 pub use wiring::{
     AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, PLUGIN_SERVICES, PluginApi,

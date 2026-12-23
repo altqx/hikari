@@ -29,4 +29,5 @@ pub mod programs;
 pub mod qml_imports;
 pub mod registry_bridge;
 pub mod secrets;
+pub mod suggestions;
 mod zip;
