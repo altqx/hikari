@@ -12,9 +12,11 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, Panel, PanelEvent};
+use hikari_settings::WindowId;
 use hikari_shell::controls::{TextField, tooltip_body, with_tooltip};
 use hikari_shell::{
-    HeaderTool, HeaderTools, HeldKey, HotkeyWindow, KeymapHandle, LuaTrustBar, TextMenu, after_blur,
+    HeaderTool, HeaderTools, HeldKey, HotkeyWindow, KeymapHandle, LuaTrustBar, PanelCommands,
+    TextMenu, after_blur, offer_panel_commands,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont};
@@ -30,7 +32,9 @@ use crate::geometry::{
 use crate::graph_menus::{self, MenuContext, PortInfo};
 use crate::inspector_view::NodeInspectorView;
 use crate::state::{NodeEffects, NodeEffectsEvent};
-use crate::text::{dispatch_global_key, tr, tr_args, tr_count, wire_problem_text, with_key};
+use crate::text::{
+    dispatch_global_key, global_command, tr, tr_args, tr_count, wire_problem_text, with_key,
+};
 use crate::widgets::{
     BorderPx as _, Menu, MenuKey, Pal, alpha, bounds_probe, button, card_rename_field, darker,
     hsla, icon, icon_menu_button, label, menu_popup, on_press, primary_button, quiet_tool_button,
@@ -196,6 +200,7 @@ impl EventEmitter<PanelEvent> for NodeGraphView {}
 
 impl NodeGraphView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        offer_panel_commands(window, cx);
         let effects = NodeEffects::of(window, cx);
         let mut subscriptions = vec![cx.subscribe_in(
             &effects,
@@ -923,6 +928,23 @@ impl NodeGraphView {
         let action = keymap.resolve_keystroke(HotkeyWindow::NodeGraph, ks, false, true)?;
         let id = hikari_shell::hotkey_id_of(action)?;
         (hikari_shell::hotkey_window_of(id) == HotkeyWindow::NodeGraph).then(|| action.to_owned())
+    }
+
+    /// The registry would update this view again, so its own commands run here.
+    fn run_global_key(
+        &mut self,
+        ks: &Keystroke,
+        typing: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match global_command(ks, typing, cx) {
+            Some(own) if Self::COMMANDS.contains(&own.as_str()) => {
+                self.claims(&own, cx) && self.run_hotkey(&own, window, cx)
+            }
+            Some(_) => dispatch_global_key(ks, typing, window, cx),
+            None => false,
+        }
     }
 
     pub(crate) fn run_hotkey(
@@ -2157,7 +2179,7 @@ impl NodeGraphView {
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         if self.typing_in().is_some() || self.typing_on_card(window, cx) {
-            if dispatch_global_key(ks, true, window, cx) {
+            if self.run_global_key(ks, true, window, cx) {
                 cx.stop_propagation();
             }
             return;
@@ -2206,7 +2228,7 @@ impl NodeGraphView {
             self.gesture = Gesture::None;
         } else if ks.key == "escape" && self.selected_wire.is_some() {
             self.select_wire(None, cx);
-        } else if !graph_key && dispatch_global_key(ks, false, window, cx) {
+        } else if !graph_key && self.run_global_key(ks, false, window, cx) {
         } else if (ks.key == "menu" || (ks.key == "f10" && m.shift)) && !m.control {
             self.open_menu_from_keys(window, cx);
         } else if !m.control
@@ -3745,6 +3767,54 @@ impl Panel for NodeGraphView {
     }
 }
 
+impl PanelCommands for NodeGraphView {
+    const PANEL: &'static str = PANEL_NODE_GRAPH;
+    const COMMANDS: &'static [&'static str] = &[
+        "NODE_GRAPH_ADD_NODE",
+        "NODE_GRAPH_COPY",
+        "NODE_GRAPH_CUT",
+        "NODE_GRAPH_PASTE",
+        "NODE_GRAPH_DUPLICATE",
+        "NODE_GRAPH_SELECT_ALL",
+        "NODE_GRAPH_RENAME",
+        "NODE_GRAPH_DELETE",
+        "NODE_GRAPH_BYPASS",
+        "NODE_GRAPH_COLLAPSE",
+        "NODE_GRAPH_GROUP",
+        "NODE_GRAPH_FRAME",
+        "NODE_GRAPH_ENTER_GROUP",
+        "NODE_GRAPH_LEAVE_GROUP",
+        "NODE_GRAPH_FIT",
+        "NODE_GRAPH_FRAME_SELECTION",
+        "NODE_GRAPH_ZOOM_100",
+        "NODE_GRAPH_ZOOM_IN",
+        "NODE_GRAPH_ZOOM_OUT",
+        "NODE_GRAPH_SELECT_LEFT",
+        "NODE_GRAPH_SELECT_RIGHT",
+        "NODE_GRAPH_SELECT_UP",
+        "NODE_GRAPH_SELECT_DOWN",
+        "NODE_GRAPH_MOVE_LEFT",
+        "NODE_GRAPH_MOVE_RIGHT",
+        "NODE_GRAPH_MOVE_UP",
+        "NODE_GRAPH_MOVE_DOWN",
+        "NODE_GRAPH_ABOUT",
+        "NODE_GRAPH_COMPARE_SOURCE",
+    ];
+
+    fn has_target(window: WindowId, cx: &App) -> bool {
+        NodeEffects::in_window(window, cx)
+            .is_some_and(|effects| effects.read(cx).controller().has_graph())
+    }
+
+    fn can_run(&self, command: &str, cx: &App) -> bool {
+        self.claims(command, cx)
+    }
+
+    fn run_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.run_hotkey(command, window, cx)
+    }
+}
+
 impl BasePanel for NodeGraphView {
     fn panel_name(&self) -> &'static str {
         PANEL_NODE_GRAPH
@@ -3763,6 +3833,7 @@ impl BasePanel for NodeGraphView {
 
 impl Render for NodeGraphView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        offer_panel_commands(window, cx);
         let pal = Pal::of(cx);
         self.refresh_snapshot(cx);
         let nodes = self.snap.nodes.clone();

@@ -20,11 +20,12 @@ use hikari_shell::{
     ProjectsHandle, ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel,
     VideoChange, VideoOverlayRegistry, WindowDocumentChanged, WorkspaceHandle, active_shell_window,
     command_window, document_project, hide_from_video, lua_trust, lua_trust_given,
-    media_session_in, shell_window_of, show_on_video,
+    media_session_in, register_panel_commands, shell_window_of, show_on_video,
 };
 use hikari_subtitle::LineId;
 
 use crate::controller::{Confirmation, NodeEffectsController};
+use crate::graph_view::NodeGraphView;
 use crate::panels::register_graph_menu;
 use crate::text::{tr, tr_args, tr_count};
 
@@ -120,6 +121,7 @@ pub fn set_up_node_effects(
     windows.library_folder = library_folder;
     windows.open_url = Some(Arc::new(open_url));
     register_graph_menu(cx);
+    register_panel_commands::<NodeGraphView>(cx);
 }
 
 impl NodeEffects {

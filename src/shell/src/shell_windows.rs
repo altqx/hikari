@@ -57,6 +57,13 @@ pub fn shell_window_of(window: GpuiWindowId, cx: &App) -> Option<WindowId> {
     })
 }
 
+pub(crate) fn main_window_of(shell: WindowId, cx: &App) -> Option<GpuiWindowId> {
+    let shells = &cx.try_global::<ShellWindows>()?.shells;
+    shells
+        .iter()
+        .find_map(|(&window, &id)| (id == shell).then_some(window))
+}
+
 /// The main window with the number `shell`.
 pub fn shell_window_handle(shell: WindowId, cx: &App) -> Option<AnyWindowHandle> {
     let shells = &cx.try_global::<ShellWindows>()?.shells;

@@ -1,6 +1,7 @@
 use gpui::{App, Keystroke, Window};
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::{CommandRegistry, HotkeyWindow, I18nHandle, KeymapHandle};
+use serde_json::Value;
 
 use crate::catalogue_text::field_display_name;
 use crate::controller::{WireProblem, port_type_title_id};
@@ -78,26 +79,26 @@ pub fn with_key(cx: &App, label: &str, action: &str) -> String {
 }
 
 /// Runs the application-wide hotkey bound to `ks`, as Qt's application shortcuts do outside text input.
+pub fn global_command(ks: &Keystroke, typing: bool, cx: &App) -> Option<String> {
+    let keymap = cx.try_global::<KeymapHandle>()?.0.read(cx);
+    let command = keymap
+        .keymap()
+        .resolve_keystroke(HotkeyWindow::Global, ks, typing, true)?;
+    let has_handler = cx
+        .try_global::<CommandRegistry>()
+        .is_some_and(|reg| reg.has_handler(command));
+    has_handler.then(|| command.to_owned())
+}
+
 pub fn dispatch_global_key(
     ks: &Keystroke,
     typing: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let Some(action) = cx.try_global::<KeymapHandle>().and_then(|k| {
-        k.0.read(cx)
-            .keymap()
-            .resolve_keystroke(HotkeyWindow::Global, ks, typing, true)
-            .map(str::to_owned)
-    }) else {
+    let Some(command) = global_command(ks, typing, cx) else {
         return false;
     };
-    if !cx
-        .try_global::<CommandRegistry>()
-        .is_some_and(|reg| reg.has_handler(&action))
-    {
-        return false;
-    }
-    let _ = CommandRegistry::dispatch_global(&action, &serde_json::Value::Null, Some(window), cx);
+    let _ = CommandRegistry::dispatch_global(&command, &Value::Null, Some(window), cx);
     true
 }
