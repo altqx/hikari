@@ -2257,6 +2257,7 @@ impl VideoPanelView {
             return false;
         };
         let Some(ctx) = sink.resize_context(PANEL_VIDEO, stage_size, window, cx) else {
+            self.stage.borrow_mut().fit_wanted = true;
             return false;
         };
         let target_panel = compute_snapped_panel_size(stage_size, before, aspect, ctx);
