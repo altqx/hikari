@@ -859,12 +859,17 @@ impl SourceControlPanelView {
             )
     }
 
+    fn is_selected(&self, index: usize) -> bool {
+        let row = self.rows.get(index).map(Row::key);
+        row.is_some() && row == self.selected
+    }
+
     fn row(&self, index: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(row) = self.rows.get(index) else {
             return div().into_any_element();
         };
         let c = ControlColours::active(cx);
-        let is_selected = self.selected.as_ref() == Some(&row.key());
+        let is_selected = self.is_selected(index);
         let depth = match row {
             Row::Heading { section, .. } => u8::from(section.is_inside_branches()),
             Row::RemoteBranch(_) | Row::Tag(_) => 2,
@@ -941,43 +946,53 @@ impl SourceControlPanelView {
             .read(cx)
             .current(self.shell)
             .is_some_and(can_change);
-        let actions = row_buttons(index, cx).when(can_change, |actions| match section {
-            Section::Staged => actions.child(
-                ToolButton::new(
-                    ("unstage-all", index),
-                    "unstage",
-                    tr(cx, "source-control-unstage-all"),
-                )
-                .no_focus()
-                .on_click(on_button(cx, |this, window, cx| {
-                    this.actions().unstage_all(window, cx);
-                })),
-            ),
-            Section::Changes => actions
-                .child(
-                    ToolButton::new(
-                        ("discard-all", index),
-                        "discard",
-                        tr(cx, "source-control-discard-all"),
-                    )
-                    .no_focus()
-                    .on_click(on_button(cx, |this, window, cx| {
-                        this.actions().discard_all(window, cx);
-                    })),
-                )
-                .child(
-                    ToolButton::new(
-                        ("stage-all", index),
-                        "stage",
-                        tr(cx, "source-control-stage-all"),
-                    )
-                    .no_focus()
-                    .on_click(on_button(cx, |this, window, cx| {
-                        this.actions().stage_all(window, cx);
-                    })),
-                ),
-            _ => actions,
-        });
+        let actions =
+            row_buttons(index, self.is_selected(index), cx).when(
+                can_change,
+                |actions| match section {
+                    Section::Staged => actions.child(
+                        ToolButton::new(
+                            ("unstage-all", index),
+                            "unstage",
+                            tr(cx, "source-control-unstage-all"),
+                        )
+                        .no_focus()
+                        .on_click(on_button(cx, |this, window, cx| {
+                            this.actions().unstage_all(window, cx);
+                        })),
+                    ),
+                    Section::Changes => actions
+                        .child(
+                            ToolButton::new(
+                                ("discard-all", index),
+                                "discard",
+                                tr(cx, "source-control-discard-all"),
+                            )
+                            .no_focus()
+                            .on_click(on_button(
+                                cx,
+                                |this, window, cx| {
+                                    this.actions().discard_all(window, cx);
+                                },
+                            )),
+                        )
+                        .child(
+                            ToolButton::new(
+                                ("stage-all", index),
+                                "stage",
+                                tr(cx, "source-control-stage-all"),
+                            )
+                            .no_focus()
+                            .on_click(on_button(
+                                cx,
+                                |this, window, cx| {
+                                    this.actions().stage_all(window, cx);
+                                },
+                            )),
+                        ),
+                    _ => actions,
+                },
+            );
         base.aria_label(format!("{title}, {count}"))
             .aria_expanded(!is_folded)
             .children(icon_element(chevron, ICON, c.muted, false, window, cx))
@@ -1056,7 +1071,7 @@ impl SourceControlPanelView {
             .on_click(on_button(cx, move |this, window, cx| {
                 this.toggle_staged(index, window, cx)
             }));
-        let actions = row_buttons(index, cx)
+        let actions = row_buttons(index, self.is_selected(index), cx)
             .child(changes)
             .child(open)
             .when(
@@ -1148,7 +1163,7 @@ fn row_group(index: usize) -> SharedString {
     format!("source-control-row-{index}").into()
 }
 
-fn row_buttons(index: usize, cx: &App) -> Div {
+fn row_buttons(index: usize, is_selected: bool, cx: &App) -> Div {
     const BESIDE_LETTER: f32 = 24.0;
     let c = ControlColours::active(cx);
     div()
@@ -1165,7 +1180,7 @@ fn row_buttons(index: usize, cx: &App) -> Div {
         .flex()
         .flex_row_for(direction(cx))
         .items_center()
-        .bg(rgba(c.raised))
+        .bg(rgba(if is_selected { c.select } else { c.raised }))
         .invisible()
         .group_hover(row_group(index), |s| s.visible())
 }
