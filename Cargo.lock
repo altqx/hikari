@@ -4576,7 +4576,6 @@ dependencies = [
  "hikari-plugin-protocol",
  "hikari-plugin-runtime",
  "hikari-seams",
- "interprocess",
  "libc",
  "minidumper",
  "oo7",

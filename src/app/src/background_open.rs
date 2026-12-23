@@ -317,6 +317,7 @@ impl BackgroundOpenService {
             .collect::<Vec<_>>()
         {
             show_loaded(request, cx);
+            cx.defer(crate::launch_handover::kept_files_opened);
         }
 
         if self.coordinator.active_count() == 0 {
@@ -342,6 +343,12 @@ impl BackgroundOpenService {
         self.toast_sync
             .sync(&states, &self.i18n, &toasts, &on_cancel, cx);
     }
+}
+
+/// Whether subtitles that were asked for are still loading.
+pub(crate) fn is_loading(cx: &App) -> bool {
+    cx.try_global::<BackgroundOpenHandle>()
+        .is_some_and(|handle| !handle.0.read(cx).requests.is_empty())
 }
 
 fn task_pool(cx: &App) -> Arc<TaskPool> {
