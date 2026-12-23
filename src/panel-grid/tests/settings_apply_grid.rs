@@ -643,7 +643,7 @@ fn hidden_lines_leave_the_grid_and_what_commands_act_on(cx: &mut TestAppContext)
     cx.update(|cx| {
         let grid = grid.read(cx);
         assert_eq!(grid.filter.row_count(), 2);
-        assert!(!grid.action_lines().contains(&second));
+        assert!(!grid.action_lines().unwrap().contains(&second));
     });
 }
 
