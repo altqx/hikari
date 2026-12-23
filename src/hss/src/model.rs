@@ -1,4 +1,5 @@
 use crate::diagnostics::{HssDiagnostic, ReadOnlyReason};
+use crate::generated_change::ChangeBlock;
 use crate::id::HssId;
 use crate::time::format_hss_number;
 use hikari_ass::{extradata_line, parse_extradata_line};
@@ -717,6 +718,27 @@ pub struct GraphBlock {
     pub meta: BlockMeta,
 }
 
+impl TemplateBlock {
+    /// Whether the Lines it makes stand in place of the karaoke Lines of `style`.
+    pub fn replaces(&self, style: &str) -> bool {
+        self.kind == TemplateKind::Template
+            && self.class != TemplateClass::Once
+            && self.selects(style)
+    }
+
+    /// Whether it runs on the karaoke of `style`.
+    pub fn selects(&self, style: &str) -> bool {
+        self.all || self.styles.is_empty() || self.styles.iter().any(|name| name == style)
+    }
+}
+
+impl GraphBlock {
+    /// Whether it runs on the karaoke of `style`.
+    pub fn selects(&self, style: &str) -> bool {
+        self.style.as_ref().is_none_or(|name| name == style)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EffectKind {
     Gradient,
@@ -988,6 +1010,7 @@ pub enum HssBlock {
     Graph(GraphBlock),
     Effect(EffectBlock),
     Motion(MotionBlock),
+    Change(ChangeBlock),
     Mux(MuxBlock),
     MuxTrack(MuxTrackBlock),
     MuxAttachment(MuxAttachmentBlock),
@@ -1010,6 +1033,7 @@ impl HssBlock {
             Self::Graph(b) => Some(&b.id),
             Self::Effect(b) => Some(&b.id),
             Self::Motion(b) => Some(&b.id),
+            Self::Change(b) => Some(&b.id),
             Self::Style(_)
             | Self::Mux(_)
             | Self::MuxTrack(_)
@@ -1034,6 +1058,7 @@ impl HssBlock {
             Self::Graph(b) => Some(&b.meta),
             Self::Effect(b) => Some(&b.meta),
             Self::Motion(b) => Some(&b.meta),
+            Self::Change(b) => Some(&b.meta),
             Self::Mux(b) => Some(&b.meta),
             Self::MuxTrack(b) => Some(&b.meta),
             Self::MuxAttachment(b) => Some(&b.meta),
@@ -1057,6 +1082,7 @@ impl HssBlock {
             Self::Graph(b) => Some(&mut b.meta),
             Self::Effect(b) => Some(&mut b.meta),
             Self::Motion(b) => Some(&mut b.meta),
+            Self::Change(b) => Some(&mut b.meta),
             Self::Mux(b) => Some(&mut b.meta),
             Self::MuxTrack(b) => Some(&mut b.meta),
             Self::MuxAttachment(b) => Some(&mut b.meta),
@@ -1067,7 +1093,10 @@ impl HssBlock {
         }
     }
 
-    /// Canonical sort rank per `docs/formats/hss.md#blocks` (1..=13).
+    pub const MUX_ORDER: u8 = 12;
+    pub const MUX_ATTACHMENT_ORDER: u8 = 14;
+
+    /// Canonical sort rank per `docs/formats/hss.md#blocks`.
     pub const fn canonical_order(&self) -> u8 {
         match self {
             Self::Style(_) => 1,
@@ -1080,12 +1109,13 @@ impl HssBlock {
             Self::Graph(_) => 8,
             Self::Effect(_) => 9,
             Self::Motion(_) => 10,
-            Self::Mux(_) => 11,
-            Self::MuxTrack(_) => 12,
-            Self::MuxAttachment(_) => 13,
-            Self::Plugin(_) => 14,
-            Self::Ass(_) => 15,
-            Self::Unknown(_) | Self::Comment(_) => 16,
+            Self::Change(_) => 11,
+            Self::Mux(_) => Self::MUX_ORDER,
+            Self::MuxTrack(_) => 13,
+            Self::MuxAttachment(_) => Self::MUX_ATTACHMENT_ORDER,
+            Self::Plugin(_) => 15,
+            Self::Ass(_) => 16,
+            Self::Unknown(_) | Self::Comment(_) => 17,
         }
     }
 }

@@ -38,18 +38,28 @@ struct Question {
 #[derive(Default)]
 struct UncheckedVideo(bool);
 
-/// Checks the video that just opened, or puts that off until its window is the active one.
+/// Checks the video that just opened, or puts that off until its window is the active one and its
+/// subtitles have loaded.
 pub(crate) fn check_opened_video(cx: &mut App) {
     default_window_state::<UncheckedVideo>(cx).0 = true;
     check_waiting_video(cx);
 }
 
 pub(crate) fn check_waiting_video(cx: &mut App) {
-    if media_window(cx) == active_shell_window(cx)
+    let window = media_window(cx);
+    if window == active_shell_window(cx)
+        && !shows_loading_tab(window, cx)
         && std::mem::take(&mut default_window_state::<UncheckedVideo>(cx).0)
     {
         compare_with_subtitles(cx);
     }
+}
+
+fn shows_loading_tab(window: WindowId, cx: &App) -> bool {
+    cx.try_global::<WorkspaceHandle>().is_some_and(|ws| {
+        let ws = ws.0.read(cx);
+        ws.active_in(window).is_some_and(|id| ws.is_loading(id))
+    })
 }
 
 /// qt-final's `checkShownVideo`: fixes what the settings say to fix and asks about the rest.

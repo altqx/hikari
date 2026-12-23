@@ -168,7 +168,7 @@ impl StyleNames {
         Self(names)
     }
 
-    fn stored(&self, shown: &[u8]) -> String {
+    pub(crate) fn stored(&self, shown: &[u8]) -> String {
         let shown = text(shown);
         self.0.get(&shown).cloned().unwrap_or(shown)
     }

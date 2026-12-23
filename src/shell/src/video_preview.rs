@@ -56,7 +56,11 @@ impl VideoPreviews {
         }
     }
 
-    fn shown(&self, document: DocumentId, window: WindowId) -> impl Iterator<Item = &VideoChange> {
+    fn shown(
+        &self,
+        document: DocumentId,
+        window: WindowId,
+    ) -> impl Iterator<Item = (PreviewSource, &VideoChange)> {
         let of = |tool: bool| {
             self.0
                 .iter()
@@ -65,7 +69,7 @@ impl VideoPreviews {
                         && source.window() == window
                         && matches!(source, PreviewSource::VisualTool(_)) == tool
                 })
-                .map(|(_, (_, change))| change)
+                .map(|(source, (_, change))| (*source, change))
         };
         of(false).into_iter().chain(of(true))
     }
@@ -95,19 +99,35 @@ fn set_change(source: PreviewSource, change: Option<(DocumentId, VideoChange)>, 
     }
 }
 
+fn changes_on_video(id: DocumentId, cx: &App) -> Vec<(PreviewSource, VideoChange)> {
+    let find = || {
+        let workspace = cx.try_global::<WorkspaceHandle>()?;
+        let window = workspace.0.read(cx).window_of(id)?;
+        let media = media_session_in(window, cx)?;
+        let shown = media.read(cx).video_previews().shown(id, window);
+        Some(
+            shown
+                .map(|(source, change)| (source, Rc::clone(change)))
+                .collect(),
+        )
+    };
+    find().unwrap_or_default()
+}
+
 /// `document` with the changes the video of its window shows for it.
 pub fn document_on_video(id: DocumentId, document: SubtitleDocument, cx: &App) -> SubtitleDocument {
-    let window = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|workspace| workspace.0.read(cx).window_of(id));
-    let Some((window, media)) =
-        window.and_then(|window| Some((window, media_session_in(window, cx)?)))
-    else {
-        return document;
-    };
-    media
-        .read(cx)
-        .video_previews()
-        .shown(id, window)
-        .fold(document, |document, change| change(&document, cx))
+    let changes = changes_on_video(id, cx).into_iter();
+    changes.fold(document, |document, (_, change)| change(&document, cx))
+}
+
+/// Whether the video shows the preview of a graph or a template. It takes the place of the Lines that one made, so
+/// a `.hss` needs its generated Lines in the document first.
+pub fn maker_is_on_video(id: DocumentId, cx: &App) -> bool {
+    let changes = changes_on_video(id, cx);
+    changes.iter().any(|(source, _)| {
+        matches!(
+            source,
+            PreviewSource::NodeEffects(_) | PreviewSource::TemplateEditor(_)
+        )
+    })
 }

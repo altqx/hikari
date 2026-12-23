@@ -848,13 +848,12 @@ pub fn install(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::background_open::{BackgroundOpenHandle, install_background_open};
+    use crate::background_open::BackgroundOpenHandle;
+    use crate::background_open::tests::load_in_background;
     use crate::document_commands::mixes_encodings;
     use gpui::TestAppContext;
     use hikari_document::SubtitleFormat;
     use hikari_shell::{I18nEntity, TaskPoolGlobal, WorkspaceEntity, install_shell_globals};
-    use hikari_task_pool::TaskPool;
-    use std::sync::Arc;
 
     fn activate(staged: StagedOpen, cx: &mut App) -> Result<DocumentId, LoadError> {
         let ws = cx.global::<WorkspaceHandle>().0.clone();
@@ -878,8 +877,7 @@ mod tests {
             cx.set_global(I18nHandle(i18n));
             cx.set_global(WorkspaceHandle(ws.clone()));
             install(cx);
-            cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(1))));
-            install_background_open(cx);
+            load_in_background(1, cx);
         });
         let opened = load_subtitle_file_sync(&path, None, &load_options()).expect("opens");
         let id = cx.update(|cx| activate(opened, cx).expect("tab"));

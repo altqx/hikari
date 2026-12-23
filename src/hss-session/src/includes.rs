@@ -26,7 +26,7 @@ impl ChangedIncludes {
         source: &IncludeSource<'_>,
     ) -> Option<Self> {
         let binding = HssBinding::of(document).filter(|it| !it.hss.is_read_only())?;
-        let mut hss = binding.hss.clone();
+        let mut hss = HssDocument::clone(&binding.hss);
         change(&mut hss.header.includes);
         let (included, problems) = resolve(&hss, Some(source));
         Some(Self {
@@ -46,7 +46,7 @@ impl ChangedIncludes {
         let Some(before) = HssBinding::of(document).cloned() else {
             return false;
         };
-        let mut hss = before.hss.clone();
+        let mut hss = HssDocument::clone(&before.hss);
         hss.header.includes = self.includes;
         hss.header.meta.edited = true;
 
@@ -55,7 +55,7 @@ impl ChangedIncludes {
         else {
             return false;
         };
-        let old_styles = effective_styles(&before.hss, before.included.as_ref());
+        let old_styles = effective_styles(&before.hss, before.included.as_deref());
         let new_styles = effective_styles(&hss, self.included.as_ref());
         if !working.rearrange_styles(&style_slots(
             &working,
@@ -137,7 +137,7 @@ fn arrange_lines(
     let mut had: HashMap<&HssId, Vec<LineId>> = HashMap::new();
     let mut own = Vec::new();
     for line in document.lines() {
-        match before.origins.get(&line.id).filter(|it| is_included(it)) {
+        match before.origin(line.id).filter(|it| is_included(it)) {
             Some(origin) => had.entry(&origin.id).or_default().push(line.id),
             None => own.push(Arranged::Keep(line.id)),
         }
@@ -157,7 +157,7 @@ fn arrange_lines(
         return None;
     }
 
-    let mut origins = before.origins.clone();
+    let mut origins = before.opened_origins().clone();
     origins.retain(|_, origin| !is_included(origin));
     for (line, (as_read, origin)) in document.lines().zip(&wanted) {
         let as_read = Line {

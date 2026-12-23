@@ -5,12 +5,14 @@ use std::sync::Arc;
 
 use hikari_ass::ass_time_text;
 use hikari_document::{Selection, SubtitleDocument, group_depth, group_memberships};
+use hikari_hss::GeneratedAssLine;
 use hikari_subtitle::{
     DocumentTime, GroupMarker, Line, LineDetails, LineId, LineVisibility, Record, SectionKind,
     SharedLine, SubtitleFormat,
 };
 
 use crate::filtering::{HiddenBlockKind, is_filtered};
+use crate::made_rows::{MadeRow, MadeRows, MadeRun, ShownRow};
 use crate::source_rows::{SourceKind, SourceRow, SourceRows, StripSyllable};
 use crate::tags::{GridTagsMode, format_grid_text};
 use crate::timebase::LegacyTimebase;
@@ -556,13 +558,13 @@ fn compared_text(line: &Line, translation_mode: bool) -> &[u8] {
 #[derive(Debug, Clone, Copy, Default)]
 struct SourceUse {
     notes: bool,
-    karaoke: bool,
+    glyphs: bool,
 }
 
 impl SourceUse {
     fn add(&mut self, source: &SourceRow) {
         self.notes |= !source.open_notes.is_empty();
-        self.karaoke |= matches!(source.kind, Some(SourceKind::Karaoke(_)));
+        self.glyphs |= source.tool.is_some() || matches!(source.kind, Some(SourceKind::Karaoke(_)));
     }
 }
 
@@ -1575,8 +1577,9 @@ impl LineTableModel {
         self.shown_row(row).map(|shown| &*shown.line.details)
     }
 
-    pub fn has_karaoke_blocks(&self) -> bool {
-        self.source_use.karaoke
+    /// Whether a shown number has a karaoke or tool glyph beside it.
+    pub fn has_source_glyphs(&self) -> bool {
+        self.source_use.glyphs
     }
 
     pub fn source_note_counts(&self) -> impl Iterator<Item = usize> {
@@ -2033,7 +2036,16 @@ impl LineTableModel {
             &r.line.text
         };
         let mut text = String::from_utf8_lossy(src).into_owned();
-        if self.tags_swapped() {
+        let is_kanji = matches!(
+            self.source_kind(r.line.id),
+            Some(SourceKind::KaraokePart {
+                translation: false,
+                ..
+            })
+        );
+        if is_kanji {
+            text = swap_tags_str(&text, self.format, "");
+        } else if self.tags_swapped() {
             text = swap_tags_str(&text, self.format, self.effective_tag_swap());
         }
         *r.shown_text.borrow_mut() = Some(CachedShownText {
@@ -2143,28 +2155,50 @@ impl LineTableModel {
     }
 
     fn start_text(&self, line: &Line) -> String {
-        if let Some(frames) = &self.frames {
-            return frames
-                .frame_at((line.start.value.microseconds() / 1_000) as i32)
-                .to_string();
-        }
-        format_legacy_time(
-            line.start.value.microseconds() / 1_000,
-            line.start_frame,
-            self.format,
-        )
+        self.start_time_text(line.start.value, line.start_frame)
     }
 
     fn end_text(&self, line: &Line) -> String {
-        if let Some(frames) = &self.frames {
-            return (frames.frame_at((line.end.value.microseconds() / 1_000) as i32) - 1)
-                .to_string();
+        self.end_time_text(line.end.value, line.end_frame)
+    }
+
+    pub fn start_time_text(&self, start: DocumentTime, frame: Option<i64>) -> String {
+        let ms = start.microseconds() / 1_000;
+        match &self.frames {
+            Some(frames) => frames.frame_at(ms as i32).to_string(),
+            None => format_legacy_time(ms, frame, self.format),
         }
-        format_legacy_time(
-            line.end.value.microseconds() / 1_000,
-            line.end_frame,
-            self.format,
-        )
+    }
+
+    pub fn end_time_text(&self, end: DocumentTime, frame: Option<i64>) -> String {
+        let ms = end.microseconds() / 1_000;
+        match &self.frames {
+            Some(frames) => (frames.frame_at(ms as i32) - 1).to_string(),
+            None => format_legacy_time(ms, frame, self.format),
+        }
+    }
+
+    /// A made Line's cell. It has no number, and its speed and wraps say nothing about the source.
+    pub fn made_line_text(&self, line: &GeneratedAssLine, column: GridColumn) -> String {
+        match column {
+            GridColumn::Number => "\u{21b3}".to_owned(),
+            GridColumn::Layer => line.layer.to_string(),
+            GridColumn::Start => self.start_time_text(line.start, None),
+            GridColumn::End => self.end_time_text(line.end, None),
+            GridColumn::Style => line.style.clone(),
+            GridColumn::Actor | GridColumn::Speaker => line.actor.clone(),
+            GridColumn::MarginLeft => line.margin_left.to_string(),
+            GridColumn::MarginRight => line.margin_right.to_string(),
+            GridColumn::MarginVertical => line.margin_vertical.to_string(),
+            GridColumn::Effect => line.effect.clone(),
+            GridColumn::Text if self.tags_swapped() => {
+                swap_tags_str(&line.text, self.format, self.effective_tag_swap())
+            }
+            GridColumn::Text => line.text.clone(),
+            GridColumn::Status | GridColumn::Cps | GridColumn::Wraps | GridColumn::Translation => {
+                String::new()
+            }
+        }
     }
 
     pub fn display_text(&self, row: usize, column: GridColumn) -> String {
@@ -2256,6 +2290,7 @@ pub struct LineFilterModel {
     visible_rows: Vec<usize>,
     source_to_proxy: HashMap<usize, usize>,
     every_line_passes: bool,
+    made: MadeRows,
     last_structure_gen: u64,
     last_content_gen: u64,
     refilter_count: u64,
@@ -2276,6 +2311,7 @@ impl LineFilterModel {
             visible_rows: Vec::new(),
             source_to_proxy: HashMap::new(),
             every_line_passes: true,
+            made: MadeRows::default(),
             last_structure_gen: 0,
             last_content_gen: 0,
             refilter_count: 0,
@@ -2414,22 +2450,77 @@ impl LineFilterModel {
             || (0..model.row_count()).all(|row| self.passes(model, row));
         self.last_structure_gen = model.structure_generation();
         self.last_content_gen = model.content_generation();
+        self.place_made(model);
+    }
+
+    fn place_made(&mut self, model: &LineTableModel) {
+        self.made.place(model, &self.visible_rows);
         self.refilter_count += 1;
     }
 
-    pub fn row_count(&self) -> usize {
-        self.visible_rows.len()
+    /// Shows `runs` below their sources, each folded unless it was opened before.
+    pub fn set_made_runs(&mut self, model: &LineTableModel, runs: Vec<MadeRun>) {
+        self.made.set(runs);
+        self.place_made(model);
     }
 
+    pub fn close_made_runs(&mut self, model: &LineTableModel) {
+        self.made.close_all();
+        self.place_made(model);
+    }
+
+    pub fn set_made_run_open(&mut self, model: &LineTableModel, source: LineId, open: bool) {
+        if self.made.set_open(source, open) {
+            self.place_made(model);
+        }
+    }
+
+    /// `NotRunFirst` for a source without made Lines.
+    pub fn made_fold_state(&self, source: LineId) -> FoldState {
+        self.made.fold_state(source)
+    }
+
+    pub fn row_count(&self) -> usize {
+        self.visible_rows.len() + self.made.height()
+    }
+
+    pub fn shown_row(&self, proxy_row: usize) -> Option<ShownRow> {
+        match self.made.at(proxy_row) {
+            Ok(made) => Some(ShownRow::Made(made)),
+            Err(line) => self.visible_rows.get(line).copied().map(ShownRow::Line),
+        }
+    }
+
+    /// The Document's row shown at `proxy_row`; `None` for a made row too.
     pub fn source_row(&self, proxy_row: usize) -> Option<usize> {
-        self.visible_rows.get(proxy_row).copied()
+        match self.shown_row(proxy_row)? {
+            ShownRow::Line(row) => Some(row),
+            ShownRow::Made(_) => None,
+        }
     }
 
     pub fn proxy_row(&self, source_row: usize) -> Option<usize> {
+        let line = self.shown_line_of(source_row)?;
+        Some(self.made.row_of_line(line))
+    }
+
+    pub fn proxy_row_of_made(&self, row: MadeRow) -> Option<usize> {
+        self.made.row_of(row)
+    }
+
+    pub(crate) fn shown_line_count(&self) -> usize {
+        self.visible_rows.len()
+    }
+
+    pub(crate) fn shown_line(&self, line: usize) -> Option<usize> {
+        self.visible_rows.get(line).copied()
+    }
+
+    pub(crate) fn shown_line_of(&self, source_row: usize) -> Option<usize> {
         self.source_to_proxy.get(&source_row).copied()
     }
 
-    pub(crate) fn first_shown_from(&self, source_row: usize) -> Option<usize> {
+    pub(crate) fn first_shown_line_from(&self, source_row: usize) -> Option<usize> {
         let shown = self.visible_rows.partition_point(|&row| row < source_row);
         (shown < self.visible_rows.len()).then_some(shown)
     }

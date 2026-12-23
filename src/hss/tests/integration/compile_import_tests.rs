@@ -7,7 +7,7 @@ use hikari_hss::{
     TemplaterKind, ass_uu_decode, ass_uu_encode, compile_to_ass, derive_line_seed, encode_hss,
     import_ass, lua_seed_53, parse_hss, verify_compiled_ass,
 };
-use hikari_subtitle::{DocumentTime, LineFields, Record, SectionKind};
+use hikari_subtitle::{DocumentTime, Line, LineFields, Record, SectionKind};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -63,10 +63,15 @@ impl GeneratorProvider for RecordingGenerator {
         karaoke: &KaraokeBlock,
         ctx: &GeneratorContext<'_>,
     ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
+        let seed = derive_line_seed(
+            &ctx.block_seed(templates[0].seed.as_ref()),
+            &templates[0].id,
+            Some(&karaoke.id),
+        );
         self.seen_seeds.lock().unwrap().push((
             format!("template:{}:{}", templates[0].id, karaoke.id),
-            ctx.derived_seed,
-            ctx.lua_seed_53,
+            seed,
+            lua_seed_53(seed),
         ));
         Ok(Some(vec![GeneratedAssLine {
             comment: false,
@@ -81,6 +86,7 @@ impl GeneratorProvider for RecordingGenerator {
             effect: "fx".to_owned(),
             text: "Generated karaoke".to_owned(),
             extradata: Vec::new(),
+            place: None,
         }]))
     }
 
@@ -109,6 +115,7 @@ impl GeneratorProvider for RecordingGenerator {
             effect: format!("fx {}", graph.name),
             text: "Generated graph".to_owned(),
             extradata: Vec::new(),
+            place: None,
         }]))
     }
 
@@ -145,6 +152,7 @@ impl GeneratorProvider for RecordingGenerator {
             effect: "fx".to_owned(),
             text: format!("Effect {:?}", effect.kind),
             extradata: Vec::new(),
+            place: None,
         }]))
     }
 
@@ -181,6 +189,7 @@ impl GeneratorProvider for RecordingGenerator {
             effect: String::new(),
             text: "Tracked frame".to_owned(),
             extradata: Vec::new(),
+            place: None,
         }]))
     }
 }
@@ -260,7 +269,7 @@ fn compile_karaoke_and_bidi_fixture_emits_rtl_vertical_and_builtin_karaoke() {
     assert!(text.contains("Style: VerticalSign,@Noto Serif JP,56,"));
     assert!(text.contains("\u{200F}Line one\\N\u{200F}Line two"));
     assert!(text.contains("{\\kf45}hi{\\kf45}ka{\\kf260}ri"));
-    assert!(text.contains("OP Kanji,,0,0,0,,光"));
+    assert!(text.contains("OP Kanji,,0,0,0,,{\\kf350}光"));
     assert!(text.contains("OP TL,,0,0,0,,Light"));
 }
 
@@ -392,23 +401,24 @@ track:
         }));
     }
 
-    let readback = verify_compiled_ass(&doc, None, &compiled.ass_bytes, &opts).unwrap();
+    let readback = verify_compiled_ass(&doc, None, &compiled.ass_bytes, &provider, &opts).unwrap();
     match readback {
         CompiledAssReadBack::Valid {
             input_hash,
             output_hash,
-            lines_by_source,
+            generated,
         } => {
             assert_eq!(input_hash, compiled.input_hash);
             assert_eq!(output_hash, compiled.output_hash);
-            assert_eq!(lines_by_source.len(), 4);
-            assert_eq!(lines_by_source[&HssId::parse("k2b3c4d5").unwrap()].len(), 2);
+            assert_eq!(generated.lines.len(), 4);
+            assert_eq!(generated.lines[&HssId::parse("k2b3c4d5").unwrap()].len(), 2);
         }
         other => panic!("expected Valid read-back, got {other:?}"),
     }
 
     let edited_ass = ass_str.replace("Generated karaoke", "Hand edited karaoke");
-    let edited_rb = verify_compiled_ass(&doc, None, edited_ass.as_bytes(), &opts).unwrap();
+    let edited_rb =
+        verify_compiled_ass(&doc, None, edited_ass.as_bytes(), &provider, &opts).unwrap();
     assert!(matches!(
         edited_rb,
         CompiledAssReadBack::OutputEdited { .. }
@@ -418,7 +428,8 @@ track:
         app_version: "2.0.0-test",
         ..opts.clone()
     };
-    let mismatch_rb = verify_compiled_ass(&doc, None, &compiled.ass_bytes, &other_ver).unwrap();
+    let mismatch_rb =
+        verify_compiled_ass(&doc, None, &compiled.ass_bytes, &provider, &other_ver).unwrap();
     assert!(matches!(
         mismatch_rb,
         CompiledAssReadBack::InputMismatch { .. }
@@ -429,7 +440,8 @@ track:
         .filter(|l| !l.starts_with(SOURCE_STAMP_KEY))
         .collect::<Vec<_>>()
         .join("\n");
-    let missing_rb = verify_compiled_ass(&doc, None, stripped.as_bytes(), &opts).unwrap();
+    let missing_rb =
+        verify_compiled_ass(&doc, None, stripped.as_bytes(), &provider, &opts).unwrap();
     assert_eq!(missing_rb, CompiledAssReadBack::MissingStamp);
 
     let aegi_opts = CompileOptions {
@@ -647,7 +659,7 @@ Dialogue: 0,0:00:14.00,0:00:16.00,Default,,0,0,0,,{=4=5}Folded line
 [Aegisub Extradata]
 Data: 1,_hikari_tm_order,e1;0123456789abcdef;2,1
 Data: 2,_aegi_perspective_ambient_plane,e0;0;1;0
-Data: 3,a-mo,e{\"uuid\"#3A\"u1\"#2C\"original\"#3A\"orig\"}
+Data: 3,a-mo,e{\"originalText\"#3A\"{\\\\i1}a\\\"b\"#2C\"uuid\"#3A\"u1\"}
 Data: 4,_aegi_folddata,e0;1;Act 1
 Data: 5,custom_key,ecustom#3Aval#2Cx
 
@@ -776,7 +788,7 @@ alpha=beta
             && l.run_order.as_deref() == Some("0123456789abcdef;2,1")
             && l.plane.as_deref() == Some("0;0;1;0")
             && l.motion_set.as_deref() == Some("u1")
-            && l.motion_original.as_deref() == Some("orig")
+            && l.motion_original.as_deref() == Some("{\\i1}a\"b")
     }));
     assert!(lines.iter().any(|l| {
         l.text == "Translated English"
@@ -860,4 +872,45 @@ alpha=beta
             .flat_map(|s| s.records.iter())
             .any(|r| matches!(r, Record::Style(st) if st.name == b"Vert" && st.fields.get(1).map(Vec::as_slice) == Some(b"@Noto Serif JP".as_slice())))
     );
+}
+
+#[test]
+fn an_edited_template_line_changes_only_what_the_user_changed_in_its_block() {
+    let text = "HikariSub Source 1\n\n\
+        [template t5k2m7qa]\ntemplater: karaok\nclass: line\nname: glow\nstyle: Romaji\n\
+        style: English\nactor: Ichika\nif: fgchar\nloop: 2\nseed: k7d4n2ce\nbody:\n  {\\an5}\n  $x\n";
+    let block = |text: &str| match parse_hss(text.as_bytes()).document.blocks.remove(0) {
+        HssBlock::Template(template) => template,
+        other => panic!("{other:?}"),
+    };
+    let read = block(text);
+    let edited = |index: usize, change: fn(&mut Line)| {
+        let mut template = read.clone();
+        let mut line = template.aegisub_lines().remove(index);
+        change(&mut line);
+        template.set_aegisub_line(index, &line);
+        template
+    };
+
+    let same = edited(1, |_| ());
+    assert_eq!(same, read);
+    let effect = edited(1, |line| {
+        line.effect = b"template line glow-1 loop 3 notext if fgchar blink".to_vec();
+    });
+    let expected = text
+        .replace("loop: 2\n", "notext\nloop: 3\n")
+        .replace("body:", "extra: blink\nbody:");
+    assert_eq!(
+        TemplateBlock {
+            meta: read.meta.clone(),
+            ..block(&expected)
+        },
+        effect
+    );
+    let style = edited(1, |line| line.style = b"Kanji".to_vec());
+    assert_eq!(style.styles, ["Romaji", "Kanji"]);
+    let body = edited(0, |line| line.text = b"{\\an7}\n\n$x".to_vec());
+    assert_eq!(body.body, ["{\\an7}", "", "$x"]);
+    let unfinished = edited(0, |line| line.effect.extend_from_slice(b" fx"));
+    assert_eq!(unfinished.extra.as_deref(), Some("fx"));
 }

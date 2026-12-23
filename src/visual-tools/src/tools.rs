@@ -12,10 +12,12 @@ use hikari_subtitle::{
 
 use crate::all_tags_data::AllTagsSetting;
 use crate::clipper::HikariShapeClipper;
+use crate::gradient;
 use crate::script_resolution::{script_resolution, stamp_script_resolution};
 use crate::shape_presets::ShapePreset;
 use crate::timebase::LegacyTimebase;
 use crate::view::{IntRect, PointF, VideoView};
+use crate::visual_gradient::{GradientRefusal, KeptGradient};
 
 pub const LEGACY_FAMILY_COUNT: usize = 11;
 pub const FAMILY_COUNT: usize = 14;
@@ -529,6 +531,7 @@ pub enum ToolNotice {
     DoubleMBlocked,
     EmptyDrawingResult,
     GradientProblem(crate::gradient::Problem),
+    GradientRefused(GradientRefusal),
     TextOnPathProblem(crate::visual_text_on_path::TextOnPathProblem),
 }
 
@@ -1078,6 +1081,23 @@ pub trait VisualHost {
     }
     fn text_measure(&self) -> Option<&dyn TextMeasurePort> {
         None
+    }
+    /// `spec` as the file would keep it for that many Lines, or `None` when the file keeps no
+    /// tool settings and gets the Lines themselves.
+    fn settled_gradient(&self, _spec: &gradient::Spec, _lines: usize) -> Option<gradient::Spec> {
+        None
+    }
+    /// The gradient the file keeps for each of `lines`.
+    fn kept_gradients(&self, lines: &[LineId]) -> Vec<Option<KeptGradient>> {
+        vec![None; lines.len()]
+    }
+    /// Makes the file keep `spec` for `lines`, as one undo step.
+    fn keep_gradient(
+        &mut self,
+        _lines: &[LineId],
+        _spec: &gradient::Spec,
+    ) -> Result<(), GradientRefusal> {
+        Err(GradientRefusal::NotEditable)
     }
     fn font_reloads(&self) -> u64 {
         0

@@ -11,15 +11,17 @@ use gpui::{
 use hikari_audio_core::audio_box::AudioBox;
 use hikari_dock::ScreenRect;
 use hikari_document::{DocumentId, LoadError, ReloadTarget, Selection};
+use hikari_hss::HssId;
 use hikari_panel_grid::{grid_scroll_position, record_grid_scroll_position};
 use hikari_settings::{
     ParseFailure, WindowId, check_file_version, convert_once, ids, load_owned_file,
 };
 use hikari_shell::{
     CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
-    LastDirMemory, OpenFileRequest, SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel,
-    WorkspaceHandle, audio_filters, keyframes_filters, post_notice, session_load_filters,
-    session_save_filters, timecodes_filters, video_filters, window_project,
+    GeneratedLinesStore, LastDirMemory, OpenFileRequest, SaveFileRequest, SettingsHandle,
+    ToastHandle, ToastLevel, UnseenSources, WorkspaceHandle, audio_filters, keyframes_filters,
+    post_notice, remembered_unseen_sources, session_load_filters, session_save_filters,
+    shows_generated_lines, timecodes_filters, video_filters, window_project,
 };
 use hikari_vcs_panel::RowMarksHandle;
 use hikari_video::sources::{is_dummy_video, parse_dummy_video};
@@ -79,6 +81,15 @@ struct TabJson {
     /// What the Grid marks changed rows against, when that isn't the last commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     marks_since: Option<String>,
+    /// The tab shows the Lines that generated ones are made from.
+    #[serde(default, skip_serializing_if = "is_false")]
+    source_lines: bool,
+    /// The sources whose generated Lines the tab leaves out of the picture.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unseen_sources: Vec<String>,
+    /// The one source whose generated Lines the tab has in the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    only_source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layout: Option<Value>,
 }
@@ -702,6 +713,13 @@ fn current_session(cx: &mut App) -> SessionJson {
                 .try_global::<RowMarksHandle>()
                 .and_then(|marks| marks.0.read(cx).since(id))
                 .map(str::to_owned);
+            tab.source_lines = !shows_generated_lines(id, cx);
+            match remembered_unseen_sources(id, cx) {
+                UnseenSources::These(sources) => {
+                    tab.unseen_sources = sources.iter().map(HssId::to_string).collect();
+                }
+                UnseenSources::AllBut(only) => tab.only_source = Some(only.to_string()),
+            }
             tab.subtitles = path.to_string_lossy().into_owned();
             tab
         })
@@ -961,6 +979,20 @@ fn media_exists(kind: &str, path: &str) -> bool {
 /// Gives a restored tab its media, to open when the tab is shown, and lists the files that are gone.
 fn restore_media(document: DocumentId, tab: &TabJson, cx: &mut App) {
     record_grid_scroll_position(document, usize::try_from(tab.scroll).unwrap_or(0), cx);
+    let only = tab.only_source.as_ref();
+    let unseen = match only.and_then(|id| HssId::parse(id).ok()) {
+        Some(only) => UnseenSources::AllBut(only),
+        None => {
+            let sources = tab.unseen_sources.iter();
+            UnseenSources::These(sources.filter_map(|id| HssId::parse(id).ok()).collect())
+        }
+    };
+    if tab.source_lines || unseen != UnseenSources::default() {
+        GeneratedLinesStore::global(cx).update(cx, |store, cx| {
+            store.set_shown(document, !tab.source_lines, cx);
+            store.set_unseen(document, unseen, cx);
+        });
+    }
     if let (Some(since), Some(marks)) = (&tab.marks_since, cx.try_global::<RowMarksHandle>()) {
         let marks = marks.0.clone();
         marks.update(cx, |marks, cx| {

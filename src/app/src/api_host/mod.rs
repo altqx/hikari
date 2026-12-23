@@ -59,7 +59,7 @@ use commands::{CommandsPort, RanCommands, watch_commands};
 use effects::EffectsPort;
 use grid::ShownInGrid;
 use karaoke::KaraokePort;
-use media::{KeyframesPort, MediaPort, OpenVideo, RenderPort};
+use media::{GeneratedInPicture, KeyframesPort, MediaPort, OpenVideo, RenderPort, Shown};
 use packages::PackageDesk;
 pub(crate) use packages::{call_about_package, is_about_package};
 use panels::{PanelsPort, watch_panels};
@@ -188,7 +188,11 @@ fn take_documents(cx: &mut App) -> Option<OpenDocuments> {
     let mut sessions = HashMap::with_capacity(open.len());
     let mut taken = Vec::with_capacity(open.len());
     let mut paths = HashMap::new();
+    let mut generated = HashMap::new();
     for (id, entity, path) in open {
+        if let Some(view) = hikari_shell::generated_lines(id, cx) {
+            generated.insert(id, view);
+        }
         let title = path
             .as_deref()
             .and_then(Path::file_name)
@@ -212,6 +216,7 @@ fn take_documents(cx: &mut App) -> Option<OpenDocuments> {
             editing_target,
             reference,
             sessions,
+            generated,
         },
         taken,
         paths,
@@ -277,11 +282,21 @@ fn with_plugin_reach<R>(
     let video = live_video(cx).and_then(|live| OpenVideo::of(&live));
     let audio = shown_audio_peaks(cx);
     let shown = open.as_ref().and_then(|open| {
-        let session = open.port.sessions.get(&open.port.editing_target?)?;
-        Some(session.document().clone())
+        let id = open.port.editing_target?;
+        Some(Shown {
+            document: open.port.sessions.get(&id)?.document().clone(),
+            generated: GeneratedInPicture::of(id, cx),
+        })
     });
+    let generated = open_ids.iter().flatten();
+    let generated = generated.filter_map(|&id| Some((id, GeneratedInPicture::of(id, cx)?)));
+    let generated = generated.collect();
     let mut media_port = MediaPort::new(video.clone(), audio.clone(), shown, slow);
-    let mut render_port = RenderPort { video, slow };
+    let mut render_port = RenderPort {
+        video,
+        generated,
+        slow,
+    };
     let mut karaoke_port = KaraokePort::new(
         services
             .as_ref()

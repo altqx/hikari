@@ -23,6 +23,8 @@ use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
 
 use super::dialog_window::{tr, tr_args, tr_count};
+use super::hss_finished;
+use super::hss_lua_bar::lua_bar;
 use super::hss_problem_text::{diagnostic_text, file_text};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use super::saving::pick_save_path;
@@ -175,7 +177,12 @@ fn bars(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
     let shown = cx
         .try_global::<WorkspaceHandle>()
         .and_then(|ws| ws.0.read(cx).active_in(window));
-    let bar = shown.and_then(|id| read_only_bar(id, cx).or_else(|| include_bar(id, cx)));
+    let bar = shown.and_then(|id| {
+        let of_file = read_only_bar(id, cx).or_else(|| include_bar(id, cx));
+        of_file
+            .or_else(|| hss_finished::bar(id, cx))
+            .or_else(|| lua_bar(id, cx))
+    });
     bar.into_iter().collect()
 }
 
@@ -411,6 +418,7 @@ fn include_in(args: &Value) -> Result<String, CommandError> {
 }
 
 pub(super) fn register(cx: &mut App) {
+    super::hss_lua_bar::register(cx);
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler(SHOW_PROBLEMS, |_, window, cx| {
             let id = document_to_save(window.as_deref(), cx)?;
@@ -444,6 +452,7 @@ pub(super) fn register(cx: &mut App) {
             Ok(Value::Null)
         });
     });
+    hss_finished::register(cx);
     register_inline_bar_source(inline_bar_order::HSS_FILE, bars, cx);
 }
 
@@ -453,6 +462,7 @@ mod tests {
     use hikari_document::CommandRefusal;
 
     use super::*;
+    use crate::background_open::tests::{load_in_background, wait_for_files};
     use crate::background_save::tests::Desk;
 
     const GOOD: &str =
@@ -490,6 +500,7 @@ mod tests {
         );
         let (desk, id, other) = cx.update(|cx| {
             let desk = Desk::new("read-only-hss", cx);
+            load_in_background(1, cx);
             let open = |name: &str, text: &str, cx: &mut App| {
                 let file = desk.folder.join(name);
                 fs::write(&file, text).unwrap();
@@ -532,7 +543,7 @@ mod tests {
             CommandRegistry::dispatch_global("app.file_bars.reload", &Value::Null, None, cx)
                 .unwrap();
         });
-        cx.run_until_parked();
+        wait_for_files(cx);
         cx.update(|cx| {
             assert_eq!(shown(id, cx), None);
             assert_eq!(edit(id, &desk, cx), Ok(()));

@@ -9,6 +9,7 @@ pub mod folds;
 pub mod groups;
 pub mod jump;
 pub mod line_details;
+pub mod made_rows;
 pub mod minimap;
 pub mod model;
 pub mod selection;
@@ -52,6 +53,7 @@ pub use jump::{JumpTarget, JumpTargetKind, jump_frame, parse_jump_target};
 pub use line_details::{
     STATUS_CHOICES, ShowOnly, set_line_details, shared_detail, speakers, status_message,
 };
+pub use made_rows::{MadeRow, MadeRun, ShownRow};
 pub use minimap::{
     MinimapBucket, MinimapExternalMarks, MinimapProjection, SourceControlMark, overlapping_rows,
 };
@@ -64,7 +66,7 @@ pub use model::{
     script_reading_limits,
 };
 pub use selection::GridSelection;
-pub use source_rows::{SourceKind, SourceNote, SourceRow, SourceRows, StripSyllable};
+pub use source_rows::{SourceKind, SourceNote, SourceRow, SourceRows, SourceTool, StripSyllable};
 pub use split::{
     CursorSplit, FrameAnimations, SplitText, SplitTimes, SplitUnit, TextExtents, TextMeasurePort,
     WordSegments, append_float_text, default_word_segments, float_text, legacy_split_by_char,

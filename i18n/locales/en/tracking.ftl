@@ -124,6 +124,8 @@ tracking-frame-s-moves-the-clips =
 
 tracking-the-data-doesn-t-cover = The data doesn’t cover the selected lines’ frames.
 
+tracking-a-selected-line-has-an-effect = A selected line already has an effect, such as a gradient. Bake or remove it first.
+
 tracking-no-selected-line-has-motion = No selected line has motion data to revert.
 
 tracking-open-a-video-first-motion = Open a video first: motion data is per frame.
@@ -163,6 +165,12 @@ tracking-extrapolated-move-on-line-s =
     }
 
 tracking-no-selected-line-has-a = No selected line has a \move with start and end times.
+
+tracking-fits-the-frames-of-the-track =
+    { $count ->
+        [one] Fits position, scale and rotation over the { $count } frame of the motion data (degree { $arg1 }, error { $arg2 } px).
+       *[other] Fits position, scale and rotation over the { $count } frames of the motion data (degree { $arg1 }, error { $arg2 } px).
+    }
 
 tracking-fits-position-scale-and-rotation =
     { $count ->

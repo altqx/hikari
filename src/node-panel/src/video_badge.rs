@@ -141,6 +141,13 @@ fn video_node_badge(effects: Entity<NodeEffects>, window: &Window, cx: &mut App)
     let blocked = c.preview_blocked();
     let resolution = c.preview_resolution().filter(|r| r.width > 0);
     let kept = c.preview_kept();
+    let state = if kept {
+        "node-effects-last-run-that-worked"
+    } else if c.applies_itself() {
+        "node-effects-applied-as-you-edit"
+    } else {
+        "node-effects-not-applied"
+    };
     let warns = !comparing && (kept || !blocked.is_empty() || resolution.is_some());
     let number = e.document(cx).map_or(0, |d| c.source_number(d)).to_string();
     let bold = |id: &str| tr(cx, id);
@@ -165,18 +172,7 @@ fn video_node_badge(effects: Entity<NodeEffects>, window: &Window, cx: &mut App)
                 None => tr_args(
                     cx,
                     "node-effects-line-570a0075",
-                    &[
-                        &t,
-                        &number,
-                        &tr(
-                            cx,
-                            if kept {
-                                "node-effects-last-run-that-worked"
-                            } else {
-                                "node-effects-not-applied"
-                            },
-                        ),
-                    ],
+                    &[&t, &number, &tr(cx, state)],
                 ),
             },
         };

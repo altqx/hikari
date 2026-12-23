@@ -7,7 +7,7 @@ use hikari_automation::script_resolution::{
 };
 use hikari_lua_protocol::{
     HostService, HostServiceRequest, MacroDialogueLine, MacroInfoLine, MacroSnapshot,
-    MacroStyleLine, MacroUndoStep, write_rebuilt_raw,
+    MacroStyleLine, MacroUndoStep, MadeAt, write_rebuilt_raw,
 };
 use hikari_luajit::mlua::{Error, Function, Lua, MultiValue, Result, Table, Value};
 use hikari_luajit::{
@@ -134,6 +134,7 @@ impl Staged {
     }
 }
 
+#[expect(clippy::large_enum_variant)]
 pub(crate) enum Entry {
     Info(MacroInfoLine),
     Style(MacroStyleLine),
@@ -405,6 +406,7 @@ pub(crate) fn lua_to_line(value: &Value) -> Result<Option<Entry>> {
                 text: get_string(tbl, "text", "dialogue")?,
                 translation,
                 extra: extra_of(tbl)?,
+                made_at: None,
                 ..MacroDialogueLine::default()
             })))
         }
@@ -827,6 +829,16 @@ impl SubsHandle {
         Ok(())
     }
 
+    /// Says where the Line that was added last was made.
+    pub(crate) fn set_made_at(&self, line_arg: i64, made_at: MadeAt) {
+        let mut staged = self.staged.borrow_mut();
+        let styles = (staged.lists.info.len() + staged.lists.styles.len()) as i64;
+        if (styles + 1..=staged.size() as i64).contains(&line_arg) {
+            let slot = (line_arg - 1 - styles) as usize;
+            staged.dialogue_mut(slot).made_at = Some(made_at);
+        }
+    }
+
     pub(crate) fn hikari_report(&self, text: String) -> Result<()> {
         let mut staged = self.staged.borrow_mut();
         check_live(&staged, &self.proxy.borrow())?;
@@ -1113,6 +1125,7 @@ pub(crate) fn create_subtitles_userdata(lua: &Lua, handle: SubsHandle) -> Result
                     let existing = staged.dialogue_mut(i - styles);
                     line.id = existing.id;
                     line.generated_from = existing.generated_from;
+                    line.made_at = existing.made_at.take();
                     line.raw = std::mem::take(&mut existing.raw);
                     *existing = line;
                     Ok(())

@@ -271,8 +271,13 @@ pub(crate) fn paint_fold_arrow(
     folded: bool,
     ink: Colour,
 ) {
-    let cx = f32::from(cell.origin.x) + CELL_PAD_X + FOLD_INDENT / 2.0 - 2.0;
-    let cy = f32::from(cell.origin.y) + f32::from(cell.size.height) / 2.0;
+    let x = f32::from(cell.origin.x) + CELL_PAD_X + FOLD_INDENT / 2.0 - 2.0;
+    let y = f32::from(cell.origin.y) + f32::from(cell.size.height) / 2.0;
+    paint_arrow(window, x, y, folded, ink);
+}
+
+/// The fold arrow with its middle at `cx`, `cy`.
+pub(crate) fn paint_arrow(window: &mut Window, cx: f32, cy: f32, folded: bool, ink: Colour) {
     let [from, tip, to] = if folded {
         [(-2.0, -4.0), (2.0, 0.0), (-2.0, 4.0)]
     } else {

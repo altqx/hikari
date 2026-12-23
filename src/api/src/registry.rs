@@ -180,6 +180,10 @@ pub(crate) enum OpKind {
     LinesGet,
     LinesFind,
     BlocksList,
+    GeneratedBake,
+    GeneratedRemove,
+    GeneratedReroll,
+    GeneratedUpdateRules,
     StylesList,
     InfoList,
     SelectionGet,
@@ -282,6 +286,10 @@ impl OpKind {
             "lines.get" => Self::LinesGet,
             "lines.find" => Self::LinesFind,
             "blocks.list" => Self::BlocksList,
+            "generated.bake" => Self::GeneratedBake,
+            "generated.remove" => Self::GeneratedRemove,
+            "generated.reroll" => Self::GeneratedReroll,
+            "generated.update_rules" => Self::GeneratedUpdateRules,
             "styles.list" => Self::StylesList,
             "info.list" => Self::InfoList,
             "selection.get" => Self::SelectionGet,
@@ -566,6 +574,10 @@ fn find_builtin_index(name: &str) -> Option<usize> {
         "hosts.checks" => Some(124),
         "hosts.checks_rerun" => Some(125),
         "blocks.list" => Some(126),
+        "generated.bake" => Some(127),
+        "generated.remove" => Some(128),
+        "generated.reroll" => Some(129),
+        "generated.update_rules" => Some(130),
         _ => None,
     }
 }
@@ -1446,7 +1458,7 @@ mod tests {
     fn every_operation_is_well_formed() {
         let reg = Api::registry();
         assert_eq!(reg.check_all(), Vec::<String>::new());
-        assert_eq!(reg.operations().len(), 127);
+        assert_eq!(reg.operations().len(), 131);
         let mut names = std::collections::HashSet::new();
         for op in reg.operations() {
             assert!(names.insert(op.name.as_str()), "duplicate op {}", op.name);

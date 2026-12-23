@@ -134,6 +134,8 @@ fn edited_since<L: LinePayload>(old: &L, new: L) -> L {
 pub struct Touched {
     pub lines: BTreeSet<LineId>,
     pub reordered: bool,
+    /// Each Line added as a copy or a part of another, with that other Line.
+    pub copies: Vec<(LineId, LineId)>,
 }
 
 /// An entry of [`Document::arrange_lines`]: an existing Line by id, or a new one.
@@ -454,6 +456,18 @@ impl<L: LinePayload> Document<L> {
     /// Whether Lines moved since the last [`take_touched`](Self::take_touched), or since this copy was made.
     pub fn reordered(&self) -> bool {
         self.touched.reordered
+    }
+
+    /// The new Lines given to [`mark_copy`](Self::mark_copy) since the last [`take_touched`](Self::take_touched), each
+    /// with the Line it is a copy of.
+    pub fn copies(&self) -> &[(LineId, LineId)] {
+        &self.touched.copies
+    }
+
+    /// Says that the new Line `copy` is a copy or a part of `of`, so a [`NativeFormat`](crate::NativeFormat) can give
+    /// it what the format holds for `of`.
+    pub fn mark_copy(&mut self, copy: LineId, of: LineId) {
+        self.touched.copies.push((copy, of));
     }
 
     /// The Lines added, removed, changed or moved since the last call, or since this copy was made.

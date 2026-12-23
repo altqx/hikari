@@ -231,6 +231,13 @@ const CHOICES: &[(&str, &[ChoiceLabel])] = &[
         ],
     ),
     (
+        "documents.generatedLines",
+        &[
+            ChoiceLabel::Ftl("options-use-the-finished-lines-again"),
+            ChoiceLabel::Ftl("options-always-make-them-again"),
+        ],
+    ),
+    (
         "grammar.language",
         &[
             ChoiceLabel::Ftl("options-off"),

@@ -1,7 +1,9 @@
 use std::cell::{OnceCell, RefCell};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use gpui::App;
 use hikari_api::{
     AudioInfo, AudioPeaks, AudioPeaksError, KeyframesHost, MediaHost, OverlayFrame, RenderHost,
     SmallFrames, VideoFrameData, VideoFrameRequest,
@@ -9,14 +11,40 @@ use hikari_api::{
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_audio_core::SharedAudioPeaks;
 use hikari_document::{DocumentId, SubtitleDocument};
+use hikari_hss::HssId;
+use hikari_hss_session::{GeneratedView, with_generated_lines};
 use hikari_panel_video::{VideoFrameSource as _, VideoSourceMeta};
 use hikari_seams::{AudioPeaksError as SeamPeaksError, AudioPeaksPort as _};
+use hikari_shell::{generated_lines, picture_shows_generated_lines, unseen_generated_sources};
 
 use super::ports::AppCell;
 use super::slow::{Done, SlowWork, TitleLook, Titles, VideoFile, VideoWork, Wanted};
 use super::with_i18n;
 use crate::media_commands::{ReplaceKeyframesError, replace_keyframes};
 use crate::video_source::LiveVideoFrameSource;
+
+/// The generated Lines that the picture of a `.hss` shows.
+pub(super) struct GeneratedInPicture {
+    view: GeneratedView,
+    unseen: BTreeSet<HssId>,
+}
+
+impl GeneratedInPicture {
+    pub(super) fn of(document: DocumentId, cx: &App) -> Option<Self> {
+        let view = generated_lines(document, cx)?;
+        picture_shows_generated_lines(document, cx).then(|| Self {
+            view,
+            unseen: unseen_generated_sources(document, cx),
+        })
+    }
+
+    fn on(this: Option<&Self>, document: &SubtitleDocument) -> SubtitleDocument {
+        this.map_or_else(
+            || document.clone(),
+            |this| with_generated_lines(document, &this.view, &this.unseen),
+        )
+    }
+}
 
 /// The open video, as API operations read it.
 #[derive(Clone)]
@@ -98,11 +126,16 @@ impl KeyframesHost for KeyframesPort<'_, '_> {
     }
 }
 
+pub(super) struct Shown {
+    pub(super) document: SubtitleDocument,
+    pub(super) generated: Option<GeneratedInPicture>,
+}
+
 pub(super) struct MediaPort<'a> {
     pub(super) video: Option<OpenVideo>,
     pub(super) audio: Option<Arc<SharedAudioPeaks>>,
     /// The Document whose subtitles the video shows.
-    pub(super) shown: Option<SubtitleDocument>,
+    pub(super) shown: Option<Shown>,
     pub(super) slow: &'a RefCell<SlowWork>,
     keyframes: OnceCell<Vec<i64>>,
 }
@@ -111,7 +144,7 @@ impl<'a> MediaPort<'a> {
     pub(super) fn new(
         video: Option<OpenVideo>,
         audio: Option<Arc<SharedAudioPeaks>>,
-        shown: Option<SubtitleDocument>,
+        shown: Option<Shown>,
         slow: &'a RefCell<SlowWork>,
     ) -> Self {
         Self {
@@ -125,7 +158,9 @@ impl<'a> MediaPort<'a> {
 
     fn drawn_titles(&self, frames: impl Iterator<Item = u64>) -> Option<Titles> {
         let video = self.video.as_ref()?;
-        Some(video.titles(self.shown.as_ref()?, frames))
+        let shown = self.shown.as_ref()?;
+        let document = GeneratedInPicture::on(shown.generated.as_ref(), &shown.document);
+        Some(video.titles(&document, frames))
     }
 }
 
@@ -270,13 +305,14 @@ impl MediaHost for MediaPort<'_> {
 
 pub(super) struct RenderPort<'a> {
     pub(super) video: Option<OpenVideo>,
+    pub(super) generated: HashMap<DocumentId, GeneratedInPicture>,
     pub(super) slow: &'a RefCell<SlowWork>,
 }
 
 impl RenderHost for RenderPort<'_> {
     fn render(
         &mut self,
-        _document: DocumentId,
+        document: DocumentId,
         subtitles: &SubtitleDocument,
         frame: u64,
         width: u32,
@@ -287,7 +323,10 @@ impl RenderHost for RenderPort<'_> {
             return None;
         }
         let work = VideoWork::Overlay {
-            titles: video.titles(subtitles, std::iter::once(frame)),
+            titles: video.titles(
+                &GeneratedInPicture::on(self.generated.get(&document), subtitles),
+                std::iter::once(frame),
+            ),
             width,
             height,
         };

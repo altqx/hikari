@@ -1,5 +1,9 @@
+mod bake;
+mod changes;
 mod convert;
 mod edits;
+mod follow;
+mod karaoke;
 mod line_details;
 mod rows;
 mod session;

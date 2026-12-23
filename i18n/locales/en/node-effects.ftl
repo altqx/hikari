@@ -583,6 +583,8 @@ node-effects-delete-graph = Delete graph
 
 node-effects-removes-the-graph-line-and = Removes the graph line and the lines it wrote. Undo brings them back.
 
+node-effects-removes-the-graph-and-its-lines = Removes the graph and the lines it makes. Undo brings them back.
+
 node-effects-runs-on-every-karaoke-line = Runs on every karaoke line of the graph’s style, ticked or not.
 
 node-effects-apply-to-the-selected-lines = Apply to the selected lines
@@ -647,6 +649,9 @@ node-effects-line-570a0075 = { $arg1 } · line { $arg2 } · { $arg3 }
 node-effects-last-run-that-worked = last run that worked
 
 node-effects-not-applied = not applied
+
+# In a .hss file, where a graph has no Apply: its lines follow every edit
+node-effects-applied-as-you-edit = applied as you edit
 
 node-effects-yes = yes
 

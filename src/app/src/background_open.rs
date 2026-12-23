@@ -27,7 +27,7 @@ use hikari_shell::{
 };
 use hikari_task_pool::TaskPool;
 use hikari_text_encoding::{detect_lyrics_encoding, lyrics_utf8};
-use hikari_tools_ui::{OpenFoundFile, OpenedFound};
+use hikari_tools_ui::{OpenFoundFile, OpenedFound, lyrics_problem_text};
 use hikari_workspace::{
     BackgroundOpenCoordinator, OpenEntryPoint, OpenJobId, PROGRESS_TOAST_DELAY, TabMediaPaths,
 };
@@ -623,6 +623,10 @@ fn format_load_error_message(i18n: &I18n, path: &std::path::Path, error: &LoadEr
 }
 
 fn load_error_message(path: &std::path::Path, error: &LoadError, cx: &App) -> String {
+    if let LoadError::MalformedLyrics(problem) = error {
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        return lyrics_problem_text(&name.to_string_lossy(), problem, cx);
+    }
     match cx.try_global::<I18nHandle>() {
         Some(h) => format_load_error_message(h.0.read(cx).runtime(), path, error),
         None => format_load_error_message(&I18n::bundled(), path, error),
@@ -1171,6 +1175,7 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     pub(crate) fn load_in_background(threads: usize, cx: &mut App) {
+        cx.background_executor().allow_parking();
         cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(threads))));
         install_background_open(cx);
     }

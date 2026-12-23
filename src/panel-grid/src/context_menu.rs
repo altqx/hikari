@@ -1,3 +1,4 @@
+use hikari_hss::{EffectKind, HssBlock};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::{GRID_AI_SUBMENU, LiteralMenuItem, MenuItem};
 
@@ -6,6 +7,11 @@ use crate::line_details::{DetailsTicks, details_menu};
 pub const LINE_HISTORY: &str = "source_control.line_history";
 pub const KEEP_AI_CHANGE: &str = "GLOBAL_KEEP_AI_CHANGE";
 pub const OPEN_REVIEW_THREAD: &str = "source_control.open_review_thread";
+pub const BAKE_GENERATED: &str = "GRID_BAKE_GENERATED_LINES";
+pub const REROLL_GENERATED: &str = "GRID_REROLL_GENERATED_LINES";
+pub const REMOVE_EFFECT: &str = "GRID_REMOVE_LINE_EFFECT";
+pub const EDIT_EFFECT: &str = "GRID_EDIT_LINE_EFFECT";
+pub const UNDO_GENERATED_CHANGES: &str = "hss.generated.undo_changes";
 pub const TOGGLE_SETTING: &str = "grid.menu.toggleSetting";
 pub const SET_SETTING: &str = "grid.menu.setSetting";
 pub const GROUP_SELECT: &str = "grid.menu.group.select";
@@ -13,6 +19,83 @@ pub const GROUP_ADD_LINES: &str = "grid.menu.group.addLines";
 pub const GROUP_COPY: &str = "grid.menu.group.copy";
 pub const GROUP_RENAME: &str = "grid.menu.group.rename";
 pub const GROUP_UNGROUP: &str = "grid.menu.group.ungroup";
+
+/// The kinds of block that make Lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GeneratorKind {
+    Gradient,
+    Layers,
+    Frames,
+    Motion,
+    Template,
+    Graph,
+}
+
+impl GeneratorKind {
+    pub fn of(block: &HssBlock) -> Option<Self> {
+        match block {
+            HssBlock::Effect(effect) => match effect.kind {
+                EffectKind::Gradient => Some(Self::Gradient),
+                EffectKind::Layers => Some(Self::Layers),
+                EffectKind::Frames => Some(Self::Frames),
+                EffectKind::Other(_) => None,
+            },
+            HssBlock::Motion(_) => Some(Self::Motion),
+            HssBlock::Template(_) => Some(Self::Template),
+            HssBlock::Graph(_) => Some(Self::Graph),
+            _ => None,
+        }
+    }
+
+    const fn edit_label(self) -> Option<&'static str> {
+        match self {
+            Self::Gradient => Some("hss-edit-gradient"),
+            Self::Layers => Some("hss-edit-layers"),
+            Self::Motion => Some("hss-edit-motion"),
+            Self::Graph => Some("hss-edit-graph"),
+            Self::Template => Some("hss-edit-template"),
+            Self::Frames => None,
+        }
+    }
+
+    const fn remove_label(self) -> Option<&'static str> {
+        match self {
+            Self::Gradient => Some("hss-remove-gradient"),
+            Self::Layers => Some("hss-remove-layers"),
+            Self::Frames => Some("hss-remove-frames"),
+            Self::Motion => Some("hss-remove-motion"),
+            Self::Template | Self::Graph => None,
+        }
+    }
+}
+
+/// What makes Lines from the active Line of a `.hss`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GeneratedMenu {
+    /// `None` when the block is in an included file.
+    pub kind: Option<GeneratorKind>,
+    pub uses_chance: bool,
+    /// The user changed one of the Lines it makes.
+    pub has_changes: bool,
+}
+
+impl GeneratedMenu {
+    fn rows(self, i18n: &I18n) -> Vec<MenuItem> {
+        let undo = i18n.get("hss-undo-its-changes");
+        let undo = LiteralMenuItem::new(UNDO_GENERATED_CHANGES, undo.into_owned());
+        let edit = self.kind.and_then(GeneratorKind::edit_label);
+        let remove = self.kind.and_then(GeneratorKind::remove_label);
+        let rows = [
+            edit.map(|label| MenuItem::command(EDIT_EFFECT, label)),
+            (self.uses_chance).then(|| MenuItem::command(REROLL_GENERATED, "hss-generated-reroll")),
+            Some(MenuItem::command(BAKE_GENERATED, "hss-generated-bake")),
+            (self.has_changes).then(|| undo.into()),
+            remove.map(|label| MenuItem::command(REMOVE_EFFECT, label)),
+            Some(MenuItem::Separator),
+        ];
+        rows.into_iter().flatten().collect()
+    }
+}
 
 /// Document state and settings the row menu's conditional, check and radio rows read.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -25,6 +108,7 @@ pub struct GridMenuToggles {
     pub has_review_thread: bool,
     pub line_details: Option<DetailsTicks>,
     pub has_ai_change: bool,
+    pub generated: Option<GeneratedMenu>,
 }
 
 fn counted(i18n: &I18n, id: &str, count: usize) -> String {
@@ -76,6 +160,8 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
             M::Separator,
         ]);
     }
+    let generated = toggles.generated.into_iter();
+    items.extend(generated.flat_map(|generated| generated.rows(i18n)));
     items.extend([
         M::submenu(
             "grid-insert",

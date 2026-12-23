@@ -1,0 +1,222 @@
+use crate::{MemoryIncludes, encode, line_of, open};
+use hikari_document::{Command, CommandRefusal, DocumentSession, DraftChange, SubtitleDocument};
+use hikari_hss::{GeneratedAssLine, HssId, MadePlace};
+use hikari_hss_session::{GeneratedView, edit_karaoke, with_generated_lines};
+use hikari_subtitle::{DocumentTime, Line, LineId, SharedLine};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+
+const FILE: &str = "HikariSub Source 1
+seed: q4m7d2xa
+
+[style Romaji]
+font: 48 Arial
+
+[style Kanji]
+font: 48 Arial
+
+# sung twice
+[karaoke r6m2q4za] 5 7
+style: Romaji
+tag: kf
+~ 20 a|あ
+  + 50 |し
+~ 80 ta
+  x-mark: 1
+/
+~ 100 no
+kanji-style: Kanji
+kanji:
+  2 明日
+  1 の
+translation: Tomorrow
+
+@k3m5x2qa 8 9.5
+style: Romaji
+> {\\k50}ha{\\k100}na
+
+@m2m2m2m2 8 9.5
+style: Kanji
+> {\\k150}花
+";
+
+fn session(file: &str) -> DocumentSession {
+    DocumentSession::new(open(file, &MemoryIncludes(HashMap::new())), false)
+}
+
+fn saved(session: &DocumentSession) -> String {
+    String::from_utf8(encode(session.document()).unwrap().bytes).unwrap()
+}
+
+fn run(
+    session: &mut DocumentSession,
+    edit: impl FnOnce(&mut SubtitleDocument) -> bool,
+) -> Result<(), CommandRefusal> {
+    let revision = session.revision();
+    session.run(Command::new("Edit", revision, BTreeSet::new(), false, edit))
+}
+
+fn ids(session: &DocumentSession) -> [LineId; 3] {
+    [0, 1, 2].map(|nth| line_of(session.document(), "r6m2q4za", nth).id)
+}
+
+fn changed(doc: &mut SubtitleDocument, id: LineId, change: impl FnOnce(&mut Line)) -> bool {
+    let mut line = Line::clone(doc.line(id).unwrap());
+    change(&mut line);
+    doc.replace_line(SharedLine::new(line))
+}
+
+#[test]
+fn an_edit_of_a_karaoke_line_goes_into_its_block_and_undo_brings_it_back() {
+    let mut session = session(FILE);
+    assert_eq!(saved(&session), FILE);
+    let [main, kanji, translation] = ids(&session);
+    let text = |session: &DocumentSession, id| {
+        String::from_utf8(session.document().line(id).unwrap().text.clone()).unwrap()
+    };
+    assert_eq!(
+        text(&session, main),
+        "{\\kf20}{\\kf30}a|あ{\\kf30}#|し{\\kf20}ta {\\kf100}no"
+    );
+    assert_eq!(text(&session, kanji), "{\\kf20}{\\kf80}明日{\\kf100}の");
+
+    let shifted = DraftChange {
+        start: Some(DocumentTime::from_microseconds(5_500_000)),
+        text: Some(b"{\\kf40}a|\xe3\x81\x82{\\kf60}ta {\\kf20}n{\\kf30}o".to_vec()),
+        ..DraftChange::default()
+    };
+    assert!(session.edit_draft(main, &shifted));
+    assert!(session.commit_draft());
+    let expected = FILE
+        .replace("[karaoke r6m2q4za] 5 7", "[karaoke r6m2q4za] 5.5 7")
+        .replace("~ 20 a|あ\n  + 50 |し\n~ 80 ta", "~ 0 a|あ\n~ 40 ta")
+        .replace("~ 100 no", "~ 100 n\n~ 120 o")
+        .replace("  1 の", "  2 の");
+    assert_eq!(saved(&session), expected);
+    assert_eq!(text(&session, kanji), "{\\kf100}明日{\\kf50}の");
+    let parts = [kanji, translation].map(|id| session.document().line(id).unwrap().start.value);
+    assert_eq!(parts, [DocumentTime::from_microseconds(5_500_000); 2]);
+
+    let alone = run(&mut session, |doc| {
+        changed(doc, kanji, |line| line.layer.value = 3)
+    });
+    assert_eq!(alone, Err(CommandRefusal::LockedLines));
+    let all = run(&mut session, |doc| {
+        [main, kanji, translation]
+            .iter()
+            .all(|&id| changed(doc, id, |line| line.layer.value = 3))
+    });
+    assert!(all.is_ok());
+    assert!(saved(&session).contains("style: Romaji\nlayer: 3\ntag: kf"));
+    assert!(run(&mut session, |doc| doc.remove_line(kanji)).is_ok());
+    assert!(!saved(&session).contains("kanji"));
+    assert!(run(&mut session, |doc| doc.remove_line(main)).is_ok());
+    assert!(session.document().line(translation).is_none());
+    assert!(!saved(&session).contains("karaoke"));
+
+    while session.undo() {}
+    assert_eq!(saved(&session), FILE);
+}
+
+#[test]
+fn a_block_edit_shows_in_its_lines_and_takes_a_kanji_line_in() {
+    let file = FILE.replace(
+        "@k3m5x2qa 8 9.5\nstyle: Romaji\n> {\\k50}ha{\\k100}na",
+        "[karaoke k3m5x2qa] 8 9.5\nstyle: Romaji\n~ 0 ha\n~ 50 na",
+    );
+    let mut session = session(&file);
+    assert_eq!(saved(&session), file);
+    let hana = line_of(session.document(), "k3m5x2qa", 0).id;
+    let kanji = line_of(session.document(), "m2m2m2m2", 0).id;
+    let joined = run(&mut session, |doc| {
+        let native = doc.parts().native.clone().unwrap();
+        native.format().join_kanji(doc, hana, kanji)
+    });
+    assert!(joined.is_ok());
+    let expected = file
+        .replace("~ 50 na\n", "~ 50 na\nkanji-style: Kanji\nkanji:\n  2 花\n")
+        .replace("\n@m2m2m2m2 8 9.5\nstyle: Kanji\n> {\\k150}花\n", "");
+    assert_eq!(saved(&session), expected);
+
+    assert_eq!(line_of(session.document(), "k3m5x2qa", 1).id, kanji);
+
+    let edited = run(&mut session, |doc| {
+        edit_karaoke(doc, hana, |block| {
+            block.set_inline_fx(1, 1, Some("paint"));
+            block.syllables[0].set_reading(Some("は"));
+        })
+        .is_ok()
+    });
+    assert!(edited.is_ok());
+    let line = session.document().line(hana).unwrap();
+    assert_eq!(line.text, "{\\k50}ha|は{\\k100\\-paint}na".as_bytes());
+    assert_eq!(
+        saved(&session),
+        expected.replace("~ 0 ha\n~ 50 na\n", "~ 0 ha|は\n~ 50 na\n  fx: paint\n")
+    );
+    while session.undo() {}
+    assert_eq!(saved(&session), file);
+}
+
+#[test]
+fn a_line_that_gets_karaoke_tags_becomes_a_block() {
+    let mut session = session(FILE);
+    let line = line_of(session.document(), "k3m5x2qa", 0);
+    assert!(session.edit_draft_text(line.id, b"{\\k50}ha{\\kf40}na".to_vec()));
+    assert!(session.commit_draft());
+    let mut copy = line_of(session.document(), "m2m2m2m2", 0);
+    copy.text = b"{\\k150}sa".to_vec();
+    let copied = run(&mut session, |doc| {
+        doc.insert_line_after(copy.id, &SharedLine::new(copy.clone()))
+            .is_some()
+    });
+    assert!(copied.is_ok());
+    let expected = FILE.replace(
+        "@k3m5x2qa 8 9.5\nstyle: Romaji\n> {\\k50}ha{\\k100}na",
+        "[karaoke k3m5x2qa] 8 9.5\nstyle: Romaji\n~ 0 ha\n~ 50 na\n~ 90",
+    );
+    let now = saved(&session);
+    let added = now.strip_prefix(expected.as_str()).expect(&now);
+    assert!(added.starts_with("\n[karaoke ") && added.ends_with("] 8 9.5\nstyle: Kanji\n~ 0 sa\n"));
+    assert_eq!(saved(&session), now);
+    let marked = run(&mut session, |doc| {
+        changed(doc, line.id, |line| line.bookmark = true)
+    });
+    assert_eq!(marked, Err(CommandRefusal::LockedLines));
+    while session.undo() {}
+    assert_eq!(saved(&session), FILE);
+}
+
+#[test]
+fn a_generated_line_names_the_line_of_its_own_part() {
+    let session = session(FILE);
+    let id = |id| HssId::parse(id).unwrap();
+    let place = MadePlace::new(id("t5k2m7qa"));
+    let places = [
+        place.clone().number("syl", 1),
+        place.clone().word("kanji").number("syl", 1),
+        place.word("translation"),
+    ];
+    let made = places.map(|place| GeneratedAssLine {
+        comment: false,
+        layer: 0,
+        start: DocumentTime::from_microseconds(5_000_000),
+        end: DocumentTime::from_microseconds(7_000_000),
+        style: "Romaji".to_owned(),
+        actor: String::new(),
+        margin_left: 0,
+        margin_right: 0,
+        margin_vertical: 0,
+        effect: "fx".to_owned(),
+        text: "ta".to_owned(),
+        extradata: Vec::new(),
+        place: Some(place),
+    });
+    let view = GeneratedView {
+        lines: Arc::new([(id("r6m2q4za"), made.to_vec())].into()),
+        ..GeneratedView::default()
+    };
+    let shown = with_generated_lines(session.document(), &view, &BTreeSet::new());
+    let sources: Vec<LineId> = shown.lines().map(|line| line.generated_from).collect();
+    assert_eq!(sources[..3], ids(&session));
+}

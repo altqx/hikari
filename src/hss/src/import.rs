@@ -3,17 +3,17 @@ use crate::diagnostics::{HssDiagnostic, HssDiagnosticKind, HssPosition, HssSever
 use crate::id::{HssId, IdError};
 use crate::model::{
     AssBlock, AssExtraDataEntry, BlockMeta, CURRENT_VERSION, Collisions, GraphBlock, GroupBlock,
-    HashedFile, HssBlock, HssDocument, HssHeader, KaraokeBlock, KaraokeHighlight, KaraokeSyllable,
-    KaraokeTag, LineBlock, NoteBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock, TemplateClass,
-    TemplateKind, TemplateLoop, TemplaterKind,
+    HashedFile, HssBlock, HssDocument, HssHeader, KaraokeBlock, KaraokeTag, LineBlock, NoteBlock,
+    RUN_ORDER_VERSION, StyleBlock, TemplateBlock, TemplateClass, TemplateKind, TemplateLoop,
+    TemplaterKind,
 };
 use crate::script_paths::{script_paths_of, unmarked_script_paths};
 use crate::time::{canonical_ass_colour, extract_episode_from_filename, parse_hss_number};
 use crate::tool_info::{qc_note_of, srv3_of};
 use hikari_ass::{KARA_FROM_KEY, load_ass};
 use hikari_subtitle::{
-    AttachmentKind, Extradata, GroupMarker, LineFields, Record, Section, SectionKind, StyleRecord,
-    TextEncoding, names_windows_device,
+    AttachmentKind, Extradata, GroupMarker, Line, LineFields, LineView, Record, Section,
+    SectionKind, StyleRecord, TextEncoding, names_windows_device,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -331,31 +331,7 @@ pub fn import_ass(
 
     let raw_lines: Vec<_> = loaded.document.lines().collect();
 
-    let mut template_styles: HashSet<String> = HashSet::new();
-    let mut template_matches_all = false;
-    let mut graph_styles: HashSet<String> = HashSet::new();
-
-    for line in &raw_lines {
-        let v = line.view();
-        if !v.comment {
-            continue;
-        }
-        let eff = String::from_utf8_lossy(v.effect);
-        let eff_trim = eff.trim();
-        if eff_trim == "template"
-            || eff_trim.starts_with("template ")
-            || eff_trim == "code"
-            || eff_trim.starts_with("code ")
-        {
-            if eff_trim.split_whitespace().any(|tok| tok == "all") {
-                template_matches_all = true;
-            } else {
-                template_styles.insert(String::from_utf8_lossy(v.style).into_owned());
-            }
-        } else if eff_trim.starts_with("graph ") {
-            graph_styles.insert(String::from_utf8_lossy(v.style).into_owned());
-        }
-    }
+    let sung = KaraokeSources::of(raw_lines.iter().map(|line| line.view()));
 
     let mut group_blocks: Vec<GroupBlock> = Vec::new();
     let mut open_groups: Vec<Option<HssId>> = Vec::new();
@@ -392,23 +368,9 @@ pub fn import_ass(
             continue;
         }
 
-        if !options.generators_as_lines
-            && v.comment
-            && (effect == "template"
-                || effect.starts_with("template ")
-                || effect == "code"
-                || effect.starts_with("code "))
-        {
-            let tid = next_unique_id(&mut used_ids)?;
-            template_blocks.push(parse_template_comment(
-                tid,
-                &effect,
-                &style,
-                &actor,
-                v.layer,
-                &text,
-                default_templater,
-            ));
+        if !options.generators_as_lines && TemplateBlock::is_aegisub_line(&v) {
+            let id = next_unique_id(&mut used_ids)?;
+            template_blocks.push(TemplateBlock::from_aegisub_line(id, &v, default_templater));
             continue;
         }
 
@@ -417,7 +379,9 @@ pub fn import_ass(
             && let Some(gname) = effect.strip_prefix("graph ")
         {
             let gid = next_unique_id(&mut used_ids)?;
-            let body: Vec<String> = text.split('\n').map(ToOwned::to_owned).collect();
+            let body = serde_json::from_str::<serde_json::Value>(&text)
+                .map_or_else(|_| text.clone(), |graph| format!("{graph:#}"));
+            let body = body.split('\n').map(ToOwned::to_owned).collect();
             graph_blocks.push(GraphBlock {
                 id: gid,
                 name: gname.trim().to_owned(),
@@ -429,40 +393,19 @@ pub fn import_ass(
             continue;
         }
 
-        let is_karaoke_dialogue = !v.comment
-            && has_karaoke_tags(&text)
-            && (effect.is_empty() || effect.eq_ignore_ascii_case("karaoke"));
-        let is_karaoke_comment = v.comment
-            && effect.eq_ignore_ascii_case("karaoke")
-            && (template_matches_all
-                || template_styles.contains(&style)
-                || graph_styles.contains(&style));
-
-        if !options.generators_as_lines && (is_karaoke_dialogue || is_karaoke_comment) {
+        if !options.generators_as_lines && sung.has(&v) {
             let kid = next_unique_id(&mut used_ids)?;
-            let (tag, syllables) = parse_ass_karaoke_syllables(&text);
-            let kanji_skip = line.extra().any(|(k, _)| k == b"_hikari_kanji_skip");
             content_blocks.push(HssBlock::Karaoke(KaraokeBlock {
-                id: kid,
-                start: v.start,
-                end: v.end,
                 style,
                 layer: v.layer,
                 actor,
-                effect: String::new(),
                 margin_left: v.margin_left,
                 margin_right: v.margin_right,
                 margin_vertical: v.margin_vertical,
                 group: current_group,
-                comment: v.comment,
-                tag,
-                syllables,
-                kanji_style: None,
-                kanji: Vec::new(),
-                kanji_skip,
-                translation_style: None,
-                translation: None,
-                meta: BlockMeta::edited_default(),
+                comment: sung.is_comment(&v),
+                kanji_skip: line.extra().any(|(k, _)| k == b"_hikari_kanji_skip"),
+                ..KaraokeBlock::from_source_text(kid, v.start, v.end, &text)
             }));
             continue;
         }
@@ -888,23 +831,10 @@ fn line_from_ass(
 }
 
 fn parse_amo_extradata(raw: &str) -> (Option<String>, Option<String>) {
-    let extract = |field: &str| -> Option<String> {
-        let needle = format!("\"{field}\":\"");
-        let start = raw.find(&needle)? + needle.len();
-        let rest = &raw[start..];
-        let end = rest.find('"')?;
-        Some(rest[..end].to_owned())
-    };
-    let uuid = extract("uuid").or_else(|| {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_owned())
-        }
-    });
-    let orig = extract("original");
-    (uuid, orig)
+    let set: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+    let text = |key: &str| Some(set.get(key)?.as_str()?.to_owned());
+    let whole = Some(raw.trim().to_owned()).filter(|raw| !raw.is_empty());
+    (text("uuid").or(whole), text("originalText"))
 }
 
 fn parse_fold_name(folddata: &str) -> Option<String> {
@@ -913,6 +843,98 @@ fn parse_fold_name(folddata: &str) -> Option<String> {
         Some(parts[2].to_owned())
     } else {
         None
+    }
+}
+
+fn is_template_word(word: &str) -> bool {
+    let word = word.to_ascii_lowercase();
+    TemplateClass::parse(&word).is_some()
+        || matches!(
+            word.as_str(),
+            "all"
+                | "keeptags"
+                | "notext"
+                | "noblank"
+                | "multi"
+                | "nok0"
+                | "keepspace"
+                | "nomerge"
+                | "prefix"
+                | "loop"
+                | "repeat"
+                | "fx"
+                | "fxgroup"
+                | "if"
+                | "unless"
+                | "style"
+        )
+}
+
+impl TemplateBlock {
+    /// Whether `line` is a template or code Line of Aegisub's karaoke templaters.
+    pub fn is_aegisub_line(line: &LineView<'_>) -> bool {
+        let effect = String::from_utf8_lossy(line.effect);
+        line.comment && matches!(effect.split_whitespace().next(), Some("template" | "code"))
+    }
+
+    /// The template of an Aegisub Comment Line, which a `.hss` runs with `templater`.
+    pub fn from_aegisub_line(id: HssId, line: &LineView<'_>, templater: TemplaterKind) -> Self {
+        let text = |bytes| String::from_utf8_lossy(bytes);
+        parse_template_comment(
+            id,
+            &text(line.effect),
+            &text(line.style),
+            &text(line.actor),
+            line.layer,
+            &text(line.text),
+            templater,
+        )
+    }
+
+    /// Takes over what the user changed in `line`, which was the Line at `index` of
+    /// [`Self::aegisub_lines`]. A newline in its text starts a new body line.
+    pub fn set_aegisub_line(&mut self, index: usize, line: &Line) {
+        let Some(was) = self.aegisub_lines().into_iter().nth(index) else {
+            return;
+        };
+        let read = Self::from_aegisub_line(self.id.clone(), &line.view(), self.templater);
+        if line.effect != was.effect {
+            let shown = Self::from_aegisub_line(self.id.clone(), &was.view(), self.templater);
+            let name = if read.name == shown.name {
+                self.name.take()
+            } else {
+                read.name
+            };
+            let styles = if read.all || self.styles.is_empty() {
+                read.styles
+            } else {
+                std::mem::take(&mut self.styles)
+            };
+            *self = Self {
+                id: self.id.clone(),
+                name,
+                styles,
+                actors: std::mem::take(&mut self.actors),
+                layer: self.layer,
+                seed: self.seed.take(),
+                body: std::mem::take(&mut self.body),
+                meta: std::mem::take(&mut self.meta),
+                ..read
+            };
+        }
+        if line.style != was.style {
+            let style = String::from_utf8_lossy(&line.style).into_owned();
+            match self.styles.get_mut(index) {
+                Some(changed) => *changed = style,
+                None if !self.all => self.styles.push(style),
+                None => {}
+            }
+        }
+        if line.text != was.text {
+            let text = String::from_utf8_lossy(&line.text);
+            self.body = text.split('\n').map(ToOwned::to_owned).collect();
+        }
+        self.layer = line.layer.value;
     }
 }
 
@@ -926,12 +948,16 @@ fn parse_template_comment(
     default_templater: TemplaterKind,
 ) -> TemplateBlock {
     let tokens: Vec<&str> = effect.split_whitespace().collect();
-    let kind = if tokens.first().is_some_and(|t| *t == "code") {
+    let kind = if tokens
+        .first()
+        .is_some_and(|t| t.eq_ignore_ascii_case("code"))
+    {
         TemplateKind::Code
     } else {
         TemplateKind::Template
     };
-    let mut class = TemplateClass::Line;
+    let mut class = None;
+    let mut name = None;
     let mut all = false;
     let mut keeptags = false;
     let mut notext = false;
@@ -951,18 +977,23 @@ fn parse_template_comment(
 
     let mut i = 1usize;
     while i < tokens.len() {
-        match tokens[i] {
-            "line" | "syl" | "furi" | "once" | "pre-line" | "word" | "lword" | "lsyl" | "lchar"
-            | "furichar" => {
-                if let Some(parsed_class) = TemplateClass::parse(tokens[i]) {
-                    class = parsed_class;
-                }
+        let word = tokens[i].to_ascii_lowercase();
+        match word.as_str() {
+            "char" if class.is_some() => char_flag = true,
+            "syl" if class == Some(TemplateClass::Char) => {
+                class = Some(TemplateClass::Syl);
+                char_flag = true;
             }
-            "char" => {
-                if class == TemplateClass::Line {
-                    class = TemplateClass::Char;
-                } else {
-                    char_flag = true;
+            other if class.is_none() && TemplateClass::parse(other).is_some() => {
+                class = TemplateClass::parse(other);
+                let takes_name = kind == TemplateKind::Template
+                    && matches!(other, "line" | "pre-line" | "lword" | "lsyl" | "lchar");
+                if takes_name
+                    && let Some(next) = tokens.get(i + 1)
+                    && !is_template_word(next)
+                {
+                    name = Some((*next).to_owned());
+                    i += 1;
                 }
             }
             "all" => all = true,
@@ -990,33 +1021,43 @@ fn parse_template_comment(
                     } else {
                         extra_tokens.push(tokens[i]);
                     }
+                } else {
+                    extra_tokens.push(tokens[i]);
                 }
             }
             "fx" => {
                 if let Some(next) = tokens.get(i + 1) {
                     fx = Some((*next).to_owned());
                     i += 1;
+                } else {
+                    extra_tokens.push(tokens[i]);
                 }
             }
             "fxgroup" => {
                 if let Some(next) = tokens.get(i + 1) {
                     fxgroup = Some((*next).to_owned());
                     i += 1;
+                } else {
+                    extra_tokens.push(tokens[i]);
                 }
             }
             "if" => {
                 if let Some(next) = tokens.get(i + 1) {
                     if_cond = Some((*next).to_owned());
                     i += 1;
+                } else {
+                    extra_tokens.push(tokens[i]);
                 }
             }
             "unless" => {
                 if let Some(next) = tokens.get(i + 1) {
                     unless_cond = Some((*next).to_owned());
                     i += 1;
+                } else {
+                    extra_tokens.push(tokens[i]);
                 }
             }
-            other => extra_tokens.push(other),
+            _ => extra_tokens.push(tokens[i]),
         }
         i += 1;
     }
@@ -1035,8 +1076,11 @@ fn parse_template_comment(
     TemplateBlock {
         id,
         kind,
-        class,
-        name: None,
+        class: class.unwrap_or(match kind {
+            TemplateKind::Code => TemplateClass::Once,
+            TemplateKind::Template | TemplateKind::Mixin => TemplateClass::Syl,
+        }),
+        name,
         templater: default_templater,
         styles,
         all,
@@ -1067,6 +1111,57 @@ fn parse_template_comment(
     }
 }
 
+/// Which Lines of an `.ass` are karaoke: Dialogue with `\k` tags, and the Comments that a template or graph selects.
+#[derive(Debug, Clone, Default)]
+pub struct KaraokeSources {
+    all_styles: bool,
+    styles: HashSet<Vec<u8>>,
+    has_made_lines: bool,
+}
+
+impl KaraokeSources {
+    pub fn of<'a>(lines: impl Iterator<Item = LineView<'a>>) -> Self {
+        let mut sources = Self::default();
+        for line in lines {
+            let effect = String::from_utf8_lossy(line.effect);
+            let mut words = effect.split_whitespace();
+            if !line.comment {
+                sources.has_made_lines |= words.next() == Some("fx");
+                continue;
+            }
+            match words.next() {
+                Some("template" | "code") if words.any(|word| word == "all") => {
+                    sources.all_styles = true;
+                }
+                Some("template" | "code") => {
+                    sources.styles.insert(line.style.to_vec());
+                }
+                Some("graph") if words.next().is_some() => {
+                    sources.styles.insert(line.style.to_vec());
+                }
+                _ => {}
+            }
+        }
+        sources
+    }
+
+    /// Whether `line` stays a comment as a block. The templates run on the others, so where they ran already, its Lines
+    /// would show twice.
+    pub fn is_comment(&self, line: &LineView<'_>) -> bool {
+        line.comment && self.has_made_lines
+    }
+
+    pub fn has(&self, line: &LineView<'_>) -> bool {
+        let effect = line.effect.trim_ascii();
+        let is_named = effect.eq_ignore_ascii_case(b"karaoke");
+        if line.comment {
+            is_named && (self.all_styles || self.styles.contains(line.style))
+        } else {
+            (is_named || effect.is_empty()) && has_karaoke_tags(&String::from_utf8_lossy(line.text))
+        }
+    }
+}
+
 /// Whether `text` holds a `\k`, `\kf`, `\ko` or `\K` tag inside an override block.
 pub fn has_karaoke_tags(text: &str) -> bool {
     let bytes = text.as_bytes();
@@ -1088,7 +1183,7 @@ pub fn has_karaoke_tags(text: &str) -> bool {
     false
 }
 
-fn parse_k_tag_at(text: &str, backslash_idx: usize) -> Option<(KaraokeTag, u64, usize)> {
+pub(crate) fn parse_k_tag_at(text: &str, backslash_idx: usize) -> Option<(KaraokeTag, u64, usize)> {
     let rest = &text[backslash_idx + 1..];
     let (tag, after_name) = if let Some(r) = rest.strip_prefix("kf") {
         (KaraokeTag::Kf, r)
@@ -1107,78 +1202,4 @@ fn parse_k_tag_at(text: &str, backslash_idx: usize) -> Option<(KaraokeTag, u64, 
     let dur: u64 = after_name[..digits_len].parse().ok()?;
     let tag_name_len = rest.len() - after_name.len();
     Some((tag, dur, 1 + tag_name_len + digits_len))
-}
-
-fn parse_ass_karaoke_syllables(text: &str) -> (KaraokeTag, Vec<KaraokeSyllable>) {
-    let mut chosen_tag = KaraokeTag::K;
-    let mut tag_set = false;
-    let mut syllables: Vec<KaraokeSyllable> = Vec::new();
-    let mut cur_offset = 0u64;
-    let mut i = 0usize;
-    let bytes = text.as_bytes();
-
-    while i < bytes.len() {
-        if bytes[i] == b'{'
-            && let Some(close_rel) = text[i + 1..].find('}')
-        {
-            let block_content = &text[i + 1..i + 1 + close_rel];
-            let mut j = 0usize;
-            let mut found_tag: Option<(KaraokeTag, u64)> = None;
-            let mut inline_fx: Option<String> = None;
-            while j < block_content.len() {
-                if block_content.as_bytes()[j] == b'\\' {
-                    if let Some((tag, dur, consumed)) = parse_k_tag_at(block_content, j) {
-                        if !tag_set {
-                            chosen_tag = tag;
-                            tag_set = true;
-                        }
-                        found_tag = Some((tag, dur));
-                        j += consumed;
-                        continue;
-                    }
-                    if let Some(fx_rest) = block_content[j..].strip_prefix("\\-") {
-                        let fx_len = fx_rest.find('\\').unwrap_or(fx_rest.len());
-                        inline_fx = Some(fx_rest[..fx_len].to_owned());
-                        j += 2 + fx_len;
-                        continue;
-                    }
-                }
-                j += 1;
-            }
-            i = i + 1 + close_rel + 1;
-            if let Some((_, dur)) = found_tag {
-                let text_start = i;
-                while i < bytes.len() && bytes[i] != b'{' {
-                    i += 1;
-                }
-                let seg = &text[text_start..i];
-                if let Some(after_hash) = seg.strip_prefix('#') {
-                    if let Some(last) = syllables.last_mut() {
-                        let reading = after_hash.strip_prefix('|').map(ToOwned::to_owned);
-                        last.highlights.push(KaraokeHighlight {
-                            offset_cs: cur_offset,
-                            reading,
-                        });
-                    }
-                } else if !seg.is_empty() || !syllables.is_empty() {
-                    syllables.push(KaraokeSyllable {
-                        offset_cs: cur_offset,
-                        text: seg.to_owned(),
-                        highlights: Vec::new(),
-                        fx: inline_fx,
-                        word_break_after: false,
-                        extra_fields: Vec::new(),
-                        leading_comments: Vec::new(),
-                        word_break_comments: Vec::new(),
-                    });
-                }
-                cur_offset = cur_offset.saturating_add(dur);
-                continue;
-            }
-        } else {
-            i += 1;
-        }
-    }
-
-    (chosen_tag, syllables)
 }
