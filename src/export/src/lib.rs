@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod ass;
 mod export;
 mod flat;
 pub mod srv3;

@@ -101,7 +101,22 @@ matroska-mux-batch-summary = { $arg1 }: { $arg2 } queued · { $arg3 } up to date
 
 matroska-mux-chapter-number = Chapter { $arg1 }
 
+matroska-mux-preset = Preset
 matroska-mux-preset-this-project = This project
+matroska-mux-preset-default = Default
+matroska-mux-preset-yours = Yours
+matroska-mux-preset-of-yours = { $name } (yours)
+matroska-mux-preset-options-left-out = This project isn’t trusted, so the preset’s additional options were left out.
+matroska-mux-preset-output-left-out = This project isn’t trusted, so the preset can’t save outside the project folder.
+matroska-mux-preset-unreadable = Couldn’t read the preset “{ $name }”: { $reason }
+matroska-mux-template-replace = Replace “{ $name }”
+matroska-mux-template-new = New template
+matroska-mux-template-name = Name
+matroska-mux-template-place = Save in
+matroska-mux-template-save = Save
+matroska-mux-template-name-taken = There is already a preset with this name.
+matroska-mux-template-bad-name = This name can’t be used for a file.
+matroska-mux-template-not-saved = Couldn’t save the template: { $reason }
 
 matroska-mux-no-video-selected = No video selected
 

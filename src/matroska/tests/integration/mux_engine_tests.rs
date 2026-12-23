@@ -7,10 +7,10 @@ use hikari_matroska::mux::chapters::{
     shift_chapters, snap_chapters_to_frames, write_chapters_xml,
 };
 use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
+use hikari_matroska::mux::presets::preset_from_plan;
 use hikari_matroska::mux::recipes::{
     AddedSubtitle, MuxInputs, MuxPreset, NotImported, build_mkvmerge_options,
-    build_plan_from_preset, export_recipe_bundle, import_mtxcfg, parse_mux_preset_toml,
-    preset_from_plan,
+    build_plan_from_preset, export_recipe_bundle, import_mtxcfg,
 };
 #[cfg(windows)]
 use hikari_matroska::mux::runner::run_mkvmerge;
@@ -237,29 +237,27 @@ fn chapters_xml_ogm_marked_lines_interval_and_frame_snapping_round_trip() {
 
 #[test]
 fn presets_tokens_options_safety_and_mtxcfg_import_work() {
-    let toml_cfg = r#"
-[mux]
+    let preset = r#"
 output = "mux/{video}_{height}p_{crc32}.mkv"
 title = "{title} – {episode}"
 chapters = "hss"
 legacy-font-types = false
 
-[[mux.rule]]
+[[rule]]
 type = "audio"
 language = "ja"
 keep = true
 name = "Japanese"
 default = true
 
-[[mux.rule]]
+[[rule]]
 type = "subtitles"
 from = "source"
 keep = false
 "#;
-    let cfg = parse_mux_preset_toml(toml_cfg).unwrap();
+    let preset: MuxPreset = toml::from_str(preset).unwrap();
     let tokens = tokens();
-    let expanded =
-        expand_output_pattern(cfg.default_preset.output.as_deref().unwrap(), &tokens).unwrap();
+    let expanded = expand_output_pattern(preset.output.as_deref().unwrap(), &tokens).unwrap();
     assert_eq!(expanded, "mux/ep04_1080p_{crc32}.mkv");
     assert_eq!(
         expand_output_pattern("{resolution}.mkv", &tokens),
@@ -282,13 +280,7 @@ keep = false
         name: Some("English"),
         language: Some("en"),
     };
-    let mut plan = plan_with(
-        &cfg.default_preset,
-        Path::new("ep04.mkv"),
-        &[subtitle],
-        None,
-        &expanded,
-    );
+    let mut plan = plan_with(&preset, Path::new("ep04.mkv"), &[subtitle], None, &expanded);
     assert_eq!(plan.title.as_deref(), Some("Show – 04"));
     assert!(!plan.tracks[2].keep);
     assert!(plan.tracks[3].keep);
@@ -310,9 +302,6 @@ keep = false
     assert!(opts.contains(&"--deterministic".to_owned()));
     assert!(opts.contains(&"font/ttf".to_owned()));
     assert!(opts.contains(&"--track-order".to_owned()));
-
-    let saved = preset_from_plan(&plan, Some("mux/{video}.mkv".to_owned()));
-    assert_eq!(saved.rule.len(), 4);
 
     let bundle = export_recipe_bundle(&plan, "mkvmerge", NEWEST).unwrap();
     assert!(bundle.mux_hss.contains("[mux]"));
@@ -435,14 +424,13 @@ fn verifier_propedit_queue_and_cli_work() {
     assert_eq!(mkvmerge_version(&tools.mkvmerge).unwrap(), NEWEST);
 
     let src = parse_mkvmerge_identify_json(IDENTIFY_104_JSON.as_bytes()).unwrap();
-    let cfg = parse_mux_preset_toml("[mux]\n").unwrap();
     let subtitle = AddedSubtitle {
         file: &sub_ass,
         name: Some("English"),
         language: Some("en"),
     };
     let plan = plan_with(
-        &cfg.default_preset,
+        &MuxPreset::default(),
         &src_mkv,
         &[subtitle],
         None,
@@ -625,9 +613,87 @@ fn options_hold_every_choice_and_only_what_the_version_knows() {
         })
     );
 
-    let template = preset_from_plan(&plan, None);
+    let source = parse_mkvmerge_identify_json(IDENTIFY_104_JSON.as_bytes()).unwrap();
+    let template = preset_from_plan(&plan, &source, &MuxPreset::default(), "out.mkv", &tokens());
     let reused = plan_with(&template, Path::new("ep05.mkv"), &[], None, "out.mkv");
     assert_eq!(reused.additional_options, plan.additional_options);
+}
+
+#[test]
+fn a_preset_cannot_redirect_the_messages_of_mkvmerge() {
+    let source = parse_mkvmerge_identify_json(IDENTIFY_104_JSON.as_bytes()).unwrap();
+    let plan = |options: &str| {
+        let preset = MuxPreset {
+            options: options.to_owned(),
+            ..MuxPreset::default()
+        };
+        let inputs = MuxInputs {
+            source_file: Path::new("ep04.mkv"),
+            source: &source,
+            subtitles: &[],
+            hss_chapters: None,
+            tokens: &tokens(),
+        };
+        build_plan_from_preset(&preset, inputs, "out.mkv".into())
+    };
+    for redirecting in [
+        "-r ep04.mkv",
+        "--no-cues --redirect-output ep04.mkv",
+        r#"--redirect-"output" ep04.mkv"#,
+    ] {
+        assert_eq!(plan(redirecting), Err(MuxError::MessagesRedirected));
+    }
+    assert_eq!(plan("--no-cues").unwrap().additional_options, ["--no-cues"]);
+}
+
+#[test]
+fn a_saved_template_gives_the_next_episode_the_same_choices() {
+    let source = parse_mkvmerge_identify_json(IDENTIFY_104_JSON.as_bytes()).unwrap();
+    let script = |file| AddedSubtitle {
+        file,
+        name: None,
+        language: None,
+    };
+    let first = [script(Path::new("ep04.ass"))];
+    let mut plan = plan_with(
+        &MuxPreset::default(),
+        Path::new("ep04.mkv"),
+        &first,
+        None,
+        "",
+    );
+    plan.title = Some("Show, ep04".to_owned());
+    plan.tracks[0].language = Some("ja".to_owned());
+    plan.tracks[1].keep = false;
+    plan.tracks[3].name = Some("Napisy".to_owned());
+    plan.tracks[3].language = Some("pl".to_owned());
+
+    let unused = MuxPreset::default();
+    let template = preset_from_plan(&plan, &source, &unused, "mux/ep04.mkv", &tokens());
+    let saved = toml::to_string(&template).unwrap();
+    let template: MuxPreset = toml::from_str(&saved).unwrap();
+    assert_eq!(template.output.as_deref(), Some("mux/{video}.mkv"));
+    let from_an_earlier_mux = &plan.tracks[2];
+    assert!(!from_an_earlier_mux.keep);
+    assert_eq!(template.rule.len(), 3);
+    let next = OutputTokens {
+        video: "ep05".to_owned(),
+        ..tokens()
+    };
+    let inputs = MuxInputs {
+        source_file: Path::new("ep05.mkv"),
+        source: &source,
+        subtitles: &[script(Path::new("ep05.ass"))],
+        hss_chapters: None,
+        tokens: &next,
+    };
+    let reused = build_plan_from_preset(&template, inputs, "ep05.mkv".into()).unwrap();
+    assert_eq!(reused.title.as_deref(), Some("Show, ep05"));
+    let choices = |plan: &MuxPlan| {
+        let of = |t: &MuxTrackPlan| (t.keep, t.name.clone(), t.language.clone(), t.flags);
+        plan.tracks.iter().map(of).collect::<Vec<_>>()
+    };
+    assert_eq!(choices(&reused), choices(&plan));
 }
 
 #[test]

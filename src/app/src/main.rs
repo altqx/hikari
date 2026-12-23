@@ -23,6 +23,7 @@ mod chapters_wiring;
 mod chrome;
 mod comparison;
 mod crash_monitor_log;
+mod crash_test;
 mod document_commands;
 mod file_bars;
 mod file_io;
@@ -69,7 +70,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
@@ -100,9 +101,9 @@ use hikari_i18n::FluentArgs;
 use hikari_libass::LibassRendererFactory;
 use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
-    APP_KEY_SERVICE, CRASH_MONITOR_FLAG, CrashError, CrashGuard, NativeScreenSampler, OsSandbox,
-    SingleInstance, SingleInstanceLocation, SingleInstanceRequest, app_key_store,
-    install_panic_record_hook, lua_node_sandbox, print_to_callers_terminal,
+    APP_KEY_SERVICE, CRASH_MONITOR_FLAG, CRASH_RECORD_FILE, CrashError, CrashGuard,
+    NativeScreenSampler, OsSandbox, SingleInstance, SingleInstanceLocation, SingleInstanceRequest,
+    app_key_store, install_panic_record_hook, lua_node_sandbox, print_to_callers_terminal,
     run_crash_monitor_server, show_error_box,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
@@ -1409,15 +1410,23 @@ fn setup_crash_capture(
     monitor_failed: oneshot::Sender<CrashError>,
 ) -> Option<CrashGuard> {
     let crash_dir = user_folder.join("crashes");
-    install_panic_record_hook(crash_dir.join("crash-record.txt"), app_version());
+    let record = crash_dir.join(CRASH_RECORD_FILE);
+    install_panic_record_hook(record.clone(), app_version());
     let ipc_dir = runtime_ipc_dir(user_folder);
     let socket = ipc_dir.join(format!("crash-{}.sock", std::process::id()));
-    CrashGuard::start(&socket, &crash_dir, move |settled| {
-        if let Err(err) = settled {
+    let (settled, monitor_settled) = mpsc::channel();
+    let guard = CrashGuard::start(&socket, &crash_dir, move |outcome| {
+        if let Err(err) = outcome {
             eprintln!("crash monitor disabled: {err}");
             let _ = monitor_failed.send(err);
         }
-    })
+        let _ = settled.send(());
+    });
+    if let Some(how) = crash_test::requested() {
+        let _ = monitor_settled.recv();
+        crash_test::crash_for_test(&how, &record);
+    }
+    guard
 }
 
 fn could_not_open_text(error: String, cx: &App) -> String {
@@ -1475,7 +1484,13 @@ fn run() -> ExitCode {
         }
         AppMode::CrashMonitor { socket, dump_dir } => {
             let stop = Arc::new(AtomicBool::new(false));
-            return match run_crash_monitor_server(&socket, &dump_dir, &stop, std::io::stdin()) {
+            return match run_crash_monitor_server(
+                &socket,
+                &dump_dir,
+                &app_version(),
+                &stop,
+                std::io::stdin(),
+            ) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("crash monitor failed: {err}");
