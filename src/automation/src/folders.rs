@@ -11,7 +11,10 @@ pub struct AutomationFolders {
 pub(crate) fn fold_path(text: &str, windows: bool) -> String {
     if windows {
         text.bytes()
-            .map(|b| b.to_ascii_lowercase() as char)
+            .map(|b| match b {
+                b'/' => '\\',
+                b => b.to_ascii_lowercase() as char,
+            })
             .collect()
     } else {
         text.to_owned()
