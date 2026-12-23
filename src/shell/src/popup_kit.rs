@@ -503,7 +503,6 @@ impl Render for MessageBoxView {
         ) else {
             return layer;
         };
-        self.opening = true;
         let view = cx.entity();
         let frame = frame_mode(cx);
         layer.child(measure_then_open([card, again], move |measured, cx| {
@@ -514,6 +513,12 @@ impl Render for MessageBoxView {
 }
 
 impl MessageBoxView {
+    fn start_opening(&mut self) -> bool {
+        let starts = self.is_visible() && self.window.is_none() && !self.opening;
+        self.opening |= starts;
+        starts
+    }
+
     fn message_root(
         &mut self,
         live: bool,
@@ -771,7 +776,7 @@ fn open_message_window(
     title: SharedString,
     cx: &mut gpui::App,
 ) {
-    if !view.read(cx).is_visible() {
+    if !view.update(cx, |view, _| view.start_opening()) {
         return;
     }
     let shown = view.clone();

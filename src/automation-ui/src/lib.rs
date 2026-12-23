@@ -45,8 +45,8 @@ pub use hotkeys_ui::{
 pub use macro_keys::imported_macro_problems;
 pub use manager_view::{AutomationPanelRegistration, AutomationPanelView};
 pub use packages::{
-    AutomationResetPopupController, PackageFailure, PackageJob, PackageJobKind, PackageState,
-    ResetReinstallRow, ScriptPackages, dependency_control_scripts,
+    PackageFailure, PackageJob, PackageJobKind, PackageState, ScriptPackages,
+    dependency_control_scripts,
 };
 pub use panel::{
     AUTOMATION_PANEL_MIN_WIDTH, AutomationMenuChecker, AutomationPanelController,

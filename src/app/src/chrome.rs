@@ -145,8 +145,8 @@ fn register_chrome_commands(cx: &mut App) {
             Ok(Value::Null)
         });
         reg.register_handler("GLOBAL_MOVE_TAB_TO_WINDOW", |_, window, cx| {
-            with_chrome(window.as_deref(), cx, |chrome, _, cx| {
-                chrome.update(cx, |chrome, cx| chrome.open_move_tab_menu(cx));
+            with_chrome(window.as_deref(), cx, |chrome, window, cx| {
+                chrome.update(cx, |chrome, cx| chrome.open_move_tab_menu(window, cx));
             })?;
             Ok(Value::Null)
         });
@@ -597,7 +597,7 @@ impl WindowChrome {
         }
     }
 
-    fn open_move_tab_menu(&mut self, cx: &mut Context<Self>) {
+    fn open_move_tab_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = cx
             .try_global::<WorkspaceHandle>()
             .and_then(|ws| ws.0.read(cx).current_tab(self.shell));
@@ -609,8 +609,13 @@ impl WindowChrome {
         let rows = crate::tab_menu::other_window_rows(tab, cx);
         if !rows.is_empty() {
             let spec = ContextMenuSpec::new(bounds.bottom_left(), rows);
-            self.context_menu
-                .update(cx, |menu, cx| menu.open_anchored(spec, bounds, cx));
+            let spec = if text_direction(cx).is_rtl() {
+                spec.below_right(bounds)
+            } else {
+                spec.below(bounds)
+            };
+            window.activate_window();
+            self.context_menu.update(cx, |menu, cx| menu.open(spec, cx));
         }
     }
 

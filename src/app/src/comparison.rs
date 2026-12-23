@@ -41,6 +41,7 @@ struct Comparison {
     watched: Vec<Subscription>,
     tables: HashMap<DocumentId, Arc<[GridLineComparison]>>,
     disk_compare: Option<(DocumentId, PathBuf)>,
+    replaced: Option<DocumentId>,
 }
 
 impl Global for Comparison {}
@@ -172,6 +173,31 @@ fn turn_off(cx: &mut App) {
         c.watched.clear();
     });
     publish(cx);
+}
+
+/// Keeps the comparison when `new` takes `old`'s tab, with `new` in `old`'s place in the pair.
+fn on_replaced(old: DocumentId, new: DocumentId, cx: &mut App) {
+    let pair = cx.update_global::<Comparison, _>(|c, _| {
+        c.replaced = Some(old);
+        c.model.replaced(old.0, new.0);
+        c.model.first().zip(c.model.second())
+    });
+    match pair {
+        Some((first, second)) if first == second => turn_off(cx),
+        Some((first, second)) => {
+            watch([DocumentId(first), DocumentId(second)], cx);
+            refresh(cx);
+        }
+        None => {}
+    }
+}
+
+fn on_closed(id: DocumentId, cx: &mut App) {
+    let was_replaced =
+        cx.update_global::<Comparison, _>(|c, _| c.replaced.take_if(|old| *old == id).is_some());
+    if !was_replaced {
+        forget(id, cx);
+    }
 }
 
 fn forget(id: DocumentId, cx: &mut App) {
@@ -519,13 +545,14 @@ fn register_commands(cx: &mut App) {
     });
 }
 
-/// Installs the comparison state, its commands, and the Document close rule (closing any Document turns it off).
+/// Installs the comparison state, its commands, and the Document close rule (closing any Document turns it off, replacing one doesn't).
 pub(crate) fn install(cx: &mut App) {
     cx.set_global(Comparison::default());
     register_commands(cx);
     if let Some(ws) = workspace(cx) {
         cx.subscribe(&ws, |_, ev: &WorkspaceChanged, cx| match ev {
-            WorkspaceChanged::Closed(id) => forget(*id, cx),
+            WorkspaceChanged::Closed(id) => on_closed(*id, cx),
+            WorkspaceChanged::Replaced { old, new, .. } => on_replaced(*old, *new, cx),
             WorkspaceChanged::Reference(Some(reference)) => on_reference(*reference, cx),
             _ => {}
         })
@@ -627,11 +654,18 @@ mod tests {
         });
         cx.update(|cx| assert_eq!(differing(target, cx), Some(vec![1])));
 
+        let replacement = cx.update(|cx| {
+            let document = session(target, cx).unwrap().read(cx).document().clone();
+            ws.update(cx, |w, cx| w.replace_with_unsaved(target, document, cx))
+                .unwrap()
+        });
         cx.update(|cx| {
+            assert_eq!(differing(target, cx), None);
+            assert_eq!(differing(replacement, cx), Some(vec![1]));
             let reference = reference(cx).unwrap();
             ws.update(cx, |w, cx| w.close(reference, cx));
         });
-        cx.update(|cx| assert_eq!(differing(target, cx), None));
+        cx.update(|cx| assert_eq!(differing(replacement, cx), None));
         let _ = fs::remove_dir_all(&dir);
     }
 }
