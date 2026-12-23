@@ -100,6 +100,7 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("GLOBAL_LOAD_LAST_SESSION", "last-session"),
     ("GLOBAL_MARGINS_TO_POSITION", "margins-to-pos"),
     ("GLOBAL_MOVE_TAB_TO_NEW_WINDOW", "tab-to-new-window"),
+    ("GLOBAL_MUX_TO_MKV", "mux"),
     ("GLOBAL_NEXT_AI_CHANGE", "chevron-down"),
     ("GLOBAL_NEXT_FRAME", "frame-next"),
     ("GLOBAL_NEXT_SUBTITLE_BOUNDARY", "video-to-end-time"),
