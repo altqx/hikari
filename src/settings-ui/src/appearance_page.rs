@@ -16,13 +16,13 @@ use hikari_shell::controls::{
 use hikari_shell::{
     ColourPickerOptions, ColourPopover, ColourPopoverEvent, Desktop, FontFamilyBoxEvent,
     FontFamilyBoxView, LayoutDirection, LocaleDirectionExt as _, SettingsChanged, TagColour,
-    UiFont, current_desktop, program_direction, system_title_bar_by_default, theme_pair_setting,
-    uses_system_title_bar,
+    UiFont, builtin_theme_title, current_desktop, program_direction, system_title_bar_by_default,
+    theme_pair_setting, uses_system_title_bar,
 };
 use hikari_theme::{
-    AccentChoice, BuiltinTheme, Colour, IconBridge, ResolvedTheme, ThemePicks, ThemeRole,
-    accent_choice_for, builtin_file, builtin_resolved, picks_from_settings,
-    user_colours_from_setting_list, with_setting_entry, without_user_colours,
+    AccentChoice, Colour, ColourTheme, IconBridge, ResolvedTheme, ThemeName, ThemePicks, ThemeRole,
+    accent_choice_for, colour_themes, picks_from_settings, resolve, user_colours_from_setting_list,
+    with_setting_entry, without_user_colours,
 };
 
 use crate::panel::SettingsPanelView;
@@ -51,18 +51,9 @@ pub(crate) struct AppearanceViews {
 }
 
 struct ColourPick {
-    theme: BuiltinTheme,
+    theme_id: String,
     role: ThemeRole,
     before: Vec<String>,
-}
-
-fn theme_title(theme: BuiltinTheme) -> &'static str {
-    match theme {
-        BuiltinTheme::Light => "options-light",
-        BuiltinTheme::Dark => "options-dark",
-        BuiltinTheme::HighContrastWhite => "options-high-contrast-white",
-        BuiltinTheme::HighContrastBlack => "options-high-contrast-black",
-    }
 }
 
 fn accent_title(accent: &AccentChoice) -> Option<&'static str> {
@@ -123,14 +114,6 @@ fn title_bar_setting(system: bool, desktop: Desktop) -> &'static str {
     }
 }
 
-pub(crate) fn has_accents(theme: BuiltinTheme) -> bool {
-    !builtin_file(theme).accents.is_empty()
-}
-
-pub(crate) fn has_user_colours(theme: BuiltinTheme) -> bool {
-    !builtin_file(theme).user_colours.is_empty()
-}
-
 pub(crate) fn has_icon_themes(cx: &App) -> bool {
     IconBridge::try_global(cx).is_some_and(|bridge| !bridge.plugin_themes().is_empty())
 }
@@ -148,9 +131,9 @@ fn controls(cx: &App) -> Div {
 }
 
 impl SettingsPanelView {
-    pub(crate) fn shown_theme(&self, cx: &App) -> BuiltinTheme {
+    pub(crate) fn shown_theme(&self, cx: &App) -> ColourTheme {
         let scheme = cx.try_global::<SystemColorScheme>().and_then(|s| s.0);
-        shown_theme(self.settings.read(cx), scheme, WindowId::YOURS)
+        shown_theme(self.settings.read(cx), scheme, WindowId::YOURS, cx)
     }
 
     pub(crate) fn stored_text(&self, id: &str, cx: &App) -> String {
@@ -233,15 +216,18 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let shown = self.shown_theme(cx);
+        let shown = self.shown_theme(cx).id;
         let mut grid = div().flex().flex_col().gap(px(8.0));
-        for pair in BuiltinTheme::ALL.chunks(2) {
+        for pair in colour_themes(cx).chunks(2) {
             let mut line = div()
                 .flex()
                 .flex_row_for(program_direction(cx))
                 .gap(px(8.0));
             for theme in pair {
-                line = line.child(self.theme_card(*theme, *theme == shown, window, cx));
+                line = line.child(self.theme_card(theme, theme.id == shown, window, cx));
+            }
+            if pair.len() == 1 {
+                line = line.child(div().flex_1());
             }
             grid = grid.child(line);
         }
@@ -277,27 +263,34 @@ impl SettingsPanelView {
 
     fn theme_card(
         &self,
-        theme: BuiltinTheme,
+        theme: &ColourTheme,
         checked: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = ControlColours::active(cx);
         let picks = picks_from_settings(
-            theme.id(),
+            &theme.id,
             &self.stored_list(ids::APPEARANCE_ACCENTS, cx),
             &self.stored_list(ids::APPEARANCE_COLOURS, cx),
         );
-        let roles = builtin_resolved(theme, &picks).roles;
-        let title = self.tr(theme_title(theme), cx);
+        let roles = resolve(&theme.file, &picks).roles;
+        let (title, with_plugin) = match &theme.name {
+            ThemeName::BuiltIn(theme) => (self.tr(builtin_theme_title(*theme), cx), None),
+            ThemeName::Plugin { title, plugin } => (
+                title.clone().into(),
+                Some(SharedString::from(format!("{title} — {plugin}"))),
+            ),
+        };
+        let choice = theme.clone();
         let line = px(label_height(window, cx));
         let panel = cx.entity().downgrade();
         let (card, ring) = drawn_radio(
-            format!("appearance-theme-{}", theme.id()),
-            title.clone(),
+            format!("appearance-theme-{}", theme.id),
+            with_plugin.clone().unwrap_or_else(|| title.clone()),
             checked,
             move |_, cx| {
-                let _ = panel.update(cx, |this, cx| this.pick_theme(theme, cx));
+                let _ = panel.update(cx, |this, cx| this.pick_theme(&choice, cx));
             },
             window,
             cx,
@@ -310,7 +303,8 @@ impl SettingsPanelView {
                 .rounded(px(1.0))
                 .bg(rgba(roles.muted()))
         };
-        card.relative()
+        let card = card
+            .relative()
             .flex_1()
             .min_w_0()
             .h(px(CARD_HEIGHT))
@@ -332,6 +326,7 @@ impl SettingsPanelView {
                         div()
                             .absolute()
                             .left(px(5.0))
+                            .right(px(5.0))
                             .top(px(3.0))
                             .flex()
                             .flex_col()
@@ -339,7 +334,7 @@ impl SettingsPanelView {
                             .child(
                                 div()
                                     .line_height(line)
-                                    .whitespace_nowrap()
+                                    .truncate()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(rgba(roles.text()))
                                     .child(title),
@@ -357,18 +352,18 @@ impl SettingsPanelView {
                             .rounded(px(1.0))
                             .bg(rgba(roles.accent())),
                     ),
-            )
-            .into_any_element()
+            );
+        with_tooltip(card, with_plugin).into_any_element()
     }
 
-    pub(crate) fn pick_theme(&mut self, theme: BuiltinTheme, cx: &mut Context<Self>) {
-        let id = theme.id().to_owned();
+    pub(crate) fn pick_theme(&mut self, theme: &ColourTheme, cx: &mut Context<Self>) {
+        let id = theme.id.clone();
         let _ = self.settings.update(cx, |settings, cx| {
             settings.apply_batch(
                 [
                     (ids::APPEARANCE_THEME, SettingValue::Text(id.clone())),
                     (
-                        theme_pair_setting(theme.theme_type()),
+                        theme_pair_setting(theme.file.theme_type),
                         SettingValue::Text(id),
                     ),
                     (ids::APPEARANCE_FOLLOW_SYSTEM, SettingValue::Bool(false)),
@@ -385,17 +380,17 @@ impl SettingsPanelView {
     ) -> AnyElement {
         let c = ControlColours::active(cx);
         let theme = self.shown_theme(cx);
-        let file = builtin_file(theme);
-        let plain = builtin_resolved(theme, &ThemePicks::default());
+        let is_built_in = matches!(theme.name, ThemeName::BuiltIn(_));
+        let plain = resolve(&theme.file, &ThemePicks::default());
         let chosen = accent_choice_for(
             &self.stored_list(ids::APPEARANCE_ACCENTS, cx),
-            theme.id(),
-            &file,
+            &theme.id,
+            &theme.file,
         );
         let mut swatches = controls(cx);
-        for accent in file.accents {
+        for accent in theme.file.accents {
             let checked = accent.id == chosen;
-            let title = match accent_title(&accent) {
+            let title = match accent_title(&accent).filter(|_| is_built_in) {
                 Some(id) => self.tr(id, cx),
                 None => accent.title.clone().into(),
             };
@@ -409,6 +404,7 @@ impl SettingsPanelView {
             let border = if checked { 2.0 } else { 1.0 };
             let panel = cx.entity().downgrade();
             let key = accent.id.clone();
+            let theme_id = theme.id.clone();
             let (swatch, ring) = drawn_radio(
                 format!("appearance-accent-{}", accent.id),
                 title,
@@ -416,7 +412,7 @@ impl SettingsPanelView {
                 move |_, cx| {
                     let _ = panel.update(cx, |this, cx| {
                         let list = this.stored_list(ids::APPEARANCE_ACCENTS, cx);
-                        let list = with_setting_entry(&list, theme.id(), &key);
+                        let list = with_setting_entry(&list, &theme_id, &key);
                         this.put(ids::APPEARANCE_ACCENTS, SettingValue::List(list), cx);
                     });
                 },
@@ -452,13 +448,13 @@ impl SettingsPanelView {
     ) -> AnyElement {
         let c = ControlColours::active(cx);
         let theme = self.shown_theme(cx);
-        let plain = builtin_resolved(theme, &ThemePicks::default());
+        let plain = resolve(&theme.file, &ThemePicks::default());
         let picked = user_colours_from_setting_list(
             &self.stored_list(ids::APPEARANCE_COLOURS, cx),
-            theme.id(),
+            &theme.id,
         );
         let mut column = rows();
-        for role in builtin_file(theme).user_colours {
+        for role in theme.file.user_colours {
             let title = role_title(role).map_or_else(SharedString::default, |id| self.tr(id, cx));
             let colour = picked
                 .get(&role)
@@ -470,6 +466,7 @@ impl SettingsPanelView {
             let bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
             let drawn = Rc::clone(&bounds);
             let popover_title = title.clone();
+            let theme_id = theme.id.clone();
             let choose = Button::new(
                 format!("appearance-choose-{}", role.name()),
                 self.tr("options-choose-f13a012b", cx),
@@ -482,7 +479,7 @@ impl SettingsPanelView {
                     anchor: bounds.get(),
                     ..ColourPickerOptions::default()
                 };
-                this.choose_colour(theme, role, colour, options, window, cx);
+                this.choose_colour(theme_id.clone(), role, colour, options, window, cx);
             }));
             let row = controls(cx)
                 .child(
@@ -514,7 +511,7 @@ impl SettingsPanelView {
         .icon("restore-default")
         .on_click(cx.listener(move |this, _, _, cx| {
             let list = this.stored_list(ids::APPEARANCE_COLOURS, cx);
-            let list = without_user_colours(&list, theme.id());
+            let list = without_user_colours(&list, &theme.id);
             this.put(ids::APPEARANCE_COLOURS, SettingValue::List(list), cx);
         }));
         column
@@ -532,7 +529,7 @@ impl SettingsPanelView {
 
     fn choose_colour(
         &mut self,
-        theme: BuiltinTheme,
+        theme_id: String,
         role: ThemeRole,
         colour: Colour,
         options: ColourPickerOptions,
@@ -545,7 +542,7 @@ impl SettingsPanelView {
         }
         let before = self.stored_list(ids::APPEARANCE_COLOURS, cx);
         self.appearance_views(window, cx).picking = Some(ColourPick {
-            theme,
+            theme_id,
             role,
             before,
         });
@@ -563,7 +560,7 @@ impl SettingsPanelView {
         let Some(pick) = self.appearance.as_ref().and_then(|v| v.picking.as_ref()) else {
             return;
         };
-        let key = format!("{}/{}", pick.theme.id(), pick.role.name());
+        let key = format!("{}/{}", pick.theme_id, pick.role.name());
         let value = Colour::from_rgb(colour.r, colour.g, colour.b).to_rgb_hex();
         let list = self.stored_list(ids::APPEARANCE_COLOURS, cx);
         let list = with_setting_entry(&list, &key, &value);
@@ -791,6 +788,7 @@ mod tests {
     use gpui::TestAppContext;
     use hikari_settings::Defaults;
     use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
+    use hikari_theme::BuiltinTheme;
 
     use super::*;
 
@@ -818,10 +816,13 @@ mod tests {
                     .unwrap();
             });
             panel.update(cx, |panel, cx| {
-                panel.pick_theme(BuiltinTheme::HighContrastWhite, cx);
-                assert_eq!(panel.shown_theme(cx), BuiltinTheme::HighContrastWhite);
+                panel.pick_theme(&BuiltinTheme::HighContrastWhite.into(), cx);
+                assert_eq!(
+                    panel.shown_theme(cx),
+                    BuiltinTheme::HighContrastWhite.into()
+                );
                 panel.choose_colour(
-                    BuiltinTheme::HighContrastWhite,
+                    BuiltinTheme::HighContrastWhite.id().to_owned(),
                     ThemeRole::Accent,
                     Colour::from_rgb(0, 0x37, 0xB3),
                     ColourPickerOptions::default(),

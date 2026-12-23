@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../..
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: hikari-cmath
+Description: Correctly rounded maths functions
+Version: @VERSION@
+Libs: -L${libdir} -lhikari-cmath
+Libs.private: @LIBM@
+Cflags: -I${includedir}

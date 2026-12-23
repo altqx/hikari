@@ -1,0 +1,43 @@
+cmake_minimum_required(VERSION 3.25)
+project(hikari-cmath C)
+
+if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+  message(FATAL_ERROR "hikari-cmath needs Clang, clang-cl or GCC, not ${CMAKE_C_COMPILER_ID}")
+endif()
+if(CMAKE_SIZEOF_VOID_P LESS 8)
+  message(FATAL_ERROR "hikari-cmath needs a 64-bit target")
+endif()
+
+set(CMAKE_C_STANDARD 17)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+file(GLOB functions CONFIGURE_DEPENDS core-math/*/*.c)
+
+if(MSVC)
+  set(exact /clang:-ffp-contract=off /clang:-fno-math-errno /clang:-fno-fast-math)
+  set(include_variant /FI${CMAKE_CURRENT_SOURCE_DIR}/variant.h)
+else()
+  set(exact -ffp-contract=off -fno-math-errno -fno-fast-math -fvisibility=hidden)
+  set(include_variant -include ${CMAKE_CURRENT_SOURCE_DIR}/variant.h)
+endif()
+
+add_library(hikari-cmath STATIC dispatch.c)
+target_compile_options(hikari-cmath PRIVATE ${exact})
+
+function(add_variant name)
+  add_library(${name} OBJECT ${functions})
+  target_compile_definitions(${name} PRIVATE HK_VARIANT=${name})
+  target_compile_options(${name} PRIVATE ${exact} ${include_variant} ${ARGN})
+  target_sources(hikari-cmath PRIVATE $<TARGET_OBJECTS:${name}>)
+endfunction()
+
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+  add_variant(fma -mfma)
+  add_variant(base)
+  target_sources(hikari-cmath PRIVATE musl/fma.c roundeven.c)
+else()
+  add_variant(fma)
+endif()
+
+include(GNUInstallDirs)
+install(TARGETS hikari-cmath)
+install(FILES hikari-cmath.h TYPE INCLUDE)

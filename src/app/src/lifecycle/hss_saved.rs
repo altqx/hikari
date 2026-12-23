@@ -18,12 +18,12 @@ use hikari_shell::{
     CommandRegistry, LogNoticeRequest, LogSeverity, SettingsHandle, ToastButton, ToastHandle,
     ToastLevel, document_settings_window, hss_lua_saved, post_notice,
 };
+use hikari_tools_ui::file_text;
 use hikari_workspace::nearest_project_root;
 use serde_json::Value;
 
 use super::autosave::{keep_replaced_file, replaced_files};
 use super::dialog_window::{tr, tr_args};
-use super::hss_problem_text::file_text;
 use crate::background_save::{Stop, digest, replace};
 use crate::document_commands::{save_target_of, window_of};
 use crate::line_generators::LineGenerators;

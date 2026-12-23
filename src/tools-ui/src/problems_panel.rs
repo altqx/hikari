@@ -22,6 +22,7 @@ use hikari_dock::{
 use hikari_document::{
     Command, DocumentId, DocumentSession, LineId, Selection, SharedLine, SubtitleDocument,
 };
+use hikari_hss_session::{FilePlace, FileProblem, FileProblems, HssBinding};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_line_measures::{MeasureOptions, legacy_cps, measure_line};
 use hikari_node_effects::{bypass_passes, bypassed_nodes, graph_name_of, parse_graph};
@@ -30,8 +31,8 @@ use hikari_seams::{
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{
-    Button, CONTROL_HEIGHT, CheckBox, ControlColours, RADIUS, ScrollBar, ToolButton, label_height,
-    rgba,
+    Button, CONTROL_HEIGHT, CheckBox, ControlColours, RADIUS, ScrollBar, Tab, TabBar, ToolButton,
+    label_height, rgba,
 };
 use hikari_shell::{
     CommandAvailability, ContextMenuSpec, DocumentSessionChanged, DocumentSessionEntity,
@@ -57,6 +58,9 @@ use hikari_tools::reading_limits::{ReadingLimits, reading_limits};
 use serde_json::json;
 
 use crate::external_problems::{ExternalProblemsChanged, external_problems, external_sources};
+use crate::file_problems::{
+    FILE_SOURCE, open_in_text_editor, place_text, rows_view, sentence, severity_of,
+};
 use crate::qc_notes_panel::{
     QcEditing, QcEditorEvent, QcEditorText, QcModel, QcNoteEditor, QcRow, choose_notes_file,
     filter_chip, save_notes_file, tnum, toggle_listener,
@@ -69,6 +73,8 @@ pub const NEXT_QC_NOTE_COMMAND_ID: &str = "GLOBAL_NEXT_QC_NOTE";
 pub const PREVIOUS_QC_NOTE_COMMAND_ID: &str = "GLOBAL_PREVIOUS_QC_NOTE";
 pub const ADD_QC_NOTE_COMMAND_ID: &str = "GLOBAL_ADD_QC_NOTE";
 pub const QUICK_FIX_COMMAND_ID: &str = "GLOBAL_QUICK_FIX";
+/// Shows the Problems page of a `.hss`, or the whole panel for the other formats.
+pub const SHOW_PROBLEMS_COMMAND_ID: &str = "app.hss.show_problems";
 pub const QC_IMPORT_COMMAND_ID: &str = "qc_notes.import";
 pub const QC_IMPORT_CLIPBOARD_COMMAND_ID: &str = "qc_notes.import_clipboard";
 pub const QC_EXPORT_COMMAND_ID: &str = "qc_notes.export";
@@ -106,6 +112,8 @@ pub fn add_qc_note_availability(cx: &App) -> CommandAvailability {
         CommandAvailability::Disabled(Some("qc-notes-only-ass-and-ssa-files"))
     } else if session.session().is_protected() {
         CommandAvailability::Disabled(Some("protected-reference"))
+    } else if HssBinding::of(session.document()).is_some_and(|hss| !hss.read_only().is_empty()) {
+        CommandAvailability::Disabled(None)
     } else {
         CommandAvailability::Enabled
     }
@@ -851,6 +859,26 @@ pub fn severity_from_id(id: &str) -> Option<ProblemSeverity> {
 pub enum ProblemEntryKind {
     Note,
     Problem,
+    /// A problem in the text of a `.hss` file.
+    File,
+}
+
+/// The pages the panel has for a `.hss`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Page {
+    Notes,
+    Problems,
+}
+
+impl Page {
+    const ALL: [Self; 2] = [Self::Notes, Self::Problems];
+
+    fn other(self) -> Self {
+        match self {
+            Self::Notes => Self::Problems,
+            Self::Problems => Self::Notes,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -872,6 +900,9 @@ pub struct ProblemListEntry {
     pub ms: i64,
     pub time_text: String,
     pub done: bool,
+    /// The place in the file, for [`ProblemEntryKind::File`].
+    pub place: String,
+    pub file_problem: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -890,6 +921,7 @@ pub struct SeverityCountChip {
 /// What the list shows was built from this.
 #[derive(PartialEq)]
 struct ListedFrom {
+    page: Option<Page>,
     document: Option<(DocumentId, u64)>,
     notes: Option<(DocumentId, u64)>,
     problems: u64,
@@ -988,6 +1020,8 @@ pub struct ProblemsPanelView {
     store: Problems,
     reading: ReadingProblemsSource,
     effects: EffectsProblemsSource,
+    page: Page,
+    file: Option<(DocumentId, FileProblems)>,
     severity_filter: Option<ProblemSeverity>,
     source_filter: Option<String>,
     chosen_key: Option<String>,
@@ -1081,6 +1115,8 @@ impl ProblemsPanelView {
             store,
             reading,
             effects: EffectsProblemsSource::new(),
+            page: Page::Notes,
+            file: None,
             severity_filter: None,
             source_filter: None,
             chosen_key: None,
@@ -1142,6 +1178,7 @@ impl ProblemsPanelView {
         }
         self.sync_effects(&sessions, cx);
         self.project_active(cx);
+        self.read_file_problems(cx);
         self.refresh_qc(cx);
         self.publish_qc_marks(cx);
         cx.notify();
@@ -1321,6 +1358,9 @@ impl ProblemsPanelView {
 
     fn group_of(&self, entry: &ProblemListEntry, cx: &App) -> SharedString {
         let i18n = self.i18n.read(cx);
+        if entry.kind == ProblemEntryKind::File {
+            return entry.source_name.clone().into();
+        }
         let session = self.active_document(cx);
         let line = entry.line_id.and_then(|id| {
             let document = session.as_ref()?.1.read(cx).document();
@@ -1339,8 +1379,72 @@ impl ProblemsPanelView {
         .into()
     }
 
+    fn read_file_problems(&mut self, cx: &App) {
+        let active = self.active_document(cx);
+        let document = active
+            .as_ref()
+            .map(|(id, session)| (*id, session.read(cx).document()));
+        self.file = match (self.file.take(), document) {
+            (Some((of, file)), Some((id, document))) if of == id && file.is_of(document) => {
+                Some((of, file))
+            }
+            (_, Some((id, document))) => FileProblems::of(document).map(|file| (id, file)),
+            (_, None) => None,
+        };
+    }
+
+    fn file(&self) -> Option<&FileProblems> {
+        self.file.as_ref().map(|(_, file)| file)
+    }
+
+    fn file_problem(&self, index: usize) -> Option<&FileProblem> {
+        self.file()?.list().get(index)
+    }
+
+    /// `None` when notes and problems share one list, as in every format but `.hss`.
+    fn page(&self) -> Option<Page> {
+        self.file.is_some().then_some(self.page)
+    }
+
+    /// The message id of the panel's title for the Document it shows.
+    pub fn title_id(&self) -> &'static str {
+        match self.page() {
+            Some(_) => "qc-notes-notes-and-problems",
+            None => "qc-notes-problems",
+        }
+    }
+
+    fn turn_to(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.page != page {
+            self.page = page;
+            self.qc_exporting = false;
+            self.qc_editing = QcEditing::None;
+            self.chosen_key = None;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn show_problems(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.read_file_problems(cx);
+        self.turn_to(Page::Problems, cx);
+        self.severity_filter = None;
+        self.source_filter = None;
+        if self.page().is_some() && self.chosen_key.is_none() {
+            let first = self
+                .listed(cx)
+                .entries
+                .first()
+                .map(|entry| entry.key.clone());
+            self.chosen_key = first;
+        }
+        self.scroll_to_chosen = true;
+        self.focus_handle.focus(window, cx);
+        self.list_wants_focus = true;
+    }
+
     fn listed_from(&self, cx: &App) -> ListedFrom {
         ListedFrom {
+            page: self.page(),
             document: self
                 .active_document(cx)
                 .map(|(id, session)| (id, session.read(cx).session().revision())),
@@ -1381,6 +1485,46 @@ impl ProblemsPanelView {
             time_text: row.time_text,
             done: row.done,
             fixes: Vec::new(),
+            place: String::new(),
+            file_problem: None,
+        }
+    }
+
+    fn file_entry(
+        &self,
+        index: usize,
+        found: &FileProblem,
+        file: &FileProblems,
+        document: &SubtitleDocument,
+        source_name: &str,
+        i18n: &I18n,
+    ) -> ProblemListEntry {
+        let nearest = file.nearest_line(found, document);
+        let place = match &found.place {
+            Some(place) => place_text(place, nearest, document, i18n),
+            None => i18n.get("qc-notes-whole-file").into_owned(),
+        };
+        let key = format!("{FILE_SOURCE}:{index}");
+        ProblemListEntry {
+            id: key.clone(),
+            key,
+            kind: ProblemEntryKind::File,
+            line_id: nearest.map(|nearest| nearest.line()),
+            line_index: None,
+            row: 0,
+            severity: severity_of(found.severity),
+            source: FILE_SOURCE.to_owned(),
+            source_name: source_name.to_owned(),
+            message: sentence(found, i18n),
+            text: String::new(),
+            section: String::new(),
+            fixes: Vec::new(),
+            note_index: None,
+            ms: 0,
+            time_text: String::new(),
+            done: false,
+            place,
+            file_problem: Some(index),
         }
     }
 
@@ -1396,7 +1540,10 @@ impl ProblemsPanelView {
         let mut counts = [0usize; 4];
         let mut problems = 0usize;
 
-        let rows = self.qc.rows(from.hide_done);
+        let rows = match from.page {
+            Some(Page::Problems) => Vec::new(),
+            _ => self.qc.rows(from.hide_done),
+        };
         let notes = rows.len();
         if notes > 0 {
             let name = self.i18n.read(cx).get("qc-notes-qc-notes").into_owned();
@@ -1414,8 +1561,28 @@ impl ProblemsPanelView {
             });
         }
 
-        if let Some((id, session)) = self.active_document(cx) {
+        let active = self.active_document(cx);
+        if let Some((id, session)) = active.filter(|_| from.page != Some(Page::Notes)) {
             let document = session.read(cx).document();
+            if let Some(file) = self.file().filter(|file| !file.list().is_empty()) {
+                let i18n = self.i18n.read(cx).runtime();
+                let name = i18n.get("qc-notes-the-file").into_owned();
+                let found = file.list().iter().take(MOST_PROBLEMS_PER_DOCUMENT);
+                problems = found.len();
+                sources.push(SourceCountChip {
+                    id: FILE_SOURCE.to_owned(),
+                    name: name.clone(),
+                    count: problems,
+                });
+                for (index, found) in found.enumerate() {
+                    let severity = severity_of(found.severity);
+                    counts[severity as usize] += 1;
+                    if shows(FILE_SOURCE, severity) {
+                        let entry = self.file_entry(index, found, file, document, &name, i18n);
+                        keyed.push(((0, 0, index as i64), entry));
+                    }
+                }
+            }
             self.store.for_each(id.0, |held: &HeldProblem, name| {
                 if held.source == QC_SOURCE {
                     return;
@@ -1456,6 +1623,8 @@ impl ProblemsPanelView {
                         ms: 0,
                         time_text: String::new(),
                         done: false,
+                        place: String::new(),
+                        file_problem: None,
                         fixes: problem.fixes.iter().map(|f| f.title.clone()).collect(),
                     },
                 ));
@@ -1598,7 +1767,7 @@ impl ProblemsPanelView {
             return;
         };
         let entry = &listed.entries[row];
-        if entry.note_index.is_some() {
+        if entry.kind != ProblemEntryKind::Problem {
             return;
         }
         self.chosen_key = Some(entry.key.clone());
@@ -1990,11 +2159,16 @@ impl ProblemsPanelView {
 
     pub fn go_to_entry(&mut self, entry: &ProblemListEntry, cx: &mut Context<Self>) {
         self.chosen_key = Some(entry.key.clone());
-        match entry.note_index {
-            Some(index) => {
+        match (entry.note_index, entry.kind) {
+            (Some(index), _) => {
                 self.go_to_note(index, cx);
             }
-            None => {
+            (None, ProblemEntryKind::File) => {
+                if let Some(line) = entry.line_id {
+                    self.select_line(line, cx);
+                }
+            }
+            (None, _) => {
                 self.go_to(&entry.id, cx);
             }
         }
@@ -2009,6 +2183,7 @@ impl ProblemsPanelView {
         if let Some(index) = self.qc.step(forward, from, hide_done)
             && self.go_to_note(index, cx)
         {
+            self.turn_to(Page::Notes, cx);
             self.chosen_key = Some(format!("note:{index}"));
             return true;
         }
@@ -2117,6 +2292,7 @@ impl ProblemsPanelView {
         if !self.qc_editable(cx) {
             return;
         }
+        self.turn_to(Page::Notes, cx);
         self.qc_exporting = false;
         self.qc_editing = QcEditing::New;
         let ms = ms
@@ -2160,7 +2336,8 @@ impl ProblemsPanelView {
     }
 
     fn is_listed(&self, cx: &App) -> bool {
-        self.qc.total() > 0 || self.listed(cx).problems > 0
+        let has_notes = self.page() != Some(Page::Problems) && self.qc.total() > 0;
+        has_notes || self.listed(cx).problems > 0
     }
 
     fn give_list_the_focus(&mut self, listed: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -2208,7 +2385,7 @@ impl BasePanel for ProblemsPanelView {
 
 impl Panel for ProblemsPanelView {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        SharedString::from(self.i18n.read(cx).get("qc-notes-problems").into_owned())
+        self.tr(self.title_id(), cx)
     }
 }
 
@@ -2388,6 +2565,7 @@ impl ProblemsPanelView {
 
     pub(crate) fn open_qc_export(&mut self, cx: &mut Context<Self>) {
         self.refresh_qc(cx);
+        self.turn_to(Page::Notes, cx);
         self.qc_editing = QcEditing::None;
         self.qc_exporting = true;
         self.qc_export_done = false;
@@ -2474,7 +2652,11 @@ impl ProblemsPanelView {
                 let key = at(row.map_or(0, |r| r as isize + step));
                 self.choose_entry(key, cx);
             }
-            "menu" if chosen.as_ref().is_some_and(|e| e.note_index.is_none()) => {
+            "menu"
+                if chosen
+                    .as_ref()
+                    .is_some_and(|e| e.kind == ProblemEntryKind::Problem) =>
+            {
                 if let Some(entry) = chosen {
                     self.open_fix_menu(&entry.key, window, cx);
                 }
@@ -2633,14 +2815,13 @@ impl ProblemsPanelView {
                 [time, section, line, entry.text.clone(), done].join(", ")
             }
             ProblemEntryKind::Problem => {
-                let severity = word(match entry.severity {
-                    ProblemSeverity::Error => "qc-notes-error",
-                    ProblemSeverity::Warning => "qc-notes-warning",
-                    ProblemSeverity::Info => "qc-notes-info-7e9ae60d",
-                    ProblemSeverity::Hint => "qc-notes-hint",
-                });
+                let severity = word(severity_word(entry.severity));
                 let (message, source) = (entry.message.clone(), entry.source_name.clone());
                 [line, severity, message, source].join(", ")
+            }
+            ProblemEntryKind::File => {
+                let severity = word(severity_word(entry.severity));
+                [severity, entry.place.clone(), entry.message.clone()].join(", ")
             }
         }
     }
@@ -2759,6 +2940,7 @@ impl ProblemsPanelView {
                     )
             }
             None => {
+                let in_file = entry.kind == ProblemEntryKind::File;
                 let source = if entry.fixes.is_empty() {
                     entry.source_name.clone()
                 } else {
@@ -2782,9 +2964,18 @@ impl ProblemsPanelView {
                             .flex_1()
                             .min_w_0()
                             .py(px(inset))
-                            .child(entry.message.clone()),
+                            .child(entry.message.clone())
+                            .when(in_file, |text| {
+                                text.child(
+                                    div()
+                                        .type_role(TypeRole::SMALL, cx)
+                                        .font_features(tnum())
+                                        .text_color(rgba(c.muted))
+                                        .child(entry.place.clone()),
+                                )
+                            }),
                     )
-                    .child(label(source, cx))
+                    .when(!in_file, |row| row.child(label(source, cx)))
             }
         };
         row.child(content).into_any_element()
@@ -2965,6 +3156,109 @@ impl ProblemsPanelView {
             })
     }
 
+    fn no_problems(&self, cx: &App) -> Div {
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .child(
+                div()
+                    .w_full()
+                    .text_center()
+                    .type_role(TypeRole::BODY_STRONG, cx)
+                    .child(self.tr("qc-notes-no-problems", cx)),
+            )
+    }
+
+    fn page_tabs(&self, page: Page, cx: &mut Context<Self>) -> TabBar {
+        let panel = cx.weak_entity();
+        let tabs = Page::ALL.map(|page| {
+            Tab::new(self.tr(
+                match page {
+                    Page::Notes => "qc-notes-notes",
+                    Page::Problems => "qc-notes-problems",
+                },
+                cx,
+            ))
+        });
+        TabBar::new("notesAndProblemsPages", tabs.to_vec(), page as usize)
+            .aria_label(self.tr("qc-notes-notes-and-problems", cx))
+            .on_select(move |index, _, cx| {
+                let _ = panel.update(cx, |this, cx| this.turn_to(Page::ALL[index], cx));
+            })
+    }
+
+    fn chosen_file_place(&self, chosen: Option<&ProblemListEntry>) -> Option<&FilePlace> {
+        self.file_problem(chosen?.file_problem?)?.place.as_ref()
+    }
+
+    fn file_rows(
+        &self,
+        chosen: Option<&ProblemListEntry>,
+        c: &ControlColours,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let file = self.file()?;
+        let place = self.chosen_file_place(chosen)?;
+        let dir = self.i18n.read(cx).direction();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(rows_view(file, place, c, cx))
+                .child(
+                    div().flex().flex_row_for(dir).child(
+                        Button::new(
+                            "problemsOpenInTextEditor",
+                            self.tr("qc-notes-open-in-text-editor", cx),
+                        )
+                        .icon("edit")
+                        .elide()
+                        .on_click(cx.listener(|this, _, _, cx| this.open_file_as_text(cx))),
+                    ),
+                ),
+        )
+    }
+
+    fn open_file_as_text(&mut self, cx: &mut Context<Self>) {
+        let workspace = self.workspace.read(cx);
+        let file = workspace
+            .active_document()
+            .and_then(|id| workspace.source_file(id))
+            .map(std::path::Path::to_path_buf);
+        let Some(file) = file else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let opened = cx
+                .background_executor()
+                .spawn(async move { open_in_text_editor(&file) })
+                .await;
+            if opened.is_err() {
+                let _ = this.update(cx, |this, cx| {
+                    let said = this.tr("qc-notes-no-text-editor", cx);
+                    this.say(said, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn on_page_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let pressed = &event.keystroke;
+        if pressed.key != "tab" || !pressed.modifiers.control {
+            return;
+        }
+        if let Some(page) = self.page() {
+            self.turn_to(page.other(), cx);
+            self.list_wants_focus = true;
+            cx.stop_propagation();
+        }
+    }
+
     fn export_bar(&self, c: &ControlColours, cx: &mut Context<Self>) -> impl IntoElement {
         let dir = self.i18n.read(cx).direction();
         let has_section = !self.qc.section.is_empty();
@@ -3043,6 +3337,15 @@ impl ProblemsPanelView {
     }
 }
 
+const fn severity_word(severity: ProblemSeverity) -> &'static str {
+    match severity {
+        ProblemSeverity::Error => "qc-notes-error",
+        ProblemSeverity::Warning => "qc-notes-warning",
+        ProblemSeverity::Info => "qc-notes-info-7e9ae60d",
+        ProblemSeverity::Hint => "qc-notes-hint",
+    }
+}
+
 fn severity_ink(id: &str, c: &ControlColours) -> Colour {
     match id {
         "error" => c.danger,
@@ -3056,6 +3359,7 @@ impl Render for ProblemsPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.shown_in = Some(window.window_handle());
         self.sync_when_documents_change(cx);
+        self.read_file_problems(cx);
         self.refresh_qc(cx);
         self.drop_stale_filters(cx);
         let c = ControlColours::active(cx);
@@ -3067,6 +3371,8 @@ impl Render for ProblemsPanelView {
             .is_some_and(|(_, e)| e.read(cx).document().parts().format == SubtitleFormat::Ass);
         let editable = self.qc_editable(cx);
         let hide_done = self.hide_done(cx);
+        let page = self.page();
+        let shows_notes = page != Some(Page::Problems);
         let total = self.qc.total();
         if let QcEditing::Note(_) = self.qc_editing {
             self.ensure_editor(false, window, cx);
@@ -3087,15 +3393,17 @@ impl Render for ProblemsPanelView {
             .p(px(8.0))
             .gap(px(8.0))
             .text_color(rgba(c.text))
-            .text_align_for(dir);
+            .text_align_for(dir)
+            .capture_key_down(cx.listener(Self::on_page_key))
+            .when_some(page, |root, page| root.child(self.page_tabs(page, cx)));
 
         if has_document {
-            let mut count = format!(
-                "{} · {}",
-                self.tr("qc-notes-in-this-file", cx),
-                self.tr_count("qc-notes-note-s", total, cx)
-            );
-            if problem_count > 0 {
+            let mut count = self.tr("qc-notes-in-this-file", cx).to_string();
+            if shows_notes {
+                count.push_str(" · ");
+                count.push_str(&self.tr_count("qc-notes-note-s", total, cx));
+            }
+            if problem_count > 0 || !shows_notes {
                 count.push_str(" · ");
                 count.push_str(&self.tr_count("qc-notes-problem-s", problem_count, cx));
             }
@@ -3118,14 +3426,16 @@ impl Render for ProblemsPanelView {
                             .text_color(rgba(c.muted))
                             .child(count),
                     )
-                    .child(
-                        Button::new("qcNotesAdd", self.tr("qc-notes-add-note", cx))
-                            .icon("add")
-                            .disabled(!editable || self.qc_editing == QcEditing::New)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.start_adding(None, window, cx)
-                            })),
-                    ),
+                    .when(shows_notes, |row| {
+                        row.child(
+                            Button::new("qcNotesAdd", self.tr("qc-notes-add-note", cx))
+                                .icon("add")
+                                .disabled(!editable || self.qc_editing == QcEditing::New)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.start_adding(None, window, cx)
+                                })),
+                        )
+                    }),
             );
         }
 
@@ -3143,7 +3453,7 @@ impl Render for ProblemsPanelView {
                 .child(self.severity_chips(&c, cx))
                 .child(self.source_chips(&c, cx));
         }
-        if total > 0 && self.qc_sections_visible() {
+        if shows_notes && total > 0 && self.qc_sections_visible() {
             root = root.child(self.section_chips(hide_done, &c, cx));
         }
 
@@ -3184,15 +3494,22 @@ impl Render for ProblemsPanelView {
                             .child(ScrollBar::vertical("qcNotesListBar", &self.list)),
                     ),
             );
+        } else if !shows_notes {
+            root = root.child(self.no_problems(cx));
         } else if self.qc_editing != QcEditing::New {
             root = root.child(self.empty_state(has_document, can_keep, editable, &c, cx));
+        }
+
+        if !shows_notes {
+            let chosen = chosen_row.map(|row| &shown.entries[row]);
+            root = root.children(self.file_rows(chosen, &c, cx));
         }
 
         if let Some(message) = self.qc_message.clone() {
             root = root.child(div().id("qcNotesMessage").w_full().child(message));
         }
 
-        if total > 0 {
+        if shows_notes && total > 0 {
             let position = match chosen_row {
                 Some(row) => {
                     let (row, len) = (row as i64 + 1, shown.entries.len() as i64);
@@ -3459,6 +3776,8 @@ pub const fn seam_severity(severity: ProblemSeverity) -> SeamProblemSeverity {
 #[cfg(test)]
 mod tests {
     use gpui::{Empty, TestAppContext};
+    use hikari_document::StagedOpen;
+    use hikari_hss_session::open_hss;
     use hikari_settings::Defaults;
 
     use super::*;
@@ -3488,6 +3807,66 @@ mod tests {
             panel.read_with(cx, |panel, _| panel.problems().of(1).len()),
             1
         );
+    }
+
+    #[gpui::test]
+    fn an_error_in_a_hss_file_is_listed_on_its_own_page_and_leads_to_its_line(
+        cx: &mut TestAppContext,
+    ) {
+        const FILE: &str = "HikariSub Source 1
+seed: q4m7d2xa
+
+[style Default]
+font: 48 Arial
+
+@k3m5x2qa 1 2
+style: Default
+> Hello
+
+@x2b6t7mq 1:99.2 3:00
+style: Default
+> There
+
+[note n7c4k2pd] 1.5
+kind: qc
+section: Timing
+> Late
+";
+        let (panel, workspace) = cx.update(|cx| {
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            let problems = cx.new(|_| ProblemsEntity::new());
+            let focus = cx.new(|_| EditorFocusEntity::new());
+            let staged = StagedOpen {
+                path: "ep.hss".into(),
+                loaded: open_hss(FILE.as_bytes(), None),
+                file_bytes: FILE.as_bytes().to_vec(),
+                replaces: None,
+            };
+            workspace.update(cx, |ws, cx| ws.activate_staged(staged, cx).unwrap());
+            let shared = workspace.clone();
+            let panel =
+                cx.new(|cx| ProblemsPanelView::new(shared, settings, i18n, problems, focus, cx));
+            (panel, workspace)
+        });
+        cx.run_until_parked();
+        panel.update(cx, |panel, cx| {
+            let on_notes = panel.listed(cx);
+            assert_eq!((on_notes.notes, on_notes.entries.len()), (1, 1));
+
+            panel.turn_to(Page::Problems, cx);
+            let error = panel.listed(cx).entries[0].clone();
+            assert_eq!(error.message, "“1:99.2” isn’t a time.");
+            assert_eq!(error.place, "Row 11, column 11 · in line 2");
+            panel.go_to_entry(&error, cx);
+        });
+        workspace.read_with(cx, |workspace, cx| {
+            let session = workspace.active_session_entity().unwrap();
+            let session = session.read(cx).session();
+            let active = session.selection().active.unwrap();
+            assert_eq!(session.document().row(active), Some(1));
+        });
     }
 
     #[test]
