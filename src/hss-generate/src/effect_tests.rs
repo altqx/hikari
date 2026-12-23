@@ -47,6 +47,8 @@ fn made_by_block(kind: EffectKind, items: Vec<ExtraItem>, starts: &[i64]) -> Vec
         derived_seed: 0,
         lua_seed_53: 0,
         include_sources_for_aegisub: false,
+        forced_only: false,
+        no_sdh: false,
     };
     let generators = Generators {
         inputs: Inputs {

@@ -171,6 +171,8 @@ mod tests {
             derived_seed: 0,
             lua_seed_53: 0,
             include_sources_for_aegisub: false,
+            forced_only: false,
+            no_sdh: false,
         };
         let last = doc.blocks.last().cloned();
         let scratch = source_document(last, &ctx).expect("it compiles");
