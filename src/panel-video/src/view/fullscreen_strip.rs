@@ -5,11 +5,12 @@ use hikari_video::fullscreen::{
     fullscreen_keyframe_ticks, fullscreen_line_input, fullscreen_line_text, fullscreen_timecode,
 };
 
+use super::readouts::active_line_number;
 use super::*;
 use crate::context_menu::escape_key_text;
 
-const STRIP_INK: Colour = Colour(0xFFEE_F0F2);
-const STRIP_INK_MUTED: Colour = Colour(0x9EEE_F0F2);
+pub(super) const STRIP_INK: Colour = Colour(0xFFEE_F0F2);
+pub(super) const STRIP_INK_MUTED: Colour = Colour(0x9EEE_F0F2);
 const STRIP_HOVER: u32 = 0xFFFF_FF1F;
 const STRIP_MIN_HEIGHT: f32 = 112.0;
 const STRIP_MARGIN_X: f32 = 16.0;
@@ -54,6 +55,7 @@ impl VideoPanelView {
             .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
                 this.set_fullscreen_pointer_over_bar(*hovered, cx);
             }))
+            .on_scroll(cx.listener(Self::handle_controls_wheel))
             .child(times)
             .child(controls);
         strip = if over_video {
@@ -75,12 +77,11 @@ impl VideoPanelView {
         frame_count: i64,
         cx: &mut Context<Self>,
     ) -> Div {
-        let meta = self.active_meta(cx);
-        let length_ms = meta
-            .as_ref()
-            .and_then(|m| frame_ms(frame_count, m))
-            .unwrap_or(0);
-        let position_ms = if has_video { self.pts_ms } else { 0 };
+        let dir = program_direction(cx);
+        let (position_ms, length_ms) = self
+            .time_and_length_ms(cx)
+            .filter(|_| has_video)
+            .unwrap_or_default();
         let frame = self.current_frame;
         let ratio = if frame_count > 1 {
             (frame as f32 / (frame_count - 1) as f32).clamp(0.0, 1.0)
@@ -95,6 +96,7 @@ impl VideoPanelView {
                 let width = f32::from(bounds.size.width).round() as i32;
                 let top = bounds.origin.y + (bounds.size.height - px(KEYFRAME_TICK_HEIGHT)) / 2.0;
                 for x in fullscreen_keyframe_ticks(&ticks_source, tick_frames, width) {
+                    let x = if dir.is_rtl() { width - 1 - x } else { x };
                     window.paint_quad(fill(
                         Bounds::new(
                             point(bounds.origin.x + px(x as f32), top),
@@ -113,6 +115,7 @@ impl VideoPanelView {
             has_video,
             self.slider_drag == Some(SliderDrag::Seek),
             &self.seek_bounds,
+            dir,
             pal,
         )
         .flex_1()
@@ -138,7 +141,7 @@ impl VideoPanelView {
         };
         div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(10.0))
             .w_full()
@@ -161,9 +164,10 @@ impl VideoPanelView {
         } else {
             ("media-play", self.t("video-play", cx))
         };
+        let dir = program_direction(cx);
         let centred = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(2.0))
             .flex_shrink_0()
@@ -212,28 +216,25 @@ impl VideoPanelView {
                 window,
                 cx,
             ))
-            .child(div().ml(px(10.0)).child(self.render_time_field(
-                pal,
-                TimeFieldProps {
-                    ink: STRIP_INK,
-                    row_id: "video-fullscreen-time-row",
-                    field_id: "video-fullscreen-time-field",
-                    time_id: "video-fullscreen-time",
-                    editable_here: self.fullscreen,
-                },
-                has_video,
-                window,
-                cx,
-            )));
+            .child(
+                margin_before(div(), 10.0, dir).child(self.render_time_field(
+                    pal,
+                    TimeFieldProps {
+                        ink: STRIP_INK,
+                        row_id: "video-fullscreen-time-row",
+                        field_id: "video-fullscreen-time-field",
+                        time_id: "video-fullscreen-time",
+                        editable_here: self.fullscreen,
+                    },
+                    has_video,
+                    window,
+                    cx,
+                )),
+            );
 
-        let mut trailing = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_end()
-            .gap(px(2.0));
+        let mut trailing = div().flex().flex_row_for(dir).items_center().gap(px(2.0));
         if has_video {
-            trailing = trailing.child(self.render_zoom_readout(pal, STRIP_INK, cx));
+            trailing = trailing.child(self.render_zoom_readout(pal, STRIP_INK, window, cx));
         }
         trailing = trailing
             .child(self.strip_typeset_button(window, cx))
@@ -251,26 +252,24 @@ impl VideoPanelView {
 
         div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .w_full()
             .h(px(STRIP_ROW_HEIGHT))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .pr(px(16.0))
-                    .child(self.render_strip_line(cx)),
+                div().flex_1().min_w_0().child(
+                    margin_before(div(), 16.0, dir.flipped()).child(self.render_strip_line(cx)),
+                ),
             )
             .child(centred)
-            .child(div().flex_1().flex().justify_end().child(trailing))
+            .child(div().flex_1().flex().justify_end_for(dir).child(trailing))
     }
 
     fn render_strip_line(&self, cx: &App) -> Div {
         let muted = colour_to_rgba(STRIP_INK_MUTED);
         let row = div()
             .flex()
-            .flex_row()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .gap(px(8.0))
             .min_w_0()
@@ -316,7 +315,7 @@ impl VideoPanelView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let tip = self.strip_tip(&text, action, cx);
-        let button = with_tip(strip_button(id, role, text, None, enabled, window, cx), tip);
+        let button = strip_button(id, role, text, None, enabled, window, cx).hk_tooltip(tip);
         if !enabled {
             return button;
         }
@@ -336,18 +335,16 @@ impl VideoPanelView {
         let tip = self
             .t("video-typeset-switch-to-full-screen", cx)
             .to_string();
-        with_tip(
-            strip_button(
-                "video-fullscreen-typeset",
-                "tool-position",
-                label.clone(),
-                Some(label),
-                true,
-                window,
-                cx,
-            ),
-            tip,
+        strip_button(
+            "video-fullscreen-typeset",
+            "tool-position",
+            label.clone(),
+            Some(label),
+            true,
+            window,
+            cx,
         )
+        .hk_tooltip(tip)
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _: &MouseDownEvent, _window, cx| {
@@ -376,18 +373,16 @@ impl VideoPanelView {
             .read(cx)
             .runtime()
             .format("video-wheel-volume-right-click-output", &args);
-        let button = with_tip(
-            strip_button(
-                "video-fullscreen-speaker",
-                role,
-                text,
-                None,
-                has_video,
-                window,
-                cx,
-            ),
-            tip,
-        );
+        let button = strip_button(
+            "video-fullscreen-speaker",
+            role,
+            text,
+            None,
+            has_video,
+            window,
+            cx,
+        )
+        .hk_tooltip(tip);
         if !has_video {
             return button;
         }
@@ -400,35 +395,16 @@ impl VideoPanelView {
                 }),
             )
             .on_scroll(cx.listener(|this, ev: &ScrollEvent, _window, cx| {
-                let notches = match ev.delta {
-                    ScrollDelta::Lines(delta) => delta.y,
-                    ScrollDelta::Pixels(delta) => f32::from(delta.y) / 40.0,
-                };
-                this.step_volume_wheel(notches.round() as i32, cx);
+                cx.stop_propagation();
+                this.step_volume_wheel(wheel_notches(ev).1.round() as i32, cx);
             }))
     }
 
     fn strip_tip(&self, text: &str, action: &str, cx: &App) -> String {
         let i18n = self.i18n.read(cx);
-        let bound = self
-            .local_keymap
-            .as_ref()
-            .map(|km| km.display_shortcut_for(action, Some(HotkeyWindow::Video)))
-            .or_else(|| {
-                cx.try_global::<KeymapHandle>().map(|handle| {
-                    handle
-                        .0
-                        .read(cx)
-                        .display_shortcut_for(action, Some(HotkeyWindow::Video))
-                })
-            })
-            .flatten()
-            .filter(|key| !key.is_empty());
-        let key = match bound {
-            Some(key) => Some(key),
-            None if action == "VIDEO_FULL_SCREEN" => Some(escape_key_text(i18n.runtime())),
-            None => None,
-        };
+        let key = self
+            .shortcut_text(action, cx)
+            .or_else(|| (action == "VIDEO_FULL_SCREEN").then(|| escape_key_text(i18n.runtime())));
         let hint = i18n.get("hotkeys-shift-click-to-set-a");
         match key {
             Some(key) => format!("{text} ({key})\n{hint}"),
@@ -449,7 +425,7 @@ fn strip_button(
     let ink = colour_to_rgba(STRIP_INK);
     let mut content = div()
         .flex()
-        .flex_row()
+        .flex_row_for(program_direction(cx))
         .items_center()
         .gap(px(6.0))
         .children(icon(
@@ -484,18 +460,13 @@ fn strip_button(
     hikari_a11y::ControlA11yExt::a11y_button(button, text)
 }
 
-// MUST KILL: tip dropped until W16's controls::with_tooltip lands; swap this body for it.
-fn with_tip(element: Stateful<Div>, _tip: String) -> Stateful<Div> {
-    element
-}
-
 fn strip_line(shell: WindowId, cx: &App) -> Option<(usize, String)> {
     let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
     let session = ws.active_session_in(shell)?.read(cx).session();
-    let id = session.selection().active?;
-    let document = session.document();
-    let line = document.line(id)?;
-    let number = document.row(id)? + 1;
+    let line = session.document().line(session.selection().active?)?;
     let text = String::from_utf8_lossy(&line.text);
-    Some((number, fullscreen_line_text(fullscreen_line_input(&text))))
+    Some((
+        active_line_number(shell, cx)?,
+        fullscreen_line_text(fullscreen_line_input(&text)),
+    ))
 }

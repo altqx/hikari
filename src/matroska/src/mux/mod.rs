@@ -12,7 +12,7 @@ pub use check::verify_muxed_output;
 pub use error::{MuxError, MuxMismatch, TrackFlag, TrackMismatch};
 pub use find::{find_mkvtoolnix, mkvmerge_version};
 pub use input_hash::{VideoHashCache, compute_mux_input_hash, read_input_hashes};
-pub use tool::{is_same_file, read_chapters, read_source};
+pub use tool::{MatroskaPart, extract_to_files, is_same_file, read_chapters, read_source};
 
 use std::path::{Path, PathBuf};
 

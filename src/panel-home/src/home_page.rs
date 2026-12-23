@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use gpui::{Image, ImageFormat};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{MemoryStorage, SettingValue, Settings, ids};
 use hikari_theme::{BuiltinTheme, Colour, ThemePicks, builtin_resolved};
@@ -18,204 +18,124 @@ pub struct WhatsNewItem {
     pub text: String,
 }
 
-/// Callback translating What's New strings when the active UI language changes.
-pub type WhatsNewTranslator = Box<dyn Fn(&str) -> Option<String>>;
+/// Every caption, name and text of the bundled what's-new files.
+const WHATS_NEW_IDS: [&str; 17] = [
+    "whats-new-hikarisub-s-new-look",
+    "whats-new-a-quieter-look",
+    "whats-new-calmer-colours-document-tabs-in",
+    "whats-new-full-screen-for-typesetting-too",
+    "whats-new-a-simple-mode-keeps-the",
+    "whats-new-settings-in-one-window",
+    "whats-new-search-finds-any-setting-and",
+    "whats-new-more-from-plugins",
+    "whats-new-plugins-can-add-formats-themes",
+    "whats-new-faster-and-lighter-on-memory",
+    "whats-new-hikarisub-is-rebuilt-from-the",
+    "whats-new-source-control",
+    "whats-new-see-what-changed-line-by",
+    "whats-new-mux-to-mkv",
+    "whats-new-put-the-video-subtitles-chapters",
+    "whats-new-hikarisub-source-files",
+    "whats-new-an-hss-file-keeps-your",
+];
 
-/// Loads version-matched What's New content from `assets/whats-new` (or a custom directory)
-/// and translates strings through a live translator callback.
+struct BundledRelease {
+    version: &'static str,
+    text: &'static str,
+    picture: Option<&'static [u8]>,
+}
+
+const BUNDLED_RELEASES: [BundledRelease; 2] = [
+    BundledRelease {
+        version: "0.1.0-beta.6",
+        text: include_str!("../../../assets/whats-new/0.1.0-beta.6.toml"),
+        picture: Some(include_bytes!("../../../assets/whats-new/0.1.0-beta.6.jpg")),
+    },
+    BundledRelease {
+        version: "0.1.0-beta.8",
+        text: include_str!("../../../assets/whats-new/0.1.0-beta.8.toml"),
+        picture: None,
+    },
+];
+
+fn bundled_release(version: &str) -> Option<&'static BundledRelease> {
+    let target = parse_semver(version)?;
+    BUNDLED_RELEASES
+        .iter()
+        .filter_map(|release| Some((parse_semver(release.version)?, release)))
+        .filter(|(version, _)| compare_semver(version, &target) != Ordering::Greater)
+        .max_by(|(a, _), (b, _)| compare_semver(a, b))
+        .map(|(_, release)| release)
+}
+
+fn translated(source: &str, i18n: &I18n) -> String {
+    i18n.translate_source(source, &WHATS_NEW_IDS).into_owned()
+}
+
+/// The highlights of the running version, or of the newest older release that has any.
+#[derive(Default)]
 pub struct WhatsNewContent {
-    folder: PathBuf,
-    version: String,
-    caption_raw: String,
+    caption: String,
     credit: String,
-    picture: Option<PathBuf>,
-    items_raw: Vec<WhatsNewItem>,
-    translator: Option<WhatsNewTranslator>,
-    change_count: usize,
+    picture: Option<Arc<Image>>,
+    items: Vec<WhatsNewItem>,
 }
 
 impl WhatsNewContent {
-    pub fn bundled_dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/whats-new")
+    pub fn for_version(version: &str) -> Self {
+        bundled_release(version)
+            .and_then(|release| {
+                let parsed = parse_whats_new(release.text)?;
+                Some(Self {
+                    caption: parsed.caption,
+                    credit: parsed.credit,
+                    picture: release.picture.map(|bytes| {
+                        Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes.to_vec()))
+                    }),
+                    items: parsed.items.into_iter().take(WHATS_NEW_MAX_ITEMS).collect(),
+                })
+            })
+            .unwrap_or_default()
     }
 
-    pub fn new() -> Self {
-        Self {
-            folder: Self::bundled_dir(),
-            version: String::new(),
-            caption_raw: String::new(),
-            credit: String::new(),
-            picture: None,
-            items_raw: Vec::new(),
-            translator: None,
-            change_count: 0,
-        }
-    }
-
-    pub fn set_folder(&mut self, folder: impl Into<PathBuf>) {
-        self.folder = folder.into();
-        self.reload();
-    }
-
-    pub fn set_version(&mut self, version: impl Into<String>) {
-        self.version = version.into();
-        self.reload();
-    }
-
-    pub fn set_translator(&mut self, translator: Option<WhatsNewTranslator>) {
-        self.translator = translator;
-        self.change_count += 1;
-    }
-
-    pub fn change_count(&self) -> usize {
-        self.change_count
-    }
-
-    pub fn caption(&self) -> String {
-        self.translate(&self.caption_raw)
+    pub fn caption(&self, i18n: &I18n) -> String {
+        translated(&self.caption, i18n)
     }
 
     pub fn credit(&self) -> &str {
         &self.credit
     }
 
-    pub fn picture(&self) -> Option<&Path> {
-        self.picture.as_deref()
+    pub fn picture(&self) -> Option<Arc<Image>> {
+        self.picture.clone()
     }
 
-    pub fn items(&self) -> Vec<WhatsNewItem> {
-        self.items_raw
+    pub fn item_count(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn items(&self, i18n: &I18n) -> Vec<WhatsNewItem> {
+        self.items
             .iter()
             .map(|item| WhatsNewItem {
                 icon: item.icon.clone(),
-                name: self.translate(&item.name),
-                text: self.translate(&item.text),
+                name: translated(&item.name, i18n),
+                text: translated(&item.text, i18n),
             })
             .collect()
-    }
-
-    /// Selects the `.toml` file matching `version`, or the newest older versioned file.
-    pub fn file_for(folder: &Path, version: &str) -> Option<PathBuf> {
-        let target = parse_semver(version)?;
-        let entries = fs::read_dir(folder).ok()?;
-        let mut best: Option<(hikari_updates::SemVer, PathBuf)> = None;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("toml") {
-                continue;
-            }
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            let Some(ver) = parse_semver(stem) else {
-                continue;
-            };
-            if compare_semver(&ver, &target) == Ordering::Greater {
-                continue;
-            }
-            let better = match &best {
-                None => true,
-                Some((cur, _)) => compare_semver(&ver, cur) == Ordering::Greater,
-            };
-            if better {
-                best = Some((ver, path));
-            }
-        }
-        best.map(|(_, p)| p)
-    }
-
-    /// Collects all translatable caption, item name, and item text strings across every `.toml` in `folder`.
-    pub fn source_texts(folder: &Path) -> Vec<String> {
-        let Ok(entries) = fs::read_dir(folder) else {
-            return Vec::new();
-        };
-        let mut files: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("toml"))
-            .collect();
-        files.sort();
-        let mut out = Vec::new();
-        for file in files {
-            if let Some(parsed) = parse_whats_new_toml(&file) {
-                if !parsed.caption.is_empty() {
-                    out.push(parsed.caption);
-                }
-                for item in parsed.items {
-                    if !item.name.is_empty() {
-                        out.push(item.name);
-                    }
-                    if !item.text.is_empty() {
-                        out.push(item.text);
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    /// Returns source strings from `folder` that are not present in `ftl_text`.
-    pub fn untranslated_texts(folder: &Path, ftl_text: &str) -> Vec<String> {
-        Self::source_texts(folder)
-            .into_iter()
-            .filter(|text| !ftl_text.contains(text.as_str()))
-            .collect()
-    }
-
-    fn translate(&self, source: &str) -> String {
-        if source.is_empty() {
-            return String::new();
-        }
-        if let Some(ref tr) = self.translator
-            && let Some(translated) = tr(source)
-        {
-            return translated;
-        }
-        source.to_owned()
-    }
-
-    fn reload(&mut self) {
-        self.caption_raw.clear();
-        self.credit.clear();
-        self.picture = None;
-        self.items_raw.clear();
-        if let Some(file) = Self::file_for(&self.folder, &self.version)
-            && let Some(parsed) = parse_whats_new_toml(&file)
-        {
-            self.caption_raw = parsed.caption;
-            self.credit = parsed.credit;
-            if !parsed.picture.is_empty() {
-                self.picture = Some(self.folder.join(parsed.picture));
-            }
-            self.items_raw = parsed.items.into_iter().take(WHATS_NEW_MAX_ITEMS).collect();
-        }
-        self.change_count += 1;
-    }
-}
-
-impl Default for WhatsNewContent {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
 struct ParsedWhatsNewFile {
     caption: String,
-    picture: String,
     credit: String,
     items: Vec<WhatsNewItem>,
 }
 
-fn parse_whats_new_toml(path: &Path) -> Option<ParsedWhatsNewFile> {
-    let text = fs::read_to_string(path).ok()?;
+fn parse_whats_new(text: &str) -> Option<ParsedWhatsNewFile> {
     let value: toml::Table = text.parse().ok()?;
     let caption = value
         .get("caption")
-        .and_then(toml::Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let picture = value
-        .get("picture")
         .and_then(toml::Value::as_str)
         .unwrap_or_default()
         .to_owned();
@@ -250,7 +170,6 @@ fn parse_whats_new_toml(path: &Path) -> Option<ParsedWhatsNewFile> {
     }
     Some(ParsedWhatsNewFile {
         caption,
-        picture,
         credit,
         items,
     })
@@ -535,8 +454,7 @@ pub struct HomePageState {
 
 impl HomePageState {
     pub fn new(i18n: I18n) -> Self {
-        let mut whats_new = WhatsNewContent::new();
-        whats_new.set_version("0.1.0-beta.6");
+        let whats_new = WhatsNewContent::for_version("0.1.0-beta.6");
         Self {
             settings: Settings::new(MemoryStorage::default()),
             i18n,
@@ -577,7 +495,7 @@ impl HomePageState {
 
     pub fn set_version(&mut self, version: impl Into<String>) {
         self.version = version.into();
-        self.whats_new.set_version(self.version.clone());
+        self.whats_new = WhatsNewContent::for_version(&self.version);
     }
 
     pub fn set_session_files(&mut self, files: Vec<String>) {
@@ -774,7 +692,7 @@ impl HomePageState {
 
     pub fn whats_new_visible(&self) -> bool {
         let closed = self.settings.text(ids::HOME_WHATS_NEW_CLOSED);
-        closed != self.version && !self.whats_new.items().is_empty()
+        closed != self.version && self.whats_new.item_count() > 0
     }
 
     pub fn whats_new_heading(&self) -> String {
@@ -784,7 +702,7 @@ impl HomePageState {
     }
 
     pub fn whats_new_shown_items(&self, viewport_width: f32) -> Vec<WhatsNewItem> {
-        let items = self.whats_new.items();
+        let items = self.whats_new.items(&self.i18n);
         let limit = if viewport_width < 1000.0 {
             3
         } else if self.continue_state().visible {
@@ -1428,4 +1346,28 @@ fn continue_button_rects(card: HomeRect) -> (HomeRect, HomeRect, HomeRect) {
         height: h,
     };
     (dismiss, autosaves, restore)
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_i18n::Pseudo;
+
+    use super::*;
+
+    #[test]
+    fn every_bundled_whats_new_text_can_be_translated() {
+        let mut i18n = I18n::bundled();
+        i18n.set_pseudo(Pseudo::Accents);
+        for release in &BUNDLED_RELEASES {
+            let parsed = parse_whats_new(release.text).expect(release.version);
+            assert!(!parsed.items.is_empty(), "{}", release.version);
+            let names = parsed
+                .items
+                .iter()
+                .flat_map(|item| [&item.name, &item.text]);
+            for text in names.chain([&parsed.caption]).filter(|t| !t.is_empty()) {
+                assert_ne!(&translated(text, &i18n), text);
+            }
+        }
+    }
 }

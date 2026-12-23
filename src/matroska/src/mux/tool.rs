@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::ops::ControlFlow;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -170,6 +170,53 @@ pub fn read_chapters(
     parse_chapters_xml(&answer)
 }
 
+/// What `mkvextract` writes to files of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MatroskaPart {
+    Tracks,
+    Attachments,
+}
+
+/// Writes the tracks or attachments with these ids to these files. A track takes as long as
+/// reading the whole file.
+pub fn extract_to_files(
+    tools: &MkvToolNixTools,
+    matroska: &Path,
+    part: MatroskaPart,
+    files: &[(u64, PathBuf)],
+    cancel: Option<&AtomicBool>,
+) -> Result<(), MuxError> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let mode = match part {
+        MatroskaPart::Tracks => "tracks",
+        MatroskaPart::Attachments => "attachments",
+    };
+    let mut args = vec![path_argument(matroska), mode.to_owned()];
+    args.extend(
+        files
+            .iter()
+            .map(|(id, file)| format!("{id}:{}", path_argument(file))),
+    );
+    let limits = ToolLimits {
+        cancel,
+        ..ToolLimits::default()
+    };
+    let answer = run_for_answer(&tools.mkvextract, &args, limits)?;
+    refuse_failed(tools, &answer)
+}
+
+fn refuse_failed(tools: &MkvToolNixTools, answer: &Answer) -> Result<(), MuxError> {
+    if answer.exit_code <= DONE_WITH_WARNINGS {
+        return Ok(());
+    }
+    Err(MuxError::ToolFailed {
+        tool: tool_name(&tools.mkvextract),
+        said: answer.text(),
+    })
+}
+
 pub(super) fn extract(
     tools: &MkvToolNixTools,
     matroska: &Path,
@@ -178,12 +225,7 @@ pub(super) fn extract(
 ) -> Result<Vec<u8>, MuxError> {
     let args = [path_argument(matroska), what.to_owned()];
     let answer = ask(&tools.mkvextract, &args, cancel)?;
-    if answer.exit_code > DONE_WITH_WARNINGS {
-        return Err(MuxError::ToolFailed {
-            tool: tool_name(&tools.mkvextract),
-            said: answer.text(),
-        });
-    }
+    refuse_failed(tools, &answer)?;
     Ok(answer.stdout)
 }
 
@@ -202,7 +244,7 @@ pub fn is_same_file(a: &Path, b: &Path) -> bool {
 
 /// A file for MKVToolNix that goes away with this value.
 pub(super) struct TempFile {
-    pub path: path::PathBuf,
+    pub path: PathBuf,
 }
 
 impl TempFile {
