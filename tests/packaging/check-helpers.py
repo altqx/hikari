@@ -36,6 +36,7 @@ NOTICES = (
     "luabins/LICENSE",
     "lpeg/LICENSE",
 )
+REPO_ROOT = Path(__file__).resolve().parents[2]
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 DICTIONARY_RE = re.compile(r"Dictionary/[^/]+\.(dic|aff)")
 
@@ -138,6 +139,14 @@ def helper_path(payload_dir: Path, stem: str) -> Path:
     if not path.is_file():
         raise FileNotFoundError(f"missing helper executable: {path}")
     return path
+
+
+def protocol_version(crate: str) -> int:
+    source = REPO_ROOT / "src" / crate / "src" / "lib.rs"
+    found = re.search(r"pub const PROTOCOL_VERSION: \w+ = (\d+);", source.read_text(encoding="utf-8"))
+    if not found:
+        raise RuntimeError(f"{source}: no PROTOCOL_VERSION")
+    return int(found.group(1))
 
 
 def check_hkri_hello_helper(binary: Path, expected_name: bytes, expected_version: int, timeout: float) -> str:
@@ -347,13 +356,15 @@ def check_helpers(
             results.append(check_app_libraries(helper_path(payload_dir, APP_NAME), 4 * timeout))
         elif helper == "media":
             binary = helper_path(payload_dir, "hikari-media-helper")
-            results.append(check_hkri_hello_helper(binary, b"hikari-media-helper", 1, timeout))
+            version = protocol_version("media-protocol")
+            results.append(check_hkri_hello_helper(binary, b"hikari-media-helper", version, timeout))
         elif helper == "plugin":
             binary = helper_path(payload_dir, "hikari-plugin-host")
             results.append(check_plugin_host(binary, timeout))
         elif helper == "lua":
             binary = helper_path(payload_dir, "hikari-lua-helper")
-            results.append(check_hkri_hello_helper(binary, b"hikari-lua-helper", 1, timeout))
+            version = protocol_version("lua-protocol")
+            results.append(check_hkri_hello_helper(binary, b"hikari-lua-helper", version, timeout))
         elif helper == "confine":
             binary = helper_path(payload_dir, "hikarisub-confine")
             results.append(check_confine_helper(binary, timeout))

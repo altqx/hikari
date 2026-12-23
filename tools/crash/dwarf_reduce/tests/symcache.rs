@@ -48,17 +48,23 @@ fn reduced_symcache_matches(dir: &Path, program: &Path, at_most_percent: u64) {
         .args(std::fs::read_dir(&sections).unwrap().map(|section| {
             let path = section.unwrap().path();
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            format!("--update-section={name}={}", path.display())
+            let change = if section_size(&full, &name) == 0 {
+                "add"
+            } else {
+                "update"
+            };
+            format!("--{change}-section={name}={}", path.display())
         }))
         .args([
             "--remove-section=.debug_aranges",
             "--remove-section=.debug_loclists",
             "--remove-section=.debug_macro",
+            "--remove-section=.debug_ranges",
         ])
         .arg(&full)
         .arg(&reduced));
 
-    for name in [".debug_info", ".debug_str", ".debug_ranges"] {
+    for name in [".debug_info", ".debug_str", ".debug_line"] {
         let (before, after) = (section_size(&full, name), section_size(&reduced, name));
         assert!(after <= before, "{name} grew from {before} to {after}");
     }
