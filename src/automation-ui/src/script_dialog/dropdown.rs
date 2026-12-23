@@ -396,14 +396,7 @@ impl ScriptDropdown {
                     .child(rows)
                     .when(overflows, |view| {
                         let handle = list.scroll.0.borrow().base_handle.clone();
-                        view.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .right_0()
-                                .child(ScrollBar::vertical("dropdownBar", &handle)),
-                        )
+                        view.child(ScrollBar::vertical("dropdownBar", &handle).at_edge())
                     }),
             );
         Some(

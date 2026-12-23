@@ -770,16 +770,7 @@ impl Render for StylesPanelView {
                     .children(row_elements),
             )
             .child(scroll_watch)
-            .when(overflows, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .end_for(dir, px(0.0))
-                        .child(scroll_bar),
-                )
-            });
+            .when(overflows, |d| d.child(scroll_bar.at_edge()));
 
         root.child(list).children(self.step_foot(cx).map(|foot| {
             div()

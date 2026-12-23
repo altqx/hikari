@@ -902,15 +902,7 @@ impl ReviewPanelView {
             .min_h_0()
             .relative()
             .child(rows.size_full().pb(px(8.0)))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .w(px(ScrollBar::THICKNESS + 4.0))
-                    .child(ScrollBar::vertical("reviewScrollBar", &self.list)),
-            )
+            .child(ScrollBar::vertical("reviewScrollBar", &self.list).at_edge())
     }
 }
 
