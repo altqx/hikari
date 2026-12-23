@@ -1968,9 +1968,7 @@ impl VideoPanelView {
             .as_ref()
             .map_or(i64::MAX, |m| m.frame_count.saturating_sub(1).max(0));
         let clamped = frame.clamp(0, max_frame);
-        if self.loop_span_ms.is_some() {
-            self.play_on_to_the_end();
-        }
+        self.play_on_to_the_end();
         self.current_frame = clamped;
         if let Some(ms) = self.frame_pts_ms(clamped, cx) {
             self.pts_ms = ms;

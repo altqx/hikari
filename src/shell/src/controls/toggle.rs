@@ -438,8 +438,14 @@ pub struct SegmentedButtons {
     zoom: f32,
     disabled: bool,
     wraps_labels: bool,
-    shortens: bool,
+    width: SegmentsWidth,
     on_activate: Option<IndexHandler>,
+}
+
+enum SegmentsWidth {
+    AtLeastLabels,
+    LabelsOrLess,
+    Row,
 }
 
 impl SegmentedButtons {
@@ -454,14 +460,20 @@ impl SegmentedButtons {
             zoom: 1.0,
             disabled: false,
             wraps_labels: false,
-            shortens: false,
+            width: SegmentsWidth::AtLeastLabels,
             on_activate: None,
         }
     }
 
     /// Shortens the labels where the parent is too narrow for them.
     pub fn shortens(mut self) -> Self {
-        self.shortens = true;
+        self.width = SegmentsWidth::LabelsOrLess;
+        self
+    }
+
+    /// Fills the row it is in, and shortens the labels where that is too narrow for them.
+    pub fn fills_row(mut self) -> Self {
+        self.width = SegmentsWidth::Row;
         self
     }
 
@@ -654,9 +666,10 @@ impl RenderOnce for SegmentedButtons {
                 let height = px(self.height * zoom);
                 match self.wraps_labels {
                     true => frame.min_h(height).min_w_0(),
-                    false => frame.h(height).map(|frame| match self.shortens {
-                        true => frame.w(px(least_width)).max_w_full(),
-                        false => frame.min_w(px(least_width)),
+                    false => frame.h(height).map(|frame| match self.width {
+                        SegmentsWidth::AtLeastLabels => frame.min_w(px(least_width)),
+                        SegmentsWidth::LabelsOrLess => frame.w(px(least_width)).max_w_full(),
+                        SegmentsWidth::Row => frame.w(px(least_width)).flex_grow_1().min_w_0(),
                     }),
                 }
             })

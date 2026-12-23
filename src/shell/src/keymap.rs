@@ -651,6 +651,12 @@ impl Keymap {
         if let Some(action) = self.dispatch.get(&(scope, key)) {
             return Some(action.as_str());
         }
+        if scope == HotkeyWindow::Grid
+            && !in_text_field
+            && let Some(action) = self.grid_shares(key)
+        {
+            return Some(action);
+        }
         if typed_into_field {
             return None;
         }
@@ -661,6 +667,27 @@ impl Keymap {
                     ks,
                     self.last_press,
                 )?)?)
+            })
+            .map(String::as_str)
+    }
+
+    /// The Video and Audio panels' shortcut on `key` that works in the Grid too.
+    fn grid_shares(&self, key: NormalizedKey) -> Option<&str> {
+        let shared = |window, action: &String| {
+            let id = hotkey_id_of(action);
+            match window {
+                HotkeyWindow::Video => id.is_some_and(|id| {
+                    (VIDEO_PLAY_PAUSE_ID..=VIDEO_5_SECONDS_BACKWARD_ID).contains(&id)
+                }),
+                _ => !id.is_some_and(|id| (AUDIO_COMMIT_ID..=AUDIO_NEXT_ID).contains(&id)),
+            }
+        };
+        [HotkeyWindow::Video, HotkeyWindow::Audio]
+            .into_iter()
+            .find_map(|window| {
+                self.dispatch
+                    .get(&(window, key))
+                    .filter(|action| shared(window, action))
             })
             .map(String::as_str)
     }

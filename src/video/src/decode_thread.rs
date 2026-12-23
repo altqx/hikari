@@ -91,7 +91,7 @@ impl Desk {
 
     fn still_wanted(&self, order: Order) -> bool {
         match order {
-            Order::Seek => self.seek.is_none(),
+            Order::Seek => true,
             Order::Ahead(run) => self.ahead.is_some_and(|a| a.run == run),
         }
     }
@@ -152,10 +152,11 @@ impl DecodeThread {
         picture
     }
 
-    /// From here on [`Self::collect`] returns nothing ordered earlier.
+    /// From here on [`Self::collect`] returns nothing read ahead earlier, but still the picture of a
+    /// replaced seek whose decode had begun.
     pub fn seek(&self, frame: i64) {
         let mut desk = lock(&self.shared);
-        desk.discard_finished(|_| true);
+        desk.discard_finished(|order| order != Order::Seek);
         desk.seek = Some(frame);
         desk.ahead = None;
         self.shared.1.notify_all();
@@ -277,6 +278,9 @@ fn run(mut decoder: Box<dyn VideoDecoder>, shared: &Shared) {
         if desk.still_wanted(order) {
             if decoded.is_err() && matches!(order, Order::Ahead(_)) {
                 desk.ahead = None;
+            }
+            if order == Order::Seek {
+                desk.discard_finished(|order| order == Order::Seek);
             }
             desk.finished.push_back(Finished {
                 order,

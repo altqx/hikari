@@ -13,7 +13,7 @@ use hikari_ai::providers::{
 use hikari_ai::requests::AiRequests;
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions, WeakSidecarHost};
 use hikari_ai::thread::ThreadRepository;
-use hikari_ai::{AiApiHost, ApiCaller, ApiError, api_errors};
+use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, StillWaiting, api_errors};
 use hikari_document::DocumentId;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -142,6 +142,8 @@ impl FakeApiState {
 
 struct FakeApi {
     state: Arc<Mutex<FakeApiState>>,
+    /// The slow calls, which never get an answer.
+    slow: Mutex<Vec<StillWaiting>>,
 }
 
 impl AiApiHost for FakeApi {
@@ -308,6 +310,21 @@ impl AiApiHost for FakeApi {
         }
     }
 
+    fn submit_while(
+        &self,
+        caller: &ApiCaller,
+        method: &str,
+        params: Value,
+        waiting: StillWaiting,
+        done: ApiReply,
+    ) {
+        if method == "video.frames" {
+            self.slow.lock().expect("slow calls").push(waiting);
+        } else {
+            self.submit(caller, method, params, done);
+        }
+    }
+
     fn write_target(&self, _caller: &ApiCaller, params: &Value) -> Option<String> {
         params
             .get("path")
@@ -388,6 +405,7 @@ impl Harness {
         let api_state = Arc::new(Mutex::new(FakeApiState::new()));
         let api = Arc::new(FakeApi {
             state: Arc::clone(&api_state),
+            slow: Mutex::default(),
         });
         let host: Arc<Mutex<Option<AiSidecarHost>>> = Arc::new(Mutex::new(None));
         let sidecar_mode = Arc::new(Mutex::new("ok".to_owned()));
@@ -939,6 +957,25 @@ fn proposal_goes_stale_when_document_changes_and_ask_again_retries() {
             .unwrap()
             .contains("stale")
     );
+}
+
+#[test]
+fn stop_ends_a_turn_whose_tool_still_runs() {
+    let h = Harness::new("stop-slow-tool");
+    let id = h.threads.create();
+    let look = json!({ "operation": "video.frames", "params": {} });
+    h.threads.send(&id, script(vec![look], Value::Null));
+    let asked = || h.api.slow.lock().expect("slow calls").pop();
+    let mut slow = None;
+    assert!(wait_for(|| {
+        slow = slow.take().or_else(asked);
+        slow.is_some()
+    }));
+    let waiting = slow.expect("the slow call");
+    assert!(waiting() && h.threads.running(&id));
+    h.threads.stop(&id);
+    assert!(h.idle(&id));
+    assert!(!waiting());
 }
 
 #[test]

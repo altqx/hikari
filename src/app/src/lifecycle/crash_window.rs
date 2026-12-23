@@ -19,17 +19,17 @@ use hikari_crash_report::{
 };
 use hikari_os_hooks::{CRASH_RECORD_FILE, RecoveryCallback};
 use hikari_settings::WindowId;
-use hikari_shell::controls::{Button, focus_as_tab};
+use hikari_shell::controls::{Button, body_text, focus_as_tab};
 use hikari_shell::{
     CommandRegistry, I18nHandle, LocaleChanged, SettingsHandle, ToastButton, ToastHandle,
-    ToastLevel,
+    ToastLevel, dialog_text_size,
 };
 use serde_json::Value;
 
 use super::dialog_window::{
-    BODY_TEXT_PX, DialogChrome, DialogSpec, SectionToggle, check_box, default_button,
-    dialog_chrome, field_box, icon, icon_text_button, open_dialog, palette, plain_button,
-    primary_button, retitle_with_language, row, tr, tr_args, tr_count,
+    DialogChrome, DialogSpec, SectionToggle, check_box, default_button, dialog_chrome, field_box,
+    icon, icon_text_button, open_dialog, palette, plain_button, primary_button,
+    retitle_with_language, row, tr, tr_args, tr_count,
 };
 use super::local_time::{local, short_date, short_time};
 use super::telemetry::{self, EntitySettings};
@@ -675,7 +675,7 @@ fn section_head(title: SharedString, note: Option<SharedString>, cx: &App) -> im
         line = line.child(
             div()
                 .text_color(p.muted)
-                .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
+                .text_size(dialog_text_size(12.0, cx))
                 .child(note),
         );
     }
@@ -758,7 +758,7 @@ impl Render for CrashReportWindow {
                 .min_w_0()
                 .child(
                     div()
-                        .text_size(px(BODY_TEXT_PX * 15.0 / 13.0))
+                        .text_size(dialog_text_size(15.0, cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(headline),
                 )
@@ -815,7 +815,7 @@ impl Render for CrashReportWindow {
                                 .py(px(6.0))
                                 .overflow_y_scroll()
                                 .font_family("monospace")
-                                .text_size(px(BODY_TEXT_PX))
+                                .text_size(body_text(cx))
                                 .a11y_text_field(
                                     tr(cx, "reports-report-text"),
                                     report_text.clone(),
