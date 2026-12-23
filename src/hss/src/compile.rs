@@ -173,13 +173,21 @@ impl Default for CompileOptions<'_> {
     }
 }
 
+/// Where a Line of a [`CompiledAss`] comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineSource {
+    pub block: HssId,
+    /// Whether the Line holds the block's own source for Aegisub, not what the block shows.
+    pub is_for_aegisub: bool,
+}
+
 /// Output of [`compile_to_ass`].
 #[derive(Debug, Clone)]
 pub struct CompiledAss {
     pub ass_bytes: Vec<u8>,
     pub document: DocumentParts<Line>,
-    /// The block each Line of `document` comes from, in the same order.
-    pub sources: Vec<HssId>,
+    /// Where each Line of `document` comes from, in the same order.
+    pub sources: Vec<LineSource>,
     pub input_hash: String,
     pub output_hash: String,
     pub diagnostics: Vec<HssDiagnostic>,
@@ -315,6 +323,7 @@ pub fn compile_to_ass(
                 line: template_as_comment_line(t),
                 source: t.id.clone(),
                 generated: false,
+                is_for_aegisub: true,
             });
         }
         for g in &graphs {
@@ -322,6 +331,7 @@ pub fn compile_to_ass(
                 line: graph_as_comment_line(g),
                 source: g.id.clone(),
                 generated: false,
+                is_for_aegisub: true,
             });
         }
     }
@@ -360,6 +370,7 @@ pub fn compile_to_ass(
                                     ),
                                     source: line.id.clone(),
                                     generated: false,
+                                    is_for_aegisub: false,
                                 });
                             }
                             EffectKind::Gradient | EffectKind::Frames | EffectKind::Other(_) => {
@@ -418,6 +429,7 @@ pub fn compile_to_ass(
                     ),
                     source: line.id.clone(),
                     generated: false,
+                    is_for_aegisub: false,
                 });
 
                 append_matching_graphs(
@@ -444,6 +456,7 @@ pub fn compile_to_ass(
                         line: karaoke_as_source_comment(kara),
                         source: kara.id.clone(),
                         generated: false,
+                        is_for_aegisub: true,
                     });
                 }
                 if kara.comment {
@@ -489,6 +502,7 @@ pub fn compile_to_ass(
                             line,
                             source: kara.id.clone(),
                             generated: false,
+                            is_for_aegisub: false,
                         });
                     }
                 }
@@ -616,7 +630,11 @@ pub fn compile_to_ass(
         records: Chunked::from(style_records),
     });
 
-    let sources = events.iter().map(|ev| ev.source.clone()).collect();
+    let sources = events.iter().map(|ev| LineSource {
+        block: ev.source.clone(),
+        is_for_aegisub: ev.is_for_aegisub,
+    });
+    let sources = sources.collect();
     let mut event_records = Vec::with_capacity(events.len() + 1);
     event_records.push(Record::Opaque(OpaqueRecord {
         span: SourceSpan::default(),
@@ -944,6 +962,7 @@ struct PlannedEvent {
     line: Line,
     source: HssId,
     generated: bool,
+    is_for_aegisub: bool,
 }
 
 fn passes_export_filters(line: &LineBlock, options: &CompileOptions<'_>) -> bool {
@@ -1114,6 +1133,7 @@ fn map_generated_lines(
                 },
                 source: source_id.clone(),
                 generated: true,
+                is_for_aegisub: false,
             }
         })
         .collect()
