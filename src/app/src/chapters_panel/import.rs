@@ -286,10 +286,13 @@ fn from_marked_lines(window: WindowId, session: Entity<DocumentSessionEntity>, c
 }
 
 fn frame_start(timeline: &MediaTimeline, ms: i64) -> Option<i64> {
-    timeline.ms_at_frame(timeline.frame_at_ms(ms)?)
+    let frame = timeline.frame_at_ms(ms)?;
+    let (start, end) = timeline.frame_bounds_ms(frame)?;
+    let is_last = frame + 1 >= timeline.timecodes().frame_count();
+    let after_the_video = is_last && ms >= end;
+    (!after_the_video).then_some(start)
 }
 
-/// A Line's start is usually set between two frames, so its first frame is the next one.
 fn first_shown(timeline: &MediaTimeline, ms: i64) -> Option<i64> {
     let start = frame_start(timeline, ms)?;
     if start >= ms {
@@ -299,7 +302,6 @@ fn first_shown(timeline: &MediaTimeline, ms: i64) -> Option<i64> {
     next.filter(|&next| next >= ms).or(Some(start))
 }
 
-/// Files round a frame's time in different ways, so a chapter within a millisecond of a frame is on it.
 fn nearest_start(timeline: &MediaTimeline, ms: i64) -> Option<i64> {
     let start = frame_start(timeline, ms)?;
     if ms - start <= 1 {
@@ -664,6 +666,10 @@ mod tests {
         assert_eq!(starts(79), [80, 80, 40]);
         assert_eq!(starts(81), [120, 81, 80]);
         assert_eq!(starts(3_990), [3_960, 3_960, 3_960]);
+        for start in [first_shown, nearest_start, frame_start] {
+            assert_eq!(start(&timeline, 4_000), None);
+            assert_eq!(start(&timeline, 720_000), None);
+        }
 
         timeline.set_timecodes(Timecodes::cfr(24_000, 1_001, 100));
         for start in [42, 83, 125, 167] {
