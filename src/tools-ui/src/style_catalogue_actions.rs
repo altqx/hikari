@@ -4,8 +4,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, Focusable as _, IntoElement, KeyDownEvent, Pixels,
-    SharedString, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, Bounds, Context, Entity, Focusable as _, FontWeight, IntoElement,
+    KeyDownEvent, Pixels, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_document::DocumentId;
@@ -28,6 +28,7 @@ use hikari_tools::style_manager::{
 };
 
 use crate::attachments_window::start_folder;
+use crate::qt_controls::text_width;
 use crate::shift_parts::{remember_tier, remembered_tier};
 use crate::style_manager_panel::StyleManagerView;
 use crate::style_manager_window::{StyleStep, measured, text};
@@ -35,6 +36,7 @@ use crate::style_manager_window::{StyleStep, measured, text};
 const SAVE_TIER_LIST: &str = "styleCatalogs";
 const STYLE_FILE_ROLE: FileDialogRole = FileDialogRole::Custom("styleFile");
 const POPOVER_WIDTH: f32 = 240.0;
+const ROW_GAP: f32 = 4.0;
 
 const FIELD_GROUPS: [(u32, &str); 12] = [
     (style_field::FONT_NAME, "styles-font-5856859a"),
@@ -106,6 +108,10 @@ pub(crate) struct ListsKey {
     catalogue: Vec<u8>,
     in_file: Vec<Vec<u8>>,
     in_catalogue: Vec<Vec<u8>>,
+}
+
+fn style_file_filter() -> FileFilter {
+    FileFilter::new("styles-ass-subtitle-files", ["ass"])
 }
 
 const fn shared(tier: Tier) -> SharedTier {
@@ -656,7 +662,7 @@ impl StyleManagerView {
         let request = OpenFileRequest {
             role: STYLE_FILE_ROLE,
             prompt_ftl: title.into(),
-            filters: vec![FileFilter::new("styles-ass-subtitle-files", ["*.ass"])],
+            filters: vec![style_file_filter()],
             multiple: false,
             initial_dir: Some(folder.clone()),
         };
@@ -818,7 +824,7 @@ impl StyleManagerView {
             div()
                 .flex()
                 .flex_row_for(program_direction(cx))
-                .justify_end()
+                .justify_end_for(program_direction(cx))
                 .child(save),
         );
         Some(popover.into_any_element())
@@ -833,7 +839,27 @@ impl StyleManagerView {
             .collect()
     }
 
-    fn catalogue_box(&self, cx: &mut Context<Self>) -> ComboBox {
+    fn in_tiers(&self) -> bool {
+        self.catalogs.has_project() && !self.catalogs.from_plugin()
+    }
+
+    /// The least the catalogue row takes with everything in it.
+    pub(crate) fn catalogue_row_width(&self, window: &mut Window, cx: &mut App) -> Pixels {
+        const HEADING_END: f32 = 8.0;
+        const BUTTON: f32 = 24.0;
+        let heading = self.t("styles-catalogue", cx);
+        let heading = text_width(&heading, FontWeight::SEMIBOLD, window, cx).ceil();
+        let parts = if self.in_tiers() {
+            let chip =
+                TierChip::width(&self.i18n, shared(self.catalogs.current_tier()), window, cx);
+            chip + 3.0 * BUTTON + 5.0 * ROW_GAP
+        } else {
+            2.0 * BUTTON + 3.0 * ROW_GAP
+        };
+        heading + px(HEADING_END + ComboBox::MIN_WIDTH + parts)
+    }
+
+    fn catalogue_box(&self, window: &mut Window, cx: &mut Context<Self>) -> ComboBox {
         let rows = self.catalog_rows();
         let (name, tier) = (self.catalog_name(), self.catalog_tier());
         let current = rows.iter().position(|r| r.name == name && r.tier == tier);
@@ -846,11 +872,23 @@ impl StyleManagerView {
                 hidden: row.hidden,
             })
             .collect();
-        let items = rows.into_iter().map(|row| row.name.into()).collect();
+        let items: Vec<SharedString> = rows.into_iter().map(|row| row.name.into()).collect();
+        let list_width = if self.catalogs.has_project() {
+            let widest = (items.iter())
+                .map(|name| text_width(name, FontWeight::NORMAL, window, cx).ceil())
+                .fold(px(0.0), Pixels::max);
+            let chip =
+                TierChip::width(&self.i18n, shared(self.catalogs.current_tier()), window, cx);
+            ComboBox::MIN_WIDTH.max(f32::from(widest) + ComboBox::TEXT_MARGINS) + chip + 8.0
+        } else {
+            0.0
+        };
         let view = cx.entity().downgrade();
         ComboBox::new("styleCatalog", items, current)
             .aria_label(self.t("styles-style-catalogue", cx))
             .presets(&self.i18n, tiers, self.catalogs.has_project())
+            .accent_rows()
+            .list_min_width(list_width)
             .on_select(move |index, window, cx| {
                 let _ = view.update(cx, |this, cx| {
                     if let Some(row) = this.catalog_rows().into_iter().nth(index) {
@@ -861,9 +899,14 @@ impl StyleManagerView {
             })
     }
 
-    pub(crate) fn catalogue_row(&self, heading: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn catalogue_row(
+        &self,
+        heading: AnyElement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let dir = program_direction(cx);
-        let in_tiers = self.catalogs.has_project() && !self.catalogs.from_plugin();
+        let in_tiers = self.in_tiers();
         let tier = self.catalogs.current_tier();
         let deletable = !self.catalogs.from_plugin()
             && (tier == Tier::Project || self.catalogs.current() != b"Default");
@@ -887,13 +930,13 @@ impl StyleManagerView {
                 .on_click(cx.listener(|this, _, window, cx| this.open_tier_menu(window, cx)));
             measured(&ui.tier_button, button.into_any_element())
         });
-        let (new_button, combo) = (ui.new_button.clone(), self.catalogue_box(cx));
+        let (new_button, combo) = (ui.new_button.clone(), self.catalogue_box(window, cx));
         div()
             .mt(px(8.0))
             .flex()
             .flex_row_for(dir)
             .items_center()
-            .gap(px(4.0))
+            .gap(px(ROW_GAP))
             .child(heading)
             .child(div().flex_1().min_w(px(0.0)).child(combo))
             .children(chip)
@@ -927,5 +970,21 @@ impl StyleManagerView {
         }));
         let bounds = &self.ui.catalogue.from_catalogue_button;
         measured(bounds, button.into_any_element()).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use hikari_shell::filter_matching_paths;
+
+    use super::style_file_filter;
+
+    #[test]
+    fn a_chosen_ass_file_reaches_the_chooser() {
+        let chosen = ["Episode 1.ass", "OLD.ASS", "notes.txt"].map(PathBuf::from);
+        let kept = filter_matching_paths(chosen.to_vec(), &[style_file_filter()]);
+        assert_eq!(kept, &chosen[..2]);
     }
 }
