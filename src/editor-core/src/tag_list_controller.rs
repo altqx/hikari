@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use hikari_seams::{CompletionItem, EditorField, HoverInfo};
+use hikari_seams::EditorField;
 
 use crate::snippet;
 use crate::tag_list::{TAG_ENTRIES, TAG_LIST_MAX_VISIBLE, TagCompletion, TagListOptions};
@@ -28,28 +28,6 @@ pub struct ProviderRow {
     pub snippet: bool,
 }
 
-impl ProviderRow {
-    /// Converts a UTF-8 `hikari-seams` [`CompletionItem`] into a UTF-16 [`ProviderRow`] for `text`.
-    pub fn from_seam_item(
-        item: CompletionItem,
-        text: &str,
-        source: impl Into<String>,
-        snippet: bool,
-    ) -> Self {
-        let from = utf8_to_utf16_offset(text, item.replace_range.start);
-        let to = utf8_to_utf16_offset(text, item.replace_range.end);
-        Self {
-            label: item.label,
-            insert: item.insert_text,
-            detail: item.detail.unwrap_or_default(),
-            source: source.into(),
-            from,
-            to,
-            snippet,
-        }
-    }
-}
-
 /// Hover tooltip delivered by a plugin hover provider (UTF-16 offsets).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderHover {
@@ -57,18 +35,6 @@ pub struct ProviderHover {
     pub source: String,
     pub from: usize,
     pub to: usize,
-}
-
-impl ProviderHover {
-    /// Converts a UTF-8 `hikari-seams` [`HoverInfo`] into a UTF-16 [`ProviderHover`] for `text`.
-    pub fn from_seam_hover(info: HoverInfo, text: &str, source: impl Into<String>) -> Self {
-        Self {
-            text: info.markdown,
-            source: source.into(),
-            from: utf8_to_utf16_offset(text, info.range.start),
-            to: utf8_to_utf16_offset(text, info.range.end),
-        }
-    }
 }
 
 /// Active hover state attached to a field and UTF-16 offset.
@@ -124,11 +90,6 @@ pub enum TagListRow {
     },
 }
 
-fn utf8_to_utf16_offset(text: &str, byte_offset: usize) -> usize {
-    let clamped = byte_offset.min(text.len());
-    text[..clamped].encode_utf16().count()
-}
-
 fn is_tag_word_u16(c: u16) -> bool {
     (u16::from(b'a')..=u16::from(b'z')).contains(&c)
         || (u16::from(b'A')..=u16::from(b'Z')).contains(&c)
@@ -167,6 +128,7 @@ pub struct TagListController {
     provided: Vec<ProviderRow>,
     provided_selection: isize,
     asked: u64,
+    awaits_rows: bool,
     hover_asked: u64,
     hover: Option<ActiveHover>,
     generation: u64,
@@ -207,6 +169,11 @@ impl TagListController {
 
     pub fn open(&self) -> bool {
         self.completion.open() || !self.provided.is_empty()
+    }
+
+    /// Whether plugins or language servers still have to answer the last query.
+    pub fn awaits_rows(&self) -> bool {
+        self.awaits_rows
     }
 
     pub fn popup_shown(&self) -> bool {
@@ -330,6 +297,7 @@ impl TagListController {
         let asks = has_provider && (provider_triggers.contains(&key) || !self.served.is_empty());
         let query = if asks {
             self.asked += 1;
+            self.awaits_rows = true;
             Some(CompletionQuery {
                 request_id: self.asked,
                 field,
@@ -399,6 +367,7 @@ impl TagListController {
         }
         let query = if has_provider {
             self.asked += 1;
+            self.awaits_rows = true;
             Some(CompletionQuery {
                 request_id: self.asked,
                 field,
@@ -419,6 +388,7 @@ impl TagListController {
         if request_id != self.asked {
             return false;
         }
+        self.awaits_rows = false;
         self.served = rows;
         self.join_rows();
         self.generation += 1;
@@ -536,6 +506,7 @@ impl TagListController {
         self.served.clear();
         self.provided.clear();
         self.asked += 1;
+        self.awaits_rows = false;
         self.generation += 1;
         Some(TagListPut {
             text: put.text,
@@ -547,6 +518,7 @@ impl TagListController {
 
     pub fn close(&mut self) {
         self.asked += 1;
+        self.awaits_rows = false;
         if !self.open() {
             return;
         }

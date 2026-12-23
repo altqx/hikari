@@ -9,8 +9,8 @@ use hikari_plugin_protocol::grants::{GrantScope, GrantSet, path_inside};
 use hikari_plugin_protocol::manifest::{Manifest, NodeContribution, NodePort};
 use hikari_plugin_protocol::rpc::{PluginRpcError, check_rpc_grant};
 use hikari_seams::{
-    BlockedNodePlugin, CompletionItem, EditorCompletionProvider, EditorField, HoverInfo,
-    NodePluginBlock, NodePluginDescriptor, NodePluginListing, NodePluginPort, NodePluginProvider,
+    BlockedNodePlugin, NodePluginBlock, NodePluginDescriptor, NodePluginListing, NodePluginPort,
+    NodePluginProvider,
 };
 use serde_json::Value;
 
@@ -46,12 +46,11 @@ fn grants_for_manifest(manifest: &Manifest) -> GrantSet {
     grants
 }
 
-/// L0 bridge tying enabled plugin manifests to `hikari_seams::{NodePluginProvider, EditorCompletionProvider}`.
+/// L0 bridge tying enabled plugin manifests to `hikari_seams::NodePluginProvider`.
 pub struct PluginRegistryBridge {
     manifests: RwLock<BTreeMap<String, (Manifest, PathBuf)>>,
     nodes_off: RwLock<BTreeMap<String, String>>,
     generation: AtomicU64,
-    trigger_chars: Vec<char>,
 }
 
 impl Default for PluginRegistryBridge {
@@ -66,7 +65,6 @@ impl PluginRegistryBridge {
             manifests: RwLock::new(BTreeMap::new()),
             nodes_off: RwLock::new(BTreeMap::new()),
             generation: AtomicU64::new(1),
-            trigger_chars: vec!['\\', '{'],
         }
     }
 
@@ -220,47 +218,5 @@ impl NodePluginProvider for PluginRegistryBridge {
 
     fn generation(&self) -> u64 {
         self.generation.load(Ordering::SeqCst)
-    }
-}
-
-impl EditorCompletionProvider for PluginRegistryBridge {
-    fn trigger_chars(&self, _field: EditorField) -> &[char] {
-        &self.trigger_chars
-    }
-
-    fn completions(
-        &self,
-        _field: EditorField,
-        text: &str,
-        caret_utf8: usize,
-        _trigger: Option<char>,
-    ) -> Vec<CompletionItem> {
-        let guard = self.manifests.read().unwrap_or_else(|e| e.into_inner());
-        let prefix_slice = &text[..caret_utf8.min(text.len())];
-        let mut items = Vec::new();
-        for (manifest, _) in guard.values() {
-            for snippet in &manifest.snippets {
-                if !snippet.prefix.is_empty() && prefix_slice.ends_with(&snippet.prefix) {
-                    let start = prefix_slice.len() - snippet.prefix.len();
-                    items.push(CompletionItem {
-                        label: snippet.title.clone(),
-                        insert_text: snippet.insert.clone(),
-                        detail: (!snippet.description.is_empty())
-                            .then(|| snippet.description.clone()),
-                        replace_range: start..prefix_slice.len(),
-                    });
-                }
-            }
-        }
-        items
-    }
-
-    fn has_hover(&self, _field: EditorField) -> bool {
-        let guard = self.manifests.read().unwrap_or_else(|e| e.into_inner());
-        guard.values().any(|(m, _)| m.hover.is_some())
-    }
-
-    fn hover(&self, _field: EditorField, _text: &str, _offset_utf8: usize) -> Option<HoverInfo> {
-        None
     }
 }
