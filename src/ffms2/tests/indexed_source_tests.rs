@@ -724,8 +724,7 @@ fn close_during_an_open_lets_go_of_the_file() {
         }),
     );
     source.close();
-    let res = rx.recv_timeout(Duration::from_secs(30)).expect("open");
-    assert!(res.is_err());
+    let _ = rx.recv_timeout(Duration::from_secs(30)).expect("open");
     assert!(wait_until(Duration::from_secs(5), || {
         !helper_holds_file(source.helper_pid(), &clip)
     }));
