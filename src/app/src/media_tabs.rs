@@ -18,7 +18,7 @@ use crate::media_commands::{
 use crate::tab_media::{MediaFile, TabMedia, shown_video_position, tab_media, update_tab_media};
 use crate::video_follow::line_to_open_video_at;
 use crate::video_open::{
-    OpenedFor, VideoAudio, cancel_video_open, close_shown_video, start_video_open,
+    OpenedFor, VideoAudio, cancel_video_open, close_shown_video, is_opening_video, start_video_open,
 };
 use crate::video_wiring::{LiveVideoHandle, live_video};
 use crate::window_media::{
@@ -134,12 +134,12 @@ pub(crate) fn follow_current_tab(cx: &mut App) {
     if previous == current {
         return;
     }
+    cancel_video_open(cx);
     if let Some(previous) = previous
         && let Some(position) = shown_video_position(previous, cx)
     {
         update_tab_media(previous, cx, |media| media.position_ms = position);
     }
-    cancel_video_open(cx);
     close_shown_video(cx);
     let tabs = default_window_state::<MediaTabs>(cx);
     tabs.shown = current;
@@ -238,7 +238,8 @@ fn reopen_shown_media(document: DocumentId, file: MediaFile, cx: &mut App) {
 }
 
 pub(crate) fn video_is_shown(cx: &App) -> bool {
-    window_state::<LiveVideoHandle>(cx).is_some_and(|live| live.0.metadata().is_some())
+    !is_opening_video(cx)
+        && window_state::<LiveVideoHandle>(cx).is_some_and(|live| live.0.metadata().is_some())
 }
 
 pub(crate) fn keep_keyframes_for_next_video(cx: &mut App) {
@@ -263,6 +264,14 @@ pub(crate) fn video_asked(path: &Path, cx: &mut App) {
             media.keyframes.clear();
         }
     });
+}
+
+/// Takes back [`video_asked`] when the video isn't opened after all and the old one stays.
+pub(crate) fn restore_tab_video(document: DocumentId, record: TabMedia, cx: &mut App) {
+    let tabs = default_window_state::<MediaTabs>(cx);
+    tabs.asked_by_user = false;
+    tabs.keyframes_wait = false;
+    update_tab_media(document, cx, |media| media.take_video_of(record));
 }
 
 /// Forgets a video that did not open, as it was never this document's.

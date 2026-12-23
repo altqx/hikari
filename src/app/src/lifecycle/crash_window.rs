@@ -11,7 +11,7 @@ use gpui::{
     IntoElement, ParentElement, Render, SharedString, Styled, Window, canvas, div, prelude::*, px,
 };
 use gpui::{Entity, Focusable as _, Subscription};
-use gpui_component::input::{InputEvent, OutdentInline, TextareaState};
+use gpui_component::input::{InputEvent, TextareaState};
 use hikari_a11y::ControlA11yExt as _;
 use hikari_crash_report::{
     CrashRecord, CrashReports, CrashReportsConfig, TelemetrySink, record_of_minidump,
@@ -19,7 +19,7 @@ use hikari_crash_report::{
 };
 use hikari_os_hooks::{CRASH_RECORD_FILE, RecoveryCallback};
 use hikari_settings::WindowId;
-use hikari_shell::controls::Button;
+use hikari_shell::controls::{Button, focus_as_tab};
 use hikari_shell::{
     CommandRegistry, I18nHandle, LocaleChanged, SettingsHandle, ToastButton, ToastHandle,
     ToastLevel,
@@ -27,12 +27,11 @@ use hikari_shell::{
 use serde_json::Value;
 
 use super::dialog_window::{
-    BODY_TEXT_PX, DialogChrome, DialogSpec, dialog_chrome, field_box, icon, icon_text_button,
-    open_dialog, palette, plain_button, primary_button, retitle_with_language, tr, tr_args,
-    tr_count,
+    BODY_TEXT_PX, DialogChrome, DialogSpec, SectionToggle, check_box, default_button,
+    dialog_chrome, field_box, icon, icon_text_button, open_dialog, palette, plain_button,
+    primary_button, retitle_with_language, row, tr, tr_args, tr_count,
 };
 use super::local_time::{local, short_date, short_time};
-use super::report_issue::check_box;
 use super::telemetry::{self, EntitySettings};
 use crate::crash_test;
 
@@ -438,6 +437,7 @@ fn when_text(when_secs: Option<i64>, cx: &App) -> String {
 
 pub(crate) struct CrashReportWindow {
     focus: FocusHandle,
+    default: FocusHandle,
     source: &'static str,
     kind: String,
     expanded: bool,
@@ -509,7 +509,7 @@ impl CrashReportWindow {
         };
         open_dialog(spec, cx, move |window, cx| {
             retitle_with_language(move |cx| tr(cx, title), window, cx);
-            let focus = cx.focus_handle();
+            let default = cx.focus_handle().tab_stop(true);
             let note = super::report_issue::text_area_state(tr(cx, placeholder), window, cx);
             let note_events = cx.subscribe_in(
                 &note,
@@ -544,17 +544,18 @@ impl CrashReportWindow {
                 ));
             }
             if source == SENT {
-                window.focus(&focus, cx);
+                focus_as_tab(&default, window, cx);
             } else {
                 let note_focus = note.read(cx).focus_handle(cx);
-                window.focus(&note_focus, cx);
+                focus_as_tab(&note_focus, window, cx);
             }
             window.on_window_should_close(cx, move |_, cx| {
                 dismiss_unanswered(source, cx);
                 true
             });
             Self {
-                focus,
+                focus: cx.focus_handle(),
+                default,
                 source,
                 kind,
                 expanded: source == SENT,
@@ -579,8 +580,7 @@ impl CrashReportWindow {
     fn work_section(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let work = self.work.as_ref()?;
         let p = palette(cx);
-        let mut row = div()
-            .flex()
+        let mut line = row(cx)
             .items_start()
             .gap(px(10.0))
             .children(icon(
@@ -593,7 +593,7 @@ impl CrashReportWindow {
             ))
             .child(div().flex_1().min_w_0().child(work.detail.clone()));
         if work.restorable {
-            row = row.child(icon_text_button(
+            line = line.child(icon_text_button(
                 "crashReportRestore",
                 "last-session",
                 tr(cx, "session-restore-session"),
@@ -604,7 +604,7 @@ impl CrashReportWindow {
             ));
         }
         if work.has_autosaves {
-            row = row.child(icon_text_button(
+            line = line.child(icon_text_button(
                 "crashReportAutosaves",
                 "autosave",
                 tr(cx, "session-autosaves-924803ce"),
@@ -637,7 +637,7 @@ impl CrashReportWindow {
                 .flex_col()
                 .gap(px(BODY_GAP))
                 .child(section_head(tr(cx, "reports-your-work"), None, cx))
-                .child(row)
+                .child(line)
                 .child(measured.absolute().size_full())
                 .into_any_element(),
         )
@@ -668,13 +668,12 @@ fn dismiss_unanswered(source: &str, cx: &mut App) {
 
 fn section_head(title: SharedString, note: Option<SharedString>, cx: &App) -> impl IntoElement {
     let p = palette(cx);
-    let mut row = div()
-        .flex()
+    let mut line = row(cx)
         .items_center()
         .child(div().font_weight(FontWeight::BOLD).child(title))
         .child(div().flex_1());
     if let Some(note) = note {
-        row = row.child(
+        line = line.child(
             div()
                 .text_color(p.muted)
                 .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
@@ -686,7 +685,7 @@ fn section_head(title: SharedString, note: Option<SharedString>, cx: &App) -> im
         .flex_col()
         .gap(px(4.0))
         .mt(px(6.0))
-        .child(row)
+        .child(line)
         .child(div().h(px(1.0)).w_full().bg(p.line))
 }
 
@@ -747,7 +746,7 @@ impl Render for CrashReportWindow {
         } else {
             ("notice-warning", p.raw_warning)
         };
-        let mut header = div().flex().gap(px(14.0)).w(px(572.0));
+        let mut header = row(cx).gap(px(14.0)).w(px(572.0));
         if let Some(glyph) = icon(role, 32.0, colour, colour, window, cx) {
             header = header.child(glyph);
         }
@@ -757,6 +756,7 @@ impl Render for CrashReportWindow {
                 .flex_col()
                 .gap(px(4.0))
                 .flex_1()
+                .min_w_0()
                 .child(
                     div()
                         .text_size(px(BODY_TEXT_PX * 15.0 / 13.0))
@@ -782,34 +782,18 @@ impl Render for CrashReportWindow {
             window.resize(gpui::size(window.bounds().size.width, height));
         }
         let entity = cx.entity().downgrade();
-        let mut toggle = div()
-            .id("crashReportContents")
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .min_h(px(20.0))
-            .cursor_pointer()
-            .on_click(move |_, _, cx| {
+        let toggle = SectionToggle::new(
+            "crashReportContents",
+            tr(cx, "reports-what-the-report-contains"),
+            summary,
+            expanded,
+            move |_, cx| {
                 let _ = entity.update(cx, |this, cx| {
                     this.expanded = !this.expanded;
                     cx.notify();
                 });
-            });
-        let chevron = if expanded {
-            "chevron-down"
-        } else {
-            "chevron-right"
-        };
-        if let Some(glyph) = icon(chevron, 16.0, p.raw_text, p.raw_text, window, cx) {
-            toggle = toggle.child(glyph);
-        }
-        toggle = toggle
-            .child(
-                div()
-                    .font_weight(FontWeight::BOLD)
-                    .child(tr(cx, "reports-what-the-report-contains")),
-            )
-            .child(div().ml(px(4.0)).text_color(p.muted).child(summary));
+            },
+        );
         let mut contents = div().flex().flex_col().gap(px(8.0)).child(toggle);
         if expanded {
             let copy_text = report_text.clone();
@@ -858,11 +842,10 @@ impl Render for CrashReportWindow {
         let mut buttons = Vec::new();
         if sent {
             buttons.push(
-                primary_button(
+                default_button(
                     "crashReportClose",
                     tr(cx, "reports-close"),
-                    true,
-                    cx,
+                    &self.default,
                     |_, window, _| window.remove_window(),
                 )
                 .into_any_element(),
@@ -879,10 +862,6 @@ impl Render for CrashReportWindow {
             body.push(
                 div()
                     .w_full()
-                    .capture_action(|_: &OutdentInline, window, cx| {
-                        window.focus_prev(cx);
-                        cx.stop_propagation();
-                    })
                     .child(super::report_issue::text_area(
                         "reports-note",
                         &self.note,
@@ -906,16 +885,13 @@ impl Render for CrashReportWindow {
                     }
                 };
                 leading.push(
-                    div()
-                        .id("crashReportAlwaysSend")
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .cursor_pointer()
-                        .child(check_box("crashReportAlwaysSendBox", always, cx, |_| {}))
-                        .child(tr(cx, "reports-always-send-crash-reports"))
-                        .on_click(move |_, _, cx| toggle_always(cx))
-                        .into_any_element(),
+                    check_box(
+                        "crashReportAlwaysSend",
+                        always,
+                        tr(cx, "reports-always-send-crash-reports"),
+                        move |_, cx| toggle_always(cx),
+                    )
+                    .into_any_element(),
                 );
                 let note = note_text.clone();
                 buttons.push(
@@ -956,7 +932,6 @@ impl Render for CrashReportWindow {
         }
         body.push(contents.into_any_element());
         let note = note_text;
-        let note_focus = self.note.read(cx).focus_handle(cx);
         dialog_chrome(
             DialogChrome {
                 body,
@@ -971,9 +946,6 @@ impl Render for CrashReportWindow {
                 window.remove_window();
             },
             move |window, cx| {
-                if note_focus.is_focused(window) {
-                    return;
-                }
                 if sent {
                     window.remove_window();
                 } else if can_send {

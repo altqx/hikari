@@ -199,7 +199,7 @@ impl AutomationPanelView {
         }
     }
 
-    /// The row's shortcut, "Add shortcut" on the current row, or the recorder.
+    /// The row's shortcut, "Add shortcut" on the current row and its room on others, or the recorder.
     pub(super) fn render_keys(
         &self,
         index: usize,
@@ -207,10 +207,10 @@ impl AutomationPanelView {
         ordinal: usize,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> AnyElement {
         let id = macro_keys::shortcut_id(path, ordinal);
         if self.is_recording(&id) {
-            return Some(self.render_recorder(window, cx));
+            return self.render_recorder(window, cx);
         }
         let roles = active_theme(cx).roles;
         let keys = macro_keys::keys_of(&id, cx).map(|(keys, accel)| {
@@ -218,8 +218,15 @@ impl AutomationPanelView {
             (keys, taken)
         });
         let (path, current) = (path.to_owned(), Current::Macro(path.to_owned(), ordinal));
+        let frame = div()
+            .flex_shrink_0()
+            .px(px(6.0))
+            .py(px(2.0))
+            .rounded(px(RADIUS))
+            .text_size(small_px(window, 2.0));
+        let add = self.tr("automation-add-shortcut", cx);
         if keys.is_none() && self.current.as_ref() != Some(&current) {
-            return None;
+            return frame.border_1().invisible().child(add).into_any_element();
         }
         let taken = keys.as_ref().is_some_and(|(_, taken)| *taken);
         let hover = colour_to_rgba(roles.hover());
@@ -229,19 +236,11 @@ impl AutomationPanelView {
                 let name = self.tr_args("automation-shortcut-96edc4dc", &name, cx);
                 (SharedString::from(keys), name, true)
             }
-            None => {
-                let text = self.tr("automation-add-shortcut", cx);
-                (text.clone(), text, false)
-            }
+            None => (add.clone(), add, false),
         };
-        let button = div()
+        frame
             .id(("keys", index))
             .a11y_button(name)
-            .flex_shrink_0()
-            .px(px(6.0))
-            .py(px(2.0))
-            .rounded(px(RADIUS))
-            .text_size(small_px(window, 2.0))
             .text_color(colour_to_rgba(if taken {
                 roles.warning()
             } else {
@@ -258,12 +257,13 @@ impl AutomationPanelView {
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 this.record(&path, ordinal, window, cx);
-            }));
-        Some(button.into_any_element())
+            }))
+            .into_any_element()
     }
 
     fn render_recorder(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let roles = active_theme(cx).roles;
+        let dir = program_direction(cx);
         let pressed = self.recording.as_ref().and_then(|r| r.pressed.as_ref());
         let shown = pressed.map(|pressed| pressed.keys.clone());
         let clear = self.tr("automation-clear-shortcut", cx);
@@ -284,10 +284,10 @@ impl AutomationPanelView {
             .flex_shrink_0()
             .min_w(px(RECORDER_MIN_WIDTH))
             .py(px(2.0))
-            .pl(px(6.0))
-            .pr(px(2.0))
+            .ps_for(dir, px(6.0))
+            .pe_for(dir, px(2.0))
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(2.0))
             .bg(colour_to_rgba(roles.field()))
@@ -352,6 +352,7 @@ impl AutomationPanelView {
                 .mb(px(4.0))
                 .text_size(small_px(window, 2.0))
                 .text_color(colour_to_rgba(colour))
+                .text_align_by(&text)
                 .child(text)
                 .into_any_element(),
         )
@@ -369,6 +370,7 @@ impl AutomationPanelView {
         let title = self.tr("automation-reassign-shortcut", cx);
         let text = self.tr_args("automation-is-assigned-to-assign-it", &args, cx);
         let roles = active_theme(cx).roles;
+        let dir = program_direction(cx);
         let keep_both = question.can_keep_both.then(|| {
             Button::new("reassignKeepBoth", self.tr("automation-keep-both", cx)).on_click(
                 cx.listener(|this, _: &ClickEvent, window, cx| this.assign(false, window, cx)),
@@ -376,7 +378,7 @@ impl AutomationPanelView {
         });
         let buttons = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .justify_end()
             .gap(px(8.0))
             .child(
@@ -414,6 +416,7 @@ impl AutomationPanelView {
             .border_1()
             .border_color(colour_to_rgba(roles.line()))
             .rounded(px(4.0))
+            .text_align_for(dir)
             .child(div().font_weight(FontWeight::BOLD).child(title))
             .child(text)
             .child(buttons);

@@ -3915,6 +3915,7 @@ dependencies = [
  "smallvec",
  "sys-locale",
  "toml 1.2.3+spec-1.1.0",
+ "trash",
  "ureq",
  "url",
 ]
@@ -5208,6 +5209,7 @@ dependencies = [
  "hikari-seams",
  "hikari-subtitle",
  "hikari-tool-process",
+ "notify",
  "serde",
  "serde_json",
  "similar",
@@ -5219,17 +5221,19 @@ dependencies = [
 name = "hikari-vcs-panel"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
+ "gpui-component",
  "gpui_platform",
- "hikari-ass",
  "hikari-dock",
+ "hikari-document",
  "hikari-i18n",
- "hikari-seams",
+ "hikari-settings",
  "hikari-shell",
- "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
  "hikari-vcs",
+ "hikari-workspace",
  "serde_json",
 ]
 

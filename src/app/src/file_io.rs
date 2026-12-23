@@ -5,8 +5,8 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     AUDIO_EXTENSIONS, AppLinkRouter, CommandError, CommandRegistry, ForwardedLaunchQueue,
-    I18nHandle, SettingsHandle, ToastHandle, ToastLevel, WindowRequest, WorkspaceHandle,
-    command_window, is_video_extension,
+    I18nHandle, LogSeverity, SettingsHandle, WindowRequest, WorkspaceHandle, command_window,
+    is_video_extension, log_notice,
 };
 use hikari_text_services::collate;
 use hikari_workspace::{OpenEntryPoint, OpenKind, find_same_named_file, open_kind_of};
@@ -91,10 +91,7 @@ pub fn plan_forwarded(paths: Vec<PathBuf>, more_subtitles: &[String]) -> Vec<Ope
     plans
 }
 
-fn toast_cannot_open(path: &Path, cx: &mut App) {
-    let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
+fn report_cannot_open(title: &str, path: &Path, cx: &mut App) {
     let name = path
         .file_name()
         .unwrap_or(path.as_os_str())
@@ -102,14 +99,15 @@ fn toast_cannot_open(path: &Path, cx: &mut App) {
         .into_owned();
     let mut args = FluentArgs::new();
     args.set("arg1", name);
-    let id = "documents-could-not-open-nothing-was";
-    let message = match cx.try_global::<I18nHandle>() {
-        Some(h) => h.0.read(cx).runtime().format(id, &args),
-        None => I18n::bundled().format(id, &args),
+    let texts = |i18n: &I18n| {
+        let text = i18n.format("documents-could-not-open-nothing-was", &args);
+        (i18n.get(title).into_owned(), text)
     };
-    toasts.update(cx, |host, cx| {
-        host.push(ToastLevel::Error, message, None, cx);
-    });
+    let (title, text) = match cx.try_global::<I18nHandle>() {
+        Some(h) => texts(h.0.read(cx).runtime()),
+        None => texts(&I18n::bundled()),
+    };
+    log_notice(cx, LogSeverity::Error, title, text);
 }
 
 fn make_current(shell: WindowId, cx: &mut App) {
@@ -136,10 +134,10 @@ fn dispatch_in(
     }
 }
 
-fn open_with(command: &str, path: &Path, shell: WindowId, cx: &mut App) {
+fn open_with(command: &str, title: &str, path: &Path, shell: WindowId, cx: &mut App) {
     if let Err(err) = dispatch_in(shell, command, &json!({ "file": path }), cx) {
         eprintln!("{command} {}: {err:?}", path.display());
-        toast_cannot_open(path, cx);
+        report_cannot_open(title, path, cx);
     }
 }
 
@@ -351,7 +349,7 @@ fn is_plain_local_file(path: &Path) -> bool {
 
 fn open_script(path: &Path, origin: Origin, shell: WindowId, cx: &mut App) {
     if origin == Origin::Drop || is_plain_local_file(path) {
-        open_with(LOAD_SCRIPT, path, shell, cx);
+        open_with(LOAD_SCRIPT, "automation-automation", path, shell, cx);
     }
 }
 
@@ -395,7 +393,13 @@ fn run_plan(plan: OpenPlan, origin: Origin, shell: WindowId, cx: &mut App) {
             add_page_unless_untouched(origin, shell, cx);
             open_single_video(path, shell, cx);
         }
-        OpenPlan::Session(path) => open_with("GLOBAL_LOAD_EXTERNAL_SESSION", &path, shell, cx),
+        OpenPlan::Session(path) => open_with(
+            "GLOBAL_LOAD_EXTERNAL_SESSION",
+            "documents-load-session",
+            &path,
+            shell,
+            cx,
+        ),
         OpenPlan::Script(path) => open_script(&path, origin, shell, cx),
         OpenPlan::Keyframes(path) => {
             add_page_unless_untouched(origin, shell, cx);

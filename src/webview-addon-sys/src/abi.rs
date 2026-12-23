@@ -7,7 +7,7 @@ use std::slice;
 pub const HIKARI_WEBVIEW_ABI_MAGIC: u32 = 0x484B_5756;
 
 /// Current C ABI version checked before any function pointer is invoked.
-pub const HIKARI_WEBVIEW_ABI_VERSION: u32 = 2;
+pub const HIKARI_WEBVIEW_ABI_VERSION: u32 = 3;
 
 /// Exported C symbol name looked up in `libhikari_webview.so`.
 pub const HIKARI_WEBVIEW_ABI_SYMBOL: &[u8] = b"hikari_webview_abi_v1\0";
@@ -83,6 +83,18 @@ pub struct HikariCreateConfigV1 {
     pub data_folder: HikariSlice,
 }
 
+/// A page's request for the host's text menu. `at_x` and `at_y` are parts of the page's width and height.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HikariTextMenu {
+    pub at_x: f32,
+    pub at_y: f32,
+    pub can_undo: u8,
+    pub can_redo: u8,
+    pub can_copy: u8,
+    pub can_paste: u8,
+}
+
 /// Host-owned error callback sink; the add-on borrows bytes during the call so no cross-allocator free occurs.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -100,6 +112,7 @@ pub struct HikariCallbacksV1 {
     pub on_blocked_navigation: Option<extern "C" fn(ctx: *mut c_void, ptr: *const u8, len: usize)>,
     pub on_blocked_popup: Option<extern "C" fn(ctx: *mut c_void, ptr: *const u8, len: usize)>,
     pub drop_ctx: Option<extern "C" fn(ctx: *mut c_void)>,
+    pub on_text_menu: Option<extern "C" fn(ctx: *mut c_void, menu: HikariTextMenu)>,
 }
 
 /// Host-owned async snapshot completion sink paired with a guaranteed `drop_ctx` cleanup callback.
@@ -142,6 +155,9 @@ pub type CutOutFn = unsafe extern "C" fn(
 ) -> u8;
 pub type SetScaleFn =
     unsafe extern "C" fn(handle: *mut c_void, scale: f32, err: HikariErrSink) -> u8;
+/// `chosen` is 0 for a closed menu, else the place of the command in `PageTextCommand::ALL`, from 1.
+pub type FinishTextMenuFn =
+    unsafe extern "C" fn(handle: *mut c_void, chosen: u32, err: HikariErrSink) -> u8;
 pub type StringOpFn =
     unsafe extern "C" fn(handle: *mut c_void, text: HikariSlice, err: HikariErrSink) -> u8;
 pub type UnitOpFn = unsafe extern "C" fn(handle: *mut c_void, err: HikariErrSink) -> u8;
@@ -174,6 +190,7 @@ pub struct HikariWebViewAbiV1 {
     pub pump_events: Option<PumpEventsFn>,
     pub cut_out: Option<CutOutFn>,
     pub set_scale: Option<SetScaleFn>,
+    pub finish_text_menu: Option<FinishTextMenuFn>,
 }
 
 // SAFETY: `HikariWebViewAbiV1` contains only immutable POD metadata and static function pointers.
@@ -258,6 +275,7 @@ pub(crate) struct ValidatedVTable {
     pub(crate) pump_events: PumpEventsFn,
     pub(crate) cut_out: CutOutFn,
     pub(crate) set_scale: SetScaleFn,
+    pub(crate) finish_text_menu: FinishTextMenuFn,
 }
 
 /// Validates a raw ABI table pointer before any function pointer in the table may be called.
@@ -352,5 +370,8 @@ pub(crate) unsafe fn validate_abi_v1(
         set_scale: raw
             .set_scale
             .ok_or(AddonLoadError::MissingFunction("set_scale"))?,
+        finish_text_menu: raw
+            .finish_text_menu
+            .ok_or(AddonLoadError::MissingFunction("finish_text_menu"))?,
     })
 }

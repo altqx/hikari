@@ -11,10 +11,12 @@ use hikari_audio_core::karaoke_check_controller::{
 use hikari_i18n::FluentValue;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, pressed_button_colour};
-use hikari_shell::{DialogContent, colour_to_rgba};
+use hikari_shell::{DialogContent, LocaleDirectionExt as _, colour_to_rgba, program_direction};
 
 use super::active_session;
-use super::kit::{self, DialogBody, Palette, button, list_frame, tr, tr_args};
+use super::kit::{
+    self, DialogBody, Palette, button, list_bar, list_frame, mirrored_row, tr, tr_args,
+};
 
 const DIALOG_ID: &str = "karaokeCheck";
 const LIST_HEADERS: usize = 1;
@@ -232,11 +234,9 @@ impl Render for KaraokeCheckDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let header = (!self.rows.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_row()
+            mirrored_row(cx)
                 .gap(px(12.0))
-                .pl(px(12.0))
+                .ps_for(program_direction(cx), px(12.0))
                 .py(px(4.0))
                 .text_color(p.muted)
                 .child(
@@ -272,7 +272,7 @@ impl Render for KaraokeCheckDialog {
                 .aria_label(name)
                 .aria_selected(current)
                 .flex()
-                .flex_row()
+                .flex_row_for(program_direction(cx))
                 .gap(px(12.0))
                 .h(px(30.0))
                 .items_center()
@@ -326,6 +326,7 @@ impl Render for KaraokeCheckDialog {
                     .children(header)
                     .children(rows),
             )
+            .child(list_bar("karaokeProblemsBar", &self.scroll, cx))
             .when(self.rows.is_empty(), |d| {
                 d.child(
                     div()
@@ -362,7 +363,7 @@ impl Render for KaraokeCheckDialog {
             .flex()
             .flex_col()
             .child(
-                kit::body_column()
+                kit::body_column(cx)
                     .flex_1()
                     .min_h_0()
                     .child(frame)

@@ -79,6 +79,9 @@ impl Row {
     }
 }
 
+const PREVIEW_WIDTH: f32 = 240.0;
+const LEAST_WIDTH_WITH_PREVIEW: f64 = 400.0;
+
 /// The Add node popup of the Graph panel (`NodeAddPopup.qml`).
 pub struct AddPopup {
     pub at: Option<Pt>,
@@ -645,7 +648,8 @@ pub fn render(
     }
 
     let current = popup.current.and_then(|i| rows.get(i));
-    let preview = render_preview(current, &popup.preview_scroll, &effects, pal, cx);
+    let preview = (width >= LEAST_WIDTH_WITH_PREVIEW)
+        .then(|| render_preview(current, &popup.preview_scroll, &effects, pal, cx));
 
     let mut frame = div()
         .id("node-add-popup")
@@ -684,8 +688,10 @@ pub fn render(
                     list,
                     ScrollBar::vertical("node-add-list-scroll-bar", &popup.scroll),
                 ))
-                .child(div().w(px(1.0)).h_full().bg(pal.line))
-                .child(preview),
+                .when_some(preview, |body, preview| {
+                    body.child(div().w(px(1.0)).h_full().bg(pal.line))
+                        .child(preview)
+                }),
         );
     if result_count == 0 {
         frame = frame.child(div().w_full().p(px(10.0)).text_color(pal.muted).child(
@@ -751,7 +757,7 @@ fn render_preview(
     pal: &Pal,
     cx: &App,
 ) -> AnyElement {
-    let area = div().w(px(240.0)).flex_shrink_0().h_full();
+    let area = div().w(px(PREVIEW_WIDTH)).flex_shrink_0().h_full();
     let Some(row) = row else {
         return area.into_any_element();
     };

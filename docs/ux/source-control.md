@@ -26,7 +26,7 @@ The Changes, Merge and Pull request tabs open in the Document tab row, after the
 ## Repositories
 
 - **Which ones (Q830).** Every Repository in the window's Project folder is found, nested ones and submodules too. Each is shown on its own. A Document opened from outside the Project, or with no Project, adds the Repository holding its file. The search skips `.git` internals and folders Git ignores, and stops 6 folders deep.
-- **Watching.** Changes on disk show at once: the app watches each Repository's `HEAD`, index and refs, and its working tree, and refreshes no more than every 300 ms. A change made in a terminal shows the same way.
+- **Watching.** Changes on disk show at once: the app watches each Repository's `HEAD`, index and refs, and its working tree, and refreshes no more than every 300 ms. A change made in a terminal shows the same way. Folders that Git ignores aren't watched. When the system can't watch any more folders, a bar says so with **Refresh**, and the app also reads the Repository again when its window gets focus. **Refresh** is always in the ⋯ menu.
 - **The current Repository** is the one holding the current tab's Document, or else the one picked last in the side bar. The status bar, Commit and the keys act on it.
 - **Git is the git CLI only** (Q847). See [ADR 0035](../adr/0035-source-control-is-built-in-and-runs-the-git-cli.md) for how it runs, and [Git missing or too old](#git-missing-or-too-old).
 
@@ -36,9 +36,10 @@ A new panel, **Source control** (panel id 20, glyph `source-control`). It starts
 
 From top to bottom:
 
-1. **Header.** The panel's header row, with the Repository picker when there is more than one: a `combo` with the Repository's folder name and its branch in `muted`. Then **Pull**, **Push** and ⋯. ⋯ holds Fetch, Pull (rebase), Commit and push, Amend the last commit, Undo the last commit, Stash ▸ (Stash changes, Stash staged changes, Apply the latest, Pop the latest), Discard all changes…, Open in the file manager, Open on the Host, and Settings…
-2. **Bars.** At most one, in this order: Git missing or too old, an untrusted folder ([Trust](#trust)), a merge in progress ("Merging feature/signs into main: 2 files have conflicts" with **Abort merge…**), and the driver setup ([Merge and diff drivers](#merge-and-diff-drivers)).
-3. **The commit box.** A `field` 3 lines high that grows to 8, with the placeholder "Message (Ctrl+Enter to commit on main)". At its trailing top corner sits **Write message** (`ai-assistant` glyph; see [AI](#ai)). Under it is the **Commit** split button, full width: Commit, then a ▾ with Commit and push, and Amend the last commit. It is disabled with nothing staged, and its tooltip says why. With nothing staged and changes present, it reads **Commit all** and stages the files Stage all would ([Large files and media](#large-files-and-media)).
+1. **Header.** The panel's header row, with the Repository picker when there is more than one: a `combo` with the Repository's folder name and its branch in `muted`. Then **Pull**, **Push** and ⋯. ⋯ holds Fetch, Pull (rebase), Commit and push, Amend the last commit, Undo the last commit, Stash ▸ (Stash changes, Stash staged changes, Apply the latest, Pop the latest), Discard all changes…, Refresh, Open in the file manager, Open on the Host, and Settings…
+2. **Bars.** At most one, in this order: Git missing or too old, an untrusted folder ([Trust](#trust)), a merge or rebase in progress ("Merging feature/signs into main: 2 files have conflicts" with **Abort merge…**, or **Abort rebase…**), and the driver setup ([Merge and diff drivers](#merge-and-diff-drivers)).
+3. **The commit box.** A `field` 3 lines high that grows to 8, with the placeholder "Message (Ctrl+Enter to commit on main)". At its trailing top corner sits **Write message** (`ai-assistant` glyph; see [AI](#ai)). Under it is the **Commit** split button, full width: Commit, then a ▾ with Commit and push, and Amend the last commit. It is disabled with nothing staged, and its tooltip says why. With nothing staged and changes present, it reads **Commit all** and stages the files Stage all would ([Large files and media](#large-files-and-media)). Once the conflicts of a merge are resolved, Commit finishes it, with Git's own message when the box is empty. For a rebase the button reads **Continue the rebase**.
+   - **Amend the last commit** adds what is staged to it. An empty box keeps its message. When the upstream already has the commit, amending and undoing it first say that this then needs a force push.
 4. **Groups**, each a folding heading with its count and actions on hover:
    - **Merge conflicts**, only during a merge. A row opens the [Merge tab](#the-merge-tab) for a subtitle file, and the text with its markers for any other file. Its action is **Mark resolved**.
    - **Staged changes**, with **Unstage all**.
@@ -47,6 +48,12 @@ From top to bottom:
 6. **Stashes** (folded, hidden when there are none): each with its message and age. Right-click: Apply, Pop, Show changes, Drop….
 
 **A file row** is 24 high: the file's glyph, its name, its folder in `muted`, and its status letter at the trailing end, coloured. M is `accent`, A and U are `success`, D is `danger`, R is `accent`, and C (conflict) is `warning`. Hovering shows three tool buttons: **Open changes**, **Open file**, and **Stage** or **Unstage**. Changes rows add **Discard…**. A click opens the [Changes tab](#the-changes-tab); a double-click opens the file. Right-click adds Stage, Unstage, Discard…, Add to .gitignore, Copy path, and Reveal in the Explorer.
+
+**The keyboard.** Up, Down, Home and End move through the rows, Left and Right fold a heading. Enter opens a file or switches to a branch, Space stages or unstages, Delete asks to discard, and the Menu key or Shift+F10 opens the row's menu.
+
+**A job that takes a moment** shows a line under Commit with what Git is doing, its percentage when Git gives one, and **Cancel**.
+
+**Opening a file** opens subtitles, video, audio, keyframes and timecodes in HikariSub. Any other file is shown in the file manager and never run, because a repository can bring any file.
 
 **Without a Repository.** In a Project folder that has none, the panel shows a short text and two buttons: **Start a repository** and **Clone repository…** ([Clone, start and publish](#clone-start-and-publish)). With no Project and a Document outside any Repository, it says "Open a folder or a file in a Git repository to see its changes" and offers **Open folder…** and **Clone repository…**.
 
@@ -140,7 +147,7 @@ The Grid's own row marks replace the Git-ref line marks plugin (Q839). They sit 
 ## Clone, start and publish
 
 - **Clone repository…** (Global 5378). It is in the File menu after Open folder…, and on Home in More's menu, first (Q838). The dialog has a URL field, or **From github.com ▸** for each Host instance with an Account, which lists that Account's repositories with a filter. It also has the parent folder and the new folder's name, plus **Clone** (primary). The clone runs as a job card with progress and Cancel, then opens the folder as a Project in a new window, or in this one if it is empty. Its **Trust this folder** box is off by default, so a clone opens untrusted, as any folder does, and commit waits for Trust folder (Q877).
-- **Start a repository** (Global 5379, Q856) runs `git init` in the Project folder with the default branch the user's Git gives. It offers a `.gitignore` in a dialog that shows its lines: video and audio files, the media index files (`*.lwi`, `*.ffindex`), and the private files in `.hikari/` (`project.local.toml`, `credentials.toml`), which `.hikari/.gitignore` already lists ([ADR 0030](../adr/0030-open-a-folder-as-a-project.md)). **Start** writes both. **Start without .gitignore** writes only the repository.
+- **Start a repository** (Global 5379, Q856) runs `git init` in the Project folder with the default branch the user's Git gives. It offers a `.gitignore` in a dialog that shows its lines: video and audio files, the media index files (`*.lwi`, `*.ffindex`), and the private files in `.hikari/` (`project.local.toml`, `credentials.toml`), which `.hikari/.gitignore` already lists ([ADR 0030](../adr/0030-open-a-folder-as-a-project.md)). **Start** writes both. **Start without .gitignore** leaves the `.gitignore` out. Either way it writes the `.gitattributes` lines that [keep line endings](#line-endings).
 - **Publish to…** (Global 5380) is offered in Source control while the Repository has no remote. It asks which signed-in Host instance, the owner (you or one of your organisations or groups), the name (the folder's), **Private** or **Public**, and an optional description. It creates the repository on the Host, adds it as `origin`, and pushes the current branch with its upstream set.
 
 ## Accounts and hosts
@@ -240,6 +247,8 @@ Q843:
 - **Discard and reset ask.** "Discard changes to 3 files? This can't be undone." with **Discard** as a danger button, never the default. New files go to the system trash, not away for good. Undo the last commit asks too, and keeps its changes staged.
 - **Force pushes** are offered only after a rejected push, as **Force push (with lease)…**, and they run `--force-with-lease`. They're never offered for the default branch.
 - **Unsaved work before a pull, switch, merge or stash.** If a tab in the Repository has unsaved changes, a dialog lists them and asks, each time: **Save and continue**, **Stash and continue** (saves, stashes those files with the rest, and pops them back after the switch, as Git allows), or **Cancel**. Tabs whose files change on disk reload afterwards.
+  For a stash, and for aborting a merge or rebase, only **Save and continue** and **Cancel** are offered. If the stashed changes don't fit the branch switched to, they stay in the newest stash and the app says so.
+- **A leftover lock.** When a Git command fails on `index.lock`, or was cancelled and left one, a dialog says so. It offers **Remove the lock** only while no Git command of HikariSub runs there, never as the default, and only for the lock it asked about.
 - **A tab whose file Git changes** (pull, switch, discard or merge) reloads without asking when it has no unsaved changes.
 
 ### Large files and media
@@ -273,12 +282,29 @@ Q844, with [Trusted folders](../adr/0030-open-a-folder-as-a-project.md):
 Q855:
 
 - **The opt-in.** It is a per-Repository choice in Source control's ⋯: **Merge subtitles with HikariSub…**. The dialog shows what it writes and commits:
-  - `.gitattributes` lines that name the `hikarisub` drivers for `.hss` and `.ass` files (`merge=hikarisub diff=hikarisub`; [hss.md](../formats/hss.md#git));
+  - `.gitattributes` lines that name the `hikarisub` drivers for `.hss` and `.ass` files (`merge=hikarisub diff=hikarisub`; [hss.md](../formats/hss.md#git)) and [keep their line endings](#line-endings);
   - this clone's `.git/config` definition of the merge driver, which runs this HikariSub without a window and merges per Line as the [Merge tab](#the-merge-tab) does. On conflicts it leaves Git's markers around the conflicting Lines only.
 
-  The same opt-in also defines a diff driver, so `git diff` in a terminal shows changes per Line. The `.gitattributes` change is committed alone, with the message "Merge subtitle files with HikariSub".
+  The same opt-in also defines a diff driver, so `git diff` in a terminal shows changes per Line. The `.gitattributes` change is committed alone, with the message "Merge subtitle files with HikariSub". If `.gitattributes` already had changes, it isn't committed, and the app says so. The opt-in waits while a merge or rebase is open.
 - **One-click setup.** A clone whose `.gitattributes` names the driver, but whose `.git/config` doesn't define it (or points at a HikariSub that no longer exists), gets the driver bar: "This repository merges subtitles with HikariSub. Set it up for this clone." with **Set up**. Setup writes only `.git/config`.
 - **The Merge tab doesn't need the driver.** It reads the index stages, so conflicts in the app work with or without it.
+
+### Line endings
+
+Git for Windows converts line endings by default, so a checkout, merge or discard could change every line of a subtitle file. Two `.gitattributes` lines stop that:
+
+```
+*.ass -text
+*.hss text eol=lf linguist-language=HikariSub-Source
+```
+
+An `.ass` file keeps the line endings it has. An `.hss` file always has LF, as [its format](../formats/hss.md) says.
+
+- **A new repository** gets the lines from the start.
+- **An existing repository** gets them only with the driver opt-in. Its dialog says that Git will stop converting the line endings of subtitle files, and that unchanged files are checked out again. Without the second step, every file Git had converted would show as changed.
+- **Only unchanged files are checked out again.** Which ones those are is worked out before `.gitattributes` is written. A changed, staged or untracked file, or one open with unsaved edits, is never touched.
+- **What is left is named.** The result lists each file that still has the old line endings and why: it has changes, it has unsaved edits, or it couldn't be replaced.
+- **The user's own rules win.** The lines are added to an existing `.gitattributes`. A line that already sets line endings or drivers for these files stays, HikariSub adds nothing against it, and the result names it. A rule for all files, such as `* text=auto`, doesn't count.
 
 ## Settings
 

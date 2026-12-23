@@ -14,6 +14,7 @@ use crate::packages::{
     dependency_control_scripts, install_error, is_file_of, task_script, task_status,
 };
 use crate::progress::MacroFinishKind;
+use crate::progress_card::first_meaningful_line;
 use crate::script_dialog::{DialogShownOptions, ScriptDialogController};
 
 const TASK_SCRIPT_NAME: &str = "DependencyControl";
@@ -269,7 +270,7 @@ impl AutomationRuntime {
             }
         };
         let failure = (kind == MacroFinishKind::Failed).then(|| PackageFailure {
-            reason: text.clone(),
+            reason: first_meaningful_line(&text).to_owned(),
             run: task.run,
         });
         self.packages.ended(failure);

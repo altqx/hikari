@@ -5,6 +5,7 @@ mod plugin_content;
 mod plugin_programs;
 mod project_plugin_settings;
 mod web_pages;
+mod window_projects;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -36,6 +37,7 @@ use hikari_webview_panel::register_webview_panel;
 use serde_json::Value;
 
 pub(crate) use web_pages::panel_log;
+pub(crate) use window_projects::follow as follow_window_projects;
 
 use crate::audio_wiring::has_audio;
 use crate::video_wiring::live_video;
@@ -97,6 +99,7 @@ pub(crate) fn install(
     content::install(cx);
     formats::install(cx);
     web_pages::install(cx);
+    window_projects::install(cx);
 }
 
 fn window_facts(cx: &App) -> ConditionFacts {

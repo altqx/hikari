@@ -3,14 +3,15 @@ use std::collections::HashMap;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Entity, Focusable,
     Global, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, SharedString, Size,
-    Styled as _, TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions, canvas, div,
-    prelude::*, px, relative, size,
+    Styled as _, TitlebarOptions, Window, WindowBounds, WindowId, WindowKind, WindowOptions,
+    canvas, div, prelude::*, px, relative, size,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_i18n::FluentArgs;
 use hikari_shell::{
-    IntMargins, IntRect, IntSize, LocaleDirectionExt as _, LogSeverity, UiFontStyled as _,
-    active_theme, centred_dialog_rect, colour_to_rgba, log_notice, program_direction,
+    DIALOG_MARGIN_PX, IntMargins, IntRect, IntSize, LocaleDirectionExt as _, LogSeverity,
+    UiFontStyled as _, active_theme, centred_dialog_rect, colour_to_rgba, log_notice,
+    program_direction,
 };
 
 use crate::with_app_i18n;
@@ -25,6 +26,60 @@ const HALF_PIXELS_ROUND_UP: f32 = 0.000_02;
 struct OpenDialogs(HashMap<&'static str, AnyWindowHandle>);
 
 impl Global for OpenDialogs {}
+
+/// What each open dialog was opened over.
+#[derive(Default)]
+struct DialogPlaces(HashMap<WindowId, DialogPlace>);
+
+impl Global for DialogPlaces {}
+
+#[derive(Clone, Copy)]
+struct DialogPlace {
+    opener: IntRect,
+    screen: IntRect,
+    fitted: bool,
+}
+
+impl DialogPlace {
+    fn over(opener: &mut Window, cx: &App) -> Self {
+        let bounds = int_rect(opener.bounds());
+        let screen = opener
+            .display(cx)
+            .map_or(bounds, |display| int_rect(display.bounds()));
+        Self {
+            opener: bounds,
+            screen,
+            fitted: false,
+        }
+    }
+
+    fn centred(&self, natural: Size<Pixels>) -> Bounds<Pixels> {
+        let rect = centred_dialog_rect(
+            self.opener,
+            IntSize::new(
+                f32::from(natural.width).ceil() as i32,
+                f32::from(natural.height).ceil() as i32,
+            ),
+            self.screen,
+            IntMargins::ZERO,
+        );
+        Bounds::new(
+            gpui::point(px(rect.x as f32), px(rect.y as f32)),
+            size(px(rect.width as f32), px(rect.height as f32)),
+        )
+    }
+
+    fn widest(&self) -> Pixels {
+        px((self.screen.width - 2 * DIALOG_MARGIN_PX).max(1) as f32)
+    }
+}
+
+/// The place of a dialog whose contents are measured for the first time.
+fn first_fit(window: &Window, cx: &mut App) -> Option<DialogPlace> {
+    let places = cx.default_global::<DialogPlaces>();
+    let place = places.0.get_mut(&window.window_handle().window_id())?;
+    (!std::mem::replace(&mut place.fitted, true)).then_some(*place)
+}
 
 pub struct DialogWindowSpec {
     pub id: &'static str,
@@ -45,32 +100,6 @@ fn int_rect(bounds: Bounds<Pixels>) -> IntRect {
         f32::from(bounds.size.width).round() as i32,
         f32::from(bounds.size.height).round() as i32,
     )
-}
-
-fn placement(
-    opener: Option<&mut Window>,
-    natural: Size<Pixels>,
-    cx: &App,
-) -> Option<Bounds<Pixels>> {
-    let opener = opener?;
-    let opener_rect = int_rect(opener.bounds());
-    let screen = opener
-        .display(cx)
-        .map(|d| int_rect(d.bounds()))
-        .unwrap_or(opener_rect);
-    let rect = centred_dialog_rect(
-        opener_rect,
-        IntSize::new(
-            f32::from(natural.width).ceil() as i32,
-            f32::from(natural.height).ceil() as i32,
-        ),
-        screen,
-        IntMargins::ZERO,
-    );
-    Some(Bounds::new(
-        gpui::point(px(rect.x as f32), px(rect.y as f32)),
-        size(px(rect.width as f32), px(rect.height as f32)),
-    ))
 }
 
 pub fn is_dialog_open(id: &str, cx: &App) -> bool {
@@ -109,9 +138,9 @@ pub(crate) fn open_dialog_view<V: Render + Focusable>(
         }
         cx.default_global::<OpenDialogs>().0.remove(spec.id);
     }
-    let bounds = placement(opener, spec.size, cx);
+    let place = opener.map(|opener| DialogPlace::over(opener, cx));
     let options = WindowOptions {
-        window_bounds: bounds.map(WindowBounds::Windowed),
+        window_bounds: place.map(|place| WindowBounds::Windowed(place.centred(spec.size))),
         titlebar: Some(TitlebarOptions {
             title: Some(spec.title.clone()),
             ..Default::default()
@@ -132,6 +161,12 @@ pub(crate) fn open_dialog_view<V: Render + Focusable>(
     let title = spec.title;
     let plain_initial_focus = spec.plain_initial_focus;
     let opened = cx.open_window(options, move |window, cx| {
+        let window_id = window.window_handle().window_id();
+        if let Some(place) = place {
+            cx.default_global::<DialogPlaces>()
+                .0
+                .insert(window_id, place);
+        }
         let view = build(window, cx);
         view.update(cx, |_, cx| {
             cx.on_focus_lost(window, |view, window, cx| {
@@ -145,9 +180,9 @@ pub(crate) fn open_dialog_view<V: Render + Focusable>(
         } else {
             hikari_shell::controls::focus_as_tab(&focus, window, cx);
         }
-        let window_id = window.window_handle().window_id();
         cx.on_window_closed(move |cx, closed| {
             if closed == window_id {
+                cx.default_global::<DialogPlaces>().0.remove(&window_id);
                 let open = cx.default_global::<OpenDialogs>();
                 if open.0.get(id).is_some_and(|h| h.window_id() == window_id) {
                     open.0.remove(id);
@@ -283,23 +318,33 @@ impl DialogLayout {
             column = column.size_full();
         } else {
             column = if fit_width {
-                column.flex_none()
+                let place = (cx.try_global::<DialogPlaces>())
+                    .and_then(|places| places.0.get(&window.window_handle().window_id()));
+                column
+                    .flex_none()
+                    .when_some(place, |column, place| column.max_w(place.widest()))
             } else {
                 column.w(width)
             };
             column = column.child(
                 canvas(
-                    move |bounds, window, _| {
+                    move |bounds, window, cx| {
                         let width = if fit_width {
                             bounds.size.width.ceil()
                         } else {
                             width
                         };
                         let wanted = size(width, bounds.size.height.ceil());
+                        let place = fit_width.then(|| first_fit(window, cx)).flatten();
                         if (wanted.height - viewport.height).abs() > px(0.5)
                             || (wanted.width - viewport.width).abs() > px(0.5)
                         {
-                            window.on_next_frame(move |window, _| window.resize(wanted));
+                            window.on_next_frame(move |window, _| {
+                                window.resize(wanted);
+                                if let Some(place) = place {
+                                    window.set_position(place.centred(wanted).origin);
+                                }
+                            });
                         }
                     },
                     |_, _, _, _| {},
