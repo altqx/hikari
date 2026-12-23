@@ -57,8 +57,7 @@ pub(super) fn follow_setting(cx: &mut App) {
     .detach();
 }
 
-/// `by_qt_final`: the side bars were saved by qt-final, which has neither a Source control nor
-/// a Plugins panel.
+/// `by_qt_final`: the side bars were saved by qt-final, which has no Plugins panel.
 pub(super) fn read(defaults: SideBarFrameState, by_qt_final: bool, cx: &App) -> SideBarFrameState {
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.read(cx)) else {
         return defaults;
@@ -109,10 +108,8 @@ fn from_qt(
         }
         return defaults;
     };
-    let saved_panels = saved.first.panels.iter().chain(&saved.second.panels);
-    let lacks =
-        |panel: &str| by_qt_final && !saved_panels.clone().any(|qt| rust_panel_name(qt) == panel);
-    let new_panels = [ids::SOURCE_CONTROL, ids::PLUGINS].map(|panel| (panel, lacks(panel)));
+    let mut saved_panels = saved.first.panels.iter().chain(&saved.second.panels);
+    let lacks_plugins = by_qt_final && !saved_panels.any(|qt| rust_panel_name(qt) == ids::PLUGINS);
     let slot = |bar: &SideBar, default: &SideBarSlot| {
         let mut panels: Vec<String> = bar
             .panels
@@ -120,14 +117,8 @@ fn from_qt(
             .map(|qt| rust_panel_name(qt).to_owned())
             .filter(|panel| known(panel))
             .collect();
-        for (new, _) in new_panels.iter().filter(|(_, is_missing)| *is_missing) {
-            if !default.panels.iter().any(|panel| panel == new) {
-                continue;
-            }
-            let explorer = panels.iter().position(|panel| panel == ids::EXPLORER);
-            let after_explorer = explorer.filter(|_| *new == ids::SOURCE_CONTROL);
-            let at = after_explorer.map_or(panels.len(), |explorer| explorer + 1);
-            panels.insert(at, (*new).to_owned());
+        if lacks_plugins && default.panels.iter().any(|panel| panel == ids::PLUGINS) {
+            panels.push(ids::PLUGINS.to_owned());
         }
         let shown = rust_panel_name(&bar.shown);
         let active = panels
@@ -189,17 +180,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn side_bars_come_back_as_saved_and_qt_finals_gain_the_new_panels() {
+    fn side_bars_come_back_as_saved_and_qt_finals_gain_the_plugins_panel() {
         let known = |panel: &str| panel != "Gone";
         let defaults = SideBarFrameState::with_defaults(
             &ids::AI_SIDE_BAR,
-            &[
-                ids::EXPLORER,
-                ids::SOURCE_CONTROL,
-                ids::SEARCH,
-                ids::HISTORY,
-                ids::PLUGINS,
-            ],
+            &[ids::EXPLORER, ids::SEARCH, ids::HISTORY, ids::PLUGINS],
             1280.0,
         );
         let qtf = r#"{"first":{"panels":["Agent","Review"],"shown":"Agent","width":320,"hidden":true},"second":{"panels":["Explorer","Log","Search","Gone"],"shown":"Search","width":300}}"#;
@@ -211,20 +196,14 @@ mod tests {
         assert_eq!(state.right.active.as_deref(), Some(ids::SEARCH));
         assert_eq!(
             state.right.panels,
-            [
-                ids::EXPLORER,
-                ids::SOURCE_CONTROL,
-                ids::LOG,
-                ids::SEARCH,
-                ids::PLUGINS
-            ]
+            [ids::EXPLORER, ids::LOG, ids::SEARCH, ids::PLUGINS]
         );
 
         let written = to_qt(&state);
         assert_eq!(written.first.panels, ["Agent", "Review"]);
         assert_eq!(
             written.second.panels,
-            ["Explorer", "SourceControl", "Log", "Search", "Plugins"]
+            ["Explorer", "Log", "Search", "Plugins"]
         );
         assert_eq!(written.second.shown, "Search");
         assert!(written.first.hidden);
