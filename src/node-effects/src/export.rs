@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
 
@@ -1789,8 +1790,8 @@ impl<'a> TemplateWriter<'a> {
                     sc.constant_number(),
                 ) {
                     let rad = r * PI / 180.0;
-                    let c = rad.cos();
-                    let sn = rad.sin();
+                    let c = rad.exact_cos();
+                    let sn = rad.exact_sin();
                     let k = s / 100.0;
                     let dx = to_thousandths((ox * c + oy * sn) * k);
                     let dy = to_thousandths((-ox * sn + oy * c) * k);

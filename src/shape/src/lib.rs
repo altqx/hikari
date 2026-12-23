@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::disallowed_methods)]
 
 pub mod clipper;
 pub mod yutils;
 
+use hikari_cmath_sys::ExactMaths;
 use std::fmt::Write;
 
 pub use clipper::{CombineOp, JoinType, PureRustClipper, ShapeClipper, combine, offset};
@@ -98,9 +100,9 @@ fn parse_number(word: &[u8]) -> Option<f64> {
 fn chord_distance(p: Point, a: Point, b: Point) -> f64 {
     let dx = b.x - a.x;
     let dy = b.y - a.y;
-    let len = dx.hypot(dy);
+    let len = dx.exact_hypot(dy);
     if len == 0.0 {
-        return (p.x - a.x).hypot(p.y - a.y);
+        return (p.x - a.x).exact_hypot(p.y - a.y);
     }
     ((p.x - a.x) * dy - (p.y - a.y) * dx).abs() / len
 }
