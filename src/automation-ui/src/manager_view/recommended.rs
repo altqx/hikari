@@ -104,7 +104,7 @@ impl RecommendedView {
     }
 
     fn state(&self, script: &RecommendedScriptSpec, cx: &App) -> PackageState {
-        self.runtime.read(cx).packages().state(script)
+        self.runtime.read(cx).packages().state(script.namespace)
     }
 
     fn credit(&self, script: &RecommendedScriptSpec, cx: &App) -> String {
