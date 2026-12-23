@@ -129,6 +129,8 @@ hikari-ass.workspace = true
 hikari-document.workspace = true
 hikari-editor-core = { path = "../editor-core" }
 hikari-helper-host.workspace = true
+hikari-hss.workspace = true
+hikari-hss-generate = { path = "../hss-generate" }
 hikari-i18n.workspace = true
 hikari-motion-data = { path = "../motion-data" }
 hikari-node-effects = { path = "../node-effects" }

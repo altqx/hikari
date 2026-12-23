@@ -1,5 +1,6 @@
 use crate::template_preview::template_kind_of;
 use hikari_document::{DocumentSession, SubtitleDocument};
+use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -995,6 +996,34 @@ fn part_at(parts: Option<&[Part]>, pos: usize, length: usize, total: usize) -> O
         at += part.text.len();
     }
     None
+}
+
+/// The seed of `math.random` for a template's run over a karaoke Line, whose `unit`s are its
+/// syllables, words or characters. `block` is the template's seed and id joined by NUL.
+pub fn template_random_seed(block: &str, line: &str, unit: u32) -> u64 {
+    let mut hasher = Sha256::new();
+    hasher.update(block.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(line.as_bytes());
+    if unit > 0 {
+        hasher.update([0u8]);
+        hasher.update(unit.to_string().as_bytes());
+    }
+    let digest = hasher.finalize();
+    let low = u64::from_le_bytes(digest[..8].try_into().expect("sha256 is 32 bytes"));
+    low & ((1 << 53) - 1)
+}
+
+/// Whether a problem the templater reported is Lua that failed, not text it left as it is.
+pub fn is_lua_failure(message: &str) -> bool {
+    [
+        "Failed to parse Lua code: ",
+        "Runtime error in template code: ",
+        "Error parsing expression: ",
+        "Runtime error in template expression: ",
+    ]
+    .iter()
+    .any(|start| message.starts_with(start))
 }
 
 pub fn run_text_template<E, R>(

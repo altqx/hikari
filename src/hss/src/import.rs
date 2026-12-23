@@ -440,7 +440,8 @@ pub fn import_ass(
 
         if !options.generators_as_lines && (is_karaoke_dialogue || is_karaoke_comment) {
             let kid = next_unique_id(&mut used_ids)?;
-            let (tag, syllables) = parse_ass_karaoke_syllables(&text);
+            let line_cs = (v.end.microseconds() - v.start.microseconds()).max(0) / 10_000;
+            let (tag, syllables) = parse_ass_karaoke_syllables(&text, line_cs as u64);
             let kanji_skip = line.extra().any(|(k, _)| k == b"_hikari_kanji_skip");
             content_blocks.push(HssBlock::Karaoke(KaraokeBlock {
                 id: kid,
@@ -454,7 +455,7 @@ pub fn import_ass(
                 margin_right: v.margin_right,
                 margin_vertical: v.margin_vertical,
                 group: current_group,
-                comment: v.comment,
+                comment: false,
                 tag,
                 syllables,
                 kanji_style: None,
@@ -916,6 +917,30 @@ fn parse_fold_name(folddata: &str) -> Option<String> {
     }
 }
 
+fn is_template_word(word: &str) -> bool {
+    let word = word.to_ascii_lowercase();
+    TemplateClass::parse(&word).is_some()
+        || matches!(
+            word.as_str(),
+            "all"
+                | "keeptags"
+                | "notext"
+                | "noblank"
+                | "multi"
+                | "nok0"
+                | "keepspace"
+                | "nomerge"
+                | "prefix"
+                | "loop"
+                | "repeat"
+                | "fx"
+                | "fxgroup"
+                | "if"
+                | "unless"
+                | "style"
+        )
+}
+
 fn parse_template_comment(
     id: HssId,
     effect: &str,
@@ -926,12 +951,16 @@ fn parse_template_comment(
     default_templater: TemplaterKind,
 ) -> TemplateBlock {
     let tokens: Vec<&str> = effect.split_whitespace().collect();
-    let kind = if tokens.first().is_some_and(|t| *t == "code") {
+    let kind = if tokens
+        .first()
+        .is_some_and(|t| t.eq_ignore_ascii_case("code"))
+    {
         TemplateKind::Code
     } else {
         TemplateKind::Template
     };
-    let mut class = TemplateClass::Line;
+    let mut class = None;
+    let mut name = None;
     let mut all = false;
     let mut keeptags = false;
     let mut notext = false;
@@ -951,18 +980,23 @@ fn parse_template_comment(
 
     let mut i = 1usize;
     while i < tokens.len() {
-        match tokens[i] {
-            "line" | "syl" | "furi" | "once" | "pre-line" | "word" | "lword" | "lsyl" | "lchar"
-            | "furichar" => {
-                if let Some(parsed_class) = TemplateClass::parse(tokens[i]) {
-                    class = parsed_class;
-                }
+        let word = tokens[i].to_ascii_lowercase();
+        match word.as_str() {
+            "char" if class.is_some() => char_flag = true,
+            "syl" if class == Some(TemplateClass::Char) => {
+                class = Some(TemplateClass::Syl);
+                char_flag = true;
             }
-            "char" => {
-                if class == TemplateClass::Line {
-                    class = TemplateClass::Char;
-                } else {
-                    char_flag = true;
+            other if class.is_none() && TemplateClass::parse(other).is_some() => {
+                class = TemplateClass::parse(other);
+                let takes_name = kind == TemplateKind::Template
+                    && matches!(other, "line" | "pre-line" | "lword" | "lsyl" | "lchar");
+                if takes_name
+                    && let Some(next) = tokens.get(i + 1)
+                    && !is_template_word(next)
+                {
+                    name = Some((*next).to_owned());
+                    i += 1;
                 }
             }
             "all" => all = true,
@@ -1016,7 +1050,7 @@ fn parse_template_comment(
                     i += 1;
                 }
             }
-            other => extra_tokens.push(other),
+            _ => extra_tokens.push(tokens[i]),
         }
         i += 1;
     }
@@ -1035,8 +1069,11 @@ fn parse_template_comment(
     TemplateBlock {
         id,
         kind,
-        class,
-        name: None,
+        class: class.unwrap_or(match kind {
+            TemplateKind::Code => TemplateClass::Once,
+            TemplateKind::Template | TemplateKind::Mixin => TemplateClass::Syl,
+        }),
+        name,
         templater: default_templater,
         styles,
         all,
@@ -1089,7 +1126,7 @@ pub fn has_karaoke_tags(text: &str) -> bool {
 }
 
 fn parse_k_tag_at(text: &str, backslash_idx: usize) -> Option<(KaraokeTag, u64, usize)> {
-    let rest = &text[backslash_idx + 1..];
+    let rest = text[backslash_idx..].strip_prefix('\\')?;
     let (tag, after_name) = if let Some(r) = rest.strip_prefix("kf") {
         (KaraokeTag::Kf, r)
     } else if let Some(r) = rest.strip_prefix("ko") {
@@ -1109,76 +1146,102 @@ fn parse_k_tag_at(text: &str, backslash_idx: usize) -> Option<(KaraokeTag, u64, 
     Some((tag, dur, 1 + tag_name_len + digits_len))
 }
 
-fn parse_ass_karaoke_syllables(text: &str) -> (KaraokeTag, Vec<KaraokeSyllable>) {
-    let mut chosen_tag = KaraokeTag::K;
-    let mut tag_set = false;
+/// The syllables of an Aegisub karaoke Line that lasts `line_cs`.
+fn parse_ass_karaoke_syllables(text: &str, line_cs: u64) -> (KaraokeTag, Vec<KaraokeSyllable>) {
+    let mut tag = None;
     let mut syllables: Vec<KaraokeSyllable> = Vec::new();
-    let mut cur_offset = 0u64;
-    let mut i = 0usize;
-    let bytes = text.as_bytes();
-
-    while i < bytes.len() {
-        if bytes[i] == b'{'
-            && let Some(close_rel) = text[i + 1..].find('}')
-        {
-            let block_content = &text[i + 1..i + 1 + close_rel];
-            let mut j = 0usize;
-            let mut found_tag: Option<(KaraokeTag, u64)> = None;
-            let mut inline_fx: Option<String> = None;
-            while j < block_content.len() {
-                if block_content.as_bytes()[j] == b'\\' {
-                    if let Some((tag, dur, consumed)) = parse_k_tag_at(block_content, j) {
-                        if !tag_set {
-                            chosen_tag = tag;
-                            tag_set = true;
-                        }
-                        found_tag = Some((tag, dur));
-                        j += consumed;
-                        continue;
-                    }
-                    if let Some(fx_rest) = block_content[j..].strip_prefix("\\-") {
-                        let fx_len = fx_rest.find('\\').unwrap_or(fx_rest.len());
-                        inline_fx = Some(fx_rest[..fx_len].to_owned());
-                        j += 2 + fx_len;
-                        continue;
-                    }
+    let mut end_cs = 0u64;
+    let mut rest = text;
+    while !rest.is_empty() {
+        let block = rest.strip_prefix('{').and_then(|r| r.split_once('}'));
+        let Some((block, after)) = block else {
+            let first = rest.chars().next().map_or(0, char::len_utf8);
+            let end = rest[first..].find('{').map_or(rest.len(), |at| at + first);
+            let (sung, after) = rest.split_at(end);
+            sung_text(&mut syllables, sung);
+            rest = after;
+            continue;
+        };
+        rest = after;
+        let mut other_tags = String::new();
+        let mut at = 0;
+        while at < block.len() {
+            let tail = &block[at..];
+            if let Some((kind, duration, length)) = parse_k_tag_at(block, at) {
+                if !other_tags.is_empty() {
+                    push_tags(&mut syllables, &other_tags);
+                    other_tags.clear();
                 }
-                j += 1;
+                let text_so_far_joins_it = tag.is_none() && !syllables.is_empty();
+                tag.get_or_insert(kind);
+                if !text_so_far_joins_it {
+                    syllables.push(syllable_at(end_cs));
+                }
+                end_cs = end_cs.saturating_add(duration);
+                at += length;
+            } else if let Some(name) = tail.strip_prefix("\\-")
+                && let Some(syllable) = syllables.last_mut()
+            {
+                let length = name.find('\\').unwrap_or(name.len());
+                syllable.fx = Some(name[..length].to_owned());
+                at += 2 + length;
+            } else {
+                let length = tail.chars().next().map_or(1, char::len_utf8);
+                other_tags.push_str(&tail[..length]);
+                at += length;
             }
-            i = i + 1 + close_rel + 1;
-            if let Some((_, dur)) = found_tag {
-                let text_start = i;
-                while i < bytes.len() && bytes[i] != b'{' {
-                    i += 1;
-                }
-                let seg = &text[text_start..i];
-                if let Some(after_hash) = seg.strip_prefix('#') {
-                    if let Some(last) = syllables.last_mut() {
-                        let reading = after_hash.strip_prefix('|').map(ToOwned::to_owned);
-                        last.highlights.push(KaraokeHighlight {
-                            offset_cs: cur_offset,
-                            reading,
-                        });
-                    }
-                } else if !seg.is_empty() || !syllables.is_empty() {
-                    syllables.push(KaraokeSyllable {
-                        offset_cs: cur_offset,
-                        text: seg.to_owned(),
-                        highlights: Vec::new(),
-                        fx: inline_fx,
-                        word_break_after: false,
-                        extra_fields: Vec::new(),
-                        leading_comments: Vec::new(),
-                        word_break_comments: Vec::new(),
-                    });
-                }
-                cur_offset = cur_offset.saturating_add(dur);
-                continue;
-            }
-        } else {
-            i += 1;
+        }
+        if !other_tags.is_empty() {
+            push_tags(&mut syllables, &other_tags);
         }
     }
 
-    (chosen_tag, syllables)
+    let mut out: Vec<KaraokeSyllable> = Vec::with_capacity(syllables.len() + 1);
+    for mut syllable in syllables {
+        if let Some(highlight) = syllable.text.strip_prefix('#')
+            && let Some(sung) = out.last_mut()
+        {
+            let reading = highlight.trim_end_matches(' ').strip_prefix('|');
+            sung.highlights.push(KaraokeHighlight {
+                offset_cs: syllable.offset_cs,
+                reading: reading.map(ToOwned::to_owned),
+            });
+            sung.word_break_after |= highlight.ends_with(' ');
+            continue;
+        }
+        let sung = syllable.text.trim_end_matches(' ').len();
+        syllable.word_break_after = sung < syllable.text.len();
+        syllable.text.truncate(sung);
+        out.push(syllable);
+    }
+    if end_cs < line_cs && !out.is_empty() {
+        out.push(syllable_at(end_cs));
+    }
+    (tag.unwrap_or(KaraokeTag::K), out)
+}
+
+fn syllable_at(offset_cs: u64) -> KaraokeSyllable {
+    KaraokeSyllable {
+        offset_cs,
+        text: String::new(),
+        highlights: Vec::new(),
+        fx: None,
+        word_break_after: false,
+        extra_fields: Vec::new(),
+        leading_comments: Vec::new(),
+        word_break_comments: Vec::new(),
+    }
+}
+
+fn sung_text(syllables: &mut Vec<KaraokeSyllable>, text: &str) {
+    if syllables.is_empty() {
+        syllables.push(syllable_at(0));
+    }
+    if let Some(last) = syllables.last_mut() {
+        last.text.push_str(text);
+    }
+}
+
+fn push_tags(syllables: &mut Vec<KaraokeSyllable>, tags: &str) {
+    sung_text(syllables, &format!("{{{tags}}}"));
 }

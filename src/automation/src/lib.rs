@@ -75,7 +75,9 @@ pub use karaoke_preview_runner::{
     KaraokePreviewRunner, LogHandler, PreviewDone, ProgressHandler, ReadyChangedHandler,
     TemplaterDone, TemplaterRun,
 };
-pub use karaoke_report::{KaraokeReport, KaraokeReportTemplate, read_karaoke_report};
+pub use karaoke_report::{
+    KaraokeReport, KaraokeReportIssue, KaraokeReportTemplate, read_karaoke_report,
+};
 pub use karaoke_syllables::{KaraokeSyllable, karaoke_syllables};
 pub use language_servers::{
     CompletionItem, DiagnosticSeverity, HeldLanguageProblem, HoverText, LanguageField,

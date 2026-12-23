@@ -5,8 +5,8 @@ use crate::id::{HssId, derive_line_seed, lua_seed_53};
 use crate::includes::{IncludeError, IncludeLimits, IncludeResolver, path_from, resolve_includes};
 use crate::model::{
     AssBlock, EffectBlock, EffectKind, GraphBlock, HssBlock, HssDocument, HssHeader, KaraokeBlock,
-    KaraokeTag, LineBlock, MotionBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
-    TemplaterKind, TextDirection,
+    KaraokeSyllable, LineBlock, MotionBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
+    TemplateClass, TemplateKind, TemplaterKind, TextDirection,
 };
 use crate::script_paths::{script_path_fits_ass, script_paths_value};
 use crate::time::format_hss_number;
@@ -18,8 +18,8 @@ use hikari_ass::{
 };
 use hikari_subtitle::{
     Chunked, DocumentParts, DocumentTime, Extradata, ExtradataEntry, IntField, Line, LineFields,
-    LineId, OpaqueRecord, PropertyRecord, Record, Section, SectionKind, SourceSpan, SubtitleFormat,
-    TextEncoding, TimeField,
+    LineId, OpaqueRecord, PropertyRecord, Record, Section, SectionKind, SourceSpan, StyleRecord,
+    SubtitleFormat, TextEncoding, TimeField,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -111,6 +111,14 @@ pub struct GeneratedAssLine {
     pub extradata: Vec<(String, Vec<u8>)>,
 }
 
+/// What the templates of a file made.
+#[derive(Debug, Clone, Default)]
+pub struct TemplateOutput {
+    pub lines: BTreeMap<HssId, Vec<GeneratedAssLine>>,
+    /// Styles the Lines need and the file doesn't have, such as karaskel's furigana ones.
+    pub styles: Vec<StyleRecord>,
+}
+
 /// Execution context passed to a [`GeneratorProvider`] for one generator invocation.
 #[derive(Debug, Clone)]
 pub struct GeneratorContext<'a> {
@@ -121,16 +129,24 @@ pub struct GeneratorContext<'a> {
     pub include_sources_for_aegisub: bool,
 }
 
+impl GeneratorContext<'_> {
+    /// The seed of a block: its own `seed:`, or the file's.
+    pub fn block_seed(&self, own: Option<&HssId>) -> HssId {
+        own.cloned().unwrap_or_else(|| document_seed(self.doc))
+    }
+}
+
 /// Pure L0 hook for external generators (Lua templates, node graphs, `[effect]`, `[motion]`).
 ///
 /// Returning `Ok(None)` lets `hikari-hss` fall back to built-in compilation for that block.
 pub trait GeneratorProvider: Send + Sync {
+    /// Runs all of a file's templates over all of its karaoke at once.
     fn run_templates(
         &self,
         _templates: &[&TemplateBlock],
-        _karaoke: &KaraokeBlock,
+        _karaoke: &[&KaraokeBlock],
         _ctx: &GeneratorContext<'_>,
-    ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
+    ) -> Result<Option<TemplateOutput>, CompileError> {
         Ok(None)
     }
 
@@ -336,23 +352,19 @@ pub fn compile_to_ass(
         _ => None,
     });
 
-    let doc_seed = doc
-        .header
-        .seed
-        .clone()
-        .unwrap_or_else(|| HssId::parse("aaaaaaaa").expect("valid default seed"));
+    let doc_seed = document_seed(doc);
 
     let mut events: Vec<PlannedEvent> = Vec::new();
     let mut not_run: HashSet<HssId> = HashSet::new();
 
     if options.include_sources_for_aegisub {
         for t in &templates {
-            events.push(PlannedEvent {
-                line: template_as_comment_line(t),
+            events.extend(t.aegisub_lines().into_iter().map(|line| PlannedEvent {
+                line,
                 source: t.id.clone(),
                 generated: false,
                 is_for_aegisub: true,
-            });
+            }));
         }
         for g in &graphs {
             events.push(PlannedEvent {
@@ -362,6 +374,34 @@ pub fn compile_to_ass(
                 is_for_aegisub: true,
             });
         }
+    }
+
+    let karaoke: Vec<&KaraokeBlock> = blocks
+        .iter()
+        .filter_map(|b| match b {
+            HssBlock::Karaoke(k) if !k.comment && !options.forced_only => Some(k),
+            _ => None,
+        })
+        .collect();
+    let selecting: Vec<&&TemplateBlock> = templates
+        .iter()
+        .filter(|t| karaoke.iter().any(|k| template_selects_block(t, k)))
+        .collect();
+    let template_output = if let Some(first) = selecting.first() {
+        let derived = derive_line_seed(first.seed.as_ref().unwrap_or(&doc_seed), &first.id, None);
+        let ctx = GeneratorContext {
+            doc,
+            styles: &styles,
+            derived_seed: derived,
+            lua_seed_53: lua_seed_53(derived),
+            include_sources_for_aegisub: options.include_sources_for_aegisub,
+        };
+        generators.run_templates(&templates, &karaoke, &ctx)?
+    } else {
+        None
+    };
+    if template_output.is_none() {
+        not_run.extend(selecting.iter().map(|t| t.id.clone()));
     }
 
     for block in &blocks {
@@ -491,41 +531,19 @@ pub fn compile_to_ass(
                     continue;
                 }
 
-                let matching_templates: Vec<&TemplateBlock> = templates
-                    .iter()
-                    .copied()
-                    .filter(|t| template_matches_style(t, &kara.style))
-                    .collect();
-
-                let mut generated_from_templates = false;
-                if !matching_templates.is_empty() {
-                    let first = matching_templates[0];
-                    let seed_ref = first.seed.as_ref().unwrap_or(&doc_seed);
-                    let derived = derive_line_seed(seed_ref, &first.id, Some(&kara.id));
-                    let ctx = GeneratorContext {
-                        doc,
-                        styles: &styles,
-                        derived_seed: derived,
-                        lua_seed_53: lua_seed_53(derived),
-                        include_sources_for_aegisub: options.include_sources_for_aegisub,
-                    };
-                    if let Some(gen_lines) =
-                        generators.run_templates(&matching_templates, kara, &ctx)?
-                    {
-                        events.extend(map_generated_lines(
-                            gen_lines,
-                            KARA_FROM_KEY,
-                            &kara.id,
-                            &style_dirs,
-                        ));
-                        generated_from_templates = true;
-                    } else {
-                        not_run.extend(matching_templates.iter().map(|t| t.id.clone()));
-                    }
+                let made = template_output.as_ref();
+                if let Some(lines) = made.and_then(|made| made.lines.get(&kara.id)) {
+                    events.extend(map_generated_lines(
+                        lines.clone(),
+                        KARA_FROM_KEY,
+                        &kara.id,
+                        &style_dirs,
+                    ));
                 }
-
-                if !generated_from_templates {
-                    for line in compile_karaoke_builtin(kara, &style_dirs) {
+                for (style, line) in compile_karaoke_builtin(kara, &style_dirs) {
+                    let replaced =
+                        made.is_some() && templates.iter().any(|t| template_selects(t, style));
+                    if !replaced {
                         events.push(PlannedEvent {
                             line,
                             source: kara.id.clone(),
@@ -651,6 +669,8 @@ pub fn compile_to_ass(
         }
         style_records.push(Record::Style(Box::new(rec)));
     }
+    let added = template_output.into_iter().flat_map(|made| made.styles);
+    style_records.extend(added.map(|style| Record::Style(Box::new(style))));
     sections.push(Section {
         kind: SectionKind::Styles,
         header: b"[V4+ Styles]".to_vec(),
@@ -1211,8 +1231,20 @@ fn append_matching_graphs(
     Ok(())
 }
 
-fn template_matches_style(t: &TemplateBlock, style: &str) -> bool {
-    t.all || t.styles.is_empty() || t.styles.iter().any(|s| s == style)
+fn document_seed(doc: &HssDocument) -> HssId {
+    let seed = doc.header.seed.clone();
+    seed.unwrap_or_else(|| HssId::parse("aaaaaaaa").expect("valid default seed"))
+}
+
+/// Whether the Lines `t` makes stand for karaoke of `style`.
+fn template_selects(t: &TemplateBlock, style: &str) -> bool {
+    t.kind == TemplateKind::Template
+        && t.class != TemplateClass::Once
+        && (t.all || t.styles.is_empty() || t.styles.iter().any(|s| s == style))
+}
+
+fn template_selects_block(t: &TemplateBlock, kara: &KaraokeBlock) -> bool {
+    kara.shown_styles().any(|style| template_selects(t, style))
 }
 
 impl KaraokeBlock {
@@ -1220,88 +1252,123 @@ impl KaraokeBlock {
     pub fn source_text(&self) -> String {
         build_karaoke_text(self, true)
     }
-}
 
-fn build_karaoke_text(kara: &KaraokeBlock, include_source_markers: bool) -> String {
-    let tag = match kara.tag {
-        KaraokeTag::K => "k",
-        KaraokeTag::Kf => "kf",
-        KaraokeTag::Ko => "ko",
-    };
-    let duration_cs =
-        ((kara.end.microseconds() - kara.start.microseconds()).max(0) / 10_000) as u64;
-    let mut out = String::new();
-
-    if let Some(first) = kara.syllables.first()
-        && first.offset_cs > 0
-    {
-        out.push_str(&format!("{{\\{tag}{}}}", first.offset_cs));
+    /// The main line, the kanji line and the translation as Aegisub karaoke Comment Lines.
+    pub fn template_sources(&self) -> Vec<Line> {
+        let mut lines: Vec<Line> = compile_karaoke_builtin(self, &HashMap::new())
+            .into_iter()
+            .map(|(_, line)| Line {
+                comment: true,
+                effect: b"karaoke".to_vec(),
+                extra: Vec::new(),
+                ..line
+            })
+            .collect();
+        lines[0].text = self.source_text().into_bytes();
+        lines
     }
 
-    for (i, syl) in kara.syllables.iter().enumerate() {
-        let next_off = kara
-            .syllables
-            .get(i + 1)
-            .map_or(duration_cs, |n| n.offset_cs);
-        let syl_end = next_off.max(syl.offset_cs);
+    fn kanji_line_style(&self) -> &str {
+        self.kanji_style.as_deref().unwrap_or(&self.style)
+    }
 
-        if syl.highlights.is_empty() {
-            let dur = syl_end.saturating_sub(syl.offset_cs);
-            if include_source_markers {
-                if let Some(fx) = &syl.fx {
-                    out.push_str(&format!("{{\\{tag}{dur}\\-{fx}}}{}", syl.text));
-                } else {
-                    out.push_str(&format!("{{\\{tag}{dur}}}{}", syl.text));
-                }
-            } else {
-                out.push_str(&format!("{{\\{tag}{dur}}}{}", syl.text));
-            }
-        } else {
-            let first_hl_off = syl.highlights[0].offset_cs.max(syl.offset_cs);
-            let dur0 = first_hl_off.saturating_sub(syl.offset_cs);
-            if include_source_markers {
-                if let Some(fx) = &syl.fx {
-                    out.push_str(&format!("{{\\{tag}{dur0}\\-{fx}}}{}", syl.text));
-                } else {
-                    out.push_str(&format!("{{\\{tag}{dur0}}}{}", syl.text));
-                }
-            } else {
-                out.push_str(&format!("{{\\{tag}{dur0}}}{}", syl.text));
-            }
+    fn translation_line_style(&self) -> &str {
+        self.translation_style.as_deref().unwrap_or(&self.style)
+    }
 
-            for (h_idx, hl) in syl.highlights.iter().enumerate() {
-                let h_next = syl
-                    .highlights
-                    .get(h_idx + 1)
-                    .map_or(syl_end, |n| n.offset_cs);
-                let h_dur = h_next.saturating_sub(hl.offset_cs);
-                if include_source_markers {
-                    if let Some(reading) = &hl.reading {
-                        out.push_str(&format!("{{\\{tag}{h_dur}}}#|{reading}"));
-                    } else {
-                        out.push_str(&format!("{{\\{tag}{h_dur}}}#"));
-                    }
-                } else {
-                    out.push_str(&format!("{{\\{tag}{h_dur}}}"));
-                }
-            }
+    fn shown_styles(&self) -> impl Iterator<Item = &str> {
+        let kanji = (!self.kanji.is_empty()).then(|| self.kanji_line_style());
+        let translation = self.translation.as_ref();
+        let translation = translation.map(|_| self.translation_line_style());
+        [Some(self.style.as_str()), kanji, translation]
+            .into_iter()
+            .flatten()
+    }
+
+    /// The syllables without an empty last one, which only ends the one before it.
+    fn sung_syllables(&self) -> &[KaraokeSyllable] {
+        match self.syllables.split_last() {
+            Some((last, sung)) if !sung.is_empty() && last.is_empty() => sung,
+            _ => &self.syllables,
         }
     }
 
+    fn duration_cs(&self) -> u64 {
+        ((self.end.microseconds() - self.start.microseconds()).max(0) / 10_000) as u64
+    }
+
+    fn offset_of(&self, syllable: usize) -> u64 {
+        self.syllables
+            .get(syllable)
+            .map_or_else(|| self.duration_cs(), |s| s.offset_cs)
+    }
+
+    fn kanji_text(&self) -> String {
+        let tag = self.tag.as_str();
+        let mut out = String::new();
+        let first = self.offset_of(0);
+        if first > 0 && !self.syllables.is_empty() {
+            out.push_str(&format!("{{\\{tag}{first}}}"));
+        }
+        let mut at = 0;
+        for group in &self.kanji {
+            let next = at + group.syllable_count as usize;
+            let duration = self.offset_of(next).saturating_sub(self.offset_of(at));
+            out.push_str(&format!("{{\\{tag}{duration}}}{}", group.text));
+            at = next;
+        }
+        out
+    }
+}
+
+fn build_karaoke_text(kara: &KaraokeBlock, for_templates: bool) -> String {
+    let tag = kara.tag.as_str();
+    let mut out = String::new();
+    let first = kara.offset_of(0);
+    if first > 0 && !kara.syllables.is_empty() {
+        out.push_str(&format!("{{\\{tag}{first}}}"));
+    }
+
+    for (i, syl) in kara.sung_syllables().iter().enumerate() {
+        let syl_end = kara.offset_of(i + 1).max(syl.offset_cs);
+        let highlights: &[_] = if for_templates { &syl.highlights } else { &[] };
+        let own_end = highlights
+            .first()
+            .map_or(syl_end, |h| h.offset_cs.max(syl.offset_cs));
+        let duration = own_end.saturating_sub(syl.offset_cs);
+        let fx = syl.fx.as_ref().filter(|_| for_templates);
+        let fx = fx.map_or_else(String::new, |fx| format!("\\-{fx}"));
+        let text = if for_templates {
+            &syl.text
+        } else {
+            syl.text.split(['|', '｜']).next().unwrap_or_default()
+        };
+        out.push_str(&format!("{{\\{tag}{duration}{fx}}}{text}"));
+        if syl.word_break_after {
+            out.push(' ');
+        }
+        for (h, highlight) in highlights.iter().enumerate() {
+            let end = highlights.get(h + 1).map_or(syl_end, |n| n.offset_cs);
+            let duration = end.saturating_sub(highlight.offset_cs);
+            let reading = highlight.reading.as_ref();
+            let reading = reading.map_or_else(String::new, |r| format!("|{r}"));
+            out.push_str(&format!("{{\\{tag}{duration}}}#{reading}"));
+        }
+    }
     out
 }
 
-fn compile_karaoke_builtin(
-    kara: &KaraokeBlock,
+fn compile_karaoke_builtin<'a>(
+    kara: &'a KaraokeBlock,
     style_dirs: &HashMap<&str, TextDirection>,
-) -> Vec<Line> {
+) -> Vec<(&'a str, Line)> {
     let mut out = Vec::new();
     let dir = style_dirs
         .get(kara.style.as_str())
         .copied()
         .unwrap_or(TextDirection::Auto);
     let main_text = apply_direction_marks(&build_karaoke_text(kara, false), dir);
-    out.push(Line {
+    let main = Line {
         id: LineId(0),
         comment: false,
         layer: int_field(kara.layer),
@@ -1317,16 +1384,16 @@ fn compile_karaoke_builtin(
         edited: true,
         inserted: true,
         ..Line::default()
-    });
+    };
+    out.push((kara.style.as_str(), main));
 
     if !kara.kanji.is_empty() {
-        let k_style = kara.kanji_style.as_deref().unwrap_or(&kara.style);
+        let k_style = kara.kanji_line_style();
         let k_dir = style_dirs
             .get(k_style)
             .copied()
             .unwrap_or(TextDirection::Auto);
-        let kanji_text: String = kara.kanji.iter().map(|g| g.text.as_str()).collect();
-        let kanji_text = apply_direction_marks(&kanji_text, k_dir);
+        let kanji_text = apply_direction_marks(&kara.kanji_text(), k_dir);
         let mut extradata = Vec::new();
         if kara.kanji_skip {
             extradata.push(Extradata {
@@ -1334,7 +1401,7 @@ fn compile_karaoke_builtin(
                 value: b"1".to_vec(),
             });
         }
-        out.push(Line {
+        let kanji = Line {
             id: LineId(0),
             comment: false,
             layer: int_field(kara.layer),
@@ -1351,17 +1418,18 @@ fn compile_karaoke_builtin(
             edited: true,
             inserted: true,
             ..Line::default()
-        });
+        };
+        out.push((k_style, kanji));
     }
 
     if let Some(tr) = &kara.translation {
-        let t_style = kara.translation_style.as_deref().unwrap_or(&kara.style);
+        let t_style = kara.translation_line_style();
         let t_dir = style_dirs
             .get(t_style)
             .copied()
             .unwrap_or(TextDirection::Auto);
         let tr_text = apply_direction_marks(tr, t_dir);
-        out.push(Line {
+        let translation = Line {
             id: LineId(0),
             comment: false,
             layer: int_field(kara.layer),
@@ -1377,7 +1445,8 @@ fn compile_karaoke_builtin(
             edited: true,
             inserted: true,
             ..Line::default()
-        });
+        };
+        out.push((t_style, translation));
     }
 
     out
@@ -1403,9 +1472,32 @@ fn karaoke_as_source_comment(kara: &KaraokeBlock) -> Line {
     }
 }
 
-fn template_as_comment_line(t: &TemplateBlock) -> Line {
+impl TemplateBlock {
+    /// The block as Aegisub's template or code Comment Lines, one for each style it selects.
+    pub fn aegisub_lines(&self) -> Vec<Line> {
+        let styles = match &self.styles[..] {
+            [] => &["Default".to_owned()],
+            [first, ..] if self.all || self.class == TemplateClass::Once => {
+                std::slice::from_ref(first)
+            }
+            styles => styles,
+        };
+        let line = |(i, style): (usize, &String)| {
+            let name = self.name.as_ref();
+            let name = name.map(|name| match i {
+                0 => name.clone(),
+                _ => format!("{name}-{i}"),
+            });
+            template_as_comment_line(self, style, name.as_deref())
+        };
+        styles.iter().enumerate().map(line).collect()
+    }
+}
+
+fn template_as_comment_line(t: &TemplateBlock, style: &str, name: Option<&str>) -> Line {
     let mut parts = vec![t.kind.as_str(), t.class.as_str()];
-    if t.all {
+    parts.extend(name);
+    if t.all || t.styles.is_empty() {
         parts.push("all");
     }
     if t.keeptags {
@@ -1453,7 +1545,6 @@ fn template_as_comment_line(t: &TemplateBlock) -> Line {
         effect.push(' ');
         effect.push_str(extra);
     }
-    let style = t.styles.first().map_or("Default", String::as_str);
     let actor = t.actors.first().map_or("", String::as_str);
     Line {
         id: LineId(0),

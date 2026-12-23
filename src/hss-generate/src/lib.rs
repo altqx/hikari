@@ -4,6 +4,7 @@ mod frames;
 mod gradient;
 mod graph;
 mod layers;
+mod lua_code;
 mod motion;
 mod scratch;
 mod templates;
@@ -11,12 +12,15 @@ mod templates;
 use hikari_hss::{
     CompileError, EffectBlock, EffectKind, GeneratedAssLine, GeneratorContext, GeneratorFailure,
     GeneratorProvider, GraphBlock, HssBlock, HssId, KaraokeBlock, MotionBlock, TemplateBlock,
+    TemplateOutput,
 };
 use hikari_motion_data::FrameTimes;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use lua_code::{LuaCodeId, LuaPermission, templates_code, templates_code_of};
 pub use scratch::{generated_line, source_document};
+pub use templates::LuaHelper;
 
 /// `None` when this version can't run the block at all.
 pub type Made = Result<Option<Vec<GeneratedAssLine>>, GeneratorFailure>;
@@ -35,20 +39,14 @@ impl Stop {
     }
 }
 
-/// Whether the Lua in this file, as it is now, may run.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum LuaPermission {
-    Allowed,
-    #[default]
-    Denied,
-}
-
 /// What the generators read besides the file.
 #[derive(Debug, Clone, Default)]
 pub struct Inputs {
     pub frame_times: Option<FrameTimes>,
     pub video_size: Option<(u32, u32)>,
     pub lua: LuaPermission,
+    /// Where templates run. Without it they aren't run at all.
+    pub lua_helper: Option<LuaHelper>,
     pub stop: Stop,
 }
 
@@ -83,14 +81,10 @@ impl GeneratorProvider for Generators {
     fn run_templates(
         &self,
         templates: &[&TemplateBlock],
-        karaoke: &KaraokeBlock,
+        karaoke: &[&KaraokeBlock],
         ctx: &GeneratorContext<'_>,
-    ) -> Result<OutLines, CompileError> {
-        let Some(first) = templates.first() else {
-            return Ok(None);
-        };
-        let made = templates::lines(templates, karaoke, ctx, &self.inputs);
-        self.finish(&first.id, &karaoke.id, made)
+    ) -> Result<Option<TemplateOutput>, CompileError> {
+        templates::lines(templates, karaoke, ctx, &self.inputs)
     }
 
     fn run_graph(

@@ -303,6 +303,9 @@ pub struct MacroSnapshot {
     pub selected: Vec<i32>,
     pub active: i32,
     pub can_modify: bool,
+    /// For each dialogue, what the templater seeds `math.random` with: a template's seed and id
+    /// joined by NUL, a karaoke Line's id. Empty when it keeps Lua's own.
+    pub random_seeds: Vec<String>,
 }
 
 impl Default for MacroSnapshot {
@@ -315,6 +318,7 @@ impl Default for MacroSnapshot {
             selected: Vec::new(),
             active: 0,
             can_modify: true,
+            random_seeds: Vec::new(),
         }
     }
 }
@@ -1048,7 +1052,11 @@ pub fn encode_snapshot_into(writer: &mut Writer, snapshot: &MacroSnapshot) {
     }
     writer
         .i32(snapshot.active)
-        .u8(u8::from(snapshot.can_modify));
+        .u8(u8::from(snapshot.can_modify))
+        .i32(snapshot.random_seeds.len() as i32);
+    for seed in &snapshot.random_seeds {
+        writer.str(seed.as_bytes());
+    }
 }
 
 pub fn encode_snapshot(snapshot: &MacroSnapshot) -> Vec<u8> {
@@ -1074,6 +1082,14 @@ fn decode_snapshot_inner(
     }
     let active = reader.i32();
     let can_modify = reader.u8() != 0;
+    let n_seeds = read_count(reader, payload_size, 4)?;
+    let mut random_seeds = Vec::with_capacity(n_seeds.min(MAX_PREALLOC));
+    for _ in 0..n_seeds {
+        if !reader.ok() {
+            return None;
+        }
+        random_seeds.push(String::from_utf8_lossy(reader.str()).into_owned());
+    }
     reader.ok().then_some(MacroSnapshot {
         revision,
         info,
@@ -1082,6 +1098,7 @@ fn decode_snapshot_inner(
         selected,
         active,
         can_modify,
+        random_seeds,
     })
 }
 
@@ -1773,6 +1790,7 @@ mod tests {
             selected: vec![3],
             active: 3,
             can_modify: true,
+            random_seeds: vec!["a2b3c4d5\0t2b3c4d5".into()],
         };
         let snap_bytes = encode_snapshot(&snapshot);
         let mut snap_reader = Reader::new(&snap_bytes);

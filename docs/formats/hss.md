@@ -343,6 +343,7 @@ translation: Tomorrow, again
 | `kanji-skip` | Flag: the kanji timer skips this block (`_hikari_kanji_skip`) | off |
 | `translation-style:`, `translation:` | A translation of the whole sung line | none |
 
+- **An empty last syllable** only says where the one before it ends, when that is before the block's end. It is no syllable of its own in the output or for templates.
 - **Syllable text** keeps the tags that render, such as `{\c&H0000FF&}`. Offsets must not decrease, and a syllable past the block's end is listed in Problems.
 - **No template selects it:** the block compiles to one Dialogue with `\k` tags, of the `tag:` kind, from the syllables. Highlights fold into their syllable, readings and inline-fx are left out (they don't render), and each word break becomes a space at the end of its syllable. The kanji line compiles the same way, one `\k` for each group, and the translation compiles to a plain Dialogue (Q898).
 - **Once a template selects it,** only the templates' output is written for that line (Q898). Templates see the main line, the kanji line and the translation as karaoke Lines in their own styles, so `$style`, `$actor`, `line.furi`, `syl.highlights` and `syl.inline_fx` work as in Aegisub.
@@ -751,7 +752,7 @@ With no cache entry, the app looks for the ASS that **Also write ASS on save** o
 ### Seeds
 
 - **The master seed** is the header's `seed:`, picked when the file is made (Q906). Template, graph and effect blocks can set their own `seed:`, and **Reroll** picks a new one.
-- **Each Line's seed** is the first 8 bytes, little-endian, of the SHA-256 of three things: the block's seed, its id and the source Line's id, joined by NUL bytes. A `once` template uses an empty Line id.
+- **Each Line's seed** is the first 8 bytes, little-endian, of the SHA-256 of three things: the block's seed, its id and the source Line's id, joined by NUL bytes. A `once` template uses an empty Line id. A template that runs for each syllable, word or character joins the number of the run as well, from the second one on (`1`, `2`, …), so that they don't all get the same numbers.
 - **Lua.** Before a template runs for a Line, `math.random` is reseeded with that seed's low 53 bits. So output is the same every run, but it won't match Aegisub's (Q906).
 - **The node engine.** "The graph's seed" uses the graph block's seed (the master `seed:`, plus the block's own `seed:` and id), never the per-Line seed. "Each line", "Each unit" and "Each piece" mix the per-Line seed in.
 

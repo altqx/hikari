@@ -12,10 +12,14 @@ layer = "L0"
 
 [dependencies]
 hikari-ass.workspace = true
+hikari-automation.workspace = true
 hikari-document.workspace = true
 hikari-hss.workspace = true
+hikari-lua-protocol.workspace = true
 hikari-motion-data = { path = "../motion-data" }
+hikari-seams.workspace = true
 hikari-subtitle.workspace = true
+sha2.workspace = true
 
 [lints]
 workspace = true
