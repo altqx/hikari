@@ -1867,9 +1867,9 @@ impl VideoPanelView {
         if self.picture_wait.is_some() || self.playing || !self.is_seeking(cx) {
             return;
         }
+        let mut last_picture = self.active_source(cx).and_then(|s| s.presented_frame());
+        let mut last_picture_at = cx.background_executor().now();
         self.picture_wait = Some(cx.spawn(async move |this, cx| {
-            let mut last_picture = None;
-            let mut last_picture_at = cx.background_executor().now();
             loop {
                 cx.background_executor().timer(PICTURE_POLL_INTERVAL).await;
                 let now = cx.background_executor().now();
