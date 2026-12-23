@@ -548,6 +548,21 @@ impl DockWorkspace {
         self.a11y.open_menu_panel.borrow().clone()
     }
 
+    /// Names a docked panel's `Pane` node for screen readers instead of its title.
+    pub fn set_pane_name(
+        &mut self,
+        panel_name: impl Into<String>,
+        name: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.a11y
+            .pane_names
+            .borrow_mut()
+            .insert(panel_name.into(), name.into());
+        self.dock_area.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
     /// Sets an accessible description on a docked panel's `Pane` node (e.g. `"Editing: episode.ass"`).
     pub fn set_panel_description(
         &mut self,
