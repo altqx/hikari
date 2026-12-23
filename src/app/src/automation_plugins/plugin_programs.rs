@@ -19,9 +19,10 @@ use gpui::{App, AppContext as _, Global};
 use hikari_ai::StillWaiting;
 use hikari_ai::sandbox::low_rights_helper_beside;
 use hikari_automation::{
-    DiagnosticSeverity, HeldLanguageProblem, LanguageField, LanguageProblem, LanguageProblemsSink,
-    LanguageProblemsStore, LanguageServerConfig, LanguageServers, LanguageServersWiring,
-    OpenDocument, RegisteredLanguageServer, ServerScope, StoppedLanguageServer, TagHandling,
+    CompletionItem, DiagnosticSeverity, HeldLanguageProblem, HoverText, LanguageField,
+    LanguageProblem, LanguageProblemsSink, LanguageProblemsStore, LanguageRequest,
+    LanguageServerConfig, LanguageServers, LanguageServersWiring, OpenDocument,
+    RegisteredLanguageServer, ServerScope, StoppedLanguageServer, TagHandling,
     utf16_range_to_byte_range,
 };
 use hikari_document::LineId;
@@ -71,6 +72,8 @@ enum ServersNews {
     Documents,
     States,
     StartAgain { plugin: String, server: String },
+    Complete(LanguageRequest, oneshot::Sender<Vec<CompletionItem>>),
+    Hover(LanguageRequest, oneshot::Sender<Option<HoverText>>),
     Quit(oneshot::Sender<()>),
 }
 
@@ -102,6 +105,13 @@ impl PluginEntry {
     }
 }
 
+/// What the running language servers offer for one field of a line.
+#[derive(Default)]
+struct FieldOffers {
+    triggers: Vec<String>,
+    hover: bool,
+}
+
 #[derive(Default)]
 struct Shared {
     plugins: Mutex<BTreeMap<String, PluginEntry>>,
@@ -113,6 +123,7 @@ struct Shared {
     download_problems: Mutex<BTreeMap<String, String>>,
     downloads_done: Mutex<Vec<(String, Option<String>)>>,
     stopped_servers: Mutex<BTreeMap<String, Vec<StoppedLanguageServer>>>,
+    offers: Mutex<BTreeMap<&'static str, FieldOffers>>,
     details_dirty: AtomicBool,
     network_allowed: AtomicBool,
     sandbox_refusals: Mutex<Vec<(String, String)>>,
@@ -181,6 +192,38 @@ pub struct PluginProgramsGlobal {
 }
 
 impl Global for PluginProgramsGlobal {}
+
+impl PluginProgramsGlobal {
+    pub(super) fn servers_complete_after(&self, typed: &str, field: &str) -> bool {
+        lock(&self.shared.offers)
+            .get(field)
+            .is_some_and(|offers| offers.triggers.iter().any(|trigger| trigger == typed))
+    }
+
+    pub(super) fn servers_hover(&self, field: &str) -> bool {
+        lock(&self.shared.offers)
+            .get(field)
+            .is_some_and(|offers| offers.hover)
+    }
+
+    pub(super) fn complete_with_servers(
+        &self,
+        request: LanguageRequest,
+    ) -> oneshot::Receiver<Vec<CompletionItem>> {
+        let (tell, answer) = oneshot::channel();
+        let _ = self.servers.send(ServersNews::Complete(request, tell));
+        answer
+    }
+
+    pub(super) fn hover_with_servers(
+        &self,
+        request: LanguageRequest,
+    ) -> oneshot::Receiver<Option<HoverText>> {
+        let (tell, answer) = oneshot::channel();
+        let _ = self.servers.send(ServersNews::Hover(request, tell));
+        answer
+    }
+}
 
 /// A plugin's settings for its web pages, which get a secret only when the plugin's code sends it.
 pub(super) fn page_settings(plugin: &str, cx: &App) -> Value {
@@ -415,6 +458,16 @@ fn keep_servers_current(
                 ServersNews::Documents => servers.sync(),
                 ServersNews::States => {}
                 ServersNews::StartAgain { plugin, server } => servers.start_again(&plugin, &server),
+                ServersNews::Complete(request, tell) => {
+                    let done = move |items| drop(tell.send(items));
+                    servers.complete(&request, Box::new(done));
+                    continue;
+                }
+                ServersNews::Hover(request, tell) => {
+                    let done = move |hover| drop(tell.send(hover));
+                    servers.hover(&request, Box::new(done));
+                    continue;
+                }
                 ServersNews::Quit(ended) => {
                     drop(servers);
                     let _ = ended.send(());
@@ -422,8 +475,21 @@ fn keep_servers_current(
                 }
             }
             note_stopped_servers(&servers, &shared);
+            note_offers(&servers, &shared);
         }
     });
+}
+
+fn note_offers(servers: &LanguageServers, shared: &Shared) {
+    let offers = [LanguageField::Text, LanguageField::Translation].map(|field| {
+        let field = field.as_str();
+        let offers = FieldOffers {
+            triggers: servers.triggers(field),
+            hover: servers.hovers(field),
+        };
+        (field, offers)
+    });
+    *lock(&shared.offers) = BTreeMap::from(offers);
 }
 
 fn note_stopped_servers(servers: &LanguageServers, shared: &Shared) {

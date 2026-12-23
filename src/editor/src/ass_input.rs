@@ -18,6 +18,7 @@ use hikari_theme::{ResolvedTheme, ThemeMetrics};
 use smallvec::SmallVec;
 
 use crate::problem_marks::{MarkedRow, ProblemHover, ProblemMark};
+use crate::suggestions::ProvidedHover;
 
 const CARET_WIDTH: Pixels = px(1.0);
 pub const ASS_TEXT_INPUT_CONTEXT: &str = "HikariAssTextInput";
@@ -332,6 +333,7 @@ pub struct AssTextInput {
     spell_marks: Vec<SpellMark>,
     pub(crate) problem_marks: Vec<ProblemMark>,
     pub(crate) problem_hover: ProblemHover,
+    pub(crate) provided_hover: ProvidedHover,
     grammar_marks: Vec<Range<usize>>,
     selected_range: Range<usize>,
     selection_reversed: bool,
@@ -340,7 +342,7 @@ pub struct AssTextInput {
     popup_open: bool,
     read_only: bool,
     framed: bool,
-    kind: AssInputKind,
+    pub(crate) kind: AssInputKind,
     line_break: &'static str,
     scroll_x: Pixels,
     selecting_mouse: bool,
@@ -367,6 +369,7 @@ impl AssTextInput {
             spell_marks: Vec::new(),
             problem_marks: Vec::new(),
             problem_hover: ProblemHover::default(),
+            provided_hover: ProvidedHover::default(),
             grammar_marks: Vec::new(),
             selected_range: 0..0,
             selection_reversed: false,
@@ -1061,6 +1064,7 @@ impl AssTextInput {
         cx: &mut Context<Self>,
     ) {
         self.hover_problem(event.position, cx);
+        self.pointer_moved_over_text(event.position, cx);
         if !self.selecting_mouse || !event.dragging() {
             return;
         }
@@ -2168,9 +2172,11 @@ impl Render for AssTextInput {
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if !hovered {
                     this.leave_problem(cx);
+                    this.pointer_left_text(cx);
                 }
             }))
             .children(self.problem_tip(window, cx))
+            .children(self.provided_tip(window, cx))
             .child(AssTextElement {
                 input: cx.entity().clone(),
             });
