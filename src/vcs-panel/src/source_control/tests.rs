@@ -20,7 +20,7 @@ use serde_json::json;
 use super::actions::Actions;
 use super::{
     AiQuestion, FolderChosen, KeptFromAi, Repository, SourceControl, SourceControlApp,
-    SourceControlHandle, SourceControlPanelView, Trash, do_thread_work,
+    SourceControlHandle, SourceControlPanelView, Tab, Trash, do_thread_work,
 };
 
 const SHELL: WindowId = WindowId(0);
@@ -142,6 +142,51 @@ fn new_repository(root: &Path) -> GitEngine {
 }
 
 #[test]
+fn a_plugin_finds_the_repository_of_an_open_file_before_the_panel_was_shown() {
+    let folder = Folder::new();
+    new_repository(&folder.0);
+    let file = folder.0.join("ep01.ass");
+    fs::write(&file, "signs").unwrap();
+    run_headless_no_gpu(move |session| async move {
+        let source_control = session.update(|cx| {
+            install_shell_globals(cx);
+            let made = cx.new(|cx| SourceControl::new(Rc::new(TestApp), GitEngine::new(), cx));
+            cx.set_global(SourceControlHandle(made.clone()));
+            made
+        });
+        let status = || {
+            let asked = AskedGit {
+                work: GitWork::Status {},
+                repository: None,
+                project: None,
+                file: Some(file.clone()),
+                line: None,
+                by_plugin: true,
+            };
+            session.update(|cx| {
+                cx.spawn(async move |cx| do_thread_work(asked, Arc::new(|| true), cx).await)
+            })
+        };
+        let nothing_open = status().await.map_err(|failure| failure.problem);
+        assert_eq!(nothing_open, Err(VcsProblem::NoRepository));
+        session.update(|cx| {
+            let tab = Tab {
+                document: DocumentId(1),
+                path: file.clone(),
+            };
+            source_control.update(cx, |it, cx| it.set_tabs(SHELL, vec![tab], None, cx));
+        });
+        let told = status().await.unwrap();
+        assert_eq!(
+            (&told["branch"], &told["leftOut"]),
+            (&json!("main"), &json!(1))
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn a_thread_or_plugin_changes_nothing_during_the_users_own_change_or_after_it_stopped() {
     let folder = Folder::new();
     let git = new_repository(&folder.0);
@@ -161,14 +206,14 @@ fn a_thread_or_plugin_changes_nothing_during_the_users_own_change_or_after_it_st
             let repo = source_control.read(cx).current(SHELL).unwrap();
             repo.root.clone()
         });
-        let stage = |is_busy: bool, is_wanted: bool| {
-            let params = json!({ "paths": ["ep01.ass"] });
+        let work = |work: GitWork, is_busy: bool, is_wanted: bool| {
             let asked = AskedGit {
-                work: GitWork::read("vcs.stage", &params).unwrap(),
+                work,
                 repository: Some(root.clone()),
                 project: None,
                 file: None,
                 line: None,
+                by_plugin: true,
             };
             session.update(|cx| {
                 source_control.update(cx, |it, cx| it.set_busy(&root, is_busy, cx));
@@ -178,6 +223,36 @@ fn a_thread_or_plugin_changes_nothing_during_the_users_own_change_or_after_it_st
                 })
             })
         };
+        let stage = |is_busy, is_wanted| {
+            let paths = json!({ "paths": ["ep01.ass"] });
+            work(
+                GitWork::read("vcs.stage", &paths).unwrap(),
+                is_busy,
+                is_wanted,
+            )
+        };
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let first = session.update(|cx| {
+            let (nobody, _) = mpsc::unbounded();
+            let hold = move |_: &GitEngine, _: &Path| Ok(held.recv().is_ok());
+            source_control.update(cx, |it, cx| {
+                it.run(
+                    &root,
+                    "source-control-thread-changes",
+                    false,
+                    nobody,
+                    hold,
+                    cx,
+                )
+            })
+        });
+        let queued = work(GitWork::Fetch {}, false, true);
+        wait_for(&session, &source_control, Repository::is_syncing).await;
+        session.update(|cx| source_control.update(cx, |it, cx| it.set_busy(&root, true, cx)));
+        release.send(()).unwrap();
+        assert_eq!(first.await, Ok(true));
+        assert_eq!(queued.await, Err(VcsProblem::Locked));
+
         assert_eq!(stage(true, true).await, Err(VcsProblem::Locked));
         assert_eq!(stage(false, false).await, Err(VcsProblem::Cancelled));
         let staged = || git.status(&root).unwrap().entries[0].kind != FileStatusKind::Untracked;
@@ -225,7 +300,7 @@ fn commit_all_commits_new_subtitles_and_leaves_video_out() {
             Actions::new(&source_control, SHELL).commit(window, cx);
         })?;
         wait_for(&session, &source_control, |repo| {
-            !repo.is_busy && repo.groups.changes.len() == 1
+            !repo.is_busy() && repo.groups.changes.len() == 1
         })
         .await;
         session.update(|cx| {

@@ -209,6 +209,7 @@ pub struct AgentPanelView {
     model_picker: Entity<ModelPickerView>,
     timeline_scroll: ScrollHandle,
     timeline_count: usize,
+    timeline_unfolds: bool,
     timeline_thread: String,
     expanded: BTreeSet<(usize, u32)>,
     replying: Option<u64>,
@@ -324,6 +325,7 @@ impl AgentPanelView {
             model_picker,
             timeline_scroll: ScrollHandle::new(),
             timeline_count: 0,
+            timeline_unfolds: false,
             timeline_thread: String::new(),
             expanded: BTreeSet::new(),
             replying: None,
@@ -412,6 +414,7 @@ impl AgentPanelView {
                 } else if typed == "/" {
                     self.open_slash_menu(window, cx);
                 }
+                cx.notify();
             }
             InputEvent::Focus => self.answer.blur(),
             InputEvent::PressEnter { shift: false, .. } => {

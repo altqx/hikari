@@ -319,9 +319,12 @@ impl ExportDialogView {
 
         let chosen = tag_kinds(&step.settings);
         let names = TAG_KINDS.map(|key| text(key, cx));
+        let box_width = CheckBox::natural_width(&SharedString::default(), window);
         let widths: [f32; COLUMNS] = std::array::from_fn(|column| {
             (names.iter().skip(column).step_by(COLUMNS))
-                .map(|name| CheckBox::natural_width(name, window).ceil())
+                .map(|name| {
+                    box_width + f32::from(text_width(name, FontWeight::NORMAL, window, cx)).ceil()
+                })
                 .fold(0.0, f32::max)
         });
         let kinds: Vec<_> = (names.into_iter().enumerate())
@@ -527,6 +530,7 @@ fn settings_row(cx: &App) -> gpui::Div {
     div()
         .flex()
         .flex_row_for(program_direction(cx))
+        .flex_wrap()
         .items_center()
         .gap(px(5.0))
 }

@@ -46,6 +46,7 @@ use crate::audio_wiring::main_dock;
 use crate::background_open::load_options;
 use crate::lifecycle::dialog_window::{tr, tr_args};
 use crate::media_tabs::{media_path, video_asked, video_shown};
+use crate::panels::{show_panel, show_panel_without_focus};
 use crate::tab_media::tab_videos;
 use crate::video_open::VideoAudio;
 use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot, SubtitleDrawing};
@@ -563,9 +564,7 @@ pub fn ensure_video_panel_visible(dock: &Entity<DockWorkspace>, window: &mut Win
     if dock.read(cx).is_panel_shown(PANEL_VIDEO, cx) {
         return;
     }
-    dock.update(cx, |dock, cx| {
-        let _ = dock.show_panel(PANEL_VIDEO, window, cx);
-    });
+    show_panel_without_focus(dock, PANEL_VIDEO, window, cx);
 }
 
 /// Selects the line at the shown frame after leaving full screen, and shows the editor when asked to.
@@ -598,9 +597,7 @@ pub fn install_fullscreen_leave(cx: &mut App) {
                     select_line(false, cx);
                     let dock = for_window(shell, cx, |cx| main_dock(cx)).flatten();
                     if let Some(dock) = dock {
-                        dock.update(cx, |dock, cx| {
-                            let _ = dock.show_panel(EDITOR_PANEL_NAME, window, cx);
-                        });
+                        show_panel(&dock, EDITOR_PANEL_NAME, window, cx);
                     }
                 }
             }

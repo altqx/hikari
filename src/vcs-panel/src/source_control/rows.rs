@@ -146,5 +146,5 @@ fn all_rows(
 }
 
 pub(super) fn can_change(repo: &Repository) -> bool {
-    repo.trust == TrustMode::Trusted && !repo.is_busy
+    repo.trust == TrustMode::Trusted && !repo.is_busy()
 }

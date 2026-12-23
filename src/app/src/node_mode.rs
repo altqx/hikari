@@ -15,6 +15,8 @@ use hikari_plugins_ui::PluginRuntimeGlobal;
 use hikari_seams::{BlockedNodePlugin, NodePluginBlock};
 use hikari_shell::{I18nHandle, LogSeverity, PanelRegistrationStore, log_notice};
 
+use crate::panels::show_panel;
+
 /// Registers the Node effects panels and points the controller at the user's graph library.
 pub(crate) fn install_node_effects(cx: &mut App, user_folder: Option<&Path>) {
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
@@ -87,15 +89,11 @@ impl NodeModeHost {
                 NodeEffectsEvent::ModeChanged(_) => cx.notify(),
                 NodeEffectsEvent::SourcesRequested => {
                     ensure_entry(&dock, PANEL_NODE_SOURCES, window, cx);
-                    dock.update(cx, |ws, cx| {
-                        let _ = ws.show_panel(PANEL_NODE_SOURCES, window, cx);
-                    });
+                    show_panel(&dock, PANEL_NODE_SOURCES, window, cx);
                 }
                 NodeEffectsEvent::FocusGraph => {
                     ensure_entry(&dock, PANEL_NODE_GRAPH, window, cx);
-                    dock.update(cx, |ws, cx| {
-                        let _ = ws.show_panel(PANEL_NODE_GRAPH, window, cx);
-                    });
+                    show_panel(&dock, PANEL_NODE_GRAPH, window, cx);
                 }
                 NodeEffectsEvent::ManageLibrary => {
                     open_library_dialog(window, cx);

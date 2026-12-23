@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::io;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -10,11 +11,14 @@ use crate::attributes::write_line_end_rules;
 use crate::drivers::{ATTRIBUTES_FILE, attributes_text};
 use crate::engine::{GitEngine, TimeLimit, check_output, in_repo, svec};
 use crate::error::{VcsFailure, VcsProblem};
-use crate::file_change::FileVersion;
+use crate::file_change::size_on_disk;
 use crate::types::{FileStatus, FileStatusKind};
 
 /// Committing a file larger than this asks first (Q834).
 pub const LARGE_FILE_BYTES: u64 = 50 << 20;
+
+const CONFLICT_BEGINS: &[u8] = b"<<<<<<< ";
+const CONFLICT_ENDS: &[u8] = b">>>>>>> ";
 
 const VIDEO_AND_AUDIO: &[&str] = &[
     "aac", "ac3", "avi", "dts", "eac3", "flac", "flv", "m2ts", "m4a", "m4v", "mka", "mkv", "mov",
@@ -215,7 +219,7 @@ impl GitEngine {
         &self,
         repo: &Path,
         paths: &[&str],
-        trash: &dyn Fn(&Path) -> io::Result<()>,
+        trash: ToTrash<'_>,
     ) -> Result<(), VcsFailure> {
         self.require_trust()?;
         let entries = self.status(repo)?.entries;
@@ -334,8 +338,9 @@ impl GitEngine {
 
     /// Whether a file on disk still has the marks Git puts around a conflict.
     pub fn has_conflict_marks(&self, repo: &Path, path: &str) -> bool {
-        let on_disk = self.on_disk(repo, path);
-        matches!(on_disk, Ok(FileVersion::Text(text)) if has_conflict_marks(&text))
+        let is_there = matches!(size_on_disk(repo, path), Ok(Some(_)));
+        let file = File::open(repo.join(path)).ok().filter(|_| is_there);
+        file.is_some_and(|file| has_conflict_marks(BufReader::new(file)))
     }
 
     /// Creates a repository in `dir`, with the default branch the user's Git gives (Q856).
@@ -389,22 +394,39 @@ impl GitEngine {
     }
 }
 
-pub(crate) fn move_to_trash(
-    path: &Path,
-    trash: &dyn Fn(&Path) -> io::Result<()>,
-) -> Result<(), VcsFailure> {
+pub(crate) type ToTrash<'a> = &'a dyn Fn(&Path) -> io::Result<()>;
+
+pub(crate) fn move_to_trash(path: &Path, trash: ToTrash<'_>) -> Result<(), VcsFailure> {
     trash(path).map_err(|e| {
         let message = format!("{} couldn't go to the trash: {e}", path.display());
         VcsFailure::new(VcsProblem::Failed, message)
     })
 }
 
-pub(crate) fn has_conflict_marks(text: &[u8]) -> bool {
-    let begins = |mark: &[u8]| {
-        text.split(|&b| b == b'\n')
-            .any(|line| line.starts_with(mark))
-    };
-    begins(b"<<<<<<< ") && begins(b">>>>>>> ")
+pub(crate) fn has_conflict_marks(text: impl BufRead) -> bool {
+    holds_conflict_marks(text).unwrap_or(false)
+}
+
+fn holds_conflict_marks(mut text: impl BufRead) -> io::Result<bool> {
+    const GIT_LOOKS_FOR_NUL_IN: usize = 8000;
+    if { text.fill_buf()?.iter().take(GIT_LOOKS_FOR_NUL_IN) }.any(|&byte| byte == 0) {
+        return Ok(false);
+    }
+    let (mut begins, mut ends) = (false, false);
+    let mut start = Vec::new();
+    while !(begins && ends) {
+        start.clear();
+        let mark = CONFLICT_BEGINS.len() as u64;
+        if text.by_ref().take(mark).read_until(b'\n', &mut start)? == 0 {
+            return Ok(false);
+        }
+        begins |= start == CONFLICT_BEGINS;
+        ends |= start == CONFLICT_ENDS;
+        if start.last() != Some(&b'\n') {
+            text.skip_until(b'\n')?;
+        }
+    }
+    Ok(true)
 }
 
 pub(crate) fn locked() -> VcsFailure {

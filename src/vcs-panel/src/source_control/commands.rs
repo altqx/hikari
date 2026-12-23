@@ -282,7 +282,7 @@ impl Command {
                 return CommandAvailability::Disabled(Some("source-control-needs-repository"));
             }
             (Needs::Idle(rule), Some(repo)) => {
-                let bar = repo.side_bar().filter(|_| !repo.is_busy);
+                let bar = repo.side_bar().filter(|_| !repo.is_busy());
                 let can_run = bar.is_some_and(|bar| rule(repo, &bar));
                 if !can_run && repo.trust == TrustMode::Untrusted {
                     return CommandAvailability::Disabled(Some("source-control-trust-first"));
