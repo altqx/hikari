@@ -208,10 +208,12 @@ impl EditQuestion {
     }
 }
 
+type AfterEdits = Box<dyn FnOnce(&mut App)>;
+
 #[derive(Default)]
 struct Edits {
     running: Vec<Arc<AtomicBool>>,
-    waiting: Vec<Box<dyn FnOnce(&mut App)>>,
+    waiting: Vec<AfterEdits>,
 }
 
 impl Global for Edits {}
