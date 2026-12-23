@@ -85,6 +85,17 @@ impl PluginRegistryBridge {
         }
     }
 
+    /// Keeps only the nodes of a plugin whose code doesn't run.
+    pub fn keep_nodes(&self, manifest: &Manifest, root: PathBuf) {
+        let only_nodes = Manifest {
+            id: manifest.id.clone(),
+            name: manifest.name.clone(),
+            nodes: manifest.nodes.clone(),
+            ..Manifest::default()
+        };
+        self.upsert_manifest(only_nodes, root);
+    }
+
     /// Lists an installed plugin's nodes as not running, until its manifest is set again or removed.
     pub fn turn_nodes_off(&self, manifest: &Manifest) {
         if !manifest.nodes.is_empty() {

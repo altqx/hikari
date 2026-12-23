@@ -840,6 +840,8 @@ mod tests {
             views.colour_popover.clone()
         });
         popover.update(cx, |popover, cx| popover.set_rgb(0x12, 0x34, 0xAB, cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
         cx.run_until_parked();
         cx.update(|_, cx| {
             assert_eq!(

@@ -12,6 +12,7 @@ use hikari_plugin_protocol::{DEFAULT_PANEL_ICON, PanelArea};
 use hikari_shell::controls::{BODY_TEXT, ControlColours, ScrollBar, rgba};
 use hikari_shell::{
     I18nEntity, PanelDescriptor, PanelRegistration, active_theme, file_drop_area, panel_padding_px,
+    panel_window,
 };
 use hikari_theme::IconBridge;
 
@@ -35,7 +36,6 @@ fn panel_placement(area: PanelArea) -> DockPlacement {
 pub struct PluginWidgetPanelView {
     spec: DeclarativePanelState,
     plugin_name: String,
-    status: PanelStatus,
     surface: Entity<PluginSurface>,
     takes_files: bool,
     scroll: ScrollHandle,
@@ -67,7 +67,6 @@ impl PluginWidgetPanelView {
         }
         let mut this = Self {
             plugin_name: String::new(),
-            status: PanelStatus::Missing,
             surface,
             takes_files: false,
             scroll: ScrollHandle::new(),
@@ -84,7 +83,6 @@ impl PluginWidgetPanelView {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.status = panel_status(&self.spec.plugin_id, &self.spec.panel_id, cx);
         let live = cx.try_global::<PluginRuntimeGlobal>().map(|rt| {
             rt.with_state(|st| {
                 let plugin = st.plugins.get(&self.spec.plugin_id);
@@ -153,6 +151,8 @@ impl Panel for PluginWidgetPanelView {
 impl Render for PluginWidgetPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = ControlColours::active(cx);
+        let shell = panel_window(window, cx);
+        let status = panel_status(&self.spec.plugin_id, &self.spec.panel_id, shell, cx);
         let dock = self.spec.dock_id.clone();
         window.use_keyed_state("shown", cx, |_, cx| ShownMark::new(&dock, cx));
         let root = div()
@@ -163,9 +163,9 @@ impl Render for PluginWidgetPanelView {
             .text_color(rgba(c.text))
             .text_size(px(BODY_TEXT))
             .track_focus(&self.focus_handle);
-        if self.status != PanelStatus::Running {
+        if status != PanelStatus::Running {
             return root.child(stand_in(
-                &self.status,
+                &status,
                 &self.spec.plugin_id,
                 &self.plugin_name,
                 &self.spec.title,

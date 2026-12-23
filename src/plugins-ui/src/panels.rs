@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use gpui::{App, Global};
 use hikari_plugin_runtime::process::ProcessState;
-use hikari_shell::MenuItem;
+use hikari_settings::WindowId;
+use hikari_shell::{MenuItem, active_shell_window};
 use serde_json::{Map, Value, json};
 
 use crate::files::grant_dropped;
@@ -22,6 +23,8 @@ pub const COMMAND_PANEL_MENU: &str = "PLUGIN_PANEL_MENU";
 pub(crate) enum PanelStatus {
     Missing,
     Off,
+    /// The Project of the panel's window turns the plugin off.
+    OffInProject,
     Running,
     Failed(String),
     Stopped(String),
@@ -35,20 +38,23 @@ fn plugin_and_panel(dock: &str) -> Option<(&str, &str)> {
     dock.strip_prefix("plugin:")?.split_once('/')
 }
 
-/// A panel of a plugin that is on, for View › Panels and the command palette.
+/// A panel of a running plugin, for View › Panels and the command palette.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginPanel {
     /// The panel's name in the dock, for `hikari_shell::request_panel`.
     pub dock_id: String,
     pub title: String,
     pub plugin_name: String,
+    /// Whether the plugin is on in the window used last.
+    pub is_shown: bool,
 }
 
-/// The panels of the plugins that are on, by plugin name.
+/// The panels of the running plugins, by plugin name.
 pub fn plugin_panels(cx: &App) -> Vec<PluginPanel> {
     let Some(rt) = cx.try_global::<PluginRuntimeGlobal>() else {
         return Vec::new();
     };
+    let window = active_shell_window(cx);
     let mut panels = rt.with_state(|st| {
         let widgets = st.widget_panels.values();
         let widgets = widgets.map(|p| (&p.plugin_id, &p.dock_id, &p.title));
@@ -57,11 +63,12 @@ pub fn plugin_panels(cx: &App) -> Vec<PluginPanel> {
         widgets
             .chain(webviews)
             .filter_map(|(plugin, dock_id, title)| {
-                let plugin = st.plugins.get(plugin).filter(|p| p.enabled)?;
+                let plugin = st.plugins.get(plugin).filter(|p| st.runs(p))?;
                 Some(PluginPanel {
                     dock_id: dock_id.clone(),
                     title: title.clone(),
                     plugin_name: plugin.name.clone(),
+                    is_shown: st.is_on_in(plugin, window),
                 })
             })
             .collect::<Vec<_>>()
@@ -70,17 +77,24 @@ pub fn plugin_panels(cx: &App) -> Vec<PluginPanel> {
     panels
 }
 
-pub(crate) fn panel_status(plugin: &str, panel: &str, cx: &App) -> PanelStatus {
+pub(crate) fn panel_status(plugin: &str, panel: &str, window: WindowId, cx: &App) -> PanelStatus {
     let known = cx.try_global::<PluginRuntimeGlobal>().and_then(|rt| {
         rt.with_state(|st| {
             let known = st.plugins.get(plugin)?;
             let declares = known.manifest.panels.iter().any(|p| p.id == panel);
-            declares.then(|| (known.enabled, known.last_error.clone().unwrap_or_default()))
+            let off = if st.is_on_in(known, window) {
+                None
+            } else if st.turned_off_by_project(plugin, window) {
+                Some(PanelStatus::OffInProject)
+            } else {
+                Some(PanelStatus::Off)
+            };
+            declares.then(|| (off, known.last_error.clone().unwrap_or_default()))
         })
     });
     match (known, plugin_process_state(plugin, cx)) {
         (None, _) => PanelStatus::Missing,
-        (Some((false, _)), _) => PanelStatus::Off,
+        (Some((Some(off), _)), _) => off,
         (Some((_, reason)), Some(ProcessState::LoadFailed)) => PanelStatus::Failed(reason),
         (Some((_, reason)), Some(ProcessState::Stopped)) => PanelStatus::Stopped(reason),
         _ => PanelStatus::Running,
@@ -200,7 +214,7 @@ pub fn plugin_panel_menu(dock: &str, cx: &App) -> Vec<MenuItem> {
 /// The "About" row of a plugin panel's ⋯ menu; none when the panel's plugin is gone.
 pub fn plugin_panel_about(dock: &str, cx: &App) -> Option<MenuItem> {
     let (plugin, panel) = plugin_and_panel(dock)?;
-    if panel_status(plugin, panel, cx) == PanelStatus::Missing {
+    if panel_status(plugin, panel, active_shell_window(cx), cx) == PanelStatus::Missing {
         return None;
     }
     let rt = cx.try_global::<PluginRuntimeGlobal>()?;
@@ -214,8 +228,9 @@ pub fn plugin_panel_about(dock: &str, cx: &App) -> Option<MenuItem> {
 
 /// Whether `dock` is a plugin's panel whose plugin no longer brings it.
 pub fn plugin_panel_missing(dock: &str, cx: &App) -> bool {
-    plugin_and_panel(dock)
-        .is_some_and(|(plugin, panel)| panel_status(plugin, panel, cx) == PanelStatus::Missing)
+    plugin_and_panel(dock).is_some_and(|(plugin, panel)| {
+        panel_status(plugin, panel, active_shell_window(cx), cx) == PanelStatus::Missing
+    })
 }
 
 pub(crate) fn choose_panel_menu(args: &Value, cx: &mut App) {
