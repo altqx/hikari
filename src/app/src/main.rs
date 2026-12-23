@@ -1597,9 +1597,11 @@ fn run() -> ExitCode {
     }
 
     let moved_in = interactive.then(earlier_folders::move_in);
-    let automation_reset = interactive
-        .then(|| lifecycle::automation_reset::reset(&located_folder, &app_version()))
-        .unwrap_or_default();
+    let automation_reset = if interactive {
+        lifecycle::automation_reset::reset(&located_folder, &app_version())
+    } else {
+        Default::default()
+    };
     let seed_from = interactive.then(hikari_settings_import::program_folder);
     let seeded_automation = seed_from
         .as_deref()
