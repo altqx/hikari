@@ -335,7 +335,7 @@ fn single_group_title(area: &DockArea, catalog: &PanelCatalog, cx: &App) -> Opti
     catalog.get(name).map(|entry| entry.title())
 }
 
-fn collect_state_panel_names(state: &PanelState, out: &mut Vec<String>) {
+pub(crate) fn collect_state_panel_names(state: &PanelState, out: &mut Vec<String>) {
     match state.info {
         PanelInfo::Panel(_) => {
             if !state.panel_name.is_empty() && !out.contains(&state.panel_name) {
@@ -801,6 +801,20 @@ impl FloatingHost {
 
     pub fn floating_window(&self, panel_name: &str) -> Option<AnyWindowHandle> {
         self.entries.get(panel_name).map(|entry| entry.window)
+    }
+
+    /// Brings floating `panel_name` to the front of its tabs.
+    pub(crate) fn select_tab(&self, panel_name: &str, cx: &mut App) {
+        let Some(entry) = self.entries.get(panel_name) else {
+            return;
+        };
+        let Some(record) = self.windows.get(&entry.window.window_id()) else {
+            return;
+        };
+        let (area, panel) = (record.area.clone(), entry.entry.panel_id(cx));
+        let _ = entry.window.update(cx, |_, window, cx| {
+            area.update(cx, |area, cx| area.select_panel(panel, window, cx));
+        });
     }
 
     pub fn floating_entry(&self, panel_name: &str) -> Option<&FloatingEntry> {

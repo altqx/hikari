@@ -1292,6 +1292,12 @@ impl DockWorkspace {
             self.focus_panel(panel_name, window, cx);
             return Ok(());
         }
+        if self.floating_host.read(cx).is_floating(panel_name) {
+            self.floating_host
+                .update(cx, |host, cx| host.select_tab(panel_name, cx));
+            self.focus_panel(panel_name, window, cx);
+            return Ok(());
+        }
         let panel_id = entry.panel_id(cx);
         if find_panel_placement(self.dock_area.read(cx), panel_id).is_some() {
             self.dock_area
@@ -3197,6 +3203,23 @@ mod tests {
         });
         vcx.run_until_parked();
         assert_eq!(shares_float_with(vcx, "grid").len(), 2);
+
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| ws.show_panel("video", window, cx))
+                .expect("shown");
+        });
+        vcx.run_until_parked();
+        let (docked, front) = ws.read_with(vcx, |ws, cx| {
+            let host = ws.floating_host().read(cx);
+            let float = host.floating_window("video").expect("still floating");
+            let record = host.floating_window_record(float.window_id()).unwrap();
+            let mut front = Vec::new();
+            collect_active_panels(&record.area.read(cx).dump(cx).center, &mut front);
+            let docked = format!("{:?}", ws.dock_area.read(cx).dump(cx));
+            (docked.contains("\"video\""), front)
+        });
+        assert!(!docked, "showing a floating panel docks no second one");
+        assert_eq!(front, ["video"]);
         double_click(vcx, "grid");
         assert_eq!(shares_float_with(vcx, "grid"), ["grid"]);
         assert_eq!(shares_float_with(vcx, "video"), ["video"]);
