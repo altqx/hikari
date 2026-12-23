@@ -700,7 +700,11 @@ impl ShortcutsPageView {
         let mut search = TextField::new("hotkeySearch", &self.search)
             .aria_label(self.text("options-search-shortcuts", cx));
         if let Some(icon) = icon_element("search", 16.0, c.muted, false, window, cx) {
-            search = search.leading(icon, 8.0, 30.0);
+            search = if self.i18n.read(cx).direction().is_rtl() {
+                search.trailing(div().pl(px(6.0)).child(icon), 30.0)
+            } else {
+                search.leading(icon, 8.0, 30.0)
+            };
         }
         div()
             .flex()
