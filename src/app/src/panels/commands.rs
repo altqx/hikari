@@ -13,8 +13,8 @@ use hikari_shell::menu_ids::{
 };
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow, Need,
-    PanelAction, SettingsHandle, WorkspaceHandle, active_settings_window, active_shell_window,
-    command_window, needs_met, request_panel_in,
+    PanelAction, SettingsHandle, active_settings_window, active_shell_window, command_window,
+    needs_met, request_panel_in,
 };
 use hikari_tools_ui::{
     FIND_NEXT_COMMAND_ID, FIND_PREVIOUS_COMMAND_ID, FindReplacePanelView, is_empty_command_args,

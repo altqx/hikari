@@ -313,8 +313,10 @@ mod tests {
     #[gpui::test]
     fn each_windows_status_bar_names_its_own_video(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            cx.set_global(I18nHandle(cx.new(|_| I18nEntity::bundled())));
-            cx.set_global(MediaSessionHandle(cx.new(|_| MediaSessionEntity::new())));
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            let session = cx.new(|_| MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(session));
         });
         let windows = [0, 1].map(|_| {
             let shell = cx.add_window(|_, _| Empty).update(cx, |_, window, cx| {
