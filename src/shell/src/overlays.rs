@@ -45,7 +45,10 @@ use crate::occlusion::{
 };
 use crate::popup_kit::{NoticeSeverity, message_body};
 use crate::preferences::ShellPreferences;
-use crate::seams_adapters::SettingsHandle;
+use crate::seams_adapters::{SettingsHandle, ToastHandle};
+use crate::shell_windows::{
+    active_shell_window, is_shell_window_open, next_shell_window, shell_window_of,
+};
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 use crate::window_frame::{FrameMode, frame_mode, granted_frame, is_wayland, resize_edges};
 
@@ -2120,6 +2123,7 @@ struct NewToast {
     ttl: Option<Duration>,
     logged: Logged,
     actions: Vec<ToastButton>,
+    window: Option<SettingsWindowId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2140,6 +2144,8 @@ pub struct ToastItem {
     pub details: Option<i32>,
     pub actions: Vec<ToastButton>,
     pub expires_at: Option<Instant>,
+    /// The shell window that shows it.
+    pub window: SettingsWindowId,
     focus: FocusHandle,
 }
 
@@ -2167,18 +2173,23 @@ pub enum ToastHostEvent {
     },
 }
 
-/// Bounded stack of transient toast notifications styled from `hikari-theme`.
+#[derive(Default)]
+struct WindowNotices {
+    folded: usize,
+    drawn: bool,
+    closed: Vec<FocusHandle>,
+    focus_outside: Option<WeakFocusHandle>,
+}
+
+/// The notices of every shell window. Each window shows its own, at most [`MAX_TOASTS`].
 pub struct ToastHost {
     i18n: Entity<I18nEntity>,
     toasts: VecDeque<ToastItem>,
     next_id: u64,
     enabled: bool,
-    folded: usize,
+    windows: BTreeMap<SettingsWindowId, WindowNotices>,
     hovered: Option<u64>,
-    drawn: bool,
     fade: Option<Task<()>>,
-    closed: Vec<FocusHandle>,
-    focus_outside: Option<WeakFocusHandle>,
     pinned: Vec<PinnedCard>,
     _i18n_sub: Option<Subscription>,
 }
@@ -2199,12 +2210,9 @@ impl ToastHost {
             toasts: VecDeque::new(),
             next_id: 1,
             enabled: true,
-            folded: 0,
+            windows: BTreeMap::new(),
             hovered: None,
-            drawn: false,
             fade: None,
-            closed: Vec::new(),
-            focus_outside: None,
             pinned: Vec::new(),
             _i18n_sub: None,
         }
@@ -2245,7 +2253,9 @@ impl ToastHost {
         }
         self.enabled = enabled;
         if !enabled {
-            self.folded = 0;
+            for window in self.windows.values_mut() {
+                window.folded = 0;
+            }
             while !self.toasts.is_empty() {
                 self.close_at(0, cx);
             }
@@ -2294,6 +2304,7 @@ impl ToastHost {
                 ttl,
                 logged: Logged::No,
                 actions: single_button(action_label_ftl, action),
+                window: None,
             },
             cx,
         )
@@ -2330,18 +2341,21 @@ impl ToastHost {
                 ttl: None,
                 logged: Logged::No,
                 actions,
+                window: None,
             },
             cx,
         )
     }
 
     /// Pushes a notice the Log holds already. `details` is its entry when it has more to say.
+    /// Without an open `window` the active one shows it.
     pub fn push_logged(
         &mut self,
         level: ToastLevel,
         title: impl Into<SharedString>,
         text: impl Into<SharedString>,
         details: Option<i32>,
+        window: Option<SettingsWindowId>,
         cx: &mut Context<Self>,
     ) -> u64 {
         self.push_item(
@@ -2354,6 +2368,7 @@ impl ToastHost {
                 ttl: None,
                 logged: Logged::Yes { details },
                 actions: Vec::new(),
+                window,
             },
             cx,
         )
@@ -2379,6 +2394,7 @@ impl ToastHost {
                 ttl: None,
                 logged: Logged::No,
                 actions: single_button(action_label_ftl, action),
+                window: None,
             },
             cx,
         )
@@ -2420,13 +2436,11 @@ impl ToastHost {
         }
         let id = self.next_id;
         self.next_id += 1;
-        while self.toasts.len() >= MAX_TOASTS {
-            let oldest_fading = self.toasts.iter().position(ToastItem::fades);
-            if oldest_fading.is_none() {
-                self.folded += 1;
-            }
-            self.close_at(oldest_fading.unwrap_or(0), cx);
-        }
+        let window = toast
+            .window
+            .filter(|window| is_shell_window_open(*window, cx))
+            .unwrap_or_else(|| active_shell_window(cx));
+        self.make_room(window, cx);
         let fades = matches!(toast.level, ToastLevel::Info | ToastLevel::Success)
             && !toast.persistent
             && toast.ttl.is_none();
@@ -2442,12 +2456,28 @@ impl ToastHost {
             details,
             actions: toast.actions,
             expires_at,
+            window,
             focus: cx.focus_handle(),
         });
         self.schedule_prune(cx);
         cx.emit(ToastHostEvent::Shown(id));
         cx.notify();
         id
+    }
+
+    fn make_room(&mut self, window: SettingsWindowId, cx: &mut Context<Self>) {
+        while self.toasts_in(window).count() >= MAX_TOASTS {
+            let in_window = |toast: &ToastItem| toast.window == window;
+            let oldest_fading = self.toasts.iter().position(|t| in_window(t) && t.fades());
+            if oldest_fading.is_none() {
+                self.windows.entry(window).or_default().folded += 1;
+            }
+            let Some(index) = oldest_fading.or_else(|| self.toasts.iter().position(in_window))
+            else {
+                return;
+            };
+            self.close_at(index, cx);
+        }
     }
 
     pub fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
@@ -2460,31 +2490,66 @@ impl ToastHost {
 
     fn close_at(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(toast) = self.toasts.remove(index) {
-            self.closed.push(toast.focus);
+            self.windows
+                .entry(toast.window)
+                .or_default()
+                .closed
+                .push(toast.focus);
             cx.emit(ToastHostEvent::Dismissed(toast.id));
             cx.notify();
         }
     }
 
-    fn give_focus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Closes what the window `closed` showed; a running task's progress moves to `heir`.
+    fn forget_window(
+        &mut self,
+        closed: SettingsWindowId,
+        heir: SettingsWindowId,
+        cx: &mut Context<Self>,
+    ) {
+        for toast in self.toasts.iter_mut().filter(|t| t.window == closed) {
+            if toast.persistent {
+                toast.window = heir;
+            }
+        }
+        while let Some(index) = self.toasts.iter().position(|t| t.window == closed) {
+            self.close_at(index, cx);
+        }
+        self.windows.remove(&closed);
+        cx.notify();
+    }
+
+    fn give_focus_back(
+        &mut self,
+        shown_in: SettingsWindowId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let holds_focus = |notice: &FocusHandle| notice.contains_focused(window, cx);
-        if self.closed.drain(..).any(|notice| holds_focus(&notice)) {
-            let outside = self.focus_outside.as_ref().and_then(|f| f.upgrade());
+        let is_in_a_notice = self
+            .toasts_in(shown_in)
+            .any(|toast| holds_focus(&toast.focus));
+        let notices = self.windows.entry(shown_in).or_default();
+        if notices.closed.drain(..).any(|notice| holds_focus(&notice)) {
+            let outside = notices.focus_outside.as_ref().and_then(|f| f.upgrade());
             if let Some(outside) = outside.filter(|outside| outside.is_rendered(window)) {
                 window.focus(&outside, cx);
             }
-        } else if !self.toasts.iter().any(|toast| holds_focus(&toast.focus)) {
-            self.focus_outside = window.focused(cx).map(|focus| focus.downgrade());
+        } else if !is_in_a_notice {
+            notices.focus_outside = window.focused(cx).map(|focus| focus.downgrade());
         }
     }
 
-    fn fades_are_held(&self, cx: &App) -> bool {
-        !self.drawn || is_modal_dialog_open(cx)
+    fn is_fade_held(&self, toast: &ToastItem, cx: &App) -> bool {
+        let is_drawn = self.windows.get(&toast.window).is_some_and(|w| w.drawn);
+        !is_drawn || is_modal_dialog_open(cx)
     }
 
-    fn restart_fades(&mut self, now: Instant, cx: &mut Context<Self>) {
-        for expires_at in self.toasts.iter_mut().filter_map(|t| t.expires_at.as_mut()) {
-            *expires_at = now + TOAST_FADE_AFTER;
+    fn restart_fades(&mut self, window: SettingsWindowId, now: Instant, cx: &mut Context<Self>) {
+        for toast in self.toasts.iter_mut().filter(|t| t.window == window) {
+            if let Some(expires_at) = &mut toast.expires_at {
+                *expires_at = now + TOAST_FADE_AFTER;
+            }
         }
         self.schedule_prune(cx);
     }
@@ -2494,15 +2559,16 @@ impl ToastHost {
             .toasts
             .iter()
             .filter(|toast| self.hovered != Some(toast.id))
-            .filter_map(|toast| toast.expires_at)
+            .filter_map(|toast| {
+                let left = toast.expires_at?.saturating_duration_since(Instant::now());
+                Some(if self.is_fade_held(toast, cx) {
+                    left.min(HELD_FADE_CHECK)
+                } else {
+                    left
+                })
+            })
             .min();
-        self.fade = next.map(|next| {
-            let left = next.saturating_duration_since(Instant::now());
-            let after = if self.fades_are_held(cx) {
-                left.min(HELD_FADE_CHECK)
-            } else {
-                left
-            };
+        self.fade = next.map(|after| {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(after).await;
                 let _ = this.update(cx, |host, cx| host.prune_expired(Instant::now(), cx));
@@ -2510,8 +2576,17 @@ impl ToastHost {
         });
     }
 
-    pub fn folded(&self) -> usize {
-        self.folded
+    /// What `window` shows, the oldest first.
+    pub fn toasts_in(
+        &self,
+        window: SettingsWindowId,
+    ) -> impl DoubleEndedIterator<Item = &ToastItem> {
+        self.toasts.iter().filter(move |t| t.window == window)
+    }
+
+    /// How many notices `window` closed unread to make room.
+    pub fn folded_in(&self, window: SettingsWindowId) -> usize {
+        self.windows.get(&window).map_or(0, |w| w.folded)
     }
 
     /// The pointer resting on a toast holds its fade, as in Qt; leaving restarts the full delay.
@@ -2530,8 +2605,8 @@ impl ToastHost {
         cx.notify();
     }
 
-    pub fn open_log_from_more(&mut self, cx: &mut Context<Self>) {
-        self.folded = 0;
+    fn open_log_from_more(&mut self, window: SettingsWindowId, cx: &mut Context<Self>) {
+        self.windows.entry(window).or_default().folded = 0;
         cx.emit(ToastHostEvent::OpenLogRequested { entry: None });
         cx.notify();
     }
@@ -2545,9 +2620,15 @@ impl ToastHost {
     /// Closes the notices whose time is over. Before the first draw and under a modal dialog
     /// nobody can read them, so their time starts again.
     pub fn prune_expired(&mut self, now: Instant, cx: &mut Context<Self>) -> usize {
-        if self.fades_are_held(cx) {
-            self.restart_fades(now, cx);
-            return 0;
+        let held: Vec<bool> = self
+            .toasts
+            .iter()
+            .map(|toast| self.is_fade_held(toast, cx))
+            .collect();
+        for (toast, _) in self.toasts.iter_mut().zip(held).filter(|(_, held)| *held) {
+            if let Some(expires_at) = &mut toast.expires_at {
+                *expires_at = now + TOAST_FADE_AFTER;
+            }
         }
         let mut removed = 0;
         let mut idx = 0;
@@ -2586,6 +2667,15 @@ impl ToastHost {
     }
 }
 
+pub(crate) fn forget_notices(closed: SettingsWindowId, cx: &mut App) {
+    let heir = next_shell_window(closed, cx);
+    if heir != closed
+        && let Some(notices) = cx.try_global::<ToastHandle>().map(|h| h.0.clone())
+    {
+        notices.update(cx, |host, cx| host.forget_window(closed, heir, cx));
+    }
+}
+
 fn log_toast(toast: &NewToast, cx: &mut App) {
     let severity = match toast.level {
         ToastLevel::Info | ToastLevel::Success => LogSeverity::Info,
@@ -2607,21 +2697,23 @@ impl Render for ToastHost {
                 cx.notify();
             }));
         }
-        if !std::mem::replace(&mut self.drawn, true) {
-            self.restart_fades(Instant::now(), cx);
+        let shown_in = shell_window_of(window.window_handle().window_id(), cx)
+            .unwrap_or_else(|| active_shell_window(cx));
+        let notices = self.windows.entry(shown_in).or_default();
+        if !std::mem::replace(&mut notices.drawn, true) {
+            self.restart_fades(shown_in, Instant::now(), cx);
         }
-        self.give_focus_back(window, cx);
+        self.give_focus_back(shown_in, window, cx);
+        let folded = self.folded_in(shown_in);
         let dir = self.i18n.read(cx).direction();
         let latest_polite = self
-            .toasts
-            .iter()
+            .toasts_in(shown_in)
             .rev()
             .find(|t| matches!(t.level, ToastLevel::Info | ToastLevel::Success))
             .map(ToastItem::spoken)
             .unwrap_or_default();
         let latest_assertive = self
-            .toasts
-            .iter()
+            .toasts_in(shown_in)
             .rev()
             .find(|t| matches!(t.level, ToastLevel::Warning | ToastLevel::Error))
             .map(ToastItem::spoken)
@@ -2632,7 +2724,7 @@ impl Render for ToastHost {
             .filter(|card| (card.is_shown)(cx))
             .map(|card| card.view.clone())
             .collect();
-        if self.toasts.is_empty() && self.folded == 0 && pinned.is_empty() {
+        if self.toasts_in(shown_in).next().is_none() && folded == 0 && pinned.is_empty() {
             return div()
                 .child(LiveRegion::polite(
                     "hikari-toast-live-polite",
@@ -2673,7 +2765,7 @@ impl Render for ToastHost {
             SharedString::from(self.i18n.read(cx).get("main-window-details").into_owned());
         let entity = cx.entity();
 
-        for toast in self.toasts.iter().rev() {
+        for toast in self.toasts_in(shown_in).rev() {
             let id = toast.id;
             let (icon_role, ink) = match toast.level {
                 ToastLevel::Info | ToastLevel::Success => ("notice-info", colours.text),
@@ -2812,10 +2904,10 @@ impl Render for ToastHost {
                 );
             stack = stack.child(card);
         }
-        if self.folded > 0 {
+        if folded > 0 {
             let more = {
                 let mut args = hikari_i18n::FluentArgs::new();
-                args.set("count", self.folded);
+                args.set("count", folded);
                 self.i18n
                     .read(cx)
                     .runtime()
@@ -2850,7 +2942,7 @@ impl Render for ToastHost {
                             .icon("log")
                             .min_width(0.0)
                             .on_click(move |_, _, cx| {
-                                opener.update(cx, |this, cx| this.open_log_from_more(cx));
+                                opener.update(cx, |this, cx| this.open_log_from_more(shown_in, cx));
                             }),
                     ),
             );
