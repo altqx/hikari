@@ -288,31 +288,42 @@ pub fn setting_row_extra(setting: &str, cx: &App) -> Option<SettingRowExtra> {
     Some(extra(cx))
 }
 
-/// What the Settings window's Project › Spelling page offers, supplied by the spelling UI.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SpellingProjectChoices {
-    /// Installed dictionaries as `(symbol, display name)`.
-    pub dictionaries: Vec<(String, String)>,
-    /// Grammar rule groups as `(setting id, title)`, in Settings order.
-    pub grammar_groups: Vec<(&'static str, String)>,
+/// A group of grammar rules that one setting turns on or off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrammarRuleGroup {
+    pub setting: &'static str,
+    pub title: String,
+    pub description: String,
+    pub rules: usize,
 }
 
-/// Returns the current [`SpellingProjectChoices`].
-pub type SpellingProjectChoicesFn = dyn Fn(&App) -> SpellingProjectChoices;
+/// What the Settings window offers for spelling and grammar, supplied by the spelling UI.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpellingChoices {
+    /// Installed dictionaries as `(symbol, display name)`.
+    pub dictionaries: Vec<(String, String)>,
+    /// In Settings order.
+    pub grammar_groups: Vec<GrammarRuleGroup>,
+    /// The version of the grammar checker.
+    pub grammar_version: &'static str,
+}
+
+/// Returns the current [`SpellingChoices`].
+pub type SpellingChoicesFn = dyn Fn(&App) -> SpellingChoices;
 
 /// Installed by the spelling UI so the Settings UI can list dictionaries and rule groups.
 #[derive(Clone)]
-pub struct SpellingProjectChoicesSource(pub Rc<SpellingProjectChoicesFn>);
+pub struct SpellingChoicesSource(pub Rc<SpellingChoicesFn>);
 
-impl Global for SpellingProjectChoicesSource {}
+impl Global for SpellingChoicesSource {}
 
-/// The spelling UI's [`SpellingProjectChoices`], or none when it isn't installed.
-pub fn spelling_project_choices(cx: &App) -> SpellingProjectChoices {
-    match cx.try_global::<SpellingProjectChoicesSource>() {
+/// The spelling UI's [`SpellingChoices`], or none when it isn't installed.
+pub fn spelling_choices(cx: &App) -> SpellingChoices {
+    match cx.try_global::<SpellingChoicesSource>() {
         Some(source) => {
             let source = source.0.clone();
             source(cx)
         }
-        None => SpellingProjectChoices::default(),
+        None => SpellingChoices::default(),
     }
 }

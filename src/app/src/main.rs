@@ -106,7 +106,9 @@ use hikari_ai_ui::{
 };
 use hikari_audio_core::SharedAudioPeaks;
 use hikari_automation::{AutomationReset, LuaNodeHelper, LuaNodeHelperOptions};
-use hikari_automation_ui::{AutomationCommandsGlobal, register_automation_commands};
+use hikari_automation_ui::{
+    AutomationCommandsGlobal, install_video_template_cover, register_automation_commands,
+};
 use hikari_dock::{DockLabels, DockWorkspace};
 use hikari_editor::{ScreenSamplerFactoryGlobal, bind_ass_input_keys, register_editor_panel};
 use hikari_ffms2::Ffms2DecoderFactory;
@@ -529,8 +531,12 @@ fn install_ai_runtime(
     ));
     let mcp_servers = Arc::new(AiMcpServers::new(Arc::clone(&settings), features.clone()));
     let review = Arc::new(ReviewController::new());
-    let (agent_host, agent_requests) =
-        agent_host::AppAgentWorkspaceHost::new(api_host, Arc::clone(&review), user_folder);
+    let (agent_host, agent_requests) = agent_host::AppAgentWorkspaceHost::new(
+        api_host,
+        Arc::clone(&review),
+        ai_settings_controller.clone(),
+        user_folder,
+    );
     let agent_controller = AgentController::new(
         features.clone(),
         Arc::clone(&settings),
@@ -800,6 +806,7 @@ fn install_standard_globals(
     register_video_panel(cx);
     register_video_commands(cx);
     node_mode::install_node_effects(cx, user_folder);
+    install_video_template_cover(cx);
     let credentials = Arc::clone(services.credential_store());
     let subtitle_factory = Arc::clone(services.subtitle_renderer());
 
@@ -937,6 +944,7 @@ fn install_standard_globals(
         cx.set_global(GrammarServiceHandle(entity.clone()));
         entity
     };
+    cx.default_global::<SettingsPageRegistry>();
     register_spelling_ui(spelling, grammar, cx);
 
     if !cx.has_global::<FontCatalogsHandle>() {
@@ -1341,6 +1349,9 @@ impl ShellWindow {
         cx.set_global(hikari_tools_ui::ExportVideoFps(media_commands::video_fps));
         cx.set_global(hikari_tools_ui::ExportFrameTimes(
             media_commands::active_frame_times,
+        ));
+        cx.set_global(hikari_tools_ui::ResampleVideoMatrix(
+            video_questions::shown_video_matrix,
         ));
         video_wiring::install_fullscreen_leave(cx);
         hikari_editor::bind_editor_dock(&dock, window, cx);

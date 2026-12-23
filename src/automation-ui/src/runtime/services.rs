@@ -150,8 +150,8 @@ pub struct MediaAnswers {
 }
 
 impl MediaAnswers {
-    pub fn now(cx: &App) -> Self {
-        let place = MediaPlace::active(cx);
+    pub fn of_window(window: WindowId, cx: &App) -> Self {
+        let place = MediaPlace::of_window(window, cx);
         let media = Media::new(place, cx);
         Self {
             timeline: media.timeline(|timeline| Some(timeline.generation())),
@@ -171,11 +171,12 @@ fn translated(source: &str, cx: &App) -> String {
 
 fn answer_templater(
     config: &AutomationRuntimeConfig,
+    window: WindowId,
     request: &HostServiceRequest,
     reply: ServiceReply,
     cx: &mut App,
 ) {
-    let place = MediaPlace::active(cx);
+    let place = MediaPlace::of_window(window, cx);
     let app: &App = cx;
     let mut media = Media::new(place, app);
     let mut router = AutomationServiceRouter::new();
@@ -275,13 +276,18 @@ pub(super) fn status_shown(cx: &App) -> Option<SharedString> {
 
 impl AutomationRuntime {
     /// Answers a templater that runs outside this runtime: text sizes through `measure`, the video,
-    /// the audio selection and file names from the app. It changes nothing in the app.
-    pub fn templater_services(&self, measure: ServiceHandler, cx: &App) -> ServiceHandler {
+    /// the audio selection and file names from `window`. It changes nothing in the app.
+    pub fn templater_services(
+        &self,
+        measure: ServiceHandler,
+        window: WindowId,
+        cx: &App,
+    ) -> ServiceHandler {
         let config = self.config.clone();
         let (asked, mut requests) = mpsc::unbounded::<(HostServiceRequest, ServiceReply)>();
         cx.spawn(async move |cx| {
             while let Some((request, reply)) = requests.next().await {
-                cx.update(|cx| answer_templater(&config, &request, reply, cx));
+                cx.update(|cx| answer_templater(&config, window, &request, reply, cx));
             }
         })
         .detach();
@@ -561,7 +567,9 @@ mod tests {
                 Arc::new(
                     |_: HostServiceRequest, reply: ServiceReply| reply(HostServiceReply::ok()),
                 );
-            runtime.read(cx).templater_services(measure, cx)
+            runtime
+                .read(cx)
+                .templater_services(measure, WindowId(0), cx)
         });
         let ask_templater = |service, cx: &mut TestAppContext| {
             let (sender, answer) = std::sync::mpsc::channel();

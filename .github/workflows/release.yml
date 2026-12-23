@@ -232,10 +232,16 @@ jobs:
           name: hikarisub-windows-symbols
           path: artifacts/windows-symbols
 
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hikarisub-windows-sources
+          path: artifacts/windows-sources
+
       - name: Assemble the release files
         run: |
           set -euo pipefail
           mkdir release
+          mkvtoolnix_source=$(python3 packaging/windows/fetch-mkvtoolnix.py --source-name)
           names=(
             "HikariSub-$VERSION-windows-x64-setup.exe"
             "HikariSub-$VERSION-windows-x64.zip"
@@ -248,6 +254,7 @@ jobs:
             "hikarisub-docs-$VERSION.zip"
             "hikarisub-symbols-$VERSION-linux-x86_64.tar.xz"
             "HikariSub-$VERSION-windows-x64-symbols.zip"
+            "$mkvtoolnix_source"
           )
           for name in "${names[@]}"; do
             if ! [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then

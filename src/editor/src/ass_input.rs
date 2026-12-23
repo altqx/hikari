@@ -5,20 +5,27 @@ use std::time::{Duration, Instant};
 use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
-    GlobalElementId, Hsla, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PaintQuad, Pixels, Point, SharedString, Style, TextAlign, TextRun,
-    UTF16Selection, UnderlineStyle, Window, WrappedLine, actions, div, fill, point, prelude::*, px,
-    relative, size,
+    GlobalElementId, Hsla, KeyBinding, Keystroke, LayoutId, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, SharedString, Style, TextAlign,
+    TextRun, UTF16Selection, UnderlineStyle, VisualRun, Window, WrappedLine, actions, div, fill,
+    point, prelude::*, px, relative, size,
 };
 use hikari_a11y::{ControlA11yExt as _, TextRunsA11y};
 use hikari_editor_core::{SyntaxRole, SyntaxRun};
 use hikari_seams::{SpellMark, SpellMarkKind};
-use hikari_shell::{active_theme, colour_to_rgba, note_used_text_field};
+use hikari_shell::{
+    TextMenuAction, TextMenuCapabilities, active_theme, clipboard_has_text, colour_to_rgba,
+    command_of_key, note_used_text_field,
+};
 use hikari_theme::{ResolvedTheme, ThemeMetrics};
 use smallvec::SmallVec;
 
+use crate::field_history::FieldHistory;
 use crate::problem_marks::{MarkedRow, ProblemHover, ProblemMark};
 use crate::suggestions::ProvidedHover;
+use crate::text_steps::{
+    backspace_start, next_grapheme, next_word, previous_grapheme, previous_word, word_at,
+};
 
 const CARET_WIDTH: Pixels = px(1.0);
 pub const ASS_TEXT_INPUT_CONTEXT: &str = "HikariAssTextInput";
@@ -28,6 +35,10 @@ actions!(
     [
         Backspace,
         Delete,
+        DeleteWordBefore,
+        DeleteWordAfter,
+        DeleteToEnd,
+        DeleteAll,
         Left,
         Right,
         Up,
@@ -42,6 +53,7 @@ actions!(
         SelectWordRight,
         Home,
         End,
+        EndByLetter,
         SelectHome,
         SelectEnd,
         DocumentStart,
@@ -82,6 +94,8 @@ pub fn bind_ass_input_keys(cx: &mut App) {
         doc_end,
         sel_doc_start,
         sel_doc_end,
+        delete_word_before,
+        delete_word_after,
     ) = (
         "alt-left",
         "alt-right",
@@ -96,6 +110,8 @@ pub fn bind_ass_input_keys(cx: &mut App) {
         "cmd-down",
         "cmd-shift-up",
         "cmd-shift-down",
+        "alt-backspace",
+        "alt-delete",
     );
     #[cfg(not(target_os = "macos"))]
     let (
@@ -112,6 +128,8 @@ pub fn bind_ass_input_keys(cx: &mut App) {
         doc_end,
         sel_doc_start,
         sel_doc_end,
+        delete_word_before,
+        delete_word_after,
     ) = (
         "ctrl-left",
         "ctrl-right",
@@ -126,10 +144,15 @@ pub fn bind_ass_input_keys(cx: &mut App) {
         "ctrl-end",
         "ctrl-shift-home",
         "ctrl-shift-end",
+        "ctrl-backspace",
+        "ctrl-delete",
     );
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, ctx),
+        KeyBinding::new("shift-backspace", Backspace, ctx),
         KeyBinding::new("delete", Delete, ctx),
+        KeyBinding::new(delete_word_before, DeleteWordBefore, ctx),
+        KeyBinding::new(delete_word_after, DeleteWordAfter, ctx),
         KeyBinding::new("left", Left, ctx),
         KeyBinding::new("right", Right, ctx),
         KeyBinding::new("up", Up, ctx),
@@ -153,7 +176,20 @@ pub fn bind_ass_input_keys(cx: &mut App) {
         KeyBinding::new(sel_all, SelectAll, ctx),
         KeyBinding::new(copy, Copy, ctx),
         KeyBinding::new(cut, Cut, ctx),
+        KeyBinding::new("shift-delete", Cut, ctx),
         KeyBinding::new(paste, Paste, ctx),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-insert", Copy, ctx),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("shift-insert", Paste, ctx),
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        KeyBinding::new("ctrl-shift-insert", Paste, ctx),
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        KeyBinding::new("ctrl-e", EndByLetter, ctx),
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        KeyBinding::new("ctrl-k", DeleteToEnd, ctx),
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        KeyBinding::new("ctrl-u", DeleteAll, ctx),
         KeyBinding::new("enter", Enter, ctx),
         KeyBinding::new("shift-enter", ShiftEnter, ctx),
         KeyBinding::new(commit_stay, CtrlEnter, ctx),
@@ -214,6 +250,7 @@ pub enum AssTextInputEvent {
     Changed {
         text: String,
         caret_utf16: usize,
+        typed: bool,
     },
     SelectionChanged {
         start_utf16: usize,
@@ -297,6 +334,34 @@ fn right_aligned_row_offsets(line: &WrappedLine, align_width: Pixels) -> SmallVe
         .collect()
 }
 
+fn x_spans(
+    runs: &[VisualRun],
+    range: &Range<usize>,
+    x_for_index: impl Fn(usize) -> Pixels,
+) -> SmallVec<[Range<Pixels>; 2]> {
+    let mut spans: SmallVec<[Range<Pixels>; 2]> = SmallVec::new();
+    for run in runs {
+        let start = range.start.max(run.range.start);
+        let end = range.end.min(run.range.end);
+        if start >= end {
+            continue;
+        }
+        let run_end = if run.is_rtl { run.x.start } else { run.x.end };
+        let from = x_for_index(start);
+        let to = if end == run.range.end {
+            run_end
+        } else {
+            x_for_index(end)
+        };
+        let span = from.min(to)..from.max(to);
+        match spans.last_mut() {
+            Some(last) if (span.start - last.end).abs() < px(0.01) => last.end = span.end,
+            _ => spans.push(span),
+        }
+    }
+    spans
+}
+
 fn without_line_breaks<'a>(text: &'a str, line_break: &str) -> Cow<'a, str> {
     let is_break = |c: char| matches!(c, '\r' | '\n' | '\u{2028}' | '\u{2029}');
     if !text.contains(is_break) {
@@ -315,6 +380,32 @@ fn without_line_breaks<'a>(text: &'a str, line_break: &str) -> Cow<'a, str> {
         }
     }
     Cow::Owned(out)
+}
+
+/// The part of `text` on a row laid out in `paragraph`, up to where End puts the caret: before the
+/// last character of a wrapped row. `text` may have changed since it was laid out.
+fn row_in_text(
+    text: &str,
+    paragraph: Range<usize>,
+    rows: &[Range<usize>],
+    row: usize,
+) -> Range<usize> {
+    let row = row.min(rows.len().saturating_sub(1));
+    let start = rows
+        .get(row)
+        .map_or(paragraph.start, |row| paragraph.start + row.start);
+    let start = text.floor_char_boundary(start);
+    let end = match rows.get(row + 1) {
+        Some(next) => {
+            previous_grapheme(text, text.floor_char_boundary(paragraph.start + next.start))
+        }
+        None => text.floor_char_boundary(paragraph.end),
+    };
+    start..end.max(start)
+}
+
+fn has_shortcut(key: &'static str, window: &Window, cx: &App) -> bool {
+    Keystroke::parse(key).is_ok_and(|key| command_of_key(&key, window, cx).is_some())
 }
 
 fn starts_right_to_left(text: &str) -> bool {
@@ -346,6 +437,9 @@ pub struct AssTextInput {
     line_break: &'static str,
     scroll_x: Pixels,
     selecting_mouse: bool,
+    double_clicked: Option<Range<usize>>,
+    column: Option<(usize, Pixels)>,
+    history: FieldHistory,
     last_paragraphs: Vec<ShapedParagraph>,
     last_line_height: Pixels,
     last_bounds: Option<Bounds<Pixels>>,
@@ -382,6 +476,9 @@ impl AssTextInput {
             line_break: "\\N",
             scroll_x: px(0.0),
             selecting_mouse: false,
+            double_clicked: None,
+            column: None,
+            history: FieldHistory::default(),
             last_paragraphs: Vec::new(),
             last_line_height: px(20.0),
             last_bounds: None,
@@ -433,6 +530,8 @@ impl AssTextInput {
         if self.content.as_ref() != text {
             self.content = SharedString::from(text.to_owned());
             self.marked_range = None;
+            self.double_clicked = None;
+            self.history.clear();
         }
         self.select_utf16(anchor_utf16, caret_utf16, window, cx);
     }
@@ -509,41 +608,55 @@ impl AssTextInput {
         ))
     }
 
-    pub fn copy_selection(&self, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty()
-            && let Some(slice) = self.content.get(self.selected_range.clone())
-        {
-            cx.write_to_clipboard(ClipboardItem::new_string(slice.to_owned()));
+    pub fn menu_capabilities(&self, cx: &App) -> TextMenuCapabilities {
+        TextMenuCapabilities {
+            read_only: self.read_only,
+            has_selection: !self.selected_range.is_empty(),
+            has_text: !self.content.is_empty(),
+            can_undo: self.history.can_undo(),
+            can_redo: self.history.can_redo(),
+            can_paste: clipboard_has_text(cx),
         }
     }
 
-    pub fn cut_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.read_only || self.selected_range.is_empty() {
-            return;
+    pub fn run_menu_action(
+        &mut self,
+        action: TextMenuAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            TextMenuAction::Undo => self.undo(&Undo, window, cx),
+            TextMenuAction::Redo => self.redo(&Redo, window, cx),
+            TextMenuAction::Cut => self.cut(&Cut, window, cx),
+            TextMenuAction::Copy => self.copy(&Copy, window, cx),
+            TextMenuAction::Paste => self.paste(&Paste, window, cx),
+            TextMenuAction::Delete => self.delete(&Delete, window, cx),
+            TextMenuAction::SelectAll => self.select_all(&SelectAll, window, cx),
         }
-        self.copy_selection(cx);
-        self.replace_text_in_range(None, "", window, cx);
     }
 
-    pub fn paste_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.read_only {
-            return;
-        }
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.replace_text_in_range(None, &text, window, cx);
-        }
+    /// Shows `name` for the typed start of it, with the rest selected so that typing on replaces it.
+    pub(crate) fn show_completion(&mut self, name: &str, window: &Window, cx: &mut Context<Self>) {
+        let typed = self.content.len();
+        self.double_clicked = None;
+        self.content = SharedString::from(name.to_owned());
+        self.selected_range = typed..name.len();
+        self.selection_reversed = true;
+        window.notify_text_input_changed(&self.focus_handle);
+        cx.notify();
     }
 
-    pub fn delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn delete_to(&mut self, target: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
             return;
         }
         if self.selected_range.is_empty() {
-            let next = self.next_char_boundary(self.cursor_utf8());
-            if next == self.cursor_utf8() {
+            let cursor = self.cursor_utf8();
+            if target == cursor {
                 return;
             }
-            self.selected_range = self.cursor_utf8()..next;
+            self.selected_range = target.min(cursor)..target.max(cursor);
         }
         self.replace_text_in_range(None, "", window, cx);
     }
@@ -564,27 +677,87 @@ impl AssTextInput {
     ) {
         window.focus(&self.focus_handle, cx);
         let offset = self.clamp_char_boundary(offset_utf8);
-        if click_count >= 3 {
-            self.selected_range = 0..self.content.len();
-            self.selection_reversed = false;
-            self.selecting_mouse = false;
-            self.emit_selection(window, cx);
-            return;
-        }
-        if click_count == 2 {
-            let (start, end) = self.word_span_at(offset);
-            self.selected_range = start..end;
-            self.selection_reversed = false;
-            self.selecting_mouse = false;
-            self.emit_selection(window, cx);
+        if click_count >= 2 && click_count.is_multiple_of(2) {
+            let word = word_at(&self.content, offset);
+            self.select_with_mouse(word.clone(), false, window, cx);
+            self.double_clicked = Some(word).filter(|word| !word.is_empty());
+            self.selecting_mouse = true;
             cx.emit(AssTextInputEvent::DoubleClicked {
                 offset_utf8: offset,
                 offset_utf16: self.offset_to_utf16(offset),
             });
             return;
         }
+        if click_count >= 3 {
+            self.double_clicked = None;
+            self.selecting_mouse = false;
+            self.select_with_mouse(0..self.content.len(), false, window, cx);
+            return;
+        }
         self.selecting_mouse = true;
         self.move_to(offset, shift, window, cx);
+    }
+
+    pub(crate) fn forget_double_click(&mut self) {
+        self.double_clicked = None;
+    }
+
+    fn select_with_mouse(
+        &mut self,
+        range: Range<usize>,
+        reversed: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected_range = range;
+        self.selection_reversed = reversed;
+        self.offer_selection(cx);
+        self.emit_selection(window, cx);
+    }
+
+    fn extend_by_words(
+        &mut self,
+        word: Range<usize>,
+        position: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = self.index_for_mouse_position(position);
+        if word.start <= offset && offset <= word.end {
+            self.select_with_mouse(word, false, window, cx);
+            return;
+        }
+        let over = word_at(&self.content, offset);
+        let (Some(bounds), Some(start), Some(end)) = (
+            self.last_bounds,
+            self.position_for_utf8(over.start),
+            self.position_for_utf8(over.end),
+        ) else {
+            return;
+        };
+        if over.is_empty() {
+            return;
+        }
+        let x = position.x - bounds.left();
+        let edge = if (x - start.x).abs() < (end.x - x).abs() {
+            over.start
+        } else {
+            over.end
+        };
+        if edge < word.end {
+            self.select_with_mouse(edge..word.end, true, window, cx);
+        } else {
+            self.select_with_mouse(word.start..edge, false, window, cx);
+        }
+    }
+
+    fn offer_selection(&self, cx: &mut Context<Self>) {
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        if !self.selected_range.is_empty() {
+            cx.write_to_primary(ClipboardItem::new_string(self.selected_text().to_owned()));
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        let _ = cx;
     }
 
     pub fn handle_right_click_at_offset(
@@ -606,43 +779,6 @@ impl AssTextInput {
             offset_utf16: self.offset_to_utf16(offset),
             from_keyboard: false,
         });
-    }
-
-    fn word_span_at(&self, offset: usize) -> (usize, usize) {
-        let clamped = self.clamp_char_boundary(offset);
-        let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
-        let mut start = clamped;
-        let mut end = clamped;
-        if let Some(ch) = self.content[clamped..].chars().next()
-            && is_word(ch)
-        {
-            for (i, c) in self.content[..clamped].char_indices().rev() {
-                if !is_word(c) {
-                    break;
-                }
-                start = i;
-            }
-            for (i, c) in self.content[clamped..].char_indices() {
-                if !is_word(c) {
-                    break;
-                }
-                end = clamped + i + c.len_utf8();
-            }
-            return (start, end);
-        }
-        if let Some((i, c)) = self.content[..clamped].char_indices().next_back()
-            && is_word(c)
-        {
-            start = i;
-            for (j, ch) in self.content[..i].char_indices().rev() {
-                if !is_word(ch) {
-                    break;
-                }
-                start = j;
-            }
-            return (start, clamped);
-        }
-        (clamped, clamped)
     }
 
     pub(crate) fn in_composition_guard(&self) -> bool {
@@ -707,6 +843,7 @@ impl AssTextInput {
             self.selected_range = caret..caret;
             self.selection_reversed = false;
             self.marked_range = None;
+            self.double_clicked = None;
             self.grammar_marks.clear();
         }
         if runs_changed {
@@ -755,6 +892,7 @@ impl AssTextInput {
         } else {
             (end_utf16, start_utf16, true)
         };
+        self.double_clicked = None;
         self.selected_range = self.offset_from_utf16(lo)..self.offset_from_utf16(hi);
         self.selection_reversed = reversed;
         if let Some(window) = window {
@@ -771,6 +909,7 @@ impl AssTextInput {
     ) {
         let start = self.clamp_char_boundary(range.start.min(self.content.len()));
         let end = self.clamp_char_boundary(range.end.min(self.content.len()));
+        self.double_clicked = None;
         self.selected_range = start.min(end)..start.max(end);
         self.selection_reversed = false;
         if let Some(window) = window {
@@ -825,86 +964,6 @@ impl AssTextInput {
         idx
     }
 
-    fn prev_char_boundary(&self, offset: usize) -> usize {
-        let clamped = self.clamp_char_boundary(offset);
-        self.content[..clamped]
-            .char_indices()
-            .next_back()
-            .map(|(i, _)| i)
-            .unwrap_or(0)
-    }
-
-    fn next_char_boundary(&self, offset: usize) -> usize {
-        let clamped = self.clamp_char_boundary(offset);
-        self.content[clamped..]
-            .chars()
-            .next()
-            .map(|ch| clamped + ch.len_utf8())
-            .unwrap_or(self.content.len())
-    }
-
-    fn prev_word_boundary(&self, offset: usize) -> usize {
-        let mut idx = self.clamp_char_boundary(offset);
-        let prefix = &self.content[..idx];
-        let mut iter = prefix.char_indices().rev().peekable();
-        while let Some(&(i, ch)) = iter.peek() {
-            if !ch.is_whitespace() {
-                break;
-            }
-            idx = i;
-            iter.next();
-        }
-        if let Some(&(_, first)) = iter.peek() {
-            let is_word = first.is_alphanumeric() || first == '_';
-            while let Some(&(i, ch)) = iter.peek() {
-                let same = (ch.is_alphanumeric() || ch == '_') == is_word && !ch.is_whitespace();
-                if !same {
-                    break;
-                }
-                idx = i;
-                iter.next();
-            }
-        }
-        idx
-    }
-
-    fn next_word_boundary(&self, offset: usize) -> usize {
-        let clamped = self.clamp_char_boundary(offset);
-        let suffix = &self.content[clamped..];
-        let mut iter = suffix.char_indices().peekable();
-        let mut rel = 0;
-        if let Some(&(_, first)) = iter.peek() {
-            if first.is_whitespace() {
-                while let Some(&(i, ch)) = iter.peek() {
-                    if !ch.is_whitespace() {
-                        break;
-                    }
-                    rel = i + ch.len_utf8();
-                    iter.next();
-                }
-            } else {
-                let is_word = first.is_alphanumeric() || first == '_';
-                while let Some(&(i, ch)) = iter.peek() {
-                    let same =
-                        (ch.is_alphanumeric() || ch == '_') == is_word && !ch.is_whitespace();
-                    if !same {
-                        break;
-                    }
-                    rel = i + ch.len_utf8();
-                    iter.next();
-                }
-                while let Some(&(i, ch)) = iter.peek() {
-                    if !ch.is_whitespace() {
-                        break;
-                    }
-                    rel = i + ch.len_utf8();
-                    iter.next();
-                }
-            }
-        }
-        clamped + rel
-    }
-
     fn move_to(
         &mut self,
         offset: usize,
@@ -913,6 +972,7 @@ impl AssTextInput {
         cx: &mut Context<Self>,
     ) {
         let target = self.clamp_char_boundary(offset);
+        self.double_clicked = None;
         if keep_selection {
             let anchor = if self.selection_reversed {
                 self.selected_range.end
@@ -929,6 +989,9 @@ impl AssTextInput {
         } else {
             self.selected_range = target..target;
             self.selection_reversed = false;
+        }
+        if !self.selecting_mouse && !self.kind.single_row() {
+            self.offer_selection(cx);
         }
         self.emit_selection(window, cx);
     }
@@ -986,7 +1049,9 @@ impl AssTextInput {
                 {
                     Ok(i) | Err(i) => i,
                 };
-                return (para.byte_start + idx).min(para.byte_end);
+                let row = (y / self.last_line_height).floor().max(0.0) as usize;
+                let offset = (para.byte_start + idx).min(self.row_span(para, row).end);
+                return self.content.floor_char_boundary(offset);
             }
         }
         self.content.len()
@@ -1024,14 +1089,25 @@ impl AssTextInput {
         let Some(cur) = self.position_for_utf8(self.cursor_utf8()) else {
             return;
         };
-        let target_y =
-            cur.y + self.last_line_height * (delta_lines as f32) + self.last_line_height * 0.5;
-        let next = if target_y < px(0.0) {
-            0
+        let (_, x) = self
+            .column
+            .filter(|(offset, _)| *offset == self.cursor_utf8())
+            .unwrap_or((0, cur.x));
+        let y = cur.y + self.last_line_height * (delta_lines as f32 + 0.5);
+        let bottom = self
+            .last_paragraphs
+            .last()
+            .map_or(px(0.0), |para| para.y_offset + para.height);
+        if self.kind.single_row() || y < px(0.0) || y >= bottom && !keep_selection {
+            return;
+        }
+        let next = if y < bottom {
+            self.index_for_local_point(point(x, y))
         } else {
-            self.index_for_local_point(point(cur.x, target_y))
+            self.content.len()
         };
         self.move_to(next, keep_selection, window, cx);
+        self.column = Some((next, x));
     }
 
     fn on_mouse_down(
@@ -1040,6 +1116,14 @@ impl AssTextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if event.click_count < 2
+            && event.modifiers.shift
+            && let Some(word) = self.double_clicked.clone()
+        {
+            self.selecting_mouse = true;
+            self.extend_by_words(word, event.position, window, cx);
+            return;
+        }
         let offset = self.index_for_mouse_position(event.position);
         self.handle_left_click_at_offset(
             offset,
@@ -1048,6 +1132,21 @@ impl AssTextInput {
             window,
             cx,
         );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    fn on_middle_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus_handle, cx);
+        let offset = self.index_for_mouse_position(event.position);
+        self.move_to(offset, false, window, cx);
+        if let Some(text) = cx.read_from_primary().and_then(|item| item.text()) {
+            self.paste_text(text, window, cx);
+        }
     }
 
     fn on_right_mouse_down(
@@ -1071,12 +1170,18 @@ impl AssTextInput {
         if !self.selecting_mouse || !event.dragging() {
             return;
         }
+        if let Some(word) = self.double_clicked.clone() {
+            self.extend_by_words(word, event.position, window, cx);
+            return;
+        }
         let offset = self.index_for_mouse_position(event.position);
         self.move_to(offset, true, window, cx);
     }
 
-    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        self.selecting_mouse = false;
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.selecting_mouse) {
+            self.offer_selection(cx);
+        }
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
@@ -1087,14 +1192,8 @@ impl AssTextInput {
             cx.emit(AssTextInputEvent::Masked(MaskedKey::Backspace));
             return;
         }
-        if self.selected_range.is_empty() {
-            let prev = self.prev_char_boundary(self.cursor_utf8());
-            if prev == self.cursor_utf8() {
-                return;
-            }
-            self.selected_range = prev..self.cursor_utf8();
-        }
-        self.replace_text_in_range(None, "", window, cx);
+        let start = backspace_start(&self.content, self.cursor_utf8());
+        self.delete_to(start, window, cx);
     }
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
@@ -1105,14 +1204,52 @@ impl AssTextInput {
             cx.emit(AssTextInputEvent::Masked(MaskedKey::Delete));
             return;
         }
-        if self.selected_range.is_empty() {
-            let next = self.next_char_boundary(self.cursor_utf8());
-            if next == self.cursor_utf8() {
-                return;
-            }
-            self.selected_range = self.cursor_utf8()..next;
+        let end = next_grapheme(&self.content, self.cursor_utf8());
+        self.delete_to(end, window, cx);
+    }
+
+    fn delete_word_before(
+        &mut self,
+        _: &DeleteWordBefore,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(self.kind, AssInputKind::Masked) {
+            let start = previous_word(&self.content, self.cursor_utf8());
+            self.delete_to(start, window, cx);
         }
-        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    fn delete_word_after(
+        &mut self,
+        _: &DeleteWordAfter,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(self.kind, AssInputKind::Masked) {
+            let end = next_word(&self.content, self.cursor_utf8());
+            self.delete_to(end, window, cx);
+        }
+    }
+
+    fn delete_to_end(&mut self, _: &DeleteToEnd, window: &mut Window, cx: &mut Context<Self>) {
+        if has_shortcut("ctrl-k", window, cx) {
+            cx.propagate();
+        } else if !matches!(self.kind, AssInputKind::Masked) && !self.read_only {
+            self.selected_range = self.selected_range.start..self.content.len();
+            if !self.selected_range.is_empty() {
+                self.replace_text_in_range(None, "", window, cx);
+            }
+        }
+    }
+
+    fn delete_all(&mut self, _: &DeleteAll, window: &mut Window, cx: &mut Context<Self>) {
+        if has_shortcut("ctrl-u", window, cx) || !self.kind.single_row() {
+            cx.propagate();
+        } else if !matches!(self.kind, AssInputKind::Masked) && !self.content.is_empty() {
+            self.selected_range = 0..self.content.len();
+            self.replace_text_in_range(None, "", window, cx);
+        }
     }
 
     fn reads_right_to_left_at(&self, offset: usize) -> bool {
@@ -1137,10 +1274,10 @@ impl AssTextInput {
         let target = match (collapse, forward, by_word) {
             (true, true, _) => self.selected_range.end,
             (true, false, _) => self.selected_range.start,
-            (false, true, false) => self.next_char_boundary(cursor),
-            (false, false, false) => self.prev_char_boundary(cursor),
-            (false, true, true) => self.next_word_boundary(cursor),
-            (false, false, true) => self.prev_word_boundary(cursor),
+            (false, true, false) => next_grapheme(&self.content, cursor),
+            (false, false, false) => previous_grapheme(&self.content, cursor),
+            (false, true, true) => next_word(&self.content, cursor),
+            (false, false, true) => previous_word(&self.content, cursor),
         };
         self.move_to(target, select, window, cx);
     }
@@ -1220,12 +1357,17 @@ impl AssTextInput {
             return 0..self.content.len();
         };
         let local = offset - para.byte_start;
-        para.rows()
-            .into_iter()
-            .find(|row| row.start <= local && local <= row.end)
-            .map_or(para.byte_start..para.byte_end, |row| {
-                para.byte_start + row.start..para.byte_start + row.end
-            })
+        let row = para.rows().iter().rposition(|row| row.start <= local);
+        self.row_span(para, row.unwrap_or(0))
+    }
+
+    fn row_span(&self, para: &ShapedParagraph, row: usize) -> Range<usize> {
+        row_in_text(
+            &self.content,
+            para.byte_start..para.byte_end,
+            &para.rows(),
+            row,
+        )
     }
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
@@ -1238,6 +1380,14 @@ impl AssTextInput {
         self.move_to(end, false, window, cx);
     }
 
+    fn end_by_letter(&mut self, _: &EndByLetter, window: &mut Window, cx: &mut Context<Self>) {
+        if has_shortcut("ctrl-e", window, cx) {
+            cx.propagate();
+        } else {
+            self.end(&End, window, cx);
+        }
+    }
+
     fn select_home(&mut self, _: &SelectHome, window: &mut Window, cx: &mut Context<Self>) {
         let start = self.row_at(self.cursor_utf8()).start;
         self.move_to(start, true, window, cx);
@@ -1248,12 +1398,24 @@ impl AssTextInput {
         self.move_to(end, true, window, cx);
     }
 
+    fn move_in_paragraph(
+        &mut self,
+        offset: usize,
+        keep_selection: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.kind.single_row() {
+            self.move_to(offset, keep_selection, window, cx);
+        }
+    }
+
     fn document_start(&mut self, _: &DocumentStart, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(0, false, window, cx);
+        self.move_in_paragraph(0, false, window, cx);
     }
 
     fn document_end(&mut self, _: &DocumentEnd, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(self.content.len(), false, window, cx);
+        self.move_in_paragraph(self.content.len(), false, window, cx);
     }
 
     fn select_document_start(
@@ -1262,7 +1424,7 @@ impl AssTextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.move_to(0, true, window, cx);
+        self.move_in_paragraph(0, true, window, cx);
     }
 
     fn select_document_end(
@@ -1271,13 +1433,14 @@ impl AssTextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.move_to(self.content.len(), true, window, cx);
+        self.move_in_paragraph(self.content.len(), true, window, cx);
     }
 
     fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
-        self.selected_range = 0..self.content.len();
-        self.selection_reversed = false;
-        self.emit_selection(window, cx);
+        self.select_all_text(window, cx);
+        if !self.kind.single_row() {
+            self.offer_selection(cx);
+        }
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
@@ -1307,16 +1470,20 @@ impl AssTextInput {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            self.paste_text(text, window, cx);
+        }
+    }
+
+    fn paste_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
             return;
         }
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            if matches!(self.kind, AssInputKind::Masked) {
-                cx.emit(AssTextInputEvent::Masked(MaskedKey::Paste(text)));
-                return;
-            }
-            self.replace_text_in_range(None, &text, window, cx);
+        if matches!(self.kind, AssInputKind::Masked) {
+            cx.emit(AssTextInputEvent::Masked(MaskedKey::Paste(text)));
+            return;
         }
+        self.replace_text_in_range(None, &text, window, cx);
     }
 
     fn enter(&mut self, _: &Enter, _: &mut Window, cx: &mut Context<Self>) {
@@ -1363,12 +1530,47 @@ impl AssTextInput {
         });
     }
 
-    fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(AssTextInputEvent::Undo);
+    fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+        if self.kind.single_row() {
+            let now = (self.content.clone(), self.cursor_utf8());
+            let before = self.history.undo(now);
+            self.show_step(before, window, cx);
+        } else {
+            cx.emit(AssTextInputEvent::Undo);
+        }
     }
 
-    fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(AssTextInputEvent::Redo);
+    fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+        if self.kind.single_row() {
+            let now = (self.content.clone(), self.cursor_utf8());
+            let after = self.history.redo(now);
+            self.show_step(after, window, cx);
+        } else {
+            cx.emit(AssTextInputEvent::Redo);
+        }
+    }
+
+    fn show_step(
+        &mut self,
+        step: Option<(SharedString, usize)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((text, caret)) = step else {
+            return;
+        };
+        self.content = text;
+        self.double_clicked = None;
+        self.selected_range = caret..caret;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        window.notify_text_input_changed(&self.focus_handle);
+        cx.emit(AssTextInputEvent::Changed {
+            text: self.content.to_string(),
+            caret_utf16: self.offset_to_utf16(caret),
+            typed: false,
+        });
+        cx.notify();
     }
 }
 
@@ -1433,8 +1635,9 @@ impl EntityInputHandler for AssTextInput {
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.marked_range.take().is_some() {
+        if let Some(marked) = self.marked_range.take() {
             self.last_composition_end = Some(Instant::now());
+            self.history.end_composition(&self.content[marked]);
         }
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
@@ -1480,6 +1683,7 @@ impl EntityInputHandler for AssTextInput {
                 filtered.as_str()
             }
         };
+        self.double_clicked = None;
         let had_marked = self.marked_range.is_some();
         let range = range_utf16
             .as_ref()
@@ -1487,6 +1691,10 @@ impl EntityInputHandler for AssTextInput {
             .or_else(|| self.marked_range.clone())
             .unwrap_or_else(|| self.selected_range.clone());
 
+        if self.kind.single_row() {
+            let before = (self.content.clone(), self.selected_range.end);
+            self.history.record(before, &range, new_text);
+        }
         let mut next = String::with_capacity(self.content.len() + new_text.len());
         next.push_str(&self.content[..range.start]);
         next.push_str(new_text);
@@ -1504,6 +1712,7 @@ impl EntityInputHandler for AssTextInput {
         cx.emit(AssTextInputEvent::Changed {
             text: next,
             caret_utf16,
+            typed: !new_text.is_empty(),
         });
         cx.notify();
     }
@@ -1528,6 +1737,11 @@ impl EntityInputHandler for AssTextInput {
             .or_else(|| self.marked_range.clone())
             .unwrap_or_else(|| self.selected_range.clone());
 
+        self.double_clicked = None;
+        if self.kind.single_row() && !new_text.is_empty() {
+            let before = (self.content.clone(), self.selected_range.end);
+            self.history.compose(before, range.clone());
+        }
         let mut next = String::with_capacity(self.content.len() + new_text.len());
         next.push_str(&self.content[..range.start]);
         next.push_str(new_text);
@@ -1535,6 +1749,7 @@ impl EntityInputHandler for AssTextInput {
         let had_marked = self.marked_range.is_some();
         self.content = SharedString::from(next);
         self.marked_range = if new_text.is_empty() {
+            self.history.end_composition("");
             if had_marked {
                 self.last_composition_end = Some(Instant::now());
             }
@@ -1928,15 +2143,34 @@ impl Element for AssTextElement {
                     if range.start >= row.end || range.end <= row.start {
                         continue;
                     }
+                    let last_row = row.end == para.byte_end;
+                    let top = para.y_offset + line_height * index as f32;
+                    if let Some(bidi_row) = para.line.bidi_rows().and_then(|rows| rows.get(index)) {
+                        let text_end = if last_row {
+                            row.end
+                        } else {
+                            row.start + display[row.clone()].trim_end().len()
+                        };
+                        let in_paragraph = range.start.max(row.start) - para.byte_start
+                            ..range.end.min(text_end) - para.byte_start;
+                        let left = para.row_offsets.get(index).copied().unwrap_or_default();
+                        let spans = x_spans(&bidi_row.visual_runs, &in_paragraph, |index| {
+                            bidi_row.x_for_index(index)
+                        });
+                        out.extend(spans.into_iter().map(|span| {
+                            let at = bounds.origin + point(left + span.start, top);
+                            (at, span.end - span.start)
+                        }));
+                        continue;
+                    }
                     let left = if range.start > row.start {
                         pos_for(range.start).x
                     } else {
                         px(0.0)
                     };
-                    let last_row = row.end == para.byte_end;
                     let right = if range.end < row.end || last_row {
                         pos_for(range.end.min(row.end)).x
-                    } else if to_edge || para.line.bidi_rows().is_some() {
+                    } else if to_edge {
                         bounds.size.width
                     } else {
                         match display[row.clone()].trim_end().len() {
@@ -1944,7 +2178,6 @@ impl Element for AssTextElement {
                             text => pos_for(row.start + text).x,
                         }
                     };
-                    let top = para.y_offset + line_height * index as f32;
                     out.push((
                         bounds.origin + point(left.min(right), top),
                         (right - left).abs(),
@@ -2135,6 +2368,11 @@ impl Render for AssTextInput {
             .a11y_text_field(self.aria_label.clone(), self.content.clone(), !single_row)
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
+            .on_action(cx.listener(Self::delete_word_before))
+            .on_action(cx.listener(Self::delete_word_after))
+            .on_action(cx.listener(Self::delete_to_end))
+            .on_action(cx.listener(Self::delete_all))
+            .on_action(cx.listener(Self::end_by_letter))
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
             .on_action(cx.listener(Self::up))
@@ -2170,6 +2408,7 @@ impl Render for AssTextInput {
             .on_action(cx.listener(Self::redo))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
@@ -2183,6 +2422,12 @@ impl Render for AssTextInput {
             .child(AssTextElement {
                 input: cx.entity().clone(),
             });
+
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        {
+            container = container
+                .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_middle_mouse_down));
+        }
 
         if let Some(runs) = a11y_runs {
             container = container.a11y_synthetic_children(move |builder| {
@@ -2231,7 +2476,43 @@ fn leading_tags_before<'a>(whole: &'a str, end: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{caret_in_new_text, without_line_breaks};
+    use gpui::{VisualRun, px};
+
+    use super::{caret_in_new_text, row_in_text, without_line_breaks, x_spans};
+
+    #[test]
+    fn a_selection_covers_the_letters_where_each_reading_direction_draws_them() {
+        let run = |range, is_rtl, x: std::ops::Range<f32>| VisualRun {
+            range,
+            is_rtl,
+            x: px(x.start)..px(x.end),
+        };
+        let tags_then_arabic = [run(0..2, false, 0.0..2.0), run(2..6, true, 2.0..6.0)];
+        let arabic_then_digits = [run(5..7, false, 0.0..2.0), run(0..5, true, 2.0..7.0)];
+        for (runs, range, expected) in [
+            (&tags_then_arabic, 0..6, vec![(0.0, 6.0)]),
+            (&tags_then_arabic, 2..4, vec![(4.0, 6.0)]),
+            (&tags_then_arabic, 1..3, vec![(1.0, 2.0), (5.0, 6.0)]),
+            (&arabic_then_digits, 0..7, vec![(0.0, 7.0)]),
+            (&arabic_then_digits, 3..6, vec![(0.0, 1.0), (2.0, 4.0)]),
+            (&arabic_then_digits, 5..5, vec![]),
+        ] {
+            let x_for_index = |index: usize| {
+                let run = runs.iter().find(|run| run.range.contains(&index)).unwrap();
+                let into_run = px((index - run.range.start) as f32);
+                if run.is_rtl {
+                    run.x.end - into_run
+                } else {
+                    run.x.start + into_run
+                }
+            };
+            let spans: Vec<_> = x_spans(runs, &range, x_for_index)
+                .into_iter()
+                .map(|span| (f32::from(span.start), f32::from(span.end)))
+                .collect();
+            assert_eq!(spans, expected, "{range:?}");
+        }
+    }
 
     #[test]
     fn the_caret_follows_its_text_when_leading_tags_change() {
@@ -2249,6 +2530,30 @@ mod tests {
                 expected,
                 "{old} to {new}"
             );
+        }
+    }
+
+    #[test]
+    fn a_row_laid_out_before_an_edit_stays_inside_the_new_text() {
+        let laid_out = "one two three four five six";
+        let rows = [0..8, 8..19, 19..laid_out.len()];
+        let row_of = |text: &str, row| {
+            let span = row_in_text(text, 0..laid_out.len(), &rows, row);
+            text.get(span).map(str::to_owned)
+        };
+        assert_eq!(row_of(laid_out, 0).as_deref(), Some("one two"));
+        assert_eq!(row_of(laid_out, 9).as_deref(), Some("five six"));
+        for text in [
+            "",
+            "one",
+            "\u{e2a}\u{e27}\u{e31}\u{e2a}\u{e14}\u{e35}\u{e04}\u{e23}\u{e31}\u{e1a}",
+            "\u{645}\u{631}\u{62d}\u{628}\u{627} \u{628}\u{643}\u{645}",
+            "a\u{301}e\u{301}i\u{301}o\u{301}u\u{301}a\u{301}e\u{301}i\u{301}",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{1F600}",
+        ] {
+            for row in 0..=rows.len() {
+                assert!(row_of(text, row).is_some(), "row {row} of {text}");
+            }
         }
     }
 

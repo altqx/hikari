@@ -1,3 +1,4 @@
+mod ai_tools;
 mod content;
 pub(crate) mod formats;
 mod line_suggestions;
@@ -120,7 +121,8 @@ pub(crate) fn install(
             user_folder.map(Path::to_path_buf),
         )
     };
-    register_automation_runtime(config, Arc::new(show_panel), cx);
+    let runtime = register_automation_runtime(config, Arc::new(show_panel), cx);
+    crate::lifecycle::telemetry::follow_scripts(&runtime, cx);
     macro_media::install(cx);
     cx.update_global::<CommandRegistry, _>(|registry, _| {
         registry.register_handler(COMMAND_SHORTCUTS_IN_SETTINGS, |_, _, cx| {
@@ -146,6 +148,7 @@ pub(crate) fn install(
     install_marketplace(transport.clone(), cx);
     cx.set_global(CommandConditions(Arc::new(window_facts)));
     plugin_programs::install(user_folder.map(Path::to_path_buf), transport, cx);
+    ai_tools::install(cx);
     content::install(cx);
     formats::install(cx);
     line_suggestions::install(cx);

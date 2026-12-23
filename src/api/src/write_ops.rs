@@ -354,7 +354,10 @@ pub(crate) fn op_document_apply(
                 );
             }
             if session.is_read_only() {
-                return fail(errors::READ_ONLY, "A macro is running on the Document.");
+                return fail(
+                    errors::READ_ONLY,
+                    "The Document is read-only: a macro is running on it, or HikariSub can't write its file again.",
+                );
             }
         }
 
@@ -698,9 +701,10 @@ pub(crate) fn op_document_apply(
                         "The Document changed since that revision; read it again.",
                         json!({ "current": session.revision() }),
                     ),
-                    CommandRefusal::ReadOnly => {
-                        fail(errors::READ_ONLY, "A macro is running on the Document.")
-                    }
+                    CommandRefusal::ReadOnly => fail(
+                        errors::READ_ONLY,
+                        "The Document is read-only: a macro is running on it, or HikariSub can't write its file again.",
+                    ),
                     CommandRefusal::Protected => fail(
                         errors::PROTECTED,
                         "The comparison reference cannot be changed.",

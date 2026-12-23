@@ -5,8 +5,8 @@ use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_export::{
     ExportFormat, ExportOptions, Srv3StyleOptions, set_srv3_style_options, srv3_style_options,
 };
-use hikari_hss::NoopGeneratorProvider;
-use hikari_hss_compile::{CompileFailure, CompileJob, Problem, Target, export_source};
+use hikari_hss::{IncludeError, NoopGeneratorProvider};
+use hikari_hss_compile::{CompileFailure, CompileJob, Problem, ProblemKind, Target, export_source};
 use hikari_hss_session::{HssBinding, HssSaveRefusal};
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::WorkspaceHandle;
@@ -150,6 +150,10 @@ impl HssNotExported {
 fn problem_text(problem: &Problem, cx: &App) -> String {
     let name = problem.file.file_name().unwrap_or_default();
     let mut args = FluentArgs::new();
+    if let ProblemKind::File(IncludeError::NotFound(missing)) = &problem.kind {
+        args.set("file", FluentValue::from(missing.as_str()));
+        return crate::with_app_i18n(cx, |i18n| i18n.format("export-hss-misses-a-file", &args));
+    }
     args.set("file", FluentValue::from(name.to_string_lossy()));
     args.set("line", FluentValue::from(problem.line.to_string()));
     crate::with_app_i18n(cx, |i18n| i18n.format("export-hss-has-a-problem", &args))

@@ -5,7 +5,8 @@ use std::time::{Duration, SystemTime};
 
 use gpui::{App, AppContext as _, BorrowAppContext as _, Global, Window};
 use hikari_document::{
-    DocumentId, LoadError, ReloadTarget, StagedOpen, load_subtitle_file_sync, parse_subtitle_file,
+    DocumentId, Line, LoadError, ReloadTarget, StagedOpen, load_subtitle_file_sync,
+    parse_subtitle_file,
 };
 use hikari_i18n::FluentArgs;
 use hikari_panel_tabs::DocumentTabBar;
@@ -17,9 +18,10 @@ use hikari_shell::{
     register_inline_bar_source,
 };
 use hikari_text_encoding::{encoding_label, reopen_encodings, suggested_encoding, utf8_from};
+use hikari_workspace::OpenEntryPoint;
 use serde_json::{Value, json};
 
-use crate::background_open::load_options;
+use crate::background_open::{LoadedFile, load_for_tab, load_options};
 use crate::background_save::{
     is_writing, once_written, target_of, was_written_since, writes_so_far,
 };
@@ -36,6 +38,8 @@ const REOPEN_ENCODING: &str = "app.file_bars.reopen_encoding";
 const CHOOSE_ENCODING: &str = "app.file_bars.choose_encoding";
 const DISMISS_ENCODING: &str = "app.file_bars.dismiss_encoding";
 const CHANGED_ON_DISK: &str = "documents.changed_on_disk";
+const RELOAD_TITLE: &str = "documents-reload-subtitles";
+const COULD_NOT_RELOAD: &str = "documents-could-not-reload-the-subtitles";
 const ACCEPT_PATIENCE: Duration = Duration::from_secs(5);
 const ACCEPT_FILE_ON_DISK: &str = "documents.accept_file_on_disk";
 
@@ -49,6 +53,8 @@ struct FileBars {
     /// Tabs whose file Git removed, with the revision that was saved in it.
     removed_by_git: HashMap<DocumentId, u64>,
     encodings: HashMap<DocumentId, String>,
+    /// Tabs whose file is being read again, each with the read that waits for it.
+    reading: HashMap<DocumentId, Option<WaitingRead>>,
 }
 
 impl Global for FileBars {}
@@ -159,6 +165,7 @@ fn on_workspace(change: &WorkspaceChanged, cx: &mut App) {
             bars.removed.remove(id);
             bars.removed_by_git.remove(id);
             bars.encodings.remove(id);
+            bars.reading.remove(id);
         }),
         WorkspaceChanged::Reference(Some(id)) => {
             if !cx.global::<FileBars>().read_at.contains_key(id) {
@@ -341,62 +348,159 @@ fn reload_target(id: DocumentId, cx: &App) -> Option<ReloadTarget> {
     })
 }
 
-fn activate(staged: StagedOpen, cx: &mut App) -> Result<DocumentId, LoadError> {
-    let ws = cx
-        .try_global::<WorkspaceHandle>()
-        .map(|h| h.0.clone())
-        .ok_or(LoadError::UnknownDocument)?;
-    ws.update(cx, |ws, cx| ws.activate_staged(staged, cx))
-}
-
 fn reload(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> {
-    let Some((id, path)) = target(window, cx) else {
-        return Ok(Value::Null);
-    };
-    let target = reload_target(id, cx);
-    let from = path.clone();
-    once_written(&from, move |cx| read_again(id, path, target, cx), cx);
+    if let Some((id, _)) = target(window, cx) {
+        read_again(id, ReadAs::Before, cx);
+    }
     Ok(Value::Null)
 }
 
-fn read_again(id: DocumentId, path: PathBuf, target: Option<ReloadTarget>, cx: &mut App) {
-    if document_format(id, cx).is_some() {
-        let read = move |file: Result<StagedOpen, String>, cx: &mut App| {
-            let file = file.ok().zip(target);
-            let staged = file.map(|(staged, target)| StagedOpen {
-                replaces: Some(target),
-                ..staged
-            });
-            show_reloaded(id, staged, cx);
-        };
-        let candidates = import_candidates(&path, cx);
-        import_file(path, candidates, None, Box::new(read), cx);
-        return;
-    }
-    let staged = target
-        .and_then(|target| load_subtitle_file_sync(&path, Some(target), &load_options()).ok());
-    show_reloaded(id, staged, cx);
+enum ReadAs {
+    Before,
+    Encoding(String),
 }
 
-fn show_reloaded(id: DocumentId, staged: Option<StagedOpen>, cx: &mut App) {
-    let Some(staged) = staged else {
-        warn(
-            "documents-reload-subtitles",
-            "documents-could-not-reload-the-subtitles",
-            cx,
-        );
+struct WaitingRead {
+    read_as: ReadAs,
+    before: BeforeReading,
+}
+
+/// What a tab held when its file was asked to be read again.
+struct BeforeReading {
+    id: DocumentId,
+    target: ReloadTarget,
+    draft: Option<Line>,
+    has_unapplied_work: bool,
+    writes: u64,
+}
+
+impl BeforeReading {
+    fn of(id: DocumentId, cx: &App) -> Option<Self> {
+        Some(Self {
+            id,
+            target: reload_target(id, cx)?,
+            draft: draft_record(id, cx),
+            has_unapplied_work: has_unapplied_work(id, cx),
+            writes: writes_so_far(cx),
+        })
+    }
+
+    fn was_edited_or_saved(&self, cx: &mut App) -> bool {
+        reload_target(self.id, cx) != Some(self.target)
+            || draft_record(self.id, cx) != self.draft
+            || has_unapplied_work(self.id, cx) != self.has_unapplied_work
+            || was_saved_since(self.id, self.writes, cx)
+    }
+}
+
+fn draft_record(id: DocumentId, cx: &App) -> Option<Line> {
+    let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    ws.session(id, cx)?.draft_record()
+}
+
+/// Reads the tab's file again in the background. While one read of it runs, the last one asked for waits.
+fn read_again(id: DocumentId, read_as: ReadAs, cx: &mut App) {
+    let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+    let path = ws.destination(id).map(Path::to_path_buf);
+    let (Some(path), Some(mut before)) = (path, BeforeReading::of(id, cx)) else {
         return;
     };
-    if let Err(err) = activate(staged, cx) {
-        let body = if err == LoadError::StaleTarget {
-            "documents-the-subtitles-changed-while-reloading"
-        } else {
-            "documents-could-not-reload-the-subtitles"
-        };
-        warn("documents-reload-subtitles", body, cx);
-        return;
+    let from = path.clone();
+    let read = move |cx: &mut App| {
+        before.writes = writes_so_far(cx);
+        let reading = &mut cx.global_mut::<FileBars>().reading;
+        if let Some(waiting) = reading.get_mut(&id) {
+            *waiting = Some(WaitingRead { read_as, before });
+            return;
+        }
+        reading.insert(id, None);
+        match read_as {
+            ReadAs::Before => read_as_before(path, before, cx),
+            ReadAs::Encoding(encoding) => read_with_encoding(encoding, path, before, cx),
+        }
+    };
+    once_written(&from, read, cx);
+}
+
+/// Starts the read that waits, unless the tab changed since that was asked for. Runs before the
+/// ended read is shown. Gives false for a tab that closed meanwhile.
+fn end_reading(id: DocumentId, cx: &mut App) -> bool {
+    let waiting = cx.global_mut::<FileBars>().reading.remove(&id).flatten();
+    if let Some(WaitingRead { read_as, before }) = waiting
+        && !before.was_edited_or_saved(cx)
+    {
+        cx.defer(move |cx| read_again(id, read_as, cx));
     }
-    remember(id, cx);
+    let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+    ws.session(id, cx).is_some()
+}
+
+fn read_as_before(path: PathBuf, before: BeforeReading, cx: &mut App) {
+    let target = before.target;
+    let show = move |file: LoadedFile, cx: &mut App| {
+        if matches!(file, LoadedFile::Cancelled) {
+            cx.global_mut::<FileBars>().reading.remove(&before.id);
+        }
+        if !end_reading(before.id, cx) {
+            return;
+        }
+        match file {
+            LoadedFile::Staged(staged) => {
+                let replaces = Some(target);
+                show_read(
+                    StagedOpen {
+                        replaces,
+                        ..*staged
+                    },
+                    &before,
+                    RELOAD_TITLE,
+                    cx,
+                );
+            }
+            LoadedFile::Failed(_) => warn(RELOAD_TITLE, COULD_NOT_RELOAD, cx),
+            LoadedFile::Cancelled => {}
+        }
+    };
+    if document_format(target.document, cx).is_some() {
+        let candidates = import_candidates(&path, cx);
+        let show = move |file: Result<_, _>, cx: &mut App| show(file.into(), cx);
+        import_file(path, candidates, None, Box::new(show), cx);
+    } else {
+        load_for_tab(path, OpenEntryPoint::ChangedOnDiskReload, target, show, cx);
+    }
+}
+
+/// Puts the file in its tab, unless that changed while the file was read. Gives false when it didn't.
+fn show_read(staged: StagedOpen, before: &BeforeReading, title: &str, cx: &mut App) -> bool {
+    let shown = if before.was_edited_or_saved(cx) {
+        Err(LoadError::StaleTarget)
+    } else {
+        show_in_its_tab(staged, cx)
+    };
+    match shown {
+        Ok(id) => {
+            remember(id, cx);
+            return true;
+        }
+        Err(LoadError::StaleTarget) => {
+            warn(title, "documents-the-subtitles-changed-while-reloading", cx)
+        }
+        Err(_) => warn(title, COULD_NOT_RELOAD, cx),
+    }
+    false
+}
+
+/// Leaves the tab its window shows in front, if the user went to another one meanwhile.
+fn show_in_its_tab(staged: StagedOpen, cx: &mut App) -> Result<DocumentId, LoadError> {
+    let ws = cx.global::<WorkspaceHandle>().0.clone();
+    ws.update(cx, |ws, cx| {
+        let id = staged.replaces.map(|target| target.document);
+        if id.is_some() && id == ws.active_document() {
+            ws.activate_staged(staged, cx)
+        } else {
+            ws.reload_in_place(staged, cx)
+        }
+    })
 }
 
 /// Whether the tab has changes that are nowhere else. A tab whose file Git removed has none.
@@ -586,52 +690,51 @@ fn reopen_with_encoding(
     window: Option<&Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    let Some((id, path)) = target(window, cx) else {
+    let Some((id, _)) = target(window, cx) else {
         return Ok(Value::Null);
     };
-    let target = reload_target(id, cx);
-    let (from, encoding) = (path.clone(), encoding.to_owned());
-    let read = move |cx: &mut App| read_again_as(&encoding, id, path, target, cx);
-    once_written(&from, read, cx);
+    read_again(id, ReadAs::Encoding(encoding.to_owned()), cx);
     Ok(Value::Null)
 }
 
-fn read_again_as(
-    encoding: &str,
-    id: DocumentId,
-    path: PathBuf,
-    target: Option<ReloadTarget>,
-    cx: &mut App,
-) {
+fn read_with_encoding(encoding: String, path: PathBuf, before: BeforeReading, cx: &mut App) {
     const TITLE: &str = "documents-reopen-with-encoding";
-    let Ok(raw) = fs::read(&path) else {
-        warn(TITLE, "documents-could-not-reload-the-subtitles", cx);
-        return;
-    };
-    let Some(utf8) = utf8_from(&raw, encoding) else {
-        warn(TITLE, "documents-the-file-is-not-text-9da21eb4", cx);
-        return;
-    };
-    let Some(target) = target else {
-        return;
-    };
-    let Ok(loaded) = parse_subtitle_file(&utf8, &path, &load_options()) else {
-        warn(TITLE, "documents-could-not-reload-the-subtitles", cx);
-        return;
-    };
-    let staged = StagedOpen {
-        path: path.clone(),
-        loaded,
-        file_bytes: raw,
-        replaces: Some(target),
-    };
-    if activate(staged, cx).is_err() {
-        warn(TITLE, "documents-could-not-reload-the-subtitles", cx);
-        return;
-    }
-    mark_unsaved(id, cx);
-    record_file_time(id, &path, cx);
-    update_bars(cx, |bars| bars.encodings.remove(&id));
+    let target = before.target;
+    let from = path.clone();
+    let read = cx.background_spawn(async move {
+        let raw = fs::read(&path).map_err(|_| COULD_NOT_RELOAD)?;
+        let utf8 = utf8_from(&raw, &encoding).ok_or("documents-the-file-is-not-text-9da21eb4")?;
+        let loaded =
+            parse_subtitle_file(&utf8, &path, &load_options()).map_err(|_| COULD_NOT_RELOAD)?;
+        Ok::<_, &str>(StagedOpen {
+            path,
+            loaded,
+            file_bytes: raw,
+            replaces: Some(target),
+        })
+    });
+    cx.spawn(async move |cx| {
+        let read = read.await;
+        cx.update(|cx| {
+            let id = before.id;
+            if !end_reading(id, cx) {
+                return;
+            }
+            let staged = match read {
+                Ok(staged) => staged,
+                Err(problem) => {
+                    warn(TITLE, problem, cx);
+                    return;
+                }
+            };
+            if show_read(staged, &before, TITLE, cx) {
+                mark_unsaved(id, cx);
+                record_file_time(id, &from, cx);
+                update_bars(cx, |bars| bars.encodings.remove(&id));
+            }
+        });
+    })
+    .detach();
 }
 
 /// Qt's `chooseReopenEncoding`: the detected encoding first, then the rest, in a list dialog.
@@ -745,10 +848,18 @@ pub fn install(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::background_open::{BackgroundOpenHandle, install_background_open};
     use crate::document_commands::mixes_encodings;
     use gpui::TestAppContext;
     use hikari_document::SubtitleFormat;
-    use hikari_shell::{I18nEntity, WorkspaceEntity, install_shell_globals};
+    use hikari_shell::{I18nEntity, TaskPoolGlobal, WorkspaceEntity, install_shell_globals};
+    use hikari_task_pool::TaskPool;
+    use std::sync::Arc;
+
+    fn activate(staged: StagedOpen, cx: &mut App) -> Result<DocumentId, LoadError> {
+        let ws = cx.global::<WorkspaceHandle>().0.clone();
+        ws.update(cx, |ws, cx| ws.activate_staged(staged, cx))
+    }
 
     #[gpui::test]
     fn a_reload_reads_the_file_like_an_open_and_a_deleted_file_is_unsaved(cx: &mut TestAppContext) {
@@ -767,12 +878,28 @@ mod tests {
             cx.set_global(I18nHandle(i18n));
             cx.set_global(WorkspaceHandle(ws.clone()));
             install(cx);
+            cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(1))));
+            install_background_open(cx);
         });
         let opened = load_subtitle_file_sync(&path, None, &load_options()).expect("opens");
         let id = cx.update(|cx| activate(opened, cx).expect("tab"));
-        let run = |command: &str, args: Value, cx: &mut TestAppContext| {
+        let start = |command: &str, args: Value, cx: &mut TestAppContext| {
             cx.update(|cx| CommandRegistry::dispatch_global(command, &args, None, cx))
                 .expect("runs");
+        };
+        let finish = |cx: &mut TestAppContext| {
+            while !cx.update(|cx| cx.global::<FileBars>().reading.is_empty()) {
+                cx.run_until_parked();
+                cx.update(|cx| {
+                    cx.global::<TaskPoolGlobal>().0.wait_idle();
+                    let service = cx.global::<BackgroundOpenHandle>().0.clone();
+                    service.update(cx, |service, cx| service.poll(cx));
+                });
+            }
+        };
+        let run = |command: &str, args: Value, cx: &mut TestAppContext| {
+            start(command, args, cx);
+            finish(cx);
         };
         let shown = |cx: &mut TestAppContext| {
             ws.read_with(cx, |ws, cx| {
@@ -815,6 +942,26 @@ mod tests {
         assert_eq!((format, dirty), (SubtitleFormat::Srt, false));
         let expected = vec![(before[0].0, before[0].1, b"third".to_vec())];
         assert_eq!(lines, expected);
+
+        write("read too late");
+        let session = ws.read_with(cx, |ws, _| ws.session_entity(id).expect("session"));
+        for (reloads, text) in [(1, "typed"), (2, "typed after the second")] {
+            for _ in 0..reloads {
+                start(RELOAD, Value::Null, cx);
+            }
+            session.update(cx, |session, cx| {
+                let line = session.document().lines().next().expect("line").id;
+                assert!(session.edit_draft_text(line, text.into(), cx));
+            });
+            finish(cx);
+            let kept = session.read_with(cx, |session, _| session.draft_text().map(<[u8]>::to_vec));
+            assert_eq!(kept.as_deref(), Some(text.as_bytes()));
+        }
+
+        start(RELOAD, Value::Null, cx);
+        write("third");
+        run(RELOAD, Value::Null, cx);
+        assert_eq!(shown(cx), (SubtitleFormat::Srt, expected.clone(), false));
 
         fs::remove_file(&path).expect("deletes");
         cx.update(check_external_change);

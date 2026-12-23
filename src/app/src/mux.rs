@@ -1,3 +1,4 @@
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -22,7 +23,7 @@ use hikari_matroska::mux::{
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandError, CommandRegistry, FileDialogOutcome, LogNoticeRequest, LogSeverity, Need,
-    SettingsHandle, WorkspaceHandle, command_window, post_notice, window_project,
+    SettingsHandle, WorkspaceHandle, command_window, window_project,
 };
 use hikari_subtitle::{AttachmentKind, Document, SharedLine, attachment_bytes, attachments};
 use hikari_workspace::nearest_project_root;
@@ -171,19 +172,20 @@ impl Script {
             .map(|name| name.to_string_lossy().into_owned())
             .or_else(|| workspace.title(id).map(str::to_owned))
             .unwrap_or_default();
-        if !hss::is_hss(&open) {
+        let copied = if hss::is_hss(&open) {
+            Self::of_hss(&open, title.clone(), document)
+        } else {
             let subtitles = Document::new(open.parts().clone());
-            return Self::write(subtitles, title, document).map_err(not_copied);
-        }
-        Self::of_hss(&open, title.clone(), document).map_err(|why| match why {
-            NotCopied::Io(error) => not_copied(error),
-            NotCopied::Hss(why) => {
-                let text = text::not_compiled(&why, &title, cx);
-                let mut notice = LogNoticeRequest::new(LogSeverity::Error, title, text.clone());
-                notice.window = Some(shell_window);
-                post_notice(cx, notice);
-                refused(&text)
-            }
+            Self::write(subtitles, title.clone(), document).map_err(NotCopied::Io)
+        };
+        copied.map_err(|why| {
+            let text = match why {
+                NotCopied::Io(error) => {
+                    text::error(&not_writable(&std::env::temp_dir())(error), cx)
+                }
+                NotCopied::Hss(why) => text::not_compiled(&why, &title, cx),
+            };
+            CommandError::Failed(LogNoticeRequest::new(LogSeverity::Error, title, text))
         })
     }
 
@@ -448,8 +450,14 @@ pub(crate) fn chosen_folder(cx: &App) -> Option<PathBuf> {
     (!folder.is_empty()).then(|| PathBuf::from(folder))
 }
 
-fn find_tools(folder: Option<&Path>) -> Result<MkvToolNixTools, MuxError> {
-    find_mkvtoolnix(folder, None)
+/// The MKVToolNix that the Windows package has beside the program.
+fn bundled_folder() -> Option<PathBuf> {
+    let program = env::current_exe().ok().filter(|_| cfg!(windows))?;
+    Some(program.parent()?.join("mkvtoolnix"))
+}
+
+pub(crate) fn find_tools(folder: Option<&Path>) -> Result<MkvToolNixTools, MuxError> {
+    find_mkvtoolnix(folder, bundled_folder().as_deref())
 }
 
 /// A read video and what the name parts of its output and title stand for.

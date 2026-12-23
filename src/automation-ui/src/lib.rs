@@ -69,7 +69,7 @@ pub use runtime::{
     ApprovedScript, ApprovedScriptEnd, AskedAbout, AutomationRuntime, AutomationRuntimeConfig,
     AutomationRuntimeEvent, AutomationRuntimeHandle, FinishedRun, FrameReply, MacroMediaHandle,
     MacroMediaSource, MacroNotice, MacroOutcome, MacroRequest, MediaAnswers, MediaPlace,
-    NotStarted, ScriptAnswer, ScriptNotStarted, ScriptQuestion, edit_script,
+    NotStarted, ScriptAnswer, ScriptFailure, ScriptNotStarted, ScriptQuestion, edit_script,
 };
 pub use script_dialog::{
     AegisubButtonReturn, AegisubDialogAnswer, ControlRowSpec, ControlState, DialogReply,
@@ -79,7 +79,7 @@ pub use script_dialog::{
     is_colour_kind, is_growing_kind, is_numeric_kind, open_script_dialog, parse_mnemonic_label,
     validate_button_ids,
 };
-pub use template_badge::video_template_badge;
+pub use template_badge::install_video_template_cover;
 pub use template_editor::{
     PANEL_TEMPLATE_EDITOR, PreviewLineRow, SharedTemplater, TEMPLATE_EDITOR_FOLD_WIDTH,
     TemplateApplyOutcome, TemplateApplySummary, TemplateEditorController, TemplateIssue,

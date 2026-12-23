@@ -8,10 +8,12 @@ mod field;
 mod focus;
 mod gallery;
 mod input_box;
+mod lazy_rows;
 mod popover;
 mod quick_frame;
 mod quick_pick;
 mod range;
+mod selectable_text;
 mod style;
 mod surface;
 mod switch;
@@ -24,7 +26,7 @@ mod tooltip;
 pub use busy_ring::busy_ring;
 pub use button::{
     Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, ToolFill, drawn_button,
-    icon_element, theme_icon, tinted_icon,
+    drawn_button_with_focus, icon_element, theme_icon, tinted_icon,
 };
 pub use choice_list::{ChoiceDetail, ChoiceSearch};
 pub use date_picker::{
@@ -34,7 +36,8 @@ pub use date_picker::{
 pub use field::{
     ComboBox, ComboPopupList, ComboTier, DismissHandler, EditableComboBox, FieldAlign, FieldInput,
     FieldLook, SelectHandler, SpinBox, SpinBoxEvent, TEXT_AREA_WRAP_ROOM, TextArea, TextField,
-    field_frame, int_input, number_format, padded_text_area, room_below_text, spin_box_height,
+    completion, field_frame, int_input, next_starting_with, number_format, padded_text_area,
+    room_below_text, spin_box_height,
 };
 pub use focus::{
     CONTROL_SCOPE_CONTEXT, ControlKeysBound, FocusNext, FocusPrevious, bind_control_keys,
@@ -44,6 +47,9 @@ pub use focus::{
 pub(crate) use focus::{is_space_click, note_push_button, space_activates, space_held};
 pub use gallery::{CONTROL_GALLERY_ENV, ControlGallery, open_control_gallery};
 pub use input_box::{InputBox, InputBoxEvent, InputBoxOptions};
+pub use lazy_rows::{
+    LazyRows, draw_while_focused, expect_row_height, follow_rows, reveal_row, when_in_view,
+};
 pub(crate) use popover::popover_is_open;
 pub use popover::{Popover, PopoverHandler};
 pub use quick_frame::QuickPlace;
@@ -53,6 +59,7 @@ pub use range::{
     BusyIcon, EdgeScrollBar, ProgressBar, ScrollBar, ScrollBarStyle, Scrolled, Slider,
     ValueHandler, accessible_slider, scroll_area, scroll_thumb, slider_value_at,
 };
+pub use selectable_text::{SelectableText, TextSelection, text_index_at};
 pub use style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS,
     RADIUS, body_text, button_height, darker, focus_outline, label_height, over, paint_check_mark,

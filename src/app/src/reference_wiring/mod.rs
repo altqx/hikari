@@ -100,7 +100,7 @@ fn sync_reference_dock(has_reference: bool, cx: &mut App) {
             crate::panels::in_shell_window(window, cx, show_reference_panel);
         } else if panel_open(window, PANEL_REFERENCE, cx) {
             crate::panels::in_shell_window(window, cx, |dock, window, cx| {
-                crate::panels::close_panel(dock, PANEL_REFERENCE, window, cx);
+                crate::panels::close_unless_in_side_bar(dock, PANEL_REFERENCE, window, cx);
             });
         }
     }

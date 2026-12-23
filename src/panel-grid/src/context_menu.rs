@@ -4,6 +4,7 @@ use hikari_shell::{GRID_AI_SUBMENU, LiteralMenuItem, MenuItem};
 use crate::line_details::{DetailsTicks, details_menu};
 
 pub const LINE_HISTORY: &str = "source_control.line_history";
+pub const KEEP_AI_CHANGE: &str = "GLOBAL_KEEP_AI_CHANGE";
 pub const OPEN_REVIEW_THREAD: &str = "source_control.open_review_thread";
 pub const TOGGLE_SETTING: &str = "grid.menu.toggleSetting";
 pub const SET_SETTING: &str = "grid.menu.setSetting";
@@ -23,6 +24,7 @@ pub struct GridMenuToggles {
     pub has_history: bool,
     pub has_review_thread: bool,
     pub line_details: Option<DetailsTicks>,
+    pub has_ai_change: bool,
 }
 
 fn counted(i18n: &I18n, id: &str, count: usize) -> String {
@@ -64,7 +66,17 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
             )
         })
         .into_iter();
-    let mut items = vec![
+    let mut items = Vec::new();
+    if toggles.has_ai_change {
+        items.extend([
+            M::command(KEEP_AI_CHANGE, "review-keep-ai-change"),
+            M::command("GLOBAL_UNDO_AI_CHANGE", "review-undo-ai-change"),
+            M::command("GLOBAL_NEXT_AI_CHANGE", "review-next-ai-change"),
+            M::command("GLOBAL_SHOW_AI_REVIEW", "review-show-in-review-panel"),
+            M::Separator,
+        ]);
+    }
+    items.extend([
         M::submenu(
             "grid-insert",
             "grid-insert",
@@ -170,7 +182,7 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
             "grid-save-audio-of-selected-lines",
         ),
         M::command("GRID_TREE_MAKE", "grid-make-line-group"),
-    ];
+    ]);
     items.extend(convert_folds);
     items.extend([
         M::Separator,

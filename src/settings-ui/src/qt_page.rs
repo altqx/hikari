@@ -15,11 +15,11 @@ use hikari_settings::{
 };
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, ControlColours, FieldLook, field_frame, icon_element, label_height,
-    paint_chevron, rgba, spin_box_height, tab_focused,
+    paint_chevron, rgba, spin_box_height, tab_focused, with_tooltip,
 };
 use hikari_shell::{
     LayoutDirection, LocaleDirectionExt as _, SettingsTab, active_theme, program_direction,
-    with_text_menu,
+    spelling_choices, with_text_menu,
 };
 use hikari_theme::{IconBridge, UiFont};
 
@@ -162,6 +162,17 @@ impl SettingsPanelView {
                     };
                     ((*value).to_owned(), shown)
                 })
+                .unzip();
+            return RowControl::Choice {
+                items,
+                values: Some(values),
+            };
+        }
+        if row.id == ids::EDITOR_DICTIONARY_LANGUAGE {
+            let (values, items) = spelling_choices(cx)
+                .dictionaries
+                .into_iter()
+                .map(|(symbol, name)| (symbol, SharedString::from(name)))
                 .unzip();
             return RowControl::Choice {
                 items,
@@ -720,14 +731,16 @@ impl SettingsPanelView {
                     .flex_row_for(program_direction(cx))
                     .items_center()
                     .gap(px(6.0))
-                    .child(
+                    .child(with_tooltip(
                         input_frame(&input, false, window, cx)
+                            .id(SharedString::from(format!("number-{id}")))
                             .w(px(NUMBER_WIDTH))
                             .h(px(spin_box_height(window, cx)))
                             .pe_for(program_direction(cx), px(12.0))
                             .child(sized_input(&input, name, font_px, cx).text_center())
                             .child(stepper),
-                    )
+                        number_tip(id).map(|tip| self.tr(tip, cx)),
+                    ))
                     .when_some(unit, |el, unit| {
                         el.child(div().text_color(rgba(c.muted)).child(unit))
                     })
@@ -770,12 +783,20 @@ impl SettingsPanelView {
                     (SettingValue::Int(n), None) => usize::try_from(*n).ok(),
                     (SettingValue::Text(t), Some(values)) => {
                         values.iter().position(|v| v == t).or_else(|| {
-                            (!matches!(id, ids::CONVERT_STYLE_CATALOG | ids::CONVERT_STYLE))
-                                .then_some(0)
+                            let can_be_missing = matches!(
+                                id,
+                                ids::CONVERT_STYLE_CATALOG
+                                    | ids::CONVERT_STYLE
+                                    | ids::EDITOR_DICTIONARY_LANGUAGE
+                            );
+                            (!can_be_missing).then_some(0)
                         })
                     }
                     _ => None,
                 };
+                let no_dictionary = (id == ids::EDITOR_DICTIONARY_LANGUAGE && current.is_none())
+                    .then(|| self.no_dictionary_text(items.is_empty(), cx));
+                let offers_nothing = no_dictionary.is_some() && items.is_empty();
                 let panel = cx.entity().downgrade();
                 let pick_id = id.to_owned();
                 div()
@@ -783,7 +804,8 @@ impl SettingsPanelView {
                     .child(
                         ComboBox::new(format!("setting-{id}"), items, current)
                             .aria_label(name)
-                            .disabled(!self.row_enabled(id, cx))
+                            .disabled(offers_nothing || !self.row_enabled(id, cx))
+                            .when_some(no_dictionary, ComboBox::display_text)
                             .on_select(move |index, _window, cx| {
                                 let value = match &values {
                                     Some(values) => SettingValue::Text(values[index].clone()),
@@ -1060,6 +1082,10 @@ fn start_zoom_shown(stored: i64) -> i64 {
     } else {
         200
     }
+}
+
+fn number_tip(setting: &str) -> Option<&'static str> {
+    (setting == ids::AUDIO_CACHE_FILES_LIMIT).then_some("options-0-10000-at-0-audio")
 }
 
 fn number_shown(setting: &str, stored: &SettingValue) -> i64 {

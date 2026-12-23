@@ -46,6 +46,8 @@ impl Default for SideBar {
 pub struct SideBars {
     pub first: SideBar,
     pub second: SideBar,
+    /// Whether these side bars were offered the panels that came after qt-final.
+    pub offered_new_panels: bool,
 }
 
 /// Logical edge of the first (AI) side bar in reading order.
@@ -132,6 +134,7 @@ pub fn default_side_bars(start: SideBarStart) -> SideBars {
             width: SIDE_BAR_START_WIDTH,
             hidden: false,
         },
+        offered_new_panels: false,
     }
 }
 
@@ -259,6 +262,9 @@ pub fn side_bars_json(bars: &SideBars) -> String {
     append_bar_json(&mut out, &bars.first);
     out.push_str(",\"second\":");
     append_bar_json(&mut out, &bars.second);
+    if bars.offered_new_panels {
+        out.push_str(",\"offeredNewPanels\":true");
+    }
     out.push('}');
     out
 }
@@ -275,7 +281,12 @@ pub fn parse_side_bars(text: &str) -> Option<SideBars> {
     second.panels.retain(|panel| !holds(&first, panel));
     settle_shown(&mut first);
     settle_shown(&mut second);
-    Some(SideBars { first, second })
+    let offered = root.get("offeredNewPanels").and_then(Value::as_bool);
+    Some(SideBars {
+        first,
+        second,
+        offered_new_panels: offered.unwrap_or(false),
+    })
 }
 
 /// Reads and parses `workspace.sideBars` from `settings`, returning `None` when empty or malformed.
@@ -433,6 +444,7 @@ mod tests {
                 width: 300,
                 hidden: true,
             },
+            offered_new_panels: true,
         };
         save_side_bars_to_settings(&mut settings, &bars);
         assert_eq!(load_side_bars_from_settings(&settings), Some(bars.clone()));

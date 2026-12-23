@@ -11,6 +11,7 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
+use crate::fields::EditorFocusField;
 use crate::grammar::grammar_header;
 use crate::panel::EditorPanel;
 use crate::text_menu::EditorContextMenuState;
@@ -264,17 +265,18 @@ impl EditorPanel {
         self.show_menu(anchor, items, window, cx);
     }
 
-    /// Opens the `qt-final` text menu (Undo … Select all) for the focused time, number, actor
-    /// or effect field at `anchor`; call it when `right_release_*_field` returns `true`.
-    pub fn show_field_menu(
+    /// Opens the text menu (Undo … Select all) of the time, number, actor or effect field `field`.
+    pub(crate) fn show_field_menu(
         &mut self,
+        field: EditorFocusField,
         anchor: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_field_context_menu(cx);
-        let items = text_menu_items(&self.context_menu().text_rows);
-        self.show_menu(anchor, items, window, cx);
+        if self.open_field_context_menu(field, cx) {
+            let items = text_menu_items(&self.context_menu().text_rows);
+            self.show_menu(anchor, items, window, cx);
+        }
     }
 
     fn show_menu(

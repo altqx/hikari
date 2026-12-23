@@ -36,7 +36,7 @@ const NAME_WIDTH: f32 = 260.0;
 const IN_CHOSEN_STYLES: i32 = 5;
 const GAP: f32 = 8.0;
 
-type BoundsCell = Rc<Cell<Option<Bounds<Pixels>>>>;
+pub(crate) type BoundsCell = Rc<Cell<Option<Bounds<Pixels>>>>;
 
 /// The tier the list `bucket` was last saved to.
 pub(crate) fn remembered_tier(bucket: &str, cx: &App) -> Tier {
@@ -75,7 +75,7 @@ pub(crate) fn count_text(key: &str, count: usize, cx: &App) -> SharedString {
     crate::with_app_i18n(cx, |rt| rt.format(key, &args).into())
 }
 
-fn record_bounds(cell: &BoundsCell) -> impl IntoElement + use<> {
+pub(crate) fn record_bounds(cell: &BoundsCell) -> impl IntoElement + use<> {
     let cell = cell.clone();
     canvas(move |bounds, _, _| cell.set(Some(bounds)), |_, _, _, _| {})
         .absolute()
@@ -547,7 +547,7 @@ impl Render for ShiftPresetBar {
         let tiers = rows
             .iter()
             .map(|r| ComboTier {
-                tier: r.tier,
+                tier: Some(r.tier),
                 hidden: r.hidden,
             })
             .collect();

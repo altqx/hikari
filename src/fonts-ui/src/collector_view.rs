@@ -3,24 +3,24 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    Global, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, Size};
 use hikari_fonts::{CollectorAction, archive_path};
 use hikari_i18n::FluentArgs;
 use hikari_shell::{
-    AppDialog, ContextMenuSpec, DialogContent, DialogWindowSpec, FileDialogCallback,
+    AppDialog, BackgroundRun, ContextMenuSpec, DialogContent, DialogWindowSpec, FileDialogCallback,
     FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nEntity, I18nHandle,
     LiteralMenuItem, MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity,
-    OpenFolderRequest, SaveFileRequest,
+    OpenFolderRequest, RunCard, SaveFileRequest,
     controls::{
-        Button, ButtonKind, CheckBox, ControlColours, FieldLook, ProgressBar, field_frame,
-        icon_element, rgba,
+        Button, ButtonKind, CheckBox, ControlColours, FieldLook, field_frame, icon_element, rgba,
     },
-    dialog_body, dialog_window_handle, show_context_menu, show_dialog_window, with_text_menu,
+    dialog_body, dialog_window_handle, run_line, show_context_menu, show_dialog_window,
+    with_text_menu,
 };
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFontStyled as _};
 
@@ -99,6 +99,10 @@ impl FontCollectorView {
                 }
             });
         let observe = cx.observe(&controller, |_, _, cx| cx.notify());
+        let this = cx.entity().downgrade();
+        cx.default_global::<CollectorWindow>().0 = Some(this);
+        cx.defer(refresh_run_card);
+        cx.on_release(|_, cx| cx.defer(refresh_run_card)).detach();
         let i18n = cx
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
@@ -540,16 +544,7 @@ impl FontCollectorView {
             return None;
         }
         let c = ControlColours::active(cx);
-        let (checked, total) = (ctrl.rows().len(), ctrl.faces_to_check());
-        let doing = if total > 0 {
-            let mut args = FluentArgs::new();
-            args.set("arg1", checked.to_string());
-            args.set("count", total as i64);
-            tr_format(cx, "fonts-checking-of-font-s", &args)
-        } else {
-            tr(cx, "fonts-checking-fonts")
-        };
-        let fraction = (total > 0).then(|| checked as f32 / total as f32);
+        let (doing, fraction) = run_progress(ctrl, cx);
         let controller = self.controller.clone();
         Some(
             div()
@@ -577,7 +572,7 @@ impl FontCollectorView {
                             ),
                         ),
                 )
-                .child(ProgressBar::new("font-collector-progress", fraction))
+                .child(run_line(Some(fraction.unwrap_or_default()), cx))
                 .into_any_element(),
         )
     }
@@ -932,12 +927,82 @@ impl Render for FontCollectorView {
                         .child(summary),
                 )
             })
+            .when(working, |body| body.track_focus(&self.start_focus))
             .children(self.render_running(cx))
             .children(self.render_attach_warnings(window, cx))
             .children(self.render_review(window, cx))
             .child(self.messages.read(cx).box_view().clone());
         dialog_body(NATURAL_WIDTH, body)
     }
+}
+
+/// What the check does now and how far it is, once it is known.
+fn run_progress(ctrl: &FontCollectorEntity, cx: &App) -> (String, Option<f32>) {
+    let (checked, total) = (ctrl.rows().len(), ctrl.faces_to_check());
+    if total == 0 {
+        return (tr(cx, "fonts-checking-fonts"), None);
+    }
+    let mut args = FluentArgs::new();
+    args.set("arg1", checked.to_string());
+    args.set("count", total as i64);
+    let doing = tr_format(cx, "fonts-checking-of-font-s", &args);
+    (doing, Some(checked as f32 / total as f32))
+}
+
+const RUN_CARD_PLACE: u32 = 30;
+
+#[derive(Default)]
+struct CollectorWindow(Option<WeakEntity<FontCollectorView>>);
+
+impl Global for CollectorWindow {}
+
+struct CollectorRunCard(Entity<RunCard>);
+
+impl Global for CollectorRunCard {}
+
+fn run_without_window(cx: &App) -> Option<BackgroundRun> {
+    let window = cx.try_global::<CollectorWindow>()?.0.as_ref()?;
+    let ctrl = cx.try_global::<crate::FontCollectorHandle>()?.0.read(cx);
+    if window.upgrade().is_some() || ctrl.stage() != CollectorStage::Running {
+        return None;
+    }
+    let (doing, progress) = run_progress(ctrl, cx);
+    Some(BackgroundRun {
+        title: tr(cx, "fonts-collecting-fonts").into(),
+        doing: doing.into(),
+        progress,
+        can_stop: true,
+    })
+}
+
+fn stop_run_without_window(cx: &mut App) {
+    if let Some(collector) = cx.try_global::<crate::FontCollectorHandle>() {
+        collector.0.read(cx).stop();
+    }
+}
+
+pub(crate) fn refresh_run_card(cx: &mut App) {
+    let run = run_without_window(cx);
+    let pinned = cx
+        .try_global::<CollectorRunCard>()
+        .map(|card| card.0.clone());
+    let card = match pinned {
+        Some(card) => card,
+        None if run.is_none() => return,
+        None => {
+            let card = RunCard::pin(
+                RUN_CARD_PLACE,
+                "fontsRunCard",
+                "font-collector",
+                stop_run_without_window,
+                |_, cx| open_font_collector(cx),
+                cx,
+            );
+            cx.set_global(CollectorRunCard(card.clone()));
+            card
+        }
+    };
+    card.update(cx, |card, cx| card.show(run, cx));
 }
 
 fn close_collector(cx: &mut App) {

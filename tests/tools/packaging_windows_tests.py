@@ -8,11 +8,14 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import io
+import re
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -34,6 +37,7 @@ def load_module(name: str, rel_path: str):
 
 
 STAGE_WIN = load_module("stage_windows_payload", "packaging/windows/stage-payload.py")
+FETCH_MKVTOOLNIX = load_module("fetch_mkvtoolnix", "packaging/windows/fetch-mkvtoolnix.py")
 CHECK_HELPERS = load_module("check_helpers", "tests/packaging/check-helpers.py")
 
 
@@ -135,6 +139,11 @@ class WindowsPackagingTests(unittest.TestCase):
             (git / "cmd").mkdir(parents=True)
             (git / "cmd/git.exe").write_bytes(b"MZgit")
 
+            mkvtoolnix = root / "mkvtoolnix"
+            for path in ("programs/mkvmerge.exe", "licenses/COPYING", "licenses/NOTICE.txt", "source/mkvtoolnix.tar.xz"):
+                (mkvtoolnix / path).parent.mkdir(parents=True, exist_ok=True)
+                (mkvtoolnix / path).write_bytes(b"MZ")
+
             payload_dir = root / "payload" / "HikariSub"
             symbols_dir = root / "symbols" / "HikariSub"
             files = STAGE_WIN.stage_windows_payload(
@@ -148,6 +157,7 @@ class WindowsPackagingTests(unittest.TestCase):
                 run_dumpbin=False,
                 vsfiltermod=vsfm,
                 git=git,
+                mkvtoolnix=mkvtoolnix,
             )
 
             CHECK_HELPERS.check_notices(payload_dir)
@@ -173,6 +183,10 @@ class WindowsPackagingTests(unittest.TestCase):
             self.assertEqual((payload_dir / "Csri/VSFiltermod.dll").read_bytes(), b"MZvsfm")
             self.assertIn("licenses/vsfiltermod/LICENSE", files)
             self.assertIn("git/cmd/git.exe", files)
+            self.assertEqual(
+                [path for path in files if "mkvtoolnix" in path],
+                ["licenses/mkvtoolnix/COPYING", "licenses/mkvtoolnix/NOTICE.txt", "mkvtoolnix/mkvmerge.exe"],
+            )
             self.assertIn("licenses/vsfiltermod/NOTICE.txt", files)
             self.assertIn("licenses/vsfiltermod/CSRI.txt", files)
             self.assertFalse(list(payload_dir.rglob("*.pdb")))
@@ -222,6 +236,44 @@ class WindowsPackagingTests(unittest.TestCase):
             self.assertIn("hikarisub-confine.exe", nsh)
             self.assertIn("bundled-files.sha256", nsh)
             self.assertIn("BadMutex.dll", nsh)
+
+    def test_mkvtoolnix_is_the_pinned_one_with_its_licence_and_source(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            programs, source = io.BytesIO(), io.BytesIO()
+            with zipfile.ZipFile(programs, "w") as z:
+                for name in (*FETCH_MKVTOOLNIX.PROGRAMS, "mkvtoolnix-gui.exe"):
+                    z.writestr(f"mkvtoolnix/{name}", name)
+            with tarfile.open(fileobj=source, mode="w:xz") as t:
+                for path in (*FETCH_MKVTOOLNIX.LICENSES, "lib/librmff/COPYING"):
+                    info = tarfile.TarInfo(f"mkvtoolnix-9.0/{path}")
+                    info.size = len(path)
+                    t.addfile(info, io.BytesIO(path.encode()))
+            cache, lock, rows = root / "cache", root / "lock", []
+            cache.mkdir()
+            for name, data, file in (("programs", programs, "a.zip"), ("source", source, "mkvtoolnix-9.0.tar.xz")):
+                digest = hashlib.sha256(data.getvalue()).hexdigest()
+                (cache / digest).write_bytes(data.getvalue())
+                rows.append(f"{name} 9.0 {digest} {(root / file).as_uri()}")
+            lock.write_text("\n".join(rows), encoding="utf-8")
+
+            out = FETCH_MKVTOOLNIX.fetch(root / "out", cache, lock)
+            self.assertEqual({p.name for p in (out / "programs").iterdir()}, set(FETCH_MKVTOOLNIX.PROGRAMS))
+            self.assertEqual((out / "licenses/COPYING").read_text(encoding="utf-8"), "COPYING")
+            self.assertEqual((out / "source/mkvtoolnix-9.0.tar.xz").read_bytes(), source.getvalue())
+            notice = (out / "licenses/NOTICE.txt").read_text(encoding="utf-8")
+            self.assertIn("MKVToolNix 9.0", notice)
+            self.assertIn("https://mkvtoolnix.download/sources/mkvtoolnix-9.0.tar.xz", notice)
+            named = set(re.findall(r"[\w.-]+\.(?:txt|rst)", notice)) | {"COPYING", "NOTICE.txt"}
+            self.assertEqual({p.name for p in (out / "licenses").iterdir()}, named)
+
+            (root / "a.zip").write_bytes(b"other")
+            (cache / rows[0].split()[2]).unlink()
+            with self.assertRaisesRegex(RuntimeError, "SHA-256 mismatch"):
+                FETCH_MKVTOOLNIX.fetch(root / "out", cache, lock)
+            lock.write_text("\n".join(rows).replace("source 9.0", "source 8.0"), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "different versions"):
+                FETCH_MKVTOOLNIX.fetch(root / "out", cache, lock)
 
     def test_refuses_system32_crt_dir(self) -> None:
         with tempfile.TemporaryDirectory() as td:

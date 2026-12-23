@@ -25,6 +25,7 @@ pub mod focus;
 pub mod font_catalog_bar;
 pub mod font_checks;
 pub mod font_family_box;
+pub mod font_scan;
 pub mod fonts;
 pub mod guide;
 pub mod header_tools;
@@ -69,6 +70,7 @@ pub mod preferences;
 pub mod projects;
 mod questions;
 pub mod quick_input;
+pub mod run_card;
 pub mod save_request;
 pub mod seams_adapters;
 pub mod search_hits;
@@ -87,6 +89,7 @@ pub mod unapplied_work;
 pub mod video_cover;
 pub mod video_overlay;
 mod video_preview;
+pub mod video_still;
 pub mod wheel_scroll;
 pub mod widgets;
 pub mod window_frame;
@@ -179,8 +182,8 @@ pub use i18n_layout::{
     program_direction, text_direction,
 };
 pub use inline_ai::{
-    EDITOR_AI_MENU, EDITOR_AI_SUBMENU, EditedText, GRID_AI_MENU, GRID_AI_SUBMENU, InlineAi,
-    InlineAiHandle, LinesToReview, LinesToReviewHandle, WaitingLine,
+    AiSteps, AiStepsHandle, EDITOR_AI_MENU, EDITOR_AI_SUBMENU, EditedText, GRID_AI_MENU,
+    GRID_AI_SUBMENU, InlineAi, InlineAiHandle, LinesToReview, LinesToReviewHandle, WaitingLine,
 };
 pub use inline_bars::{
     BarCommand, InlineBarAction, InlineBarProgress, InlineBarSources, InlineBarSpec,
@@ -307,6 +310,7 @@ pub use quick_input::{
     InputCheck, InputRequest, PickRequest, QuickInputHost, QuickPickItem, ask_for, dismiss_from,
     pick_from,
 };
+pub use run_card::{BackgroundRun, RunCard, run_line};
 pub use save_request::{SaveAnswer, SaveDocument, save_document_then, set_save_document};
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
@@ -317,10 +321,10 @@ pub use seams_adapters::{
 pub use search_hits::{SearchHits, SearchHitsGlobal, set_search_hits};
 pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
-    SectionTops, SettingRowClick, SettingRowExtra, SettingsPageId, SettingsPageMeta,
-    SettingsPageRegistration, SettingsPageRegistry, SettingsPageState, SettingsSectionMeta,
-    SettingsTab, SpellingProjectChoices, SpellingProjectChoicesFn, SpellingProjectChoicesSource,
-    register_setting_row_extra, setting_row_extra, spelling_project_choices,
+    GrammarRuleGroup, SectionTops, SettingRowClick, SettingRowExtra, SettingsPageId,
+    SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry, SettingsPageState,
+    SettingsSectionMeta, SettingsTab, SpellingChoices, SpellingChoicesFn, SpellingChoicesSource,
+    register_setting_row_extra, setting_row_extra, spelling_choices,
 };
 pub use shell_windows::{
     ActiveShellWindow, active_shell_window, adopt_window, command_window, is_shell_window_open,

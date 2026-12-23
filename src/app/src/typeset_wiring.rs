@@ -1,18 +1,24 @@
 mod list_files;
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _};
 use hikari_panel_grid::{grid_action_lines, grid_ignores_filter_in_actions};
-use hikari_panel_video::VideoFrameSource as _;
+use hikari_panel_video::{SnapshotPixels, VideoFrameSource as _, VideoSnapshotMode};
 use hikari_settings::WindowId;
-use hikari_shell::{CommandAvailability, CommandError, CommandRegistry, WorkspaceHandle};
+use hikari_shell::video_still::{StillPicture, VideoStill, VideoStillSource};
+use hikari_shell::{
+    CommandAvailability, CommandError, CommandRegistry, LogNoticeRequest, LogSeverity,
+    WorkspaceHandle,
+};
 use hikari_subtitle::LineId;
 use hikari_tools::timebase::LegacyTimebase;
 use hikari_tools::timing_helpers::snap_to_scene;
 use hikari_visual_overlay::{GridFilterSource, open_align_to_video};
 use serde_json::json;
 
+use crate::media_commands::translate;
 use crate::video_wiring::LiveVideoHandle;
 use crate::window_media::{window_session, window_state};
 
@@ -91,7 +97,35 @@ fn snap_selection_to_scene(cx: &mut App) -> bool {
         .is_ok()
 }
 
+fn video_still(cx: &App) -> VideoStill {
+    let Some(live) = window_state::<LiveVideoHandle>(cx).map(|live| Arc::clone(&live.0)) else {
+        return VideoStill::NoVideo;
+    };
+    if live.metadata().is_none() {
+        return VideoStill::NoVideo;
+    }
+    let Some(snapshot) = live.snapshot(VideoSnapshotMode::RawVideo) else {
+        return VideoStill::Playing;
+    };
+    let shown = live.presented_frame();
+    VideoStill::Shown {
+        time_ms: shown.and_then(|f| live.frame_time_ms(f)).unwrap_or(0),
+        draw: Box::new(move || {
+            let picture = snapshot.draw().ok()?;
+            let SnapshotPixels::Rgb(rgb) = picture.pixels else {
+                return None;
+            };
+            Some(StillPicture {
+                width: picture.width,
+                height: picture.height,
+                rgb,
+            })
+        }),
+    }
+}
+
 pub(crate) fn install(cx: &mut App) {
+    cx.set_global(VideoStillSource(video_still));
     cx.set_global(GridFilterSource {
         shown: grid_lines_in,
         ignored_in_actions: grid_ignores_filter_in_actions,
@@ -111,7 +145,10 @@ pub(crate) fn install(cx: &mut App) {
             };
             open_align_to_video(shown_frame(cx), window, cx)
                 .map(|opened| json!({ "opened": opened }))
-                .map_err(CommandError::Execution)
+                .map_err(|problem| {
+                    let title = translate("video-align-to-video", cx);
+                    CommandError::Failed(LogNoticeRequest::new(LogSeverity::Error, title, problem))
+                })
         });
         reg.set_availability("GLOBAL_ALIGN_TO_VIDEO", when_video_and_editing);
     });

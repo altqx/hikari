@@ -1,7 +1,7 @@
 use gpui::{
     App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription,
-    Window, div, px, size,
+    Global, IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _,
+    Subscription, Window, div, px, size,
 };
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, FluentValue};
@@ -10,18 +10,17 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, I18nHandle, LayoutDirection, LocaleChanged,
-    LocaleDirectionExt as _, MediaSessionHandle, TypeRole, UiFont, WorkspaceEntity,
-    WorkspaceHandle, active_theme, colour_to_rgba, program_direction,
+    LocaleDirectionExt as _, MediaSessionChanged, MediaSessionHandle, TypeRole, UiFont,
+    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, program_direction,
 };
 use hikari_tools::matrix_conversion::names_convertible_matrix;
-use hikari_tools::resample::{
-    Edges, ResampleOptions, change_resolution, fitting_edges, script_resolution,
-};
+use hikari_tools::resample::{Edges, ResampleOptions, fitting_edges, script_resolution};
 use hikari_tools::script_properties::matrix_names;
 use hikari_tools::script_resolution::Resolution;
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
 use crate::qt_controls::{FormSection, label, role_px, text_width};
+use crate::resolution_change::change_resolution_with_notices;
 use crate::with_app_i18n;
 
 pub const RESAMPLE_COMMAND_ID: &str = "GLOBAL_OPEN_SUBS_RESAMPLE";
@@ -29,6 +28,11 @@ const DIALOG_ID: &str = "resample";
 const WIDTH: f32 = 577.0;
 const HINT_WIDTH: f32 = 200.0;
 const HEIGHT: f32 = 298.0;
+
+/// The YCbCr matrix that suits the open video's colours.
+pub struct ResampleVideoMatrix(pub fn(&App) -> Option<String>);
+
+impl Global for ResampleVideoMatrix {}
 
 #[derive(Clone, Debug)]
 pub enum ResampleDialogEvent {
@@ -79,6 +83,7 @@ pub struct ResampleDialogView {
     same_on_both_sides: bool,
     edges_expanded: bool,
     written_matrix: String,
+    video_matrix: Option<String>,
     matrix_items: Vec<SharedString>,
     matrix_values: Vec<String>,
     matrix_index: usize,
@@ -106,6 +111,11 @@ fn video_resolution(cx: &App) -> Option<Resolution> {
         width: video.width,
         height: video.height,
     })
+}
+
+fn video_matrix(cx: &App) -> Option<String> {
+    let matrix = (cx.try_global::<ResampleVideoMatrix>()?.0)(cx)?;
+    names_convertible_matrix(&matrix).then_some(matrix)
 }
 
 fn scale_text(v: f64) -> String {
@@ -152,6 +162,16 @@ impl ResampleDialogView {
                 cx.notify();
             }));
         }
+        if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+            subscriptions.push(
+                cx.subscribe(&media, |this, _, _: &MediaSessionChanged, cx| {
+                    let video = video_resolution(cx);
+                    if this.visible && this.video_resolution != video {
+                        this.set_video_resolution(video, cx);
+                    }
+                }),
+            );
+        }
         let spins = [
             (Spin::SubsW, "conversion-subtitles-width", 100, 13_000),
             (Spin::SubsH, "conversion-subtitles-height", 100, 10_000),
@@ -197,6 +217,7 @@ impl ResampleDialogView {
             same_on_both_sides: true,
             edges_expanded: false,
             written_matrix: String::new(),
+            video_matrix: None,
             matrix_items: Vec::new(),
             matrix_values: vec![String::new()],
             matrix_index: 0,
@@ -261,6 +282,7 @@ impl ResampleDialogView {
 
     fn refresh_matrix_items(&mut self, cx: &mut Context<Self>) {
         let keep = self.written_matrix.clone();
+        let video = self.video_matrix.clone().filter(|video| *video != keep);
         let (items, values) = with_app_i18n(cx, |i| {
             if keep.is_empty() {
                 return (
@@ -274,9 +296,16 @@ impl ResampleDialogView {
             args.set("arg1", FluentValue::from(keep.clone()));
             let mut items = vec![SharedString::from(i.format("conversion-keep", &args))];
             let mut values = vec![String::new()];
+            if let Some(video) = &video {
+                let mut args = FluentArgs::new();
+                args.set("arg1", FluentValue::from(video.clone()));
+                items.push(i.format("conversion-video", &args).into());
+                values.push(video.clone());
+            }
             for name in matrix_names() {
                 let name = String::from_utf8_lossy(name).into_owned();
-                if name != keep && names_convertible_matrix(&name) {
+                let is_listed = name == keep || video.as_ref() == Some(&name);
+                if !is_listed && names_convertible_matrix(&name) {
                     items.push(name.clone().into());
                     values.push(name);
                 }
@@ -308,6 +337,7 @@ impl ResampleDialogView {
             String::new()
         };
         self.video_resolution = video_resolution(cx);
+        self.video_matrix = video_matrix(cx);
         self.initial = res;
         self.from = res;
         self.to = self.video_resolution.unwrap_or(res);
@@ -477,19 +507,15 @@ impl ResampleDialogView {
             .try_global::<MediaSessionHandle>()
             .and_then(|m| m.0.read(cx).timeline().video())
             .map_or(0, |v| v.height);
-        let ok = session_entity.update(cx, |ent, cx| {
-            ent.update_session(cx, |session| {
-                let opts = ResampleOptions {
-                    stretch,
-                    edges,
-                    matrix,
-                    adjust_rotations,
-                    frame_height,
-                    ..ResampleOptions::default()
-                };
-                change_resolution(session, from, to, true, opts).is_ok()
-            })
-        });
+        let options = ResampleOptions {
+            stretch,
+            edges,
+            matrix,
+            adjust_rotations,
+            frame_height,
+            ..ResampleOptions::default()
+        };
+        let ok = change_resolution_with_notices(&session_entity, from, to, true, options, cx);
         if ok {
             self.visible = false;
             cx.emit(ResampleDialogEvent::Applied);
@@ -511,17 +537,17 @@ impl ResampleDialogView {
             _ => self.to,
         };
         let enabled = source.is_some_and(|s| s != current);
-        Button::new(id, text)
-            .disabled(!enabled)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                let Some(res) = source else {
-                    return;
-                };
-                this.set_spin(target.0, res.width, window, cx);
-                this.set_spin(target.1, res.height, window, cx);
-                this.spin_changed(target.0, res.width, window, cx);
-                this.spin_changed(target.1, res.height, window, cx);
-            }))
+        let button = Button::new(id, text).disabled(!enabled);
+        let Some(res) = source else {
+            let why = with_app_i18n(cx, |i| i.get("conversion-no-video-is-open").into_owned());
+            return button.tooltip(why.clone()).aria_description(why);
+        };
+        button.on_click(cx.listener(move |this, _, window, cx| {
+            this.set_spin(target.0, res.width, window, cx);
+            this.set_spin(target.1, res.height, window, cx);
+            this.spin_changed(target.0, res.width, window, cx);
+            this.spin_changed(target.1, res.height, window, cx);
+        }))
     }
 }
 

@@ -4,16 +4,17 @@ use std::rc::Rc;
 use gpui::accesskit;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, EntityId, FocusHandle, Focusable,
-    FontWeight, HighlightStyle, IntoElement, KeyDownEvent, MouseButton, Pixels, Point, Render,
-    ScrollHandle, SharedString, StyledText, Subscription, Window, div, prelude::*, px,
+    FontWeight, HighlightStyle, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
+    Point, Render, ScrollHandle, SharedString, StyledText, Subscription, Window, div, prelude::*,
+    px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
-    BODY_TEXT, Button, ComboBox, ControlColours, Segment, SegmentedButtons, TextField, ToolButton,
-    focus_outline, tab_focused,
+    BODY_TEXT, Button, ComboBox, ControlColours, Segment, SegmentedButtons, TextField, TierChip,
+    TierTransfer, ToolButton, focus_outline, tab_focused,
 };
 use hikari_shell::{
     CommandRegistry, DialogButtonRole, DialogContent, DialogSpec, DialogWindowSpec, I18nHandle,
@@ -21,15 +22,20 @@ use hikari_shell::{
 };
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{
-    AllTagsCheck, AllTagsEdition, AllTagsNumber, Tier, all_tags_names, all_tags_sections,
-    all_tags_set_preview, all_tags_value_names, default_all_tags, line_text, num_ctrl_text,
+    AllTagsCheck, AllTagsEdition, AllTagsNumber, AllTagsSetting, ClashChoice, Tier, all_tags_names,
+    all_tags_sections, all_tags_set_preview, all_tags_value_names, default_all_tags, line_text,
+    num_ctrl_text,
 };
 
 use crate::dialog_kit::{DialogHandle, InputsHome, ask, history_buttons, question_button};
 use crate::dialogs::AllTagsEditorState;
 use crate::host::{editable_session_entity, session_entity};
+use crate::tiered_editor::{
+    EditorWords, TieredEditor, is_menu_key, more_button, new_item_button, open_tier_menu,
+    settings_tier,
+};
 use crate::views::{entry_text, translate, translate_count};
-use crate::widgets::{BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu};
+use crate::widgets::{BoundsCell, MenuButton, Palette, icon};
 use crate::window_tools::{
     ToolDialog, dialog_opened, open_dialog, set_view_in, shell_of, view_in, visual_tools,
 };
@@ -161,8 +167,11 @@ const FIELDS: [Field; 11] = [
     Field::Digits,
 ];
 
+const PROJECT_SECTION: i32 = 3;
+
 type Inputs = HashMap<Field, Entity<InputState>>;
 
+#[derive(Debug, PartialEq, Eq)]
 enum Row {
     Header {
         section: i32,
@@ -170,6 +179,42 @@ enum Row {
         folded: bool,
     },
     Item(usize),
+}
+
+fn list_rows(tags: &[AllTagsSetting], query: &str, more_open: bool, has_project: bool) -> Vec<Row> {
+    if !query.is_empty() {
+        let found = |t: &AllTagsSetting| {
+            t.name.to_lowercase().contains(query) || t.tag.to_lowercase().contains(query)
+        };
+        return (0..tags.len())
+            .filter(|&i| found(&tags[i]))
+            .map(Row::Item)
+            .collect();
+    }
+    let sections = all_tags_sections(tags);
+    let project = has_project.then_some(PROJECT_SECTION);
+    let mut rows = Vec::new();
+    for section in project.into_iter().chain([0, 1, 2]) {
+        let inside: Vec<usize> = (0..tags.len())
+            .filter(|&i| match tags[i].mark.tier {
+                Tier::Project => section == PROJECT_SECTION,
+                Tier::Mine => section == sections[i],
+            })
+            .collect();
+        if inside.is_empty() {
+            continue;
+        }
+        let folded = section == 1 && !more_open;
+        rows.push(Row::Header {
+            section,
+            count: inside.len(),
+            folded,
+        });
+        if !folded {
+            rows.extend(inside.into_iter().map(Row::Item));
+        }
+    }
+    rows
 }
 
 const TITLE: &str = "visual-tools-edit-tags-57277e64";
@@ -291,7 +336,7 @@ pub struct AllTagsWindow {
     fields_stale: bool,
     more_open: bool,
     advanced_open: bool,
-    more_menu: Option<Point<Pixels>>,
+    more_menu: MenuButton,
     more_cell: BoundsCell,
     list_scroll: ScrollHandle,
     scroll_pending: bool,
@@ -302,6 +347,97 @@ pub struct AllTagsWindow {
 impl Focusable for AllTagsWindow {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+impl TieredEditor for AllTagsWindow {
+    type Item = AllTagsSetting;
+    const WORDS: EditorWords = EditorWords {
+        clash_dialog: "tagClashes",
+        save_list: "tags",
+        copy_title: "visual-tools-copy-tag",
+        move_title: "visual-tools-move-tag",
+        project_has_it: "visual-tools-the-project-already-has-a-987af792",
+        you_have_it: "visual-tools-you-already-have-a-tag",
+        restore: "visual-tools-restore-default-tags-8c46aaa2",
+    };
+
+    fn items(&self) -> &[AllTagsSetting] {
+        self.edition().tags()
+    }
+
+    fn selection(&self) -> i32 {
+        self.edition().selection()
+    }
+
+    fn more_menu(&mut self) -> &mut MenuButton {
+        &mut self.more_menu
+    }
+
+    fn name_settled(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.leave_field(Field::Name, window, cx);
+        !self.asking
+    }
+
+    fn add_to(&mut self, tier: Tier, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.name_settled(window, cx) {
+            return;
+        }
+        self.leave(cx);
+        self.search.clear();
+        self.mutate(cx, |e| e.add_tag(tier));
+        self.show_fields();
+        self.scroll_pending = true;
+        let tag = self.inputs[&Field::Tag].clone();
+        tag.update(cx, |tag, cx| tag.focus(window, cx));
+        cx.notify();
+    }
+
+    fn send(&mut self, transfer: TierTransfer, clash: &ClashChoice, cx: &mut Context<Self>) {
+        self.leave(cx);
+        let moves = transfer == TierTransfer::Move;
+        self.mutate(cx, |e| e.send_to_other_tier(moves, clash, &clash.new_name));
+        self.show_fields();
+        self.open_more_for_selection();
+        self.scroll_pending = true;
+        cx.notify();
+    }
+
+    fn ask_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave(cx);
+        let defaults = all_tags_names(&default_all_tags());
+        let tags = self.edition().tags();
+        let own = tags.iter().filter(|t| !defaults.contains(&t.name)).count();
+        let first = if own > 0 {
+            translate_count(cx, "visual-tools-your-tag-s-are-removed", own)
+        } else {
+            translate(cx, "visual-tools-the-22-default-tags-come").to_string()
+        };
+        let undo = translate(cx, "visual-tools-undo-brings-yours-back-while");
+        let spec = DialogSpec::new("tagsRestore", TITLE)
+            .message(translate(cx, "visual-tools-restore-the-default-tags"))
+            .detail(format!("{first} {undo}"))
+            .buttons(vec![
+                question_button(
+                    "restore",
+                    "visual-tools-restore-defaults",
+                    DialogButtonRole::Danger,
+                ),
+                question_button("cancel", "visual-tools-cancel", DialogButtonRole::Cancel),
+            ]);
+        ask(spec, window, cx, |this, accepted, _, cx| {
+            if accepted {
+                this.mutate(cx, AllTagsEdition::restore_defaults);
+                this.show_fields();
+            }
+        });
+    }
+
+    fn undo_all(&mut self, cx: &mut Context<Self>) {
+        self.leave(cx);
+        self.mutate(cx, AllTagsEdition::undo_all);
+        self.show_fields();
+        cx.notify();
     }
 }
 
@@ -340,7 +476,7 @@ impl AllTagsWindow {
             fields_stale: true,
             more_open: false,
             advanced_open: false,
-            more_menu: None,
+            more_menu: MenuButton::default(),
             more_cell: BoundsCell::default(),
             list_scroll: ScrollHandle::new(),
             scroll_pending: true,
@@ -482,6 +618,10 @@ impl AllTagsWindow {
             .find_map(|(field, input)| focused(input).then_some(*field))
     }
 
+    fn has_project(&self, cx: &App) -> bool {
+        self.state.tools().read(cx).has_project_tags()
+    }
+
     fn open_more_for_selection(&mut self) {
         let sel = self.edition().selection();
         if sel < 0 || !self.search.is_empty() {
@@ -616,12 +756,6 @@ impl AllTagsWindow {
         }
     }
 
-    /// Asks about a refused name first; `false` while that question is open.
-    fn name_settled(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.leave_field(Field::Name, window, cx);
-        !self.asking
-    }
-
     fn ask_about_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.inputs[&Field::Name].read(cx).value().to_string();
         let mut taken = String::new();
@@ -658,35 +792,6 @@ impl AllTagsWindow {
         });
     }
 
-    fn ask_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let defaults = all_tags_names(&default_all_tags());
-        let tags = self.edition().tags();
-        let own = tags.iter().filter(|t| !defaults.contains(&t.name)).count();
-        let first = if own > 0 {
-            translate_count(cx, "visual-tools-your-tag-s-are-removed", own)
-        } else {
-            translate(cx, "visual-tools-the-22-default-tags-come").to_string()
-        };
-        let undo = translate(cx, "visual-tools-undo-brings-yours-back-while");
-        let spec = DialogSpec::new("tagsRestore", TITLE)
-            .message(translate(cx, "visual-tools-restore-the-default-tags"))
-            .detail(format!("{first} {undo}"))
-            .buttons(vec![
-                question_button(
-                    "restore",
-                    "visual-tools-restore-defaults",
-                    DialogButtonRole::Danger,
-                ),
-                question_button("cancel", "visual-tools-cancel", DialogButtonRole::Cancel),
-            ]);
-        ask(spec, window, cx, |this, accepted, _, cx| {
-            if accepted {
-                this.mutate(cx, AllTagsEdition::restore_defaults);
-                this.show_fields();
-            }
-        });
-    }
-
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         if index as i32 == self.edition().selection() {
             return;
@@ -718,57 +823,23 @@ impl AllTagsWindow {
         cx.notify();
     }
 
-    fn add_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.name_settled(window, cx) {
-            return;
-        }
-        self.leave(cx);
-        self.search.clear();
-        self.mutate(cx, |e| e.add_tag(Tier::Mine));
-        self.show_fields();
-        self.scroll_pending = true;
-        let tag = self.inputs[&Field::Tag].clone();
-        tag.update(cx, |tag, cx| tag.focus(window, cx));
-        cx.notify();
+    fn rows(&self, has_project: bool) -> Vec<Row> {
+        let query = self.search.trim().to_lowercase();
+        list_rows(self.edition().tags(), &query, self.more_open, has_project)
     }
 
-    fn rows(&self) -> Vec<Row> {
-        let tags = self.edition().tags();
-        let query = self.search.trim().to_lowercase();
-        if !query.is_empty() {
-            return tags
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| {
-                    t.name.to_lowercase().contains(&query) || t.tag.to_lowercase().contains(&query)
-                })
-                .map(|(i, _)| Row::Item(i))
-                .collect();
-        }
-        let sections = all_tags_sections(tags);
-        let mut rows = Vec::new();
-        for section in [0, 1, 2] {
-            let inside: Vec<usize> = (0..tags.len())
-                .filter(|&i| sections[i] == section && tags[i].mark.tier == Tier::Mine)
-                .collect();
-            if inside.is_empty() {
-                continue;
-            }
-            let folded = section == 1 && !self.more_open;
-            rows.push(Row::Header {
-                section,
-                count: inside.len(),
-                folded,
-            });
-            if !folded {
-                rows.extend(inside.into_iter().map(Row::Item));
-            }
-        }
-        rows
+    fn selected_row_corner(&self, cx: &App) -> Option<Point<Pixels>> {
+        let selected = self.edition().selection();
+        let row = self
+            .rows(self.has_project(cx))
+            .iter()
+            .position(|row| matches!(row, Row::Item(i) if *i as i32 == selected))?;
+        let row = self.list_scroll.bounds_for_item(row)?;
+        Some(row.bottom_left() + self.list_scroll.offset())
     }
 
     fn step_selection(&mut self, step: isize, cx: &mut Context<Self>) {
-        let rows = self.rows();
+        let rows = self.rows(self.has_project(cx));
         let sel = self.edition().selection();
         let at = rows
             .iter()
@@ -785,10 +856,14 @@ impl AllTagsWindow {
     }
 
     fn select_first_found(&mut self, cx: &mut Context<Self>) {
-        if let Some(i) = self.rows().iter().find_map(|r| match r {
-            Row::Item(i) => Some(*i),
-            Row::Header { .. } => None,
-        }) {
+        if let Some(i) = self
+            .rows(self.has_project(cx))
+            .iter()
+            .find_map(|r| match r {
+                Row::Item(i) => Some(*i),
+                Row::Header { .. } => None,
+            })
+        {
             self.select(i, cx);
         }
     }
@@ -799,10 +874,6 @@ impl AllTagsWindow {
         let typing = self.focused_field(window, cx);
         let in_list = self.focus.is_focused(window);
         match ks.key.as_str() {
-            "escape" if self.more_menu.is_some() => {
-                self.more_menu = None;
-                cx.notify();
-            }
             "escape" if self.is_column() => {
                 self.leave(cx);
                 self.close_editor(window, cx);
@@ -814,6 +885,11 @@ impl AllTagsWindow {
             "down" if typing == Some(Field::Search) => window.focus(&self.focus, cx),
             "up" if in_list => self.step_selection(-1, cx),
             "down" if in_list => self.step_selection(1, cx),
+            _ if in_list && is_menu_key(ev) && self.has_project(cx) => {
+                if let Some(at) = self.selected_row_corner(cx) {
+                    open_tier_menu(self, at, window, cx);
+                }
+            }
             _ => return,
         }
         cx.stop_propagation();
@@ -904,9 +980,12 @@ impl AllTagsWindow {
     }
 
     fn render_list(&mut self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let rows = self.rows();
+        let has_project = self.has_project(cx);
+        let rows = self.rows(has_project);
         let selected = self.edition().selection();
         let raised = p.raised;
+        let i18n = cx.try_global::<I18nHandle>().map(|h| h.0.clone());
+        let i18n = i18n.filter(|_| has_project);
         let mut list = div()
             .id("tags-list")
             .track_focus(&self.focus)
@@ -1018,6 +1097,14 @@ impl AllTagsWindow {
                                     .text_color(if tag.mark.hidden { p.muted } else { p.text })
                                     .child(SharedString::from(tag.name.clone())),
                             )
+                            .children(i18n.as_ref().map(|i18n| {
+                                TierChip::new(
+                                    ("tags-row-tier", index),
+                                    i18n,
+                                    settings_tier(tag.mark.tier),
+                                )
+                                .disabled(tag.mark.hidden)
+                            }))
                             .child(
                                 div()
                                     .text_color(p.muted)
@@ -1026,6 +1113,19 @@ impl AllTagsWindow {
                             )
                             .on_mouse_down(MouseButton::Left, |_, window, _| {
                                 window.prevent_default()
+                            })
+                            .when(has_project, |row| {
+                                row.on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        window.prevent_default();
+                                        if !this.asking {
+                                            this.select(index, cx);
+                                            open_tier_menu(this, ev.position, window, cx);
+                                        }
+                                    }),
+                                )
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if !this.asking {
@@ -1048,17 +1148,18 @@ impl AllTagsWindow {
         } else {
             translate(cx, "visual-tools-the-list-keeps-at-least-b760863c")
         };
-        let more_cell = self.more_cell.clone();
         let footer = div()
             .m(px(4.0))
             .flex()
             .flex_row_for(p.dir)
             .items_center()
             .gap(px(2.0))
-            .child(
-                ToolButton::new("tags-add", "add", translate(cx, "visual-tools-new-tag"))
-                    .on_click(cx.listener(|this, _, window, cx| this.add_tag(window, cx))),
-            )
+            .children(new_item_button(
+                "tags-add",
+                translate(cx, "visual-tools-new-tag"),
+                has_project,
+                cx,
+            ))
             .child(
                 ToolButton::new(
                     "tags-duplicate",
@@ -1094,27 +1195,13 @@ impl AllTagsWindow {
                 })),
             )
             .child(div().flex_1())
-            .child(
-                div()
-                    .relative()
-                    .child(bounds_probe(self.more_cell.clone(), None))
-                    .child(
-                        ToolButton::new(
-                            "tags-more",
-                            "panel-menu",
-                            translate(cx, "visual-tools-more-options"),
-                        )
-                        .checked(self.more_menu.is_some())
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                if this.name_settled(window, cx) {
-                                    this.more_menu = Some(below(more_cell.get()));
-                                    cx.notify();
-                                }
-                            },
-                        )),
-                    ),
-            );
+            .child(more_button(
+                "tags-more",
+                self,
+                &self.more_cell.clone(),
+                has_project,
+                cx,
+            ));
         let box_el = if self.is_column() {
             div().w_full().h(px(240.0))
         } else {
@@ -1626,7 +1713,7 @@ impl Render for AllTagsWindow {
                 )
         };
 
-        let mut root = div()
+        div()
             .id("tags-edition")
             .text_align_for(p.dir)
             .relative()
@@ -1635,46 +1722,7 @@ impl Render for AllTagsWindow {
                 d.flex_grow_1().min_h_0().flex().flex_col()
             })
             .on_key_down(cx.listener(Self::on_key))
-            .child(content);
-
-        if let Some(at) = self.more_menu {
-            let mut restore =
-                MenuEntry::new(translate(cx, "visual-tools-restore-default-tags-8c46aaa2"));
-            restore.icon = Some("restore-default".into());
-            let mut undo_all = MenuEntry::new(translate(cx, "visual-tools-undo-all-changes"));
-            undo_all.icon = Some("undo".into());
-            undo_all.separator_before = true;
-            let this = cx.entity().downgrade();
-            let close = this.clone();
-            root = root.child(popup_menu(
-                "tags-more-menu",
-                at,
-                vec![restore, undo_all],
-                Rc::new(move |ix, window, cx| {
-                    let _ = this.update(cx, |w, cx| {
-                        w.leave(cx);
-                        if ix == 0 {
-                            w.ask_restore(window, cx);
-                        } else {
-                            w.mutate(cx, AllTagsEdition::undo_all);
-                            w.show_fields();
-                        }
-                        cx.notify();
-                    });
-                }),
-                None,
-                Rc::new(move |_, cx| {
-                    let _ = close.update(cx, |w, cx| {
-                        w.more_menu = None;
-                        cx.notify();
-                    });
-                }),
-                window,
-                cx,
-            ));
-        }
-
-        root
+            .child(content)
     }
 }
 
@@ -1694,5 +1742,33 @@ impl DialogContent for AllTagsWindow {
                 }
             }));
         vec![close.into_any_element()]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_visual_tools::{combine_tiers, same_name_ignoring_case};
+
+    use super::*;
+
+    #[test]
+    fn the_project_s_tags_are_listed_first_and_your_hidden_copy_stays() {
+        let project = AllTagsSetting::named("Glow".to_owned());
+        let mine = AllTagsSetting::named("glow".to_owned());
+        let tags = combine_tiers(vec![project], vec![mine], same_name_ignoring_case);
+        let header = |section| Row::Header {
+            section,
+            count: 1,
+            folded: false,
+        };
+        assert_eq!(
+            list_rows(&tags, "", false, true),
+            [
+                header(PROJECT_SECTION),
+                Row::Item(0),
+                header(2),
+                Row::Item(1)
+            ]
+        );
     }
 }

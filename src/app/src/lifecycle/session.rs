@@ -10,7 +10,7 @@ use gpui::{
 };
 use hikari_audio_core::audio_box::AudioBox;
 use hikari_dock::ScreenRect;
-use hikari_document::{DocumentId, ReloadTarget, Selection, StagedOpen, parse_subtitle_file};
+use hikari_document::{DocumentId, LoadError, ReloadTarget, Selection};
 use hikari_panel_grid::{grid_scroll_position, record_grid_scroll_position};
 use hikari_settings::{
     ParseFailure, WindowId, check_file_version, convert_once, ids, load_owned_file,
@@ -23,22 +23,22 @@ use hikari_shell::{
 };
 use hikari_vcs_panel::RowMarksHandle;
 use hikari_video::sources::{is_dummy_video, parse_dummy_video};
-use hikari_workspace::{decode_session_bytes, parse_session};
+use hikari_workspace::{OpenEntryPoint, decode_session_bytes, parse_session};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::dialog_window::{tr, tr_args, tr_count};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use super::saving::{read_only, tab_title};
-use crate::automation_plugins::formats::{
-    import_candidates, import_file, only_plugins_open, set_file_format,
-};
-use crate::background_open::{load_options, open_subtitles_filters};
+use crate::automation_plugins::formats::import_candidates;
+use crate::background_open::{LoadedFile, load_for_tab, open_subtitles_filters};
 use crate::document_commands::save_failed_notice;
 use crate::media_tabs::reopen_tab_media;
 use crate::panels::tab_layouts::{set_tab_layout, tab_layout};
 use crate::tab_media::{MediaFile, TabMedia, shown_video_position, tab_media, update_tab_media};
 use crate::windows::{self, WindowPlace};
+
+pub(crate) mod project_tabs;
 
 const LAST_SESSION: &str = "last-session.json";
 const SESSION_QUESTION: &str = "sessionMessages";
@@ -290,7 +290,8 @@ fn notice(level: ToastLevel, title: &str, text: &str, cx: &mut App) {
     };
     let message = SharedString::from(format!("{}\n{text}", tr(cx, title)));
     toasts.update(cx, |host, cx| {
-        host.push(level, message, Some(NOTICE_TTL), cx);
+        let fades = level == ToastLevel::Info;
+        host.push(level, message, fades.then_some(NOTICE_TTL), cx);
     });
 }
 
@@ -402,7 +403,7 @@ struct Unresolved {
     path: String,
     active_line: i64,
     position: i64,
-    /// A plugin is reading the file, so nothing is asked about it yet.
+    /// The file is being read, so nothing is asked about it yet.
     is_opening: bool,
 }
 
@@ -618,6 +619,25 @@ pub(crate) fn select_row(document: DocumentId, row: i64, cx: &mut App) {
     });
 }
 
+/// The documents whose tabs the session lists, in its order. A tab whose file is only being opened
+/// isn't among them.
+fn session_documents(cx: &App) -> Vec<DocumentId> {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
+        return Vec::new();
+    };
+    let shells = windows::shells(cx);
+    let mut documents: Vec<_> = if shells.len() > 1 {
+        let in_windows = shells.iter().flat_map(|&shell| ws.documents_in(shell));
+        in_windows.collect()
+    } else {
+        ws.open_documents().to_vec()
+    };
+    let restored = cx.try_global::<SessionState>().map(|s| &s.unresolved);
+    let is_restored = |id| restored.is_some_and(|files| files.iter().any(|u| u.document == id));
+    documents.retain(|&id| !ws.is_loading(id) || is_restored(id));
+    documents
+}
+
 /// The open tabs, each starting from the record it was loaded with.
 fn current_session(cx: &mut App) -> SessionJson {
     let windows = window_records(cx);
@@ -655,12 +675,7 @@ fn current_session(cx: &mut App) -> SessionJson {
             .unwrap_or_default()
     };
     let record = |id: DocumentId| carried.get(&path_of(id)).cloned().unwrap_or_default();
-    let documents: Vec<DocumentId> = if shells.len() > 1 {
-        let in_windows = shells.iter().flat_map(|&shell| ws.documents_in(shell));
-        in_windows.collect()
-    } else {
-        ws.open_documents().to_vec()
-    };
+    let documents = session_documents(cx);
     session.tabs = documents
         .iter()
         .map(|&id| {
@@ -835,7 +850,7 @@ fn replace_tabs(session: SessionJson, to_place: usize, cx: &mut App) {
     state.carried.values_mut().for_each(forget_arrangement);
     state.windows.clone_from(&session.windows);
     let (mut active, mut current, mut last) = (None, Vec::new(), None);
-    let mut for_plugins = Vec::new();
+    let mut loading = Vec::new();
     for mut tab in session.tabs {
         if tab
             .window
@@ -847,29 +862,7 @@ fn replace_tabs(session: SessionJson, to_place: usize, cx: &mut App) {
         if let Some(&shell) = own_window.or(shells.first()) {
             ws.update(cx, |ws, cx| ws.activate_window(shell, cx));
         }
-        let path = PathBuf::from(&tab.subtitles);
-        let opened = (!tab.subtitles.is_empty() && path.is_file())
-            .then(|| open_staged(&path, None, cx))
-            .flatten();
-        let id = match opened {
-            Some(id) => {
-                select_row(id, tab.active_line, cx);
-                id
-            }
-            None => {
-                let id = ws.update(cx, |ws, cx| ws.create_new(cx));
-                if !tab.subtitles.is_empty() {
-                    unresolve(id, "subtitles", &tab.subtitles, &tab, cx);
-                    for_plugins.push(id);
-                }
-                id
-            }
-        };
-        restore_media(id, &tab, cx);
-        if let Some(layout) = &tab.layout {
-            let title = tab_title(id, cx);
-            set_tab_layout(id, layout, Some(&title), cx);
-        }
+        let id = open_saved_tab(&tab, &mut loading, cx);
         if tab.current && own_window.is_some() {
             current.push(id);
         }
@@ -880,14 +873,13 @@ fn replace_tabs(session: SessionJson, to_place: usize, cx: &mut App) {
         if own_window.is_some() {
             forget_arrangement(&mut tab);
         }
-        if !tab.subtitles.is_empty() {
-            cx.global_mut::<SessionState>().carried.insert(path, tab);
-        }
+        carry(tab, cx);
     }
     for (k, &shell) in shells.iter().enumerate() {
         let project = session.windows.get(k).and_then(|w| w["project"].as_str());
         crate::projects::restore_project(shell, project.unwrap_or_default(), cx);
     }
+    loading.sort_by_key(|id| (Some(*id) != active.or(last), !current.contains(id)));
     ws.update(cx, |ws, cx| {
         for id in current {
             if let Some(shell) = ws.window_of(id) {
@@ -909,8 +901,8 @@ fn replace_tabs(session: SessionJson, to_place: usize, cx: &mut App) {
     for (k, record) in session.windows.iter().enumerate().take(to_place) {
         windows::place_window(k, place_of(record), cx);
     }
-    for document in for_plugins {
-        open_with_plugins(document, cx);
+    for document in loading {
+        load_subtitles(document, Asked::WithTheSession, cx);
     }
     crate::banners::changed(cx);
     if shells.len() > 1
@@ -921,6 +913,41 @@ fn replace_tabs(session: SessionJson, to_place: usize, cx: &mut App) {
         });
     }
     save_last_session_soon(cx);
+}
+
+/// Opens `tab` in the active window with its media and layout. A tab whose file is there is added
+/// to `loading`, for [`load_subtitles`] to fill.
+fn open_saved_tab(tab: &TabJson, loading: &mut Vec<DocumentId>, cx: &mut App) -> DocumentId {
+    let path = Path::new(&tab.subtitles);
+    let is_there = !tab.subtitles.is_empty() && path.is_file();
+    let ws = cx.global::<WorkspaceHandle>().0.clone();
+    let id = ws.update(cx, |ws, cx| {
+        if is_there {
+            ws.open_loading_in(ws.active_window(), path, cx)
+        } else {
+            ws.create_new(cx)
+        }
+    });
+    if !tab.subtitles.is_empty() {
+        unresolve(id, "subtitles", &tab.subtitles, tab, cx);
+    }
+    if is_there {
+        loading.push(id);
+    }
+    restore_media(id, tab, cx);
+    if let Some(layout) = &tab.layout {
+        let title = tab_title(id, cx);
+        set_tab_layout(id, layout, Some(&title), cx);
+    }
+    id
+}
+
+/// Keeps the parts of `tab`'s record this version doesn't use, for when its file is saved again.
+fn carry(tab: TabJson, cx: &mut App) {
+    if !tab.subtitles.is_empty() {
+        let path = PathBuf::from(&tab.subtitles);
+        cx.global_mut::<SessionState>().carried.insert(path, tab);
+    }
 }
 
 fn media_exists(kind: &str, path: &str) -> bool {
@@ -975,33 +1002,6 @@ fn unresolve(document: DocumentId, kind: &'static str, path: &str, tab: &TabJson
     });
 }
 
-/// Reads and parses `path` now, opening it as a new tab or in place of `replaces`.
-fn open_staged(path: &Path, replaces: Option<ReloadTarget>, cx: &mut App) -> Option<DocumentId> {
-    if only_plugins_open(path, cx) {
-        return None;
-    }
-    let bytes = std::fs::read(path).ok()?;
-    let loaded = parse_subtitle_file(&bytes, path, &load_options()).ok()?;
-    let staged = StagedOpen {
-        path: path.to_path_buf(),
-        loaded,
-        file_bytes: bytes,
-        replaces,
-    };
-    set_file_format(path, None, cx);
-    show_staged(staged, cx)
-}
-
-fn show_staged(staged: StagedOpen, cx: &mut App) -> Option<DocumentId> {
-    let ws = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone())?;
-    let path = staged.path.clone();
-    let id = ws
-        .update(cx, |ws, cx| ws.activate_staged(staged, cx))
-        .ok()?;
-    ws.update(cx, |ws, cx| ws.set_destination(id, Some(path), cx));
-    Some(id)
-}
-
 fn unresolved_subtitles(document: DocumentId, cx: &mut App) -> Option<(usize, &mut Unresolved)> {
     let unresolved = &cx.try_global::<SessionState>()?.unresolved;
     let row = unresolved
@@ -1010,65 +1010,68 @@ fn unresolved_subtitles(document: DocumentId, cx: &mut App) -> Option<(usize, &m
     Some((row, &mut cx.global_mut::<SessionState>().unresolved[row]))
 }
 
-/// Has plugins read a file of the restored session that HikariSub can't read itself. Gives false
-/// when there is no such file or plugin.
-fn open_with_plugins(document: DocumentId, cx: &mut App) -> bool {
-    let Some(target) = reload_target(document, cx) else {
-        return false;
-    };
-    let Some((_, entry)) = unresolved_subtitles(document, cx) else {
-        return false;
-    };
-    let entry = entry.clone();
-    let path = PathBuf::from(&entry.path);
-    let candidates = import_candidates(&path, cx);
-    if candidates.is_empty() || !path.is_file() {
-        return false;
-    }
-    if let Some((_, entry)) = unresolved_subtitles(document, cx) {
-        entry.is_opening = true;
-    }
-    let opened = move |file: Result<StagedOpen, String>, cx: &mut App| {
-        let Some((row, waiting)) = unresolved_subtitles(document, cx) else {
-            return;
-        };
-        waiting.is_opening = false;
-        let shown = file.map(|staged| {
-            let replaces = Some(target);
-            show_in_its_tab(StagedOpen { replaces, ..staged }, cx)
-        });
-        match shown {
-            Ok(Some(_)) => {
-                select_row(document, entry.active_line, cx);
-                cx.global_mut::<SessionState>().unresolved.remove(row);
-                save_last_session_soon(cx);
-            }
-            Ok(None) => {}
-            Err(problem) => restore_notice(problem.into(), cx),
-        }
-        crate::banners::changed(cx);
-    };
-    import_file(path, candidates, None, Box::new(opened), cx);
-    crate::banners::changed(cx);
-    true
+#[derive(Clone, Copy, PartialEq)]
+enum Asked {
+    WithTheSession,
+    ForThisFile,
 }
 
-/// Fills the staged file's own tab, and leaves the tabs shown in the windows as they are.
-fn show_in_its_tab(staged: StagedOpen, cx: &mut App) -> Option<DocumentId> {
-    let ws = cx.try_global::<WorkspaceHandle>()?.0.clone();
-    let (active, beside) = {
-        let ws = ws.read(cx);
-        let document = staged.replaces?.document;
-        let window = ws.window_of(document)?;
-        (ws.active_document(), ws.active_in(window))
+/// Loads the file of a loading tab in the background.
+fn load_subtitles(document: DocumentId, asked: Asked, cx: &mut App) {
+    let Some(target) = reload_target(document, cx) else {
+        return;
     };
-    let opened = show_staged(staged, cx);
-    ws.update(cx, |ws, cx| {
-        for shown in beside.into_iter().chain(active) {
-            ws.set_active(shown, cx);
+    let Some((_, entry)) = unresolved_subtitles(document, cx) else {
+        return;
+    };
+    entry.is_opening = true;
+    let path = PathBuf::from(&entry.path);
+    let done = move |file: LoadedFile, cx: &mut App| subtitles_loaded(document, asked, file, cx);
+    load_for_tab(path, OpenEntryPoint::SessionFile, target, done, cx);
+    crate::banners::changed(cx);
+}
+
+fn subtitles_loaded(document: DocumentId, asked: Asked, file: LoadedFile, cx: &mut App) {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let Some((row, entry)) = unresolved_subtitles(document, cx) else {
+        return;
+    };
+    entry.is_opening = false;
+    let entry = entry.clone();
+    match file {
+        LoadedFile::Staged(staged) => {
+            let path = staged.path.clone();
+            let shown = ws.update(cx, |ws, cx| {
+                ws.finish_loading(document, *staged, cx)?;
+                ws.set_destination(document, Some(path), cx);
+                Ok::<_, LoadError>(())
+            });
+            if shown.is_ok() {
+                cx.global_mut::<SessionState>().unresolved.remove(row);
+                select_row(document, entry.active_line, cx);
+                save_last_session_soon(cx);
+            } else {
+                ws.update(cx, |ws, cx| ws.stop_loading(document, cx));
+            }
         }
-    });
-    opened
+        LoadedFile::Failed(problem) => {
+            ws.update(cx, |ws, cx| ws.stop_loading(document, cx));
+            if !import_candidates(Path::new(&entry.path), cx).is_empty() {
+                restore_notice(problem.into(), cx);
+            } else if asked == Asked::ForThisFile {
+                let file = [("arg1", file_name(&entry.path))];
+                let text = tr_args(cx, "session-could-not-open-nothing-was", &file);
+                restore_notice(text, cx);
+            }
+        }
+        LoadedFile::Cancelled if asked == Asked::WithTheSession => {
+            ws.update(cx, |ws, cx| ws.close(document, cx));
+        }
+        LoadedFile::Cancelled => ws.update(cx, |ws, cx| ws.stop_loading(document, cx)),
+    }
+    crate::banners::changed(cx);
 }
 
 fn restore_notice(text: SharedString, cx: &mut App) {
@@ -1106,7 +1109,7 @@ fn retry_restore(row: usize, cx: &mut App) -> bool {
         return false;
     }
     if entry.kind == "subtitles" {
-        let Some(target) = reload_target(entry.document, cx) else {
+        if reload_target(entry.document, cx).is_none() {
             let text = tr_args(
                 cx,
                 "session-the-tab-of-has-other",
@@ -1114,46 +1117,37 @@ fn retry_restore(row: usize, cx: &mut App) -> bool {
             );
             restore_notice(text, cx);
             return false;
-        };
-        let path = PathBuf::from(&entry.path);
-        if open_staged(&path, Some(target), cx).is_none() {
-            if open_with_plugins(entry.document, cx) {
-                return true;
-            }
-            let text = tr_args(
-                cx,
-                "session-could-not-open-nothing-was",
-                &[("arg1", file_name(&entry.path))],
-            );
-            restore_notice(text, cx);
-            return false;
         }
-        select_row(entry.document, entry.active_line, cx);
-    } else {
-        let file = update_tab_media(entry.document, cx, |media| {
-            let path = entry.path.clone();
-            match entry.kind {
-                "video" => {
-                    media.set_video(path);
-                    media.position_ms = entry.position;
-                    MediaFile::Video
-                }
-                "audio" => {
-                    media.audio = path;
-                    MediaFile::Audio
-                }
-                "keyframes" => {
-                    media.keyframes = path;
-                    MediaFile::Keyframes
-                }
-                _ => {
-                    media.timecodes = path;
-                    MediaFile::Timecodes
-                }
-            }
-        });
-        reopen_tab_media(entry.document, file, cx);
+        if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+            let path = Path::new(&entry.path);
+            ws.update(cx, |ws, cx| ws.start_loading(entry.document, path, cx));
+        }
+        load_subtitles(entry.document, Asked::ForThisFile, cx);
+        return true;
     }
+    let file = update_tab_media(entry.document, cx, |media| {
+        let path = entry.path.clone();
+        match entry.kind {
+            "video" => {
+                media.set_video(path);
+                media.position_ms = entry.position;
+                MediaFile::Video
+            }
+            "audio" => {
+                media.audio = path;
+                MediaFile::Audio
+            }
+            "keyframes" => {
+                media.keyframes = path;
+                MediaFile::Keyframes
+            }
+            _ => {
+                media.timecodes = path;
+                MediaFile::Timecodes
+            }
+        }
+    });
+    reopen_tab_media(entry.document, file, cx);
     cx.global_mut::<SessionState>().unresolved.remove(row);
     save_last_session_soon(cx);
     crate::banners::changed(cx);
@@ -1791,6 +1785,7 @@ pub(crate) fn install(
             .detach();
         }
         cx.on_app_quit(|cx| {
+            crate::projects::keep_open_tabs(cx);
             save_last_session(true, cx);
             async {}
         })
@@ -1858,11 +1853,13 @@ pub(crate) fn started(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::background_open::BackgroundOpenHandle;
+    use crate::background_open::tests::{load_in_background, take_loaded_files, wait_for_files};
     use crate::panels::ShellPanels;
     use crate::tab_media::tab_media_paths;
     use crate::windows::tests::shell_window;
     use gpui::{AppContext as _, TestAppContext};
-    use hikari_document::{RecoveryContent, RecoveryStore};
+    use hikari_document::{BackgroundLoadOptions, RecoveryContent, RecoveryStore};
     use hikari_panel_home::ContinueShows;
     use hikari_shell::{
         I18nEntity, I18nHandle, ProjectsEntity, ProjectsHandle, WorkspaceEntity,
@@ -1953,9 +1950,10 @@ mod tests {
         }
         cx.update(|cx| {
             install(Some(&folder), "test", false, cx);
+            load_in_background(2, cx);
             load_last_session(cx).expect("load");
         });
-        cx.run_until_parked();
+        wait_for_files(cx);
 
         let saved = cx.update(|cx| {
             assert_eq!(workspace.read(cx).open_documents().len(), paths.len());
@@ -1975,6 +1973,96 @@ mod tests {
                 (unplugged, Some(1), false)
             ]
         );
+        std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    #[gpui::test]
+    fn tabs_keep_their_order_and_their_place_in_the_session_while_their_files_load(
+        cx: &mut TestAppContext,
+    ) {
+        let folder = user_folder("loading-tabs");
+        let paths = ["slow.ass", "shown.ass", "closed.ass", "last.ass"].map(|n| folder.join(n));
+        let subtitles = "[Script Info]\nTitle: Tab\n\n[Events]\n\
+             Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+             Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a\n\
+             Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,b\n";
+        for path in &paths {
+            std::fs::write(path, subtitles).expect("subtitles");
+        }
+        let [slow, shown, closed, last] = paths.each_ref().map(|path| {
+            json!({ "subtitles": path, "activeLine": 1, "scroll": 1, "active": path == &paths[1],
+                "current": path == &paths[1] })
+        });
+        let tabs = |tabs: &[&Value]| -> Vec<TabJson> {
+            let stored = json!({ "version": 1, "tabs": tabs });
+            let session = read_json_session(stored.to_string().as_bytes(), &ids_only);
+            session.expect("session").tabs
+        };
+        let file = folder.join(LAST_SESSION);
+        let stored = json!({ "version": 1, "tabs": [&slow, &shown, &closed, &last] });
+        std::fs::write(&file, stored.to_string()).expect("session");
+        let saved = |cx: &mut App| {
+            save_last_session(false, cx);
+            read_session_at(&file, cx).expect("saved session").tabs
+        };
+
+        let (reached, slow_reached) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let released = std::sync::Mutex::new(released);
+        let workspace = cx.update(|cx| {
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            cx.set_global(CommandRegistry::with_builtin_actions());
+            install(Some(&folder), "test", false, cx);
+            load_in_background(1, cx);
+            let service = cx.global::<BackgroundOpenHandle>().0.clone();
+            service.update(cx, |service, _| {
+                service.set_load_options(BackgroundLoadOptions {
+                    import_hook: Some(Arc::new(move |_, _, path| {
+                        if path.ends_with("slow.ass") {
+                            let _ = reached.send(());
+                            let _ = released.lock().map(|released| released.recv());
+                        }
+                        None
+                    })),
+                    ..BackgroundLoadOptions::default()
+                });
+            });
+            load_last_session(cx).expect("load");
+            workspace
+        });
+        cx.run_until_parked();
+        slow_reached
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the slow file begins to load after the shown tab's");
+        take_loaded_files(cx);
+
+        cx.update(|cx| {
+            let ws = workspace.read(cx);
+            let open = ws.open_documents().to_vec();
+            let is_loading: Vec<_> = open.iter().map(|&id| ws.is_loading(id)).collect();
+            assert_eq!(is_loading, [true, false, true, true]);
+            assert_eq!(ws.active_document(), Some(open[1]));
+            assert_eq!(saved(cx), tabs(&[&slow, &shown, &closed, &last]));
+            workspace.update(cx, |ws, cx| {
+                assert!(
+                    ws.prepare_save(open[0], Some(folder.join("copy.ass")), None, cx)
+                        .is_err()
+                );
+                ws.close(open[2], cx);
+            });
+        });
+        release.send(()).expect("loads");
+        wait_for_files(cx);
+
+        cx.update(|cx| {
+            let ws = workspace.read(cx);
+            let open = ws.open_documents().to_vec();
+            let files: Vec<_> = open.iter().filter_map(|&id| ws.destination(id)).collect();
+            assert_eq!(files, [&paths[0], &paths[1], &paths[3]]);
+            assert_eq!(ws.active_document(), Some(open[1]));
+            assert_eq!(saved(cx), tabs(&[&slow, &shown, &last]));
+        });
         std::fs::remove_dir_all(&folder).expect("clean up");
     }
 
@@ -2013,9 +2101,10 @@ mod tests {
             cx.set_global(ProjectsHandle(projects));
             crate::projects::install(None, cx);
             install(Some(&folder), "test", false, cx);
+            load_in_background(2, cx);
             load_last_session(cx).expect("load");
         });
-        cx.run_until_parked();
+        wait_for_files(cx);
 
         cx.update(|cx| {
             let ws = workspace.read(cx);
@@ -2122,10 +2211,11 @@ mod tests {
             install(Some(&folder), "test", false, cx);
             let i18n = cx.new(|_| I18nEntity::bundled());
             cx.set_global(ShellPanels::new(i18n, None));
+            load_in_background(2, cx);
             load_last_session(cx).expect("load");
             workspace
         });
-        cx.run_until_parked();
+        wait_for_files(cx);
 
         cx.update(|cx| {
             let [one, two, _untitled] = workspace.read(cx).open_documents()[..] else {
