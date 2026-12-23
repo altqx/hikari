@@ -5,7 +5,9 @@ use gpui::{
     SharedString, Stateful, TextRun, Window, accesskit, canvas, div, prelude::*, px,
 };
 
-use super::focus::{control_focus, is_keyboard_click, space_activates, space_held, tab_focused};
+use super::focus::{
+    control_focus, is_keyboard_click, note_push_button, space_activates, space_held, tab_focused,
+};
 use super::style::{
     CONTROL_HEIGHT, ControlColours, INDICATOR, LABEL_SPACING, RADIUS, focus_outline, label_height,
     over, paint_check_mark, rgba, transparent, with_opacity,
@@ -641,6 +643,7 @@ impl RenderOnce for SegmentedButtons {
                 cell.child(label.child(segment.text.clone()))
             };
             if let Some(focus) = &focus {
+                note_push_button(focus, window, cx);
                 cell = cell.track_focus(focus);
             }
             if enabled
