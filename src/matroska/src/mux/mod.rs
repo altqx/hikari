@@ -2,9 +2,11 @@ pub mod chapters;
 mod check;
 pub mod cli;
 mod error;
+pub mod export;
 mod find;
 pub mod identify;
 mod input_hash;
+pub mod mtxcfg;
 mod output;
 pub mod picks;
 pub mod presets;
@@ -12,6 +14,7 @@ pub mod queue;
 pub mod recipes;
 pub mod runner;
 mod tool;
+pub mod track_fields;
 
 pub use check::verify_muxed_output;
 pub use error::{MuxError, MuxMismatch, TrackFlag, TrackMismatch};
@@ -372,6 +375,22 @@ pub struct MuxPlan {
 }
 
 impl MuxPlan {
+    /// The additional options as a user types them.
+    pub fn additional_options_text(&self) -> String {
+        recipes::join_shell_options(&self.additional_options)
+    }
+
+    /// Answers `false` and changes nothing when an option isn't allowed.
+    #[must_use]
+    pub fn set_additional_options(&mut self, text: &str) -> bool {
+        let options = recipes::split_shell_options(text);
+        let allowed = error::refuse_redirected_messages(&options).is_ok();
+        if allowed {
+            self.additional_options = options;
+        }
+        allowed
+    }
+
     /// The source video, wherever its tracks are in the order.
     pub fn video_file(&self) -> Option<&Path> {
         self.tracks

@@ -11,18 +11,18 @@ use hikari_fonts::FontAttachment;
 use hikari_fonts_ui::FontCatalogsHandle;
 use hikari_hss_session::open_hss_file;
 use hikari_matroska::mux::chapters::write_chapters_xml;
-use hikari_matroska::mux::picks::{PicksLeftOut, apply_picks};
+use hikari_matroska::mux::picks::{AttachedFile, PicksLeftOut, PicksPlace, apply_picks};
 use hikari_matroska::mux::presets::stays_inside;
 use hikari_matroska::mux::recipes::{AddedSubtitle, MuxInputs, build_plan_from_preset};
 use hikari_matroska::mux::{
     AddedFile, MkvToolNixTools, MkvToolNixVersion, MuxError, MuxPlan, MuxSource, OutputTokens,
-    deterministic_seed, expand_output_pattern, find_mkvtoolnix, output_place, read_source,
-    refuse_subtitles_as_output,
+    VideoHashCache, deterministic_seed, expand_output_pattern, find_mkvtoolnix, output_place,
+    read_source, refuse_subtitles_as_output,
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandError, CommandRegistry, LogNoticeRequest, LogSeverity, Need, SettingsHandle,
-    WorkspaceHandle, command_window, post_notice, window_project,
+    CommandError, CommandRegistry, FileDialogOutcome, LogNoticeRequest, LogSeverity, Need,
+    SettingsHandle, WorkspaceHandle, command_window, post_notice, window_project,
 };
 use hikari_subtitle::{AttachmentKind, Document, SharedLine, attachment_bytes, attachments};
 use hikari_workspace::nearest_project_root;
@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 use crate::video_wiring::live_video;
 use crate::window_media::for_window;
 
+mod advanced;
 mod batch;
 mod cli;
 mod fonts;
@@ -39,6 +40,8 @@ mod hss;
 mod picks;
 mod presets;
 mod queue;
+mod recipe;
+mod recipe_view;
 mod template;
 mod text;
 mod tools_row;
@@ -56,6 +59,7 @@ pub(crate) use window::language_box;
 pub(crate) use window::pick_language;
 
 const COMMAND: &str = "GLOBAL_MUX_TO_MKV";
+const IMPORT_COMMAND: &str = "GLOBAL_IMPORT_MTXCFG";
 const DEFAULT_OUTPUT: &str = "mux/{video}.mkv";
 const ASS_FILE: &str = "subtitles.ass";
 
@@ -78,11 +82,41 @@ pub(crate) fn register(cx: &mut App) {
             let picks = shell_window
                 .filter(|_| exported.is_none())
                 .map_or(Ok(None), |shell| picks_of_active_document(shell, cx));
-            let picks = picks.map(|picks| picks.map(Box::new));
-            MuxWindow::open(script, presets, Start::File { picks, video }, cx);
+            let settings = args.get("settings").and_then(Value::as_str);
+            let start = Start::File {
+                picks: picks.map(|picks| picks.map(Box::new)),
+                video,
+                settings: settings.map(PathBuf::from),
+            };
+            MuxWindow::open(script, presets, start, cx);
             Ok(json!({ "opened": true }))
         });
         reg.set_needs(COMMAND, &[Need::Document]);
+        reg.register_handler(IMPORT_COMMAND, |_, window, cx| {
+            if queue::is_window_open(cx) {
+                return Ok(json!({ "opened": false }));
+            }
+            let shell = window.map(|window| window.window_handle());
+            let done = move |outcome: FileDialogOutcome, cx: &mut App| {
+                let FileDialogOutcome::Selected(files) = outcome else {
+                    return;
+                };
+                let settings = files.first().and_then(|file| file.to_str());
+                let args = json!({ "settings": settings });
+                let open = |window: Option<&mut Window>, cx: &mut App| {
+                    let _ = CommandRegistry::dispatch_global(COMMAND, &args, window, cx);
+                };
+                match shell {
+                    Some(shell) => {
+                        let _ = shell.update(cx, |_, window, cx| open(Some(window), cx));
+                    }
+                    None => open(None, cx),
+                }
+            };
+            recipe_view::choose_settings(Box::new(done), cx);
+            Ok(json!({ "opened": true }))
+        });
+        reg.set_needs(IMPORT_COMMAND, &[Need::Document]);
     });
 }
 
@@ -420,9 +454,37 @@ struct Video {
     added_fonts: Vec<(PathBuf, Vec<FontAttachment>)>,
     not_added: Vec<(PathBuf, NotAdded)>,
     effects_left_out: Vec<(PathBuf, usize)>,
+    attached: Vec<AttachedFile>,
+}
+
+#[derive(Default)]
+struct OtherFiles {
+    tracks: Vec<PathBuf>,
+    attached: Vec<PathBuf>,
+}
+
+fn attached_file(file: PathBuf) -> Result<AttachedFile, MuxError> {
+    Ok(AttachedFile {
+        sha256: VideoHashCache::default().hash_file(&file, None)?,
+        file,
+    })
 }
 
 impl Video {
+    fn push(&mut self, added: Added) {
+        let Added {
+            file,
+            fonts,
+            effects_left_out,
+        } = added;
+        if effects_left_out > 0 {
+            let effects = (file.file.clone(), effects_left_out);
+            self.effects_left_out.push(effects);
+        }
+        self.added_fonts.push((file.muxed.clone(), fonts));
+        self.added.push(file);
+    }
+
     /// The fonts that come with the subtitles.
     fn fonts_with(&self, script: &Script) -> Vec<FontAttachment> {
         script
@@ -438,7 +500,7 @@ impl Video {
 fn read_video(
     tools: &MkvToolNixTools,
     file: PathBuf,
-    other: &[PathBuf],
+    other: OtherFiles,
     script: &Script,
 ) -> Result<Video, MuxError> {
     let source = read_source(tools, &file, None)?;
@@ -455,30 +517,25 @@ fn read_video(
             .unwrap_or_default(),
         crc32: None,
     };
-    let (mut added, mut added_fonts, mut not_added) = (Vec::new(), Vec::new(), Vec::new());
-    let mut effects_left_out = Vec::new();
-    for file in other {
-        match script.add(tools, file) {
-            Ok(read) => {
-                if read.effects_left_out > 0 {
-                    effects_left_out.push((file.clone(), read.effects_left_out));
-                }
-                added_fonts.push((read.file.muxed.clone(), read.fonts));
-                added.push(read.file);
-            }
-            Err(why) => not_added.push((file.clone(), why)),
-        }
-    }
-    Ok(Video {
+    let attached = other.attached.into_iter().map(attached_file);
+    let mut video = Video {
         file,
         source,
         tokens,
-        added,
-        added_fonts,
-        not_added,
-        effects_left_out,
+        added: Vec::new(),
+        added_fonts: Vec::new(),
+        not_added: Vec::new(),
+        effects_left_out: Vec::new(),
+        attached: attached.filter_map(Result::ok).collect(),
         hss_chapters: script.write_chapters(tools.version)?,
-    })
+    };
+    for file in other.tracks {
+        match script.add(tools, &file) {
+            Ok(added) => video.push(added),
+            Err(why) => video.not_added.push((file, why)),
+        }
+    }
+    Ok(video)
 }
 
 /// What an untrusted Project's preset asked for and didn't get.
@@ -493,6 +550,7 @@ struct Planned {
     plan: MuxPlan,
     /// The plan without the file's own choices.
     without_own: MuxPlan,
+    as_kept: MuxPlan,
     preset_left_out: LeftOut,
     picks_left_out: PicksLeftOut,
 }
@@ -512,6 +570,7 @@ fn plan_for_file(
         let plan = tidied(plan);
         return Ok(Planned {
             without_own: plan.clone(),
+            as_kept: plan.clone(),
             plan,
             preset_left_out,
             ..Planned::default()
@@ -520,10 +579,18 @@ fn plan_for_file(
     let place = picks.place(video, script);
     let series = apply_picks(&picks.series, place, &mut plan)?;
     let without_own = tidied(plan.clone());
-    let picks_left_out = apply_picks(&picks.own, place, &mut plan)?.and(series);
+    let own = apply_picks(&picks.own, place, &mut plan)?;
+    let as_kept = tidied(plan.clone());
+    let place = PicksPlace {
+        confined_to: None,
+        ..place
+    };
+    let imported = apply_picks(&picks.imported, place, &mut plan)?;
+    let picks_left_out = imported.and(own).and(series);
     Ok(Planned {
         plan: tidied(plan),
         without_own,
+        as_kept,
         preset_left_out,
         picks_left_out,
     })
@@ -722,6 +789,7 @@ mod tests {
             added_fonts: Vec::new(),
             not_added: Vec::new(),
             effects_left_out: Vec::new(),
+            attached: Vec::new(),
         };
         let project = OpenProject {
             root: folder.clone(),
@@ -767,6 +835,7 @@ mod tests {
                 video: &video,
                 is_new_video,
                 script: &script,
+                fonts: &[],
             };
             let mut same = first.plan.clone();
             for track in &mut same.tracks {
@@ -877,6 +946,7 @@ mod tests {
             added_fonts: Vec::new(),
             not_added: Vec::new(),
             effects_left_out: Vec::new(),
+            attached: Vec::new(),
         };
         let document = Some(folder.join("subs/ep04.ass"));
         let script = Document::new(load_ass(b"").document);
