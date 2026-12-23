@@ -112,7 +112,7 @@ matroska-import-chapters = Import chapters
 matroska-import-chapter-file = Import chapter file…
 matroska-chapter-files = Chapter files
 matroska-chapters-from-the-video = From the video
-matroska-chapters-from-marked-lines = From Lines marked as chapters
+matroska-chapters-from-marked-lines = From lines marked as chapters
 matroska-chapters-every-n-minutes = Every N minutes…
 matroska-chapters-minutes = Minutes apart
 matroska-chapters-names = Names
@@ -130,11 +130,11 @@ matroska-chapters-keep-both = Keep both
 matroska-chapters-replace = Replace
 matroska-chapters-delete-marked-lines =
     { $count ->
-        [one] The chapter is added. Delete the { $count } Line it came from?
-       *[other] The chapters are added. Delete the { $count } Lines they came from?
+        [one] The chapter is added. Delete the { $count } line it came from?
+       *[other] The chapters are added. Delete the { $count } lines they came from?
     }
-matroska-delete-lines = Delete Lines
-matroska-keep-lines = Keep Lines
+matroska-delete-lines = Delete lines
+matroska-keep-lines = Keep lines
 
 matroska-mux-preset = Preset
 matroska-mux-preset-this-project = This project
