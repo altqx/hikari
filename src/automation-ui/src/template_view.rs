@@ -2278,7 +2278,7 @@ impl TemplateEditorView {
         } else {
             hint
         };
-        header_row()
+        header_row(cx)
             .child(on_video.button())
             .child(looping.button())
             .child(hint)

@@ -10,6 +10,7 @@ use hikari_dock::DockToolbarRoom;
 use hikari_settings::WindowId;
 
 use crate::controls::ToolButton;
+use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
 use crate::menu_bar::MenuItem;
 use crate::shell_windows::{active_shell_window, shell_window_of};
 
@@ -88,8 +89,12 @@ impl HeaderTool {
 }
 
 /// The row a panel's header tools stand in.
-pub fn header_row() -> Div {
-    div().flex().flex_row().items_center().gap(px(2.0))
+pub fn header_row(cx: &App) -> Div {
+    div()
+        .flex()
+        .flex_row_for(program_direction(cx))
+        .items_center()
+        .gap(px(2.0))
 }
 
 #[derive(Default)]

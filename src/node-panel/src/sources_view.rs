@@ -944,7 +944,7 @@ impl Panel for NodeSourcesView {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let tools = self.header_tools(cx);
-        let row = header_row().children(tools.iter().map(HeaderTool::button));
+        let row = header_row(cx).children(tools.iter().map(HeaderTool::button));
         self.header
             .fit(PANEL_NODE_SOURCES, tools.into(), row, window, cx)
     }
