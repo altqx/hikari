@@ -3018,11 +3018,13 @@ impl ProblemsPanelView {
                 div()
                     .flex()
                     .flex_row_for(dir)
+                    .flex_wrap()
                     .justify_end()
                     .items_center()
                     .gap(px(8.0))
                     .child(
                         Button::new("qcNotesExportCancel", self.tr("qc-notes-cancel", cx))
+                            .elide()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.qc_exporting = false;
                                 cx.notify();
@@ -3034,6 +3036,7 @@ impl ProblemsPanelView {
                             self.tr_count("qc-notes-export-note-s", count, cx),
                         )
                         .primary()
+                        .elide()
                         .disabled(count == 0)
                         .on_click(cx.listener(|this, _, _, cx| this.start_qc_export(cx))),
                     ),
@@ -3228,7 +3231,7 @@ impl Render for ProblemsPanelView {
                         })),
                     )
                     .child(
-                        div().ml(px(4.0)).child(
+                        div().ml(px(4.0)).flex_none().child(
                             CheckBox::new("qcNotesHideDone", self.tr("qc-notes-hide-done", cx))
                                 .checked(hide_done)
                                 .on_toggle(toggle_listener(cx, |this, on, _, cx| {
@@ -3243,7 +3246,8 @@ impl Render for ProblemsPanelView {
                             .type_role(TypeRole::SMALL, cx)
                             .font_features(tnum())
                             .text_color(rgba(c.muted))
-                            .whitespace_nowrap()
+                            .min_w_0()
+                            .truncate()
                             .child(position),
                     ),
             );

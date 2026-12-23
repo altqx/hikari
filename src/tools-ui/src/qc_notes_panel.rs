@@ -488,7 +488,13 @@ impl Render for QcNoteEditor {
             width <= self.hint_room.get()
         };
         let hint_room = self.hint_room.clone();
-        let mut buttons = div().flex().flex_row().items_center().gap(px(8.0));
+        let mut buttons = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .justify_end()
+            .items_center()
+            .gap(px(8.0));
         if !adding {
             let done = self.done;
             buttons = buttons
@@ -532,6 +538,7 @@ impl Render for QcNoteEditor {
             )
             .child(
                 Button::new("qcNoteCancel", tr.cancel.clone())
+                    .elide()
                     .tooltip(tr.cancel_tip.clone())
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(QcEditorEvent::Cancel))),
             )
@@ -545,6 +552,7 @@ impl Render for QcNoteEditor {
                     },
                 )
                 .primary()
+                .elide()
                 .disabled(!can_save)
                 .tooltip(if adding {
                     tr.add_tip.clone()
