@@ -10,7 +10,7 @@ pub use controller::{
 };
 pub use source_control::{
     GitState, SourceControl, SourceControlApp, SourceControlHandle, SourceControlPanelRegistration,
-    SourceControlPanelView, Tab, UnsavedDocument, install_source_control_commands,
+    SourceControlPanelView, Tab, UnsavedDocument, install_source_control_commands, status_actions,
 };
 pub use views::{
     ChangesTabView, MergeTabView, PANEL_PULL_REQUESTS, PANEL_SOURCE_CONTROL,

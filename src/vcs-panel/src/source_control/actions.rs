@@ -2,7 +2,7 @@ use std::path::Path;
 
 use gpui::{App, AsyncWindowContext, Entity, Window};
 use hikari_settings::WindowId;
-use hikari_shell::{DialogSpec, LogSeverity, show_dialog};
+use hikari_shell::{DialogSpec, LogSeverity, PickRequest, QuickPickItem, pick_from, show_dialog};
 use hikari_vcs::{
     CommitAction, GitEngine, LARGE_FILE_BYTES, LargeFile, RefName, StashEntry, StashedWork,
     VcsFailure, VcsProblem, starter_gitignore,
@@ -279,6 +279,55 @@ impl<'a> Actions<'a> {
             .await
         };
         Flow::start(self.within(), SWITCH, window, cx, work);
+    }
+
+    /// Asks which branch to switch to, or for a new one.
+    pub fn pick_branch(&self, window: &Window, cx: &mut App) {
+        let Some(snapshot) = self.current(cx).and_then(|repo| repo.snapshot.as_ref()) else {
+            return;
+        };
+        let new_branch = QuickPickItem {
+            icon: "branch".to_owned(),
+            always_show: true,
+            ..QuickPickItem::new("", tr(cx, "source-control-new-branch"))
+        };
+        let others = snapshot.branches.iter().filter(|branch| !branch.current);
+        let others = others.map(|branch| PickedRef::Branch(branch.name.clone()));
+        let mut picks: Vec<PickedRef> = others.collect();
+        let first_remote = picks.len();
+        let remote = snapshot.remote_branches.iter();
+        picks.extend(remote.map(|branch| PickedRef::RemoteBranch(branch.name.clone())));
+
+        let rows = picks.iter().enumerate();
+        let mut items: Vec<QuickPickItem> = rows
+            .map(|(index, pick)| QuickPickItem::new(index.to_string(), pick.name()))
+            .collect();
+        if first_remote < items.len() {
+            let title = tr(cx, "source-control-remote-branches");
+            items.insert(first_remote, QuickPickItem::separator(title));
+        }
+        items.insert(0, new_branch);
+        let request = PickRequest {
+            asker: "switch-branch",
+            title: tr(cx, "source-control-switch-branch").to_string(),
+            items,
+            ..PickRequest::default()
+        };
+        let (source_control, shell) = (self.source_control.clone(), self.shell);
+        let window = window.window_handle();
+        let switch = move |picked: Option<String>, cx: &mut App| {
+            let Some(picked) = picked else {
+                return;
+            };
+            let _ = window.update(cx, |_, window, cx| {
+                let actions = Actions::new(&source_control, shell);
+                match picked.parse::<usize>() {
+                    Ok(index) => actions.switch_to(picks[index].clone(), window, cx),
+                    Err(_) => actions.new_branch(None, window, cx),
+                }
+            });
+        };
+        pick_from(request, switch, cx);
     }
 
     /// Asks for a name, creates the branch at `from` or the current commit, and switches to it.

@@ -435,6 +435,10 @@ impl WindowChrome {
                 let spec = ContextMenuSpec::new(
                     Point::new(bounds.left(), bounds.bottom()),
                     vec![
+                        MenuItem::command(
+                            "source_control.clone",
+                            "source-control-clone-repository",
+                        ),
                         MenuItem::command("GLOBAL_IMPORT_TEXT", "main-window-import-text"),
                         MenuItem::command(
                             "GLOBAL_IMPORT_LEGACY_SETTINGS",

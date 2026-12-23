@@ -7,25 +7,27 @@ use std::{env, fs};
 
 use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Window};
 use hikari_document::DocumentId;
+use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle,
     LogNoticeRequest, LogSeverity, OpenFileRequest, PanelRegistrationStore, ProjectChanged,
-    ProjectsHandle, SettingsChanged, SettingsHandle, WorkspaceHandle, apply_unapplied_work,
-    command_window, commit_pending_edits, has_unapplied_work, post_notice, window_project,
+    ProjectsHandle, SettingRowExtra, SettingsChanged, SettingsHandle, StatusBarHandle,
+    WorkspaceHandle, apply_unapplied_work, command_window, commit_pending_edits,
+    has_unapplied_work, post_notice, register_setting_row_extra, window_project,
 };
-use hikari_vcs::GitEngine;
+use hikari_vcs::{GitEngine, GitVersion, MIN_GIT_VERSION};
 use hikari_vcs_panel::source_control::{FolderChosen, Trash};
 use hikari_vcs_panel::{
-    SourceControl, SourceControlApp, SourceControlHandle, SourceControlPanelRegistration, Tab,
-    install_source_control_commands,
+    GitState, PANEL_SOURCE_CONTROL, SourceControl, SourceControlApp, SourceControlHandle,
+    SourceControlPanelRegistration, Tab, install_source_control_commands, status_actions,
 };
 use hikari_workspace::explorer::{FileKind, classify};
 use hikari_workspace::folder_trusted;
 use serde_json::{Value, json};
 
 use crate::document_commands::{SaveFailure, try_save_document};
-use crate::{file_bars, projects};
+use crate::{file_bars, panels, projects};
 
 const ANY_WINDOW: WindowId = WindowId(0);
 
@@ -235,6 +237,63 @@ fn follow_tabs(source_control: &Entity<SourceControl>, cx: &mut App) {
     });
 }
 
+fn show_status(source_control: &Entity<SourceControl>, cx: &mut App) {
+    let shell = command_window(None, cx).unwrap_or(ANY_WINDOW);
+    let actions = status_actions(source_control.read(cx), shell, cx);
+    if let Some(bar) = cx.try_global::<StatusBarHandle>().map(|it| it.0.clone()) {
+        bar.update(cx, |bar, cx| bar.set_actions(actions, cx));
+    }
+    let current = source_control.read(cx).current(ANY_WINDOW);
+    let changed = current.map_or(0, |repo| repo.groups.changed_files);
+    if let Some(dock) = panels::dock(cx) {
+        dock.update(cx, |dock, cx| {
+            dock.set_badge(PANEL_SOURCE_CONTROL, changed, cx);
+        });
+    }
+}
+
+/// Shows the window's repository in the status bar, and looks for new commits.
+pub(crate) fn window_got_focus(cx: &mut App) {
+    let Some(source_control) = cx
+        .try_global::<SourceControlHandle>()
+        .map(|it| it.0.clone())
+    else {
+        return;
+    };
+    source_control.update(cx, |it, _| it.app_got_focus());
+    show_status(&source_control, cx);
+}
+
+fn follow_auto_fetch(source_control: &Entity<SourceControl>, cx: &mut App) {
+    let settings = cx.try_global::<SettingsHandle>();
+    let is_on = settings.is_some_and(|it| {
+        it.0.read(cx)
+            .boolean(ids::SCM_FETCH_AUTOMATICALLY, ANY_WINDOW)
+    });
+    source_control.update(cx, |it, cx| it.set_fetches_by_itself(is_on, cx));
+}
+
+fn git_row(source_control: &Entity<SourceControl>, cx: &App) -> SettingRowExtra {
+    let i18n = cx.global::<I18nHandle>().0.read(cx);
+    let with_version = |id, version: &GitVersion| {
+        let mut args = FluentArgs::new();
+        args.set("version", version.to_string());
+        args.set("needed", MIN_GIT_VERSION.to_string());
+        i18n.runtime().format(id, &args)
+    };
+    let note = match source_control.read(cx).git() {
+        GitState::Checking => String::new(),
+        GitState::Ready(version) => with_version("source-control-options-git-found", version),
+        GitState::TooOld(version) => with_version("source-control-git-too-old", version),
+        GitState::Missing => i18n.get("source-control-git-missing").into_owned(),
+    };
+    SettingRowExtra {
+        note: note.into(),
+        button: i18n.get("source-control-choose-git").into_owned().into(),
+        on_click: Rc::new(|window, cx| AppAround.choose_git(window, cx)),
+    }
+}
+
 /// Installs the Source control panel and keeps it on the open project, documents and settings.
 pub(crate) fn install(cx: &mut App) {
     let mut git = GitEngine::new();
@@ -260,15 +319,34 @@ pub(crate) fn install(cx: &mut App) {
     }
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|it| it.0.clone()) {
         let it = source_control.clone();
-        cx.observe(&workspace, move |_, cx| follow_tabs(&it, cx))
-            .detach();
+        cx.observe(&workspace, move |_, cx| {
+            follow_tabs(&it, cx);
+            show_status(&it, cx);
+        })
+        .detach();
     }
+    let mut last_git = source_control.read(cx).git().clone();
+    cx.observe(&source_control, move |it, cx| {
+        show_status(&it, cx);
+        let git = it.read(cx).git();
+        if *git != last_git {
+            last_git = git.clone();
+            cx.refresh_windows();
+        }
+    })
+    .detach();
+    let it = source_control.clone();
+    register_setting_row_extra(ids::SCM_GIT_PATH, move |cx| git_row(&it, cx), cx);
+    follow_auto_fetch(&source_control, cx);
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|it| it.0.clone()) {
         cx.subscribe(&settings, move |_, event: &SettingsChanged, cx| {
             let changed = |id| event.full_reload || event.changed_ids.contains(&id);
             if changed(ids::SCM_GIT_PATH) {
                 let path = git_path(cx);
                 source_control.update(cx, |it, cx| it.set_git_path(path, cx));
+            }
+            if changed(ids::SCM_FETCH_AUTOMATICALLY) {
+                follow_auto_fetch(&source_control, cx);
             }
             if changed(ids::TRUST_FOLDERS) {
                 source_control.update(cx, |it, cx| it.update_engines(cx));

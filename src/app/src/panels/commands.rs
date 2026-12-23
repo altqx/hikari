@@ -107,8 +107,9 @@ impl PanelCommand {
     }
 }
 
-const PANEL_COMMANDS: [PanelCommand; 13] = [
+const PANEL_COMMANDS: [PanelCommand; 14] = [
     PanelCommand::new("GLOBAL_SHOW_EXPLORER", ids::EXPLORER, Opens::Toggle),
+    PanelCommand::new("source_control.show", ids::SOURCE_CONTROL, Opens::Toggle),
     PanelCommand::new("GLOBAL_SHOW_LOG", ids::LOG, Opens::Toggle),
     PanelCommand::new("GLOBAL_SHOW_GRID", ids::GRID, Opens::Show),
     PanelCommand::new("GLOBAL_HISTORY", ids::HISTORY, Opens::Show).needs_file(),

@@ -341,6 +341,7 @@ pub static SETTING_APPLY_AUDIT: &[SettingApplyAuditEntry] = &[
     entry("recent.subtitlesOpened", ApplyMode::OnAction { owner: "hikari-workspace::recent_files" }),
     entry("recent.timecodes", ApplyMode::OnAction { owner: "hikari-shell::file_dialog" }),
     entry("recent.video", ApplyMode::OnAction { owner: "hikari-shell::file_dialog" }),
+    entry("scm.fetchAutomatically", ApplyMode::Live { owner: "hikari-app::source_control" }),
     entry("scm.gitPath", ApplyMode::Live { owner: "hikari-app::source_control" }),
     entry("scriptProperties.askForChange", ApplyMode::OnAction { owner: "hikari-panel-workspace::project_tiers" }),
     entry("scriptProperties.editing", ApplyMode::OnAction { owner: "hikari-tools::script_properties + hikari-panel-workspace::project_tiers" }),

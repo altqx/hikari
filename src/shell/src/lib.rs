@@ -63,6 +63,7 @@ pub mod settings_file_sync;
 pub mod settings_page;
 pub mod shell_windows;
 pub mod shown_lines;
+mod status_actions;
 pub mod status_bar;
 pub mod text_menu;
 pub mod theme_bridge;
@@ -270,9 +271,10 @@ pub use seams_adapters::{
 };
 pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
-    SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
-    SettingsPageState, SettingsSectionMeta, SettingsTab, SpellingProjectChoices,
-    SpellingProjectChoicesFn, SpellingProjectChoicesSource, spelling_project_choices,
+    SettingRowExtra, SettingsPageId, SettingsPageMeta, SettingsPageRegistration,
+    SettingsPageRegistry, SettingsPageState, SettingsSectionMeta, SettingsTab,
+    SpellingProjectChoices, SpellingProjectChoicesFn, SpellingProjectChoicesSource,
+    register_setting_row_extra, setting_row_extra, spelling_project_choices,
 };
 pub use shell_windows::{
     adopt_window, command_window, is_shell_window_open, media_session_in, next_shell_window,
@@ -280,6 +282,7 @@ pub use shell_windows::{
     shell_window_handle, shell_window_of,
 };
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
+pub use status_actions::StatusAction;
 pub use status_bar::{
     AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,
     STATUS_BAR_FIELD_COUNT, STATUS_BAR_TOGGLE_ITEM, SourceGeometry, StatusAlignment,

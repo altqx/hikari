@@ -77,7 +77,7 @@ A new panel, **Pull requests** (panel id 21, glyph `pull-request`), starts in th
 Leading items come first, before the selection counts:
 
 - **The branch**, with the `branch` glyph: "main". A detached HEAD reads the short commit. A click opens **Switch branch…**: the [quick pick](command-palette.md) of local branches, then remote ones, with **New branch…** at the top.
-- **Ahead and behind**: "↓2 ↑1", hidden when both are 0 or there is no upstream. A click opens a menu: Pull, Push, Fetch. While a fetch, pull or push runs, this item shows a turning `sync` glyph.
+- **Ahead and behind**: "↓2 ↑1", hidden when both are 0 or there is no upstream. A click opens a menu: Pull, Push, Fetch. While a fetch, pull or push that the user started runs, this item shows a turning `sync` glyph.
 - **This branch's pull request**: "#42" with its Checks glyph. A click opens its tab.
 - **An untrusted Repository** adds the `trust` glyph in `warning` before the branch, with the tooltip "Commit, pull and push wait for trust".
 
@@ -337,7 +337,7 @@ Commands, in the Global context unless marked Grid. All of them are in the comma
 
 | Id | Command | Context | Default |
 | --- | --- | --- | --- |
-| 5376 | Source control (show the panel) | Global | Ctrl+Alt+G |
+| 5376 | Source control (show or hide the panel) | Global | Ctrl+Alt+G |
 | 5377 | Pull requests (show the panel) | Global | none |
 | 5378 | Clone repository… | Global | none |
 | 5379 | Start a repository | Global | none |
@@ -357,6 +357,8 @@ Commands, in the Global context unless marked Grid. All of them are in the comma
 | 5393 | Write commit message | Global | none |
 | 4561 | Line history… | Grid | none |
 | 4562 | Open the review thread | Grid | none |
+
+Every one of these commands has a name that starts with `source_control.`, so the rules for plugins and AI agents cover it. **Commit** with an empty message shows the panel instead.
 
 The next free ids are Global 5394 and Grid 4563. Ctrl+Alt+G, Alt+F5 and Shift+Alt+F5 are free on main at c7902713f. The part that adds each key checks again at its main merge and recounts the rows `hotkeys_tests` and `settings_import` expect.
 

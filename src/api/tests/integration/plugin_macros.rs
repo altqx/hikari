@@ -11,6 +11,7 @@ use hikari_api::{
 use hikari_ass::load_ass;
 use hikari_automation::BUILTIN_KARAOKE_TEMPLATER;
 use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument};
+use hikari_hotkeys::hotkey_actions;
 use hikari_subtitle::LineId;
 use serde_json::{Map, Value, json};
 
@@ -521,20 +522,43 @@ fn run_macro_is_for_plugins_only() {
 
 #[test]
 fn only_a_plugin_with_vcs_write_runs_a_command_that_changes_the_repository() {
+    let source_control: Vec<&str> = hotkey_actions()
+        .iter()
+        .map(|action| action.symbol)
+        .filter(|name| name.starts_with("source_control."))
+        .collect();
+    assert!(source_control.len() > 5);
     let mut f = Fixture::new();
-    let mut run = |vcs_write, command: &str| {
-        let caller = Caller {
-            vcs_write,
-            ..chains()
+    for name in &source_control {
+        let state = CommandState {
+            enabled: *name != "source_control.stash",
+            disabled_reason: String::new(),
+            keys: Vec::new(),
         };
-        let res = f.call(&caller, "commands.run", json!({ "command": command }));
-        err_code(&res) == errors::NOT_GRANTED
-    };
-    for command in ["source_control.stash", "source_control.discard_all"] {
-        assert!(run(false, command), "{command}");
-        assert!(!run(true, command), "{command}");
+        f.commands.states.insert((*name).to_owned(), state);
     }
-    assert!(!run(false, "source_control.show_in_folder"));
+    let without = chains();
+    let with = Caller {
+        vcs_write: true,
+        ..chains()
+    };
+    for name in source_control {
+        let params = json!({ "command": name });
+        let refused = f.call(&without, "commands.run", params.clone());
+        if name == "source_control.show" {
+            assert_eq!(refused.unwrap()["ran"], json!(true));
+            continue;
+        }
+        assert_eq!(err_code(&refused), errors::NOT_GRANTED, "{name}");
+        let ran = f.call(&with, "commands.run", params).is_ok();
+        assert_eq!(ran, name != "source_control.stash", "{name}");
+    }
+    assert!(
+        !f.commands
+            .ran
+            .iter()
+            .any(|name| name == "source_control.stash")
+    );
 }
 
 #[test]

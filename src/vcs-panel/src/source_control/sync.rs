@@ -22,6 +22,13 @@ pub(super) const PUSH: Action = Action {
     failed: "source-control-push-failed",
 };
 
+/// Whether `doing` is what a fetch, pull or push says it does.
+pub(super) fn is_sync(doing: &str) -> bool {
+    [FETCH, PULL, PUSH]
+        .iter()
+        .any(|action| action.doing == doing)
+}
+
 impl Actions<'_> {
     fn allows(&self, is_allowed: fn(&SideBar<'_>) -> bool, cx: &App) -> bool {
         let bar = self.current(cx).and_then(Repository::side_bar);

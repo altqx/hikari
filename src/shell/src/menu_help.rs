@@ -750,6 +750,8 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "main-window-loads-the-last-session-at",
         "",
     ),
+    ("source_control.clone", "source-control-clone-help", ""),
+    ("source_control.show", "source-control-show-help", ""),
 ];
 
 /// The status-bar help text for a menu row, keyed by command id or submenu Fluent id.

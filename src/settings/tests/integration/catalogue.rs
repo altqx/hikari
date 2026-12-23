@@ -136,7 +136,7 @@ fn the_pages_keep_their_order_and_the_project_tab_shows_only_project_sections() 
     let i18n = bundled_i18n();
     let tr = |id: &'static str| i18n.get(id);
     let pages = catalogue_pages(&tr);
-    assert_eq!(pages.len(), 14);
+    assert_eq!(pages.len(), 15);
     assert_eq!(pages.first().unwrap().id, "general");
     assert_eq!(pages.last().unwrap().id, "updates");
 

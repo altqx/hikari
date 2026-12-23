@@ -453,4 +453,5 @@ pub static SETTING_DEFINITIONS: &[SettingDefinition] = &[
     setting("autosave.intervalSeconds", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(20), Anyone),
     setting("autosave.savedCopies", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(3), Anyone),
     setting("scm.gitPath", "", SettingType::String, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Text(""), UserOnly(Programs)),
+    setting("scm.fetchAutomatically", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false), Anyone),
 ];

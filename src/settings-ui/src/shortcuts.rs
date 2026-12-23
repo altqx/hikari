@@ -48,6 +48,10 @@ const GLOBAL_OFF_MENU_GROUPS: &[StaticGroupSpec] = &[
             5345,
         ],
     },
+    StaticGroupSpec {
+        title_ftl: "source-control-panel-title",
+        ids: &[5379, 5381, 5382, 5383, 5384, 5385, 5386, 5387, 5388],
+    },
 ];
 
 const GRID_GROUPS: &[StaticGroupSpec] = &[

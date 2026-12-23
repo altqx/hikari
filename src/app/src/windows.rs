@@ -17,7 +17,7 @@ use hikari_shell::{
 use hikari_theme::ThemeMetrics;
 use serde_json::Value;
 
-use crate::ShellWindow;
+use crate::{ShellWindow, source_control};
 
 #[expect(dead_code, reason = "W5's full-screen video window calls it")]
 pub(crate) mod video_fullscreen;
@@ -494,6 +494,7 @@ fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, c
         cx.observe_window_activation(window, |shell, window, cx| {
             if window.is_window_active() {
                 adopt_active(shell, window, cx);
+                source_control::window_got_focus(cx);
             }
         })
         .detach();

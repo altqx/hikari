@@ -588,6 +588,7 @@ pub fn judge_verdict(answer: &str) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hikari_hotkeys::hotkey_actions;
     use hikari_settings::SETTING_DEFINITIONS;
 
     const SAFE: &[&str] = &["/home/u/subs", "/home/u/.local/share/HikariSub"];
@@ -757,13 +758,17 @@ mod tests {
 
     #[test]
     fn agent_policy_commands_that_change_the_repository_ask() {
-        for command in ["source_control.amend", "source_control.stash"] {
-            assert_eq!(command_risk(command), Risk::Files, "{command}");
+        let table = hotkey_actions().iter().map(|action| action.symbol);
+        let network = ["clone", "commit_and_push", "fetch", "pull", "push"];
+        for command in table.filter(|name| name.starts_with("source_control.")) {
+            let name = &command["source_control.".len()..];
+            let expected = match name {
+                "show" => Risk::None,
+                name if network.contains(&name) => Risk::Network,
+                _ => Risk::Files,
+            };
+            assert_eq!(command_risk(command), expected, "{command}");
         }
-        for command in ["source_control.commit_and_push", "source_control.clone"] {
-            assert_eq!(command_risk(command), Risk::Network, "{command}");
-        }
-        assert_eq!(command_risk("source_control.show_in_folder"), Risk::None);
     }
 
     #[test]

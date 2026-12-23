@@ -2,6 +2,9 @@ source-control-panel-title = Source control
 source-control-pull-requests-title = Pull requests
 source-control-start-repository = Start a repository
 source-control-clone-repository = Clone repository…
+source-control-switch-branch = Switch branch…
+source-control-clone-help = Copies a repository from a Git server and opens it as a project
+source-control-show-help = Shows the changed files, commits and branches of the project
 source-control-pull = Pull
 source-control-push = Push
 source-control-commit = Commit
@@ -85,6 +88,7 @@ source-control-and-more = … and { $count } more
 
 source-control-untrusted-banner = Commit, pull and push wait for trust
 source-control-trust-first = Trust this folder first
+source-control-needs-repository = Open a file or folder in a Git repository first
 source-control-trust-to-commit = Trust this folder to commit
 source-control-merge-in-progress =
     { $conflicts ->
@@ -314,3 +318,12 @@ source-control-clone-connecting = Connecting…
 source-control-clone-downloading = Downloading…
 source-control-clone-unpacking = Unpacking…
 source-control-clone-writing = Writing the files…
+
+source-control-ahead-and-behind = { $ahead } to push, { $behind } to pull
+source-control-options-git = Git
+source-control-options-git-path = Git program
+source-control-options-git-path-help = Leave this empty to use the Git that HikariSub finds on this computer
+source-control-options-git-found = Uses Git { $version }
+source-control-options-fetching = Fetching
+source-control-options-fetch = Fetch automatically
+source-control-options-fetch-help = Looks for new commits every 5 minutes and when you come back to HikariSub. It never asks you to sign in.

@@ -17,7 +17,7 @@ use hikari_shell::controls::{
     Button, CheckBox, ComboBox, ControlColours, FieldLook, ToolButton, field_frame, icon_element,
     paint_chevron, rgba, tab_focused,
 };
-use hikari_shell::{SettingsPageId, SettingsTab, active_theme};
+use hikari_shell::{SettingsPageId, SettingsTab, active_theme, setting_row_extra};
 
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
@@ -645,6 +645,20 @@ impl SettingsPanelView {
                     .child(row.label.clone())
                     .into_any_element();
                 let control_el = self.render_control(&id, &row.value, other, window, cx);
+                let extra = setting_row_extra(&id, cx);
+                let (now, button) = extra
+                    .map(|extra| {
+                        let on_click = extra.on_click;
+                        let button = Button::new(format!("setting-button-{id}"), extra.button)
+                            .on_click(move |_, window, cx| on_click(window, cx));
+                        let now = div()
+                            .text_size(px(12.0))
+                            .line_height(px(NOTE_LINE))
+                            .text_color(rgba(c.text))
+                            .child(extra.note);
+                        (now, button)
+                    })
+                    .unzip();
                 div()
                     .flex()
                     .flex_col()
@@ -659,8 +673,10 @@ impl SettingsPanelView {
                             .flex()
                             .flex_row()
                             .gap(px(8.0))
-                            .child(control_el),
+                            .child(control_el)
+                            .children(button),
                     )
+                    .children(now)
             }
         };
         div()

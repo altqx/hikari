@@ -18,8 +18,11 @@ use hikari_vcs::{
 use super::app::{SourceControlApp, UnsavedDocument};
 use super::places::{Around, Found, KnownFolder, Place, Tab, real_path};
 use super::sign_in::{PromptSender, with_prompts};
+use super::sync::is_sync;
 
 const SHOW_JOB_AFTER: Duration = Duration::from_millis(400);
+const BETWEEN_FETCHES: Duration = Duration::from_secs(5 * 60);
+const LEAST_BETWEEN_FETCHES: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 pub struct SourceControlHandle(pub Entity<SourceControl>);
@@ -84,6 +87,11 @@ impl Repository {
         }
     }
 
+    /// A fetch, pull or push is at work.
+    pub fn is_syncing(&self) -> bool {
+        self.jobs.iter().any(|job| is_sync(job.doing))
+    }
+
     /// The job at work, once it has run long enough to be worth showing.
     pub fn slow_job(&self) -> Option<&RunningJob> {
         self.jobs.iter().find(|job| {
@@ -111,6 +119,9 @@ pub struct SourceControl {
     /// Watches folders without a repository, which `git init` could make one.
     waiting: BTreeMap<PathBuf, Task<()>>,
     _check: Task<()>,
+    /// `None` while the user fetches by hand.
+    fetching: Option<Task<()>>,
+    last_fetch: Option<Instant>,
 }
 
 impl SourceControl {
@@ -127,6 +138,8 @@ impl SourceControl {
             was_shown: false,
             waiting: BTreeMap::new(),
             _check: Task::ready(()),
+            fetching: None,
+            last_fetch: None,
         };
         this.check_git(cx);
         this
@@ -253,6 +266,35 @@ impl SourceControl {
             repo.session.set_engine(engine);
         }
         cx.notify();
+    }
+
+    /// Fetches every few minutes from now on, or no longer.
+    pub fn set_fetches_by_itself(&mut self, is_on: bool, cx: &mut Context<Self>) {
+        self.fetching = is_on.then(|| {
+            cx.spawn(async move |this, cx| {
+                while this.update(cx, |it, _| it.fetch_quietly()).is_ok() {
+                    cx.background_executor().timer(BETWEEN_FETCHES).await;
+                }
+            })
+        });
+    }
+
+    /// Fetches when the user comes back to the app, if it fetches by itself.
+    pub fn app_got_focus(&mut self) {
+        let is_recent = |at: Instant| at.elapsed() < LEAST_BETWEEN_FETCHES;
+        if self.fetching.is_some() && !self.last_fetch.is_some_and(is_recent) {
+            self.fetch_quietly();
+        }
+    }
+
+    fn fetch_quietly(&mut self) {
+        self.last_fetch = Some(Instant::now());
+        for repo in &self.repositories {
+            let can_fetch = repo.side_bar().is_some_and(|bar| bar.can_fetch());
+            if can_fetch && !repo.is_busy && repo.jobs.is_empty() {
+                repo.session.run(GitEngine::fetch_in_background);
+            }
+        }
     }
 
     pub fn refresh(&self, window: WindowId) {
