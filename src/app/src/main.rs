@@ -21,6 +21,7 @@ mod chapters_wiring;
 mod chrome;
 mod comparison;
 mod crash_monitor_log;
+mod crash_test;
 mod document_commands;
 mod file_bars;
 mod file_io;
@@ -61,7 +62,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
@@ -1334,15 +1335,23 @@ fn setup_crash_capture(
     monitor_failed: oneshot::Sender<CrashError>,
 ) -> Option<CrashGuard> {
     let crash_dir = user_folder.join("crashes");
-    install_panic_record_hook(crash_dir.join(CRASH_RECORD_FILE), app_version());
+    let record = crash_dir.join(CRASH_RECORD_FILE);
+    install_panic_record_hook(record.clone(), app_version());
     let ipc_dir = runtime_ipc_dir(user_folder);
     let socket = ipc_dir.join(format!("crash-{}.sock", std::process::id()));
-    CrashGuard::start(&socket, &crash_dir, move |settled| {
-        if let Err(err) = settled {
+    let (settled, monitor_settled) = mpsc::channel();
+    let guard = CrashGuard::start(&socket, &crash_dir, move |outcome| {
+        if let Err(err) = outcome {
             eprintln!("crash monitor disabled: {err}");
             let _ = monitor_failed.send(err);
         }
-    })
+        let _ = settled.send(());
+    });
+    if let Some(how) = crash_test::requested() {
+        let _ = monitor_settled.recv();
+        crash_test::crash_for_test(&how, &record);
+    }
+    guard
 }
 
 fn main() -> ExitCode {

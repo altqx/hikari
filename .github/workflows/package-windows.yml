@@ -211,6 +211,10 @@ jobs:
           python tests/packaging/check-helpers.py --dir $p --helpers media,plugin,lua,confine
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+          if (-not (Get-Command llvm-symbolizer -ErrorAction SilentlyContinue)) { $env:PATH = "$env:ProgramFiles\LLVM\bin;$env:PATH" }
+          python -B tools/crash/check_crash_records.py "$p/HikariSub.exe" --symbols out/symbols/HikariSub --evidence out/evidence/crash
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
           Compress-Archive -Path 'out/symbols/HikariSub/*' -DestinationPath "out/symbols/HikariSub-$env:VERSION-windows-x64-symbols.zip"
           Remove-Item -Recurse -Force out/symbols/HikariSub
           Get-ChildItem out/symbols | Format-Table Name, Length
@@ -233,7 +237,9 @@ jobs:
         if: always()
         with:
           name: package-windows-evidence-${{ github.run_id }}-${{ github.run_attempt }}
-          path: out/package/payload/payload-manifest.txt
+          path: |
+            out/package/payload/payload-manifest.txt
+            out/evidence/crash/
           if-no-files-found: warn
           retention-days: 14
 

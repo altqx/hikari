@@ -32,6 +32,7 @@ use super::dialog_window::{
 };
 use super::report_issue::check_box;
 use super::telemetry::{self, EntitySettings};
+use crate::crash_test;
 
 const START: &str = "start";
 const FREEZE: &str = "freeze";
@@ -108,26 +109,18 @@ pub(crate) fn install(user_folder: &Path, version: &str, cx: &mut App) {
         }
     })
     .detach();
-    if cfg!(debug_assertions)
-        && let Ok(how) = std::env::var("HIKARISUB_CRASH_TEST")
-    {
-        crash_for_test(&how, cx);
+    if crash_test::requested().as_deref() == Some("hang") {
+        crash_test::say_where("hang", &crashes.join("hang-record.txt"));
+        freeze_for_test(cx);
     }
 }
 
-fn crash_for_test(how: &str, cx: &mut App) {
-    eprintln!("HIKARISUB_CRASH_TEST={how}");
-    match how {
-        "hang" => cx
-            .spawn(async move |cx: &mut AsyncApp| {
-                cx.background_executor().timer(Duration::from_secs(3)).await;
-                cx.update(|_| std::thread::sleep(Duration::from_secs(15)));
-            })
-            .detach(),
-        "abort" => std::process::abort(),
-        "rust-panic" => panic!("HIKARISUB_CRASH_TEST=rust-panic"),
-        _ => {}
-    }
+fn freeze_for_test(cx: &App) {
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        cx.background_executor().timer(Duration::from_secs(3)).await;
+        cx.update(|_| std::thread::sleep(Duration::from_secs(15)));
+    })
+    .detach();
 }
 
 mod open {

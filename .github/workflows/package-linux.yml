@@ -362,6 +362,9 @@ jobs:
             --sort=name --owner=0 --group=0 --numeric-owner .)
           ls -la out/symbols
 
+          python3.11 -B tools/crash/check_crash_records.py out/package-stage/tree/hikarisub \
+            --symbols "$S" --evidence out/evidence/crash
+
           cargo build --release --locked --manifest-path tools/crash/dwarf_reduce/Cargo.toml
           python3.11 tools/crash/posthog_symbols.py "$S" --dry-run
 
