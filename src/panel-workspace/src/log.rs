@@ -709,7 +709,7 @@ impl LogPanelView {
             .filter(|part| !part.is_empty())
             .cloned()
             .collect::<Vec<_>>()
-            .join(". ");
+            .join("\n");
         div()
             .id(("log-entry", entry.id as usize))
             .role(accesskit::Role::ListItem)
