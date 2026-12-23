@@ -1022,9 +1022,7 @@ fn write_mux_track(out: &mut Vec<u8>, b: &MuxTrackBlock) {
             push_field(out, &b.meta, name, if v { "yes" } else { "no" });
         }
     }
-    if let Some(d) = b.delay
-        && d.microseconds() != 0
-    {
+    if let Some(d) = b.delay {
         push_field(out, &b.meta, "delay", &format_hss_time(d));
     }
     if let Some(v) = &b.stretch {

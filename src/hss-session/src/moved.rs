@@ -118,7 +118,7 @@ impl Moved {
                 mux.segment_info.as_mut(),
             ],
             HssBlock::MuxTrack(track) => {
-                let names_file = track.key != "this" && !track.key.starts_with("source ");
+                let names_file = track.names_a_file();
                 [
                     names_file.then_some(&mut track.key),
                     track.timestamps.as_mut(),

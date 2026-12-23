@@ -9,6 +9,7 @@ use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::SubtitleDocument;
 use hikari_fonts::FontAttachment;
 use hikari_matroska::mux::chapters::write_chapters_xml;
+use hikari_matroska::mux::picks::{PicksLeftOut, apply_picks};
 use hikari_matroska::mux::presets::stays_inside;
 use hikari_matroska::mux::recipes::{AddedSubtitle, MuxInputs, build_plan_from_preset};
 use hikari_matroska::mux::{
@@ -18,7 +19,7 @@ use hikari_matroska::mux::{
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandError, CommandRegistry, LogNoticeRequest, LogSeverity, Need, SettingsHandle,
-    WorkspaceHandle, command_window, post_notice,
+    WorkspaceHandle, command_window, post_notice, window_project,
 };
 use hikari_subtitle::{AttachmentKind, Document, SharedLine, attachment_bytes, attachments};
 use serde_json::{Value, json};
@@ -28,12 +29,14 @@ use crate::window_media::for_window;
 
 mod fonts;
 mod hss;
+mod picks;
 mod presets;
 mod template;
 mod text;
 mod window;
 
 use hss::FromHss;
+use picks::FilePicks;
 use presets::{AllowedPreset, PresetList};
 use window::MuxWindow;
 
@@ -50,7 +53,8 @@ pub(crate) fn register(cx: &mut App) {
     }
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler(COMMAND, |args, window, cx| {
-            let script = match args.get("subtitles").and_then(Value::as_str) {
+            let exported = args.get("subtitles").and_then(Value::as_str);
+            let script = match exported {
                 Some(exported) => Script::of_file(Path::new(exported))?,
                 None => Script::of_active_document(window.as_deref(), cx)?,
             };
@@ -58,11 +62,26 @@ pub(crate) fn register(cx: &mut App) {
             let video = shell_window
                 .and_then(|shell| for_window(shell, cx, |cx| live_video(cx)?.path()).flatten());
             let presets = PresetList::for_window(shell_window, cx);
-            MuxWindow::open(script, presets, video, cx);
+            let picks = shell_window
+                .filter(|_| exported.is_none())
+                .map_or(Ok(None), |shell| picks_of_active_document(shell, cx));
+            MuxWindow::open(script, presets, picks, video, cx);
             Ok(json!({ "opened": true }))
         });
         reg.set_needs(COMMAND, &[Need::Document]);
     });
+}
+
+fn picks_of_active_document(shell: WindowId, cx: &App) -> Result<Option<FilePicks>, String> {
+    let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+    let file = workspace
+        .active_in(shell)
+        .and_then(|id| Some((workspace.destination(id)?, workspace.session_entity(id)?)));
+    let Some((file, session)) = file else {
+        return Ok(None);
+    };
+    let project = window_project(shell, cx);
+    FilePicks::of_document(file, &session, project.as_ref(), cx)
 }
 
 /// A copy of the Document as it was when the window opened, unsaved edits included, or of an
@@ -289,6 +308,61 @@ struct LeftOut {
     output: bool,
 }
 
+#[derive(Debug, Default)]
+struct Planned {
+    plan: MuxPlan,
+    /// The plan without the file's own choices.
+    without_own: MuxPlan,
+    preset_left_out: LeftOut,
+    picks_left_out: PicksLeftOut,
+}
+
+fn plan_for_file(
+    allowed: AllowedPreset,
+    picks: Option<&FilePicks>,
+    video: &Video,
+    script: &Script,
+) -> Result<Planned, MuxError> {
+    let (mut plan, preset_left_out) = plan_with(allowed, video, script)?;
+    let Some(picks) = picks else {
+        let plan = tidied(plan);
+        return Ok(Planned {
+            without_own: plan.clone(),
+            plan,
+            preset_left_out,
+            ..Planned::default()
+        });
+    };
+    let place = picks.place(video, script);
+    let series = apply_picks(&picks.series, place, &mut plan)?;
+    let without_own = tidied(plan.clone());
+    let picks_left_out = apply_picks(&picks.own, place, &mut plan)?.and(series);
+    Ok(Planned {
+        plan: tidied(plan),
+        without_own,
+        preset_left_out,
+        picks_left_out,
+    })
+}
+
+/// `plan` as the window's fields give it back.
+fn tidied(mut plan: MuxPlan) -> MuxPlan {
+    let trim = |text: String| text.trim().to_owned();
+    let filled = |text: &String| !text.is_empty();
+    for track in &mut plan.tracks {
+        track.name = track.name.take().map(trim);
+        track.language = track.language.take().map(trim).filter(filled);
+    }
+    plan.title = plan.title.take().map(trim).filter(filled);
+    if let Some(output) = plan.output_path.to_str() {
+        plan.output_path = PathBuf::from(output.trim());
+    }
+    if !plan.output_path.as_os_str().is_empty() && plan.output_path.extension().is_none() {
+        plan.output_path.set_extension("mkv");
+    }
+    plan
+}
+
 fn plan_with(
     allowed: AllowedPreset,
     video: &Video,
@@ -335,11 +409,16 @@ fn plan_with(
 
 #[cfg(test)]
 mod tests {
+    use gpui::{AppContext as _, TestAppContext};
+    use hikari_document::DocumentSession;
     use hikari_hss_session::open_hss_file;
+    use hikari_matroska::mux::MuxTrackPlan;
     use hikari_matroska::mux::chapters::{ChapterAtom, parse_chapters_xml};
     use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
     use hikari_matroska::mux::recipes::MuxPreset;
+    use hikari_shell::{DocumentSessionEntity, OpenProject};
 
+    use super::picks::{Choices, PickedVideo};
     use super::*;
 
     #[test]
@@ -436,6 +515,160 @@ mod tests {
             refused,
             Err(NotCopied::Hss(hss::NotCompiled::NamedFile { line: 6, .. }))
         ));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_choices_for_a_file_are_kept_in_it_or_in_its_project(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hikari-mux-picks-{}", std::process::id()));
+        fs::create_dir_all(folder.join(".hikari")).unwrap();
+        let source = br#"{"container": {"type": "Matroska", "properties": {}}, "tracks": [
+            {"id": 0, "type": "video", "codec": "AVC", "properties": {}},
+            {"id": 1, "type": "audio", "codec": "AAC", "properties": {"language_ietf": "ja"}},
+            {"id": 2, "type": "audio", "codec": "AAC",
+             "properties": {"language_ietf": "en", "track_name": "Commentary "}}]}"#;
+        let video = Video {
+            file: folder.join("raws/ep04.mkv"),
+            source: parse_mkvmerge_identify_json(source).unwrap(),
+            tokens: OutputTokens {
+                video: "ep04".into(),
+                ..OutputTokens::default()
+            },
+            hss_chapters: None,
+        };
+        let project = OpenProject {
+            root: folder.clone(),
+            name: "show".into(),
+            trusted: true,
+        };
+        let hss = b"HikariSub Source 1\n\n[style Default]\nfont: 72 Arial\n\n\
+            @aaaaaaaa 1 2\nstyle: Default\n> Own\n\n\
+            [mux-track source audio ja]\nname: Japanese\n";
+        let ass = b"[Script Info]\n[Events]\n";
+        let project_file = folder.join(".hikari/project.toml");
+        let kept_text = "version = 1\n# Ours\n[mux.files.\"./ep04.ass\"]\nlater-key = \"4\"\n\
+            output = \"mux/{video}\"\n\
+            track = [{ key = \"source audio ja\", name = \"Japanese\", later-field = 7 }]\n";
+        fs::write(&project_file, kept_text).unwrap();
+        for (name, bytes) in [("ep04.hss", &hss[..]), ("ep04.ass", &ass[..])] {
+            let file = folder.join(name);
+            let document = if name == "ep04.hss" {
+                open_hss_file(bytes, &file, Some(&folder)).document
+            } else {
+                load_ass(bytes).document
+            };
+            let document = SubtitleDocument::new(document);
+            let session =
+                cx.new(|_| DocumentSessionEntity::new(DocumentSession::new(document, false)));
+            let script = Document::new(load_ass(ass).document);
+            let script = Script::write(script, name.into(), Some(file.clone())).unwrap();
+            let read = |cx: &App| {
+                let picks = FilePicks::of_document(&file, &session, Some(&project), cx);
+                picks.unwrap().unwrap()
+            };
+            let planned = |picks: &FilePicks| {
+                plan_for_file(AllowedPreset::default(), Some(picks), &video, &script).unwrap()
+            };
+
+            let mut picks = cx.update(|cx| read(cx));
+            let chosen_before = picks.own.clone();
+            let first = planned(&picks);
+            let choices = |plan, is_new_video| Choices {
+                plan,
+                without_own: &first.without_own,
+                as_kept: &first.plan,
+                video: &video,
+                is_new_video,
+                script: &script,
+            };
+            let mut same = first.plan.clone();
+            for track in &mut same.tracks {
+                track.name = Some(track.name.as_deref().unwrap_or_default().trim().to_owned());
+            }
+            let same = tidied(same);
+            let kept = cx.update(|cx| picks.remember(choices(&same, false), "Mux choices", cx));
+            assert!(kept.is_ok() && picks.own == chosen_before, "{name}");
+            assert_eq!(fs::read_to_string(&project_file).unwrap(), kept_text);
+
+            let mut plan = first.plan.clone();
+            plan.title = Some("Four".into());
+            let english = |track: &&mut MuxTrackPlan| track.source_track_id == 2;
+            plan.tracks.iter_mut().find(english).unwrap().keep = false;
+            let kept = cx.update(|cx| picks.remember(choices(&plan, true), "Mux choices", cx));
+            assert!(kept.is_ok(), "{name}");
+            let again = cx.update(|cx| read(cx));
+            assert_eq!(again.own.source.as_deref(), Some("raws/ep04.mkv"));
+            assert_eq!(planned(&again).plan, plan, "{name}");
+            if name == "ep04.hss" {
+                cx.update(|cx| session.update(cx, |session, cx| assert!(session.undo(cx))));
+                assert_eq!(cx.update(|cx| read(cx)).own, chosen_before);
+            }
+        }
+        let text = fs::read_to_string(&project_file).unwrap();
+        assert!(
+            text.contains("# Ours\n[mux.files.\"./ep04.ass\"]\n"),
+            "{text}"
+        );
+        let table: toml::Table = text.parse().unwrap();
+        let kept = &table["mux"]["files"]["./ep04.ass"];
+        assert_eq!(kept["later-key"].as_str(), Some("4"));
+        let tracks = kept["track"].as_array().unwrap();
+        let later: Vec<_> = tracks
+            .iter()
+            .filter_map(|track| track.get("later-field"))
+            .collect();
+        assert_eq!(later, [&toml::Value::Integer(7)]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[gpui::test]
+    fn choices_that_are_not_trusted_name_no_video_outside_their_folder(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hikari-mux-video-{}", std::process::id()));
+        for name in ["show/subs", "show/raws", "other"] {
+            fs::create_dir_all(folder.join(name)).unwrap();
+        }
+        let (raw, away) = (folder.join("show/raws/a.mkv"), folder.join("other/a.mkv"));
+        fs::write(&raw, "").unwrap();
+        fs::write(&away, "").unwrap();
+        let project = |root: &str, trusted| OpenProject {
+            root: folder.join(root),
+            name: "show".into(),
+            trusted,
+        };
+        let mut picked = |source: &str, project: Option<OpenProject>| {
+            let file = folder.join("show/subs/ep04.hss");
+            let text = format!("HikariSub Source 1\n\n[mux]\nsource: {source}\n");
+            let document = open_hss_file(text.as_bytes(), &file, None).document;
+            let document = SubtitleDocument::new(document);
+            let session =
+                cx.new(|_| DocumentSessionEntity::new(DocumentSession::new(document, false)));
+            let picks = cx.update(|cx| {
+                FilePicks::of_document(&file, &session, project.as_ref(), cx)
+                    .unwrap()
+                    .unwrap()
+            });
+            picks.video().unwrap()
+        };
+        let sources = ["../raws/a.mkv", "../../other/a.mkv", "//host/share/a.mkv"];
+        let untrusted = [
+            None,
+            Some(project("other", true)),
+            Some(project("show", false)),
+        ];
+        for (project, sees_raws) in untrusted.into_iter().zip([false, false, true]) {
+            let seen = sources.map(|source| picked(source, project.clone()));
+            let raws = if sees_raws {
+                PickedVideo::Here(folder.join("show/subs/../raws/a.mkv"))
+            } else {
+                PickedVideo::Outside
+            };
+            assert_eq!(seen, [raws, PickedVideo::Outside, PickedVideo::Outside]);
+        }
+        let trusted = picked(sources[1], Some(project("show", true)));
+        assert_eq!(
+            trusted,
+            PickedVideo::Here(folder.join("show/subs/../../other/a.mkv"))
+        );
         fs::remove_dir_all(folder).unwrap();
     }
 
