@@ -37,6 +37,8 @@ pub(crate) use crash_window::ai_component_rolled_back;
 pub(crate) use dialog_window::{tr, tr_args};
 #[cfg(test)]
 pub(crate) use file_menu::answer_review;
+#[cfg(test)]
+pub(crate) use file_menu::register as register_file_menu;
 pub(crate) use file_menu::{
     Wording, admit_window_close, after_review, is_quit_review_open, review_tabs_then, review_then,
 };

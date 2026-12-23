@@ -511,3 +511,181 @@ fn run_waiting(cx: &mut App) {
 pub(crate) fn quit_after_saves(cx: &mut App) {
     after_saves(Awaited::All, |cx| cx.quit(), cx);
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::BTreeSet;
+    use std::rc::Rc;
+    use std::sync::mpsc::{Sender, channel};
+
+    use gpui::{AppContext as _, Entity, TestAppContext};
+    use hikari_document::Command;
+    use hikari_shell::{
+        CommandRegistry, I18nEntity, I18nHandle, WorkspaceEntity, install_shell_globals,
+        set_app_log_sink,
+    };
+    use hikari_subtitle::{Line, SharedLine};
+
+    use super::*;
+    use crate::document_commands::save_and_then;
+
+    struct Desk {
+        folder: PathBuf,
+        workspace: Entity<WorkspaceEntity>,
+        answers: Rc<RefCell<Vec<(&'static str, bool)>>>,
+        start: Sender<()>,
+    }
+
+    impl Desk {
+        /// The first save only starts once `start` says so.
+        fn new(name: &str, cx: &mut App) -> Self {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            crate::document_commands::register_document_commands(cx);
+            crate::lifecycle::register_file_menu(cx);
+            let folder = std::env::temp_dir().join(format!("hk-bg-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&folder);
+            fs::create_dir_all(&folder).unwrap();
+            let pool = Arc::new(TaskPool::new(1));
+            let (start, started) = channel();
+            pool.submit(move || {
+                let _ = started.recv();
+            });
+            cx.set_global(TaskPoolGlobal(pool));
+            Self {
+                folder,
+                workspace,
+                answers: Rc::default(),
+                start,
+            }
+        }
+
+        fn open(&self, cx: &mut App) -> DocumentId {
+            self.workspace.update(cx, |ws, cx| ws.create_new(cx))
+        }
+
+        fn type_text(&self, id: DocumentId, text: &str, cx: &mut App) {
+            let session = self.workspace.read(cx).session_entity(id).unwrap();
+            session.update(cx, |doc, cx| {
+                let revision = doc.session().revision();
+                let edit = |doc: &mut SubtitleDocument| {
+                    let mut line = Line::clone(doc.lines().next().unwrap());
+                    line.text = text.as_bytes().to_vec();
+                    doc.replace_line(SharedLine::new(line))
+                };
+                let command = Command::new("Edit", revision, BTreeSet::new(), true, edit);
+                doc.run(command, cx).unwrap();
+            });
+        }
+
+        fn save(&self, id: DocumentId, name: &'static str, to: Option<&str>, cx: &mut App) {
+            let answers = Rc::clone(&self.answers);
+            let done = move |saved: Result<Value, SaveFailure>, _: &mut App| {
+                answers.borrow_mut().push((name, saved.is_ok()));
+            };
+            let to = to.map(|name| self.folder.join(name));
+            save_and_then(id, to, Box::new(done), cx);
+        }
+
+        fn text(&self, name: &str) -> String {
+            fs::read_to_string(self.folder.join(name)).unwrap_or_default()
+        }
+
+        fn file(&self, id: DocumentId, cx: &App) -> Option<PathBuf> {
+            destination_of(id, None, cx)
+        }
+
+        fn is_dirty(&self, id: DocumentId, cx: &App) -> bool {
+            self.workspace.read(cx).session(id, cx).unwrap().is_dirty()
+        }
+    }
+
+    impl Drop for Desk {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    fn close_tab(cx: &mut App) -> Value {
+        CommandRegistry::dispatch_global("GLOBAL_CLOSE_PAGE", &Value::Null, None, cx).unwrap()
+    }
+
+    #[gpui::test]
+    fn a_close_waits_for_the_saves_and_the_newest_text_is_in_the_file(cx: &mut TestAppContext) {
+        let (desk, id) = cx.update(|cx| {
+            let desk = Desk::new("close", cx);
+            let id = desk.open(cx);
+            desk.type_text(id, "first", cx);
+            desk.save(id, "first", Some("a.ass"), cx);
+            desk.type_text(id, "second", cx);
+            desk.save(id, "second", Some("b.ass"), cx);
+            desk.type_text(id, "third", cx);
+            desk.save(id, "third", None, cx);
+
+            assert!(desk.answers.borrow().is_empty());
+            assert_eq!(desk.file(id, cx), None);
+            assert_eq!(close_tab(cx)["unsaved"], 0, "nothing to ask about yet");
+            assert_eq!(close_tab(cx)["unsaved"], 0);
+            (desk, id)
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(desk.workspace.read(cx).session(id, cx).is_some(), "waits");
+            desk.start.send(()).unwrap();
+            assert!(drain(cx).is_empty());
+            assert_eq!(
+                desk.answers.take(),
+                [("first", true), ("second", true), ("third", true)]
+            );
+            assert_eq!(desk.file(id, cx), Some(desk.folder.join("b.ass")));
+            assert!(!desk.is_dirty(id, cx));
+        });
+        cx.run_until_parked();
+        assert!(desk.text("a.ass").contains("first"));
+        assert!(desk.text("b.ass").contains("third"));
+        cx.read(|cx| assert!(desk.workspace.read(cx).session(id, cx).is_none()));
+    }
+
+    #[gpui::test]
+    fn work_typed_during_a_save_or_lost_by_a_failed_one_stays_unsaved(cx: &mut TestAppContext) {
+        let notices = Rc::new(RefCell::new(0));
+        let (desk, typing, failing) = cx.update(|cx| {
+            let posted = Rc::clone(&notices);
+            set_app_log_sink(cx, move |_, _| *posted.borrow_mut() += 1);
+            let desk = Desk::new("failed", cx);
+            let typing = desk.open(cx);
+            desk.type_text(typing, "saved", cx);
+            desk.save(typing, "typing", Some("typing.ass"), cx);
+            desk.type_text(typing, "typed later", cx);
+
+            let failing = desk.open(cx);
+            desk.type_text(failing, "not saved", cx);
+            desk.save(failing, "taken", Some("typing.ass"), cx);
+            assert_eq!(desk.answers.take(), [("taken", false)]);
+            assert_eq!(notices.take(), 1, "the file is about to be another tab's");
+
+            fs::create_dir(desk.folder.join("gone")).unwrap();
+            desk.save(failing, "failing", Some("gone/file.ass"), cx);
+            fs::remove_dir(desk.folder.join("gone")).unwrap();
+            desk.workspace
+                .update(cx, |ws, cx| ws.set_active(failing, cx));
+            assert_eq!(close_tab(cx)["unsaved"], 0);
+            desk.start.send(()).unwrap();
+            assert_eq!(drain(cx), [failing]);
+            (desk, typing, failing)
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(desk.answers.take(), [("typing", true), ("failing", false)]);
+            assert_eq!(notices.take(), 1, "one notice for the failed save");
+            assert!(desk.text("typing.ass").contains("saved"));
+            assert!(desk.is_dirty(typing, cx));
+            assert_eq!(desk.file(failing, cx), None);
+            assert!(desk.is_dirty(failing, cx), "the close asks and keeps it");
+        });
+    }
+}
