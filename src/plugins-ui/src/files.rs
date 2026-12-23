@@ -10,6 +10,7 @@ use hikari_plugin_protocol::manifest::FileGrantRequest;
 use hikari_plugin_protocol::registry::FolderGrantRecord;
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::ServiceReply;
+use hikari_settings::WindowId;
 use hikari_shell::{
     FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, MessageBoxSpec,
     MessageChoice, MessageChoiceRole, OpenFileRequest, OpenFolderRequest, SaveFileRequest,
@@ -17,7 +18,9 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
-use crate::processes::{PluginCall, answer_plugin, is_waiting, tell_plugins_changed};
+use crate::processes::{
+    PluginCall, answer_plugin, is_waiting, tell_plugins_changed, window_of_work,
+};
 use crate::quick_input::{ask_in_main_window, withdraw_question};
 use crate::runtime::{PluginRuntimeGlobal, RememberedFolder};
 use crate::wiring::{manager_for, tr};
@@ -41,8 +44,8 @@ pub trait PluginFileAccess: 'static {
         name: &str,
         cx: &mut App,
     ) -> Result<(), PluginRpcError>;
-    /// The trusted Project's folder in the window the user works in.
-    fn project_folder(&self, cx: &App) -> Option<PathBuf>;
+    /// The folder of the trusted Project open in `window`.
+    fn project_folder(&self, window: WindowId, cx: &App) -> Option<PathBuf>;
     /// Ends every handle the plugin holds.
     fn revoke(&self, plugin: &str, cx: &mut App);
 }
@@ -318,10 +321,12 @@ pub(crate) fn grant_dropped(plugin: &str, path: &Path, cx: &mut App) -> Option<V
 fn find_place(plugin: &str, name: &str, done: PlaceFound, cx: &mut App) {
     let found = match name {
         "project" => access(cx).and_then(|access| {
-            let root = access.project_folder(cx).ok_or_else(|| {
-                let data = json!({ "place": "project" });
-                refusal("not_found", "no trusted project is open", data)
-            })?;
+            let root = access
+                .project_folder(window_of_work(plugin, cx), cx)
+                .ok_or_else(|| {
+                    let data = json!({ "place": "project" });
+                    refusal("not_found", "no trusted project is open", data)
+                })?;
             Ok(Place {
                 root,
                 writable: true,

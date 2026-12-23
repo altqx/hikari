@@ -12,7 +12,8 @@ use hikari_plugin_runtime::process::{
     PluginProcess, ProcessState, RunRefusal, StopReason, Via, Work,
 };
 use hikari_plugin_runtime::programs::ProgramEvent;
-use hikari_shell::{I18nHandle, ToastLevel};
+use hikari_settings::WindowId;
+use hikari_shell::{I18nHandle, ToastLevel, active_settings_window};
 use serde_json::{Map, Value};
 
 use crate::dialogs::close_dialogs_of;
@@ -68,12 +69,18 @@ struct EditTurn {
     waiters: VecDeque<LockWaiter>,
 }
 
+struct QueuedCommand {
+    /// The main window it was started in.
+    window: WindowId,
+    done: Option<CommandDone>,
+}
+
 struct PluginProcesses {
     launcher: Arc<dyn HostLauncher>,
     sink: HostMessageSink,
     watch: Entity<PluginsWatch>,
     processes: BTreeMap<String, PluginProcess>,
-    commands: HashMap<(String, u64), CommandDone>,
+    commands: HashMap<(String, u64), QueuedCommand>,
     turn: EditTurn,
     pumping: bool,
     wake: Option<Task<()>>,
@@ -173,7 +180,7 @@ fn end_process(plugin: &str, cx: &mut App) {
         .collect();
     let dropped: Vec<CommandDone> = waiting
         .iter()
-        .filter_map(|key| processes.commands.remove(key))
+        .filter_map(|key| processes.commands.remove(key)?.done)
         .collect();
     forget_running(plugin, cx);
     for done in dropped {
@@ -276,17 +283,29 @@ pub fn queue_plugin_command(
     if !may_start(cx) || !cx.has_global::<PluginProcesses>() {
         return Err(RunRefusal::NotRunning);
     }
+    let window = active_settings_window(cx);
     let processes = cx.global_mut::<PluginProcesses>();
     let process = processes
         .processes
         .get_mut(plugin)
         .ok_or(RunRefusal::NotRunning)?;
     let ticket = process.run(command, args, via, Instant::now())?;
-    if let Some(done) = done {
-        processes.commands.insert((plugin.to_owned(), ticket), done);
-    }
+    let queued = QueuedCommand { window, done };
+    processes
+        .commands
+        .insert((plugin.to_owned(), ticket), queued);
     pump(cx);
     Ok(())
+}
+
+/// The main window a plugin works in: the one its running command was started in, else the one used last.
+pub(crate) fn window_of_work(plugin: &str, cx: &App) -> WindowId {
+    let started_in = cx.try_global::<PluginProcesses>().and_then(|processes| {
+        let ticket = processes.processes.get(plugin)?.running_command()?;
+        let command = processes.commands.get(&(plugin.to_owned(), ticket))?;
+        Some(command.window)
+    });
+    started_in.unwrap_or_else(|| active_settings_window(cx))
 }
 
 pub(crate) fn takes_commands(plugin: &str, cx: &App) -> bool {
@@ -501,7 +520,8 @@ fn command_ended(plugin: &str, ticket: u64, result: Result<Value, String>, cx: &
     let done = cx
         .global_mut::<PluginProcesses>()
         .commands
-        .remove(&(plugin.to_owned(), ticket));
+        .remove(&(plugin.to_owned(), ticket))
+        .and_then(|command| command.done);
     if let Some(done) = done {
         done(result, cx);
     }
@@ -557,7 +577,7 @@ mod tests {
     use hikari_plugin_runtime::process::{HostLink, HostMessageBody};
     use hikari_shell::{
         FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogService,
-        OpenFileRequest, OpenFolderRequest, SaveFileRequest,
+        OpenFileRequest, OpenFolderRequest, SaveFileRequest, WorkspaceEntity, WorkspaceHandle,
     };
     use serde_json::json;
     use std::cell::RefCell;
@@ -917,6 +937,23 @@ mod tests {
     fn asking(host: &Entity<crate::PluginQuickInput>, cx: &mut gpui::VisualTestContext) -> bool {
         let question = host.read_with(cx, |host, _| host.question.clone());
         question.read_with(cx, |question, _| question.spec().is_some())
+    }
+
+    #[gpui::test]
+    fn a_command_works_in_the_window_it_was_started_in(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            let hosts = with_plugins(&["p"], cx);
+            let started_in = active_settings_window(cx);
+            run("p", &Ended::default(), cx);
+
+            let other = WindowId(started_in.0 + 1);
+            workspace.update(cx, |workspace, cx| workspace.activate_window(other, cx));
+            assert_eq!(window_of_work("p", cx), started_in);
+            hosts.finish("p", cx);
+            assert_eq!(window_of_work("p", cx), other);
+        });
     }
 
     #[gpui::test]

@@ -5,7 +5,8 @@ use gpui::App;
 use hikari_api::{Caller, check_write_place};
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugins_ui::PluginFileAccess;
-use hikari_shell::active_project;
+use hikari_settings::WindowId;
+use hikari_shell::window_project;
 
 use super::plugin_api::caller_id;
 use super::{Shared, lock};
@@ -44,8 +45,8 @@ impl PluginFileAccess for AppPluginFiles {
         )
     }
 
-    fn project_folder(&self, cx: &App) -> Option<PathBuf> {
-        let project = active_project(cx).filter(|project| project.trusted)?;
+    fn project_folder(&self, window: WindowId, cx: &App) -> Option<PathBuf> {
+        let project = window_project(window, cx).filter(|project| project.trusted)?;
         Some(project.root)
     }
 
