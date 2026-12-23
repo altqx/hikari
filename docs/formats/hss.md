@@ -432,7 +432,7 @@ A Line-making tool's settings and its source Line, generated at compile (Q899). 
 | `layers` | `glow: blur border colour alpha`, repeated; `border`, `under:`, `border-blur:`, `fade-fix:`, `second-border: width colour`; `shadow`, `steps:`, `near: colour alpha`, `far: colour alpha`; `default-blur:` | The built Lines, then the source Line as the tool leaves it: on a layer above them, without what now has its own Line. Together they take the source Line's place |
 | `frames` | `animations:` (`keep` or `bake`) | One Line for each frame, in place of the source Line |
 
-- **Edits keep it whole,** in the same undo step. A copy, a pasted Line and each part of a split Line have the effect of the original: an effect gets its own copy when all its Lines were copied, and `[motion]` lists the new Line too. A deleted, cut or joined Line leaves its block, and a block with no Line left goes. A note's `line:` goes with its Line.
+- **Edits keep it whole,** in the same undo step. A copy, a pasted Line and each part of a split Line have the effect of the original: an effect gets its own copy when all its Lines were copied, and `[motion]` lists the new Line too. A deleted, cut or joined Line leaves its block, and a block with no Line left goes.
 - **One generator for each Line** (Q918). A Line is the source of at most one effect or motion block. A second one is listed in Problems. To chain (motion over gradient strips, say), Bake the first.
 - **`layers` values.** A colour is `&H00BBGGRR`, or `-` for the Line's own. An alpha is `&HAA`. No `glow:`, `border`, `second-border:` or `shadow` means that part is off. `under:` is `border` or `transparent`, and `fade-fix:` is milliseconds or `off`. Without `border-blur:` and `steps:` the tool works them out from the Line.
 - Lua macros that add Lines, Gradient Factory among them, still make real Lines (Q892).
@@ -723,7 +723,7 @@ It runs without a window or a display (Q864). It reads the cache and the read-ba
 - **Never stored** in the `.hss` (Q869). The app previews them live, folded under their source in the Grid. Export and the CLI produce them.
 - **Bake** turns a source's generated Lines into ordinary Lines, in the source's place, cut loose from it:
   - a karaoke block gets the `comment` flag, so it stays as data and isn't compiled again. Its kanji and translation Lines that no template or graph took the place of are baked too;
-  - an effect or motion block is removed, and its source Line becomes a comment Line right before the baked Lines, as the tools do in `.ass` today. The source of `layers` stays as it is, right after them. A block with several `source:` Lines is baked with all of them;
+  - an effect or motion block is removed, and its source Line becomes a comment Line right before the baked Lines, as the tools do in `.ass` today. The source of `layers` stays as it is, right after them. An effect with several `source:` Lines is baked with all of them; a `[motion]` block keeps the Lines that weren't baked;
   - a graph's block stays, for its other sources.
 - **Baking changes nothing that shows.** The file compiles to the same Lines before and after. If one source's Lines aren't made yet or failed, Bake changes nothing; **Bake all** leaves such a source, and one in an included file, as it is.
 

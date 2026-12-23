@@ -2605,6 +2605,63 @@ export type BlocksListResult = {
     blocks: Block[];
 };
 
+/** Turns generated Lines of a .hss into ordinary Lines, in the place they show, as one undo step. A karaoke block they came from becomes a comment; an effect or motion block goes, with its other sources baked too. */
+export type GeneratedBakeParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** The source Lines. Without it, every source of the file whose Lines are made and that no included file has. */
+    lines?: LineId[];
+};
+
+export type GeneratedBakeResult = {
+    revision: Revision;
+    /** The new Lines of each source, in the order they were generated. */
+    baked: ({
+        source: LineId;
+        lines: LineId[];
+    })[];
+    /** How many sources with generated Lines weren't baked. */
+    left: number;
+};
+
+/** Removes the effect and motion blocks of these Lines of a .hss as one undo step. The Lines stay as ordinary ones. */
+export type GeneratedRemoveParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** The source Lines. */
+    lines: LineId[];
+};
+
+export type GeneratedRemoveResult = {
+    revision: Revision;
+    /** How many blocks went. */
+    removed: number;
+};
+
+/** Gives the blocks that make Lines in a .hss a new seed as one undo step, so what they draw at random changes. */
+export type GeneratedRerollParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** The source Lines. A block's other sources change too. Without it, the file's own seed and that of each block that has one. */
+    lines?: LineId[];
+};
+
+export type GeneratedRerollResult = {
+    revision: Revision;
+};
+
+/** Moves a .hss to this version's rules for generated Lines as one undo step. */
+export type GeneratedUpdateRulesParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+};
+
+export type GeneratedUpdateRulesResult = {
+    revision: Revision;
+    /** False when the file has them already. */
+    changed: boolean;
+};
+
 /** The window the user works in opened or closed a Project, or the user moved to a window with another one. */
 export type ProjectChangedEvent = {
     project: Project;
@@ -2832,6 +2889,10 @@ export interface Operations {
     "hosts.checks": { access: "read"; params: HostsChecksParams; result: HostsChecksResult };
     "hosts.checks_rerun": { access: "write"; params: HostsChecksRerunParams; result: HostsChecksRerunResult };
     "blocks.list": { access: "read"; params: BlocksListParams; result: BlocksListResult };
+    "generated.bake": { access: "write"; params: GeneratedBakeParams; result: GeneratedBakeResult };
+    "generated.remove": { access: "write"; params: GeneratedRemoveParams; result: GeneratedRemoveResult };
+    "generated.reroll": { access: "write"; params: GeneratedRerollParams; result: GeneratedRerollResult };
+    "generated.update_rules": { access: "write"; params: GeneratedUpdateRulesParams; result: GeneratedUpdateRulesResult };
 }
 
 export type OperationName = keyof Operations;

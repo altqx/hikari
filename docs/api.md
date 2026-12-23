@@ -666,8 +666,9 @@ Both are read-only and HikariSub works them out on each call. In an `.ass`, and 
 The Lines that templates, graphs, effects and motion make aren't in `lines.list`, because the file [doesn't hold them](formats/hss.md#generated-lines). To work on them, bake them first.
 
 - **`generated.bake`** without `lines` bakes every source it can, and `left` counts the others. With `lines` it bakes all of them or none.
-- **Whole blocks.** A gradient or motion over several Lines is one block, so baking one of its Lines bakes them all. `baked` lists each.
+- **Whole blocks.** A gradient over several Lines is one block, so baking one of its Lines bakes them all. `baked` lists each. Motion works on each Line by itself, so its other Lines keep moving.
 - **Not made yet.** HikariSub makes the Lines in the background after each edit. Until they are made for the Document as it is, the answer is `refused` with reason `not_made`. Lua that the user hasn't allowed never runs for this.
+- In a document that isn't a `.hss`, each answers `unavailable` with reason `not_hss`.
 - Each operation is one undo step.
 
 ## Versioning

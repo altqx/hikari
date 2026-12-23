@@ -18,7 +18,7 @@ fn sources(params: &Value) -> Option<Vec<LineId>> {
 fn refused(why: &GeneratedEditError) -> ApiResult {
     let (code, message, data) = match why {
         GeneratedEditError::NotHss => (
-            errors::REFUSED,
+            errors::UNAVAILABLE,
             "Only a .hss has generated Lines.",
             json!({ "reason": "not_hss" }),
         ),

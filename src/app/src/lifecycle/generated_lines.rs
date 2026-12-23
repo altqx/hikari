@@ -7,6 +7,7 @@ use gpui::{
     App, BorrowAppContext as _, Entity, FocusHandle, Global, Keystroke, SharedString, Window,
 };
 use hikari_document::{Command, CommandRefusal, DocumentId, Selection, SubtitleDocument};
+use hikari_editor::{EDITOR_PANEL_NAME, EditorFocusField};
 use hikari_hss::{CURRENT_ENGINE, HssBlock};
 use hikari_hss_generate::uses_chance;
 use hikari_hss_session::{
@@ -20,13 +21,15 @@ use hikari_panel_grid::context_menu::{
 use hikari_settings::WindowId;
 use hikari_shell::{
     BarCommand, CommandAvailability, CommandError, CommandRegistry, DocumentSessionEntity,
-    InlineBarAction, InlineBarSeverity, InlineBarSpec, LogNoticeRequest, LogSeverity,
+    InlineBarAction, InlineBarSeverity, InlineBarSpec, LogNoticeRequest, LogSeverity, PanelAction,
     PushButtonKind, ToastButton, ToastHandle, ToastLevel, WorkspaceHandle, command_window,
     escape_is_free, generated_lines, inline_bar_order, post_notice, register_inline_bar_source,
-    shell_window_of,
+    request_panel, shell_window_of,
 };
 use hikari_subtitle::LineId;
 use serde_json::{Value, json};
+
+use crate::assistant_wiring::line_editor;
 
 use super::dialog_window::{tr, tr_args, tr_count};
 use super::message_box::{DefaultButton, Message, Severity, ask};
@@ -37,6 +40,8 @@ const UPDATE_RULES: &str = "GLOBAL_UPDATE_GENERATED_LINE_RULES";
 const ASK_BAKE: &str = "hss.generated.ask_bake";
 const BAKE_ASKED: &str = "hss.generated.bake_asked";
 const CLOSE_BAR: &str = "hss.generated.close_bar";
+const EDIT_SOURCE: &str = "hss.generated.edit_source";
+const CHANGE_LINE: &str = "hss.generated.change_line";
 
 /// The key press that a generated Line refused.
 #[derive(Clone)]
@@ -45,6 +50,7 @@ struct Asked {
     source: LineId,
     index: Option<usize>,
     then: Then,
+    args: Value,
     focus: Option<FocusHandle>,
 }
 
@@ -259,32 +265,60 @@ fn ask_to_update_rules(open: Open, cx: &mut App) {
     ask(question, Box::new(answered), cx);
 }
 
+fn active_session_of(asked: &Asked, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    workspace.session_entity(asked.document)
+}
+
 fn asked_in(window: WindowId, cx: &App) -> Option<&Asked> {
     let asked = cx.try_global::<BakeBars>()?.0.get(&window)?;
+    let session = active_session_of(asked, cx)?.read(cx);
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    let session = workspace.session_entity(asked.document)?.read(cx);
     let is_there = workspace.active_in(window) == Some(asked.document)
         && session.selection().active == Some(asked.source);
     is_there.then_some(asked)
 }
 
 fn bake_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
-    if asked_in(window, cx).is_none() {
+    let Some(asked) = asked_in(window, cx) else {
         return Vec::new();
+    };
+    let session = active_session_of(asked, cx);
+    let row = session.and_then(|session| session.read(cx).document().row(asked.source));
+    let line = [("line", row.map_or(0, |row| row + 1).to_string())];
+    let button = |label, kind, command| InlineBarAction {
+        icon_role: None,
+        label,
+        kind,
+        enabled: true,
+        command,
+    };
+    let secondary = PushButtonKind::Normal;
+    let mut actions = vec![button(
+        tr_args(cx, "hss-bake-bar-edit", &line).to_string(),
+        PushButtonKind::Primary,
+        BarCommand::with_args(EDIT_SOURCE, asked.args.clone()),
+    )];
+    let commands = cx.try_global::<CommandRegistry>();
+    if asked.index.is_some() && commands.is_some_and(|all| all.descriptor(CHANGE_LINE).is_some()) {
+        actions.push(button(
+            tr(cx, "hss-bake-bar-change").to_string(),
+            secondary,
+            BarCommand::with_args(CHANGE_LINE, asked.args.clone()),
+        ));
     }
+    actions.push(button(
+        tr(cx, "hss-bake-bar-bake").to_string(),
+        secondary,
+        BarCommand::new(BAKE_ASKED),
+    ));
     vec![InlineBarSpec {
         key: "hss-bake-bar".into(),
         severity: InlineBarSeverity::Info,
         icon_role: Some("bake".into()),
-        text: tr(cx, "hss-bake-bar").to_string(),
+        text: tr_args(cx, "hss-bake-bar", &line).to_string(),
         progress: None,
-        actions: vec![InlineBarAction {
-            icon_role: None,
-            label: tr(cx, "hss-generated-bake").to_string(),
-            kind: PushButtonKind::Primary,
-            enabled: true,
-            command: BarCommand::new(BAKE_ASKED),
-        }],
+        actions,
         close: Some(BarCommand::new(CLOSE_BAR)),
     }]
 }
@@ -303,17 +337,52 @@ fn then_of(args: &Value) -> Then {
     }
 }
 
-fn ask_bake(
+fn line_in(args: &Value) -> Result<LineId, CommandError> {
+    let line = args.get("line").and_then(Value::as_u64).map(LineId);
+    line.ok_or_else(|| CommandError::Execution("no line".into()))
+}
+
+/// Makes the source of a generated Line the active Line, ready to type in.
+fn edit_source(
     args: &Value,
     window: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
     let open = open_in(window.as_deref(), cx)?;
+    let source = line_in(args)?;
+    let shell = command_window(window.as_deref(), cx);
+    open.session.update(cx, |session, cx| {
+        session.set_selection(Selection::single(source), cx);
+    });
+    let Some(shell) = shell else {
+        return Ok(json!({ "line": source.0 }));
+    };
+    close_bar(shell, cx);
+    request_panel(EDITOR_PANEL_NAME, PanelAction::Show, cx);
+    let editor = crate::panels::dock(shell, cx).and_then(|dock| line_editor(&dock, cx));
+    if let (Some(editor), Some(window)) = (editor, window) {
+        window.defer(cx, move |window, cx| {
+            editor.update(cx, |editor, cx| {
+                editor.focus_field(EditorFocusField::LineText, Some(window), cx);
+            });
+        });
+    }
+    Ok(json!({ "line": source.0 }))
+}
+
+fn ask_bake(
+    args: &Value,
+    window: Option<&mut Window>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
+    if args.get("key").and_then(Value::as_str) == Some("enter") {
+        return edit_source(args, window, cx);
+    }
+    let open = open_in(window.as_deref(), cx)?;
     let Some(shell) = command_window(window.as_deref(), cx) else {
         return Ok(json!({ "asked": false }));
     };
-    let line = args.get("line").and_then(Value::as_u64).map(LineId);
-    let source = line.ok_or_else(|| CommandError::Execution("no line".into()))?;
+    let source = line_in(args)?;
     let asked = Asked {
         document: open.id,
         source,
@@ -322,6 +391,7 @@ fn ask_bake(
             .and_then(Value::as_u64)
             .and_then(|index| usize::try_from(index).ok()),
         then: then_of(args),
+        args: args.clone(),
         focus: window.and_then(|window| window.focused(cx)),
     };
     cx.default_global::<BakeBars>().0.insert(shell, asked);
@@ -493,6 +563,7 @@ pub(super) fn register(cx: &mut App) {
             Ok(json!({ "question": true }))
         });
         reg.register_handler(ASK_BAKE, ask_bake);
+        reg.register_handler(EDIT_SOURCE, edit_source);
         reg.register_handler(BAKE_ASKED, |_, window, cx| bake_asked(window, cx));
         reg.register_handler(CLOSE_BAR, |_, window, cx| {
             if let Some(shell) = command_window(window.as_deref(), cx) {
@@ -519,4 +590,116 @@ pub(super) fn register(cx: &mut App) {
     });
     register_inline_bar_source(inline_bar_order::BAKE, bake_bar, cx);
     close_bar_on_escape(cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::fs;
+
+    use gpui::TestAppContext;
+    use hikari_hss::GeneratedAssLine;
+    use hikari_hss_session::SourceState;
+    use hikari_shell::{GeneratedLinesStore, inline_bars};
+
+    use super::*;
+    use crate::background_save::tests::Desk;
+
+    const SOURCE: &str = "HikariSub Source 1\n\n@aaaaaaaa 0:01.000 0:02.000\nstyle: Default\n> Mine\n\n\
+        [effect bbbbbbbb] gradient\nsource: aaaaaaaa\n";
+
+    fn made(text: &str) -> GeneratedAssLine {
+        GeneratedAssLine {
+            comment: false,
+            layer: 0,
+            start: Default::default(),
+            end: Default::default(),
+            style: "Default".to_owned(),
+            actor: String::new(),
+            margin_left: 0,
+            margin_right: 0,
+            margin_vertical: 0,
+            effect: String::new(),
+            text: text.to_owned(),
+            extradata: Vec::new(),
+        }
+    }
+
+    fn run(command: &str, args: Value, cx: &mut App) -> Value {
+        CommandRegistry::dispatch_global(command, &args, None, cx).unwrap()
+    }
+
+    fn shown_bars(cx: &App) -> Vec<String> {
+        let bars = inline_bars(WindowId(0), cx).into_iter();
+        bars.map(|bar| bar.key).collect()
+    }
+
+    #[gpui::test]
+    fn the_bake_bar_bakes_the_source_and_makes_the_asked_line_active(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let desk = Desk::new("bake-bar", cx);
+            let file = desk.folder.join("ep.hss");
+            fs::write(&file, SOURCE).unwrap();
+            run("document.open_sync", json!({ "file": file }), cx);
+            let open = active_open(cx).unwrap();
+            let source = open.session.read(cx).document().lines().next().unwrap().id;
+            let id = {
+                let binding = HssBinding::of(open.session.read(cx).document()).unwrap();
+                binding.hss_id(source).unwrap()
+            };
+            let view = GeneratedView {
+                lines: Arc::new(BTreeMap::from([(id.clone(), vec![made("a"), made("b")])])),
+                sources: Arc::new(BTreeMap::from([(id, SourceState::Ready)])),
+                ..GeneratedView::default()
+            };
+            let store = GeneratedLinesStore::global(cx);
+            store.update(cx, |store, cx| store.set(open.id, Some(view), cx));
+            open.session.update(cx, |session, cx| {
+                session.set_selection(Selection::single(source), cx);
+            });
+
+            let asked = json!({ "line": source.0, "index": 1, "then": "GLOBAL_NONE" });
+            run(ASK_BAKE, asked.clone(), cx);
+            assert_eq!(
+                shown_bars(cx).first().map(String::as_str),
+                Some("hss-bake-bar")
+            );
+            let labels = |cx: &App| -> Vec<String> {
+                let bar = inline_bars(WindowId(0), cx).remove(0);
+                bar.actions.into_iter().map(|action| action.label).collect()
+            };
+            assert_eq!(labels(cx), ["Edit line 1", "Bake into ordinary lines"]);
+            run(CLOSE_BAR, Value::Null, cx);
+            assert!(!shown_bars(cx).contains(&"hss-bake-bar".to_owned()));
+
+            run(
+                ASK_BAKE,
+                json!({ "line": source.0, "index": 1, "key": "enter" }),
+                cx,
+            );
+            assert!(!shown_bars(cx).contains(&"hss-bake-bar".to_owned()));
+
+            run(ASK_BAKE, asked, cx);
+            assert_eq!(run(BAKE_ASKED, Value::Null, cx), json!({ "baked": 2 }));
+            let texts = |open: &Open, cx: &App| -> Vec<(String, bool)> {
+                let document = open.session.read(cx).document();
+                let text = |line: &[u8]| String::from_utf8_lossy(line).into_owned();
+                document
+                    .lines()
+                    .map(|line| (text(&line.text), line.comment))
+                    .collect()
+            };
+            let baked = [("Mine", true), ("a", false), ("b", false)];
+            let baked = baked.map(|(text, comment)| (text.to_owned(), comment));
+            assert_eq!(texts(&open, cx), baked);
+            let session = open.session.read(cx);
+            let active = session.document().line(session.selection().active.unwrap());
+            assert_eq!(active.unwrap().text, b"b");
+            assert!(shown_bars(cx).is_empty());
+
+            assert!(open.session.update(cx, |session, cx| session.undo(cx)));
+            assert_eq!(texts(&open, cx), [("Mine".to_owned(), false)]);
+            assert_eq!(sources_in(&open, cx), [source]);
+        });
+    }
 }

@@ -9,7 +9,7 @@ use hikari_hss_session::{
     GeneratedEditError, GeneratedView, HssBinding, SourceState, bake, bake_all, edit_hss,
     remove_effects, reroll, reroll_all,
 };
-use hikari_subtitle::{Line, LineId};
+use hikari_subtitle::{Line, LineId, Record, StyleRecord};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -337,6 +337,43 @@ fn reroll_and_remove_change_only_their_blocks() {
 }
 
 #[test]
+fn bake_and_remove_leave_the_other_lines_of_a_motion_block_moving() {
+    const MOVING: &str = "HikariSub Source 1
+
+[style Default]
+font: 48 Arial
+
+@k3m5x2qa 1 2
+style: Default
+> One
+
+@k3m5x2qb 3 4
+style: Default
+> Two
+
+[motion m3m6k2qa]
+source: k3m5x2qa
+source: k3m5x2qb
+track:
+  0 0 100 100 0
+";
+    let opened = open(MOVING, &includes());
+    let (before, made) = compiled(&opened);
+    let one = id_of(&opened, "k3m5x2qa");
+
+    let mut baked = opened.clone();
+    assert_eq!(bake(&mut baked, &made, &[one]).unwrap().line_count(), 2);
+    let mut removed = opened.clone();
+    assert_eq!(remove_effects(&mut removed, &[one]), Ok(1));
+    for doc in [&baked, &removed] {
+        let left = compiled(doc).1;
+        let left: Vec<&str> = left.lines.keys().map(|id| id.as_str()).collect();
+        assert_eq!(left, ["k3m5x2qb"]);
+    }
+    assert_eq!(compiled(&baked).0, before);
+}
+
+#[test]
 fn a_karaoke_blocks_lines_follow_an_edit_of_it() {
     let mut session = DocumentSession::new(open(SOURCE, &includes()), false);
     let shown = |doc: &SubtitleDocument, id: &str| -> Vec<String> {
@@ -378,4 +415,42 @@ fn a_karaoke_blocks_lines_follow_an_edit_of_it() {
     }
     assert!(session.undo());
     assert_eq!(saved(session.document()), before);
+}
+
+#[test]
+fn baked_lines_bring_the_styles_their_generator_made() {
+    let mut doc = open(SOURCE, &includes());
+    let (_, mut made) = compiled(&doc);
+    let source = id_of(&doc, "k3m5x2qa");
+    let style = |name: &str| {
+        let sections = doc.parts().sections.iter();
+        let mut records = sections.flat_map(|section| section.records.iter());
+        let found = records.find_map(|record| match record {
+            Record::Style(style) => Some(StyleRecord::clone(style)),
+            _ => None,
+        });
+        let mut style = found.unwrap();
+        style.name = name.into();
+        style.fields[0] = name.into();
+        style
+    };
+    made.styles = Arc::new(vec![
+        style("Default-furigana"),
+        style("Unused"),
+        style("Hebrew"),
+    ]);
+    for line in Arc::make_mut(&mut made.lines).values_mut().flatten() {
+        line.style = "Default-furigana".to_owned();
+    }
+    bake(&mut doc, &made, &[source]).unwrap();
+    let styles: Vec<String> = parse_hss(saved(&doc).as_bytes())
+        .document
+        .blocks
+        .into_iter()
+        .filter_map(|block| match block {
+            HssBlock::Style(style) => Some(style.name),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(styles, ["Default", "Graphed", "Hebrew", "Default-furigana"]);
 }
