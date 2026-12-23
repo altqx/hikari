@@ -42,7 +42,8 @@ pub fn register_shell_window(window: &mut Window, cx: &mut App) -> WindowId {
         let media = if id == active_shell_window(cx) {
             active
         } else {
-            cx.new(|_| MediaSessionEntity::new())
+            let fonts = active.read(cx).font_environment().clone();
+            cx.new(|_| MediaSessionEntity::new().with_font_environment(fonts))
         };
         let windows = cx.default_global::<ShellWindows>();
         windows.media.insert(id, media);
@@ -164,6 +165,19 @@ pub fn media_session_in(window: WindowId, cx: &App) -> Option<Entity<MediaSessio
     let open = windows.is_none_or(|windows| windows.next == 0 || windows.open.contains(&window));
     let active = cx.try_global::<MediaSessionHandle>()?;
     (open && window == active_shell_window(cx)).then(|| active.0.clone())
+}
+
+/// The media session of every shell window.
+pub fn media_sessions(cx: &App) -> Vec<Entity<MediaSessionEntity>> {
+    let windows = cx.try_global::<ShellWindows>();
+    match windows.map(|windows| windows.media.values().cloned().collect::<Vec<_>>()) {
+        Some(sessions) if !sessions.is_empty() => sessions,
+        _ => cx
+            .try_global::<MediaSessionHandle>()
+            .map(|active| active.0.clone())
+            .into_iter()
+            .collect(),
+    }
 }
 
 struct WindowPanels<V>(Vec<(GpuiWindowId, WeakEntity<V>)>);

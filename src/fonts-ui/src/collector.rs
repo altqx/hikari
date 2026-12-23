@@ -1332,7 +1332,7 @@ mod tests {
         let collector = cx.update(|cx| {
             let catalogs = cx.new(|cx| {
                 let service = Arc::clone(&service);
-                FontCatalogsEntity::new(folder.clone(), service, None, None, None, None, cx)
+                FontCatalogsEntity::new(folder.clone(), service, None, None, None, cx)
             });
             cx.new(|cx| FontCollectorEntity::new(service, catalogs, None, None, None, None, cx))
         });
