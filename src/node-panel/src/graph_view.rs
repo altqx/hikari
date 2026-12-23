@@ -11,7 +11,7 @@ use gpui::{
     size,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent};
-use hikari_shell::{HotkeyWindow, KeymapHandle};
+use hikari_shell::{HotkeyWindow, KeymapHandle, LuaTrustBar};
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont};
 
@@ -153,7 +153,6 @@ pub struct NodeGraphView {
     pub(crate) connect: Option<graph_menus::ConnectPopup>,
     pub(crate) add: Option<AddPopup>,
     empty_menu: Option<Menu>,
-    trust_details: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -176,9 +175,9 @@ impl NodeGraphView {
             },
         )];
         subscriptions.push(cx.on_release(|this, cx| {
-            this.effects.update(cx, |e, cx| e.graph_panel_closed(cx));
+            this.effects
+                .update(cx, |e, cx| e.set_graph_panel_shown(false, cx));
         }));
-        effects.update(cx, |e, cx| e.graph_panel_opened(cx));
         let mut this = Self {
             effects,
             focus: cx.focus_handle(),
@@ -215,7 +214,6 @@ impl NodeGraphView {
             connect: None,
             add: None,
             empty_menu: None,
-            trust_details: false,
             _subscriptions: subscriptions,
         };
         this.refresh_snapshot(cx);
@@ -2177,7 +2175,7 @@ impl NodeGraphView {
                 0.0
             };
         for f in &n.fields {
-            need = need.max(16.0 + body(&field_name(&f.name)) + 12.0 + mono(&f.text));
+            need = need.max(16.0 + body(&f.label) + 12.0 + mono(&f.text));
         }
         for i in &n.inputs {
             let extra = if i.shown && !i.wired {
@@ -2193,14 +2191,6 @@ impl NodeGraphView {
             need = need.max(18.0 + body(&o.name));
         }
         ((need / GRID_STEP).ceil() * GRID_STEP).clamp(NODE_WIDTH, WIDEST_NODE)
-    }
-}
-
-fn field_name(name: &str) -> String {
-    let mut c = name.chars();
-    match c.next() {
-        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-        None => String::new(),
     }
 }
 
@@ -2484,12 +2474,7 @@ impl NodeGraphView {
             .into_any_element()
     }
 
-    fn render_trust_bar(
-        &self,
-        pal: &Pal,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    fn render_trust_bar(&self, cx: &App) -> Option<AnyElement> {
         let c = self.effects.read(cx).controller();
         if !(c.has_graph() && c.has_lua() && !c.trusted()) {
             return None;
@@ -2508,20 +2493,18 @@ impl NodeGraphView {
                 &[&lua.join("”, “")],
             )
         };
-        Some(crate::trust_bar::render(
-            &asking,
-            self.trust_details,
-            pal,
-            window,
-            cx,
-            |this: &mut Self, cx| {
-                this.effects.update(cx, NodeEffects::trust_document);
-            },
-            |this: &mut Self, open, _| this.trust_details = open,
-            |this: &mut Self, cx| {
-                this.effects.read(cx).controller().open_trust_guide();
-            },
-        ))
+        let (trusting, guiding) = (self.effects.clone(), self.effects.clone());
+        Some(
+            LuaTrustBar::new(
+                "node-effects-trust",
+                asking,
+                move |_, cx| trusting.update(cx, NodeEffects::trust_document),
+                move |_, cx| {
+                    guiding.read(cx).controller().open_trust_guide();
+                },
+            )
+            .into_any_element(),
+        )
     }
 
     fn render_applying(&self, pal: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -3164,7 +3147,7 @@ impl NodeGraphView {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .child(SharedString::from(field_name(&f.name))),
+                            .child(SharedString::from(f.label.clone())),
                     )
                     .child(
                         div()
@@ -3529,6 +3512,16 @@ impl BasePanel for NodeGraphView {
     fn panel_name(&self) -> &'static str {
         PANEL_NODE_GRAPH
     }
+
+    fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        self.effects
+            .update(cx, |e, cx| e.set_graph_panel_shown(active, cx));
+    }
+
+    fn on_removed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.effects
+            .update(cx, |e, cx| e.set_graph_panel_shown(false, cx));
+    }
 }
 
 impl Render for NodeGraphView {
@@ -3552,7 +3545,7 @@ impl Render for NodeGraphView {
             .flex()
             .flex_col()
             .bg(pal.panel);
-        if let Some(bar) = self.render_trust_bar(&pal, window, cx) {
+        if let Some(bar) = self.render_trust_bar(cx) {
             root = root.child(bar);
         }
         if let Some(bar) = self.render_applying(&pal, cx) {

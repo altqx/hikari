@@ -37,6 +37,7 @@ pub mod launch;
 pub mod line_advance;
 pub mod line_loop;
 pub mod lua_trust;
+pub mod lua_trust_bar;
 pub mod menu_bar;
 pub mod menu_data;
 pub mod menu_help;
@@ -190,6 +191,7 @@ pub use launch::{
 };
 pub use line_loop::LineLoop;
 pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
+pub use lua_trust_bar::LuaTrustBar;
 pub use menu_bar::{
     LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuContributions, MenuItem,
     MenuOpenHook, MenuOpenHooks, MenuRowColours, MenuView, ParsedLabel, RenderedMenuRow, TopMenu,
@@ -225,8 +227,9 @@ pub use panel::{
     PanelActionHandler, PanelApi, PanelCatalog, PanelChanged, PanelDescriptor, PanelEvents,
     PanelEventsHandle, PanelHost, PanelId, PanelRegistration, PanelRegistrationStore,
     PanelRegistry, PanelStatus, PanelView, api_close_panel, api_focus_panel, api_open_panel,
-    apply_layout, layout_statuses, panel_menu_rows, panel_statuses, register_catalog_panels,
-    register_panel, register_panel_menu, request_panel, show_panel,
+    apply_layout, layout_statuses, panel_menu_handler, panel_menu_rows, panel_statuses,
+    register_catalog_panels, register_panel, register_panel_menu, register_panel_menu_handler,
+    request_panel, show_panel,
 };
 pub use panel_chrome::{
     EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,

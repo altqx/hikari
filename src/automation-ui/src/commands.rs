@@ -12,6 +12,7 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
+use crate::template_panel::register_template_panel;
 use crate::template_state::set_up_template_editor;
 
 pub const COMMAND_AUTOMATION_RUN_MACRO: &str = "automation.run_macro";
@@ -174,6 +175,7 @@ pub fn register_automation_commands(
         })
         .unwrap_or((None, None));
     set_up_template_editor(helper_path.clone(), shared_include.clone(), cx);
+    register_template_panel(cx);
     let executor = Arc::new(
         AutomationMacroExecutor::new(helper_path, shared_include)
             .with_text_measure(text_measure)

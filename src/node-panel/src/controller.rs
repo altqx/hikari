@@ -2236,7 +2236,13 @@ impl NodeEffectsController {
                         .collect::<Vec<_>>()
                         .join(" ")
                 } else {
-                    constant_text(&val)
+                    let choice = (f.kind == FieldKind::Choice)
+                        .then(|| val.as_str())
+                        .flatten()
+                        .map(|id| choice_title(&n.node_type, &f.name, id, self.i18n.as_ref()));
+                    choice
+                        .filter(|title| !title.is_empty())
+                        .unwrap_or_else(|| constant_text(&val))
                 };
                 let label = field_display_name(&f.name, self.i18n.as_ref());
                 field_rows.push(CanvasCardField {

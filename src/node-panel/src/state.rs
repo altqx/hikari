@@ -47,7 +47,7 @@ pub struct NodeEffects {
     controller: NodeEffectsController,
     session: Option<Entity<DocumentSessionEntity>>,
     mode_on: bool,
-    graph_panels: usize,
+    graph_panel_shown: bool,
     commit_task: Option<Task<()>>,
     timed_edits: u64,
     poll_task: Option<Task<()>>,
@@ -109,7 +109,7 @@ impl NodeEffects {
             controller,
             session: None,
             mode_on: false,
-            graph_panels: 0,
+            graph_panel_shown: false,
             commit_task: None,
             timed_edits: 0,
             poll_task: None,
@@ -231,14 +231,9 @@ impl NodeEffects {
         self.set_mode(on, cx);
     }
 
-    /// Called by a Graph panel while it is open, so the preview runs outside Node effects mode too.
-    pub fn graph_panel_opened(&mut self, cx: &mut Context<Self>) {
-        self.graph_panels += 1;
-        self.sync_shown(cx);
-    }
-
-    pub fn graph_panel_closed(&mut self, cx: &mut Context<Self>) {
-        self.graph_panels = self.graph_panels.saturating_sub(1);
+    /// The preview also runs outside Node effects mode while the Graph panel is on screen.
+    pub(crate) fn set_graph_panel_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        self.graph_panel_shown = shown;
         self.sync_shown(cx);
     }
 
@@ -247,7 +242,7 @@ impl NodeEffects {
     }
 
     fn sync_shown(&mut self, cx: &mut Context<Self>) {
-        let shown = self.mode_on || self.graph_panels > 0;
+        let shown = self.mode_on || self.graph_panel_shown;
         if shown == self.controller.shown() {
             return;
         }
