@@ -44,8 +44,8 @@ pub use focus::{
 pub(crate) use focus::{is_space_click, note_push_button, space_activates, space_held};
 pub use gallery::{CONTROL_GALLERY_ENV, ControlGallery, open_control_gallery};
 pub use input_box::{InputBox, InputBoxEvent, InputBoxOptions};
-pub(crate) use popover::popover_is_open;
 pub use popover::{Popover, PopoverHandler};
+pub(crate) use popover::{popover_backdrop, popover_is_open, popover_panel};
 pub use quick_frame::QuickPlace;
 pub use quick_pick::{QuickPick, QuickPickEvent, QuickPickOptions};
 pub(crate) use range::window_drag_listeners;
