@@ -12,7 +12,7 @@ use super::focus::{control_focus, tab_focused};
 use super::style::{
     CONTROL_HEIGHT, ControlColours, darker, focus_outline, lighter, rgba, with_opacity,
 };
-use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
+use crate::i18n_layout::program_direction;
 
 pub type ValueHandler = Rc<dyn Fn(f64, &mut Window, &mut App)>;
 
