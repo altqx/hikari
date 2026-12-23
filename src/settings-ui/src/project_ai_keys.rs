@@ -13,7 +13,10 @@ use hikari_settings::WindowId;
 use hikari_shell::controls::{
     Button, ControlColours, TextField, ToolButton, icon_element, label_height, rgba,
 };
-use hikari_shell::{CommandRegistry, OpenProject, active_theme, load_project_tier, window_project};
+use hikari_shell::{
+    CommandRegistry, LocaleDirectionExt as _, OpenProject, active_theme, load_project_tier,
+    program_direction, window_project,
+};
 use hikari_workspace::project_credentials::ProjectCredentials;
 use hikari_workspace::project_file::ProjectFile;
 use hikari_workspace::project_keys::{KeyName, KeySource, resolve_project_key};
@@ -231,9 +234,10 @@ fn inline_bar(
     div()
         .w_full()
         .py(px(5.0))
-        .pl(px(10.0))
-        .pr(px(6.0))
+        .ps_for(program_direction(cx), px(10.0))
+        .pe_for(program_direction(cx), px(6.0))
         .flex()
+        .flex_row_for(program_direction(cx))
         .items_center()
         .gap(px(8.0))
         .bg(rgba(c.raised))
@@ -467,7 +471,15 @@ impl SettingsPanelView {
                 .text_color(rgba(c.muted))
                 .child(self.keys_tr(id, cx))
         };
-        let columns = || div().w_full().flex().items_center().gap(px(8.0));
+        let dir = program_direction(cx);
+        let columns = || {
+            div()
+                .w_full()
+                .flex()
+                .flex_row_for(dir)
+                .items_center()
+                .gap(px(8.0))
+        };
         let mut table = div().w_full().flex().flex_col().gap(px(6.0)).child(
             columns()
                 .child(
@@ -547,6 +559,7 @@ impl SettingsPanelView {
                             .flex_1()
                             .min_w_0()
                             .flex()
+                            .flex_row_for(dir)
                             .items_center()
                             .gap(px(4.0))
                             .child(
@@ -578,6 +591,7 @@ impl SettingsPanelView {
             .w_full()
             .mt(px(6.0))
             .flex()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .gap(px(8.0))
             .child(

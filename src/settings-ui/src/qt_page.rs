@@ -17,7 +17,10 @@ use hikari_shell::controls::{
     Button, CheckBox, ComboBox, ControlColours, FieldLook, field_frame, icon_element, label_height,
     paint_chevron, rgba, spin_box_height, tab_focused,
 };
-use hikari_shell::{SettingsTab, active_theme, with_text_menu};
+use hikari_shell::{
+    LayoutDirection, LocaleDirectionExt as _, SettingsTab, active_theme, program_direction,
+    with_text_menu,
+};
 use hikari_theme::UiFont;
 
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
@@ -429,11 +432,11 @@ impl SettingsPanelView {
             let mut row = div()
                 .id(("settings-node", idx))
                 .flex()
-                .flex_row()
+                .flex_row_for(program_direction(cx))
                 .items_center()
                 .flex_shrink_0()
                 .h(px(TREE_ROW_HEIGHT))
-                .pr(px(TREE_PADDING))
+                .pe_for(program_direction(cx), px(TREE_PADDING))
                 .gap(px(TREE_GAP))
                 .rounded(px(4.0))
                 .text_color(rgba(c.text))
@@ -456,7 +459,7 @@ impl SettingsPanelView {
                     ..
                 } => {
                     row = row
-                        .pl(px(TREE_PADDING))
+                        .ps_for(program_direction(cx), px(TREE_PADDING))
                         .when(*has_children, |el| el.aria_expanded(*expanded));
                     let fold_id = page_id.clone();
                     let mark = div()
@@ -514,7 +517,10 @@ impl SettingsPanelView {
                 }
                 SidebarEntryKind::Section { .. } => {
                     let depth = f32::from(entry.depth.max(1));
-                    row = row.pl(px(TREE_PAGE_LABEL_X + TREE_CHILD_INDENT * depth));
+                    row = row.ps_for(
+                        program_direction(cx),
+                        px(TREE_PAGE_LABEL_X + TREE_CHILD_INDENT * depth),
+                    );
                 }
             }
             row = row.child(
@@ -552,7 +558,10 @@ impl SettingsPanelView {
             .w(px(SIDEBAR_WIDTH))
             .h_full()
             .bg(rgba(active_theme(cx).roles.background()))
-            .border_r_1()
+            .map(|el| match program_direction(cx) {
+                LayoutDirection::Ltr => el.border_r_1(),
+                LayoutDirection::Rtl => el.border_l_1(),
+            })
             .border_color(rgba(c.line))
             .child(list)
             .into_any_element()
@@ -658,20 +667,26 @@ impl SettingsPanelView {
                 let input = self.input_for(id, InputKind::Number(spec), &current, window, cx);
                 let step_id = id.to_owned();
                 let this = cx.entity().downgrade();
-                let stepper = spin_arrows(&format!("spin-{id}"), &c, move |delta, _window, cx| {
-                    let _ = this.update(cx, |this, cx| this.step_number(&step_id, spec, delta, cx));
-                });
+                let stepper = spin_arrows(
+                    &format!("spin-{id}"),
+                    program_direction(cx),
+                    &c,
+                    move |delta, _window, cx| {
+                        let _ =
+                            this.update(cx, |this, cx| this.step_number(&step_id, spec, delta, cx));
+                    },
+                );
                 let unit = spec.unit.map(|unit| label_text(&unit, cx, &self.i18n));
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(program_direction(cx))
                     .items_center()
                     .gap(px(6.0))
                     .child(
                         input_frame(&input, false, window, cx)
                             .w(px(NUMBER_WIDTH))
                             .h(px(spin_box_height(window, cx)))
-                            .pr(px(12.0))
+                            .pe_for(program_direction(cx), px(12.0))
                             .child(sized_input(&input, name, font_px, cx).text_center())
                             .child(stepper),
                     )
@@ -685,7 +700,7 @@ impl SettingsPanelView {
                 let input = self.input_for(id, InputKind::Percent, &current, window, cx);
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(program_direction(cx))
                     .items_center()
                     .gap(px(8.0))
                     .child(
@@ -758,6 +773,7 @@ impl SettingsPanelView {
                     .px(px(FIELD_TEXT_INSET))
                     .overflow_hidden()
                     .whitespace_nowrap()
+                    .text_align_by(&text)
                     .child(text)
                     .into_any_element()
             }
@@ -776,7 +792,7 @@ impl SettingsPanelView {
         let search_name = self.tr("options-search-settings", cx);
         div()
             .flex()
-            .flex_row()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .gap(px(8.0))
             .h(px(40.0))
@@ -822,12 +838,12 @@ impl SettingsPanelView {
             div()
                 .id("settings-file-problem")
                 .flex()
-                .flex_row()
+                .flex_row_for(program_direction(cx))
                 .items_center()
                 .gap(px(8.0))
                 .py(px(6.0))
-                .pl(px(10.0))
-                .pr(px(6.0))
+                .ps_for(program_direction(cx), px(10.0))
+                .pe_for(program_direction(cx), px(6.0))
                 .bg(rgba(c.raised))
                 .border_t_1()
                 .border_b_1()
@@ -872,8 +888,8 @@ impl SettingsPanelView {
         Some(
             div()
                 .flex()
-                .flex_row()
-                .pl(px(12.0))
+                .flex_row_for(program_direction(cx))
+                .ps_for(program_direction(cx), px(12.0))
                 .child(tab_el(
                     "settings-scope-yours",
                     yours,
@@ -900,7 +916,14 @@ pub(crate) fn sized_input(
     cx: &App,
 ) -> Input {
     let c = ControlColours::active(cx);
+    let input = state.read(cx);
+    let shown = if input.value().is_empty() {
+        input.presentation().placeholder().clone()
+    } else {
+        input.value()
+    };
     Input::new(state)
+        .text_align_by(&shown)
         .aria_label(name)
         .appearance(false)
         .selection_colors(rgba(c.accent), rgba(c.on_accent))
@@ -940,6 +963,7 @@ fn input_look(state: &Entity<InputState>, disabled: bool, window: &Window, cx: &
 
 fn spin_arrows(
     id: &str,
+    dir: LayoutDirection,
     c: &ControlColours,
     on_step: impl Fn(i64, &mut Window, &mut App) + 'static,
 ) -> Div {
@@ -977,7 +1001,7 @@ fn spin_arrows(
     };
     div()
         .absolute()
-        .right(px(3.0))
+        .end_for(dir, px(3.0))
         .top(px(1.0))
         .flex()
         .flex_col()
