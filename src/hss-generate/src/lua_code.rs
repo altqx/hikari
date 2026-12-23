@@ -77,10 +77,13 @@ fn fills_in_names(line: &Line) -> bool {
 
 /// The texts that `$style` and `$actor` stand for. They are filled in before a template's `!code!`
 /// is looked for, so they can be a part of it.
-fn names_of(karaoke: &KaraokeBlock) -> impl Iterator<Item = &String> {
-    let other = [&karaoke.kanji_style, &karaoke.translation_style];
-    let other = other.into_iter().flatten();
-    [&karaoke.style, &karaoke.actor].into_iter().chain(other)
+fn names_of(karaoke: &KaraokeBlock) -> [&str; 4] {
+    [
+        &karaoke.style,
+        &karaoke.actor,
+        karaoke.kanji_style.as_deref().unwrap_or_default(),
+        karaoke.translation_style.as_deref().unwrap_or_default(),
+    ]
 }
 
 /// The Lua that a file's templates run together, `None` when they hold none.
@@ -99,19 +102,20 @@ pub fn templates_code(
         .collect();
     let holds_lua = lines.iter().any(|(_, line)| template_holds_lua(line));
     let is_filled_in = holds_lua && lines.iter().any(|(_, line)| fills_in_names(line));
-    let fields: BTreeSet<&[u8]> = karaoke
+    let names: BTreeSet<[&str; 4]> = karaoke
         .iter()
-        .flat_map(|k| names_of(k))
-        .filter(|name| is_filled_in || name.contains('!'))
-        .map(String::as_bytes)
+        .map(|karaoke| names_of(karaoke))
+        .filter(|names| is_filled_in || names.iter().any(|name| name.contains('!')))
         .collect();
-    if lines.is_empty() || (fields.is_empty() && !holds_lua) {
+    if lines.is_empty() || (names.is_empty() && !holds_lua) {
         return None;
     }
     let code = lines.iter().flat_map(|(templater, line)| {
         [templater.as_bytes(), &line.style, &line.effect, &line.text]
     });
-    Some(LuaCodeId::of(code.chain(fields)))
+    Some(LuaCodeId::of(
+        code.chain(names.iter().flatten().map(|name| name.as_bytes())),
+    ))
 }
 
 /// The Lua that a graph's nodes run, `None` when it has none.
