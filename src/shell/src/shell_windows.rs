@@ -7,6 +7,7 @@ use gpui::{
 use hikari_settings::WindowId;
 
 use crate::adapters::SharedSessionEntity;
+use crate::overlays::forget_notices;
 use crate::seams_adapters::{MediaSessionEntity, MediaSessionHandle, WorkspaceHandle};
 use crate::status_bar::forget_status_bar;
 
@@ -247,6 +248,7 @@ fn forget_window(cx: &mut App, closed: GpuiWindowId) {
     windows.shared_sessions.remove(&shell);
     windows.media.remove(&shell);
     forget_status_bar(shell, cx);
+    forget_notices(shell, cx);
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) {
         let active = workspace.read(cx).active_window();
         if !is_shell_window_open(active, cx) {

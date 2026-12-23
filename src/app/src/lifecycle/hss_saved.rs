@@ -22,7 +22,7 @@ use serde_json::Value;
 
 use super::autosave::{keep_replaced_file, replaced_files};
 use super::dialog_window::{tr, tr_args};
-use crate::document_commands::save_target_of;
+use crate::document_commands::{save_target_of, window_of};
 
 /// Call it once `id` was written to `file`; `first_save` when it had no file before.
 pub(crate) fn after_save(id: DocumentId, file: &Path, first_save: bool, cx: &mut App) {
@@ -208,9 +208,7 @@ fn tell_ass(id: DocumentId, file: &Path, written: Result<(), NoAss>, cx: &mut Ap
     );
     let mut notice =
         LogNoticeRequest::new(LogSeverity::Warning, title.to_string(), text).details(details);
-    notice.window = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|ws| ws.0.read(cx).window_of(id));
+    notice.window = window_of(id, cx);
     post_notice(cx, notice);
 }
 
