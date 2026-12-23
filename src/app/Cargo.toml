@@ -87,6 +87,7 @@ hikari-perf.workspace = true
 hikari-plugin-protocol.workspace = true
 hikari-plugin-runtime = { path = "../plugin-runtime" }
 hikari-plugins-ui = { path = "../plugins-ui" }
+hikari-presence.workspace = true
 hikari-seams.workspace = true
 hikari-settings.workspace = true
 hikari-settings-ui.workspace = true
