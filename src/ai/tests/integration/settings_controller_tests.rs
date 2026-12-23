@@ -565,6 +565,35 @@ fn signing_out_of_codex_ends_it_unless_the_keychain_refuses() {
 }
 
 #[test]
+fn a_cancelled_codex_sign_in_leaves_nothing_and_one_openai_ended_says_so() {
+    let env = Env::new("codex-ends", false);
+    let set_mode = |mode: &str| mode.clone_into(&mut env.http.mode.lock().unwrap());
+    set_mode("hang-device");
+    let (changed, changes) = mpsc::channel();
+    env.ctrl
+        .on_changed(Arc::new(move || changed.send(()).is_ok()));
+    env.ctrl.sign_in_codex_in_background(false);
+    while env.ctrl.codex().state != "code" {
+        changes.recv_timeout(Duration::from_secs(20)).unwrap();
+    }
+    assert_eq!(env.ctrl.codex().user_code, "ABCD-1234");
+    env.ctrl.cancel_sign_in();
+    let cancelled = env.ctrl.codex();
+    assert_eq!((&*cancelled.state, &*cancelled.error), ("", ""));
+    assert_eq!(cancelled.signed_in, None);
+
+    set_mode("ok");
+    let email = env.ctrl.sign_in_codex_device().unwrap();
+    assert_eq!(email, "user@example.com");
+    assert_eq!(env.ctrl.codex().signed_in, Some(true));
+
+    set_mode("refuse-refresh");
+    env.ctrl.check_codex();
+    let ended = env.ctrl.codex();
+    assert_eq!((ended.signed_in, &*ended.error), (Some(false), "expired"));
+}
+
+#[test]
 fn adding_gemini_tests_typed_key_then_stores_it_and_models() {
     let e = Env::new("add-gemini", true);
     e.ctrl.open_draft();
@@ -953,6 +982,37 @@ fn mcp_server_saved_without_secrets_which_go_to_keychain() {
         parsed.environment.get("API_TOKEN").map(String::as_str),
         Some("super-secret")
     );
+}
+
+#[test]
+fn a_running_component_learns_of_every_change_to_an_mcp_server() {
+    let e = Env::new("mcp-announce", true);
+    let servers = AiMcpServers::new(Arc::clone(&e.settings), e.ai.clone());
+    let form = |id: &str| McpServerForm {
+        id: id.to_owned(),
+        name: "Docs".to_owned(),
+        transport: "http".to_owned(),
+        url: "https://example.com/mcp".to_owned(),
+        bearer: "made-up-token".to_owned(),
+        ..McpServerForm::default()
+    };
+    let (changed, news) = std::sync::mpsc::channel();
+    e.ai.on_mcp_servers_changed(Arc::new(move || {
+        let _ = changed.send(());
+    }));
+    let revision_seen = || {
+        news.recv_timeout(Duration::from_secs(10)).unwrap();
+        let status = servers.servers()[0].status.clone().unwrap();
+        assert_eq!(status.state, "ready");
+        status.tools
+    };
+
+    let id = servers.save(form("")).unwrap();
+    let host = e.ai.ensure_sidecar().unwrap();
+    host.request("providers_seen", Value::Null, Box::new(|_| {}));
+    assert_eq!(revision_seen(), 1);
+    servers.save(form(&id)).unwrap();
+    assert_eq!(revision_seen(), 2);
 }
 
 #[test]

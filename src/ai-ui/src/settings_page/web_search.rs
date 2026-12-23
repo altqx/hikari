@@ -8,7 +8,7 @@ use hikari_ai::settings_controller::{ProviderRow, SearchState, search_keys_url};
 use hikari_settings::{SettingValue, ids as setting_ids};
 use hikari_shell::active_theme;
 use hikari_shell::controls::{
-    Button, CheckBox, ComboBox, ControlColours, LinkButton, TextField, ToolButton, rgba,
+    Button, ComboBox, ControlColours, LinkButton, TextField, ToolButton, rgba,
 };
 
 use super::AiSettingsPageView;
@@ -98,6 +98,13 @@ impl SearchKeyEntry {
 }
 
 impl AiSettingsPageView {
+    /// The name of the search service that gets the web searches, when there is one.
+    pub(super) fn search_service_in_use(&self, cx: &App) -> Option<SharedString> {
+        let on = self.stored(setting_ids::AI_WEB_SEARCH, cx) == SettingValue::Bool(true);
+        let service = &self.search_key.as_ref()?.service;
+        (on && !service.is_empty()).then(|| service_name(service, cx))
+    }
+
     /// Empties the key field after a save or another choice of service, and looks up whether the
     /// chosen service has a key.
     pub(super) fn sync_search_service(&mut self, cx: &Context<Self>) {
@@ -216,22 +223,12 @@ impl AiSettingsPageView {
             .map(|entry| entry.service.clone())
             .unwrap_or_default();
         let search = self.controller.search();
-        let this = cx.entity().downgrade();
         let mut rows = div()
-            .child(
-                CheckBox::new(
-                    "setting_ai.webSearch",
-                    tr_cx(cx, "options-let-ai-search-the-web"),
-                )
-                .inset(1.0, 9.0)
-                .wrap()
-                .checked(on)
-                .on_toggle(move |on, _, cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        this.put(setting_ids::AI_WEB_SEARCH, on, cx);
-                    });
-                }),
-            )
+            .child(self.setting_check(
+                setting_ids::AI_WEB_SEARCH,
+                "options-let-ai-search-the-web",
+                cx,
+            ))
             .child(check_note(tr_cx(cx, "options-the-agent-can-look-up"), cx));
         let providers = self.controller.providers();
         if on && !providers.is_empty() {

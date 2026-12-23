@@ -8,6 +8,7 @@ mod agent_host;
 mod agent_scripts;
 mod ai_agents;
 mod ai_channel;
+mod ai_mcp_project;
 mod ai_ports;
 mod ai_review;
 #[cfg(all(test, target_os = "linux"))]
@@ -497,6 +498,7 @@ fn install_ai_runtime(
     let codex_sign_in = ai_agents::agent_ports(user_folder, &agent_folders, &mut ports);
     let features = AiFeatures::new(Arc::clone(&settings), ports);
     agent_folders.follow(&features, cx);
+    cx.set_global(automation_plugins::PluginMcpUser(features.clone()));
     ai_agents::lend_while_running(&features, codex_sign_in, cx);
     let ai_settings_controller = AiSettingsController::new(features.clone());
     if has_ai_updater {
@@ -507,7 +509,7 @@ fn install_ai_runtime(
         Arc::clone(&settings),
         features.clone(),
         mcp_endpoint,
-        None,
+        Some(ai_mcp_project::active_project_folder(cx)),
         false,
     ));
     let mcp_servers = Arc::new(AiMcpServers::new(Arc::clone(&settings), features.clone()));
@@ -543,13 +545,16 @@ fn install_ai_runtime(
     cx.set_global(AiSettingsBridgeHandle(bridge));
 
     cx.update_global::<SettingsPageRegistry, _>(|pages, _| {
-        pages.register(AiSettingsPageRegistration::new(
-            ai_settings_controller,
-            features.clone(),
-            Arc::clone(&settings),
-            mcp_servers,
-            Some(mcp),
-        ));
+        pages.register(
+            AiSettingsPageRegistration::new(
+                ai_settings_controller,
+                features.clone(),
+                Arc::clone(&settings),
+                mcp_servers,
+                Some(mcp),
+            )
+            .with_skills_folder(user_folder.map(|folder| folder.join("ai").join("skills"))),
+        );
     });
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
         panels.register(AgentPanelRegistration::new(agent_controller.clone()));

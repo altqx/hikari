@@ -3765,6 +3765,7 @@ dependencies = [
  "gpui-component",
  "hikari-a11y",
  "hikari-ai",
+ "hikari-api",
  "hikari-ass",
  "hikari-base64",
  "hikari-dock",

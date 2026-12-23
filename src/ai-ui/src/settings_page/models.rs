@@ -6,21 +6,19 @@ use gpui::{
     AppContext as _, Bounds, Context, Div, Entity, FocusHandle, IntoElement, ParentElement as _,
     Pixels, SharedString, Styled as _, Subscription, Window, div, px,
 };
-use gpui_component::input::InputState;
 use hikari_ai::model_picker::ModelPickerRequest;
 use hikari_ai::providers::{ROLES, Role, role_id};
-use hikari_settings::{SettingValue, SettingsFile, ids as setting_ids};
-use hikari_shell::SettingsHandle;
-use hikari_shell::controls::{Button, TextField};
+use hikari_shell::controls::Button;
 
 use super::AiSettingsPageView;
 use super::parts::{form_row, muted_text, row, section, tracked};
+use super::setting_rows::FileSetting;
 use crate::model_picker::{ModelPickerEvent, ModelPickerView, model_picker_texts};
 use crate::tr_cx;
 
 pub(super) const CHOICE_WIDTH: f32 = 420.0;
 
-fn role_name(role: Role) -> &'static str {
+pub(super) fn role_name(role: Role) -> &'static str {
     match role {
         Role::Chat => "options-chat",
         Role::Translator => "options-translator",
@@ -52,50 +50,6 @@ impl RoleButton {
 pub(super) struct RolePicker {
     view: Entity<ModelPickerView>,
     _events: Subscription,
-}
-
-pub(super) struct FileSetting {
-    setting: &'static str,
-    label: &'static str,
-    text: Entity<InputState>,
-}
-
-impl FileSetting {
-    pub(super) fn translation_models(
-        window: &mut Window,
-        cx: &mut Context<AiSettingsPageView>,
-    ) -> [Self; 2] {
-        [
-            (
-                setting_ids::TRANSLATION_TRANSLATOR,
-                "options-translator-model",
-            ),
-            (setting_ids::TRANSLATION_REVIEWER, "options-reviewer-model"),
-        ]
-        .map(|(setting, label)| Self {
-            setting,
-            label,
-            text: cx.new(|cx| InputState::new(window, cx)),
-        })
-    }
-}
-
-fn setting_text(value: SettingValue) -> String {
-    match value {
-        SettingValue::List(items) => items.join(", "),
-        SettingValue::Text(text) => text,
-        SettingValue::Int(_) | SettingValue::Bool(_) => String::new(),
-    }
-}
-
-fn open_settings_file(cx: &mut gpui::App) {
-    let file = cx
-        .try_global::<SettingsHandle>()
-        .and_then(|settings| settings.0.read(cx).file_store())
-        .map(|store| store.files().path(SettingsFile::Settings));
-    if let Some(file) = file {
-        cx.open_with_system(&file);
-    }
 }
 
 impl AiSettingsPageView {
@@ -170,35 +124,11 @@ impl AiSettingsPageView {
             .translation_models
             .take()
             .unwrap_or_else(|| FileSetting::translation_models(window, cx));
-        for setting in &settings {
-            let stored = setting_text(self.stored(setting.setting, cx));
-            if setting.text.read(cx).value() != stored.as_str() {
-                setting
-                    .text
-                    .update(cx, |text, cx| text.set_value(stored, window, cx));
-            }
-        }
-        let mut rows = div();
-        for setting in &settings {
-            let label = tr_cx(cx, setting.label);
-            let open = Button::new(
-                SharedString::from(format!("{}.openFile", setting.setting)),
-                tr_cx(cx, "options-open-settings-file"),
-            )
-            .icon("folder-open")
-            .on_click(|_, _, cx| open_settings_file(cx));
-            let field = TextField::new(format!("setting_{}", setting.setting), &setting.text)
-                .read_only(true)
-                .aria_label(label.clone());
-            rows = rows.child(form_row(
-                setting.setting,
-                label,
-                row(cx)
-                    .child(div().flex_1().min_w_0().child(field))
-                    .child(open),
-                cx,
-            ));
-        }
+        let mut rows = div().children(
+            settings
+                .each_ref()
+                .map(|setting| self.file_setting_row(setting, window, cx)),
+        );
         self.translation_models = Some(settings);
         let has_provider = !self.controller.providers().is_empty();
         let controller = self.controller.clone();
