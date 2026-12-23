@@ -16,7 +16,8 @@ use std::sync::Arc;
 use gpui::{App, BorrowAppContext as _, Global};
 use hikari_audio_core::kanji_timer::has_karaoke_tags;
 use hikari_automation_ui::{
-    AutomationRuntimeConfig, COMMAND_SHORTCUTS_IN_SETTINGS, register_automation_runtime,
+    AutomationRuntimeConfig, AutomationRuntimeHandle, COMMAND_SHORTCUTS_IN_SETTINGS,
+    register_automation_runtime,
 };
 use hikari_hotkeys::HotkeyFilterMode;
 use hikari_os_hooks::OsSandbox;
@@ -34,6 +35,7 @@ use hikari_shell::{
     CommandRegistry, MessageBoxSpec, PanelAction, PanelRegistrationStore, WorkspaceHandle,
     ask_question, request_panel,
 };
+use hikari_tools_ui::LoadedExportScripts;
 use hikari_webview_panel::register_webview_panel;
 use serde_json::Value;
 
@@ -44,6 +46,17 @@ use crate::audio_wiring::has_audio;
 use crate::video_wiring::live_video;
 
 pub(crate) use plugin_programs::PluginMcpUser;
+
+pub(crate) fn export_scripts(cx: &App) -> LoadedExportScripts {
+    let Some(runtime) = cx.try_global::<AutomationRuntimeHandle>() else {
+        return LoadedExportScripts::default();
+    };
+    let (scripts, runner) = runtime.0.read(cx).export_filters();
+    LoadedExportScripts {
+        scripts,
+        runner: Some(Arc::new(runner)),
+    }
+}
 
 fn show_panel(panel_name: &str, cx: &mut App) {
     request_panel(panel_name, PanelAction::Show, cx);

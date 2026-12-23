@@ -12,10 +12,11 @@ use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task, WeakEntity,
 };
 use hikari_automation::{
-    AutomationManager, BUILTIN_KARAOKE_TEMPLATER, BehindDrive, DialogHandler, DialogReply,
-    MacroRef, RecommendedScriptSpec, Resolution, RunLineLevel, RunOutcome, ScriptHostEvent,
-    ServiceHandler, ServiceReply, automation_folders, choose_autoload_scripts, is_builtin_script,
-    macro_snapshot_of, script_file_name,
+    AutomationExportFilterRunner, AutomationManager, BUILTIN_KARAOKE_TEMPLATER, BehindDrive,
+    DialogHandler, DialogReply, MacroRef, RecommendedScriptSpec, Resolution, RunLineLevel,
+    RunOutcome, ScriptHostEvent, ServiceHandler, ServiceReply, automation_folders,
+    choose_autoload_scripts, export_scripts_info, is_builtin_script, macro_snapshot_of,
+    script_file_name,
 };
 use hikari_document::{DocumentId, SessionSerial};
 use hikari_helper_framing::MAX_PAYLOAD;
@@ -446,6 +447,19 @@ impl AutomationRuntime {
     /// Whether a plugin or AI agent may run `path`: it is loaded, and its file hasn't changed since.
     pub fn may_run_for_api(&self, path: &str) -> bool {
         self.manager.unchanged_since_load(path)
+    }
+
+    /// The loaded scripts' export filters, and what runs them.
+    pub fn export_filters(
+        &self,
+    ) -> (
+        Vec<hikari_tools::export_steps::ExportScriptInfo>,
+        AutomationExportFilterRunner,
+    ) {
+        (
+            export_scripts_info(&self.manager),
+            AutomationExportFilterRunner::new(&self.manager),
+        )
     }
 
     pub(crate) fn registry(&mut self) -> &hikari_automation::AutomationRegistry {
