@@ -80,29 +80,6 @@ impl BuiltinTheme {
         }
     }
 
-    /// The built-in theme painted for `chosen`, switching to the `pair` theme of the
-    /// system's side when following a known system scheme.
-    pub fn effective(
-        chosen: &str,
-        follow_system: bool,
-        system_dark: Option<bool>,
-        pair: impl Fn(ThemeType) -> String,
-    ) -> Self {
-        let chosen = Self::from_id(chosen).unwrap_or_default();
-        let Some(dark) = system_dark.filter(|_| follow_system) else {
-            return chosen;
-        };
-        let side = match (chosen.theme_type().is_high_contrast(), dark) {
-            (true, true) => ThemeType::HighContrastDark,
-            (true, false) => ThemeType::HighContrastLight,
-            (false, true) => ThemeType::Dark,
-            (false, false) => ThemeType::Light,
-        };
-        Self::from_id(&pair(side))
-            .filter(|paired| paired.theme_type() == side)
-            .unwrap_or(Self::of_type(side))
-    }
-
     pub const fn theme_type(self) -> ThemeType {
         match self {
             Self::Light => ThemeType::Light,
@@ -509,45 +486,4 @@ impl ThemeMetrics {
     pub const GRID_ROW_HEIGHT: f32 = 22.0;
     pub const GRID_HEADER_HEIGHT: f32 = 24.0;
     pub const SPACING: [f32; 5] = [4.0, 8.0, 12.0, 16.0, 24.0];
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{BuiltinTheme, ThemeType};
-
-    #[test]
-    fn effective_theme_follows_the_system_side_like_qt() {
-        let pairs = |side: ThemeType| match side {
-            ThemeType::Light => "light".to_owned(),
-            ThemeType::Dark => "highContrastBlack".to_owned(),
-            ThemeType::HighContrastLight => "highContrastWhite".to_owned(),
-            ThemeType::HighContrastDark => "dark".to_owned(),
-        };
-        let cases = [
-            ("light", false, Some(true), BuiltinTheme::Light),
-            ("light", true, None, BuiltinTheme::Light),
-            ("dark", true, Some(false), BuiltinTheme::Light),
-            ("light", true, Some(true), BuiltinTheme::Dark),
-            (
-                "highContrastBlack",
-                true,
-                Some(false),
-                BuiltinTheme::HighContrastWhite,
-            ),
-            (
-                "highContrastWhite",
-                true,
-                Some(true),
-                BuiltinTheme::HighContrastBlack,
-            ),
-            ("plugin.missing", false, None, BuiltinTheme::Dark),
-        ];
-        for (chosen, follow, system_dark, expected) in cases {
-            assert_eq!(
-                BuiltinTheme::effective(chosen, follow, system_dark, pairs),
-                expected,
-                "{chosen} follow={follow} system_dark={system_dark:?}"
-            );
-        }
-    }
 }

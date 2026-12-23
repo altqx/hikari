@@ -881,7 +881,7 @@ With no cache entry, the app looks for the ASS that **Also write ASS on save** o
 
 ### The maths library
 
-Lua's `math.*` and the node engine use a bundled, correctly rounded maths library, so generated Lines are the same bytes on every OS (Q907). The candidate is [CORE-MATH](https://core-math.gitlabpages.inria.fr/). Its `binary64` functions cover LuaJIT's transcendental `math` functions, including `^` through `pow`; `sqrt`, `floor`, `fmod`, `ldexp` and `frexp` are exact already. It is under the MIT licence, which is compatible with GPL-3 (checked at commit `4531625f` on 2026-11-30). [Part 3](#parts) settles how it builds with MSVC.
+Lua's `math.*` and the node engine use a bundled, correctly rounded maths library, so generated Lines are the same bytes on every OS (Q907). It is [CORE-MATH](https://core-math.gitlabpages.inria.fr/), in `ports/hikari-cmath`. Its `binary64` functions cover LuaJIT's transcendental `math` functions, including `^` through `pow`; `sqrt`, `floor`, `fmod`, `ldexp` and `frexp` are exact already. It is under the MIT licence, which is compatible with GPL-3. On Windows it builds with clang-cl, because MSVC lacks `__int128` and the GCC builtins. LuaJIT also places string keys by their text alone, so `pairs()` over them has one order everywhere. A table with tables or functions as keys still has no fixed order.
 
 ## ASS import
 

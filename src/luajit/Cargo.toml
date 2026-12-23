@@ -11,7 +11,7 @@ publish.workspace = true
 layer = "L1"
 
 [features]
-vcpkg = ["dep:mlua", "dep:mlua-sys"]
+vcpkg = ["dep:mlua", "dep:mlua-sys", "dep:hikari-cmath-sys", "hikari-cmath-sys/vcpkg"]
 
 [[test]]
 name = "luajit_runtime"
@@ -19,6 +19,7 @@ path = "tests/luajit_runtime.rs"
 required-features = ["vcpkg"]
 
 [dependencies]
+hikari-cmath-sys = { workspace = true, optional = true }
 mlua = { workspace = true, optional = true }
 mlua-sys = { workspace = true, optional = true }
 unicode-segmentation.workspace = true
