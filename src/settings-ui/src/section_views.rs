@@ -78,7 +78,7 @@ impl SettingsPanelView {
                     .search_result()
                     .is_none_or(|found| found.sections.contains_key(id));
                 let drawn = !own.is_empty() || (found && OWN_SECTIONS.contains(&id));
-                drawn.then_some((id, own))
+                (drawn && !self.section_hidden(id, cx)).then_some((id, own))
             })
             .collect()
     }
