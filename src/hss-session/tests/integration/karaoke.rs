@@ -162,10 +162,39 @@ fn a_block_edit_shows_in_its_lines_and_takes_a_kanji_line_in() {
 }
 
 #[test]
+fn a_line_that_a_block_cannot_take_in_stays_a_line() {
+    let effect = "\n[effect e2c5m7qa] gradient\nsource: m2m2m2m2\nmode: by-line\n";
+    let file = FILE.replace(
+        "@k3m5x2qa 8 9.5\nstyle: Romaji\n> {\\k50}ha{\\k100}na",
+        "[karaoke k3m5x2qa] 8 9.5\nstyle: Romaji\n~ 0 ha\n~ 50 na",
+    ) + effect;
+    let mut session = session(&file);
+    assert_eq!(saved(&session), file);
+    let hana = line_of(session.document(), "k3m5x2qa", 0).id;
+    let kanji = line_of(session.document(), "m2m2m2m2", 0).id;
+    let joined = run(&mut session, |doc| {
+        let native = doc.parts().native.clone().unwrap();
+        native.format().join_kanji(doc, hana, kanji)
+    });
+    assert_eq!(joined, Err(CommandRefusal::Invalid));
+    assert!(session.edit_draft_text(kanji, b"{\\k50}ha{\\k100}na".to_vec()));
+    assert!(session.commit_draft());
+    assert!(saved(&session).contains("@m2m2m2m2 8 9.5\nstyle: Kanji\n> {\\k50}ha{\\k100}na\n"));
+
+    let mut session = self::session(FILE);
+    let line = line_of(session.document(), "k3m5x2qa", 0).id;
+    assert!(session.edit_draft_text(line, b"{\\k50}ha{\\kf40}na".to_vec()));
+    assert!(session.commit_draft());
+    assert!(
+        saved(&session).contains("@k3m5x2qa 8 9.5\nstyle: Romaji\n> {\\k50}ha{\\kf40}na\n")
+    );
+}
+
+#[test]
 fn a_line_that_gets_karaoke_tags_becomes_a_block() {
     let mut session = session(FILE);
     let line = line_of(session.document(), "k3m5x2qa", 0);
-    assert!(session.edit_draft_text(line.id, b"{\\k50}ha{\\kf40}na".to_vec()));
+    assert!(session.edit_draft_text(line.id, b"{\\k50}ha{\\k40}na".to_vec()));
     assert!(session.commit_draft());
     let mut copy = line_of(session.document(), "m2m2m2m2", 0);
     copy.text = b"{\\k150}sa".to_vec();

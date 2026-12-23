@@ -1035,6 +1035,36 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_failed_conversion_gives_back_the_templates_also_after_an_edit(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let desk = Desk::new("convert-templates", cx);
+            let _ = desk.start.send(());
+            let ass = desk.folder.join("song.ass");
+            let template = "Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,{\\an5}";
+            fs::write(&ass, format!("{ASS}{template}\n")).unwrap();
+            let args = json!({ "file": ass });
+            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
+            let id = desk.workspace.read(cx).active_document().unwrap();
+            fs::create_dir(desk.folder.join("taken.hss")).unwrap();
+
+            let failing = plan(id, desk.folder.join("taken.hss"), cx);
+            let go_on = hold_saves(cx);
+            write(failing, Box::new(|saved, _| assert!(!saved)), cx);
+            desk.type_text(id, "Edited meanwhile", cx);
+            go_on.send(()).unwrap();
+            drain(cx);
+            assert!(can_convert(id, cx));
+            desk.save(id, "after", None, cx);
+            drain(cx);
+            let saved = desk.text("song.ass");
+            assert!(
+                saved.contains(template) && saved.contains(",,Edited meanwhile"),
+                "{saved}"
+            );
+        });
+    }
+
+    #[gpui::test]
     fn a_tab_whose_conversion_hangs_closes_without_asking_again(cx: &mut TestAppContext) {
         let (desk, id) = cx.update(|cx| {
             let mut desk = Desk::new("convert-hangs", cx);

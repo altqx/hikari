@@ -177,8 +177,8 @@ impl HssBinding {
         shown.collect()
     }
 
-    /// Gives `document` the Lines of `block` in the places of those in `shown`.
-    /// Gives the block that was there before this edit and earlier ones, for [`follow_changes`](Self::follow_changes).
+    /// Puts the Lines of `block` in `document` in the places of those in `shown`. What it replaced is for
+    /// [`follow_changes`](Self::follow_changes).
     fn show(
         &mut self,
         document: &mut SubtitleDocument,
