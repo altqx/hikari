@@ -112,12 +112,12 @@ One file's diff between two sides. Each window has one Changes tab, and the next
 
 ## The Merge tab
 
-It opens from a conflicted subtitle file in Source control, or when a pull, merge or stash pop leaves one (Q840). It reads the three sides from the index stages, so it works without the [merge driver](#merge-and-diff-drivers).
+It opens from a conflicted subtitle file in Source control, or when a pull, merge or stash pop leaves one (Q840). A file that can only be merged as text opens as text instead. Closing the tab with answers in it asks first. It reads the three sides from the index stages, so it works without the [merge driver](#merge-and-diff-drivers).
 
 - **Merging on their own.** Lines changed on one side only, or changed the same way on both, are merged without asking. So are header keys changed on one side only. The tab opens with them done and counts them: "36 Lines merged on their own".
-- **Conflicts** are the Lines both sides changed differently, a Line changed on one side and removed on the other, and a header key both changed. Each is a card with three columns, **Base**, **Yours** (the current branch) and **Theirs** (the incoming branch's name). Changed fields are marked as in the Changes tab. The card's buttons are **Take yours**, **Take theirs**, **Take both** (only for Lines: keeps both, Yours first) and **Edit…**, which opens the result Line in a Line editor inside the card.
+- **Conflicts** are the Lines both sides changed differently, a Line changed on one side and removed on the other, and a header key both changed. Each is a card with three columns, **Base**, **Yours** (the current branch) and **Theirs** (the incoming branch's name). During a rebase Yours stays the branch being rebased, and after a stash pop Theirs reads "Stashed changes". Changed fields are marked as in the Changes tab. The card's buttons are **Take yours**, **Take theirs**, **Take both** (only for Lines: keeps both, Yours first) and **Edit…**, which opens the result inside the card as the text it has in the file. Text that doesn't fit there is refused.
 - **Toolbar**: "3 conflicts left", **Previous conflict** and **Next conflict** (the Previous change and Next change keys), **Conflicts | All changes**, **Open as text**, and **Abort merge…**.
-- **Finish** (primary, enabled when no conflict is left) writes the file and stages it. If the file is open in a tab, that tab reloads. The tab then closes and Source control moves the file to Staged.
+- **Finish** (primary, enabled when no conflict is left) writes the file and stages it. If the file is open in a tab, that tab reloads; with unsaved changes there, Finish asks to save or undo them first. If something else wrote the file since the Merge tab opened, the tab says that Finish replaces it. The tab then closes and Source control moves the file to Staged.
 - **Matching Lines** across the three sides follows the same rule as the Changes tab: by id for `.hss`, and Q875's rule for `.ass`. Two `.hss` Lines inserted at the same place on both sides are kept, ordered by start (Q882).
 
 ## Line history

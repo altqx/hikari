@@ -17,13 +17,13 @@ pub(in super::super) struct ShownFile {
     pub compared: Compared,
 }
 
-pub(super) enum LineChanges {
+pub(in super::super) enum LineChanges {
     Ass(AssDiff),
     Hss(HssChanges),
 }
 
 impl LineChanges {
-    fn between(old: &[u8], new: &[u8], path: &str) -> Option<Self> {
+    pub fn between(old: &[u8], new: &[u8], path: &str) -> Option<Self> {
         let path = path.to_lowercase();
         if path.ends_with(".hss") {
             return HssChanges::new(old, new).map(Self::Hss);

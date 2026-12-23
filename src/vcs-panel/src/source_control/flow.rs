@@ -7,6 +7,7 @@ use hikari_settings::WindowId;
 use hikari_shell::{DialogSpec, LogNoticeRequest, LogSeverity, post_notice, show_dialog};
 use hikari_vcs::{GitEngine, VcsFailure, VcsProblem};
 
+use super::merge::open_first_conflict;
 use super::questions;
 use super::service::SourceControl;
 use super::sign_in::{GivenPassword, answer_prompts};
@@ -193,6 +194,9 @@ impl Flow {
             return;
         }
         let _ = cx.update(|_, cx| show_failure(self.action.get().failed, &failure, cx));
+        if failure.problem == VcsProblem::Conflict {
+            open_first_conflict(self, cx).await;
+        }
     }
 
     async fn offer_to_remove_lock(&self, problem: VcsProblem, cx: &mut AsyncWindowContext) {

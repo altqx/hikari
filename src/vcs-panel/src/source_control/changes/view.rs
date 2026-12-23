@@ -1,5 +1,4 @@
 use std::collections::BTreeSet;
-use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
@@ -10,8 +9,7 @@ use gpui::{
 };
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
-    Button, ControlColours, ICON, ScrollBar, Segment, SegmentedButtons, ToolButton, icon_element,
-    rgba,
+    Button, ControlColours, ScrollBar, Segment, SegmentedButtons, ToolButton, rgba,
 };
 use hikari_shell::{
     CommandError, LocaleDirectionExt as _, TabView, ViewTabState, command_window, open_view_tab,
@@ -27,7 +25,7 @@ use super::super::service::{RepositoryChecked, SourceControl};
 use super::super::text::{tr, tr_args, tr_name};
 use super::cells::{self, Column};
 use super::load::{LineChanges, Loaded, ShownFile};
-use super::rows::{Row, TextRow, line_rows, text_rows};
+use super::rows::{Row, TextRow, line_rows, step, text_rows};
 
 const ROW_HEIGHT: f32 = 24.0;
 const OVERDRAW: f32 = 400.0;
@@ -259,15 +257,7 @@ impl ChangesView {
     fn go_to_change(&mut self, is_next: bool, cx: &mut Context<Self>) {
         let indices = 0..self.rows.len();
         let starts: Vec<usize> = indices.filter(|&index| self.starts_change(index)).collect();
-        let found = if is_next {
-            let later = starts.iter().find(|&&start| Some(start) > self.selected);
-            later.or(starts.first())
-        } else {
-            let before = self.selected.unwrap_or(0);
-            let earlier = starts.iter().rfind(|&&start| start < before);
-            earlier.or(starts.last())
-        };
-        if let Some(&index) = found {
+        if let Some(index) = step(&starts, self.selected, is_next) {
             self.select(index, cx);
         }
     }
@@ -679,7 +669,14 @@ impl ChangesView {
             }));
         let base = match (row, self.lines()) {
             (Row::Heading(name), _) => base.items_center().child(cells::heading(name)),
-            (Row::Fold(hidden), _) => self.fold(base, hidden, window, cx),
+            (Row::Fold(hidden), _) => {
+                let text = if self.lines().is_some() {
+                    "source-control-unchanged-lines"
+                } else {
+                    "source-control-unchanged-text-lines"
+                };
+                cells::fold(base, hidden, text, window, cx)
+            }
             (Row::Property(at), Some(diff)) => cells::property(base, &diff.properties[*at], cx),
             (Row::Style(at), Some(diff)) => cells::style(base, &diff.styles[*at], cx),
             (Row::Line(at), Some(diff)) => {
@@ -700,32 +697,6 @@ impl ChangesView {
         };
         base.children(self.row_buttons(index, cx))
             .into_any_element()
-    }
-
-    fn fold(
-        &self,
-        base: gpui::Stateful<Div>,
-        hidden: &Range<usize>,
-        window: &Window,
-        cx: &App,
-    ) -> gpui::Stateful<Div> {
-        let c = ControlColours::active(cx);
-        let id = if self.lines().is_some() {
-            "source-control-unchanged-lines"
-        } else {
-            "source-control-unchanged-text-lines"
-        };
-        base.items_center()
-            .text_color(rgba(c.muted))
-            .children(icon_element(
-                "chevron-right",
-                ICON,
-                c.muted,
-                false,
-                window,
-                cx,
-            ))
-            .child(tr_args(cx, id, [("count", hidden.len().into())]))
     }
 
     /// The buttons on a changed Line, or on the first row of a hunk.

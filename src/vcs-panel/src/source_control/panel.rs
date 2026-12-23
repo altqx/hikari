@@ -198,6 +198,10 @@ impl SourceControlPanelView {
             Some(Row::Heading {
                 section, is_folded, ..
             }) => self.set_folded(section, !is_folded, cx),
+            Some(Row::File {
+                section: Section::Conflicts,
+                file,
+            }) => self.actions().open_merge(&file.path, window, cx),
             Some(Row::File { file, .. }) => self.open_file(&file.path, window, cx),
             Some(Row::Branch(branch)) if !branch.current => {
                 let target = PickedRef::Branch(branch.name);
@@ -229,6 +233,12 @@ impl SourceControlPanelView {
         self.select(index, cx);
         window.focus(&self.focus, cx);
         match self.rows.get(index) {
+            Some(Row::File {
+                section: Section::Conflicts,
+                file,
+            }) if event.click_count() == 1 => {
+                self.actions().open_merge(&file.path, window, cx);
+            }
             Some(Row::File { section, file }) if event.click_count() == 1 => {
                 self.actions().show_changes(*section, &file.path, cx);
             }
@@ -950,15 +960,21 @@ impl SourceControlPanelView {
             .current(self.shell)
             .is_some_and(can_change);
         let shown = file.path.clone();
-        let changes = ToolButton::new(
-            ("open-changes", index),
-            "changes",
-            tr(cx, "source-control-open-changes"),
-        )
-        .no_focus()
-        .on_click(on_button(cx, move |this, _, cx| {
-            this.actions().show_changes(section, &shown, cx);
-        }));
+        let is_in_conflict = section == Section::Conflicts;
+        let (icon, label) = if is_in_conflict {
+            ("merge", "source-control-resolve-conflicts")
+        } else {
+            ("changes", "source-control-open-changes")
+        };
+        let changes = ToolButton::new(("open-changes", index), icon, tr(cx, label))
+            .no_focus()
+            .on_click(on_button(cx, move |this, window, cx| {
+                if is_in_conflict {
+                    this.actions().open_merge(&shown, window, cx);
+                } else {
+                    this.actions().show_changes(section, &shown, cx);
+                }
+            }));
         let opened = file.path.clone();
         let open = ToolButton::new(
             ("open-file", index),
@@ -990,9 +1006,7 @@ impl SourceControlPanelView {
                 this.toggle_staged(index, window, cx)
             }));
         let actions = row_buttons(index, cx)
-            .when(section != Section::Conflicts, |actions| {
-                actions.child(changes)
-            })
+            .child(changes)
             .child(open)
             .when(can_change && section == Section::Changes, |actions| {
                 actions.child(discard)

@@ -97,12 +97,21 @@ pub(super) fn show_row_menu(
             let app = source_control.app();
             let opened = full.clone();
             let (shown, of) = (path.clone(), *section);
-            menu.row(
-                "source-control-open-changes",
-                "changes",
-                of != Section::Conflicts,
-                move |it, _, cx| it.show_changes(of, &shown, cx),
-            );
+            if of == Section::Conflicts {
+                menu.row(
+                    "source-control-resolve-conflicts",
+                    "merge",
+                    true,
+                    move |it, window, cx| it.open_merge(&shown, window, cx),
+                );
+            } else {
+                menu.row(
+                    "source-control-open-changes",
+                    "changes",
+                    true,
+                    move |it, _, cx| it.show_changes(of, &shown, cx),
+                );
+            }
             menu.row("source-control-open-file", "open-subtitles", true, {
                 let app = Rc::clone(&app);
                 move |_, window, cx| app.open_file(&opened, window, cx)

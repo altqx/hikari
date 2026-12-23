@@ -5,14 +5,16 @@ use gpui::{App, AsyncWindowContext, Entity, Window};
 use hikari_settings::WindowId;
 use hikari_shell::{DialogSpec, LogSeverity, PickRequest, QuickPickItem, pick_from, show_dialog};
 use hikari_vcs::{
-    ChangedPart, CommitAction, Compared, FileChange, GitEngine, HssDiffRow, LARGE_FILE_BYTES,
-    LargeFile, RefName, StashEntry, StashedWork, TextHunk, VcsFailure, VcsProblem,
-    starter_gitignore,
+    ChangedPart, CommitAction, Compared, FileChange, FileMerge, GitEngine, HssDiffRow,
+    LARGE_FILE_BYTES, LargeFile, RefName, StashEntry, StashedWork, TextHunk, VcsFailure,
+    VcsProblem, starter_gitignore,
 };
 
+use super::app::UnsavedDocument;
 use super::changes::{ShownFile, show_changes};
 use super::clone::clone_repository;
 use super::flow::{Action, Flow, Stop, Where, ask, say, show_failure};
+use super::merge::{open_first_conflict, open_merge};
 use super::questions;
 use super::rows::Section;
 use super::service::{Repository, SourceControl};
@@ -68,6 +70,10 @@ const DELETE_BRANCH: Action = Action {
 const MERGE: Action = Action {
     doing: "source-control-merging",
     failed: "source-control-merge-failed",
+};
+const FINISH_MERGE: Action = Action {
+    doing: "source-control-merging",
+    failed: "source-control-merge-finish-failed",
 };
 const ABORT: Action = Action {
     doing: "source-control-aborting",
@@ -484,6 +490,35 @@ impl<'a> Actions<'a> {
         Flow::start(self.within(), MERGE, window, cx, work);
     }
 
+    pub fn open_merge(&self, path: &str, window: &mut Window, cx: &mut App) {
+        if let Some(root) = self.current(cx).map(|repo| repo.root.clone()) {
+            open_merge(self.source_control, &root, path, window, cx);
+        }
+    }
+
+    /// Writes and stages a merged file, unless a tab has unsaved edits of it.
+    pub fn finish_merge(
+        &self,
+        merge: Arc<FileMerge>,
+        result: Vec<u8>,
+        window: &Window,
+        cx: &mut App,
+    ) {
+        let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
+            let unsaved = unsaved_documents(flow, cx)?;
+            if unsaved
+                .iter()
+                .any(|it| Path::new(&it.title) == Path::new(&merge.path))
+            {
+                say(cx, LogSeverity::Warning, "source-control-merge-unsaved");
+                return Err(Stop::ByUser);
+            }
+            flow.job(cx, move |git, root| git.finish_merge(root, &merge, &result))
+                .await
+        };
+        Flow::start(self.within(), FINISH_MERGE, window, cx, work);
+    }
+
     pub fn stash(&self, staged_only: bool, window: &Window, cx: &mut App) {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             save_unsaved(flow, cx, false).await?;
@@ -665,6 +700,19 @@ fn ignore_large_files(
     Ok(!groups.staged.is_empty())
 }
 
+fn unsaved_documents(
+    flow: &Flow,
+    cx: &mut AsyncWindowContext,
+) -> Result<Vec<UnsavedDocument>, Stop> {
+    let unsaved = cx.update(|_, cx| {
+        let app = flow.source_control.read(cx).app();
+        app.finish_edits(cx);
+        let source_control = flow.source_control.read(cx);
+        source_control.unsaved_documents(&flow.root, cx)
+    });
+    unsaved.map_err(|_| Stop::ByUser)
+}
+
 /// Saves the repository's unsaved documents if the user agrees. True when the changes should go
 /// into a stash meanwhile.
 async fn save_unsaved(
@@ -675,14 +723,7 @@ async fn save_unsaved(
     let app = flow
         .source_control
         .read_with(cx, |source_control, _| source_control.app());
-    let unsaved = cx
-        .update(|_, cx| {
-            app.finish_edits(cx);
-            flow.source_control
-                .read(cx)
-                .unsaved_documents(&flow.root, cx)
-        })
-        .map_err(|_| Stop::ByUser)?;
+    let unsaved = unsaved_documents(flow, cx)?;
     if unsaved.is_empty() {
         return Ok(false);
     }
@@ -712,8 +753,11 @@ pub(super) async fn change_files(
             Ok(git.with_changes_stashed(root, &message, |git| work(git, root)))
         })
         .await?;
-    if let StashedWork::StillStashed(_) = stashed {
+    if let StashedWork::StillStashed(failure) = stashed {
         say(cx, LogSeverity::Warning, "source-control-still-stashed");
+        if failure.problem == VcsProblem::Conflict && result.is_ok() {
+            open_first_conflict(flow, cx).await;
+        }
     }
     Ok(result?)
 }

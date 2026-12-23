@@ -2,15 +2,14 @@ use std::path::Path;
 
 use hikari_hss::{BlockKey, HssConflict, HssMerge, HssResolutionError, Resolution, merge_hss};
 
-use crate::ass_diff::{AssDiff, AssLineSnapshot, diff_ass};
+use crate::ass_diff::AssLineSnapshot;
 use crate::ass_merge::{AssMergeResult, ConflictResolution, HeaderResolution, merge_ass_three_way};
 use crate::drivers::{EMPTY_HSS, HSS_START};
 use crate::engine::{GitEngine, svec};
 use crate::error::{VcsFailure, VcsProblem};
 use crate::file_change::FileVersion;
 use crate::history::hss_lines;
-use crate::hss_changes::HssChanges;
-use crate::types::IndexStages;
+use crate::types::{IndexStages, RepoOperation};
 
 /// Yours is the version of the current branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +58,8 @@ pub struct FileMerge {
     pub merged_alone: usize,
     merge: Merge,
     stages: IndexStages,
+    /// Git's "ours" is the other branch while the current one is rebased onto it.
+    is_rebase: bool,
     on_disk: FileVersion,
 }
 
@@ -148,8 +149,13 @@ fn is_events(text: &str) -> bool {
 }
 
 impl FileMerge {
-    fn new(path: &str, stages: IndexStages, on_disk: FileVersion) -> Option<Self> {
-        let (yours, theirs) = (stages.ours.as_deref()?, stages.theirs.as_deref()?);
+    fn new(path: &str, stages: IndexStages, is_rebase: bool, on_disk: FileVersion) -> Option<Self> {
+        let (ours, theirs) = (stages.ours.as_deref()?, stages.theirs.as_deref()?);
+        let (yours, theirs) = if is_rebase {
+            (theirs, ours)
+        } else {
+            (ours, theirs)
+        };
         let base = stages.base.as_deref().unwrap_or_default();
         let merge = Merge::new([base, yours, theirs])?;
         Some(Self {
@@ -158,8 +164,28 @@ impl FileMerge {
             merged_alone: merge.merged_alone(),
             merge,
             stages,
+            is_rebase,
             on_disk,
         })
+    }
+
+    /// The file as the current branch has it.
+    pub fn yours(&self) -> &[u8] {
+        let side = if self.is_rebase {
+            &self.stages.theirs
+        } else {
+            &self.stages.ours
+        };
+        side.as_deref().unwrap_or_default()
+    }
+
+    pub fn is_same_conflict_as(&self, other: &Self) -> bool {
+        (&self.stages, self.is_rebase) == (&other.stages, other.is_rebase)
+    }
+
+    /// Whether the file on disk isn't the one that `earlier` was opened with.
+    pub fn is_other_file_than(&self, earlier: &Self) -> bool {
+        self.on_disk != earlier.on_disk
     }
 
     /// The whole file with one answer to each of [`Self::conflicts`].
@@ -216,18 +242,6 @@ impl FileMerge {
             }
         }
     }
-
-    /// What `result` changes in yours, by Line.
-    pub fn changes_to_yours(&self, result: &[u8]) -> AssDiff {
-        let yours = self.stages.ours.as_deref().unwrap_or_default();
-        match &self.merge {
-            Merge::Ass(_) => diff_ass(yours, result),
-            Merge::Hss(_) => {
-                let changes = HssChanges::new(yours, result);
-                changes.map(|changes| changes.shown).unwrap_or_default()
-            }
-        }
-    }
 }
 
 fn for_hss(answer: &MergeAnswer) -> Resolution {
@@ -244,8 +258,9 @@ impl GitEngine {
     /// merged as text.
     pub fn open_merge(&self, repo: &Path, path: &str) -> Result<Option<FileMerge>, VcsFailure> {
         let stages = self.index_stages(repo, path)?;
+        let is_rebase = self.open_operation(repo)? == Some(RepoOperation::Rebase);
         let on_disk = self.on_disk(repo, path)?;
-        Ok(FileMerge::new(path, stages, on_disk))
+        Ok(FileMerge::new(path, stages, is_rebase, on_disk))
     }
 
     /// Writes the merged file, on disk and staged. It refuses with
@@ -287,22 +302,23 @@ mod tests {
         file.into_bytes()
     }
 
-    fn open(base: Vec<u8>, yours: Vec<u8>, theirs: Vec<u8>) -> FileMerge {
+    fn open([base, ours, theirs]: [Vec<u8>; 3], is_rebase: bool) -> FileMerge {
         let stages = IndexStages {
             base: Some(base),
-            ours: Some(yours),
+            ours: Some(ours),
             theirs: Some(theirs),
         };
-        FileMerge::new("ep01.ass", stages, FileVersion::Missing).unwrap()
+        FileMerge::new("ep01.ass", stages, is_rebase, FileVersion::Missing).unwrap()
     }
 
     #[test]
     fn answers_are_written_and_a_hand_written_one_must_fit_its_place() {
-        let merge = open(
+        let versions = [
             episode("One", &["a", "b", "c"]),
             episode("Two", &["a1", "b", "c"]),
             episode("Three", &["a2", "b", "c2"]),
-        );
+        ];
+        let merge = open(versions.clone(), false);
         assert_eq!((merge.conflicts.len(), merge.merged_alone), (2, 1));
         assert_eq!(merge.conflicts[0].name, None);
         let title = merge.conflicts[1].name.as_deref();
@@ -324,5 +340,9 @@ mod tests {
         assert_eq!(refused(&[custom("[Fonts]"), MergeAnswer::Yours]), 0);
         assert_eq!(refused(&[MergeAnswer::Both, MergeAnswer::Both]), 1);
         assert_eq!(refused(&[MergeAnswer::Both, custom("[Fonts]")]), 1);
+
+        let rebase = open(versions, true);
+        let result = rebase.result(&[MergeAnswer::Yours, MergeAnswer::Theirs]);
+        assert_eq!(result.unwrap(), episode("Two", &["a2", "b", "c2"]));
     }
 }

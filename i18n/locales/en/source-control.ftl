@@ -42,7 +42,6 @@ source-control-merge-conflicts-only = Conflicts
 source-control-merge-all-changes = All changes
 source-control-sync-tooltip = Pull, push or fetch
 source-control-open-pr-prefix = Open pull request
-source-control-conflict-label = Conflict
 source-control-commit-disabled-conflicts = Resolve merge conflicts first
 source-control-commit-disabled-no-message = Enter a commit message
 source-control-commit-disabled-no-changes = No changes to commit
@@ -56,7 +55,37 @@ source-control-pr-state-draft = Draft
 source-control-pr-state-merged = Merged
 source-control-pr-state-closed = Closed
 source-control-merge-all-resolved = All conflicts resolved
-source-control-merge-conflicts-left = { $count } conflicts left
+source-control-merge-conflicts-left =
+    { $count ->
+        [one] { $count } conflict left
+       *[other] { $count } conflicts left
+    }
+source-control-merged-alone =
+    { $count ->
+        [one] { $count } change merged on its own
+       *[other] { $count } changes merged on their own
+    }
+source-control-merge-conflict-number = Conflict { $number } of { $count }
+source-control-previous-conflict = Previous conflict
+source-control-next-conflict = Next conflict
+source-control-resolve-conflicts = Resolve conflicts
+source-control-merge-edit = Edit…
+source-control-merge-edit-label = Merged text
+source-control-merge-use-text = Use this text
+source-control-merge-stop-editing = Cancel
+source-control-merge-bad-text = This doesn't fit here. Keep the form of the text you started from.
+source-control-merge-open-as-text = Open as text
+source-control-merge-stashed = Stashed changes
+source-control-merge-no-conflicts = Everything merged on its own. Finish writes the file and stages it.
+source-control-merge-same-as-yours = The result is the same as yours
+source-control-merge-file-rewritten = The file changed after this tab opened. Finish replaces it.
+source-control-merge-file-deleted = One side deleted this file. Mark it as resolved to keep it deleted.
+source-control-merge-cannot-open = Couldn't open the merge
+source-control-merge-finish-failed = Couldn't finish the merge
+source-control-merge-unsaved = This file has unsaved changes in another tab. Save or undo them first.
+source-control-leave-merge-title = Close the merge
+source-control-leave-merge-question = Close this tab? Your answers to the conflicts are lost.
+source-control-leave-merge-now = Close
 source-control-merge-removed = (removed)
 source-control-merge-absent = (absent)
 source-control-merge-resolved-yours = Resolved: yours

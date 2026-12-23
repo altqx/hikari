@@ -2,19 +2,19 @@ use std::ops::Range;
 
 use gpui::{
     App, Div, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, ParentElement as _,
-    SharedString, Stateful, StrikethroughStyle, Styled as _, StyledText, div,
+    SharedString, Stateful, StrikethroughStyle, Styled as _, StyledText, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use hikari_shell::controls::{ControlColours, rgba};
+use hikari_shell::controls::{ControlColours, ICON, icon_element, rgba};
 use hikari_shell::{LocaleDirectionExt as _, UiFont, active_theme, colour_to_rgba};
 use hikari_theme::Colour;
 use hikari_vcs::{
     AssDiff, AssLineSnapshot, ChangeKind, HssFieldChange, LineDiffKind, LineDiffRow, LineField,
-    PropertyDiff, StyleDiff, TextDiffKind, TextDiffSpan,
+    PropertyDiff, StyleDiff, TextDiffKind, TextDiffSpan, diff_ass_text,
 };
 
 use super::super::panel::direction;
-use super::super::text::tr;
+use super::super::text::{tr, tr_args};
 use super::rows::TextRow;
 
 const GLYPH_WIDTH: f32 = 14.0;
@@ -24,7 +24,7 @@ const PADDING: f32 = 4.0;
 
 /// A column with one value of each Line. The number and the text have places of their own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Column {
+pub(in super::super) enum Column {
     Start,
     End,
     Style,
@@ -90,12 +90,16 @@ impl Column {
 }
 
 /// The columns that say something about at least one changed Line.
-pub(super) fn columns(diff: &AssDiff) -> Vec<Column> {
+pub(in super::super) fn columns(diff: &AssDiff) -> Vec<Column> {
     let changed = diff.lines.iter();
     let changed = changed.filter(|line| line.kind != LineDiffKind::Unchanged);
     let lines: Vec<&AssLineSnapshot> = changed
         .flat_map(|line| line.old_line.iter().chain(&line.new_line))
         .collect();
+    columns_of(&lines)
+}
+
+pub(in super::super) fn columns_of(lines: &[&AssLineSnapshot]) -> Vec<Column> {
     let says_something = |column: &Column| lines.iter().any(|line| !column.is_plain(line));
     Column::ALL.into_iter().filter(says_something).collect()
 }
@@ -126,7 +130,7 @@ fn text_cell() -> Div {
     div().flex_1().min_w_0().py(px(PADDING))
 }
 
-pub(super) fn header(columns: &[Column], cx: &App) -> Div {
+pub(in super::super) fn header(columns: &[Column], cx: &App) -> Div {
     let c = ControlColours::active(cx);
     let titles = columns
         .iter()
@@ -146,7 +150,7 @@ pub(super) fn header(columns: &[Column], cx: &App) -> Div {
         .child(text_cell().child(tr(cx, "source-control-column-text")))
 }
 
-pub(super) fn heading(name: &str) -> Div {
+pub(in super::super) fn heading(name: &str) -> Div {
     div()
         .py(px(PADDING))
         .font_weight(FontWeight::SEMIBOLD)
@@ -177,7 +181,11 @@ fn change_glyph(kind: ChangeKind, cx: &App) -> Div {
     }
 }
 
-pub(super) fn property(base: Stateful<Div>, diff: &PropertyDiff, cx: &App) -> Stateful<Div> {
+pub(in super::super) fn property(
+    base: Stateful<Div>,
+    diff: &PropertyDiff,
+    cx: &App,
+) -> Stateful<Div> {
     base.child(change_glyph(diff.kind, cx))
         .child(cell(160.0).child(diff.key.clone()))
         .child(
@@ -187,7 +195,7 @@ pub(super) fn property(base: Stateful<Div>, diff: &PropertyDiff, cx: &App) -> St
         )
 }
 
-pub(super) fn style(base: Stateful<Div>, diff: &StyleDiff, cx: &App) -> Stateful<Div> {
+pub(in super::super) fn style(base: Stateful<Div>, diff: &StyleDiff, cx: &App) -> Stateful<Div> {
     let c = ControlColours::active(cx);
     let fields = diff.changed_fields.iter().map(|field| {
         div()
@@ -211,7 +219,7 @@ pub(super) fn style(base: Stateful<Div>, diff: &StyleDiff, cx: &App) -> Stateful
         .child(text_cell().children(fields))
 }
 
-pub(super) fn line(
+pub(in super::super) fn line(
     base: Stateful<Div>,
     diff: &LineDiffRow,
     columns: &[Column],
@@ -251,11 +259,7 @@ pub(super) fn line(
     let became = diff
         .changed_fields
         .contains(&LineField::Comment)
-        .then(|| match current.comment {
-            true => "source-control-became-comment",
-            false => "source-control-became-dialogue",
-        })
-        .map(|id| div().text_color(rgba(c.accent)).child(tr(cx, id)));
+        .then(|| became(current, cx));
     let text = match was {
         Some(was) if was.text != current.text => div().child(changed_text(&diff.text_spans, cx)),
         _ => div().child(current.text.clone()),
@@ -271,6 +275,59 @@ pub(super) fn line(
                 .children(others.iter().map(|field| field_change(field, cx))),
         )
         .when(is_quiet, |row| row.text_color(rgba(c.muted)))
+}
+
+fn became(line: &AssLineSnapshot, cx: &App) -> Div {
+    let c = ControlColours::active(cx);
+    let id = if line.comment {
+        "source-control-became-comment"
+    } else {
+        "source-control-became-dialogue"
+    };
+    div().text_color(rgba(c.accent)).child(tr(cx, id))
+}
+
+/// One version of a Line on its own, with what it changes in `was`.
+pub(in super::super) fn version(
+    line: &AssLineSnapshot,
+    was: Option<&AssLineSnapshot>,
+    columns: &[Column],
+    cx: &App,
+) -> Div {
+    let c = ControlColours::active(cx);
+    let values = columns.iter().map(|&column| {
+        let value = column.value(line);
+        let old = was.map(|was| column.value(was)).filter(|old| *old != value);
+        div()
+            .flex()
+            .flex_row_for(direction(cx))
+            .gap(px(PADDING))
+            .text_color(rgba(if old.is_some() { c.text } else { c.muted }))
+            .children(old.map(|old| struck(old, cx)))
+            .child(value)
+    });
+    let is_other_kind = was.is_some_and(|was| was.comment != line.comment);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(PADDING))
+        .child(
+            div()
+                .flex()
+                .flex_row_for(direction(cx))
+                .flex_wrap()
+                .gap_x(px(12.0))
+                .children(values),
+        )
+        .children(is_other_kind.then(|| became(line, cx)))
+        .child(version_of_text(&line.text, was.map(|was| &*was.text), cx))
+}
+
+pub(in super::super) fn version_of_text(text: &str, was: Option<&str>, cx: &App) -> Div {
+    match was {
+        Some(was) if was != text => div().child(changed_text(&diff_ass_text(was, text), cx)),
+        _ => div().child(text.to_owned()),
+    }
 }
 
 fn field_change(field: &HssFieldChange, cx: &App) -> Div {
@@ -314,7 +371,7 @@ fn changed_text(spans: &[TextDiffSpan], cx: &App) -> StyledText {
     StyledText::new(text).with_highlights(marked)
 }
 
-pub(super) fn text(
+pub(in super::super) fn text(
     base: Stateful<Div>,
     row: &TextRow,
     (old_text, new_text): (&[String], &[String]),
@@ -352,4 +409,25 @@ pub(super) fn text(
     base.child(number(row.old))
         .child(number(row.new))
         .child(shown)
+}
+
+pub(in super::super) fn fold(
+    base: Stateful<Div>,
+    hidden: &Range<usize>,
+    text: &str,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let c = ControlColours::active(cx);
+    base.items_center()
+        .text_color(rgba(c.muted))
+        .children(icon_element(
+            "chevron-right",
+            ICON,
+            c.muted,
+            false,
+            window,
+            cx,
+        ))
+        .child(tr_args(cx, text, [("count", hidden.len().into())]))
 }

@@ -8,14 +8,14 @@ const CONTEXT: usize = 3;
 
 /// One line of text on each side. A side is `None` where the other one has a line more.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct TextRow {
+pub(in super::super) struct TextRow {
     pub old: Option<usize>,
     pub new: Option<usize>,
     pub hunk: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Row {
+pub(in super::super) enum Row {
     Heading(String),
     Property(usize),
     Style(usize),
@@ -36,6 +36,19 @@ impl Row {
             Self::Heading(_) | Self::Fold(_) => false,
         }
     }
+}
+
+/// The next or previous one of `starts` from `at`, around the ends.
+pub(in super::super) fn step(starts: &[usize], at: Option<usize>, is_next: bool) -> Option<usize> {
+    let found = if is_next {
+        let later = starts.iter().find(|&&start| Some(start) > at);
+        later.or(starts.first())
+    } else {
+        let before = at.unwrap_or(0);
+        let earlier = starts.iter().rfind(|&&start| start < before);
+        earlier.or(starts.last())
+    };
+    found.copied()
 }
 
 enum Run {
@@ -70,7 +83,7 @@ fn fold(changed: &[bool], opened: &BTreeSet<usize>) -> Vec<Run> {
     runs
 }
 
-pub(super) fn line_rows(diff: &AssDiff, opened: &BTreeSet<usize>) -> Vec<Row> {
+pub(in super::super) fn line_rows(diff: &AssDiff, opened: &BTreeSet<usize>) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut section = None;
     let mut under = |rows: &mut Vec<Row>, name: &str| {
@@ -100,7 +113,7 @@ pub(super) fn line_rows(diff: &AssDiff, opened: &BTreeSet<usize>) -> Vec<Row> {
 
 /// The rows of two texts of `old_len` lines and of whatever the hunks make of them. Side by side,
 /// a hunk's removed and added lines share rows.
-pub(super) fn text_rows(
+pub(in super::super) fn text_rows(
     hunks: &[TextHunk],
     old_len: usize,
     is_side_by_side: bool,

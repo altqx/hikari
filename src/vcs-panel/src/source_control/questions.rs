@@ -96,6 +96,14 @@ pub(super) fn abort(is_merge: bool, cx: &App) -> DialogSpec {
     danger(title, tr(cx, question), go_on)
 }
 
+pub(super) fn leave_merge(cx: &App) -> DialogSpec {
+    danger(
+        "source-control-leave-merge-title",
+        tr(cx, "source-control-leave-merge-question"),
+        "source-control-leave-merge-now",
+    )
+}
+
 pub(super) fn drop_stash(message: &str, cx: &App) -> DialogSpec {
     danger(
         "source-control-drop-stash-title",

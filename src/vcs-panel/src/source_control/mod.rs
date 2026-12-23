@@ -6,6 +6,7 @@ mod commands;
 mod flow;
 mod line_history;
 mod menus;
+mod merge;
 mod panel;
 mod places;
 mod questions;
