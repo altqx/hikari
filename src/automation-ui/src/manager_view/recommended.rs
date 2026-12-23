@@ -531,28 +531,33 @@ impl RecommendedView {
         index: usize,
         id: &'static str,
         count: usize,
-        window: &Window,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let folded = self.folded.contains(id);
+        let fold = cx.listener(move |this, _: &(), _, cx| {
+            if !this.folded.remove(id) {
+                this.folded.insert(id);
+            }
+            cx.notify();
+        });
         section_row(
             ("recommendedGroup", index),
             self.tr(id, cx),
             count,
             folded,
+            fold,
             window,
             cx,
         )
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-            if !this.folded.remove(id) {
-                this.folded.insert(id);
-            }
-            cx.notify();
-        }))
-        .into_any_element()
     }
 
-    fn render_list(&self, rows: Vec<Row>, window: &Window, cx: &Context<Self>) -> AnyElement {
+    fn render_list(
+        &self,
+        rows: Vec<Row>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = ControlColours::active(cx);
         let rows: Vec<AnyElement> = rows
             .into_iter()
