@@ -6,7 +6,7 @@ mod new_fps;
 
 use gpui::{App, BorrowAppContext as _};
 use hikari_panel_video::video_panel_in;
-use hikari_shell::{CommandRegistry, command_window};
+use hikari_shell::{CommandRegistry, Need, command_window};
 use serde_json::json;
 
 pub(crate) fn install(cx: &mut App) {
@@ -18,6 +18,7 @@ pub(crate) fn install(cx: &mut App) {
             let opened = window.is_some_and(|w| details::open_video_details(w, cx));
             Ok(json!({ "opened": opened }))
         });
+        reg.set_needs("GLOBAL_VIDEO_DETAILS", &[Need::Video]);
         reg.register_handler("GRID_SET_NEW_FPS", |_args, window, cx| {
             let opened = window.is_some_and(|w| new_fps::open_set_new_fps(w, cx));
             Ok(json!({ "opened": opened }))

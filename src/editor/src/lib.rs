@@ -8,6 +8,7 @@ mod grammar;
 pub mod panel;
 mod problem_marks;
 pub mod remove_tags_options;
+mod suggestions;
 mod tag_button_settings;
 pub mod tag_buttons;
 pub mod tag_popup;

@@ -6,8 +6,8 @@ use hikari_plugin_protocol::manifest::{Manifest, Setting, SettingType, TrustTier
 use hikari_plugin_runtime::registry_bridge::PluginRegistryBridge;
 use hikari_plugin_runtime::secrets::{PluginSecrets, SecretOwner};
 use hikari_seams::{
-    CredentialStore, EditorCompletionProvider, EditorField, NodePluginBlock, NodePluginListing,
-    NodePluginProvider, NoopCredentialStore, ServiceError,
+    CredentialStore, NodePluginBlock, NodePluginListing, NodePluginProvider, NoopCredentialStore,
+    ServiceError,
 };
 use serde_json::{Map, Value, json};
 
@@ -261,18 +261,14 @@ fn a_plugins_nodes_run_in_any_tier_until_it_is_off_or_unreadable() {
 }
 
 #[test]
-fn registry_bridge_implements_completion_and_rpc_seams() {
-    let manifest_json = r#"{"id": "com.example.bridge", "name": "Bridge", "version": "1.0.0", "api": 1, "tier": "unrestricted", "main": "lua/main.lua", "authors": ["Ana"], "contributes": {"nodes": [{"id": "glow", "title": "Glow", "summary": "Adds glow", "file": "nodes/glow.lua", "inputs": [{"name": "in", "type": "Tags"}], "outputs": [{"name": "out", "type": "Tags"}]}], "snippets": [{"id": "s1", "title": "Fade", "prefix": "\\fa", "insert": "\\fad(100,100)", "description": "Quick fade"}]}}"#;
+fn registry_bridge_checks_rpc_grants() {
+    let manifest_json = r#"{"id": "com.example.bridge", "name": "Bridge", "version": "1.0.0", "api": 1, "tier": "unrestricted", "main": "lua/main.lua", "authors": ["Ana"], "contributes": {"nodes": [{"id": "glow", "title": "Glow", "summary": "Adds glow", "file": "nodes/glow.lua", "inputs": [{"name": "in", "type": "Tags"}], "outputs": [{"name": "out", "type": "Tags"}]}]}}"#;
     let m = parse_manifest(manifest_json, 1).expect("parses");
     assert_eq!(m.tier, TrustTier::Unrestricted);
     let bridge = PluginRegistryBridge::new();
     let g0 = bridge.generation();
     bridge.upsert_manifest(m, PathBuf::from("/nonexistent"));
     assert!(bridge.generation() > g0);
-
-    let comps = bridge.completions(EditorField::Text, "hello \\fa", 9, Some('\\'));
-    assert_eq!(comps.len(), 1);
-    assert_eq!(comps[0].insert_text, "\\fad(100,100)");
 
     let check = |operation: &str| {
         let checked = bridge.check_grant("com.example.bridge", operation, &json!({}));
