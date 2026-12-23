@@ -4505,7 +4505,7 @@ fn apply_run_lines(
     let lines: Vec<_> = run.lines.iter().cloned().map(SharedLine::new).collect();
     let inserted = match anchor {
         Some(a) => document.insert_lines_before(a, &lines),
-        None => document.append_lines(&lines),
+        None => document.append_lines(&lines).is_some(),
     };
     if !inserted && !lines.is_empty() {
         return false;

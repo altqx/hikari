@@ -26,7 +26,7 @@ pub fn add_lyrics_lines(
             })
         })
         .collect();
-    let mut ids: Vec<LineId> = Vec::with_capacity(added.len());
+    let mut ids: Vec<LineId> = Vec::new();
     let revision = session.revision();
     session.run(Command {
         name: b"Import lyrics".to_vec(),
@@ -34,14 +34,8 @@ pub fn add_lyrics_lines(
         touches: BTreeSet::new(),
         keep_groups: false,
         apply: |doc: &mut SubtitleDocument| {
-            ids.clear();
-            for line in &added {
-                let Some(id) = doc.append_line(line) else {
-                    return false;
-                };
-                ids.push(id);
-            }
-            true
+            ids = doc.append_lines(&added).unwrap_or_default();
+            !ids.is_empty()
         },
     })?;
     let first = ids[0];
