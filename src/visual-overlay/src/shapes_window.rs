@@ -16,13 +16,13 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CommandRegistry, DialogButtonRole, DialogContent, DialogSpec, DialogWindowSpec, I18nHandle,
-    Modality, TextMenu, colour_to_rgba, open_dialog_window,
+    LocaleDirectionExt as _, Modality, TextMenu, colour_to_rgba, open_dialog_window,
 };
 use hikari_visual_tools::{
     ShapeNameCheck, ShapesEdition, Tier, default_shape_presets, script::line_text,
 };
 
-use crate::dialog_kit::{DialogHandle, ask, history_buttons, question_button};
+use crate::dialog_kit::{DialogHandle, InputsHome, ask, history_buttons, question_button};
 use crate::host::editable_session_entity;
 use crate::views::{translate, translate_count};
 use crate::widgets::{BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu};
@@ -526,6 +526,7 @@ pub struct ShapesWindow {
     close_focus: FocusHandle,
     edition: ShapesEdition,
     published: u64,
+    home: InputsHome,
     inputs: Option<Inputs>,
     fields_stale: bool,
     name_error: String,
@@ -569,6 +570,7 @@ impl ShapesWindow {
             close_focus: cx.focus_handle().tab_stop(true),
             edition,
             published,
+            home: InputsHome::default(),
             inputs: None,
             fields_stale: true,
             name_error: String::new(),
@@ -582,6 +584,10 @@ impl ShapesWindow {
     }
 
     fn inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Inputs {
+        if self.home.moves_to(window) {
+            self.inputs = None;
+            self.fields_stale = true;
+        }
         if let Some(inputs) = &self.inputs {
             return inputs.clone();
         }
@@ -949,7 +955,7 @@ fn field_error(text: &str, p: &Palette, window: &Window, cx: &App) -> Option<Any
     Some(
         div()
             .flex()
-            .flex_row()
+            .flex_row_for(p.dir)
             .gap(px(6.0))
             .children(
                 icon("notice-error", 14.0, p.roles.danger(), window, cx)
@@ -990,10 +996,10 @@ impl ShapesWindow {
                 .relative()
                 .h(px(ROW_HEIGHT))
                 .flex_shrink_0()
-                .pl(px(6.0))
-                .pr(px(8.0))
+                .ps_for(p.dir, px(6.0))
+                .pe_for(p.dir, px(8.0))
                 .flex()
-                .flex_row()
+                .flex_row_for(p.dir)
                 .items_center()
                 .gap(px(10.0))
                 .role(accesskit::Role::ListItem)
@@ -1017,7 +1023,7 @@ impl ShapesWindow {
                 row = row.bg(p.select).child(
                     div()
                         .absolute()
-                        .left_0()
+                        .end_for(p.dir.flipped(), px(0.0))
                         .top_0()
                         .w(px(3.0))
                         .h_full()
@@ -1060,7 +1066,7 @@ impl ShapesWindow {
         let footer = div()
             .m(px(4.0))
             .flex()
-            .flex_row()
+            .flex_row_for(p.dir)
             .items_center()
             .gap(px(2.0))
             .child(
@@ -1132,7 +1138,7 @@ impl ShapesWindow {
         let column_mode = self.is_column();
         let longest =
             ShapesEdition::NAME_MAX_LENGTH.max(inputs.name.read(cx).value().encode_utf16().count());
-        let name_field = div().when(!column_mode, |d| d.w(px(220.0))).child(
+        let name_field = div().w_full().when(!column_mode, |d| d.w(px(220.0))).child(
             TextField::new("shape-name", &inputs.name)
                 .aria_label(translate(cx, "visual-tools-name"))
                 .aria_description(self.name_error.clone())
@@ -1226,7 +1232,7 @@ impl ShapesWindow {
         }
         column
             .child(heading(translate(cx, "visual-tools-name")))
-            .child(name_field)
+            .child(div().flex().flex_row_for(p.dir).child(name_field))
             .children(field_error(&self.name_error, &p, window, cx))
             .child(rule(&p))
             .child(heading(translate(cx, "visual-tools-scale-from-the-cursor")).mt(px(6.0)))
@@ -1235,7 +1241,7 @@ impl ShapesWindow {
             .child(heading(translate(cx, "visual-tools-drawing")).mt(px(6.0)))
             .child(text_area)
             .children(field_error(&self.text_error, &p, window, cx))
-            .child(div().flex().child(take))
+            .child(div().flex().flex_row_for(p.dir).child(take))
     }
 
     fn render_preview(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -1303,6 +1309,7 @@ impl ShapesWindow {
 
 impl Render for ShapesWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::of(cx);
         let column_mode = self.is_column();
         let list = self.render_list(cx);
         let fields = self.render_fields(window, cx);
@@ -1311,7 +1318,7 @@ impl Render for ShapesWindow {
         let content = if column_mode {
             let foot = div()
                 .flex()
-                .flex_row()
+                .flex_row_for(p.dir)
                 .items_center()
                 .gap(px(8.0))
                 .children(self.undo_redo_buttons(cx));
@@ -1330,7 +1337,7 @@ impl Render for ShapesWindow {
                 .flex_grow_1()
                 .min_h(px(LIST_HEIGHT))
                 .flex()
-                .flex_row()
+                .flex_row_for(p.dir)
                 .child(list)
                 .child(fields)
                 .child(preview)
@@ -1338,6 +1345,7 @@ impl Render for ShapesWindow {
 
         let mut root = div()
             .id("shapes-edition")
+            .text_align_for(p.dir)
             .on_key_down(cx.listener(Self::on_key))
             .relative()
             .w_full()

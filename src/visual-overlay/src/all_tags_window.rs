@@ -17,7 +17,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CommandRegistry, DialogButtonRole, DialogContent, DialogSpec, DialogWindowSpec, I18nHandle,
-    Modality, WorkspaceHandle, open_dialog_window,
+    LayoutDirection, LocaleDirectionExt as _, Modality, WorkspaceHandle, open_dialog_window,
 };
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{
@@ -25,7 +25,7 @@ use hikari_visual_tools::{
     all_tags_set_preview, all_tags_value_names, default_all_tags, line_text, num_ctrl_text,
 };
 
-use crate::dialog_kit::{DialogHandle, ask, history_buttons, question_button};
+use crate::dialog_kit::{DialogHandle, InputsHome, ask, history_buttons, question_button};
 use crate::dialogs::AllTagsEditorState;
 use crate::host::{editable_session_entity, session_entity};
 use crate::views::{entry_text, translate, translate_count};
@@ -279,7 +279,9 @@ pub struct AllTagsWindow {
     close_focus: FocusHandle,
     advanced_focus: FocusHandle,
     state: AllTagsEditorState,
+    home: InputsHome,
     inputs: Inputs,
+    _typed: Vec<Subscription>,
     typing: Option<Field>,
     asking: bool,
     search: String,
@@ -326,7 +328,9 @@ impl AllTagsWindow {
             close_focus: cx.focus_handle().tab_stop(true),
             advanced_focus: cx.focus_handle().tab_stop(true),
             state,
+            home: InputsHome::default(),
             inputs: Inputs::new(),
+            _typed: Vec::new(),
             typing: None,
             asking: false,
             search: String::new(),
@@ -446,13 +450,15 @@ impl AllTagsWindow {
                     cx.notify();
                 },
             );
-            self._subs.push(changed);
+            self._typed.push(changed);
             self.inputs.insert(field, input);
         }
     }
 
     fn sync_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.inputs.is_empty() {
+        if self.home.moves_to(window) {
+            self._typed.clear();
+            self.fields_stale = true;
             self.make_inputs(window, cx);
         }
         let stale = std::mem::take(&mut self.fields_stale);
@@ -819,7 +825,7 @@ fn field_error(text: &str, p: &Palette, window: &Window, cx: &App) -> Div {
         .flex_1()
         .min_w_0()
         .flex()
-        .flex_row()
+        .flex_row_for(p.dir)
         .gap(px(6.0))
         .child(
             div()
@@ -840,6 +846,7 @@ fn row_label(text: SharedString, p: &Palette) -> Div {
         .w(px(80.0))
         .flex_shrink_0()
         .flex()
+        .flex_row_for(p.dir)
         .justify_end()
         .text_color(p.muted)
         .child(text)
@@ -848,7 +855,7 @@ fn row_label(text: SharedString, p: &Palette) -> Div {
 fn form_row(label: Option<SharedString>, content: impl IntoElement, p: &Palette) -> Div {
     div()
         .flex()
-        .flex_row()
+        .flex_row_for(p.dir)
         .items_center()
         .gap(px(12.0))
         .child(match label {
@@ -923,10 +930,10 @@ impl AllTagsWindow {
                         .id(("tags-section", r))
                         .h(px(28.0))
                         .flex_shrink_0()
-                        .pl(px(6.0))
-                        .pr(px(7.0))
+                        .ps_for(p.dir, px(6.0))
+                        .pe_for(p.dir, px(7.0))
                         .flex()
-                        .flex_row()
+                        .flex_row_for(p.dir)
                         .items_center()
                         .gap(px(8.0))
                         .a11y_button(section_name(cx, section))
@@ -983,17 +990,17 @@ impl AllTagsWindow {
                             .relative()
                             .h(px(30.0))
                             .flex_shrink_0()
-                            .pl(px(6.0))
-                            .pr(px(7.0))
+                            .ps_for(p.dir, px(6.0))
+                            .pe_for(p.dir, px(7.0))
                             .flex()
-                            .flex_row()
+                            .flex_row_for(p.dir)
                             .items_center()
                             .gap(px(8.0))
                             .when(lit, |d| {
                                 d.bg(p.select).child(
                                     div()
                                         .absolute()
-                                        .left_0()
+                                        .end_for(p.dir.flipped(), px(0.0))
                                         .top_0()
                                         .bottom_0()
                                         .w(px(3.0))
@@ -1045,7 +1052,7 @@ impl AllTagsWindow {
         let footer = div()
             .m(px(4.0))
             .flex()
-            .flex_row()
+            .flex_row_for(p.dir)
             .items_center()
             .gap(px(2.0))
             .child(
@@ -1173,11 +1180,11 @@ impl AllTagsWindow {
                 .flex_1()
                 .min_w_0()
                 .flex()
-                .flex_row()
+                .flex_row_for(p.dir)
                 .items_center()
                 .child(
                     div()
-                        .mr(px(2.0))
+                        .ms_for(p.dir.flipped(), px(2.0))
                         .text_color(p.muted)
                         .font_family("monospace")
                         .child("\\"),
@@ -1192,14 +1199,14 @@ impl AllTagsWindow {
             .flex_1()
             .min_w_0()
             .flex()
-            .flex_row()
+            .flex_row_for(p.dir)
             .flex_wrap()
             .gap(px(8.0));
         for (i, name) in value_names.iter().enumerate().take(count) {
             values = values.child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(p.dir)
                     .items_center()
                     .gap(px(6.0))
                     .child(
@@ -1243,7 +1250,7 @@ impl AllTagsWindow {
                     })
                     .h(px(20.0))
                     .flex()
-                    .flex_row()
+                    .flex_row_for(p.dir)
                     .items_center()
                     .gap(px(4.0))
                     .cursor_pointer()
@@ -1277,7 +1284,7 @@ impl AllTagsWindow {
                     .flex_1()
                     .min_w_0()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(p.dir)
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
@@ -1309,7 +1316,7 @@ impl AllTagsWindow {
                     .flex_1()
                     .min_w_0()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(p.dir)
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
@@ -1321,7 +1328,7 @@ impl AllTagsWindow {
                     ))
                     .child(
                         div()
-                            .when(!column_mode, |d| d.ml(px(10.0)))
+                            .when(!column_mode, |d| d.ms_for(p.dir, px(10.0)))
                             .text_color(p.muted)
                             .child(translate(cx, "visual-tools-decimal-places")),
                     )
@@ -1371,7 +1378,10 @@ impl AllTagsWindow {
                     div()
                         .flex()
                         .flex_col()
-                        .when(!column_mode, |d| d.items_start())
+                        .when(!column_mode, |d| match p.dir {
+                            LayoutDirection::Ltr => d.items_start(),
+                            LayoutDirection::Rtl => d.items_end(),
+                        })
                         .child(
                             SegmentedButtons::new(
                                 "tags-change",
@@ -1419,12 +1429,13 @@ impl AllTagsWindow {
             adv = adv.child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(p.dir)
                     .gap(px(12.0))
                     .child(
                         div()
                             .h(px(ThemeMetrics::CONTROL_HEIGHT))
                             .flex()
+                            .flex_row_for(p.dir)
                             .items_center()
                             .child(row_label(translate(cx, "visual-tools-starts-on"), p)),
                     )
@@ -1472,7 +1483,7 @@ impl AllTagsWindow {
                 .border_color(p.line)
                 .overflow_hidden()
                 .flex()
-                .flex_row()
+                .flex_row_for(p.dir)
                 .items_center()
                 .gap(px(8.0))
                 .children(icon("tool-all-tags", 16.0, p.roles.text(), window, cx))
@@ -1492,7 +1503,7 @@ impl AllTagsWindow {
             strip = strip.child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(p.dir)
                     .gap(px(4.0))
                     .child(div().text_color(p.muted).child(SharedString::from(
                         value_names.get(i).cloned().unwrap_or_default(),
@@ -1509,6 +1520,7 @@ impl AllTagsWindow {
                 .flex_1()
                 .min_w_0()
                 .flex()
+                .flex_row_for(p.dir)
                 .justify_end()
                 .overflow_hidden()
                 .whitespace_nowrap()
@@ -1552,6 +1564,7 @@ impl AllTagsWindow {
                     .border_1()
                     .border_color(p.line)
                     .font_family("monospace")
+                    .text_align_by(&line)
                     .line_clamp(3)
                     .child(writes),
             )
@@ -1582,7 +1595,7 @@ impl Render for AllTagsWindow {
         let content = if column_mode {
             let foot = div()
                 .flex()
-                .flex_row()
+                .flex_row_for(p.dir)
                 .items_center()
                 .gap(px(8.0))
                 .children(self.undo_redo_buttons(cx));
@@ -1600,7 +1613,7 @@ impl Render for AllTagsWindow {
                 .flex_grow_1()
                 .min_h(px(680.0))
                 .flex()
-                .flex_row()
+                .flex_row_for(p.dir)
                 .child(list)
                 .child(
                     div()
@@ -1615,6 +1628,7 @@ impl Render for AllTagsWindow {
 
         let mut root = div()
             .id("tags-edition")
+            .text_align_for(p.dir)
             .relative()
             .w_full()
             .when(!self.is_column(), |d| {

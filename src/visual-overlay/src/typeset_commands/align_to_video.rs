@@ -13,10 +13,10 @@ use hikari_a11y::ControlA11yExt;
 use hikari_document::CommandRefusal;
 use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::controls::{ControlColours, busy_ring};
+use hikari_shell::controls::{ControlColours, busy_ring, spin_box_height};
 use hikari_shell::{
-    DialogContent, DialogWindowSpec, I18nHandle, Modality, SettingsHandle, media_session_in,
-    open_dialog_window,
+    DialogContent, DialogWindowSpec, I18nHandle, LocaleDirectionExt as _, Modality, SettingsHandle,
+    media_session_in, open_dialog_window,
 };
 use hikari_tools::timebase::LegacyTimebase;
 use hikari_tools::{
@@ -29,8 +29,12 @@ use crate::dialog_kit::{DialogHandle, Number, NumberBoxes, push_button};
 use crate::host::editable_session_entity;
 use crate::video_analysis::{AnalysisDecoders, colour_name, hex};
 use crate::views::translate;
-use crate::widgets::{BoundsCell, Palette, bounds_probe, fit, fitted_picture, tip_builder};
+use crate::widgets::{
+    BoundsCell, Palette, bounds_probe, column, fit, fitted_picture, row, tip_builder,
+};
 use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of};
+
+const SPIN_WIDTH: f32 = 120.0;
 
 type SharedDecoder = Arc<Mutex<Box<dyn VideoDecoder>>>;
 
@@ -428,7 +432,9 @@ impl Render for AlignToVideoWindow {
         let mut still_box = div()
             .id("align-to-video-still")
             .relative()
-            .flex_1()
+            .flex_basis(px(640.0))
+            .flex_grow_1()
+            .flex_shrink_1()
             .min_w(px(240.0))
             .min_h(px(135.0))
             .h_full()
@@ -505,14 +511,14 @@ impl Render for AlignToVideoWindow {
             );
         }
 
-        let field_row = |label: SharedString| {
-            div().flex().flex_row().items_center().gap(px(8.0)).child(
-                div()
-                    .min_w(px(64.0))
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .child(label),
-            )
+        let dir = p.dir;
+        let label = |text: SharedString, height: f32| {
+            div()
+                .h(px(height))
+                .flex()
+                .items_center()
+                .whitespace_nowrap()
+                .child(text)
         };
         let colour = self.point.colour;
         let rgb = [colour.r, colour.g, colour.b];
@@ -522,68 +528,77 @@ impl Render for AlignToVideoWindow {
             b: f32::from(colour.b) / 255.0,
             a: 1.0,
         };
-        let controls = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .when(!picking, |d| d.opacity(0.45))
-            .child(field_row("X".into()).child(self.numbers.show(
-                Number {
-                    id: "align-to-video-x",
-                    name_id: "video-point-x",
-                    value: self.point.x,
-                    enabled: picking,
-                },
-                |this, x, cx| this.pick(x, this.point.y, cx),
-                window,
-                cx,
-            )))
-            .child(field_row("Y".into()).child(self.numbers.show(
-                Number {
-                    id: "align-to-video-y",
-                    name_id: "video-point-y",
-                    value: self.point.y,
-                    enabled: picking,
-                },
-                |this, y, cx| this.pick(this.point.x, y, cx),
-                window,
-                cx,
-            )))
+        let spin_height = spin_box_height(window, cx);
+        let labels = column(8.0, dir)
+            .flex_none()
+            .child(label("X".into(), spin_height))
+            .child(label("Y".into(), spin_height))
+            .child(label(translate(cx, "video-colour-afb30090"), 22.0))
+            .child(label(translate(cx, "video-tolerance"), spin_height));
+        let x = self.numbers.show(
+            Number {
+                id: "align-to-video-x",
+                name_id: "video-point-x",
+                value: self.point.x,
+                enabled: picking,
+            },
+            |this, x, cx| this.pick(x, this.point.y, cx),
+            window,
+            cx,
+        );
+        let y = self.numbers.show(
+            Number {
+                id: "align-to-video-y",
+                name_id: "video-point-y",
+                value: self.point.y,
+                enabled: picking,
+            },
+            |this, y, cx| this.pick(this.point.x, y, cx),
+            window,
+            cx,
+        );
+        let tolerance = self.numbers.show(
+            Number {
+                id: "align-to-video-tolerance-spin",
+                name_id: "video-tolerance",
+                value: tolerance(cx),
+                enabled: picking,
+            },
+            |_, value, cx| {
+                set_tolerance(value, cx);
+                cx.notify();
+            },
+            window,
+            cx,
+        );
+        let fields = column(8.0, dir)
+            .flex_none()
+            .child(x.w(px(SPIN_WIDTH)))
+            .child(y.w(px(SPIN_WIDTH)))
             .child(
-                field_row(translate(cx, "video-colour-afb30090")).child(
-                    div()
-                        .id("align-to-video-colour")
-                        .w(px(56.0))
-                        .h(px(22.0))
-                        .rounded(px(3.0))
-                        .bg(swatch)
-                        .border_1()
-                        .border_color(p.line)
-                        .a11y_static_text(colour_name(rgb, cx))
-                        .tooltip(tip_builder(hex(rgb))),
-                ),
+                div()
+                    .id("align-to-video-colour")
+                    .w(px(56.0))
+                    .h(px(22.0))
+                    .rounded(px(3.0))
+                    .bg(swatch)
+                    .border_1()
+                    .border_color(p.line)
+                    .a11y_static_text(colour_name(rgb, cx))
+                    .tooltip(tip_builder(hex(rgb))),
             )
             .child(
-                field_row(translate(cx, "video-tolerance")).child(
-                    div()
-                        .id("align-to-video-tolerance")
-                        .tooltip(tip_builder(translate(cx, "video-how-far-a-colour-may")))
-                        .child(self.numbers.show(
-                            Number {
-                                id: "align-to-video-tolerance-spin",
-                                name_id: "video-tolerance",
-                                value: tolerance(cx),
-                                enabled: picking,
-                            },
-                            |_, value, cx| {
-                                set_tolerance(value, cx);
-                                cx.notify();
-                            },
-                            window,
-                            cx,
-                        )),
-                ),
+                div()
+                    .id("align-to-video-tolerance")
+                    .tooltip(tip_builder(translate(cx, "video-how-far-a-colour-may")))
+                    .child(tolerance.w(px(SPIN_WIDTH))),
             );
+        let controls = row(8.0, dir)
+            .items_start()
+            .flex_none()
+            .when(!picking, |d| d.opacity(0.45))
+            .child(labels)
+            .child(fields);
 
         let mut body = div()
             .id("align-to-video")
@@ -595,9 +610,12 @@ impl Render for AlignToVideoWindow {
             .flex()
             .flex_col()
             .gap(px(12.0))
+            .text_align_for(dir)
             .child(
                 div()
                     .text_color(p.muted)
+                    .w_0()
+                    .min_w_full()
                     .child(translate(cx, "video-click-a-point-that-keeps")),
             )
             .child(
@@ -606,7 +624,7 @@ impl Render for AlignToVideoWindow {
                     .flex_grow_1()
                     .min_h(px(135.0))
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_start()
                     .gap(px(12.0))
                     .child(still_box)
@@ -640,14 +658,12 @@ impl Render for AlignToVideoWindow {
 
 impl DialogContent for AlignToVideoWindow {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
         let picking = self.ready() && !self.searching();
         let align = push_button(
             "align-to-video-align",
             translate(cx, "video-align"),
             true,
             picking,
-            &p,
         )
         .track_focus(&self.align_focus);
         let align = if picking {
@@ -660,7 +676,6 @@ impl DialogContent for AlignToVideoWindow {
             translate(cx, "video-cancel"),
             false,
             true,
-            &p,
         )
         .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
         vec![align.into_any_element(), cancel.into_any_element()]

@@ -1,11 +1,10 @@
-use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Div, EntityId, FocusHandle,
-    Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render,
-    SharedString, Stateful, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Div, Entity, EntityId, FocusHandle,
+    Focusable, IntoElement, Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
+use gpui_component::input::{InputEvent, TextareaState};
 use hikari_document::DocumentSession;
 use hikari_i18n::FluentArgs;
 use hikari_motion_data::{
@@ -15,24 +14,25 @@ use hikari_motion_data::{
     extrapolate_moves, revert_motion, worst_confidence,
 };
 use hikari_settings::{WindowId, ids};
+use hikari_shell::controls::CheckBox;
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle, Modality,
-    SettingsHandle, WorkspaceHandle, colour_to_rgba, media_session_in, open_dialog_window,
+    CommandAvailability, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
+    LocaleDirectionExt as _, Modality, SettingsHandle, WorkspaceHandle, colour_to_rgba,
+    media_session_in, open_dialog_window, program_direction,
 };
 use serde_json::json;
 
 use crate::commands::shell_for;
 use crate::dialog_kit::{
-    DialogHandle, Number, NumberBoxes, check_box, combo_box, icon_push_button, push_button,
+    Choices, DialogHandle, InputsHome, Number, NumberBoxes, check_box, combo_box, data_area,
+    icon_push_button, push_button,
 };
 use crate::grid_lines::ShownLines;
 use crate::host::{commit_typed_text, editable_session_entity};
 use crate::tracking_file::choose_tracking_file;
 use crate::typeset_commands::when_editing;
 use crate::views::translate;
-use crate::widgets::{
-    BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu, tip_builder,
-};
+use crate::widgets::{Palette, column, icon, row};
 use crate::window_tools::{ToolDialog, active_shell, dialog_opened, open_dialog, shell_of};
 
 pub(crate) fn tr(
@@ -215,7 +215,7 @@ pub(crate) fn status_row(kind: Kind, text: String, window: &Window, cx: &App) ->
         .w_full()
         .min_h(px(34.0))
         .flex()
-        .flex_row()
+        .flex_row_for(p.dir)
         .gap(px(6.0))
         .children(icon(role, 14.0, tint_colour, window, cx).map(|i| div().mt(px(1.0)).child(i)))
         .child(
@@ -228,32 +228,19 @@ pub(crate) fn status_row(kind: Kind, text: String, window: &Window, cx: &App) ->
         )
 }
 
-fn check(
-    id: impl Into<gpui::ElementId>,
-    text: SharedString,
-    checked: bool,
-    enabled: bool,
-    p: &Palette,
-) -> Stateful<Div> {
-    let b = check_box(id, text, checked, p);
-    if enabled { b } else { b.opacity(0.45) }
-}
-
 fn toggle<T: 'static>(
     id: &'static str,
     text: SharedString,
     checked: bool,
     enabled: bool,
-    p: &Palette,
-    cx: &mut Context<T>,
+    cx: &Context<T>,
     flip: fn(&mut T),
-) -> Stateful<Div> {
-    check(id, text, checked, enabled, p).when(enabled, |b| {
-        b.on_click(cx.listener(move |this, _, _, cx| {
-            flip(this);
-            cx.notify();
-        }))
+) -> CheckBox {
+    check_box(id, text, checked, cx, move |view, cx| {
+        flip(view);
+        cx.notify();
     })
+    .disabled(!enabled)
 }
 
 fn rule(p: &Palette) -> Div {
@@ -267,10 +254,6 @@ fn heading(text: SharedString, p: &Palette) -> Div {
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(p.muted)
         .child(text)
-}
-
-fn row(gap: f32) -> Div {
-    div().flex().flex_row().items_center().gap(px(gap))
 }
 
 pub(crate) fn clipboard_text(cx: &App) -> String {
@@ -293,102 +276,157 @@ fn save_setting(id: &'static str, value: String, cx: &mut App) {
     }
 }
 
-trait DataFields: Sized + 'static {
-    fn field(&mut self, index: usize) -> &mut DataField;
-    fn touched(&mut self);
-    fn focus_field(&mut self, index: usize);
-}
-
+/// qt-final `TrackingDataField`: tracking data as text, and what the window says about it.
 #[derive(Default)]
-struct DataField {
-    text: String,
+pub(crate) struct DataField {
+    pub(crate) text: String,
     load_error: String,
+    home: InputsHome,
+    area: Option<(Entity<TextareaState>, Subscription)>,
+    took_first_focus: bool,
 }
 
-fn set_field<T: DataFields>(this: &mut T, index: usize, text: String, cx: &mut Context<T>) {
-    let field = this.field(index);
-    field.text = text;
-    field.load_error.clear();
-    this.touched();
-    cx.notify();
+/// The first field takes the focus that opening the window gives to the view.
+pub(crate) trait DataFields: Focusable + Sized + 'static {
+    fn field(&mut self, index: usize) -> &mut DataField;
+    fn touched(&mut self, cx: &mut Context<Self>);
 }
 
-fn open_tracking_file<T: DataFields>(index: usize, cx: &mut Context<T>) {
-    choose_tracking_file(cx, move |this, read, cx| match read {
-        Ok(text) => set_field(this, index, text, cx),
-        Err(message) => {
-            this.field(index).load_error = message;
-            cx.notify();
+pub(crate) struct DataFieldView {
+    pub(crate) id: &'static str,
+    pub(crate) index: usize,
+    pub(crate) title: SharedString,
+    pub(crate) height: f32,
+    pub(crate) status: (Kind, String),
+}
+
+impl DataField {
+    pub(crate) fn with(text: String) -> Self {
+        Self {
+            text,
+            ..Self::default()
         }
-    });
-}
+    }
 
-#[allow(clippy::too_many_arguments)]
-fn data_field<T: DataFields>(
-    id: &'static str,
-    index: usize,
-    title: SharedString,
-    field: &DataField,
-    box_height: f32,
-    focused: bool,
-    status: (Kind, String),
-    window: &Window,
-    cx: &mut Context<T>,
-) -> Div {
-    let p = Palette::of(cx);
-    let (kind, text) = if field.load_error.is_empty() {
-        status
-    } else {
-        (Kind::Error, field.load_error.clone())
-    };
-    div()
-        .w(px(400.0))
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .child(
-            row(2.0)
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(12.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(title),
-                )
-                .child(
-                    icon_push_button((id, 0usize), "edit-paste", &p, window, cx)
-                        .tooltip(tip_builder(translate(cx, "tracking-paste")))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            set_field(this, index, clipboard_text(cx), cx);
-                        })),
-                )
-                .child(
-                    icon_push_button((id, 1usize), "folder-open", &p, window, cx)
-                        .tooltip(tip_builder(translate(cx, "tracking-open-file")))
-                        .on_click(cx.listener(move |_, _, _, cx| open_tracking_file(index, cx))),
-                ),
-        )
-        .child(
-            div()
-                .id((id, 2usize))
-                .h(px(box_height))
-                .p(px(6.0))
-                .overflow_y_scroll()
-                .bg(p.field)
-                .border_1()
-                .border_color(if focused { p.accent } else { p.line })
-                .font_family("monospace")
-                .text_size(px(12.0))
-                .child(SharedString::from(field.text.clone()))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                        this.focus_field(index);
-                        cx.notify();
-                    }),
-                ),
-        )
-        .child(status_row(kind, text, window, cx))
+    fn set<T: DataFields>(view: &mut T, index: usize, text: String, cx: &mut Context<T>) {
+        let field = view.field(index);
+        field.load_error.clear();
+        if field.text != text {
+            field.text = text;
+            view.touched(cx);
+        }
+        cx.notify();
+    }
+
+    fn area<T: DataFields>(
+        view: &mut T,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) -> Entity<TextareaState> {
+        let field = view.field(index);
+        if field.home.moves_to(window) {
+            field.area = None;
+        }
+        let made = field.area.as_ref().map(|(area, _)| area.clone());
+        let area = made.unwrap_or_else(|| {
+            let area = cx.new(|cx| TextareaState::new(window, cx));
+            let edits = cx.subscribe(&area, move |view, area, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = area.read(cx).value().to_string();
+                    Self::set(view, index, text, cx);
+                }
+            });
+            view.field(index).area = Some((area.clone(), edits));
+            area
+        });
+        let opened = view.focus_handle(cx).is_focused(window);
+        let field = view.field(index);
+        if index == 0 && opened && !field.took_first_focus {
+            field.took_first_focus = true;
+            let focus = area.read(cx).focus_handle(cx);
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
+        if *area.read(cx).value() != *field.text {
+            let text = field.text.clone();
+            area.update(cx, |area, cx| area.set_value(text, window, cx));
+        }
+        area
+    }
+
+    fn open_file<T: DataFields>(index: usize, cx: &mut Context<T>) {
+        choose_tracking_file(cx, move |view: &mut T, read, cx| match read {
+            Ok(text) => Self::set(view, index, text, cx),
+            Err(message) => {
+                view.field(index).load_error = message;
+                cx.notify();
+            }
+        });
+    }
+
+    pub(crate) fn show<T: DataFields>(
+        view: &mut T,
+        shown: DataFieldView,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) -> Div {
+        let DataFieldView {
+            id,
+            index,
+            title,
+            height,
+            status,
+        } = shown;
+        let area = Self::area(view, index, window, cx);
+        let field = view.field(index);
+        let (kind, text) = if field.load_error.is_empty() {
+            status
+        } else {
+            (Kind::Error, field.load_error.clone())
+        };
+        let dir = program_direction(cx);
+        let paste_into = area.clone();
+        div()
+            .w(px(400.0))
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(
+                row(2.0, dir)
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(12.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_align_for(dir)
+                            .child(title.clone()),
+                    )
+                    .child(
+                        icon_push_button(
+                            (id, 0usize),
+                            "edit-paste",
+                            translate(cx, "tracking-paste"),
+                        )
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                Self::set(view, index, clipboard_text(cx), cx);
+                                let focus = paste_into.read(cx).focus_handle(cx);
+                                window.focus(&focus, cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        icon_push_button(
+                            (id, 1usize),
+                            "folder-open",
+                            translate(cx, "tracking-open-file"),
+                        )
+                        .on_click(cx.listener(move |_, _, _, cx| Self::open_file(index, cx))),
+                    ),
+            )
+            .child(data_area((id, 2usize), &area, title, height, window, cx))
+            .child(status_row(kind, text, window, cx))
+    }
 }
 
 struct Opening {
@@ -456,7 +494,6 @@ pub struct MotionDataWindow {
     at: Opening,
     main: DataField,
     clip: DataField,
-    focused: usize,
     relative_frame: i32,
     position: bool,
     o: MotionSettings,
@@ -480,12 +517,8 @@ impl DataFields for MotionDataWindow {
         }
     }
 
-    fn touched(&mut self) {
+    fn touched(&mut self, _cx: &mut Context<Self>) {
         self.failure.clear();
-    }
-
-    fn focus_field(&mut self, index: usize) {
-        self.focused = index;
     }
 }
 
@@ -810,16 +843,6 @@ impl MotionDataWindow {
         self.data_start = frame.clamp(1, short + 1);
         cx.notify();
     }
-
-    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let ks = &ev.keystroke;
-        if ks.key.as_str() == "v" && (ks.modifiers.control || ks.modifiers.platform) {
-            let text = clipboard_text(cx);
-            let index = self.focused;
-            set_field(self, index, text, cx);
-            cx.stop_propagation();
-        }
-    }
 }
 
 impl Render for MotionDataWindow {
@@ -832,42 +855,43 @@ impl Render for MotionDataWindow {
         } else {
             (Kind::Error, self.failure.clone())
         };
-        let mut left = div().flex().flex_col().gap(px(10.0)).child(data_field(
-            "motion-data-main",
-            0,
-            translate(cx, "tracking-motion-data"),
-            &self.main,
-            if self.o.clip_data { 150.0 } else { 236.0 },
-            self.focused == 0,
-            (main_kind, main_text),
-            window,
-            cx,
-        ));
+        let main = DataFieldView {
+            id: "motion-data-main",
+            index: 0,
+            title: translate(cx, "tracking-motion-data"),
+            height: if self.o.clip_data { 150.0 } else { 236.0 },
+            status: (main_kind, main_text),
+        };
+        let mut left = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(DataField::show(self, main, window, cx));
         if self.o.clip_data {
-            left = left.child(data_field(
-                "motion-data-clip",
-                1,
-                translate(cx, "tracking-clip-data"),
-                &self.clip,
-                110.0,
-                self.focused == 1,
-                (status.clip_kind, status.clip_text.clone()),
-                window,
-                cx,
-            ));
+            let clip = DataFieldView {
+                id: "motion-data-clip",
+                index: 1,
+                title: translate(cx, "tracking-clip-data"),
+                height: 110.0,
+                status: (status.clip_kind, status.clip_text.clone()),
+            };
+            left = left.child(DataField::show(self, clip, window, cx));
         }
 
         let video_frame = self.at.first_frame + i64::from(self.relative_frame) - 1;
         let position = self.position;
         let scale = self.o.scale;
-        let mut right = div()
+        let dir = p.dir;
+        let indented = |gap: f32| row(gap, dir).ps_for(dir, px(24.0));
+        let mut right = column(8.0, dir)
             .mt(px(22.0))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
             .child(
-                row(10.0)
-                    .child(translate(cx, "tracking-relative-to-frame"))
+                row(6.0, dir)
+                    .child(
+                        div()
+                            .pe_for(dir, px(4.0))
+                            .child(translate(cx, "tracking-relative-to-frame")),
+                    )
                     .child(self.numbers.show(
                         Number {
                             id: "motion-data-frame",
@@ -894,13 +918,12 @@ impl Render for MotionDataWindow {
             .child(rule(&p))
             .child(heading(translate(cx, "tracking-follow"), &p))
             .child(
-                row(12.0)
+                row(4.0, dir)
                     .child(toggle(
                         "motion-data-position",
                         translate(cx, "tracking-position"),
                         position,
                         true,
-                        &p,
                         cx,
                         |w| w.position = !w.position,
                     ))
@@ -909,57 +932,38 @@ impl Render for MotionDataWindow {
                         translate(cx, "tracking-absolute"),
                         self.o.absolute,
                         position,
-                        &p,
                         cx,
                         |w| w.o.absolute = !w.o.absolute,
                     )),
             )
             .child(
-                row(12.0)
-                    .pl(px(24.0))
+                indented(4.0)
                     .child(
-                        toggle(
-                            "motion-data-x",
-                            "x".into(),
-                            self.o.x,
-                            position,
-                            &p,
-                            cx,
-                            |w| {
-                                w.o.x = !w.o.x;
-                                if !w.o.x && !w.o.y {
-                                    w.o.y = true;
-                                }
-                            },
-                        )
+                        toggle("motion-data-x", "x".into(), self.o.x, position, cx, |w| {
+                            w.o.x = !w.o.x;
+                            if !w.o.x && !w.o.y {
+                                w.o.y = true;
+                            }
+                        })
                         .aria_label(translate(cx, "tracking-position-x")),
                     )
                     .child(
-                        toggle(
-                            "motion-data-y",
-                            "y".into(),
-                            self.o.y,
-                            position,
-                            &p,
-                            cx,
-                            |w| {
-                                w.o.y = !w.o.y;
-                                if !w.o.x && !w.o.y {
-                                    w.o.x = true;
-                                }
-                            },
-                        )
+                        toggle("motion-data-y", "y".into(), self.o.y, position, cx, |w| {
+                            w.o.y = !w.o.y;
+                            if !w.o.x && !w.o.y {
+                                w.o.x = true;
+                            }
+                        })
                         .aria_label(translate(cx, "tracking-position-y")),
                     ),
             )
             .child(
-                row(12.0)
+                row(4.0, dir)
                     .child(toggle(
                         "motion-data-scale",
                         translate(cx, "tracking-scale"),
                         scale,
                         true,
-                        &p,
                         cx,
                         |w| w.o.scale = !w.o.scale,
                     ))
@@ -968,7 +972,6 @@ impl Render for MotionDataWindow {
                         translate(cx, "tracking-rotation"),
                         self.o.rotation,
                         true,
-                        &p,
                         cx,
                         |w| w.o.rotation = !w.o.rotation,
                     ))
@@ -977,20 +980,17 @@ impl Render for MotionDataWindow {
                         translate(cx, "tracking-origin"),
                         self.o.origin,
                         true,
-                        &p,
                         cx,
                         |w| w.o.origin = !w.o.origin,
                     )),
             )
             .child({
-                let mut blur_row = row(12.0)
-                    .pl(px(24.0))
+                let mut blur_row = indented(4.0)
                     .child(toggle(
                         "motion-data-border",
                         translate(cx, "tracking-outline"),
                         self.o.border,
                         scale,
-                        &p,
                         cx,
                         |w| w.o.border = !w.o.border,
                     ))
@@ -999,7 +999,6 @@ impl Render for MotionDataWindow {
                         translate(cx, "tracking-shadow"),
                         self.o.shadow,
                         scale,
-                        &p,
                         cx,
                         |w| w.o.shadow = !w.o.shadow,
                     ))
@@ -1008,7 +1007,6 @@ impl Render for MotionDataWindow {
                         translate(cx, "tracking-blur"),
                         self.o.blur,
                         scale,
-                        &p,
                         cx,
                         |w| w.o.blur = !w.o.blur,
                     ));
@@ -1029,53 +1027,51 @@ impl Render for MotionDataWindow {
             .child(rule(&p))
             .child(heading(translate(cx, "tracking-clips"), &p))
             .child(
-                div()
-                    .grid()
-                    .grid_cols(2)
-                    .gap(px(4.0))
-                    .child(toggle(
-                        "motion-data-rect-clips",
-                        translate(cx, "tracking-rect-clips"),
-                        self.o.rect_clips,
-                        true,
-                        &p,
-                        cx,
-                        |w| w.o.rect_clips = !w.o.rect_clips,
-                    ))
-                    .child(toggle(
-                        "motion-data-vector-clips",
-                        translate(cx, "tracking-vector-clips"),
-                        self.o.vector_clips,
-                        true,
-                        &p,
-                        cx,
-                        |w| w.o.vector_clips = !w.o.vector_clips,
-                    ))
-                    .child(toggle(
-                        "motion-data-rect-to-vector",
-                        translate(cx, "tracking-rect-to-vector"),
-                        self.o.rect_to_vector,
-                        true,
-                        &p,
-                        cx,
-                        |w| w.o.rect_to_vector = !w.o.rect_to_vector,
-                    ))
-                    .child(toggle(
-                        "motion-data-clips-only",
-                        translate(cx, "tracking-clips-only"),
-                        self.o.clips_only,
-                        true,
-                        &p,
-                        cx,
-                        |w| w.o.clips_only = !w.o.clips_only,
-                    )),
+                row(16.0, dir)
+                    .child(
+                        column(2.0, dir)
+                            .child(toggle(
+                                "motion-data-rect-clips",
+                                translate(cx, "tracking-rect-clips"),
+                                self.o.rect_clips,
+                                true,
+                                cx,
+                                |w| w.o.rect_clips = !w.o.rect_clips,
+                            ))
+                            .child(toggle(
+                                "motion-data-rect-to-vector",
+                                translate(cx, "tracking-rect-to-vector"),
+                                self.o.rect_to_vector,
+                                true,
+                                cx,
+                                |w| w.o.rect_to_vector = !w.o.rect_to_vector,
+                            )),
+                    )
+                    .child(
+                        column(2.0, dir)
+                            .child(toggle(
+                                "motion-data-vector-clips",
+                                translate(cx, "tracking-vector-clips"),
+                                self.o.vector_clips,
+                                true,
+                                cx,
+                                |w| w.o.vector_clips = !w.o.vector_clips,
+                            ))
+                            .child(toggle(
+                                "motion-data-clips-only",
+                                translate(cx, "tracking-clips-only"),
+                                self.o.clips_only,
+                                true,
+                                cx,
+                                |w| w.o.clips_only = !w.o.clips_only,
+                            )),
+                    ),
             )
             .child(toggle(
                 "motion-data-clip-data",
                 translate(cx, "tracking-track-clips-with-other-data"),
                 self.o.clip_data,
                 true,
-                &p,
                 cx,
                 |w| {
                     w.o.clip_data = !w.o.clip_data;
@@ -1088,7 +1084,6 @@ impl Render for MotionDataWindow {
                 translate(cx, "tracking-bake-transforms-and-fades"),
                 self.o.bake,
                 true,
-                &p,
                 cx,
                 |w| w.o.bake = !w.o.bake,
             ))
@@ -1103,7 +1098,6 @@ impl Render for MotionDataWindow {
                 .into(),
                 self.o.linear,
                 true,
-                &p,
                 cx,
                 |w| w.o.linear = !w.o.linear,
             ))
@@ -1112,14 +1106,12 @@ impl Render for MotionDataWindow {
                 translate(cx, "tracking-extrapolate-past-the-data"),
                 self.o.extrapolate,
                 self.o.extrapolate || short_by > 0,
-                &p,
                 cx,
                 |w| w.o.extrapolate = !w.o.extrapolate,
             ));
         if self.o.extrapolate {
             right = right.child(
-                row(6.0)
-                    .pl(px(24.0))
+                indented(6.0)
                     .child(translate(cx, "tracking-data-starts-at-frame"))
                     .child(self.numbers.show(
                         Number {
@@ -1138,9 +1130,8 @@ impl Render for MotionDataWindow {
         div()
             .id("motion-data")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .gap(px(24.0))
             .child(left)
             .child(right)
@@ -1158,14 +1149,12 @@ impl DialogContent for MotionDataWindow {
     }
 
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
         let enabled = self.status(cx).main.can_apply;
         let apply = push_button(
             "motion-data-apply",
             translate(cx, "tracking-apply"),
             true,
             enabled,
-            &p,
         )
         .track_focus(&self.apply_focus)
         .when(enabled, |b| {
@@ -1176,7 +1165,6 @@ impl DialogContent for MotionDataWindow {
             translate(cx, "tracking-cancel"),
             false,
             true,
-            &p,
         )
         .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
         vec![apply.into_any_element(), cancel.into_any_element()]
@@ -1226,12 +1214,8 @@ pub fn open_motion_data(window: &mut Window, cx: &mut App) -> bool {
             focus: cx.focus_handle(),
             apply_focus: cx.focus_handle().tab_stop(true),
             handle: handle.clone(),
-            main: DataField {
-                text: data,
-                load_error: String::new(),
-            },
+            main: DataField::with(data),
             clip: DataField::default(),
-            focused: 0,
             relative_frame,
             position: o.x || o.y,
             o: MotionSettings {
@@ -1275,8 +1259,6 @@ pub struct ExtendTrackingWindow {
     after: bool,
     origin: bool,
     failure: String,
-    menu_at: Option<Point<Pixels>>,
-    combo_cell: BoundsCell,
     _workspace: Option<Subscription>,
 }
 
@@ -1402,74 +1384,55 @@ impl ExtendTrackingWindow {
         self.failure.clear();
         cx.notify();
     }
-
-    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if ev.keystroke.key.as_str() == "escape" && self.menu_at.is_some() {
-            self.menu_at = None;
-            cx.notify();
-            cx.stop_propagation();
-        }
-    }
 }
 
 impl Render for ExtendTrackingWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::of(cx);
         let status = self.status(cx);
         let (kind, text) = if self.failure.is_empty() {
             (status.kind, status.text.clone())
         } else {
             (Kind::Error, self.failure.clone())
         };
-        let at_names = [
-            translate(cx, "tracking-before-the-first-line"),
-            translate(cx, "tracking-after-the-last-line"),
-        ];
-        let at_ix = usize::from(self.after);
-        let cell = self.combo_cell.clone();
-        let mut body = div()
+        let at = Choices {
+            id: "extend-tracking-at",
+            name: translate(cx, "tracking-where-to-add-them"),
+            items: vec![
+                translate(cx, "tracking-before-the-first-line"),
+                translate(cx, "tracking-after-the-last-line"),
+            ],
+            current: usize::from(self.after),
+            width: 170.0,
+        };
+        let dir = program_direction(cx);
+        column(10.0, dir)
             .id("extend-tracking")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
             .w(px(380.0))
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
             .child(
-                row(10.0).child(translate(cx, "tracking-add")).child(
-                    row(6.0)
-                        .child(self.numbers.show(
-                            Number {
-                                id: "extend-tracking-frames",
-                                name_id: "tracking-frames-to-add",
-                                value: self.frames,
-                                enabled: true,
-                            },
-                            Self::set_frames,
-                            window,
-                            cx,
-                        ))
-                        .child(translate(cx, "tracking-frames-00d2b19d"))
-                        .child(
-                            combo_box(
-                                "extend-tracking-at",
-                                at_names[at_ix].clone(),
-                                170.0,
-                                self.menu_at.is_some(),
-                                &p,
-                            )
-                            .role(gpui::accesskit::Role::ComboBox)
-                            .aria_label(translate(cx, "tracking-where-to-add-them"))
-                            .relative()
-                            .child(bounds_probe(self.combo_cell.clone(), None))
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.menu_at = Some(below(cell.get()));
-                                    cx.notify();
-                                },
-                            )),
-                        ),
-                ),
+                row(6.0, dir)
+                    .child(
+                        div()
+                            .pe_for(dir, px(4.0))
+                            .child(translate(cx, "tracking-add")),
+                    )
+                    .child(self.numbers.show(
+                        Number {
+                            id: "extend-tracking-frames",
+                            name_id: "tracking-frames-to-add",
+                            value: self.frames,
+                            enabled: true,
+                        },
+                        Self::set_frames,
+                        window,
+                        cx,
+                    ))
+                    .child(translate(cx, "tracking-frames-00d2b19d"))
+                    .child(combo_box(at, cx, |view: &mut Self, index, cx| {
+                        view.after = index == 1;
+                        view.failure.clear();
+                        cx.notify();
+                    })),
             )
             .child(toggle(
                 "extend-tracking-origin",
@@ -1482,47 +1445,10 @@ impl Render for ExtendTrackingWindow {
                 .into(),
                 self.origin,
                 true,
-                &p,
                 cx,
-                |w| w.origin = !w.origin,
+                |w: &mut Self| w.origin = !w.origin,
             ))
-            .child(status_row(kind, text, window, cx).w(px(380.0)));
-
-        if let Some(at) = self.menu_at {
-            let entries = at_names
-                .iter()
-                .enumerate()
-                .map(|(i, n)| {
-                    let mut e = MenuEntry::new(n.clone());
-                    e.checked = Some(i == at_ix);
-                    e
-                })
-                .collect();
-            let this = cx.entity().downgrade();
-            let close = this.clone();
-            body = body.child(popup_menu(
-                "extend-tracking-at-menu",
-                at,
-                entries,
-                Rc::new(move |ix, _, cx| {
-                    let _ = this.update(cx, |w, cx| {
-                        w.after = ix == 1;
-                        w.failure.clear();
-                        cx.notify();
-                    });
-                }),
-                None,
-                Rc::new(move |_, cx| {
-                    let _ = close.update(cx, |w, cx| {
-                        w.menu_at = None;
-                        cx.notify();
-                    });
-                }),
-                window,
-                cx,
-            ));
-        }
-        body
+            .child(status_row(kind, text, window, cx))
     }
 }
 
@@ -1537,14 +1463,12 @@ impl DialogContent for ExtendTrackingWindow {
     }
 
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
         let enabled = self.status(cx).can_apply;
         let extend = push_button(
             "extend-tracking-apply",
             translate(cx, "tracking-extend"),
             true,
             enabled,
-            &p,
         )
         .track_focus(&self.extend_focus)
         .when(enabled, |b| {
@@ -1555,7 +1479,6 @@ impl DialogContent for ExtendTrackingWindow {
             translate(cx, "tracking-cancel"),
             false,
             true,
-            &p,
         )
         .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
         vec![extend.into_any_element(), cancel.into_any_element()]
@@ -1600,8 +1523,6 @@ pub fn open_extend_tracking(window: &mut Window, cx: &mut App) -> bool {
             after: o.after,
             origin: o.origin,
             failure: String::new(),
-            menu_at: None,
-            combo_cell: Rc::new(Cell::new(Bounds::default())),
             _workspace: workspace,
         }
     });

@@ -9,8 +9,8 @@ use gpui::{
     point, prelude::*, px,
 };
 use hikari_shell::{
-    ContextMenuEvent, ContextMenuSpec, active_theme, colour_to_rgba, context_menu_for,
-    program_direction, show_context_menu,
+    ContextMenuEvent, ContextMenuSpec, LayoutDirection, LocaleDirectionExt as _, active_theme,
+    colour_to_rgba, context_menu_for, program_direction, show_context_menu,
 };
 use hikari_theme::{Colour, IconBridge, Roles, ThemeMetrics};
 
@@ -32,6 +32,7 @@ pub(crate) struct Palette {
     pub danger: Rgba,
     pub high_contrast: bool,
     pub roles: Roles,
+    pub dir: LayoutDirection,
 }
 
 impl Palette {
@@ -55,7 +56,21 @@ impl Palette {
             danger: colour_to_rgba(r.danger()),
             high_contrast: theme.theme_type.is_high_contrast(),
             roles: r,
+            dir: program_direction(cx),
         }
+    }
+}
+
+pub(crate) fn row(gap: f32, dir: LayoutDirection) -> Div {
+    div().flex().flex_row_for(dir).items_center().gap(px(gap))
+}
+
+/// Children keep their own width and stand where a line starts.
+pub(crate) fn column(gap: f32, dir: LayoutDirection) -> Div {
+    let column = div().flex().flex_col().gap(px(gap)).text_align_for(dir);
+    match dir {
+        LayoutDirection::Ltr => column.items_start(),
+        LayoutDirection::Rtl => column.items_end(),
     }
 }
 
@@ -174,7 +189,7 @@ pub(crate) fn separator(p: &Palette) -> Div {
     div()
         .w(px(1.0))
         .h(px(18.0))
-        .mr(px(3.0))
+        .ms_for(p.dir.flipped(), px(3.0))
         .bg(p.line)
         .flex_shrink_0()
 }

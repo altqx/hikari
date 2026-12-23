@@ -10,14 +10,16 @@ use gpui_component::input::InputState;
 use hikari_shell::controls::{
     Button, CheckBox, ControlColours, FieldError, SpinBox, SpinBoxEvent, TextField, busy_ring,
 };
-use hikari_shell::{colour_to_rgba, dialog_window_handle};
+use hikari_shell::{
+    LocaleDirectionExt as _, colour_to_rgba, dialog_window_handle, program_direction,
+};
 use hikari_video::analysis::{FramePoint, KeyColour};
 
 use super::{Mode, VideoAnalysis, key_rgba, problem_text};
 use crate::dialog_kit::sync_spin;
 use crate::motion_window::tr;
 use crate::views::translate;
-use crate::widgets::{BoundsCell, Palette, bounds_probe, fit, fitted_picture};
+use crate::widgets::{BoundsCell, Palette, bounds_probe, fit, fitted_picture, row};
 
 pub(super) const NATURAL_WIDTH: f32 = 584.0;
 pub(super) const SPIN_WIDTH: f32 = 120.0;
@@ -251,6 +253,7 @@ impl SharedParts {
     pub fn body(&self, cx: &App) -> Div {
         div()
             .size_full()
+            .text_align_for(program_direction(cx))
             .flex()
             .flex_col()
             .gap(px(12.0))
@@ -300,8 +303,8 @@ impl SharedParts {
         }
     }
 
-    pub fn point_row(&self) -> Div {
-        row(8.0)
+    pub fn point_row(&self, cx: &App) -> Div {
+        row(8.0, program_direction(cx))
             .child("X")
             .child(div().w(px(SPIN_WIDTH)).child(self.x.clone()))
             .child("Y")
@@ -378,10 +381,6 @@ pub(super) fn swatch(colour: Option<KeyColour>, p: &Palette) -> Div {
         .border_1()
         .border_color(p.line)
         .when_some(colour, |swatch, colour| swatch.bg(key_rgba(colour)))
-}
-
-pub(super) fn row(gap: f32) -> Div {
-    div().flex().flex_row().items_center().gap(px(gap))
 }
 
 pub(super) fn bold(text: SharedString) -> Div {

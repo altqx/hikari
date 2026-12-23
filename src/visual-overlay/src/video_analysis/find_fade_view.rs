@@ -8,17 +8,17 @@ use gpui::{
 use hikari_a11y::ControlA11yExt;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{CheckBox, SpinBox, SpinBoxEvent};
-use hikari_shell::{AppDialog, DialogContent, dialog_body, show_dialog_window};
+use hikari_shell::{AppDialog, DialogContent, dialog_body, program_direction, show_dialog_window};
 use hikari_video::analysis::{FadeOptions, KeyColour};
 
 use super::fade_chart::FadeChart;
-use super::point_picker::{NATURAL_WIDTH, SPIN_WIDTH, SharedParts, bold, row, swatch};
+use super::point_picker::{NATURAL_WIDTH, SPIN_WIDTH, SharedParts, bold, swatch};
 use super::{Mode, VideoAnalysis, colour_name, open, problem_text, raise_open};
 use crate::dialog_kit::sync_spin;
 use crate::host::commit_typed_text;
 use crate::motion_window::tr;
 use crate::views::translate;
-use crate::widgets::{BoundsCell, Palette, bounds_probe, tip_builder};
+use crate::widgets::{BoundsCell, Palette, bounds_probe, row, tip_builder};
 
 const FARTHEST_COLOUR: i64 = 442;
 
@@ -127,7 +127,7 @@ impl FindFadeView {
             .child(label("video-find").h(px(26.0)).flex().items_center());
         let point = self
             .parts
-            .point_row()
+            .point_row(cx)
             .h(px(26.0))
             .child(label("video-colour-afb30090"))
             .child(
@@ -140,7 +140,7 @@ impl FindFadeView {
                     .follow_box("video-moves-the-point-with-after-0a37482b", cx),
             );
         let tip = translate(cx, "video-how-far-in-rgb-a");
-        let find = row(8.0)
+        let find = row(8.0, program_direction(cx))
             .h(px(26.0))
             .child(self.fade_box("find-fade-in", "video-fade-in", |o| &mut o.fade_in, cx))
             .child(self.fade_box("find-fade-out", "video-fade-out", |o| &mut o.fade_out, cx))
@@ -152,14 +152,17 @@ impl FindFadeView {
                     .tooltip(tip_builder(tip))
                     .child(self.tolerance.clone()),
             );
-        row(8.0).items_start().child(labels).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(point)
-                .child(find),
-        )
+        row(8.0, program_direction(cx))
+            .items_start()
+            .child(labels)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(point)
+                    .child(find),
+            )
     }
 
     fn chart(&self, p: &Palette, cx: &Context<Self>) -> Div {
@@ -193,7 +196,7 @@ impl FindFadeView {
 impl Render for FindFadeView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
-        let result = row(8.0)
+        let result = row(8.0, program_direction(cx))
             .child(bold(translate(cx, "video-result")))
             .child(div().flex_1().min_w_0().child(self.parts.result_field(cx)));
         let body = self
