@@ -1,3 +1,4 @@
+mod bake;
 mod convert;
 mod edits;
 mod karaoke;

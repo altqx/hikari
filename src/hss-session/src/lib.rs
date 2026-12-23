@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod attachments;
+mod bake;
 mod binding;
 mod blocks;
 mod convert;
@@ -24,6 +25,9 @@ mod styles;
 mod tool_info;
 
 pub use attachments::{AddedFile, MissingFile, NameOnDisk};
+pub use bake::{
+    Baked, GeneratedEditError, bake, bake_all, remove_effects, reroll, reroll_all, update_rules,
+};
 pub use binding::{
     HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, MovedPaths,
     UnsupportedEdit, open_hss, open_hss_file,
@@ -31,7 +35,9 @@ pub use binding::{
 pub use blocks::OpenBlock;
 pub use convert::{Conversion, ConvertError, NotCarried, convert_to_hss};
 pub use edit::{HssEditError, edit_hss};
-pub use effects::{EffectRefusal, effect_of, generator_of, insert_block, set_effect};
+pub use effects::{
+    EffectRefusal, effect_of, generator_of, insert_block, release_sources, set_effect,
+};
 pub use fs_includes::FsIncludeResolver;
 pub use generated::{BlockFailure, GeneratedView, SourceState, with_generated_lines};
 pub use hikari_subtitle::LockReason;

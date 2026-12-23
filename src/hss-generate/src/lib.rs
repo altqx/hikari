@@ -6,6 +6,7 @@ mod graph;
 mod layers;
 mod lua_code;
 mod motion;
+mod motion_edit;
 mod scratch;
 mod services;
 mod templates;
@@ -20,6 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use lua_code::{LuaCodeId, LuaPermission, graph_code, lua_codes, templates_code};
+pub use motion_edit::{MotionRefusal, SelectedMotion, remove_motion, selected_motion, set_motion};
 pub use scratch::{WholeFile, generated_line, source_document};
 pub use services::{AudioPeaks, LuaHelper, Services};
 

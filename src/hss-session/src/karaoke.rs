@@ -2,7 +2,9 @@ use crate::binding::HssBinding;
 use crate::project::{KANJI_SKIP_KEY, KaraokePart, Origin, OriginKind, karaoke_lines};
 use crate::reconcile::{StyleNames, same_locked_line, text};
 use hikari_document::SubtitleDocument;
-use hikari_hss::{HssBlock, HssId, KaraokeBlock};
+use hikari_hss::{
+    BlockMeta, HssBlock, HssDocument, HssId, KaraokeBlock, LineBlock, has_karaoke_tags,
+};
 use hikari_subtitle::{Line, LineId, NativeSource, SharedLine};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -80,7 +82,7 @@ impl HssBinding {
             return Some(edited);
         }
         let read = match origin.kind {
-            OriginKind::Karaoke { block } => self.hss.blocks.get(block),
+            OriginKind::Karaoke { block } => self.hss.blocks.get(block?),
             _ => self
                 .hss
                 .blocks
@@ -90,6 +92,28 @@ impl HssBinding {
         match read? {
             HssBlock::Karaoke(block) => Some(block),
             _ => None,
+        }
+    }
+
+    /// The opened file with its karaoke blocks as they are now.
+    pub(crate) fn with_edited_karaoke(&self) -> HssDocument {
+        let mut hss = HssDocument::clone(&self.hss);
+        for block in &mut hss.blocks {
+            if let Some(edited) = block.id().and_then(|id| self.karaoke.blocks.get(id)) {
+                *block = HssBlock::Karaoke(KaraokeBlock::clone(edited));
+            }
+        }
+        hss
+    }
+
+    /// Shows `block`, a changed karaoke block of the file, in the Lines of the one with its id.
+    pub(crate) fn show_block(&mut self, document: &mut SubtitleDocument, block: KaraokeBlock) {
+        let is_main = |origin: &Origin| {
+            origin.id == block.id && matches!(origin.kind, OriginKind::Karaoke { .. })
+        };
+        let main = self.origins().find(|(_, origin)| is_main(origin));
+        if let Some(shown) = main.and_then(|(line, _)| self.shown_with(line)) {
+            self.show(document, shown, block);
         }
     }
 
@@ -185,7 +209,8 @@ impl HssBinding {
                 })
             })
             .collect();
-        if edited.is_empty() {
+        let new = self.new_karaoke(document);
+        if edited.is_empty() && new.is_empty() {
             return;
         }
         let mut changed = self.clone();
@@ -205,7 +230,121 @@ impl HssBinding {
                 changed.show(document, shown, block);
             }
         }
+        for (line, block, kind) in new {
+            changed.show_new(document, line, block, kind);
+        }
         document.set_native(Some(NativeSource::new(changed)));
+    }
+
+    /// The touched Lines that got karaoke tags, which `.hss` keeps in a block, as ASS import reads them.
+    fn new_karaoke(&self, document: &SubtitleDocument) -> Vec<(LineId, KaraokeBlock, OriginKind)> {
+        let is_new = |line: &Line| match self.origin(line.id) {
+            None => true,
+            Some(origin) => {
+                matches!(origin.kind, OriginKind::Own { .. }) && origin.shown.text != line.text
+            }
+        };
+        let sung: Vec<&SharedLine> = document
+            .touched()
+            .iter()
+            .filter_map(|&line| document.line(line))
+            .filter(|line| {
+                let is_plain =
+                    line.effect.is_empty() || line.effect.eq_ignore_ascii_case(b"karaoke");
+                is_plain && !line.comment && is_new(line) && has_karaoke_tags(&text(&line.text))
+            })
+            .collect();
+        if sung.is_empty() {
+            return Vec::new();
+        }
+        let added = sung.iter().map(|line| line.id);
+        let added = added.filter(|&line| self.origin(line).is_none()).collect();
+        let Ok(ids) = self.new_line_ids(added) else {
+            return Vec::new();
+        };
+        let names = self.style_names();
+        sung.into_iter()
+            .filter_map(|line| {
+                let (id, group, kind) = match self.origin(line.id) {
+                    Some(origin) => match origin.kind {
+                        OriginKind::Own { block } => (
+                            origin.id.clone(),
+                            origin.group.clone(),
+                            OriginKind::Karaoke { block: Some(block) },
+                        ),
+                        _ => return None,
+                    },
+                    None => {
+                        let id = ids.get(&line.id)?.clone();
+                        (id, None, OriginKind::Karaoke { block: None })
+                    }
+                };
+                let read = self.own_line_block(line.id);
+                if read.is_some_and(says_more_than_karaoke) {
+                    return None;
+                }
+                let block = KaraokeBlock {
+                    meta: read.map_or_else(BlockMeta::edited_default, |read| read.meta.clone()),
+                    style: names.stored(&line.style),
+                    layer: line.layer.value,
+                    actor: text(&line.actor),
+                    effect: text(&line.effect),
+                    margin_left: line.margin_left.value,
+                    margin_right: line.margin_right.value,
+                    margin_vertical: line.margin_vertical.value,
+                    kanji_skip: is_skipped(line),
+                    group,
+                    ..KaraokeBlock::from_source_text(
+                        id,
+                        line.start.value,
+                        line.end.value,
+                        &text(&line.text),
+                    )
+                };
+                let (shown, _) = karaoke_lines(&block).swap_remove(0);
+                let retyped = Line {
+                    text: line.text.clone(),
+                    ..shown
+                };
+                same_locked_line(&retyped, line).then_some((line.id, block, kind))
+            })
+            .collect()
+    }
+
+    fn own_line_block(&self, line: LineId) -> Option<&LineBlock> {
+        let OriginKind::Own { block } = self.origin(line)?.kind else {
+            return None;
+        };
+        match self.hss.blocks.get(block)? {
+            HssBlock::Line(block) => Some(block),
+            _ => None,
+        }
+    }
+
+    fn show_new(
+        &mut self,
+        document: &mut SubtitleDocument,
+        line: LineId,
+        block: KaraokeBlock,
+        kind: OriginKind,
+    ) {
+        let Some(shown) = document.line(line) else {
+            return;
+        };
+        let origin = Origin {
+            id: block.id.clone(),
+            kind,
+            group: block.group.clone(),
+            shown: shown.as_arc().clone(),
+        };
+        let edits = Arc::make_mut(&mut self.karaoke);
+        edits.origins.insert(line, Some(origin));
+        let shown = Shown {
+            main: line,
+            kanji: None,
+            translation: None,
+        };
+        self.show(document, shown, block);
     }
 
     /// Moves the text of `kanji`, a Line of its own, into the block of `karaoke`. `false` when the block couldn't say
@@ -221,12 +360,14 @@ impl HssBinding {
             None => true,
         };
         let known = self.karaoke_block(karaoke).zip(self.shown_with(karaoke));
-        let Some((block, shown)) = known else {
+        let Some((block, mut shown)) = known else {
             return false;
         };
         let Some(line) = document.line(kanji).cloned() else {
             return false;
         };
+        let says_more = |block: &LineBlock| says_more_than_karaoke(block) || has_notes(&block.meta);
+        let is_own_line = is_own_line && !self.own_line_block(kanji).is_some_and(says_more);
         if !is_own_line || shown.kanji.is_some() || shown.main != karaoke {
             return false;
         }
@@ -246,9 +387,20 @@ impl HssBinding {
             let has_only_skip = line.extra.iter().all(|entry| entry.key == KANJI_SKIP_KEY);
             has_only_skip && same_locked_line(&same_marks, &line)
         });
-        if !holds_all || !document.remove_line(kanji) {
+        let Some(main) = document.line(karaoke).filter(|_| holds_all) else {
             return false;
+        };
+        let placed = in_groups_of(main, &line);
+        let next = document
+            .lines()
+            .skip_while(|line| line.id != karaoke)
+            .nth(1)
+            .map(|line| line.id);
+        document.replace_line(placed);
+        if next != Some(kanji) {
+            document.move_line(kanji, next);
         }
+        shown.kanji = Some(kanji);
         let mut changed = self.clone();
         changed.show(document, shown, block);
         document.set_native(Some(NativeSource::new(changed)));
@@ -339,6 +491,24 @@ impl HssBinding {
     }
 }
 
+/// Whether `block` has fields that a karaoke block has no place for and the Document doesn't show.
+fn says_more_than_karaoke(block: &LineBlock) -> bool {
+    block.speaker.is_some()
+        || block.status.is_some()
+        || block.forced
+        || block.sound
+        || block.motion_set.is_some()
+        || block.motion_original.is_some()
+}
+
+fn has_notes(meta: &BlockMeta) -> bool {
+    !(meta.leading_comments.is_empty()
+        && meta.field_comments.is_empty()
+        && meta.trailing_comments.is_empty()
+        && meta.x_items.is_empty()
+        && meta.unknown_items.is_empty())
+}
+
 fn is_skipped(line: &Line) -> bool {
     line.extra.iter().any(|entry| entry.key == KANJI_SKIP_KEY)
 }
@@ -366,6 +536,15 @@ fn apply_main(block: &mut KaraokeBlock, was: &Line, now: &Line, names: &StyleNam
     if now.text != was.text {
         block.set_source_text(&text(&now.text));
     }
+}
+
+fn in_groups_of(main: &Line, line: &Line) -> SharedLine {
+    SharedLine::new(Line {
+        group: main.group,
+        outer_groups: main.outer_groups.clone(),
+        visibility: main.visibility,
+        ..line.clone()
+    })
 }
 
 /// `line` as `present` stands in the Document: with its id, and in its groups.

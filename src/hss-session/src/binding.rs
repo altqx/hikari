@@ -549,11 +549,11 @@ impl HssBinding {
         &self,
         document: &SubtitleDocument,
     ) -> Result<HashMap<LineId, HssId>, IdError> {
-        let new: Vec<LineId> = document
-            .lines()
-            .map(|line| line.id)
-            .filter(|&line| self.origin(line).is_none())
-            .collect();
+        let lines = document.lines().map(|line| line.id);
+        self.new_line_ids(lines.filter(|&line| self.origin(line).is_none()).collect())
+    }
+
+    pub(crate) fn new_line_ids(&self, new: Vec<LineId>) -> Result<HashMap<LineId, HssId>, IdError> {
         let mut ids = self.new_ids();
         let mut used = None;
         let mut out = HashMap::with_capacity(new.len());
@@ -699,7 +699,6 @@ impl HssBinding {
                     order.push(Slot::Existing(at));
                 }
                 OriginKind::Karaoke { block: at } => {
-                    order.push(Slot::Existing(at));
                     let edited = self.karaoke.blocks.get(&origin.id);
                     if (regrouped || edited.is_some())
                         && let Some(read) = self.karaoke_block(line.id)
@@ -712,9 +711,14 @@ impl HssBinding {
                         let mut block = read.clone();
                         block.group.clone_from(&group);
                         block.meta.edited = true;
-                        hss.blocks[at] = HssBlock::Karaoke(block).into();
+                        let block = HssBlock::Karaoke(block).into();
+                        match at {
+                            Some(at) => hss.blocks[at] = block,
+                            None => order.push(Slot::New(block)),
+                        }
                         unread.changed.insert(origin.id.clone(), line.id);
                     }
+                    order.extend(at.map(Slot::Existing));
                     karaoke_group.clone_from(&group);
                     unread.own.push((line, group));
                 }
@@ -736,6 +740,13 @@ impl HssBinding {
                     line: line.id,
                     lock,
                 });
+            }
+        }
+        for line in self.karaoke.origins.keys() {
+            if let Some(opened) = self.opened_origins.get(line)
+                && matches!(opened.kind, OriginKind::Own { .. })
+            {
+                data.insert(opened.id.clone(), Vec::new());
             }
         }
         let mut removed_groups = Vec::new();

@@ -742,6 +742,26 @@ pub struct GraphBlock {
     pub meta: BlockMeta,
 }
 
+impl TemplateBlock {
+    /// Whether the Lines it makes stand for a karaoke Line of `style`.
+    pub fn selects(&self, style: &str) -> bool {
+        self.kind == TemplateKind::Template
+            && self.class != TemplateClass::Once
+            && (self.all || self.styles.is_empty() || self.styles.iter().any(|name| name == style))
+    }
+
+    pub fn makes_lines_of(&self, karaoke: &KaraokeBlock) -> bool {
+        karaoke.shown_styles().any(|style| self.selects(style))
+    }
+}
+
+impl GraphBlock {
+    /// Whether it runs on the karaoke of `style`.
+    pub fn selects(&self, style: &str) -> bool {
+        self.style.as_ref().is_none_or(|name| name == style)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EffectKind {
     Gradient,

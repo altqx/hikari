@@ -53,6 +53,23 @@ pub fn insert_block(hss: &mut HssDocument, block: HssBlock) {
     hss.blocks.insert(last.map_or(0, |last| last + 1), block);
 }
 
+/// Takes `sources` out of the effect and motion blocks `of` picks, and out of the file each block with no source left.
+pub fn release_sources(hss: &mut HssDocument, sources: &[HssId], of: impl Fn(&HssBlock) -> bool) {
+    hss.blocks.retain_mut(|block| {
+        if !of(block) {
+            return true;
+        }
+        let from = match block {
+            HssBlock::Effect(effect) => &mut effect.sources,
+            HssBlock::Motion(motion) => &mut motion.sources,
+            _ => return true,
+        };
+        let before = from.len();
+        from.retain(|source| !sources.contains(source));
+        from.len() == before || !from.is_empty()
+    });
+}
+
 fn with_comments_of(items: &[ExtraItem], before: &[ExtraItem]) -> Vec<ExtraItem> {
     let mut before: Vec<&ExtraItem> = before.iter().collect();
     let mut comments_of = |key: &str| {

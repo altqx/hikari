@@ -454,7 +454,7 @@ pub fn compile_to_ass(
         .collect();
     let selecting: Vec<&&TemplateBlock> = templates
         .iter()
-        .filter(|t| karaoke.iter().any(|k| t.selects(k)))
+        .filter(|t| karaoke.iter().any(|k| t.makes_lines_of(k)))
         .collect();
     let template_lines = if let Some(first) = selecting.first() {
         let derived = derive_line_seed(first.seed.as_ref().unwrap_or(&doc_seed), &first.id, None);
@@ -568,7 +568,7 @@ pub fn compile_to_ass(
                 }
                 for (style, line) in compile_karaoke_builtin(kara, &style_dirs) {
                     let replaced =
-                        made.is_some() && templates.iter().any(|t| template_selects(t, style));
+                        made.is_some() && templates.iter().any(|t| t.selects(style));
                     if !replaced {
                         events.push(PlannedEvent {
                             line,
@@ -1102,14 +1102,14 @@ fn build_ass_line(
         });
     }
     if include_sources && let Some(motion_set) = &line.motion_set {
-        let val = if let Some(orig) = &line.motion_original {
-            format!("{{\"uuid\":\"{motion_set}\",\"original\":\"{orig}\"}}")
-        } else {
-            format!("{{\"uuid\":\"{motion_set}\"}}")
-        };
+        let mut set = serde_json::Map::new();
+        if let Some(original) = &line.motion_original {
+            set.insert("originalText".to_owned(), original.as_str().into());
+        }
+        set.insert("uuid".to_owned(), motion_set.as_str().into());
         extradata.push(Extradata {
             key: b"a-mo".to_vec(),
-            value: val.into_bytes(),
+            value: serde_json::Value::Object(set).to_string().into_bytes(),
         });
     }
 
@@ -1296,22 +1296,6 @@ impl HssDocument {
     }
 }
 
-/// Whether the Lines `t` makes stand for karaoke of `style`.
-fn template_selects(t: &TemplateBlock, style: &str) -> bool {
-    t.kind == TemplateKind::Template
-        && t.class != TemplateClass::Once
-        && (t.all || t.styles.is_empty() || t.styles.iter().any(|s| s == style))
-}
-
-impl TemplateBlock {
-    /// Whether it makes Lines of `karaoke`.
-    pub fn selects(&self, karaoke: &KaraokeBlock) -> bool {
-        karaoke
-            .shown_styles()
-            .any(|style| template_selects(self, style))
-    }
-}
-
 impl KaraokeBlock {
     /// The main line, the kanji line and the translation as Aegisub karaoke Comment Lines.
     pub fn template_sources(&self) -> Vec<Line> {
@@ -1339,7 +1323,8 @@ impl KaraokeBlock {
         self.translation_style.as_deref().unwrap_or(&self.style)
     }
 
-    fn shown_styles(&self) -> impl Iterator<Item = &str> {
+    /// The styles of the Lines it shows as without a template.
+    pub fn shown_styles(&self) -> impl Iterator<Item = &str> {
         let kanji = (!self.kanji.is_empty()).then(|| self.kanji_line_style());
         let translation = self.translation.as_ref();
         let translation = translation.map(|_| self.translation_line_style());

@@ -1,6 +1,12 @@
+use crate::id::HssId;
 use crate::import::parse_k_tag_at;
-use crate::model::{KanjiGroup, KaraokeBlock, KaraokeHighlight, KaraokeSyllable, KaraokeTag};
+use crate::model::{
+    BlockMeta, KanjiGroup, KaraokeBlock, KaraokeHighlight, KaraokeSyllable, KaraokeTag,
+};
+use hikari_subtitle::DocumentTime;
 
+/// `\k` durations are whole centiseconds, so their sum can miss the block's by this much.
+const ROUNDING_CS: u64 = 1;
 const READING_MARKS: [char; 2] = ['|', '｜'];
 const HIGHLIGHT_MARKS: [char; 2] = ['#', '＃'];
 
@@ -36,14 +42,18 @@ impl KaraokeSyllable {
     }
 }
 
+pub(crate) const fn duration_cs(start: DocumentTime, end: DocumentTime) -> u64 {
+    let duration = end.microseconds() - start.microseconds();
+    if duration > 0 {
+        duration as u64 / 10_000
+    } else {
+        0
+    }
+}
+
 impl KaraokeBlock {
     pub const fn duration_cs(&self) -> u64 {
-        let duration = self.end.microseconds() - self.start.microseconds();
-        if duration > 0 {
-            duration as u64 / 10_000
-        } else {
-            0
-        }
+        duration_cs(self.start, self.end)
     }
 
     /// The Aegisub karaoke text of the main line, with `\k` tags, `#` highlights and `\-` inline-fx.
@@ -124,7 +134,7 @@ impl KaraokeBlock {
         if !read.tags.is_empty() && !read.tags.contains(&self.tag) {
             self.tag = read.tags[0];
         }
-        self.set_syllables(syllables_of(read.pieces));
+        self.set_syllables(syllables_of(read.pieces, self.duration_cs()));
     }
 
     /// Puts `syllables` in, and keeps the comments, extra fields and kanji groups of those that stay.
@@ -191,6 +201,33 @@ impl KaraokeBlock {
             syllable = end;
         }
         self.kanji = groups;
+    }
+
+    /// A Line with `\k` tags as a block; the Line's other fields are the caller's to set.
+    pub fn from_source_text(id: HssId, start: DocumentTime, end: DocumentTime, text: &str) -> Self {
+        let (tag, syllables) = karaoke_of_text(text, duration_cs(start, end));
+        Self {
+            id,
+            start,
+            end,
+            style: String::new(),
+            layer: 0,
+            actor: String::new(),
+            effect: String::new(),
+            margin_left: 0,
+            margin_right: 0,
+            margin_vertical: 0,
+            group: None,
+            comment: false,
+            tag,
+            syllables,
+            kanji_style: None,
+            kanji: Vec::new(),
+            kanji_skip: false,
+            translation_style: None,
+            translation: None,
+            meta: BlockMeta::edited_default(),
+        }
     }
 
     /// Sets the inline-fx of the syllables `first..=last`; the ones after them keep theirs.
@@ -448,10 +485,12 @@ fn take_word_break(text: &mut String) -> usize {
     spaces
 }
 
-fn syllables_of(pieces: Vec<Piece>) -> Vec<KaraokeSyllable> {
+/// A last syllable that ends before the block does is followed by an empty one, so that it keeps its duration.
+fn syllables_of(pieces: Vec<Piece>, duration_cs: u64) -> Vec<KaraokeSyllable> {
     let mut out: Vec<KaraokeSyllable> = Vec::with_capacity(pieces.len());
     let mut at = 0u64;
     let mut carried = String::new();
+    let is_timed = pieces.iter().any(|piece| piece.duration.is_some());
     for piece in pieces {
         let mut text = std::mem::take(&mut carried) + &piece.text;
         let spaces = take_word_break(&mut text);
@@ -474,6 +513,9 @@ fn syllables_of(pieces: Vec<Piece>) -> Vec<KaraokeSyllable> {
         }
         at = at.saturating_add(piece.duration.unwrap_or(0));
     }
+    if is_timed && at + ROUNDING_CS < duration_cs {
+        out.push(KaraokeSyllable::new(at, ""));
+    }
     let is_lead_in = |first: &KaraokeSyllable, next: &KaraokeSyllable| {
         let has_nothing =
             first.text.is_empty() && first.fx.is_none() && first.highlights.is_empty();
@@ -487,11 +529,11 @@ fn syllables_of(pieces: Vec<Piece>) -> Vec<KaraokeSyllable> {
     out
 }
 
-/// The tag kind of the first `\k` tag of `text`, and its syllables.
-pub(crate) fn karaoke_of_text(text: &str) -> (KaraokeTag, Vec<KaraokeSyllable>) {
+/// The tag kind of the first `\k` tag of `text`, and its syllables in a block that lasts `duration_cs`.
+pub(crate) fn karaoke_of_text(text: &str, duration_cs: u64) -> (KaraokeTag, Vec<KaraokeSyllable>) {
     let read = read_karaoke_text(text);
     let tag = read.tags.first().copied().unwrap_or_default();
-    (tag, syllables_of(read.pieces))
+    (tag, syllables_of(read.pieces, duration_cs))
 }
 
 #[cfg(test)]
@@ -530,16 +572,18 @@ mod tests {
                 "tag: kf\n~ 20 a|あ\n  + 50 |し\n  fx: paint\n/\n~ 100 {\\c&HFF&}ta|た\n",
             ),
             (
-                "{\\k0}hey{\\k20}you {\\k180} ",
-                "~ 0 hey\n~ 0 you\n/\n~ 20\n/\n",
+                "{\\k0}hey{\\k20}you {\\k80} ",
+                "~ 0 hey\n~ 0 you\n/\n~ 20\n/\n~ 100\n",
             ),
         ];
         for (text, expected) in cases {
             let mut read = block("~ 0 old\n");
             read.set_source_text(text);
             assert_eq!(body(&read), expected, "{text}");
-            assert_eq!(read.source_text(), text);
-            assert_eq!(block(expected).source_text(), text);
+            let ends_early = text.contains("hey");
+            let shown = text.to_owned() + if ends_early { "{\\k100}" } else { "" };
+            assert_eq!(read.source_text(), shown);
+            assert_eq!(block(expected).source_text(), shown);
         }
         assert_eq!(
             block(cases[1].1).rendered_text(),

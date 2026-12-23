@@ -6,7 +6,7 @@ use crate::karaoke_split::{
 };
 use crate::scene::{
     AudioDisplayOptions, AudioShape, AudioShapeAlign, AudioShapeFont, AudioShapeKind,
-    KARAOKE_ROW_HEIGHT, KaraokeOverlayFn,
+    KARAOKE_ROW_HEIGHT, KaraokeOverlayFn, READINGS_ROW_HEIGHT,
 };
 use crate::timing::{KaraokeMousePort, legacy_zero_it};
 use crate::view::AudioView;
@@ -146,6 +146,10 @@ fn letter_end(text: &[u16], at: usize) -> usize {
     end
 }
 
+fn is_reading_mark(c: u16) -> bool {
+    c == b'|' as u16 || c == 0xFF5C
+}
+
 fn hash_in(syl: &[u16]) -> Option<usize> {
     let mut at = None;
     let mut block = false;
@@ -217,6 +221,9 @@ pub struct AudioKaraoke {
     times: Vec<i32>,
     places: Vec<Place>,
     classes: KaraokeCharClass,
+    readings_apart: bool,
+    /// Where the selection starts, and the current syllable it reached.
+    selection: Option<(i32, i32)>,
     pub current: i32,
     pub hover: i32,
     pub character: i32,
@@ -236,10 +243,83 @@ impl AudioKaraoke {
             times: Vec::new(),
             places: Vec::new(),
             classes: KaraokeCharClass::ascii(),
+            readings_apart: false,
+            selection: None,
             current: 0,
             hover: -1,
             character: -1,
         }
+    }
+
+    /// Whether readings are kept out of the syllable's own text, as for a karaoke block of a `.hss`.
+    pub const fn readings_apart(&self) -> bool {
+        self.readings_apart
+    }
+
+    pub fn set_readings_apart(&mut self, apart: bool) {
+        self.readings_apart = apart;
+    }
+
+    /// Selects from the syllable the selection started at to `syllable`, which becomes the current one.
+    pub fn extend_selection(&mut self, syllable: i32) {
+        self.selection = Some((self.selection_start(), syllable));
+        self.current = syllable;
+    }
+
+    fn selection_start(&self) -> i32 {
+        let reached_current = self.selection.filter(|&(_, to)| to == self.current);
+        reached_current.map_or(self.current, |(from, _)| from)
+    }
+
+    /// The first and last selected syllables: the current one alone when no more are.
+    pub fn selected(&self) -> (i32, i32) {
+        let last = (self.count() - 1).max(0);
+        let from = self.selection_start().clamp(0, last);
+        let current = self.current.clamp(0, last);
+        (from.min(current), from.max(current))
+    }
+
+    /// Whether syllable `i` is a highlight of the one before it.
+    pub fn is_highlight(&self, i: i32) -> bool {
+        i > 0 && hash_in(&self.sung(i)).is_some()
+    }
+
+    /// The reading of syllable `i`, when readings are kept apart.
+    pub fn reading(&self, i: i32) -> Option<Vec<u16>> {
+        if !self.readings_apart {
+            return None;
+        }
+        let text = self.stripped(i);
+        let bar = text.iter().position(|&c| is_reading_mark(c))?;
+        Some(text[bar + 1..].to_vec())
+    }
+
+    /// The text of syllable `i` without its tags, and without its reading when those are kept apart.
+    pub fn sung(&self, i: i32) -> Vec<u16> {
+        let mut text = self.stripped(i);
+        if self.readings_apart
+            && let Some(bar) = text.iter().position(|&c| is_reading_mark(c))
+        {
+            text.truncate(bar);
+        }
+        text
+    }
+
+    fn take_reading(&mut self, i: usize) -> Vec<u16> {
+        let syl = &mut self.syls[i];
+        let mut block = false;
+        let bar = syl.iter().position(|&c| {
+            block = (block || c == b'{' as u16) && c != b'}' as u16;
+            !block && is_reading_mark(c)
+        });
+        match bar {
+            Some(bar) if self.readings_apart => syl.split_off(bar),
+            _ => Vec::new(),
+        }
+    }
+
+    fn put_reading(&mut self, i: usize, reading: &[u16]) {
+        self.syls[i].extend_from_slice(reading);
     }
 
     fn new_place(syl: &[u16]) -> Place {
@@ -270,6 +350,7 @@ impl AudioKaraoke {
     }
 
     pub fn clear(&mut self) {
+        self.selection = None;
         self.syls.clear();
         self.times.clear();
         self.tags.clear();
@@ -593,6 +674,10 @@ impl AudioKaraoke {
             return false;
         }
         let at = i as usize;
+        let mut reading = self.take_reading(at);
+        let second_reading = self.take_reading(at + 1);
+        let skipped = usize::from(!reading.is_empty());
+        reading.extend_from_slice(second_reading.get(skipped..).unwrap_or_default());
         let mut joined = Vec::with_capacity(self.syls[at].len() + self.syls[at + 1].len());
         joined.extend_from_slice(&self.syls[at]);
         joined.extend_from_slice(&self.syls[at + 1]);
@@ -628,6 +713,7 @@ impl AudioKaraoke {
         }
         self.places[at].at = moved.unwrap_or(place - removed);
         self.syls[at] = out;
+        self.put_reading(at, &reading);
         self.times[at] = self.times[at + 1];
         self.erase_syllable(at + 1);
         true
@@ -691,7 +777,15 @@ impl AudioKaraoke {
         out
     }
 
-    fn cut_syllable(&mut self, i: usize, first: Vec<u16>, second: Vec<u16>, boundary: i32) {
+    fn cut_syllable(
+        &mut self,
+        i: usize,
+        first: Vec<u16>,
+        second: Vec<u16>,
+        boundary: i32,
+        reading: &[u16],
+    ) {
+        let reads_second = !second.is_empty();
         if self.places[i].at >= first.len() {
             self.places[i].at = 0;
         }
@@ -699,19 +793,21 @@ impl AudioKaraoke {
         let end_ms = self.times[i];
         self.insert_syllable(i + 1, second, end_ms);
         self.times[i] = boundary;
+        self.put_reading(i + usize::from(reads_second), reading);
     }
 
     pub fn split_syllable(&mut self, i: i32, nletters: i32, cur_start_ms: i32) -> bool {
         if i < 0 || i >= self.count() || self.syls[i as usize].is_empty() {
             return false;
         }
+        let reading = self.take_reading(i as usize);
         let (first, second) = self.letters(i, nletters);
         let (start, end) = self.syllable_times(i, cur_start_ms);
         let w1 = i64::from(karaoke_weight(&first, &self.classes).max(1));
         let w2 = i64::from(karaoke_weight(&second, &self.classes).max(1));
         let boundary =
             legacy_zero_it(start + ((i64::from(end) - i64::from(start)) * w1 / (w1 + w2)) as i32);
-        self.cut_syllable(i as usize, first, second, boundary);
+        self.cut_syllable(i as usize, first, second, boundary, &reading);
         true
     }
 
@@ -724,6 +820,7 @@ impl AudioKaraoke {
         if boundary <= start || boundary >= end {
             return false;
         }
+        let reading = self.take_reading(i as usize);
         let text = self.stripped(i);
         let mut at = 0usize;
         let mut count = 0;
@@ -763,7 +860,7 @@ impl AudioKaraoke {
             }
         }
         let (first, second) = self.letters(i, nletters);
-        self.cut_syllable(i as usize, first, second, boundary);
+        self.cut_syllable(i as usize, first, second, boundary, &reading);
         true
     }
 
@@ -979,7 +1076,7 @@ impl AudioKaraoke {
         if syl < 0 {
             return None;
         }
-        let text = self.stripped(syl);
+        let text = self.sung(syl);
         let tw = legacy_text_extent(measure, &text);
         let (s_ms, e_ms) = self.syllable_times(syl, cur_start_ms);
         let start = view.x_at_ms(i64::from(s_ms)) as i32;
@@ -1009,10 +1106,10 @@ impl AudioKaraoke {
         measure: Option<KaraokeMeasure<'_>>,
     ) -> Option<(i32, i32)> {
         let letter = self.letter_at(x, view, cur_start_ms, measure)?;
-        if letter.0 != self.current {
+        if letter.0 != self.current || (self.readings_apart && self.is_highlight(letter.0)) {
             return None;
         }
-        let width = legacy_text_extent(measure, &self.stripped(self.current));
+        let width = legacy_text_extent(measure, &self.sung(self.current));
         let (s_ms, e_ms) = self.syllable_times(self.current, cur_start_ms);
         let left = view.x_at_ms(i64::from(s_ms)) as i32;
         let right = view.x_at_ms(i64::from(e_ms)) as i32;
@@ -1246,6 +1343,10 @@ pub fn legacy_karaoke_zoom(on: bool, slider: i32, last_horizontal_zoom: &mut i32
 pub struct AudioKaraokeMarks {
     pub times: Vec<i32>,
     pub stripped: Vec<Vec<u16>>,
+    /// The readings row's texts, when it is shown.
+    pub readings: Option<Vec<Vec<u16>>>,
+    pub highlights: Vec<bool>,
+    pub selected: (i32, i32),
     pub current: i32,
     pub hover: i32,
     pub character: i32,
@@ -1258,6 +1359,9 @@ impl AudioKaraokeMarks {
         Self {
             times: Vec::new(),
             stripped: Vec::new(),
+            readings: None,
+            highlights: Vec::new(),
+            selected: (0, 0),
             current: 0,
             hover: -1,
             character: -1,
@@ -1279,6 +1383,18 @@ pub fn karaoke_label_measure(
     text_width(AudioShapeFont::CurrentSyllable, &utf8)
 }
 
+const HIGHLIGHT_INSET: f32 = 8.0;
+
+/// The height of the syllable bar, with the readings row under it when that is shown.
+pub const fn karaoke_rows_height(with_readings: bool) -> i32 {
+    KARAOKE_ROW_HEIGHT
+        + if with_readings {
+            READINGS_ROW_HEIGHT
+        } else {
+            0
+        }
+}
+
 pub fn karaoke_shapes(
     out: &mut Vec<AudioShape>,
     view: &AudioView,
@@ -1289,6 +1405,7 @@ pub fn karaoke_shapes(
 ) {
     let h = view.height();
     let row = KARAOKE_ROW_HEIGHT as f32;
+    let rows = karaoke_rows_height(marks.readings.is_some()) as f32;
     let push_line =
         |out: &mut Vec<AudioShape>, x1: f32, y1: f32, x2: f32, y2: f32, colour: u32, width: f32| {
             out.push(AudioShape {
@@ -1327,9 +1444,23 @@ pub fn karaoke_shapes(
     for j in 0..marks.times.len() {
         let acsyl = marks.stripped.get(j).map(Vec::as_slice).unwrap_or(&[]);
         let current = j as i32 == marks.current;
+        let selected = current || (marks.selected.0..=marks.selected.1).contains(&(j as i32));
+        let inset = if marks.highlights.get(j).copied().unwrap_or(false) {
+            HIGHLIGHT_INSET
+        } else {
+            1.0
+        };
         let xx = view.x_at_ms(i64::from(marks.times[j]));
         if xx >= 0.0 {
-            push_line(out, xx, row, xx, h as f32, options.syllable_boundaries, 1.0);
+            push_line(
+                out,
+                xx,
+                rows,
+                xx,
+                h as f32,
+                options.syllable_boundaries,
+                1.0,
+            );
         }
         let l = (karstart + 1) as f32;
         let r = xx - 1.0;
@@ -1337,10 +1468,10 @@ pub fn karaoke_shapes(
             push_fill(
                 out,
                 l,
-                1.0,
+                inset,
                 r,
-                row - 1.0,
-                if current {
+                row - inset,
+                if selected {
                     options.current_syllable
                 } else {
                     options.syllable_box
@@ -1349,15 +1480,34 @@ pub fn karaoke_shapes(
             push_frame(
                 out,
                 l,
-                1.0,
+                inset,
                 r,
-                row - 1.0,
+                row - inset,
                 if current {
                     options.current_syllable_edge
                 } else {
                     options.syllable_box_edge
                 },
             );
+        }
+        let reading = marks.readings.as_ref().and_then(|readings| readings.get(j));
+        if let Some(reading) = reading.filter(|reading| !reading.is_empty()) {
+            out.push(AudioShape {
+                kind: AudioShapeKind::Text,
+                colour: if (j as i32) < marks.played {
+                    options.syllable_done
+                } else {
+                    options.syllable_label
+                },
+                x1: karstart as f32,
+                y1: row,
+                x2: xx,
+                y2: rows,
+                text: from_u16(reading),
+                font: AudioShapeFont::Syllable,
+                align: AudioShapeAlign::Center,
+                ..AudioShape::default()
+            });
         }
         if !acsyl.is_empty() {
             out.push(AudioShape {
@@ -1410,7 +1560,7 @@ pub fn karaoke_shapes(
         if current {
             let l = (karstart + 2) as f32;
             let r = xx - 2.0;
-            let t = row + 1.0;
+            let t = rows + 1.0;
             let b = (h - 2) as f32;
             push_line(out, l, t, l, b, options.syllable_text, 1.0);
             push_line(out, l, b, r, b, options.syllable_text, 1.0);
@@ -2059,5 +2209,28 @@ mod tests {
             &classes,
         );
         assert_eq!(strings(k.syllables()), vec!["ka·", "ra"]);
+    }
+
+    #[test]
+    fn readings_kept_apart_follow_their_letters_through_split_and_join() {
+        let mut karaoke = AudioKaraoke::new();
+        karaoke.set_readings_apart(true);
+        let line = KaraokeLine {
+            text: to_u16("{\\k20}ka|か{\\k20}#|あ{\\k40}ri"),
+            start_ms: 0,
+            end_ms: 800,
+        };
+        karaoke.split_tags(&line, None);
+        assert!(karaoke.is_highlight(1) && !karaoke.is_highlight(2));
+        assert_eq!(from_u16(&karaoke.sung(0)), "ka");
+        assert!(karaoke.split_syllable(0, 1, 0));
+        let text = |karaoke: &AudioKaraoke| from_u16(&karaoke.text(0));
+        assert_eq!(text(&karaoke), "{\\k10}k{\\k10}a|か{\\k20}#|あ{\\k40}ri");
+        assert!(karaoke.join(0));
+        assert!(karaoke.join(0));
+        assert_eq!(text(&karaoke), "{\\k40}ka|かあ{\\k40}ri");
+        assert!(karaoke.split_syllable(0, 2, 0));
+        assert_eq!(from_u16(&karaoke.sung(1)), "");
+        assert_eq!(from_u16(&karaoke.reading(0).unwrap()), "かあ");
     }
 }
