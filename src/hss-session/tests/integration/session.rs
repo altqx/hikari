@@ -4,10 +4,10 @@ use hikari_document::{
     Command, CommandRefusal, DocumentSession, Selection, SessionEvent, SubtitleDocument,
 };
 use hikari_grid_core::filtering::{hide_selected_lines, toggle_hidden_block, turn_off_filtering};
-use hikari_hss::{AttachmentKind, HssBlock, attachment_file, parse_hss};
+use hikari_hss::{AttachmentKind, EffectKind, ExtraItem, HssBlock, attachment_file, parse_hss};
 use hikari_hss_session::{
-    HssBinding, HssEditError, HssSaveRefusal, LockReason, NameOnDisk, UnsupportedEdit, edit_hss,
-    is_new_hss, new_hss, open_hss, open_hss_file,
+    EffectRefusal, HssBinding, HssEditError, HssSaveRefusal, LockReason, NameOnDisk,
+    UnsupportedEdit, edit_hss, is_new_hss, new_hss, open_hss, open_hss_file, set_effect,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility, LockedLine, SavePlace, SharedLine};
 use std::collections::{BTreeSet, HashMap};
@@ -535,6 +535,56 @@ name: Part A
         Err(HssEditError::Edit("no"))
     );
     assert_eq!(encode(&doc).unwrap().bytes, edited.as_bytes());
+}
+
+#[test]
+fn a_tool_gives_lines_its_effect_and_changes_the_one_they_have() {
+    let source = "HikariSub Source 1\nseed: q4m7d2xa\n\n[style Default]\nfont: 72 Arial\n\n\
+        @aaaaaaaa 1 2\nstyle: Default\n> One\n\n@bbbbbbbb 2 3\nstyle: Default\n> Two\n\n\
+        [effect cccccccc] frames\nsource: aaaaaaaa\n# why\nanimations: keep\n\n\
+        [effect dddddddd] gradient\nsource: bbbbbbbb\nmode: rect\n";
+    let none = MemoryIncludes(HashMap::new());
+    let mut session = DocumentSession::new(open(source, &none), false);
+    let bake = [ExtraItem::Field {
+        key: "animations".to_owned(),
+        value: Some("bake".to_owned()),
+        body: Vec::new(),
+        comments: Vec::new(),
+    }];
+    let lines: Vec<LineId> = session.document().lines().map(|line| line.id).collect();
+    let mut added = None;
+    let revision = session.revision();
+    let command = Command::new("Edit", revision, BTreeSet::new(), true, |doc: &mut _| {
+        let line = Line {
+            text: b"Three".to_vec(),
+            ..line_of(doc, "bbbbbbbb", 0)
+        };
+        added = SubtitleDocument::append_line(doc, &SharedLine::new(line));
+        let wanted = [lines[0], added.unwrap()];
+        set_effect(doc, &wanted, &EffectKind::Frames, &bake) == Ok(true)
+            && set_effect(doc, &wanted, &EffectKind::Frames, &bake) == Ok(false)
+    });
+    session.run(command).unwrap();
+
+    let binding = HssBinding::of(session.document()).unwrap();
+    let id = binding.hss_id(added.unwrap()).unwrap();
+    let new = binding.hss().blocks.last().unwrap().id().unwrap();
+    let saved = String::from_utf8(encode(session.document()).unwrap().bytes).unwrap();
+    let edited = source.replace("keep", "bake").replace(
+        "> Two\n",
+        &format!("> Two\n\n@{id} 2 3\nstyle: Default\n> Three\n"),
+    );
+    let effect = format!("\n[effect {new}] frames\nsource: {id}\nanimations: bake\n");
+    assert_eq!(saved, edited + &effect);
+
+    let mut doc = session.document().clone();
+    assert_eq!(
+        set_effect(&mut doc, &lines, &EffectKind::Frames, &[]),
+        Err(HssEditError::Edit(EffectRefusal::OtherGenerator(lines[1])))
+    );
+    assert_eq!(encode(&doc).unwrap().bytes, saved.as_bytes());
+    assert!(session.undo());
+    assert_eq!(encode(session.document()).unwrap().bytes, source.as_bytes());
 }
 
 #[test]
