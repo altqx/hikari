@@ -21,7 +21,7 @@ use hikari_tools::script_resolution::Resolution as ScriptResolution;
 use hikari_video::properties::{
     LayoutResMismatch, Resolution, VideoColour, VideoOpenAutoAction, VideoOpenPlan,
     VideoOpenPolicy, VideoOpenPrompt, VideoOpenWarning, VideoPropertyAction,
-    apply_video_open_auto_actions, evaluate_video_open_checks,
+    apply_video_open_auto_actions, evaluate_video_open_checks, recommended_matrix,
 };
 use hikari_video::sources::is_dummy_video;
 
@@ -282,6 +282,12 @@ fn shown_video(cx: &App) -> Option<(PathBuf, Resolution, VideoColour)> {
         transfer: meta.transfer,
     };
     Some((path, size, colour))
+}
+
+/// The YCbCr matrix that suits the shown video's colours.
+pub(crate) fn shown_video_matrix(cx: &App) -> Option<String> {
+    let (_, size, colour) = shown_video(cx)?;
+    Some(recommended_matrix(colour, size.width, size.height))
 }
 
 fn is_dummy(path: &Path) -> bool {
