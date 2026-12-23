@@ -3814,7 +3814,13 @@ mod tests {
     struct NoResize;
 
     impl VideoResizeSink for NoResize {
-        fn resize_context(&self, _: &str, _: &Window, _: &App) -> Option<ResizeContext> {
+        fn resize_context(
+            &self,
+            _: &str,
+            _: FitSize,
+            _: &Window,
+            _: &App,
+        ) -> Option<ResizeContext> {
             None
         }
 
