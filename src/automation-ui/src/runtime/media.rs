@@ -22,7 +22,10 @@ pub struct MediaPlace {
 
 impl MediaPlace {
     pub fn active(cx: &App) -> Self {
-        let window = active_shell_window(cx);
+        Self::of_window(active_shell_window(cx), cx)
+    }
+
+    pub fn of_window(window: WindowId, cx: &App) -> Self {
         Self {
             window,
             document: workspace(cx).and_then(|ws| ws.active_in(window)),

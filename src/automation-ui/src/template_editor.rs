@@ -22,6 +22,7 @@ use hikari_i18n::{FluentArgs, I18n, Pseudo};
 use hikari_lua_protocol::{MacroDialogueLine, MacroSnapshot, MacroStyleLine};
 use hikari_subtitle::{IntField, Line, LineFields, LineId, Record, SharedLine};
 
+use crate::runtime::MediaAnswers;
 use crate::template_presets::{
     BUILTIN_PRESETS, EffectParts, LnUse, PluginKaraokePreset, PresetListItem, TEMPLATE_VARIABLES,
     TemplateCompletion, VALUE_SEPARATOR, char_range, compute_completions, effect_in_mode,
@@ -291,8 +292,7 @@ impl DocumentScan {
 /// unmarked generated-line owner matching, completions, effect picker, mode switching, and presets.
 pub struct TemplateEditorController {
     trust: SharedLuaTrust,
-    host_state: Option<Box<dyn Fn() -> String>>,
-    host_seen: String,
+    media: MediaAnswers,
     scan: RefCell<Option<Rc<DocumentScan>>>,
     templater: Option<SharedTemplater>,
     plugin_presets: Vec<PluginKaraokePreset>,
@@ -355,8 +355,7 @@ impl TemplateEditorController {
     pub fn new(trust: SharedLuaTrust) -> Self {
         Self {
             trust,
-            host_state: None,
-            host_seen: String::new(),
+            media: MediaAnswers::default(),
             scan: RefCell::new(None),
             templater: None,
             plugin_presets: Vec::new(),
@@ -419,11 +418,6 @@ impl TemplateEditorController {
         self.i18n_language.clear();
         self.i18n_language.push_str(i18n.language());
         self.i18n_pseudo = i18n.pseudo();
-    }
-
-    pub fn set_host_state(&mut self, state: Box<dyn Fn() -> String>) {
-        self.host_state = Some(state);
-        self.host_seen = self.host_state.as_ref().map_or_else(String::new, |f| f());
     }
 
     pub fn set_templater(&mut self, templater: Option<SharedTemplater>) {
@@ -1642,12 +1636,15 @@ impl TemplateEditorController {
         true
     }
 
-    pub fn host_changed(&mut self, session: &DocumentSession) {
-        let now = self.host_state.as_ref().map_or_else(String::new, |f| f());
-        if now == self.host_seen {
+    pub fn media(&self) -> &MediaAnswers {
+        &self.media
+    }
+
+    pub fn media_changed(&mut self, media: MediaAnswers, session: &DocumentSession) {
+        if media == self.media {
             return;
         }
-        self.host_seen = now;
+        self.media = media;
         self.preview_snapshot_key.clear();
         self.schedule_preview(session);
     }
@@ -1731,7 +1728,6 @@ impl TemplateEditorController {
             }
             self.schedule_preview(session);
         }
-        self.host_changed(session);
     }
 
     /// Shows no templates: the window has no document. Commit to the old one before this.
@@ -1928,9 +1924,6 @@ impl TemplateEditorController {
             return;
         };
         let mut key = format!("{}\n", self.current.map_or(0, |id| id.0));
-        self.host_seen = self.host_state.as_ref().map_or_else(String::new, |f| f());
-        key.push_str(&self.host_seen);
-        key.push('\n');
         for info in &snapshot.info {
             key.push_str(&info.key);
             key.push(':');
