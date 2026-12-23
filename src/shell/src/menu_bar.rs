@@ -14,7 +14,7 @@ use hikari_theme::{ResolvedTheme, ThemeMetrics, TypeRole, UiFont, UiFontStyled a
 
 use crate::adapters::{I18nEntity, LocaleChanged};
 use crate::command_needs::Need;
-use crate::commands::CommandRegistry;
+use crate::commands::{CommandRegistry, CommandVia, note_command_use};
 use crate::controls::{HkTooltip as _, icon_element};
 use crate::dynamic_menu::fill_open_submenus;
 use crate::i18n_layout::LocaleDirectionExt as _;
@@ -1023,6 +1023,7 @@ impl MenuBarHost {
     ) {
         self.dismiss(cx);
         cx.emit(MenuBarEvent::CommandTriggered(command_id.clone()));
+        note_command_use(&command_id, CommandVia::Pointer, cx);
         let _ = CommandRegistry::dispatch_global(&command_id, &args, Some(window), cx);
     }
 
@@ -1049,6 +1050,7 @@ impl MenuBarHost {
             }
             RowAction::Run { keep_open: true } => {
                 cx.emit(MenuBarEvent::CommandTriggered(command_id.clone()));
+                note_command_use(&command_id, CommandVia::Pointer, cx);
                 let _ = CommandRegistry::dispatch_global(
                     &command_id,
                     &literal_args(&item),

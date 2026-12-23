@@ -3,14 +3,15 @@ use std::sync::Arc;
 
 use gpui::Context;
 use hikari_automation::{
-    LuaScriptHost, RecommendedScriptSpec, RunLineLevel, RunOutcome, ScriptHostEvent,
+    BackupScript, LuaScriptHost, RecommendedScriptSpec, ReinstallPlan, RunLineLevel, RunOutcome,
+    ScriptHostEvent, reinstall_plan,
 };
 use hikari_lua_protocol::{DialogRequest, MacroSnapshot};
 
 use super::{AutomationRuntime, AutomationRuntimeEvent, DialogReply, Wake, tr, tr_args};
 use crate::packages::{
-    PackageFailure, PackageJob, PackageJobKind, ScriptPackages, dependency_control_scripts,
-    install_error, is_file_of, task_script, task_status,
+    PackageFailure, PackageJob, PackageJobKind, PackageScript, ScriptPackages,
+    dependency_control_scripts, install_error, is_file_of, task_script, task_status,
 };
 use crate::progress::MacroFinishKind;
 use crate::script_dialog::{DialogShownOptions, ScriptDialogController};
@@ -22,7 +23,7 @@ pub(super) struct ActiveTask {
     host: LuaScriptHost,
     run: i32,
     job: PackageJob,
-    script: &'static RecommendedScriptSpec,
+    script: PackageScript,
     file: PathBuf,
 }
 
@@ -68,6 +69,29 @@ impl AutomationRuntime {
         }
     }
 
+    /// The scripts of a backed-up DependencyControl record that can be installed again.
+    pub fn reinstall_plan(&self, backup: &Path) -> ReinstallPlan {
+        let shipped = self.config.shipped_dir.join("automation").join("Autoload");
+        let mut names = Vec::new();
+        for file in std::fs::read_dir(shipped).into_iter().flatten().flatten() {
+            let stem = file
+                .path()
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned());
+            names.extend(stem);
+        }
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let config = backup.join("config").join("l0.DependencyControl.json");
+        reinstall_plan(&config, &names)
+    }
+
+    pub fn reinstall_packages(&mut self, scripts: Vec<BackupScript>, cx: &mut Context<Self>) {
+        self.read_packages(cx);
+        self.packages.reinstall(scripts);
+        self.start_next_package(cx);
+        cx.notify();
+    }
+
     fn package_folder(&self) -> &Path {
         let user = self.config.user_dir.as_deref();
         user.unwrap_or(&self.config.shipped_dir)
@@ -78,7 +102,7 @@ impl AutomationRuntime {
             && !self.manager.busy()
             && let Some(job) = self.packages.start_next()
         {
-            let Some(script) = ScriptPackages::script(&job.namespace) else {
+            let Some(script) = self.packages.script(&job.namespace) else {
                 self.packages.ended(None);
                 continue;
             };
@@ -86,8 +110,8 @@ impl AutomationRuntime {
                 PackageJobKind::Install => "automation-install-6948a562",
                 PackageJobKind::Uninstall => "automation-uninstall-9ed0f73a",
             };
-            let title = tr_args(cx, title, &[("arg1", script.name.to_owned())]);
-            match self.write_task(job.kind, script, &title) {
+            let title = tr_args(cx, title, &[("arg1", script.name.clone())]);
+            match self.write_task(job.kind, &script, &title) {
                 Ok(file) => self.start_task(job, script, file, &title, cx),
                 Err(_) => self.packages.ended(Some(PackageFailure {
                     reason: tr(cx, "automation-the-user-folder-can-t"),
@@ -100,7 +124,7 @@ impl AutomationRuntime {
     fn write_task(
         &self,
         kind: PackageJobKind,
-        script: &RecommendedScriptSpec,
+        script: &PackageScript,
         title: &str,
     ) -> std::io::Result<PathBuf> {
         let folder = self.package_folder().join("temp");
@@ -117,7 +141,7 @@ impl AutomationRuntime {
     fn start_task(
         &mut self,
         job: PackageJob,
-        script: &'static RecommendedScriptSpec,
+        script: PackageScript,
         file: PathBuf,
         title: &str,
         cx: &mut Context<Self>,
@@ -215,7 +239,7 @@ impl AutomationRuntime {
         self.withdraw_services(cx);
         let _ = std::fs::remove_file(&task.file);
         let installing = task.job.kind == PackageJobKind::Install;
-        let name = [("arg1", task.script.name.to_owned())];
+        let name = [("arg1", task.script.name.clone())];
         let (kind, text) = match outcome {
             RunOutcome::Ok if installing => (
                 MacroFinishKind::Applied,
@@ -255,9 +279,9 @@ impl AutomationRuntime {
         if outcome == RunOutcome::Ok {
             self.progress.dismiss_card();
             if installing {
-                self.load_installed(task.script, cx);
+                self.load_installed(&task.script, cx);
             } else {
-                self.unload_uninstalled(task.script, cx);
+                self.unload_uninstalled(&task.script, cx);
             }
             self.read_packages(cx);
         }
@@ -266,20 +290,22 @@ impl AutomationRuntime {
         self.start_next_package(cx);
     }
 
-    fn load_installed(&mut self, script: &'static RecommendedScriptSpec, cx: &mut Context<Self>) {
+    fn load_installed(&mut self, script: &PackageScript, cx: &mut Context<Self>) {
         for path in self.autoload_paths() {
-            if is_file_of(script, &path) {
+            if script.is_in(&path) {
                 self.set_autoload_enabled(&path, true, cx);
                 self.manager.load(&path);
             }
         }
         self.scripts = self.manager.scripts();
-        cx.emit(AutomationRuntimeEvent::Installed(script));
+        if let Some(recommended) = script.recommended {
+            cx.emit(AutomationRuntimeEvent::Installed(recommended));
+        }
     }
 
-    fn unload_uninstalled(&mut self, script: &RecommendedScriptSpec, cx: &mut Context<Self>) {
+    fn unload_uninstalled(&mut self, script: &PackageScript, cx: &mut Context<Self>) {
         let mut gone: Vec<String> = self.scripts.iter().map(|s| s.path.clone()).collect();
-        gone.retain(|path| is_file_of(script, path) && !Path::new(path).exists());
+        gone.retain(|path| script.is_in(path) && !Path::new(path).exists());
         for path in gone {
             self.unload(&path, cx);
         }

@@ -12,11 +12,12 @@ use hikari_document::{
     ACTIVE_LINE_KEY, BackgroundLoadOptions, Command, CommandRefusal, Companion, ContentId,
     DocumentId, DocumentParts, DocumentSession, DocumentTime, DraftChange, DraftProblem,
     HistoryStep, InvalidCommitPolicy, LAYOUT_KEY, Line, LineId, LoadCompletion, LoadError,
-    LoadEvent, LoadHandle, LoadProgress, Loaded, PlaybackCursor, ReloadTarget, SaveCompletion,
-    SaveOptions, SavePlan, SaveRefusal, SaveSnapshot, SaveStatus, Selection, SessionDiff,
-    SessionEvent, SessionGenerations, SharedLine, SharedSessionState, StagedOpen, SubtitleDocument,
-    SubtitleFormat, WakeFn, WriteOutcome, start_background_load_with_options,
+    LoadEvent, LoadHandle, LoadProgress, Loaded, NativeSource, PlaybackCursor, ReloadTarget,
+    SaveCompletion, SaveOptions, SavePlan, SaveRefusal, SaveSnapshot, SaveStatus, Selection,
+    SessionDiff, SessionEvent, SessionGenerations, SharedLine, SharedSessionState, StagedOpen,
+    SubtitleDocument, SubtitleFormat, WakeFn, WriteOutcome, start_background_load_with_options,
 };
+use hikari_hss_session::new_hss;
 use hikari_i18n::{FluentArgs, I18n, Pseudo, first_start_language, resolve};
 use hikari_settings::{
     AutomationHotkey, Defaults, FileStore, HotkeyOverride, Hub, MemoryStorage, Reloaded,
@@ -24,9 +25,9 @@ use hikari_settings::{
 };
 use hikari_task_pool::TaskPool;
 
-use crate::I18nHandle;
 use crate::app_log::{LogSeverity, notice as log_notice};
 use crate::i18n_layout::LayoutDirection;
+use crate::{I18nHandle, SettingsHandle};
 
 mod workspace_reference;
 mod workspace_tabs;
@@ -1172,6 +1173,13 @@ impl DocumentSessionEntity {
         self.finish_mutation(before, cx);
     }
 
+    /// Changes the file format behind the document, in every undo step too.
+    pub fn set_native(&mut self, native: Option<&NativeSource>, cx: &mut Context<Self>) {
+        let before = self.session.generations();
+        self.session.set_native(native);
+        self.finish_mutation(before, cx);
+    }
+
     pub(crate) fn apply_save_metadata(
         &mut self,
         completion: &SaveCompletion,
@@ -1450,6 +1458,16 @@ fn opened_session(loaded: Loaded) -> DocumentSession {
     session
 }
 
+/// The index of `.hss` in the choices of `documents.newFormat`.
+const NEW_FORMAT_HSS: i64 = 0;
+
+fn new_documents_are_hss(window: WindowId, cx: &App) -> bool {
+    cx.try_global::<SettingsHandle>().is_some_and(|settings| {
+        let settings = settings.0.read(cx);
+        settings.integer(ids::DOCUMENTS_NEW_FORMAT, window) == NEW_FORMAT_HSS
+    })
+}
+
 /// The styles a file made in a window starts with; the built-in one without it.
 pub struct NewFileStylesSource(pub fn(WindowId, &App) -> Option<NewFileStyles>);
 
@@ -1715,8 +1733,13 @@ impl WorkspaceEntity {
             .try_global::<NewFileStylesSource>()
             .map(|source| source.0)
             .and_then(|source| source(window, cx));
-        let entity =
-            cx.new(|_| DocumentSessionEntity::new(DocumentSession::new_ass(styles.as_ref())));
+        let mut session = DocumentSession::new_ass(styles.as_ref());
+        if new_documents_are_hss(window, cx)
+            && let Ok(native) = new_hss()
+        {
+            session.set_native(native.as_ref());
+        }
+        let entity = cx.new(|_| DocumentSessionEntity::new(session));
         self.open_tab(window, entity, None, None, cx)
     }
 

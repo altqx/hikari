@@ -1,12 +1,12 @@
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FontWeight, MouseButton,
+    App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FontWeight, Global, MouseButton,
     MouseDownEvent, Pixels, Render, SharedString, Subscription, Task, Window, accesskit, canvas,
     div, prelude::*, px, svg,
 };
@@ -14,7 +14,7 @@ use hikari_a11y::ControlA11yExt;
 use hikari_document::{LoadHandle, LoadPhase, LoadProgress};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{SettingValue, WindowId as SettingsWindowId, ids};
-use hikari_theme::{Roles, ThemeMetrics};
+use hikari_theme::{Roles, ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
 
 use crate::adapters::{I18nEntity, LocaleChanged, SettingsEntity};
 use crate::commands::CommandRegistry;
@@ -23,7 +23,7 @@ use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
 use crate::menu_bar::MenuItem;
 use crate::menu_hosts::show_context_menu;
 use crate::overlays::ContextMenuSpec;
-use crate::seams_adapters::StatusBarHandle;
+use crate::shell_windows::active_shell_window;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -497,10 +497,98 @@ pub struct PluginStatusItem {
 /// Command the status bar's right-click menu runs with `{"key": …}` to hide or show a plugin item.
 pub const STATUS_BAR_TOGGLE_ITEM: &str = "STATUS_BAR_TOGGLE_ITEM";
 
-/// Shows `text` in the main window's status message field until another message replaces it;
-/// empty text clears it. Returns `false` before the status bar exists.
+#[derive(Default)]
+struct StatusBars {
+    bars: BTreeMap<SettingsWindowId, Entity<StatusBarHost>>,
+    hidden_items: BTreeSet<String>,
+    review_waiting: usize,
+    plugin_items: Vec<PluginStatusItem>,
+    working: Option<(Vec<WorkingPlugin>, StopPlugin)>,
+}
+
+impl Global for StatusBars {}
+
+/// Makes `bar` the status bar of the shell window `window`.
+pub fn install_status_bar(window: SettingsWindowId, bar: Entity<StatusBarHost>, cx: &mut App) {
+    let bars = cx.default_global::<StatusBars>();
+    bars.bars.insert(window, bar.clone());
+    let (hidden, waiting) = (bars.hidden_items.clone(), bars.review_waiting);
+    let (items, working) = (bars.plugin_items.clone(), bars.working.clone());
+    bar.update(cx, |bar, cx| {
+        bar.set_hidden_items(hidden, cx);
+        bar.set_review_waiting(waiting, cx);
+        bar.set_plugin_items(items, cx);
+        if let Some((working, stop)) = working {
+            bar.set_working_plugins(working, stop, cx);
+        }
+    });
+}
+
+pub fn status_bar_in(window: SettingsWindowId, cx: &App) -> Option<Entity<StatusBarHost>> {
+    cx.try_global::<StatusBars>()?.bars.get(&window).cloned()
+}
+
+pub(crate) fn forget_status_bar(window: SettingsWindowId, cx: &mut App) {
+    cx.default_global::<StatusBars>().bars.remove(&window);
+}
+
+/// Hides the fields `hidden` in the status bar of every window, also in those opened later.
+pub fn hide_status_items(hidden: BTreeSet<String>, cx: &mut App) {
+    let bars = cx.default_global::<StatusBars>();
+    bars.hidden_items.clone_from(&hidden);
+    for bar in status_bars(cx) {
+        bar.update(cx, |bar, cx| bar.set_hidden_items(hidden.clone(), cx));
+    }
+}
+
+/// [`StatusBarHost::set_review_waiting`] in every window, also in those opened later.
+pub fn set_review_waiting(waiting: usize, cx: &mut App) {
+    cx.default_global::<StatusBars>().review_waiting = waiting;
+    for bar in status_bars(cx) {
+        bar.update(cx, |bar, cx| bar.set_review_waiting(waiting, cx));
+    }
+}
+
+/// [`StatusBarHost::set_plugin_items`] in every window, also in those opened later.
+pub fn set_plugin_status_items(items: Vec<PluginStatusItem>, cx: &mut App) {
+    let bars = cx.default_global::<StatusBars>();
+    bars.plugin_items.clone_from(&items);
+    for bar in status_bars(cx) {
+        bar.update(cx, |bar, cx| bar.set_plugin_items(items.clone(), cx));
+    }
+}
+
+/// [`StatusBarHost::set_working_plugins`] in every window, also in those opened later.
+pub fn set_working_plugins(working: Vec<WorkingPlugin>, stop: StopPlugin, cx: &mut App) {
+    let bars = cx.default_global::<StatusBars>();
+    bars.working = Some((working.clone(), Rc::clone(&stop)));
+    for bar in status_bars(cx) {
+        bar.update(cx, |bar, cx| {
+            bar.set_working_plugins(working.clone(), Rc::clone(&stop), cx);
+        });
+    }
+}
+
+/// The status bar of every shell window.
+pub fn status_bars(cx: &App) -> Vec<Entity<StatusBarHost>> {
+    cx.try_global::<StatusBars>()
+        .map(|bars| bars.bars.values().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// Shows `text` in the active window's status message field until another message replaces it;
+/// empty text clears it. Returns `false` when that window has no status bar.
 pub fn set_status_text(text: impl Into<SharedString>, cx: &mut App) -> bool {
-    let Some(bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
+    set_status_text_in(active_shell_window(cx), text, cx)
+}
+
+/// [`set_status_text`] in `window`.
+pub fn set_status_text_in(
+    window: SettingsWindowId,
+    text: impl Into<SharedString>,
+    cx: &mut App,
+) -> bool {
+    let Some(bar) = status_bar_in(window, cx) else {
         return false;
     };
     let text = text.into();
@@ -508,14 +596,14 @@ pub fn set_status_text(text: impl Into<SharedString>, cx: &mut App) -> bool {
     true
 }
 
-/// Shows `text` in the main window's status message field for `duration`, unless a later
-/// message replaces it first. Returns `false` before the status bar exists.
+/// Shows `text` in the active window's status message field for `duration`, unless a later
+/// message replaces it first. Returns `false` when that window has no status bar.
 pub fn show_status_message(
     text: impl Into<SharedString>,
     duration: Duration,
     cx: &mut App,
 ) -> bool {
-    let Some(bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
+    let Some(bar) = status_bar_in(active_shell_window(cx), cx) else {
         return false;
     };
     let text = text.into();
@@ -1214,7 +1302,11 @@ impl StatusBarHost {
     }
 }
 
-const STATUS_FONT_SIZE: f32 = 11.0;
+/// qt-final's `StatusBar.implicitHeight`: 24 px, or taller when the program font needs it.
+pub fn status_bar_height(cx: &App) -> f32 {
+    let line = UiFont::current(cx).role_line_height(TypeRole::CAPTION);
+    ThemeMetrics::STATUS_BAR_HEIGHT.max(f32::from(line))
+}
 const STATUS_MARGIN: f32 = 12.0;
 const STATUS_FIELD_SPACING: f32 = 16.0;
 const LABEL_SENTINEL: &str = "\u{E000}";
@@ -1541,14 +1633,14 @@ impl Render for StatusBarHost {
             .flex_row_for(dir)
             .items_center()
             .justify_between()
-            .h(px(ThemeMetrics::STATUS_BAR_HEIGHT))
+            .h(px(status_bar_height(cx)))
             .w_full()
             .px(px(STATUS_MARGIN))
             .gap(px(STATUS_FIELD_SPACING))
             .bg(bg)
             .border_t_1()
             .border_color(border)
-            .text_size(px(STATUS_FONT_SIZE))
+            .type_role(TypeRole::CAPTION, cx)
             .text_color(text)
             .on_mouse_down(
                 MouseButton::Right,

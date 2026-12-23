@@ -4,12 +4,12 @@ use hikari_shell::menu_ids::{
     VIEW_LAYOUT_MANAGE, VIEW_LAYOUT_RESET, VIEW_LAYOUT_RESTORE_PREVIOUS, VIEW_LAYOUT_SAVE_AS,
     panel_close_command, panel_float_command, panel_show_command,
 };
-use hikari_shell::{LAYOUT_PRESETS, MenuItem, register_submenu_provider};
+use hikari_shell::{LAYOUT_PRESETS, MenuItem, active_shell_window, register_submenu_provider};
 
 use super::commands::VIEW_LAYOUT_APPLY_SAVED;
+use super::saved::LayoutSource;
 use super::{
-    Panels, current_preset, current_saved_layout, dock, ids, is_locked, registered,
-    saved_layout_rows,
+    current_preset, current_saved_layout, dock, i18n, ids, is_locked, registered, saved_layout_rows,
 };
 
 const PANEL_SUBMENUS: [(&str, &str); 21] = [
@@ -52,12 +52,12 @@ pub(super) fn panel_rows(panel: &str, cx: &mut App) -> Vec<MenuItem> {
     if !registered(panel, cx) {
         return Vec::new();
     }
-    let Some(panels) = cx.try_global::<Panels>() else {
+    let Some(i18n) = i18n(cx) else {
         return Vec::new();
     };
-    let i18n = panels.i18n.read(cx);
-    let floating =
-        dock(cx).is_some_and(|d| d.read(cx).floating_host().read(cx).floats_alone(panel));
+    let i18n = i18n.read(cx);
+    let floating = dock(active_shell_window(cx), cx)
+        .is_some_and(|d| d.read(cx).floating_host().read(cx).floats_alone(panel));
     let (float_label, float_icon) = if floating {
         ("main-window-dock", "panel-dock")
     } else {
@@ -87,9 +87,10 @@ pub(super) fn panel_rows(panel: &str, cx: &mut App) -> Vec<MenuItem> {
 }
 
 pub(crate) fn layout_rows(cx: &mut App) -> Vec<MenuItem> {
-    let current = current_saved_layout(cx);
-    let locked = is_locked(cx);
-    let (rows, has_project) = saved_layout_rows(cx);
+    let window = active_shell_window(cx);
+    let current = current_saved_layout(window, cx);
+    let locked = is_locked(window, cx);
+    let (rows, has_project) = saved_layout_rows(window, cx);
     let hidden_reason = text("workspace-hidden-by-the-project-s-7919a9ee", cx);
     let saved: Vec<MenuItem> = rows
         .into_iter()
@@ -101,12 +102,14 @@ pub(crate) fn layout_rows(cx: &mut App) -> Vec<MenuItem> {
             let mut item = MenuItem::literal(VIEW_LAYOUT_APPLY_SAVED, row.name.clone())
                 .args(serde_json::json!({ "name": row.name }))
                 .radio(checked)
-                .enabled(!locked && !row.hidden);
-            if has_project {
-                item = item.icon(match row.tier {
-                    Tier::Project => "project",
-                    Tier::Mine => "mine",
-                });
+                .enabled(!locked && row.can_apply());
+            let icon = match row.source {
+                LayoutSource::Plugin(_) => Some("plugins"),
+                LayoutSource::Tier(Tier::Project) => has_project.then_some("project"),
+                LayoutSource::Tier(Tier::Mine) => has_project.then_some("mine"),
+            };
+            if let Some(icon) = icon {
+                item = item.icon(icon);
             }
             if row.hidden {
                 item = item.detail(hidden_reason.clone());
@@ -114,7 +117,10 @@ pub(crate) fn layout_rows(cx: &mut App) -> Vec<MenuItem> {
             item.into()
         })
         .collect();
-    let preset = current.is_none().then(|| current_preset(cx)).flatten();
+    let preset = current
+        .is_none()
+        .then(|| current_preset(window, cx))
+        .flatten();
     LAYOUT_PRESETS
         .iter()
         .map(|(name, id, label_ftl)| {
@@ -150,8 +156,8 @@ pub(crate) fn layout_rows(cx: &mut App) -> Vec<MenuItem> {
 }
 
 pub(super) fn text(ftl: &str, cx: &App) -> String {
-    cx.try_global::<Panels>()
-        .map(|p| p.i18n.read(cx).get(ftl).into_owned())
+    i18n(cx)
+        .map(|i18n| i18n.read(cx).get(ftl).into_owned())
         .unwrap_or_default()
 }
 

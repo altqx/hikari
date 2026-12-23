@@ -1,6 +1,4 @@
-mod common;
-
-use common::TestSigner;
+use crate::common::TestSigner;
 use hikari_minisign::sha256_hex;
 use hikari_plugin_runtime::marketplace::{
     IndexRefusalKind as Kind, MarketIndex, OfficialAuthor, read_index,

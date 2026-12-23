@@ -1,8 +1,6 @@
-mod common;
-
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use common::TestRegexEngine;
+use crate::common::TestRegexEngine;
 use hikari_ass::load_ass;
 use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_subtitle::LineId;

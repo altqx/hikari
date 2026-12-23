@@ -14,6 +14,11 @@ pub const POPUP_RADIUS: f32 = 6.0;
 pub const INDICATOR: f32 = 14.0;
 pub const LABEL_SPACING: f32 = 6.0;
 
+/// Qt's body text: the program font's size.
+pub fn body_text(cx: &App) -> Pixels {
+    UiFont::current(cx).size
+}
+
 /// Height of one line of control text, Qt's `QFontMetrics::height()`.
 pub fn label_height(_window: &Window, cx: &App) -> f32 {
     f32::from(UiFont::label_height(cx))
@@ -51,6 +56,7 @@ pub struct ControlColours {
     pub text: Colour,
     pub muted: Colour,
     pub line: Colour,
+    pub background: Colour,
     pub panel: Colour,
     pub raised: Colour,
     pub field: Colour,
@@ -75,6 +81,7 @@ impl ControlColours {
             text: r.text(),
             muted: r.muted(),
             line: r.line(),
+            background: r.background(),
             panel: r.panel(),
             raised: r.raised(),
             field: r.field(),
@@ -296,6 +303,16 @@ pub fn paint_chevron(window: &mut Window, bounds: Bounds<Pixels>, up: bool, colo
         1.5,
         colour,
     );
+}
+
+/// The arrow of a list section that folds, in a 12 px square at `origin`.
+pub fn paint_fold_arrow(window: &mut Window, origin: Point<Pixels>, folded: bool, colour: Rgba) {
+    let at = |x: f32, y: f32| {
+        let (x, y) = if folded { (y, 12.0 - x) } else { (x, y) };
+        point(origin.x + px(x), origin.y + px(y))
+    };
+    stroke(window, at(3.0, 4.5), at(6.0, 7.5), 1.25, colour);
+    stroke(window, at(6.0, 7.5), at(9.0, 4.5), 1.25, colour);
 }
 
 /// qt-final's check box tick, drawn `zoom` times its size in the 14 px indicator at `origin`.

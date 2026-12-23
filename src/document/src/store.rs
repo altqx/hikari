@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 pub const ACTIVE_LINE_KEY: &[u8] = b"Active Line";
-pub const LAYOUT_KEY: &[u8] = b"layout";
+pub const LAYOUT_KEY: &[u8] = b"Layout";
 pub const GENERATOR_URL: &[u8] = b"https://hikarisub.org/";
 
 /// Snapshot and destination prepared on the UI thread for an off-thread or synchronous save.

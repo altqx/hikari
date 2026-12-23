@@ -478,15 +478,19 @@ pub fn app_log(cx: &mut App) -> AppLog {
                 sink.lock().log(text, severity, title);
             }
             LogPost::Notice(request) => {
-                pop_notice(&request, cx);
                 let window = request.window.map_or(0, |window| window.0 as i32);
-                sink.lock().notice(
-                    request.severity,
-                    request.title,
-                    request.text,
-                    request.details,
-                    window,
-                );
+                let entry = {
+                    let mut log = sink.lock();
+                    log.notice(
+                        request.severity,
+                        request.title.clone(),
+                        request.text.clone(),
+                        request.details.clone(),
+                        window,
+                    );
+                    log.entries.back().map(|entry| entry.id)
+                };
+                pop_notice(&request, entry, cx);
             }
         }
         let added = sink.lock().last_entry().cloned();
@@ -499,7 +503,7 @@ pub fn app_log(cx: &mut App) -> AppLog {
     log
 }
 
-fn pop_notice(request: &LogNoticeRequest, cx: &mut App) {
+fn pop_notice(request: &LogNoticeRequest, entry: Option<i32>, cx: &mut App) {
     let Some(toasts) = cx
         .try_global::<ToastHandle>()
         .map(|handle| handle.0.clone())
@@ -511,13 +515,14 @@ fn pop_notice(request: &LogNoticeRequest, cx: &mut App) {
         LogSeverity::Warning => ToastLevel::Warning,
         LogSeverity::Error => ToastLevel::Error,
     };
-    let (title, text) = (request.title.clone(), request.text.clone());
+    let (title, text) = if request.title.is_empty() {
+        (request.text.clone(), String::new())
+    } else {
+        (request.title.clone(), request.text.clone())
+    };
+    let details = entry.filter(|_| !request.details.is_empty());
     toasts.update(cx, |host, cx| {
-        if title.is_empty() {
-            host.push(level, text, None, cx);
-        } else {
-            host.push_notice(level, title, text, cx);
-        }
+        host.push_logged(level, title, text, details, cx);
     });
 }
 

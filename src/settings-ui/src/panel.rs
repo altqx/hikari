@@ -113,6 +113,8 @@ pub struct SettingsPanelView {
     pub(crate) hovered_row: Option<String>,
     pub(crate) inputs: HashMap<String, crate::qt_page::RowInput>,
     pub(crate) input_subscriptions: Vec<Subscription>,
+    pub(crate) appearance: Option<crate::appearance_page::AppearanceViews>,
+    pub(crate) discord: Option<crate::discord_page::DiscordViews>,
     pub(crate) style_choices: Option<crate::own_rows::StyleChoices>,
     pub(crate) output_devices: crate::output_devices::OutputDevices,
     pub(crate) messages: Entity<MessageHost>,
@@ -216,6 +218,8 @@ impl SettingsPanelView {
             hovered_row: None,
             inputs: HashMap::new(),
             input_subscriptions: Vec::new(),
+            appearance: None,
+            discord: None,
             style_choices: None,
             output_devices: crate::output_devices::OutputDevices::default(),
             messages,
@@ -359,7 +363,9 @@ impl SettingsPanelView {
             cx.notify();
         });
         if query.trim().is_empty() {
-            self.search_result = None;
+            if self.search_result.take().is_some() {
+                self.column.follow_new_parts();
+            }
         } else {
             self.recompute_search(&query, cx);
         }

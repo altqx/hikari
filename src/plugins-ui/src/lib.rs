@@ -3,6 +3,7 @@
 pub mod commands;
 pub mod controller;
 pub mod coordination;
+mod dev_reload;
 mod dialogs;
 pub mod events;
 pub mod files;

@@ -24,7 +24,7 @@ use crate::error::DockError;
 use crate::focus::panel_initial_focus;
 use crate::geometry::{ResizeEdges, ScreenRect, reachable_on_screens, resized_from};
 use crate::group_header::{
-    FloatToggler, HEADER_FONT_SIZE, HeaderState, MenuRequester, TITLE_X, activates_control,
+    FloatToggler, HeaderState, MenuRequester, TITLE_X, activates_control, header_text_size,
     window_move_strip,
 };
 use crate::header::{
@@ -34,6 +34,8 @@ use crate::panel::{
     DockArea, DockAreaState, DockPanelEntry, DockPlacement, PanelCatalog, PanelInfo, PanelState,
     find_panel_placement, register_window_catalog, unregister_window_catalog,
 };
+use crate::pointer::report_moved_focus;
+use crate::separator::border_layer;
 
 /// Callback invoked when an unhandled key event reaches a floating panel window's root.
 ///
@@ -552,7 +554,7 @@ impl Render for FloatingWindowView {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .text_size(px(HEADER_FONT_SIZE))
+                                .text_size(header_text_size(cx))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(palette.text)
                                 .child(title.clone()),
@@ -600,6 +602,7 @@ impl Render for FloatingWindowView {
             .size_full()
             .ui_font(cx)
             .text_color(palette.text)
+            .capture_any_mouse_down(report_moved_focus)
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let (handler, main_window, active_panel) = {
                     let state = host_for_key.read(cx);
@@ -624,7 +627,15 @@ impl Render for FloatingWindowView {
                     .when(unlined.left, |frame| frame.border_l(FRAME_LINE))
                     .border_color(palette.line)
                     .children(header)
-                    .child(div().flex_1().min_h_0().w_full().child(self.area.clone())),
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .child(self.area.clone())
+                            .children(border_layer(&self.area, &HashMap::new(), cx)),
+                    ),
             )
             .children(self.overlay.clone())
     }
@@ -806,20 +817,6 @@ impl FloatingHost {
 
     pub fn floating_window(&self, panel_name: &str) -> Option<AnyWindowHandle> {
         self.entries.get(panel_name).map(|entry| entry.window)
-    }
-
-    /// Brings floating `panel_name` to the front of its tabs.
-    pub(crate) fn select_tab(&self, panel_name: &str, cx: &mut App) {
-        let Some(entry) = self.entries.get(panel_name) else {
-            return;
-        };
-        let Some(record) = self.windows.get(&entry.window.window_id()) else {
-            return;
-        };
-        let (area, panel) = (record.area.clone(), entry.entry.panel_id(cx));
-        let _ = entry.window.update(cx, |_, window, cx| {
-            area.update(cx, |area, cx| area.select_panel(panel, window, cx));
-        });
     }
 
     pub fn floating_entry(&self, panel_name: &str) -> Option<&FloatingEntry> {

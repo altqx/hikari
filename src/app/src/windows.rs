@@ -568,8 +568,8 @@ fn close_window(window: Option<&mut Window>, cx: &mut App) {
 /// Asks whether the window may close, and saves its panel layout while it is still there.
 fn admit_close(id: WindowId, cx: &mut App) -> bool {
     let admitted = crate::lifecycle::admit_window_close(id, cx);
-    if admitted {
-        crate::panels::save_now(cx);
+    if admitted && let Some(shell) = hikari_shell::shell_window_of(id, cx) {
+        crate::panels::save_closing(shell, cx);
     }
     admitted
 }

@@ -140,6 +140,8 @@ documents-could-not-open-nothing-was = Could not open { $arg1 }; nothing was cha
 
 documents-ass-subtitles-ass = ASS subtitles (*.ass)
 
+documents-hikarisub-source-hss = HikariSub Source (*.hss)
+
 documents-reload-subtitles = Reload subtitles
 
 documents-could-not-reload-the-subtitles = Could not reload the subtitles; nothing was changed.

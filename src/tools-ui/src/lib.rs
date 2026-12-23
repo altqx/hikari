@@ -158,8 +158,8 @@ pub use translation_matching::{
 pub use translation_panel::{
     ORIGINAL_PANEL_NAME, OriginalTextPanelRegistration, OriginalTextPanelView,
     TRANSLATION_MODE_COMMAND_ID, TranslationModeChange, TranslationModeHook,
-    translation_mode_available, translation_mode_on, turn_off_translation_mode_now,
-    turn_off_translation_mode_of, turn_on_translation_mode,
+    translation_mode_available, translation_mode_available_for, translation_mode_on,
+    turn_off_translation_mode_now, turn_off_translation_mode_of, turn_on_translation_mode,
 };
 
 struct ActiveDocReadHost<'a> {

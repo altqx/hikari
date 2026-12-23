@@ -35,6 +35,18 @@ pub struct PluginTextSnippet {
     pub description: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginLayoutFile {
+    pub plugin_name: String,
+    pub title: String,
+    /// The plugin's own folder.
+    pub folder: PathBuf,
+    /// Relative to `folder`. A file reached through a link counts as unreadable.
+    pub file: PathBuf,
+    /// When `file` was last written.
+    pub changed: Option<SystemTime>,
+}
+
 /// What the plugins that are on add to the app's own lists. Panels observe it as a global.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginContent {
@@ -42,6 +54,8 @@ pub struct PluginContent {
     pub karaoke_presets: Vec<PluginContentFile>,
     pub node_graphs: Vec<PluginContentFile>,
     pub dictionaries: Vec<PluginDictionaryFiles>,
+    /// In the order the layout lists show them.
+    pub layouts: Vec<PluginLayoutFile>,
     pub snippets: Vec<PluginTextSnippet>,
 }
 

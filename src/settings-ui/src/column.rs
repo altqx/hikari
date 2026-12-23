@@ -22,7 +22,7 @@ use crate::qt_page::{HEADING_TEXT, body_text_px, line_of};
 use crate::section_views::has_own_view;
 use crate::sidebar::{SidebarEntryKind, parent_page_of};
 
-const CONTENT_X: f32 = 24.0;
+pub(crate) const CONTENT_X: f32 = 24.0;
 const CONTENT_TOP: f32 = 12.0;
 const CONTENT_BOTTOM: f32 = 36.0;
 const HEADING_TOP: f32 = 12.0;
@@ -47,7 +47,7 @@ pub(crate) enum Anchor {
 /// What the column drew last, where it is scrolled and where it should go next.
 #[derive(Default)]
 pub(crate) struct ColumnScroll {
-    handle: ScrollHandle,
+    pub(crate) handle: ScrollHandle,
     drawn: Vec<Drawn>,
     followed: Pixels,
     target: Option<Anchor>,
@@ -273,13 +273,19 @@ impl ColumnScroll {
         Some(target)
     }
 
+    /// Marks the page in view again after the parts changed without a scroll.
+    pub(crate) fn follow_new_parts(&mut self) {
+        self.drawn.clear();
+        self.followed = Pixels::MAX;
+    }
+
     /// The page and section at the top of the view, when it was scrolled since the last call.
     fn scrolled_to(&mut self) -> Option<(String, Option<String>)> {
         let offset = self.handle.offset().y;
         if let Some(top) = self.moved_to.take() {
             self.followed = -top.min(self.handle.max_offset().y).max(px(0.0));
         }
-        if self.target.is_some() || offset == self.followed {
+        if self.target.is_some() || self.drawn.is_empty() || offset == self.followed {
             return None;
         }
         self.followed = offset;
@@ -406,6 +412,7 @@ impl SettingsPanelView {
                 whole,
             });
         }
+        let appeared = self.column.drawn.is_empty() && !drawn.is_empty();
         self.column.drawn = drawn;
         if self.column.target.is_some() && self.column.handle.bounds().size.height > px(0.0) {
             cx.on_next_frame(window, |this, window, cx| {
@@ -414,7 +421,7 @@ impl SettingsPanelView {
                 }
                 cx.notify();
             });
-        } else if guessed || self.column.target.is_some() {
+        } else if guessed || appeared || self.column.target.is_some() {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
         let rows = div()
@@ -865,5 +872,16 @@ pub(crate) mod tests {
         panel.read_with(cx, |panel, _| {
             assert_eq!(panel.active_section(), Some("general.language"));
         });
+
+        for (query, page) in [("playback", "audio"), ("", "general")] {
+            panel.update(cx, |panel, cx| {
+                if !query.is_empty() {
+                    panel.select_section("audio.playback", cx);
+                }
+                panel.set_search_query(query, cx);
+            });
+            draw_all_frames(cx);
+            panel.read_with(cx, |panel, _| assert_eq!(panel.active_page(), page));
+        }
     }
 }

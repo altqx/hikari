@@ -8,6 +8,7 @@ use hikari_settings::WindowId;
 
 use crate::adapters::SharedSessionEntity;
 use crate::seams_adapters::{MediaSessionEntity, MediaSessionHandle, WorkspaceHandle};
+use crate::status_bar::forget_status_bar;
 
 #[derive(Default)]
 struct ShellWindows {
@@ -41,7 +42,8 @@ pub fn register_shell_window(window: &mut Window, cx: &mut App) -> WindowId {
         let media = if id == active_shell_window(cx) {
             active
         } else {
-            cx.new(|_| MediaSessionEntity::new())
+            let fonts = active.read(cx).font_environment().clone();
+            cx.new(|_| MediaSessionEntity::new().with_font_environment(fonts))
         };
         let windows = cx.default_global::<ShellWindows>();
         windows.media.insert(id, media);
@@ -165,6 +167,19 @@ pub fn media_session_in(window: WindowId, cx: &App) -> Option<Entity<MediaSessio
     (open && window == active_shell_window(cx)).then(|| active.0.clone())
 }
 
+/// The media session of every shell window.
+pub fn media_sessions(cx: &App) -> Vec<Entity<MediaSessionEntity>> {
+    let windows = cx.try_global::<ShellWindows>();
+    match windows.map(|windows| windows.media.values().cloned().collect::<Vec<_>>()) {
+        Some(sessions) if !sessions.is_empty() => sessions,
+        _ => cx
+            .try_global::<MediaSessionHandle>()
+            .map(|active| active.0.clone())
+            .into_iter()
+            .collect(),
+    }
+}
+
 struct WindowPanels<V>(Vec<(GpuiWindowId, WeakEntity<V>)>);
 
 impl<V: 'static> Global for WindowPanels<V> {}
@@ -225,6 +240,7 @@ fn forget_window(cx: &mut App, closed: GpuiWindowId) {
     windows.open.remove(&shell);
     windows.shared_sessions.remove(&shell);
     windows.media.remove(&shell);
+    forget_status_bar(shell, cx);
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) {
         let active = workspace.read(cx).active_window();
         if !is_shell_window_open(active, cx) {

@@ -23,6 +23,7 @@ pub mod file_dialog;
 pub mod file_drop;
 pub mod focus;
 pub mod font_catalog_bar;
+pub mod font_checks;
 pub mod font_family_box;
 pub mod fonts;
 pub mod guide;
@@ -110,8 +111,8 @@ pub use colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent}
 pub use command_needs::{Need, needs_met};
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandCaller, CommandDescriptor,
-    CommandError, CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
-    MenuRowExtras,
+    CommandError, CommandHandler, CommandId, CommandObserver, CommandRegistry, CommandVia,
+    KeyDispatchContext, MenuRowExtras, note_command_use, on_command_use,
 };
 pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
 pub use current_misspell::{CurrentMisspell, CurrentMisspellGlobal, set_current_misspell};
@@ -194,15 +195,14 @@ pub use key_router::{
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
-    HotkeyWindow, HoveredPanelKeyRouter, Keymap, KeymapChanged, KeymapEntity, KeymapHandle,
-    LegacyMacroBinding, ScriptCommandEntry, accel_of_portable, alias_of_legacy_name,
-    audio_default_hotkeys, capture_hotkey, capture_refusal_ftl, capture_refusal_text,
-    check_stored_shortcuts, display_shortcut, format_accel, hotkey_actions, hotkey_ftl_id,
-    hotkey_id_of, hotkey_label, hotkey_name, hotkey_symbol, hotkey_window_label, hotkey_window_of,
-    hotkey_window_short_ftl_id, is_ai_command, is_ai_command_id, is_retired_hotkey, legacy_name_of,
-    main_default_hotkeys, open_button_shortcut_gesture, open_shortcut_gesture, parse_accel,
-    parse_legacy_script_hotkeys, portable_keys, retired_hotkey_notice_ftl, shown_keys,
-    text_field_owns_key,
+    HotkeyWindow, Keymap, KeymapChanged, KeymapEntity, KeymapHandle, LegacyMacroBinding,
+    ScriptCommandEntry, accel_of_portable, alias_of_legacy_name, audio_default_hotkeys,
+    capture_hotkey, capture_refusal_ftl, capture_refusal_text, check_stored_shortcuts,
+    display_shortcut, format_accel, hotkey_actions, hotkey_ftl_id, hotkey_id_of, hotkey_label,
+    hotkey_name, hotkey_symbol, hotkey_window_label, hotkey_window_of, hotkey_window_short_ftl_id,
+    is_ai_command, is_ai_command_id, is_retired_hotkey, legacy_name_of, main_default_hotkeys,
+    open_button_shortcut_gesture, open_shortcut_gesture, parse_accel, parse_legacy_script_hotkeys,
+    portable_keys, retired_hotkey_notice_ftl, shown_keys, text_field_owns_key,
 };
 pub use launch::{
     APP_LINK_SCHEME, AppLinkHandler, AppLinkRouter, CRASH_FORMAT_HEADER, CRASH_FREEZE_TYPE,
@@ -252,7 +252,7 @@ pub use panel::{
     PanelRegistry, PanelStatus, PanelView, api_close_panel, api_focus_panel, api_open_panel,
     apply_layout, layout_statuses, panel_menu_handler, panel_menu_rows, panel_statuses,
     register_catalog_panels, register_panel, register_panel_menu, register_panel_menu_handler,
-    request_panel, show_panel,
+    request_panel, request_panel_in, show_panel,
 };
 pub use panel_chrome::{
     EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,
@@ -261,10 +261,13 @@ pub use panel_chrome::{
 pub use panel_commands::{PanelCommands, offer_panel_commands, register_panel_commands};
 pub use pending_edits::commit_pending_edits;
 pub use plugin_content::{
-    PluginContent, PluginContentFile, PluginDictionaryFiles, PluginTextSnippet, plugin_content,
-    set_plugin_content,
+    PluginContent, PluginContentFile, PluginDictionaryFiles, PluginLayoutFile, PluginTextSnippet,
+    plugin_content, set_plugin_content,
 };
-pub use pointer_focus::{focus_stays, note_used_text_field};
+pub use pointer_focus::{
+    PanelScope, focus_stays, follows_pointer, install_pointer_focus, note_used_text_field,
+    watch_pointer,
+};
 pub use popup_dropdown::{
     DEFAULT_FILTER_THRESHOLD, PopupDropdownCallback, PopupDropdownEvent, PopupDropdownGeometry,
     PopupDropdownHandle, PopupDropdownLayout, PopupDropdownOutcome, PopupDropdownSpec,
@@ -300,8 +303,7 @@ pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
     ProblemsEntity, ProblemsHandle, QcMarks, ServiceRegistryGlobal, SettingsHandle,
-    SharedSessionHandle, StatusBarHandle, TapTimingOn, TaskPoolGlobal, ToastHandle, VideoRequest,
-    WorkspaceHandle,
+    SharedSessionHandle, TapTimingOn, TaskPoolGlobal, ToastHandle, VideoRequest, WorkspaceHandle,
 };
 pub use search_hits::{SearchHits, SearchHitsGlobal, set_search_hits};
 pub use settings_file_sync::install_settings_file_sync;
@@ -312,9 +314,9 @@ pub use settings_page::{
 };
 pub use shell_windows::{
     ActiveShellWindow, active_shell_window, adopt_window, command_window, is_shell_window_open,
-    media_session_in, next_shell_window, note_window_panel, other_shell_windows, panel_in,
-    panel_window, register_shell_window, shared_session, shell_window_handle, shell_window_of,
-    window_of_panel,
+    media_session_in, media_sessions, next_shell_window, note_window_panel, other_shell_windows,
+    panel_in, panel_window, register_shell_window, shared_session, shell_window_handle,
+    shell_window_of, window_of_panel,
 };
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
 pub use status_bar::{
@@ -322,8 +324,10 @@ pub use status_bar::{
     STATUS_BAR_FIELD_COUNT, STATUS_BAR_TOGGLE_ITEM, SourceGeometry, StatusAlignment,
     StatusBarController, StatusBarEvent, StatusBarField, StatusBarFields, StatusBarHost,
     StatusBarInputs, StatusBarProgress, StatusSegment, StopPlugin, WorkingPlugin,
-    format_plugins_busy, format_selection_status, set_status_text, show_status_message,
-    source_aspect, toggle_status_bar_item_visibility,
+    format_plugins_busy, format_selection_status, hide_status_items, install_status_bar,
+    set_plugin_status_items, set_review_waiting, set_status_text, set_status_text_in,
+    set_working_plugins, show_status_message, source_aspect, status_bar_in, status_bars,
+    toggle_status_bar_item_visibility,
 };
 pub use text_menu::{
     TEXT_MENU_ROW, TextMenu, TextMenuAction, TextMenuCapabilities, TextMenuInput, TextMenuRow,

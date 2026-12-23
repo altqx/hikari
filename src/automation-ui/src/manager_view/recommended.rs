@@ -104,7 +104,7 @@ impl RecommendedView {
     }
 
     fn state(&self, script: &RecommendedScriptSpec, cx: &App) -> PackageState {
-        self.runtime.read(cx).packages().state(script)
+        self.runtime.read(cx).packages().state(script.namespace)
     }
 
     fn credit(&self, script: &RecommendedScriptSpec, cx: &App) -> String {
@@ -522,6 +522,7 @@ impl RecommendedView {
         index: usize,
         id: &'static str,
         count: usize,
+        window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
         let folded = self.folded.contains(id);
@@ -530,6 +531,7 @@ impl RecommendedView {
             self.tr(id, cx),
             count,
             folded,
+            window,
             cx,
         )
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -547,7 +549,7 @@ impl RecommendedView {
             .into_iter()
             .enumerate()
             .map(|(index, row)| match row {
-                Row::Group { id, count } => self.render_group(index, id, count, cx),
+                Row::Group { id, count } => self.render_group(index, id, count, window, cx),
                 Row::Script(script) => self.render_script(index, script, window, cx),
             })
             .collect();

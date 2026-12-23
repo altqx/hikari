@@ -2,11 +2,18 @@ use gpui::{AnyElement, App, Context, IntoElement as _, Window};
 use hikari_settings::{CATALOGUE_SECTIONS, section_shows_in_yours};
 use hikari_shell::SettingsPageRegistry;
 
+use crate::appearance_page::{has_accents, has_icon_themes, has_user_colours};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::sidebar::parent_page_of;
 
 /// Sections [`SettingsPanelView::section_view`] draws, also when they have no setting rows.
 const OWN_SECTIONS: &[&str] = &[
+    "appearance.theme",
+    "appearance.accentColour",
+    "appearance.uiColours",
+    "appearance.font",
+    "appearance.window",
+    "updates.discord",
     "general.trustedFolders",
     "general.legacy",
     "automation.keptAnswersAndPresets",
@@ -40,6 +47,12 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         Some(match section {
+            "appearance.theme" => self.theme_section(window, cx),
+            "appearance.accentColour" => self.accent_section(window, cx),
+            "appearance.uiColours" => self.ui_colours_section(window, cx),
+            "appearance.font" => self.font_section(window, cx),
+            "appearance.window" => self.window_section(window, cx),
+            "updates.discord" => self.discord_section(window, cx),
             "general.notices" => self.notices_section(rows, window, cx),
             "general.folders" => self.folders_section(rows, window, cx),
             "general.trustedFolders" => self.trusted_folders_section(cx),
@@ -57,6 +70,16 @@ impl SettingsPanelView {
             "editing.cycleValues" => self.cycle_values_section(window, cx),
             _ => return self.registered_section(section, window, cx),
         })
+    }
+
+    /// Whether the page leaves the section out, title included; the page list still shows it.
+    fn section_hidden(&self, section: &str, cx: &App) -> bool {
+        match section {
+            "appearance.accentColour" => !has_accents(self.shown_theme(cx)),
+            "appearance.uiColours" => !has_user_colours(self.shown_theme(cx)),
+            "appearance.icons" => !has_icon_themes(cx),
+            _ => false,
+        }
     }
 
     fn registered_section(
@@ -90,7 +113,7 @@ impl SettingsPanelView {
                     .search_result()
                     .is_none_or(|found| found.sections.contains_key(id));
                 let drawn = !own.is_empty() || (found && has_own_view(id, cx));
-                drawn.then_some((id, own))
+                (drawn && !self.section_hidden(id, cx)).then_some((id, own))
             })
             .collect()
     }

@@ -89,21 +89,20 @@ pub(crate) fn close_reference(cx: &mut App) {
     }
 }
 
-fn grid_panel_open(cx: &App) -> bool {
-    crate::panels::dock(cx).is_some_and(|dock| dock.read(cx).is_panel_shown(PANEL_GRID, cx))
+fn panel_open(window: WindowId, panel: &str, cx: &App) -> bool {
+    crate::panels::dock(window, cx).is_some_and(|dock| dock.read(cx).is_panel_shown(panel, cx))
 }
 
-fn reference_panel_open(cx: &App) -> bool {
-    crate::panels::dock(cx).is_some_and(|dock| dock.read(cx).is_panel_shown(PANEL_REFERENCE, cx))
-}
-
+/// Shows the Reference panel in every window with a grid, or closes it when there is no reference.
 fn sync_reference_dock(has_reference: bool, cx: &mut App) {
-    if has_reference && grid_panel_open(cx) {
-        crate::panels::in_main_window(cx, show_reference_panel);
-    } else if reference_panel_open(cx) {
-        crate::panels::in_main_window(cx, |dock, window, cx| {
-            crate::panels::close_panel(dock, PANEL_REFERENCE, window, cx);
-        });
+    for window in crate::panels::windows(cx) {
+        if has_reference && panel_open(window, PANEL_GRID, cx) {
+            crate::panels::in_shell_window(window, cx, show_reference_panel);
+        } else if panel_open(window, PANEL_REFERENCE, cx) {
+            crate::panels::in_shell_window(window, cx, |dock, window, cx| {
+                crate::panels::close_panel(dock, PANEL_REFERENCE, window, cx);
+            });
+        }
     }
 }
 
@@ -121,7 +120,11 @@ fn show_reference_panel(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &
 pub(crate) fn follow_layout(cx: &mut App) {
     let has_reference =
         workspace_entity(cx).is_some_and(|workspace| workspace.read(cx).reference().is_some());
-    if !has_reference || !reference_panel_open(cx) || !grid_panel_open(cx) {
+    let in_step = crate::panels::windows(cx).into_iter().all(|window| {
+        panel_open(window, PANEL_REFERENCE, cx)
+            == (has_reference && panel_open(window, PANEL_GRID, cx))
+    });
+    if !in_step {
         sync_reference_dock(has_reference, cx);
     }
 }

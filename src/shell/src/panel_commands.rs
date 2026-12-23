@@ -157,9 +157,8 @@ mod tests {
         AppContext as _, EventEmitter, FocusHandle, Focusable, IntoElement, TestAppContext, div,
     };
     use hikari_dock::{
-        BasePanel, DockAreaState, DockPanelEntry, DockPanelMeta, DockWorkspace,
-        FloatingWindowConfig, Panel, PanelCatalog, PanelEvent, SideBarFrameState,
-        WorkspaceEnvelope,
+        BasePanel, DockPanelEntry, DockPanelMeta, DockWorkspace, FloatingWindowConfig, Panel,
+        PanelCatalog, PanelEvent, SideBarFrameState, WorkspaceEnvelope,
     };
 
     use super::*;
@@ -231,9 +230,7 @@ mod tests {
             let mut dock = DockWorkspace::new(
                 "test-dock",
                 PanelCatalog::new(),
-                1,
                 |area, _, cx| WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx)),
-                WorkspaceEnvelope::new("Translation", DockAreaState::default()),
                 SideBarFrameState::with_defaults(&[], &[], 1200.0),
                 FloatingWindowConfig::default(),
                 window,

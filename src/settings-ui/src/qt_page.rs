@@ -21,7 +21,7 @@ use hikari_shell::{
     LayoutDirection, LocaleDirectionExt as _, SettingsTab, active_theme, program_direction,
     with_text_menu,
 };
-use hikari_theme::UiFont;
+use hikari_theme::{IconBridge, UiFont};
 
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
@@ -174,6 +174,25 @@ impl SettingsPanelView {
                 .iter()
                 .map(|name| renderer_label(name, self.i18n.read(cx).runtime()).into())
                 .collect();
+            return RowControl::Choice {
+                items,
+                values: Some(values),
+            };
+        }
+        if row.id == ids::APPEARANCE_ICON_THEME {
+            let themes = IconBridge::try_global(cx)
+                .map(|bridge| bridge.plugin_themes())
+                .unwrap_or_default();
+            let (values, items) = std::iter::once((
+                "hikarisub".to_owned(),
+                SharedString::new_static("HikariSub"),
+            ))
+            .chain(
+                themes
+                    .into_iter()
+                    .map(|(id, title, plugin)| (id, format!("{title} — {plugin}").into())),
+            )
+            .unzip();
             return RowControl::Choice {
                 items,
                 values: Some(values),
@@ -649,6 +668,7 @@ impl SettingsPanelView {
             frame.inline = Some(
                 CheckBox::new(format!("setting-{}", row.id), row.label.clone())
                     .checked(checked)
+                    .inset(1.0, 9.0)
                     .on_toggle(move |on, _, cx| {
                         let _ = panel.update(cx, |this, cx| {
                             let _ = this.set_setting(&toggled, SettingValue::Bool(on), cx);
