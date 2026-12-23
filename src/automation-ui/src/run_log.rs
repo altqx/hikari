@@ -1,14 +1,22 @@
 use gpui::{AnyElement, App, FontWeight, Pixels, Window, div, prelude::*, px};
 use hikari_a11y::ControlA11yExt as _;
 use hikari_automation::{AutomationRunLine, AutomationRuns, RunLineLevel};
-use hikari_shell::active_theme;
-use hikari_shell::colour_to_rgba;
+use hikari_shell::{
+    LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba, program_direction,
+};
 
 use crate::widgets::icon;
 
 const LEVEL_NAME_LENGTH: f32 = 7.0;
 const MONO_ADVANCE: f32 = 0.6;
 const LEVEL_ICON: f32 = 14.0;
+
+fn reads_right_to_left(text: &str) -> bool {
+    let first = text.chars().find(|c| c.is_alphabetic());
+    first.is_some_and(
+        |c| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}'),
+    )
+}
 
 /// qt-final's `RunLogLine`: the time if asked for, the level or the app's own icon, and the text.
 pub(crate) fn run_log_line(
@@ -64,6 +72,8 @@ pub(crate) fn run_log_line(
         .id(("run-log-line", index))
         .a11y_static_text(spoken)
         .flex()
+        .flex_row_for(program_direction(cx))
+        .text_align_for(LayoutDirection::from_rtl(reads_right_to_left(&line.text)))
         .items_start()
         .gap(px(8.0))
         .when(times, |row| {
