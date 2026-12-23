@@ -179,9 +179,8 @@ fn publish_position(player: &AudioBoxPlayer, shared: &ControlShared, sound: &mut
         };
     }
     let heard = player.heard_position();
-    let waiting = player.waits_for_audio();
-    if heard.is_some() || waiting {
-        sound.started |= heard.is_some();
+    if heard.is_some() {
+        sound.started = true;
         sound.device_worked = now;
     }
     let silent = now.duration_since(sound.device_worked);
@@ -192,7 +191,7 @@ fn publish_position(player: &AudioBoxPlayer, shared: &ControlShared, sound: &mut
             .compare_exchange(PLAYING, IDLE, Ordering::AcqRel, Ordering::Acquire);
         return;
     }
-    let starting = !sound.started && !waiting && silent < SOUND_STARTS_WITHIN;
+    let starting = !sound.started && silent < SOUND_STARTS_WITHIN;
     let position = heard.or_else(|| starting.then(|| player.position()));
     if let Ok(mut slot) = shared.heard.lock() {
         *slot = position.map(|samples| Heard {
