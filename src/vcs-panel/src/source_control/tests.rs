@@ -4,10 +4,11 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use std::{env, fs, process};
 
-use futures::StreamExt as _;
 use futures::channel::mpsc;
+use futures::{FutureExt as _, StreamExt as _, select_biased};
 use gpui::{App, AppContext as _, Entity, Task, Window};
 use hikari_document::{BackgroundLoadOptions, DocumentId, LineId};
 use hikari_settings::WindowId;
@@ -22,6 +23,7 @@ use super::{
 };
 
 const SHELL: WindowId = WindowId(0);
+const LONGEST_WAIT: Duration = Duration::from_secs(120);
 
 struct TestApp;
 
@@ -113,8 +115,14 @@ async fn wait_for(
                 .is_some_and(&is_there)
         })
     };
+    let mut too_long = session
+        .update(|cx| cx.background_executor().timer(LONGEST_WAIT))
+        .fuse();
     while !now() {
-        changes.next().await;
+        select_biased! {
+            _ = changes.next() => {}
+            () = too_long => panic!("the repository never got there"),
+        }
     }
 }
 
