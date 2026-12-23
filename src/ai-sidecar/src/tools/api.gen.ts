@@ -42,6 +42,38 @@ export type Line = {
     includedFrom?: string | null;
 };
 
+/** The kind of a .hss block, by the word the file has for it; line is a Line. First in 0.1.0. */
+export type BlockKind = "style" | "group" | "line" | "karaoke" | "note" | "edition" | "chapter" | "template" | "graph" | "effect" | "motion" | "mux" | "mux-track" | "mux-attachment" | "plugin" | "ass";
+
+/** A .hss block's id, as the file has it. */
+export type BlockId = string;
+
+/** One item of a .hss block, by the name docs/formats/hss.md gives it, x- keys included. The keys >, ~, + and / are a text line, a syllable, a highlight and a word break. */
+export type BlockField = {
+    key: string;
+    /** As the file writes it, a body's lines joined with line feeds; true for a flag. */
+    value: string | boolean;
+};
+
+/** A block of an open .hss. Times are milliseconds. */
+export type Block = {
+    /** null for the kinds without one: style, mux, mux-track, mux-attachment, plugin and ass. */
+    id: BlockId | null;
+    kind: BlockKind;
+    /** The name of a style, group, graph or attachment, a track's key, a plugin's id or an effect's kind. */
+    name: string | null;
+    /** Of a line, karaoke, chapter or note. */
+    start: number | null;
+    /** Of a line or karaoke. */
+    end: number | null;
+    /** The Line a line, karaoke or group block shows in. */
+    line: LineId | null;
+    /** The file the block is included from, relative to the open .hss, or null. */
+    includedFrom: string | null;
+    /** In file order, without those at their default. Left out for an included file the caller may not read, and for a block with more than 4 MiB of them. */
+    fields?: BlockField[];
+};
+
 /** An ASS v4+ Style. Text fields hold the field's ASS text; colours are &HAABBGGRR. */
 export type Style = {
     name: string;
@@ -1180,7 +1212,7 @@ export type PluginsScaffoldParams = {
     description?: string;
     /** restricted (default) runs in the sandbox without ffi, io, os and debug; unrestricted needs the user's full trust at install. */
     tier?: "restricted" | "unrestricted";
-    /** The manifest's permissions: documents.all, network {hosts, reason}, files, vcs.read, vcs.write, hosts. */
+    /** The manifest's permissions: documents.all, network {hosts, reason}, files, vcs.read. */
     permissions?: Record<string, unknown>;
     commands: ({
         id: string;
@@ -2218,8 +2250,6 @@ export type VcsPushParams = {
     head?: string;
     /** Where it has to go, such as origin/signs. */
     to?: string;
-    /** The address the remote has to have. */
-    address?: string;
     /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
     repository?: string;
 };
@@ -2286,8 +2316,6 @@ export type HostsPullRequestResult = {
         text: string;
     })[];
     threads: ({
-        /** For hosts.comment and hosts.thread_resolve. */
-        thread: string;
         path: string;
         /** The text line in the file. */
         line?: number;
@@ -2330,228 +2358,25 @@ export type HostsPullRequestCreateResult = {
     url: string;
 };
 
-/** The Git repositories that are open, in all windows. Plugins only. */
-export type VcsRepositoriesParams = Record<string, never>;
-
-export type VcsRepositoriesResult = {
-    repositories: ({
-        /** Its folder. */
-        repository: string;
-        /** In an untrusted folder Git only reads. */
-        trusted: boolean;
-        /** The branch that is checked out, if there is one. */
-        branch?: string;
-    })[];
+/** The blocks of an open .hss as they are now, a page at a time; none for other formats. */
+export type BlocksListParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Only blocks of these kinds. */
+    kinds?: BlockKind[];
+    /** Only the blocks with these ids. */
+    ids?: BlockId[];
+    offset?: number;
+    /** 1000 when omitted. A page also ends at 4 MiB of fields: go on at offset plus the number of blocks given. */
+    limit?: number;
 };
 
-/** The stashes of a repository, the newest first. Plugins only. */
-export type VcsStashesParams = {
-    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
-    repository?: string;
+export type BlocksListResult = {
+    revision: Revision;
+    /** How many blocks match, on all pages. */
+    total: number;
+    blocks: Block[];
 };
-
-export type VcsStashesResult = {
-    stashes: ({
-        /** For vcs.stash_apply and vcs.stash_drop. */
-        stash: string;
-        message: string;
-        /** Seconds since 1970. */
-        time: number;
-    })[];
-};
-
-/** The remotes of a repository, with their addresses. User names and passwords are left out of web addresses. Plugins only. */
-export type VcsRemotesParams = {
-    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
-    repository?: string;
-};
-
-export type VcsRemotesResult = {
-    remotes: ({
-        name: string;
-        /** Where it fetches from. */
-        fetch: string;
-        /** Where it pushes to. */
-        push: string;
-    })[];
-};
-
-/** Deletes a branch of this computer. Without force, only one whose commits are all on another branch. With force, the user is asked. Plugins only. */
-export type VcsBranchDeleteParams = {
-    /** The branch's name. */
-    branch: string;
-    force?: boolean;
-    /** The commit that has to be the branch's last one. */
-    tip?: string;
-    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
-    repository?: string;
-};
-
-export type VcsBranchDeleteResult = Record<string, never>;
-
-/** Deletes a stash with its changes. The user is asked. Plugins only. */
-export type VcsStashDropParams = {
-    /** From vcs.stashes. */
-    stash: string;
-    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
-    repository?: string;
-};
-
-export type VcsStashDropResult = Record<string, never>;
-
-/** Makes the Project's folder a Git repository, if it is trusted, isn't in one and holds none. Plugins only. */
-export type VcsInitParams = {
-    /** Adds a .gitignore that leaves out video, audio and HikariSub's own temporary files. */
-    gitignore?: boolean;
-};
-
-export type VcsInitResult = {
-    /** Its folder. */
-    repository: string;
-};
-
-/** Clones a repository into a new folder, without opening it. It is trusted only where the folder around it is. The user is asked. Plugins only. */
-export type VcsCloneParams = {
-    /** A user name or password in it is left out. */
-    address: string;
-    /** The full path of the folder to make. The one around it has to exist. */
-    folder: string;
-};
-
-export type VcsCloneResult = {
-    /** Its folder. */
-    repository: string;
-};
-
-/** Resolves the conflict in a subtitle file, and stages it. What only one branch changed is merged by itself, and a file that was edited by hand goes to the trash first. The user is asked. Refused while a tab of the repository has unsaved changes. Plugins only. */
-export type VcsMergeResolveParams = {
-    /** From vcs.status's conflicts. */
-    path: string;
-    /** Whose version wins where both changed the same. Yours is the current branch's. */
-    take?: "yours" | "theirs";
-    /** The whole merged file, instead of take. Only for a file in UTF-8. */
-    text?: string;
-    /** What tells the conflict and the file from later ones. */
-    seen?: string;
-    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
-    repository?: string;
-};
-
-export type VcsMergeResolveResult = Record<string, never>;
-
-/** The Git sites HikariSub knows, with the user's name at the ones they are signed in to. Never a token. Plugins only. */
-export type HostsInstancesParams = Record<string, never>;
-
-export type HostsInstancesResult = {
-    instances: ({
-        host: string;
-        kind: "github" | "gitlab" | "forgejo";
-        user?: string;
-    })[];
-};
-
-/** Comments on a pull request, on a text line of one of its files, or in a thread. The user is asked. Plugins only. */
-export type HostsCommentParams = {
-    /** The pull request's number. */
-    number: number;
-    text: string;
-    /** The thread to reply in. */
-    thread?: string;
-    /** The file to comment on, with line or oldLine. */
-    path?: string;
-    /** The text line after the change. */
-    line?: number;
-    /** The text line before the change. A line that didn't change has both. */
-    oldLine?: number;
-    /** Where the file was before, if it was renamed. */
-    oldPath?: string;
-    /** Where it has to go, such as github.com/fansub/show. */
-    to?: string;
-    /** The commit that has to be the last one of the pull request. */
-    head?: string;
-    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
-    repository?: string;
-};
-
-export type HostsCommentResult = Record<string, never>;
-
-/** Reviews a pull request. The user is asked. Plugins only. */
-export type HostsReviewSubmitParams = {
-    /** The pull request's number. */
-    number: number;
-    verdict: "comment" | "approve" | "request_changes";
-    text?: string;
-    /** Where it has to go, such as github.com/fansub/show. */
-    to?: string;
-    /** The commit that has to be the last one of the pull request. */
-    head?: string;
-    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
-    repository?: string;
-};
-
-export type HostsReviewSubmitResult = Record<string, never>;
-
-/** Resolves a thread of a pull request, or opens it again. The user is asked. Plugins only. */
-export type HostsThreadResolveParams = {
-    /** The pull request's number. */
-    number: number;
-    thread: string;
-    /** true when omitted. */
-    resolved?: boolean;
-    /** Where it has to go, such as github.com/fansub/show. */
-    to?: string;
-    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
-    repository?: string;
-};
-
-export type HostsThreadResolveResult = Record<string, never>;
-
-/** Merges a pull request at its site. The user is asked. Plugins only. */
-export type HostsMergeParams = {
-    /** The pull request's number. */
-    number: number;
-    /** Defaults to the first way the site allows. */
-    method?: "merge" | "squash" | "rebase";
-    /** Where it has to go, such as github.com/fansub/show. */
-    to?: string;
-    /** The commit that has to be the last one of the pull request. */
-    head?: string;
-    /** The branch it has to go into. */
-    target?: string;
-    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
-    repository?: string;
-};
-
-export type HostsMergeResult = Record<string, never>;
-
-/** The Checks of a commit. Plugins only. */
-export type HostsChecksParams = {
-    /** Defaults to the last commit of the current branch that is pushed. */
-    commit?: string;
-    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
-    repository?: string;
-};
-
-export type HostsChecksResult = {
-    commit: string;
-    checks: ({
-        name: string;
-        status: "passed" | "failed" | "running" | "neutral";
-        url?: string;
-    })[];
-};
-
-/** Runs the failed Checks of a commit again. The user is asked. Plugins only. */
-export type HostsChecksRerunParams = {
-    /** Defaults to the last commit of the current branch that is pushed. */
-    commit?: string;
-    /** Where it has to go, such as github.com/fansub/show. */
-    to?: string;
-    /** The folder of one of vcs.status's repositories. Defaults to the Project's, or the active Document's. */
-    repository?: string;
-};
-
-export type HostsChecksRerunResult = Record<string, never>;
 
 /** The window the user works in opened or closed a Project, or the user moved to a window with another one. */
 export type ProjectChangedEvent = {
@@ -2638,18 +2463,6 @@ export type MacroRanEvent = {
     /** True when it applied. */
     ok: boolean;
     dialogs: DialogAnswer[];
-};
-
-/** The status, the branches or the last commit of an open Git repository changed. Only plugins with vcs.read hear it. */
-export type VcsChangedEvent = {
-    /** Its folder. */
-    repository: string;
-};
-
-/** The list of a repository's pull requests changed: one was opened, closed or merged, or its reviews or Checks changed. Only plugins with hosts hear it. */
-export type HostsPullRequestsChangedEvent = {
-    /** Its folder. */
-    repository: string;
 };
 
 export interface Operations {
@@ -2764,21 +2577,7 @@ export interface Operations {
     "hosts.pull_requests": { access: "read"; params: HostsPullRequestsParams; result: HostsPullRequestsResult };
     "hosts.pull_request": { access: "read"; params: HostsPullRequestParams; result: HostsPullRequestResult };
     "hosts.pull_request_create": { access: "write"; params: HostsPullRequestCreateParams; result: HostsPullRequestCreateResult };
-    "vcs.repositories": { access: "read"; params: VcsRepositoriesParams; result: VcsRepositoriesResult };
-    "vcs.stashes": { access: "read"; params: VcsStashesParams; result: VcsStashesResult };
-    "vcs.remotes": { access: "read"; params: VcsRemotesParams; result: VcsRemotesResult };
-    "vcs.branch_delete": { access: "write"; params: VcsBranchDeleteParams; result: VcsBranchDeleteResult };
-    "vcs.stash_drop": { access: "write"; params: VcsStashDropParams; result: VcsStashDropResult };
-    "vcs.init": { access: "write"; params: VcsInitParams; result: VcsInitResult };
-    "vcs.clone": { access: "write"; params: VcsCloneParams; result: VcsCloneResult };
-    "vcs.merge_resolve": { access: "write"; params: VcsMergeResolveParams; result: VcsMergeResolveResult };
-    "hosts.instances": { access: "read"; params: HostsInstancesParams; result: HostsInstancesResult };
-    "hosts.comment": { access: "write"; params: HostsCommentParams; result: HostsCommentResult };
-    "hosts.review_submit": { access: "write"; params: HostsReviewSubmitParams; result: HostsReviewSubmitResult };
-    "hosts.thread_resolve": { access: "write"; params: HostsThreadResolveParams; result: HostsThreadResolveResult };
-    "hosts.merge": { access: "write"; params: HostsMergeParams; result: HostsMergeResult };
-    "hosts.checks": { access: "read"; params: HostsChecksParams; result: HostsChecksResult };
-    "hosts.checks_rerun": { access: "write"; params: HostsChecksRerunParams; result: HostsChecksRerunResult };
+    "blocks.list": { access: "read"; params: BlocksListParams; result: BlocksListResult };
 }
 
 export type OperationName = keyof Operations;
@@ -2795,6 +2594,4 @@ export interface Events {
     "panel.changed": PanelChangedEvent;
     "command.ran": CommandRanEvent;
     "macro.ran": MacroRanEvent;
-    "vcs.changed": VcsChangedEvent;
-    "hosts.pull_requests_changed": HostsPullRequestsChangedEvent;
 }

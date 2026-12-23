@@ -179,6 +179,7 @@ pub const READ_OPERATIONS: &[&str] = &[
     "audio.info",
     "audio.peaks",
     "automation.macros",
+    "blocks.list",
     "commands.list",
     "documents.get",
     "documents.list",

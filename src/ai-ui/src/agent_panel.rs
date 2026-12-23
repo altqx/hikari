@@ -253,10 +253,16 @@ impl AgentPanelView {
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
             .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
-        let _settings_sub = cx
-            .try_global::<SettingsHandle>()
-            .map(|h| h.0.clone())
-            .map(|settings| cx.subscribe(&settings, |_, _, _: &SettingsChanged, cx| cx.notify()));
+        let _settings_sub =
+            cx.try_global::<SettingsHandle>()
+                .map(|h| h.0.clone())
+                .map(|settings| {
+                    cx.subscribe(&settings, |_, _, event: &SettingsChanged, cx| {
+                        if !event.is_only_about("audio.") {
+                            cx.notify();
+                        }
+                    })
+                });
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, AGENT_COMPOSER_MAX_LINES)

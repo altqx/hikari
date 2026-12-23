@@ -521,8 +521,12 @@ fn on_window_closed(cx: &mut App, id: WindowId) {
         }
         Some(false)
     });
-    if last.flatten() == Some(true) {
-        crate::lifecycle::quit(cx);
+    match last.flatten() {
+        Some(true) => {
+            crate::lifecycle::quit(cx);
+        }
+        Some(false) => crate::lifecycle::session::save_last_session_soon(cx),
+        None => {}
     }
 }
 

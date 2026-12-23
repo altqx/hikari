@@ -134,6 +134,133 @@
       ],
       "additionalProperties": false
     },
+    "BlockKind": {
+      "enum": [
+        "style",
+        "group",
+        "line",
+        "karaoke",
+        "note",
+        "edition",
+        "chapter",
+        "template",
+        "graph",
+        "effect",
+        "motion",
+        "mux",
+        "mux-track",
+        "mux-attachment",
+        "plugin",
+        "ass"
+      ],
+      "description": "The kind of a .hss block, by the word the file has for it; line is a Line. First in 0.1.0."
+    },
+    "BlockId": {
+      "type": "string",
+      "pattern": "^[a-z2-7]{8,16}$",
+      "description": "A .hss block's id, as the file has it."
+    },
+    "BlockField": {
+      "type": "object",
+      "description": "One item of a .hss block, by the name docs/formats/hss.md gives it, x- keys included. The keys >, ~, + and / are a text line, a syllable, a highlight and a word break.",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            }
+          ],
+          "description": "As the file writes it, a body's lines joined with line feeds; true for a flag."
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "Block": {
+      "type": "object",
+      "description": "A block of an open .hss. Times are milliseconds.",
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlockId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null for the kinds without one: style, mux, mux-track, mux-attachment, plugin and ass."
+        },
+        "kind": {
+          "$ref": "#/$defs/BlockKind"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The name of a style, group, graph or attachment, a track's key, a plugin's id or an effect's kind."
+        },
+        "start": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Of a line, karaoke, chapter or note."
+        },
+        "end": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Of a line or karaoke."
+        },
+        "line": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LineId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The Line a line, karaoke or group block shows in."
+        },
+        "includedFrom": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The file the block is included from, relative to the open .hss, or null."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BlockField"
+          },
+          "description": "In file order, without those at their default. Left out for an included file the caller may not read, and for a block with more than 4 MiB of them."
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "start",
+        "end",
+        "line",
+        "includedFrom"
+      ],
+      "additionalProperties": false
+    },
     "Style": {
       "type": "object",
       "description": "An ASS v4+ Style. Text fields hold the field's ASS text; colours are &HAABBGGRR.",
@@ -4166,7 +4293,7 @@
           },
           "permissions": {
             "type": "object",
-            "description": "The manifest's permissions: documents.all, network {hosts, reason}, files, vcs.read, vcs.write, hosts."
+            "description": "The manifest's permissions: documents.all, network {hosts, reason}, files, vcs.read."
           },
           "commands": {
             "type": "array",
@@ -8992,6 +9119,73 @@
         "type": "object",
         "properties": {},
         "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "blocks.list",
+      "access": "read",
+      "summary": "The blocks of an open .hss as they are now, a page at a time; none for other formats.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/BlockKind"
+            },
+            "description": "Only blocks of these kinds."
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/BlockId"
+            },
+            "minItems": 1,
+            "maxItems": 5000,
+            "description": "Only the blocks with these ids."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5000,
+            "description": "1000 when omitted. A page also ends at 4 MiB of fields: go on at offset plus the number of blocks given."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "$ref": "#/$defs/Revision"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many blocks match, on all pages."
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Block"
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "total",
+          "blocks"
+        ],
         "additionalProperties": false
       }
     }

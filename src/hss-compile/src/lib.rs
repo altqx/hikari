@@ -99,10 +99,7 @@ pub fn export_source(
     let mut options = made.export_options(&job.export);
     let mut parts = load_ass(&made.ass.ass_bytes).document;
     let lines = source_lines::take_ids(&mut parts, &made.ass.sources, document);
-    options.lines = job.export.lines.as_ref().map(|chosen| {
-        let made = chosen.iter().filter_map(|line| lines.get(line));
-        made.flatten().copied().collect()
-    });
+    options.lines = (job.export.lines.as_ref()).map(|chosen| lines.of(chosen));
     Ok(ExportSource {
         document: SubtitleDocument::new(parts),
         options,

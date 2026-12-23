@@ -2,6 +2,7 @@
 
 mod attachments;
 mod binding;
+mod blocks;
 mod convert;
 mod draft;
 mod edit;
@@ -24,6 +25,7 @@ pub use binding::{
     HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, MovedPaths,
     UnsupportedEdit, open_hss, open_hss_file,
 };
+pub use blocks::OpenBlock;
 pub use convert::{Conversion, ConvertError, NotCarried, convert_to_hss};
 pub use edit::{HssEditError, edit_hss};
 pub use fs_includes::FsIncludeResolver;

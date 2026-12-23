@@ -4,11 +4,15 @@ use hikari_automation::{
     DialogReply, LuaScriptHost, RunOutcome, ScriptHostEvent, ScriptHostState, ServiceHandler,
     content_sha256,
 };
+use hikari_helper_framing::{Header, encode, kind};
+use hikari_helper_messages::Writer;
 use hikari_lua_protocol::{
-    DialogRequest, DialogResult, DialogValue, MacroSnapshot, PROTOCOL_VERSION, ScriptGuard,
-    initial_dialog_result,
+    Command, DialogRequest, DialogResult, DialogValue, MacroSnapshot, PROTOCOL_VERSION,
+    ScriptGuard, encode_guard_into, initial_dialog_result,
 };
+use std::io::Write as _;
 use std::path::PathBuf;
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -149,6 +153,55 @@ fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
         std::thread::sleep(Duration::from_millis(10));
     }
     pred()
+}
+
+#[test]
+fn a_helper_whose_script_loops_ends_with_its_host() {
+    let dir = common::TempDir::new("looping-script");
+    let script = dir.join("loop.lua");
+    let started = dir.join("started");
+    std::fs::write(
+        &script,
+        format!(
+            "io.open([[{}]], 'w'):close() while true do end",
+            started.display()
+        ),
+    )
+    .expect("write");
+    let mut load = Writer::new();
+    load.i32(Command::Load as i32)
+        .str(script.to_string_lossy().as_bytes())
+        .str(include_dir().as_bytes())
+        .i32(3)
+        .str(b"");
+    encode_guard_into(&mut load, None);
+    let frame = |kind, request, payload: &[u8]| {
+        let header = Header {
+            kind,
+            session: 1,
+            request,
+            ..Header::default()
+        };
+        encode(&header, payload).expect("fits")
+    };
+
+    let mut helper = std::process::Command::new(helper_path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("starts");
+    let mut host = helper.stdin.take().expect("piped");
+    host.write_all(&frame(kind::WELCOME, 0, &[])).expect("sent");
+    host.write_all(&frame(kind::REQUEST, 1, load.as_slice()))
+        .expect("sent");
+    let looping = wait_until(Duration::from_secs(20), || started.exists());
+    drop(host);
+
+    let ended = wait_until(Duration::from_secs(20), || {
+        helper.try_wait().expect("known").is_some()
+    });
+    let _ = helper.kill();
+    assert!(looping && ended);
 }
 
 #[test]

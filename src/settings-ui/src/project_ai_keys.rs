@@ -15,7 +15,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CommandRegistry, LocaleDirectionExt as _, OpenProject, active_theme, load_project_tier,
-    program_direction, window_project,
+    program_direction, tell_unreadable_settings, window_project,
 };
 use hikari_workspace::project_credentials::ProjectCredentials;
 use hikari_workspace::project_file::ProjectFile;
@@ -166,7 +166,7 @@ impl Field {
 }
 
 /// Returns whether `project.toml` changed.
-fn apply_key_name(window: WindowId, id: &str, env: &str, entry: &str, cx: &App) -> bool {
+fn apply_key_name(window: WindowId, id: &str, env: &str, entry: &str, cx: &mut App) -> bool {
     let Some(project) = window_project(window, cx) else {
         return false;
     };
@@ -176,7 +176,14 @@ fn apply_key_name(window: WindowId, id: &str, env: &str, entry: &str, cx: &App) 
         entry: entry.trim().to_owned(),
     };
     let current = file.ai_key_names().by_provider.remove(id);
-    current.unwrap_or_default() != name && file.set_ai_key_name(id, &name)
+    if current.unwrap_or_default() == name {
+        return false;
+    }
+    let is_written = file.set_ai_key_name(id, &name);
+    if !is_written {
+        tell_unreadable_settings(&file, cx);
+    }
+    is_written
 }
 
 fn reload_project(window: WindowId, cx: &mut App) {

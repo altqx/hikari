@@ -179,6 +179,7 @@ pub(crate) enum OpKind {
     LinesList,
     LinesGet,
     LinesFind,
+    BlocksList,
     StylesList,
     InfoList,
     SelectionGet,
@@ -280,6 +281,7 @@ impl OpKind {
             "lines.list" => Self::LinesList,
             "lines.get" => Self::LinesGet,
             "lines.find" => Self::LinesFind,
+            "blocks.list" => Self::BlocksList,
             "styles.list" => Self::StylesList,
             "info.list" => Self::InfoList,
             "selection.get" => Self::SelectionGet,
@@ -563,6 +565,7 @@ fn find_builtin_index(name: &str) -> Option<usize> {
         "hosts.merge" => Some(123),
         "hosts.checks" => Some(124),
         "hosts.checks_rerun" => Some(125),
+        "blocks.list" => Some(126),
         _ => None,
     }
 }
@@ -1443,7 +1446,7 @@ mod tests {
     fn every_operation_is_well_formed() {
         let reg = Api::registry();
         assert_eq!(reg.check_all(), Vec::<String>::new());
-        assert_eq!(reg.operations().len(), 126);
+        assert_eq!(reg.operations().len(), 127);
         let mut names = std::collections::HashSet::new();
         for op in reg.operations() {
             assert!(names.insert(op.name.as_str()), "duplicate op {}", op.name);
@@ -1466,6 +1469,7 @@ mod tests {
             "lines.list",
             "lines.get",
             "lines.find",
+            "blocks.list",
             "styles.list",
             "info.list",
             "selection.get",

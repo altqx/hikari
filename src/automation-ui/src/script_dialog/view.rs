@@ -124,6 +124,7 @@ pub struct ScriptDialogView {
     swatches: Rc<RefCell<BTreeMap<usize, Bounds<Pixels>>>>,
     colouring: Option<Colouring>,
     opener: Option<WindowId>,
+    embedded: bool,
     handle: Option<DialogWindowHandle>,
     own: Option<OwnWindow>,
     save: Option<SavePopover>,
@@ -319,6 +320,7 @@ impl ScriptDialogView {
             swatches: Rc::default(),
             colouring: None,
             opener: None,
+            embedded: false,
             handle: None,
             own: None,
             save: None,
@@ -332,6 +334,22 @@ impl ScriptDialogView {
             hold: None,
             _i18n_sub: i18n_sub,
         }
+    }
+
+    /// Only the controls, to show inside another window.
+    pub(crate) fn embedded(
+        controller: ScriptDialogController,
+        i18n: Entity<I18nEntity>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            embedded: true,
+            ..Self::new(controller, i18n, cx)
+        }
+    }
+
+    pub(crate) fn controller(&self) -> &ScriptDialogController {
+        &self.controller
     }
 
     fn window_spec(&self, this: gpui::WeakEntity<Self>) -> DialogWindowSpec {
@@ -446,7 +464,7 @@ impl ScriptDialogView {
         }
         let this = cx.entity().downgrade();
         let id = window.window_handle().window_id();
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.subscribe(&question, |this, _, event: &MessageBoxEvent, cx| {
                 let MessageBoxEvent::Finished(outcome) = event;
                 if let Some((name, tier)) = this.deleting.take()
@@ -462,7 +480,9 @@ impl ScriptDialogView {
                     cx.notify();
                 }
             }),
-            cx.intercept_keystrokes(move |event, window, cx| {
+        ];
+        if !self.embedded {
+            subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
                 let modifiers = event.keystroke.modifiers;
                 let mut letters = event.keystroke.key.chars();
                 let (Some(letter), None) = (letters.next(), letters.next()) else {
@@ -480,8 +500,8 @@ impl ScriptDialogView {
                 if handled.unwrap_or(false) {
                     cx.stop_propagation();
                 }
-            }),
-        ];
+            }));
+        }
         self.own = Some(OwnWindow {
             question,
             dialogs,
@@ -1020,7 +1040,7 @@ impl ScriptDialogView {
         };
         let hint = (!open).then(|| SharedString::from(spec.hint.clone()));
         let valued = dialog_value_type(&spec.kind) != DialogValueType::None;
-        let marker = (valued && self.controller.differs(index)).then(|| {
+        let marker = (!self.embedded && valued && self.controller.differs(index)).then(|| {
             let accent = ControlColours::active(cx).accent;
             let tip = tr_1(
                 "automation-changed-from-the-script-s-32244b20",
@@ -1066,13 +1086,8 @@ impl ScriptDialogView {
             .into_any_element()
     }
 
-    fn grid(
-        &self,
-        reveal: Option<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let order = self.controller.ordered_control_indices().to_vec();
+    fn form(&self, window: &mut Window, cx: &mut Context<Self>) -> FormGrid {
+        let order = self.controller.ordered_control_indices();
         let specs: Vec<_> = order
             .iter()
             .map(|&index| &self.controller.controls()[index].spec)
@@ -1080,10 +1095,20 @@ impl ScriptDialogView {
         let places = placements(&specs);
         let cells = places
             .into_iter()
-            .zip(&order)
+            .zip(order)
             .map(|(place, &index)| (place, self.cell(index, window, cx)))
             .collect();
-        let grid = FormGrid::new(cells, self.rects.clone(), self.dir(cx).is_rtl());
+        FormGrid::new(cells, self.rects.clone(), self.dir(cx).is_rtl())
+    }
+
+    fn grid(
+        &self,
+        reveal: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let grid = self.form(window, cx);
+        let order = self.controller.ordered_control_indices();
         let overflows = self.scroll.max_offset().y > px(0.5);
         let (scroll, rects) = (self.scroll.clone(), self.rects.clone());
         let position = reveal.and_then(|index| order.iter().position(|&i| i == index));
@@ -1713,7 +1738,18 @@ impl Render for ScriptDialogView {
             reveal = self.track_focus(window, cx);
         }
         let notice = self.notice_bar(window, cx);
-        let grid = self.grid(reveal, window, cx);
+        let grid = if self.embedded {
+            let form = self.form(window, cx);
+            div()
+                .flex()
+                .flex_row()
+                .pl(px(MARKER_ROOM))
+                .pr(px(SCROLL_ROOM))
+                .child(form)
+                .into_any_element()
+        } else {
+            self.grid(reveal, window, cx).into_any_element()
+        };
         let strip = self.hint_strip(cx);
         let save = self.save_popover(cx);
         let layers = self.own.as_ref().filter(|_| !measuring).map(|own| {
@@ -1759,7 +1795,7 @@ impl Render for ScriptDialogView {
             .flex_col()
             .flex_grow_1()
             .min_h_0()
-            .pt(px(CONTENT_TOP))
+            .when(!self.embedded, |content| content.pt(px(CONTENT_TOP)))
             .gap(px(SECTION_GAP))
             .font_weight(FontWeight::NORMAL)
             .children(notice)

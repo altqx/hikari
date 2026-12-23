@@ -329,7 +329,9 @@ mod tests {
             let _host = session.update(|cx| install_api_host(None, cx));
             let call = |may_write: bool, operation: &'static str, params: Value| {
                 let mut params = params;
-                params["repository"] = json!(folder);
+                if operation != "vcs.clone" {
+                    params["repository"] = json!(folder);
+                }
                 let caller = Caller {
                     id: "plugin:org.example.git".to_owned(),
                     label: "Git helper".to_owned(),

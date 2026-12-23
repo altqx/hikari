@@ -84,14 +84,14 @@ pub use export_dialog::{
     BASE_DIALOG_HEIGHT_PX, BeforeExportState, EXPORT_COMMAND_ID, EXPORT_ENCODINGS, EXPORT_FORMATS,
     EncodedBytes, ExportDialogEvent, ExportDialogView, ExportFormatMeta, ExportFrameTimes,
     ExportLineScope, ExportLossGroup, ExportQuestion, ExportQuestionKind, ExportReport,
-    ExportScripts, FOOTER_BUTTON_GAP_PX, LoadedExportScripts, NOTHING_LOST_BANNER_HEIGHT_PX,
-    PluginExport, PluginExportDone, PluginExportFormat, PluginExported, PluginExports,
-    REPORT_EXTRA_HEIGHT_PX, SavedExportRecipe, Srv3ColourPopoverState, Srv3ColourSlot,
-    Srv3StyleRowState, Srv3StyleUse, TextEncodingEntry, deserialize_recipe, encode_text_for_export,
-    export_filters_to_save, format_meta, format_meta_by_id, format_takes_encoding,
-    format_uses_frames, is_ttml_format, is_valid_language_tag, loss_description,
-    loss_description_with, loss_kind_label, loss_kind_label_with, open_export_window,
-    save_export_recipe_to_settings, serialize_recipe,
+    ExportScripts, ExportVideoFps, FOOTER_BUTTON_GAP_PX, LoadedExportScripts,
+    NOTHING_LOST_BANNER_HEIGHT_PX, PluginExport, PluginExportDone, PluginExportFormat,
+    PluginExported, PluginExports, REPORT_EXTRA_HEIGHT_PX, ScriptSettingsRequest,
+    Srv3ColourPopoverState, Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse, TextEncodingEntry,
+    encode_text_for_export, export_filters_to_save, format_meta, format_meta_by_id,
+    format_takes_encoding, format_uses_frames, is_ttml_format, is_valid_language_tag,
+    loss_description, loss_description_with, loss_kind_label, loss_kind_label_with,
+    open_export_window,
 };
 pub use external_problems::{
     ExternalProblems, ExternalProblemsChanged, ExternalSet, ExternalSetKey, external_problems,
@@ -568,15 +568,10 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
             let reason = with_app_i18n(cx, |i| i.get("export-only-an-ass-file-can").into_owned());
             return Err(CommandError::Execution(reason));
         }
-        if (target.format == ExportFormat::Ass || hss.is_some())
-            && (ws.active_document()).is_some_and(|id| export_dialog::is_own_file(ws, id, &dest))
-        {
-            return Err(CommandError::Execution(export_dialog::own_file_text(
-                &dest, cx,
-            )));
-        }
-        if export_dialog::is_source_file(&dest) {
-            let reason = with_app_i18n(cx, |i| i.get("export-is-named-hss").into_owned());
+        let own = (ws.active_document())
+            .filter(|_| target.format == ExportFormat::Ass || hss.is_some())
+            .and_then(|id| ws.destination(id));
+        if let Some(reason) = export_dialog::kept_file_text(&dest, own, cx) {
             return Err(CommandError::Execution(reason));
         }
         let document = export_dialog::document_with_draft(session_entity.read(cx));

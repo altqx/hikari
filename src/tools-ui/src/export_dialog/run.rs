@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -8,11 +9,11 @@ use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportOptions, ExportResult, Srv3StyleOptions, export_document};
 use hikari_tools::AegisubFrameTimes;
 use hikari_tools::export_steps::{
-    AvailableStep, ExportFilterRunner, ExportRecipe, ExportStepOutcome, ExportStepState,
-    ExportStepsContext, run_export_steps,
+    AvailableStep, ExportFilterRunner, ExportRecipe, ExportStepOutcome, ExportStepsContext,
+    run_export_steps,
 };
 
-use crate::hss_export::{HssExport, HssNotExported, set_compiled_srv3_options};
+use crate::hss_export::{HssExport, HssNotExported, HssVersion, set_compiled_srv3_options};
 
 use super::{
     ExportConsent, ExportWriteError, encode_text_for_export, format_takes_encoding,
@@ -78,6 +79,7 @@ pub(super) struct RunningExport {
 pub(super) struct ExportJob {
     pub document: SubtitleDocument,
     pub hss: Option<HssExport>,
+    pub versions: Vec<HssVersion>,
     pub destination: PathBuf,
     pub format: ExportFormat,
     pub encoding: &'static str,
@@ -97,25 +99,44 @@ pub(super) enum ExportOutcome {
     Stopped,
     Refused(String),
     Unencodable(Vec<char>),
-    AskReplace,
-    WriteFailed(ExportWriteError),
-    Written(Box<WrittenExport>),
+    AskReplace(Vec<PathBuf>),
+    WriteFailed {
+        file: PathBuf,
+        error: ExportWriteError,
+        written: Vec<PathBuf>,
+    },
+    Written(Vec<WrittenExport>),
 }
 
 pub(super) struct WrittenExport {
+    pub file: PathBuf,
     pub document: SubtitleDocument,
     pub result: ExportResult,
-    pub ran_before: Vec<ExportStepOutcome>,
+    pub steps: Vec<ExportStepOutcome>,
+}
+
+struct Made {
+    export: WrittenExport,
+    bytes: Vec<u8>,
+    unencodable: Vec<char>,
 }
 
 impl ExportJob {
-    fn start_document(&self) -> Result<(SubtitleDocument, ExportOptions), HssNotExported> {
+    pub fn files(&self) -> impl Iterator<Item = PathBuf> {
+        let versions = self.versions.iter();
+        versions.map(|version| version.file(&self.destination))
+    }
+
+    fn start_document(
+        &self,
+        version: HssVersion,
+    ) -> Result<(SubtitleDocument, ExportOptions), HssNotExported> {
         let Some(hss) = &self.hss else {
             return Ok((self.document.clone(), self.options.clone()));
         };
-        let (mut document, options) = hss.compile(
+        let (mut document, options) = hss.as_version(version).compile(
             &self.document,
-            &self.destination,
+            &version.file(&self.destination),
             self.format,
             &self.options,
         )?;
@@ -124,11 +145,49 @@ impl ExportJob {
     }
 
     pub fn run(&self, signals: &RunSignals) -> ExportOutcome {
-        let (mut document, mut options) = match self.start_document() {
-            Ok(start) => start,
-            Err(why) => return ExportOutcome::NotCompiled(why),
+        let versions = self.versions.iter();
+        let made: Result<Vec<Made>, ExportOutcome> = versions
+            .map(|version| self.make(*version, signals))
+            .collect();
+        let made = match made {
+            Ok(made) => made,
+            Err(outcome) => return outcome,
         };
-        let mut ran_before = Vec::new();
+        let unencodable: BTreeSet<char> = made
+            .iter()
+            .flat_map(|it| &it.unencodable)
+            .copied()
+            .collect();
+        if !unencodable.is_empty() && !self.consent.write_unencodable {
+            return ExportOutcome::Unencodable(unencodable.into_iter().collect());
+        }
+        let is_asked = |file: &PathBuf| file.exists() && !self.consent.replace.contains(file);
+        let replaced: Vec<PathBuf> = self.files().filter(is_asked).collect();
+        if !replaced.is_empty() {
+            return ExportOutcome::AskReplace(replaced);
+        }
+        if !signals.leave_preparing(WRITING) {
+            return ExportOutcome::Stopped;
+        }
+        let mut written: Vec<WrittenExport> = Vec::new();
+        for Made { export, bytes, .. } in made {
+            if let Err(error) = write_export(&export.file, &bytes) {
+                return ExportOutcome::WriteFailed {
+                    file: export.file,
+                    error,
+                    written: written.into_iter().map(|it| it.file).collect(),
+                };
+            }
+            written.push(export);
+        }
+        ExportOutcome::Written(written)
+    }
+
+    fn make(&self, version: HssVersion, signals: &RunSignals) -> Result<Made, ExportOutcome> {
+        let (mut document, mut options) = self
+            .start_document(version)
+            .map_err(ExportOutcome::NotCompiled)?;
+        let mut steps = Vec::new();
         if self.recipe.steps.iter().any(|step| step.on) {
             let mut started = |index: usize, count: usize, name: &str| {
                 signals.start(StartedStep {
@@ -151,45 +210,35 @@ impl ExportJob {
                 &signals.stop,
             );
             if ran.failed {
-                return ExportOutcome::StepsFailed(ran.steps);
+                return Err(ExportOutcome::StepsFailed(ran.steps));
             }
             if ran.stopped {
-                return ExportOutcome::Stopped;
+                return Err(ExportOutcome::Stopped);
             }
-            ran_before = ran
-                .steps
-                .into_iter()
-                .filter(|step| step.state == ExportStepState::Done)
-                .collect();
+            steps = ran.steps;
             keep_step_lines(&mut options.lines, &before, &ran.document);
             document = ran.document;
         }
 
         let mut result = export_document(&document, self.format, &options);
         if !result.refusal.is_empty() {
-            return ExportOutcome::Refused(result.refusal);
+            return Err(ExportOutcome::Refused(result.refusal));
         }
         let mut bytes = std::mem::take(&mut result.bytes);
+        let mut unencodable = Vec::new();
         if format_takes_encoding(self.format) {
             let encoded = encode_text_for_export(&bytes, self.encoding);
-            if !encoded.unencodable.is_empty() && !self.consent.write_unencodable {
-                return ExportOutcome::Unencodable(encoded.unencodable);
-            }
-            bytes = encoded.bytes;
+            (bytes, unencodable) = (encoded.bytes, encoded.unencodable);
         }
-        if self.destination.exists() && self.consent.replace.as_ref() != Some(&self.destination) {
-            return ExportOutcome::AskReplace;
-        }
-        if !signals.leave_preparing(WRITING) {
-            return ExportOutcome::Stopped;
-        }
-        if let Err(error) = write_export(&self.destination, &bytes) {
-            return ExportOutcome::WriteFailed(error);
-        }
-        ExportOutcome::Written(Box::new(WrittenExport {
-            document,
-            result,
-            ran_before,
-        }))
+        Ok(Made {
+            export: WrittenExport {
+                file: version.file(&self.destination),
+                document,
+                result,
+                steps,
+            },
+            bytes,
+            unencodable,
+        })
     }
 }

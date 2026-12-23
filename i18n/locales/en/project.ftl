@@ -6,8 +6,6 @@ project-project-settings-e7549066 = Project settings
 
 project-could-not-be-read-so-335d3d13 = { $arg1 } could not be read, so its settings don’t apply.
 
-project-could-not-be-read-so-0d256481 = { $arg1 } could not be read, so its settings don’t apply. It is kept as { $arg2 }.
-
 project-a-project-can-t-set = A Project can’t set { $arg1 }, so the project file’s value is ignored.
 
 project-the-project-font-folder-can = The project font folder { $arg1 } can’t be opened.

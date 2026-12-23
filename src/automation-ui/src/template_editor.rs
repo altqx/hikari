@@ -1464,7 +1464,7 @@ impl TemplateEditorController {
         if ran_on != session.serial() {
             return;
         }
-        if matches!(ended, "refused" | "failed" | "lost" | "stopped") {
+        if matches!(ended, "refused" | "failed" | "lost") {
             let said = lua_message(text).1;
             let formatted = with_i18n(&self.i18n_language, self.i18n_pseudo, |i18n| {
                 let reason = if said.is_empty() {

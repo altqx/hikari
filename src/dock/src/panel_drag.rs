@@ -2,9 +2,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Along as _, AnyElement, AnyWindowHandle, App, AppContext as _, Axis, Bounds, Context, Entity,
-    Global, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
-    Render, SharedString, Size, StatefulInteractiveElement, Styled as _, Task, Window,
-    WindowBackgroundAppearance, WindowId, canvas, div, point, prelude::FluentBuilder as _, px,
+    Global, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, Render, SharedString, Size, StatefulInteractiveElement, Styled as _,
+    Task, Window, WindowBackgroundAppearance, WindowId, canvas, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::Placement;
 use gpui_component::dock::{AnyDrag, DropTarget, NodeId, PaneNode, PaneRef, PanelId};
@@ -51,8 +52,8 @@ pub(crate) struct DragPress {
 }
 
 impl DragPress {
-    /// With the 2 px after which gpui starts a drag, Qt's `startDragDistance`.
-    const DISTANCE: f64 = 8.0;
+    /// Qt's `startDragDistance`.
+    const DISTANCE: f64 = 10.0;
 }
 
 pub type FrontWindowFinder = fn(x: i32, y: i32, except: Option<isize>) -> Option<Option<isize>>;
@@ -73,6 +74,7 @@ pub(crate) struct PanelDrag {
     source: WindowId,
     floats: bool,
     window: Option<AnyWindowHandle>,
+    opening: Option<AnyWindowHandle>,
     grab: Point<Pixels>,
     size: Size<Pixels>,
     at: ScreenPoint,
@@ -88,6 +90,16 @@ impl PanelDrag {
     pub(crate) fn moves(&self, window: WindowId) -> bool {
         self.window.is_some_and(|w| w.window_id() == window)
     }
+
+    pub(crate) fn opens(&mut self, window: AnyWindowHandle, panels: &[String]) {
+        if self.floats && self.window.is_none() && self.panels == panels {
+            self.opening = Some(window);
+        }
+    }
+
+    fn carried(&self) -> Option<AnyWindowHandle> {
+        self.window.or(self.opening)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -98,9 +110,9 @@ pub(crate) struct PanelDrop {
 }
 
 impl PanelDrop {
-    pub(crate) fn on(target: DropTarget, window: &Window) -> Self {
+    pub(crate) fn on(target: DropTarget, window: AnyWindowHandle) -> Self {
         Self {
-            window: window.window_handle(),
+            window,
             node: target.node(),
             spot: target
                 .placement()
@@ -217,13 +229,15 @@ pub(crate) fn drag_handle<E: StatefulInteractiveElement>(
 ) -> E {
     handle.on_drag(AnyDrag::new(DraggedPanels), move |_, _, window, cx| {
         if let Some(ws) = workspace_for_window(window.window_handle().window_id(), cx) {
-            let press = DragPress {
-                source: window.window_handle(),
-                from: window.mouse_position(),
-                dragged: dragged.clone(),
-            };
+            let source = window.window_handle();
             let host = ws.read(cx).floating_host().clone();
-            host.update(cx, |host, _| host.drag_press = Some(press));
+            host.update(cx, |host, _| {
+                host.drag_press = Some(DragPress {
+                    source,
+                    from: host.pressed_at,
+                    dragged: dragged.clone(),
+                });
+            });
         }
         let title = title.clone();
         cx.new(|cx| DragPreview {
@@ -249,6 +263,12 @@ pub(crate) fn drag_tracker(host: Entity<FloatingHost>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |_, _, window, _| {
+            let on_press = host.clone();
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                if phase.capture() && event.button == MouseButton::Left {
+                    on_press.update(cx, |host, _| host.pressed_at = event.position);
+                }
+            });
             let on_move = host.clone();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                 if phase.capture() {
@@ -301,12 +321,17 @@ pub(crate) fn dropped_on_tab(
 
 fn begin(press: DragPress, cx: &mut App) {
     let source = press.source;
-    if start(source, press.dragged, cx).is_none() {
+    if start(press, cx).is_none() {
         let _ = source.update(cx, |_, window, cx| cx.stop_active_drag(window));
     }
 }
 
-fn start(source: AnyWindowHandle, dragged: Dragged, cx: &mut App) -> Option<()> {
+fn start(press: DragPress, cx: &mut App) -> Option<()> {
+    let DragPress {
+        source,
+        from,
+        dragged,
+    } = press;
     let id = source.window_id();
     let ws = workspace_for_window(id, cx)?;
     let host = ws.read(cx).floating_host().clone();
@@ -334,7 +359,7 @@ fn start(source: AnyWindowHandle, dragged: Dragged, cx: &mut App) -> Option<()> 
         let frame = if whole {
             without_shadow(Bounds::new(Point::default(), window.bounds().size), window)
         } else {
-            place.unwrap_or_else(|| Bounds::new(pointer - DEFAULT_GRAB, Size::default()))
+            place.unwrap_or_else(|| Bounds::new(from - DEFAULT_GRAB, Size::default()))
         };
         let mut on_screen = Bounds::new(window.bounds().origin + frame.origin, frame.size);
         if !covers_group {
@@ -342,7 +367,7 @@ fn start(source: AnyWindowHandle, dragged: Dragged, cx: &mut App) -> Option<()> 
         }
         (
             ScreenPoint::of(pointer, window),
-            pointer - frame.origin,
+            from - frame.origin,
             on_screen,
         )
     };
@@ -354,6 +379,7 @@ fn start(source: AnyWindowHandle, dragged: Dragged, cx: &mut App) -> Option<()> 
             source: id,
             floats,
             window: (floats && whole).then_some(source),
+            opening: None,
             grab,
             size: frame.size,
             at,
@@ -716,7 +742,7 @@ fn target_at(
     let source = window.window_handle();
     let (floats, dragged, at) = {
         let drag = host.read(cx).drag.as_ref()?;
-        (drag.floats, drag.window, drag.at)
+        (drag.floats, drag.carried(), drag.at)
     };
     if !floats {
         let inside = Bounds::new(Point::default(), window.viewport_size()).contains(&position);
@@ -1300,10 +1326,22 @@ mod tests {
         release(&mut float_cx, left_half - origin);
         assert_eq!(groups(vcx), "Editor | video | Grid");
 
-        let grid = f32::from(place(vcx, "Grid").origin.x);
-        grab(vcx, grid + 40.0);
+        let grid = place(vcx, "Grid").origin;
+        grab(vcx, f32::from(grid.x) + 40.0);
         let over_video = place(vcx, "video").center();
-        release(vcx, over_video);
+        vcx.simulate_mouse_move(over_video, MouseButton::Left, none);
+        let (drawn_last, held_at) = ws.read_with(vcx, |ws, cx| {
+            let drag = ws.floating_host().read(cx).drag.as_ref().unwrap();
+            (drag.window.unwrap(), drag.grab)
+        });
+        assert_eq!(held_at, point(px(40.0), px(15.0) - grid.y));
+        vcx.update(|_, cx| {
+            drawn_last
+                .update(cx, |_, window, _| window.refresh())
+                .unwrap();
+        });
+        vcx.simulate_mouse_up(over_video, MouseButton::Left, none);
+        vcx.run_until_parked();
         assert_eq!(groups(vcx), "Editor | video+Grid");
         assert_eq!(
             ws.read_with(vcx, |ws, cx| ws.floating_host().read(cx).floating_count()),

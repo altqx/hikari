@@ -2,8 +2,6 @@ project-project-settings-e7549066 = 프로젝트 설정
 
 project-could-not-be-read-so-335d3d13 = { $arg1 }(을)를 읽을 수 없어 그 설정을 적용하지 않습니다.
 
-project-could-not-be-read-so-0d256481 = { $arg1 }(을)를 읽을 수 없어 그 설정을 적용하지 않습니다. { $arg2 }(으)로 보관했습니다.
-
 project-a-project-can-t-set = 프로젝트는 { $arg1 }(을)를 설정할 수 없어 프로젝트 파일의 값을 무시합니다.
 
 project-the-project-font-folder-can = 프로젝트 글꼴 폴더 { $arg1 }을(를) 열 수 없습니다.

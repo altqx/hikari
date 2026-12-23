@@ -13,6 +13,7 @@ use hikari_ass::load_ass;
 use hikari_document::{
     ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument, same_line_fields,
 };
+use hikari_hss_session::open_hss_file;
 use hikari_settings::{
     MemoryStorage, SETTING_DEFINITIONS, SettingDisposition, SettingScope, SettingType,
     SettingValue, Settings, UNREAD_SETTINGS,
@@ -1075,4 +1076,164 @@ fn a_reviewed_callers_write_waits_in_the_review_and_a_plugins_does_not() {
     )
     .unwrap();
     assert_eq!(h.review.changes(target).len(), 1);
+}
+
+#[test]
+fn blocks_list_gives_a_hss_as_it_is_now_and_keeps_unreadable_includes_back() {
+    const EPISODE: &str = "HikariSub Source 1
+include: op.hss 0:10
+include: .env.hss
+
+[style Default]
+font: 48 Arial
+
+[group g4h2k7ma] Cold open
+
+@k3m5x2qa 1 2.5
+style: Default
+speaker: Hana
+group: g4h2k7ma
+forced
+x-tool: a: b
+> Hello
+
+# a comment
+[karaoke r6m2q4za] 5 8
+style: Default
+~ 0 hi
+  + 20 |し
+  fx: paint
+/
+~ 100 ka
+kanji-style: Default
+kanji:
+  2 光
+
+[graph h3m6k2qa] Sparkles
+body:
+  {
+
+    \"nodes\": []
+  }
+";
+    let include =
+        |id: &str| format!("HikariSub Source 1\n\n@{id} 1 2\nstyle: Default\nsound\n> La\n");
+    let folder = std::env::temp_dir().join(format!("hikari-api-blocks-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("op.hss"), include("b2b3c4d5")).unwrap();
+    std::fs::write(folder.join(".env.hss"), include("c2b3c4d5")).unwrap();
+    let path = folder.join("ep.hss");
+    let mut h = Harness::new();
+    let opened = open_hss_file(EPISODE.as_bytes(), &path, None);
+    let docs = &mut h.docs.docs;
+    (docs.sessions).insert(DocumentId(1), DocumentSession::from_loaded(opened));
+    (docs.paths).insert(DocumentId(1), Some(path.to_string_lossy().into_owned()));
+
+    let ai = Caller {
+        reviewed: true,
+        project: folder.to_string_lossy().into_owned(),
+        ..ai_caller()
+    };
+    let all = h.call(&ai, "blocks.list", &Value::Null).unwrap();
+    let blocks = all["blocks"].as_array().unwrap();
+    let heads: Vec<_> = blocks
+        .iter()
+        .map(|b| {
+            json!([
+                b["kind"],
+                b["name"],
+                b["start"],
+                b["line"],
+                b["includedFrom"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        json!(heads),
+        json!([
+            ["line", null, 11000, 1, "op.hss"],
+            ["line", null, 1000, 2, ".env.hss"],
+            ["style", "Default", null, null, null],
+            ["group", "Cold open", null, 3, null],
+            ["line", null, 1000, 4, null],
+            ["karaoke", null, 5000, 5, null],
+            ["graph", "Sparkles", null, null, null],
+        ])
+    );
+    assert_eq!(
+        blocks[0]["fields"][1],
+        json!({ "key": "sound", "value": true })
+    );
+    assert!(
+        blocks[1].get("fields").is_none(),
+        "ai.exclude keeps it back"
+    );
+    let fields = |block: &Value| -> Vec<Value> {
+        let fields = block["fields"].as_array().unwrap().iter();
+        fields.map(|f| json!([f["key"], f["value"]])).collect()
+    };
+    assert_eq!(
+        json!(fields(&blocks[5])),
+        json!([
+            ["style", "Default"],
+            ["~", "0 hi"],
+            ["+", "20 |し"],
+            ["fx", "paint"],
+            ["/", true],
+            ["~", "100 ka"],
+            ["kanji-style", "Default"],
+            ["kanji", "2 光"],
+        ])
+    );
+    assert_eq!(
+        json!(fields(&blocks[6])),
+        json!([["body", "{\n\n  \"nodes\": []\n}"]])
+    );
+
+    let edit = json!([{ "op": "set_line", "line": 4, "fields": { "text": "Bye: now" } }]);
+    h.call(
+        &ai_caller(),
+        "document.apply",
+        &apply_at(all["revision"].as_u64().unwrap(), edit),
+    )
+    .unwrap();
+    let line = json!({ "ids": ["k3m5x2qa"] });
+    let edited = h.call(&ai, "blocks.list", &line).unwrap();
+    assert_eq!(edited["total"], 1);
+    assert_eq!(
+        json!(fields(&edited["blocks"][0])),
+        json!([
+            ["style", "Default"],
+            ["speaker", "Hana"],
+            ["group", "g4h2k7ma"],
+            ["forced", true],
+            ["x-tool", "a: b"],
+            [">", "Bye: now"],
+        ])
+    );
+
+    let page = json!({ "kinds": ["line"], "offset": 0, "limit": 1 });
+    let plugin = plugin_caller();
+    let first = h.call(&plugin, "blocks.list", &page).unwrap();
+    assert_eq!(
+        (&first["total"], first["blocks"].as_array().unwrap().len()),
+        (&json!(3), 1)
+    );
+    assert!(first["blocks"][0].get("fields").is_none(), "no grant");
+    h.api
+        .grant_folder(&plugin.id, &folder.to_string_lossy(), false);
+    let granted = h.call(&plugin, "blocks.list", &page).unwrap();
+    assert!(granted["blocks"][0].get("fields").is_some());
+
+    for (params, code) in [
+        (json!({ "kinds": ["lines"] }), errors::INVALID_PARAMS),
+        (json!({ "ids": ["zzzzzzzz"] }), errors::NOT_FOUND),
+    ] {
+        assert_eq!(h.call(&ai, "blocks.list", &params).unwrap_err().code, code);
+    }
+    let ass = h
+        .call(&ai, "blocks.list", &json!({ "document": 2 }))
+        .unwrap();
+    assert_eq!(ass["total"], 0);
+    std::fs::remove_dir_all(&folder).unwrap();
 }
