@@ -15,6 +15,8 @@ use hikari_shell::{
     pick_from,
 };
 
+use crate::window_media::media_window;
+
 const TRACK_QUESTION: &str = "audio-track";
 
 /// Where audio is read and kept: the media helper program, and the user's cache folders.
@@ -75,11 +77,11 @@ fn new_box(helper: &Path, settings: &AudioCacheSettings) -> AudioBox {
     audio_box
 }
 
-fn trim_cache(audio_box: &AudioBox, settings: &AudioCacheSettings) {
+fn trim_cache(in_use: &Path, settings: &AudioCacheSettings) {
     if !settings.cache_dir.as_os_str().is_empty() {
         delete_old_audio_cache(
             &settings.cache_dir,
-            Some(&audio_box.cache_file()),
+            Some(in_use),
             settings.cache_files_limit,
         );
     }
@@ -96,6 +98,7 @@ pub(crate) fn open_in_background(
     mut on_step: impl FnMut(AudioStep, &mut App) + 'static,
     cx: &mut App,
 ) -> AudioOpen {
+    let window = media_window(cx);
     let audio_box = Arc::new(new_box(helper, &settings));
     let (events, mut heard) = unbounded();
     let (log, ask) = (events.clone(), events.clone());
@@ -126,7 +129,7 @@ pub(crate) fn open_in_background(
                     continue;
                 }
                 Some(BoxEvent::ChooseTrack(rows, answer)) => {
-                    cx.update(|cx| choose_track(rows, answer, cx));
+                    cx.update(|cx| choose_track(rows, answer, window, cx));
                     continue;
                 }
                 Some(BoxEvent::Changed) => audio_box.state(),
@@ -156,7 +159,10 @@ pub(crate) fn open_in_background(
                 cx.update(|cx| report(text, level, cx));
             }
         }
-        trim_cache(&audio_box, &settings);
+        let in_use = audio_box.cache_file();
+        cx.background_executor()
+            .spawn(async move { trim_cache(&in_use, &settings) })
+            .detach();
         cx.update(|cx| on_step(last, cx));
     });
     AudioOpen { _follow: follow }
@@ -196,7 +202,7 @@ pub(crate) fn open_and_wait(
         match audio_box.state() {
             AudioBoxState::Opening | AudioBoxState::Loading => {}
             AudioBoxState::Ready => {
-                trim_cache(&audio_box, settings);
+                trim_cache(&audio_box.cache_file(), settings);
                 return audio_box
                     .audio()
                     .ok_or_else(|| "the audio was closed".to_owned());
@@ -226,7 +232,7 @@ fn translated(id: &str, cx: &App) -> String {
         .unwrap_or_default()
 }
 
-fn choose_track(rows: Vec<String>, answer: ChooserAnswerFn, cx: &mut App) {
+fn choose_track(rows: Vec<String>, answer: ChooserAnswerFn, window: WindowId, cx: &mut App) {
     let items = rows
         .into_iter()
         .enumerate()
@@ -236,6 +242,7 @@ fn choose_track(rows: Vec<String>, answer: ChooserAnswerFn, cx: &mut App) {
         asker: TRACK_QUESTION,
         title: translated("audio-choose-the-audio-track", cx),
         items,
+        window: Some(window),
         ..PickRequest::default()
     };
     pick_from(
@@ -246,5 +253,5 @@ fn choose_track(rows: Vec<String>, answer: ChooserAnswerFn, cx: &mut App) {
 }
 
 pub(crate) fn dismiss_track_question(cx: &mut App) {
-    dismiss_from(TRACK_QUESTION, cx);
+    dismiss_from(TRACK_QUESTION, media_window(cx), cx);
 }

@@ -582,6 +582,15 @@ impl PlayerState {
         self.fill(playing_flag);
     }
 
+    fn next_is_unread(&self) -> bool {
+        let count = (self.end - self.next).clamp(0, CHUNK_FRAMES);
+        count > 0
+            && self
+                .playing_audio
+                .as_deref()
+                .is_some_and(|audio| !audio.is_decoded(self.next, count))
+    }
+
     fn fill(&mut self, playing_flag: &AtomicBool) {
         if self.src_format.sample_rate <= 0
             || self.out_format.sample_rate <= 0
@@ -622,13 +631,10 @@ impl PlayerState {
             let n = CHUNK_FRAMES;
             self.frames.clear();
             self.frames.resize(n as usize * src_channels, 0);
-            let in_range = (self.end - self.next).clamp(0, n);
-            if in_range > 0
-                && let Some(audio) = self.playing_audio.as_deref()
-                && !audio.is_decoded(self.next, in_range)
-            {
+            if self.next_is_unread() {
                 break;
             }
+            let in_range = (self.end - self.next).clamp(0, n);
             if in_range > 0
                 && let Some(audio) = self.playing_audio.as_deref()
             {
@@ -975,6 +981,12 @@ impl AudioBoxPlayer {
         clock
             .valid
             .then(|| s.base + s.source_frames(s.clock_frames(&clock)))
+    }
+
+    /// Nothing is heard yet because the sound to play is still being read.
+    pub fn waits_for_audio(&self) -> bool {
+        let s = self.inner.lock.lock().unwrap();
+        self.inner.playing.load(Ordering::Acquire) && !s.started && s.next_is_unread()
     }
 
     pub fn start_position(&self) -> i64 {
@@ -1355,10 +1367,12 @@ mod tests {
         f.player.play(9_600, 4_800);
         f.player.pump();
         assert!(f.player.playing());
+        assert!(f.player.waits_for_audio());
         assert_eq!(f.device.lock().unwrap().starts, 0);
 
         assert!(audio.append_frames(&samples[4_800..], 43_200, 1));
         f.player.pump();
+        assert!(!f.player.waits_for_audio());
         let mut device = f.device.lock().unwrap();
         assert_eq!(device.starts, 1);
         device.render(256);

@@ -46,9 +46,14 @@ pub struct AppAudioHandle {
     pub shared: AudioPanelShared,
     pub path: Option<PathBuf>,
     modified: Option<SystemTime>,
+    read_with: Option<ReadOptions>,
     opening: Option<AudioOpen>,
     dock: Option<(WeakEntity<DockWorkspace>, GpuiWindowId)>,
 }
+
+/// The settings that change the audio itself: its delay in milliseconds, and whether all of it
+/// is kept in memory.
+type ReadOptions = (i32, bool);
 
 impl AppAudioHandle {
     pub(crate) fn unload(&self) {
@@ -104,6 +109,7 @@ pub(crate) fn add_window_audio(shared: AudioPanelShared, cx: &mut App) {
             shared,
             path: None,
             modified: None,
+            read_with: None,
             opening: None,
             dock: None,
         },
@@ -319,10 +325,13 @@ pub(crate) fn main_dock_window(cx: &App) -> Option<GpuiWindowId> {
     Some(*window)
 }
 
+fn forget_audio_open(cx: &mut App) -> Option<AudioOpen> {
+    window_state_mut::<AppAudioHandle>(cx)?.opening.take()
+}
+
 /// Drops an audio open that is still decoding.
-pub(crate) fn cancel_audio_open(cx: &mut App) {
-    let opening = window_state_mut::<AppAudioHandle>(cx).and_then(|handle| handle.opening.take());
-    if opening.is_some() {
+fn cancel_audio_open(cx: &mut App) {
+    if forget_audio_open(cx).is_some() {
         dismiss_track_question(cx);
         show_audio_loading(None, cx);
     }
@@ -402,7 +411,7 @@ pub fn open_audio_file(
     window: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<AudioMetadata, String> {
-    cancel_audio_open(cx);
+    close_audio(cx);
     let audio = match audio_of_another_window(path, cx) {
         Some(audio) => audio,
         None => {
@@ -422,18 +431,26 @@ fn open_settings(cx: &App) -> (PathBuf, AudioCacheSettings) {
     (sources.helper, settings)
 }
 
+fn read_options(cx: &App) -> ReadOptions {
+    let settings = open_settings(cx).1;
+    (settings.delay_ms, settings.ram)
+}
+
 fn modified(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).and_then(|meta| meta.modified()).ok()
 }
 
-/// The same file as read to its end for another window, unless it has changed since.
+/// The same file as read to its end for another window, unless it or the settings that change it
+/// are different now.
 fn audio_of_another_window(path: &Path, cx: &App) -> Option<Arc<DisplayAudio>> {
     let modified = Some(modified(path)?);
+    let read_with = Some(read_options(cx));
     windows_with_value::<AppAudioHandle>(cx)
         .into_iter()
         .filter(|&window| window != media_window(cx))
         .filter_map(|window| window_value::<AppAudioHandle>(window, cx))
         .filter(|other| other.path.as_deref() == Some(path) && other.modified == modified)
+        .filter(|other| other.read_with == read_with)
         .filter_map(AppAudioHandle::loaded)
         .find(|audio| audio.finished())
 }
@@ -450,7 +467,22 @@ pub(crate) fn open_audio_of_video(video: &Path, cx: &mut App) {
     decode_in_background(PathBuf::from(audio), |_| {}, cx);
 }
 
+/// Reads `path` again, also when another window has it open.
+pub(crate) fn reload_audio_in_background(path: PathBuf, cx: &mut App) {
+    show_when_read(path, None, |_| {}, cx);
+}
+
 pub(crate) fn decode_in_background(path: PathBuf, on_failure: fn(&mut App), cx: &mut App) {
+    let shared = audio_of_another_window(&path, cx);
+    show_when_read(path, shared, on_failure, cx);
+}
+
+fn show_when_read(
+    path: PathBuf,
+    shared: Option<Arc<DisplayAudio>>,
+    on_failure: fn(&mut App),
+    cx: &mut App,
+) {
     if window_state::<AppAudioHandle>(cx).is_none() {
         return;
     }
@@ -470,6 +502,7 @@ pub(crate) fn decode_in_background(path: PathBuf, on_failure: fn(&mut App), cx: 
             show_audio_loading(Some(AudioLoading::Reading(progress)), cx);
         }
         AudioStep::Ready(audio) => {
+            forget_audio_open(cx);
             show_audio_loading(None, cx);
             if installed {
                 audio_is_read(audio, cx);
@@ -488,7 +521,7 @@ pub(crate) fn decode_in_background(path: PathBuf, on_failure: fn(&mut App), cx: 
     let on_step = move |step: AudioStep, cx: &mut App| {
         for_window(window, cx, |cx| follow(step, cx));
     };
-    let opening = match audio_of_another_window(&source, cx) {
+    let opening = match shared {
         Some(audio) => share_in_background(audio, on_step, cx),
         None => {
             let (helper, settings) = open_settings(cx);
@@ -552,8 +585,10 @@ fn install_loaded_audio(
 ) -> Result<AudioMetadata, String> {
     let meta = audio_metadata(&audio);
 
+    let read_with = read_options(cx);
     let handle = window_state_mut::<AppAudioHandle>(cx)
         .ok_or_else(|| "AppAudioHandle is not installed".to_owned())?;
+    handle.read_with = Some(read_with);
     handle.path = Some(path.to_path_buf());
     handle.modified = modified(path);
     handle.set_loaded(Some(Arc::clone(&audio)));

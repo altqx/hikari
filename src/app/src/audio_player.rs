@@ -63,7 +63,7 @@ struct Heard {
 struct Sound {
     generation: u64,
     started: bool,
-    last_heard: Instant,
+    device_worked: Instant,
 }
 
 struct ControlShared {
@@ -101,7 +101,7 @@ impl AudioControl {
                 let mut sound = Sound {
                     generation: 0,
                     started: false,
-                    last_heard: Instant::now(),
+                    device_worked: Instant::now(),
                 };
                 loop {
                     match rx.recv_timeout(POSITION_POLL) {
@@ -175,15 +175,16 @@ fn publish_position(player: &AudioBoxPlayer, shared: &ControlShared, sound: &mut
         *sound = Sound {
             generation,
             started: false,
-            last_heard: now,
+            device_worked: now,
         };
     }
     let heard = player.heard_position();
-    if heard.is_some() {
-        sound.started = true;
-        sound.last_heard = now;
+    let waiting = player.waits_for_audio();
+    if heard.is_some() || waiting {
+        sound.started |= heard.is_some();
+        sound.device_worked = now;
     }
-    let silent = now.duration_since(sound.last_heard);
+    let silent = now.duration_since(sound.device_worked);
     if silent > SILENT_DEVICE_LIMIT {
         player.stop();
         let _ = shared
@@ -191,7 +192,7 @@ fn publish_position(player: &AudioBoxPlayer, shared: &ControlShared, sound: &mut
             .compare_exchange(PLAYING, IDLE, Ordering::AcqRel, Ordering::Acquire);
         return;
     }
-    let starting = !sound.started && silent < SOUND_STARTS_WITHIN;
+    let starting = !sound.started && !waiting && silent < SOUND_STARTS_WITHIN;
     let position = heard.or_else(|| starting.then(|| player.position()));
     if let Ok(mut slot) = shared.heard.lock() {
         *slot = position.map(|samples| Heard {

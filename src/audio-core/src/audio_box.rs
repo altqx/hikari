@@ -800,6 +800,7 @@ fn open_track(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, track: 
 
     let inner_done = Arc::clone(inner);
     let alive_done = alive.clone();
+    let used_index = PathBuf::from(&index);
     let done = Box::new(move |opened: Result<DisplayAudioOpened, AudioFailure>| {
         if !is_current(&inner_done, &alive_done, request) {
             return;
@@ -868,6 +869,7 @@ fn open_track(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, track: 
                     &alive_done,
                     request,
                     opened.info,
+                    &used_index,
                     opened.new_index || video_new_index,
                 );
             }
@@ -877,11 +879,19 @@ fn open_track(inner: &Arc<Mutex<Inner>>, alive: &Weak<()>, request: u64, track: 
     port.open_display_audio(&path, track, &index, progress, done);
 }
 
+fn is_older(file: &Path, than: &Path) -> bool {
+    let modified = |path: &Path| path.metadata().and_then(|meta| meta.modified()).ok();
+    modified(file)
+        .zip(modified(than))
+        .is_some_and(|(file, than)| file < than)
+}
+
 fn handle_opened(
     inner: &Arc<Mutex<Inner>>,
     alive: &Weak<()>,
     request: u64,
     info: AudioInfo,
+    index: &Path,
     new_index: bool,
 ) {
     if info.format != SampleFormat::S16
@@ -927,7 +937,7 @@ fn handle_opened(
         cache_file = settings
             .cache_dir
             .join(audio_cache_name(&path, track, info.channels, delay));
-        if !new_index && cache_file.exists() {
+        if !new_index && cache_file.exists() && !is_older(&cache_file, index) {
             match cached_audio_store(&cache_file, info.channels) {
                 Some(s) => {
                     reused = true;
@@ -1887,6 +1897,40 @@ mod tests {
         f.source.opened(1, 400_000, false);
         assert!(!f.audio_box.cache_reused());
         assert_eq!(f.source.state.lock().unwrap().reads.len(), 1);
+    }
+
+    #[test]
+    fn a_cache_older_than_the_index_belongs_to_a_replaced_file_and_is_read_again() {
+        let f = BoxFixture::new("replaced");
+        f.audio_box.open("/media/ep.mkv");
+        f.source.probed_one_track();
+        f.source.opened(1, 400_000, true);
+        f.source.answer(0, 1, true);
+        f.source.answer(0, 1, true);
+        assert_eq!(f.audio_box.state(), AudioBoxState::Ready);
+        let cache = f.audio_box.cache_file();
+        f.audio_box.close();
+
+        let index = f.dir.join("video.ffindex");
+        fs::write(&index, "index").unwrap();
+        let indexed = index.metadata().unwrap().modified().unwrap();
+        for (cached_after_index, reused) in [(true, true), (false, false)] {
+            let minute = std::time::Duration::from_secs(60);
+            let cached = if cached_after_index {
+                indexed + minute
+            } else {
+                indexed - minute
+            };
+            let file = fs::File::options().write(true).open(&cache).unwrap();
+            file.set_modified(cached).unwrap();
+            let index = index.to_string_lossy().into_owned();
+            f.audio_box
+                .open_with_index("/media/ep.mkv", Some((1, index)));
+            f.source.probed_one_track();
+            f.source.opened(1, 400_000, false);
+            assert_eq!(f.audio_box.cache_reused(), reused);
+            f.audio_box.close();
+        }
     }
 
     #[test]
