@@ -54,7 +54,8 @@ impl StyleManagerView {
             let shown = match still {
                 Ok(VideoStill::NoVideo) => None,
                 Ok(VideoStill::Shown { time_ms, draw }) => cx
-                    .background_spawn(async move { draw() })
+                    .background_executor()
+                    .spawn(async move { draw() })
                     .await
                     .map(|picture| (Arc::new(picture), time_ms)),
                 Ok(VideoStill::Playing) | Err(_) => return,

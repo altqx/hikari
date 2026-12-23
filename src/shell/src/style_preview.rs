@@ -260,7 +260,7 @@ fn preview_canvas(
     .into_any_element()
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Request {
     sample: StyleSample,
     backdrop: Option<VideoBackdrop>,
