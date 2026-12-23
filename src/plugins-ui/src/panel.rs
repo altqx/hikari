@@ -34,6 +34,7 @@ use crate::wiring::{
 
 mod details;
 mod installed_list;
+mod program_rows;
 
 use installed_list::InstalledList;
 

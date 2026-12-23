@@ -20,6 +20,7 @@ mod package_files;
 pub mod panel;
 pub mod panels;
 pub mod processes;
+mod program_control;
 mod question;
 pub mod quick_input;
 pub mod runtime;
@@ -61,6 +62,9 @@ pub use processes::{
     end_all_processes, force_stop_plugin, let_plugins_start, on_plugins_changed,
     once_plugins_may_start, plugin_answers_user, plugin_process_state, queue_plugin_command,
     set_start_settings, start_plugin,
+};
+pub use program_control::{
+    PluginProgram, PluginProgramControl, PluginProgramControls, PluginProgramState, StoppedServer,
 };
 pub use quick_input::PluginQuickInput;
 pub use runtime::{

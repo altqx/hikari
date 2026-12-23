@@ -15,6 +15,7 @@ use hikari_shell::{
 use hikari_theme::{IconBridge, ThemeMetrics};
 
 use super::installed_list::{Failure, failure, trust_text};
+use super::program_rows::{programs, stopped_servers};
 use super::{PluginsPanelView, open_setting, set_enabled, with_i18n};
 use crate::controller::ChosenPlugin;
 use crate::files::forget_plugin_folder;
@@ -59,7 +60,7 @@ fn points(lines: impl IntoIterator<Item = String>) -> impl Iterator<Item = AnyEl
     lines.into_iter().map(line)
 }
 
-fn row(cx: &App) -> Div {
+pub(super) fn row(cx: &App) -> Div {
     div()
         .flex()
         .flex_row_for(program_direction(cx))
@@ -149,7 +150,7 @@ fn header(plugin: &ManagedPluginSnapshot, window: &mut Window, cx: &mut App) -> 
         .into_any_element()
 }
 
-fn error_box(heading: SharedString, reason: String, cx: &App) -> Div {
+pub(super) fn error_box(heading: SharedString, reason: String, cx: &App) -> Div {
     let c = Colours::active(cx);
     div()
         .flex()
@@ -170,7 +171,8 @@ fn error_box(heading: SharedString, reason: String, cx: &App) -> Div {
         })
 }
 
-fn copy_button(id: &'static str, text: String, cx: &App) -> Button {
+pub(super) fn copy_button(id: impl Into<SharedString>, text: String, cx: &App) -> Button {
+    let id: SharedString = id.into();
     Button::new(id, t(cx, "plugins-copy-0be4419c", &[]))
         .icon("edit-copy")
         .min_width(0.0)
@@ -521,8 +523,10 @@ impl PluginsPanelView {
             shown.push(automatic.into_any_element());
         }
         shown.extend(failures(plugin, cx));
+        shown.extend(stopped_servers(plugin, cx));
         shown.extend(permissions(plugin, self, cx));
         shown.extend(remembered_folders(plugin, cx));
+        shown.extend(programs(plugin, cx));
         let marks = plugin_marks(&plugin.id, cx);
         if !marks.is_empty() {
             shown.push(heading(t(cx, "plugins-marks", &[])));
