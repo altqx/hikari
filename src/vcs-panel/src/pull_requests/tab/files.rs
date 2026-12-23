@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::Path;
 use std::rc::Rc;
 
 use gpui::{
@@ -13,7 +14,7 @@ use hikari_vcs::hosts::HostKind;
 use hikari_vcs::hosts::discussion::{TextLine, Thread};
 use hikari_vcs::{
     Compared, FileVersion, GitEngine, LinePlaces, RequestedBranch, RequestedChanges, RequestedFile,
-    RequestedFileKind, TrustMode, VcsFailure,
+    RequestedFileKind, TrustMode, VcsFailure, VcsProblem,
 };
 
 use super::remark::{draft_id, thread_id};
@@ -85,12 +86,7 @@ impl Files {
 }
 
 /// The Line that an outdated comment in `.hss` was about, as the newest commit has it.
-fn found_again(
-    git: &GitEngine,
-    root: &std::path::Path,
-    head: &str,
-    thread: &Thread,
-) -> Option<TextLine> {
+fn found_again(git: &GitEngine, root: &Path, head: &str, thread: &Thread) -> Option<TextLine> {
     let read = |commit: &str| match git.file_at(root, commit, &thread.path).ok()? {
         FileVersion::Text(text) => Some(LinePlaces::read(&text, &thread.path)),
         _ => None,
@@ -124,7 +120,7 @@ impl PullRequestView {
         let (root, asked) = (self.root.clone(), request.clone());
         let known = cx.background_spawn(async move {
             if !git.has_pull_request(&root, &asked)? {
-                return Ok(None);
+                return Ok::<_, VcsFailure>(None);
             }
             git.requested_changes(&root, &asked).map(Some)
         });
@@ -170,7 +166,7 @@ impl PullRequestView {
                 Err(Stop::Failed(failure)) => Err(failure),
                 Err(Stop::ByUser) => {
                     let stopped = "The commits weren't fetched.";
-                    Err(VcsFailure::new(hikari_vcs::VcsProblem::Cancelled, stopped))
+                    Err(VcsFailure::new(VcsProblem::Cancelled, stopped))
                 }
             };
             let _ = view.update(cx, |this, cx| this.take_files(read, cx));
@@ -317,11 +313,11 @@ impl PullRequestView {
                 HostKind::GitHub => GITHUB_REACH,
                 HostKind::GitLab | HostKind::Forgejo => usize::MAX,
             },
-            draw: Rc::new(move |id, _, cx| {
+            draw: Rc::new(move |id: &SharedString, _: &mut Window, cx: &mut App| {
                 let drawn = this.update(cx, |this, cx| this.draw_remark(id, cx));
                 drawn.unwrap_or_else(|_| div().into_any_element())
             }),
-            start: Rc::new(move |line, window, cx| {
+            start: Rc::new(move |line: TextLine, window: &mut Window, cx: &mut App| {
                 let _ = starting.update(cx, |this, cx| this.start_comment(line, window, cx));
             }),
         };
@@ -362,12 +358,13 @@ impl PullRequestView {
             .map(|index| self.file_row(index, window, cx))
             .collect();
         let focus = self.files.focus.get_or_insert_with(|| cx.focus_handle());
+        let focus = focus.clone().tab_stop(true);
         let is_focused = focus.is_focused(window);
         let rows = column()
             .id("requested-file-rows")
             .role(accesskit::Role::List)
             .aria_label(tr(cx, "source-control-pr-files-label"))
-            .track_focus(&focus.clone().tab_stop(true))
+            .track_focus(&focus)
             .on_key_down(cx.listener(Self::on_file_key))
             .size_full()
             .when(is_focused, |rows| {

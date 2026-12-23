@@ -8,7 +8,8 @@ use gpui::{
 use gpui_component::input::TextareaState;
 use hikari_shell::controls::{Button, ControlColours, LinkButton, TextArea, rgba};
 use hikari_shell::markdown::{OpenLink, markdown};
-use hikari_shell::{LocaleDirectionExt as _, UiFont, active_theme};
+use hikari_shell::{LocaleDirectionExt as _, active_theme};
+use hikari_theme::{ThemeMetrics, UiFont};
 use hikari_vcs::hosts::discussion::{Thread, ThreadComment};
 use hikari_vcs::hosts::words::{Said, Suggestion, said, with_links};
 use hikari_vcs::hosts::{GitHostClient as _, HostKind};
@@ -57,7 +58,7 @@ pub(super) fn framed(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
         .p(px(GAP))
         .border_1()
         .border_color(rgba(c.line))
-        .rounded(px(active_theme(cx).metrics.radius_control))
+        .rounded(px(ThemeMetrics::RADIUS))
         .bg(rgba(c.panel))
 }
 

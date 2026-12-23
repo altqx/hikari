@@ -7,8 +7,9 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     ContextMenuSpec, DialogButton, DialogButtonRole, DialogSpec, LocaleDirectionExt as _, MenuItem,
-    active_theme, panel_padding_px, show_context_menu,
+    panel_padding_px, show_context_menu,
 };
+use hikari_theme::ThemeMetrics;
 use hikari_vcs::RequestedBranch;
 use hikari_vcs::hosts::discussion::{Blocked, Discussion};
 use hikari_vcs::hosts::{GitHostClient as _, MergeMethod, PullRequestState};
@@ -143,7 +144,6 @@ impl PullRequestView {
 
     fn state_pill(&self, window: &Window, cx: &App) -> Div {
         let (icon, name, colour) = state_glyph(self.request.state, cx);
-        let radius = active_theme(cx).metrics.radius_control;
         div()
             .flex()
             .flex_row_for(direction(cx))
@@ -153,7 +153,7 @@ impl PullRequestView {
             .px(px(6.0))
             .border_1()
             .border_color(rgba(colour))
-            .rounded(px(radius))
+            .rounded(px(ThemeMetrics::RADIUS))
             .text_color(rgba(colour))
             .children(icon_element(icon, ICON, colour, false, window, cx))
             .child(tr(cx, name))

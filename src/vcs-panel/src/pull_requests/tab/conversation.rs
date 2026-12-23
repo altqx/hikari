@@ -1,7 +1,6 @@
 use gpui::{
-    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, Styled as _, Window, accesskit, div, list,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, Styled as _, Window, accesskit, div, list, prelude::FluentBuilder as _, px,
 };
 use hikari_shell::controls::{
     Button, ControlColours, ICON, LinkButton, ScrollBar, TextArea, icon_element, rgba,
