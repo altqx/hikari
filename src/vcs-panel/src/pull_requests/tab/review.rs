@@ -172,6 +172,7 @@ impl PullRequestView {
                         .iter()
                         .any(|(id, body)| *id == draft.id && *body == text)
                 });
+                this.wants_newest |= !this.is_reviewing();
                 if first > count {
                     clear_sent(&words, &said.body, window, cx);
                 }

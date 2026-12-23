@@ -62,6 +62,8 @@ pub(crate) struct PullRequestView {
     pub(super) about: Option<Rc<Discussion>>,
     /// The pull request with newer commits than the tab shows.
     newer: Option<(Discussion, Vec<CheckItem>)>,
+    /// The user's review is out, and its comments show only with the newest commits.
+    pub(super) wants_newest: bool,
     pub(super) checks: Vec<CheckItem>,
     pub(super) opened_in: WindowId,
     pub(super) section: Section,
@@ -155,6 +157,7 @@ impl PullRequestView {
             request,
             about: None,
             newer: None,
+            wants_newest: false,
             checks: Vec::new(),
             opened_in,
             section: Section::Conversation,
@@ -250,14 +253,18 @@ impl PullRequestView {
             self.show_problem(&failure, cx);
             Vec::new()
         });
-        let shown = self.about.clone();
+        let waits = !self.wants_newest || self.is_reviewing();
+        let shown = self.about.clone().filter(|_| waits);
         match shown.filter(|shown| about.has_to_wait(shown, self.is_reviewing())) {
             Some(shown) => {
                 let on_shown = about.on_commits_of(&shown);
                 self.show_request(on_shown, self.checks.clone(), cx);
                 self.newer = Some((about, checks));
             }
-            None => self.show_request(about, checks, cx),
+            None => {
+                self.wants_newest = false;
+                self.show_request(about, checks, cx);
+            }
         }
     }
 
