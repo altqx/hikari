@@ -485,7 +485,7 @@ fn blocks_before_the_cued_cluster_arrive_and_their_line_draws() {
     );
 
     let font_path = repo_root().join("tests/fixtures/libass-fork/forktest-sym0020.ttf");
-    let font_bytes = Arc::new(fs::read(&font_path).expect("read test font"));
+    let font_bytes: Arc<[u8]> = fs::read(&font_path).expect("read test font").into();
     let mut renderer = hikari_libass::try_new_renderer().expect("libass vcpkg feature enabled");
     renderer
         .prepare(RenderSnapshot {

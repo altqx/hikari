@@ -38,9 +38,11 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn test_font() -> Arc<Vec<u8>> {
+fn test_font() -> Arc<[u8]> {
     let path = repo_root().join("tests/fixtures/libass-fork/forktest-sym0020.ttf");
-    Arc::new(fs::read(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display())))
+    fs::read(&path)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
+        .into()
 }
 
 fn ass_script(

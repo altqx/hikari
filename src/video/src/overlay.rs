@@ -376,7 +376,7 @@ pub fn overlay_size_for(
 #[derive(Clone, Debug)]
 pub struct FontLease {
     pub family: String,
-    pub bytes: Arc<Vec<u8>>,
+    pub bytes: Arc<[u8]>,
 }
 
 #[derive(Clone, Debug)]

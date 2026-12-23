@@ -302,7 +302,7 @@ impl FontKey {
         let leases = snapshot
             .fonts
             .iter()
-            .map(|f| (f.family.clone(), Arc::as_ptr(&f.bytes) as usize))
+            .map(|f| (f.family.clone(), f.bytes.as_ptr() as usize))
             .collect();
         Self {
             leases,
@@ -908,11 +908,11 @@ impl LibassRenderer {
         Ok(())
     }
 
-    pub fn add_memory_font(&mut self, name: &str, bytes: &[u8]) {
+    pub fn add_memory_font(&mut self, name: &str, bytes: &Arc<[u8]>) {
         let mut guard = self.state.lock().expect("libass state lock");
         guard.memory_fonts.push(FontLease {
             family: name.to_owned(),
-            bytes: Arc::new(bytes.to_vec()),
+            bytes: Arc::clone(bytes),
         });
     }
 
@@ -1625,7 +1625,7 @@ impl SubtitleRenderer for LibassRenderer {
         LibassRenderer::configure(self, cfg).map_err(render_error_to_service)
     }
 
-    fn add_memory_font(&mut self, name: &str, bytes: &[u8]) {
+    fn add_memory_font(&mut self, name: &str, bytes: &Arc<[u8]>) {
         LibassRenderer::add_memory_font(self, name, bytes);
     }
 

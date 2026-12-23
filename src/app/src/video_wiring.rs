@@ -115,11 +115,11 @@ fn sync_fonts(
         .into_iter()
         .map(|font| FontLease {
             family: String::from_utf8_lossy(&font.name).into_owned(),
-            bytes: Arc::new(font.bytes),
+            bytes: font.bytes.into(),
         })
         .chain(folders.iter().map(|font| FontLease {
             family: font.name.clone(),
-            bytes: Arc::new(font.bytes.to_vec()),
+            bytes: Arc::clone(&font.bytes),
         }))
         .collect();
     source.set_fonts(fonts);
@@ -806,7 +806,7 @@ mod tests {
         fn configure(&mut self, _cfg: &SubtitleRenderConfig) -> Result<(), ServiceError> {
             Ok(())
         }
-        fn add_memory_font(&mut self, _name: &str, _bytes: &[u8]) {}
+        fn add_memory_font(&mut self, _name: &str, _bytes: &Arc<[u8]>) {}
         fn clear_memory_fonts(&mut self) {}
         fn set_script(&mut self, ass_bytes: &[u8]) -> Result<(), ServiceError> {
             self.scripts
