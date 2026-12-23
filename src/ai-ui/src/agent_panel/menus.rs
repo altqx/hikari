@@ -226,7 +226,7 @@ impl AgentPanelView {
 
     fn mode_chosen(&mut self, mode: &str, window: &mut Window, cx: &mut Context<Self>) {
         if mode == DEFAULT_MODE {
-            self.open_settings("ai", hikari_settings::ids::AI_AGENT_MODE, window, cx);
+            self.open_settings(hikari_settings::ids::AI_AGENT_MODE, window, cx);
         } else {
             self.choose_mode(mode, window, cx);
         }
