@@ -356,7 +356,7 @@ fn replace_shown_selected_text(
         return Err(CommandRefusal::Invalid);
     }
     let touches: BTreeSet<LineId> = replacements.keys().copied().collect();
-    session.run(Command::new(
+    session.run_on_unlocked(Command::new(
         name,
         session.revision(),
         touches,
@@ -781,7 +781,7 @@ pub fn make_continuous(
     }
     let touches: BTreeSet<LineId> = chosen.iter().map(|&(_, id)| id).collect();
     let selection = session.selection().clone();
-    session.run(Command::new(
+    session.run_on_unlocked(Command::new(
         b"Setting line times as continuous",
         session.revision(),
         touches,
@@ -957,7 +957,7 @@ fn retime_all(
         })
         .collect();
     let touches: BTreeSet<LineId> = times.iter().map(|&(id, _, _)| id).collect();
-    session.run(Command::new(
+    session.run_on_unlocked(Command::new(
         name,
         session.revision(),
         touches,
