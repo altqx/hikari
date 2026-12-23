@@ -204,6 +204,7 @@ pub fn launch_files(arguments: &[String], working_dir: &Path) -> Vec<String> {
                 continue;
             }
             if arg == "--version"
+                || arg == "--check-libraries"
                 || arg == "-n"
                 || arg == "--new-window"
                 || arg == "-r"
