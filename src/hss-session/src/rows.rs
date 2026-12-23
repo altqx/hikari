@@ -1,13 +1,11 @@
 use crate::binding::HssBinding;
+use crate::line_kinds::{LineKind, LineKinds};
 use crate::project::{KaraokePart, Origin, OriginKind};
-use hikari_ass::KARA_FROM_KEY;
 use hikari_document::SubtitleDocument;
 use hikari_grid_core::RowKind;
-use hikari_hss::{
-    EFFECT_FROM_KEY, EffectKind, GeneratedAssLine, HssBlock, HssId, TemplateClass, has_karaoke_tags,
-};
+use hikari_hss::{EffectKind, GeneratedAssLine, HssBlock, HssId, TemplateClass};
 use hikari_subtitle::{DocumentTime, GroupMarker, Line, LineId, LockReason};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 /// Generated Lines by the id of the block that made them, as a compile or a read-back gives them.
 pub type GeneratedLines = BTreeMap<HssId, Vec<GeneratedAssLine>>;
@@ -164,7 +162,7 @@ impl HssBinding {
             Some(OriginKind::KaraokePart(part)) => {
                 RowFacts::line(line.id, HssRowKind::KaraokePart(*part), lock, depth)
             }
-            Some(OriginKind::Included { file }) => RowFacts {
+            Some(OriginKind::Included { file, .. }) => RowFacts {
                 include: Some(file.clone()),
                 ..RowFacts::line(line.id, HssRowKind::IncludedLine, lock, depth)
             },
@@ -243,80 +241,28 @@ impl HssBinding {
     }
 }
 
-fn effect_is(effect: &str, word: &str) -> bool {
-    effect == word
-        || effect
-            .strip_prefix(word)
-            .is_some_and(|rest| rest.starts_with(' '))
-}
-
 /// Infers the rows of an `.ass` Document as ASS import reads its Lines; template, code and graph Lines aren't rows.
 pub fn infer_ass_rows(document: &SubtitleDocument) -> Vec<RowFacts> {
-    let lines: Vec<&Line> = document.lines().map(|l| &**l).collect();
-    let mut template_all = false;
-    let mut selected_styles: HashSet<&[u8]> = HashSet::new();
-    for line in lines.iter().filter(|l| l.comment) {
-        let effect = String::from_utf8_lossy(&line.effect);
-        let effect = effect.trim();
-        if effect_is(effect, "template") || effect_is(effect, "code") {
-            if effect.split_whitespace().any(|t| t == "all") {
-                template_all = true;
-            } else {
-                selected_styles.insert(&line.style);
-            }
-        } else if effect_is(effect, "graph") {
-            selected_styles.insert(&line.style);
-        }
-    }
-
-    lines
-        .iter()
+    let kinds = LineKinds::of(document);
+    document
+        .lines()
         .filter_map(|line| {
-            let effect = String::from_utf8_lossy(&line.effect);
-            let effect = effect.trim();
             let depth = line.outer_groups.len() + usize::from(line.group != GroupMarker::None);
-            if line.group == GroupMarker::Description {
-                return Some(RowFacts::line(
-                    line.id,
-                    HssRowKind::GroupHeader,
-                    None,
-                    line.outer_groups.len(),
-                ));
-            }
-            if line.comment
-                && (effect_is(effect, "template")
-                    || effect_is(effect, "code")
-                    || effect_is(effect, "graph"))
-            {
-                return None;
-            }
-            let linked = line
-                .extra
-                .iter()
-                .any(|e| e.key == KARA_FROM_KEY || e.key == EFFECT_FROM_KEY);
-            if line.generated_from != LineId(0) || linked || effect_is(effect, "fx") {
-                return Some(RowFacts::line(
-                    line.id,
+            let (kind, lock, depth) = match kinds.kind(line) {
+                LineKind::Template => return None,
+                LineKind::Group => (HssRowKind::GroupHeader, None, line.outer_groups.len()),
+                LineKind::Generated => (
                     HssRowKind::GeneratedLine,
                     Some(LockReason::Generated),
                     depth,
-                ));
-            }
-            let karaoke_effect = effect.is_empty() || effect.eq_ignore_ascii_case("karaoke");
-            let karaoke = if line.comment {
-                effect.eq_ignore_ascii_case("karaoke")
-                    && (template_all || selected_styles.contains(line.style.as_slice()))
-            } else {
-                karaoke_effect && has_karaoke_tags(&String::from_utf8_lossy(&line.text))
+                ),
+                LineKind::Karaoke | LineKind::KaraokePart => {
+                    (HssRowKind::KaraokeBlock, None, depth)
+                }
+                LineKind::Comment => (HssRowKind::CommentLine, None, depth),
+                LineKind::Line => (HssRowKind::Line, None, depth),
             };
-            let kind = if karaoke {
-                HssRowKind::KaraokeBlock
-            } else if line.comment {
-                HssRowKind::CommentLine
-            } else {
-                HssRowKind::Line
-            };
-            Some(RowFacts::line(line.id, kind, None, depth))
+            Some(RowFacts::line(line.id, kind, lock, depth))
         })
         .collect()
 }
