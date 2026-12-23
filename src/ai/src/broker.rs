@@ -2,17 +2,19 @@
 
 mod antigravity;
 mod guards;
+mod roots;
 mod specs;
 
 pub use antigravity::*;
 pub use guards::*;
+pub use roots::{lend_roots, system_roots};
 pub use specs::*;
 
 use crate::mcp_bridge::MCP_TOKEN_VARIABLE;
-use crate::mcp_server::{McpServer, new_mcp_token};
+use crate::mcp_server::{McpServer, PipeAdmits, new_mcp_token};
 use crate::sandbox::{
-    ProcessHandle, ProcessStart, Sandbox, SandboxLauncher, SandboxProfile, StartedProcess,
-    start_unconfined, warn_incomplete,
+    AgentPipe, ProcessHandle, ProcessStart, Sandbox, SandboxLauncher, SandboxProfile,
+    StartedProcess, start_unconfined, warn_incomplete,
 };
 use crate::sidecar_host::{
     AiSidecarHost, WeakSidecarHost, current_environment, rpc, sidecar_environment,
@@ -58,16 +60,19 @@ impl Default for ChannelAddress {
 impl ChannelAddress {
     pub(crate) const IS_PIPE: bool = cfg!(windows);
 
-    fn unavailable() -> Option<&'static str> {
-        Self::IS_PIPE.then_some("this version has no private pipe for agents")
-    }
-
-    fn open(server: &McpServer) -> Result<Self, String> {
-        if let Some(why) = Self::unavailable() {
-            return Err(why.to_owned());
+    /// The address, and the pipe there, which `server` doesn't serve yet.
+    fn open(
+        server: &McpServer,
+        sandbox: Option<&Sandbox>,
+    ) -> Result<(Self, Option<Arc<dyn AgentPipe>>), String> {
+        if Self::IS_PIPE {
+            let sandbox = sandbox.ok_or("the agent has no sandbox")?;
+            let pipe = sandbox.launcher.open_pipe(&sandbox.profile);
+            let pipe = pipe.map_err(|e| e.to_string())?;
+            return Ok((Self::Pipe(pipe.name().to_owned()), Some(pipe)));
         }
         let port = server.listen_http(0)?;
-        Ok(Self::Url(format!("http://127.0.0.1:{port}/mcp")))
+        Ok((Self::Url(format!("http://127.0.0.1:{port}/mcp")), None))
     }
 }
 
@@ -189,6 +194,20 @@ impl RunningAgent {
         {
             let _ = input.send(data);
         }
+    }
+
+    /// Lets only this agent's own processes use its pipe. A client that comes while the agent
+    /// starts waits until it has started.
+    fn admits(self: &Arc<Self>) -> PipeAdmits {
+        let agent = Arc::downgrade(self);
+        Box::new(move |pid| {
+            agent
+                .upgrade()
+                .is_some_and(|agent| match &*agent.stage.lock().expect("agent stage") {
+                    Stage::Running { process, .. } => process.runs(pid),
+                    Stage::Starting | Stage::Ended => false,
+                })
+        })
     }
 
     /// What the guard leaves for the sidecar of what `from` said, or nothing when a line is over
@@ -431,6 +450,7 @@ impl Shared {
 
         let mut guard = spec.guard.as_ref().map(|make| make());
         let mut channel = None;
+        let mut pipe = None;
         if spec.channel_arguments.is_some() || spec.channel_guard.is_some() {
             let session = params["session"].as_str().filter(|s| !s.is_empty());
             let session =
@@ -442,7 +462,7 @@ impl Shared {
                 token.clone(),
             );
             server.set_channel(session);
-            let address = ChannelAddress::open(&server)
+            let (address, opened) = ChannelAddress::open(&server, sandbox.as_ref())
                 .map_err(|why| busy(format!("Hikari's tools channel didn't open: {why}")))?;
             if let Some(point_at) = &spec.channel_arguments {
                 arguments = [point_at(&address), arguments].concat();
@@ -452,6 +472,7 @@ impl Shared {
                 guard = Some(make(&address, &token));
             }
             channel = Some(server);
+            pipe = opened;
         }
 
         let arguments = [spec.arguments, arguments].concat();
@@ -472,6 +493,9 @@ impl Shared {
             ending: Once::new(),
         });
         self.keep(Arc::clone(&agent))?;
+        if let (Some(pipe), Some(server)) = (pipe, &*agent.channel.lock().expect("agent channel")) {
+            server.listen_pipe(pipe, agent.admits());
+        }
         Ok((
             agent,
             Launch {
