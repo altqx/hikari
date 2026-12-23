@@ -8,7 +8,7 @@ use hikari_plugin_protocol::manifest::TrustTier;
 use hikari_plugin_protocol::registry::InstalledPlugin;
 use hikari_seams::MarkColour;
 use hikari_settings::ids;
-use hikari_shell::controls::{Button, CheckBox, LinkButton, ScrollBar};
+use hikari_shell::controls::{Button, CheckBox, INDICATOR, LABEL_SPACING, LinkButton, ScrollBar};
 use hikari_shell::{
     I18nHandle, KeymapHandle, LocaleDirectionExt as _, active_theme, colour_to_rgba,
     program_direction,
@@ -55,6 +55,34 @@ fn open_data_folder(plugin: &str, cx: &mut App) {
         Ok(()) => cx.open_with_system(&folder),
         Err(why) => tell("plugins-open-data-folder", why.to_string(), cx),
     }
+}
+
+fn tool_marks(plugin: &ManagedPluginSnapshot, cx: &App) -> Option<AnyElement> {
+    if plugin.manifest.ai_tools.is_empty() {
+        return None;
+    }
+    let id = plugin.id.clone();
+    let trust = CheckBox::new(
+        "pluginTrustToolMarks",
+        t(cx, "plugins-trust-tool-marks-from", &[&plugin.name]),
+    )
+    .checked(plugin.trust_tool_marks)
+    .on_toggle(move |on, _, cx| {
+        change_installed(&id, cx, |plugin| plugin.trust_tool_marks = on);
+    });
+    let about = div()
+        .flex_1()
+        .min_w_0()
+        .text_color(Colours::active(cx).muted)
+        .child(t(cx, "plugins-its-tools-that-only-read", &[]));
+    let under_label = div().w(px(INDICATOR + LABEL_SPACING)).flex_none();
+    let marks = div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(trust)
+        .child(row(cx).gap_0().child(under_label).child(about));
+    Some(marks.into_any_element())
 }
 
 fn points(lines: impl IntoIterator<Item = String>) -> impl Iterator<Item = AnyElement> {
@@ -578,6 +606,7 @@ impl PluginsPanelView {
                 });
             shown.push(automatic.into_any_element());
         }
+        shown.extend(tool_marks(plugin, cx));
         shown.extend(failures(plugin, cx));
         shown.extend(stopped_servers(plugin, cx));
         shown.extend(permissions(plugin, self, cx));

@@ -1,3 +1,4 @@
+mod ai_tools;
 mod content;
 pub(crate) mod formats;
 mod line_suggestions;
@@ -146,6 +147,7 @@ pub(crate) fn install(
     install_marketplace(transport.clone(), cx);
     cx.set_global(CommandConditions(Arc::new(window_facts)));
     plugin_programs::install(user_folder.map(Path::to_path_buf), transport, cx);
+    ai_tools::install(cx);
     content::install(cx);
     formats::install(cx);
     line_suggestions::install(cx);
