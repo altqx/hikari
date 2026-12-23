@@ -43,12 +43,13 @@ use hikari_node_panel::NodeEffects;
 use hikari_panel_video::active_video_panel;
 use hikari_settings::{ClashChoice, Tier, WindowId};
 use hikari_shell::{
-    ContextMenuEvent, ContextMenuHost, DialogHost, I18nEntity, Keymap, KeymapHandle, LocaleChanged,
-    PanelAction, PanelHost, PanelRegistrationStore, PluginContent, ProjectChanged, ProjectsHandle,
-    SettingsHandle, active_shell_window, dispatch_floating_shortcut, install_pointer_focus,
-    resize_edges, shell_window_of, watch_pointer, window_project,
+    ContextMenuEvent, ContextMenuHost, DialogHost, I18nEntity, I18nHandle, Keymap, KeymapHandle,
+    LocaleChanged, PanelAction, PanelHost, PanelRegistrationStore, PluginContent, ProjectChanged,
+    ProjectsHandle, SettingsHandle, active_shell_window, dispatch_floating_shortcut,
+    install_pointer_focus, resize_edges, shell_window_of, watch_pointer, window_project,
 };
 use hikari_theme::ThemeMetrics;
+use hikari_tools_ui::{ProblemsPanelView, qc_notes_panel};
 
 use crate::assistant_wiring::{arrangement_swapped, preset_chosen};
 use crate::layout_modes::{choose_mode_of, forget_mode_of};
@@ -773,6 +774,38 @@ fn subscribe(
     .detach();
     crate::assistant_wiring::follow_original_panel(dock, cx);
     crate::ai_review::follow_original_panel(dock, cx);
+    follow_notes_title(dock, cx);
+}
+
+/// The notes panel of a `.hss` has another title than that of the other formats.
+fn follow_notes_title(dock: &Entity<DockWorkspace>, cx: &mut App) {
+    let Some(notes) = qc_notes_panel(cx) else {
+        return;
+    };
+    let retitle =
+        |dock: &Entity<DockWorkspace>, notes: &Entity<ProblemsPanelView>, cx: &mut App| {
+            let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
+                return;
+            };
+            let title = i18n.read(cx).get(notes.read(cx).title_id()).into_owned();
+            let title = SharedString::from(title);
+            let entry = dock.read(cx).catalog().get(ids::QC_NOTES);
+            if entry.is_some_and(|entry| entry.title() != title) {
+                dock.update(cx, |dock, cx| {
+                    dock.set_panel_title(ids::QC_NOTES, title, cx)
+                });
+            }
+        };
+    retitle(dock, &notes, cx);
+    let weak = dock.downgrade();
+    cx.observe(&notes, move |notes, cx| {
+        if let Some(dock) = weak.upgrade() {
+            retitle(&dock, &notes, cx);
+        }
+    })
+    .detach();
+    cx.observe(dock, move |dock, cx| retitle(&dock, &notes, cx))
+        .detach();
 }
 
 pub(crate) fn dock(window: WindowId, cx: &App) -> Option<Entity<DockWorkspace>> {

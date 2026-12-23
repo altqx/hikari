@@ -1,6 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs::File;
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -30,7 +28,7 @@ use hikari_shell::KeymapHandle;
 use hikari_theme::{IconBridge, plugin_icon_role};
 use serde_json::{Map, Value};
 
-use crate::package_files::package_file;
+use crate::package_files::read_package_file;
 
 /// Official plugin folded into core HikariSub that still surfaces a notice in the Plugins view.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -184,12 +182,7 @@ fn read_bounded_svg(root: &Path, relative: &str) -> Option<Vec<u8>> {
     if !relative.to_ascii_lowercase().ends_with(".svg") {
         return None;
     }
-    let file = File::open(package_file(root, relative)?).ok()?;
-    let mut buf = Vec::new();
-    file.take(MAX_PLUGIN_ICON_BYTES + 1)
-        .read_to_end(&mut buf)
-        .ok()?;
-    (buf.len() as u64 <= MAX_PLUGIN_ICON_BYTES).then_some(buf)
+    read_package_file(root, relative, MAX_PLUGIN_ICON_BYTES)
 }
 
 fn nodes_run(plugin: &ManagedPluginSnapshot) -> bool {
@@ -538,6 +531,10 @@ impl PluginRuntimeState {
             .chain(changing)
             .map(|plugin| (plugin.id.as_str(), plugin))
             .collect()
+    }
+
+    pub(crate) fn is_being_replaced(&self, plugin_id: &str) -> bool {
+        self.being_replaced.contains_key(plugin_id)
     }
 
     /// Lets a plugin whose files have changed be registered again.
