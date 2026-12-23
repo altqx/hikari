@@ -29,8 +29,9 @@ use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogHost, I18nHandle,
     KeymapHandle, LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent,
     MenuBarHost, SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, ViewTabId,
-    WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba, icon_tool_button,
-    keep_shell_keys_reachable, text_tooltip, type_role_size,
+    WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba, command_window,
+    icon_tool_button, keep_shell_keys_reachable, note_window_panel, panel_in, shell_window_handle,
+    text_tooltip, type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
@@ -66,7 +67,6 @@ fn open_setting(setting: &str, window: &mut Window, cx: &mut App) {
 }
 
 struct ChromeHandle {
-    quick_open: WeakEntity<QuickOpen>,
     dialogs: WeakEntity<DialogHost>,
 }
 
@@ -347,8 +347,8 @@ impl WindowChrome {
         let home =
             cx.new(|cx| HomePageView::new(version, hikari_os_hooks::is_remote_drive, window, cx));
         let quick_open = cx.new(|cx| QuickOpen::new(window, cx));
+        note_window_panel(&quick_open, window, cx);
         cx.set_global(ChromeHandle {
-            quick_open: quick_open.downgrade(),
             dialogs: dialogs.downgrade(),
         });
         let mut subscriptions = vec![
@@ -802,15 +802,25 @@ fn show_quick_open(
     window: &mut Window,
     cx: &mut App,
 ) -> Result<(), CommandError> {
-    let quick_open = cx
-        .try_global::<ChromeHandle>()
-        .and_then(|chrome| chrome.quick_open.upgrade())
-        .ok_or_else(|| CommandError::Execution("the main window is not open".into()))?;
-    let title_height = title_height(window, cx);
-    quick_open.update(cx, |quick_open, cx| {
-        quick_open.show(prefix, typed, title_height, window, cx);
-    });
-    Ok(())
+    let not_open = || CommandError::Execution("the main window is not open".into());
+    let shell = command_window(Some(window), cx).ok_or_else(not_open)?;
+    let main = shell_window_handle(shell, cx).ok_or_else(not_open)?;
+    let quick_open = panel_in::<QuickOpen>(shell, cx).ok_or_else(not_open)?;
+    let show = |window: &mut Window, cx: &mut App| {
+        let title_height = title_height(window, cx);
+        quick_open.update(cx, |quick_open, cx| {
+            quick_open.show(prefix, typed, title_height, window, cx);
+        });
+    };
+    if main == window.window_handle() {
+        show(window, cx);
+        return Ok(());
+    }
+    main.update(cx, |_, window, cx| {
+        window.activate_window();
+        show(window, cx);
+    })
+    .map_err(|_| not_open())
 }
 
 /// Qt's `MainWindowEdges`: the boundary line and resize band around a custom-framed window.
@@ -1122,7 +1132,7 @@ mod tests {
     }
 
     #[test]
-    fn quick_open_opens_from_home_and_from_itself() {
+    fn quick_open_opens_in_its_window_from_home_and_from_itself() {
         run_headless_no_gpu(|session| async move {
             session.update(|cx| {
                 let plugins = PluginRuntimeGlobal::new(None);
@@ -1130,6 +1140,11 @@ mod tests {
                 install_standard_globals(cx, None, services, plugins);
             });
             let window = session
+                .open_window(viewport(1280, 800), |window, cx| {
+                    cx.new(|cx| ShellWindow::new(window, cx))
+                })
+                .await?;
+            session
                 .open_window(viewport(1280, 800), |window, cx| {
                     cx.new(|cx| ShellWindow::new(window, cx))
                 })

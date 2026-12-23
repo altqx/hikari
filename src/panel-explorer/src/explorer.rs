@@ -1695,11 +1695,12 @@ fn dispatch(command: &str, args: serde_json::Value, window: &mut Window, cx: &mu
     let _ = CommandRegistry::dispatch_global(command, &args, Some(window), cx);
 }
 
-/// The open document whose file is `path`.
+/// The tab of the active shell window whose file is `path`, as qt-final's `tabOfFile`.
 pub fn tab_of_file(path: &Path, cx: &App) -> Option<DocumentId> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
     let wanted = clean_compare_path(path);
-    workspace.open_documents().iter().copied().find(|id| {
+    let mut tabs = workspace.documents_in(workspace.active_window());
+    tabs.find(|id| {
         workspace
             .destination(*id)
             .is_some_and(|dest| clean_compare_path(dest) == wanted)
