@@ -17,8 +17,10 @@ use serde_json::{Map, Value};
 use crate::marketplace::{ListedVersion, Listing, listed_manifest_problem};
 use crate::package::{
     ContentFileChecks, MANIFEST_NAME, Package, PackageFile, PackageProblem, open_package,
-    read_plugin_folder,
+    read_plugin_folder, this_platform,
 };
+use crate::program_downloads::mark_executable;
+use crate::secrets::SecretOwner;
 use hikari_minisign::{PublicKey, Refusal, parse_public_key, verify};
 
 #[derive(Clone, Debug)]
@@ -142,6 +144,12 @@ pub struct InstallReview {
     pub source: Source,
 }
 
+/// Whether the installed manifest still carries the key the plugin was installed with, if it had one.
+pub fn keeps_its_key(pinned: Option<&str>, manifest: &Manifest) -> bool {
+    let own = manifest.public_key.as_ref().map(crate::protocol_public_key);
+    pinned.is_none_or(|pinned| own.is_some() && parse_public_key(pinned) == own)
+}
+
 fn needs_retrust(signer: Option<PublicKey>, pinned: Option<PublicKey>) -> bool {
     pinned.is_some() && signer != pinned
 }
@@ -177,6 +185,15 @@ fn write_files(root: &Path, files: &[PackageFile]) -> Result<(), String> {
             .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
     }
     Ok(())
+}
+
+fn mark_programs_executable(root: &Path, manifest: &Manifest) -> Result<(), String> {
+    manifest
+        .programs
+        .iter()
+        .filter_map(|program| program.platforms.get(this_platform()))
+        .filter(|run| run.download.is_none())
+        .try_for_each(|run| mark_executable(&root.join(&run.path)))
 }
 
 fn remove_path_all(path: &Path) -> std::io::Result<()> {
@@ -364,13 +381,8 @@ impl Installer {
         }
     }
 
-    pub fn secret_prefix(&self, id: &str) -> String {
-        let prefix = if self.key_of(id).starts_with('.') {
-            "plugin-dev/"
-        } else {
-            "plugin/"
-        };
-        format!("{prefix}{id}/")
+    pub fn secret_owner(&self, id: &str) -> SecretOwner {
+        SecretOwner::new(id, self.key_of(id).starts_with(DEV_PREFIX))
     }
 
     pub fn previous_folder(&self, id: &str) -> PathBuf {
@@ -550,6 +562,7 @@ impl Installer {
             .join(format!(".staging-{}", review.package.manifest.id));
         let _ = remove_path_all(&staging);
         let done = write_files(&staging, &review.package.files)
+            .and_then(|()| mark_programs_executable(&staging, &review.package.manifest))
             .and_then(|()| self.put_in_place(&staging, review, retrusted));
         if done.is_err() {
             let _ = remove_path_all(&staging);

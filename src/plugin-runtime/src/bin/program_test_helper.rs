@@ -58,6 +58,16 @@ fn main() -> ExitCode {
             let _ = out.flush();
             ExitCode::SUCCESS
         }
+        "count" => {
+            let mut out = io::stdout().lock();
+            for line in 0..66 * 1024 {
+                if writeln!(out, "{line:<1023}").is_err() {
+                    break;
+                }
+            }
+            let _ = out.flush();
+            ExitCode::SUCCESS
+        }
         "noisy" => {
             let mut err = io::stderr().lock();
             for i in 0..50 {
@@ -67,6 +77,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "sleep" => {
+            eprintln!("sleeping");
             for _ in 0..600 {
                 thread::sleep(Duration::from_millis(50));
             }
@@ -75,6 +86,8 @@ fn main() -> ExitCode {
         "lines" => {
             let stdin = io::stdin();
             let mut out = io::stdout().lock();
+            let _ = write!(out, "ready> ");
+            let _ = out.flush();
             for line in stdin.lock().lines().map_while(Result::ok) {
                 if writeln!(out, "got {line}").is_err() {
                     break;

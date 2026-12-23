@@ -121,6 +121,18 @@ impl RowMarks {
             .flat_map(BTreeMap::values)
     }
 
+    /// Each Document `owner` marked, with the first mark on it and how many there are.
+    pub fn documents_of(&self, owner: &str) -> impl Iterator<Item = (DocumentId, &RowMark, usize)> {
+        self.owners
+            .get(owner)
+            .into_iter()
+            .flat_map(|owned| &owned.documents)
+            .filter_map(|(document, marks)| {
+                let first = marks.values().next()?;
+                Some((DocumentId(*document), first, marks.len()))
+            })
+    }
+
     /// Every owner's marks on `document`, in owner order, then by Line id.
     pub fn shown(&self, document: DocumentId) -> impl Iterator<Item = ShownMark<'_>> {
         self.owners.iter().flat_map(move |(owner, owned)| {

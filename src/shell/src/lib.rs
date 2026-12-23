@@ -56,6 +56,7 @@ pub mod panel;
 pub mod panel_chrome;
 pub mod panel_commands;
 pub mod pending_edits;
+pub mod plugin_content;
 pub mod pointer_focus;
 pub mod popup_dropdown;
 pub mod popup_kit;
@@ -122,8 +123,8 @@ pub use dialog_frame::{
 };
 pub use dialog_open::{AppDialog, dialog_body, dialog_window_handle, show_dialog_window};
 pub use dynamic_menu::{
-    fill_open_submenus, refresh_open_submenus, register_submenu_closed, register_submenu_opened,
-    register_submenu_provider,
+    fill_open_submenus, refresh_open_submenus, register_submenu_additions, register_submenu_closed,
+    register_submenu_opened, register_submenu_provider,
 };
 pub use editbox_selection::{
     EditboxSelection, EditboxSelectionFn, EditboxSelectionSource, editbox_selection,
@@ -259,6 +260,10 @@ pub use panel_chrome::{
 };
 pub use panel_commands::{PanelCommands, offer_panel_commands, register_panel_commands};
 pub use pending_edits::commit_pending_edits;
+pub use plugin_content::{
+    PluginContent, PluginContentFile, PluginDictionaryFiles, PluginTextSnippet, plugin_content,
+    set_plugin_content,
+};
 pub use pointer_focus::{focus_stays, note_used_text_field};
 pub use popup_dropdown::{
     DEFAULT_FILTER_THRESHOLD, PopupDropdownCallback, PopupDropdownEvent, PopupDropdownGeometry,
@@ -316,9 +321,9 @@ pub use status_bar::{
     AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,
     STATUS_BAR_FIELD_COUNT, STATUS_BAR_TOGGLE_ITEM, SourceGeometry, StatusAlignment,
     StatusBarController, StatusBarEvent, StatusBarField, StatusBarFields, StatusBarHost,
-    StatusBarInputs, StatusBarProgress, StatusSegment, format_plugins_busy,
-    format_selection_status, set_status_text, show_status_message, source_aspect,
-    toggle_status_bar_item_visibility,
+    StatusBarInputs, StatusBarProgress, StatusSegment, StopPlugin, WorkingPlugin,
+    format_plugins_busy, format_selection_status, set_status_text, show_status_message,
+    source_aspect, toggle_status_bar_item_visibility,
 };
 pub use text_menu::{
     TEXT_MENU_ROW, TextMenu, TextMenuAction, TextMenuCapabilities, TextMenuInput, TextMenuRow,

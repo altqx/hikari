@@ -1,5 +1,6 @@
 mod common;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -17,8 +18,8 @@ use hikari_plugin_protocol::manifest::{
 use hikari_plugin_runtime::confinement::ProgramConfinement;
 use hikari_plugin_runtime::package::this_platform;
 use hikari_plugin_runtime::programs::{
-    HandedFile, PluginProgramContext, PluginPrograms, ProgramCaller, ProgramEncoding, ProgramEvent,
-    ProgramRunRequest,
+    HandedFile, MAX_EVENT_CHUNK_BYTES, MAX_WAITING_OUTPUT_BYTES, PluginProgramContext,
+    PluginPrograms, ProgramCaller, ProgramEncoding, ProgramEvent, ProgramRunRequest,
 };
 use hikari_seams::{
     ProcessHandle, ProcessStart, SandboxCoverage, SandboxLauncher, SandboxProfile, StartedProcess,
@@ -155,6 +156,7 @@ impl ProgramsFixture {
             make_prog("read", &["read"]),
             make_prog("flood", &["flood"]),
             make_prog("noisy", &["noisy"]),
+            make_prog("count", &["count"]),
             make_prog("sleep", &["sleep"]),
             Program {
                 network: true,
@@ -284,6 +286,25 @@ fn run_answers_output_and_exit_code() {
     assert_eq!(out.stderr.replace("\r\n", "\n"), "a warning\n");
     assert_eq!(out.encoding, ProgramEncoding::Utf8);
     assert_eq!(*f.log.lock().unwrap(), vec!["a warning".to_owned()]);
+}
+
+#[test]
+fn a_program_that_never_ends_logs_as_it_runs_and_stops_with_its_plugin() {
+    let f = ProgramsFixture::new("prog-run-stop");
+    let sleep = ProgramRunRequest {
+        program: "sleep".to_owned(),
+        ..Default::default()
+    };
+    thread::scope(|scope| {
+        let run = scope.spawn(|| f.programs.run(&ProgramsFixture::caller(), &sleep));
+        while f.log.lock().unwrap().is_empty() && !run.is_finished() {
+            thread::yield_now();
+        }
+        f.programs.end("tester");
+        let refused = run.join().unwrap().unwrap_err();
+        assert_eq!(refused.reason(), Some("stopped"));
+        assert_eq!(*f.log.lock().unwrap(), ["sleeping"]);
+    });
 }
 
 #[test]
@@ -454,21 +475,28 @@ fn a_started_program_talks_through_events() {
             },
         )
         .expect("starts lines");
+    let number = proc_id.strip_prefix('p').map(str::parse::<u32>);
+    assert!(matches!(number, Some(Ok(_))), "the API refuses {proc_id}");
+    let stdout = RefCell::new(String::new());
+    let heard = |events: &[ProgramEvent]| -> String {
+        for event in events {
+            if let ProgramEvent::Output {
+                stream: "stdout",
+                piece,
+                encoding,
+                ..
+            } = event
+            {
+                stdout.borrow_mut().push_str(&piece.take(*encoding));
+            }
+        }
+        stdout.borrow().replace("\r\n", "\n")
+    };
+    f.wait_for_events(|events| heard(events) == "ready> ");
     f.programs
         .send(&ProgramsFixture::caller(), &proc_id, Some("one\n"), false)
         .expect("send line");
-    f.wait_for_events(|evs| {
-        evs.iter().any(|e| {
-            matches!(
-                e,
-                ProgramEvent::Output {
-                    stream: "stdout",
-                    data,
-                    ..
-                } if data.replace("\r\n", "\n") == "got one\n"
-            )
-        })
-    });
+    f.wait_for_events(|events| heard(events) == "ready> got one\n");
 
     f.programs
         .send(&ProgramsFixture::caller(), &proc_id, None, true)
@@ -491,6 +519,52 @@ fn a_started_program_talks_through_events() {
         .send(&ProgramsFixture::caller(), &proc_id, Some("x"), false)
         .unwrap_err();
     assert_eq!(after.code(), "not_found");
+}
+
+#[test]
+fn a_program_waits_for_a_slow_plugin_and_loses_nothing() {
+    let f = ProgramsFixture::new("prog-slow-plugin");
+    let caller = ProgramsFixture::caller();
+    let request = ProgramRunRequest {
+        program: "count".to_owned(),
+        ..Default::default()
+    };
+    let process = f.programs.start(&caller, &request).unwrap();
+    let waiting = |events: &[ProgramEvent]| -> usize {
+        let sizes = events.iter().map(|event| match event {
+            ProgramEvent::Output { piece, .. } => piece.size(),
+            ProgramEvent::Exited { .. } => 0,
+        });
+        sizes.sum()
+    };
+    f.wait_for_events(|events| waiting(events) > MAX_WAITING_OUTPUT_BYTES / 100 * 97);
+
+    let unread = "x".repeat(4 * 1024 * 1024);
+    f.programs
+        .send(&caller, &process, Some(&unread), false)
+        .unwrap();
+
+    let mut wrote = String::new();
+    let mut exit = None;
+    while exit.is_none() {
+        f.wait_for_events(|events| !events.is_empty());
+        let events = std::mem::take(&mut *f.events.lock().unwrap());
+        assert!(waiting(&events) <= MAX_WAITING_OUTPUT_BYTES);
+        assert!(events.len() <= 2 * waiting(&events) / MAX_EVENT_CHUNK_BYTES + 2);
+        for event in events {
+            assert_eq!(exit, None);
+            match event {
+                ProgramEvent::Output {
+                    piece, encoding, ..
+                } => wrote.push_str(&piece.take(encoding)),
+                ProgramEvent::Exited { exit_code, .. } => exit = Some(exit_code),
+            }
+        }
+    }
+    assert_eq!(exit, Some(0));
+    assert_eq!(wrote.lines().count(), 66 * 1024);
+    let in_order = |(at, line): (usize, &str)| line.split(' ').next() == Some(&at.to_string());
+    assert!(wrote.lines().enumerate().all(in_order));
 }
 
 #[test]

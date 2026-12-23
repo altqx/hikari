@@ -2,6 +2,7 @@
 
 //! L3 GPUI panel hosting full-trust plugin web views over `hikari-webview-core` and `OverlayOcclusion`.
 
+mod page_plugin;
 mod view;
 
 use std::path::PathBuf;
@@ -18,6 +19,9 @@ use hikari_webview_core::{
 use image::{Frame, RgbaImage};
 use smallvec::smallvec;
 
+pub use page_plugin::{
+    PageAnswer, PagePlugin, PagePluginHandle, follow_page_plugins, post_to_page,
+};
 pub use view::{WebViewPanelRegistration, WebViewPanelView};
 
 /// Shared runtime installed by `hikari-app` (L4) supplying the L1 web view backend,
@@ -127,6 +131,9 @@ pub fn theme_tokens_from_resolved(resolved: &ResolvedTheme) -> ThemeTokens {
         muted: colour_hex(roles.muted()),
         accent: colour_hex(roles.accent()),
         border: colour_hex(roles.line()),
+        field: colour_hex(roles.field()),
+        warning: colour_hex(roles.warning()),
+        danger: colour_hex(roles.danger()),
     }
 }
 

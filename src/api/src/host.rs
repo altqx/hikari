@@ -113,7 +113,10 @@ pub struct ProjectState {
 }
 
 pub trait ProjectHost {
+    /// The Project of the main window used last.
     fn project(&self) -> Option<ProjectState>;
+    /// The Project of the main window that has `document` open.
+    fn project_of(&self, document: DocumentId) -> Option<ProjectState>;
     fn ai_exclude(&self, project_root: &str) -> Vec<String>;
 }
 
@@ -190,12 +193,6 @@ pub struct PluginFile {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ScaffoldedPlugin {
-    pub folder: String,
-    pub package: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginReview {
     pub id: String,
     pub name: String,
@@ -221,9 +218,6 @@ pub trait PluginHost {
     fn run(&mut self, plugin: &str, command: &str, via: &str) -> PluginRun;
     /// `plugin` is the plugin's id, without the caller id's `plugin:`.
     fn set_status_item(&mut self, plugin: &str, change: &StatusItemChange) -> StatusItemSet;
-    /// Replaces the plugin's folder in the AI plugins folder with the files and packs them.
-    fn scaffold(&mut self, plugin: &str, files: &[PluginFile]) -> Result<ScaffoldedPlugin, String>;
-    fn scaffolded_package(&self, plugin: &str) -> Option<String>;
     fn review(&mut self, package: &str) -> Result<PluginReview, String>;
     fn install(&mut self, package: &str, digest: &str) -> Result<PluginReview, String>;
 }

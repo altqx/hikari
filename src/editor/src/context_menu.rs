@@ -5,8 +5,9 @@ use hikari_seams::SpellWordTier;
 use hikari_settings::{Tier, ids};
 use hikari_shell::{
     ContextMenuSpec, EDITOR_AI_SUBMENU, HotkeyWindow, LiteralMenuItem, LogNoticeRequest,
-    LogSeverity, MenuItem, TEXT_MENU_ROW, add_spelling_word, dictionary_tier, ignore_grammar_group,
-    post_notice, remember_dictionary_tier, show_context_menu, text_menu_action, text_menu_items,
+    LogSeverity, MenuContributions, MenuItem, TEXT_MENU_ROW, add_spelling_word, dictionary_tier,
+    ignore_grammar_group, post_notice, remember_dictionary_tier, show_context_menu,
+    text_menu_action, text_menu_items,
 };
 use serde_json::{Value, json};
 
@@ -247,7 +248,7 @@ impl EditorPanel {
             .grammar
             .as_ref()
             .map(|fix| grammar_header(&fix.mark, cx));
-        let items = line_editor_text_menu(
+        let mut items = line_editor_text_menu(
             &state,
             header,
             word.as_deref(),
@@ -259,6 +260,7 @@ impl EditorPanel {
             },
             self.i18n_entity().read(cx).runtime(),
         );
+        items.extend(MenuContributions::rows("lineEditor.context", cx));
         self.show_menu(anchor, items, window, cx);
     }
 
