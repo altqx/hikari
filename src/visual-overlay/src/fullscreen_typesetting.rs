@@ -511,6 +511,7 @@ impl Render for TopBar {
         let state = video_state(self.tools.read(cx).shell(), cx);
         let shell = self.tools.read(cx).shell();
         let title = translate(cx, "video-full-screen-typesetting");
+        let document = document_title(shell, cx);
         let mode = Segmented {
             id: "fullscreen-mode",
             choices: vec![
@@ -582,7 +583,8 @@ impl Render for TopBar {
                     .whitespace_nowrap()
                     .text_ellipsis_middle()
                     .text_color(p.muted)
-                    .child(document_title(shell, cx)),
+                    .text_align_by(&document)
+                    .child(document),
             )
             .children(self.zoom_readout(&state, cx))
             .child(exit)
