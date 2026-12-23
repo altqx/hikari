@@ -106,6 +106,33 @@ pub fn field_frame(look: FieldLook, colours: &ControlColours) -> Div {
     frame
 }
 
+fn strong_frame(look: FieldLook, colours: &ControlColours) -> Div {
+    const CORNER: f32 = 2.0;
+    let strong = if look.error {
+        Some(colours.danger)
+    } else {
+        look.editing.then_some(colours.accent)
+    };
+    div()
+        .relative()
+        .flex()
+        .flex_row()
+        .items_center()
+        .min_w_0()
+        .rounded(px(CORNER))
+        .bg(rgba(colours.field))
+        .border_1()
+        .border_color(rgba(strong.unwrap_or(colours.line)))
+        .children(strong.map(|colour| {
+            div()
+                .absolute()
+                .inset(px(-1.0))
+                .rounded(px(CORNER))
+                .border_2()
+                .border_color(rgba(colour))
+        }))
+}
+
 /// Horizontal placement of a [`TextField`]'s text, Qt's `horizontalAlignment`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FieldAlign {
@@ -178,6 +205,7 @@ pub struct TextField {
     leading: Option<(AnyElement, f32)>,
     trailing: Option<AnyElement>,
     text_menu: Option<TextMenu<InputState>>,
+    strong_border: bool,
 }
 
 impl TextField {
@@ -202,6 +230,7 @@ impl TextField {
             leading: None,
             trailing: None,
             text_menu: None,
+            strong_border: false,
         }
     }
 
@@ -299,6 +328,12 @@ impl TextField {
         self
     }
 
+    /// The border of qt-final's Find field: 2 px while the field is edited or has an error.
+    pub fn strong_border(mut self) -> Self {
+        self.strong_border = true;
+        self
+    }
+
     /// Overrides the frame height, for fields qt-final sizes explicitly.
     pub fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
@@ -375,7 +410,11 @@ impl RenderOnce for TextField {
         if let Some(description) = self.description {
             input = input.aria_description(description);
         }
-        let mut frame = field_frame(look, &c);
+        let mut frame = if self.strong_border {
+            strong_frame(look, &c)
+        } else {
+            field_frame(look, &c)
+        };
         if !self.disabled {
             frame = if opened_by_caller {
                 menu.attach_keys(frame, cx)
