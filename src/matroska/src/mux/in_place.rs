@@ -499,10 +499,10 @@ impl Copy {
             if cancel.load(Ordering::SeqCst) {
                 return Err(MuxError::Cancelled);
             }
-            let mut piece = io::Read::take(&mut video, COPIED_AT_ONCE);
+            let mut piece = io::Read::take(&mut video, COPIED_AT_ONCE.min(size - copied));
             let read = io::copy(&mut piece, &mut written).map_err(not_writable(&copy.path))?;
             if read == 0 {
-                break;
+                return Err(unreadable(file)(ErrorKind::UnexpectedEof.into()));
             }
             copied += read;
             on_copied(u8::try_from(copied * 100 / size).unwrap_or(100));
@@ -539,6 +539,21 @@ impl Drop for Copy {
 mod tests {
     use super::*;
     use crate::mux::{SourceAttachment, SourceTrack, TrackType};
+
+    #[test]
+    fn a_copy_that_ends_early_is_not_used() {
+        let name = format!("hikari-short-copy-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        fs::create_dir_all(&folder).unwrap();
+        let video = folder.join("ep04.mkv");
+        fs::write(&video, "whole").unwrap();
+        let copied = |size| Copy::of(&video, size, |_| {}, &AtomicBool::new(false)).map(drop);
+        let (whole, short) = (copied(5), copied(6));
+        let files = fs::read_dir(&folder).unwrap().count();
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!((whole, files), (Ok(()), 1));
+        assert!(short.is_err());
+    }
 
     #[test]
     fn only_what_the_user_changed_is_written_into_the_video() {

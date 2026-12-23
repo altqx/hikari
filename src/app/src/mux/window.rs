@@ -2067,7 +2067,10 @@ impl MuxWindow {
                         _ => tr(cx, "matroska-mux-outputs-are-queued"),
                     };
                     let names = queued.iter().map(|output| match output.has_other_parts {
-                        true => tr_args(cx, "matroska-mux-part-and-others", &args),
+                        true => {
+                            let args = [("file", text::name(&output.file))];
+                            tr_args(cx, "matroska-mux-part-and-others", &args)
+                        }
                         false => text::name(&output.file).into(),
                     });
                     let names = names.filter(|_| queued.len() > 1 || first.has_other_parts);
