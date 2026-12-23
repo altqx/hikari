@@ -8,17 +8,17 @@ use gpui::{
 };
 use gpui_component::input::InputState;
 use hikari_shell::controls::{Button, CheckBox, FieldError, SpinBox, SpinBoxEvent, TextField};
-use hikari_shell::dialog_window_handle;
+use hikari_shell::{colour_to_rgba, dialog_window_handle};
 use hikari_video::analysis::{FramePoint, KeyColour};
 
-use super::{Mode, Problem, VideoAnalysis, key_rgba, problem_text};
+use super::{Mode, VideoAnalysis, key_rgba, problem_text};
 use crate::dialog_kit::sync_spin;
 use crate::motion_window::tr;
 use crate::views::translate;
 use crate::widgets::{BoundsCell, Palette, bounds_probe, fit, fitted_picture};
 
 pub(super) const NATURAL_WIDTH: f32 = 584.0;
-pub(super) const SPIN_WIDTH: f32 = 96.0;
+pub(super) const SPIN_WIDTH: f32 = 120.0;
 
 type Accept = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -91,7 +91,7 @@ impl Render for PointPicker {
         let p = Palette::of(cx);
         let analysis = self.analysis.read(cx);
         let border = if self.focus.is_focused(window) {
-            p.accent
+            colour_to_rgba(p.roles.focus())
         } else {
             p.line
         };
@@ -322,13 +322,10 @@ impl SharedParts {
             .aria_label(translate(cx, "video-result"))
     }
 
-    pub fn problem(&self, cx: &App) -> FieldError {
+    pub fn problem(&self, cx: &App) -> Option<FieldError> {
         let analysis = self.analysis.read(cx);
-        let text = |problem: Problem| problem_text(problem, analysis.mode, cx);
-        FieldError::new(
-            "video-analysis-problem",
-            analysis.problem.map(text).unwrap_or_default(),
-        )
+        let text = problem_text(analysis.problem?, analysis.mode, cx);
+        Some(FieldError::new("video-analysis-problem", text))
     }
 
     pub fn progress(&self, cx: &App) -> AnyElement {

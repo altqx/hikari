@@ -1,8 +1,9 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, IntoElement,
-    Render, SharedString, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable,
+    IntoElement, Pixels, Render, SharedString, Subscription, Window, div, prelude::*, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_settings::WindowId;
@@ -55,6 +56,7 @@ impl Ends {
 struct TrackColourView {
     parts: SharedParts,
     hex: [Entity<InputState>; 2],
+    ends_width: Rc<Cell<Pixels>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -90,6 +92,7 @@ impl TrackColourView {
         let view = Self {
             parts: SharedParts::new(analysis, accept, window, cx),
             hex,
+            ends_width: Rc::default(),
             _subscriptions: subscriptions,
         };
         view.sync(window, cx);
@@ -202,12 +205,23 @@ impl TrackColourView {
     fn ends_row(&self, ready: bool, p: &Palette, cx: &mut Context<Self>) -> Div {
         let analysis = self.parts.analysis.read(cx);
         let (options, point) = (analysis.colour_options, analysis.colour());
-        let mut ends = row(8.0);
+        let (width, view) = (self.ends_width.clone(), cx.entity_id());
+        let mut ends = row(8.0)
+            .h(px(30.0))
+            .whitespace_nowrap()
+            .on_children_prepainted(move |ends, window, _| {
+                let left = ends.iter().map(Bounds::left).fold(Pixels::MAX, Pixels::min);
+                let right = ends.iter().map(Bounds::right).fold(left, Pixels::max);
+                if (width.replace(right - left) - (right - left)).abs() > px(0.5) {
+                    window.on_next_frame(move |_, cx| cx.notify(view));
+                }
+            });
         for end in Ends::ALL {
             let label = translate(cx, end.label());
             let weak = cx.weak_entity();
             ends = ends.child(
                 row(6.0)
+                    .flex_none()
                     .child(label.clone())
                     .child(swatch(Some(end.of(&options)), p))
                     .child(
@@ -228,6 +242,7 @@ impl TrackColourView {
                             translate(cx, "video-use-the-point-s-colour"),
                         )
                         .flat()
+                        .side_padding(7.0)
                         .disabled(!ready)
                         .on_click(move |_, _, cx| {
                             let _ = weak.update(cx, |this, cx| {
@@ -336,8 +351,13 @@ impl Render for TrackColourView {
                 self.parts.result_field(cx).into_any_element(),
                 cx,
             ))
-            .child(self.parts.problem(cx));
-        dialog_body(NATURAL_WIDTH, body)
+            .children(self.parts.problem(cx));
+        let ends_width = if alpha {
+            self.ends_width.get()
+        } else {
+            px(0.0)
+        };
+        dialog_body(NATURAL_WIDTH.max(f32::from(ends_width)), body)
     }
 }
 
@@ -390,8 +410,7 @@ pub fn open_track_colour(shell: WindowId, cx: &mut App) -> Result<(), SharedStri
     commit_typed_text(shell, cx);
     let analysis = open(shell, mode, cx).map_err(|problem| problem_text(problem, mode, cx))?;
     let mut spec = super::dialog_spec(&analysis, cx);
-    spec.smallest_width = Some(px(632.0));
-    spec.smallest_height = Some(px(566.0));
+    spec.shrink = size(px(0.0), px(115.0));
     show_dialog_window(
         spec,
         move |window, cx| cx.new(|cx| TrackColourView::new(analysis.clone(), window, cx)),

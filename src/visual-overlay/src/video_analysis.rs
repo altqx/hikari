@@ -15,10 +15,11 @@ use hikari_shell::{
     dialog_window_handle, hide_from_video, log_notice, media_session_in, show_on_video,
 };
 use hikari_subtitle::LineId;
+use hikari_tools::AegisubFrameTimes;
 use hikari_video::analysis::{
-    AegisubFrameTimes, ColourTrackOptions, FadeOptions, FadeProblem, FadeTimes, FramePoint,
-    KeyColour, LineFrames, PointPath, colour_distance, colour_track_tags, find_fade, line_frames,
-    point_clip, replace_texts, with_colour_track, with_fade,
+    ColourTrackOptions, FadeOptions, FadeProblem, FadeTimes, FramePoint, KeyColour, LineFrames,
+    PointPath, colour_distance, colour_track_tags, find_fade, line_frames, point_clip,
+    replace_texts, with_colour_track, with_fade,
 };
 use hikari_video::frame::{VideoDecoder, VideoDecoderFactory};
 use serde_json::json;
@@ -42,6 +43,15 @@ pub use track_colour_view::open_track_colour;
 pub struct AnalysisDecoders(pub Arc<dyn VideoDecoderFactory>);
 
 impl Global for AnalysisDecoders {}
+
+#[derive(Clone, Copy, Default)]
+struct KeptChoices {
+    point: FramePoint,
+    colour_options: ColourTrackOptions,
+    fade_options: FadeOptions,
+}
+
+impl Global for KeptChoices {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
@@ -471,7 +481,7 @@ impl VideoAnalysis {
             return Ok(None);
         };
         let fade = find_fade(
-            &self.times,
+            |frame| self.times.ms_from_frame(frame),
             &self.distances(),
             l.frames.first,
             self.current,
@@ -605,6 +615,11 @@ impl VideoAnalysis {
         self._reader = None;
         self.preview.clear();
         self.show_preview(cx);
+        cx.set_global(KeptChoices {
+            point: self.point,
+            colour_options: self.colour_options,
+            fade_options: self.fade_options,
+        });
     }
 }
 
@@ -636,13 +651,7 @@ fn open(shell: WindowId, mode: Mode, cx: &mut App) -> Result<Entity<VideoAnalysi
         .map(|d| d.0.clone())
         .ok_or(Problem::NoVideo)?;
     let frame_count = starts.len() as i64;
-    let fps = match (starts.first(), starts.last()) {
-        (Some(first), Some(last)) if frame_count > 1 => {
-            (frame_count - 1) as f64 * 1000.0 / (last - first).max(1) as f64
-        }
-        _ => 24000.0 / 1001.0,
-    };
-    let times = AegisubFrameTimes::vfr(starts, 1000.0 / fps);
+    let times = AegisubFrameTimes::from_frame_starts(starts).ok_or(Problem::NoVideo)?;
     let entity = editable_session_entity(shell, cx).ok_or(Problem::NoLine)?;
     let session = entity.read(cx).session();
     let active = session.selection().active.ok_or(Problem::NoLine)?;
@@ -662,7 +671,7 @@ fn open(shell: WindowId, mode: Mode, cx: &mut App) -> Result<Entity<VideoAnalysi
         let end_ms = line.end.value.microseconds() / 1000;
         let item = AnalysedLine {
             id: line.id,
-            frames: line_frames(&times, start_ms, end_ms),
+            frames: line_frames(|ms| times.frame_from_ms(ms), start_ms, end_ms),
             start_ms,
             end_ms,
         };
@@ -687,15 +696,18 @@ fn open(shell: WindowId, mode: Mode, cx: &mut App) -> Result<Entity<VideoAnalysi
         }
     };
     let session = entity.entity_id();
+    let kept = cx.try_global::<KeptChoices>().copied().unwrap_or_default();
     media.update(cx, |m, mcx| {
         m.pause(Instant::now(), mcx);
     });
     Ok(cx.new(|cx| VideoAnalysis {
         current,
         frame_size,
-        point: clip.unwrap_or_default(),
+        point: clip.unwrap_or(kept.point),
         point_from_clip: clip.is_some(),
         line_number,
+        colour_options: kept.colour_options,
+        fade_options: kept.fade_options,
         _loader: Some(VideoAnalysis::load_still(path, factory, current, cx)),
         ..VideoAnalysis::new(shell, mode, session, times, lines, frames)
     }))
@@ -782,7 +794,7 @@ mod tests {
                 let red = KeyColour { r: 255, g: 0, b: 0 };
                 for (mode, count, frames, written) in [
                     (Mode::TrackColour, 1, 0..=0, "{\\c&H0000FF&}typed"),
-                    (Mode::FindFade, 10, 0..=10, "{\\fad(250,250)}typed"),
+                    (Mode::FindFade, 10, 0..=10, "{\\fad(200,300)}typed"),
                 ] {
                     let document = SubtitleDocument::new(load_ass(SCRIPT.as_bytes()).document);
                     let line = document.lines().next().expect("line").id;
@@ -816,7 +828,10 @@ mod tests {
                             WindowId(0),
                             mode,
                             entity.entity_id(),
-                            AegisubFrameTimes::cfr(10, 1),
+                            AegisubFrameTimes::from_frame_starts(
+                                (0..11).map(|f| f * 100).collect(),
+                            )
+                            .expect("times"),
                             vec![read],
                             frames.collect(),
                         )

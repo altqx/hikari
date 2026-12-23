@@ -123,12 +123,12 @@ impl FindFadeView {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(label("video-point").h(px(24.0)).flex().items_center())
-            .child(label("video-find").h(px(24.0)).flex().items_center());
+            .child(label("video-point").h(px(26.0)).flex().items_center())
+            .child(label("video-find").h(px(26.0)).flex().items_center());
         let point = self
             .parts
             .point_row()
-            .h(px(24.0))
+            .h(px(26.0))
             .child(label("video-colour-afb30090"))
             .child(
                 swatch(colour, p)
@@ -141,7 +141,7 @@ impl FindFadeView {
             );
         let tip = translate(cx, "video-how-far-in-rgb-a");
         let find = row(8.0)
-            .h(px(24.0))
+            .h(px(26.0))
             .child(self.fade_box("find-fade-in", "video-fade-in", |o| &mut o.fade_in, cx))
             .child(self.fade_box("find-fade-out", "video-fade-out", |o| &mut o.fade_out, cx))
             .child(label("video-tolerance"))
@@ -202,7 +202,7 @@ impl Render for FindFadeView {
             .child(self.options(&p, cx))
             .child(self.chart(&p, cx))
             .child(result)
-            .child(self.parts.problem(cx));
+            .children(self.parts.problem(cx));
         dialog_body(NATURAL_WIDTH, body)
     }
 }
