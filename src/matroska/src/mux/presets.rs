@@ -2,6 +2,7 @@ use std::cmp::Reverse;
 use std::fs;
 use std::path::{Component, Path};
 
+use crate::mux::picks::has_language;
 use crate::mux::recipes::{
     MuxPreset, MuxRule, join_shell_options, track_from_source, track_to_add,
 };
@@ -205,7 +206,7 @@ fn rule_for(track: &MuxTrackPlan, source: &MuxSource) -> Option<MuxRule> {
 
 /// `text` with the video's and the script's names as name parts; `None` when braces in it would be
 /// read as one.
-fn pattern_for(text: &str, tokens: &OutputTokens) -> Option<String> {
+pub(super) fn pattern_for(text: &str, tokens: &OutputTokens) -> Option<String> {
     if text.is_empty() || text.contains(['{', '}']) {
         return None;
     }
@@ -240,16 +241,13 @@ impl MuxRule {
     pub(super) fn matches(&self, track: &MuxTrackPlan) -> bool {
         let is_wanted = |wanted: TrackType| wanted == track.track_type;
         let comes_from = |from: &str| from.eq_ignore_ascii_case(FROM_SOURCE) == track.from_source;
-        let has_language = |prefix: &str| {
-            let language = track.language.as_deref().unwrap_or(NO_LANGUAGE);
-            let (language, prefix) = (language.to_ascii_lowercase(), prefix.to_ascii_lowercase());
-            language
-                .strip_prefix(&prefix)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
-        };
+        let language = track.language.as_deref().unwrap_or(NO_LANGUAGE);
         self.track_type.is_none_or(is_wanted)
             && self.from.as_deref().is_none_or(comes_from)
-            && self.language.as_deref().is_none_or(has_language)
+            && self
+                .language
+                .as_deref()
+                .is_none_or(|prefix| has_language(language, prefix))
     }
 }
 

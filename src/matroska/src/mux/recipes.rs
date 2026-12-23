@@ -174,7 +174,7 @@ fn refuse_hss(file: &Path) -> Result<(), MuxError> {
     })
 }
 
-fn bad_recipe(reason: impl std::fmt::Display) -> MuxError {
+pub(super) fn bad_recipe(reason: impl std::fmt::Display) -> MuxError {
     MuxError::BadRecipe {
         reason: reason.to_string(),
     }
