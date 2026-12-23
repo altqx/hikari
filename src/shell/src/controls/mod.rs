@@ -13,6 +13,7 @@ mod quick_pick;
 mod range;
 mod style;
 mod surface;
+mod switch;
 mod tier_chip;
 mod tier_save;
 mod tier_transfer;
