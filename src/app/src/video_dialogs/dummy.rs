@@ -3,26 +3,32 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
-    Global, IntoElement, KeyDownEvent, Pixels, Render, SharedString, Subscription, Window, canvas,
-    div, prelude::*, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, ElementId, Entity,
+    FocusHandle, Focusable, IntoElement, Pixels, Render, SharedString, Subscription, Window,
+    canvas, div, prelude::*, px,
 };
+use gpui_component::input::InputState;
+use hikari_a11y::ControlA11yExt as _;
 use hikari_i18n::FluentValue;
 use hikari_settings::WindowId;
-use hikari_shell::{
-    ColourPickerOptions, ColourPopover, ColourPopoverEvent, DialogContent, DialogWindowHandle,
-    DialogWindowSpec, I18nHandle, Modality, SettingsHandle, TagColour, open_dialog_window,
+use hikari_shell::controls::{
+    CheckBox, ComboBox, ControlColours, EditableComboBox, SpinBox, SpinBoxEvent, control_focus,
+    rgba, tab_focused, with_tooltip,
 };
-use hikari_theme::ThemeMetrics;
+use hikari_shell::{
+    AppDialog, ColourPickerOptions, ColourPopover, ColourPopoverEvent, DialogContent,
+    DialogWindowSpec, I18nHandle, LocaleDirectionExt as _, Modality, SettingsHandle, TagColour,
+    dialog_window_handle, program_direction, show_dialog_window,
+};
 use hikari_video::sources::{dummy_video_frames, dummy_video_text};
 
 use super::kit::{
-    DialogHandle, Palette, TextKey, check_box, chevron_pointing, combo_box, editable_combo,
-    form_row, note, popup_list, push_button, text_box, text_key, tr, tr_args,
+    accept_only, column, form, monospace_field, note, push_button, text_input, tr, tr_args,
 };
 use crate::video_open::open_video;
 use crate::video_wiring::ensure_video_panel_visible;
 
+const DIALOG_ID: &str = "dummyVideo";
 const RESOLUTIONS: [&str; 11] = [
     "640x480 (SD fullscreen)",
     "704x480 (SD anamorphic)",
@@ -48,11 +54,10 @@ const FPS_CHOICES: [&str; 9] = [
     "60000/1001",
 ];
 const DEFAULT_COLOUR: &str = "&HFEA32F&";
-const WIDTH_RANGE: (i32, i32) = (300, 100_000);
-const HEIGHT_RANGE: (i32, i32) = (200, 100_000);
-const LABEL_WIDTH: f32 = 128.0;
+const WIDTH_RANGE: (i64, i64) = (300, 100_000);
+const HEIGHT_RANGE: (i64, i64) = (200, 100_000);
 
-fn resolution_size(text: &str) -> Option<(i32, i32)> {
+fn resolution_size(text: &str) -> Option<(i64, i64)> {
     let head = text.split(' ').next()?;
     let (w, h) = head.split_once('x')?;
     Some((w.parse().ok()?, h.parse().ok()?))
@@ -99,208 +104,157 @@ fn ass_text(r: u8, g: u8, b: u8) -> String {
     format!("&H{b:02X}{g:02X}{r:02X}&")
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Field {
-    Width,
-    Height,
-    Colour,
-    Fps,
-    Duration,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Menu {
-    Resolution,
-    Fps,
-}
-
-struct OpenDummyVideo(DialogWindowHandle);
-
-impl Global for OpenDummyVideo {}
-
 pub(crate) struct DummyVideoWindow {
-    focus: FocusHandle,
     open_focus: FocusHandle,
-    handle: DialogHandle,
     main_window: AnyWindowHandle,
-    width: String,
-    height: String,
-    colour: String,
-    colour_before: String,
+    width: Entity<SpinBox>,
+    height: Entity<SpinBox>,
+    colour: Entity<InputState>,
+    colour_before: SharedString,
     pattern: bool,
-    fps: String,
-    duration: String,
-    field: Option<Field>,
-    menu: Option<Menu>,
+    fps: Entity<InputState>,
+    duration: Entity<InputState>,
     swatch: Rc<Cell<Bounds<Pixels>>>,
-    picker: Option<Entity<ColourPopover>>,
-    _picker_events: Option<Subscription>,
-    refused: Option<String>,
+    picker: Option<(Entity<ColourPopover>, Subscription)>,
+    refused: Option<SharedString>,
+    _changes: Vec<Subscription>,
 }
 
 impl DummyVideoWindow {
-    fn new(main_window: AnyWindowHandle, handle: DialogHandle, cx: &mut Context<Self>) -> Self {
+    fn new(main_window: AnyWindowHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut changes = Vec::new();
+        let mut size_box = |value: i64, range: (i64, i64), name: &str, cx: &mut Context<Self>| {
+            let name = tr(cx, name);
+            let spin = cx.new(|cx| {
+                let mut spin = SpinBox::new(value, range.0, range.1, window, cx);
+                spin.set_aria_label(name, cx);
+                spin
+            });
+            changes.push(cx.subscribe(&spin, |_, _, _: &SpinBoxEvent, cx| cx.notify()));
+            spin
+        };
+        let width = size_box(1920, WIDTH_RANGE, "video-width", cx);
+        let height = size_box(1080, HEIGHT_RANGE, "video-height", cx);
+        let (colour, colour_changes) = text_input(DEFAULT_COLOUR, window, cx);
+        let (fps, fps_changes) = text_input(FPS_CHOICES[0], window, cx);
+        let (duration, duration_changes) = text_input("0:25:00.00", window, cx);
+        changes.extend([colour_changes, fps_changes, duration_changes]);
+        accept_only(&fps, |c| c.is_ascii_digit() || matches!(c, '.' | '/'), cx);
         Self {
-            focus: cx.focus_handle(),
             open_focus: cx.focus_handle().tab_stop(true),
-            handle,
             main_window,
-            width: "1920".to_owned(),
-            height: "1080".to_owned(),
-            colour: DEFAULT_COLOUR.to_owned(),
-            colour_before: DEFAULT_COLOUR.to_owned(),
+            width,
+            height,
+            colour,
+            colour_before: SharedString::from(DEFAULT_COLOUR),
             pattern: false,
-            fps: FPS_CHOICES[0].to_owned(),
-            duration: "0:25:00.00".to_owned(),
-            field: None,
-            menu: None,
+            fps,
+            duration,
             swatch: Rc::default(),
             picker: None,
-            _picker_events: None,
             refused: None,
+            _changes: changes,
         }
     }
 
-    fn accept(&self, cx: &mut App) {
-        if let Some(handle) = self.handle.borrow().clone() {
-            handle.accept(cx);
-        }
-    }
-
-    fn reject(&self, cx: &mut App) {
-        if let Some(handle) = self.handle.borrow().clone() {
-            handle.reject(cx);
-        }
-    }
-
-    fn size_value(text: &str, range: (i32, i32)) -> i32 {
-        text.parse::<i32>()
-            .unwrap_or(range.0)
-            .clamp(range.0, range.1)
-    }
-
-    fn width_value(&self) -> i32 {
-        Self::size_value(&self.width, WIDTH_RANGE)
-    }
-
-    fn height_value(&self) -> i32 {
-        Self::size_value(&self.height, HEIGHT_RANGE)
-    }
-
-    fn preset(&self) -> Option<usize> {
-        let size = (self.width_value(), self.height_value());
+    fn preset(&self, cx: &App) -> Option<usize> {
+        let size = (self.width.read(cx).value(), self.height.read(cx).value());
         RESOLUTIONS
             .iter()
             .position(|r| resolution_size(r) == Some(size))
     }
 
-    fn frames(&self) -> Option<i32> {
-        dummy_video_frames(&self.fps, duration_ms(&self.duration).unwrap_or(0).max(0)).ok()
+    fn duration_ms(&self, cx: &App) -> Option<i32> {
+        duration_ms(&self.duration.read(cx).value())
     }
 
-    fn commit_field(&mut self) {
-        match self.field {
-            Some(Field::Width) => self.width = self.width_value().to_string(),
-            Some(Field::Height) => self.height = self.height_value().to_string(),
-            _ => {}
+    fn frames(&self, cx: &App) -> Option<i32> {
+        let duration = self.duration_ms(cx).unwrap_or(0).max(0);
+        dummy_video_frames(&self.fps.read(cx).value(), duration).ok()
+    }
+
+    fn rgb(&self, cx: &App) -> (u8, u8, u8) {
+        ass_rgb(&self.colour.read(cx).value())
+            .or_else(|| ass_rgb(DEFAULT_COLOUR))
+            .unwrap_or_default()
+    }
+
+    fn open_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for size in [&self.width, &self.height] {
+            size.update(cx, |size, cx| size.commit(window, cx));
         }
-    }
-
-    fn set_field(&mut self, field: Option<Field>, window: &mut Window, cx: &mut Context<Self>) {
-        self.commit_field();
-        self.field = field;
-        self.menu = None;
-        window.focus(&self.focus, cx);
-        cx.notify();
-    }
-
-    fn step(&mut self, field: Field, dir: i32, cx: &mut Context<Self>) {
-        self.commit_field();
-        match field {
-            Field::Width => {
-                self.width = (self.width_value() + dir)
-                    .clamp(WIDTH_RANGE.0, WIDTH_RANGE.1)
-                    .to_string()
-            }
-            Field::Height => {
-                self.height = (self.height_value() + dir)
-                    .clamp(HEIGHT_RANGE.0, HEIGHT_RANGE.1)
-                    .to_string()
-            }
-            _ => {}
-        }
-        cx.notify();
-    }
-
-    fn open_video(&mut self, cx: &mut Context<Self>) {
-        self.commit_field();
-        let Some(duration) = duration_ms(&self.duration) else {
+        let Some(duration) = self.duration_ms(cx).filter(|_| self.frames(cx).is_some()) else {
             return;
         };
-        if self.frames().is_none() {
-            return;
-        }
-        let (r, g, b) = ass_rgb(&self.colour)
-            .or_else(|| ass_rgb(DEFAULT_COLOUR))
-            .unwrap_or_default();
-        let text = match dummy_video_text(
-            &self.fps,
+        let (r, g, b) = self.rgb(cx);
+        let pixels = |size: &Entity<SpinBox>| size.read(cx).value() as i32;
+        let text = dummy_video_text(
+            &self.fps.read(cx).value(),
             duration.max(0),
-            self.width_value(),
-            self.height_value(),
+            pixels(&self.width),
+            pixels(&self.height),
             r,
             g,
             b,
             self.pattern,
-        ) {
-            Ok(text) => text,
-            Err(_) => {
-                self.refused = Some(tr(cx, "video-invalid-fps-value").to_string());
-                cx.notify();
-                return;
-            }
-        };
-        open_dummy(&text, self.main_window, cx);
-        self.accept(cx);
-    }
-
-    fn open_picker(&mut self, cx: &mut Context<Self>) {
-        let (Some(i18n), Some(settings)) = (
-            cx.try_global::<I18nHandle>().map(|h| h.0.clone()),
-            cx.try_global::<SettingsHandle>().map(|h| h.0.clone()),
-        ) else {
+        );
+        let Ok(text) = text else {
+            self.refused = Some(tr(cx, "video-invalid-fps-value"));
+            cx.notify();
             return;
         };
-        let picker = match &self.picker {
-            Some(picker) => picker.clone(),
-            None => {
-                let picker = cx.new(|cx| ColourPopover::installed(i18n, settings, WindowId(0), cx));
-                self._picker_events = Some(cx.subscribe(
-                    &picker,
-                    |this, _, event: &ColourPopoverEvent, cx| {
-                        match event {
-                            ColourPopoverEvent::Preview(c) | ColourPopoverEvent::Accept(c) => {
-                                this.colour = ass_text(c.r, c.g, c.b);
-                            }
-                            ColourPopoverEvent::Cancel => {
-                                this.colour = this.colour_before.clone();
-                            }
-                            ColourPopoverEvent::Clear | ColourPopoverEvent::StartScreenSample => {}
-                        }
-                        cx.notify();
-                    },
-                ));
-                self.picker = Some(picker.clone());
-                picker
-            }
+        open_dummy(&text, self.main_window, cx);
+        if let Some(handle) = dialog_window_handle(DIALOG_ID, cx) {
+            handle.accept(cx);
+        }
+    }
+
+    fn set_colour(&self, colour: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+        let colour = colour.into();
+        self.colour
+            .update(cx, |input, cx| input.set_value(colour, window, cx));
+    }
+
+    fn picker(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<ColourPopover>> {
+        if let Some((picker, _)) = &self.picker {
+            return Some(picker.clone());
+        }
+        let i18n = cx.try_global::<I18nHandle>()?.0.clone();
+        let settings = cx.try_global::<SettingsHandle>()?.0.clone();
+        let picker = cx.new(|cx| ColourPopover::installed(i18n, settings, WindowId(0), cx));
+        let picks = cx.subscribe_in(
+            &picker,
+            window,
+            |this, _, event: &ColourPopoverEvent, window, cx| {
+                match event {
+                    ColourPopoverEvent::Preview(c) | ColourPopoverEvent::Accept(c) => {
+                        this.set_colour(ass_text(c.r, c.g, c.b), window, cx);
+                    }
+                    ColourPopoverEvent::Cancel => {
+                        this.set_colour(this.colour_before.clone(), window, cx);
+                    }
+                    ColourPopoverEvent::Clear | ColourPopoverEvent::StartScreenSample => {}
+                }
+                cx.notify();
+            },
+        );
+        self.picker = Some((picker.clone(), picks));
+        Some(picker)
+    }
+
+    fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(picker) = self.picker(window, cx) else {
+            return;
         };
         if let Some(c) = picker.update(cx, |picker, cx| picker.accept_for_reopen(cx)) {
-            self.colour = ass_text(c.r, c.g, c.b);
+            self.set_colour(ass_text(c.r, c.g, c.b), window, cx);
         }
-        self.colour_before = self.colour.clone();
-        let (r, g, b) = ass_rgb(&self.colour)
-            .or_else(|| ass_rgb(DEFAULT_COLOUR))
-            .unwrap_or_default();
+        self.colour_before = self.colour.read(cx).value();
+        let (r, g, b) = self.rgb(cx);
         let options = ColourPickerOptions {
             title: tr(cx, "video-colour-afb30090"),
             has_alpha: false,
@@ -310,400 +264,198 @@ impl DummyVideoWindow {
         picker.update(cx, |picker, cx| {
             picker.open_with(TagColour::rgb(r, g, b), options, cx);
         });
-        self.menu = None;
         cx.notify();
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.picker.as_ref().is_some_and(|p| p.read(cx).is_open()) {
-            return;
+    fn resolution_field(&self, cx: &mut Context<Self>) -> AnyElement {
+        let dir = program_direction(cx);
+        let preset = self.preset(cx);
+        let (width, height) = (self.width.clone(), self.height.clone());
+        let mut presets = ComboBox::new(
+            "dummy-resolution",
+            RESOLUTIONS.map(SharedString::from).to_vec(),
+            preset,
+        )
+        .aria_label(tr(cx, "video-video-resolution"))
+        .on_select(move |index, window, cx| {
+            if let Some((w, h)) = resolution_size(RESOLUTIONS[index]) {
+                width.update(cx, |spin, cx| spin.set_value(w, window, cx));
+                height.update(cx, |spin, cx| spin.set_value(h, window, cx));
+            }
+        });
+        if preset.is_none() {
+            presets = presets.display_text(tr(cx, "video-custom"));
         }
-        let key = text_key(ev);
-        match (key, self.field) {
-            (TextKey::Escape, _) if self.menu.is_some() => {
-                self.menu = None;
-                cx.stop_propagation();
-            }
-            (TextKey::Escape | TextKey::Enter, _) => return,
-            (TextKey::Tab, _) => {
-                self.commit_field();
-                self.field = Some(match self.field {
-                    Some(Field::Width) => Field::Height,
-                    Some(Field::Height) => Field::Colour,
-                    Some(Field::Colour) => Field::Fps,
-                    Some(Field::Fps) => Field::Duration,
-                    Some(Field::Duration) | None => Field::Width,
-                });
-                cx.stop_propagation();
-            }
-            (TextKey::Backspace, Some(field)) => {
-                self.text_mut(field).pop();
-                cx.stop_propagation();
-            }
-            (TextKey::Insert(text), Some(field)) => {
-                let allowed = |c: char| match field {
-                    Field::Width | Field::Height => c.is_ascii_digit(),
-                    Field::Fps => c.is_ascii_digit() || c == '.' || c == '/',
-                    Field::Colour | Field::Duration => true,
-                };
-                let target = self.text_mut(field);
-                target.extend(text.chars().filter(|c| allowed(*c)));
-                cx.stop_propagation();
-            }
-            _ => match ev.keystroke.key.as_str() {
-                "up" if matches!(self.field, Some(Field::Width | Field::Height)) => {
-                    if let Some(f) = self.field {
-                        self.step(f, 1, cx);
-                    }
-                    cx.stop_propagation();
-                }
-                "down" if matches!(self.field, Some(Field::Width | Field::Height)) => {
-                    if let Some(f) = self.field {
-                        self.step(f, -1, cx);
-                    }
-                    cx.stop_propagation();
-                }
-                _ => return,
-            },
-        }
-        cx.notify();
-    }
-
-    fn text_mut(&mut self, field: Field) -> &mut String {
-        match field {
-            Field::Width => &mut self.width,
-            Field::Height => &mut self.height,
-            Field::Colour => &mut self.colour,
-            Field::Fps => &mut self.fps,
-            Field::Duration => &mut self.duration,
-        }
-    }
-
-    fn field_click(
-        &self,
-        field: Field,
-        cx: &mut Context<Self>,
-    ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
-        let entity = cx.entity().downgrade();
-        move |_, window, cx| {
-            if let Some(this) = entity.upgrade() {
-                this.update(cx, |this, cx| this.set_field(Some(field), window, cx));
-            }
-        }
-    }
-
-    fn spin(
-        &self,
-        field: Field,
-        id: &'static str,
-        p: &Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let focused = self.field == Some(field);
-        let raw = match field {
-            Field::Width => &self.width,
-            _ => &self.height,
-        };
-        let shown = if focused {
-            raw.clone()
-        } else {
-            raw.parse::<i32>().unwrap_or(0).to_string()
-        };
-        let text = p.text;
-        let arrow = |dir: i32, ix: usize, cx: &mut Context<Self>| {
-            div()
-                .id((id, ix))
-                .w_full()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .child(chevron_pointing(text, dir > 0))
-                .on_click(cx.listener(move |this, _, _, cx| this.step(field, dir, cx)))
-        };
-        div()
-            .h(px(24.0))
-            .w(px(120.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .rounded(px(ThemeMetrics::RADIUS))
-            .border_1()
-            .border_color(if focused { p.accent } else { p.control })
-            .bg(p.field)
+        let size = |spin: &Entity<SpinBox>| div().w(px(120.0)).flex_none().child(spin.clone());
+        let times = note("×", ControlColours::active(cx).muted);
+        column(6.0, dir)
+            .child(div().w_full().child(presets))
             .child(
                 div()
-                    .id((id, 2usize))
-                    .flex_1()
-                    .px(px(6.0))
-                    .cursor_text()
                     .flex()
-                    .justify_center()
-                    .child(SharedString::from(shown))
-                    .child(
-                        div()
-                            .text_color(p.accent)
-                            .child(if focused { "|" } else { "" }),
-                    )
-                    .on_click(self.field_click(field, cx)),
-            )
-            .child(
-                div()
-                    .w(px(16.0))
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(arrow(1, 1, cx))
-                    .child(arrow(-1, 0, cx)),
+                    .flex_row_for(dir)
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(size(&self.width))
+                    .child(times)
+                    .child(size(&self.height)),
             )
             .into_any_element()
     }
-}
 
-impl Render for DummyVideoWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::of(cx);
-        let preset = self.preset();
-        let duration = duration_ms(&self.duration);
-        let frames = self.frames();
-
-        let resolution_text = preset
-            .map(|ix| SharedString::from(RESOLUTIONS[ix]))
-            .unwrap_or_else(|| tr(cx, "video-custom"));
-        let mut resolution = div().relative().w_full().child(
-            combo_box(
-                "dummy-resolution",
-                resolution_text,
-                260.0,
-                self.menu == Some(Menu::Resolution),
-                &p,
-            )
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.set_field(None, window, cx);
-                this.menu = Some(Menu::Resolution);
-            })),
-        );
-        if self.menu == Some(Menu::Resolution) {
-            let entries: Vec<String> = RESOLUTIONS.iter().map(|s| (*s).to_owned()).collect();
-            resolution =
-                resolution.child(div().absolute().top(px(26.0)).left_0().child(popup_list(
-                    "dummy-resolution-list",
-                    None,
-                    260.0,
-                    &entries,
-                    preset,
-                    &p,
-                    cx,
-                    |this: &mut Self, picked, _, cx| {
-                        if let Some((w, h)) = picked.and_then(|ix| resolution_size(RESOLUTIONS[ix]))
-                        {
-                            this.width = w.to_string();
-                            this.height = h.to_string();
-                        }
-                        this.menu = None;
-                        cx.notify();
-                    },
-                )));
-        }
-        let sizes = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(6.0))
-            .child(self.spin(Field::Width, "dummy-width", &p, cx))
-            .child(div().text_color(p.muted).child("×"))
-            .child(self.spin(Field::Height, "dummy-height", &p, cx));
-        let resolution_col = div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(resolution)
-            .child(sizes);
-
-        let swatch_colour = ass_rgb(&self.colour)
-            .map(|(r, g, b)| gpui::rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)));
-        let swatch_bounds = Rc::clone(&self.swatch);
-        let mut swatch = div()
-            .id("dummy-colour-swatch")
+    fn swatch(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let colours = ControlColours::active(cx);
+        let id = ElementId::from("dummy-colour-swatch");
+        let focus = control_focus(&id, None, true, window, cx);
+        let outline = if tab_focused(&focus, window, cx) {
+            colours.focus
+        } else {
+            colours.control
+        };
+        let shown = ass_rgb(&self.colour.read(cx).value());
+        let bounds = Rc::clone(&self.swatch);
+        let name = tr(cx, "video-choose-the-colour");
+        let swatch = div()
+            .id(id)
+            .track_focus(&focus)
+            .a11y_button(name.clone())
             .relative()
             .child(
-                canvas(
-                    move |bounds, _, _| swatch_bounds.set(bounds),
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
+                canvas(move |at, _, _| bounds.set(at), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
             )
             .w(px(32.0))
             .h(px(24.0))
             .rounded(px(2.0))
             .border_1()
-            .border_color(p.control)
-            .cursor_pointer()
-            .tooltip({
-                let tip = tr(cx, "video-choose-the-colour");
-                move |_, cx| cx.new(|_| super::kit::Tip(tip.clone())).into()
+            .border_color(rgba(outline))
+            .when_some(shown, |swatch, (r, g, b)| {
+                swatch.bg(rgba(hikari_theme::Colour::from_rgba(r, g, b, 255)))
             })
-            .on_click(cx.listener(|this, _, _, cx| this.open_picker(cx)));
-        if let Some(c) = swatch_colour {
-            swatch = swatch.bg(c);
-        }
-        let colour_row = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(6.0))
-            .child(swatch)
-            .child(
-                text_box(
-                    "dummy-colour",
-                    &self.colour,
-                    112.0,
-                    self.field == Some(Field::Colour),
-                    true,
-                    &p,
-                )
-                .on_click(self.field_click(Field::Colour, cx)),
-            )
-            .children(self.picker.clone());
-        let colour_col = div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(colour_row)
-            .child(
-                check_box(
-                    "dummy-pattern",
-                    tr(cx, "video-checkerboard-pattern"),
-                    self.pattern,
-                    &p,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.pattern = !this.pattern;
+            .on_click(cx.listener(|this, _, window, cx| this.open_picker(window, cx)));
+        with_tooltip(swatch, Some(name))
+    }
+
+    fn colour_field(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let dir = program_direction(cx);
+        let view = cx.weak_entity();
+        let text = monospace_field("dummy-colour", &self.colour, cx)
+            .aria_label(tr(cx, "video-colour-afb30090"));
+        let pattern = CheckBox::new("dummy-pattern", tr(cx, "video-checkerboard-pattern"))
+            .checked(self.pattern)
+            .on_toggle(move |checked, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.pattern = checked;
                     cx.notify();
-                })),
+                });
+            });
+        column(6.0, dir)
+            .child(
+                div()
+                    .flex()
+                    .flex_row_for(dir)
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(self.swatch(window, cx))
+                    .child(div().w(px(112.0)).child(text))
+                    .children(self.picker.as_ref().map(|(picker, _)| picker.clone())),
+            )
+            .child(pattern)
+            .into_any_element()
+    }
+
+    fn fps_field(&self, cx: &App) -> AnyElement {
+        let problem = self
+            .frames(cx)
+            .is_none()
+            .then(|| tr(cx, "video-must-be-from-15-to"));
+        let choices = FPS_CHOICES.map(SharedString::from).to_vec();
+        let combo = EditableComboBox::new("dummy-fps", &self.fps, choices)
+            .aria_label(tr(cx, "video-frames-per-second"))
+            .aria_description(problem.clone().unwrap_or_default());
+        let danger = ControlColours::active(cx).danger;
+        column(6.0, program_direction(cx))
+            .child(div().w(px(112.0)).child(combo))
+            .children(problem.map(|problem| note(problem, danger)))
+            .into_any_element()
+    }
+
+    fn duration_field(&self, cx: &App) -> AnyElement {
+        let colours = ControlColours::active(cx);
+        let said = match (self.duration_ms(cx), self.frames(cx)) {
+            (None, _) => Some((tr(cx, "video-type-a-time-such-as"), colours.danger)),
+            (Some(_), None) => None,
+            (Some(_), Some(frames)) => {
+                let frames = FluentValue::from(frames.max(0));
+                let count = tr_args(cx, "video-this-gives-frames", &[("arg1", frames)]);
+                Some((count.into(), colours.muted))
+            }
+        };
+        let field = monospace_field("dummy-duration", &self.duration, cx)
+            .aria_label(tr(cx, "video-duration"))
+            .aria_description(
+                said.as_ref()
+                    .map(|(text, _)| text.clone())
+                    .unwrap_or_default(),
             );
-
-        let fps_entity = cx.entity().downgrade();
-        let fps_combo = editable_combo(
-            "dummy-fps",
-            &self.fps,
-            112.0,
-            self.field == Some(Field::Fps),
-            self.menu == Some(Menu::Fps),
-            &p,
-            self.field_click(Field::Fps, cx),
-            move |_, window, cx| {
-                if let Some(this) = fps_entity.upgrade() {
-                    this.update(cx, |this, cx| {
-                        this.set_field(Some(Field::Fps), window, cx);
-                        this.menu = Some(Menu::Fps);
-                    });
-                }
-            },
-        );
-        let mut fps_wrap = div().relative().child(fps_combo);
-        if self.menu == Some(Menu::Fps) {
-            let entries: Vec<String> = FPS_CHOICES.iter().map(|s| (*s).to_owned()).collect();
-            let current = FPS_CHOICES.iter().position(|s| *s == self.fps);
-            fps_wrap = fps_wrap.child(div().absolute().top(px(26.0)).left_0().child(popup_list(
-                "dummy-fps-list",
-                None,
-                112.0,
-                &entries,
-                current,
-                &p,
-                cx,
-                |this: &mut Self, picked, _, cx| {
-                    if let Some(ix) = picked {
-                        this.fps = FPS_CHOICES[ix].to_owned();
-                    }
-                    this.menu = None;
-                    cx.notify();
-                },
-            )));
-        }
-        let mut fps_col = div().flex().flex_col().gap(px(6.0)).child(fps_wrap);
-        if frames.is_none() {
-            fps_col = fps_col.child(note(tr(cx, "video-must-be-from-15-to"), p.danger));
-        }
-
-        let mut duration_col = div().flex().flex_col().gap(px(6.0)).child(
-            text_box(
-                "dummy-duration",
-                &self.duration,
-                112.0,
-                self.field == Some(Field::Duration),
-                true,
-                &p,
+        let refused = self.refused.clone().map(|text| (text, colours.danger));
+        column(6.0, program_direction(cx))
+            .child(div().w(px(112.0)).child(field))
+            .children(
+                said.into_iter()
+                    .chain(refused)
+                    .map(|(text, colour)| note(text, colour)),
             )
-            .font_family("monospace")
-            .on_click(self.field_click(Field::Duration, cx)),
-        );
-        if duration.is_none() {
-            duration_col = duration_col.child(note(tr(cx, "video-type-a-time-such-as"), p.danger));
-        }
-        if let (Some(frames), Some(_)) = (frames, duration) {
-            duration_col = duration_col.child(note(
-                tr_args(
-                    cx,
-                    "video-this-gives-frames",
-                    &[("arg1", FluentValue::from(frames.max(0)))],
-                ),
-                p.muted,
-            ));
-        }
-        if let Some(refused) = &self.refused {
-            duration_col = duration_col.child(note(refused.clone(), p.danger));
-        }
+            .into_any_element()
+    }
+}
 
-        div()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .child(form_row(
-                tr(cx, "video-video-resolution"),
-                LABEL_WIDTH,
-                resolution_col,
-            ))
-            .child(form_row(
+impl Focusable for DummyVideoWindow {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.open_focus.clone()
+    }
+}
+
+impl AppDialog for DummyVideoWindow {
+    fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picking = self
+            .picker
+            .as_ref()
+            .is_some_and(|(picker, _)| picker.read(cx).is_open());
+        if !picking {
+            self.open_video(window, cx);
+        }
+    }
+}
+
+impl Render for DummyVideoWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = [
+            (tr(cx, "video-video-resolution"), self.resolution_field(cx)),
+            (
                 tr(cx, "video-colour-afb30090"),
-                LABEL_WIDTH,
-                colour_col,
-            ))
-            .child(form_row(
-                tr(cx, "video-frames-per-second"),
-                LABEL_WIDTH,
-                fps_col,
-            ))
-            .child(form_row(
-                tr(cx, "video-duration"),
-                LABEL_WIDTH,
-                duration_col,
-            ))
+                self.colour_field(window, cx),
+            ),
+            (tr(cx, "video-frames-per-second"), self.fps_field(cx)),
+            (tr(cx, "video-duration"), self.duration_field(cx)),
+        ];
+        form(rows, cx)
     }
 }
 
 impl DialogContent for DummyVideoWindow {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
-        let can_open = self.frames().is_some() && duration_ms(&self.duration).is_some();
-        let mut open = push_button("dummy-video-open", tr(cx, "video-open"), true, can_open, &p)
-            .track_focus(&self.open_focus);
-        if can_open {
-            open = open.on_click(cx.listener(|this, _, _, cx| this.open_video(cx)));
-        }
-        let cancel = push_button(
-            "dummy-video-cancel",
-            tr(cx, "video-cancel"),
-            false,
-            true,
-            &p,
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
+        let can_open = self.frames(cx).is_some() && self.duration_ms(cx).is_some();
+        let open = push_button("dummy-video-open", tr(cx, "video-open"), true, can_open)
+            .track_focus(&self.open_focus)
+            .on_click(cx.listener(|this, _, window, cx| this.open_video(window, cx)));
+        let cancel = push_button("dummy-video-cancel", tr(cx, "video-cancel"), false, true)
+            .on_click(|_, _, cx| {
+                if let Some(handle) = dialog_window_handle(DIALOG_ID, cx) {
+                    handle.reject(cx);
+                }
+            });
         vec![open.into_any_element(), cancel.into_any_element()]
     }
 }
@@ -717,31 +469,14 @@ fn open_dummy(text: &str, main_window: AnyWindowHandle, cx: &mut App) {
     }
 }
 
-pub(crate) fn open_dummy_video(window: &mut Window, cx: &mut App) -> bool {
-    if let Some(open) = cx.try_global::<OpenDummyVideo>().map(|open| open.0.clone())
-        && open.is_open(cx)
-    {
-        open.raise(cx);
-        return true;
-    }
+pub(crate) fn open_dummy_video(window: &Window, cx: &mut App) {
     let main_window = window.window_handle();
-    let handle: DialogHandle = Rc::default();
-    let view = cx.new(|cx| DummyVideoWindow::new(main_window, handle.clone(), cx));
-    let enter = view.downgrade();
-    let mut spec = DialogWindowSpec::new("dummyVideo", tr(cx, "video-open-dummy-video"));
+    let mut spec = DialogWindowSpec::titled(DIALOG_ID, "video-open-dummy-video");
     spec.modality = Modality::Window;
     spec.resizable = false;
-    spec.initial_focus = Some(view.read(cx).focus.clone());
-    spec.default_button = Some(view.read(cx).open_focus.clone());
-    spec.on_enter = Some(Rc::new(move |_, cx| {
-        if let Some(view) = enter.upgrade() {
-            view.update(cx, |this, cx| this.open_video(cx));
-        }
-    }));
-    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
-        return false;
-    };
-    *handle.borrow_mut() = Some(opened.clone());
-    cx.set_global(OpenDummyVideo(opened));
-    true
+    show_dialog_window(
+        spec,
+        move |window, cx| cx.new(|cx| DummyVideoWindow::new(main_window, window, cx)),
+        cx,
+    );
 }
