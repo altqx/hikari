@@ -1020,12 +1020,9 @@ impl GridView {
         cx.notify();
     }
 
-    /// Lines grid actions apply to: every model row the filter field passes, folded run members included.
-    pub fn action_lines(&self) -> HashSet<LineId> {
-        (0..self.model.row_count())
-            .filter(|&row| self.filter.passes(&self.model, row))
-            .filter_map(|row| self.model.line_at(row))
-            .collect()
+    /// Lines grid actions apply to; `None` is every line.
+    pub fn action_lines(&self) -> Option<HashSet<LineId>> {
+        self.filter.passing_lines(&self.model)
     }
 
     pub(crate) fn selection_fact(
@@ -1628,14 +1625,8 @@ impl GridView {
         cx.notify();
     }
 
-    fn grid_selection_helper(&self) -> GridSelection {
-        let document: Vec<LineId> = (0..self.model.row_count())
-            .filter_map(|r| self.model.line_at(r))
-            .collect();
-        let displayed: Vec<LineId> = (0..self.row_count())
-            .filter_map(|r| self.line_at_row(r))
-            .collect();
-        let mut helper = GridSelection::new(document, displayed);
+    fn grid_selection_helper(&self) -> GridSelection<'_> {
+        let mut helper = GridSelection::new(&self.model, &self.filter);
         helper.set_change_active_on_selection(self.prefs.change_active_on_selection);
         helper
     }
@@ -4152,7 +4143,7 @@ impl GridPanelView {
             (
                 refresh.then(|| s.document().clone()),
                 ev.diff.selection.then(|| s.selection().clone()),
-                ev.diff.draft.then(|| s.draft_record()),
+                (refresh || ev.diff.draft).then(|| s.draft_record()),
                 refresh.then(|| change_states(s.session())),
             )
         };

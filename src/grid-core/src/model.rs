@@ -2243,6 +2243,7 @@ pub struct LineFilterModel {
     pinned: Option<LineId>,
     visible_rows: Vec<usize>,
     source_to_proxy: HashMap<usize, usize>,
+    every_line_passes: bool,
     last_structure_gen: u64,
     last_content_gen: u64,
     refilter_count: u64,
@@ -2262,6 +2263,7 @@ impl LineFilterModel {
             pinned: None,
             visible_rows: Vec::new(),
             source_to_proxy: HashMap::new(),
+            every_line_passes: true,
             last_structure_gen: 0,
             last_content_gen: 0,
             refilter_count: 0,
@@ -2331,6 +2333,10 @@ impl LineFilterModel {
         if flipped {
             self.rebuild(model);
         } else {
+            self.every_line_passes &= model
+                .last_updated_rows()
+                .iter()
+                .all(|&row| self.passes(model, row));
             self.last_content_gen = next_content;
         }
     }
@@ -2362,6 +2368,16 @@ impl LineFilterModel {
         pred_ok && text_ok
     }
 
+    /// The lines that pass, folded run members included; `None` is every line.
+    pub fn passing_lines(&self, model: &LineTableModel) -> Option<HashSet<LineId>> {
+        (!self.every_line_passes).then(|| {
+            (0..model.row_count())
+                .filter(|&row| self.passes(model, row))
+                .filter_map(|row| model.line_at(row))
+                .collect()
+        })
+    }
+
     fn accepts_row(&self, model: &LineTableModel, source_row: usize) -> bool {
         if model.folded_member(source_row) {
             return false;
@@ -2382,6 +2398,8 @@ impl LineFilterModel {
                 self.source_to_proxy.insert(source_row, proxy);
             }
         }
+        self.every_line_passes = self.visible_rows.len() == model.row_count()
+            || (0..model.row_count()).all(|row| self.passes(model, row));
         self.last_structure_gen = model.structure_generation();
         self.last_content_gen = model.content_generation();
         self.refilter_count += 1;
@@ -2397,6 +2415,11 @@ impl LineFilterModel {
 
     pub fn proxy_row(&self, source_row: usize) -> Option<usize> {
         self.source_to_proxy.get(&source_row).copied()
+    }
+
+    pub(crate) fn first_shown_from(&self, source_row: usize) -> Option<usize> {
+        let shown = self.visible_rows.partition_point(|&row| row < source_row);
+        (shown < self.visible_rows.len()).then_some(shown)
     }
 
     pub fn hidden_selected_count(&self, model: &LineTableModel) -> usize {
