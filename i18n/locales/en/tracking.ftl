@@ -166,6 +166,12 @@ tracking-extrapolated-move-on-line-s =
 
 tracking-no-selected-line-has-a = No selected line has a \move with start and end times.
 
+tracking-fits-the-frames-of-the-track =
+    { $count ->
+        [one] Fits position, scale and rotation over the { $count } frame of the motion data (degree { $arg1 }, error { $arg2 } px).
+       *[other] Fits position, scale and rotation over the { $count } frames of the motion data (degree { $arg1 }, error { $arg2 } px).
+    }
+
 tracking-fits-position-scale-and-rotation =
     { $count ->
         [one] Fits position, scale and rotation over the { $count } selected line (degree { $arg1 }, error { $arg2 } px).

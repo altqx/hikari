@@ -33,7 +33,10 @@ pub use gradient::{gradient_spec, settled_gradient, write_gradient};
 pub use installed_fonts::InstalledFonts;
 pub use layers::{layer_items, layer_options};
 pub use lua_code::{LuaCodeId, LuaPermission, graph_code, lua_codes, templates_code};
-pub use motion_edit::{MotionRefusal, SelectedMotion, remove_motion, selected_motion, set_motion};
+pub use motion_edit::{
+    MotionExtension, MotionRefusal, SelectedMotion, check_extend_motion, extend_motion,
+    remove_motion, selected_motion, set_motion,
+};
 pub use quicker::quicker_blocks;
 pub use scratch::{WholeFile, generated_line, source_document};
 pub use services::{AudioPeaks, LuaHelper, Services};
