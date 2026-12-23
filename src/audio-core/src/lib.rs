@@ -112,8 +112,8 @@ pub use port::{
 };
 pub use scene::{
     AudioDisplayOptions, AudioImage, AudioMarks, AudioShape, AudioShapeAlign, AudioShapeFont,
-    AudioShapeKind, KARAOKE_ROW_HEIGHT, KaraokeOverlayFn, audio_cursor, audio_progress_scene,
-    audio_scene, legacy_ass_time, legacy_dashes,
+    AudioShapeKind, KARAOKE_ROW_HEIGHT, KaraokeOverlayFn, audio_cursor, audio_scene,
+    legacy_ass_time, legacy_dashes,
 };
 pub use spectrum::{
     AudioSpectrum, FrequencyPeaks, SPECTRUM_BACKGROUND_DEFAULT, SPECTRUM_DOUBLE_LENGTH,

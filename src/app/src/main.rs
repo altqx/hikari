@@ -16,6 +16,7 @@ mod ai_sign_in;
 mod ai_updates;
 mod api_host;
 mod assistant_wiring;
+mod audio_open;
 mod audio_player;
 mod audio_wiring;
 mod automation_plugins;
@@ -824,16 +825,20 @@ fn install_standard_globals(
         let media = cx.new(|_| MediaSessionEntity::new());
         cx.set_global(MediaSessionHandle(media));
     }
-    let index_file = user_folder.map(|_| {
-        let folders = UserFolder::locate(&UserFolderEnv::current(false, None));
-        audio_wiring::index_files_in(folders.cache())
+    let folders = user_folder.map(|_| UserFolder::locate(&UserFolderEnv::current(false, None)));
+    let index_file = folders
+        .as_ref()
+        .map(|folders| audio_wiring::index_files_in(folders.cache()));
+    let audio_folders = folders.map(|folders| audio_open::AudioFolders {
+        cache: folders.audio_cache(),
+        indices: folders.indices(),
     });
     let decoders = Arc::new(Ffms2DecoderFactory::new(
         0,
         media_helper_path(),
         index_file.clone(),
     ));
-    let exact_decoders = Ffms2DecoderFactory::new(0, media_helper_path(), index_file.clone());
+    let exact_decoders = Ffms2DecoderFactory::new(0, media_helper_path(), index_file);
     cx.set_global(api_host::ApiVideoDecoders(Arc::new(exact_decoders)));
     video_wiring::follow_hardware_setting(decoders.hardware_switch(), cx);
     window_media::install(cx);
@@ -844,7 +849,11 @@ fn install_standard_globals(
     video_wiring::register_app_video_commands(cx);
     video_wiring::install_subtitle_providers(cx);
     chapters_wiring::install_chapters_wiring(cx);
-    audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()), index_file);
+    let audio_sources = audio_open::AudioSources {
+        helper: helper_path("hikari-media-helper"),
+        folders: audio_folders,
+    };
+    audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()), audio_sources);
     audio_wiring::register_app_audio_commands(cx);
     audio_wiring::follow_shown_video(cx);
     media_commands::register_media_commands(cx);

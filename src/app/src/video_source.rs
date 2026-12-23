@@ -943,7 +943,7 @@ impl VideoAudioOutput {
         let start = ms.max(0).saturating_mul(rate) / 1000;
         let count = audio.sample_count() - start;
         self.heard = false;
-        self.interrupted = false;
+        self.interrupted = !audio.is_decoded(start, 1);
         if count > 0 {
             self.play = Some(self.control.play(start, count, volume, 1.0));
         }
@@ -1014,7 +1014,7 @@ impl LiveVideoFrameSource {
             return None;
         }
         let Some(ms) = output.control.position_ms() else {
-            output.interrupted = output.heard;
+            output.interrupted |= output.heard;
             return None;
         };
         output.heard = true;

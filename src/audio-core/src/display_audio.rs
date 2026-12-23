@@ -1,7 +1,8 @@
 use std::collections::{HashMap, VecDeque};
-use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 
@@ -287,7 +288,12 @@ impl DiskStore {
             let _ = fs::create_dir_all(parent);
         }
         let _ = fs::remove_file(path);
-        let part_path = part_path_for(path);
+        for part in cache_parts_of(path) {
+            if !is_being_written(&part) {
+                let _ = fs::remove_file(part);
+            }
+        }
+        let part_path = cache_part_for(path);
         let write_file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -295,9 +301,9 @@ impl DiskStore {
             .truncate(true)
             .open(&part_path)
             .map_err(|_| part_path.to_string_lossy().into_owned())?;
-        let read_file = OpenOptions::new()
-            .read(true)
-            .open(&part_path)
+        let _ = write_file.try_lock();
+        let read_file = write_file
+            .try_clone()
             .map_err(|_| part_path.to_string_lossy().into_owned())?;
         let shared = Arc::new(DiskShared {
             channels: channels.max(1),
@@ -349,7 +355,7 @@ impl DiskStore {
         });
         Some(Self {
             path: path.to_path_buf(),
-            part_path: part_path_for(path),
+            part_path: PathBuf::new(),
             reused: true,
             shared,
             reader: PositionalReader::new(file),
@@ -358,13 +364,68 @@ impl DiskStore {
     }
 }
 
+/// The unfinished cache file of one open. Every open has its own, so two running copies of the app
+/// never write into each other's.
+fn cache_part_for(path: &Path) -> PathBuf {
+    static OPENED: AtomicU64 = AtomicU64::new(0);
+    let nth = OPENED.fetch_add(1, Ordering::Relaxed);
+    let mut os = path.as_os_str().to_os_string();
+    os.push(format!(".{}-{nth}.part", std::process::id()));
+    PathBuf::from(os)
+}
+
+pub(crate) fn is_cache_part_of(part: &Path, path: &Path) -> bool {
+    let (Some(part_name), Some(name)) = (part.file_name(), path.file_name()) else {
+        return false;
+    };
+    part.parent() == path.parent()
+        && part_name
+            .to_string_lossy()
+            .strip_prefix(&*name.to_string_lossy())
+            .is_some_and(|rest| rest.starts_with('.') && rest.ends_with(".part"))
+}
+
+pub(crate) fn cache_parts_of(path: &Path) -> Vec<PathBuf> {
+    let entries = path.parent().and_then(|folder| fs::read_dir(folder).ok());
+    entries
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|part| is_cache_part_of(part, path))
+        .collect()
+}
+
+/// Whether a running copy of the app still writes `part`. A crash leaves it unlocked.
+pub(crate) fn is_being_written(part: &Path) -> bool {
+    File::open(part).is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
+}
+
 fn part_path_for(path: &Path) -> PathBuf {
     let mut os = path.as_os_str().to_os_string();
     os.push(".part");
     PathBuf::from(os)
 }
 
-fn writer_loop(shared: Arc<DiskShared>, mut file: File) {
+#[cfg(unix)]
+fn write_all_at(file: &File, bytes: &[u8], offset: u64) -> io::Result<()> {
+    std::os::unix::fs::FileExt::write_all_at(file, bytes, offset)
+}
+
+#[cfg(windows)]
+fn write_all_at(file: &File, mut bytes: &[u8], mut offset: u64) -> io::Result<()> {
+    while !bytes.is_empty() {
+        let written = std::os::windows::fs::FileExt::seek_write(file, bytes, offset)?;
+        if written == 0 {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        bytes = &bytes[written..];
+        offset += written as u64;
+    }
+    Ok(())
+}
+
+fn writer_loop(shared: Arc<DiskShared>, file: File) {
     let ch = shared.channels as usize;
     let mut byte_buf = Vec::<u8>::new();
     loop {
@@ -387,7 +448,8 @@ fn writer_loop(shared: Arc<DiskShared>, mut file: File) {
         for &s in &samples.1 {
             byte_buf.extend_from_slice(&s.to_ne_bytes());
         }
-        let ok = file.write_all(&byte_buf).is_ok();
+        let offset = samples.0 as u64 * 2 * ch as u64;
+        let ok = write_all_at(&file, &byte_buf, offset).is_ok();
         let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
         if !ok {
             state.failed = true;
@@ -396,9 +458,6 @@ fn writer_loop(shared: Arc<DiskShared>, mut file: File) {
             state.written = samples.0 + frames;
             state.pending_bytes = state.pending_bytes.saturating_sub(samples.1.len() * 2);
             state.pending.pop_front();
-            if state.pending.is_empty() && state.complete {
-                let _ = file.flush();
-            }
         }
         shared.drained.notify_all();
     }
@@ -549,7 +608,7 @@ fn fill_noise(start: i64, count: i64, total: i64, out: &mut [i16]) {
 }
 
 struct DisplayInner {
-    store: Option<Box<dyn AudioStore>>,
+    store: Option<Arc<dyn AudioStore>>,
     finished: bool,
     scanned: i64,
     pyramid: PeakPyramid,
@@ -571,7 +630,7 @@ impl DisplayAudio {
             silence: false,
             noise: false,
             inner: RwLock::new(DisplayInner {
-                store,
+                store: store.map(Arc::from),
                 finished: false,
                 scanned: 0,
                 pyramid: PeakPyramid::new(),
@@ -613,18 +672,22 @@ impl DisplayAudio {
         if frames <= 0 {
             return true;
         }
-        let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
-        if inner.store.is_none() {
-            inner.store = Some(ram_audio_store(channels));
-        }
-        let store = inner.store.as_ref().expect("store present");
+        let store = Arc::clone(
+            self.inner
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .store
+                .get_or_insert_with(|| Arc::from(ram_audio_store(channels))),
+        );
         if channels != store.channels() {
             return false;
         }
         let at = store.frames();
+        // MUST KILL: a slow disk blocks this append, so no lock may be held that readers need
         if !store.append(interleaved, frames) {
             return false;
         }
+        let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
         let keep = (self.count - at).clamp(0, frames) as usize;
         if keep > 0 {
             let ch = channels as usize;
@@ -726,6 +789,11 @@ impl DisplayAudio {
         }
         let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
         inner.store.as_ref().map_or(0, |s| s.frames())
+    }
+
+    /// Whether these frames can be read, or lie outside the audio. Until then they read as silence.
+    pub fn is_decoded(&self, start: i64, count: i64) -> bool {
+        self.finished() || self.decoded() >= start.saturating_add(count).min(self.count)
     }
 
     pub fn finished(&self) -> bool {
@@ -1334,6 +1402,31 @@ mod tests {
     }
 
     #[test]
+    fn two_opens_of_one_file_keep_their_own_samples() {
+        let dir = std::env::temp_dir().join(format!("hikari-two-opens-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("a_track1_1ch_0.w64");
+        let samples = ramp(5_000);
+        fs::create_dir_all(&dir).expect("cache folder");
+        fs::write(dir.join("a_track1_1ch_0.w64.1-0.part"), [1; 64]).expect("crash left-over");
+        let first = disk_audio_store(&path, 1).expect("first store");
+        assert_eq!(cache_parts_of(&path).len(), 1);
+        assert!(first.append(&samples, 5_000));
+        first.complete();
+        let second = disk_audio_store(&path, 1).expect("second store");
+        assert!(second.append(&samples[..1_000], 1_000));
+
+        let mut read = vec![0i16; 5_000];
+        first.read(0, 5_000, &mut read);
+        assert_eq!(read, samples);
+        drop(first);
+        assert_eq!(fs::metadata(&path).expect("first cache").len(), 10_000);
+        drop(second);
+        assert!(cache_parts_of(&path).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn display_audio_the_disk_cache_reads_back_frames_before_they_are_written() {
         let dir = std::env::temp_dir().join(format!("hikari-v1-disk-store-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -1370,8 +1463,7 @@ mod tests {
         }
         store.complete();
         drop(store);
-        let part = part_path_for(&path);
-        assert!(!part.exists());
+        assert!(cache_parts_of(&path).is_empty());
         assert_eq!(
             fs::metadata(&path).unwrap().len(),
             (PIECES * FRAMES * 4) as u64

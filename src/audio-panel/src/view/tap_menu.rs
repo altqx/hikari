@@ -55,17 +55,21 @@ impl AudioPanelView {
         )
     }
 
-    pub(crate) fn tap_menu_rows(&self, cx: &App) -> Vec<MenuItem> {
-        let mut start = MenuItem::literal(CMD_TAP, self.tr("audio-tap-to-time", cx))
+    pub(super) fn tap_row(&self, cx: &App) -> MenuItem {
+        let row = MenuItem::literal(CMD_TAP, self.tr("audio-tap-to-time", cx))
             .icon("karaoke-tap")
             .enabled(true)
             .checked(self.tap_on())
             .closes_menu()
             .gesture(HotkeyWindow::Audio, false);
-        if let Some(key) = self.audio_key_text(CMD_TAP, None, cx) {
-            start = start.shortcut(key);
-        }
-        let mut rows = vec![MenuItem::from(start), MenuItem::Separator];
+        MenuItem::from(match self.audio_key_text(CMD_TAP, None, cx) {
+            Some(key) => row.shortcut(key),
+            None => row,
+        })
+    }
+
+    pub(crate) fn tap_menu_rows(&self, cx: &App) -> Vec<MenuItem> {
+        let mut rows = vec![self.tap_row(cx), MenuItem::Separator];
         rows.extend(self.tap_options_rows(cx));
         rows
     }

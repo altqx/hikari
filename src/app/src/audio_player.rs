@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use gpui::{App, BorrowAppContext, Global, Subscription};
+use gpui::{App, BorrowAppContext, Global, Subscription, Task};
 use hikari_audio_core::{AudioBoxPlayer, DisplayAudio};
 use hikari_audio_output::{
-    AudioOutputPort, CpalOutput, OutputDeviceChoice, OutputDeviceChoiceKind, SystemOutputDevice,
-    output_device_choices, resolve_output_route,
+    AudioOutputPort, CpalOutput, OutputDeviceChoice, OutputDeviceChoiceKind, OutputRoute,
+    RouteChange, SystemOutputDevice, connected_outputs, is_same_device, output_device_choices,
+    resolve_output_route, route_change,
 };
 use hikari_audio_panel::{AudioOutputControl, AudioPanelPlayer};
 use hikari_i18n::FluentArgs;
@@ -43,6 +44,7 @@ const TEST_SOUND_AMPLITUDE: f64 = 10_000.0;
 const POSITION_POLL: Duration = Duration::from_millis(5);
 const SOUND_STARTS_WITHIN: Duration = Duration::from_secs(1);
 const SILENT_DEVICE_LIMIT: Duration = Duration::from_secs(3);
+const DEVICE_POLL: Duration = Duration::from_secs(1);
 
 const IDLE: u8 = 0;
 const STARTING: u8 = 1;
@@ -61,7 +63,7 @@ struct Heard {
 struct Sound {
     generation: u64,
     started: bool,
-    last_heard: Instant,
+    device_worked: Instant,
 }
 
 struct ControlShared {
@@ -99,7 +101,7 @@ impl AudioControl {
                 let mut sound = Sound {
                     generation: 0,
                     started: false,
-                    last_heard: Instant::now(),
+                    device_worked: Instant::now(),
                 };
                 loop {
                     match rx.recv_timeout(POSITION_POLL) {
@@ -173,15 +175,16 @@ fn publish_position(player: &AudioBoxPlayer, shared: &ControlShared, sound: &mut
         *sound = Sound {
             generation,
             started: false,
-            last_heard: now,
+            device_worked: now,
         };
     }
     let heard = player.heard_position();
-    if heard.is_some() {
-        sound.started = true;
-        sound.last_heard = now;
+    let waiting = player.waits_for_audio();
+    if heard.is_some() || waiting {
+        sound.started |= heard.is_some();
+        sound.device_worked = now;
     }
-    let silent = now.duration_since(sound.last_heard);
+    let silent = now.duration_since(sound.device_worked);
     if silent > SILENT_DEVICE_LIMIT {
         player.stop();
         let _ = shared
@@ -189,7 +192,7 @@ fn publish_position(player: &AudioBoxPlayer, shared: &ControlShared, sound: &mut
             .compare_exchange(PLAYING, IDLE, Ordering::AcqRel, Ordering::Acquire);
         return;
     }
-    let starting = !sound.started && silent < SOUND_STARTS_WITHIN;
+    let starting = !sound.started && !waiting && silent < SOUND_STARTS_WITHIN;
     let position = heard.or_else(|| starting.then(|| player.position()));
     if let Ok(mut slot) = shared.heard.lock() {
         *slot = position.map(|samples| Heard {
@@ -326,7 +329,8 @@ struct AudioOutputState {
     control: Arc<AudioControl>,
     devices: Option<Vec<SystemOutputDevice>>,
     listing: bool,
-    reports_lost_device: bool,
+    route: Option<OutputRoute>,
+    watch: Option<Task<()>>,
     test_sounds: u64,
     _settings: Option<Subscription>,
 }
@@ -347,6 +351,7 @@ pub fn install_audio_player(cx: &mut App) {
         },
     );
     player.set_output_device(configured_device_name(cx));
+    player.set_mono(plays_mono(cx));
     let (device_lost, lost_devices) = unbounded();
     let control = AudioControl::spawn(player, heard_audio, device_lost);
     let settings = cx
@@ -357,12 +362,17 @@ pub fn install_audio_player(cx: &mut App) {
                 let device_changed = event.changed_ids.iter().any(|id| {
                     *id == ids::AUDIO_OUTPUT_DEVICE || *id == ids::AUDIO_OUTPUT_DEVICE_NAME
                 });
+                if event.full_reload || event.changed_ids.contains(&ids::AUDIO_PLAY_MONO) {
+                    let mono = plays_mono(cx);
+                    control_of(cx).send(move |player| player.set_mono(mono));
+                }
                 if event.full_reload || device_changed {
                     let name = configured_device_name(cx);
                     control_of(cx).send(move |player| {
                         player.set_output_device(name);
                         player.switch_output();
                     });
+                    watch_chosen_device(cx);
                 }
             })
         });
@@ -370,12 +380,14 @@ pub fn install_audio_player(cx: &mut App) {
         control,
         devices: None,
         listing: false,
-        reports_lost_device: false,
+        route: None,
+        watch: None,
         test_sounds: 0,
         _settings: settings,
     });
     add_window_sound(cx);
-    report_lost_devices(lost_devices, cx);
+    watch_chosen_device(cx);
+    list_devices_after_a_loss(lost_devices, cx);
     register_output_commands(cx);
 }
 
@@ -419,31 +431,66 @@ pub(crate) fn publish_window_sound(cx: &mut App) {
     }
 }
 
-fn report_lost_devices(mut lost_devices: UnboundedReceiver<()>, cx: &mut App) {
+fn watch_chosen_device(cx: &mut App) {
+    let chosen = configured_device_id(cx);
+    let watch = (!chosen.is_empty()).then(|| {
+        cx.spawn(async move |cx| {
+            let mut seen = None;
+            let mut list_again = false;
+            loop {
+                let connected = cx
+                    .background_executor()
+                    .spawn(async { connected_outputs() })
+                    .await;
+                let changed = seen.as_ref() != Some(&connected);
+                if (changed || list_again) && cx.update(list_devices_in_background) {
+                    seen = Some(connected);
+                    list_again = changed;
+                }
+                cx.background_executor().timer(DEVICE_POLL).await;
+            }
+        })
+    });
+    let state = cx.global_mut::<AudioOutputState>();
+    state.route = state
+        .devices
+        .as_deref()
+        .map(|devices| resolve_output_route(devices, &chosen));
+    state.watch = watch;
+}
+
+fn follow_chosen_device(cx: &mut App) {
+    let chosen = configured_device_id(cx);
+    let state = cx.global_mut::<AudioOutputState>();
+    let route = resolve_output_route(state.devices.as_deref().unwrap_or_default(), &chosen);
+    let Some(before) = state.route.replace(route.clone()) else {
+        return;
+    };
+    let Some(change) = route_change(&before, &route) else {
+        return;
+    };
+    let connected = change == RouteChange::ChosenBack;
+    control_of(cx).send(move |player| {
+        if player.uses_chosen_device() != connected {
+            player.switch_output();
+        }
+    });
+    if !connected {
+        notice_lost_device(route, cx);
+    }
+}
+
+fn list_devices_after_a_loss(mut lost_devices: UnboundedReceiver<()>, cx: &mut App) {
     cx.spawn(async move |cx| {
         while lost_devices.next().await.is_some() {
-            cx.update(|cx| {
-                cx.global_mut::<AudioOutputState>().reports_lost_device = true;
-                list_devices_in_background(cx);
-            });
+            cx.update(list_devices_in_background);
         }
     })
     .detach();
 }
 
-fn notice_lost_device(cx: &mut App) {
-    let chosen = configured_device_id(cx);
-    let route = resolve_output_route(
-        cx.global::<AudioOutputState>()
-            .devices
-            .as_deref()
-            .unwrap_or_default(),
-        &chosen,
-    );
+fn notice_lost_device(route: OutputRoute, cx: &mut App) {
     let none_left = route.device_id.is_empty();
-    if chosen.is_empty() || !(route.follows_default || none_left) {
-        return;
-    }
     let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
         return;
     };
@@ -498,6 +545,11 @@ fn control_of(cx: &App) -> Arc<AudioControl> {
     Arc::clone(&cx.global::<AudioOutputState>().control)
 }
 
+fn plays_mono(cx: &App) -> bool {
+    cx.try_global::<SettingsHandle>()
+        .is_some_and(|h| h.0.read(cx).boolean(ids::AUDIO_PLAY_MONO, WindowId(0)))
+}
+
 fn configured_device_name(cx: &App) -> String {
     cx.try_global::<SettingsHandle>()
         .map(|h| {
@@ -520,12 +572,13 @@ fn device_name_of(choice: &OutputDeviceChoice) -> String {
     }
 }
 
-fn list_devices_in_background(cx: &mut App) {
+/// Returns whether a new listing started.
+fn list_devices_in_background(cx: &mut App) -> bool {
     let Some(state) = cx.try_global::<AudioOutputState>() else {
-        return;
+        return false;
     };
     if state.listing {
-        return;
+        return false;
     }
     cx.global_mut::<AudioOutputState>().listing = true;
     let (sender, receiver) = futures::channel::oneshot::channel();
@@ -545,7 +598,7 @@ fn list_devices_in_background(cx: &mut App) {
         });
     if spawned.is_err() {
         cx.global_mut::<AudioOutputState>().listing = false;
-        return;
+        return false;
     }
     cx.spawn(async move |cx| {
         let devices = receiver.await.unwrap_or_default();
@@ -554,18 +607,16 @@ fn list_devices_in_background(cx: &mut App) {
             state.listing = false;
             let changed = state.devices.as_ref() != Some(&devices);
             state.devices = Some(devices);
-            let lost = std::mem::take(&mut state.reports_lost_device);
             if changed {
                 let _ =
                     CommandRegistry::dispatch_global(AUDIO_OUTPUTS_CHANGED, &Value::Null, None, cx);
                 hikari_audio_panel::output_devices_changed(cx);
             }
-            if lost {
-                notice_lost_device(cx);
-            }
+            follow_chosen_device(cx);
         });
     })
     .detach();
+    true
 }
 
 fn output_choices(cx: &App) -> Option<Vec<OutputDeviceChoice>> {
@@ -588,7 +639,10 @@ fn output_choices_value(refresh: bool, cx: &mut App) -> Value {
         return json!({ "looking": true });
     };
     let chosen = configured_device_id(cx);
-    let index = choices.iter().position(|c| c.id == chosen).unwrap_or(0);
+    let index = choices
+        .iter()
+        .position(|c| is_same_device(&c.id, &chosen))
+        .unwrap_or(0);
     let saved_name = configured_device_name(cx);
     let labels: Vec<String> = choices.iter().map(|c| device_label(c, cx)).collect();
     let ids: Vec<&str> = choices.iter().map(|c| c.id.as_str()).collect();
