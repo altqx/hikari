@@ -798,7 +798,7 @@ pub(super) fn register(cx: &mut App) {
 mod tests {
     use super::*;
     use crate::background_save::drain;
-    use crate::background_save::tests::Desk;
+    use crate::background_save::tests::{Desk, hold_saves};
     use gpui::TestAppContext;
 
     const ASS: &str = "[Script Info]\n; signs by Mika\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,One\n";
@@ -847,8 +847,10 @@ mod tests {
             assert!(can_convert(id, cx) && desk.is_dirty(id, cx));
 
             let blocked = plan(id, desk.folder.join("taken.hss"), cx);
+            let go_on = hold_saves(cx);
             write(blocked, Box::new(|_, _| {}), cx);
             desk.save(id, "while converting", None, cx);
+            go_on.send(()).unwrap();
             drain(cx);
             assert_eq!(
                 desk.answers.borrow().as_slice(),
@@ -866,15 +868,19 @@ mod tests {
 
             let mut new = plan(id, desk.folder.join("theirs.hss"), cx);
             new.may_replace = false;
+            let go_on = hold_saves(cx);
             write(new, Box::new(|saved, _| assert!(!saved)), cx);
             desk.save(id, "waiting", None, cx);
+            go_on.send(()).unwrap();
             drain(cx);
             assert_eq!(desk.text("theirs.hss"), "theirs");
 
             let other = desk.folder.join("other.ass");
+            let go_on = hold_saves(cx);
             desk.save(id, "moving", Some("other.ass"), cx);
             let failing = plan(id, desk.folder.join("taken.hss"), cx);
             write(failing, Box::new(|saved, _| assert!(!saved)), cx);
+            go_on.send(()).unwrap();
             drain(cx);
             assert_eq!(desk.file(id, cx), Some(other));
             assert!(can_convert(id, cx));
