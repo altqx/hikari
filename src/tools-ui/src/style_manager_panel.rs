@@ -353,7 +353,7 @@ pub struct StyleManagerView {
     focus_handle: FocusHandle,
     pub(crate) workspace: Entity<WorkspaceEntity>,
     pub(crate) document: Option<DocumentId>,
-    settings: Entity<SettingsEntity>,
+    pub(crate) settings: Entity<SettingsEntity>,
     pub(crate) i18n: Entity<I18nEntity>,
     pub(crate) catalogs: StyleCatalogs,
     pub(crate) doc_selected: Vec<usize>,
