@@ -1,5 +1,5 @@
 use gpui::{App, SharedString};
-use hikari_hss::HssDiagnosticKind;
+use hikari_hss::{HssDiagnosticKind, IncludeError};
 
 use super::dialog_window::{tr, tr_args};
 
@@ -76,5 +76,36 @@ pub(crate) fn diagnostic_text(kind: &HssDiagnosticKind, cx: &App) -> SharedStrin
         Kind::IncludeChaptersDropped { .. } => tr(cx, "hss-problem-chapters-dropped"),
         Kind::ScriptPathDoesNotFitAss { path } => with(cx, "hss-problem-script-path", "file", path),
         Kind::ScriptFoundByImport { path } => with(cx, "hss-problem-script-found", "file", path),
+    }
+}
+
+/// Why a file that a `.hss` names can't be used, as one sentence.
+pub(crate) fn file_text(error: &IncludeError, cx: &App) -> SharedString {
+    match error {
+        IncludeError::NotFound(file) => with(cx, "hss-problem-no-file", "file", file),
+        IncludeError::AbsolutePathNotAllowed(file) => {
+            with(cx, "hss-problem-full-path", "file", file)
+        }
+        IncludeError::OutsideProject(file) => with(cx, "hss-problem-outside", "file", file),
+        IncludeError::InvalidPath(file) => with(cx, "hss-problem-not-a-file", "file", file),
+        IncludeError::Io(_) | IncludeError::UnreadableInclude { .. } => {
+            tr(cx, "hss-problem-unreadable")
+        }
+        IncludeError::Cycle(_) => tr(cx, "hss-problem-include-cycle"),
+        IncludeError::DepthLimitExceeded { .. }
+        | IncludeError::FileLimitExceeded { .. }
+        | IncludeError::ByteLimitExceeded { .. } => tr(cx, "hss-problem-includes-too-large"),
+        IncludeError::DuplicateId {
+            id,
+            first_file,
+            second_file,
+        } => {
+            let args = [
+                ("id", id.to_string()),
+                ("first", first_file.clone()),
+                ("second", second_file.clone()),
+            ];
+            tr_args(cx, "hss-problem-id-in-two-files", &args)
+        }
     }
 }
