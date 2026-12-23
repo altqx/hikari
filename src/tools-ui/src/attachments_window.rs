@@ -70,6 +70,7 @@ struct Extraction {
     row: usize,
     name: String,
     target: Option<PathBuf>,
+    may_replace: bool,
 }
 
 fn tr(cx: &App, id: &str) -> String {
@@ -522,7 +523,13 @@ impl AttachmentsWindow {
                     Box::new(move |outcome, cx| {
                         if let FileDialogOutcome::Selected(mut paths) = outcome {
                             let target = paths.pop();
-                            let queue = vec![Extraction { row, name, target }];
+                            let system_dialog_asked = true;
+                            let queue = vec![Extraction {
+                                row,
+                                name,
+                                target,
+                                may_replace: system_dialog_asked,
+                            }];
                             this.update(cx, |this, cx| {
                                 this.extract_all(document, queue, Vec::new(), cx);
                             })
@@ -563,6 +570,7 @@ impl AttachmentsWindow {
                                     session.read(cx).session(),
                                     row,
                                 ),
+                                may_replace: false,
                             })
                             .collect();
                         this.update(cx, |this, cx| {
@@ -606,7 +614,7 @@ impl AttachmentsWindow {
     ) {
         while !queue.is_empty() {
             let next = queue.remove(0);
-            match Self::write(document, &next, false, cx) {
+            match Self::write(document, &next, next.may_replace, cx) {
                 ExtractOutcome::Written => {}
                 ExtractOutcome::Failed => failed.push(next.name),
                 ExtractOutcome::Exists => {
