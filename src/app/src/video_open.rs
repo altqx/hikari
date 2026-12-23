@@ -8,10 +8,11 @@ use futures::channel::mpsc;
 use gpui::{App, BorrowAppContext as _, SharedString};
 use hikari_i18n::FluentArgs;
 use hikari_panel_video::{CANCEL_VIDEO_OPEN_COMMAND, VideoIndexing, VideoSourceMeta};
-use hikari_shell::{CommandRegistry, ToastLevel};
+use hikari_settings::WindowId;
+use hikari_shell::{CommandRegistry, ToastLevel, set_window_value};
 use hikari_video::frame::{VideoDecodeError, VideoDecoder, VideoOpenStage};
 use hikari_video::sources::{DummyVideoDecoder, is_dummy_video};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::audio_wiring::main_dock;
 use crate::media_association::withdraw_offer;
@@ -53,6 +54,28 @@ impl Drop for OpeningVideo {
 struct VideoOpening {
     request: u64,
     current: Option<OpeningVideo>,
+}
+
+#[derive(Default)]
+struct FirstVideoFullScreen(bool);
+
+/// The next video shown in `window` goes to full screen with the typesetting tools.
+pub(crate) fn full_screen_on_first_video(window: WindowId, cx: &mut App) {
+    set_window_value(window, FirstVideoFullScreen(true), cx);
+}
+
+fn enter_full_screen_once(cx: &mut App) {
+    let FirstVideoFullScreen(due) = std::mem::take(default_window_state(cx));
+    let Some(main) = main_window(cx).filter(|_| due) else {
+        return;
+    };
+    let command = "GLOBAL_FULL_SCREEN_TYPESETTING";
+    let entered = main.update(cx, |_, window, cx| {
+        CommandRegistry::dispatch_global(command, &Value::Null, Some(window), cx)
+    });
+    if let Ok(Err(error)) = entered {
+        eprintln!("{command}: {error}");
+    }
 }
 
 pub fn register_video_open_commands(cx: &mut App) {
@@ -148,7 +171,10 @@ pub(crate) fn start_video_open(
                 let shown =
                     opened.and_then(|decoder| show_opened_video(&live, &path, decoder, audio, cx));
                 match shown {
-                    Ok(meta) => then(meta, cx),
+                    Ok(meta) => {
+                        then(meta, cx);
+                        enter_full_screen_once(cx);
+                    }
                     Err(error) => {
                         if opened_for == OpenedFor::User {
                             asked_video_not_shown(cx);

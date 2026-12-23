@@ -279,6 +279,9 @@ fn after_getting_started(outcome: GettingStartedOutcome, window: &mut Window, cx
                 a.getting_started_finished(&pages_changed.into_iter().collect::<Vec<_>>());
             });
             let preset = if layout == "fullScreen" {
+                if let Some(shell) = command_window(Some(window), cx) {
+                    crate::video_open::full_screen_on_first_video(shell, cx);
+                }
                 "Typesetting"
             } else {
                 layout
