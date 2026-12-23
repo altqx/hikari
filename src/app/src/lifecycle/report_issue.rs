@@ -23,13 +23,14 @@ use hikari_shell::{
     I18nHandle, LocaleChanged, LocaleDirectionExt as _, WorkspaceHandle, dialog_text_size,
     program_direction,
 };
+use hikari_theme::UiFont;
 use image::{Frame, RgbaImage};
 
 use super::crash_window::{attachments_folder, has_reports, peek, set_current_file, with_reports};
 use super::dialog_window::{
     DialogChrome, DialogSpec, SectionToggle, check_box, close_window, default_button,
-    dialog_chrome, field_box, icon, icon_text_button, main_window, open_dialog, palette,
-    plain_button, row, tr, tr_args,
+    dialog_chrome, field_box, footer_button_height, grow_window, icon, icon_text_button,
+    main_window, open_dialog, palette, plain_button, row, section_toggle_height, tr, tr_args,
 };
 
 const SCREENSHOT_NAME: &str = "hikarisub-window.png";
@@ -135,15 +136,33 @@ fn store_screenshot(image: RgbaImage, folder: &Path) -> Option<Screenshot> {
 const NEW_ISSUE_URL: &str = "https://github.com/altqx/hikari/issues/new/choose";
 const KINDS: [&str; 3] = ["bug", "feature", "question"];
 const KIND_NAMES: [&str; 3] = ["reports-bug", "reports-feature-request", "reports-question"];
-const ISSUE_SIZE: (f32, f32) = (620.0, 435.0);
+const ISSUE_WIDTH: f32 = 620.0;
 const ROW_SPACING: f32 = 10.0;
 const KIND_HEIGHT: f32 = 24.0;
-const TITLE_HEIGHT: f32 = 24.0;
 const FIELD_HEIGHT: f32 = 56.0;
 const QUESTION_HEIGHT: f32 = 108.0;
 const EXPECTED_HEIGHT: f32 = 36.0;
 const PREVIEW_HEIGHT: f32 = 150.0;
 const CAPTURE_WAIT: Duration = Duration::from_millis(500);
+
+fn kind_row_height(cx: &App) -> f32 {
+    KIND_HEIGHT.max(f32::from(UiFont::label_height(cx)))
+}
+
+fn form_height(cx: &App) -> f32 {
+    let label = f32::from(UiFont::label_height(cx));
+    let section = section_toggle_height(cx);
+    let rows = [
+        kind_row_height(cx),
+        footer_button_height(cx),
+        FIELD_HEIGHT,
+        FIELD_HEIGHT,
+        EXPECTED_HEIGHT,
+    ];
+    let form = rows.iter().sum::<f32>() + ROW_SPACING * rows.len() as f32;
+    let attached = 6.0 + label + 8.0 + 1.0 + 8.0 + section + 8.0 + (section + 4.0).max(24.0);
+    24.0 + form + attached + 24.0 + footer_button_height(cx) + 24.0
+}
 
 struct Section {
     id: &'static str,
@@ -242,8 +261,8 @@ impl ReportIssueWindow {
         let spec = DialogSpec {
             id: "reportIssue",
             title: tr(cx, "reports-report-an-issue"),
-            width: ISSUE_SIZE.0,
-            height: ISSUE_SIZE.1,
+            width: ISSUE_WIDTH,
+            height: form_height(cx),
             resizable: true,
             activate: true,
         };
@@ -535,13 +554,13 @@ impl ReportIssueWindow {
             (
                 tr(cx, "reports-kind"),
                 false,
-                KIND_HEIGHT,
+                kind_row_height(cx),
                 self.kind_picker(cx),
             ),
             (
                 tr(cx, "reports-title"),
                 false,
-                TITLE_HEIGHT,
+                footer_button_height(cx),
                 self.title_field(cx),
             ),
             (
@@ -595,7 +614,14 @@ impl ReportIssueWindow {
                     .when(!top, |s| s.items_center())
                     .child(label),
             );
-            fields = fields.child(div().h(px(height)).child(field));
+            fields = fields.child(
+                div()
+                    .h(px(height))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .child(field),
+            );
         }
         let grid = row(cx).gap(px(16.0)).child(labels).child(fields);
         let summary = peek(cx, |r, _| r.system_summary()).unwrap_or_default();
@@ -914,13 +940,13 @@ impl Render for ReportIssueWindow {
             } else {
                 0.0
             };
-            let needed = px(ISSUE_SIZE.1
-                + open_previews * (8.0 + PREVIEW_HEIGHT)
-                + screenshot_row
-                + subtitle_row);
-            if window.bounds().size.height < needed {
-                window.resize(gpui::size(window.bounds().size.width, needed));
-            }
+            grow_window(
+                form_height(cx)
+                    + open_previews * (8.0 + PREVIEW_HEIGHT)
+                    + screenshot_row
+                    + subtitle_row,
+                window,
+            );
         }
         let weak = cx.entity().downgrade();
         let on_enter = weak.clone();
