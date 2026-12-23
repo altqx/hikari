@@ -337,6 +337,11 @@ impl<L: LinePayload> Document<L> {
         &self.parts
     }
 
+    /// The next new Line gets the id `next` or a later one.
+    pub(crate) fn reserve_line_ids(&mut self, next: u64) {
+        self.parts.next_line_id = self.parts.next_line_id.max(next);
+    }
+
     /// For builders: a section after the last one.
     pub fn push_section(&mut self, section: Section<L>) {
         self.parts.sections.push(section);

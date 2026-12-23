@@ -171,6 +171,7 @@ updater.checkForStable	UPDATER_CHECK_FOR_STABLE	Bool	profile	Mapped	0	bool:true	
 updater.nextCheck	UPDATER_NEXT_CHECK	Int	profile	Mapped	0	int:0	0	0	Updates
 video.fullScreenOnStart	VIDEO_FULL_SCREEN_ON_START	Bool	profile	Mapped	0	bool:false	0	0	Anyone
 video.gpuConversion	VIDEO_GPU_CONVERSION	Bool	profile	Unresolved	0	bool:true	0	0	Anyone
+video.hardwareDecoding		Bool	profile	Mapped	0	bool:true	0	0	Anyone
 video.index	VIDEO_INDEX	Bool	profile	Mapped	0	bool:true	0	0	Anyone
 video.pauseOnClick	VIDEO_PAUSE_ON_CLICK	Bool	profile	Mapped	0	bool:false	0	0	Anyone
 video.progressBar	VIDEO_PROGRESS_BAR	Bool	profile	Mapped	0	bool:true	0	0	Anyone
@@ -418,3 +419,4 @@ video.untaggedMatrixWarning		Bool	profile	Mapped	0	bool:true	0	0	Warnings
 video.hdrWarning		Bool	profile	Mapped	0	bool:true	0	0	Warnings
 autosave.intervalSeconds		Int	profile	Mapped	0	int:20	0	0	Anyone
 autosave.savedCopies		Int	profile	Mapped	0	int:3	0	0	Anyone
+mux.mkvToolNixFolder		String	profile	Mapped	0	str:	0	0	Programs

@@ -7,8 +7,8 @@ use gpui::Entity;
 use gpui::{
     Anchor, AnyElement, AnyView, App, Bounds, BoxShadow, ClickEvent, Context, FontWeight,
     HighlightStyle, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder,
-    Pixels, Point, Rgba, ScrollHandle, SharedString, StyledText, UnderlineStyle, Window, accesskit,
-    anchored, canvas, deferred, div, hsla, point, prelude::*, px,
+    Pixels, Point, Rgba, ScrollHandle, SharedString, Size, StyledText, UnderlineStyle, Window,
+    accesskit, anchored, canvas, deferred, div, hsla, point, prelude::*, px, size,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
@@ -48,6 +48,28 @@ pub enum MenuAnchor {
     Point(Point<Pixels>),
     /// Hangs from the bottom edge of `Bounds` (menu bar titles, ⋯ buttons).
     Below(Bounds<Pixels>),
+    /// Bottom-left at `at`; rows past `max_rows` scroll.
+    Above {
+        at: Point<Pixels>,
+        max_width: Pixels,
+        max_rows: usize,
+    },
+}
+
+impl MenuAnchor {
+    fn largest_popup(self, viewport_height: Pixels) -> Size<Pixels> {
+        match self {
+            Self::Above {
+                max_width,
+                max_rows,
+                ..
+            } => size(
+                max_width,
+                px(max_rows as f32 * MENU_ROW_HEIGHT + 2.0).min(viewport_height),
+            ),
+            Self::Point(_) | Self::Below(_) => size(px(POPUP_MAX_WIDTH + 2.0), viewport_height),
+        }
+    }
 }
 
 /// Keyboard and hover state of one open menu and its open submenu chain.
@@ -147,6 +169,10 @@ impl MenuNav {
         {
             slot.highlight = step_selectable(items, None, 1, cx);
         }
+    }
+
+    pub(crate) fn highlight_first(&mut self, root: &[MenuItem], cx: &App) {
+        self.highlight_deepest(step_selectable(root, None, 1, cx));
     }
 
     pub fn depth(&self) -> usize {
@@ -759,35 +785,45 @@ pub fn render_menu_popups<V: MenuPopupHost>(
             &painter,
             items,
             level,
-            viewport.height,
+            if level == 0 {
+                props.anchor.largest_popup(viewport.height)
+            } else {
+                size(px(POPUP_MAX_WIDTH + 2.0), viewport.height)
+            },
             nav,
             rows_out,
             &geometry,
             cx,
         );
         let placed = if level == 0 {
-            match props.anchor {
-                MenuAnchor::Point(at) => anchored().attach(
-                    Bounds {
-                        origin: at,
-                        size: Default::default(),
-                    },
-                    Anchor::BottomRight,
-                ),
-                MenuAnchor::Below(title) => anchored().attach(
-                    title,
-                    if props.direction.is_rtl() {
-                        Anchor::BottomRight
-                    } else {
-                        Anchor::BottomLeft
-                    },
-                ),
-            }
-            .anchor(if props.direction.is_rtl() {
+            let rtl = props.direction.is_rtl();
+            let hung_from = if rtl {
                 Anchor::TopRight
             } else {
                 Anchor::TopLeft
-            })
+            };
+            match props.anchor {
+                MenuAnchor::Point(at) => anchored()
+                    .attach(
+                        Bounds {
+                            origin: at,
+                            size: Default::default(),
+                        },
+                        Anchor::BottomRight,
+                    )
+                    .anchor(hung_from),
+                MenuAnchor::Below(title) => anchored()
+                    .attach(
+                        title,
+                        if rtl {
+                            Anchor::BottomRight
+                        } else {
+                            Anchor::BottomLeft
+                        },
+                    )
+                    .anchor(hung_from),
+                MenuAnchor::Above { at, .. } => anchored().position(at).anchor(Anchor::BottomLeft),
+            }
         } else {
             let parent_idx = nav.path[level - 1];
             let row = geometry
@@ -887,7 +923,9 @@ struct RowContent {
     detail: Option<SharedString>,
     icon: Option<SharedString>,
     strong: bool,
+    danger: bool,
     help: Option<SharedString>,
+    description: Option<SharedString>,
 }
 
 fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option<RowContent> {
@@ -905,6 +943,8 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 detail: None,
                 icon: menu_icon_role(command_id).map(SharedString::from),
                 strong: false,
+                danger: false,
+                description: None,
                 help: menu_help_text(command_id, i18n),
             })
         }
@@ -916,7 +956,9 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 detail,
                 icon,
                 strong,
+                danger,
                 help,
+                description,
                 ..
             } = lit.as_ref();
             let parsed = parse_mnemonic(label);
@@ -934,6 +976,8 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                     .clone()
                     .or_else(|| menu_icon_role(command_id).map(SharedString::from)),
                 strong: *strong,
+                danger: *danger,
+                description: description.clone(),
                 help: help.clone().or_else(|| menu_help_text(command_id, i18n)),
             })
         }
@@ -954,6 +998,8 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                     .clone()
                     .or_else(|| menu_icon_role(label_ftl).map(SharedString::from)),
                 strong: false,
+                danger: false,
+                description: None,
                 help: menu_help_text(label_ftl, i18n),
             })
         }
@@ -967,6 +1013,8 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 detail: None,
                 icon: menu_icon_role(label_ftl).map(SharedString::from),
                 strong: false,
+                danger: false,
+                description: None,
                 help: None,
             })
         }
@@ -989,7 +1037,7 @@ fn render_level<V: MenuPopupHost>(
     painter: &RowPainter<'_>,
     items: &[MenuItem],
     level: usize,
-    max_height: Pixels,
+    largest: Size<Pixels>,
     nav: &MenuNav,
     rows_out: &mut Vec<RenderedMenuRow>,
     geometry: &Rc<RefCell<MenuGeometry>>,
@@ -1010,11 +1058,12 @@ fn render_level<V: MenuPopupHost>(
         .id((props.id_prefix, level))
         .a11y_menu(a11y_name)
         .occlude()
+        .child(crate::covers_web_views())
         .flex()
         .flex_col()
-        .min_w(px(POPUP_MIN_WIDTH))
-        .max_w(px(POPUP_MAX_WIDTH + 2.0))
-        .max_h(max_height)
+        .min_w(px(POPUP_MIN_WIDTH).min(largest.width))
+        .max_w(largest.width)
+        .max_h(largest.height)
         .bg(panel)
         .border_1()
         .border_color(line)
@@ -1211,7 +1260,13 @@ fn render_row<V: MenuPopupHost>(
     let base_colours = menu_row_colours(&painter.theme);
     let accent = painter.colour(|r| r.accent());
     let on_accent = painter.colour(|r| r.on_accent());
-    let label_colour = if lit { on_accent } else { base_colours.label };
+    let label_colour = if lit {
+        on_accent
+    } else if content.danger && state.enabled {
+        painter.colour(|r| r.danger())
+    } else {
+        base_colours.label
+    };
     let keys_colour = if lit {
         on_accent
     } else {
@@ -1305,7 +1360,7 @@ fn render_row<V: MenuPopupHost>(
                 ..Default::default()
             },
         )])),
-        None => label.child(content.label.clone()),
+        None => label.text_ellipsis_middle().child(content.label.clone()),
     };
     let column = content
         .keys
@@ -1336,7 +1391,8 @@ fn render_row<V: MenuPopupHost>(
     }
     row = row.py(px(ITEM_PADDING)).child(line);
 
-    if let Some(reason) = content.reason.clone() {
+    let wraps = content.reason.is_none();
+    if let Some(under) = content.reason.clone().or(content.description.clone()) {
         let lead = ITEM_PADDING + INDICATOR_SIZE + ICON_SIZE + 2.0 * ITEM_SPACING;
         let mut under = div()
             .type_role(TypeRole::NOTE, cx)
@@ -1345,12 +1401,12 @@ fn render_row<V: MenuPopupHost>(
             } else {
                 painter.colour(|r| r.muted())
             })
-            .whitespace_nowrap()
-            .child(reason);
+            .when(!wraps, |under| under.whitespace_nowrap())
+            .child(under);
         under = if rtl {
-            under.pr(px(lead))
+            under.pr(px(lead)).pl(px(ITEM_PADDING))
         } else {
-            under.pl(px(lead))
+            under.pl(px(lead)).pr(px(ITEM_PADDING))
         };
         row = row.child(under);
     }
