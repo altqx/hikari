@@ -1079,6 +1079,7 @@ mod tests {
             for name in ["a", "b"] {
                 fs::write(dir.path().join(name).with_extension("mkv"), b"").unwrap();
                 let subtitles = dir.path().join(name).with_extension("ass");
+                fs::write(&subtitles, SAMPLE_ASS).unwrap();
                 workspace.update(cx, |ws, cx| {
                     let document = ws.create_new(cx);
                     ws.set_destination(document, Some(subtitles), cx);
