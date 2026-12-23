@@ -1206,6 +1206,12 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: Some("project-used-for-files-that-haven"),
     },
     CatalogueRow {
+        setting: "mux.mkvToolNixFolder",
+        section: "conversion.muxing",
+        label_ftl: "options-mkvtoolnix-folder",
+        description_ftl: Some("options-the-mkvtoolnix-that-muxes"),
+    },
+    CatalogueRow {
         setting: "mux.jobsAtOnce",
         section: "conversion.muxing",
         label_ftl: "options-jobs-at-once",

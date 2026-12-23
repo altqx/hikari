@@ -40,6 +40,7 @@ mod presets;
 mod queue;
 mod template;
 mod text;
+mod tools_row;
 mod window;
 
 use hss::FromHss;
@@ -58,6 +59,7 @@ const DEFAULT_OUTPUT: &str = "mux/{video}.mkv";
 const ASS_FILE: &str = "subtitles.ass";
 
 pub(crate) fn register(cx: &mut App) {
+    tools_row::register(cx);
     if !cx.has_global::<CommandRegistry>() {
         return;
     }

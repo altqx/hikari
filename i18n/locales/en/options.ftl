@@ -293,6 +293,8 @@ options-active-line = Active line
 
 options-export = Export
 options-muxing = Muxing
+options-mkvtoolnix-folder = MKVToolNix folder
+options-the-mkvtoolnix-that-muxes = Used for muxing. When empty, HikariSub looks for MKVToolNix itself.
 options-jobs-at-once = Jobs at once
 options-how-many-queued-muxes-run = How many muxes from the queue run together
 

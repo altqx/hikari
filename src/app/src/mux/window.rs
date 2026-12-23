@@ -19,14 +19,13 @@ use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::{
     ChapterSourceChoice, MkvToolNixTools, MuxError, MuxPlan, MuxSource, TrackType, is_same_file,
 };
-use hikari_settings::ids;
 use hikari_shell::controls::{
     ComboBox, EditableComboBox, FooterRole, ProgressBar, RadioButton, TextField,
 };
 use hikari_shell::{
     CommandRegistry, FileDialogCallback, FileDialogOutcome, FileDialogRole, FileDialogService,
-    FileFilter, LogSeverity, OpenFileRequest, OpenFolderRequest, SaveFileRequest, SettingsHandle,
-    dialog_text_size, log_notice, video_filters,
+    FileFilter, LogSeverity, OpenFileRequest, SaveFileRequest, dialog_text_size, log_notice,
+    video_filters,
 };
 use hikari_tools_ui::is_valid_language_tag;
 use serde_json::Value;
@@ -43,7 +42,7 @@ use super::queue::{self, NewJob};
 use super::template::{TemplateForm, preset_name};
 use super::{
     CountedMux, LeftOut, Planned, Script, Video, chosen_folder, find_tools, fonts_in_folders,
-    on_own_thread, plan_for_file, read_video, text, tidied,
+    on_own_thread, plan_for_file, read_video, text, tidied, tools_row,
 };
 use crate::lifecycle::dialog_window::{
     DialogChrome, DialogSpec, check_box, close_window, dialog_chrome, footer, icon,
@@ -901,20 +900,10 @@ impl MuxWindow {
     }
 
     fn locate_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let request = OpenFolderRequest {
-            role: FileDialogRole::Custom("mkvToolNix"),
-            prompt_ftl: Cow::Borrowed("matroska-mux-choose-mkvtoolnix"),
-            multiple: false,
-            initial_dir: None,
-        };
+        let request = tools_row::folder_request();
         let prompt = tr(cx, &request.prompt_ftl);
         let done = self.on_picked(window, cx, |this, folder, window, cx| {
-            if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-                let folder = folder.to_string_lossy().into_owned();
-                settings.update(cx, |settings, cx| {
-                    let _ = settings.set(ids::MUX_MKVTOOLNIX_FOLDER, folder, cx);
-                });
-            }
+            tools_row::choose_folder(&folder, cx);
             let video = this.video.as_ref().map(|video| video.file.clone());
             this.look_for_tools(video, window, cx);
         });
@@ -1912,7 +1901,7 @@ fn with_its_folder(file: &Path) -> String {
     Path::new(folder).join(name).display().to_string()
 }
 
-fn dialogs(cx: &App) -> Option<Arc<dyn hikari_shell::FileDialogBackend>> {
+pub(super) fn dialogs(cx: &App) -> Option<Arc<dyn hikari_shell::FileDialogBackend>> {
     let dialogs = cx.try_global::<FileDialogService>()?;
     Some(Arc::clone(dialogs.backend()))
 }
