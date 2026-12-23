@@ -603,6 +603,26 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_video_opened_before_its_window_is_active_is_fitted_later(cx: &mut TestAppContext) {
+        let (dock, video, vcx) = docked_video(DockPlacement::Center, DockPlacement::Center, cx);
+        vcx.update(|_, cx| cx.remove_global::<VideoResizeSinkHandle>());
+        video.update(vcx, |video, cx| {
+            video.set_dummy_video(640, 480, cx);
+            let settings = VideoScrollSettings {
+                always_fit: true,
+                ..video.scroll_settings()
+            };
+            video.set_scroll_settings(settings, cx);
+        });
+        assert!(!has_no_bars(shown_stage(&video, vcx), 3.0 / 4.0));
+        vcx.update(|window, cx| {
+            install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
+            window.refresh();
+        });
+        assert!(has_no_bars(shown_stage(&video, vcx), 3.0 / 4.0));
+    }
+
+    #[gpui::test]
     fn a_panel_that_starts_to_float_is_fitted(cx: &mut TestAppContext) {
         let (dock, video, vcx) = docked_video(DockPlacement::Center, DockPlacement::Center, cx);
         video.update(vcx, |video, cx| {
