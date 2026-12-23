@@ -38,6 +38,7 @@ mod earlier_folders;
 mod file_bars;
 mod file_io;
 mod freed_memory;
+mod generated_lines;
 mod launch_handover;
 mod layout_modes;
 mod library_check;
@@ -874,6 +875,7 @@ fn install_standard_globals(
     video_wiring::follow_hardware_setting(decoders.hardware_switch(), cx);
     window_media::install(cx);
     video_wiring::install_video_wiring(cx, decoders.clone(), subtitle_factory);
+    generated_lines::install(cx);
     video_dialogs::install(cx);
     motion_wiring::install(decoders, cx);
     typeset_wiring::install(cx);

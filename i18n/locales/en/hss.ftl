@@ -63,6 +63,13 @@ hss-ass-not-written = { $ass } couldn’t be written. If there was one before, i
 
 hss-ass-has-generated-lines = It has templates, graphs or effects that HikariSub can’t turn into lines yet.
 
+hss-making-lines = { $count ->
+    [one] Making { $count } line…
+   *[other] Making { $count } lines…
+}
+
+hss-stop-making-lines = Cancel
+
 hss-ass-not-made = The file has a problem in line { $line } of { $file }.
 
 hss-convert-title = Convert to .hss

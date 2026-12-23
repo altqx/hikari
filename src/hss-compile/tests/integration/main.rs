@@ -1,3 +1,5 @@
+mod live;
+
 use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportOptions};
 use hikari_hss::{HssDiagnosticKind, HssId, IncludeError, NoopGeneratorProvider};

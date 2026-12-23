@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 
 mod fonts;
+mod live;
 mod problem;
 mod source_lines;
 
+pub use live::{generator_sources, live_lines};
 pub use problem::{CompileFailure, Problem, ProblemKind};
 
 use hikari_ass::load_ass;
