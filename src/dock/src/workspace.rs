@@ -1629,7 +1629,7 @@ impl DockWorkspace {
         Some(panel_least_for_body(body))
     }
 
-    fn panel_least_sizes(&self, cx: &App) -> HashMap<PanelId, Size<Pixels>> {
+    pub(crate) fn panel_least_sizes(&self, cx: &App) -> HashMap<PanelId, Size<Pixels>> {
         self.catalog
             .names()
             .into_iter()
@@ -2277,7 +2277,7 @@ impl Render for DockWorkspace {
 const TAB_GROUP_LEAST_WIDTH: f32 = 100.0;
 pub(crate) const SPLIT_HANDLE_WIDTH: f32 = 1.0;
 
-fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
+pub(crate) fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
     let open = |edge| {
         let size = area.dock_size(edge).filter(|_| area.is_dock_open(edge));
         size.unwrap_or(px(0.0))
@@ -2290,14 +2290,18 @@ fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
     middle
 }
 
-fn along(size: Size<Pixels>, axis: Axis) -> f32 {
+pub(crate) fn along(size: Size<Pixels>, axis: Axis) -> f32 {
     f32::from(match axis {
         Axis::Horizontal => size.width,
         Axis::Vertical => size.height,
     })
 }
 
-fn layout_least(node: &PaneNode, axis: Axis, least: &HashMap<PanelId, Size<Pixels>>) -> f32 {
+pub(crate) fn layout_least(
+    node: &PaneNode,
+    axis: Axis,
+    least: &HashMap<PanelId, Size<Pixels>>,
+) -> f32 {
     match node.kind() {
         PaneRef::Tabs { panels, .. } => panels
             .iter()
@@ -2364,7 +2368,7 @@ fn collect_fits(
     }
 }
 
-fn scaled_to(sizes: &[f32], room: f32) -> Vec<f32> {
+pub(crate) fn scaled_to(sizes: &[f32], room: f32) -> Vec<f32> {
     let total: f32 = sizes.iter().sum();
     let scale = if room > 0.0 && total > 0.0 {
         room / total

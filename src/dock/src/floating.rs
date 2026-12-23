@@ -65,6 +65,11 @@ fn with_shadow(frame: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
     )
 }
 
+/// The size of `window`'s frame, without its shadow.
+pub fn frame_size(window: &Window) -> Size<Pixels> {
+    without_shadow(window.bounds(), window).size
+}
+
 /// Resizes `window` so its frame, without the shadow, is `frame`.
 pub fn resize_frame(window: &mut Window, frame: Size<Pixels>) {
     let outer = with_shadow(Bounds::new(Point::default(), frame), window);
