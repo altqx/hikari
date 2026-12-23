@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, Global, Subscription, Task,
@@ -13,12 +13,13 @@ use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandRegistry, DocumentSessionChanged,
     DocumentSessionEntity, HotkeyWindow, ProblemsHandle, WorkspaceHandle,
 };
+use hikari_vcs::VcsProblem;
 use hikari_vcs::hosts::GitHostClient as _;
 use hikari_vcs::hosts::discussion::{Discussion, Thread};
 use hikari_vcs::hosts::overview::PullRequestRow;
 use serde_json::Value;
 
-use super::service::PullRequests;
+use super::service::{PAUSE, PullRequests};
 use super::tab::open_pull_request;
 use crate::accounts::accounts;
 use crate::source_control::{SourceControl, in_window};
@@ -27,6 +28,7 @@ use crate::source_control::{SourceControl, in_window};
 const THREAD_MARKS_SOURCE: &str = "vcs.review";
 const OPEN_THREAD: &str = "source_control.open_review_thread";
 const AFTER_AN_EDIT: Duration = Duration::from_millis(300);
+const AFTER_A_FAILURE: Duration = Duration::from_secs(60);
 const MOST_WORDS: usize = 80;
 
 #[derive(Clone)]
@@ -39,6 +41,13 @@ struct Reviewed {
     root: PathBuf,
     row: PullRequestRow,
     about: Option<Rc<Discussion>>,
+    retry_at: Option<Instant>,
+}
+
+impl Reviewed {
+    fn may_read_again(&self) -> bool {
+        self.retry_at.is_some_and(|at| at <= Instant::now())
+    }
 }
 
 /// Marks the Lines of the active document that open review threads are about, while the pull
@@ -106,7 +115,9 @@ impl ThreadMarks {
         });
         let known = self.reviewed.as_ref();
         let is_known = match (&current, known) {
-            (Some((root, row)), Some(known)) => *root == known.root && *row == known.row,
+            (Some((root, row)), Some(known)) => {
+                *root == known.root && *row == known.row && !known.may_read_again()
+            }
             (None, None) => true,
             _ => false,
         };
@@ -141,8 +152,12 @@ impl ThreadMarks {
                         reviewed.about = Some(Rc::new(about));
                         this.look(Duration::ZERO, cx);
                     }
-                    (Some(reviewed), Err(_)) if reviewed.about.is_none() => {
-                        this.reviewed = None;
+                    (Some(reviewed), Err(failure)) => {
+                        let wait = match failure.problem {
+                            VcsProblem::TooManyRequests => PAUSE,
+                            _ => AFTER_A_FAILURE,
+                        };
+                        reviewed.retry_at = Some(Instant::now() + wait);
                     }
                     _ => {}
                 });
@@ -152,6 +167,7 @@ impl ThreadMarks {
             root,
             row,
             about: same.and_then(|it| it.about),
+            retry_at: None,
         });
     }
 

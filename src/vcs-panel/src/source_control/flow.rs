@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 use futures::channel::{mpsc, oneshot};
-use gpui::{App, AsyncWindowContext, Entity, Window};
+use gpui::{App, AsyncWindowContext, Entity, SharedString, Window};
 use hikari_settings::WindowId;
 use hikari_shell::{DialogSpec, LogNoticeRequest, LogSeverity, post_notice, show_dialog};
 use hikari_vcs::{GitEngine, VcsFailure, VcsProblem};
@@ -86,8 +86,8 @@ pub(super) fn say(cx: &mut AsyncWindowContext, severity: LogSeverity, id: &'stat
     });
 }
 
-pub(crate) fn show_failure(title: &'static str, failure: &VcsFailure, cx: &mut App) {
-    let reason = match failure.problem {
+pub(super) fn reason_of(failure: &VcsFailure, cx: &App) -> SharedString {
+    match failure.problem {
         VcsProblem::Conflict => tr(cx, "source-control-has-conflicts"),
         VcsProblem::TimedOut => tr(cx, "source-control-took-too-long"),
         VcsProblem::Untrusted => tr(cx, "source-control-trust-first"),
@@ -102,7 +102,11 @@ pub(crate) fn show_failure(title: &'static str, failure: &VcsFailure, cx: &mut A
             .unwrap_or("")
             .to_owned()
             .into(),
-    };
+    }
+}
+
+pub(crate) fn show_failure(title: &'static str, failure: &VcsFailure, cx: &mut App) {
+    let reason = reason_of(failure, cx);
     let severity = match failure.problem {
         VcsProblem::Conflict => LogSeverity::Warning,
         _ => LogSeverity::Error,

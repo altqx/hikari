@@ -15,7 +15,7 @@ use crate::source_control::{Repository, SourceControl, tr};
 const BETWEEN_READS: Duration = Duration::from_secs(5 * 60);
 const LEAST_BETWEEN_READS: Duration = Duration::from_secs(60);
 /// How long a site that was asked too much is left alone.
-const PAUSE: Duration = Duration::from_secs(15 * 60);
+pub(super) const PAUSE: Duration = Duration::from_secs(15 * 60);
 
 /// The repository at a site that pull requests go to, and the user's account there.
 #[derive(Debug, Clone, PartialEq, Eq)]

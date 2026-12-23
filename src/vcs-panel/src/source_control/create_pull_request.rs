@@ -14,7 +14,7 @@ use hikari_vcs::hosts::{
 use hikari_vcs::{VcsCommit, VcsFailure, VcsProblem};
 
 use super::actions::Actions;
-use super::flow::{Action, Flow, Stop, ask, say};
+use super::flow::{Action, Flow, Stop, ask, reason_of, say};
 use super::questions::{Accepted, GO, accept_on_enter, button, labelled};
 use super::service::Repository;
 use super::sync::{PUSH, push};
@@ -34,7 +34,7 @@ const CREATE: Action = Action {
 
 /// What the user fills in.
 #[derive(Debug, Clone, Default)]
-struct Draft {
+pub(super) struct Draft {
     title: String,
     body: String,
     base: String,
@@ -296,7 +296,14 @@ async fn create(flow: &Flow, plan: Plan, cx: &mut AsyncWindowContext) -> Result<
         Some(parse_remote_url(&remote.push_url)?.full_path)
     });
 
-    let mut draft = Draft::of(&commits, plan.base.clone());
+    let kept = flow.source_control.update(cx, |it, _| {
+        let kept = it.repository_mut(&flow.root)?.unsent_request.take();
+        kept.filter(|(branch, _)| *branch == plan.branch)
+    });
+    let mut draft = match kept {
+        Some((_, draft)) => draft,
+        None => Draft::of(&commits, plan.base.clone()),
+    };
     let mut problem = None;
     let made = loop {
         let mut shown = None;
@@ -326,9 +333,25 @@ async fn create(flow: &Flow, plan: Plan, cx: &mut AsyncWindowContext) -> Result<
         draft = shown.read_with(cx, |fields, cx| fields.draft(cx));
         if !is_pushed {
             flow.turn_to(PUSH);
-            push(flow, cx, &plan.branch).await?;
+            match push(flow, cx, &plan.branch).await {
+                Ok(()) => is_pushed = true,
+                Err(Stop::Failed(failure)) if failure.problem == VcsProblem::Conflict => {
+                    flow.source_control.update(cx, |it, _| {
+                        if let Some(repo) = it.repository_mut(&flow.root) {
+                            repo.unsent_request = Some((plan.branch.clone(), draft));
+                        }
+                    });
+                    return Err(failure.into());
+                }
+                Err(Stop::Failed(failure)) if failure.problem != VcsProblem::Cancelled => {
+                    problem = cx.update(|_, cx| reason_of(&failure, cx)).ok();
+                }
+                Err(_) => {}
+            }
             flow.turn_to(CREATE);
-            is_pushed = true;
+            if !is_pushed {
+                continue;
+            }
         }
         let request = CreatePullRequest {
             title: draft.title.clone(),

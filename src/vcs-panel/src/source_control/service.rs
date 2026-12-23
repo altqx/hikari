@@ -20,6 +20,7 @@ use hikari_vcs::{
 
 use super::app::{SourceControlApp, UnsavedDocument};
 use super::changes::{ChangesView, ShownFile};
+use super::create_pull_request::Draft;
 use super::places::{Around, Found, KnownFolder, Place, Tab, is_too_wide, real_path};
 use super::questions;
 use super::sign_in::{Answers, PromptSender, with_prompts};
@@ -70,6 +71,8 @@ pub struct Repository {
     pub is_busy: bool,
     /// Where it was just published to, which the snapshot may not show yet.
     published_to: Option<String>,
+    /// The branch and texts of a pull request whose push met a conflict.
+    pub(super) unsent_request: Option<(String, Draft)>,
     jobs: Vec<RunningJob>,
     session: RepoSession,
     _events: Task<()>,
@@ -252,7 +255,7 @@ impl SourceControl {
         self.repositories.iter().find(|repo| repo.root == root)
     }
 
-    fn repository_mut(&mut self, root: &Path) -> Option<&mut Repository> {
+    pub(super) fn repository_mut(&mut self, root: &Path) -> Option<&mut Repository> {
         self.repositories.iter_mut().find(|repo| repo.root == root)
     }
 
@@ -686,6 +689,7 @@ impl SourceControl {
             writing_message: None,
             is_busy: false,
             published_to: None,
+            unsent_request: None,
             jobs: Vec::new(),
             session,
             _events: events,

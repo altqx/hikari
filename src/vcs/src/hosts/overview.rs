@@ -583,8 +583,8 @@ impl<T: HttpTransport> RestHostClient<T> {
                     known.head_commit == row.head_commit
                         && match known.checks {
                             Some(CheckStatus::Passed) => true,
-                            Some(CheckStatus::Running) => false,
-                            _ => !may_start,
+                            Some(_) => false,
+                            None => !may_start,
                         }
                 };
                 row.checks = match known.filter(is_settled) {

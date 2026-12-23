@@ -250,16 +250,14 @@ impl PullRequestView {
             self.show_problem(&failure, cx);
             Vec::new()
         });
-        let is_newer = self.about.as_deref().is_some_and(|shown| {
-            let is_pushed = shown.request.head_commit != about.request.head_commit;
-            let is_moved = shown.base_commit != about.base_commit;
-            (is_pushed && about.request.is_open()) || (is_moved && self.is_reviewing())
-        });
-        if is_newer {
-            self.newer = Some((about, checks));
-            cx.notify();
-        } else {
-            self.show_request(about, checks, cx);
+        let shown = self.about.clone();
+        match shown.filter(|shown| about.has_to_wait(shown, self.is_reviewing())) {
+            Some(shown) => {
+                let on_shown = about.on_commits_of(&shown);
+                self.show_request(on_shown, self.checks.clone(), cx);
+                self.newer = Some((about, checks));
+            }
+            None => self.show_request(about, checks, cx),
         }
     }
 
@@ -326,12 +324,12 @@ impl PullRequestView {
                         let (lists, root) = (this.pull_requests.clone(), this.root.clone());
                         lists.update(cx, |it, cx| it.read(&root, cx));
                     }
-                    Err(failure) if failure.problem == VcsProblem::TimedOut => {
-                        let host = &this.at.instance.host;
-                        this.unsent = Some(tr_name(cx, "source-control-pr-maybe-sent", host));
-                        this.read(cx);
+                    Err(failure) => {
+                        this.show_unsent(&failure, cx);
+                        if failure.problem == VcsProblem::TimedOut {
+                            this.read(cx);
+                        }
                     }
-                    Err(failure) => this.show_unsent(&failure, cx),
                 }
                 cx.notify();
             });
@@ -340,7 +338,11 @@ impl PullRequestView {
     }
 
     pub(super) fn show_unsent(&mut self, failure: &VcsFailure, cx: &App) {
-        self.unsent = Some(explain(failure, &self.at.instance.host, cx));
+        let host = &self.at.instance.host;
+        self.unsent = Some(match failure.problem {
+            VcsProblem::TimedOut => tr_name(cx, "source-control-pr-maybe-sent", host),
+            _ => explain(failure, host, cx),
+        });
     }
 
     fn newer_bar(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {

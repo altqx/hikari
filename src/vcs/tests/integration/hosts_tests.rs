@@ -22,8 +22,8 @@ use hikari_vcs::hosts::review::{LineComment, NewReview};
 use hikari_vcs::hosts::sign_in::{HostSignIn, HostSignIns, Keep};
 use hikari_vcs::hosts::{
     CheckStatus, CreatePullRequest, GitHostClient, HostInstance, HostKind, HttpRequest,
-    HttpResponse, HttpTransport, MergeMethod, RemoteRepoRef, ReviewEvent, SignInMethod,
-    parse_remote_url,
+    HttpResponse, HttpTransport, MergeMethod, PullRequestState, RemoteRepoRef, ReviewEvent,
+    SignInMethod, parse_remote_url,
 };
 use hikari_vcs::{VcsFailure, VcsProblem};
 use serde_json::json;
@@ -1356,6 +1356,40 @@ fn each_site_gives_the_lists_the_checks_and_the_right_run_to_start_again() {
         client.run_failed_again(&repo, &checks).unwrap();
         assert_eq!(*asked.lock().unwrap(), [again], "{kind:?}");
     }
+}
+
+#[test]
+fn replies_show_on_the_commits_that_pending_comments_were_written_for() {
+    let kind = HostKind::GitHub;
+    let server = site_with_a_discussion(kind, Arc::default());
+    let site = site(&server, kind);
+    let store = Arc::new(FakeCredentialStore::new());
+    let sign_ins = signed_in(&store, &[(site.host.as_str(), "tok")]);
+    let repo = parse_remote_url(&format!("https://{}/altqx/hikari", site.host)).unwrap();
+    let client = RestHostClient::new(site, LoopbackTransport, sign_ins);
+    let shown = client.discussion(&repo, 7).unwrap();
+
+    let mut merged = shown.clone();
+    merged.request.head_commit = "pushed".to_owned();
+    merged.request.state = PullRequestState::Merged;
+    let thread = &mut merged.threads[0];
+    thread.line = line(Some(6), None);
+    thread.is_resolved = true;
+    thread.comments.push(thread.comments[0].clone());
+    let mut new = thread.clone();
+    new.id = "new".to_owned();
+    new.commit = Some("pushed".to_owned());
+    merged.threads.push(new);
+
+    assert!(merged.has_to_wait(&shown, true));
+    assert!(!merged.has_to_wait(&shown, false));
+    let told = merged.on_commits_of(&shown);
+    assert_eq!(told.request.state, PullRequestState::Merged);
+    assert_eq!(told.request.head_commit, shown.request.head_commit);
+    assert_eq!(told.threads.len(), shown.threads.len());
+    let (before, now) = (&shown.threads[0], &told.threads[0]);
+    assert_eq!((now.line, now.is_resolved), (before.line, true));
+    assert_eq!(now.comments.len(), before.comments.len() + 1);
 }
 
 fn site_with_a_discussion(

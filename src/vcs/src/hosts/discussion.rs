@@ -135,6 +135,53 @@ pub struct Discussion {
     pub(super) positions: (String, String),
 }
 
+impl Discussion {
+    /// Whether it has other commits than `shown`, so that comments being written for `shown` would
+    /// land on other lines.
+    pub fn has_to_wait(&self, shown: &Self, is_reviewing: bool) -> bool {
+        let is_pushed = shown.request.head_commit != self.request.head_commit;
+        let is_moved = shown.base_commit != self.base_commit;
+        if is_reviewing {
+            is_pushed || is_moved
+        } else {
+            is_pushed && self.request.is_open()
+        }
+    }
+
+    /// What people said and did since, on the commits and lines of `shown`. A new thread is left
+    /// out unless its line counts in these commits.
+    pub fn on_commits_of(&self, shown: &Self) -> Self {
+        let head = &shown.request.head_commit;
+        let threads = self.threads.iter().filter_map(|thread| {
+            let known = shown.threads.iter().find(|known| known.id == thread.id);
+            let Some(known) = known else {
+                let is_here = thread.commit.as_ref() == Some(head);
+                return is_here.then(|| thread.clone());
+            };
+            Some(Thread {
+                path: known.path.clone(),
+                line: known.line,
+                length: known.length,
+                commit: known.commit.clone(),
+                is_outdated: known.is_outdated,
+                said_of: known.said_of.clone(),
+                ..thread.clone()
+            })
+        });
+        Self {
+            request: PullRequestRow {
+                head_commit: head.clone(),
+                checks: shown.request.checks,
+                ..self.request.clone()
+            },
+            base_commit: shown.base_commit.clone(),
+            positions: shown.positions.clone(),
+            threads: threads.collect(),
+            ..self.clone()
+        }
+    }
+}
+
 const GITHUB_DISCUSSION: &str = "
 query($owner: String!, $name: String!, $number: Int!,
       $comments: String, $reviews: String, $threads: String) {
