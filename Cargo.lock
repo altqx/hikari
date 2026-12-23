@@ -4744,6 +4744,7 @@ dependencies = [
  "hikari-video",
  "hikari-video-panel-fit",
  "hikari-visual-tools",
+ "hikari-workspace",
  "image",
  "serde_json",
 ]

@@ -121,7 +121,7 @@ fn register_chrome_commands(cx: &mut App) {
 fn style_catalogue_item(cx: &App) -> MenuItem {
     let catalogue = cx
         .try_global::<SettingsHandle>()
-        .map(|s| s.0.read(cx).text(ids::NEW_STYLE_CATALOG, WindowId(0)))
+        .map(|s| s.0.read(cx).text(ids::NEW_STYLE_CATALOG, WindowId::YOURS))
         .unwrap_or_default();
     let i18n = cx.global::<I18nHandle>().0.read(cx);
     let label = if catalogue.is_empty() {

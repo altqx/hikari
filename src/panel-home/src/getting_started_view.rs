@@ -777,7 +777,7 @@ fn live_copy(cx: &App) -> Settings<MemoryStorage> {
             .iter()
             .chain(&["audio.outputDeviceName"])
         {
-            let _ = copy.set(id, live.value(id, WindowId(0)));
+            let _ = copy.set(id, live.value(id, WindowId::YOURS));
         }
     }
     copy
