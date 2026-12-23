@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{self, UnboundedSender};
@@ -21,9 +21,9 @@ use hikari_plugins_ui::PluginFormat;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
-    FileFilter, I18nHandle, OpenFileRequest, SettingsHandle, TaskPoolGlobal, ToastHandle,
-    ToastLevel, WorkspaceHandle, command_window, is_shell_window_open, picker_start_folder,
-    subtitles_filters,
+    FileFilter, I18nHandle, LogSeverity, OpenFileRequest, SettingsHandle, TaskPoolGlobal,
+    ToastHandle, WorkspaceHandle, command_window, is_shell_window_open, log_notice,
+    picker_start_folder, subtitles_filters,
 };
 use hikari_task_pool::TaskPool;
 use hikari_text_encoding::{detect_lyrics_encoding, lyrics_utf8};
@@ -44,8 +44,6 @@ use crate::media_tabs::give_tab_video;
 use crate::tab_media::{carry_tab_media, tab_media, tab_media_paths};
 use crate::video_wiring::{live_video, shown_script};
 use crate::window_media::for_window;
-
-const ERROR_TOAST_TTL: Duration = Duration::from_secs(6);
 
 /// Which tab the first opened file takes: `BySetting` is qt-final's `reviewOpen`, `ThisTab` its
 /// `here` form, `UntouchedTab` its `openInTab` and `UntitledTab` its `openDropped`.
@@ -486,12 +484,13 @@ fn load_error_message(path: &std::path::Path, error: &LoadError, cx: &App) -> St
     }
 }
 
-fn push_error_toast(message: String, cx: &mut App) {
-    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-        toasts.update(cx, |host, cx| {
-            host.push(ToastLevel::Error, message, Some(ERROR_TOAST_TTL), cx);
-        });
-    }
+fn report_failed_open(message: String, cx: &mut App) {
+    let id = "video-open-subtitles-32f2f043";
+    let title = match cx.try_global::<I18nHandle>() {
+        Some(h) => h.0.read(cx).get(id).into_owned(),
+        None => I18n::bundled().get(id).into_owned(),
+    };
+    log_notice(cx, LogSeverity::Error, title, message);
 }
 
 fn open_reference(staged: StagedOpen, cx: &mut App) {
@@ -500,7 +499,7 @@ fn open_reference(staged: StagedOpen, cx: &mut App) {
     };
     let path = staged.path.clone();
     if let Err(err) = ws.update(cx, |w, cx| w.activate_staged_as_reference(staged, cx)) {
-        push_error_toast(load_error_message(&path, &err, cx), cx);
+        report_failed_open(load_error_message(&path, &err, cx), cx);
     }
 }
 
@@ -551,7 +550,7 @@ fn show_loaded(mut request: OpenRequest, cx: &mut App) {
         match request.done.remove(job) {
             Some(LoadedFile::Staged(staged)) => files.push(*staged),
             Some(LoadedFile::Failed(message)) => {
-                push_error_toast(message, cx);
+                report_failed_open(message, cx);
                 if !target.past_failures {
                     target.tab_videos.truncate(files.len());
                     break;
@@ -622,7 +621,7 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
         let id = match opened {
             Ok(id) => id,
             Err(problem) => {
-                push_error_toast(problem, cx);
+                report_failed_open(problem, cx);
                 break;
             }
         };
@@ -832,10 +831,13 @@ mod tests {
     use crate::tab_media::update_tab_media;
     use hikari_ass::load_ass;
     use hikari_document::BackgroundLoadOptions;
-    use hikari_shell::{I18nEntity, ToastHost, WorkspaceEntity};
+    use hikari_shell::{I18nEntity, LogPost, ToastHost, WorkspaceEntity, set_app_log_sink};
+    use std::cell::RefCell;
     use std::fs;
     use std::path::Path;
+    use std::rc::Rc;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::time::Duration;
 
     static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -1005,17 +1007,18 @@ mod tests {
             path
         });
         let pool = Arc::new(TaskPool::new(2));
-        let (workspace, toasts, service) = cx.update(|cx| {
+        let logged = Rc::new(RefCell::new(Vec::new()));
+        let log = Rc::clone(&logged);
+        let (workspace, service) = cx.update(|cx| {
+            set_app_log_sink(cx, move |post, _| log.borrow_mut().push(post));
             hikari_shell::install_shell_globals(cx);
             cx.set_global(TaskPoolGlobal(Arc::clone(&pool)));
             let ws = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(ws.clone()));
             let i18n = cx.new(|_| I18nEntity::bundled());
-            cx.set_global(I18nHandle(i18n.clone()));
-            let toasts = cx.new(|_| ToastHost::new(i18n));
-            cx.set_global(ToastHandle(toasts.clone()));
+            cx.set_global(I18nHandle(i18n));
             install_background_open(cx);
-            (ws, toasts, cx.global::<BackgroundOpenHandle>().0.clone())
+            (ws, cx.global::<BackgroundOpenHandle>().0.clone())
         });
 
         for (path, text) in paths.iter().zip(["Hello", "こんにちは世界"]) {
@@ -1038,18 +1041,13 @@ mod tests {
         });
         pool.wait_idle();
         service.update(cx, |s, cx| s.poll(cx));
-        toasts.read_with(cx, |h, _| {
-            let shown: Vec<_> = (0..8)
-                .filter_map(|id| h.toast(id))
-                .map(|toast| toast.message.to_string())
-                .collect();
-            assert!(
-                shown
-                    .iter()
-                    .any(|m| m.contains("Could not import bad.srv3 as YouTube timed text.")),
-                "{shown:?}"
-            );
-        });
+        let logged = logged.borrow();
+        let [LogPost::Notice(notice)] = logged.as_slice() else {
+            panic!("{logged:?}");
+        };
+        assert_eq!(notice.severity, LogSeverity::Error);
+        let problem = "Could not import bad.srv3 as YouTube timed text.";
+        assert!(notice.text.contains(problem), "{notice:?}");
     }
 
     fn install_with_media(
