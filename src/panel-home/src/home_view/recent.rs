@@ -611,6 +611,7 @@ impl HomePageView {
         let mut list = div()
             .id("home-recent-list")
             .role(accesskit::Role::List)
+            .aria_size_of_set(count)
             .aria_label(tr(
                 if projects {
                     "home-recent-projects"
@@ -684,7 +685,6 @@ impl HomePageView {
                     .aria_label(name)
                     .aria_selected(selected == index)
                     .aria_position_in_set(index)
-                    .aria_size_of_set(count)
                     .group(group)
                     .relative()
                     .flex()
