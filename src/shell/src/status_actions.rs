@@ -9,12 +9,12 @@ use hikari_a11y::ControlA11yExt as _;
 use serde_json::Value;
 
 use crate::commands::CommandRegistry;
-use crate::controls::text_tooltip;
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
 use crate::menu_bar::MenuItem;
 use crate::menu_hosts::show_context_menu;
 use crate::overlays::ContextMenuSpec;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
+use crate::widgets::text_tooltip;
 
 const TURN: Duration = Duration::from_secs(1);
 

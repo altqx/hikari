@@ -381,9 +381,9 @@ mod tests {
         });
 
         let unchanged: VideoChange = Rc::new(|document, _| document.clone());
-        cx.update(|cx| show_on_video(PreviewSource::Layers, &session, unchanged, cx));
+        cx.update(|cx| show_on_video(PreviewSource::Layers(WindowId(0)), &session, unchanged, cx));
         workspace.update(cx, |w, cx| w.activate_window(WindowId(1), cx));
-        cx.update(|cx| hide_from_video(PreviewSource::Layers, cx));
+        cx.update(|cx| hide_from_video(PreviewSource::Layers(WindowId(0)), cx));
         cx.run_until_parked();
         assert_eq!(*redrawn.borrow(), [0, 0]);
     }
