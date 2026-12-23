@@ -575,7 +575,7 @@ mod tests {
             assert!(set.is_ok());
             analytics.borrow_mut().setting_changed(USAGE_DATA);
         };
-        let mut use_the_app = || {
+        let use_the_app = || {
             cx.update(|cx| {
                 analytics.borrow().frame_counter().frame_rendered(10.0);
                 script_failed("/home/me/secret.lua", ScriptFailure::RunFailed, cx);
