@@ -1,14 +1,16 @@
-use crate::ahead::{Answer, DecodeAhead, Decoded, FrameStamps, Limits, Stop};
+use crate::ahead::{Answer, DecodeAhead, Decoded, FrameStamps, Limits, PictureMemory, Stop};
 use crate::decoder::{Ffms2VideoDecoder, kind_to_pixel_format};
 use crate::media::MediaError;
 use crate::playback::{Device, Stream};
 use hikari_seams::{MediaIndex, Timecodes, VideoMetadata};
 use hikari_video::frame::{
     ChromaLocation, ColorPrimaries, ColorRange, ColorSpace, ColorTransfer, CpuPlanes, FramePool,
-    FrameStorage, PixelFormat, PlaneBuffer, VideoDecodeError, VideoDecoder, VideoFrame,
+    FrameStorage, PictureLender, PixelFormat, PlaneBuffer, VideoDecodeError, VideoDecoder,
+    VideoFrame,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// The graphics cards' decoders to try, in order.
 pub fn hardware_devices() -> Vec<Device> {
@@ -75,6 +77,7 @@ pub struct PlayingDecoder {
     limits: Limits,
     ahead: Ahead,
     untold: Option<String>,
+    lender: Option<Arc<dyn PictureLender>>,
 }
 
 impl PlayingDecoder {
@@ -91,6 +94,7 @@ impl PlayingDecoder {
             limits,
             ahead: Ahead::Unused,
             untold: None,
+            lender: None,
         }
     }
 
@@ -121,6 +125,7 @@ impl PlayingDecoder {
             Arc::new(stamps),
             (metadata.width, metadata.height),
             self.limits,
+            self.lender.clone(),
             move || open_first(&path, track, &devices),
         ))
     }
@@ -129,21 +134,27 @@ impl PlayingDecoder {
         let metadata = self.exact.metadata();
         let format = kind_to_pixel_format(decoded.picture.format_kind)?;
         let (width, height) = (metadata.width as u32, metadata.height as u32);
-        let interleaved = matches!(format, PixelFormat::Nv12 | PixelFormat::P010);
-        let mut planes = [None, None, None];
-        for (index, (bytes, stride)) in decoded.planes.into_iter().enumerate() {
-            let (width, height) = match (index, interleaved) {
-                (0, _) => (width, height),
-                (_, true) => (width.div_ceil(2) * 2, height.div_ceil(2)),
-                (_, false) => (width.div_ceil(2), height.div_ceil(2)),
-            };
-            planes[index] = Some(PlaneBuffer {
-                bytes: Arc::new(bytes),
-                stride,
-                width,
-                height,
-            });
-        }
+        let storage = match decoded.memory {
+            PictureMemory::Lent(memory) => FrameStorage::Lent(Arc::from(memory)),
+            PictureMemory::Own(own) => {
+                let interleaved = matches!(format, PixelFormat::Nv12 | PixelFormat::P010);
+                let mut planes = [None, None, None];
+                for (index, (bytes, stride)) in own.into_iter().enumerate() {
+                    let (width, height) = match (index, interleaved) {
+                        (0, _) => (width, height),
+                        (_, true) => (width.div_ceil(2) * 2, height.div_ceil(2)),
+                        (_, false) => (width.div_ceil(2), height.div_ceil(2)),
+                    };
+                    planes[index] = Some(PlaneBuffer {
+                        bytes: Arc::new(bytes),
+                        stride,
+                        width,
+                        height,
+                    });
+                }
+                FrameStorage::Cpu(CpuPlanes { planes })
+            }
+        };
         Some(VideoFrame {
             index: frame,
             pts_us: self.exact.pts_us(frame).unwrap_or(0),
@@ -158,7 +169,7 @@ impl PlayingDecoder {
             color_primaries: ColorPrimaries::from_ffms(metadata.primaries),
             color_transfer: ColorTransfer::from_ffms(metadata.transfer),
             bit_depth: u8::try_from(metadata.bit_depth.clamp(8, 16)).unwrap_or(8),
-            storage: FrameStorage::Cpu(CpuPlanes { planes }),
+            storage,
         })
     }
 }
@@ -192,6 +203,7 @@ impl VideoDecoder for PlayingDecoder {
         &mut self,
         frame: i64,
         pool: &mut FramePool,
+        wait: &mut dyn FnMut(Duration) -> bool,
     ) -> Result<VideoFrame, VideoDecodeError> {
         if matches!(self.ahead, Ahead::Unused) && !self.devices.is_empty() {
             match self.start() {
@@ -210,12 +222,23 @@ impl VideoDecoder for PlayingDecoder {
                 Answer::Stopped(stop) => self.stop(stop),
             }
         }
-        self.exact.decode_frame(frame, pool)
+        self.exact.decode_playing_frame(frame, pool, wait)
+    }
+
+    fn borrow_from(&mut self, lender: Arc<dyn PictureLender>) {
+        self.exact.borrow_from(Arc::clone(&lender));
+        self.lender = Some(lender);
     }
 
     fn playback_paused(&mut self) {
         if let Ahead::Running(ahead) = &mut self.ahead {
             ahead.pause();
+        }
+    }
+
+    fn rest(&mut self) {
+        if matches!(self.ahead, Ahead::Running(_)) {
+            self.ahead = Ahead::Unused;
         }
     }
 

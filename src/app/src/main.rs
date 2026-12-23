@@ -49,6 +49,7 @@ mod motion_wiring;
 mod mux;
 mod node_mode;
 mod panels;
+mod picture_memory;
 mod presence;
 mod project_garbage;
 mod project_key_providers;
