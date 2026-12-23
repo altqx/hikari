@@ -23,6 +23,7 @@ use crate::header::{
     TabMeasurement, ToolbarSpec, compute_group_header_layout, step_header_focus,
 };
 use crate::panel_drag::{Dragged, drag_handle, dropped_on_tab};
+use crate::tooltip::with_dock_tooltip;
 
 pub(crate) fn header_text_size(cx: &App) -> Pixels {
     UiFont::current(cx).role_size(TypeRole::SMALL)
@@ -222,6 +223,7 @@ fn label_width(text: &str, weight: FontWeight, window: &mut Window, cx: &App) ->
 pub(crate) struct HeaderTab {
     pub(crate) name: String,
     pub(crate) title: SharedString,
+    pub(crate) tip: Option<SharedString>,
 }
 
 fn header_layout(
@@ -676,6 +678,11 @@ pub(crate) fn render_group_header(
             });
     }
 
+    let tip_of = |name: &str| {
+        tabs.iter()
+            .find(|tab| tab.name == name)
+            .and_then(|tab| tab.tip.clone())
+    };
     let tab_count = layout.tabs.len();
     match layout.mode {
         HeaderMode::Title => {
@@ -708,6 +715,9 @@ pub(crate) fn render_group_header(
                 title_el = drag_handle(title_el, Dragged::one(&active_name), title);
             } else if locked {
                 title_el = refuse_drag(title_el, &active_name, on_locked_drag);
+            }
+            if let Some(tip) = tip_of(&active_name) {
+                title_el = with_dock_tooltip(title_el, tip, cx);
             }
             header = header.child(title_el);
         }
@@ -764,6 +774,9 @@ pub(crate) fn render_group_header(
                             })
                             .child(title.clone()),
                     );
+                if let Some(tip) = tip_of(&tab.panel_name) {
+                    tab_el = with_dock_tooltip(tab_el, tip, cx);
+                }
                 if tab.cut_off && tab.fade_width > 0.0 {
                     let mut faded = palette.panel;
                     faded.a = 0.7;
@@ -913,6 +926,7 @@ pub(crate) fn render_group_header(
 pub(crate) fn header_tabs(
     panels: &[Arc<dyn BasePanelView>],
     title: impl Fn(&Arc<dyn BasePanelView>, &App) -> SharedString,
+    tip: impl Fn(&Arc<dyn BasePanelView>, &App) -> Option<SharedString>,
     cx: &App,
 ) -> Vec<HeaderTab> {
     panels
@@ -920,6 +934,7 @@ pub(crate) fn header_tabs(
         .map(|panel| HeaderTab {
             name: panel.panel_name(cx).to_owned(),
             title: title(panel, cx),
+            tip: tip(panel, cx),
         })
         .collect()
 }
