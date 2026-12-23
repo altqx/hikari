@@ -237,3 +237,11 @@ hss-problem-chapters-dropped = The chapters of this included file aren’t used.
 hss-problem-script-path = An ASS file can’t name { $file }, so the script was left out.
 
 hss-problem-script-found = The script { $file } was found beside the file.
+
+hss-effect-not-split = Not split into frames
+
+hss-effect-other-generator = Another effect already makes lines from one of these. Bake or remove it first.
+
+hss-effect-not-a-line = Karaoke, included lines and group names can’t have an effect.
+
+hss-effect-not-saved = The effect can’t be added to this file.

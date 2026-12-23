@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod effect_tests;
+mod fields;
 mod frames;
 mod gradient;
 mod graph;
@@ -16,6 +19,8 @@ use hikari_motion_data::FrameTimes;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use frames::{frames_animations, frames_items};
+pub use layers::{layer_items, layer_options};
 pub use scratch::{generated_line, source_document};
 
 /// `None` when this version can't run the block at all.
