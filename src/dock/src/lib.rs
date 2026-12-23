@@ -13,6 +13,7 @@ pub mod header;
 pub mod panel;
 pub mod place;
 mod pointer;
+mod room;
 mod separator;
 pub mod sidebars;
 mod tooltip;
@@ -44,11 +45,11 @@ pub use error::DockError;
 pub use floating::{
     FLOATING_SHADOW_PX, FLOATING_TITLE_GAP_PX, FloatingChromeState, FloatingEntry, FloatingHost,
     FloatingKeyHandler, FloatingOverlay, FloatingWindowConfig, FloatingWindowRecord, SystemFrame,
-    clamp_window_to_available, server_side_frame,
+    clamp_window_to_available, frame_size, resize_frame, server_side_frame,
 };
 pub use focus::{
-    ESCAPE_KEEPS_FOCUS_PANELS, cycle_panels_in, order_panel_cycle, set_panel_initial_focus,
-    set_tab_focus_marker, workspace_for_window,
+    ESCAPE_KEEPS_FOCUS_PANELS, cycle_panels_in, focused_panel_in, order_panel_cycle,
+    set_panel_initial_focus, set_tab_focus_marker, workspace_for_window,
 };
 pub use freed_space::set_space_sharing;
 pub use geometry::{
@@ -71,6 +72,7 @@ pub use panel::{
     register_window_catalog, unregister_window_catalog, window_catalog,
 };
 pub use place::PanelPlace;
+pub use room::{PanelRoom, Reach, shown_sizes};
 pub use sidebars::{
     BOTH_SIDEBARS_THRESHOLD, MIDDLE_MIN_WIDTH, SIDEBAR_COMPACT_TOOLBAR_MAX, SIDEBAR_DEFAULT_WIDTH,
     SIDEBAR_ICON_GAP, SIDEBAR_ICON_SIZE, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH,

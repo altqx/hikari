@@ -11,9 +11,11 @@ mod saved;
 mod side_bars;
 mod status;
 pub(crate) mod tab_layouts;
+mod timing_tools;
 mod view_menu;
 
 pub(crate) use guide::focused_guide_page;
+pub(crate) use view_menu::layout_rows;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -47,12 +49,12 @@ use hikari_shell::{
 };
 use hikari_theme::ThemeMetrics;
 
-use crate::assistant_wiring::arrangement_swapped;
+use crate::assistant_wiring::{arrangement_swapped, preset_chosen};
+use crate::layout_modes::{choose_mode_of, forget_mode_of};
 use layout::{Area, NODE_EFFECTS, preset_layout, preset_panels};
-pub(crate) use layout::{PRESET_EDITING, PRESET_TIMING};
+pub(crate) use layout::{PRESET_EDITING, PRESET_KARAOKE, PRESET_TIMING, PRESET_TRANSLATION};
 use layout_files::LayoutSave;
 use saved::{Arrangement, LayoutNotice, QtFloat, QtNode, SavedLayoutRow, SavedLayouts};
-pub(crate) use view_menu::layout_rows;
 
 const LAYOUT_FILE: &str = "layout.json";
 const LAYOUT_BACKUP_FILE: &str = "layout-previous.json";
@@ -582,13 +584,19 @@ fn install_shared(i18n: &Entity<I18nEntity>, cx: &mut App) {
     .detach();
 }
 
-/// Saves the layout of a window that closed, then lets go of it. Its floating windows go with it.
-fn forget_window(window: WindowId, cx: &mut App) {
+/// Saves the layout of `window`, which is about to close.
+pub(crate) fn save_closing(window: WindowId, cx: &mut App) {
     if windows(cx) == [window] {
         save_for_quit(cx);
     } else {
         save_now(window, cx);
     }
+}
+
+/// Saves the layout of a window that closed, then lets go of it. Its floating windows go with it.
+fn forget_window(window: WindowId, cx: &mut App) {
+    save_closing(window, cx);
+    forget_mode_of(window, cx);
     let Some(dock) = dock(window, cx) else {
         return;
     };
@@ -728,6 +736,7 @@ fn subscribe(
     })
     .detach();
     crate::assistant_wiring::follow_original_panel(dock, cx);
+    crate::ai_review::follow_original_panel(dock, cx);
 }
 
 pub(crate) fn dock(window: WindowId, cx: &App) -> Option<Entity<DockWorkspace>> {
@@ -815,11 +824,7 @@ pub(crate) fn show_panel(
     let Ok(entry) = dock.update(cx, |dock, cx| dock.ensure_entry(name, window, cx)) else {
         return;
     };
-    let in_side_bar = dock.read(cx).sidebars().contains_panel(name).is_some();
-    let area = dock.read(cx).dock_area().clone();
-    let placed = find_panel_placement(area.read(cx), entry.panel_id(cx)).is_some()
-        || dock.read(cx).floating_host().read(cx).is_floating(name);
-    if !in_side_bar && !placed {
+    if !timing_tools::has_place(dock, name, cx) {
         if DockWorkspace::reopen_floating(dock, name, window, cx) {
             schedule_save_of(window, cx);
             return;
@@ -1351,11 +1356,22 @@ fn lock(dock: &Entity<DockWorkspace>, locked: bool, window: &mut Window, cx: &mu
 }
 
 pub(crate) fn apply_preset(preset: &str, window: &mut Window, cx: &mut App) {
+    let Some(shell) = shell_of(window, cx) else {
+        return;
+    };
+    arrange_preset(preset, window, cx);
+    preset_chosen(preset, shell, cx);
+}
+
+fn arrange_preset(preset: &str, window: &mut Window, cx: &mut App) {
     let Some((shell, dock)) = shell_and_dock(window, cx) else {
         return;
     };
     drop_node_effects(shell, cx);
     install_tree(&dock, preset, window, cx);
+    if preset == PRESET_TIMING {
+        timing_tools::show_timing_tools(&dock, window, cx);
+    }
     if let Some(panels) = panels_mut(shell, cx) {
         panels.preset = preset.to_owned();
         panels.name_layout(None);
@@ -1478,7 +1494,7 @@ pub(crate) fn reset_layout(window: &mut Window, cx: &mut App) {
         return;
     }
     if let Some(preset) = current_preset(shell, cx) {
-        apply_preset(&preset, window, cx);
+        arrange_preset(&preset, window, cx);
     }
 }
 
@@ -1575,10 +1591,14 @@ pub(crate) fn apply_saved_layout(name: &str, window: &mut Window, cx: &mut App) 
         return false;
     };
     install_arrangement(arrangement, window, cx).detach();
-    if let Some(panels) = panels_mut(shell, cx) {
+    let preset = panels_mut(shell, cx).map(|panels| {
         panels.saved_layout = Some(name);
-    }
+        panels.preset.clone()
+    });
     schedule_save(shell, cx);
+    if let Some(preset) = preset {
+        choose_mode_of(&preset, shell, cx);
+    }
     true
 }
 
@@ -2323,6 +2343,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::translation_question::asked_for_in;
     use crate::{ShellWindow, build_service_registry, install_standard_globals};
 
     pub(super) async fn open_shell(
@@ -2574,6 +2595,22 @@ mod tests {
             });
             session.update_window(other, |_, window, cx| set_locked(false, window, cx))?;
 
+            let translated = session.update(|cx| {
+                let workspace = cx.global::<WorkspaceHandle>().0.clone();
+                workspace.update(cx, |ws, cx| {
+                    let id = ws.active_in(second).expect("a tab");
+                    ws.set_destination(id, Some(user_folder.join("b.ass")), cx);
+                    id
+                })
+            });
+            let asked =
+                || session.update(|cx| [first, second].map(|window| asked_for_in(window, cx)));
+            session.update_window(other, |_, window, cx| {
+                apply_preset(PRESET_TRANSLATION, window, cx);
+            })?;
+            settle().await;
+            assert_eq!(asked(), [None, Some(translated)]);
+
             session.update(|cx| {
                 assert!(save_layout_as(first, "Mine", Tier::Mine, cx));
                 assert!(save_layout_as(second, "Other", Tier::Mine, cx));
@@ -2604,6 +2641,7 @@ mod tests {
                 Some("Timing"),
                 "a tab brings its layout"
             );
+            assert_eq!(asked(), [None, None], "another file is shown");
 
             session.update(save_for_quit);
             let written = fs::read_to_string(user_folder.join(LAYOUT_FILE)).unwrap();

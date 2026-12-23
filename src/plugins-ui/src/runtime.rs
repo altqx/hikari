@@ -19,7 +19,7 @@ use hikari_plugin_protocol::surface::panel_tree_problem;
 use hikari_plugin_runtime::popups::PopupController;
 use hikari_plugin_runtime::supervisor::{
     HostLaunchConfig, HostProcessFactory, NoHostProcessFactory, PluginRegistryBridge,
-    PluginRunState, PluginSupervisor, SupervisorHandle,
+    PluginRunState, PluginSupervisor, SupervisorHandle, plugin_nodes_run,
 };
 use hikari_seams::{EditorCompletionProvider, NodePluginProvider};
 use hikari_shell::KeymapHandle;
@@ -196,6 +196,15 @@ fn read_bounded_svg(root: &Path, relative: &str) -> Option<Vec<u8>> {
     Some(buf)
 }
 
+fn nodes_run(plugin: &ManagedPluginSnapshot) -> bool {
+    plugin_nodes_run(
+        &plugin.manifest,
+        plugin.enabled,
+        plugin.revoked_reason.is_some(),
+        plugin.pinned_key.as_deref(),
+    )
+}
+
 pub struct PluginRuntimeState {
     pub user_dir: Option<PathBuf>,
     pub supervisor: SupervisorHandle,
@@ -323,6 +332,9 @@ impl PluginRuntimeState {
         } else {
             self.unregister_plugin_contributions(bridge, &plugin_id);
         }
+        if !nodes_run(&snapshot) {
+            bridge.turn_nodes_off(&snapshot.manifest);
+        }
         self.plugins.insert(plugin_id, snapshot);
         self.shortcuts.resolve(&self.built_in_hotkeys);
     }
@@ -344,6 +356,11 @@ impl PluginRuntimeState {
             self.register_enabled_contributions(bridge, plugin_id, &name, &manifest, &package_root);
         } else {
             self.unregister_plugin_contributions(bridge, plugin_id);
+        }
+        if let Some(plugin) = self.plugins.get(plugin_id)
+            && !nodes_run(plugin)
+        {
+            bridge.turn_nodes_off(&plugin.manifest);
         }
         self.shortcuts.resolve(&self.built_in_hotkeys);
     }

@@ -114,7 +114,7 @@ fn network_paths_are_not_checked() {
 #[test]
 fn follows_the_legacy_extensions() {
     for single in [true, false] {
-        for s in ["a.ass", "a.SSA", "a.srt", "a.sub", "a.txt"] {
+        for s in ["a.hss", "a.ass", "a.SSA", "a.srt", "a.sub", "a.txt"] {
             assert_eq!(open_kind_of(s, single, &[]), OpenKind::Subtitles, "{s}");
         }
         for s in ["a.lrc", "a.TTML", "a.krc", "a.QRC", "a.ytt", "a.SRV3"] {

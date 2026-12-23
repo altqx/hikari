@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui::{
     AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Decorations, DisplayId, Edges,
     ElementId, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement as _, Pixels, PlatformDisplay, Render, SharedString,
+    MouseButton, ParentElement as _, Pixels, PlatformDisplay, Point, Render, SharedString, Size,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, Window,
     WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, accesskit, div, point,
     prelude::FluentBuilder as _, px, size,
@@ -48,6 +48,77 @@ pub const FLOATING_SHADOW_PX: i32 = 8;
 
 /// The line around a floating window, inside its bounds.
 const FRAME_LINE: Pixels = px(1.0);
+
+/// `outer`, a window's bounds, without the shadow the window draws inside them.
+fn without_shadow(outer: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
+    let shadow = window_paddings(window);
+    Bounds::from_corners(
+        outer.origin + point(shadow.left, shadow.top),
+        outer.bottom_right() - point(shadow.right, shadow.bottom),
+    )
+}
+
+/// The window bounds that show a frame at `frame`, with the shadow around it.
+fn with_shadow(frame: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
+    let shadow = window_paddings(window);
+    Bounds::from_corners(
+        frame.origin - point(shadow.left, shadow.top),
+        frame.bottom_right() + point(shadow.right, shadow.bottom),
+    )
+}
+
+/// The size of `window`'s frame, without its shadow.
+pub fn frame_size(window: &Window) -> Size<Pixels> {
+    without_shadow(window.bounds(), window).size
+}
+
+/// Resizes `window` so its frame, without the shadow, is `frame`.
+pub fn resize_frame(window: &mut Window, frame: Size<Pixels>) {
+    let outer = with_shadow(Bounds::new(Point::default(), frame), window);
+    window.resize(outer.size);
+}
+
+fn saved_frame(window: &Window, cx: &App) -> SavedWindowBounds {
+    SavedWindowBounds::from_gpui(match window.window_bounds() {
+        WindowBounds::Windowed(outer) => {
+            let mut frame = without_shadow(outer, window);
+            if !places_windows(cx) {
+                frame.origin = outer.origin;
+            }
+            WindowBounds::Windowed(frame)
+        }
+        filled => filled,
+    })
+}
+
+/// Whether windows can choose their place. The compositor places them on Wayland.
+fn places_windows(cx: &App) -> bool {
+    cx.compositor_name() != "Wayland"
+}
+
+/// Grows a window opened at `frame` by the shadow it draws, which only the open window knows.
+fn make_room_for_shadow(
+    window: &mut Window,
+    frame: WindowBounds,
+    min_frame: Size<Pixels>,
+    cx: &App,
+) {
+    let WindowBounds::Windowed(frame) = frame else {
+        return;
+    };
+    let outer = with_shadow(frame, window);
+    if outer == frame {
+        return;
+    }
+    window.resize(outer.size);
+    // xdg_toplevel.set_min_size counts the frame without the shadow.
+    if !places_windows(cx) {
+        return;
+    }
+    let least = with_shadow(Bounds::new(frame.origin, min_frame), window);
+    window.set_min_size(Some(least.size));
+    window.set_position(outer.origin);
+}
 
 /// The sides without a line of the kit's own, which it draws where it draws a shadow.
 fn unlined_sides(window: &Window) -> Edges<bool> {
@@ -271,7 +342,7 @@ fn single_group_title(area: &DockArea, catalog: &PanelCatalog, cx: &App) -> Opti
     catalog.get(name).map(|entry| entry.title())
 }
 
-fn collect_state_panel_names(state: &PanelState, out: &mut Vec<String>) {
+pub(crate) fn collect_state_panel_names(state: &PanelState, out: &mut Vec<String>) {
     match state.info {
         PanelInfo::Panel(_) => {
             if !state.panel_name.is_empty() && !out.contains(&state.panel_name) {
@@ -748,6 +819,20 @@ impl FloatingHost {
         self.entries.get(panel_name).map(|entry| entry.window)
     }
 
+    /// Brings floating `panel_name` to the front of its tabs.
+    pub(crate) fn select_tab(&self, panel_name: &str, cx: &mut App) {
+        let Some(entry) = self.entries.get(panel_name) else {
+            return;
+        };
+        let Some(record) = self.windows.get(&entry.window.window_id()) else {
+            return;
+        };
+        let (area, panel) = (record.area.clone(), entry.entry.panel_id(cx));
+        let _ = entry.window.update(cx, |_, window, cx| {
+            area.update(cx, |area, cx| area.select_panel(panel, window, cx));
+        });
+    }
+
     pub fn floating_entry(&self, panel_name: &str) -> Option<&FloatingEntry> {
         self.entries.get(panel_name)
     }
@@ -937,13 +1022,13 @@ impl FloatingHost {
         };
         for record in self.windows.values() {
             let _ = record.window.update(cx, |_, window, _| {
-                let frame = ScreenRect::from_gpui(window.bounds());
+                let frame = ScreenRect::from_gpui(without_shadow(window.bounds(), window));
                 let fitted =
                     reachable_on_screens(frame, DOCK_HEADER_HEIGHT as i32, &screens, fallback);
                 if fitted == frame {
                     return;
                 }
-                let bounds = fitted.to_gpui();
+                let bounds = with_shadow(fitted.to_gpui(), window);
                 if bounds.size != window.bounds().size {
                     window.resize(bounds.size);
                 }
@@ -1013,9 +1098,11 @@ impl FloatingHost {
         let load_error_slot: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         let load_error_inner = load_error_slot.clone();
 
+        let frame = bounds.to_gpui();
+        let min_frame = min_size + size(FRAME_LINE * 2.0, FRAME_LINE * 2.0);
         let options = WindowOptions {
-            window_bounds: Some(bounds.to_gpui()),
-            display_id: display_holding(bounds.to_gpui().get_bounds(), cx),
+            window_bounds: Some(frame),
+            display_id: display_holding(frame.get_bounds(), cx),
             titlebar: Some(TitlebarOptions {
                 title: Some(opening_title.clone()),
                 appears_transparent: true,
@@ -1026,17 +1113,18 @@ impl FloatingHost {
             kind: WindowKind::Floating,
             is_movable: true,
             is_resizable: true,
-            window_min_size: Some(min_size + size(FRAME_LINE * 2.0, FRAME_LINE * 2.0)),
+            window_min_size: Some(min_frame),
             window_decorations: Some(WindowDecorations::Client),
             ..Default::default()
         };
 
         let opening = cx.open_window(options, move |window, cx| {
+            make_room_for_shadow(window, frame, min_frame, cx);
             let win_id = window.window_handle().window_id();
             register_window_catalog(win_id, &catalog, cx);
             let host_close = host_for_close.clone();
             window.on_window_should_close(cx, move |window, cx| {
-                let closing_bounds = SavedWindowBounds::from_gpui(window.window_bounds());
+                let closing_bounds = saved_frame(window, cx);
                 let closing_win_id = window.window_handle().window_id();
                 let host_close = host_close.clone();
                 cx.defer(move |cx| {
@@ -1146,9 +1234,7 @@ impl FloatingHost {
             }
             cx.update(|cx| {
                 let actual_bounds = any_handle
-                    .update(cx, |_, window, _| {
-                        SavedWindowBounds::from_gpui(window.window_bounds())
-                    })
+                    .update(cx, |_, window, cx| saved_frame(window, cx))
                     .unwrap_or_else(|_| bounds.clone());
                 let (layout_panels, group_count) = {
                     let area_ref = area.read(cx);
@@ -1310,9 +1396,7 @@ impl FloatingHost {
         let win_id = floating.window.window_id();
         let bounds = floating
             .window
-            .update(cx, |_, window, _| {
-                SavedWindowBounds::from_gpui(window.window_bounds())
-            })
+            .update(cx, |_, window, cx| saved_frame(window, cx))
             .unwrap_or_else(|_| floating.last_bounds.clone());
         self.remembered_bounds
             .insert(floating.panel_name.clone(), bounds);
@@ -1348,9 +1432,10 @@ impl FloatingHost {
         let drained_entries: Vec<FloatingEntry> =
             self.entries.drain().map(|(_, entry)| entry).collect();
         for floating in drained_entries {
-            if let Ok(bounds) = floating.window.update(cx, |_, window, _| {
-                SavedWindowBounds::from_gpui(window.window_bounds())
-            }) {
+            if let Ok(bounds) = floating
+                .window
+                .update(cx, |_, window, cx| saved_frame(window, cx))
+            {
                 self.remembered_bounds.insert(floating.panel_name, bounds);
             }
         }
@@ -1375,15 +1460,28 @@ impl FloatingHost {
         self.scale_guards.remove(panel_name);
         let win = floating.window;
         let win_id = win.window_id();
-        if let Ok(bounds) = win.update(cx, |_, window, _| {
-            SavedWindowBounds::from_gpui(window.window_bounds())
-        }) {
+        if let Ok(bounds) = win.update(cx, |_, window, cx| saved_frame(window, cx)) {
             self.remembered_bounds
                 .insert(floating.panel_name.clone(), bounds);
         }
         self.remove_from_window_record(win_id, panel_name, &floating.entry, true, cx);
         cx.notify();
         Some(floating)
+    }
+
+    /// Makes a floating panel the shown tab of its group.
+    pub fn select_panel(&mut self, panel_name: &str, cx: &mut Context<Self>) {
+        let Some(floating) = self.entries.get(panel_name) else {
+            return;
+        };
+        let (window, panel_id) = (floating.window, floating.entry.panel_id(cx));
+        let Some(record) = self.windows.get(&window.window_id()) else {
+            return;
+        };
+        let area = record.area.clone();
+        let _ = window.update(cx, |_, window, cx| {
+            area.update(cx, |area, cx| area.select_panel(panel_id, window, cx));
+        });
     }
 
     /// Returns the current integer screen rectangle tracked for a floating panel.
@@ -1625,9 +1723,7 @@ impl FloatingHost {
         let mut states = Vec::with_capacity(windows_snapshot.len());
         for (window, area, fallback_bounds) in windows_snapshot {
             let bounds = window
-                .update(cx, |_, window, _| {
-                    SavedWindowBounds::from_gpui(window.window_bounds())
-                })
+                .update(cx, |_, window, cx| saved_frame(window, cx))
                 .unwrap_or(fallback_bounds);
             let (dock, panel_names) = {
                 let area_ref = area.read(cx);

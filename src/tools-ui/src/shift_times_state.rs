@@ -4,8 +4,7 @@ use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscrip
 use hikari_settings::{SettingsStorage as _, WindowId, find_setting, ids};
 use hikari_shell::{
     LogSeverity, MediaSessionHandle, ProjectChanged, ProjectsHandle, SettingsChanged,
-    SettingsEntity, SettingsHandle, WorkspaceHandle, active_settings_window, log_notice,
-    shown_lines,
+    SettingsEntity, SettingsHandle, WorkspaceHandle, log_notice, shown_lines,
 };
 use hikari_tools::shift_times::{
     ShiftContext, ShiftFailure, ShiftOutcome, ShiftProblem, ShiftTimesSettings, plan_shift,
@@ -65,9 +64,8 @@ pub fn shift_times_state(window: WindowId, cx: &mut App) -> Option<Entity<ShiftT
     Some(state)
 }
 
-/// Applies the Timing postprocessor preset the user chose for the Timing layout, if any.
-pub fn apply_timing_layout_preset(cx: &mut App) {
-    let window = active_settings_window(cx);
+/// Applies the Timing postprocessor preset the user chose for the Timing layout, if any, in `window`.
+pub fn apply_timing_layout_preset(window: WindowId, cx: &mut App) {
     if let Some(state) = shift_times_state(window, cx) {
         let name = state.read(cx).state().timing_preset().to_owned();
         if !name.is_empty() {
@@ -170,6 +168,34 @@ impl ShiftTimesStateEntity {
     }
 }
 
+/// The Audio panel's mark in milliseconds. The app keeps it up to date.
+#[derive(Default)]
+pub struct AudioMark(pub Option<i32>);
+
+impl Global for AudioMark {}
+
+pub fn audio_mark(cx: &App) -> Option<i32> {
+    cx.try_global::<AudioMark>()?.0
+}
+
+/// Where a run of Shift times moves the active line to, when it moves to the video or the mark.
+pub fn shift_target(window: WindowId, cx: &mut App) -> Option<i32> {
+    let settings = run_settings(ShiftTool::Shift, window, cx);
+    with_shift_context(cx, |context, _| {
+        if settings.move_to_video_time && context.video_frame.is_some() {
+            if settings.from_start_time {
+                context.video_frame_start_ms
+            } else {
+                context.video_frame_end_ms
+            }
+        } else if settings.move_to_audio_time {
+            context.audio_mark_ms
+        } else {
+            None
+        }
+    })
+}
+
 pub fn has_exact_timebase(cx: &App) -> bool {
     cx.try_global::<MediaSessionHandle>()
         .is_some_and(|m| has_shift_timebase(m.0.read(cx)))
@@ -201,7 +227,7 @@ fn with_shift_context<R>(cx: &mut App, run: impl FnOnce(&ShiftContext<'_>, &mut 
         video_frame,
         video_frame_start_ms: frame_time(|t, f| t.start_time_for(f)),
         video_frame_end_ms: frame_time(|t, f| t.end_time_for(f)),
-        audio_mark_ms: None,
+        audio_mark_ms: audio_mark(cx),
         keyframes: &keyframes,
     };
     run(&context, cx)

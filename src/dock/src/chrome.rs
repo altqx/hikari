@@ -134,6 +134,7 @@ pub(crate) struct DockA11yShared {
     pub(crate) catalog: PanelCatalog,
     pub(crate) labels: RefCell<DockLabels>,
     pub(crate) open_menu_panel: RefCell<Option<String>>,
+    pub(crate) pane_names: RefCell<HashMap<String, SharedString>>,
     pub(crate) panel_descriptions: RefCell<HashMap<String, SharedString>>,
     pub(crate) header: Rc<HeaderState>,
 }
@@ -144,6 +145,7 @@ impl DockA11yShared {
             catalog,
             labels: RefCell::new(labels),
             open_menu_panel: RefCell::new(None),
+            pane_names: RefCell::new(HashMap::new()),
             panel_descriptions: RefCell::new(HashMap::new()),
             header: Rc::new(HeaderState::default()),
         }
@@ -155,6 +157,14 @@ impl DockA11yShared {
             .get(name)
             .map(|entry| entry.title())
             .unwrap_or_else(|| name.into())
+    }
+
+    fn pane_name(&self, panel: &Arc<dyn BasePanelView>, cx: &App) -> SharedString {
+        self.pane_names
+            .borrow()
+            .get(panel.panel_name(cx))
+            .cloned()
+            .unwrap_or_else(|| self.panel_title(panel, cx))
     }
 
     fn panel_description(&self, panel_name: &str) -> Option<SharedString> {
@@ -232,8 +242,9 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
             return frame;
         };
         let name = panel.panel_name(cx);
-        let title = self.a11y.panel_title(panel, cx);
-        let mut frame = frame.role(accesskit::Role::Pane).aria_label(title);
+        let mut frame = frame
+            .role(accesskit::Role::Pane)
+            .aria_label(self.a11y.pane_name(panel, cx));
         if let Some(desc) = self.a11y.panel_description(name) {
             frame = frame.aria_description(desc);
         }

@@ -29,7 +29,7 @@ const MIN_SIZE: Size<Pixels> = size(px(1036.0), px(502.0));
 /// The desktop file id: the Wayland app id and X11's `_GTK_APPLICATION_ID`.
 const APP_ID: &str = "io.github.altqx.HikariSub";
 /// The X11 WM_CLASS class, matching `StartupWMClass` in the desktop file.
-const APP_NAME: &str = "HikariSub";
+pub(crate) const APP_NAME: &str = "HikariSub";
 
 /// Qt's `SessionWindow` place: the last normal-state geometry and whether the window is maximised.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -401,16 +401,25 @@ fn close_window(window: Option<&mut Window>, cx: &mut App) {
     if let Some(window) = window
         && shell(window.window_handle().window_id(), cx)
     {
-        if crate::lifecycle::admit_window_close(window.window_handle().window_id(), cx) {
+        if admit_close(window.window_handle().window_id(), cx) {
             window.remove_window();
         }
         return;
     }
     if let Some(handle) = last_used(cx)
-        && crate::lifecycle::admit_window_close(handle.window_id(), cx)
+        && admit_close(handle.window_id(), cx)
     {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
     }
+}
+
+/// Asks whether the window may close, and saves its panel layout while it is still there.
+fn admit_close(id: WindowId, cx: &mut App) -> bool {
+    let admitted = crate::lifecycle::admit_window_close(id, cx);
+    if admitted && let Some(shell) = hikari_shell::shell_window_of(id, cx) {
+        crate::panels::save_closing(shell, cx);
+    }
+    admitted
 }
 
 /// Closes the shell window `shell` without asking.
@@ -453,7 +462,7 @@ fn open_at(
         let shell = build(window, cx);
         track(&shell, place, window, cx);
         window.on_window_should_close(cx, |window, cx| {
-            crate::lifecycle::admit_window_close(window.window_handle().window_id(), cx)
+            admit_close(window.window_handle().window_id(), cx)
         });
         hold_place(window, place, cx);
         shell

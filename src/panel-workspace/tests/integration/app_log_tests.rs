@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use gpui::AppContext as _;
 use hikari_panel_workspace::{LogSeverity, app_log};
 use hikari_settings::WindowId;
@@ -22,7 +24,13 @@ fn every_notice_and_toast_is_in_the_one_app_log_once_and_only_notices_pop_toasts
                     .window(WindowId(2)),
             );
             let log = app_log(cx);
-            log_notice(cx, LogSeverity::Info, "Save", "third");
+            log.lock()
+                .set_mask(Arc::new(|text| text.replace("s3cret", "•••")));
+            post_notice(
+                cx,
+                LogNoticeRequest::new(LogSeverity::Info, "Save", "third s3cret")
+                    .details("KEY=s3cret"),
+            );
 
             let other_reader = app_log(cx);
             let mut store = other_reader.lock();
@@ -62,8 +70,8 @@ fn every_notice_and_toast_is_in_the_one_app_log_once_and_only_notices_pop_toasts
                     (
                         LogSeverity::Info,
                         "Save".into(),
-                        "third".into(),
-                        String::new()
+                        "third •••".into(),
+                        "KEY=•••".into()
                     ),
                 ]
             );
@@ -77,7 +85,7 @@ fn every_notice_and_toast_is_in_the_one_app_log_once_and_only_notices_pop_toasts
                 vec![
                     ("first".into(), 0),
                     ("second".into(), 2),
-                    ("third".into(), 0)
+                    ("third •••".into(), 0)
                 ]
             );
             drop(store);
@@ -99,7 +107,7 @@ fn every_notice_and_toast_is_in_the_one_app_log_once_and_only_notices_pop_toasts
                 vec![
                     (ToastLevel::Warning, "Fonts".into(), "first".into(), None),
                     (ToastLevel::Error, "Open".into(), "second".into(), Some(3)),
-                    (ToastLevel::Info, "Save".into(), "third".into(), None),
+                    (ToastLevel::Info, "Save".into(), "third s3cret".into(), None),
                 ]
             );
 

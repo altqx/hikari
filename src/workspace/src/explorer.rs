@@ -6,7 +6,7 @@ use crate::associated_files::is_video_extension;
 /// Default glob exclusions applied in the workspace explorer.
 pub const DEFAULT_EXCLUDES: &[&str] = &["*.lwi", "*.ffindex"];
 
-const SUBTITLE_EXTENSIONS: &[&str] = &["ass", "ssa", "srt", "sub", "txt", "mpl"];
+const SUBTITLE_EXTENSIONS: &[&str] = &["hss", "ass", "ssa", "srt", "sub", "txt", "mpl"];
 const AUDIO_EXTENSIONS: &[&str] = &[
     "wav", "w64", "flac", "ac3", "eac3", "aac", "ogg", "opus", "mp3", "m4a", "mka", "dts",
 ];

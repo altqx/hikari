@@ -1,6 +1,6 @@
 use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Context, Entity, EntityId, Global, Subscription,
-    WeakEntity, Window, px,
+    App, AppContext as _, BorrowAppContext as _, Context, Entity, EntityId, Global, SharedString,
+    Subscription, WeakEntity, Window, px,
 };
 use gpui_component::Placement;
 use hikari_dock::{
@@ -17,12 +17,13 @@ use hikari_shell::{
 use hikari_tools_ui::{
     ORIGINAL_PANEL_NAME, OriginalTextPanelView, TIMING_ASSISTANT_COMMAND_ID,
     TIMING_POSTPROCESSOR_PANEL_NAME, TRANSLATION_MODE_COMMAND_ID, TranslationModeChange,
-    TranslationModeHook, open_timing_assistant, translation_mode_on, turn_off_translation_mode_now,
-    turn_on_translation_mode,
+    TranslationModeHook, apply_timing_layout_preset, open_timing_assistant, translation_mode_on,
+    turn_off_translation_mode_now, turn_on_translation_mode,
 };
 use serde_json::json;
 
-use crate::panels::{close_panel, in_shell_window, show_panel};
+use crate::layout_modes::{bind_layout_modes, choose_mode_of};
+use crate::panels::{PRESET_TIMING, close_panel, in_shell_window, show_panel};
 
 const ORIGINAL_PANEL_HEIGHT_PX: f32 = 140.0;
 
@@ -35,7 +36,8 @@ impl Global for AssistantHosts {}
 
 /// Lets the assistant commands ask questions in the main window, and keeps the
 /// Original panel shown while the active file is in Translation mode.
-pub fn bind_assistant_hosts(dialogs: &Entity<DialogHost>, cx: &mut App) {
+pub fn bind_assistant_hosts(shell: WindowId, dialogs: &Entity<DialogHost>, cx: &mut App) {
+    bind_layout_modes(shell, cx);
     let original_sync = cx.new(OriginalSync::new);
     cx.set_global(AssistantHosts {
         dialogs: dialogs.downgrade(),
@@ -133,7 +135,7 @@ fn add_original_above_editor(
     });
 }
 
-fn translation_mode_on_in(window: WindowId, cx: &App) -> bool {
+pub(crate) fn translation_mode_on_in(window: WindowId, cx: &App) -> bool {
     cx.try_global::<WorkspaceHandle>()
         .and_then(|workspace| workspace.0.read(cx).active_session_in(window))
         .is_some_and(|session| {
@@ -155,7 +157,8 @@ fn place_original(dock: &Entity<DockWorkspace>, on: bool, window: &mut Window, c
             .contains_panel(ORIGINAL_PANEL_NAME)
             .is_some()
             || find_panel_placement(workspace.dock_area().read(cx), original.panel_id(cx))
-                .is_some();
+                .is_some()
+            || workspace.remembers_place(ORIGINAL_PANEL_NAME);
         if !has_place {
             add_original_above_editor(dock, &original, window, cx);
         }
@@ -171,6 +174,13 @@ pub(crate) fn arrangement_swapped(shell: WindowId, cx: &mut App) {
     in_shell_window(shell, cx, move |dock, window, cx| {
         place_original(dock, on, window, cx)
     });
+}
+
+pub(crate) fn preset_chosen(preset: &str, shell: WindowId, cx: &mut App) {
+    choose_mode_of(preset, shell, cx);
+    if preset == PRESET_TIMING {
+        apply_timing_layout_preset(shell, cx);
+    }
 }
 
 /// While `dock` shows its Original panel, its Line editor's original field sits in that panel.
@@ -201,12 +211,34 @@ fn host_original_field(dock: &Entity<DockWorkspace>, cx: &mut App) {
     let Some(editor) = editor else {
         return;
     };
+    title_line_editor(dock, shown, cx);
     let field = editor.update(cx, |editor, cx| {
         editor.set_original_panel_shown(shown, cx);
         shown.then(|| editor.original_input().clone().into())
     });
     if let Some(panel) = panel {
         panel.update(cx, |panel, cx| panel.set_original_input(field, cx));
+    }
+}
+
+fn title_line_editor(dock: &Entity<DockWorkspace>, original_shown: bool, cx: &mut App) {
+    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let title: SharedString = i18n
+        .read(cx)
+        .get(if original_shown {
+            "editor-line-editor-translated"
+        } else {
+            "editor-line-editor-e316c392"
+        })
+        .into_owned()
+        .into();
+    let entry = dock.read(cx).catalog().get(EDITOR_PANEL_NAME);
+    if entry.is_some_and(|entry| entry.meta().title != title) {
+        dock.update(cx, |dock, cx| {
+            dock.set_panel_title(EDITOR_PANEL_NAME, title, cx)
+        });
     }
 }
 

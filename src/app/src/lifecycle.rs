@@ -8,6 +8,7 @@ use hikari_shell::{CommandAvailability, CommandError, CommandRegistry, GuideSurf
 use hikari_updates::ExitAction;
 use serde_json::{Value, json};
 
+mod ai_files;
 mod ass_conversion;
 mod autosave;
 mod crash_window;
@@ -28,8 +29,10 @@ pub(crate) mod telemetry;
 mod updates_ui;
 mod view_close;
 
+pub(crate) use ai_files::ai_files_question;
 pub(crate) use ass_conversion::convert_for_save;
 pub(crate) use crash_window::ai_component_rolled_back;
+pub(crate) use dialog_window::{tr, tr_args};
 #[cfg(test)]
 pub(crate) use file_menu::answer_review;
 pub(crate) use file_menu::{

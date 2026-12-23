@@ -9,7 +9,7 @@ use gpui::{App, BorrowAppContext, Context, Entity, Global, KeyDownEvent, WeakEnt
 use hikari_audio_core::{AudioBox, DisplayAudio, PlayMode, SharedAudioPeaks, ram_audio_store};
 use hikari_audio_panel::{
     AUDIO_PANEL_ID, AudioMinBodySink, AudioPanelShared, AudioPanelVideo, AudioPanelVideoHandle,
-    ShownVideo, active_audio_panel, register_audio_panel,
+    AudioPanelView, ShownVideo, active_audio_panel, register_audio_panel,
 };
 use hikari_dock::DockWorkspace;
 use hikari_document::DocumentTime;
@@ -20,6 +20,7 @@ use hikari_shell::{
     CommandError, CommandRegistry, I18nHandle, MediaSessionChanged, MediaSessionEntity,
     MediaSessionHandle, PanelRegistrationStore, TimingKeys, shell_window_of,
 };
+use hikari_tools_ui::AudioMark;
 use serde_json::{Value, json};
 
 use crate::media_tabs::{audio_of_video, audio_settled};
@@ -170,6 +171,17 @@ pub fn follow_media_timeline(cx: &mut App) {
         cx.observe_self(mark_shown_video).detach();
     })
     .detach();
+    cx.observe_new(|_: &mut AudioPanelView, _, cx| {
+        cx.observe_self(copy_audio_mark).detach();
+    })
+    .detach();
+}
+
+fn copy_audio_mark(audio: &mut AudioPanelView, cx: &mut Context<AudioPanelView>) {
+    let mark = audio.mark_ms();
+    if cx.try_global::<AudioMark>().and_then(|known| known.0) != mark {
+        cx.set_global(AudioMark(mark));
+    }
 }
 
 fn mark_shown_video(video: &mut VideoPanelView, cx: &mut Context<VideoPanelView>) {
@@ -418,7 +430,7 @@ fn decode_wav_pcm16(path: &Path) -> Result<Arc<DisplayAudio>, String> {
 }
 
 #[cfg(feature = "vcpkg")]
-fn decode_ffms2_audio(
+pub fn decode_ffms2_audio(
     path: &Path,
     index_file: Option<&IndexFileOf>,
 ) -> Result<Arc<DisplayAudio>, String> {
@@ -499,7 +511,7 @@ fn decode_ffms2_audio(
 }
 
 #[cfg(not(feature = "vcpkg"))]
-fn decode_ffms2_audio(
+pub fn decode_ffms2_audio(
     path: &Path,
     _index_file: Option<&IndexFileOf>,
 ) -> Result<Arc<DisplayAudio>, String> {
