@@ -817,8 +817,8 @@ impl SpellCheckerPanel {
             .id("spell-language")
             .a11y_combobox(name, shown.clone(), open)
             .bg(rgba(c.raised))
-            .pl(px(8.0))
-            .pr(px(26.0))
+            .pl(px(7.0))
+            .pr(px(25.0))
             .text_color(rgba(c.text))
             .active(move |s| s.bg(rgba(down)))
             .on_mouse_down(

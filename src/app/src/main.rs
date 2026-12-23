@@ -937,6 +937,7 @@ fn install_standard_globals(
         cx.set_global(GrammarServiceHandle(entity.clone()));
         entity
     };
+    cx.default_global::<SettingsPageRegistry>();
     register_spelling_ui(spelling, grammar, cx);
 
     if !cx.has_global::<FontCatalogsHandle>() {
