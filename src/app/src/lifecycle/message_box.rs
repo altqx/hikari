@@ -11,7 +11,7 @@ use super::dialog_window::{
     accept, body_text, close, danger_button, default_button, footer, icon, open_hosted, palette,
     plain_button,
 };
-use super::saving::Answered;
+use super::saving::{Answered, Then};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Severity {
@@ -43,6 +43,7 @@ pub(super) struct Message {
 struct MessageView {
     message: Message,
     default: FocusHandle,
+    other: Option<(SharedString, Option<Then>)>,
     answered: Option<Answered>,
 }
 
@@ -56,8 +57,39 @@ fn answer(view: &gpui::Entity<MessageView>, yes: bool, cx: &mut App) {
     }
 }
 
+fn choose_other(view: &gpui::Entity<MessageView>, cx: &mut App) {
+    let chosen = view.update(cx, |view, _| {
+        view.answered = None;
+        view.other.as_mut().and_then(|(_, then)| then.take())
+    });
+    accept(view.read(cx).message.id, cx);
+    if let Some(then) = chosen {
+        cx.defer(then);
+    }
+}
+
 /// Asks over the main window; closing the box answers no.
 pub(super) fn ask(message: Message, answered: Answered, cx: &mut App) {
+    open(message, None, answered, cx);
+}
+
+/// As [`ask`], with one more button that runs `then` instead of answering.
+pub(super) fn ask_or(
+    message: Message,
+    label: SharedString,
+    then: Then,
+    answered: Answered,
+    cx: &mut App,
+) {
+    open(message, Some((label, Some(then))), answered, cx);
+}
+
+fn open(
+    message: Message,
+    other: Option<(SharedString, Option<Then>)>,
+    answered: Answered,
+    cx: &mut App,
+) {
     open_hosted(message.id, cx, move |_, cx| {
         let default = cx.focus_handle().tab_stop(true);
         let mut spec = DialogWindowSpec::new("", message.title.clone());
@@ -66,6 +98,7 @@ pub(super) fn ask(message: Message, answered: Answered, cx: &mut App) {
         let view = cx.new(|_| MessageView {
             message,
             default,
+            other,
             answered: Some(answered),
         });
         let on_enter = view.clone();
@@ -173,6 +206,17 @@ impl DialogContent for MessageView {
             false => FooterRole::Accept,
         };
         let mut buttons = vec![(role, accept)];
+        if let Some((label, _)) = &self.other {
+            let view = cx.entity();
+            let other = plain_button(
+                "message-box-other",
+                label.clone(),
+                true,
+                cx,
+                move |_, _, cx| choose_other(&view, cx),
+            );
+            buttons.push((FooterRole::Action, other.into_any_element()));
+        }
         if let Some(label) = self.message.reject.clone() {
             let reject = self.button(
                 DefaultButton::Reject,

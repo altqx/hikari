@@ -5,7 +5,7 @@ use hikari_document::SubtitleDocument;
 use hikari_hss::{
     AttachmentKind, HashedFile, HssHeader, IncludeError, MAX_TOTAL_INCLUDED_BYTES, attachment_file,
 };
-use hikari_subtitle::{Section, SectionKind, SharedLine, attached_files};
+use hikari_subtitle::{AttachedFile, Section, SectionKind, SharedLine, attached_files};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -162,6 +162,7 @@ impl Attachments {
         &self,
         hss: &mut Draft,
         document: &SubtitleDocument,
+        left_out: &dyn Fn(&AttachedFile) -> bool,
         moved: bool,
         on_disk: &dyn Fn(&str, &[u8]) -> NameOnDisk,
     ) -> Vec<AddedFile> {
@@ -170,7 +171,8 @@ impl Attachments {
         }
         let mut kept = vec![false; self.loaded.len()];
         let mut added: Vec<(AttachmentKind, HashedFile, Vec<u8>)> = Vec::new();
-        for file in attached_files(document.parts()) {
+        let files = attached_files(document.parts()).into_iter();
+        for file in files.filter(|file| !left_out(file)) {
             let name = text(&file.name);
             let hashed = attachment_file(file.kind, &name, &file.bytes);
             let held = self.loaded.iter().enumerate().position(|(at, loaded)| {

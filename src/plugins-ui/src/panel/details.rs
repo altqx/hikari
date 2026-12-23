@@ -240,6 +240,16 @@ fn permissions(
     shown
 }
 
+fn shortened_in_the_middle(text: SharedString) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis_middle()
+        .child(text)
+}
+
 fn remembered_folders(plugin: &ManagedPluginSnapshot, cx: &App) -> Vec<AnyElement> {
     let asked = plugin.manifest.permissions.files.iter();
     let rows = asked.filter_map(|asked| {
@@ -262,9 +272,7 @@ fn remembered_folders(plugin: &ManagedPluginSnapshot, cx: &App) -> Vec<AnyElemen
             }
         });
         let text = t(cx, "plugins-remembered-folder", &[&asked.title, &place]);
-        let shown = row(cx)
-            .child(div().flex_1().min_w_0().child(text))
-            .child(forget);
+        let shown = row(cx).child(shortened_in_the_middle(text)).child(forget);
         Some(shown.into_any_element())
     });
     let mut shown: Vec<_> = rows.collect();
@@ -308,7 +316,7 @@ fn mark_row(plugin: &ManagedPluginSnapshot, marks: PluginMarks, cx: &App) -> Any
                 .h(px(12.0))
                 .bg(colour_to_rgba(colour)),
         )
-        .child(div().flex_1().min_w_0().child(text))
+        .child(shortened_in_the_middle(text))
         .child(clear)
         .into_any_element()
 }

@@ -19,6 +19,7 @@ pub mod inline_bar_order {
     pub const DISK_CHANGE: u32 = 80;
     pub const ENCODING: u32 = 90;
     pub const UNRESOLVED_RESTORES: u32 = 100;
+    pub const HSS_OFFER: u32 = 110;
 }
 
 /// A command a bar button or close button dispatches.

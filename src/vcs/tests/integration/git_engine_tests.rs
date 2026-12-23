@@ -219,6 +219,64 @@ fn a_name_that_looks_like_a_pattern_touches_only_its_own_file() {
 }
 
 #[test]
+fn a_replacement_is_committed_without_what_else_is_staged() {
+    let tmp = TempDir::new("replacement");
+    let repo = tmp.path.as_path();
+    let mut engine = crate::engine();
+    engine.set_trust(TrustMode::Trusted);
+    engine.init(repo, "main").unwrap();
+    configure_repo_identity(repo);
+    let changes_of = |rev: &str| {
+        let mut git = crate::git_command();
+        git.args(["show", "--no-renames", "--name-status", "--format=%s", rev]);
+        let shown = git.current_dir(repo).output().unwrap();
+        String::from_utf8(shown.stdout).unwrap()
+    };
+
+    fs::write(repo.join("new.hss"), "new").unwrap();
+    engine
+        .commit_replacement(repo, "new.ass", "new.hss", "Convert new")
+        .unwrap();
+    assert_eq!(changes_of("HEAD"), "Convert new\n\nA\tnew.hss\n");
+
+    for name in ["[v2] ep.ass", "v ep.ass", "other.ass", "added.ass"] {
+        fs::write(repo.join(name), "old").unwrap();
+    }
+    let committed = ["[v2] ep.ass", "v ep.ass", "other.ass"];
+    engine.stage_files(repo, &committed).unwrap();
+    engine.commit(repo, "Create", false).unwrap();
+    fs::write(repo.join("[v2] ep.ass"), "staged").unwrap();
+    fs::write(repo.join("other.ass"), "staged").unwrap();
+    fs::write(repo.join("v ep.ass"), "not staged").unwrap();
+    let staged = ["[v2] ep.ass", "other.ass", "added.ass"];
+    engine.stage_files(repo, &staged).unwrap();
+
+    fs::remove_file(repo.join("[v2] ep.ass")).unwrap();
+    fs::write(repo.join("[v2] ep.hss"), "staged").unwrap();
+    engine
+        .commit_replacement(repo, "[v2] ep.ass", "[v2] ep.hss", "Convert ep")
+        .unwrap();
+    assert_eq!(
+        changes_of("HEAD"),
+        "Convert ep\n\nD\t[v2] ep.ass\nA\t[v2] ep.hss\n"
+    );
+
+    fs::remove_file(repo.join("added.ass")).unwrap();
+    fs::write(repo.join("added.hss"), "added").unwrap();
+    engine
+        .commit_replacement(repo, "added.ass", "added.hss", "Convert added")
+        .unwrap();
+    assert_eq!(changes_of("HEAD"), "Convert added\n\nA\tadded.hss\n");
+
+    let left = engine.status(repo).unwrap().entries;
+    let left: Vec<_> = left
+        .iter()
+        .map(|it| (&*it.path, it.index_status, it.worktree_status))
+        .collect();
+    assert_eq!(left, [("other.ass", 'M', '.'), ("v ep.ass", '.', 'M')]);
+}
+
+#[test]
 fn untrusted_folder_refuses_writes_and_never_runs_hooks() {
     let tmp = TempDir::new("untrusted");
     let repo = tmp.path.join("repo");
