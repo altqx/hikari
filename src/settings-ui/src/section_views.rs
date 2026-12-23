@@ -19,6 +19,7 @@ const OWN_SECTIONS: &[&str] = &[
     "automation.keptAnswersAndPresets",
     "editing.cycleValues",
     "updates.installing",
+    "spelling.ruleGroups",
 ];
 
 pub(crate) fn has_own_view(section: &str, cx: &App) -> bool {
@@ -68,6 +69,8 @@ impl SettingsPanelView {
             "updates.installing" => self.update_installs_section(rows, window, cx),
             "updates.privacy" => self.privacy_section(rows, window, cx),
             "editing.cycleValues" => self.cycle_values_section(window, cx),
+            "spelling.grammar" => self.grammar_section(rows, window, cx),
+            "spelling.ruleGroups" => self.rule_groups_section(cx),
             _ => return self.registered_section(section, window, cx),
         })
     }

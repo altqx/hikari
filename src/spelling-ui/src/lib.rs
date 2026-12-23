@@ -23,19 +23,16 @@ pub use panel::{
     CheckPanelMode, SPELLCHECKER_PANEL_NAME, SpellCheckerPanel, SpellCheckerPanelRegistration,
     check_shown_panel, open_spellchecker, register_spellchecker_panel, spellchecker_is_checking,
 };
-pub use settings_page::{
-    GettingStartedGrammarControl, HARPER_VERSION, SPELLING_SETTINGS_PAGE_ID,
-    SpellingSettingsPageRegistration, SpellingSettingsPageView, credits_entries,
-    register_spelling_settings_page,
-};
+pub use settings_page::{GettingStartedGrammarControl, HARPER_VERSION, credits_entries};
 pub use windows::{load_dictionaries, window_spelling_service};
 
 use gpui::{App, Entity};
-use hikari_shell::{PanelRegistrationStore, SettingsPageRegistry};
+use hikari_shell::{PanelRegistrationStore, SpellingChoicesSource};
 
+use crate::settings_page::install_spelling_choices;
 use crate::windows::install_window_spelling;
 
-/// Registers the Spellchecker dock panel and the Spelling & Grammar settings page in `hikari-shell`.
+/// Registers the Spellchecker dock panel and gives the Settings window its spelling choices.
 pub fn register_spelling_ui(
     spelling: Entity<SpellingServiceEntity>,
     grammar: Entity<GrammarServiceEntity>,
@@ -43,19 +40,13 @@ pub fn register_spelling_ui(
 ) {
     install_window_spelling(&spelling, &grammar, cx);
     register_spellchecker_panel(spelling.clone(), grammar.clone(), cx);
-    register_spelling_settings_page(spelling, grammar, cx);
+    install_spelling_choices(spelling, grammar, cx);
 }
 
-/// Returns `true` when both the Spellchecker dock panel and Spelling settings page are registered.
+/// Returns `true` when both the Spellchecker dock panel and the spelling choices are installed.
 pub fn is_spelling_ui_registered(cx: &App) -> bool {
     let panel_ok = cx
         .try_global::<PanelRegistrationStore>()
         .is_some_and(|store| store.get(SPELLCHECKER_PANEL_NAME).is_some());
-    let page_ok = cx.try_global::<SettingsPageRegistry>().is_some_and(|reg| {
-        reg.get(&hikari_shell::SettingsPageId::new(
-            SPELLING_SETTINGS_PAGE_ID,
-        ))
-        .is_some()
-    });
-    panel_ok && page_ok
+    panel_ok && cx.has_global::<SpellingChoicesSource>()
 }

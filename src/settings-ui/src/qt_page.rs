@@ -19,7 +19,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     LayoutDirection, LocaleDirectionExt as _, SettingsTab, active_theme, program_direction,
-    with_text_menu,
+    spelling_choices, with_text_menu,
 };
 use hikari_theme::{IconBridge, UiFont};
 
@@ -162,6 +162,17 @@ impl SettingsPanelView {
                     };
                     ((*value).to_owned(), shown)
                 })
+                .unzip();
+            return RowControl::Choice {
+                items,
+                values: Some(values),
+            };
+        }
+        if row.id == ids::EDITOR_DICTIONARY_LANGUAGE {
+            let (values, items) = spelling_choices(cx)
+                .dictionaries
+                .into_iter()
+                .map(|(symbol, name)| (symbol, SharedString::from(name)))
                 .unzip();
             return RowControl::Choice {
                 items,
@@ -772,12 +783,20 @@ impl SettingsPanelView {
                     (SettingValue::Int(n), None) => usize::try_from(*n).ok(),
                     (SettingValue::Text(t), Some(values)) => {
                         values.iter().position(|v| v == t).or_else(|| {
-                            (!matches!(id, ids::CONVERT_STYLE_CATALOG | ids::CONVERT_STYLE))
-                                .then_some(0)
+                            let can_be_missing = matches!(
+                                id,
+                                ids::CONVERT_STYLE_CATALOG
+                                    | ids::CONVERT_STYLE
+                                    | ids::EDITOR_DICTIONARY_LANGUAGE
+                            );
+                            (!can_be_missing).then_some(0)
                         })
                     }
                     _ => None,
                 };
+                let no_dictionary = (id == ids::EDITOR_DICTIONARY_LANGUAGE && current.is_none())
+                    .then(|| self.no_dictionary_text(items.is_empty(), cx));
+                let offers_nothing = no_dictionary.is_some() && items.is_empty();
                 let panel = cx.entity().downgrade();
                 let pick_id = id.to_owned();
                 div()
@@ -785,7 +804,8 @@ impl SettingsPanelView {
                     .child(
                         ComboBox::new(format!("setting-{id}"), items, current)
                             .aria_label(name)
-                            .disabled(!self.row_enabled(id, cx))
+                            .disabled(offers_nothing || !self.row_enabled(id, cx))
+                            .when_some(no_dictionary, ComboBox::display_text)
                             .on_select(move |index, _window, cx| {
                                 let value = match &values {
                                     Some(values) => SettingValue::Text(values[index].clone()),

@@ -319,10 +319,10 @@ pub use seams_adapters::{
 pub use search_hits::{SearchHits, SearchHitsGlobal, set_search_hits};
 pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
-    SectionTops, SettingRowClick, SettingRowExtra, SettingsPageId, SettingsPageMeta,
-    SettingsPageRegistration, SettingsPageRegistry, SettingsPageState, SettingsSectionMeta,
-    SettingsTab, SpellingProjectChoices, SpellingProjectChoicesFn, SpellingProjectChoicesSource,
-    register_setting_row_extra, setting_row_extra, spelling_project_choices,
+    GrammarRuleGroup, SectionTops, SettingRowClick, SettingRowExtra, SettingsPageId,
+    SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry, SettingsPageState,
+    SettingsSectionMeta, SettingsTab, SpellingChoices, SpellingChoicesFn, SpellingChoicesSource,
+    register_setting_row_extra, setting_row_extra, spelling_choices,
 };
 pub use shell_windows::{
     ActiveShellWindow, active_shell_window, adopt_window, command_window, is_shell_window_open,

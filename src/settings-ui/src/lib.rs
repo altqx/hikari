@@ -24,6 +24,7 @@ mod section_views;
 pub mod shortcuts;
 pub mod shortcuts_page;
 pub mod sidebar;
+mod spelling_page;
 pub mod sync;
 mod typed_fields;
 

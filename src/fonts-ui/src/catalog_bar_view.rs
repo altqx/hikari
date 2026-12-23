@@ -389,8 +389,8 @@ impl Render for FontCatalogBarView {
             .aria_expanded(open)
             .w_full()
             .bg(rgba(c.raised))
-            .pl(px(8.0))
-            .pr(px(26.0))
+            .pl(px(7.0))
+            .pr(px(25.0))
             .text_color(rgba(c.text))
             .active(move |s| s.bg(rgba(down)))
             .child(

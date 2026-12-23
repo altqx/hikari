@@ -19,7 +19,7 @@ use hikari_shell::controls::{
 use hikari_shell::{
     LocaleDirectionExt as _, ProjectValueSource, ProjectValues, SettingsPageId,
     SettingsPageRegistry, SettingsTab, program_direction, project_overrides, project_values,
-    put_project_setting, spelling_project_choices, window_project,
+    put_project_setting, spelling_choices, window_project,
 };
 use hikari_workspace::project_file::{ProjectFile, ProjectFileKind};
 
@@ -283,7 +283,7 @@ impl SettingsPanelView {
                 .iter()
                 .map(|id| self.tr(id, cx))
                 .collect();
-                let choices = spelling_project_choices(cx);
+                let choices = spelling_choices(cx);
                 let dictionaries = choices
                     .dictionaries
                     .into_iter()
@@ -292,10 +292,10 @@ impl SettingsPanelView {
                 let groups = choices
                     .grammar_groups
                     .into_iter()
-                    .map(|(setting, title)| {
+                    .map(|group| {
                         Item::Row(Row {
-                            setting: setting.to_owned(),
-                            label: Some(title.into()),
+                            setting: group.setting.to_owned(),
+                            label: Some(group.title.into()),
                             control: Control::Check,
                         })
                     })
