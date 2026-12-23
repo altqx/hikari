@@ -452,7 +452,10 @@ impl VideoPanelView {
         ) = if let Some(settings_handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
             subscriptions.push(cx.subscribe(
                 &settings_handle,
-                |this, entity, _event: &SettingsChanged, cx| {
+                |this, entity, event: &SettingsChanged, cx| {
+                    if event.is_only_about("audio.") {
+                        return;
+                    }
                     let s = entity.read(cx);
                     this.sync_from_settings(s, cx);
                     cx.notify();

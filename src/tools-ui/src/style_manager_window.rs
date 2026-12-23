@@ -2443,7 +2443,7 @@ impl GridCells {
             move |_, _, window, _| {
                 let total = f32::from(scroll.bounds().size.width) - 48.0;
                 if (total - used).abs() > 0.01 {
-                    window.on_next_frame(|window, _| window.refresh());
+                    window.redraw_before_present();
                 }
             },
         )

@@ -615,7 +615,7 @@ impl Render for StylesPanelView {
                         let next = f32::from(bounds.size.width);
                         let before = width.replace(next);
                         if (before >= STEP_TOGGLE_MIN_WIDTH) != (next >= STEP_TOGGLE_MIN_WIDTH) {
-                            window.on_next_frame(|window, _| window.refresh());
+                            window.redraw_before_present();
                         }
                     },
                     |_, _, _, _| {},
@@ -741,7 +741,7 @@ impl Render for StylesPanelView {
                 move |_, _, window, _| {
                     let now_overflows = f32::from(scroll.max_offset().y) > 0.5;
                     if now_overflows != overflows {
-                        window.on_next_frame(|window, _| window.refresh());
+                        window.redraw_before_present();
                     }
                 },
             )
