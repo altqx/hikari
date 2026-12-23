@@ -34,7 +34,7 @@ pub use colors::{
 };
 pub use commands::{
     RowNotes, column_menu_items, grid_action_lines, grid_ignores_filter_in_actions,
-    register_grid_commands, update_grid_original_columns,
+    grid_panel_menu, register_grid_commands, update_grid_original_columns,
 };
 pub use comparison_source::{GridComparisonTables, grid_comparison, set_grid_comparison};
 pub use folds::GridToggleRequested;

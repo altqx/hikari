@@ -6,7 +6,7 @@ use hikari_hotkeys::shown_keys;
 use hikari_i18n::I18n;
 use hikari_lua_protocol::ScriptState;
 use hikari_panel_grid::context_menu::{GridMenuToggles, grid_row_menu};
-use hikari_panel_grid::{column_menu_items, grid_panel_menu_items};
+use hikari_panel_grid::{column_menu_items, grid_panel_menu};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, I18nHandle, KeymapHandle, MenuItem, default_menu_bar,
     hotkey_label, hotkey_window_label, parse_mnemonic,
@@ -58,7 +58,7 @@ fn menu_paths(i18n: &I18n) -> MenuPaths {
     for (title, items) in [
         ("quick-pick-grid-menu", row_menu),
         ("quick-pick-grid-header-menu", column_menu_items()),
-        ("quick-pick-grid-options", grid_panel_menu_items()),
+        ("quick-pick-grid-options", grid_panel_menu(Vec::new(), true)),
     ] {
         collect_paths(&items, &[menu_text(title, i18n)], i18n, &mut out);
     }

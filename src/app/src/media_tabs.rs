@@ -5,7 +5,9 @@ use hikari_audio_core::AudioBox;
 use hikari_document::DocumentId;
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_settings::WindowId;
-use hikari_shell::{WindowDocumentChanged, WorkspaceHandle, window_value, windows_with_value};
+use hikari_shell::{
+    WindowDocumentChanged, WorkspaceHandle, window_value, window_value_mut, windows_with_value,
+};
 use hikari_video::sources::{dummy_video_audio_frames, is_dummy_video, parse_dummy_video};
 
 use crate::audio_wiring::{
@@ -61,8 +63,9 @@ pub(crate) fn window_showing(document: DocumentId, cx: &App) -> Option<WindowId>
 
 /// Keeps the loaded media for the document that took the shown one's place.
 pub(crate) fn shown_document_replaced(old: DocumentId, new: DocumentId, cx: &mut App) {
-    let tabs = cx.default_global::<MediaTabs>();
-    if tabs.shown == Some(old) {
+    if let Some(window) = window_showing(old, cx)
+        && let Some(tabs) = window_value_mut::<MediaTabs>(window, cx)
+    {
         tabs.shown = Some(new);
     }
 }
