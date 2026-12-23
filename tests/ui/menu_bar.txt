@@ -16,6 +16,7 @@ File > Save as… [GLOBAL_SAVE_SUBS_AS]
 File > Save all [GLOBAL_SAVE_ALL_SUBS]
 File > Save translation… [GLOBAL_SAVE_TRANSLATION]
 File > Export as… [GLOBAL_EXPORT_SUBS_AS]
+File > Convert to .hss… [GLOBAL_CONVERT_TO_HSS]
 File > Mux to MKV… [GLOBAL_MUX_TO_MKV]
 File > Name new files after the video [GLOBAL_SAVE_WITH_VIDEO_NAME]
 File > -

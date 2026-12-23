@@ -23,7 +23,7 @@ pub use hikari_subtitle::AttachmentKind;
 pub use id::{HssId, IdError, derive_line_seed, is_base32_char, lua_seed_53};
 pub use import::{
     ImportError, ImportOptions, ImportedAttachment, ImportedHss, attachment_file, has_karaoke_tags,
-    import_ass, is_view_state_key,
+    import_ass, is_view_state_key, section_body,
 };
 pub use includes::{
     IncludeError, IncludeLimits, IncludeResolver, MAX_INCLUDE_DEPTH, MAX_INCLUDED_FILES,
@@ -43,7 +43,9 @@ pub use model::{
     TemplateKind, TemplateLoop, TemplaterKind, TextDirection, UnknownBlock, VideoCheck,
 };
 pub use parser::{ParseLimits, parse_hss, parse_hss_with_limits};
-pub use script_paths::{script_path_fits_ass, script_paths_of, script_paths_value};
+pub use script_paths::{
+    script_path_fits_ass, script_paths_of, script_paths_value, unmarked_script_paths,
+};
 pub use time::{
     TimeParseError, canonical_ass_colour, extract_episode_from_filename, format_hss_number,
     format_hss_time, is_valid_ass_colour, parse_hss_number, parse_hss_time,

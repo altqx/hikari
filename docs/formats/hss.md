@@ -775,7 +775,7 @@ Lua's `math.*` and the node engine use a bundled, correctly rounded maths librar
 | `Export Filters` | `export-step:` |
 | `Video AR Mode` 4 and `Video AR Value` | `video-aspect:` |
 | Zoom, scroll, video position, active Line, `Last Style Storage`, `Export Encoding`, the `[Hikari]` section | Dropped, as view state (Q860) |
-| `[V4+ Styles]` | `[style]` blocks. A duplicate name keeps the first and lists the rest in Problems |
+| `[V4+ Styles]` | `[style]` blocks. Of styles with the same name, the last one stays, as players use that one, and the others are listed in Problems |
 | Dialogue | A Line with a new id |
 | Comment, Effect empty or ordinary | A comment Line (Q889) |
 | Comment, Effect `template …` or `code …` | `[template]` with its modifiers as fields; unknown ones in `extra:` |
