@@ -1,5 +1,6 @@
 use crate::extradata::{
-    extradata_prefix, link_generated_lines, parse_extradata_line, resolve_extradata,
+    extradata_by_id, extradata_prefix, link_generated_lines, parse_extradata_line,
+    resolve_extradata,
 };
 use crate::legacy::{actor_markers, atoi, parse_ass_time};
 use crate::text::{
@@ -240,7 +241,7 @@ impl Loader {
         if !self.has_extradata_refs {
             return;
         }
-        let table = &self.extradata;
+        let by_id = extradata_by_id(&self.extradata);
         let mut touched = Vec::new();
         for (s_idx, section) in self.sections.iter_mut().enumerate() {
             for (r_idx, record) in section.records.iter_mut().enumerate() {
@@ -248,7 +249,7 @@ impl Loader {
                     && !line.extradata_ids.is_empty()
                 {
                     let inner = line.make_mut();
-                    inner.extra = resolve_extradata(table, &inner.extradata_ids);
+                    inner.extra = resolve_extradata(&by_id, &inner.extradata_ids);
                     touched.push((s_idx, r_idx));
                 }
             }
