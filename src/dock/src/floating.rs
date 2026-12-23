@@ -742,6 +742,7 @@ pub struct FloatingHost {
     pub(crate) panel_headers: HashMap<String, PanelHeaderDescriptor>,
     pub(crate) drag: Option<PanelDrag>,
     pub(crate) drag_press: Option<DragPress>,
+    pub(crate) pressed_at: Point<Pixels>,
 }
 
 impl FloatingHost {
@@ -773,6 +774,7 @@ impl FloatingHost {
             panel_headers: HashMap::new(),
             drag: None,
             drag_press: None,
+            pressed_at: Point::default(),
         }
     }
 
@@ -1274,7 +1276,16 @@ impl FloatingHost {
             ..Default::default()
         };
 
+        let names: Vec<String> = panels
+            .iter()
+            .map(|(entry, _)| entry.name().to_owned())
+            .collect();
         let opening = cx.open_window(options, move |window, cx| {
+            host_for_view.update(cx, |host, _| {
+                if let Some(drag) = &mut host.drag {
+                    drag.opens(window.window_handle(), &names);
+                }
+            });
             make_room_for_shadow(window, frame, min_frame, cx);
             let win_id = window.window_handle().window_id();
             register_window_catalog(win_id, &catalog, cx);
@@ -1324,6 +1335,7 @@ impl FloatingHost {
             let overlay = config_overlay.as_ref().map(|make| (make.0)(window, cx));
             let view = cx.new(|cx| {
                 let host_for_layout = host_for_view.downgrade();
+                let own_window = window.window_handle();
                 let on_area_event =
                     move |view: &mut FloatingWindowView,
                           _: &Entity<DockArea>,
@@ -1331,7 +1343,7 @@ impl FloatingHost {
                           window: &mut Window,
                           cx: &mut Context<FloatingWindowView>| {
                         if let DockEvent::DragDrop { item, target } = event {
-                            let target = PanelDrop::on(*target, window);
+                            let target = PanelDrop::on(*target, own_window);
                             dropped_on_area(&view.host.clone(), item, target, cx);
                         }
                         if matches!(event, DockEvent::LayoutChanged) {
