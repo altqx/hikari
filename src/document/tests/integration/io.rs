@@ -665,4 +665,8 @@ fn an_ass_file_opens_in_the_format_its_text_has() {
             });
         assert_eq!(opened, expected, "{text:?}");
     }
+
+    fs::write(&path, b"\xff\xd8\xff\xe0\n\x80\x81\n").unwrap();
+    let picture = load_subtitle_file_sync(&path, None, &BackgroundLoadOptions::default());
+    assert_eq!(picture.unwrap_err(), LoadError::InvalidFormat);
 }
