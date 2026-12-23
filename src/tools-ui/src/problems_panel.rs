@@ -3024,7 +3024,6 @@ impl ProblemsPanelView {
                     .gap(px(8.0))
                     .child(
                         Button::new("qcNotesExportCancel", self.tr("qc-notes-cancel", cx))
-                            .elide()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.qc_exporting = false;
                                 cx.notify();

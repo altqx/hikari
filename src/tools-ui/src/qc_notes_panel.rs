@@ -538,7 +538,6 @@ impl Render for QcNoteEditor {
             )
             .child(
                 Button::new("qcNoteCancel", tr.cancel.clone())
-                    .elide()
                     .tooltip(tr.cancel_tip.clone())
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(QcEditorEvent::Cancel))),
             )
@@ -552,7 +551,6 @@ impl Render for QcNoteEditor {
                     },
                 )
                 .primary()
-                .elide()
                 .disabled(!can_save)
                 .tooltip(if adding {
                     tr.add_tip.clone()
