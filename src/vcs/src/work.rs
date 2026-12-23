@@ -7,11 +7,11 @@ use serde_json::{Value, json};
 
 use crate::address::without_credentials;
 use crate::ass_diff::AssLineSnapshot;
-use crate::engine::{GitEngine, in_repo};
+use crate::engine::GitEngine;
 use crate::error::{VcsFailure, VcsProblem};
 use crate::file_change::Compared;
 use crate::file_merge::{FileMerge, MergeAnswer};
-use crate::guards::{LARGE_FILE_BYTES, has_conflict_marks, move_to_trash};
+use crate::guards::{LARGE_FILE_BYTES, has_conflict_marks};
 use crate::history::{HistoryEnd, LineChange, LineHistoryEntry};
 use crate::hosts::{MergeMethod, ReviewEvent};
 use crate::pull_request::RequestedFile;
@@ -269,6 +269,7 @@ pub struct AskedGit {
     /// The file of the open document it is about.
     pub file: Option<PathBuf>,
     pub line: Option<(Document<SharedLine>, usize)>,
+    pub by_plugin: bool,
 }
 
 /// What [`GitWork::run`] needs from the app.
@@ -540,12 +541,7 @@ impl GitWork {
                 {
                     return Err(changed_meanwhile());
                 }
-                git.finish_merge_after(repo, &merge, &result, || {
-                    if merge.is_only_on_disk() {
-                        move_to_trash(&in_repo(repo, path), around.trash)?;
-                    }
-                    Ok(())
-                })?;
+                git.finish_merge_keeping(repo, &merge, &result, Some(around.trash))?;
                 done()
             }
             _ => Err(failed("This isn't done in a repository.")),
@@ -707,7 +703,6 @@ impl GitWork {
     }
 }
 
-/// `path` spelled as Git and the lists of files spell it.
 fn in_plain_parts(path: &str) -> Result<String, VcsFailure> {
     let parts = Path::new(path).components().map(|part| match part {
         Component::Normal(part) => part.to_str(),
@@ -753,7 +748,6 @@ pub fn target_of_request(is_draft: bool) -> &'static str {
     if is_draft { "draft_target" } else { "target" }
 }
 
-/// Opens the conflict in `path`, and merges it with one side's versions or as the whole text.
 fn merged(
     git: &GitEngine,
     repo: &Path,
@@ -1105,17 +1099,15 @@ fn push_target(git: &GitEngine, repo: &Path) -> Result<(String, PushTarget), Vcs
     Ok((branch, target))
 }
 
-/// The remote branch as it is shown, and the address of its remote.
 fn goes_to(
     git: &GitEngine,
     repo: &Path,
     target: &PushTarget,
 ) -> Result<(String, String), VcsFailure> {
     let remote = without_credentials(&target.remote);
-    let mut remotes = git.remotes(repo)?.into_iter();
-    let known = remotes.find(|it| it.name == target.remote);
+    let addresses = git.push_addresses(repo, &target.remote);
     let to = format!("{remote}/{}", target.branch);
-    Ok((to, known.map_or(remote, |it| it.push_url)))
+    Ok((to, addresses.unwrap_or(remote)))
 }
 
 fn push(

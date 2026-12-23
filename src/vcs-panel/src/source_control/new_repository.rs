@@ -4,14 +4,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures::channel::mpsc;
-use gpui::{App, AsyncApp};
+use gpui::{App, AppContext as _, AsyncApp};
 use hikari_vcs::{
     AskedGit, GitWork, SettledWork, VcsFailure, VcsProblem, is_folder_name, starter_gitignore,
     without_credentials,
 };
 use serde_json::{Value, json};
 
-use super::places::{is_too_wide, real_path, repository_around};
+use super::places::{Found, is_too_wide, real_path, repository_around};
 use super::service::SourceControlHandle;
 use super::thread_work::{StillWanted, require_wanted};
 
@@ -37,12 +37,6 @@ fn project_to_start_in(asked: &AskedGit, cx: &App) -> Result<PathBuf, VcsFailure
         ));
     }
     let source_control = cx.try_global::<SourceControlHandle>().ok_or_else(no_git)?;
-    let mut known = source_control.0.read(cx).repositories().iter();
-    if known.any(|repo| repo.root.starts_with(&folder)) {
-        return Err(refused(
-            "The Project's folder holds Git repositories already.",
-        ));
-    }
     if !source_control.0.read(cx).app().is_trusted(&folder, cx) {
         let message = "This folder isn't trusted. Only the user can trust it.";
         return Err(VcsFailure::new(VcsProblem::Untrusted, message));
@@ -81,12 +75,15 @@ pub(super) fn settle_new_repository(
             let mut settled = SettledWork::default();
             settled.tell("from", without_credentials(address));
             settled.tell("to", folder.to_string_lossy());
-            let around = folder.parent().filter(|around| {
+            let around = folder.parent().map(real_path);
+            let opens_as = around
+                .zip(folder.file_name())
+                .map(|(it, name)| it.join(name));
+            let trusted = opens_as.filter(|folder| {
                 let source_control = cx.try_global::<SourceControlHandle>();
-                source_control.is_some_and(|it| it.0.read(cx).app().is_trusted(around, cx))
+                source_control.is_some_and(|it| it.0.read(cx).app().is_trusted(folder, cx))
             });
-            let around = around.map(Path::to_string_lossy);
-            settled.tell("trusted_like", around.unwrap_or_default());
+            settled.tell("trusted", trusted.unwrap_or_default().to_string_lossy());
             Some(require_new_folder(folder).map(|()| settled))
         }
         _ => None,
@@ -101,6 +98,17 @@ async fn start(
 ) -> Result<Value, VcsFailure> {
     require_wanted(still_wanted)?;
     let folder = cx.update(|cx| project_to_start_in(asked, cx))?;
+    let searched = cx.update(|cx| -> Result<_, VcsFailure> {
+        let source_control = cx.try_global::<SourceControlHandle>().ok_or_else(no_git)?;
+        let engine = source_control.0.read(cx).engine_for(&folder, cx);
+        let folder = folder.clone();
+        Ok(cx.background_spawn(async move { Found::read(&engine, &folder) }))
+    });
+    if !searched?.await.inside.is_empty() {
+        return Err(refused(
+            "The Project's folder holds Git repositories already.",
+        ));
+    }
     let started = cx.update(|cx| -> Result<_, VcsFailure> {
         let source_control = cx.try_global::<SourceControlHandle>().ok_or_else(no_git)?;
         let source_control = source_control.0.clone();

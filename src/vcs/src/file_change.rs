@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -311,26 +311,16 @@ impl GitEngine {
     }
 
     pub(crate) fn on_disk(&self, repo: &Path, path: &str) -> Result<FileVersion, VcsFailure> {
-        if is_outside(repo, path) {
-            return Err(outside_repository(path));
-        }
-        let path = &repo.join(path);
-        let unreadable = |e: std::io::Error| {
-            let message = format!("{} couldn't be read: {e}", path.display());
-            VcsFailure::new(VcsProblem::NoFile, message)
+        let Some(size) = size_on_disk(repo, path)? else {
+            return Ok(FileVersion::Missing);
         };
-        let about = match fs::symlink_metadata(path) {
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(FileVersion::Missing),
-            about => about.map_err(unreadable)?,
-        };
-        if !about.is_file() {
-            let message = format!("{} isn't a file.", path.display());
-            return Err(VcsFailure::new(VcsProblem::NotText, message));
+        if size > self.file_bytes() as u64 {
+            return Ok(FileVersion::TooLarge { size });
         }
-        if about.len() > self.file_bytes() as u64 {
-            return Ok(FileVersion::TooLarge { size: about.len() });
-        }
-        Ok(version_of(fs::read(path).map_err(unreadable)?))
+        let path = repo.join(path);
+        Ok(version_of(
+            fs::read(&path).map_err(|e| unreadable(&path, &e))?,
+        ))
     }
 
     pub(crate) fn staged_mode(&self, repo: &Path, path: &str) -> Result<String, VcsFailure> {
@@ -402,6 +392,27 @@ fn require_repository_path(path: &str) -> Result<(), VcsFailure> {
 fn is_git_folder(name: &str) -> bool {
     let name = name.trim_end_matches(['.', ' ']);
     name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case("git~1")
+}
+
+fn unreadable(path: &Path, e: &io::Error) -> VcsFailure {
+    let message = format!("{} couldn't be read: {e}", path.display());
+    VcsFailure::new(VcsProblem::NoFile, message)
+}
+
+pub(crate) fn size_on_disk(repo: &Path, path: &str) -> Result<Option<u64>, VcsFailure> {
+    if is_outside(repo, path) {
+        return Err(outside_repository(path));
+    }
+    let path = &repo.join(path);
+    let about = match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        about => about.map_err(|e| unreadable(path, &e))?,
+    };
+    if !about.is_file() {
+        let message = format!("{} isn't a file.", path.display());
+        return Err(VcsFailure::new(VcsProblem::NotText, message));
+    }
+    Ok(Some(about.len()))
 }
 
 fn is_outside(repo: &Path, path: &str) -> bool {

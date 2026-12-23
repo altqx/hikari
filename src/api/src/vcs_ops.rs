@@ -227,6 +227,7 @@ pub fn asked_git(
         project: project_root(host, caller, params),
         file: file.map(PathBuf::from),
         line,
+        by_plugin: caller.is_plugin(),
     })
 }
 

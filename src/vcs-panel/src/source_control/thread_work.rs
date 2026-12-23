@@ -1,7 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use futures::channel::mpsc;
+use futures::future::select;
 use gpui::{App, AppContext as _, AsyncApp, Entity};
 use hikari_vcs::hosts::discussion::{Discussion, EventKind};
 use hikari_vcs::hosts::overview::{Overview, PullRequestRow, ReviewState};
@@ -22,6 +25,8 @@ use super::text::tr;
 use crate::pull_requests::{Hosted, Whereabouts, pull_requests};
 
 const CHANGING: &str = "source-control-thread-changes";
+const PLUGIN_CHANGING: &str = "source-control-plugin-changes";
+const LONGEST_SEARCH: Duration = Duration::from_secs(10);
 
 /// Whether the one who asked still waits for the work. It isn't begun otherwise.
 pub type StillWanted = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -31,6 +36,8 @@ struct Found {
     root: PathBuf,
     line: Option<AskedLine>,
     is_kept_back: KeptFromAi,
+    busy: Arc<AtomicBool>,
+    by_plugin: bool,
 }
 
 fn failed(problem: VcsProblem, message: &str) -> VcsFailure {
@@ -45,6 +52,24 @@ pub(super) fn require_wanted(still_wanted: &StillWanted) -> Result<(), VcsFailur
     Err(failed(VcsProblem::Cancelled, message))
 }
 
+fn require_idle(busy: &AtomicBool) -> Result<(), VcsFailure> {
+    if !busy.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    let message = "The user is changing the repository now. Try again when that is done.";
+    Err(failed(VcsProblem::Locked, message))
+}
+
+async fn find_repositories(cx: &mut AsyncApp) {
+    let found = cx.update(|cx| {
+        let source_control = cx.try_global::<SourceControlHandle>()?.0.clone();
+        Some(source_control.update(cx, |it, cx| it.find_repositories(cx)))
+    });
+    if let Some(found) = found {
+        select(found, cx.background_executor().timer(LONGEST_SEARCH)).await;
+    }
+}
+
 /// Reads what `asked` would do now, before the user is asked.
 pub async fn settle_thread_work(
     asked: AskedGit,
@@ -53,6 +78,7 @@ pub async fn settle_thread_work(
     if let Some(settled) = cx.update(|cx| settle_new_repository(&asked, cx)) {
         return settled;
     }
+    find_repositories(cx).await;
     let work = asked.work.clone();
     let found = cx.update(|cx| find(asked, cx))?;
     let at = if work.is_at_site() {
@@ -135,6 +161,7 @@ pub async fn do_thread_work(
     if let Some(made) = make_new_repository(&asked, &still_wanted, cx).await {
         return made;
     }
+    find_repositories(cx).await;
     let work = asked.work.clone();
     match work {
         GitWork::Repositories {} => return Ok(cx.update(|cx| open_repositories(cx))),
@@ -221,10 +248,10 @@ fn find(asked: AskedGit, cx: &App) -> Result<Found, VcsFailure> {
         let message = "This folder isn't trusted. Only the user can trust it.";
         return Err(failed(VcsProblem::Untrusted, message));
     }
-    if is_change && !asked.work.is_at_site() && root.is_busy {
-        let message = "The user is changing the repository now. Try again when that is done.";
-        return Err(failed(VcsProblem::Locked, message));
+    if is_change && !asked.work.is_at_site() {
+        require_idle(&root.busy)?;
     }
+    let busy = Arc::clone(&root.busy);
     let root = root.root.clone();
     let is_kept_back = it.app().kept_from_ai(&root, project.as_deref(), cx);
     if asked.work.changes_open_files() {
@@ -242,6 +269,8 @@ fn find(asked: AskedGit, cx: &App) -> Result<Found, VcsFailure> {
         root,
         line,
         is_kept_back,
+        busy,
+        by_plugin: asked.by_plugin,
     })
 }
 
@@ -255,6 +284,8 @@ async fn run(
         root,
         line,
         is_kept_back,
+        busy,
+        by_plugin,
     } = found;
     let trash = source_control.read_with(cx, |it, _| it.app().trash());
     let wants_list = matches!(work, GitWork::Status {});
@@ -263,6 +294,7 @@ async fn run(
         GitWork::Fetch {} => (FETCH.doing, true),
         GitWork::Pull { .. } => (PULL.doing, true),
         GitWork::Push { .. } => (PUSH.doing, true),
+        _ if by_plugin => (PLUGIN_CHANGING, false),
         _ => (CHANGING, false),
     };
     let (hidden, looked) = (is_kept_back.clone(), is_kept_back.clone());
@@ -280,6 +312,9 @@ async fn run(
     };
     let job = move |git: &GitEngine, root: &Path| {
         require_wanted(&still_wanted)?;
+        if !only_reads {
+            require_idle(&busy)?;
+        }
         let around = WorkAround {
             line,
             is_kept_back: &|path| is_kept_back.keeps(path),
