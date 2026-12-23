@@ -1496,12 +1496,9 @@ impl NodeEffectsController {
     }
 
     pub fn source_number(&self, doc: &SubtitleDocument) -> usize {
-        let Some(src) = self.source else {
-            return 0;
-        };
-        doc.lines()
-            .position(|l| l.id == src)
-            .map_or(0, |idx| idx + 1)
+        self.source
+            .and_then(|source| doc.row(source))
+            .map_or(0, |row| row + 1)
     }
 
     pub fn source_start_ms(&self, doc: &SubtitleDocument) -> i64 {

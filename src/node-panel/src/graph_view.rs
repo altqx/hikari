@@ -2435,18 +2435,20 @@ impl NodeGraphView {
             crumbs.push(c.name());
             crumbs.extend(c.path().iter().cloned());
         }
-        let view = cx.entity();
+        let view = cx.weak_entity();
         let does = |act: fn(&mut Self, &mut Context<Self>)| {
             let view = view.clone();
-            move |_: &mut Window, cx: &mut App| view.update(cx, act)
+            move |_: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, act);
+            }
         };
         let mut tools: Vec<HeaderTool> = crumbs
             .into_iter()
             .enumerate()
             .map(|(level, name)| {
-                let effects = self.effects.clone();
+                let effects = self.effects.downgrade();
                 HeaderTool::new(format!("{CRUMB}{level}"), name, move |_, cx| {
-                    effects.update(cx, |e, cx| {
+                    let _ = effects.update(cx, |e, cx| {
                         while e.controller().path().len() > level {
                             e.controller_mut(cx).leave_group();
                         }

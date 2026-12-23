@@ -12,8 +12,8 @@ use hikari_shell::menu_ids::{
 };
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
-    I18nHandle, LogSeverity, Need, PanelAction, SettingsHandle, active_settings_window, log_notice,
-    needs_met, request_panel,
+    I18nHandle, LogSeverity, Need, PanelAction, SettingsHandle, active_settings_window,
+    command_window, log_notice, needs_met, request_panel,
 };
 use hikari_tools_ui::{
     FIND_NEXT_COMMAND_ID, FIND_PREVIOUS_COMMAND_ID, FindReplacePanelView, is_empty_command_args,
@@ -24,9 +24,9 @@ use serde_json::{Value, json};
 use super::timing_tools::show_history;
 use super::{
     apply_preset, apply_saved_layout, current_preset, current_saved_layout, dismiss_layout_notice,
-    dock, edge_slot, has_backup, hide_panel, ids, in_main_window, in_node_effects, is_locked,
-    registered, reset_layout, reset_side_bars, restore_backup, saved_layout_rows, set_locked,
-    set_node_effects, show_panel, update_side_bars, visual_edge,
+    dock, edge_slot, has_backup, hide_panel, ids, in_main_window, in_node_effects, in_shell_window,
+    is_locked, registered, reset_layout, reset_side_bars, restore_backup, saved_layout_rows,
+    set_locked, set_node_effects, show_panel, toggle_node_effects, update_side_bars, visual_edge,
 };
 
 pub(super) const VIEW_LAYOUT_APPLY_SAVED: &str = "VIEW_LAYOUT_APPLY_SAVED";
@@ -403,9 +403,10 @@ pub(super) fn register(cx: &mut App) {
 
         for id in NODE_EFFECTS_COMMANDS {
             ensure(reg, id);
-            reg.register_handler(id, |_, _, cx| {
-                let on = !in_node_effects(cx);
-                in_main_window(cx, move |_, window, cx| set_node_effects(on, window, cx));
+            reg.register_handler(id, |_, window, cx| {
+                if let Some(shell) = command_window(window.as_deref(), cx) {
+                    in_shell_window(shell, cx, toggle_node_effects);
+                }
                 ok()
             });
             reg.set_checked(id, in_node_effects);
@@ -421,8 +422,11 @@ pub(super) fn register(cx: &mut App) {
         }
 
         ensure(reg, TYPESETTING_GRAPH);
-        reg.register_handler(TYPESETTING_GRAPH, |_, _, cx| {
-            in_main_window(cx, |_, window, cx| {
+        reg.register_handler(TYPESETTING_GRAPH, |_, window, cx| {
+            let Some(shell) = command_window(window.as_deref(), cx) else {
+                return ok();
+            };
+            in_shell_window(shell, cx, |window, cx| {
                 if NodeEffects::of(window, cx).update(cx, NodeEffects::target_selected_lines) {
                     set_node_effects(true, window, cx);
                     return;

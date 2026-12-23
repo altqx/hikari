@@ -34,7 +34,7 @@ pub(super) fn follow_setting(cx: &mut App) {
                 state.swap();
             }
         };
-        if let Some((_, before)) = &mut cx.global_mut::<Panels>().before_node_effects {
+        for (_, before) in cx.global_mut::<Panels>().before_node_effects.values_mut() {
             follow(before);
         }
         let Some(dock) = dock(cx) else { return };

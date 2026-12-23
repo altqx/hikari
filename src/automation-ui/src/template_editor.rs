@@ -187,6 +187,11 @@ fn parse_report(report: &str) -> Option<serde_json::Map<String, serde_json::Valu
     (obj.get("report").and_then(|v| v.as_str()) == Some("karaoke-templater")).then(|| obj.clone())
 }
 
+/// An ASS line ends at a line break, so each one becomes a space.
+fn on_one_line(text: &str) -> String {
+    text.replace("\r\n", " ").replace(['\r', '\n'], " ")
+}
+
 fn edited_line(mut line: Line, pending: &PendingEdit) -> Line {
     let mut changed = false;
     if let Some(ref text) = pending.text {
@@ -1155,7 +1160,7 @@ impl TemplateEditorController {
     }
 
     pub fn set_text(&mut self, text: impl Into<String>, session: &mut DocumentSession) {
-        let text = text.into();
+        let text = on_one_line(&text.into());
         if text != self.text(session) {
             self.edit(
                 PendingEdit {
@@ -2458,7 +2463,7 @@ impl TemplateEditorController {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hikari_ass::load_ass;
+    use hikari_ass::{SaveOptions, encode_ass, load_ass};
     use hikari_document::{DocumentSession, Selection};
 
     const SAMPLE_ASS: &str = "\
@@ -2649,6 +2654,24 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}Ha{\\k50}lo
         session.set_selection(Selection::single(ids[0]));
         ctrl.refresh(&mut session);
         assert_eq!(ctrl.current(), Some(ids[0]));
+    }
+
+    #[test]
+    fn a_line_break_in_the_text_keeps_the_template_on_one_line_of_the_file() {
+        let mut session = sample_session();
+        let mut ctrl = shown_for(&mut session);
+        let template = ctrl.templates(&session)[1].id;
+        ctrl.set_current(Some(template), &mut session);
+        ctrl.set_text("{\\blur2}\r\n{\\bord1}\n{\\shad0}", &mut session);
+        ctrl.commit(&mut session);
+
+        let texts = |document: &SubtitleDocument| -> Vec<Vec<u8>> {
+            document.lines().map(|line| line.text.clone()).collect()
+        };
+        let saved = encode_ass(session.document().parts(), SaveOptions::default());
+        let reopened = SubtitleDocument::new(load_ass(&saved).document);
+        assert_eq!(texts(&reopened), texts(session.document()));
+        assert!(texts(&reopened).contains(&b"{\\blur2} {\\bord1} {\\shad0}".to_vec()));
     }
 
     #[test]

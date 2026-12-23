@@ -20,7 +20,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     ColourPickerOptions, ColourPopover, ColourPopoverEvent, FontFamilyBoxEvent, FontFamilyBoxView,
-    I18nHandle, SettingsHandle, TagColour, shell_window_of,
+    I18nHandle, SettingsHandle, TagColour, key_dispatch_context, shell_window_of,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
@@ -991,7 +991,8 @@ impl NodeInspectorView {
 
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
-        let typing = self.typing(window, cx);
+        let typing = self.typing(window, cx)
+            || key_dispatch_context(&window.context_stack(), cx).in_text_field;
         if dispatch_global_key(ks, typing, window, cx) {
             cx.stop_propagation();
         }

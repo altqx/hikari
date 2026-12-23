@@ -87,7 +87,7 @@ fn availability<P: PanelCommands>(command: &str, cx: &App) -> CommandAvailabilit
 }
 
 fn run<P: PanelCommands>(
-    command: &str,
+    command: &'static str,
     mut window: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
@@ -100,15 +100,20 @@ fn run<P: PanelCommands>(
         build::<P>(shell, window.as_deref_mut(), cx).ok_or_else(no_window)?;
     }
     let (view, drawn_in) = view_in::<P>(shell, cx).ok_or_else(no_window)?;
-    let ran = in_window(drawn_in, window, cx, |window, cx| {
+    let act = move |window: &mut Window, cx: &mut App| {
         view.update(cx, |view, cx| {
             view.can_run(command, cx) && view.run_command(command, window, cx)
         })
-    });
-    match ran {
+    };
+    match in_window(drawn_in, window, cx, act.clone()) {
         Some(true) => Ok(Value::Null),
         Some(false) => Err(nothing_to_do(command)),
-        None => Err(no_window()),
+        None => {
+            cx.defer(move |cx| {
+                let _ = drawn_in.update(cx, |_, window, cx| act(window, cx));
+            });
+            Ok(Value::Null)
+        }
     }
 }
 

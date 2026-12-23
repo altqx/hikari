@@ -1,4 +1,7 @@
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
@@ -38,6 +41,39 @@ pub fn line_time(ms: i64) -> String {
     )
 }
 
+#[derive(Default, PartialEq)]
+struct RowFilter {
+    text: String,
+    style: String,
+    chosen_only: bool,
+}
+
+impl RowFilter {
+    fn takes(&self, row: &SourceLineRow) -> bool {
+        (self.style.is_empty() || row.style == self.style)
+            && (!self.chosen_only || row.chosen)
+            && (self.text.is_empty()
+                || row.text.to_lowercase().contains(&self.text)
+                || row.actor.to_lowercase().contains(&self.text)
+                || line_time(row.start_ms).contains(&self.text))
+    }
+}
+
+struct SourceRows {
+    filter: RowFilter,
+    all: Rc<[SourceLineRow]>,
+    styles: Rc<[String]>,
+    shown: Rc<[SourceLineRow]>,
+}
+
+fn styles_of(rows: &[SourceLineRow]) -> Rc<[String]> {
+    let mut seen = HashSet::new();
+    rows.iter()
+        .filter(|row| seen.insert(row.style.as_str()))
+        .map(|row| row.style.clone())
+        .collect()
+}
+
 /// The Source lines panel: the run's preview lines and the karaoke lines a graph applies to
 /// (`NodeSourceLines.qml`).
 pub struct NodeSourcesView {
@@ -49,6 +85,7 @@ pub struct NodeSourcesView {
     style_filter: String,
     chosen_only: bool,
     anchor_row: Option<usize>,
+    rows: RefCell<Option<Rc<SourceRows>>>,
     line_loop: LineLoop,
     list_scroll: UniformListScrollHandle,
     preview_scroll: UniformListScrollHandle,
@@ -67,11 +104,15 @@ impl NodeSourcesView {
             vec![
                 cx.subscribe(&effects, |this, _, event: &NodeEffectsEvent, cx| {
                     if *event == NodeEffectsEvent::Changed {
+                        this.rows.take();
                         this.follow_loop(cx);
                         cx.notify();
                     }
                 }),
             ];
+        subscriptions.push(cx.observe(&effects, |this, _, _| {
+            this.rows.take();
+        }));
         subscriptions.extend(line_loop.redraw_on_change(cx));
         Self {
             effects,
@@ -82,6 +123,7 @@ impl NodeSourcesView {
             style_filter: String::new(),
             chosen_only: false,
             anchor_row: None,
+            rows: RefCell::default(),
             line_loop,
             list_scroll: UniformListScrollHandle::new(),
             preview_scroll: UniformListScrollHandle::new(),
@@ -89,40 +131,49 @@ impl NodeSourcesView {
         }
     }
 
-    fn all_rows(&self, cx: &App) -> Vec<SourceLineRow> {
-        let e = self.effects.read(cx);
-        e.document(cx)
-            .map(|d| e.controller().sources(d))
-            .unwrap_or_default()
-    }
-
-    fn styles(rows: &[SourceLineRow]) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        for r in rows {
-            if !out.contains(&r.style) {
-                out.push(r.style.clone());
-            }
+    fn rows(&self, cx: &App) -> Rc<SourceRows> {
+        let filter = RowFilter {
+            text: self.filter.trim().to_lowercase(),
+            style: self.style_filter.clone(),
+            chosen_only: self.chosen_only,
+        };
+        let mut known = self.rows.borrow_mut();
+        if let Some(rows) = known.as_ref().filter(|rows| rows.filter == filter) {
+            return Rc::clone(rows);
         }
-        out
-    }
-
-    fn rows(&self, cx: &App) -> Vec<SourceLineRow> {
-        let q = self.filter.trim().to_lowercase();
-        self.all_rows(cx)
-            .into_iter()
-            .filter(|r| {
-                (self.style_filter.is_empty() || r.style == self.style_filter)
-                    && (!self.chosen_only || r.chosen)
-                    && (q.is_empty()
-                        || r.text.to_lowercase().contains(&q)
-                        || r.actor.to_lowercase().contains(&q)
-                        || line_time(r.start_ms).contains(&q))
-            })
-            .collect()
+        let (all, styles) = match known.as_ref() {
+            Some(rows) => (Rc::clone(&rows.all), Rc::clone(&rows.styles)),
+            None => {
+                let e = self.effects.read(cx);
+                let all: Rc<[SourceLineRow]> = e
+                    .document(cx)
+                    .map(|document| e.controller().sources(document))
+                    .unwrap_or_default()
+                    .into();
+                let styles = styles_of(&all);
+                (all, styles)
+            }
+        };
+        let shown = if filter == RowFilter::default() {
+            Rc::clone(&all)
+        } else {
+            all.iter()
+                .filter(|row| filter.takes(row))
+                .cloned()
+                .collect()
+        };
+        let rows = Rc::new(SourceRows {
+            filter,
+            all,
+            styles,
+            shown,
+        });
+        *known = Some(Rc::clone(&rows));
+        rows
     }
 
     fn pick(&mut self, row: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
-        let rows = self.rows(cx);
+        let rows = Rc::clone(&self.rows(cx).shown);
         let Some(id) = rows.get(row).map(|r| r.line) else {
             return;
         };
@@ -160,6 +211,7 @@ impl NodeSourcesView {
         let source = self.effects.read(cx).controller().source();
         let picked: Vec<SourceLineRow> = self
             .rows(cx)
+            .shown
             .into_iter()
             .filter(|r| r.selected || Some(r.line) == source)
             .collect();
@@ -205,7 +257,7 @@ impl NodeSourcesView {
         if matches!(ks.key.as_str(), "up" | "down" | "space") && !self.focus.is_focused(window) {
             return;
         }
-        let rows = self.rows(cx);
+        let rows = Rc::clone(&self.rows(cx).shown);
         let source = self.effects.read(cx).controller().source();
         let current = rows.iter().position(|r| Some(r.line) == source);
         match ks.key.as_str() {
@@ -239,7 +291,7 @@ impl NodeSourcesView {
     }
 
     fn pick_style(&mut self, index: usize, cx: &mut Context<Self>) {
-        let styles = Self::styles(&self.all_rows(cx));
+        let styles = Rc::clone(&self.rows(cx).styles);
         self.style_filter = index
             .checked_sub(1)
             .and_then(|i| styles.get(i).cloned())
@@ -252,14 +304,14 @@ impl NodeSourcesView {
         let preview_on = c.preview_on_video();
         let can_loop = self.line_loop.has_video(cx) && c.source().is_some();
         let looping = self.line_loop.is_looping(cx);
-        let effects = self.effects.clone();
-        let view = cx.entity();
+        let effects = self.effects.downgrade();
+        let view = cx.weak_entity();
         [
             HeaderTool::new(
                 "node-preview-on-video",
                 tr(cx, "node-effects-preview-on-the-video"),
                 move |_, cx| {
-                    effects.update(cx, |e, cx| {
+                    let _ = effects.update(cx, |e, cx| {
                         e.controller_mut(cx).set_preview_on_video(!preview_on);
                         e.request(NodeEffectsEvent::Changed, cx);
                     });
@@ -271,7 +323,7 @@ impl NodeSourcesView {
                 "node-loop",
                 tr(cx, "node-effects-loop-the-line"),
                 move |_, cx| {
-                    view.update(cx, |this, cx| {
+                    let _ = view.update(cx, |this, cx| {
                         if looping {
                             this.line_loop.stop(cx);
                         } else {
@@ -493,9 +545,9 @@ impl NodeSourcesView {
         let can_grid = c.can_use_grid_selection();
         let all_styles = c.all_styles();
         let style = c.style();
-        let all_rows = self.all_rows(cx);
-        let styles = Self::styles(&all_rows);
-        let rows = self.rows(cx);
+        let listed = self.rows(cx);
+        let (all_rows, styles) = (&listed.all, &listed.styles);
+        let rows = Rc::clone(&listed.shown);
 
         let line_count = |n: usize| {
             if n == 1 {

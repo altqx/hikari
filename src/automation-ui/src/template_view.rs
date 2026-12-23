@@ -2175,10 +2175,12 @@ impl TemplateEditorView {
             (c.can_apply(session), c.source().is_some())
         });
         let looping = self.line_loop.is_looping(cx);
-        let view = cx.entity();
+        let view = cx.weak_entity();
         let does = |act: fn(&mut Self, &mut Context<Self>)| {
             let view = view.clone();
-            move |_: &mut Window, cx: &mut App| view.update(cx, act)
+            move |_: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, act);
+            }
         };
         [
             HeaderTool::new(
