@@ -264,7 +264,7 @@ fn compile_karaoke_and_bidi_fixture_emits_rtl_vertical_and_builtin_karaoke() {
     assert!(text.contains("Style: VerticalSign,@Noto Serif JP,56,"));
     assert!(text.contains("\u{200F}Line one\\N\u{200F}Line two"));
     assert!(text.contains("{\\kf45}hi{\\kf45}ka{\\kf260}ri"));
-    assert!(text.contains("OP Kanji,,0,0,0,,光"));
+    assert!(text.contains("OP Kanji,,0,0,0,,{\\kf350}光"));
     assert!(text.contains("OP TL,,0,0,0,,Light"));
 }
 

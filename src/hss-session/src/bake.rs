@@ -1,6 +1,7 @@
 use crate::binding::HssBinding;
 use crate::edit::{HssEditError, edit_hss};
 use crate::generated::{GeneratedView, SourceState};
+use crate::karaoke::edit_karaoke;
 use crate::project::{OriginKind, int_field, shown_style_name, time_field};
 use crate::rows::GeneratedLines;
 use hikari_ass::KARA_FROM_KEY;
@@ -110,7 +111,7 @@ impl Shown {
     fn of(binding: &HssBinding, document: &SubtitleDocument) -> Self {
         let mut shown = Self::default();
         for line in document.lines() {
-            let lines = match binding.origins.get(&line.id).map(|origin| &origin.kind) {
+            let lines = match binding.origin(line.id).map(|origin| &origin.kind) {
                 None | Some(OriginKind::Own { .. } | OriginKind::Karaoke { .. }) => &mut shown.own,
                 Some(OriginKind::Included { .. }) => &mut shown.included,
                 Some(OriginKind::KaraokePart(_) | OriginKind::Group { .. }) => continue,
@@ -283,18 +284,14 @@ fn apply(
     }
 
     edit_hss(document, |hss| {
-        for block in &mut hss.blocks {
-            if let HssBlock::Karaoke(karaoke) = block
-                && plan.sources.contains(&karaoke.id)
-            {
-                karaoke.comment = true;
-            }
-        }
         remove_blocks(hss, &plan.blocks);
         release(hss, &plan.sources);
         Ok(())
     })?;
     for source in replaced {
+        if edit_karaoke(document, source, |karaoke| karaoke.comment = true).is_ok() {
+            continue;
+        }
         if let Some(line) = document.line(source).filter(|line| !line.comment) {
             let mut line = Line::clone(line);
             line.comment = true;
@@ -310,7 +307,7 @@ fn place(
     mut after: HashMap<LineId, Vec<SharedLine>>,
 ) -> Baked {
     let is_part = |line: LineId| {
-        let origin = HssBinding::of(document).and_then(|binding| binding.origins.get(&line));
+        let origin = HssBinding::of(document).and_then(|binding| binding.origin(line));
         matches!(
             origin.map(|origin| &origin.kind),
             Some(OriginKind::KaraokePart(_))
@@ -458,19 +455,13 @@ impl HssBinding {
     }
 
     fn karaoke_of(&self, line: LineId) -> Option<&KaraokeBlock> {
-        let origin = self.origins.get(&line)?;
-        let block = match &origin.kind {
-            OriginKind::Karaoke { block } => &self.hss.blocks[*block],
-            OriginKind::KaraokePart(_) => self.hss.block_by_id(&origin.id)?,
-            OriginKind::Included { .. } => {
-                let mut blocks = self.included.iter().flat_map(|included| &included.blocks);
-                let found = blocks.find(|(block, _)| block.id() == Some(&origin.id));
-                &found?.0
-            }
-            OriginKind::Own { .. } | OriginKind::Group { .. } => return None,
-        };
-        match block {
-            HssBlock::Karaoke(karaoke) => Some(karaoke),
+        let origin = self.origin(line)?;
+        if !matches!(origin.kind, OriginKind::Included { .. }) {
+            return self.karaoke_block(line);
+        }
+        let mut blocks = self.included.iter().flat_map(|included| &included.blocks);
+        match blocks.find(|(block, _)| block.id() == Some(&origin.id)) {
+            Some((HssBlock::Karaoke(karaoke), _)) => Some(karaoke),
             _ => None,
         }
     }

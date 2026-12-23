@@ -345,6 +345,8 @@ translation: Tomorrow, again
 | `translation-style:`, `translation:` | A translation of the whole sung line | none |
 
 - **Syllable text** keeps the tags that render, such as `{\c&H0000FF&}`. Offsets must not decrease, and a syllable past the block's end is listed in Problems.
+- **A last syllable that ends early.** When the sung text ends before the block does, an empty syllable (`~ offset` with no text) follows the last one.
+- **Kanji groups** are written as the kanji timer writes the kanji line: a group's text can have a reading (`2 明日|あした`), and `#` or `#|reading` is a highlight of the group before it. A group over 0 syllables is text without timing.
 - **No template selects it:** the block compiles to one Dialogue with `\k` tags, of the `tag:` kind, from the syllables. Highlights fold into their syllable, readings and inline-fx are left out (they don't render), and each word break becomes a space at the end of its syllable. The kanji line compiles the same way, one `\k` for each group, and the translation compiles to a plain Dialogue (Q898).
 - **Once a template selects it,** only the templates' output is written for that line (Q898). Templates see the main line, the kanji line and the translation as karaoke Lines in their own styles, so `$style`, `$actor`, `line.furi`, `syl.highlights` and `syl.inline_fx` work as in Aegisub.
 

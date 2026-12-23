@@ -6,8 +6,8 @@ use crate::id::{HssId, derive_line_seed, lua_seed_53};
 use crate::includes::{IncludeError, IncludeLimits, IncludeResolver, path_from, resolve_includes};
 use crate::model::{
     AssBlock, EffectBlock, EffectKind, GraphBlock, HssBlock, HssDocument, HssHeader, KaraokeBlock,
-    KaraokeTag, LineBlock, MotionBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
-    TemplaterKind, TextDirection,
+    LineBlock, MotionBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock, TemplaterKind,
+    TextDirection,
 };
 use crate::script_paths::{script_path_fits_ass, script_paths_value};
 use crate::time::format_hss_number;
@@ -1522,82 +1522,6 @@ fn append_matching_graphs<'a>(
     Ok(())
 }
 
-impl KaraokeBlock {
-    /// The Aegisub karaoke text of the main line, with `\k` tags, `#` highlights and `\-` inline-fx.
-    pub fn source_text(&self) -> String {
-        build_karaoke_text(self, true)
-    }
-}
-
-fn build_karaoke_text(kara: &KaraokeBlock, include_source_markers: bool) -> String {
-    let tag = match kara.tag {
-        KaraokeTag::K => "k",
-        KaraokeTag::Kf => "kf",
-        KaraokeTag::Ko => "ko",
-    };
-    let duration_cs =
-        ((kara.end.microseconds() - kara.start.microseconds()).max(0) / 10_000) as u64;
-    let mut out = String::new();
-
-    if let Some(first) = kara.syllables.first()
-        && first.offset_cs > 0
-    {
-        out.push_str(&format!("{{\\{tag}{}}}", first.offset_cs));
-    }
-
-    for (i, syl) in kara.syllables.iter().enumerate() {
-        let next_off = kara
-            .syllables
-            .get(i + 1)
-            .map_or(duration_cs, |n| n.offset_cs);
-        let syl_end = next_off.max(syl.offset_cs);
-
-        if syl.highlights.is_empty() {
-            let dur = syl_end.saturating_sub(syl.offset_cs);
-            if include_source_markers {
-                if let Some(fx) = &syl.fx {
-                    out.push_str(&format!("{{\\{tag}{dur}\\-{fx}}}{}", syl.text));
-                } else {
-                    out.push_str(&format!("{{\\{tag}{dur}}}{}", syl.text));
-                }
-            } else {
-                out.push_str(&format!("{{\\{tag}{dur}}}{}", syl.text));
-            }
-        } else {
-            let first_hl_off = syl.highlights[0].offset_cs.max(syl.offset_cs);
-            let dur0 = first_hl_off.saturating_sub(syl.offset_cs);
-            if include_source_markers {
-                if let Some(fx) = &syl.fx {
-                    out.push_str(&format!("{{\\{tag}{dur0}\\-{fx}}}{}", syl.text));
-                } else {
-                    out.push_str(&format!("{{\\{tag}{dur0}}}{}", syl.text));
-                }
-            } else {
-                out.push_str(&format!("{{\\{tag}{dur0}}}{}", syl.text));
-            }
-
-            for (h_idx, hl) in syl.highlights.iter().enumerate() {
-                let h_next = syl
-                    .highlights
-                    .get(h_idx + 1)
-                    .map_or(syl_end, |n| n.offset_cs);
-                let h_dur = h_next.saturating_sub(hl.offset_cs);
-                if include_source_markers {
-                    if let Some(reading) = &hl.reading {
-                        out.push_str(&format!("{{\\{tag}{h_dur}}}#|{reading}"));
-                    } else {
-                        out.push_str(&format!("{{\\{tag}{h_dur}}}#"));
-                    }
-                } else {
-                    out.push_str(&format!("{{\\{tag}{h_dur}}}"));
-                }
-            }
-        }
-    }
-
-    out
-}
-
 fn compile_karaoke_builtin(
     kara: &KaraokeBlock,
     style_dirs: &HashMap<&str, TextDirection>,
@@ -1607,7 +1531,7 @@ fn compile_karaoke_builtin(
         .get(kara.style.as_str())
         .copied()
         .unwrap_or(TextDirection::Auto);
-    let main_text = apply_direction_marks(&build_karaoke_text(kara, false), dir);
+    let main_text = apply_direction_marks(&kara.rendered_text(), dir);
     out.push(Line {
         id: LineId(0),
         comment: false,
@@ -1632,8 +1556,7 @@ fn compile_karaoke_builtin(
             .get(k_style)
             .copied()
             .unwrap_or(TextDirection::Auto);
-        let kanji_text: String = kara.kanji.iter().map(|g| g.text.as_str()).collect();
-        let kanji_text = apply_direction_marks(&kanji_text, k_dir);
+        let kanji_text = apply_direction_marks(&kara.rendered_kanji_text(), k_dir);
         let mut extradata = Vec::new();
         if kara.kanji_skip {
             extradata.push(Extradata {
@@ -1703,7 +1626,7 @@ fn karaoke_as_source_comment(kara: &KaraokeBlock) -> Line {
         margin_right: int_field(kara.margin_right),
         margin_vertical: int_field(kara.margin_vertical),
         effect: b"karaoke".to_vec(),
-        text: build_karaoke_text(kara, true).into_bytes(),
+        text: kara.source_text().into_bytes(),
         edited: true,
         inserted: true,
         ..Line::default()

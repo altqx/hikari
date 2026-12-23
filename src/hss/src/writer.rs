@@ -648,7 +648,10 @@ fn write_karaoke(out: &mut Vec<u8>, b: &KaraokeBlock) {
         let body: Vec<String> = b
             .kanji
             .iter()
-            .map(|k| format!("{} {}", k.syllable_count, k.text))
+            .map(|k| match k.text.as_str() {
+                "" => k.syllable_count.to_string(),
+                text => format!("{} {text}", k.syllable_count),
+            })
             .collect();
         push_body_field(out, &b.meta, "kanji", &body);
     }

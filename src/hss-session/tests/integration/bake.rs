@@ -339,7 +339,7 @@ fn a_karaoke_blocks_lines_follow_an_edit_of_it() {
     let doc = session.document();
     assert_eq!(shown(doc, "r6m2q4za").last().unwrap(), "A light");
     assert_eq!(shown(doc, "r6m2q4za").len(), 2);
-    assert_eq!(shown(doc, "r6m2q4zb").last().unwrap(), "野");
+    assert_eq!(shown(doc, "r6m2q4zb").last().unwrap(), "{\\k300}野");
     let after = saved(doc);
     let reopened = open(&after, &includes());
     for id in ["r6m2q4za", "r6m2q4zb"] {

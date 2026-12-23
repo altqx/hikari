@@ -7,6 +7,7 @@ mod generated_change;
 mod id;
 mod import;
 mod includes;
+mod karaoke;
 mod merge;
 mod model;
 mod parser;
@@ -31,8 +32,8 @@ pub use generated_change::{
 pub use hikari_subtitle::AttachmentKind;
 pub use id::{HssId, IdError, derive_line_seed, is_base32_char, lua_seed_53};
 pub use import::{
-    ImportError, ImportOptions, ImportedAttachment, ImportedHss, attachment_file, has_karaoke_tags,
-    import_ass, is_view_state_key, section_body,
+    ImportError, ImportOptions, ImportedAttachment, ImportedHss, KaraokeSources, attachment_file,
+    has_karaoke_tags, import_ass, is_view_state_key, section_body,
 };
 pub use includes::{
     IncludeError, IncludeLimits, IncludeResolver, MAX_INCLUDE_DEPTH, MAX_INCLUDED_FILES,

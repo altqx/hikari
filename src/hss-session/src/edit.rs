@@ -1,9 +1,8 @@
 use crate::binding::HssBinding;
-use crate::project::{KaraokePart, Origin, OriginKind, karaoke_lines};
-use crate::reconcile::same_locked_line;
+use crate::project::OriginKind;
 use hikari_document::SubtitleDocument;
-use hikari_hss::{HssBlock, HssDocument, HssHeader, HssId, KaraokeBlock};
-use hikari_subtitle::{Line, LineId, NativeSource, SharedLine};
+use hikari_hss::{HssBlock, HssDocument, HssHeader};
+use hikari_subtitle::NativeSource;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -101,17 +100,18 @@ pub fn edit_hss<E>(
     if binding.hss.is_read_only() {
         return Err(HssEditError::ReadOnly);
     }
-    let mut hss = binding.hss.clone();
+    let before = binding.with_edited_karaoke();
+    let mut hss = before.clone();
     edit(&mut hss).map_err(HssEditError::Edit)?;
-    if !is_allowed(&binding.hss, &hss) {
+    if !is_allowed(&before, &hss) {
         return Err(HssEditError::OtherBlocks);
     }
-    mark_changed(&binding.hss, &mut hss);
+    mark_changed(&before, &mut hss);
 
     let mut changed = binding.clone();
     let mut places = HashMap::new();
     let mut karaoke = Vec::new();
-    for ((at, before), (now_at, after)) in placed_blocks(&binding.hss).zip(placed_blocks(&hss)) {
+    for ((at, before), (now_at, after)) in placed_blocks(&before).zip(placed_blocks(&hss)) {
         places.insert(at, now_at);
         if let HssBlock::Karaoke(after) = after
             && !matches!(before, HssBlock::Karaoke(before) if before == after)
@@ -119,96 +119,20 @@ pub fn edit_hss<E>(
             karaoke.push(after.clone());
         }
     }
-    for origin in changed.origins.values_mut() {
+    for origin in changed.opened_origins_mut() {
         match &mut origin.kind {
             OriginKind::Own { block }
-            | OriginKind::Karaoke { block }
+            | OriginKind::Karaoke { block: Some(block) }
             | OriginKind::Group { block } => *block = places[&*block],
-            OriginKind::KaraokePart(_) | OriginKind::Included { .. } => {}
+            OriginKind::Karaoke { block: None }
+            | OriginKind::KaraokePart(_)
+            | OriginKind::Included { .. } => {}
         }
     }
-    changed.hss = hss;
-    show_karaoke(document, &mut changed.origins, &karaoke);
+    changed.hss = Arc::new(hss);
+    for block in karaoke {
+        changed.show_block(document, block);
+    }
     document.set_native(Some(NativeSource::new(changed)));
     Ok(())
-}
-
-/// The Lines that show each karaoke block of the file itself, by part.
-fn karaoke_shown(
-    origins: &HashMap<LineId, Origin>,
-) -> HashMap<HssId, HashMap<Option<KaraokePart>, LineId>> {
-    let mut shown: HashMap<HssId, HashMap<_, _>> = HashMap::new();
-    for (line, origin) in origins {
-        let part = match origin.kind {
-            OriginKind::Karaoke { .. } => None,
-            OriginKind::KaraokePart(part) => Some(part),
-            _ => continue,
-        };
-        shown
-            .entry(origin.id.clone())
-            .or_default()
-            .insert(part, *line);
-    }
-    shown
-}
-
-fn show_karaoke(
-    document: &mut SubtitleDocument,
-    origins: &mut HashMap<LineId, Origin>,
-    blocks: &[KaraokeBlock],
-) {
-    if blocks.is_empty() {
-        return;
-    }
-    let mut shown = karaoke_shown(origins);
-    for block in blocks {
-        let mut lines = shown.remove(&block.id).unwrap_or_default();
-        let Some(mut last) = lines.get(&None).copied() else {
-            continue;
-        };
-        let group = origins.get(&last).and_then(|origin| origin.group.clone());
-        for (wanted, part) in karaoke_lines(block) {
-            let known = lines.remove(&part);
-            let Some(near) = document.line(known.unwrap_or(last)) else {
-                continue;
-            };
-            let line = Line {
-                id: near.id,
-                visibility: near.visibility,
-                group: near.group,
-                outer_groups: near.outer_groups.clone(),
-                ..wanted
-            };
-            match (known, part) {
-                (Some(known), _) => {
-                    last = known;
-                    if !same_locked_line(near, &line) {
-                        document.replace_line(SharedLine::new(line));
-                    }
-                }
-                (None, Some(part)) => {
-                    let Some(added) = document.insert_line_after(last, &SharedLine::new(line))
-                    else {
-                        continue;
-                    };
-                    last = added;
-                    let origin = Origin {
-                        id: block.id.clone(),
-                        kind: OriginKind::KaraokePart(part),
-                        group: group.clone(),
-                        shown: Arc::default(),
-                    };
-                    origins.insert(last, origin);
-                }
-                (None, None) => {}
-            }
-            if let (Some(line), Some(origin)) = (document.line(last), origins.get_mut(&last)) {
-                origin.shown = Arc::clone(line.as_arc());
-            }
-        }
-        for line in lines.into_values() {
-            document.remove_line(line);
-            origins.remove(&line);
-        }
-    }
 }

@@ -38,10 +38,11 @@ Typing in, pasting into or deleting a Generated Line doesn't change it. The shar
 
 Q901:
 
-- **The syllable bar** (the audio view's karaoke row, [karaoke-layout.md](karaoke-layout.md#the-syllable-bar)) edits the block directly. Moving a boundary changes the `~` offsets, and split and join add or remove syllables. A second 16-unit row under it holds the readings; double-clicking it edits the syllable's reading. Highlights are drawn as thinner boxes after their syllable, split at their start.
+- **The syllable bar** (the audio view's karaoke row, [karaoke-layout.md](karaoke-layout.md#the-syllable-bar)) edits the block directly. Moving a boundary changes the `~` offsets, and split and join add or remove syllables. A second 16-unit row under it holds the readings; double-clicking it edits the syllable's reading. Highlights are drawn as thinner boxes after their syllable, split at their start. Shift+click selects from the current syllable to the clicked one. A block has one tag kind, so the command that switches long syllables between `\k` and `\kf` switches the whole block.
 - **The Line editor** shows a karaoke block as syllable text: syllables separated by `|`, a word break as `_`, and a reading in brackets after its syllable, for example `明日[あした]|ま|た_`. Typing changes syllable text and keeps each syllable's time. Typing a `|` splits a syllable, sharing its time by text length as Aegisub's split does, and deleting one joins two. The block's start and end are the editor's time fields as for any Line.
-- **The kanji timer** pairs the block's syllables with its kanji text and writes `kanji:`, so the pairing is kept. Skip writes `kanji-skip`.
-- **Inline-fx** is set on the selected syllables from the syllable bar's context menu (**Set inline-fx…**, **Clear inline-fx**).
+- **The kanji timer** pairs the block's syllables with its kanji text and writes `kanji:`, so the pairing is kept. A kanji Line of its own moves into the block when the two have the same times, layer, margins, actor and effect; otherwise it becomes a karaoke block in its own style. Skip writes `kanji-skip`.
+- **Inline-fx** is set on the selected syllables from the syllable bar's context menu (**Edit reading…**, **Set inline-fx…**, **Clear inline-fx**), which the **Syllable commands** menu has too.
+- **A Line that gets `\k` tags** becomes a karaoke block, whether they are typed, pasted or set in the audio panel, unless it has something that a block can't hold, such as a bookmark.
 
 ## Done when
 
