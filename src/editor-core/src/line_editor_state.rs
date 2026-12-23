@@ -45,6 +45,7 @@ use crate::text_projection::{
     MapRefusal, display_offset, grapheme_boundaries_utf16, mapped_replace, project, raw_offset,
     to_utf8, to_utf16,
 };
+use crate::typing_steps::TypingSteps;
 use crate::word_diff::{DiffKind, DiffPart, word_diff};
 
 /// Gap between typing edits that splits consecutive commits into separate undo steps.
@@ -450,6 +451,7 @@ pub struct LineEditorState {
     snippet_walk: SnippetWalk,
     typing_step: Option<ContentId>,
     last_typed: Option<Instant>,
+    typing_steps: TypingSteps,
     problem: EditorProblem,
     pending_selection: Option<SelectionRequest>,
     dialog: Option<DialogSession>,
@@ -526,6 +528,7 @@ impl LineEditorState {
             snippet_walk: SnippetWalk::new(),
             typing_step: None,
             last_typed: None,
+            typing_steps: TypingSteps::default(),
             problem: EditorProblem::None,
             pending_selection: None,
             dialog: None,
@@ -1581,7 +1584,9 @@ impl LineEditorState {
         new_text: &str,
         caret_utf16: usize,
     ) -> bool {
-        self.edit_text_role(session, EditorTextRole::Original, new_text, caret_utf16)
+        self.edit_as_step(session, |state, session| {
+            state.edit_text_role(session, EditorTextRole::Original, new_text, caret_utf16)
+        })
     }
 
     /// O(1) keystroke handler for the translation text field.
@@ -1591,7 +1596,9 @@ impl LineEditorState {
         new_text: &str,
         caret_utf16: usize,
     ) -> bool {
-        self.edit_text_role(session, EditorTextRole::Translation, new_text, caret_utf16)
+        self.edit_as_step(session, |state, session| {
+            state.edit_text_role(session, EditorTextRole::Translation, new_text, caret_utf16)
+        })
     }
 
     fn edit_text_role(
@@ -1930,6 +1937,47 @@ impl LineEditorState {
             }
             (Ok(()), None) => false,
         }
+    }
+
+    /// Runs `edit` as one step that [`undo_typing`](Self::undo_typing) takes back.
+    pub fn edit_as_step(
+        &mut self,
+        session: &mut DocumentSession,
+        edit: impl FnOnce(&mut Self, &mut DocumentSession) -> bool,
+    ) -> bool {
+        let mut steps = std::mem::take(&mut self.typing_steps);
+        let edited = steps.run(session, |session| edit(self, session));
+        self.typing_steps = steps;
+        edited
+    }
+
+    pub fn can_undo_typing(&self, session: &DocumentSession) -> bool {
+        self.typing_steps.can_undo(session)
+    }
+
+    pub fn can_redo_typing(&self, session: &DocumentSession) -> bool {
+        self.typing_steps.can_redo(session)
+    }
+
+    pub fn clear_typing_steps(&mut self) {
+        self.typing_steps.clear();
+    }
+
+    /// Puts the active line's texts back as they were before the last step; `false` when it has none.
+    pub fn undo_typing(&mut self, session: &mut DocumentSession) -> bool {
+        self.typing_steps.undo(session) && self.show_restored_texts(session)
+    }
+
+    pub fn redo_typing(&mut self, session: &mut DocumentSession) -> bool {
+        self.typing_steps.redo(session) && self.show_restored_texts(session)
+    }
+
+    fn show_restored_texts(&mut self, session: &DocumentSession) -> bool {
+        self.saved_run_order_draft = None;
+        self.problem = EditorProblem::None;
+        self.attempted.clear();
+        self.reload_from_session(session);
+        true
     }
 
     /// Starts a new typing burst when the last key is over [`TYPING_BURST_GAP_MS`] ago.

@@ -39,6 +39,26 @@ pub struct DraftChange {
     pub restores_provenance: bool,
 }
 
+/// What a draft changes in its line's texts; unset fields keep the committed line's value.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DraftTexts {
+    pub text: Option<Vec<u8>>,
+    pub translation: Option<Vec<u8>>,
+    pub translation_carried: bool,
+    pub extra: Option<Vec<Extradata>>,
+}
+
+impl DraftTexts {
+    pub(crate) fn of(change: &DraftChange) -> Self {
+        Self {
+            text: change.text.clone(),
+            translation: change.translation.clone(),
+            translation_carried: change.translation_carried,
+            extra: change.extra.clone(),
+        }
+    }
+}
+
 /// Whether the user-editable fields of two lines are equal (ignoring ids, spans and change marks).
 pub fn same_line_fields(a: &Line, b: &Line) -> bool {
     a.text == b.text

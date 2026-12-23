@@ -30,7 +30,9 @@ pub use autosave::{
     AutosaveRequest, RecoveryBundle, RecoveryContent, RecoveryEntry, RecoveryStore,
     start_background_autosave,
 };
-pub use draft::{DraftChange, DraftProblem, InvalidCommitPolicy, MARGIN_MAX, same_line_fields};
+pub use draft::{
+    DraftChange, DraftProblem, DraftTexts, InvalidCommitPolicy, MARGIN_MAX, same_line_fields,
+};
 pub use groups::{
     group_breaks, group_contents, group_depth, group_members, group_memberships, group_owners,
 };
