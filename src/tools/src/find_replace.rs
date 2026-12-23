@@ -3238,10 +3238,12 @@ impl FindReplace {
             }
         }
         if file_replacements > 0 {
-            if !safe_to_rewrite(host, path) || !backed_up(host, path) {
+            let saved = safe_to_rewrite(host, path)
+                && backed_up(host, path)
+                && written(host, path, &replaced_text);
+            if !saved {
                 return 0;
             }
-            written(host, path, &replaced_text);
         }
         file_replacements
     }

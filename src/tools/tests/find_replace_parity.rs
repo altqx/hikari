@@ -519,7 +519,7 @@ fn replace_in_files_changes_only_files_with_a_backup() {
         ]
     );
     let replaced = host.questions.last().expect("result");
-    assert_eq!(s(&replaced.argument), "2");
+    assert_eq!(s(&replaced.argument), "1");
 }
 
 #[test]
