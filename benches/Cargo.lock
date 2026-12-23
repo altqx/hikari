@@ -907,6 +907,8 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-hss",
+ "hikari-hss-session",
  "hikari-override-tags",
  "hikari-seams",
  "hikari-shape",
