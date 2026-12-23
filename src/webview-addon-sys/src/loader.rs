@@ -417,6 +417,20 @@ impl Drop for DynamicWebViewHandle {
     }
 }
 
+#[cfg(unix)]
+fn path_bytes(path: &Path) -> Result<&[u8], String> {
+    use std::os::unix::ffi::OsStrExt;
+    Ok(path.as_os_str().as_bytes())
+}
+
+#[cfg(not(unix))]
+fn path_bytes(path: &Path) -> Result<&[u8], String> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| format!("{} is not valid UTF-8", path.display()))?;
+    Ok(text.as_bytes())
+}
+
 impl WebViewBackend for DynamicWebViewBackend {
     fn name(&self) -> &'static str {
         match self.addon.vtable.addon_name.as_str() {
@@ -449,29 +463,19 @@ impl WebViewBackend for DynamicWebViewBackend {
             other => return Err(format!("expected X11 handle, got {other:?}")),
         };
 
-        #[cfg(unix)]
-        let root_bytes: Vec<u8> = {
-            use std::os::unix::ffi::OsStrExt;
-            config.spec.plugin_root.as_os_str().as_bytes().to_vec()
-        };
-        #[cfg(not(unix))]
-        let root_bytes: Vec<u8> = config
-            .spec
-            .plugin_root
-            .to_str()
-            .ok_or_else(|| "plugin root is not valid UTF-8".to_owned())?
-            .as_bytes()
-            .to_vec();
+        let plugin_root = path_bytes(&config.spec.plugin_root)?;
+        let data_folder = path_bytes(&config.data_folder)?;
 
         let c_config = HikariCreateConfigV1 {
             parent_xid,
             plugin_id: HikariSlice::from_str(&config.spec.plugin_id),
-            plugin_root: HikariSlice::from_bytes(&root_bytes),
+            plugin_root: HikariSlice::from_bytes(plugin_root),
             init_script: HikariSlice::from_str(&config.init_script),
             initial_url: HikariSlice::from_str(&config.initial_url),
             initial_bounds: from_logical_rect(config.initial_bounds),
             https_scheme: u8::from(config.https_scheme),
             _reserved: [0; 7],
+            data_folder: HikariSlice::from_bytes(data_folder),
         };
 
         let cb_ctx = Box::into_raw(Box::new(HostCallbackBox {

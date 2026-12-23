@@ -18,10 +18,8 @@ use hikari_webview_core::{
 use http::Response;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::borrow::Cow;
-#[cfg(target_os = "windows")]
-use std::path::PathBuf;
 use std::sync::LazyLock;
-use wry::{NewWindowResponse, PermissionResponse, Rect, WebView, WebViewBuilder};
+use wry::{NewWindowResponse, PermissionResponse, Rect, WebContext, WebView, WebViewBuilder};
 
 static LIMITS: LazyLock<LimitsProof> = LazyLock::new(LimitsProof::default);
 const DISCARD_HOST: &str = "127.0.0.1";
@@ -56,18 +54,8 @@ impl HasWindowHandle for Win32ParentHandle {
 }
 
 /// Native `wry 0.58` backend (WebKitGTK on Linux X11, WebView2 on Windows).
-#[derive(Debug, Default, Clone)]
-pub struct WryWebViewBackend {
-    #[cfg(target_os = "windows")]
-    data_folder: PathBuf,
-}
-
-#[cfg(target_os = "windows")]
-impl WryWebViewBackend {
-    pub fn keeping_data_in(data_folder: PathBuf) -> Self {
-        Self { data_folder }
-    }
-}
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WryWebViewBackend;
 
 impl WebViewBackend for WryWebViewBackend {
     fn name(&self) -> &'static str {
@@ -79,8 +67,11 @@ impl WebViewBackend for WryWebViewBackend {
     }
 
     #[cfg(target_os = "windows")]
-    fn begin_start(&self) -> Option<Box<dyn hikari_webview_core::WebViewStart>> {
-        Some(Box::new(engine::Start::begin(&self.data_folder)))
+    fn begin_start(
+        &self,
+        data_folder: &std::path::Path,
+    ) -> Option<Box<dyn hikari_webview_core::WebViewStart>> {
+        Some(Box::new(engine::Start::begin(data_folder)))
     }
 
     fn create_child(
@@ -97,7 +88,13 @@ impl WebViewBackend for WryWebViewBackend {
         let on_blocked_nav = callbacks.on_blocked_navigation;
         let on_blocked_popup = callbacks.on_blocked_popup;
 
-        let builder = WebViewBuilder::new()
+        #[cfg(target_os = "linux")]
+        gtk::init().map_err(|e| format!("gtk::init failed: {e}"))?;
+        let mut context = std::fs::create_dir_all(&config.data_folder)
+            .and_then(|()| std::path::absolute(&config.data_folder))
+            .map(|folder| WebContext::new(Some(folder)))
+            .map_err(|e| format!("the web view's data folder: {e}"))?;
+        let builder = WebViewBuilder::new_with_web_context(&mut context)
             .with_bounds(to_wry_rect(config.initial_bounds, 1.0))
             .with_visible(true)
             .with_focused(false)
@@ -136,22 +133,22 @@ impl WebViewBackend for WryWebViewBackend {
             .with_url(&config.initial_url);
 
         #[cfg(target_os = "windows")]
-        let engine = engine::running().ok_or("WebView2 isn't running")?;
-        #[cfg(target_os = "windows")]
-        let environment = engine.environment().ok_or("WebView2 isn't running")?;
+        let engine = engine::running();
         #[cfg(target_os = "windows")]
         let builder = {
             use wry::WebViewBuilderExtWindows;
-            builder
+            let builder = builder
                 .with_https_scheme(config.https_scheme)
                 .with_additional_browser_args(windows_browser_args())
-                .with_browser_accelerator_keys(false)
-                .with_environment(environment)
+                .with_browser_accelerator_keys(false);
+            match engine.as_ref().and_then(|engine| engine.environment()) {
+                Some(environment) => builder.with_environment(environment),
+                None => builder,
+            }
         };
 
         #[cfg(target_os = "linux")]
         let (webview, page_window) = {
-            gtk::init().map_err(|e| format!("gtk::init failed: {e}"))?;
             let xid = match parent {
                 RawWindowHandle::Xcb(h) => h.window.get() as std::ffi::c_ulong,
                 RawWindowHandle::Xlib(h) => h.window,
@@ -187,7 +184,9 @@ impl WebViewBackend for WryWebViewBackend {
                 engine::pass_on_quit(&e);
                 format!("wry build_as_child failed: {e}")
             })?;
-            engine.close_spare_view();
+            if let Some(engine) = &engine {
+                engine.close_spare_view();
+            }
             text_menu::install(&webview)?;
             failure::report(&webview, on_failure)?;
             (webview, hwnd)
@@ -274,7 +273,7 @@ struct WryWebViewHandle {
     #[cfg(target_os = "windows")]
     app: std::num::NonZeroIsize,
     #[cfg(target_os = "windows")]
-    _engine: std::rc::Rc<engine::Engine>,
+    _engine: Option<std::rc::Rc<engine::Engine>>,
 }
 
 impl WryWebViewHandle {
