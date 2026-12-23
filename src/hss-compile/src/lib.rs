@@ -16,6 +16,7 @@ use hikari_hss::{
     HssSeverity, IncludeError, IncludeResolver, StyleBlock, TextDirection, compile_to_ass,
     parse_hss,
 };
+use hikari_hss_generate::{CacheSetup, FinishedLines, read_back};
 use hikari_hss_session::{AddedFile, FsIncludeResolver, HssBinding, HssSave, NameOnDisk};
 use hikari_subtitle::SavePlace;
 use std::path::{Component, Path, PathBuf};
@@ -109,6 +110,27 @@ pub fn export_source(
     })
 }
 
+/// The generated Lines of `ass`, when it was compiled from what `document` is now. `file` and
+/// `project` are as in [`CompileJob`].
+pub fn finished_lines(
+    document: &SubtitleDocument,
+    file: &Path,
+    project: Option<&Path>,
+    setup: CacheSetup<'_>,
+    ass: &[u8],
+) -> Option<FinishedLines> {
+    let save = saved_as(document, file).ok()?;
+    let files = SourceFiles::new(file, project, &save.added_files);
+    let root_path = file.file_name().unwrap_or_default().to_string_lossy();
+    let options = CompileOptions {
+        app_version: setup.app_version,
+        root_path: &root_path,
+        ..CompileOptions::default()
+    };
+    let document = parse_hss(&save.bytes).document;
+    read_back(setup, &document, Some(&files), ass, &options).unwrap_or_default()
+}
+
 /// The files a save would add, then the ones on disk.
 struct SourceFiles<'a> {
     added: &'a [AddedFile],
@@ -117,10 +139,10 @@ struct SourceFiles<'a> {
 }
 
 impl<'a> SourceFiles<'a> {
-    fn new(job: &CompileJob<'_>, added: &'a [AddedFile]) -> Self {
+    fn new(file: &Path, project: Option<&Path>, added: &'a [AddedFile]) -> Self {
         Self {
             added,
-            disk: FsIncludeResolver::new(job.file, job.project),
+            disk: FsIncludeResolver::new(file, project),
             loaded: Mutex::default(),
         }
     }
@@ -194,7 +216,7 @@ fn compile_ass(
     source: &[u8],
     added: &[AddedFile],
 ) -> Result<Made, CompileFailure> {
-    let files = SourceFiles::new(job, added);
+    let files = SourceFiles::new(job.file, job.project, added);
     let made = compile_what_runs(job, source, &files)?;
     let not_run = made.ass.not_run.iter();
     let problems: Vec<Problem> = not_run

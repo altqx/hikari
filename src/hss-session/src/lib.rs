@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod attachments;
+mod bake;
 mod binding;
 mod blocks;
 mod convert;
@@ -24,6 +25,9 @@ mod styles;
 mod tool_info;
 
 pub use attachments::{AddedFile, MissingFile, NameOnDisk};
+pub use bake::{
+    Baked, GeneratedEditError, bake, bake_all, remove_effects, reroll, reroll_all, update_rules,
+};
 pub use binding::{
     HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, MovedPaths,
     UnsupportedEdit, open_hss, open_hss_file,

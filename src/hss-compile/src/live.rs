@@ -53,7 +53,7 @@ impl LiveLines {
         tell: &mut dyn FnMut(&LiveLines),
     ) -> Result<Option<LiveLines>, CompileFailure> {
         let save = saved_as(document, job.file)?;
-        let files = SourceFiles::new(job, &save.added_files);
+        let files = SourceFiles::new(job.file, job.project, &save.added_files);
         let (parsed, _) = parse_source(job, &save.bytes)?;
         let options = compile_options(job);
         let refused = |error| CompileFailure::Refused {
@@ -88,6 +88,9 @@ impl LiveLines {
         }
         next.view.styles = Arc::clone(&self.view.styles);
         if to_make.is_empty() {
+            if next.view.sources.len() == self.view.sources.len() {
+                next.view = self.view.clone();
+            }
             return Ok(Some(next));
         }
         let place = |source: &&HssBlock| {
