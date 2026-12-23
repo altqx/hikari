@@ -399,6 +399,20 @@ fn types_on_numpad(ks: &Keystroke) -> bool {
     !m.control && !m.alt && !m.platform && numpad_character(ks).is_some()
 }
 
+/// The editing keys that only the line editor's own shortcuts may take from a text field.
+fn edits_text(ks: &Keystroke) -> bool {
+    let m = ks.modifiers;
+    if m.platform || m.alt {
+        return false;
+    }
+    match ks.key.as_str() {
+        "home" | "end" => true,
+        "delete" | "backspace" => m.shift && !m.control,
+        "insert" => m.shift || m.control,
+        _ => false,
+    }
+}
+
 /// Returns true when a focused text input should keep this keystroke rather than letting a hotkey steal it.
 pub fn text_field_owns_key(ks: &Keystroke, allow_numpad_hotkeys: bool) -> bool {
     let m = ks.modifiers;
@@ -419,7 +433,7 @@ pub fn text_field_owns_key(ks: &Keystroke, allow_numpad_hotkeys: bool) -> bool {
     if no_mod
         && matches!(
             key,
-            "delete" | "backspace" | "left" | "right" | "up" | "down" | "home" | "end" | "enter"
+            "delete" | "backspace" | "left" | "right" | "up" | "down" | "enter"
         )
     {
         return true;
@@ -427,30 +441,15 @@ pub fn text_field_owns_key(ks: &Keystroke, allow_numpad_hotkeys: bool) -> bool {
     if ctrl_only
         && matches!(
             key,
-            "backspace"
-                | "delete"
-                | "insert"
-                | "left"
-                | "right"
-                | "home"
-                | "end"
-                | "a"
-                | "v"
-                | "c"
-                | "x"
+            "backspace" | "delete" | "left" | "right" | "a" | "v" | "c" | "x"
         )
     {
         return true;
     }
-    if shift_only
-        && matches!(
-            key,
-            "delete" | "backspace" | "insert" | "left" | "right" | "up" | "down" | "home" | "end"
-        )
-    {
+    if shift_only && matches!(key, "left" | "right" | "up" | "down") {
         return true;
     }
-    if ctrl_shift && matches!(key, "left" | "right" | "home" | "end") {
+    if ctrl_shift && matches!(key, "left" | "right") {
         return true;
     }
     if (no_mod || shift_only)
@@ -662,6 +661,10 @@ impl Keymap {
         if typed_into_field && scope != HotkeyWindow::Editor {
             return None;
         }
+        let edits_text = in_text_field && edits_text(ks);
+        if edits_text && scope != HotkeyWindow::Editor {
+            return None;
+        }
         let key = NormalizedKey::from_keystroke(&pressed_keystroke(ks, self.last_press))?;
         if let Some(action) = self.dispatch.get(&(scope, key)) {
             return Some(action.as_str());
@@ -672,7 +675,7 @@ impl Keymap {
         {
             return Some(action);
         }
-        if typed_into_field {
+        if typed_into_field || edits_text {
             return None;
         }
         let global = |key| self.dispatch.get(&(HotkeyWindow::Global, key));
