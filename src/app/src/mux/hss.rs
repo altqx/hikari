@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use hikari_document::SubtitleDocument;
 use hikari_export::ExportOptions;
-use hikari_hss::{HssDiagnosticKind, NoopGeneratorProvider, parse_hss};
+use hikari_hss::{HssDiagnosticKind, HssSeverity, NoopGeneratorProvider, parse_hss};
 use hikari_hss_compile::{
     CompileFailure, CompileJob, Problem, ProblemKind, Target, compile_document,
 };
@@ -35,6 +35,8 @@ pub(super) enum NotCompiled {
         file: PathBuf,
         line: usize,
     },
+    /// It opened read-only without an error, as a file from a newer version does.
+    ReadOnly,
     /// Saving it says why.
     NotSaveable,
 }
@@ -48,6 +50,9 @@ pub(super) fn compile(
     document: &SubtitleDocument,
     file: &Path,
 ) -> Result<(Vec<u8>, FromHss), NotCompiled> {
+    if let Some(why) = read_only(document, file) {
+        return Err(why);
+    }
     let compiled = compile_document(
         document,
         &CompileJob {
@@ -89,6 +94,18 @@ pub(super) fn compile(
             .any(|warning| matches!(&warning.kind, ProblemKind::Source(kind) if dropped(kind))),
     };
     Ok((compiled.bytes, from_hss))
+}
+
+fn read_only(document: &SubtitleDocument, file: &Path) -> Option<NotCompiled> {
+    let binding = HssBinding::of(document).filter(|binding| !binding.read_only().is_empty())?;
+    let mut diagnostics = binding.diagnostics().iter();
+    let error = diagnostics.find(|diagnostic| diagnostic.severity == HssSeverity::Error);
+    Some(
+        error.map_or(NotCompiled::ReadOnly, |error| NotCompiled::Error {
+            file: file.to_path_buf(),
+            line: error.pos.line.max(1),
+        }),
+    )
 }
 
 fn not_compiled(failure: CompileFailure) -> NotCompiled {

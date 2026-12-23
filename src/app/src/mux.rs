@@ -412,6 +412,15 @@ mod tests {
             (vec!["pl Part A".into()], 180_000_000_000)
         );
 
+        let mistaken = source.replace("language: pl", "playres: 640x360");
+        assert_ne!(mistaken, source);
+        let open = open_hss_file(mistaken.as_bytes(), &file, Some(&folder)).document;
+        let refused = Script::of_hss(&Document::new(open), "ep04.hss".into(), Some(file.clone()));
+        assert!(matches!(
+            refused,
+            Err(NotCopied::Hss(hss::NotCompiled::Error { line: 5, .. }))
+        ));
+
         fs::remove_file(folder.join("signs.hss")).unwrap();
         let open = open_hss_file(source.as_bytes(), &file, Some(&folder)).document;
         let refused = Script::of_hss(&Document::new(open), "ep04.hss".into(), Some(file.clone()));

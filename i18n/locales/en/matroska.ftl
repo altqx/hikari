@@ -109,6 +109,7 @@ matroska-mux-preset-output-left-out = This project isn’t trusted, so the prese
 matroska-mux-preset-unreadable = Couldn’t read the preset “{ $name }”: { $reason }
 matroska-mux-hss-error = Can’t mux { $file }: there is an error in line { $line }.
 matroska-mux-hss-named-file = Can’t mux { $file }: a file that line { $line } names can’t be used.
+matroska-mux-hss-read-only = Can’t mux { $file }: it’s read-only because it needs a newer HikariSub.
 matroska-mux-hss-not-saveable = Can’t mux { $file }: a .hss file can’t hold some of the changes. Save it to see which.
 matroska-mux-hss-included-chapters-left-out = An included file has chapters. They aren’t added.
 matroska-mux-hss-effects-left-out =
