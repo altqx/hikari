@@ -123,6 +123,38 @@ fn a_script_named_through_a_mapped_drive_is_in_the_folder_behind_it() {
 }
 
 #[test]
+fn a_trusted_share_holds_its_scripts_with_either_slash_and_no_others() {
+    let trusted = [r"\\localhost\hstest\plain", "//localhost/hstest/plain/"];
+    let scripts = [
+        (r"\\localhost\hstest\plain\fx.lua", true),
+        ("//localhost/hstest/plain/fx.lua", true),
+        (r"//LocalHost/hstest\Plain/sub\fx.lua", true),
+        (r"\\localhost\hstest\plain2\fx.lua", false),
+        ("//localhost/hstest/plain2/fx.lua", false),
+        (r"\\localhost\hstest\plain\..\other\fx.lua", false),
+        ("//localhost/hstest/plain/../other/fx.lua", false),
+        (r"//localhost/hstest/plain/sub\..\..\other/fx.lua", false),
+        ("//localhost/hstest/plain/", false),
+        ("//other/hstest/plain/fx.lua", false),
+        ("/localhost/hstest/plain/fx.lua", false),
+    ];
+    for folder in trusted {
+        for (script, inside) in scripts {
+            assert_eq!(
+                script_in_folder(script, folder, true),
+                inside,
+                "{script} in {folder}"
+            );
+        }
+    }
+    assert!(!script_in_folder(
+        r"/subs\plain/fx.lua",
+        "/subs/plain",
+        false
+    ));
+}
+
+#[test]
 fn automation_folders_a_script_is_in_a_folder_or_below_it() {
     assert!(script_in_folder(
         "/home/a/subs/fx.lua",
