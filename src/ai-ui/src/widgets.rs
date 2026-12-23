@@ -1,13 +1,45 @@
 use gpui::{
-    AnyElement, App, Div, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
+    AnyElement, App, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
     prelude::FluentBuilder as _, px,
 };
-use hikari_shell::controls::{ControlColours, control_focus, rgba, row_focus_frame, tab_focused};
+use hikari_shell::controls::{
+    ControlColours, ScrollBar, control_focus, rgba, row_focus_frame, scroll_area, tab_focused,
+};
 use hikari_shell::{active_theme, colour_to_rgba};
 use hikari_theme::{Colour, IconBridge, ThemeMetrics};
 
 pub(crate) const ICON_PX: f32 = 16.0;
+
+/// Shows at most `max_height` of its content and scrolls to the rest.
+#[derive(IntoElement)]
+pub(crate) struct ScrollBox {
+    pub(crate) id: ElementId,
+    pub(crate) max_height: f32,
+    pub(crate) content: AnyElement,
+}
+
+impl RenderOnce for ScrollBox {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scroll = window
+            .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
+        let bar = ElementId::from((self.id.clone(), "bar"));
+        scroll_area(
+            div().w_full(),
+            div()
+                .id(self.id)
+                .w_full()
+                .max_h(px(self.max_height))
+                .overflow_y_scroll()
+                .track_scroll(&scroll)
+                .child(self.content),
+            ScrollBar::vertical(bar, &scroll).always_on(),
+        )
+    }
+}
 
 pub(crate) fn icon(
     role: &str,

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{AnyView, App, Entity, Global};
-use hikari_document::{DocumentId, Line, LineId};
+use hikari_document::{ContentId, DocumentId, Line, LineId};
 
 use crate::menu_bar::MenuItem;
 
@@ -70,6 +70,30 @@ impl LinesToReview {
 pub struct LinesToReviewHandle(pub Entity<LinesToReview>);
 
 impl Global for LinesToReviewHandle {}
+
+/// The history steps AI made in the open Documents, with the number of the turn a step began.
+#[derive(Default)]
+pub struct AiSteps(HashMap<DocumentId, HashMap<ContentId, Option<usize>>>);
+
+impl AiSteps {
+    pub fn of(&self, document: DocumentId) -> Option<&HashMap<ContentId, Option<usize>>> {
+        self.0.get(&document)
+    }
+
+    /// Answers whether that changed anything.
+    pub fn replace(
+        &mut self,
+        steps: HashMap<DocumentId, HashMap<ContentId, Option<usize>>>,
+    ) -> bool {
+        let is_new = self.0 != steps;
+        self.0 = steps;
+        is_new
+    }
+}
+
+pub struct AiStepsHandle(pub Entity<AiSteps>);
+
+impl Global for AiStepsHandle {}
 
 /// The "AI actions" submenu of the line editor's and the Grid's context menus. Their AI menus, which
 /// `GLOBAL_AI_ACTIONS` opens where the keyboard is, have the same rows.

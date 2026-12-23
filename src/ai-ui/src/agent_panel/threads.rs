@@ -9,7 +9,7 @@ use gpui::{
 use hikari_ai::agent_controller::ThreadListItem;
 use hikari_ai::thread::iso_day_of_ms;
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::TextField;
+use hikari_shell::controls::{ScrollBar, TextField, scroll_area};
 use hikari_shell::{active_theme, colour_to_rgba};
 use hikari_theme::{Colour, Roles, ThemeMetrics, TypeRole, UiFontStyled};
 
@@ -113,11 +113,11 @@ impl AgentPanelView {
             .id("agentThreadRows")
             .role(accesskit::Role::List)
             .aria_label(tr_cx(cx, "agent-threads"))
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .flex()
             .flex_col()
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .track_scroll(&self.threads_scroll);
         let mut last_day: Option<ThreadDay> = None;
         for (row, thread) in threads.into_iter().enumerate() {
             let day = thread_day(&thread, now);
@@ -231,7 +231,11 @@ impl AgentPanelView {
                     })),
             );
         }
-        view = view.child(list);
+        view = view.child(scroll_area(
+            div().flex_1().min_h_0(),
+            list,
+            ScrollBar::vertical("agentThreadsScrollBar", &self.threads_scroll),
+        ));
         view.into_any_element()
     }
 }

@@ -316,23 +316,17 @@ impl AiReview {
         lines.len()
     }
 
-    pub fn turn_starting_at(&self, document: DocumentId, step: ContentId) -> Option<u64> {
+    /// The history steps AI made in `document`, with the number of the turn a step began.
+    pub fn ai_steps(&self, document: DocumentId) -> HashMap<ContentId, Option<usize>> {
         let mut seen = HashSet::new();
-        for c in &self.changes {
-            if c.document != document {
-                continue;
-            }
-            if seen.insert(c.turn) && c.step == step {
-                return Some(c.turn);
+        let mut steps = HashMap::new();
+        for change in self.changes.iter().filter(|c| c.document == document) {
+            let number = steps.entry(change.step).or_insert(None);
+            if seen.insert(change.turn) && number.is_none() {
+                *number = self.turn(change.turn).map(|turn| turn.number);
             }
         }
-        None
-    }
-
-    pub fn is_ai_step(&self, document: DocumentId, step: ContentId) -> bool {
-        self.changes
-            .iter()
-            .any(|c| c.document == document && c.step == step)
+        steps
     }
 
     pub fn keep(&mut self, document: DocumentId, current: &SubtitleDocument, target: ReviewTarget) {

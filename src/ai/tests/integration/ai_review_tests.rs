@@ -5,7 +5,7 @@ use hikari_document::{
     same_line_fields,
 };
 use hikari_subtitle::{decode_styles, style_raw_fields};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 const SCRIPT: &[u8] = concat!(
     "[Script Info]\n",
@@ -319,14 +319,12 @@ fn a_user_edit_between_writes_starts_a_new_turn_and_marks_its_step() {
     assert_eq!(changes[0].turn, changes[1].turn);
     assert_ne!(changes[1].turn, changes[2].turn);
     assert_eq!(f.review.turn(changes[2].turn).unwrap().number, 2);
-    assert_eq!(
-        f.review.turn_starting_at(DOC, changes[0].step),
-        Some(changes[0].turn)
-    );
-    assert_eq!(f.review.turn_starting_at(DOC, changes[1].step), None);
-    assert!(f.review.is_ai_step(DOC, changes[1].step));
-    let history = f.sessions.session.history_steps();
-    assert!(!f.review.is_ai_step(DOC, history[history.len() - 2].content));
+    let steps = [
+        (changes[0].step, Some(1)),
+        (changes[1].step, None),
+        (changes[2].step, Some(2)),
+    ];
+    assert_eq!(f.review.ai_steps(DOC), HashMap::from(steps));
 }
 
 #[test]

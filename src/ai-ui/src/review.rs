@@ -14,8 +14,9 @@ use hikari_document::{
     DocumentId, DocumentSession, LineId, Selection, SessionDiff, SubtitleDocument, atomic_write,
 };
 use hikari_shell::{
-    ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, LinesToReview,
-    LinesToReviewHandle, WaitingLine, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
+    ActiveDocumentChanged, AiSteps, AiStepsHandle, DocumentSessionChanged, DocumentSessionEntity,
+    LinesToReview, LinesToReviewHandle, WaitingLine, WorkspaceChanged, WorkspaceEntity,
+    WorkspaceHandle,
 };
 
 pub const PANEL_REVIEW: &str = "Review";
@@ -677,6 +678,8 @@ impl AiReviewHub {
         cx.set_global(AiReviewHandle(hub.clone()));
         let lines = cx.new(|_| LinesToReview::default());
         cx.set_global(LinesToReviewHandle(lines));
+        let steps = cx.new(|_| AiSteps::default());
+        cx.set_global(AiStepsHandle(steps));
         hub
     }
 
@@ -779,6 +782,7 @@ impl AiReviewHub {
 
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.publish_lines(cx);
+        self.publish_steps(cx);
         cx.emit(ReviewHubChanged);
         cx.notify();
     }
@@ -794,6 +798,21 @@ impl AiReviewHub {
         });
         shown.update(cx, |shown, cx| {
             if shown.replace(lines) {
+                cx.notify();
+            }
+        });
+    }
+
+    fn publish_steps(&self, cx: &mut Context<Self>) {
+        let Some(shown) = cx.try_global::<AiStepsHandle>().map(|h| h.0.clone()) else {
+            return;
+        };
+        let steps = self.controller.with_review(|review| {
+            let reviewed = review.documents().into_iter().filter(|_| self.on());
+            reviewed.map(|id| (id, review.ai_steps(id))).collect()
+        });
+        shown.update(cx, |shown, cx| {
+            if shown.replace(steps) {
                 cx.notify();
             }
         });
