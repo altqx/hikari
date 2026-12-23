@@ -168,6 +168,12 @@ pub(super) async fn run_script(script: LuaScript, cx: &mut AsyncApp) -> Result<L
                 ..LuaRun::default()
             }
         }
+        Ok(ApprovedScriptEnd::OtherDocument) => LuaRun {
+            outcome: MacroOutcome::Failed.as_str().to_owned(),
+            message: "Another document became active while the script loaded, so it didn't run."
+                .to_owned(),
+            ..LuaRun::default()
+        },
         Ok(ApprovedScriptEnd::NoSuchMacro) => LuaRun {
             outcome: "invalid".to_owned(),
             message: if macro_name.is_empty() {

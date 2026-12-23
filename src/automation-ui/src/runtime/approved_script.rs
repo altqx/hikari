@@ -2,10 +2,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use futures::channel::oneshot;
-use gpui::Context;
+use gpui::{Context, WeakEntity};
 use hikari_document::atomic_write;
 use hikari_lua_protocol::ScriptState;
-use hikari_shell::CommandCaller;
+use hikari_shell::{CommandCaller, DocumentSessionEntity};
 
 use super::{AutomationRuntime, FinishedRun, RunOrigin, active_session};
 
@@ -30,6 +30,8 @@ pub enum ScriptNotStarted {
 pub enum ApprovedScriptEnd {
     LoadFailed(String),
     NoSuchMacro,
+    /// Another document became active while the script loaded.
+    OtherDocument,
     /// The macro couldn't start on the document, and why.
     NotStarted(String),
     /// The script's own check, or one it depends on, refused the selection.
@@ -40,6 +42,7 @@ pub enum ApprovedScriptEnd {
 pub(super) struct ApprovedRun {
     path: String,
     macro_name: String,
+    session: WeakEntity<DocumentSessionEntity>,
     run: Option<i32>,
     done: oneshot::Sender<ApprovedScriptEnd>,
 }
@@ -55,9 +58,7 @@ impl AutomationRuntime {
         if self.approved.is_some() || self.running() || self.manager.busy() {
             return Err(ScriptNotStarted::Busy);
         }
-        if active_session(cx).is_none() {
-            return Err(ScriptNotStarted::NoDocument);
-        }
+        let session = active_session(cx).ok_or(ScriptNotStarted::NoDocument)?;
         let file = script.folder.join(&script.file);
         let saved = std::fs::create_dir_all(&script.folder).is_ok()
             && atomic_write(&file, script.text.as_bytes(), None).is_ok();
@@ -77,6 +78,7 @@ impl AutomationRuntime {
         self.approved = Some(ApprovedRun {
             path,
             macro_name: script.macro_name,
+            session: session.downgrade(),
             run: None,
             done,
         });
@@ -110,6 +112,10 @@ impl AutomationRuntime {
             self.end_approved_script(ApprovedScriptEnd::NoSuchMacro, cx);
             return;
         };
+        if waiting.session.upgrade() != active_session(cx) {
+            self.end_approved_script(ApprovedScriptEnd::OtherDocument, cx);
+            return;
+        }
         let caller = CommandCaller::current(cx);
         cx.set_global(CommandCaller::Api);
         let started = self.start(&path, ordinal, RunOrigin::Menu, false, cx);

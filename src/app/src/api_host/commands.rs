@@ -6,7 +6,8 @@ use gpui::{App, AsyncApp, Window};
 use hikari_api::{CommandHost, CommandState, EventBus};
 use hikari_hotkeys::{hotkey_id_of, hotkey_window_of};
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, KeymapHandle, PanelHost as ShellPanelHost,
+    CommandAvailability, CommandError, CommandRegistry, KeymapHandle, active_shell_window,
+    shell_window_handle,
 };
 use serde_json::Value;
 
@@ -67,7 +68,7 @@ pub(super) fn watch_commands(cx: &mut App) {
     .detach();
 }
 
-/// Runs `id` in the main window, waiting for the window when it is being updated.
+/// Runs `id` in the active main window, waiting for the window when it is being updated.
 pub(super) fn dispatch_in_main_window(id: &'static str, args: Value, cx: &mut App) {
     in_main_window(cx, move |window, cx| {
         let _ = CommandRegistry::dispatch_global(id, &args, window, cx);
@@ -75,10 +76,7 @@ pub(super) fn dispatch_in_main_window(id: &'static str, args: Value, cx: &mut Ap
 }
 
 fn in_main_window(cx: &mut App, run: impl Fn(Option<&mut Window>, &mut App) + 'static) {
-    let Some(window) = cx
-        .try_global::<ShellPanelHost>()
-        .map(ShellPanelHost::window)
-    else {
+    let Some(window) = shell_window_handle(active_shell_window(cx), cx) else {
         run(None, cx);
         return;
     };

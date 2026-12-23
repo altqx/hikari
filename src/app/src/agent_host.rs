@@ -237,7 +237,7 @@ pub(crate) fn bind_agent_host(
             cx.update(|cx| match request {
                 HostRequest::OpenLink(url) => cx.open_url(&url),
                 HostRequest::OpenFile(path) => cx.open_with_system(&path),
-                HostRequest::EditScript(path) => edit_script(&path.to_string_lossy(), cx),
+                HostRequest::EditScript(path) => edit_script(&path.to_string_lossy(), false, cx),
                 HostRequest::ForceStopScript => force_stop_script(cx),
             });
         }
