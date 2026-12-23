@@ -3,12 +3,15 @@
 use std::path::Path;
 
 use gpui::{App, BorrowAppContext as _};
+use hikari_automation_ui::template_state::open_template_block;
 use hikari_document::DocumentId;
+use hikari_hss::{HssBlock, HssId};
+use hikari_hss_session::HssBinding;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    BarCommand, CommandRegistry, InlineBarAction, InlineBarSeverity, InlineBarSpec, PushButtonKind,
-    SettingsHandle, WaitingLua, WorkspaceHandle, allow_hss_lua, close_hss_lua_bar, install_hss_lua,
-    is_hss_lua_bar_closed, waiting_hss_lua,
+    BarCommand, CommandError, CommandRegistry, InlineBarAction, InlineBarSeverity, InlineBarSpec,
+    PushButtonKind, SettingsHandle, WaitingLua, WorkspaceHandle, allow_hss_lua, close_hss_lua_bar,
+    install_hss_lua, is_hss_lua_bar_closed, waiting_hss_lua,
 };
 use serde_json::Value;
 
@@ -21,6 +24,8 @@ use crate::projects;
 pub(crate) const RUN_TEMPLATES: &str = "app.hss.run_templates";
 const TRUST_FOLDER: &str = "app.hss.trust_folder";
 const CLOSE_BAR: &str = "app.hss.close_templates_bar";
+/// Opens the Template editor on `block`, or on the first template of the active karaoke Line.
+pub(crate) const EDIT_TEMPLATE: &str = "app.hss.edit_template";
 
 fn text(waiting: WaitingLua, cx: &App) -> String {
     let (key, count) = match waiting.templates {
@@ -141,9 +146,31 @@ pub(crate) fn ask_before_compile(
     ask(message, Box::new(answered), cx);
 }
 
+fn template_of_active_line(id: DocumentId, cx: &App) -> Option<HssId> {
+    let session = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let session = session.session(id, cx)?;
+    let binding = HssBinding::of(session.document())?;
+    let karaoke = binding.karaoke_block(session.selection().active?)?;
+    binding.blocks().find_map(|block| match block {
+        HssBlock::Template(template) if template.makes_lines_of(karaoke) => {
+            Some(template.id.clone())
+        }
+        _ => None,
+    })
+}
+
 pub(super) fn register(cx: &mut App) {
     install_hss_lua(projects::trusted, cx);
     cx.update_global::<CommandRegistry, _>(|reg, _| {
+        reg.register_handler(EDIT_TEMPLATE, |args, window, cx| {
+            let block = match args.get("block").and_then(Value::as_str) {
+                Some(block) => HssId::parse(block).ok(),
+                None => template_of_active_line(document_to_save(window.as_deref(), cx)?, cx),
+            };
+            let block = block.ok_or_else(|| CommandError::InvalidArgs("no template".into()))?;
+            open_template_block(block, cx);
+            Ok(Value::Null)
+        });
         for (command, run) in [
             (RUN_TEMPLATES, allow_hss_lua as fn(DocumentId, &mut App)),
             (TRUST_FOLDER, ask_to_trust_folder),
@@ -165,7 +192,6 @@ mod tests {
 
     use gpui::{AppContext as _, TestAppContext};
     use hikari_document::{Command, SubtitleDocument};
-    use hikari_hss::HssBlock;
     use hikari_hss_session::edit_hss;
     use hikari_settings::Defaults;
     use hikari_shell::{SettingsEntity, edit_hss_lua};
