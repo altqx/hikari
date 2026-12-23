@@ -335,7 +335,8 @@ impl TemplateEditor {
             self._subscriptions.push(cx.subscribe(
                 &media,
                 |this, _, event: &MediaSessionChanged, cx| {
-                    if (event.clock_changed || event.timeline_changed) && !event.preview_changed {
+                    let plays_on = event.frame_changed && this.shows_playback(cx);
+                    if !event.preview_changed && !plays_on {
                         this.push_to_video(cx);
                         this.follow_media(cx);
                     }
@@ -642,6 +643,15 @@ impl TemplateEditor {
         }
     }
 
+    /// Whether the video plays inside the time its preview was made for.
+    fn shows_playback(&self, cx: &App) -> bool {
+        let shown = self.window.zip(self.on_video.as_ref());
+        shown.is_some_and(|(window, shown)| {
+            let (time_ms, playing) = media_time(window, cx);
+            playing && (shown.window.from_ms..shown.window.to_ms).contains(&time_ms)
+        })
+    }
+
     /// Puts the previewed lines on the video, or takes them off it.
     fn push_to_video(&mut self, cx: &mut Context<Self>) {
         let session = self.session.clone();
@@ -838,6 +848,9 @@ impl Timer {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::time::Instant;
+
     use gpui::{Empty, TestAppContext};
     use hikari_ass::{SaveOptions, encode_ass, load_ass};
     use hikari_document::SubtitleDocument;
@@ -881,12 +894,17 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_preview_is_on_the_video_unless_node_effects_shows_one(cx: &mut TestAppContext) {
+    fn the_preview_follows_the_video_unless_node_effects_shows_one(cx: &mut TestAppContext) {
         let workspace = cx.new(|_| WorkspaceEntity::new());
         let media = cx.new(|_| MediaSessionEntity::new());
         cx.update(|cx| {
             cx.set_global(WorkspaceHandle(workspace.clone()));
-            cx.set_global(MediaSessionHandle(media));
+            cx.set_global(MediaSessionHandle(media.clone()));
+        });
+        media.update(cx, |media, cx| {
+            let video = VideoMetadata::default();
+            let timecodes = Timecodes::cfr(25, 1, 250);
+            media.set_video(Some("/v/ep1.mkv".into()), video, timecodes, vec![0], cx);
         });
         let editor = open_window(cx);
         let document = workspace.update(cx, |w, cx| w.create_new_in(WindowId(0), cx));
@@ -923,6 +941,22 @@ mod tests {
             });
         });
         assert!(on_video(cx).contains("previewed"));
+
+        let changes = Rc::new(Cell::new(0));
+        let counted = Rc::clone(&changes);
+        cx.update(|cx| {
+            cx.subscribe(&media, move |_, event: &MediaSessionChanged, _| {
+                counted.set(counted.get() + u32::from(event.preview_changed));
+            })
+            .detach();
+        });
+        for (frame, plays, expected) in [(50, false, 1), (51, true, 2), (52, true, 2)] {
+            media.update(cx, |media, cx| {
+                media.show_video_frame(frame, frame * 40_000, plays, Instant::now(), cx);
+            });
+            cx.run_until_parked();
+            assert_eq!(changes.get(), expected, "frame {frame}");
+        }
 
         let node_effects = PreviewSource::NodeEffects(WindowId(0));
         let nothing: VideoChange = Rc::new(|_, _| SubtitleDocument::new(load_ass(b"").document));
