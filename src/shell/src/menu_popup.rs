@@ -563,9 +563,11 @@ impl MenuCheck {
 
 pub fn row_state(item: &MenuItem, cx: &App) -> MenuRowState {
     let registry = cx.try_global::<CommandRegistry>();
-    let command_state = |id: &str| -> (CommandAvailability, MenuCheck) {
-        registry.map_or((CommandAvailability::Enabled, MenuCheck::None), |reg| {
-            let check = if let Some(on) = reg.menu_row(id, cx).checked {
+    let availability =
+        |id: &str| registry.map_or(CommandAvailability::Enabled, |reg| reg.availability(id, cx));
+    let command_check = |id: &str| {
+        registry.map_or(MenuCheck::None, |reg| {
+            if let Some(on) = reg.menu_row(id, cx).checked {
                 MenuCheck::Check(on)
             } else if !reg.is_checkable(id) {
                 MenuCheck::None
@@ -573,8 +575,7 @@ pub fn row_state(item: &MenuItem, cx: &App) -> MenuRowState {
                 MenuCheck::Radio(reg.is_checked(id, cx))
             } else {
                 MenuCheck::Check(reg.is_checked(id, cx))
-            };
-            (reg.availability(id, cx), check)
+            }
         })
     };
     let from_availability = |avail: CommandAvailability, check: MenuCheck| {
@@ -592,25 +593,19 @@ pub fn row_state(item: &MenuItem, cx: &App) -> MenuRowState {
     };
     match item {
         MenuItem::Command { command_id, .. } => {
-            let (avail, check) = command_state(command_id);
-            from_availability(avail, check)
+            from_availability(availability(command_id), command_check(command_id))
         }
         MenuItem::Literal(lit) => {
-            let (avail, registry_check) = if lit.enabled.is_some() && lit.checked.is_some() {
-                (CommandAvailability::Enabled, MenuCheck::None)
-            } else {
-                command_state(&lit.command_id)
-            };
             let avail = match lit.enabled {
                 Some(true) => CommandAvailability::Enabled,
                 Some(false) => CommandAvailability::Disabled(None),
                 None if lit.command_id.is_empty() => CommandAvailability::Disabled(None),
-                None => avail,
+                None => availability(&lit.command_id),
             };
             let check = match (lit.checked, lit.radio) {
                 (Some(on), true) => MenuCheck::Radio(on),
                 (Some(on), false) => MenuCheck::Check(on),
-                (None, _) => registry_check,
+                (None, _) => command_check(&lit.command_id),
             };
             from_availability(avail, check)
         }
