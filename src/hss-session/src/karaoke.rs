@@ -332,7 +332,7 @@ impl HssBinding {
                     ..shown
                 };
                 let block = KaraokeBlock {
-                    comment: false,
+                    comment: sources.is_comment(&line.view()),
                     effect: String::new(),
                     ..block
                 };

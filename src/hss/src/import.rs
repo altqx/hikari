@@ -401,6 +401,7 @@ pub fn import_ass(
                 margin_right: v.margin_right,
                 margin_vertical: v.margin_vertical,
                 group: current_group,
+                comment: sung.is_comment(&v),
                 kanji_skip: line.extra().any(|(k, _)| k == b"_hikari_kanji_skip"),
                 ..KaraokeBlock::from_source_text(kid, v.start, v.end, &text)
             }));
@@ -1113,14 +1114,19 @@ fn parse_template_comment(
 pub struct KaraokeSources {
     all_styles: bool,
     styles: HashSet<Vec<u8>>,
+    has_made_lines: bool,
 }
 
 impl KaraokeSources {
     pub fn of<'a>(lines: impl Iterator<Item = LineView<'a>>) -> Self {
         let mut sources = Self::default();
-        for line in lines.filter(|line| line.comment) {
+        for line in lines {
             let effect = String::from_utf8_lossy(line.effect);
             let mut words = effect.split_whitespace();
+            if !line.comment {
+                sources.has_made_lines |= words.next() == Some("fx");
+                continue;
+            }
             match words.next() {
                 Some("template" | "code") if words.any(|word| word == "all") => {
                     sources.all_styles = true;
@@ -1135,6 +1141,12 @@ impl KaraokeSources {
             }
         }
         sources
+    }
+
+    /// Whether `line` stays a comment as a block. The templates run on the others, so where they ran already, its Lines
+    /// would show twice.
+    pub fn is_comment(&self, line: &LineView<'_>) -> bool {
+        line.comment && self.has_made_lines
     }
 
     pub fn has(&self, line: &LineView<'_>) -> bool {
