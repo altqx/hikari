@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
+use hikari_plugin_protocol::wire::MAX_PLUGIN_MEMORY_BYTES;
 use serde_json::{Value, json};
 
 use crate::widget::validate_widget_tree;
@@ -8,7 +9,6 @@ use crate::wit::hikari::plugin::types::{ApiError, InitContext, LogLevel, Tier};
 use crate::wit::hikari::plugin::ui::{DialogSpec, WidgetTree};
 use crate::{HostCallbacks, HostError, InvocationKind, MIN_TIMER_INTERVAL_MS, PluginPermissions};
 
-pub const MAX_PLUGIN_MEMORY_BYTES: usize = 2 * 1024 * 1024 * 1024;
 const MAX_READ_REVISION_RETRIES: usize = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -576,10 +576,7 @@ impl PluginSession {
 
     pub fn try_alloc_memory(&mut self, bytes: usize) -> Result<(), HostError> {
         if bytes > self.memory_cap_bytes {
-            return Err(HostError::MemoryLimitExceeded(format!(
-                "requested {bytes} bytes exceeds cap {}",
-                self.memory_cap_bytes
-            )));
+            return Err(HostError::MemoryLimitExceeded(self.memory_cap_bytes));
         }
         self.peak_memory_bytes = self.peak_memory_bytes.max(bytes);
         Ok(())

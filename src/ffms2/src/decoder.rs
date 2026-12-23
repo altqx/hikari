@@ -5,13 +5,15 @@ use crate::media::{Index, Indexer, MediaError, VideoSource, init, pixel_format};
 use crate::playing::{PlayingDecoder, hardware_devices};
 use crate::sys;
 use crate::yuv_simd::{RawVideoFrame, video_frame_to_bgra};
+use hikari_media_protocol::probe::MediaProbe;
 use hikari_seams::{MediaIndex, Timecodes, VideoMetadata};
 use hikari_video::frame::{
     ChromaLocation, ColorPrimaries, ColorRange, ColorSpace, ColorTransfer, CpuPlanes, FramePool,
-    FrameStorage, IndexedFrame, PictureLender, PixelFormat, PlaneBuffer, VideoDecodeError,
-    VideoDecoder, VideoDecoderFactory, VideoFrame, VideoOpenStage, borrow_memory,
+    FrameStorage, IndexedFrame, PictureLender, PixelFormat, PlaneBuffer, ProbedVideo,
+    VideoDecodeError, VideoDecoder, VideoDecoderFactory, VideoFrame, VideoOpenStage, VideoProber,
+    borrow_memory,
 };
-use hikari_video::index_helper::IndexHelper;
+use hikari_video::index_helper::{IndexHelper, ProbedFile};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -497,16 +499,17 @@ impl Ffms2DecoderFactory {
         }
     }
 
-    fn open_through_helper(
+    fn open_probed(
         &self,
-        helper: &Path,
+        file: ProbedFile,
         path: &Path,
+        audio_track: Option<i32>,
         progress: &mut dyn FnMut(i64, i64) -> bool,
-    ) -> Result<Ffms2VideoDecoder, VideoDecodeError> {
+    ) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
         init();
         let mut current = None;
-        let index = IndexHelper::new(helper).index(
-            path,
+        let index = file.index(
+            audio_track,
             &|track| self.index_file.as_ref().map(|name| name(path, track)),
             &mut |file| {
                 current = read_current(path, file);
@@ -523,7 +526,15 @@ impl Ffms2DecoderFactory {
         };
         let mut decoder = Ffms2VideoDecoder::open_with_index(path_bytes, &read, self.threads)?;
         decoder.index = Some(index);
-        Ok(decoder)
+        Ok(self.with_hardware(decoder, path))
+    }
+
+    fn with_hardware(&self, exact: Ffms2VideoDecoder, path: &Path) -> Box<dyn VideoDecoder> {
+        if !self.hardware.load(Ordering::Relaxed) {
+            return Box::new(exact);
+        }
+        let (devices, limits) = (hardware_devices(), Limits::default());
+        Box::new(PlayingDecoder::new(exact, path, devices, limits))
     }
 
     /// Whether videos opened from now on play through the graphics card's decoder.
@@ -542,19 +553,65 @@ impl VideoDecoderFactory for Ffms2DecoderFactory {
         path: &Path,
         progress: &mut dyn FnMut(i64, i64) -> bool,
     ) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
-        let exact = match &self.media_helper {
-            Some(helper) => self.open_through_helper(helper, path, progress)?,
-            None => Ffms2VideoDecoder::open_indexed(
-                path,
-                self.threads,
-                self.index_file.as_ref(),
-                progress,
-            )?,
-        };
-        if !self.hardware.load(Ordering::Relaxed) {
-            return Ok(Box::new(exact));
+        if let Some(helper) = &self.media_helper {
+            let file = IndexHelper::new(helper).probe(path, &mut || progress(0, 0))?;
+            let track = file.first_audio_track();
+            return self.open_probed(file, path, track, progress);
         }
-        let (devices, limits) = (hardware_devices(), Limits::default());
-        Ok(Box::new(PlayingDecoder::new(exact, path, devices, limits)))
+        let index_file = self.index_file.as_ref();
+        let exact = Ffms2VideoDecoder::open_indexed(path, self.threads, index_file, progress)?;
+        Ok(self.with_hardware(exact, path))
+    }
+
+    fn prober(&self) -> Option<Arc<dyn VideoProber>> {
+        let helper = self.media_helper.clone()?;
+        Some(Arc::new(Ffms2Prober {
+            helper,
+            decoders: self.clone(),
+        }))
+    }
+}
+
+struct Ffms2Prober {
+    helper: PathBuf,
+    decoders: Ffms2DecoderFactory,
+}
+
+impl VideoProber for Ffms2Prober {
+    fn probe(
+        &self,
+        path: &Path,
+        go_on: &mut dyn FnMut() -> bool,
+    ) -> Result<Box<dyn ProbedVideo>, VideoDecodeError> {
+        Ok(Box::new(ProbedFfms2Video {
+            file: IndexHelper::new(&self.helper).probe(path, go_on)?,
+            path: path.to_path_buf(),
+            decoders: self.decoders.clone(),
+        }))
+    }
+}
+
+struct ProbedFfms2Video {
+    file: ProbedFile,
+    path: PathBuf,
+    decoders: Ffms2DecoderFactory,
+}
+
+impl ProbedVideo for ProbedFfms2Video {
+    fn tracks(&self) -> &MediaProbe {
+        self.file.tracks()
+    }
+
+    fn open(
+        self: Box<Self>,
+        audio_track: Option<i32>,
+        progress: &mut dyn FnMut(i64, i64) -> bool,
+    ) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
+        let Self {
+            file,
+            path,
+            decoders,
+        } = *self;
+        decoders.open_probed(file, &path, audio_track, progress)
     }
 }

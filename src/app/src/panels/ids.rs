@@ -38,6 +38,8 @@ pub(crate) fn icon(panel: &str) -> &'static str {
         STYLES => "styles",
         QC_NOTES => "qc-notes",
         EXPLORER => "explorer",
+        CHAPTERS => "chapters",
+        SOURCE_CONTROL => "source-control",
         SPELLCHECKER => "spellchecker",
         LOG => "log",
         TEMPLATE => "template-editor",
@@ -67,8 +69,9 @@ pub(crate) fn side_bar_may_hold(panel: &str) -> bool {
 }
 
 pub(crate) const AI_SIDE_BAR: [&str; 2] = [AGENT, REVIEW];
-pub(crate) const TOOLS_SIDE_BAR: [&str; 8] = [
+pub(crate) const TOOLS_SIDE_BAR: [&str; 9] = [
     EXPLORER,
+    SOURCE_CONTROL,
     SEARCH,
     TIMING,
     POSTPROCESSOR,
@@ -78,12 +81,13 @@ pub(crate) const TOOLS_SIDE_BAR: [&str; 8] = [
     PLUGINS,
 ];
 
-pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 16] = [
+pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 17] = [
     (GRID, 240.0, 66.0),
     (REFERENCE, 240.0, 66.0),
     (LOG, 240.0, 76.0),
     (STYLES, 180.0, 120.0),
     (EXPLORER, 180.0, 160.0),
+    (SOURCE_CONTROL, 240.0, 240.0),
     (HISTORY, 220.0, 160.0),
     (TIMING, 280.0, 160.0),
     (POSTPROCESSOR, 280.0, 160.0),

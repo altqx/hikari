@@ -574,6 +574,23 @@ fn admit_close(id: WindowId, cx: &mut App) -> bool {
     admitted
 }
 
+/// Closes the shell window `shell` once its last tab has moved to another window.
+pub(crate) fn close_emptied(shell: hikari_settings::WindowId, cx: &mut App) {
+    if crate::lifecycle::is_close_under_way(cx) {
+        crate::lifecycle::after_review(move |cx| close_emptied(shell, cx), cx);
+        return;
+    }
+    let emptied = cx
+        .try_global::<WorkspaceHandle>()
+        .is_some_and(|ws| ws.0.read(cx).tabs_in(shell).next().is_none());
+    if emptied
+        && let Some(handle) = handle_of(shell, cx)
+        && admit_close(handle.window_id(), cx)
+    {
+        remove(shell, cx);
+    }
+}
+
 /// Closes the shell window `shell` without asking.
 pub(crate) fn remove(shell: hikari_settings::WindowId, cx: &mut App) {
     if let Some(handle) = handle_of(shell, cx) {

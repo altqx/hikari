@@ -1,21 +1,24 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, SharedString, Stateful, Subscription, Window,
-    div, prelude::*, px,
+    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Focusable as _, SharedString,
+    Stateful, Subscription, Window, WindowId, div, prelude::*, px,
 };
-use hikari_a11y::ControlA11yExt;
-use hikari_shell::controls::{Button, SpinBox, SpinBoxEvent};
+use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
+use hikari_shell::controls::{
+    Button, CheckBox, ComboBox, ControlColours, SpinBox, SpinBoxEvent, TextField, body_text,
+    padded_text_area, rgba,
+};
 use hikari_shell::{
-    DialogButton, DialogButtonRole, DialogSpec, DialogWindowHandle, NoticeSeverity, show_dialog,
+    DialogButton, DialogButtonRole, DialogSpec, DialogWindowHandle, NoticeSeverity, TextMenu,
+    show_dialog,
 };
-use hikari_theme::ThemeMetrics;
 
 use crate::motion_window::tr;
 use crate::views::translate;
-use crate::widgets::Palette;
 
 pub(crate) type DialogHandle = Rc<RefCell<Option<DialogWindowHandle>>>;
 
@@ -24,120 +27,157 @@ pub(crate) fn push_button(
     text: SharedString,
     primary: bool,
     enabled: bool,
-    p: &Palette,
-) -> Stateful<Div> {
-    let (bg, fg, border) = match (primary, enabled) {
-        (_, false) => (p.raised, p.disabled, p.line),
-        (true, true) => (p.accent, p.on_accent, p.accent),
-        (false, true) => (p.raised, p.text, p.control),
-    };
-    let hover = p.hover;
-    div()
-        .id(id)
-        .h(px(28.0))
-        .min_w(px(80.0))
-        .px(px(14.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(ThemeMetrics::RADIUS))
-        .border_1()
-        .border_color(border)
-        .bg(bg)
-        .text_color(fg)
-        .when(primary, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
-        .when(enabled && !primary, move |d| d.hover(move |s| s.bg(hover)))
-        .a11y_button(text.clone())
-        .child(text)
+) -> Button {
+    let button = Button::new(id, text).disabled(!enabled);
+    if primary { button.primary() } else { button }
 }
 
-pub(crate) fn icon_push_button(
-    id: impl Into<ElementId>,
-    role: &str,
-    p: &Palette,
-    window: &Window,
-    cx: &App,
-) -> Stateful<Div> {
-    let hover = p.hover;
-    div()
-        .id(id)
-        .h(px(22.0))
-        .w(px(38.0))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(ThemeMetrics::RADIUS))
-        .border_1()
-        .border_color(p.control)
-        .bg(p.raised)
-        .hover(move |s| s.bg(hover))
-        .children(crate::widgets::icon(role, 16.0, p.roles.text(), window, cx))
+/// qt-final's `IconButton`: `name` is its tooltip and what a screen reader says.
+pub(crate) fn icon_push_button(id: impl Into<ElementId>, role: &str, name: SharedString) -> Button {
+    Button::new(id, "").icon(role.to_owned()).tooltip(name)
 }
 
-pub(crate) fn check_box(
+pub(crate) fn check_box<V: 'static>(
     id: impl Into<ElementId>,
-    text: SharedString,
+    text: impl Into<SharedString>,
     checked: bool,
-    p: &Palette,
-) -> Stateful<Div> {
-    let mut mark = div()
-        .w(px(16.0))
-        .h(px(16.0))
-        .rounded(px(3.0))
-        .border_1()
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(px(12.0))
-        .border_color(if checked { p.accent } else { p.control })
-        .bg(if checked { p.accent } else { p.field });
-    if checked {
-        mark = mark.text_color(p.on_accent).child("✓");
-    }
-    div()
-        .id(id)
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .cursor_pointer()
-        .a11y_checkbox(text.clone(), checked)
-        .child(mark)
-        .child(text)
+    cx: &Context<V>,
+    flip: impl Fn(&mut V, &mut Context<V>) + 'static,
+) -> CheckBox {
+    CheckBox::new(id, text)
+        .checked(checked)
+        .on_toggle(flipping(cx, flip))
 }
 
-pub(crate) fn combo_box(
+pub(crate) fn flipping<V, F>(
+    cx: &Context<V>,
+    flip: F,
+) -> impl Fn(bool, &mut Window, &mut App) + use<V, F>
+where
+    V: 'static,
+    F: Fn(&mut V, &mut Context<V>) + 'static,
+{
+    let view = cx.weak_entity();
+    move |_, _, cx| {
+        let _ = view.update(cx, |view, cx| flip(view, cx));
+    }
+}
+
+pub(crate) struct Choices {
+    pub(crate) id: &'static str,
+    pub(crate) name: SharedString,
+    pub(crate) items: Vec<SharedString>,
+    pub(crate) current: usize,
+    pub(crate) width: f32,
+}
+
+pub(crate) fn combo_box<V: 'static>(
+    choices: Choices,
+    cx: &Context<V>,
+    choose: impl Fn(&mut V, usize, &mut Context<V>) + 'static,
+) -> Div {
+    let view = cx.weak_entity();
+    let combo = ComboBox::new(choices.id, choices.items, Some(choices.current))
+        .aria_label(choices.name)
+        .min_width(choices.width)
+        .on_select(move |index, _, cx| {
+            let _ = view.update(cx, |view, cx| choose(view, index, cx));
+        });
+    div().w(px(choices.width)).flex_none().child(combo)
+}
+
+/// GPUI tells an input about focus only in the window that made it, and a dialog's first drawing
+/// is in its opener, which measures it.
+#[derive(Default)]
+pub(crate) struct InputsHome(Option<WindowId>);
+
+impl InputsHome {
+    /// Whether the inputs have to be made for `window`: they were made for another one, or not yet.
+    pub(crate) fn moves_to(&mut self, window: &Window) -> bool {
+        let here = window.window_handle().window_id();
+        self.0.replace(here) != Some(here)
+    }
+}
+
+type TextChanged<K, V> = fn(&mut V, K, String, &mut Context<V>);
+
+/// The text fields of the window `V`. What is typed goes to `changed`.
+pub(crate) struct TextBoxes<K, V> {
+    home: InputsHome,
+    boxes: HashMap<K, (Entity<InputState>, Subscription)>,
+    changed: TextChanged<K, V>,
+}
+
+impl<K: Copy + Eq + Hash + 'static, V: 'static> TextBoxes<K, V> {
+    pub(crate) fn new(changed: TextChanged<K, V>) -> Self {
+        Self {
+            home: InputsHome::default(),
+            boxes: HashMap::new(),
+            changed,
+        }
+    }
+
+    pub(crate) fn show(
+        &mut self,
+        key: K,
+        id: impl Into<ElementId>,
+        text: &str,
+        placeholder: SharedString,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> TextField {
+        if self.home.moves_to(window) {
+            self.boxes.clear();
+        }
+        let changed = self.changed;
+        let (input, _) = self.boxes.entry(key).or_insert_with(|| {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+            let edits = cx.subscribe(&input, move |view, input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = input.read(cx).value().to_string();
+                    changed(view, key, text, cx);
+                }
+            });
+            (input, edits)
+        });
+        let shown = input.read(cx);
+        if !shown.is_composing() && *shown.value() != *text {
+            let text = text.to_owned();
+            input.update(cx, |input, cx| input.set_value(text, window, cx));
+        }
+        TextField::new(id, input)
+    }
+}
+
+/// Where data is pasted or typed as many lines of plain text.
+pub(crate) fn data_area(
     id: impl Into<ElementId>,
-    text: SharedString,
-    width: f32,
-    open: bool,
-    p: &Palette,
+    state: &Entity<TextareaState>,
+    name: SharedString,
+    height: f32,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Stateful<Div> {
-    div()
-        .id(id)
-        .h(px(24.0))
-        .w(px(width))
-        .pl(px(8.0))
-        .pr(px(6.0))
-        .flex()
-        .flex_row()
-        .items_center()
-        .rounded(px(ThemeMetrics::RADIUS))
+    let colours = ControlColours::active(cx);
+    let menu = TextMenu::new(state, window, cx);
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+    let input = padded_text_area(Textarea::new(state))
+        .appearance(false)
+        .bordered(false)
+        .selection_colors(rgba(colours.accent), rgba(colours.on_accent))
+        .text_size(body_text(cx))
+        .text_color(rgba(colours.text))
+        .font_family("monospace")
+        .aria_label(name)
+        .h_full();
+    let frame = div()
+        .h(px(height))
+        .w_full()
+        .bg(rgba(colours.field))
         .border_1()
-        .border_color(if open { p.accent } else { p.control })
-        .bg(p.field)
-        .cursor_pointer()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(text),
-        )
-        .child(crate::widgets::chevron(p.text))
+        .border_color(rgba(if focused { colours.focus } else { colours.line }))
+        .child(input);
+    menu.attach(frame, cx).id(id)
 }
 
 type NumberChanged<V> = fn(&mut V, i32, &mut Context<V>);
@@ -149,11 +189,17 @@ struct NumberBox<V> {
 }
 
 /// The editable number boxes of the window `V`. The window limits what is typed in `changed`.
-pub(crate) struct NumberBoxes<V>(HashMap<&'static str, NumberBox<V>>);
+pub(crate) struct NumberBoxes<V> {
+    home: InputsHome,
+    boxes: HashMap<&'static str, NumberBox<V>>,
+}
 
 impl<V> Default for NumberBoxes<V> {
     fn default() -> Self {
-        Self(HashMap::new())
+        Self {
+            home: InputsHome::default(),
+            boxes: HashMap::new(),
+        }
     }
 }
 
@@ -172,8 +218,11 @@ impl<V: 'static> NumberBoxes<V> {
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> Div {
+        if self.home.moves_to(window) {
+            self.boxes.clear();
+        }
         let value = i64::from(number.value);
-        let shown = self.0.entry(number.id).or_insert_with(|| {
+        let shown = self.boxes.entry(number.id).or_insert_with(|| {
             let label = translate(cx, number.name_id);
             let spin = cx.new(|cx| {
                 let mut spin = SpinBox::new(value, 0, i64::from(i32::MAX), window, cx);
@@ -196,16 +245,18 @@ impl<V: 'static> NumberBoxes<V> {
         div().w(px(96.0)).flex_none().child(shown.spin.clone())
     }
 
-    /// The numbers typed but not confirmed yet, for a window that is about to use them.
+    pub(crate) fn focus_handle(&self, id: &str, cx: &App) -> Option<FocusHandle> {
+        Some(self.boxes.get(id)?.spin.focus_handle(cx))
+    }
+
+    /// The numbers in the boxes, for a window that is about to use them: Enter reaches the window
+    /// before a box reports what was typed in it.
     pub(crate) fn typed(&self, cx: &App) -> Vec<(NumberChanged<V>, i32)> {
         let typed = |number: &NumberBox<V>| {
-            let spin = number.spin.read(cx);
-            let value = spin
-                .typed_value(cx)
-                .filter(|&typed| typed != spin.value())?;
+            let value = number.spin.read(cx).typed_value(cx)?;
             Some((number.changed, i32::try_from(value).ok()?))
         };
-        self.0.values().filter_map(typed).collect()
+        self.boxes.values().filter_map(typed).collect()
     }
 }
 
@@ -303,4 +354,100 @@ pub(crate) fn history_buttons<V: 'static>(
             on_redo,
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Render, TestAppContext, VisualTestContext};
+    use hikari_shell::{
+        DialogContent, DialogHost, DialogWindowSpec, I18nEntity, I18nHandle, install_shell_globals,
+        open_dialog_window,
+    };
+
+    use super::*;
+
+    struct Opener(Entity<DialogHost>);
+
+    impl Render for Opener {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.0.clone())
+        }
+    }
+
+    struct FramesDialog {
+        numbers: NumberBoxes<Self>,
+        frames: i32,
+        applied: Option<i32>,
+    }
+
+    impl FramesDialog {
+        fn apply(&mut self, cx: &mut Context<Self>) {
+            for (changed, value) in self.numbers.typed(cx) {
+                changed(self, value, cx);
+            }
+            self.applied = Some(self.frames);
+        }
+    }
+
+    impl Render for FramesDialog {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let frames = Number {
+                id: "frames",
+                name_id: "tracking-frames-to-add",
+                value: self.frames,
+                enabled: true,
+            };
+            let changed: NumberChanged<Self> = |dialog, frames, cx| {
+                dialog.frames = frames;
+                cx.notify();
+            };
+            self.numbers.show(frames, changed, window, cx)
+        }
+    }
+
+    impl DialogContent for FramesDialog {}
+
+    #[gpui::test]
+    fn enter_in_a_number_box_applies_the_number_just_typed(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+        });
+        let opener = cx.add_window(|_, cx| {
+            let i18n = cx.global::<I18nHandle>().0.clone();
+            Opener(cx.new(|_| DialogHost::new(i18n)))
+        });
+        cx.run_until_parked();
+
+        let dialog = cx.new(|_| FramesDialog {
+            numbers: NumberBoxes::default(),
+            frames: 5,
+            applied: None,
+        });
+        let entered = dialog.clone();
+        let mut spec = DialogWindowSpec::new("frames", "Frames");
+        spec.on_enter = Some(Rc::new(move |_, cx| {
+            entered.update(cx, |dialog, cx| dialog.apply(cx));
+        }));
+        let opened = opener
+            .update(cx, |_, window, cx| {
+                open_dialog_window(window, cx, dialog.clone(), spec)
+            })
+            .expect("opener")
+            .expect("dialog");
+        cx.run_until_parked();
+
+        let window = cx.update(|cx| opened.window(cx)).expect("dialog window");
+        let cx = &mut VisualTestContext::from_window(window, cx);
+        cx.update(|window, cx| {
+            let frames = dialog.read(cx).numbers.focus_handle("frames", cx);
+            window.focus(&frames.expect("number box"), cx);
+        });
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input("20");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(dialog.read_with(cx, |dialog, _| dialog.applied), Some(20));
+    }
 }

@@ -183,7 +183,7 @@ impl AgentWorkspaceHost for AppAgentWorkspaceHost {
 fn force_stop_script(cx: &mut App) {
     let runtime = cx.try_global::<AutomationRuntimeHandle>();
     if let Some(runtime) = runtime.map(|runtime| runtime.0.clone()) {
-        runtime.update(cx, |runtime, _| runtime.force_stop_run());
+        runtime.update(cx, |runtime, cx| runtime.stop_approved_script(cx));
     }
 }
 

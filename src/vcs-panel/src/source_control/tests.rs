@@ -1,0 +1,147 @@
+use std::io;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::{env, fs, process};
+
+use futures::StreamExt as _;
+use futures::channel::mpsc;
+use gpui::{App, AppContext as _, Entity, Task, Window};
+use hikari_document::DocumentId;
+use hikari_settings::WindowId;
+use hikari_shell::install_shell_globals;
+use hikari_test_support::{HeadlessSession, run_headless_no_gpu, viewport};
+use hikari_vcs::{GitEngine, TrustMode};
+
+use super::actions::Actions;
+use super::{Repository, SourceControl, SourceControlApp, SourceControlPanelView, Trash};
+
+const SHELL: WindowId = WindowId(0);
+
+struct TestApp;
+
+impl SourceControlApp for TestApp {
+    fn is_trusted(&self, _: &Path, _: &App) -> bool {
+        true
+    }
+    fn trust_folder(&self, _: &Path, _: &mut Window, _: &mut App) {}
+    fn is_unsaved(&self, _: DocumentId, _: &App) -> bool {
+        false
+    }
+    fn finish_edits(&self, _: &mut App) {}
+    fn note_removed(&self, _: Vec<DocumentId>, _: &mut App) {}
+    fn reload_changed(&self, _: Vec<DocumentId>, _: &mut App) {}
+    fn save_document(&self, _: DocumentId, _: &mut App) -> Task<bool> {
+        Task::ready(false)
+    }
+    fn trash(&self) -> Trash {
+        Arc::new(|_| Err(io::ErrorKind::Unsupported.into()))
+    }
+    fn open_file(&self, _: &Path, _: &mut Window, _: &mut App) {}
+    fn show_in_folder(&self, _: &Path, _: &mut App) {}
+    fn open_folder(&self, _: &mut Window, _: &mut App) {}
+    fn choose_git(&self, _: &mut Window, _: &mut App) {}
+}
+
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("hikari-source-control-{}-{id}", process::id());
+        let root = env::temp_dir().join(name);
+        fs::create_dir_all(&root).unwrap();
+        Self(root)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+async fn wait_for(
+    session: &HeadlessSession,
+    source_control: &Entity<SourceControl>,
+    is_there: impl Fn(&Repository) -> bool,
+) {
+    let (changed, mut changes) = mpsc::unbounded();
+    let _watch = session.update(|cx| {
+        cx.observe(source_control, move |_, _| {
+            let _ = changed.unbounded_send(());
+        })
+    });
+    let now = || {
+        session.update(|cx| {
+            source_control
+                .read(cx)
+                .current(SHELL)
+                .is_some_and(&is_there)
+        })
+    };
+    while !now() {
+        changes.next().await;
+    }
+}
+
+#[test]
+fn commit_all_commits_new_subtitles_and_leaves_video_out() {
+    let folder = Folder::new();
+    let root = folder.0.clone();
+    let mut git = GitEngine::new();
+    git.set_trust(TrustMode::Trusted);
+    git.init(&root, "main").unwrap();
+    for (key, value) in [
+        ("user.name", "Ana"),
+        ("user.email", "ana@example.com"),
+        ("commit.gpgSign", "false"),
+    ] {
+        git.config_set_local(&root, key, value).unwrap();
+    }
+    fs::write(root.join("ep01.ass"), "signs").unwrap();
+    fs::write(root.join("ep01.mkv"), "video").unwrap();
+
+    let opened = root.clone();
+    run_headless_no_gpu(move |session| async move {
+        let source_control = session.update(|cx| {
+            install_shell_globals(cx);
+            cx.new(|cx| SourceControl::new(Rc::new(TestApp), GitEngine::new(), cx))
+        });
+        let shown = source_control.clone();
+        let window = session
+            .open_window(viewport(320, 640), move |window, cx| {
+                cx.new(|cx| SourceControlPanelView::new(shown, window, cx))
+            })
+            .await?;
+        session.update(|cx| {
+            source_control.update(cx, |it, cx| it.set_project(SHELL, Some(opened), cx));
+        });
+        wait_for(&session, &source_control, |repo| {
+            repo.groups.changes.len() == 2
+        })
+        .await;
+
+        session.update_window(window, |_, window, cx| {
+            source_control.update(cx, |it, cx| {
+                let root = it.current(SHELL).unwrap().root.clone();
+                it.set_message(&root, "Episode 1".to_owned(), cx);
+            });
+            Actions::new(&source_control, SHELL).commit(window, cx);
+        })?;
+        wait_for(&session, &source_control, |repo| {
+            !repo.is_busy && repo.groups.changes.len() == 1
+        })
+        .await;
+        session.update(|cx| {
+            let repo = source_control.read(cx).current(SHELL).unwrap();
+            assert_eq!(repo.groups.changes[0].path, "ep01.mkv");
+            assert_eq!(repo.message, "");
+        });
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(git.log(&root, None, 5).unwrap()[0].summary, "Episode 1");
+}

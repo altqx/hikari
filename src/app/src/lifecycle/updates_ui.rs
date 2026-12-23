@@ -16,11 +16,12 @@ use gpui::{
     ScrollHandle, SharedString, Stateful, Styled, Subscription, Window, div, prelude::*, px,
 };
 use hikari_settings::{SettingDefinition, SettingValue, Settings, SettingsStorage, WindowId};
-use hikari_shell::controls::{ScrollBar, focus_as_tab, scroll_area};
+use hikari_shell::controls::{ControlColours, ScrollBar, busy_ring, focus_as_tab, scroll_area};
 use hikari_shell::{
     CommandError, CommandRegistry, LocaleDirectionExt as _, SettingsChanged, SettingsHandle,
-    ToastHandle, ToastLevel, program_direction,
+    ToastHandle, ToastLevel, dialog_text_size, program_direction,
 };
+use hikari_theme::UiFont;
 use hikari_updates::{
     BoxedStorage, CheckEvent, DownloadOutcome, ExitAction, InstallerState, OfferInfo, OfferKind,
     PackageKind, ShownRelease, UpdateChecker, UpdateEnvironment, UpdateFeed, UpdateProblem,
@@ -31,10 +32,12 @@ use hikari_updates::{ShellRun, WindowsHost};
 use serde_json::{Value, json};
 
 use super::dialog_window::{
-    BODY_TEXT_PX, DialogChrome, DialogSpec, default_button, dialog_chrome, field_box, icon,
-    icon_text_button, open_dialog, palette, plain_button, retitle_with_language, row, tr, tr_args,
+    DialogChrome, DialogSpec, default_button, dialog_chrome, field_box, footer_button_height,
+    grow_window, icon, icon_text_button, open_dialog, palette, plain_button, retitle_with_language,
+    row, tr, tr_args,
 };
 use super::release_notes::{OpenLink, release_notes};
+use crate::background_save::{Awaited, after_saves, quit_after_saves};
 use crate::update_transport::{HttpsUpdateTransport, ProgressSink, origin_of};
 
 const MIRRORED: [&str; 5] = [
@@ -941,7 +944,7 @@ impl Render for UpdateAvailableDialog {
                 .min_w_0()
                 .child(
                     div()
-                        .text_size(px(BODY_TEXT_PX * 18.0 / 13.0))
+                        .text_size(dialog_text_size(18.0, cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate()
                         .text_align_by(&release.name)
@@ -1262,6 +1265,10 @@ fn problem_text(problem: UpdateProblem, cx: &App) -> SharedString {
 }
 
 pub(crate) fn quit(cx: &mut App) {
+    after_saves(Awaited::All, quit_now, cx);
+}
+
+fn quit_now(cx: &mut App) {
     let Some(ui) = updates(cx).filter(|ui| ui.read(cx).installs_with_busy_window()) else {
         cx.quit();
         return;
@@ -1281,7 +1288,7 @@ pub(crate) fn quit(cx: &mut App) {
         let action = rx.next().await.unwrap_or_default();
         cx.update(|cx| {
             let _ = weak.update(cx, |ui, _| ui.exit_action = Some(action));
-            cx.quit();
+            quit_after_saves(cx);
         });
     })
     .detach();
@@ -1292,7 +1299,6 @@ const INSTALLING: &str = "updateInstallingWindow";
 struct UpdateInstallingWindow {
     focus: FocusHandle,
     version: String,
-    turn: f32,
 }
 
 impl UpdateInstallingWindow {
@@ -1311,51 +1317,9 @@ impl UpdateInstallingWindow {
             window.on_window_should_close(cx, |_, _| false);
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
-            cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(16))
-                        .await;
-                    if this
-                        .update(cx, |this: &mut Self, cx| {
-                            this.turn = (this.turn + 0.03) % 1.0;
-                            cx.notify();
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })
-            .detach();
-            Self {
-                focus,
-                version,
-                turn: 0.0,
-            }
+            Self { focus, version }
         });
     }
-}
-
-fn busy_indicator(turn: f32, cx: &App) -> impl IntoElement {
-    let p = palette(cx);
-    let lit = (turn * 8.0) as usize;
-    let mut ring = div().relative().size(px(40.0)).flex_shrink_0();
-    for i in 0..8 {
-        let angle = i as f32 / 8.0 * std::f32::consts::TAU;
-        let (x, y) = (16.0 + 14.0 * angle.cos(), 16.0 + 14.0 * angle.sin());
-        let age = (i + 8 - lit) % 8;
-        ring = ring.child(
-            div()
-                .absolute()
-                .left(px(x))
-                .top(px(y))
-                .size(px(8.0))
-                .rounded_full()
-                .bg(p.text.opacity(1.0 - age as f32 / 8.0)),
-        );
-    }
-    ring
 }
 
 impl Render for UpdateInstallingWindow {
@@ -1373,7 +1337,11 @@ impl Render for UpdateInstallingWindow {
         let body = row(cx)
             .gap(px(16.0))
             .w(px(392.0))
-            .child(busy_indicator(self.turn, cx))
+            .child(busy_ring(
+                "update-installing",
+                40.0,
+                &ControlColours::active(cx),
+            ))
             .child(
                 div()
                     .flex()
@@ -1383,7 +1351,7 @@ impl Render for UpdateInstallingWindow {
                     .min_w_0()
                     .child(
                         div()
-                            .text_size(px(BODY_TEXT_PX * 14.0 / 13.0))
+                            .text_size(dialog_text_size(14.0, cx))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(text),
                     )
@@ -1499,6 +1467,17 @@ fn apply_update(version: &str, all_users: bool, arguments: &[String]) -> i32 {
     hikari_updates::apply(&request, &mut env)
 }
 
+const NOTES_HEIGHT: f32 = 400.0;
+
+fn whats_new_height(intro: bool, cx: &App) -> f32 {
+    let intro = if intro {
+        f32::from(UiFont::label_height(cx)) + 8.0 + 12.0
+    } else {
+        0.0
+    };
+    24.0 + intro + NOTES_HEIGHT + 24.0 + footer_button_height(cx) + 24.0
+}
+
 pub(crate) struct WhatsNewDialog {
     focus: FocusHandle,
     default: FocusHandle,
@@ -1519,7 +1498,7 @@ impl WhatsNewDialog {
             id: "whatsNew",
             title: title(cx),
             width: 620.0,
-            height: 530.0,
+            height: whats_new_height(false, cx),
             resizable: true,
             activate: true,
         };
@@ -1558,7 +1537,9 @@ impl Render for WhatsNewDialog {
         let p = palette(cx);
         let snapshot = self.updates.read(cx).whats_new.clone();
         let mut body: Vec<gpui::AnyElement> = Vec::new();
-        if !snapshot.releases.is_empty() && !snapshot.since.is_empty() {
+        let intro = !snapshot.releases.is_empty() && !snapshot.since.is_empty();
+        grow_window(whats_new_height(intro, cx), window);
+        if intro {
             body.push(
                 div()
                     .pb(px(8.0))
@@ -1642,6 +1623,7 @@ fn empty_state(snapshot: &WhatsNewSnapshot, window: &Window, cx: &App) -> gpui::
         .flex_col()
         .items_center()
         .gap(px(10.0))
+        .w_full()
         .px(px(24.0));
     if snapshot.state != WhatsNewState::Fetching {
         let (role, colour, accent) = if failed {
@@ -1655,6 +1637,7 @@ fn empty_state(snapshot: &WhatsNewSnapshot, window: &Window, cx: &App) -> gpui::
     }
     column = column.child(
         div()
+            .w_full()
             .font_weight(FontWeight::SEMIBOLD)
             .text_center()
             .child(title),
@@ -1663,7 +1646,7 @@ fn empty_state(snapshot: &WhatsNewSnapshot, window: &Window, cx: &App) -> gpui::
         column = column.child(div().w(px(200.0)).child(progress_bar(0.35, cx)));
     }
     if let Some(text) = text {
-        column = column.child(div().text_color(p.muted).text_center().child(text));
+        column = column.child(div().w_full().text_color(p.muted).text_center().child(text));
     }
     column.into_any_element()
 }
@@ -1686,7 +1669,7 @@ fn scroll_by_key(scroll: &ScrollHandle, key: &str) -> bool {
 
 fn notes_list(snapshot: &WhatsNewSnapshot, scroll: &ScrollHandle, cx: &App) -> Stateful<Div> {
     let p = palette(cx);
-    let small = px(BODY_TEXT_PX * 11.0 / 13.0);
+    let small = dialog_text_size(11.0, cx);
     let mut list = div()
         .id("whatsNewDialogNotes")
         .size_full()

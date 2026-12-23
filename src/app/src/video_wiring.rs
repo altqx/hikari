@@ -11,8 +11,8 @@ use gpui::{App, BorrowAppContext, Entity, Global, Subscription, Window};
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_dock::DockWorkspace;
 use hikari_document::{
-    DocumentId, DocumentSession, Selection, SharedLine, StagedOpen, SubtitleDocument,
-    parse_subtitle_file,
+    ACTIVE_LINE_KEY, DocumentId, DocumentSession, Selection, SharedLine, StagedOpen,
+    SubtitleDocument, parse_subtitle_file,
 };
 use hikari_editor::EDITOR_PANEL_NAME;
 use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
@@ -189,8 +189,14 @@ fn typed_document(session: &DocumentSession, cx: &App) -> SubtitleDocument {
 /// As [`renderer_script`], with the line being typed as it is now and what the open tools and
 /// windows preview for this document.
 pub(crate) fn shown_script(id: DocumentId, session: &DocumentSession, cx: &App) -> Vec<u8> {
-    let document = document_on_video(id, typed_document(session, cx), cx);
+    let mut document = document_on_video(id, typed_document(session, cx), cx);
+    leave_out_what_a_save_writes(&mut document);
     renderer_script(document.parts(), cx)
+}
+
+fn leave_out_what_a_save_writes(document: &mut SubtitleDocument) {
+    document.remove_script_info(ACTIVE_LINE_KEY);
+    document.remove_project_garbage(ACTIVE_LINE_KEY);
 }
 
 fn sync_active_subtitles(
@@ -862,6 +868,7 @@ mod tests {
     use crate::window_media;
     use gpui::AppContext as _;
     use hikari_ass::load_subtitle;
+    use hikari_audio_core::{AudioTrack, MediaProbe};
     use hikari_panel_video::{VideoPanelRegistration, video_panel_in};
     use hikari_seams::{
         FontDiagnostic, ServiceError, SubtitleAtlas, SubtitleAtlasStatus, SubtitleDirtyRect,
@@ -872,6 +879,7 @@ mod tests {
         LineLoop, MediaSessionHandle, PanelRegistration as _, PreviewSource, VideoChange,
         hide_from_video, register_shell_window, show_on_video,
     };
+    use hikari_video::frame::{ProbedVideo, VideoProber};
     use hikari_video::sources::DummyVideoDecoder;
 
     struct UnusedDecoderFactory;
@@ -1151,6 +1159,84 @@ mod tests {
         assert_eq!(live.path(), Some(media_path(PathBuf::from("/v/3.mkv"))));
         show(fourth, cx);
         assert_eq!(live.path(), Some(media_path(PathBuf::from("/v/4.mkv"))));
+    }
+
+    struct AskingFactory;
+    impl VideoDecoderFactory for AskingFactory {
+        fn open(&self, path: &Path) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
+            NamedDummyFactory.open(path)
+        }
+        fn prober(&self) -> Option<Arc<dyn VideoProber>> {
+            Some(Arc::new(Self))
+        }
+    }
+    impl VideoProber for AskingFactory {
+        fn probe(
+            &self,
+            path: &Path,
+            _: &mut dyn FnMut() -> bool,
+        ) -> Result<Box<dyn ProbedVideo>, VideoDecodeError> {
+            let tracks = if path.ends_with("two-tracks.mkv") {
+                2
+            } else {
+                1
+            };
+            Ok(Box::new(NamedTracks(MediaProbe {
+                has_video: true,
+                audio: vec![AudioTrack::default(); tracks],
+            })))
+        }
+    }
+    struct NamedTracks(MediaProbe);
+    impl ProbedVideo for NamedTracks {
+        fn tracks(&self) -> &MediaProbe {
+            &self.0
+        }
+        fn open(
+            self: Box<Self>,
+            _: Option<i32>,
+            _: &mut dyn FnMut(i64, i64) -> bool,
+        ) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
+            NamedDummyFactory.open(Path::new("any.mkv"))
+        }
+    }
+
+    #[gpui::test]
+    fn the_old_video_stays_when_the_track_question_of_a_new_one_is_dismissed(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let live = cx.update(|cx| {
+            hikari_shell::install_shell_globals(cx);
+            let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(media));
+            let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace));
+            install_video_wiring(
+                cx,
+                Arc::new(AskingFactory),
+                Arc::new(RecordingSubtitleFactory {
+                    scripts: Arc::default(),
+                    created: Arc::default(),
+                }),
+            );
+            crate::media_tabs::install_media_tabs(cx);
+            live_video(cx).expect("a video source")
+        });
+        let old = media_path(PathBuf::from("/v/one-track.mkv"));
+        for video in ["/v/one-track.mkv", "/v/two-tracks.mkv"] {
+            cx.update(|cx| {
+                open_video_then(PathBuf::from(video), VideoAudio::KeepLoaded, |_, _| {}, cx);
+            });
+            cx.run_until_parked();
+            assert_eq!(live.path().as_ref(), Some(&old));
+        }
+
+        cx.update(|cx| {
+            cancel_video_open(cx);
+            let recorded = crate::media_tabs::shown_media(cx).map(|media| media.video.clone());
+            assert_eq!(recorded, Some(old.to_string_lossy().into_owned()));
+        });
+        assert_eq!(live.path(), Some(old));
     }
 
     struct CountingFactory(Arc<AtomicUsize>);

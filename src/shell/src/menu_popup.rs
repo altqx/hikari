@@ -563,9 +563,11 @@ impl MenuCheck {
 
 pub fn row_state(item: &MenuItem, cx: &App) -> MenuRowState {
     let registry = cx.try_global::<CommandRegistry>();
-    let command_state = |id: &str| -> (CommandAvailability, MenuCheck) {
-        registry.map_or((CommandAvailability::Enabled, MenuCheck::None), |reg| {
-            let check = if let Some(on) = reg.menu_row(id, cx).checked {
+    let availability =
+        |id: &str| registry.map_or(CommandAvailability::Enabled, |reg| reg.availability(id, cx));
+    let command_check = |id: &str| {
+        registry.map_or(MenuCheck::None, |reg| {
+            if let Some(on) = reg.menu_row(id, cx).checked {
                 MenuCheck::Check(on)
             } else if !reg.is_checkable(id) {
                 MenuCheck::None
@@ -573,8 +575,7 @@ pub fn row_state(item: &MenuItem, cx: &App) -> MenuRowState {
                 MenuCheck::Radio(reg.is_checked(id, cx))
             } else {
                 MenuCheck::Check(reg.is_checked(id, cx))
-            };
-            (reg.availability(id, cx), check)
+            }
         })
     };
     let from_availability = |avail: CommandAvailability, check: MenuCheck| {
@@ -592,25 +593,19 @@ pub fn row_state(item: &MenuItem, cx: &App) -> MenuRowState {
     };
     match item {
         MenuItem::Command { command_id, .. } => {
-            let (avail, check) = command_state(command_id);
-            from_availability(avail, check)
+            from_availability(availability(command_id), command_check(command_id))
         }
         MenuItem::Literal(lit) => {
-            let (avail, registry_check) = if lit.enabled.is_some() && lit.checked.is_some() {
-                (CommandAvailability::Enabled, MenuCheck::None)
-            } else {
-                command_state(&lit.command_id)
-            };
             let avail = match lit.enabled {
                 Some(true) => CommandAvailability::Enabled,
                 Some(false) => CommandAvailability::Disabled(None),
                 None if lit.command_id.is_empty() => CommandAvailability::Disabled(None),
-                None => avail,
+                None => availability(&lit.command_id),
             };
             let check = match (lit.checked, lit.radio) {
                 (Some(on), true) => MenuCheck::Radio(on),
                 (Some(on), false) => MenuCheck::Check(on),
-                (None, _) => registry_check,
+                (None, _) => command_check(&lit.command_id),
             };
             from_availability(avail, check)
         }
@@ -993,22 +988,26 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 help,
                 tooltip,
                 description,
+                hides_icon_and_shortcut,
                 ..
             } = lit.as_ref();
+            let shows_command = !hides_icon_and_shortcut && !command_id.is_empty();
             let parsed = parse_mnemonic(label);
             Some(RowContent {
                 reason: None,
                 label: SharedString::from(parsed.text.to_string()),
                 mnemonic: parsed.mnemonic_range,
                 keys: shortcut.clone().or_else(|| {
-                    (!command_id.is_empty())
+                    shows_command
                         .then(|| painter.shortcut(command_id))
                         .flatten()
                 }),
                 detail: detail.clone(),
-                icon: icon
-                    .clone()
-                    .or_else(|| menu_icon_role(command_id).map(SharedString::from)),
+                icon: icon.clone().or_else(|| {
+                    shows_command
+                        .then(|| menu_icon_role(command_id).map(SharedString::from))
+                        .flatten()
+                }),
                 strong: *strong,
                 danger: *danger,
                 description: description.clone(),
@@ -1425,13 +1424,13 @@ fn render_row<V: MenuPopupHost>(
             },
         ));
     }
-    let mark = div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .flex()
-        .items_center()
-        .child(indicator(state, lit, painter));
+    let mark = div().absolute().flex().items_center();
+    let mark = if matches!(state.check, MenuCheck::Radio(_)) {
+        mark.top(px(ITEM_PADDING)).h(px(text_or_icon))
+    } else {
+        mark.top_0().bottom_0()
+    };
+    let mark = mark.child(indicator(state, lit, painter));
     row = row.py(px(ITEM_PADDING)).child(line).child(if rtl {
         mark.right(px(ITEM_PADDING))
     } else {

@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, Global, IntoElement, Pixels, SharedString, Size, Subscription, Task, Window, px,
-    size,
+    Focusable, Global, IntoElement, Pixels, ScrollHandle, SharedString, Size, Subscription, Task,
+    Window, px, size,
 };
 use hikari_a11y::AnnouncementHostHandle;
 use hikari_dock::{
@@ -55,6 +55,8 @@ pub struct OpenFoundFile(pub fn(PathBuf, WindowId, OpenedFound, &mut App));
 
 impl Global for OpenFoundFile {}
 
+const FIND_PLACEHOLDER: &str = "search-find";
+const REPLACE_PLACEHOLDER: &str = "search-replace-with";
 const COUNT_DELAY: Duration = Duration::from_millis(150);
 
 pub const FIND_PANEL_NAME: &str = "search";
@@ -646,6 +648,7 @@ pub struct FindReplacePanelView {
     engine: FindReplace,
     opts: FindReplaceSettings,
     options_shown: bool,
+    options_scroll: ScrollHandle,
     opened: bool,
     results_closed: bool,
     results_list: ResultsList,
@@ -730,6 +733,7 @@ impl FindReplacePanelView {
             engine,
             opts,
             options_shown: false,
+            options_scroll: ScrollHandle::new(),
             opened: false,
             results_closed: false,
             results_list: ResultsList::new(cx),
@@ -981,8 +985,9 @@ impl FindReplacePanelView {
     }
 
     fn fields(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Fields {
-        if let Some(fields) = &self.fields {
-            return fields.clone();
+        if let Some(fields) = self.fields.clone() {
+            self.translate_placeholders(&fields, window, cx);
+            return fields;
         }
         let mut field = |placeholder: Option<&str>,
                          typed: fn(&mut Self, &str, &mut Context<Self>)| {
@@ -1002,11 +1007,11 @@ impl FindReplacePanelView {
             state
         };
         let fields = Fields {
-            find: field(Some("search-find"), |this, text, cx| {
+            find: field(Some(FIND_PLACEHOLDER), |this, text, cx| {
                 this.recent_at = [None; 2];
                 this.set_find_text(text, cx);
             }),
-            replace: field(Some("search-replace-with"), |this, text, cx| {
+            replace: field(Some(REPLACE_PLACEHOLDER), |this, text, cx| {
                 this.recent_at = [None; 2];
                 this.set_replace_text(text, cx);
             }),
@@ -1016,6 +1021,18 @@ impl FindReplacePanelView {
         self.fields = Some(fields.clone());
         self.show_texts(window, cx);
         fields
+    }
+
+    fn translate_placeholders(&self, fields: &Fields, window: &mut Window, cx: &mut Context<Self>) {
+        for (field, key) in [
+            (&fields.find, FIND_PLACEHOLDER),
+            (&fields.replace, REPLACE_PLACEHOLDER),
+        ] {
+            let text = self.i18n.read(cx).get(key).into_owned();
+            if field.read(cx).presentation().placeholder().as_ref() != text {
+                field.update(cx, |field, cx| field.set_placeholder(text, window, cx));
+            }
+        }
     }
 
     fn has_focus(&self, field: RecentField, window: &Window, cx: &App) -> bool {

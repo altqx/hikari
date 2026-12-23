@@ -15,8 +15,7 @@ dependencies = [
 [[package]]
 name = "accesskit_atspi_common"
 version = "0.19.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "023da0e5097f46df7092d5280b02efb9bbf8d93298daeced42652463e357d636"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.15#d0675ccc3018a54e3c01c90cc614d7bf1ec08feb"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -53,8 +52,7 @@ dependencies = [
 [[package]]
 name = "accesskit_unix"
 version = "0.22.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03e156ed3802e35eefe894ef2671bc6c889303d8a7e110b5e1b48f504b91362f"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.15#d0675ccc3018a54e3c01c90cc614d7bf1ec08feb"
 dependencies = [
  "accesskit",
  "accesskit_atspi_common",
@@ -71,7 +69,7 @@ dependencies = [
 [[package]]
 name = "accesskit_windows"
 version = "0.34.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.14#fe1eb91c668e17d6a2f68847bbf5a8b41cb0997d"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.15#d0675ccc3018a54e3c01c90cc614d7bf1ec08feb"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -2954,7 +2952,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.14#fe1eb91c668e17d6a2f68847bbf5a8b41cb0997d"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.15#d0675ccc3018a54e3c01c90cc614d7bf1ec08feb"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3270,7 +3268,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.14#fe1eb91c668e17d6a2f68847bbf5a8b41cb0997d"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.15#d0675ccc3018a54e3c01c90cc614d7bf1ec08feb"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3384,7 +3382,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.14#fe1eb91c668e17d6a2f68847bbf5a8b41cb0997d"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.15#d0675ccc3018a54e3c01c90cc614d7bf1ec08feb"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3420,7 +3418,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.14#fe1eb91c668e17d6a2f68847bbf5a8b41cb0997d"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.15#d0675ccc3018a54e3c01c90cc614d7bf1ec08feb"
 dependencies = [
  "anyhow",
  "etagere",
@@ -3437,9 +3435,10 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.14#fe1eb91c668e17d6a2f68847bbf5a8b41cb0997d"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.15#d0675ccc3018a54e3c01c90cc614d7bf1ec08feb"
 dependencies = [
  "anyhow",
+ "ash",
  "bytemuck",
  "cosmic-text",
  "etagere",
@@ -3915,6 +3914,7 @@ dependencies = [
  "smallvec",
  "sys-locale",
  "toml 1.2.3+spec-1.1.0",
+ "trash",
  "ureq",
  "url",
 ]
@@ -4033,6 +4033,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
+ "hikari-tools",
  "serde_json",
  "sha1_smol",
 ]
@@ -4060,6 +4061,7 @@ dependencies = [
  "hikari-a11y",
  "hikari-i18n",
  "hikari-theme",
+ "raw-window-handle",
  "serde",
  "serde_json",
 ]
@@ -4413,6 +4415,7 @@ dependencies = [
  "hikari-seams",
  "hikari-shape",
  "hikari-subtitle",
+ "hikari-tools",
  "hikari-vcpkg-build",
  "serde_json",
 ]
@@ -4499,10 +4502,15 @@ name = "hikari-mkv-panel"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "gpui_platform",
  "hikari-dock",
+ "hikari-document",
+ "hikari-hss-mux",
+ "hikari-hss-session",
  "hikari-i18n",
  "hikari-matroska",
+ "hikari-settings",
  "hikari-shell",
  "hikari-test-support",
  "hikari-theme",
@@ -5161,6 +5169,7 @@ dependencies = [
  "hikari-export",
  "hikari-grid-core",
  "hikari-hss",
+ "hikari-hss-compile",
  "hikari-hss-session",
  "hikari-i18n",
  "hikari-line-measures",
@@ -5208,6 +5217,7 @@ dependencies = [
  "hikari-seams",
  "hikari-subtitle",
  "hikari-tool-process",
+ "notify",
  "serde",
  "serde_json",
  "similar",
@@ -5219,17 +5229,19 @@ dependencies = [
 name = "hikari-vcs-panel"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
+ "gpui-component",
  "gpui_platform",
- "hikari-ass",
  "hikari-dock",
+ "hikari-document",
  "hikari-i18n",
- "hikari-seams",
+ "hikari-settings",
  "hikari-shell",
- "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
  "hikari-vcs",
+ "hikari-workspace",
  "serde_json",
 ]
 

@@ -12,7 +12,7 @@ use super::{
     current_preset, current_saved_layout, dock, i18n, ids, is_locked, registered, saved_layout_rows,
 };
 
-const PANEL_SUBMENUS: [(&str, &str); 21] = [
+const PANEL_SUBMENUS: [(&str, &str); 23] = [
     ("view-panels-video", ids::VIDEO),
     ("view-panels-audio", ids::AUDIO),
     ("view-panels-grid", ids::GRID),
@@ -29,7 +29,9 @@ const PANEL_SUBMENUS: [(&str, &str); 21] = [
     ("view-panels-template-editor", ids::TEMPLATE),
     ("view-panels-automation", ids::AUTOMATION),
     ("view-panels-explorer", ids::EXPLORER),
+    ("view-panels-chapters", ids::CHAPTERS),
     ("view-panels-log", ids::LOG),
+    ("view-panels-review", ids::REVIEW),
     ("view-panels-agent", ids::AGENT),
     ("view-panels-graph", ids::NODE_GRAPH),
     ("view-panels-node", ids::NODE_INSPECTOR),
@@ -37,8 +39,7 @@ const PANEL_SUBMENUS: [(&str, &str); 21] = [
 ];
 
 pub(super) fn panels() -> impl Iterator<Item = &'static str> {
-    let listed = PANEL_SUBMENUS.into_iter().map(|(_, panel)| panel);
-    listed.chain([ids::REVIEW])
+    PANEL_SUBMENUS.into_iter().map(|(_, panel)| panel)
 }
 
 pub(super) fn register(cx: &mut App) {

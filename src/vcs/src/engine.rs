@@ -11,17 +11,26 @@ use crate::env::{
     guarded_untrusted_args, parse_git_version, trusted_env,
 };
 use crate::error::{VcsFailure, VcsProblem};
+use crate::guards::{RunningWrite, locked};
 use crate::porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 use crate::progress::GitProgress;
 use crate::runner::{GitCommandOutput, RunOptions, run_git_command};
+use crate::stash::StagedAgain;
 use crate::types::{
-    GitLimits, GitVersion, IndexStages, PushOptions, RemoteInfo, RepoLocation, RepoOperation,
-    RepoStatus, StashEntry, TrustMode, VcsCommit, VcsFile, VcsPort, VcsRef, VcsRefs,
+    FileStatus, FileStatusKind, GitLimits, GitVersion, IndexStages, PushOptions, RefName,
+    RemoteInfo, RepoLocation, RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit, VcsFile,
+    VcsPort, VcsRef, VcsRefs,
 };
 
 const MOST_REFS: usize = 500;
 /// `git config --get…` and `git check-ignore` exit with 1 when nothing matches.
 const NO_CONFIG_MATCH: i32 = 1;
+/// The first Git with `stash push --staged`.
+const STASHES_STAGED: GitVersion = GitVersion {
+    major: 2,
+    minor: 35,
+    patch: 0,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TimeLimit {
@@ -37,6 +46,8 @@ type ProgressHandler = Arc<dyn Fn(GitProgress) + Send + Sync>;
 #[derive(Clone)]
 pub struct GitEngine {
     program: Option<PathBuf>,
+    /// Known once a Git was chosen.
+    version: Option<GitVersion>,
     bundled: Option<PathBuf>,
     limits: GitLimits,
     trust: TrustMode,
@@ -57,6 +68,7 @@ impl GitEngine {
     pub fn new() -> Self {
         Self {
             program: None,
+            version: None,
             bundled: None,
             limits: GitLimits::default(),
             trust: TrustMode::Untrusted,
@@ -128,6 +140,7 @@ impl GitEngine {
     /// Uses the configured Git, else a new enough one on `PATH`, else the bundled one.
     pub fn choose_git(&mut self) -> Result<GitVersion, VcsFailure> {
         let first = self.check_version();
+        self.version = first.as_ref().ok().copied();
         if first.is_ok() || self.program.is_some() {
             return first;
         }
@@ -137,6 +150,7 @@ impl GitEngine {
         let mut with_bundled = self.clone();
         with_bundled.program = Some(bundled);
         let version = with_bundled.check_version()?;
+        with_bundled.version = Some(version);
         *self = with_bundled;
         Ok(version)
     }
@@ -161,6 +175,14 @@ impl GitEngine {
         ] {
             env.retain(|(k, _)| !k.to_string_lossy().eq_ignore_ascii_case(name));
             env.push((name.into(), value.into()));
+        }
+    }
+
+    /// This engine for a step that has to run even after its job was cancelled.
+    pub(crate) fn not_cancelled(&self) -> Self {
+        Self {
+            cancel: None,
+            ..self.clone()
         }
     }
 
@@ -256,6 +278,7 @@ impl GitEngine {
         stdout_cap: usize,
     ) -> Result<GitCommandOutput, VcsFailure> {
         self.require_trust()?;
+        let _running = (time != TimeLimit::Read).then(|| RunningWrite::begin(cwd));
         let program = self.resolve_program()?;
         let mut extra: Vec<(&str, &str)> = self
             .askpass
@@ -293,7 +316,8 @@ impl GitEngine {
     }
 
     pub(crate) fn write(&self, repo: &Path, args: &[String]) -> Result<(), VcsFailure> {
-        check_output(&self.run_trusted(repo, args, b"", TimeLimit::Write)?, repo)
+        let out = self.run_trusted(repo, args, b"", TimeLimit::Write)?;
+        self.check_write(&out, repo)
     }
 
     /// Git reads an argument like `[v2].ass` as a pattern that also names `v.ass`, so paths go
@@ -311,6 +335,16 @@ impl GitEngine {
         self.run_trusted(repo, &args, stdin.as_bytes(), TimeLimit::Write)
     }
 
+    fn check_write(&self, out: &GitCommandOutput, repo: &Path) -> Result<(), VcsFailure> {
+        match check_output(out, repo) {
+            Err(e) if e.problem == VcsProblem::Failed => match self.index_lock(repo) {
+                Ok(Some(_)) => Err(locked()),
+                _ => Err(e),
+            },
+            result => result,
+        }
+    }
+
     pub(crate) fn has_no_commit(&self, repo: &Path) -> Result<bool, VcsFailure> {
         let args = svec(&["rev-parse", "-q", "--verify", "HEAD"]);
         let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
@@ -325,7 +359,7 @@ impl GitEngine {
         time: TimeLimit,
     ) -> Result<(), VcsFailure> {
         let out = self.run_trusted(repo, args, b"", time)?;
-        let result = check_output(&out, repo);
+        let result = self.check_write(&out, repo);
         if out.exit_code > 0 && self.has_conflicts(repo)? {
             return Err(VcsFailure::new(
                 VcsProblem::Conflict,
@@ -335,8 +369,8 @@ impl GitEngine {
         result
     }
 
-    /// Checks that the resolved `git` executable starts and meets [`MIN_GIT_VERSION`] (`2.34.0`).
-    pub fn check_version(&self) -> Result<GitVersion, VcsFailure> {
+    /// Reads the resolved `git` executable's version, however old it is.
+    pub fn installed_version(&self) -> Result<GitVersion, VcsFailure> {
         let program = self.resolve_program()?;
         let cwd = std::env::temp_dir();
         let args = vec!["--version".to_owned()];
@@ -357,12 +391,17 @@ impl GitEngine {
         });
         check_output(&out, &cwd)?;
         let text = String::from_utf8_lossy(&out.stdout);
-        let version = parse_git_version(&text).ok_or_else(|| {
+        parse_git_version(&text).ok_or_else(|| {
             VcsFailure::new(
                 VcsProblem::Failed,
                 format!("Could not parse git version from: {}", text.trim()),
             )
-        })?;
+        })
+    }
+
+    /// Checks that the resolved `git` executable starts and meets [`MIN_GIT_VERSION`] (`2.34.0`).
+    pub fn check_version(&self) -> Result<GitVersion, VcsFailure> {
+        let version = self.installed_version()?;
         if version < MIN_GIT_VERSION {
             return Err(VcsFailure::new(
                 VcsProblem::GitTooOld,
@@ -377,6 +416,7 @@ impl GitEngine {
     /// Reads repository working-tree and branch status via `status --porcelain=v2 --branch -z`.
     ///
     /// A submodule shows only when it points at another commit; its files are its own repository's.
+    /// A repository inside this one that isn't a submodule doesn't show.
     pub fn status(&self, repo: &Path) -> Result<RepoStatus, VcsFailure> {
         let args = svec(&[
             "status",
@@ -386,13 +426,20 @@ impl GitEngine {
             "--untracked-files=all",
             "--ignore-submodules=dirty",
         ]);
+        let mut git = self.clone();
+        git.limits.timeout_ms = self.limits.all_files_timeout_ms;
         let out = if self.trust == TrustMode::Trusted {
-            self.run_trusted(repo, &args, b"", TimeLimit::Read)?
+            git.run_trusted(repo, &args, b"", TimeLimit::Read)?
         } else {
-            self.run_untrusted_on_files(repo, &args, self.limits.list_bytes)?
+            git.run_untrusted_on_files(repo, &args, self.limits.list_bytes)?
         };
         check_output(&out, repo)?;
-        Ok(parse_porcelain_v2_z(&out.stdout))
+        let mut status = parse_porcelain_v2_z(&out.stdout);
+        let is_repository = |entry: &FileStatus| {
+            entry.kind == FileStatusKind::Untracked && entry.path.ends_with('/')
+        };
+        status.entries.retain(|entry| !is_repository(entry));
+        Ok(status)
     }
 
     /// Lists up to `limit` recent commits reachable from `rev` (or `HEAD` when `None`).
@@ -533,7 +580,8 @@ impl GitEngine {
         if paths.is_empty() {
             return Ok(());
         }
-        check_output(&self.run_on_paths(repo, &["add"], paths)?, repo)
+        let out = self.run_on_paths(repo, &["add"], paths)?;
+        self.check_write(&out, repo)
     }
 
     /// Stages arbitrary blob bytes into the index using `hash-object -w --stdin` + `update-index --cacheinfo`.
@@ -560,17 +608,24 @@ impl GitEngine {
         Ok(oid)
     }
 
-    /// Unstages paths from the index without modifying the working tree.
+    /// Unstages paths from the index without modifying the working tree, a renamed file with its
+    /// old name.
     pub fn unstage_files(&self, repo: &Path, paths: &[&str]) -> Result<(), VcsFailure> {
         if paths.is_empty() {
             return Ok(());
         }
-        let out = self.run_on_paths(repo, &["reset", "-q", "HEAD"], paths)?;
+        let entries = self.status(repo)?.entries;
+        let renamed = entries.iter().filter(|entry| {
+            entry.kind == FileStatusKind::Renamed && paths.contains(&entry.path.as_str())
+        });
+        let mut paths = paths.to_vec();
+        paths.extend(renamed.filter_map(|entry| entry.orig_path.as_deref()));
+        let out = self.run_on_paths(repo, &["reset", "-q", "HEAD"], &paths)?;
         if out.exit_code != 0 && self.has_no_commit(repo)? {
-            let out = self.run_on_paths(repo, &["rm", "--cached", "-f", "-q"], paths)?;
-            return check_output(&out, repo);
+            let out = self.run_on_paths(repo, &["rm", "--cached", "-f", "-q"], &paths)?;
+            return self.check_write(&out, repo);
         }
-        check_output(&out, repo)
+        self.check_write(&out, repo)
     }
 
     /// Discards unstaged modifications for tracked `paths`.
@@ -578,19 +633,25 @@ impl GitEngine {
         if paths.is_empty() {
             return Ok(());
         }
-        check_output(&self.run_on_paths(repo, &["checkout", "-q"], paths)?, repo)
+        let out = self.run_on_paths(repo, &["checkout", "-q"], paths)?;
+        self.check_write(&out, repo)
     }
 
     /// Creates a commit (or amends HEAD when `amend == true`) and returns the new commit OID.
+    ///
+    /// An empty `message` keeps the last commit's when it amends, and Git's own during a merge.
     pub fn commit(&self, repo: &Path, message: &str, amend: bool) -> Result<String, VcsFailure> {
         let mut args = svec(&["commit", "-q"]);
         if amend {
             args.push("--amend".to_owned());
         }
-        args.push("-F".to_owned());
-        args.push("-".to_owned());
+        args.extend(if message.trim().is_empty() {
+            svec(&["--no-edit"])
+        } else {
+            svec(&["-F", "-"])
+        });
         let out = self.run_trusted(repo, &args, message.as_bytes(), TimeLimit::Write)?;
-        check_output(&out, repo)?;
+        self.check_write(&out, repo)?;
         let rev = self.run_untrusted(
             repo,
             &svec(&["rev-parse", "HEAD"]),
@@ -601,9 +662,69 @@ impl GitEngine {
         Ok(String::from_utf8_lossy(&rev.stdout).trim().to_owned())
     }
 
-    /// Soft-resets `HEAD` to `HEAD~1`, leaving the last commit's changes staged.
+    /// Commits `path` and leaves everything else that is staged as it is.
+    pub(crate) fn commit_only(
+        &self,
+        repo: &Path,
+        message: &str,
+        path: &str,
+    ) -> Result<(), VcsFailure> {
+        self.stage_files(repo, &[path])?;
+        let args = svec(&["commit", "-q", "--only", "-F", "-", "--", path]);
+        let out = self.run_trusted(repo, &args, message.as_bytes(), TimeLimit::Write)?;
+        self.check_write(&out, repo)
+    }
+
+    /// Takes the last commit back, also the very first one, and leaves its changes staged.
     pub fn undo_last_commit(&self, repo: &Path) -> Result<(), VcsFailure> {
-        self.write(repo, &svec(&["reset", "--soft", "HEAD~1"]))
+        let args = svec(&["rev-parse", "-q", "--verify", "HEAD~1"]);
+        let before = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
+        if before.exit_code == 0 {
+            self.write(repo, &svec(&["reset", "--soft", "HEAD~1"]))
+        } else if self.is_on_branch(repo)? && self.is_first_commit(repo)? {
+            self.write(repo, &svec(&["update-ref", "-d", "HEAD"]))
+        } else {
+            Err(VcsFailure::new(
+                VcsProblem::Failed,
+                "The commit before this one isn't here, so this one can't be undone.",
+            ))
+        }
+    }
+
+    fn is_on_branch(&self, repo: &Path) -> Result<bool, VcsFailure> {
+        let args = svec(&["symbolic-ref", "-q", "HEAD"]);
+        let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
+        Ok(out.started && out.exit_code == 0)
+    }
+
+    /// Reads the commit itself, which names its parent also where a shallow clone ends.
+    fn is_first_commit(&self, repo: &Path) -> Result<bool, VcsFailure> {
+        let args = svec(&["cat-file", "commit", "HEAD"]);
+        let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
+        check_output(&out, repo)?;
+        let lines = out.stdout.split(|&b| b == b'\n');
+        let mut headers = lines.take_while(|line| !line.is_empty());
+        Ok(!headers.any(|line| line.starts_with(b"parent ")))
+    }
+
+    /// How many commits only a detached HEAD holds, so that leaving it loses sight of them.
+    pub fn commits_on_no_branch(&self, repo: &Path) -> Result<usize, VcsFailure> {
+        if self.is_on_branch(repo)? {
+            return Ok(0);
+        }
+        let args = svec(&[
+            "rev-list",
+            "--count",
+            "HEAD",
+            "--not",
+            "--branches",
+            "--tags",
+            "--remotes",
+        ]);
+        let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
+        check_output(&out, repo)?;
+        let count = String::from_utf8_lossy(&out.stdout);
+        Ok(count.trim().parse().unwrap_or(0))
     }
 
     /// Creates a local branch at `start_point` (or `HEAD`).
@@ -611,13 +732,12 @@ impl GitEngine {
         &self,
         repo: &Path,
         name: &str,
-        start_point: Option<&str>,
+        start_point: Option<RefName<'_>>,
     ) -> Result<(), VcsFailure> {
         validate_ref_syntax(name)?;
         let mut args = svec(&["branch", "--", name]);
         if let Some(sp) = start_point {
-            validate_ref_syntax(sp)?;
-            args.push(sp.to_owned());
+            args.push(self.name_for_git(repo, sp)?);
         }
         self.write(repo, &args)
     }
@@ -628,11 +748,45 @@ impl GitEngine {
         self.write(repo, &svec(&["switch", "-q", name]))
     }
 
+    /// Switches to `target`: a remote branch gets a local one that follows it, unless one with its
+    /// name exists, and a tag is checked out without a branch.
+    pub fn switch_to(&self, repo: &Path, target: RefName<'_>) -> Result<(), VcsFailure> {
+        let (short, full) = target.short_and_full();
+        validate_ref_syntax(short)?;
+        match target {
+            RefName::Branch(name) => self.switch_branch(repo, name),
+            RefName::Tag(_) => self.write(repo, &svec(&["switch", "-q", "--detach", &full])),
+            RefName::RemoteBranch(_) => {
+                let remotes = self.remotes(repo)?;
+                let name = remotes
+                    .iter()
+                    .filter_map(|remote| short.strip_prefix(&*remote.name)?.strip_prefix('/'))
+                    .min_by_key(|name| name.len())
+                    .unwrap_or(short);
+                if self.has_branch(repo, name)? {
+                    return self.switch_branch(repo, name);
+                }
+                self.write(repo, &svec(&["switch", "-q", "--track", "-c", name, &full]))
+            }
+        }
+    }
+
+    fn has_branch(&self, repo: &Path, name: &str) -> Result<bool, VcsFailure> {
+        let full = format!("refs/heads/{name}");
+        let args = svec(&["show-ref", "--verify", "--quiet", &full]);
+        let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
+        Ok(out.started && out.exit_code == 0)
+    }
+
     /// Deletes a local branch.
     pub fn delete_branch(&self, repo: &Path, name: &str, force: bool) -> Result<(), VcsFailure> {
         validate_ref_syntax(name)?;
         let flag = if force { "-D" } else { "-d" };
         self.write(repo, &svec(&["branch", flag, "--", name]))
+    }
+
+    pub(crate) fn can_stash_staged(&self) -> bool {
+        self.version.is_none_or(|version| version >= STASHES_STAGED)
     }
 
     /// Pushes working-tree (or staged-only) changes onto the stash stack.
@@ -645,6 +799,8 @@ impl GitEngine {
         let mut args = svec(&["stash", "push"]);
         if staged_only {
             args.push("--staged".to_owned());
+        } else {
+            self.check_hard_reset(repo)?;
         }
         if let Some(msg) = message {
             args.push("-m".to_owned());
@@ -653,11 +809,23 @@ impl GitEngine {
         self.write(repo, &args)
     }
 
-    /// Applies (or pops) `stash@{index}`.
-    pub fn stash_apply(&self, repo: &Path, index: usize, pop: bool) -> Result<(), VcsFailure> {
+    /// Applies (or pops) `stash@{index}`, and stages again what was staged if that still fits.
+    pub fn stash_apply(
+        &self,
+        repo: &Path,
+        index: usize,
+        pop: bool,
+    ) -> Result<StagedAgain, VcsFailure> {
         let sub = if pop { "pop" } else { "apply" };
         let target = format!("stash@{{{index}}}");
-        self.write_that_merges(repo, &svec(&["stash", sub, &target]), TimeLimit::Write)
+        let run = |args: &[&str]| self.write_that_merges(repo, &svec(args), TimeLimit::Write);
+        match run(&["stash", sub, "--index", &target]) {
+            Ok(()) => Ok(StagedAgain::Yes),
+            Err(failure) if failure.problem == VcsProblem::Failed => {
+                run(&["stash", sub, &target]).map(|()| StagedAgain::No)
+            }
+            Err(failure) => Err(failure),
+        }
     }
 
     /// Drops `stash@{index}`.
@@ -674,13 +842,27 @@ impl GitEngine {
     }
 
     /// Merges `branch` into the current one. [`VcsProblem::Conflict`] leaves the merge open.
-    pub fn merge(&self, repo: &Path, branch: &str) -> Result<(), VcsFailure> {
-        validate_ref_syntax(branch)?;
+    pub fn merge(&self, repo: &Path, branch: RefName<'_>) -> Result<(), VcsFailure> {
+        let target = self.name_for_git(repo, branch)?;
         self.write_that_merges(
             repo,
-            &svec(&["merge", "--no-edit", branch]),
+            &svec(&["merge", "--no-edit", &target]),
             TimeLimit::Write,
         )
+    }
+
+    /// The short name when Git reads it as `name`, and the full one when another ref shares it.
+    fn name_for_git(&self, repo: &Path, name: RefName<'_>) -> Result<String, VcsFailure> {
+        let (short, full) = name.short_and_full();
+        validate_ref_syntax(short)?;
+        let args = svec(&["rev-parse", "--symbolic-full-name", short]);
+        let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
+        let is_what_git_reads = String::from_utf8_lossy(&out.stdout).trim() == full;
+        Ok(if is_what_git_reads {
+            short.to_owned()
+        } else {
+            full
+        })
     }
 
     /// The merge or rebase that waits for its conflicts, if there is one.
@@ -712,9 +894,19 @@ impl GitEngine {
             .map(|(_, kind)| kind))
     }
 
+    /// Commits the resolved step of an open rebase and goes on with the next ones.
+    pub fn continue_rebase(&self, repo: &Path) -> Result<(), VcsFailure> {
+        let args = svec(&["rebase", "--continue"]);
+        self.write_that_merges(repo, &args, TimeLimit::Write)
+    }
+
     /// Ends the open merge or rebase and restores the files from before it.
     pub fn abort_operation(&self, repo: &Path) -> Result<(), VcsFailure> {
-        match self.open_operation(repo)? {
+        let open = self.open_operation(repo)?;
+        if open.is_some() {
+            self.check_hard_reset(repo)?;
+        }
+        match open {
             Some(RepoOperation::Merge) => self.write(repo, &svec(&["merge", "--abort"])),
             Some(RepoOperation::Rebase) => self.write(repo, &svec(&["rebase", "--abort"])),
             None => Err(VcsFailure::new(
@@ -859,7 +1051,7 @@ impl GitEngine {
         found
     }
 
-    fn ignored_folders(&self, repo: &Path, folders: &[PathBuf]) -> HashSet<PathBuf> {
+    pub(crate) fn ignored_folders(&self, repo: &Path, folders: &[PathBuf]) -> HashSet<PathBuf> {
         let mut names = Vec::new();
         for folder in folders {
             if let Some(name) = folder.strip_prefix(repo).ok().and_then(Path::to_str) {
@@ -880,7 +1072,7 @@ impl GitEngine {
             out.stdout
                 .split(|&b| b == 0)
                 .filter(|name| !name.is_empty())
-                .map(|name| repo.join(&*String::from_utf8_lossy(name)))
+                .map(|name| in_repo(repo, &String::from_utf8_lossy(name)))
                 .collect()
         })
         .unwrap_or_default()
@@ -1084,7 +1276,14 @@ impl VcsPort for GitEngine {
     }
 }
 
-fn subfolders(folder: &Path) -> Vec<PathBuf> {
+/// `name` has slashes, which Windows doesn't split in a `\\?\` path.
+pub fn in_repo(repo: &Path, name: &str) -> PathBuf {
+    let mut path = repo.to_path_buf();
+    path.extend(name.split('/'));
+    path
+}
+
+pub(crate) fn subfolders(folder: &Path) -> Vec<PathBuf> {
     fs::read_dir(folder)
         .into_iter()
         .flatten()
@@ -1099,7 +1298,7 @@ pub(crate) fn svec(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
-fn list_refs_args(prefix: &str, format: &str) -> Vec<String> {
+pub(crate) fn list_refs_args(prefix: &str, format: &str) -> Vec<String> {
     vec![
         "for-each-ref".to_owned(),
         "--sort=-creatordate".to_owned(),

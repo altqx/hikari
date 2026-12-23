@@ -76,6 +76,7 @@ use crate::transport::{
     VOLUME_SLIDER_WIDTH, icon, icon_button, slider, tool_separator,
 };
 
+mod chapter_marks;
 mod cover;
 mod fullscreen_overlays;
 mod fullscreen_strip;
@@ -85,6 +86,7 @@ mod readouts;
 mod slider_values;
 mod zoom;
 
+pub use chapter_marks::{ChapterMark, mark_chapters};
 use fullscreen_overlays::FullscreenHint;
 use jump_to::JumpToField;
 
@@ -104,6 +106,7 @@ const RECENT_FILES_SHOWN: usize = 20;
 const PICTURE_POLL_INTERVAL: Duration = Duration::from_millis(8);
 const REST_AFTER: Duration = Duration::from_secs(3);
 const SLOW_SEEK: Duration = Duration::from_millis(250);
+const STEP_PAUSE: Duration = Duration::from_millis(16);
 
 fn wheel_notches(ev: &ScrollEvent) -> (f64, f64) {
     match ev.delta {
@@ -365,6 +368,8 @@ pub struct VideoPanelView {
     seek_settle: Option<Task<()>>,
     picture_wait: Option<Task<()>>,
     rest_wait: Option<Task<()>>,
+    step_pause: Option<Task<()>>,
+    held_back_steps: i64,
     seek_is_slow: bool,
     pts_ms: i64,
     volume: f32,
@@ -585,6 +590,8 @@ impl VideoPanelView {
             seek_settle: None,
             picture_wait: None,
             rest_wait: None,
+            step_pause: None,
+            held_back_steps: 0,
             seek_is_slow: false,
             pts_ms: 0,
             volume: video_volume_gain(initial_volume_steps) as f32,
@@ -1130,11 +1137,11 @@ impl VideoPanelView {
             .map_or(0, |m| m.frame_count.saturating_sub(1).max(0));
         let target = match ev.keystroke.key.as_str() {
             "left" => {
-                self.step_frame(-1, cx);
+                self.step_by_key(-1, cx);
                 None
             }
             "right" => {
-                self.step_frame(1, cx);
+                self.step_by_key(1, cx);
                 None
             }
             "pageup" => self.adjacent_keyframe(false),
@@ -1760,6 +1767,9 @@ impl VideoPanelView {
     }
 
     pub fn toggle_play_pause_opt(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        if !self.playing && !self.has_video(cx) {
+            return;
+        }
         self.playing = !self.playing;
         self.stopped &= !self.playing;
         self.play_on_to_the_end();
@@ -1822,6 +1832,26 @@ impl VideoPanelView {
         cx.notify();
     }
 
+    /// Steps for a key press. One that repeats faster than the window draws adds its steps up, so
+    /// that pictures show while it is held.
+    pub fn step_by_key(&mut self, delta: i64, cx: &mut Context<Self>) {
+        if self.step_pause.is_some() {
+            self.held_back_steps += delta;
+            return;
+        }
+        self.step_frame(delta, cx);
+        self.step_pause = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(STEP_PAUSE).await;
+            let _ = this.update(cx, |view, cx| {
+                view.step_pause = None;
+                let held_back = std::mem::take(&mut view.held_back_steps);
+                if held_back != 0 {
+                    view.step_by_key(held_back, cx);
+                }
+            });
+        }));
+    }
+
     pub fn seek_delta_ms(&mut self, delta_ms: i64, cx: &mut Context<Self>) {
         let fps = self
             .active_meta(cx)
@@ -1845,8 +1875,8 @@ impl VideoPanelView {
             "GLOBAL_PLAY_ACTUAL_LINE" => {
                 let _ = self.play_active_line(window, cx);
             }
-            "GLOBAL_NEXT_FRAME" => self.step_frame(1, cx),
-            "GLOBAL_PREVIOUS_FRAME" => self.step_frame(-1, cx),
+            "GLOBAL_NEXT_FRAME" => self.step_by_key(1, cx),
+            "GLOBAL_PREVIOUS_FRAME" => self.step_by_key(-1, cx),
             "VIDEO_5_SECONDS_FORWARD" => self.seek_delta_ms(5_000, cx),
             "VIDEO_5_SECONDS_BACKWARD" => self.seek_delta_ms(-5_000, cx),
             "VIDEO_MINUTE_FORWARD" => self.seek_delta_ms(60_000, cx),
@@ -1983,9 +2013,8 @@ impl VideoPanelView {
             .as_ref()
             .map_or(i64::MAX, |m| m.frame_count.saturating_sub(1).max(0));
         let clamped = frame.clamp(0, max_frame);
-        if self.loop_span_ms.is_some() {
-            self.play_on_to_the_end();
-        }
+        self.play_on_to_the_end();
+        self.held_back_steps = 0;
         self.current_frame = clamped;
         if let Some(ms) = self.frame_pts_ms(clamped, cx) {
             self.pts_ms = ms;
@@ -3030,7 +3059,8 @@ impl VideoPanelView {
         )
         .w_full()
         .h(px(SEEK_SLIDER_HEIGHT))
-        .flex_shrink_0();
+        .flex_shrink_0()
+        .children(self.chapter_marks(frame_count, dir, pal, cx));
         seek = self.seek_bar_value(seek, has_video, frame_count, cx);
         if has_video && self.show_progress_bar {
             let ring = tab_focused(&self.seek_focus, window, cx)
@@ -3707,7 +3737,7 @@ mod tests {
     use hikari_video_panel_fit::Size as FitSize;
     use hikari_visual_tools::ZoomModel;
 
-    use super::{VideoPanelView, video_volume_gain};
+    use super::{STEP_PAUSE, VideoPanelView, video_volume_gain};
     use crate::fit::{ResizeContext, VideoResizeSink, install_video_resize_sink};
     use crate::source::{VideoFrameSource, VideoSourceMeta};
 
@@ -3872,6 +3902,41 @@ mod tests {
         view.read_with(vcx, |v, _| {
             assert_eq!(v.current_frame(), 7);
             assert!(!v.is_playing());
+        });
+    }
+
+    #[gpui::test]
+    fn a_held_frame_key_adds_up_the_steps_that_come_too_fast(cx: &mut TestAppContext) {
+        let (_, view, vcx) = setup_video_panel_window(cx);
+        view.update(vcx, |v, cx| {
+            v.set_frame_source(Some(Arc::new(RecordingSource::new())), cx);
+            v.seek_to_frame(40, cx);
+            for _ in 0..5 {
+                v.step_by_key(1, cx);
+            }
+            assert_eq!(v.current_frame(), 41);
+        });
+        vcx.executor().advance_clock(STEP_PAUSE);
+        vcx.run_until_parked();
+        view.update(vcx, |v, cx| {
+            assert_eq!(v.current_frame(), 45);
+            v.step_by_key(-1, cx);
+            v.seek_to_frame(7, cx);
+        });
+        vcx.executor().advance_clock(STEP_PAUSE * 2);
+        vcx.run_until_parked();
+        view.read_with(vcx, |v, _| assert_eq!(v.current_frame(), 7));
+    }
+
+    #[gpui::test]
+    fn play_does_nothing_without_a_video(cx: &mut TestAppContext) {
+        let (_, view, vcx) = setup_video_panel_window(cx);
+        view.update_in(vcx, |v, window, cx| {
+            v.toggle_play_pause(window, cx);
+            assert!(!v.is_playing());
+            v.set_frame_source(Some(Arc::new(RecordingSource::new())), cx);
+            v.toggle_play_pause(window, cx);
+            assert!(v.is_playing());
         });
     }
 

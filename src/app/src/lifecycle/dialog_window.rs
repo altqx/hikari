@@ -14,12 +14,10 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, LocaleChanged,
-    LocaleDirectionExt as _, active_theme, is_user_guide_key, open_dialog_window,
+    LocaleDirectionExt as _, active_theme, dialog_text_size, is_user_guide_key, open_dialog_window,
     program_direction,
 };
 use hikari_theme::{Colour, IconBridge, UiFont};
-
-pub(crate) const BODY_TEXT_PX: f32 = controls::BODY_TEXT;
 
 struct HostedDialog {
     handle: DialogWindowHandle,
@@ -475,7 +473,7 @@ pub(crate) fn footer(buttons: Vec<(FooterRole, AnyElement)>) -> Vec<AnyElement> 
 
 pub(crate) fn section_label(text: SharedString, cx: &App) -> Div {
     div()
-        .text_size(px(BODY_TEXT_PX * 11.0 / 13.0))
+        .text_size(dialog_text_size(11.0, cx))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette(cx).muted)
         .child(text)
@@ -516,6 +514,10 @@ impl SectionToggle {
     }
 }
 
+pub(crate) fn section_toggle_height(cx: &App) -> f32 {
+    (f32::from(UiFont::label_height(cx)) + 2.0).max(20.0)
+}
+
 impl RenderOnce for SectionToggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = palette(cx);
@@ -538,7 +540,7 @@ impl RenderOnce for SectionToggle {
             .relative()
             .items_center()
             .gap(px(4.0))
-            .min_h(px(20.0))
+            .h(px(section_toggle_height(cx)))
             .min_w_0()
             .cursor_pointer()
             .children(glyph.map(|glyph| div().flex_none().child(glyph)))
@@ -675,6 +677,17 @@ impl RenderOnce for LabelLines {
             .font_family(font.family)
             .text_size(font.size)
             .line_height(gpui::relative(font.line_height / font.size))
+    }
+}
+
+pub(crate) fn footer_button_height(cx: &App) -> f32 {
+    controls::CONTROL_HEIGHT.max(f32::from(UiFont::label_height(cx)) + 6.0)
+}
+
+pub(crate) fn grow_window(height: f32, window: &mut Window) {
+    let bounds = window.bounds().size;
+    if bounds.height < px(height) {
+        window.resize(size(bounds.width, px(height)));
     }
 }
 

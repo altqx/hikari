@@ -41,6 +41,7 @@ pub mod launch;
 pub mod line_advance;
 pub mod line_jumps;
 pub mod line_loop;
+pub mod line_suggestions;
 pub mod lua_trust;
 pub mod lua_trust_bar;
 pub mod menu_bar;
@@ -92,10 +93,10 @@ pub mod window_values;
 
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
-    I18nEntity, LocaleChanged, NewFileStylesSource, OpenedFileHook, ProjectGarbageSource,
-    SettingsChanged, SettingsEntity, SharedSessionEntity, TabId, TabText, TabView, ViewTabId,
-    ViewTabState, WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity, ask_view_to_close,
-    open_view_tab,
+    I18nEntity, LocaleChanged, NEW_FORMAT_HSS, NewFileStylesSource, OpenedFileHook,
+    ProjectGarbageSource, SettingsChanged, SettingsEntity, SharedSessionEntity, TabId, TabText,
+    TabView, ViewTabId, ViewTabState, WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity,
+    ask_view_to_close, open_view_tab,
 };
 pub use app_log::{
     LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
@@ -213,6 +214,7 @@ pub use launch::{
 };
 pub use line_jumps::{LineJump, LineJumpGlobal, show_line_in_grid};
 pub use line_loop::LineLoop;
+pub use line_suggestions::{EditedPlace, LineSuggestions, LineSuggestionsHandle, line_suggestions};
 pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
 pub use lua_trust_bar::LuaTrustBar;
 pub use menu_bar::{
@@ -308,7 +310,7 @@ pub use seams_adapters::{
 pub use search_hits::{SearchHits, SearchHitsGlobal, set_search_hits};
 pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
-    SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
+    SectionTops, SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
     SettingsPageState, SettingsSectionMeta, SettingsTab, SpellingProjectChoices,
     SpellingProjectChoicesFn, SpellingProjectChoicesSource, spelling_project_choices,
 };
@@ -326,8 +328,8 @@ pub use status_bar::{
     StatusBarInputs, StatusBarProgress, StatusSegment, StopPlugin, WorkingPlugin,
     format_plugins_busy, format_selection_status, hide_status_items, install_status_bar,
     set_plugin_status_items, set_review_waiting, set_status_text, set_status_text_in,
-    set_working_plugins, show_status_message, source_aspect, status_bar_in, status_bars,
-    toggle_status_bar_item_visibility,
+    set_working_plugins, show_status_message, show_status_message_in, source_aspect, status_bar_in,
+    status_bars, toggle_status_bar_item_visibility,
 };
 pub use text_menu::{
     TEXT_MENU_ROW, TextMenu, TextMenuAction, TextMenuCapabilities, TextMenuInput, TextMenuRow,
@@ -359,7 +361,8 @@ pub use wheel_scroll::{
 };
 pub use widgets::{
     BODY_TEXT_SIZE, InlineBarParts, InlineBarSeverity, OnBarClose, PushButtonKind, ToolButtonState,
-    icon_tool_button, inline_bar, text_tooltip, tool_button_frame, type_role_size,
+    dialog_text_size, icon_tool_button, inline_bar, text_tooltip, tool_button_frame,
+    type_role_size,
 };
 pub use window_frame::{
     AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, TitleBarHit,

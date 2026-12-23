@@ -1,3 +1,4 @@
+use hikari_media_protocol::probe::MediaProbe;
 use hikari_seams::{MediaIndex, Timecodes, VideoMetadata};
 use std::any::Any;
 use std::collections::VecDeque;
@@ -663,6 +664,28 @@ pub trait VideoDecoder: Send {
     }
 }
 
+/// Reads the tracks of a video before it is opened, so that the user can choose one.
+pub trait VideoProber: Send + Sync + 'static {
+    /// `go_on` returns false to cancel.
+    fn probe(
+        &self,
+        path: &Path,
+        go_on: &mut dyn FnMut() -> bool,
+    ) -> Result<Box<dyn ProbedVideo>, VideoDecodeError>;
+}
+
+/// A video whose tracks are known and which isn't open yet.
+pub trait ProbedVideo: Send {
+    fn tracks(&self) -> &MediaProbe;
+
+    /// As [`VideoDecoderFactory::open_with_progress`], indexing `audio_track` for its sound.
+    fn open(
+        self: Box<Self>,
+        audio_track: Option<i32>,
+        progress: &mut dyn FnMut(i64, i64) -> bool,
+    ) -> Result<Box<dyn VideoDecoder>, VideoDecodeError>;
+}
+
 /// Factory injected by L4 `hikari-app` to open concrete L1 video decoders without coupling L3 to L1.
 pub trait VideoDecoderFactory: Send + Sync + 'static {
     fn open(&self, path: &Path) -> Result<Box<dyn VideoDecoder>, VideoDecodeError>;
@@ -676,5 +699,10 @@ pub trait VideoDecoderFactory: Send + Sync + 'static {
     ) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
         let _ = progress;
         self.open(path)
+    }
+
+    /// `None` if this opens videos without telling their tracks first.
+    fn prober(&self) -> Option<Arc<dyn VideoProber>> {
+        None
     }
 }

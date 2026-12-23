@@ -3,9 +3,10 @@ use hikari_export::{ExportFormat, ExportOptions};
 use hikari_hss::{HssDiagnosticKind, HssId, IncludeError, NoopGeneratorProvider};
 use hikari_hss_compile::{
     CompileFailure, CompileJob, Compiled, ProblemKind, Target, compile_document, compile_file,
+    export_source,
 };
 use hikari_hss_session::open_hss_file;
-use hikari_subtitle::{AttachmentKind, Line, SharedLine};
+use hikari_subtitle::{AttachmentKind, Line, LineId, SharedLine};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -243,4 +244,78 @@ fn an_open_file_compiles_with_its_unsaved_edits_and_fonts() {
     }
     assert!(!text.contains("Hello"));
     assert_eq!(fs::read_to_string(&file).unwrap(), EPISODE);
+}
+
+#[test]
+fn an_export_keeps_the_ids_of_the_lines_and_writes_the_chosen_ones() {
+    const KARAOKE: &str = "HikariSub Source 1
+include: ../shared/signs.hss 0:10.000
+
+[style Default]
+font: 72 Gandhi Sans
+
+@aaaaaaaa 0:01.000 0:02.000
+style: Default
+> Hello
+
+[karaoke r6m2q4za] 0:05.000 0:06.000
+style: Default
+~ 50 ka
+~ 50 ra
+kanji-style: Default
+kanji:
+  2 光
+translation: Light
+
+@cccccccc 0:03.000 0:04.000
+style: Default
+> Last
+";
+    let project = Project::new("chosen", &files());
+    let file = project.0.join("ep/ep.hss");
+    let opened = open_hss_file(KARAOKE.as_bytes(), &file, Some(&project.0));
+    let mut document = SubtitleDocument::new(opened.document);
+    let last = document.lines().last().unwrap().id;
+    let mut added = Line::clone(document.lines().last().unwrap());
+    added.text = b"Added".to_vec();
+    document
+        .insert_line_after(last, &SharedLine::new(added))
+        .unwrap();
+
+    let text_of = |document: &SubtitleDocument, id| {
+        let line = document.lines().find(|line| line.id == id);
+        line.map(|line| line.text.clone())
+    };
+    let shown: Vec<_> = document.lines().map(|line| line.id).collect();
+    let made = |chosen: &[LineId]| {
+        let export = ExportOptions {
+            lines: Some(chosen.iter().copied().collect()),
+            ..ExportOptions::default()
+        };
+        let job = CompileJob {
+            file: &file,
+            project: Some(&project.0),
+            output: &project.0.join("ep/ep.srt"),
+            target: Target::Export(ExportFormat::Srt),
+            forced_only: false,
+            no_sdh: false,
+            app_version: "test",
+            export,
+            generators: &NoopGeneratorProvider,
+        };
+        export_source(&document, &job).unwrap()
+    };
+    for id in &shown {
+        let source = made(&[*id]);
+        assert_eq!(source.options.lines, Some([*id].into()));
+        let text = text_of(&source.document, *id).unwrap();
+        let wanted = text_of(&document, *id).unwrap();
+        assert!(text.ends_with(&wanted), "{text:?} isn't {wanted:?}");
+    }
+    let all = made(&shown).document;
+    let exported: Vec<_> = all.lines().map(|line| line.id).collect();
+    assert_eq!(
+        exported, shown,
+        "the order decides which Line stacks on which"
+    );
 }

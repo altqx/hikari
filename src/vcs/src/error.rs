@@ -15,6 +15,8 @@ pub enum VcsProblem {
     TooLarge,
     NotText,
     Conflict,
+    /// The repository's index lock is taken, or was left behind.
+    Locked,
     /// A file isn't as the user saw it any more.
     ChangedMeanwhile,
     /// A change can only be staged or discarded as a whole.

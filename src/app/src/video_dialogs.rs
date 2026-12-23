@@ -6,7 +6,7 @@ mod new_fps;
 
 use gpui::{App, BorrowAppContext as _};
 use hikari_panel_video::video_panel_in;
-use hikari_shell::{CommandRegistry, command_window};
+use hikari_shell::{CommandRegistry, Need, command_window};
 use serde_json::json;
 
 pub(crate) fn install(cx: &mut App) {
@@ -18,13 +18,15 @@ pub(crate) fn install(cx: &mut App) {
             let opened = window.is_some_and(|w| details::open_video_details(w, cx));
             Ok(json!({ "opened": opened }))
         });
-        reg.register_handler("GRID_SET_NEW_FPS", |_args, window, cx| {
-            let opened = window.is_some_and(|w| new_fps::open_set_new_fps(w, cx));
-            Ok(json!({ "opened": opened }))
+        reg.set_needs("GLOBAL_VIDEO_DETAILS", &[Need::Video]);
+        reg.register_handler("GRID_SET_NEW_FPS", |_args, _window, cx| {
+            Ok(json!({ "opened": new_fps::open_set_new_fps(cx) }))
         });
         reg.register_handler("GLOBAL_OPEN_DUMMY_VIDEO", |_args, window, cx| {
-            let opened = window.is_some_and(|w| dummy::open_dummy_video(w, cx));
-            Ok(json!({ "opened": opened }))
+            if let Some(window) = window.as_deref() {
+                dummy::open_dummy_video(window, cx);
+            }
+            Ok(json!({ "opened": window.is_some() }))
         });
         reg.register_handler("video.aspect_ratio_dialog", |_args, window, cx| {
             let full_screen = command_window(window.as_deref(), cx)

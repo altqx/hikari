@@ -126,7 +126,7 @@ impl PanelCommand {
     }
 }
 
-const PANEL_COMMANDS: [PanelCommand; 13] = [
+const PANEL_COMMANDS: [PanelCommand; 14] = [
     PanelCommand::new("GLOBAL_SHOW_EXPLORER", ids::EXPLORER, Opens::Toggle),
     PanelCommand::new("GLOBAL_SHOW_LOG", ids::LOG, Opens::Toggle),
     PanelCommand::new("GLOBAL_SHOW_GRID", ids::GRID, Opens::Show),
@@ -148,6 +148,7 @@ const PANEL_COMMANDS: [PanelCommand; 13] = [
     PanelCommand::new("GLOBAL_OPEN_SPELLCHECKER", ids::SPELLCHECKER, Opens::Show)
         .needs(&[Need::Document])
         .lane_handler_wins(),
+    PanelCommand::new("GLOBAL_SHOW_CHAPTERS", ids::CHAPTERS, Opens::Show),
     PanelCommand::new("GLOBAL_SHOW_QC_NOTES", ids::QC_NOTES, Opens::Show),
     PanelCommand::new("GLOBAL_SHOW_AI_AGENT", ids::AGENT, Opens::Show),
     PanelCommand::new("GLOBAL_SHOW_AI_REVIEW", ids::REVIEW, Opens::Show).lane_handler_wins(),
@@ -582,7 +583,13 @@ pub(super) fn register_panel_commands(reg: &mut CommandRegistry, panel: &str) {
             ok()
         });
         let name = panel.to_owned();
-        reg.set_availability(&id, move |cx| available(&name, cx));
+        reg.set_availability(&id, move |cx| {
+            if name == ids::REVIEW && !ai_is_on(cx) {
+                CommandAvailability::Hidden
+            } else {
+                available(&name, cx)
+            }
+        });
     }
 }
 

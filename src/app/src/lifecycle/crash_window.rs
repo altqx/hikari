@@ -19,17 +19,17 @@ use hikari_crash_report::{
 };
 use hikari_os_hooks::{CRASH_RECORD_FILE, RecoveryCallback};
 use hikari_settings::WindowId;
-use hikari_shell::controls::{Button, focus_as_tab};
+use hikari_shell::controls::{Button, body_text, focus_as_tab};
 use hikari_shell::{
-    CommandRegistry, I18nHandle, LocaleChanged, SettingsHandle, ToastButton, ToastHandle,
-    ToastLevel,
+    CommandRegistry, I18nHandle, LocaleChanged, LocaleDirectionExt as _, SettingsHandle,
+    ToastButton, ToastHandle, ToastLevel, dialog_text_size,
 };
 use serde_json::Value;
 
 use super::dialog_window::{
-    BODY_TEXT_PX, DialogChrome, DialogSpec, SectionToggle, check_box, default_button,
-    dialog_chrome, field_box, icon, icon_text_button, open_dialog, palette, plain_button,
-    primary_button, retitle_with_language, row, tr, tr_args, tr_count,
+    DialogChrome, DialogSpec, SectionToggle, check_box, default_button, dialog_chrome, field_box,
+    icon, icon_text_button, open_dialog, palette, plain_button, primary_button,
+    retitle_with_language, row, tr, tr_args, tr_count,
 };
 use super::local_time::{local, short_date, short_time};
 use super::telemetry::{self, EntitySettings};
@@ -104,6 +104,7 @@ pub(crate) fn install(user_folder: &Path, version: &str, cx: &mut App) {
         last_note: Rc::default(),
         attachments,
     });
+    super::report_log::install(&reports, cx);
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(record) = rx.next().await {
             cx.update(|cx| freeze_recovered(record, cx));
@@ -442,7 +443,7 @@ pub(crate) struct CrashReportWindow {
     expanded: bool,
     note: Entity<TextareaState>,
     work: Option<UnsavedWork>,
-    work_height: f32,
+    body_height: Option<f32>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -560,7 +561,7 @@ impl CrashReportWindow {
                 expanded: source == SENT,
                 note,
                 work: UnsavedWork::left(source, cx),
-                work_height: 0.0,
+                body_height: None,
                 _subscriptions: subscriptions,
             }
         });
@@ -613,34 +614,43 @@ impl CrashReportWindow {
                 |_, _, cx| run("GLOBAL_OPEN_AUTO_SAVE", cx),
             ));
         }
-        let weak = cx.weak_entity();
-        let measured = canvas(
-            move |bounds, _, cx| {
-                let height = f32::from(bounds.size.height).ceil();
-                cx.defer(move |cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        if this.work_height != height {
-                            this.work_height = height;
-                            cx.notify();
-                        }
-                    });
-                });
-            },
-            |_, _, _, _| {},
-        );
         Some(
             div()
-                .relative()
-                .flex_none()
                 .flex()
                 .flex_col()
                 .gap(px(BODY_GAP))
                 .child(section_head(tr(cx, "reports-your-work"), None, cx))
                 .child(line)
-                .child(measured.absolute().size_full())
                 .into_any_element(),
         )
     }
+}
+
+fn measured_body(parts: Vec<AnyElement>, cx: &Context<CrashReportWindow>) -> AnyElement {
+    let weak = cx.weak_entity();
+    let measure = canvas(
+        move |bounds, _, cx| {
+            let height = f32::from(bounds.size.height).ceil();
+            cx.defer(move |cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    if this.body_height != Some(height) {
+                        this.body_height = Some(height);
+                        cx.notify();
+                    }
+                });
+            });
+        },
+        |_, _, _, _| {},
+    );
+    div()
+        .relative()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(BODY_GAP))
+        .children(parts)
+        .child(measure.absolute().size_full())
+        .into_any_element()
 }
 
 fn run(command: &'static str, cx: &mut App) {
@@ -651,10 +661,9 @@ fn run(command: &'static str, cx: &mut App) {
 
 const CRASH_SIZE: (f32, f32) = (620.0, 280.0);
 const BODY_GAP: f32 = 12.0;
+const AROUND_BODY: f32 = 24.0 + 24.0 + 24.0 + 24.0;
 const NOTE_HEIGHT: f32 = 56.0;
 const CONTENTS_HEIGHT: f32 = 220.0;
-const CONTENTS_EXTRA: f32 = 8.0 + CONTENTS_HEIGHT + 8.0 + 18.0;
-const REPORT_SECTION: f32 = 6.0 + 18.0 + 4.0 + 1.0 + 12.0 + NOTE_HEIGHT + 12.0;
 
 fn dismiss_unanswered(source: &str, cx: &mut App) {
     if source == SENT {
@@ -675,7 +684,7 @@ fn section_head(title: SharedString, note: Option<SharedString>, cx: &App) -> im
         line = line.child(
             div()
                 .text_color(p.muted)
-                .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
+                .text_size(dialog_text_size(12.0, cx))
                 .child(note),
         );
     }
@@ -758,7 +767,7 @@ impl Render for CrashReportWindow {
                 .min_w_0()
                 .child(
                     div()
-                        .text_size(px(BODY_TEXT_PX * 15.0 / 13.0))
+                        .text_size(dialog_text_size(15.0, cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(headline),
                 )
@@ -771,13 +780,9 @@ impl Render for CrashReportWindow {
             tr(cx, "reports-freeze-record-system-settings-last")
         };
         let expanded = self.expanded;
-        let height = px(CRASH_SIZE.1 + if expanded { CONTENTS_EXTRA } else { 0.0 }
-            - if sent { REPORT_SECTION } else { 0.0 }
-            + self
-                .work
-                .as_ref()
-                .map_or(0.0, |_| self.work_height + BODY_GAP));
-        if window.bounds().size.height != height {
+        if let Some(height) = self.body_height.map(|body| px(body + AROUND_BODY))
+            && window.bounds().size.height != height
+        {
             window.resize(gpui::size(window.bounds().size.width, height));
         }
         let entity = cx.entity().downgrade();
@@ -815,7 +820,7 @@ impl Render for CrashReportWindow {
                                 .py(px(6.0))
                                 .overflow_y_scroll()
                                 .font_family("monospace")
-                                .text_size(px(BODY_TEXT_PX))
+                                .text_size(body_text(cx))
                                 .a11y_text_field(
                                     tr(cx, "reports-report-text"),
                                     report_text.clone(),
@@ -824,6 +829,7 @@ impl Render for CrashReportWindow {
                                 .a11y_synthetic_children(|builder| {
                                     builder.parent_node().set_read_only();
                                 })
+                                .text_align_by(&report_text)
                                 .child(SharedString::from(report_text)),
                         )
                         .child(div().absolute().top(px(4.0)).right(px(4.0)).child(copy)),
@@ -933,7 +939,7 @@ impl Render for CrashReportWindow {
         let note = note_text;
         dialog_chrome(
             DialogChrome {
-                body,
+                body: vec![measured_body(body, cx)],
                 leading,
                 buttons,
                 flush: false,

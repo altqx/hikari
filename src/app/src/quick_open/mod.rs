@@ -13,6 +13,7 @@ use hikari_document::{DraftChange, Selection};
 use hikari_i18n::FluentArgs;
 use hikari_panel_explorer::{ProjectFileSearch, open_project_file};
 use hikari_panel_video::video_panel_in;
+use hikari_plugins_ui::run_palette_command;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{QuickPick, QuickPickEvent, QuickPickOptions, QuickPlace};
 use hikari_shell::{
@@ -71,6 +72,7 @@ fn cuts_lone_prefix(before: &str, after: &str) -> bool {
 enum Target {
     Prefix(&'static str),
     Command(String),
+    PluginCommand(String),
     RecentFile(PathBuf),
     ProjectFile(PathBuf, FileKind),
     Line(LineId),
@@ -293,10 +295,10 @@ impl QuickOpen {
                         Mode::Files | Mode::Commands => vec![QuickPickMatchField::Description],
                         _ => Vec::new(),
                     });
+                    model.set_filter(if follows_query { "" } else { query });
                     if let Some(items) = items {
                         model.set_items(items);
                     }
-                    model.set_filter(if follows_query { "" } else { query });
                 },
                 cx,
             );
@@ -418,6 +420,12 @@ fn run(shell: WindowId, target: Target, show_in_folder: bool, window: &mut Windo
         Target::Command(command) => {
             remember_command(&command, cx);
             dispatch(&command, &Value::Null, window, cx);
+        }
+        Target::PluginCommand(command) => {
+            remember_command(&command, cx);
+            if let Err(reason) = run_palette_command(&command, cx) {
+                eprintln!("quick open: {command}: {reason}");
+            }
         }
         Target::RecentFile(path) if show_in_folder => cx.reveal_path(&path),
         Target::RecentFile(path) => {
@@ -633,6 +641,13 @@ mod tests {
         })
     }
 
+    fn current_label(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
+        root.read_with(cx, |root, cx| {
+            let pick = root.quick_open.read(cx).pick.read(cx);
+            pick.model().current_item().map(|item| item.label.clone())
+        })
+    }
+
     fn set_language(tag: &str, cx: &mut VisualTestContext) {
         cx.update(|_, cx| {
             let i18n = cx.global::<I18nHandle>().0.clone();
@@ -679,6 +694,9 @@ mod tests {
         assert_eq!(text(&root, cx), ">undo");
         show("", &root, cx);
         assert_eq!(text(&root, cx), "undo");
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input(">");
+        assert_eq!(current_label(&root, cx), first_label(&root, cx));
         cx.simulate_keystrokes("ctrl-a");
         cx.simulate_input("view ");
         cx.simulate_keystrokes("backspace");

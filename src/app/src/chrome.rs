@@ -1438,6 +1438,8 @@ mod tests {
                 assert_eq!(ws.window_of(tab), Some(second));
                 assert_eq!(ws.window_of(other), Some(second));
             });
+            let emptied = session.update_window(shown, |_, _, _| ());
+            assert!(emptied.is_err(), "a window without tabs closes");
             Ok(())
         })
         .expect("the shell opens");

@@ -1,21 +1,19 @@
-use std::rc::Rc;
-
 use gpui::{
-    AnyElement, App, AppContext as _, Context, EntityId, FocusHandle, Global, IntoElement,
-    KeyDownEvent, Render, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, Entity, EntityId, FocusHandle, Focusable,
+    IntoElement, Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
+use gpui_component::input::InputState;
 use hikari_grid_core::set_new_fps;
 use hikari_i18n::FluentValue;
+use hikari_shell::controls::{ControlColours, EditableComboBox};
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, Modality, WorkspaceHandle,
-    open_dialog_window,
+    AppDialog, DialogContent, DialogWindowSpec, Modality, WorkspaceHandle, dialog_window_handle,
+    program_direction, show_dialog_window,
 };
 
-use super::kit::{
-    DialogHandle, Palette, TextKey, editable_combo, form_row, note, popup_list, push_button,
-    text_key, tr, tr_args,
-};
+use super::kit::{accept_only, column, form, note, push_button, text_input, tr, tr_args};
 
+const DIALOG_ID: &str = "setNewFps";
 const PRESETS: [&str; 6] = ["23.976", "24", "25", "29.97", "30", "60"];
 
 fn rate(text: &str) -> Option<f64> {
@@ -40,258 +38,160 @@ fn active_session_id(cx: &App) -> Option<EntityId> {
         .map(|s| s.entity_id())
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Field {
-    Old,
-    New,
-}
-
-struct OpenSetNewFps(DialogWindowHandle);
-
-impl Global for OpenSetNewFps {}
-
 pub(crate) struct SetNewFpsWindow {
-    focus: FocusHandle,
     change_focus: FocusHandle,
-    handle: DialogHandle,
-    old: String,
-    new: String,
-    field: Field,
-    menu: Option<Field>,
+    old: Entity<InputState>,
+    new: Entity<InputState>,
     opened_for: Option<EntityId>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl SetNewFpsWindow {
-    fn new(handle: DialogHandle, cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (old, old_changes) = text_input(PRESETS[0], window, cx);
+        let (new, new_changes) = text_input(PRESETS[2], window, cx);
+        for input in [&old, &new] {
+            accept_only(input, |c| c.is_ascii_digit() || c == '.', cx);
+        }
+        let mut subscriptions = vec![old_changes, new_changes];
+        if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) {
+            subscriptions.push(cx.observe(&workspace, |this, _, cx| {
+                if active_session_id(cx) != this.opened_for {
+                    cx.defer(reject);
+                }
+            }));
+        }
         Self {
-            focus: cx.focus_handle(),
             change_focus: cx.focus_handle().tab_stop(true),
-            handle,
-            old: PRESETS[0].to_owned(),
-            new: PRESETS[2].to_owned(),
-            field: Field::Old,
-            menu: None,
+            old,
+            new,
             opened_for: active_session_id(cx),
+            _subscriptions: subscriptions,
         }
     }
 
-    fn text_mut(&mut self, field: Field) -> &mut String {
-        match field {
-            Field::Old => &mut self.old,
-            Field::New => &mut self.new,
-        }
-    }
-
-    fn accept(&self, cx: &mut App) {
-        if let Some(handle) = self.handle.borrow().clone() {
-            handle.accept(cx);
-        }
-    }
-
-    fn reject(&self, cx: &mut App) {
-        if let Some(handle) = self.handle.borrow().clone() {
-            handle.reject(cx);
-        }
+    fn rates(&self, cx: &App) -> (Option<f64>, Option<f64>) {
+        let typed = |input: &Entity<InputState>| rate(&input.read(cx).value());
+        (typed(&self.old), typed(&self.new))
     }
 
     fn change(&mut self, cx: &mut Context<Self>) {
-        let (Some(old), Some(new)) = (rate(&self.old), rate(&self.new)) else {
+        let (Some(old), Some(new)) = self.rates(cx) else {
             return;
         };
         let session = cx
             .try_global::<WorkspaceHandle>()
             .and_then(|w| w.0.read(cx).active_session_entity());
         let Some(session) = session.filter(|s| Some(s.entity_id()) == self.opened_for) else {
-            self.reject(cx);
+            reject(cx);
             return;
         };
         let changed = session.update(cx, |s, cx| {
             s.update_session(cx, |doc| set_new_fps(doc, old, new).is_ok())
         });
-        if changed {
-            self.accept(cx);
+        if changed && let Some(handle) = dialog_window_handle(DIALOG_ID, cx) {
+            handle.accept(cx);
         }
     }
+}
 
-    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        match text_key(ev) {
-            TextKey::Escape if self.menu.is_some() => {
-                self.menu = None;
-                cx.stop_propagation();
-            }
-            TextKey::Escape | TextKey::Enter => return,
-            TextKey::Tab => {
-                self.field = if self.field == Field::Old {
-                    Field::New
-                } else {
-                    Field::Old
-                };
-                cx.stop_propagation();
-            }
-            TextKey::Backspace => {
-                self.text_mut(self.field).pop();
-                cx.stop_propagation();
-            }
-            TextKey::Insert(text) => {
-                let field = self.field;
-                let target = self.text_mut(field);
-                target.extend(text.chars().filter(|c| c.is_ascii_digit() || *c == '.'));
-                cx.stop_propagation();
-            }
-            TextKey::Other => return,
-        }
-        cx.notify();
+fn reject(cx: &mut App) {
+    if let Some(handle) = dialog_window_handle(DIALOG_ID, cx) {
+        handle.reject(cx);
     }
+}
 
-    fn combo(&self, field: Field, id: &'static str, cx: &mut Context<Self>) -> gpui::Div {
-        let p = Palette::of(cx);
-        let text = match field {
-            Field::Old => self.old.clone(),
-            Field::New => self.new.clone(),
-        };
-        let focused = self.field == field && self.menu.is_none();
-        let entity = cx.entity().downgrade();
-        let arrow_entity = entity.clone();
-        let combo = editable_combo(
-            id,
-            &text,
-            112.0,
-            focused,
-            self.menu == Some(field),
-            &p,
-            move |_, window, cx| {
-                if let Some(this) = entity.upgrade() {
-                    this.update(cx, |this, cx| {
-                        window.focus(&this.focus, cx);
-                        this.field = field;
-                        this.menu = None;
-                        cx.notify();
-                    });
-                }
-            },
-            move |_, window, cx| {
-                if let Some(this) = arrow_entity.upgrade() {
-                    this.update(cx, |this, cx| {
-                        window.focus(&this.focus, cx);
-                        this.field = field;
-                        this.menu = if this.menu == Some(field) {
-                            None
-                        } else {
-                            Some(field)
-                        };
-                        cx.notify();
-                    });
-                }
-            },
-        );
-        let mut wrap = div().relative().child(combo);
-        if self.menu == Some(field) {
-            let entries: Vec<String> = PRESETS.iter().map(|s| (*s).to_owned()).collect();
-            let current = PRESETS.iter().position(|s| *s == text.as_str());
-            wrap = wrap.child(div().absolute().top(px(26.0)).left_0().child(popup_list(
-                id,
-                None,
-                112.0,
-                &entries,
-                current,
-                &p,
-                cx,
-                move |this: &mut Self, picked, _, cx| {
-                    if let Some(ix) = picked {
-                        *this.text_mut(field) = PRESETS[ix].to_owned();
-                    }
-                    this.menu = None;
-                    cx.notify();
-                },
-            )));
-        }
-        wrap
+impl Focusable for SetNewFpsWindow {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.change_focus.clone()
+    }
+}
+
+impl AppDialog for SetNewFpsWindow {
+    fn enter(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.change(cx);
     }
 }
 
 impl Render for SetNewFpsWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::of(cx);
-        let old = rate(&self.old);
-        let new = rate(&self.new);
+        let colours = ControlColours::active(cx);
+        let dir = program_direction(cx);
         let problem = tr(cx, "conversion-type-a-frame-rate-such");
-        let old_combo = self.combo(Field::Old, "fps-old", cx);
-        let new_combo = self.combo(Field::New, "fps-new", cx);
-        let mut old_col = div().flex().flex_col().gap(px(6.0)).child(old_combo);
-        if old.is_none() {
-            old_col = old_col.child(note(problem.clone(), p.danger));
-        }
-        let mut new_col = div().flex().flex_col().gap(px(6.0)).child(new_combo);
-        match (old, new) {
-            (_, None) => new_col = new_col.child(note(problem, p.danger)),
-            (Some(o), Some(n)) => {
-                let scale = tr_args(
-                    cx,
-                    "conversion-every-start-and-end-time",
-                    &[("arg1", FluentValue::from(format!("{:.3}", o / n)))],
-                );
-                new_col = new_col.child(note(scale, p.muted));
-            }
-            (None, Some(_)) => {}
-        }
-        let label_width = 104.0;
-        div()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .child(form_row(
+        let presets = PRESETS.map(SharedString::from);
+        let rates = self.rates(cx);
+        let scale = rates.0.zip(rates.1).map(|(old, new)| {
+            let factor = FluentValue::from(format!("{:.3}", old / new));
+            tr_args(
+                cx,
+                "conversion-every-start-and-end-time",
+                &[("arg1", factor)],
+            )
+        });
+        let field = |id: &'static str,
+                     name: SharedString,
+                     input: &Entity<InputState>,
+                     valid: bool,
+                     scale: Option<String>| {
+            let said = if valid {
+                scale.clone().map(SharedString::from).unwrap_or_default()
+            } else {
+                problem.clone()
+            };
+            let combo = EditableComboBox::new(id, input, presets.to_vec())
+                .aria_label(name.clone())
+                .aria_description(said);
+            let column = column(6.0, dir)
+                .child(div().w(px(112.0)).child(combo))
+                .when(!valid, |column| {
+                    column.child(note(problem.clone(), colours.danger))
+                })
+                .children(scale.map(|scale| note(scale, colours.muted)));
+            (name, column.into_any_element())
+        };
+        let rows = [
+            field(
+                "fps-old",
                 tr(cx, "conversion-subtitles-fps"),
-                label_width,
-                old_col,
-            ))
-            .child(form_row(tr(cx, "conversion-new-fps"), label_width, new_col))
+                &self.old,
+                rates.0.is_some(),
+                None,
+            ),
+            field(
+                "fps-new",
+                tr(cx, "conversion-new-fps"),
+                &self.new,
+                rates.1.is_some(),
+                scale,
+            ),
+        ];
+        form(rows, cx)
     }
 }
 
 impl DialogContent for SetNewFpsWindow {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
-        let enabled = rate(&self.old).is_some() && rate(&self.new).is_some();
-        let mut change = push_button("fps-ok", tr(cx, "conversion-change-fps"), true, enabled, &p)
-            .track_focus(&self.change_focus);
-        if enabled {
-            change = change.on_click(cx.listener(|this, _, _, cx| this.change(cx)));
-        }
-        let cancel = push_button("fps-cancel", tr(cx, "conversion-cancel"), false, true, &p)
-            .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
+        let enabled = matches!(self.rates(cx), (Some(_), Some(_)));
+        let change = push_button("fps-ok", tr(cx, "conversion-change-fps"), true, enabled)
+            .track_focus(&self.change_focus)
+            .on_click(cx.listener(|this, _, _, cx| this.change(cx)));
+        let cancel = push_button("fps-cancel", tr(cx, "conversion-cancel"), false, true)
+            .on_click(|_, _, cx| reject(cx));
         vec![change.into_any_element(), cancel.into_any_element()]
     }
 }
 
-pub(crate) fn open_set_new_fps(window: &mut Window, cx: &mut App) -> bool {
+pub(crate) fn open_set_new_fps(cx: &mut App) -> bool {
     if active_session_id(cx).is_none() {
         return false;
     }
-    if let Some(open) = cx.try_global::<OpenSetNewFps>().map(|open| open.0.clone())
-        && open.is_open(cx)
-    {
-        open.raise(cx);
-        return true;
-    }
-    let handle: DialogHandle = Rc::default();
-    let view = cx.new(|cx| SetNewFpsWindow::new(handle.clone(), cx));
-    let enter = view.downgrade();
-    let mut spec = DialogWindowSpec::new("setNewFps", tr(cx, "conversion-set-new-fps"));
+    let mut spec = DialogWindowSpec::titled(DIALOG_ID, "conversion-set-new-fps");
     spec.modality = Modality::Window;
     spec.resizable = false;
-    spec.initial_focus = Some(view.read(cx).focus.clone());
-    spec.default_button = Some(view.read(cx).change_focus.clone());
-    spec.on_enter = Some(Rc::new(move |_, cx| {
-        if let Some(view) = enter.upgrade() {
-            view.update(cx, |this, cx| this.change(cx));
-        }
-    }));
-    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
-        return false;
-    };
-    *handle.borrow_mut() = Some(opened.clone());
-    cx.set_global(OpenSetNewFps(opened));
+    show_dialog_window(
+        spec,
+        |window, cx| cx.new(|cx| SetNewFpsWindow::new(window, cx)),
+        cx,
+    );
     true
 }

@@ -12,7 +12,7 @@ use hikari_theme::{Colour, Roles};
 use crate::ass_input::AssTextInput;
 
 const TIP_DELAY: Duration = Duration::from_millis(600);
-const TIP_BELOW_POINTER: Pixels = px(18.0);
+pub(crate) const TIP_BELOW_POINTER: Pixels = px(18.0);
 const STROKE: f32 = 1.2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,6 +120,10 @@ impl AssTextInput {
             self.problem_hover.delay = None;
             cx.notify();
         }
+    }
+
+    pub(crate) fn over_a_problem(&self) -> bool {
+        self.problem_hover.range.is_some()
     }
 
     pub(crate) fn problem_tip(

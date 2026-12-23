@@ -16,7 +16,7 @@ use hikari_shell::{
 };
 
 use crate::controller::SpellingServiceEntity;
-use crate::panel::BODY_TEXT_PX;
+use crate::panel::program_text;
 
 const DIALOG_ID: &str = "spellAddedWords";
 const LIST_WIDTH: f32 = 300.0;
@@ -164,13 +164,12 @@ impl Render for AddedWordsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = ControlColours::active(cx);
         let list = self.render_list(cx);
-        let content = div()
+        let content = program_text(div(), cx)
             .id("spell-added-words-dialog")
             .flex()
             .flex_col()
             .gap(px(8.0))
             .text_color(rgba(c.text))
-            .text_size(px(BODY_TEXT_PX))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();

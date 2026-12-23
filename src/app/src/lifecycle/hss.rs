@@ -20,6 +20,7 @@ use hikari_subtitle::{LineId, SavePlace, SubtitleFormat};
 use hikari_workspace::nearest_project_root;
 
 use super::dialog_window::{tr, tr_args, tr_count};
+use crate::document_commands::window_of;
 
 const LISTED_IN_LOG: usize = 20;
 const LISTED_IN_NOTICE: usize = 3;
@@ -243,9 +244,7 @@ fn notify(
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let mut notice = LogNoticeRequest::new(severity, title, text).details(details);
-    notice.window = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|ws| ws.0.read(cx).window_of(id));
+    notice.window = window_of(id, cx);
     post_notice(cx, notice);
 }
 
@@ -368,7 +367,7 @@ pub(crate) fn tell_unreachable(id: DocumentId, target: &Path, moved: MovedPaths,
 #[cfg(test)]
 mod tests {
     use gpui::{AppContext as _, Entity, TestAppContext};
-    use hikari_document::{AutosaveRequest, AutosaveStatus};
+    use hikari_document::{ACTIVE_LINE_KEY, AutosaveRequest, AutosaveStatus};
     use hikari_document::{RecoveryStore, load_subtitle_file_sync, start_background_autosave};
     use hikari_hss::attachment_file;
     use hikari_settings::{Defaults, ids};
@@ -382,6 +381,7 @@ mod tests {
     use super::*;
     use crate::background_open::load_options;
     use crate::document_commands::save_document;
+    use crate::video_wiring::shown_script;
 
     const EPISODE: &str = "HikariSub Source 1
 include: op.hss
@@ -469,6 +469,25 @@ style: Default
         let mut line = Line::clone(document.lines().nth(row).unwrap());
         line.text = text.as_bytes().to_vec();
         document.replace_line(SharedLine::new(line))
+    }
+
+    #[gpui::test]
+    fn a_save_alone_leaves_the_script_on_the_video_as_it_was(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let opened = Opened::episode("picture", cx);
+            opened.edit(cx, |doc| set_text(doc, 1, "Two"));
+            let session = |cx: &App| opened.workspace.read(cx).session_entity(opened.id).unwrap();
+            let shown = |cx: &App| shown_script(opened.id, session(cx).read(cx).session(), cx);
+            let before = shown(cx);
+            save_document(opened.id, None, cx).unwrap();
+            let saved = session(cx);
+            let info = saved.read(cx).document().parts();
+            assert!(info.script_info(ACTIVE_LINE_KEY).is_some());
+            assert_eq!(
+                String::from_utf8(shown(cx)).unwrap(),
+                String::from_utf8(before).unwrap()
+            );
+        });
     }
 
     #[gpui::test]

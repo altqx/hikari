@@ -42,7 +42,7 @@ pub(crate) const OPEN_FOLDER: &str = "GLOBAL_OPEN_FOLDER";
 pub(crate) const CLOSE_PROJECT: &str = "GLOBAL_CLOSE_PROJECT";
 const LAST_TABS: &str = "project.last_tabs";
 const REOPEN_TABS: &str = "project.reopen_tabs";
-const TRUST: &str = "project.trust";
+pub(crate) const TRUST: &str = "project.trust";
 const RELOAD: &str = "project.reload";
 const TRUST_NOT_NOW: &str = "project.trust_not_now";
 const KEY_VALUES_SETTINGS: &str = "project.key_values_settings";
@@ -720,11 +720,13 @@ fn close_project(window: WindowId, cx: &mut App) -> Result<Value, CommandError> 
     activate(window, cx);
     after_review(
         move |cx| {
-            let tabs: Vec<TabId> = workspace(cx)
-                .map(|ws| ws.read(cx).tabs_in(window).collect())
-                .unwrap_or_default();
+            let tabs = move |cx: &App| {
+                workspace(cx)
+                    .map(|ws| ws.read(cx).tabs_in(window).collect())
+                    .unwrap_or_default()
+            };
             let finish = move |cx: &mut App| finish_close_project(window, cx);
-            review_tabs_then(&tabs, Wording::Open, finish, cx);
+            review_tabs_then(tabs, Wording::Open, finish, cx);
         },
         cx,
     );

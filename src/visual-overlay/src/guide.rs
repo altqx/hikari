@@ -1,4 +1,5 @@
 use gpui::{App, Div, SharedString, div, prelude::*, px};
+use hikari_shell::LocaleDirectionExt as _;
 use hikari_visual_tools::{Family, family_info};
 
 use crate::dialogs::VisualToolGuideState;
@@ -67,6 +68,7 @@ pub(crate) fn render_guide(family: Family, cx: &App) -> Div {
     let state = VisualToolGuideState::for_family(family, cx);
     let mut body = div()
         .w(px(300.0))
+        .text_align_for(p.dir)
         .flex()
         .flex_col()
         .gap(px(4.0))
@@ -93,7 +95,7 @@ pub(crate) fn render_guide(family: Family, cx: &App) -> Div {
         lines = lines.child(
             div()
                 .flex()
-                .flex_row()
+                .flex_row_for(p.dir)
                 .child(
                     div()
                         .w(px(12.0))
@@ -116,7 +118,7 @@ pub(crate) fn render_guide(family: Family, cx: &App) -> Div {
         keys = keys.child(
             div()
                 .flex()
-                .flex_row()
+                .flex_row_for(p.dir)
                 .gap(px(12.0))
                 .child(
                     div()

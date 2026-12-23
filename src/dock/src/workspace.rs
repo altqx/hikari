@@ -10,10 +10,10 @@ use gpui::{
     Task, WeakFocusHandle, Window, WindowId, canvas, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::dock::{DockEvent, NodeId, PaneNode, PaneRef, PanelId};
-use gpui_component::{Placement, h_flex};
+use gpui_component::h_flex;
 
 use crate::chrome::{DockA11yShared, DockLabels, DockPalette, create_dock_area_accessible};
-use crate::drag::{DockDragSession, DropHighlight, FloatingWindowMenuAction, hit_test_drop_zone};
+use crate::drag::FloatingWindowMenuAction;
 use crate::envelope::{
     DEFAULT_MAX_PANELS, ENVELOPE_SCHEMA_VERSION, RestoreOutcome, WorkspaceEnvelope,
 };
@@ -25,7 +25,6 @@ use crate::focus::{
     ESCAPE_KEEPS_FOCUS_PANELS, GRID_PANEL_NAME, mark_tab_focus, order_panel_cycle,
     panel_initial_focus, register_workspace,
 };
-use crate::geometry::{DropZone, ScreenRect, drop_keeps_its_group};
 use crate::group_header::{FloatToggler, LockedDragHandler, MenuRequester};
 use crate::header::{
     DOCK_HEADER_HEIGHT, GroupHeaderLayout, MenuTrigger, PanelHeaderDescriptor, TabMeasurement,
@@ -36,6 +35,7 @@ use crate::panel::{
     PanelCatalog, PanelInfo, PanelMinimums, PanelState, find_panel_placement, panel_least_for_body,
     register_window_catalog, unregister_window_catalog,
 };
+use crate::panel_drag::{PanelDrop, drag_tracker, dropped_on_area};
 use crate::place::{PanelPlace, docked_rect};
 use crate::pointer::report_moved_focus;
 use crate::separator::border_layer;
@@ -61,6 +61,8 @@ pub enum DockWorkspaceEvent {
         can_move_right: bool,
     },
     SideBarsChanged,
+    /// Dragged panels were docked, maybe into a floating window.
+    PanelsDropped,
     LayoutChangeRefused {
         panel_name: Option<String>,
     },
@@ -81,6 +83,8 @@ pub enum DockWorkspaceEvent {
     PanelShown {
         panel_name: String,
     },
+    /// A floating window closed with its panels, by its own close button or its menu.
+    FloatingPanelsClosed,
 }
 
 /// Builds a panel that is known by name but not yet in the catalog (lazy first open).
@@ -110,7 +114,6 @@ pub struct DockWorkspace {
     panel_min_sizes: HashMap<String, Size<Pixels>>,
     main_window_id: WindowId,
     main_window: AnyWindowHandle,
-    active_drag: Option<DockDragSession>,
     floating_panel_active: Option<String>,
     last_focus: HashMap<String, WeakFocusHandle>,
     hovered_panel: Option<(WindowId, String)>,
@@ -200,6 +203,7 @@ impl DockWorkspace {
             let _ = weak.update(cx, |ws, cx| {
                 ws.closed_floating.extend(panels);
                 cx.emit(DockWorkspaceEvent::SideBarsChanged);
+                cx.emit(DockWorkspaceEvent::FloatingPanelsClosed);
                 cx.notify();
             });
         });
@@ -236,6 +240,10 @@ impl DockWorkspace {
             &dock_area,
             window,
             |this, _, event: &DockEvent, window, cx| {
+                if let DockEvent::DragDrop { item, target } = event {
+                    let target = PanelDrop::on(*target, window);
+                    dropped_on_area(&this.floating_host.clone(), item, target, cx);
+                }
                 if matches!(event, DockEvent::LayoutChanged) {
                     this.fit_middle_to_minimums(window, cx);
                     cx.notify();
@@ -281,7 +289,6 @@ impl DockWorkspace {
             panel_min_sizes: HashMap::new(),
             main_window_id,
             main_window,
-            active_drag: None,
             floating_panel_active: None,
             last_focus: HashMap::new(),
             hovered_panel: None,
@@ -441,6 +448,7 @@ impl DockWorkspace {
     /// Replaces both side bars (toggle, swap, reset) and tells subscribers to persist them.
     pub fn set_sidebars(&mut self, state: SideBarFrameState, cx: &mut Context<Self>) {
         self.sidebars = state;
+        self.measure_middle_again();
         cx.emit(DockWorkspaceEvent::SideBarsChanged);
         cx.notify();
     }
@@ -752,6 +760,7 @@ impl DockWorkspace {
         self.closed_floating.clone_from(&target.closed_floating);
         self.preset.clone_from(&target.preset);
         self.saved_layout.clone_from(&target.saved_layout);
+        self.measure_middle_again();
         self.refresh_constraints(window, cx);
         let floating = target.resolved_floating_windows();
         for panel in floating.iter().flat_map(|window| &window.panels) {
@@ -775,27 +784,45 @@ impl DockWorkspace {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<AnyWindowHandle, DockError>> {
+        Self::tear_out_group(ws, &[panel_name.to_owned()], 0, window, cx)
+    }
+
+    pub(crate) fn tear_out_group(
+        ws: &Entity<Self>,
+        panel_names: &[String],
+        shown: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<AnyWindowHandle, DockError>> {
         let host = ws.read(cx).floating_host.clone();
         let movable = !ws.read(cx).is_locked(cx)
-            && ws
-                .read(cx)
-                .panel_meta(panel_name)
-                .is_some_and(|meta| meta.floatable);
-        if movable {
+            && panel_names.iter().all(|name| ws.read(cx).floatable(name));
+        for name in panel_names.iter().filter(|_| movable) {
             let from_sidebar = ws.update(cx, |ws, cx| {
-                ws.closed_floating.remove(panel_name);
-                ws.take_from_sidebar(panel_name, cx)
+                ws.closed_floating.remove(name);
+                ws.take_from_sidebar(name, cx)
             });
-            let entry = ws.read(cx).catalog.get(panel_name);
+            let entry = ws.read(cx).catalog.get(name);
             if let Some(entry) = entry.filter(|_| from_sidebar) {
                 Self::dock_in_place(ws, &entry, window, cx);
             }
             ws.update(cx, |ws, cx| {
-                ws.remember_place(panel_name, cx);
-                ws.float_over_place(panel_name, window, cx);
+                ws.remember_place(name, cx);
+                ws.float_over_place(name, window, cx);
             });
         }
-        FloatingHost::tear_out(host, panel_name, window, cx)
+        FloatingHost::tear_out_group(host, panel_names, shown, window, cx)
+    }
+
+    pub(crate) fn floatable(&self, panel_name: &str) -> bool {
+        self.panel_meta(panel_name)
+            .is_some_and(|meta| meta.floatable)
+    }
+
+    pub(crate) fn forget_side_bar_slots(&mut self, panel_names: &[String]) {
+        for name in panel_names {
+            self.sidebar_origins.remove(name);
+        }
     }
 
     /// Sets where a panel docks when nothing it was next to is docked any more.
@@ -1228,7 +1255,7 @@ impl DockWorkspace {
         })
     }
 
-    fn focus_on_next_frame(ws: &Entity<Self>, panel_name: &str, window: &Window) {
+    pub(crate) fn focus_on_next_frame(ws: &Entity<Self>, panel_name: &str, window: &Window) {
         let (ws, name) = (ws.downgrade(), panel_name.to_owned());
         window.on_next_frame(move |window, cx| {
             let _ = ws.update(cx, |ws, cx| ws.focus_panel(&name, window, cx));
@@ -1763,6 +1790,9 @@ impl DockWorkspace {
     /// Raises every middle split slot that is below its panels' least size, as KDDW clamps
     /// to `Docking.setMinimumSize`, taking the room from the nearest siblings that can spare it.
     pub fn fit_middle_to_minimums(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.middle_size.get() == Size::default() {
+            return;
+        }
         let least = self.panel_least_sizes(cx);
         let mut fits = Vec::new();
         if let Some(tree) = self.dock_area.read(cx).layout(DockPlacement::Center) {
@@ -1776,6 +1806,10 @@ impl DockWorkspace {
                 area.set_split_sizes(node, sizes, window, cx);
             }
         });
+    }
+
+    fn measure_middle_again(&self) {
+        self.middle_size.set(Size::default());
     }
 
     fn middle_measurer(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -1883,242 +1917,12 @@ impl DockWorkspace {
         width
     }
 
-    pub fn active_drag(&self) -> Option<&DockDragSession> {
-        self.active_drag.as_ref()
-    }
-
     pub fn main_window_id(&self) -> WindowId {
         self.main_window_id
     }
 
     pub fn main_window(&self) -> AnyWindowHandle {
         self.main_window
-    }
-
-    /// Begins an in-app dock drag for `panel_name` (tearing it out if currently docked, or
-    /// dragging the whole floating group if already floating). Refuses when the layout is locked.
-    pub fn begin_drag(
-        ws: &Entity<Self>,
-        panel_name: &str,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<(), DockError>> {
-        if ws.read(cx).is_locked(cx) {
-            let panel = Some(panel_name.to_string());
-            ws.update(cx, |_, cx| {
-                cx.emit(DockWorkspaceEvent::LayoutChangeRefused { panel_name: panel });
-            });
-            return Task::ready(Err(DockError::LayoutLocked));
-        }
-
-        let (source_window, already_floating, group_panels) = {
-            let state = ws.read(cx);
-            let host = state.floating_host.read(cx);
-            let is_floating = host.is_floating(panel_name);
-            let panels = if is_floating {
-                host.floating_group_panels(panel_name)
-            } else {
-                vec![panel_name.to_string()]
-            };
-            (state.main_window_id, is_floating, panels)
-        };
-
-        if already_floating {
-            ws.update(cx, |this, cx| {
-                this.active_drag = Some(DockDragSession {
-                    source_window,
-                    panels: group_panels,
-                    active_highlight: None,
-                });
-                cx.notify();
-            });
-            return Task::ready(Ok(()));
-        }
-
-        let tear = Self::tear_out_panel(ws, panel_name, window, cx);
-        let ws = ws.clone();
-        cx.spawn(async move |cx| {
-            tear.await?;
-            cx.update(|cx| {
-                ws.update(cx, |this, cx| {
-                    this.active_drag = Some(DockDragSession {
-                        source_window,
-                        panels: group_panels,
-                        active_highlight: None,
-                    });
-                    cx.notify();
-                });
-            });
-            Ok(())
-        })
-    }
-
-    /// Updates the drop highlight for an active drag over `target_panel` inside `target_window`.
-    ///
-    /// Rejects cross-window drops (`target_window != session.source_window`) and drops that would
-    /// empty the target group.
-    pub fn update_drag(
-        &mut self,
-        target_window: WindowId,
-        target_panel: &str,
-        target_group_rect: ScreenRect,
-        pointer: (i32, i32),
-        cx: &mut Context<Self>,
-    ) -> Option<DropHighlight> {
-        let session = self.active_drag.as_ref()?;
-        if session.source_window != target_window {
-            if let Some(drag) = self.active_drag.as_mut() {
-                drag.active_highlight = None;
-            }
-            cx.notify();
-            return None;
-        }
-        let zone = hit_test_drop_zone(target_group_rect, pointer, DOCK_HEADER_HEIGHT as i32);
-        let Some(zone) = zone else {
-            if let Some(drag) = self.active_drag.as_mut() {
-                drag.active_highlight = None;
-            }
-            cx.notify();
-            return None;
-        };
-        let state = self.dock_area.read(cx).dump(cx);
-        let target_group = find_group_in_area(&state, target_panel)
-            .map(|(names, _)| names)
-            .unwrap_or_else(|| vec![target_panel.to_string()]);
-        if !drop_keeps_its_group(zone, &session.panels, &target_group) {
-            if let Some(drag) = self.active_drag.as_mut() {
-                drag.active_highlight = None;
-            }
-            cx.notify();
-            return None;
-        }
-        let palette = DockPalette::from_app(cx);
-        let highlight = DropHighlight::for_palette(target_panel, zone, target_group_rect, &palette);
-        if let Some(drag) = self.active_drag.as_mut() {
-            drag.active_highlight = Some(highlight.clone());
-        }
-        cx.notify();
-        Some(highlight)
-    }
-
-    /// Commits an active drag into `target_window` at the active [`DropHighlight`], returning
-    /// `Ok(true)` if docked or `Ok(false)` if no valid drop target was highlighted.
-    pub fn commit_drag(
-        ws: &Entity<Self>,
-        target_window: &mut Window,
-        cx: &mut App,
-    ) -> Result<bool, DockError> {
-        let session = ws.update(cx, |this, cx| {
-            cx.notify();
-            this.active_drag.take()
-        });
-        let Some(session) = session else {
-            return Ok(false);
-        };
-        if target_window.window_handle().window_id() != session.source_window {
-            return Ok(false);
-        }
-        let Some(highlight) = session.active_highlight else {
-            return Ok(false);
-        };
-
-        let (dock_area, floating_host, catalog) = {
-            let state = ws.read(cx);
-            (
-                state.dock_area.clone(),
-                state.floating_host.clone(),
-                state.catalog.clone(),
-            )
-        };
-
-        let target_entry = catalog
-            .get(&highlight.target_panel)
-            .ok_or_else(|| DockError::PanelNotFound(highlight.target_panel.clone()))?;
-        let target_id = target_entry.panel_id(cx);
-        let Some(target_placement) = find_panel_placement(dock_area.read(cx), target_id) else {
-            return Ok(false);
-        };
-
-        let mut moved_entries = Vec::with_capacity(session.panels.len());
-        for name in &session.panels {
-            if let Some(floating) =
-                floating_host.update(cx, |host, cx| host.close_panel_without_docking(name, cx))
-            {
-                moved_entries.push(floating.entry);
-            } else if let Some(entry) = catalog.get(name) {
-                dock_area.update(cx, |area, cx| {
-                    entry.remove_from_dock(area, target_window, cx);
-                });
-                moved_entries.push(entry);
-            }
-        }
-        if moved_entries.is_empty() {
-            return Ok(false);
-        }
-
-        let target_node = dock_area
-            .read(cx)
-            .layout(target_placement)
-            .and_then(|tree| tree.find_panel_node(target_id));
-
-        for (ix, entry) in moved_entries.into_iter().enumerate() {
-            let view = entry.panel_view();
-            let panel_id = entry.panel_id(cx);
-            dock_area.update(cx, |area, cx| {
-                if ix == 0
-                    && let Some(node) = target_node
-                    && !highlight.zone.is_outer()
-                {
-                    area.add_panel_view(view, target_placement, None, target_window, cx);
-                    let insert = match highlight.zone {
-                        DropZone::InnerLeft => InsertTarget::Split {
-                            node,
-                            placement: Placement::Left,
-                            size: None,
-                        },
-                        DropZone::InnerRight => InsertTarget::Split {
-                            node,
-                            placement: Placement::Right,
-                            size: None,
-                        },
-                        DropZone::InnerTop => InsertTarget::Split {
-                            node,
-                            placement: Placement::Top,
-                            size: None,
-                        },
-                        DropZone::InnerBottom => InsertTarget::Split {
-                            node,
-                            placement: Placement::Bottom,
-                            size: None,
-                        },
-                        DropZone::InnerCenter => InsertTarget::Tabs {
-                            node,
-                            ix: None,
-                            activate: true,
-                        },
-                        DropZone::OuterLeft
-                        | DropZone::OuterRight
-                        | DropZone::OuterTop
-                        | DropZone::OuterBottom => unreachable!(),
-                    };
-                    area.move_panel(panel_id, insert, target_window, cx);
-                } else {
-                    let placement = match highlight.zone {
-                        DropZone::OuterLeft => DockPlacement::Left,
-                        DropZone::OuterRight => DockPlacement::Right,
-                        DropZone::OuterBottom => DockPlacement::Bottom,
-                        _ => target_placement,
-                    };
-                    area.add_panel_view(view, placement, None, target_window, cx);
-                }
-            });
-        }
-        Ok(true)
-    }
-
-    pub fn cancel_drag(&mut self, cx: &mut Context<Self>) {
-        self.active_drag = None;
-        cx.notify();
     }
 
     /// Executes a window-level menu action (`Dock` or `Close`) on a multi-group floating window.
@@ -2153,6 +1957,9 @@ impl DockWorkspace {
                     });
                     ws.update(cx, |ws, _| ws.closed_floating.insert(name));
                 }
+                ws.update(cx, |_, cx| {
+                    cx.emit(DockWorkspaceEvent::FloatingPanelsClosed);
+                });
             }
         }
         Ok(())
@@ -2395,6 +2202,7 @@ impl Render for DockWorkspace {
                     }
                 }),
             )
+            .child(drag_tracker(self.floating_host.clone()))
             .child(left_sb)
             .child(
                 div()
@@ -2581,7 +2389,7 @@ fn whole_on(frame: Bounds<Pixels>, target: Bounds<Pixels>) -> Bounds<Pixels> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::RefCell;
 
     use gpui::{EventEmitter, FocusHandle, Focusable, TestAppContext, point};
@@ -3141,7 +2949,7 @@ mod tests {
         assert!(field_focused(vcx, "grid"));
     }
 
-    fn video_and_editor(
+    pub(crate) fn video_and_editor(
         arrange: impl Fn(&mut DockArea, &PanelCatalog, &mut Window, &mut Context<DockArea>) + 'static,
         cx: &mut TestAppContext,
     ) -> (Entity<DockWorkspace>, &mut gpui::VisualTestContext) {
@@ -3350,6 +3158,65 @@ mod tests {
         assert_eq!(slots(vcx), [vec![600.0, 600.0], vec![360.0, 440.0]]);
     }
 
+    fn middle_split_sizes(
+        ws: &Entity<DockWorkspace>,
+        vcx: &mut gpui::VisualTestContext,
+    ) -> Vec<Option<f32>> {
+        ws.read_with(vcx, |ws, cx| {
+            let tree = ws.dock_area.read(cx).layout(DockPlacement::Center);
+            let PaneRef::Split { sizes, .. } = tree.unwrap().root().kind() else {
+                panic!("a split");
+            };
+            sizes
+                .iter()
+                .map(|size| size.map(|size| f32::from(size).round()))
+                .collect()
+        })
+    }
+
+    #[gpui::test]
+    fn a_restored_layout_keeps_its_widths_when_a_side_bar_closes_with_it(cx: &mut TestAppContext) {
+        let (ws, vcx) = video_and_editor(
+            |area, panels, window, cx| {
+                let group = |name| {
+                    let view = panels.get(name).unwrap().panel_view();
+                    crate::DockLayout::tabs().panel_view(view, cx)
+                };
+                let split = crate::DockLayout::h_split()
+                    .child(group("video"), Some(px(880.0)))
+                    .child(group("Editor"), Some(px(420.0)));
+                area.set_center(split, window, cx);
+            },
+            cx,
+        );
+        vcx.simulate_resize(gpui::size(px(1300.0), px(800.0)));
+        vcx.update(|window, cx| {
+            let catalog = ws.read(cx).catalog().clone();
+            crate::register_catalog_panels(&catalog, |_, _, _, _| None, cx);
+            ws.update(cx, |ws, cx| {
+                let least = Some(gpui::size(px(400.0), px(100.0)));
+                ws.set_panel_min_size("Editor", least, window, cx);
+            });
+        });
+        vcx.run_until_parked();
+        let saved = vcx.update(|_, cx| DockWorkspace::save_layout_json(&ws, cx).unwrap());
+        let mut bars = SideBarFrameState::with_defaults(&["Grid"], &[], 2400.0);
+        ws.update(vcx, |ws, cx| ws.set_sidebars(bars.clone(), cx));
+        vcx.run_until_parked();
+        assert_ne!(middle_split_sizes(&ws, vcx), [Some(880.0), Some(420.0)]);
+
+        bars.left.open = false;
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.set_sidebars(bars, cx);
+                ws.restore_layout_json(&saved, false, None, window, cx)
+                    .detach();
+            });
+        });
+        vcx.run_until_parked();
+        assert_eq!(middle_split_sizes(&ws, vcx), [Some(880.0), Some(420.0)]);
+    }
+
     #[gpui::test]
     fn panels_keep_their_minimum_width_when_the_middle_gets_another_width(cx: &mut TestAppContext) {
         let (ws, vcx) = video_and_editor(
@@ -3368,16 +3235,7 @@ mod tests {
         let widths = |width: f32, vcx: &mut gpui::VisualTestContext| {
             vcx.simulate_resize(gpui::size(px(width), px(800.0)));
             vcx.run_until_parked();
-            ws.read_with(vcx, |ws, cx| {
-                let tree = ws.dock_area.read(cx).layout(DockPlacement::Center);
-                let PaneRef::Split { sizes, .. } = tree.unwrap().root().kind() else {
-                    panic!("a split");
-                };
-                sizes
-                    .iter()
-                    .map(|size| size.map(|size| f32::from(size).round()))
-                    .collect::<Vec<_>>()
-            })
+            middle_split_sizes(&ws, vcx)
         };
         widths(960.0, vcx);
         vcx.update(|window, cx| {

@@ -516,7 +516,7 @@ A chapter, its start time as the title (Q924, Q932, Q933).
 | `disabled` | Flag: Matroska's enabled flag set to 0 | off |
 
 - **Times** are milliseconds. With a video loaded, the app snaps them to frame starts and stores the millisecond-rounded time mkvmerge writes for that frame, through the timecodes for variable frame rate. There is no early shift (Q933).
-- **Chapter order** is file order within each parent, and the app keeps it by start time.
+- **Chapter order** is file order within each parent, and the app keeps it by start time. In an `ordered` edition it is the order of playback, so the app keeps it as it is there.
 - **Nesting** has no limit. A cycle, or a `parent:` naming a Line, is listed in Problems and the chapter goes to the default edition.
 - **Compiling to ASS** leaves chapters out. The [mux](../ux/mkv-mux.md#chapters) writes them, and the app shows them on the seek bar and in the Chapters panel.
 
@@ -817,7 +817,7 @@ Lua's `math.*` and the node engine use a bundled, correctly rounded maths librar
   *.hss text eol=lf linguist-language=HikariSub-Source
   ```
 
-  Merge subtitles with HikariSub adds `merge=hikarisub diff=hikarisub` to the `*.hss` and `*.ass` lines ([source control](../ux/source-control.md#merge-and-diff-drivers)) (Q871, Q915).
+  It goes with `*.ass -text`, which keeps Git from converting the line endings of `.ass` files ([source control](../ux/source-control.md#line-endings)). Merge subtitles with HikariSub adds `merge=hikarisub diff=hikarisub` for both ([source control](../ux/source-control.md#merge-and-diff-drivers)) (Q871, Q915).
 - **`.gitignore`.** With **Also write ASS on save** on, the suggested `.gitignore` leaves the compiled `.ass` out (Q866).
 - **The `hikarisub` drivers**, which the opt-in defines in `.git/config`:
 

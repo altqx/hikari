@@ -61,6 +61,7 @@ pub struct Button {
     disabled: bool,
     checked: bool,
     joined: JoinedEdges,
+    height: Option<f32>,
     min_width: f32,
     side_padding: f32,
     elide: bool,
@@ -88,6 +89,7 @@ impl Button {
             disabled: false,
             checked: false,
             joined: JoinedEdges::default(),
+            height: None,
             min_width: 80.0,
             side_padding: 12.0,
             elide: false,
@@ -173,6 +175,12 @@ impl Button {
 
     pub fn min_width(mut self, width: f32) -> Self {
         self.min_width = width;
+        self
+    }
+
+    /// Overrides the height, for buttons qt-final sizes explicitly.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
         self
     }
 
@@ -452,13 +460,18 @@ impl RenderOnce for Button {
                     .bg(rgba(divider)),
             );
         }
+        let icon_ink = if self.kind == ButtonKind::Primary {
+            ink
+        } else {
+            colours.text
+        };
         if let Some(role) = &self.icon {
             face = match self.icon_colours.filter(|_| !self.disabled) {
                 Some((ink, accent)) => face.child(tinted_icon(role, ICON, ink, accent, window, cx)),
                 None => face.children(icon_element(
                     role,
                     ICON,
-                    colours.text,
+                    icon_ink,
                     self.disabled,
                     window,
                     cx,
@@ -515,7 +528,7 @@ impl RenderOnce for Button {
             .h(px(if icon_only {
                 ICON + 6.0
             } else {
-                button_height(window, cx)
+                self.height.unwrap_or_else(|| button_height(window, cx))
             }))
             .when(self.opens_list, |button| button.w_full())
             .min_w(px(if self.elide || icon_only || self.opens_list {
@@ -658,6 +671,36 @@ impl MenuChevron {
     }
 }
 
+/// A push button for the caller to draw, as qt-final's `Button`s with their own `background` are,
+/// with whether its focus outline shows.
+pub fn drawn_button(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Stateful<Div>, bool) {
+    let id = id.into();
+    let focus = control_focus(&id, None, true, window, cx);
+    let outlined = tab_focused(&focus, window, cx);
+    note_push_button(&focus, window, cx);
+    let space = space_held(&id, window, cx);
+    let on_click = Rc::new(on_click);
+    let on_space = Rc::clone(&on_click);
+    let button = div().id(id).track_focus(&focus).a11y_button(name.into());
+    let button = space_activates(
+        button,
+        space,
+        Rc::new(move |window, cx| on_space(&keyboard_click(), window, cx)),
+    )
+    .on_click(move |event, window, cx| {
+        if !is_space_click(event) {
+            on_click(event, window, cx);
+        }
+    });
+    (button, outlined)
+}
+
 fn keyboard_click() -> ClickEvent {
     ClickEvent::Keyboard(KeyboardClickEvent {
         button: KeyboardButton::Space,
@@ -686,6 +729,7 @@ pub struct ToolButton {
     fill: ToolFill,
     icon_size: f32,
     side: Option<f32>,
+    height: Option<f32>,
     checked: bool,
     disabled: bool,
     focus: Option<FocusHandle>,
@@ -707,6 +751,7 @@ impl ToolButton {
             fill: ToolFill::None,
             icon_size: ICON,
             side: None,
+            height: None,
             checked: false,
             disabled: false,
             focus: None,
@@ -734,6 +779,12 @@ impl ToolButton {
     /// Qt's `implicitWidth` and `implicitHeight`, for a button smaller than a control row.
     pub fn side(mut self, side: f32) -> Self {
         self.side = Some(side);
+        self
+    }
+
+    /// Qt's `implicitHeight`, for a button that isn't square.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
         self
     }
 
@@ -797,7 +848,8 @@ impl RenderOnce for ToolButton {
             .items_center()
             .justify_center()
             .flex_shrink_0()
-            .size(px(side))
+            .w(px(side))
+            .h(px(self.height.unwrap_or(side)))
             .rounded(px(RADIUS))
             .bg(base.map_or_else(transparent, rgba));
         if c.high_contrast && !self.disabled && self.checked {

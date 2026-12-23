@@ -269,6 +269,7 @@ pub struct SidecarRequest {
 
 struct SidecarRequestInner {
     answered: bool,
+    session: Option<String>,
     cancel: Option<Box<dyn FnOnce() + Send + 'static>>,
 }
 
@@ -280,6 +281,7 @@ impl SidecarRequest {
             generation,
             inner: Mutex::new(SidecarRequestInner {
                 answered: false,
+                session: None,
                 cancel: None,
             }),
         })
@@ -348,6 +350,14 @@ impl SidecarRequest {
             return;
         }
         guard.cancel = Some(Box::new(cancel));
+    }
+
+    fn set_session(&self, session: &str) {
+        self.inner.lock().expect("request mutex").session = Some(session.to_owned());
+    }
+
+    fn is_from(&self, session: &str) -> bool {
+        self.inner.lock().expect("request mutex").session.as_deref() == Some(session)
     }
 
     fn cancel(&self) {
@@ -442,6 +452,13 @@ impl WeakSidecarHost {
     pub fn cancel(&self, id: u64) {
         if let Some(core) = self.core.upgrade() {
             core.cancel(id);
+        }
+    }
+
+    /// Answers the API calls that `session` still waits for as cancelled.
+    pub fn cancel_calls_of(&self, session: &str) {
+        if let Some(core) = self.core.upgrade() {
+            core.cancel_calls_of(session);
         }
     }
 
@@ -1432,6 +1449,7 @@ impl HostCore {
                 );
                 return;
             };
+            request.set_session(session);
             let withdrawn = Arc::new(AtomicBool::new(false));
             let withdrawn_admit = Arc::clone(&withdrawn);
             let req_admit = Arc::clone(&request);
@@ -1589,6 +1607,16 @@ impl HostCore {
             .cloned();
         if let Some(req) = req {
             req.cancel();
+        }
+    }
+
+    fn cancel_calls_of(&self, session: &str) {
+        let incoming: Vec<_> = {
+            let st = self.state.lock().expect("host mutex");
+            st.incoming.values().cloned().collect()
+        };
+        for request in incoming.iter().filter(|request| request.is_from(session)) {
+            request.cancel();
         }
     }
 

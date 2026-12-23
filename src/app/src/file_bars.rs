@@ -1,9 +1,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
-use gpui::{App, BorrowAppContext as _, Global, Window};
+use gpui::{App, AppContext as _, BorrowAppContext as _, Global, Window};
 use hikari_document::{
     DocumentId, LoadError, ReloadTarget, StagedOpen, load_subtitle_file_sync, parse_subtitle_file,
 };
@@ -13,13 +13,17 @@ use hikari_settings::WindowId;
 use hikari_shell::{
     BarCommand, CommandError, CommandRegistry, I18nHandle, InlineBarAction, InlineBarSeverity,
     InlineBarSpec, PushButtonKind, ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle,
-    active_shell_window, command_dialog_host, command_window, inline_bar_order,
+    active_shell_window, command_dialog_host, command_window, has_unapplied_work, inline_bar_order,
     register_inline_bar_source,
 };
 use hikari_text_encoding::{encoding_label, reopen_encodings, suggested_encoding, utf8_from};
 use serde_json::{Value, json};
 
 use crate::background_open::load_options;
+use crate::background_save::{
+    is_writing, once_written, target_of, was_written_since, writes_so_far,
+};
+use crate::drive::{ask_drive, ask_drive_for};
 
 mod chooser;
 
@@ -32,6 +36,7 @@ const REOPEN_ENCODING: &str = "app.file_bars.reopen_encoding";
 const CHOOSE_ENCODING: &str = "app.file_bars.choose_encoding";
 const DISMISS_ENCODING: &str = "app.file_bars.dismiss_encoding";
 const CHANGED_ON_DISK: &str = "documents.changed_on_disk";
+const ACCEPT_PATIENCE: Duration = Duration::from_secs(5);
 const ACCEPT_FILE_ON_DISK: &str = "documents.accept_file_on_disk";
 
 /// qt-final's disk-change and encoding bars over the real workspace: the file each tab was
@@ -41,6 +46,8 @@ struct FileBars {
     read_at: HashMap<DocumentId, Option<SystemTime>>,
     changed: BTreeSet<DocumentId>,
     removed: BTreeSet<DocumentId>,
+    /// Tabs whose file Git removed, with the revision that was saved in it.
+    removed_by_git: HashMap<DocumentId, u64>,
     encodings: HashMap<DocumentId, String>,
 }
 
@@ -108,15 +115,21 @@ fn update_bars<R>(cx: &mut App, change: impl FnOnce(&mut FileBars) -> R) -> R {
 }
 
 fn record_file_time(id: DocumentId, path: &Path, cx: &mut App) {
-    let mtime = mtime(path);
+    target_of(path, cx);
+    let time = ask_drive(path, mtime, cx).flatten();
+    record_time(id, time, cx);
+}
+
+fn record_time(id: DocumentId, mtime: Option<SystemTime>, cx: &mut App) {
     update_bars(cx, |bars| {
         bars.read_at.insert(id, mtime);
         bars.changed.remove(&id);
         bars.removed.remove(&id);
+        bars.removed_by_git.remove(&id);
     });
 }
 
-fn remember(id: DocumentId, keep_encoding: bool, cx: &mut App) {
+fn remember(id: DocumentId, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
@@ -125,37 +138,36 @@ fn remember(id: DocumentId, keep_encoding: bool, cx: &mut App) {
         return;
     };
     let path = path.to_path_buf();
-    if !keep_encoding {
-        let always_utf8 = ws
-            .session(id, cx)
-            .is_some_and(|session| session.document().parts().native.is_some());
-        let is_text = document_format(id, cx).is_none();
-        let suggestion = suggested_encoding(bytes).filter(|_| is_text && !always_utf8);
-        update_bars(cx, |bars| match suggestion {
-            Some(name) => bars.encodings.insert(id, name),
-            None => bars.encodings.remove(&id),
-        });
-    }
+    let always_utf8 = ws
+        .session(id, cx)
+        .is_some_and(|session| session.document().parts().native.is_some());
+    let is_text = document_format(id, cx).is_none();
+    let suggestion = suggested_encoding(bytes).filter(|_| is_text && !always_utf8);
+    update_bars(cx, |bars| match suggestion {
+        Some(name) => bars.encodings.insert(id, name),
+        None => bars.encodings.remove(&id),
+    });
     record_file_time(id, &path, cx);
 }
 
 fn on_workspace(change: &WorkspaceChanged, cx: &mut App) {
     match change {
-        WorkspaceChanged::Opened(id) => remember(*id, false, cx),
-        WorkspaceChanged::Saved(id) => remember(*id, true, cx),
+        WorkspaceChanged::Opened(id) => remember(*id, cx),
         WorkspaceChanged::Closed(id) => update_bars(cx, |bars| {
             bars.read_at.remove(id);
             bars.changed.remove(id);
             bars.removed.remove(id);
+            bars.removed_by_git.remove(id);
             bars.encodings.remove(id);
         }),
         WorkspaceChanged::Reference(Some(id)) => {
             if !cx.global::<FileBars>().read_at.contains_key(id) {
-                remember(*id, false, cx);
+                remember(*id, cx);
             }
         }
         WorkspaceChanged::Activated(_) => check_external_change(cx),
         WorkspaceChanged::Reference(None)
+        | WorkspaceChanged::Saved(_)
         | WorkspaceChanged::Replaced { .. }
         | WorkspaceChanged::TabLabelsChanged => {}
     }
@@ -172,28 +184,43 @@ fn mark_unsaved(id: DocumentId, cx: &mut App) {
 
 /// Qt's `checkExternalChange`: run when the window becomes active and when a tab is shown.
 pub fn check_external_change(cx: &mut App) {
+    if !cx.has_global::<FileBars>() {
+        return;
+    }
     let Some((id, path)) = shown_in(active_shell_window(cx), cx) else {
         return;
     };
     let Some(&known) = cx.global::<FileBars>().read_at.get(&id) else {
         return;
     };
-    if !path.exists() {
+    if is_writing(&path, cx) {
+        return;
+    }
+    let look = move |path: &Path| {
+        let time = mtime(path);
+        let bytes = (time != known).then(|| fs::read(path).ok()).flatten();
+        (path.exists(), time, bytes)
+    };
+    let Some((exists, time, bytes)) = ask_drive(&path, look, cx) else {
+        return;
+    };
+    if !exists {
         if update_bars(cx, |bars| bars.removed.insert(id)) {
             mark_unsaved(id, cx);
         }
         return;
     }
     update_bars(cx, |bars| bars.removed.remove(&id));
-    if mtime(&path) == known {
+    if is_only_removed_by_git(id, cx) {
+        reload_changed(vec![id], cx);
         return;
     }
-    let Ok(bytes) = fs::read(&path) else {
+    let Some(bytes) = bytes else {
         return;
     };
     let ws = cx.global::<WorkspaceHandle>().0.read(cx);
     if ws.known_bytes(id) == Some(bytes.as_slice()) {
-        record_file_time(id, &path, cx);
+        record_time(id, time, cx);
     } else {
         update_bars(cx, |bars| bars.changed.insert(id));
     }
@@ -327,6 +354,12 @@ fn reload(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> 
         return Ok(Value::Null);
     };
     let target = reload_target(id, cx);
+    let from = path.clone();
+    once_written(&from, move |cx| read_again(id, path, target, cx), cx);
+    Ok(Value::Null)
+}
+
+fn read_again(id: DocumentId, path: PathBuf, target: Option<ReloadTarget>, cx: &mut App) {
     if document_format(id, cx).is_some() {
         let read = move |file: Result<StagedOpen, String>, cx: &mut App| {
             let file = file.ok().zip(target);
@@ -338,12 +371,11 @@ fn reload(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> 
         };
         let candidates = import_candidates(&path, cx);
         import_file(path, candidates, None, Box::new(read), cx);
-        return Ok(Value::Null);
+        return;
     }
     let staged = target
         .and_then(|target| load_subtitle_file_sync(&path, Some(target), &load_options()).ok());
     show_reloaded(id, staged, cx);
-    Ok(Value::Null)
 }
 
 fn show_reloaded(id: DocumentId, staged: Option<StagedOpen>, cx: &mut App) {
@@ -364,33 +396,147 @@ fn show_reloaded(id: DocumentId, staged: Option<StagedOpen>, cx: &mut App) {
         warn("documents-reload-subtitles", body, cx);
         return;
     }
-    remember(id, false, cx);
+    remember(id, cx);
+}
+
+/// Whether the tab has changes that are nowhere else. A tab whose file Git removed has none.
+pub fn has_unsaved_work(id: DocumentId, cx: &App) -> bool {
+    has_unapplied_work(id, cx) || (is_dirty(id, cx) && !is_only_removed_by_git(id, cx))
+}
+
+fn is_only_removed_by_git(id: DocumentId, cx: &App) -> bool {
+    let bars = cx.try_global::<FileBars>();
+    let Some(saved) = bars.and_then(|bars| bars.removed_by_git.get(&id)) else {
+        return false;
+    };
+    let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+    ws.session(id, cx)
+        .is_some_and(|session| session.revision() == *saved && session.draft_line().is_none())
+}
+
+/// Takes note that Git removed the files of `documents`, for example because another branch
+/// doesn't have them.
+pub fn note_removed_by_git(documents: Vec<DocumentId>, cx: &mut App) {
+    for id in documents {
+        let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+        let Some(revision) = ws.session(id, cx).map(|session| session.revision()) else {
+            continue;
+        };
+        if has_unsaved_work(id, cx) {
+            continue;
+        }
+        update_bars(cx, |bars| {
+            bars.removed.insert(id);
+            bars.removed_by_git.insert(id, revision);
+        });
+        mark_unsaved(id, cx);
+    }
+}
+
+fn was_saved_since(id: DocumentId, writes: u64, cx: &mut App) -> bool {
+    let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+    let file = ws.destination(id).map(Path::to_path_buf);
+    file.is_some_and(|file| was_written_since(&file, writes, cx))
+}
+
+/// Reads `documents` again in the background if their files changed, without asking. One with
+/// unsaved changes keeps them and gets the disk-change bar when it is shown.
+pub fn reload_changed(documents: Vec<DocumentId>, cx: &mut App) {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let reads: Vec<(PathBuf, Option<Vec<u8>>, ReloadTarget)> = documents
+        .iter()
+        .copied()
+        .filter(|&id| !has_unsaved_work(id, cx))
+        .filter_map(|id| {
+            let read = ws.read(cx);
+            let path = read.destination(id)?.to_path_buf();
+            let known = read.known_bytes(id)?.to_vec();
+            let known = (!is_only_removed_by_git(id, cx)).then_some(known);
+            Some((path, known, reload_target(id, cx)?))
+        })
+        .collect();
+    let writes = writes_so_far(cx);
+    let load = cx.background_spawn(async move {
+        let changed = reads.into_iter().filter(|(path, known, _)| {
+            fs::read(path).is_ok_and(|now| known.as_ref() != Some(&now))
+        });
+        let load = |(path, _, target): (PathBuf, _, _)| {
+            load_subtitle_file_sync(&path, Some(target), &load_options()).ok()
+        };
+        changed.filter_map(load).collect::<Vec<StagedOpen>>()
+    });
+    cx.spawn(async move |cx| {
+        let loaded = load.await;
+        cx.update(|cx| {
+            for staged in loaded {
+                let document = staged.replaces.map(|target| target.document);
+                if document
+                    .is_none_or(|id| has_unsaved_work(id, cx) || was_saved_since(id, writes, cx))
+                {
+                    continue;
+                }
+                if let Ok(id) = ws.update(cx, |ws, cx| ws.reload_in_place(staged, cx)) {
+                    remember(id, cx);
+                }
+            }
+            for id in documents {
+                forget_what_came_back(id, cx);
+            }
+            check_external_change(cx);
+        });
+    })
+    .detach();
+}
+
+/// Leaves a tab unsaved whose file is there again but couldn't be read.
+fn forget_what_came_back(id: DocumentId, cx: &mut App) {
+    let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+    let file = ws.destination(id).map(Path::to_path_buf);
+    if file.is_some_and(|file| ask_drive(&file, Path::exists, cx) == Some(true)) {
+        update_bars(cx, |bars| bars.removed_by_git.remove(&id));
+    }
 }
 
 /// Compares the tab's file with what the tab read or saved last, and shows the disk-change bar when it differs. A missing
-/// file differs too, without the bar.
+/// file differs too, without the bar. While the drive doesn't answer, what was seen last counts.
 pub fn differs_on_disk(id: DocumentId, cx: &mut App) -> bool {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
         return false;
     };
-    let Some(path) = ws.destination(id) else {
+    let Some(path) = ws.destination(id).map(Path::to_path_buf) else {
         return false;
     };
-    let Some(known) = ws.known_bytes(id) else {
+    if is_writing(&path, cx) {
         return false;
+    }
+    let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+    if ws.known_bytes(id).is_none() {
+        return false;
+    }
+    let Some(on_disk) = ask_drive(&path, |path| fs::read(path).ok(), cx) else {
+        return changed_on_disk(id, cx);
     };
-    let on_disk = fs::read(path).ok();
-    let differs = on_disk.as_deref() != Some(known);
-    if differs && on_disk.is_some() && cx.has_global::<FileBars>() {
-        update_bars(cx, |bars| bars.changed.insert(id));
+    let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+    let differs = on_disk.as_deref() != ws.known_bytes(id);
+    if differs && on_disk.is_some() {
+        found_changed(id, cx);
     }
     differs
 }
 
-/// Takes what a save wrote as the tab's baseline at once, for a save that follows before the event arrives.
-pub fn saved(id: DocumentId, cx: &mut App) {
+/// Shows the disk-change bar for the tab's file.
+pub fn found_changed(id: DocumentId, cx: &mut App) {
     if cx.has_global::<FileBars>() {
-        remember(id, true, cx);
+        update_bars(cx, |bars| bars.changed.insert(id));
+    }
+}
+
+/// `written_at` is the file's time right after the save wrote it.
+pub fn saved(id: DocumentId, written_at: Option<SystemTime>, cx: &mut App) {
+    if cx.has_global::<FileBars>() {
+        record_time(id, written_at, cx);
     }
 }
 
@@ -409,7 +555,7 @@ pub fn accept_file_on_disk(id: DocumentId, cx: &mut App) -> bool {
     let Some(path) = ws.read(cx).destination(id).map(Path::to_path_buf) else {
         return false;
     };
-    let Ok(bytes) = fs::read(&path) else {
+    let Some(Ok(bytes)) = ask_drive_for(ACCEPT_PATIENCE, &path, |path| fs::read(path), cx) else {
         return false;
     };
     ws.update(cx, |ws, _| ws.set_known_bytes(id, bytes));
@@ -440,24 +586,38 @@ fn reopen_with_encoding(
     window: Option<&Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    const TITLE: &str = "documents-reopen-with-encoding";
     let Some((id, path)) = target(window, cx) else {
         return Ok(Value::Null);
     };
+    let target = reload_target(id, cx);
+    let (from, encoding) = (path.clone(), encoding.to_owned());
+    let read = move |cx: &mut App| read_again_as(&encoding, id, path, target, cx);
+    once_written(&from, read, cx);
+    Ok(Value::Null)
+}
+
+fn read_again_as(
+    encoding: &str,
+    id: DocumentId,
+    path: PathBuf,
+    target: Option<ReloadTarget>,
+    cx: &mut App,
+) {
+    const TITLE: &str = "documents-reopen-with-encoding";
     let Ok(raw) = fs::read(&path) else {
         warn(TITLE, "documents-could-not-reload-the-subtitles", cx);
-        return Ok(Value::Null);
+        return;
     };
     let Some(utf8) = utf8_from(&raw, encoding) else {
         warn(TITLE, "documents-the-file-is-not-text-9da21eb4", cx);
-        return Ok(Value::Null);
+        return;
     };
-    let Some(target) = reload_target(id, cx) else {
-        return Ok(Value::Null);
+    let Some(target) = target else {
+        return;
     };
     let Ok(loaded) = parse_subtitle_file(&utf8, &path, &load_options()) else {
         warn(TITLE, "documents-could-not-reload-the-subtitles", cx);
-        return Ok(Value::Null);
+        return;
     };
     let staged = StagedOpen {
         path: path.clone(),
@@ -467,12 +627,11 @@ fn reopen_with_encoding(
     };
     if activate(staged, cx).is_err() {
         warn(TITLE, "documents-could-not-reload-the-subtitles", cx);
-        return Ok(Value::Null);
+        return;
     }
     mark_unsaved(id, cx);
     record_file_time(id, &path, cx);
     update_bars(cx, |bars| bars.encodings.remove(&id));
-    Ok(Value::Null)
 }
 
 /// Qt's `chooseReopenEncoding`: the detected encoding first, then the rest, in a list dialog.
@@ -587,7 +746,7 @@ pub fn install(cx: &mut App) {
 mod tests {
     use super::*;
     use crate::document_commands::mixes_encodings;
-    use gpui::{AppContext as _, TestAppContext};
+    use gpui::TestAppContext;
     use hikari_document::SubtitleFormat;
     use hikari_shell::{I18nEntity, WorkspaceEntity, install_shell_globals};
 
@@ -703,6 +862,64 @@ mod tests {
     }
 
     #[gpui::test]
+    fn only_tabs_without_unsaved_changes_take_what_git_wrote(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hikari-git-reload-{}", std::process::id()));
+        fs::create_dir_all(&folder).expect("folder");
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            install(cx);
+        });
+        let write = |name: &str, text: &str| {
+            let path = folder.join(name);
+            let cue = format!("1\n00:00:01,000 --> 00:00:02,500\n{text}\n\n");
+            fs::write(&path, cue).expect("subtitles");
+            path
+        };
+        let [clean, edited, edited_late, shown] =
+            ["clean.srt", "edited.srt", "late.srt", "shown.srt"].map(|name| {
+                let path = write(name, "main");
+                let opened = load_subtitle_file_sync(&path, None, &load_options()).expect("opens");
+                let id = cx.update(|cx| activate(opened, cx).expect("tab"));
+                write(name, "signs");
+                id
+            });
+        cx.update(|cx| {
+            mark_unsaved(edited, cx);
+            reload_changed(vec![clean, edited, edited_late], cx);
+            mark_unsaved(edited_late, cx);
+        });
+        cx.run_until_parked();
+        let text = |id: DocumentId, cx: &mut TestAppContext| {
+            ws.read_with(cx, |ws, cx| {
+                let document = ws.session(id, cx).expect("session").document();
+                let line = document.lines().next().expect("line");
+                String::from_utf8_lossy(&line.text).into_owned()
+            })
+        };
+        assert_eq!(text(clean, cx), "signs");
+        assert_eq!([text(edited, cx), text(edited_late, cx)], ["main", "main"]);
+        assert_eq!(ws.read_with(cx, |ws, _| ws.active_document()), Some(shown));
+
+        let is_unsaved = |cx: &mut TestAppContext| cx.update(|cx| has_unsaved_work(clean, cx));
+        fs::remove_file(folder.join("clean.srt")).expect("deletes");
+        cx.update(|cx| {
+            note_removed_by_git(vec![clean], cx);
+            reload_changed(vec![clean], cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|cx| is_dirty(clean, cx)) && !is_unsaved(cx));
+        write("clean.srt", "signs");
+        cx.update(|cx| reload_changed(vec![clean], cx));
+        cx.run_until_parked();
+        assert!(!cx.update(|cx| is_dirty(clean, cx)));
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
     fn an_encoding_is_never_asked_for_a_hss_file(cx: &mut TestAppContext) {
         let folder = std::env::temp_dir().join(format!("hk-hss-encoding-{}", std::process::id()));
         fs::create_dir_all(&folder).expect("folder");
@@ -721,7 +938,7 @@ mod tests {
                 fs::write(&path, &utf16).expect("writes");
                 let staged = load_subtitle_file_sync(&path, None, &load_options());
                 let id = activate(staged.expect("opens"), cx).expect("tab");
-                remember(id, false, cx);
+                remember(id, cx);
                 let suggested = cx.global::<FileBars>().encodings.contains_key(&id);
                 (suggested, mixes_encodings(id, cx))
             };

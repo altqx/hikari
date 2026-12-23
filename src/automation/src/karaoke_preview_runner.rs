@@ -44,6 +44,19 @@ struct RunnerState {
     pending: Option<Pending>,
     running: Option<(String, TemplaterDone)>,
     busy: bool,
+    stop_requested: bool,
+}
+
+impl RunnerState {
+    fn stop_current_run(&mut self) {
+        if !self.busy {
+            return;
+        }
+        self.stop_requested = true;
+        if let Some(host) = &self.host {
+            host.cancel();
+        }
+    }
 }
 
 struct RunnerShared {
@@ -64,7 +77,7 @@ impl RunnerShared {
         }
     }
 
-    fn start_next(&self) {
+    fn start_next(self: &Arc<Self>) {
         let to_start = {
             let mut st = self.lock();
             if st.busy || st.pending.is_none() {
@@ -81,27 +94,19 @@ impl RunnerShared {
             let next = st.pending.take().unwrap();
             let macro_name = host.info().macros[next.macro_index].name.clone();
             st.busy = true;
+            st.stop_requested = false;
             st.running = Some((macro_name, next.done));
-            (host, next.macro_index, next.snapshot)
+            (host, st.host_generation, next.macro_index, next.snapshot)
         };
 
-        let (host, macro_index, snapshot) = to_start;
+        let (host, generation, macro_index, snapshot) = to_start;
         if !host.run(macro_index as i32, &snapshot, true) {
-            let err = host.last_error();
-            let done = {
-                let mut st = self.lock();
-                st.busy = false;
-                st.running.take()
-            };
-            self.changed.notify_all();
-            if let Some((macro_name, done)) = done {
-                done(TemplaterRun {
-                    outcome: RunOutcome::Failed,
-                    macro_name,
-                    result: None,
-                    message: err,
-                });
-            }
+            self.on_finished(generation, RunOutcome::Failed, host.last_error());
+            return;
+        }
+        let mut st = self.lock();
+        if st.stop_requested {
+            st.stop_current_run();
         }
     }
 
@@ -118,16 +123,23 @@ impl RunnerShared {
     }
 
     fn on_finished(self: &Arc<Self>, generation: u64, outcome: RunOutcome, message: String) {
-        let (done, host_for_result, lost_host) = {
+        let (outcome, message, done, host_for_result, lost_host) = {
             let mut st = self.lock();
             if st.host_generation != generation {
                 return;
             }
             st.busy = false;
+            let stopped = std::mem::take(&mut st.stop_requested);
             let done = st.running.take();
             let host = st.host.clone();
             let lost = matches!(outcome, RunOutcome::ForceStopped | RunOutcome::HelperLost);
-            (done, host.clone(), if lost { host } else { None })
+            let (outcome, message) = if stopped && !lost {
+                (RunOutcome::Cancelled, String::new())
+            } else {
+                (outcome, message)
+            };
+            let lost_host = host.clone().filter(|_| lost);
+            (outcome, message, done, host, lost_host)
         };
         self.changed.notify_all();
 
@@ -191,6 +203,7 @@ impl KaraokePreviewRunner {
                     pending: None,
                     running: None,
                     busy: false,
+                    stop_requested: false,
                 }),
                 changed: Condvar::new(),
             }),
@@ -230,6 +243,7 @@ impl KaraokePreviewRunner {
             st.script = path.clone();
             st.running = None;
             st.busy = false;
+            st.stop_requested = false;
             st.host_generation = st.host_generation.wrapping_add(1);
             let generation = st.host_generation;
             let old = st.host.take();
@@ -391,10 +405,20 @@ impl KaraokePreviewRunner {
         self.start(macro_index, snapshot, done);
     }
 
+    /// The name the built-in templater gives the macro that [`Self::apply`] runs.
+    pub fn applied_macro(selected_only: bool) -> &'static str {
+        if selected_only {
+            "Apply karaoke template to selected lines"
+        } else {
+            "Apply karaoke template"
+        }
+    }
+
     pub fn stop(&self) {
-        let (pending, host) = {
+        let pending = {
             let mut st = self.shared.lock();
-            (st.pending.take(), st.host.clone().filter(|_| st.busy))
+            st.stop_current_run();
+            st.pending.take()
         };
         if let Some(pending) = pending {
             (pending.done)(TemplaterRun {
@@ -404,13 +428,10 @@ impl KaraokePreviewRunner {
                 message: String::new(),
             });
         }
-        if let Some(host) = host {
-            host.cancel();
-        }
     }
 
     fn start(&self, macro_index: usize, snapshot: MacroSnapshot, done: TemplaterDone) {
-        let cancel_host = {
+        {
             let mut st = self.shared.lock();
             st.pending = Some(Pending {
                 macro_index,
@@ -419,32 +440,18 @@ impl KaraokePreviewRunner {
             });
             if st.busy {
                 st.running = None;
-                st.host.clone()
-            } else {
-                None
+                st.stop_current_run();
+                return;
             }
-        };
-        if let Some(host) = cancel_host {
-            host.cancel();
-            return;
         }
         self.shared.start_next();
     }
 
     pub fn cancel(&self) {
-        let cancel_host = {
-            let mut st = self.shared.lock();
-            st.pending = None;
-            if st.busy {
-                st.running = None;
-                st.host.clone()
-            } else {
-                None
-            }
-        };
-        if let Some(host) = cancel_host {
-            host.cancel();
-        }
+        let mut st = self.shared.lock();
+        st.pending = None;
+        st.running = None;
+        st.stop_current_run();
     }
 }
 

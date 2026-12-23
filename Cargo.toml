@@ -66,6 +66,7 @@ sha2 = "=0.11.3"
 smallvec = "=1.16.6"
 sys-locale = "=0.3.2"
 toml = "=1.2.3"
+trash = "=5.4.2"
 unic-langid = "=0.9.6"
 unicode-bidi = "=0.3.18"
 unicode-properties = "=0.1.3"
@@ -144,12 +145,14 @@ hikari-webview-panel = { path = "src/webview-panel" }
 hikari-webview-wry = { path = "src/webview-wry" }
 
 [patch.crates-io]
-accesskit_windows = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.14" }
-gpui = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.14" }
-gpui_platform_linux = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.14" }
-gpui_platform_windows = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.14" }
-gpui_renderer_d3d11 = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.14" }
-gpui_renderer_wgpu = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.14" }
+accesskit_atspi_common = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.15" }
+accesskit_unix = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.15" }
+accesskit_windows = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.15" }
+gpui = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.15" }
+gpui_platform_linux = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.15" }
+gpui_platform_windows = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.15" }
+gpui_renderer_d3d11 = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.15" }
+gpui_renderer_wgpu = { git = "https://github.com/altqx/gpui", tag = "v0.3.0-hikari.15" }
 
 [profile.release]
 panic = "unwind"

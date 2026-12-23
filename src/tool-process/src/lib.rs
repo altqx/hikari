@@ -37,6 +37,8 @@ pub struct ToolLimits<'a> {
     pub quiet: Option<Duration>,
     pub prompts_open: Option<&'a AtomicUsize>,
     pub cancel: Option<&'a AtomicBool>,
+    /// Asked while the tool runs: false cancels it.
+    pub wanted: Option<&'a dyn Fn() -> bool>,
 }
 
 /// Runs `command` to its end and hands its output to `on_output` as it arrives.
@@ -93,7 +95,9 @@ pub fn run_tool(
             }
             continue;
         }
-        if limits.cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+        if limits.cancel.is_some_and(|c| c.load(Ordering::SeqCst))
+            || limits.wanted.is_some_and(|wanted| !wanted())
+        {
             end_process_tree(&mut child);
             return Ok(ToolEnd::Cancelled);
         }

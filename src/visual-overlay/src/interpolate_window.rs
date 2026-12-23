@@ -1,30 +1,31 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent,
-    Render, Rgba, SharedString, Subscription, Window, div, prelude::*, px, rgb,
+    AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, IntoElement, Render, Rgba,
+    SharedString, Subscription, Window, div, prelude::*, px, rgb,
 };
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
+use hikari_shell::controls::{CheckBox, FieldInput, with_tooltip};
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle, Modality,
-    PreviewSource, WorkspaceHandle, hide_from_video, open_dialog_window, show_on_video,
+    CommandAvailability, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
+    LocaleDirectionExt as _, Modality, PreviewSource, WorkspaceHandle, hide_from_video,
+    open_dialog_window, show_on_video,
 };
 use hikari_subtitle::LineId;
-use hikari_theme::ThemeMetrics;
 use hikari_tools::interpolate::{
     self, Options, Plan, Problem, Run, Skip, apply_plan, selected_run,
 };
 use hikari_tools::tag_lerp::{Kind, tag_spec};
 use serde_json::json;
 
-use crate::dialog_kit::{DialogHandle, check_box, push_button};
+use crate::dialog_kit::{DialogHandle, TextBoxes, check_box, flipping, push_button};
 use crate::grid_lines::ShownLines;
 use crate::host::{commit_typed_text, editable_session_entity, line_texts};
 use crate::typeset_commands::has_editing_target;
 use crate::views::translate;
-use crate::widgets::{Palette, icon, tip_builder};
+use crate::widgets::{Palette, column, icon, row};
 use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, set_view_in, shell_of, view_in};
 
 const COMMAND: &str = "GLOBAL_INTERPOLATE_LINES";
@@ -83,6 +84,19 @@ fn accel_of(text: &str) -> f64 {
     }
 }
 
+/// qt-final's `DoubleValidator { bottom: 0.01; top: 10 }`.
+fn accel_input(text: &str) -> FieldInput {
+    let whole = text.split('.').next().unwrap_or_default();
+    let written = text.chars().all(|c| c.is_ascii_digit() || c == '.');
+    if !written || text.matches('.').count() > 1 || whole.len() > 2 {
+        return FieldInput::Invalid;
+    }
+    match text.parse::<f64>() {
+        Ok(value) if (0.01..=10.0).contains(&value) => FieldInput::Acceptable,
+        _ => FieldInput::Intermediate,
+    }
+}
+
 fn shown_run(shell: WindowId, cx: &App) -> Option<Run> {
     let entity = editable_session_entity(shell, cx)?;
     let filter = ShownLines::now(shell, cx);
@@ -133,7 +147,7 @@ pub struct InterpolateLinesWindow {
     excluded: Vec<String>,
     failure: String,
     accel: String,
-    editing_accel: bool,
+    accel_box: TextBoxes<(), Self>,
     shortest: bool,
     cascade: bool,
     preview_shown: bool,
@@ -177,7 +191,10 @@ impl InterpolateLinesWindow {
             excluded: Vec::new(),
             failure: String::new(),
             accel: String::new(),
-            editing_accel: false,
+            accel_box: TextBoxes::new(|this, (), text, cx| {
+                this.accel = text;
+                this.replan(cx);
+            }),
             shortest: false,
             cascade: false,
             preview_shown: false,
@@ -192,7 +209,6 @@ impl InterpolateLinesWindow {
         self.excluded.clear();
         self.failure.clear();
         self.accel = "1".to_owned();
-        self.editing_accel = false;
         self.shortest = false;
         self.cascade = false;
         self.document = active_document(self.shell, cx);
@@ -355,42 +371,8 @@ impl InterpolateLinesWindow {
         self.replan(cx);
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let ks = &ev.keystroke;
-        match ks.key.as_str() {
-            "escape" | "enter" => return,
-            "backspace" if self.editing_accel => {
-                self.accel.pop();
-                self.replan(cx);
-            }
-            _ if self.editing_accel => {
-                let ctrl = ks.modifiers.control || ks.modifiers.platform;
-                let Some(typed) = ks.key_char.as_deref().filter(|_| !ctrl) else {
-                    return;
-                };
-                let mut next = self.accel.clone();
-                for ch in typed.chars() {
-                    if ch.is_ascii_digit() || (ch == '.' && !next.contains('.')) {
-                        next.push(ch);
-                    }
-                }
-                if next == self.accel || next.len() > 8 {
-                    return;
-                }
-                self.accel = next;
-                self.replan(cx);
-            }
-            _ => return,
-        }
-        cx.stop_propagation();
-    }
-
     fn value_label(text: String, colour: Option<Rgba>, muted: bool, p: &Palette) -> AnyElement {
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(4.0))
+        row(4.0, p.dir)
             .min_w_0()
             .when_some(colour, |d, c| {
                 d.child(
@@ -424,14 +406,12 @@ impl InterpolateLinesWindow {
                 .child(text)
         };
         let mut grid = div().flex().flex_col().gap(px(4.0)).child(
-            div()
-                .flex()
-                .flex_row()
-                .gap(px(12.0))
+            row(12.0, p.dir)
                 .child(
                     div()
-                        .w(px(150.0))
-                        .pl(px(24.0))
+                        .w(px(168.0))
+                        .flex_none()
+                        .ps_for(p.dir, px(38.0))
                         .child(heading(t("interpolate-tag"))),
                 )
                 .child(div().flex_1().child(heading(t("interpolate-first-line"))))
@@ -450,25 +430,24 @@ impl InterpolateLinesWindow {
                     &[("arg1", c.tag.clone()), ("arg2", c.before.clone())],
                 )
             };
-            let mut tag = check_box(
-                ("interpolate-tag", ix),
-                SharedString::from(label),
-                checked,
-                p,
-            )
-            .w(px(150.0))
-            .font_family("monospace")
-            .when(!enabled, |d| d.text_color(p.muted).opacity(0.6));
-            if enabled {
-                let id = c.id.clone();
-                tag = tag.on_click(cx.listener(move |this, _, _, cx| this.toggle(id.clone(), cx)));
-            }
-            let row = div()
-                .flex()
-                .flex_row()
+            let id = c.id.clone();
+            let tag = CheckBox::new(("interpolate-tag", ix), label.clone())
+                .aria_label(c.tag.clone())
+                .content(
+                    div()
+                        .ps_for(p.dir, px(12.0))
+                        .font_family("monospace")
+                        .text_color(if enabled { p.text } else { p.muted })
+                        .child(label),
+                )
+                .checked(checked)
+                .disabled(!enabled)
+                .on_toggle(flipping(cx, move |this: &mut Self, cx| {
+                    this.toggle(id.clone(), cx);
+                }));
+            let row = row(12.0, p.dir)
                 .items_start()
-                .gap(px(12.0))
-                .child(tag);
+                .child(div().w(px(168.0)).flex_none().child(tag));
             let row = match &c.skip {
                 Some(skip) => {
                     let none = t("interpolate-none").to_string();
@@ -488,6 +467,7 @@ impl InterpolateLinesWindow {
                     row.child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_col()
                             .child(Self::value_label(span, None, true, p))
@@ -516,6 +496,7 @@ impl InterpolateLinesWindow {
             grid = grid.child(row);
         }
         div()
+            .w_full()
             .px(px(8.0))
             .py(px(6.0))
             .bg(p.field)
@@ -530,18 +511,21 @@ impl Render for InterpolateLinesWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let t = |id: &'static str, cx: &App| translate(cx, id);
-        let mut body = div().flex().flex_col().gap(px(10.0)).w(px(560.0));
+        let dir = p.dir;
+        let mut body = column(10.0, dir).w(px(560.0));
 
         if self.plan.count > 0 {
-            body = body.child(div().text_color(p.muted).child(SharedString::from(format(
-                cx,
-                "interpolate-line-s-from-line-to",
-                Some(self.plan.count as i64),
-                &[
-                    ("arg1", self.plan.first_row.to_string()),
-                    ("arg2", self.plan.last_row.to_string()),
-                ],
-            ))));
+            body = body.child(div().w_full().text_color(p.muted).child(SharedString::from(
+                format(
+                    cx,
+                    "interpolate-line-s-from-line-to",
+                    Some(self.plan.count as i64),
+                    &[
+                        ("arg1", self.plan.first_row.to_string()),
+                        ("arg2", self.plan.last_row.to_string()),
+                    ],
+                ),
+            )));
         }
 
         let (notice, error) = if !self.failure.is_empty() {
@@ -564,8 +548,9 @@ impl Render for InterpolateLinesWindow {
             };
             body = body.child(
                 div()
+                    .w_full()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(6.0))
                     .children(icon(
                         if error {
@@ -578,7 +563,7 @@ impl Render for InterpolateLinesWindow {
                         window,
                         cx,
                     ))
-                    .child(div().flex_1().child(notice)),
+                    .child(div().flex_1().min_w_0().child(notice)),
             );
         }
 
@@ -586,54 +571,42 @@ impl Render for InterpolateLinesWindow {
             body = body.child(self.change_rows(&p, cx));
         }
 
-        let accel_field = div()
-            .id("interpolate-lines-accel")
-            .h(px(24.0))
-            .w(px(80.0))
-            .px(px(6.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .rounded(px(ThemeMetrics::RADIUS))
-            .border_1()
-            .border_color(if self.editing_accel {
-                p.accent
-            } else {
-                p.control
-            })
-            .bg(p.field)
-            .cursor_text()
-            .tooltip(tip_builder(t("interpolate-1-is-even-above-1", cx)))
-            .child(SharedString::from(self.accel.clone()))
-            .when(self.editing_accel, |d| {
-                d.child(div().w(px(1.0)).h(px(14.0)).bg(p.text))
-            })
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.editing_accel = true;
-                window.focus(&this.focus, cx);
-                cx.notify();
-            }));
-        body = body.child(
+        let accel = self.accel.clone();
+        let accel = self
+            .accel_box
+            .show(
+                (),
+                "interpolate-lines-accel",
+                &accel,
+                SharedString::default(),
+                window,
+                cx,
+            )
+            .aria_label(t("interpolate-acceleration", cx))
+            .filter(accel_input);
+        let accel = with_tooltip(
             div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(10.0))
-                .child(t("interpolate-acceleration", cx))
-                .child(accel_field),
+                .id("interpolate-lines-accel-tip")
+                .w(px(80.0))
+                .flex_none()
+                .child(accel),
+            Some(t("interpolate-1-is-even-above-1", cx)),
         );
         body = body.child(
-            check_box(
-                "interpolate-lines-shortest",
-                t("interpolate-rotate-the-shortest-way", cx),
-                self.shortest,
-                &p,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
+            row(10.0, dir)
+                .child(t("interpolate-acceleration", cx))
+                .child(accel),
+        );
+        body = body.child(check_box(
+            "interpolate-lines-shortest",
+            t("interpolate-rotate-the-shortest-way", cx),
+            self.shortest,
+            cx,
+            |this: &mut Self, cx| {
                 this.shortest = !this.shortest;
                 this.replan(cx);
-            })),
-        );
+            },
+        ));
         let cascade_tip = format(
             cx,
             "interpolate-each-line-s-tags-run",
@@ -645,34 +618,32 @@ impl Render for InterpolateLinesWindow {
                 "interpolate-lines-cascade",
                 t("interpolate-cascade-transforms", cx),
                 self.cascade,
-                &p,
+                cx,
+                |this: &mut Self, cx| {
+                    this.cascade = !this.cascade;
+                    this.replan(cx);
+                },
             )
-            .tooltip(tip_builder(cascade_tip))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.cascade = !this.cascade;
-                this.replan(cx);
-            })),
+            .tooltip(cascade_tip),
         );
 
         if !self.plan.results.is_empty() {
-            let rows = self.plan.results.iter().map(|(row, text)| {
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(10.0))
+            let rows = self.plan.results.iter().map(|(number, text)| {
+                row(10.0, dir)
                     .child(
                         div()
                             .w(px(32.0))
-                            .flex()
-                            .justify_end()
+                            .flex_none()
+                            .text_align_for(dir.flipped())
                             .text_color(p.muted)
-                            .child(SharedString::from(row.to_string())),
+                            .child(SharedString::from(number.to_string())),
                     )
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .font_family("monospace")
+                            .text_align_by(text)
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
@@ -681,6 +652,7 @@ impl Render for InterpolateLinesWindow {
             });
             body = body.child(
                 div()
+                    .w_full()
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
@@ -707,21 +679,18 @@ impl Render for InterpolateLinesWindow {
         div()
             .id("interpolate-lines")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
             .child(body)
     }
 }
 
 impl DialogContent for InterpolateLinesWindow {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
         let can_apply = self.can_apply();
         let apply = push_button(
             "interpolate-lines-apply",
             translate(cx, "interpolate-apply"),
             true,
             can_apply,
-            &p,
         )
         .track_focus(&self.apply_focus);
         let apply = if can_apply {
@@ -734,7 +703,6 @@ impl DialogContent for InterpolateLinesWindow {
             translate(cx, "interpolate-cancel"),
             false,
             true,
-            &p,
         )
         .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
         vec![apply.into_any_element(), cancel.into_any_element()]
@@ -773,6 +741,9 @@ fn open_interpolate_lines(window: &mut Window, cx: &mut App) -> bool {
     spec.modality = Modality::None;
     spec.resizable = false;
     spec.default_button = Some(view.read(cx).apply_focus.clone());
+    if !view.read(cx).can_apply() {
+        spec.initial_focus = Some(view.read(cx).focus.clone());
+    }
     spec.on_enter = Some(Rc::new(move |_, cx| {
         if let Some(view) = enter.upgrade() {
             view.update(cx, |this, cx| this.apply(cx));

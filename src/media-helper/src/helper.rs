@@ -81,6 +81,7 @@ pub struct MediaHelper<B: MediaBackend> {
     backend: Arc<B>,
     source: Source<B>,
     session: Option<PcmSession<B>>,
+    probed: Option<(Vec<u8>, B::Indexer)>,
 }
 
 impl<B: MediaBackend> MediaHelper<B> {
@@ -89,6 +90,7 @@ impl<B: MediaBackend> MediaHelper<B> {
             backend: Arc::new(backend),
             source: Source::default(),
             session: None,
+            probed: None,
         }
     }
 }
@@ -128,13 +130,14 @@ struct Indexed<I> {
 /// failure, which has been answered.
 fn read_or_index<B: MediaBackend>(
     backend: &B,
+    probed: Option<B::Indexer>,
     path: &[u8],
     audio_track: i32,
     index_file: &[u8],
     handoff_file: &[u8],
     r: &mut Responder<'_>,
 ) -> Option<Indexed<B::Index>> {
-    let mut indexer = match backend.indexer(path) {
+    let mut indexer = match probed.map_or_else(|| backend.indexer(path), Ok) {
         Ok(indexer) => indexer,
         Err(Text(text)) => {
             staged(r, Outcome::InvalidInput, Stage::Indexer, &text);
@@ -229,6 +232,7 @@ fn malformed(command: Command, r: &mut Responder<'_>) {
 
 impl<B: MediaBackend> MediaHelper<B> {
     fn answer(&mut self, request: Request<'_>, r: &mut Responder<'_>) {
+        let probed = self.probed.take();
         match request {
             Request::Open {
                 path,
@@ -308,9 +312,19 @@ impl<B: MediaBackend> MediaHelper<B> {
                 index_file,
                 handoff_file,
             } => {
+                let probed = probed.filter(|(probed, _)| probed == path);
+                let probed = probed.map(|(_, indexer)| indexer);
                 let backend = &*self.backend;
-                if read_or_index(backend, path, audio_track, index_file, handoff_file, r).is_some()
-                {
+                let indexed = read_or_index(
+                    backend,
+                    probed,
+                    path,
+                    audio_track,
+                    index_file,
+                    handoff_file,
+                    r,
+                );
+                if indexed.is_some() {
                     r.finish(Outcome::Ok, &[]);
                 }
             }
@@ -344,7 +358,15 @@ impl<B: MediaBackend> MediaHelper<B> {
             index,
             new_index,
             handed_off,
-        }) = read_or_index(backend, path, audio_track, index_file, handoff_file, r)
+        }) = read_or_index(
+            backend,
+            None,
+            path,
+            audio_track,
+            index_file,
+            handoff_file,
+            r,
+        )
         else {
             return;
         };
@@ -753,7 +775,7 @@ impl<B: MediaBackend> MediaHelper<B> {
     }
 
     /// From the indexer, before anything is indexed.
-    fn probe(&self, path: &[u8], r: &mut Responder<'_>) {
+    fn probe(&mut self, path: &[u8], r: &mut Responder<'_>) {
         let indexer = match self.backend.indexer(path) {
             Ok(indexer) => indexer,
             Err(Text(text)) => return staged(r, Outcome::InvalidInput, Stage::Indexer, &text),
@@ -774,7 +796,10 @@ impl<B: MediaBackend> MediaHelper<B> {
                 ));
             }
         }
-        drop(indexer);
+        let may_ask_for_a_track = texts.len() > 1;
+        if !may_ask_for_a_track {
+            self.probed = Some((path.to_vec(), indexer));
+        }
         let tracks: Vec<ProbedTrack<'_>> = texts
             .iter()
             .map(|(track, name, language, codec)| ProbedTrack {

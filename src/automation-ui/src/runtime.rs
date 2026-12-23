@@ -12,10 +12,11 @@ use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task, WeakEntity,
 };
 use hikari_automation::{
-    AutomationManager, BUILTIN_KARAOKE_TEMPLATER, BehindDrive, DialogHandler, DialogReply,
-    MacroRef, RecommendedScriptSpec, Resolution, RunLineLevel, RunOutcome, ScriptHostEvent,
-    ServiceHandler, ServiceReply, automation_folders, choose_autoload_scripts, is_builtin_script,
-    macro_snapshot_of, script_file_name,
+    AutomationExportFilterRunner, AutomationManager, BUILTIN_KARAOKE_TEMPLATER, BehindDrive,
+    DialogHandler, DialogReply, MacroRef, RecommendedScriptSpec, Resolution, RunLineLevel,
+    RunOutcome, ScriptHostEvent, ServiceHandler, ServiceReply, automation_folders,
+    choose_autoload_scripts, export_scripts_info, is_builtin_script, macro_snapshot_of,
+    script_file_name,
 };
 use hikari_document::{DocumentId, SessionSerial};
 use hikari_helper_framing::MAX_PAYLOAD;
@@ -111,6 +112,7 @@ impl AutomationRuntimeConfig {
         include_dir: &Path,
         user_dir: Option<PathBuf>,
     ) -> Self {
+        let include_dir = std::path::absolute(include_dir).unwrap_or_else(|_| include_dir.into());
         let shipped_dir = include_dir
             .parent()
             .and_then(Path::parent)
@@ -207,6 +209,27 @@ struct ActiveRun {
     active: String,
     resolution: Option<Resolution>,
     declined: bool,
+}
+
+/// How a run that [`AutomationRuntime::begin_templater_run`] put in the log ended.
+pub(crate) enum TemplaterRunEnd {
+    Applied {
+        problems: bool,
+        summary: String,
+        details: String,
+    },
+    Cancelled(String),
+    Failed(String),
+}
+
+impl TemplaterRunEnd {
+    pub(crate) fn applied() -> Self {
+        Self::Applied {
+            problems: false,
+            summary: String::new(),
+            details: String::new(),
+        }
+    }
 }
 
 enum Wake {
@@ -447,6 +470,19 @@ impl AutomationRuntime {
         self.manager.unchanged_since_load(path)
     }
 
+    /// The loaded scripts' export filters, and what runs them.
+    pub fn export_filters(
+        &self,
+    ) -> (
+        Vec<hikari_tools::export_steps::ExportScriptInfo>,
+        AutomationExportFilterRunner,
+    ) {
+        (
+            export_scripts_info(&self.manager),
+            AutomationExportFilterRunner::new(&self.manager),
+        )
+    }
+
     pub(crate) fn registry(&mut self) -> &hikari_automation::AutomationRegistry {
         self.manager.registry()
     }
@@ -611,6 +647,42 @@ impl AutomationRuntime {
 
     pub fn dismiss_card(&mut self, cx: &mut Context<Self>) {
         self.progress.dismiss_card();
+        cx.notify();
+    }
+
+    /// Puts a run of the karaoke templater, which the template editor does itself, in the run log.
+    pub(crate) fn begin_templater_run(&mut self, macro_name: &str, cx: &mut Context<Self>) -> i32 {
+        let document = self.document_title(cx);
+        let script = script_file_name(BUILTIN_KARAOKE_TEMPLATER);
+        cx.notify();
+        self.progress
+            .runs_mut()
+            .begin(macro_name, script, &document)
+    }
+
+    pub(crate) fn finish_templater_run(
+        &mut self,
+        run_id: i32,
+        end: &TemplaterRunEnd,
+        cx: &mut Context<Self>,
+    ) {
+        let runs = self.progress.runs_mut();
+        let (state, message, lines, level) = match end {
+            TemplaterRunEnd::Applied {
+                problems,
+                summary,
+                details,
+            } => (
+                if *problems { "problems" } else { "applied" },
+                summary,
+                details,
+                RunLineLevel::HostInfo,
+            ),
+            TemplaterRunEnd::Cancelled(said) => ("cancelled", said, said, RunLineLevel::HostInfo),
+            TemplaterRunEnd::Failed(said) => ("failed", said, said, RunLineLevel::HostError),
+        };
+        runs.note(run_id, lines, level);
+        runs.finish(run_id, state, message);
         cx.notify();
     }
 
@@ -857,6 +929,7 @@ impl AutomationRuntime {
                 }
                 ScriptHostEvent::DialogWithdrawn => self.close_dialog(cx),
                 ScriptHostEvent::FileRefused(file) => self.file_refused(&path, file),
+                ScriptHostEvent::ForceStopOffered => self.force_stop_offered_for(&path),
                 ScriptHostEvent::Loaded => self.ended(&path, false, cx),
                 ScriptHostEvent::LoadFailed(_) => self.ended(&path, true, cx),
                 ScriptHostEvent::ServicesWithdrawn => self.withdraw_services(cx),

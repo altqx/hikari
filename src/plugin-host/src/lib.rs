@@ -21,10 +21,9 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use wasmtime::component::{Component, HasSelf, Linker};
-use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap};
+use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap, WasmBacktrace};
 use wasmtime_wasi::{ResourceTable, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
-pub const DEFAULT_MEMORY_CAP_BYTES: usize = 64 * 1024 * 1024;
 pub const DEFAULT_TABLE_ELEMENTS_CAP: usize = 10_000;
 pub const MIN_TIMER_INTERVAL_MS: u32 = 100;
 
@@ -34,7 +33,7 @@ pub enum HostError {
     Instantiate(String),
     Plugin(String),
     Stopped,
-    MemoryLimitExceeded(String),
+    MemoryLimitExceeded(usize),
     Trapped(String),
 }
 
@@ -45,13 +44,27 @@ impl std::fmt::Display for HostError {
             Self::Instantiate(e) => write!(f, "instantiate error: {e}"),
             Self::Plugin(e) => write!(f, "plugin error: {e}"),
             Self::Stopped => write!(f, "plugin stopped by host"),
-            Self::MemoryLimitExceeded(e) => write!(f, "memory limit exceeded: {e}"),
+            Self::MemoryLimitExceeded(limit) => write!(
+                f,
+                "the plugin ran out of memory: it may hold {}",
+                memory_size(*limit)
+            ),
             Self::Trapped(e) => write!(f, "plugin trapped: {e}"),
         }
     }
 }
 
 impl std::error::Error for HostError {}
+
+fn memory_size(bytes: usize) -> String {
+    const MB: usize = 1024 * 1024;
+    const GB: usize = 1024 * MB;
+    if bytes >= GB && bytes.is_multiple_of(GB) {
+        format!("{} GB", bytes / GB)
+    } else {
+        format!("{} MB", bytes / MB)
+    }
+}
 
 pub trait HostCallbacks: Send {
     fn api_call(&mut self, _operation: &str, _params_json: &str) -> Result<String, ApiError> {
@@ -620,13 +633,20 @@ fn classify_wasmtime_error(
     {
         return HostError::Stopped;
     }
-    if store.data().limiter.memory_denied {
-        return HostError::MemoryLimitExceeded(err.to_string());
+    let limiter = &store.data().limiter;
+    if limiter.memory_denied {
+        return HostError::MemoryLimitExceeded(limiter.max_memory_bytes);
     }
-    if instantiating {
-        HostError::Instantiate(err.to_string())
+    let reason = if err.downcast_ref::<WasmBacktrace>().is_some() {
+        eprintln!("{err:?}");
+        err.root_cause().to_string()
     } else {
-        HostError::Trapped(err.to_string())
+        err.to_string()
+    };
+    if instantiating {
+        HostError::Instantiate(reason)
+    } else {
+        HostError::Trapped(reason)
     }
 }
 

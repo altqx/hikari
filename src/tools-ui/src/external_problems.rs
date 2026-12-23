@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use gpui::{App, Context, Entity, EventEmitter, Global};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global};
 use hikari_tools::problems::{Problem, Problems};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -30,10 +30,19 @@ pub struct ExternalProblemsChanged(pub Vec<ExternalSetKey>);
 
 impl EventEmitter<ExternalProblemsChanged> for ExternalProblems {}
 
-#[derive(Clone)]
-pub struct ExternalProblemsHandle(pub Entity<ExternalProblems>);
+struct ExternalProblemsHandle(Entity<ExternalProblems>);
 
 impl Global for ExternalProblemsHandle {}
+
+/// The app's one [`ExternalProblems`], created on first use.
+pub fn external_problems(cx: &mut App) -> Entity<ExternalProblems> {
+    if let Some(handle) = cx.try_global::<ExternalProblemsHandle>() {
+        return handle.0.clone();
+    }
+    let external = cx.new(|_| ExternalProblems::default());
+    cx.set_global(ExternalProblemsHandle(external.clone()));
+    external
+}
 
 impl ExternalProblems {
     pub fn set(&mut self, key: ExternalSetKey, set: ExternalSet, cx: &mut Context<Self>) {

@@ -15,8 +15,8 @@ use hikari_dock::{BasePanel, Panel, PanelEvent};
 use hikari_settings::WindowId;
 use hikari_shell::controls::{TextField, tooltip_body, with_tooltip};
 use hikari_shell::{
-    HeaderTool, HeaderTools, HeldKey, HotkeyWindow, KeymapHandle, LuaTrustBar, PanelCommands,
-    TextMenu, after_blur, offer_panel_commands,
+    HeaderTool, HeaderTools, HeldKey, HotkeyWindow, KeymapHandle, LocaleDirectionExt as _,
+    LuaTrustBar, PanelCommands, TextMenu, after_blur, offer_panel_commands, program_direction,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont};
@@ -2189,7 +2189,7 @@ impl NodeGraphView {
             return;
         }
         if let Some(m) = self.menu.as_mut() {
-            match m.handle_key(ks) {
+            match m.handle_key(ks, program_direction(cx)) {
                 MenuKey::Close => self.menu = None,
                 MenuKey::Pick(id) => {
                     self.menu = None;
@@ -2237,6 +2237,7 @@ impl NodeGraphView {
             self.open_menu_from_keys(window, cx);
         } else if !m.control
             && !m.alt
+            && self.effects.read(cx).controller().has_graph()
             && self.editable(cx)
             && let Some(ch) = ks.key_char.as_deref()
             && ch.chars().count() == 1
@@ -2319,7 +2320,7 @@ impl NodeGraphView {
         let Some(m) = self.empty_menu.as_mut() else {
             return;
         };
-        match m.handle_key(&ev.keystroke) {
+        match m.handle_key(&ev.keystroke, program_direction(cx)) {
             MenuKey::Close => self.empty_menu = None,
             MenuKey::Pick(id) => {
                 self.empty_menu = None;
@@ -2571,7 +2572,12 @@ impl NodeGraphView {
                     if tool.enabled { pal.text } else { pal.disabled },
                 ))
         };
-        let mut row = div().flex().flex_row().items_center().gap(px(2.0)).h_full();
+        let mut row = div()
+            .flex()
+            .flex_row_for(pal.dir)
+            .items_center()
+            .gap(px(2.0))
+            .h_full();
         for (index, tool) in tools.iter().enumerate() {
             let icon = tool.icon.unwrap_or_default();
             let quiet = |command: &str| {
@@ -2601,8 +2607,12 @@ impl NodeGraphView {
                     cx,
                 ),
                 ZOOM_OUT => {
-                    row = row.child(div().ml(px(6.0)).child(label(counts.clone(), pal.muted)));
-                    quiet("NODE_GRAPH_ZOOM_OUT").ml(px(6.0))
+                    row = row.child(
+                        div()
+                            .ms_for(pal.dir, px(6.0))
+                            .child(label(counts.clone(), pal.muted)),
+                    );
+                    quiet("NODE_GRAPH_ZOOM_OUT").ms_for(pal.dir, px(6.0))
                 }
                 ZOOM_100 => {
                     let name = tr(cx, "node-effects-reset-to-100");
@@ -2618,7 +2628,7 @@ impl NodeGraphView {
                 FIT => tab_stop(quiet("NODE_GRAPH_FIT"), pal),
                 _ => {
                     if index > 0 {
-                        row = row.child(label("›", pal.muted));
+                        row = row.child(label(pal.dir.chevron_forward(), pal.muted));
                     }
                     text_button(tool)
                 }
@@ -2675,7 +2685,10 @@ impl NodeGraphView {
             col = col.child(
                 div()
                     .flex()
-                    .flex_row()
+                    .max_w_full()
+                    .flex_row_for(pal.dir)
+                    .flex_wrap()
+                    .justify_center()
                     .gap(px(8.0))
                     .child(
                         primary_button(
@@ -2808,10 +2821,11 @@ impl NodeGraphView {
                 .child(
                     div()
                         .h(px(30.0))
-                        .pl(px(12.0))
-                        .pr(px(8.0))
+                        .ps_for(pal.dir, px(12.0))
+                        .pe_for(pal.dir, px(8.0))
                         .flex()
-                        .flex_row()
+                        .flex_row_for(pal.dir)
+                        .text_align_for(pal.dir)
                         .items_center()
                         .gap(px(8.0))
                         .child(
@@ -2868,8 +2882,6 @@ impl NodeGraphView {
 
         let mut stage = div()
             .id("node-canvas")
-            .role(accesskit::Role::Pane)
-            .aria_label(tr(cx, "node-effects-graph-8163805a"))
             .relative()
             .flex_1()
             .w_full()

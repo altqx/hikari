@@ -163,6 +163,7 @@ impl ExportDialogView {
         let saved = crate::with_app_i18n(cx, |i18n| {
             i18n.format("export-saved-line-s-nothing-lost", &saved)
         });
+        self.report_list.show_from_start();
         self.report = ExportReport {
             summary: text("export-saved-file", &[("arg1", name_of(&destination))], cx),
             nothing_lost_text: saved,

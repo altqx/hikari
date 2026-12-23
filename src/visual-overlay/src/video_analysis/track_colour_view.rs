@@ -8,15 +8,18 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_settings::WindowId;
 use hikari_shell::controls::{BODY_TEXT, Button, CheckBox, FieldInput, Tab, TabBar, TextField};
-use hikari_shell::{AppDialog, DialogContent, dialog_body, show_dialog_window};
+use hikari_shell::{
+    AppDialog, DialogContent, LocaleDirectionExt as _, dialog_body, program_direction,
+    show_dialog_window,
+};
 use hikari_video::analysis::{ColourTrackOptions, KeyColour};
 
-use super::point_picker::{NATURAL_WIDTH, SharedParts, bold, row, swatch};
+use super::point_picker::{NATURAL_WIDTH, SharedParts, bold, swatch};
 use super::{Mode, VideoAnalysis, hex, key_rgba, open, problem_text, raise_open};
 use crate::host::commit_typed_text;
 use crate::motion_window::tr;
 use crate::views::translate;
-use crate::widgets::Palette;
+use crate::widgets::{Palette, row};
 
 const COLOUR_TAGS: [&str; 4] = ["\\c", "\\2c", "\\3c", "\\4c"];
 const ALPHA_TAGS: [&str; 5] = ["\\alpha", "\\1a", "\\2a", "\\3a", "\\4a"];
@@ -158,7 +161,7 @@ impl TrackColourView {
                 });
             },
         );
-        let mut targets = row(8.0).child(tab_bar);
+        let mut targets = row(8.0, program_direction(cx)).child(tab_bar);
         let names: &[&'static str] = if options.alpha {
             &ALPHA_TAGS
         } else {
@@ -206,7 +209,7 @@ impl TrackColourView {
         let analysis = self.parts.analysis.read(cx);
         let (options, point) = (analysis.colour_options, analysis.colour());
         let (width, view) = (self.ends_width.clone(), cx.entity_id());
-        let mut ends = row(8.0)
+        let mut ends = row(8.0, program_direction(cx))
             .h(px(30.0))
             .whitespace_nowrap()
             .on_children_prepainted(move |ends, window, _| {
@@ -220,7 +223,7 @@ impl TrackColourView {
             let label = translate(cx, end.label());
             let weak = cx.weak_entity();
             ends = ends.child(
-                row(6.0)
+                row(6.0, program_direction(cx))
                     .flex_none()
                     .child(label.clone())
                     .child(swatch(Some(end.of(&options)), p))
@@ -263,7 +266,7 @@ impl TrackColourView {
             .h(px(22.0))
             .w_full()
             .flex()
-            .flex_row()
+            .flex_row_for(p.dir)
             .rounded(px(3.0))
             .bg(p.field)
             .border_1()
@@ -321,7 +324,7 @@ impl Render for TrackColourView {
         });
         let point = self
             .parts
-            .point_row()
+            .point_row(cx)
             .child(
                 self.parts
                     .follow_box("video-moves-the-point-with-after-7ff38584", cx),

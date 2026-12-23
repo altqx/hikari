@@ -6,17 +6,19 @@ use gpui::{
 };
 use hikari_ass::load_ass;
 use hikari_document::{Command, DocumentId, Selection, SubtitleDocument};
+use hikari_editor::{EditorPanel, register_editor_commands};
 use hikari_panel_video::{AspectChoice, VideoPanelView};
 use hikari_seams::{Point2D, ServiceRegistry};
-use hikari_settings::WindowId;
+use hikari_settings::{Defaults, WindowId};
 use hikari_shell::{
-    CommandRegistry, DocumentSessionEntity, I18nEntity, I18nHandle, MediaSessionEntity,
-    MediaSessionHandle, ServiceRegistryGlobal, SharedSessionEntity, SharedSessionHandle,
-    WorkspaceEntity, WorkspaceHandle, install_shell_globals, note_window_panel,
-    register_shell_window,
+    CommandRegistry, DocumentSessionEntity, EditorFocusEntity, EditorFocusHandle, I18nEntity,
+    I18nHandle, InlineOverlayHandle, InlineOverlayHost, LineSpan, LineText, MediaSessionEntity,
+    MediaSessionHandle, ServiceRegistryGlobal, SettingsEntity, SettingsHandle, SharedSessionEntity,
+    SharedSessionHandle, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
+    note_window_panel, register_shell_window, select_in_line,
 };
-use hikari_visual_overlay::{activate_family, register as register_visual};
-use hikari_visual_tools::Family;
+use hikari_visual_overlay::{activate_family, register as register_visual, visual_tools};
+use hikari_visual_tools::{Family, ValueEdit};
 use serde_json::Value;
 
 fn sign(width: i32, height: i32) -> SubtitleDocument {
@@ -234,4 +236,50 @@ fn tools_write_positions_in_the_documents_own_script_size(cx: &mut TestAppContex
     assert_eq!(script_size(vcx), (1920.0, 1080.0));
     workspace.update(vcx, |ws, cx| ws.set_active(sd, cx));
     assert_eq!(script_size(vcx), (640.0, 480.0));
+}
+
+#[gpui::test]
+fn all_tags_writes_at_the_line_editors_caret(cx: &mut TestAppContext) {
+    let document = cx.update(|cx| {
+        install_app(cx);
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        cx.set_global(SettingsHandle(settings));
+        let focus = cx.new(|_| EditorFocusEntity::new());
+        cx.set_global(EditorFocusHandle(focus));
+        let overlay = cx.new(|_| InlineOverlayHost::new());
+        cx.set_global(InlineOverlayHandle(overlay));
+        open_sign(sign(1920, 1080), cx)
+    });
+    let (_panel, mut window) = open_video_window(cx);
+    let vcx = &mut window;
+    let _editor = vcx.update(|window, cx| {
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        let editor = cx.new(|cx| EditorPanel::new(i18n, window, cx));
+        register_editor_commands(editor.clone(), cx);
+        editor
+    });
+    vcx.run_until_parked();
+
+    let after_two_letters = "{\\pos(960,540)}Si".len();
+    vcx.update(|_, cx| {
+        let caret = LineSpan::Raw(after_two_letters..after_two_letters);
+        select_in_line(WindowId(0), LineText::OnVideo, caret, cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|_, cx| activate_family(WindowId(0), Family::Hydra, cx));
+    let session = session_of(vcx, document);
+    for value in ["3", "5"] {
+        vcx.update(|_, cx| {
+            let tools = visual_tools(WindowId(0), cx);
+            tools.update(cx, |tools, cx| {
+                assert!(tools.set_value("value0", value, ValueEdit::Commit, cx));
+            });
+        });
+        vcx.run_until_parked();
+        let text = session.read_with(vcx, |s, _| {
+            let line = s.document().lines().next().expect("sign").text.clone();
+            String::from_utf8(line).expect("text")
+        });
+        assert_eq!(text, format!("{{\\pos(960,540)}}Si{{\\blur{value}}}gn"));
+    }
 }
