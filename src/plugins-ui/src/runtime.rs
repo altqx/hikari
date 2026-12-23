@@ -530,8 +530,8 @@ impl PluginRuntimeState {
 
 /// Process-wide GPUI global hosting the plugin state, `PluginRegistryBridge` and `ScriptShortcutRegistry`.
 ///
-/// L4 `hikari-app` extracts `registry_bridge()` to wire `NodePluginProvider`, `EditorCompletionProvider`,
-/// and `PluginApiBridge` (into `hikari-webview-panel`) with zero L3↔L3 coupling.
+/// L4 `hikari-app` extracts `registry_bridge()` to wire `NodePluginProvider` and
+/// `EditorCompletionProvider` with zero L3↔L3 coupling.
 #[derive(Clone)]
 pub struct PluginRuntimeGlobal {
     sandbox: Option<Arc<dyn SandboxLauncher>>,
@@ -565,8 +565,8 @@ impl PluginRuntimeGlobal {
         self.sandbox.clone()
     }
 
-    /// Returns the shared L0 bridge implementing `NodePluginProvider`, `EditorCompletionProvider`,
-    /// and `PluginApiBridge` for L4 `hikari-app` service injection.
+    /// Returns the shared L0 bridge implementing `NodePluginProvider` and
+    /// `EditorCompletionProvider` for L4 `hikari-app` service injection.
     pub fn registry_bridge(&self) -> Arc<PluginRegistryBridge> {
         Arc::clone(&self.bridge)
     }
