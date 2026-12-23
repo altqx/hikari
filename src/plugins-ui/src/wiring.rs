@@ -214,9 +214,16 @@ pub fn set_plugin_enabled(plugin_id: &str, enabled: bool, cx: &mut App) -> Resul
         return Err("plugin runtime is not installed".to_owned());
     };
     if rt.with_state(|st| st.plugins.contains_key(plugin_id)) {
-        plugin_installer(cx)
-            .ok_or_else(|| tr(cx, "plugins-plugins-need-a-user-folder", &[]))?
-            .set_enabled(plugin_id, enabled)?;
+        let installer = plugin_installer(cx)
+            .ok_or_else(|| tr(cx, "plugins-plugins-need-a-user-folder", &[]))?;
+        let revoked = installer
+            .registry()?
+            .get(plugin_id)
+            .is_some_and(|plugin| plugin.revoked.is_some());
+        if enabled && revoked {
+            return Err(tr(cx, "plugins-the-marketplace-revoked-this-version", &[]));
+        }
+        installer.set_enabled(plugin_id, enabled)?;
     }
     rt.with_state_mut(|st, bridge| st.set_plugin_enabled(bridge, plugin_id, enabled));
     rt.sync_plugin_shortcuts_to_keymap(plugin_id, cx);

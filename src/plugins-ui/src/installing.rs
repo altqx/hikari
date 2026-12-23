@@ -564,10 +564,11 @@ mod tests {
     use std::cell::RefCell;
 
     use gpui::TestAppContext;
+    use hikari_plugin_protocol::registry::Revoked;
     use hikari_plugin_runtime::package::PackageFile;
 
     use super::*;
-    use crate::wiring::load_installed_plugins;
+    use crate::wiring::{load_installed_plugins, set_plugin_enabled};
 
     const ID: &str = "org.example.hello";
 
@@ -616,6 +617,32 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(loaded().as_deref(), Some("2.0.0"));
         assert_eq!(*answers.borrow(), [true, false, true]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_revoked_plugin_stays_off(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("hikari-revoked-{}", std::process::id()));
+        let rt = PluginRuntimeGlobal::new(Some(root.clone()));
+        cx.update(|cx| cx.set_global(rt.clone()));
+        let first = review("1.0.0", cx);
+        cx.update(|cx| {
+            let installer = plugin_installer(cx).unwrap();
+            installer.install(&first, false).unwrap();
+            let revoke = |plugin: &mut InstalledPlugin| {
+                plugin.enabled = false;
+                plugin.revoked = Some(Revoked {
+                    reason: "Unsafe".to_owned(),
+                    last_good: String::new(),
+                });
+            };
+            installer.edit(ID, revoke).unwrap();
+            load_installed_plugins(&rt, cx);
+
+            assert!(set_plugin_enabled(ID, true, cx).is_err());
+            assert!(!rt.with_state(|st| st.plugins[ID].enabled));
+            assert!(!installer.registry().unwrap()[ID].enabled);
+        });
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
