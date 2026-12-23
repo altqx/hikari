@@ -109,6 +109,14 @@ hss-convert-scripts-ask = HikariSub asks before it runs one, unless you already 
 
 hss-convert-delete = Delete { $ass } afterwards
 
+hss-convert-commit = Commit both changes together: “{ $message }”
+
+hss-convert-commit-message = Convert { $ass } to { $hss }
+
+hss-convert-commit-only = Only these two files are committed. Everything else stays as it is.
+
+hss-convert-not-committed = Nothing was committed.
+
 hss-convert-convert = Convert
 
 hss-convert-other-name = Choose another name…
