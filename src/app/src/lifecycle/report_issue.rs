@@ -6,59 +6,35 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity,
-    FocusHandle, Focusable as _, FontWeight, Image, ImageFormat, IntoElement, KeyDownEvent,
-    ObjectFit, ParentElement, Render, RenderImage, SharedString, Stateful, Styled,
-    StyledImage as _, Subscription, Task, Window, div, img, prelude::*, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
+    Focusable as _, FontWeight, Image, ImageFormat, IntoElement, ObjectFit, ParentElement, Render,
+    RenderImage, SharedString, Stateful, Styled, StyledImage as _, Subscription, Task, Window, div,
+    img, prelude::*, px,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{
     InputEvent, InputState, OutdentInline, TabSize, Textarea, TextareaState,
 };
 use hikari_shell::controls::{
-    BODY_TEXT, Button, ControlColours, FieldLook, TextField, field_frame, rgba, tab_focused,
+    BODY_TEXT, Button, CheckBox, ControlColours, FieldLook, Segment, SegmentedButtons, TextField,
+    field_frame, focus_as_tab, mark_focused_as_tab, rgba, tab_focused,
 };
-use hikari_shell::{I18nHandle, LocaleChanged, WorkspaceHandle, active_theme};
-use hikari_theme::ThemeMetrics;
+use hikari_shell::{
+    I18nHandle, LocaleChanged, LocaleDirectionExt as _, WorkspaceHandle, program_direction,
+};
 use image::{Frame, RgbaImage};
 
 use super::crash_window::{attachments_folder, has_reports, peek, set_current_file, with_reports};
 use super::dialog_window::{
-    BODY_TEXT_PX, DialogChrome, DialogSpec, close_window, dialog_chrome, field_box, icon,
-    icon_text_button, main_window, open_dialog, palette, plain_button, primary_button, tr, tr_args,
+    BODY_TEXT_PX, DialogChrome, DialogSpec, SectionToggle, check_box, close_window, default_button,
+    dialog_chrome, field_box, icon, icon_text_button, main_window, open_dialog, palette,
+    plain_button, row, tr, tr_args,
 };
-
-pub(super) fn check_box(
-    id: &'static str,
-    checked: bool,
-    cx: &App,
-    on_click: impl Fn(&mut App) + 'static,
-) -> Stateful<Div> {
-    let p = palette(cx);
-    div()
-        .id(id)
-        .size(px(14.0))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(2.0))
-        .border_1()
-        .border_color(if checked { p.accent } else { p.muted })
-        .when(checked, |s| {
-            s.bg(p.accent)
-                .text_color(p.on_accent)
-                .text_size(px(10.0))
-                .child("✓")
-        })
-        .cursor_pointer()
-        .on_click(move |_: &ClickEvent, _, cx| on_click(cx))
-}
 
 const SCREENSHOT_NAME: &str = "hikarisub-window.png";
 const THUMBNAIL_SIZE: (f32, f32) = (98.0, 62.0);
 const SCREENSHOT_ROW: f32 = 8.0 + THUMBNAIL_SIZE.1;
-const SUBTITLE_ROW: f32 = 8.0 + 20.0;
+const SUBTITLE_ROW: f32 = 8.0 + 24.0;
 
 struct Screenshot {
     path: PathBuf,
@@ -109,6 +85,11 @@ pub(super) fn text_area(
         .h(px(height))
         .items_start()
         .py(px(4.0))
+        .capture_action(|_: &OutdentInline, window, cx| {
+            window.focus_prev(cx);
+            mark_focused_as_tab(window, cx);
+            cx.stop_propagation();
+        })
         .child(
             Textarea::new(state)
                 .small()
@@ -153,7 +134,7 @@ fn store_screenshot(image: RgbaImage, folder: &Path) -> Option<Screenshot> {
 const NEW_ISSUE_URL: &str = "https://github.com/altqx/hikari/issues/new/choose";
 const KINDS: [&str; 3] = ["bug", "feature", "question"];
 const KIND_NAMES: [&str; 3] = ["reports-bug", "reports-feature-request", "reports-question"];
-const ISSUE_SIZE: (f32, f32) = (620.0, 434.0);
+const ISSUE_SIZE: (f32, f32) = (620.0, 435.0);
 const ROW_SPACING: f32 = 10.0;
 const KIND_HEIGHT: f32 = 24.0;
 const TITLE_HEIGHT: f32 = 24.0;
@@ -179,6 +160,7 @@ enum Page {
 
 pub(crate) struct ReportIssueWindow {
     focus: FocusHandle,
+    done: FocusHandle,
     kind: usize,
     page: Page,
     complete: bool,
@@ -272,7 +254,6 @@ impl ReportIssueWindow {
                 window,
                 |this: &mut ReportIssueWindow, _, event: &InputEvent, window, cx| match event {
                     InputEvent::Change => cx.notify(),
-                    InputEvent::PressEnter { .. } => this.open_on_github(window, cx),
                     _ => {}
                 },
             )];
@@ -301,11 +282,11 @@ impl ReportIssueWindow {
                 with_reports(cx, |reports, _| reports.discard_attachments());
                 true
             });
-            let focus = cx.focus_handle();
             let handle = title.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
+            focus_as_tab(&handle, window, cx);
             let mut this = Self {
-                focus,
+                focus: cx.focus_handle(),
+                done: cx.focus_handle().tab_stop(true),
                 kind: 0,
                 page: Page::Form,
                 complete: true,
@@ -348,33 +329,6 @@ impl ReportIssueWindow {
             }
             this
         });
-    }
-
-    fn visible_inputs(&self, cx: &App) -> Vec<FocusHandle> {
-        let shown = match KINDS[self.kind] {
-            "bug" => 3,
-            "feature" => 2,
-            _ => 1,
-        };
-        std::iter::once(self.title.read(cx).focus_handle(cx))
-            .chain(
-                self.fields
-                    .iter()
-                    .take(shown)
-                    .map(|input| input.read(cx).focus_handle(cx)),
-            )
-            .collect()
-    }
-
-    fn move_focus(&self, index: usize, reverse: bool, window: &mut Window, cx: &mut App) {
-        let inputs = self.visible_inputs(cx);
-        let n = inputs.len();
-        let next = if reverse {
-            (index + n - 1) % n
-        } else {
-            (index + 1) % n
-        };
-        window.focus(&inputs[next], cx);
     }
 
     fn apply_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -430,7 +384,7 @@ impl ReportIssueWindow {
         )
     }
 
-    fn open_on_github(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    fn open_on_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.page != Page::Form || !self.ready(cx) {
             return;
         }
@@ -449,6 +403,7 @@ impl ReportIssueWindow {
         }
         self.complete = result.complete;
         self.page = Page::Finish;
+        focus_as_tab(&self.done, window, cx);
         cx.notify();
     }
 
@@ -466,32 +421,9 @@ impl ReportIssueWindow {
         }
     }
 
-    fn field_keys(&self, index: usize, cx: &Context<Self>) -> Div {
-        div()
-            .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "tab" {
-                    this.move_focus(index, event.keystroke.modifiers.shift, window, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .capture_action(cx.listener(move |this, _: &OutdentInline, window, cx| {
-                this.move_focus(index, true, window, cx);
-                cx.stop_propagation();
-            }))
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    close_window(window);
-                    cx.stop_propagation();
-                }
-            }))
-    }
-
     fn title_field(&self, cx: &Context<Self>) -> AnyElement {
-        self.field_keys(0, cx)
-            .child(
-                TextField::new("report-issue-title", &self.title)
-                    .aria_label(tr(cx, "reports-title")),
-            )
+        TextField::new("report-issue-title", &self.title)
+            .aria_label(tr(cx, "reports-title"))
             .into_any_element()
     }
 
@@ -503,89 +435,50 @@ impl ReportIssueWindow {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        self.field_keys(index + 1, cx)
-            .child(text_area(
-                ("report-issue-field", index),
-                &self.fields[index],
-                height,
-                label,
-                window,
-                cx,
-            ))
-            .into_any_element()
+        text_area(
+            ("report-issue-field", index),
+            &self.fields[index],
+            height,
+            label,
+            window,
+            cx,
+        )
+        .into_any_element()
     }
 
     fn kind_picker(&self, cx: &Context<Self>) -> AnyElement {
-        let p = palette(cx);
-        let select = active_theme(cx).roles.select().to_hsla();
-        let hover = p.raised.opacity(0.6);
-        let mut segments = div()
-            .flex()
-            .w(px(360.0))
-            .h(px(KIND_HEIGHT))
-            .border_1()
-            .border_color(p.control)
-            .rounded(px(ThemeMetrics::RADIUS))
-            .overflow_hidden();
-        for (index, name) in KIND_NAMES.iter().enumerate() {
-            let on = index == self.kind;
-            let weak = cx.entity().downgrade();
-            segments = segments.child(
-                div()
-                    .id(("report-issue-kind", index))
-                    .relative()
-                    .flex_1()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .when(index > 0, |s| s.border_l_1().border_color(p.control))
-                    .when(on, |s| {
-                        s.bg(select).font_weight(FontWeight::SEMIBOLD).child(
-                            div()
-                                .absolute()
-                                .bottom_0()
-                                .left_0()
-                                .right_0()
-                                .h(px(2.0))
-                                .bg(p.accent),
-                        )
-                    })
-                    .when(!on, |s| s.hover(move |s| s.bg(hover)))
-                    .child(tr(cx, name))
-                    .on_click(move |_, window, cx| {
-                        if let Some(this) = weak.upgrade() {
-                            this.update(cx, |this, cx| this.set_kind(index, window, cx));
-                        }
-                    }),
-            );
-        }
-        segments.into_any_element()
+        let kinds = KIND_NAMES.map(|name| Segment::new(tr(cx, name))).to_vec();
+        let weak = cx.weak_entity();
+        let picker = SegmentedButtons::new("report-issue-kind", kinds, self.kind)
+            .aria_label(tr(cx, "reports-kind"))
+            .on_activate(move |index, window, cx| {
+                let _ = weak.update(cx, |this, cx| this.set_kind(index, window, cx));
+            });
+        row(cx)
+            .child(div().w(px(360.0)).h(px(KIND_HEIGHT)).child(picker))
+            .into_any_element()
     }
 
     fn check_box(
         &self,
         id: &'static str,
         checked: bool,
+        label: SharedString,
         cx: &Context<Self>,
         toggle: impl Fn(&mut Self) + 'static,
-    ) -> impl IntoElement {
-        let weak = cx.entity().downgrade();
-        check_box(id, checked, cx, move |cx| {
-            if let Some(this) = weak.upgrade() {
-                this.update(cx, |this, cx| {
-                    toggle(this);
-                    cx.notify();
-                });
-            }
+    ) -> CheckBox {
+        let weak = cx.weak_entity();
+        check_box(id, checked, label, move |_, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                toggle(this);
+                cx.notify();
+            });
         })
     }
 
     fn section(
         &self,
         section: Section,
-        window: &Window,
         cx: &Context<Self>,
         toggle: impl Fn(&mut Self) + 'static,
     ) -> impl IntoElement {
@@ -596,43 +489,13 @@ impl ReportIssueWindow {
             open,
             preview,
         } = section;
-        let p = palette(cx);
-        let weak = cx.entity().downgrade();
-        let chevron = if open {
-            "chevron-down"
-        } else {
-            "chevron-right"
-        };
-        let mut head = div()
-            .id(id)
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .min_h(px(20.0))
-            .min_w_0()
-            .cursor_pointer()
-            .on_click(move |_, _, cx| {
-                if let Some(this) = weak.upgrade() {
-                    this.update(cx, |this, cx| {
-                        toggle(this);
-                        cx.notify();
-                    });
-                }
+        let weak = cx.weak_entity();
+        let head = SectionToggle::new(id, title, summary, open, move |_, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                toggle(this);
+                cx.notify();
             });
-        if let Some(glyph) = icon(chevron, 16.0, p.raw_text, p.raw_text, window, cx) {
-            head = head.child(div().flex_none().child(glyph));
-        }
-        head = head
-            .child(div().flex_none().font_weight(FontWeight::BOLD).child(title))
-            .child(
-                div()
-                    .ml(px(4.0))
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(p.muted)
-                    .child(summary),
-            );
+        });
         div()
             .flex()
             .flex_col()
@@ -650,6 +513,7 @@ impl ReportIssueWindow {
                         .py(px(6.0))
                         .font_family("monospace")
                         .text_size(px(BODY_TEXT_PX))
+                        .text_align_by(&preview)
                         .child(preview),
                 )
             })
@@ -723,13 +587,14 @@ impl ReportIssueWindow {
                 div()
                     .h(px(height))
                     .flex()
+                    .flex_row_for(program_direction(cx))
                     .when(top, |s| s.pt(px(6.0)))
                     .when(!top, |s| s.items_center())
                     .child(label),
             );
             fields = fields.child(div().h(px(height)).child(field));
         }
-        let grid = div().flex().gap(px(16.0)).child(labels).child(fields);
+        let grid = row(cx).gap(px(16.0)).child(labels).child(fields);
         let summary = peek(cx, |r, _| r.system_summary()).unwrap_or_default();
         let system_text = if self.system_open {
             peek(cx, |r, t| r.issue_system_text(t)).unwrap_or_default()
@@ -753,8 +618,7 @@ impl ReportIssueWindow {
             )
             .child(div().h(px(1.0)).bg(p.line))
             .child(
-                div()
-                    .flex()
+                row(cx)
                     .gap(px(8.0))
                     .child(self.section(
                         Section {
@@ -764,7 +628,6 @@ impl ReportIssueWindow {
                             open: self.system_open,
                             preview: system_text,
                         },
-                        window,
                         cx,
                         |this| this.system_open = !this.system_open,
                     ))
@@ -777,57 +640,49 @@ impl ReportIssueWindow {
             );
         if self.bug() {
             attached = attached.child(
-                div()
-                    .flex()
-                    .gap(px(8.0))
-                    .child(div().mt(px(2.0)).child(self.check_box(
-                        "report-issue-with-log",
-                        self.with_log,
-                        cx,
-                        |this| this.with_log = !this.with_log,
-                    )))
-                    .child(self.section(
-                        Section {
-                            id: "report-issue-log",
-                            title: tr(cx, "reports-log-excerpt"),
-                            summary: tr(cx, "reports-last-200-lines-file-names"),
-                            open: self.log_open,
-                            preview: log_text,
-                        },
-                        window,
-                        cx,
-                        |this| this.log_open = !this.log_open,
-                    )),
+                row(cx)
+                    .gap(px(4.0))
+                    .child(
+                        self.check_box(
+                            "report-issue-with-log",
+                            self.with_log,
+                            SharedString::default(),
+                            cx,
+                            |this| this.with_log = !this.with_log,
+                        )
+                        .aria_label(tr(cx, "reports-log-excerpt")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .mt(px(4.0))
+                            .child(self.section(
+                                Section {
+                                    id: "report-issue-log",
+                                    title: tr(cx, "reports-log-excerpt"),
+                                    summary: tr(cx, "reports-last-200-lines-file-names"),
+                                    open: self.log_open,
+                                    preview: log_text,
+                                },
+                                cx,
+                                |this| this.log_open = !this.log_open,
+                            )),
+                    ),
             );
             if let Some(shot) = &self.screenshot {
-                let weak = cx.entity().downgrade();
-                let toggle = move |cx: &mut App| {
-                    if let Some(this) = weak.upgrade() {
-                        this.update(cx, |this, cx| {
-                            this.with_screenshot = !this.with_screenshot;
-                            cx.notify();
-                        });
-                    }
-                };
                 attached = attached.child(
-                    div()
-                        .flex()
+                    row(cx)
                         .items_center()
                         .gap(px(8.0))
-                        .child(check_box(
+                        .child(row(cx).flex_1().min_w_0().child(self.check_box(
                             "report-issue-with-screenshot",
                             self.with_screenshot,
+                            tr(cx, "reports-screenshot-of-the-window"),
                             cx,
-                            toggle.clone(),
-                        ))
-                        .child(
-                            div()
-                                .id("report-issue-with-screenshot-label")
-                                .flex_1()
-                                .cursor_pointer()
-                                .child(tr(cx, "reports-screenshot-of-the-window"))
-                                .on_click(move |_, _, cx| toggle(cx)),
-                        )
+                            |this| this.with_screenshot = !this.with_screenshot,
+                        )))
                         .child(
                             img(Arc::clone(&shot.thumbnail))
                                 .w(px(THUMBNAIL_SIZE.0))
@@ -838,17 +693,16 @@ impl ReportIssueWindow {
             }
             if !self.subtitle_name.is_empty() {
                 attached = attached.child(
-                    div()
-                        .flex()
+                    row(cx)
                         .items_center()
                         .gap(px(8.0))
-                        .child(self.check_box(
+                        .child(div().flex_none().child(self.check_box(
                             "report-issue-with-subtitle",
                             self.with_subtitle,
+                            tr(cx, "reports-subtitle-file"),
                             cx,
                             |this| this.with_subtitle = !this.with_subtitle,
-                        ))
-                        .child(tr(cx, "reports-subtitle-file"))
+                        )))
                         .child(
                             div()
                                 .flex_1()
@@ -888,21 +742,22 @@ impl ReportIssueWindow {
         let p = palette(cx);
         let colour = if warning { p.raw_warning } else { p.raw_text };
         let accent = if warning { p.raw_warning } else { p.raw_accent };
-        let mut row = div().flex().gap(px(12.0));
+        let mut line = row(cx).gap(px(12.0));
         if let Some(glyph) = icon(role, 20.0, colour, accent, window, cx) {
-            row = row.child(div().flex_none().child(glyph));
+            line = line.child(div().flex_none().child(glyph));
         }
         let mut text = div()
             .flex()
             .flex_col()
             .gap(px(4.0))
             .flex_1()
+            .min_w_0()
             .child(div().font_weight(FontWeight::BOLD).child(heading))
             .child(div().text_color(p.muted).child(detail));
         if !actions.is_empty() {
-            text = text.child(div().flex().gap(px(8.0)).mt(px(4.0)).children(actions));
+            text = text.child(row(cx).gap(px(8.0)).mt(px(4.0)).children(actions));
         }
-        row.child(text).into_any_element()
+        line.child(text).into_any_element()
     }
 
     fn finish(&self, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
@@ -1134,11 +989,10 @@ impl Render for ReportIssueWindow {
                         .into_any_element(),
                     ],
                     vec![
-                        primary_button(
+                        default_button(
                             "report-issue-done",
                             tr(cx, "reports-done"),
-                            true,
-                            cx,
+                            &self.done,
                             |_, window, _| close_window(window),
                         )
                         .into_any_element(),
