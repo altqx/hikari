@@ -9,10 +9,11 @@ use hikari_document::{
 };
 use hikari_i18n::FluentArgs;
 use hikari_panel_tabs::DocumentTabBar;
+use hikari_settings::WindowId;
 use hikari_shell::{
     BarCommand, CommandError, CommandRegistry, I18nHandle, InlineBarAction, InlineBarSeverity,
     InlineBarSpec, PushButtonKind, ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle,
-    inline_bar_order, register_inline_bar_source,
+    active_settings_window, inline_bar_order, register_inline_bar_source,
 };
 use hikari_text_encoding::{encoding_label, reopen_encodings, suggested_encoding, utf8_from};
 use serde_json::{Value, json};
@@ -71,8 +72,12 @@ fn warn(title: &str, body: &str, cx: &mut App) {
 }
 
 fn active(cx: &App) -> Option<(DocumentId, PathBuf)> {
+    active_in(active_settings_window(cx), cx)
+}
+
+fn active_in(window: WindowId, cx: &App) -> Option<(DocumentId, PathBuf)> {
     let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    let id = ws.active_document()?;
+    let id = ws.active_in(window)?;
     Some((id, ws.destination(id)?.to_path_buf()))
 }
 
@@ -187,8 +192,8 @@ fn severity(dirty: bool) -> InlineBarSeverity {
     }
 }
 
-fn disk_change_bar(cx: &App) -> Vec<InlineBarSpec> {
-    let Some((id, path)) = active(cx) else {
+fn disk_change_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
+    let Some((id, path)) = active_in(window, cx) else {
         return Vec::new();
     };
     if !changed_on_disk(id, cx) {
@@ -236,11 +241,11 @@ fn disk_change_bar(cx: &App) -> Vec<InlineBarSpec> {
     }]
 }
 
-fn encoding_bar(cx: &App) -> Vec<InlineBarSpec> {
+fn encoding_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
     if !DocumentTabBar::shown(cx) {
         return Vec::new();
     }
-    let Some((id, path)) = active(cx) else {
+    let Some((id, path)) = active_in(window, cx) else {
         return Vec::new();
     };
     let Some(name) = cx.global::<FileBars>().encodings.get(&id) else {
