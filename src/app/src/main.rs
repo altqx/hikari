@@ -34,6 +34,7 @@ mod mcp_switch;
 mod media_association;
 mod media_commands;
 mod media_tabs;
+mod minor_dialogs;
 mod motion_wiring;
 mod mux;
 mod node_mode;
@@ -160,7 +161,11 @@ const PENDING_1B_SERVICES: &[(&str, &str)] = &[
 const AUTOMATION_INCLUDE_ENV: &str = "HIKARISUB_AUTOMATION_INCLUDE";
 
 fn lua_helper_path() -> PathBuf {
-    let name = format!("hikari-lua-helper{}", env::consts::EXE_SUFFIX);
+    helper_path("hikari-lua-helper")
+}
+
+fn helper_path(program: &str) -> PathBuf {
+    let name = format!("{program}{}", env::consts::EXE_SUFFIX);
     if let Ok(exe) = env::current_exe()
         && let Some(dir) = exe.parent()
     {
@@ -912,6 +917,7 @@ fn install_standard_globals(
         .unwrap_or_else(|| env::temp_dir().join("hikarisub-catalogs"));
     hikari_tools_ui::register_tools_ui(cx, style_catalog_dir);
     assistant_wiring::register_assistant_commands(cx);
+    minor_dialogs::install(cx);
     if !cx.has_global::<AutomationCommandsGlobal>() {
         register_automation_commands(
             lua_helper_path(),

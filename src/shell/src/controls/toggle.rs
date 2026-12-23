@@ -50,6 +50,7 @@ pub struct CheckBox {
     state: CheckState,
     shape: Shape,
     wrap: bool,
+    padded: bool,
     disabled: bool,
     aria_label: Option<SharedString>,
     tooltip: Option<SharedString>,
@@ -61,6 +62,12 @@ pub struct CheckBox {
 pub type RadioButton = CheckBox;
 
 impl CheckBox {
+    /// The width a box labelled `label` takes on one line, for grids that share spare width by it.
+    pub fn natural_width(label: &SharedString, window: &Window) -> f32 {
+        let label = label_width(label, FontWeight::NORMAL, window);
+        6.0 + INDICATOR + LABEL_SPACING + label + 6.0
+    }
+
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
@@ -69,6 +76,7 @@ impl CheckBox {
             state: CheckState::Unchecked,
             shape: Shape::Check,
             wrap: false,
+            padded: true,
             disabled: false,
             aria_label: None,
             tooltip: None,
@@ -99,6 +107,12 @@ impl CheckBox {
     /// Leaves the box out of the Tab order, for a list whose rows act on it.
     pub fn no_focus(mut self) -> Self {
         self.focusable = false;
+        self
+    }
+
+    /// QML's `padding: 0`, for a box without a label at the start of a row.
+    pub fn no_padding(mut self) -> Self {
+        self.padded = false;
         self
     }
 
@@ -241,10 +255,14 @@ impl RenderOnce for CheckBox {
             .flex_row_for(program_direction(cx))
             .items_center()
             .min_h(px(CONTROL_HEIGHT))
-            .px(px(6.0))
             .gap(px(LABEL_SPACING))
             .text_color(rgba(label_colour))
             .child(indicator);
+        row = if self.padded {
+            row.px(px(6.0))
+        } else {
+            row.justify_center().min_w(px(INDICATOR + LABEL_SPACING))
+        };
         if !self.label.is_empty() {
             let label = div().min_w_0();
             let content = self

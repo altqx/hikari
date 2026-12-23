@@ -272,10 +272,15 @@ fn ask_and_open_video(path: PathBuf, shell: WindowId, cx: &mut App) {
 
 /// Opens the file chosen in File › Open subtitles, as qt-final's `openChosenSubtitles`.
 pub(crate) fn open_chosen_subtitles(path: PathBuf, shell: WindowId, cx: &mut App) {
-    if path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("ogm"))
-    {
+    let has_extension = |wanted| {
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(wanted))
+    };
+    if has_extension("mkv") {
+        hikari_tools_ui::begin_mkv_import(path, shell, cx);
+        return;
+    }
+    if has_extension("ogm") {
         ask_and_open_video(path, shell, cx);
         return;
     }

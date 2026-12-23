@@ -139,6 +139,10 @@ impl ColumnLayout {
         }
     }
 
+    pub fn number_indent(&self) -> f32 {
+        self.qc_gutter_extra
+    }
+
     pub fn marks_gutter(&self) -> f32 {
         self.marks_gutter_extra
     }
@@ -245,10 +249,12 @@ impl ColumnLayout {
             }
         }
 
-        let has_qc = (0..model.row_count()).any(|r| !model.qc_notes_at(r).is_empty());
-        let has_marks = (0..model.row_count()).any(|r| !model.row_marks_at(r).is_empty());
-        self.qc_gutter_extra = if has_qc { QC_GUTTER_EXTRA } else { 0.0 };
-        self.marks_gutter_extra = if has_marks {
+        self.qc_gutter_extra = if model.has_qc_marks() {
+            QC_GUTTER_EXTRA
+        } else {
+            0.0
+        };
+        self.marks_gutter_extra = if model.has_row_marks() {
             ROW_MARKS_GUTTER_EXTRA
         } else {
             0.0

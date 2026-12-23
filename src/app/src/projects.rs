@@ -828,6 +828,7 @@ fn register_bar_sources(cx: &mut App) {
                     severity: InlineBarSeverity::Info,
                     icon_role: Some("trust".into()),
                     text,
+                    progress: None,
                     actions: vec![
                         action(tr(cx, "project-trust-folder", &[]), Some("trust"), TRUST),
                         action(tr(cx, "main-window-not-now", &[]), None, TRUST_NOT_NOW),
@@ -849,6 +850,7 @@ fn register_bar_sources(cx: &mut App) {
                     severity: InlineBarSeverity::Warning,
                     icon_role: None,
                     text,
+                    progress: None,
                     actions: vec![action(
                         tr(cx, "project-project-settings-5b75c9c0", &[]),
                         None,
@@ -871,6 +873,7 @@ fn register_bar_sources(cx: &mut App) {
                     severity: InlineBarSeverity::Info,
                     icon_role: None,
                     text,
+                    progress: None,
                     actions: vec![action(
                         tr(cx, "project-open-project", &[]),
                         Some("open-project"),

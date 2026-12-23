@@ -144,7 +144,9 @@ fn on_workspace(change: &WorkspaceChanged, cx: &mut App) {
             }
         }
         WorkspaceChanged::Activated(_) => check_external_change(cx),
-        WorkspaceChanged::Reference(None) | WorkspaceChanged::TabLabelsChanged => {}
+        WorkspaceChanged::Reference(None)
+        | WorkspaceChanged::Replaced { .. }
+        | WorkspaceChanged::TabLabelsChanged => {}
     }
 }
 
@@ -215,6 +217,7 @@ fn disk_change_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
         severity: severity(dirty),
         icon_role: None,
         text,
+        progress: None,
         actions: vec![
             InlineBarAction {
                 icon_role: Some("refresh".into()),
@@ -268,6 +271,7 @@ fn encoding_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
         severity: severity(dirty),
         icon_role: None,
         text,
+        progress: None,
         actions: vec![
             InlineBarAction {
                 icon_role: Some("refresh".into()),
