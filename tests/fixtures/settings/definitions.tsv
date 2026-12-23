@@ -363,6 +363,7 @@ nodeEffects.exportFormat		String	profile	Mapped	0	str:karaOK	0	0	Anyone
 grammar.language		Int	profile	Mapped	0	int:0	1	0	Anyone
 trust.folders		StringList	profile	Mapped	0	list0:	0	0	Trust
 trust.scripts		StringList	profile	Mapped	0	list0:	0	0	Trust
+trust.hssLua		StringList	profile	Mapped	0	list0:	0	0	Trust
 ai.mcp.server		Bool	profile	Mapped	0	bool:false	0	0	AiRights
 ai.mcp.http		Bool	profile	Mapped	0	bool:false	0	0	AiRights
 ai.mcp.skills		Bool	profile	Mapped	0	bool:false	0	0	AiRights
