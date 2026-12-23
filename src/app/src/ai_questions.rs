@@ -1,5 +1,6 @@
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::channel::oneshot;
 use gpui::{App, Global, Task};
@@ -39,37 +40,56 @@ pub(crate) fn can_ask(cx: &App) -> bool {
     })
 }
 
-/// Goes by the defaults, the user's list and the lists of the repository, of `asking`, which is an
-/// AI thread's project, and of the open project.
 pub(crate) fn kept_from_ai(repository: &Path, asking: Option<&Path>, cx: &App) -> KeptFromAi {
     let window = active_settings_window(cx);
-    let mut globs: Vec<String> = AI_EXCLUDE_DEFAULTS
+    let mut everywhere: Vec<String> = AI_EXCLUDE_DEFAULTS
         .iter()
         .map(|glob| (*glob).to_owned())
         .collect();
     if let Some(settings) = cx.try_global::<SettingsHandle>() {
-        globs.extend(settings.0.read(cx).list(ids::AI_EXCLUDE, window));
+        everywhere.extend(settings.0.read(cx).list(ids::AI_EXCLUDE, window));
     }
     let project = window_project(window, cx).map(|project| project.root);
-    let mut folders = vec![repository.to_path_buf()];
-    for folder in asking.map(Path::to_path_buf).into_iter().chain(project) {
-        if !folders.contains(&folder) {
-            folders.push(folder);
-        }
+    let asking = asking.map(Path::to_path_buf);
+    let projects = asking.into_iter().chain(project).collect();
+    kept_by_lists_of_each_project(repository.to_path_buf(), projects, everywhere)
+}
+
+fn kept_by_lists_of_each_project(
+    repository: PathBuf,
+    projects: Vec<PathBuf>,
+    mut everywhere: Vec<String>,
+) -> KeptFromAi {
+    for project in &projects {
+        everywhere.extend(project_ai_exclude(project));
     }
-    for folder in &folders {
-        globs.extend(project_ai_exclude(folder));
-    }
-    let repository = repository.to_path_buf();
+    let lists = Mutex::new(HashMap::<PathBuf, Option<Vec<String>>>::new());
     Arc::new(move |path| {
+        let is_folder = path.ends_with('/');
         let file = repository.join(path);
-        folders.iter().any(|folder| {
-            file.strip_prefix(folder).is_ok_and(|inside| {
-                let inside = inside.to_string_lossy().replace('\\', "/");
-                excluded_path(&inside, false, &globs)
-            })
+        let mut lists = lists.lock().unwrap_or_else(PoisonError::into_inner);
+        file.ancestors().skip(1).any(|folder| {
+            let list = lists.entry(folder.to_path_buf()).or_insert_with(|| {
+                let is_project = is_project_folder(folder);
+                let is_asked = is_project || folder == repository;
+                (is_asked || projects.iter().any(|it| it == folder))
+                    .then(|| project_ai_exclude(folder))
+            });
+            let (Some(list), Ok(inside)) = (list, file.strip_prefix(folder)) else {
+                return false;
+            };
+            let inside = inside.to_string_lossy().replace('\\', "/");
+            [&everywhere, &*list]
+                .into_iter()
+                .any(|globs| excluded_path(&inside, is_folder, globs))
         })
     })
+}
+
+fn is_project_folder(folder: &Path) -> bool {
+    let settings = folder.join(".hikari");
+    let mut names = ["project.toml", "project.local.toml"].iter();
+    names.any(|name| settings.join(name).is_file())
 }
 
 /// Takes a question back when nobody waits for its answer any more.
@@ -162,4 +182,50 @@ fn reason(error: &AiError, cx: &App) -> String {
 fn text(id: &str, cx: &App) -> String {
     let i18n = cx.global::<I18nHandle>().0.read(cx);
     i18n.get(id).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, fs, process};
+
+    use hikari_vcs::{GitEngine, GitWork, TrustMode, WorkAround};
+
+    use super::*;
+
+    #[test]
+    fn git_reads_leave_out_what_any_project_in_the_repository_keeps_from_ai() {
+        let root = env::temp_dir().join(format!("hikari-kept-{}", process::id()));
+        for folder in ["ep01/drafts", "ep02/.hikari", "ep02/drafts"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let list = "version = 1\n\n[ai]\nexclude = [\"drafts/\"]\n";
+        fs::write(root.join("ep02/.hikari/project.toml"), list).unwrap();
+        for file in ["ep01/drafts/a.txt", "ep02/drafts/b.txt", "ep02/c.txt"] {
+            fs::write(root.join(file), "text").unwrap();
+        }
+        let mut git = GitEngine::new();
+        git.set_home_override(Some(root.join("nobody")));
+        git.set_trust(TrustMode::Trusted);
+        git.init(&root, "main").unwrap();
+
+        let is_kept =
+            kept_by_lists_of_each_project(root.clone(), vec![root.join("ep01")], Vec::new());
+        let around = WorkAround {
+            line: None,
+            is_kept_back: &*is_kept,
+            trash: &|_| Ok(()),
+        };
+        let status = GitWork::Status {}.run(&git, &root, around).unwrap();
+        let _ = fs::remove_dir_all(&root);
+        let changes = status["changes"].as_array().unwrap().iter();
+        let mut names: Vec<_> = changes.filter_map(|file| file["path"].as_str()).collect();
+        names.sort_unstable();
+        let told = [
+            "ep01/drafts/a.txt",
+            "ep02/.hikari/project.toml",
+            "ep02/c.txt",
+        ];
+        assert_eq!((names, &status["leftOut"]), (told.to_vec(), &json!(1)));
+        assert!(is_kept("ep02/drafts/") && !is_kept("ep01/drafts/"));
+    }
 }
