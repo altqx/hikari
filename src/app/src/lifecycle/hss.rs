@@ -652,4 +652,46 @@ style: Default
             }
         });
     }
+
+    #[gpui::test]
+    fn a_saved_hss_keeps_its_own_ass_up_to_date_and_leaves_another_one_alone(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let opened = Opened::episode("also-ass", cx);
+            let settings = cx.global::<SettingsHandle>().0.clone();
+            let turn_on = |cx: &mut App| {
+                settings.update(cx, |settings, cx| {
+                    settings
+                        .set(ids::DOCUMENTS_ALSO_WRITE_ASS, true, cx)
+                        .unwrap();
+                });
+            };
+            let ass = opened.dir.join("ep04.ass");
+            let type_text = |text: &'static [u8], cx: &mut App| {
+                opened.edit(cx, |doc| {
+                    let mut line = Line::clone(doc.lines().last().unwrap());
+                    line.text = text.to_vec();
+                    doc.replace_line(SharedLine::new(line))
+                });
+                save_document(opened.id, None, cx).unwrap();
+            };
+            type_text(b"Off", cx);
+            assert!(!ass.exists());
+
+            turn_on(cx);
+            fs::write(&ass, "[Script Info]\nTitle: mine\n").unwrap();
+            type_text(b"Kept", cx);
+            assert_eq!(fs::read(&ass).unwrap(), b"[Script Info]\nTitle: mine\n");
+            assert!(opened.file().contains("Kept"));
+
+            fs::remove_file(&ass).unwrap();
+            for text in [&b"First"[..], b"Second"] {
+                type_text(text, cx);
+                let written = fs::read_to_string(&ass).unwrap();
+                assert!(written.contains(std::str::from_utf8(text).unwrap()));
+                assert!(written.contains("La la"), "the included Line is in it");
+            }
+        });
+    }
 }

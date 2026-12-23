@@ -16,6 +16,7 @@ pub(crate) mod dialog_window;
 mod file_menu;
 mod help_dialogs;
 pub(crate) mod hss;
+pub(crate) mod hss_saved;
 mod local_time;
 mod message_box;
 mod open_video_question;

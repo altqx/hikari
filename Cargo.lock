@@ -3839,6 +3839,7 @@ dependencies = [
  "hikari-grid-core",
  "hikari-hotkeys",
  "hikari-hss",
+ "hikari-hss-compile",
  "hikari-hss-session",
  "hikari-hunspell",
  "hikari-i18n",

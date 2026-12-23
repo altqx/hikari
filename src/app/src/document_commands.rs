@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use crate::lifecycle::hss::{
     encode_for_save, settle_new_format, tell_local_paths, tell_not_saved, tell_unreachable,
 };
+use crate::lifecycle::hss_saved::after_save;
 use crate::lifecycle::{tab_title, tr, tr_args};
 use crate::video_wiring::{LiveVideoHandle, open_subtitle_file, shown_script};
 
@@ -49,7 +50,7 @@ fn encode_save_plan(plan: &SavePlan, document: &SubtitleDocument) -> Vec<u8> {
 const MAX_LINKS: usize = 40;
 
 /// The file a save to `path` writes: symlinks are followed, so the link itself stays.
-fn save_target_of(path: &Path) -> Result<PathBuf, CommandError> {
+pub(crate) fn save_target_of(path: &Path) -> Result<PathBuf, CommandError> {
     let mut target = path.to_path_buf();
     for _ in 0..MAX_LINKS {
         let Ok(link) = fs::read_link(&target) else {
@@ -240,6 +241,7 @@ pub(crate) fn try_save_document(
     let destination = save_as
         .clone()
         .or_else(|| ws.read(cx).destination(id).map(Path::to_path_buf));
+    let first_save = ws.read(cx).destination(id).is_none();
     if let Some(destination) = destination {
         if let Some(why) = unsafe_to_write(id, &destination, &ws, cx) {
             tell_not_written(id, &destination, why, cx);
@@ -303,6 +305,7 @@ pub(crate) fn try_save_document(
     }
     crate::file_bars::saved(id, cx);
     crate::lifecycle::document_saved(id, &saved_to, previous, cx);
+    after_save(id, &saved_to, first_save, cx);
     tell_local_paths(id, &saved_to, local_paths, cx);
     if let Some(moved) = moved.filter(|_| save_as) {
         tell_unreachable(id, &saved_to, moved, cx);
