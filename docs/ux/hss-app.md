@@ -61,10 +61,11 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 
 - **Why this order.** 1 to 3 explain why typing does nothing, and a newer version or an unknown feature often causes the errors. 4 comes before 5 to 7 because Lines that are missing change what those say. 5 comes before 6 because running the templates would replace the edits.
 - **1 to 3 have no ×.** They stay as long as the file is read-only, and until then no edit is taken. **Save a copy…**, and Save as, write the file as it was read under another name, and the tab stays as it is.
+- **4: Find file…** makes the file name the one that is chosen, **Remove from this file** takes the entry out, each in one undo step. The other included files stay in the Grid. While one is missing, Export and the `.ass` beside the file are refused with its name, so no Line is left out unnoticed.
 - **5: Make them again…** asks first: "Make the lines again? The changes in ep04.ass are lost." **Make them again** · **Cancel**.
 - **7** names what differs: the frames, the frame rate or the length. **Use this video** is one undo step.
 - **8** shows once for each path and file.
-- **The Bake bar** answers a key press, so it goes in front of the others: "Generated lines can't be edited. Bake them to turn them into ordinary lines." **Bake** (primary) · ×. Bake then applies the key press. Escape closes it. This replaces the floating bar in [hss-grid.md](hss-grid.md#the-bake-bar).
+- **The bar for a generated Line** answers a key press, so it goes in front of the others: "This line is made from line 12." **Edit line 12** (primary) · **Change only this line** · **Bake into ordinary lines** · ×. Bake then applies the key press. Escape closes it. [hss-grid.md](hss-grid.md#typing-in-a-generated-line) has the details.
 
 ## Line details (4)
 
@@ -95,8 +96,8 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 
 ## Generated Lines (7)
 
-- **A source Line** has its tool's icon in the # column, and its generated Lines folded under it ([hss-grid.md](hss-grid.md#row-kinds)).
-- **Its context menu**, on the source or the fold: **Edit gradient…** (or layers, motion, template), **Reroll** (only when it uses chance), **Bake**, **Remove gradient**. Removing leaves the source Line, so it is also what Revert did.
+- **A source line** has its tool's icon in the # column and a label at the end of its Text cell, such as "▸ 6 · gradient". There is no extra row; the label unfolds its generated lines ([hss-grid.md](hss-grid.md#the-label-of-a-source-line)).
+- **Its context menu**, on the source line or its generated lines: **Edit gradient…** (or layers, motion, template), **Reroll** (only when it uses chance), **Bake**, **Remove gradient**. Removing leaves the source Line, so it is also what Revert did.
 - **Subtitles › Generated lines ›** Bake all, Reroll all, Update rules…, Run templates. Each is one undo step, so Bake all doesn't ask. Its toast says "Baked 97 lines" with **Undo**.
 - **Progress:** they are made in the background. The fold says "Making 79 lines…"; after a second a task toast shows with **Cancel**. The earlier result stays in the picture until the new one is ready.
 - **An error** shows on the fold, "Couldn't make lines · gradient needs two points", and in Problems. Enter or a click on it opens Problems.
@@ -121,7 +122,7 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 | Bars | F6 and Shift+F6 reach the bar like a panel; Tab goes through its buttons; Escape closes one that has × | The text when it appears; an error at once, the others when speech is free |
 | Convert | Focus starts on **Convert**; Tab goes through the lists and boxes; Escape cancels | The title and first sentence, then each list with its number of rows |
 | Line details | Tab goes on from Margins to Speaker, Status, Forced, Sound description | "Status, Edited, combo box"; "Speaker, empty, Actor is Phil" |
-| Grid | The Menu key or Shift+F10 opens the context menu; → unfolds and ← folds generated Lines | Status and Speaker as cells; "12 generated lines, gradient, folded"; "read-only" on a generated or included Line |
+| Grid | The Menu key or Shift+F10 opens the context menu; → unfolds and ← folds generated Lines | Status and Speaker as cells; "12 generated lines, gradient, folded", and after it "hidden in the preview" or the error; "read-only" on a generated or included Line |
 | Included files | ↑ ↓ choose, Alt+↑ Alt+↓ move, Delete removes, Enter goes to the time | "op.hss, 2 of 3, 48 lines, starts later by 1 minute 10.2 seconds" |
 | Notes and problems | Ctrl+Tab switches the page; ↑ ↓, Enter, Space, F2, Delete and Escape as today | "Note, line 4, Check the joke…, not done"; "Error, row 214, column 11, “1:99.2” isn't a time" |
 | Export | As today | "Forced lines only, ep04.forced.ass, 7 lines, not checked" |
@@ -130,7 +131,7 @@ Every state has a word or an icon as well as a colour. High contrast draws every
 
 ## What the first board gets wrong today
 
-`board-hss-grid.png` was drawn before the Rust app. These parts no longer fit; [hss-grid.md](hss-grid.md)'s behaviour stands apart from the Bake bar.
+`board-hss-grid.png` was drawn before the Rust app. These parts no longer fit; [hss-grid.md](hss-grid.md)'s behaviour stands.
 
 - **Tabs** have no icon.
 - **Times** are `0:01:10.20`, not `1:10.20`.
@@ -139,7 +140,8 @@ Every state has a word or an icon as well as a colour. High contrast draws every
 - **Comment Lines** are blue across the row, not grey, and rows alternate in shade.
 - **The Grid** has a minimap at the right, and its Filter field is at the right of the header.
 - **The panels** sit the other way round: Video, Audio and the Line editor above the Grid.
-- **The Bake bar** floated over the Grid. It is now a shared bar.
+- **The Bake bar** floated over the Grid. It is now a shared bar, and going to the source line comes first in it.
+- **Generated runs** had a row of their own. A label on the source line replaces it.
 - **A karaoke row's readings** above the syllables need a taller row, and every row has one height, which comes from the font. The syllable strip, the marks and the folds are sized from that height, never from a fixed number. The reading shows in the Line editor and the syllable bar, and the Grid's strip leaves it out.
 
 ## Decisions

@@ -73,6 +73,12 @@ pub(crate) fn block_id(document: &SubtitleDocument, line: LineId) -> Option<Stri
     Some(id.to_string())
 }
 
+/// Whether `a` and `b` are the same Line, or show the same karaoke block.
+pub fn is_same_source(document: &SubtitleDocument, a: LineId, b: LineId) -> bool {
+    let block = |line| HssBinding::of(document)?.hss_id(line);
+    a == b || block(a).is_some_and(|id| block(b) == Some(id))
+}
+
 pub(crate) fn graph_body(graph: &NodeGraph) -> Vec<String> {
     let text = format!("{:#}", graph_json(graph));
     text.lines().map(str::to_owned).collect()

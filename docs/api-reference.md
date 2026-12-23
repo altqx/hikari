@@ -133,6 +133,10 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `hosts.checks` | read | 1 | 0.1.0 | The Checks of a commit. Plugins only. |
 | `hosts.checks_rerun` | write | 1 | 0.1.0 | Runs the failed Checks of a commit again. The user is asked. Plugins only. |
 | `blocks.list` | read | 1 | 0.1.0 | The blocks of an open .hss as they are now, a page at a time; none for other formats. |
+| `generated.bake` | write | 1 | 0.1.0 | Turns generated Lines of a .hss into ordinary Lines, in the place they show, as one undo step. A karaoke block they came from becomes a comment; an effect or motion block goes, with its other sources baked too. |
+| `generated.remove` | write | 1 | 0.1.0 | Removes the effect and motion blocks of these Lines of a .hss as one undo step. The Lines stay as ordinary ones. |
+| `generated.reroll` | write | 1 | 0.1.0 | Gives the blocks that make Lines in a .hss a new seed as one undo step, so what they draw at random changes. |
+| `generated.update_rules` | write | 1 | 0.1.0 | Moves a .hss to this version's rules for generated Lines as one undo step. |
 
 ### `documents.list`
 
@@ -3032,6 +3036,87 @@ The blocks of an open .hss as they are now, a page at a time; none for other for
 | `revision` | [Revision](#revision) | yes |  |
 | `total` | integer | yes | How many blocks match, on all pages. At least 0. |
 | `blocks` | array of [Block](#block) | yes |  |
+
+### `generated.bake`
+
+Write. Since version 1.
+
+Turns generated Lines of a .hss into ordinary Lines, in the place they show, as one undo step. A karaoke block they came from becomes a comment; an effect or motion block goes, with its other sources baked too.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `lines` | array of [LineId](#lineid) |  | The source Lines. Without it, every source of the file whose Lines are made and that no included file has. 1 to 100000 items. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `revision` | [Revision](#revision) | yes |  |
+| `baked` | array of objects | yes | The new Lines of each source, in the order they were generated. |
+| `baked[].source` | [LineId](#lineid) | yes |  |
+| `baked[].lines` | array of [LineId](#lineid) | yes |  |
+| `left` | integer | yes | How many sources with generated Lines weren't baked. At least 0. |
+
+### `generated.remove`
+
+Write. Since version 1.
+
+Removes the effect and motion blocks of these Lines of a .hss as one undo step. The Lines stay as ordinary ones.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `lines` | array of [LineId](#lineid) | yes | The source Lines. 1 to 100000 items. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `revision` | [Revision](#revision) | yes |  |
+| `removed` | integer | yes | How many blocks went. At least 1. |
+
+### `generated.reroll`
+
+Write. Since version 1.
+
+Gives the blocks that make Lines in a .hss a new seed as one undo step, so what they draw at random changes.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `lines` | array of [LineId](#lineid) |  | The source Lines. A block's other sources change too. Without it, the file's own seed and that of each block that has one. 1 to 100000 items. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `revision` | [Revision](#revision) | yes |  |
+
+### `generated.update_rules`
+
+Write. Since version 1.
+
+Moves a .hss to this version's rules for generated Lines as one undo step.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `revision` | [Revision](#revision) | yes |  |
+| `changed` | boolean | yes | False when the file has them already. |
 
 ## Events
 

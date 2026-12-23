@@ -19,7 +19,7 @@ HikariSub.QuickPick	The command palette, Quick Open and the quick pick and input
 HikariSub.Home	The Home page while no Document is open: Quick Open, New and Open, More, Continue, the recent files and projects and their menus, and the What’s New, Plugins and AI cards
 HikariSub.WhatsNew	The What’s New card’s content for each version (i18n/locales/*/whats-new.ftl): its caption and items
 HikariSub.Hotkeys	Hotkey mapping and shortcut hints
-HikariSub.Hss	Saving .hss files: why a save was refused, what can't be kept, and paths other people won't get; converting an .ass to .hss; the bars and problems of a .hss (#2036)
+HikariSub.Hss	Saving .hss files: why a save was refused, what can't be kept, and paths other people won't get; converting an .ass to .hss; the bars and problems of a .hss; baking, rerolling and removing generated lines; `hikarisub compile` (#2036)
 HikariSub.Interpolate	Interpolate across lines: its window, the tags it changes and why some can't be, and its options (AU22)
 HikariSub.Karaoke	The karaoke check: its window, problems and their details
 HikariSub.Layers	Blur and glow layers: the layer builder window, its status and its repeat command (AU18)

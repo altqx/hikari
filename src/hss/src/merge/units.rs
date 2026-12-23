@@ -68,6 +68,7 @@ impl BlockShape {
             HssBlock::Unknown(_) | HssBlock::Comment(_) => Self::Whole,
             HssBlock::Style(_)
             | HssBlock::Edition(_)
+            | HssBlock::Change(_)
             | HssBlock::Mux(_)
             | HssBlock::MuxTrack(_)
             | HssBlock::MuxAttachment(_)

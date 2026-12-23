@@ -19,7 +19,7 @@ use hikari_node_effects::{
     edit_graph, export_template_lines_session, field_spec, file_run, flatten_graph,
     folds_unwired_outputs, free_graph_name, free_node_id, graph_at, graph_candidates, graph_source,
     graph_text, grouped_nodes, holds_lua, input_label, is_generated_by, is_graph_name, is_lua_node,
-    is_typesetting_source, laid_out_graph, line_ref_in, node_catalogue, node_field,
+    is_same_source, is_typesetting_source, laid_out_graph, line_ref_in, node_catalogue, node_field,
     node_graph_presets, node_ports, node_spec, node_tag_names, node_tag_spec, nodes_in_frame,
     parse_graph, plugin_nodes, plugin_of_node_type, port_type_name, port_type_named,
     port_types_connect, project_node_graph_folder, reads_input, rename_graph, run_node_effect,
@@ -1854,7 +1854,7 @@ impl NodeEffectsController {
                 return false;
             }
             if l.generated_from.0 != 0 {
-                return l.generated_from == source_id;
+                return is_same_source(own, l.generated_from, source_id);
             }
             l.start.value.microseconds() / 1_000 < to && l.end.value.microseconds() / 1_000 > from
         });

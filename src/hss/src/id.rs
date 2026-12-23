@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fmt;
@@ -25,8 +26,23 @@ impl fmt::Display for IdError {
 impl std::error::Error for IdError {}
 
 /// Persistent block identifier: 8 to 16 lowercase RFC 4648 base32 characters (`a`–`z`, `2`–`7`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct HssId(Box<str>);
+
+impl TryFrom<String> for HssId {
+    type Error = IdError;
+
+    fn try_from(raw: String) -> Result<Self, IdError> {
+        Self::parse(&raw)
+    }
+}
+
+impl From<HssId> for String {
+    fn from(id: HssId) -> Self {
+        id.0.into()
+    }
+}
 
 impl HssId {
     pub const GENERATED_LEN: usize = 8;

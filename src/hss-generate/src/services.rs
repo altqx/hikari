@@ -1,6 +1,7 @@
 use hikari_node_effects::NodeEffectCache;
 use hikari_seams::{AudioPeaksPort, GlyphOutlinePort, LuaNodeExecutor, TextMeasurePort};
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// The sound a graph reads, and a name that changes when the sound does.
@@ -8,6 +9,14 @@ use std::sync::Arc;
 pub struct AudioPeaks {
     pub port: Arc<dyn AudioPeaksPort>,
     pub identity: String,
+}
+
+/// The program that runs templates.
+#[derive(Debug, Clone)]
+pub struct LuaHelper {
+    pub path: PathBuf,
+    /// The folders `require` searches, one on each line.
+    pub include: String,
 }
 
 /// The parts of HikariSub a generator asks while it runs.
@@ -19,6 +28,8 @@ pub struct Services {
     pub lua_nodes: Option<Arc<dyn LuaNodeExecutor>>,
     /// Keeps what each graph made from each source, so an edit runs a graph only on the sources it changed.
     pub graph_cache: Option<Arc<NodeEffectCache>>,
+    /// Without it no template is run.
+    pub templater: Option<LuaHelper>,
 }
 
 impl fmt::Debug for Services {
@@ -29,6 +40,7 @@ impl fmt::Debug for Services {
             .field("audio", &self.audio.as_ref().map(|audio| &audio.identity))
             .field("lua_nodes", &self.lua_nodes.is_some())
             .field("graph_cache", &self.graph_cache.is_some())
+            .field("templater", &self.templater)
             .finish()
     }
 }

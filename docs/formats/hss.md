@@ -1,6 +1,6 @@
 # HikariSub Source File (`.hss`), version 1
 
-A HikariSub Source File holds one subtitle track and everything about how it is made: script properties, styles, Lines, comment Lines, karaoke, notes, groups, templates, node graphs, effects, motion, chapters and the mux recipe. It is plain text, so it can be read and written by hand and diffed and merged in Git. HikariSub compiles it to ASS and the other formats. The Lines that templates, graphs, effects and motion generate are build output, and the file never stores them ([ADR 0036](../adr/0036-hss-is-the-native-source-format.md)).
+A HikariSub Source File holds one subtitle track and everything about how it is made: script properties, styles, Lines, comment Lines, karaoke, notes, groups, templates, node graphs, effects, motion, chapters and the mux recipe. It is plain text, so it can be read and written by hand and diffed and merged in Git. HikariSub compiles it to ASS and the other formats. The Lines that templates, graphs, effects and motion generate are build output, and the file never stores them ([ADR 0036](../adr/0036-hss-is-the-native-source-format.md)). What the user changed in one of them is stored, as a [`[change]`](#change-id) block.
 
 The owner decided the format on [#859](https://github.com/altqx/hikari/issues/859), in Q859–Q918, what keeps version 1 working for later files in Q976–Q987, and its chapters and mux recipe on [#1572](https://github.com/altqx/hikari/issues/1572), in Q919–Q949 ([Muxing to MKV](../ux/mkv-mux.md)). The prior art is in three research notes: [the format](../research/hss-format.md), [generated output, seeds and comments](../research/hss-generation-and-comments.md), and [karaoke data and the Grid](../research/hss-karaoke-and-grid.md). How the app shows `.hss` data is in [the `.hss` Grid](../ux/hss-grid.md).
 
@@ -125,8 +125,8 @@ Rules the grammar can't say:
 ## Ids
 
 - **Shape.** Eight characters from the lowercase base32 alphabet `a`–`z` and `2`–`7` (RFC 4648 letters, written in lowercase), picked at random. They are never counters (Q881). This is the same alphabet as the app's `_hikari_kara_source` tokens. A reader accepts 8 to 16 characters, so a later writer can make longer ids (Q979). HikariSub writes 8.
-- **Who has one.** Lines, karaoke blocks, notes, groups, templates, graphs, effects, motion blocks, editions and chapters. Styles are known by their unique name, `[mux-track]` blocks by their track key and `[mux-attachment]` blocks by their name. The header, the `[mux]` block and the `[ass]` block have none.
-- **Scope.** An id is unique within its file. One namespace covers every block kind. References (`group:`, `line:`, `source:` and `parent:`) name an id in the same file.
+- **Who has one.** Lines, karaoke blocks, notes, groups, templates, graphs, effects, motion blocks, changes, editions and chapters. Styles are known by their unique name, `[mux-track]` blocks by their track key and `[mux-attachment]` blocks by their name. The header, the `[mux]` block and the `[ass]` block have none.
+- **Scope.** An id is unique within its file. One namespace covers every block kind. References (`group:`, `line:`, `source:` and `parent:`) name an id in the same file. Only a change's `by:` may name a block of an included file, since a shared file often holds the templates.
 - **Duplicates.** A duplicate found on load keeps the first and gives the later block a new id, which marks the Document as changed (Q881). Copy and paste always makes new ids. Moving a Line keeps its id.
 - **A dangling reference** (a `group:` naming no group, for example) is kept as written and listed in Problems.
 - **In the app,** a Line's id is its persistent identity. `LineId` stays the in-memory handle ([document-model.md](../document-model.md)), and the `.hss` id is stored beside it.
@@ -203,9 +203,10 @@ After the header, the blocks come in this order. Within each kind, file order is
 8. `[graph]` blocks
 9. `[effect]` blocks
 10. `[motion]` blocks
-11. the `[mux]` block, then `[mux-track]` blocks in track order, then `[mux-attachment]` blocks
-12. `[plugin]` blocks
-13. the `[ass]` block
+11. `[change]` blocks
+12. the `[mux]` block, then `[mux-track]` blocks in track order, then `[mux-attachment]` blocks
+13. `[plugin]` blocks
+14. the `[ass]` block
 
 A reader accepts the kinds in any order. The writer puts a block it re-lays out back in its kind's place.
 
@@ -344,6 +345,8 @@ translation: Tomorrow, again
 | `translation-style:`, `translation:` | A translation of the whole sung line | none |
 
 - **Syllable text** keeps the tags that render, such as `{\c&H0000FF&}`. Offsets must not decrease, and a syllable past the block's end is listed in Problems.
+- **A last syllable that ends early.** When the sung text ends before the block does, an empty syllable (`~ offset` with no text) follows the last one.
+- **Kanji groups** are written as the kanji timer writes the kanji line: a group's text can have a reading (`2 明日|あした`), and `#` or `#|reading` is a highlight of the group before it. A group over 0 syllables is text without timing.
 - **No template selects it:** the block compiles to one Dialogue with `\k` tags, of the `tag:` kind, from the syllables. Highlights fold into their syllable, readings and inline-fx are left out (they don't render), and each word break becomes a space at the end of its syllable. The kanji line compiles the same way, one `\k` for each group, and the translation compiles to a plain Dialogue (Q898).
 - **Once a template selects it,** only the templates' output is written for that line (Q898). Templates see the main line, the kanji line and the translation as karaoke Lines in their own styles, so `$style`, `$actor`, `line.furi`, `syl.highlights` and `syl.inline_fx` work as in Aegisub.
 
@@ -431,11 +434,15 @@ A Line-making tool's settings and its source Line, generated at compile (Q899). 
 
 | Kind | Fields | Output |
 | --- | --- | --- |
-| `gradient` | `mode:` (`rect`, `rotated`, `skew`, `clip-edge`, `wedge`, `by-char`, `by-line`); `tag: key from to`, repeated; `from:` and `to:` points; `skew:`; `strip:`, `overlap:`, `accel:`; `blend:`; `merge`; `shape:`, the mask frame, `spacing:`, `thickness:`, `centre:`, `hole:`, `spikes:`; `measured` | Strips in place of the source Line |
-| `layers` | `glow: blur border colour alpha`, repeated; `border`, `under:`, `border-blur:`, `fade-fix:`, `second-border: width colour`; `shadow`, `steps:`, `near: colour alpha`, `far: colour alpha`; `default-blur:` | The built Lines above the source Line, which stays |
+| `gradient` | `mode:` (`rect`, `rotated`, `skew`, `clip-edge`, `wedge`, `by-char`, `by-line`); `tag: key from to`, repeated; `from:` and `to:` points; `skew:`; `strip:`, `overlap:`, `accel:`; `blend:` (`rgb` or `hsl`); `merge`; `shape:` (`wedge`, `box`, `ring`, `star`, `vignette`), `mask:`, `spacing:`, `thickness:`, `centre:`, `hole:`, `spikes:`; `measured` | Strips in place of the source Line |
+| `layers` | `glow: blur border colour alpha`, repeated; `border`, `under:`, `border-blur:`, `fade-fix:`, `second-border: width colour`; `shadow`, `steps:`, `near: colour alpha`, `far: colour alpha`; `default-blur:` | The built Lines, then the source Line as the tool leaves it: on a layer above them, without what now has its own Line. Together they take the source Line's place |
 | `frames` | `animations:` (`keep` or `bake`) | One Line for each frame, in place of the source Line |
 
+- **Edits keep it whole,** in the same undo step. A copy, a pasted Line and each part of a split Line have the effect of the original: an effect gets its own copy when all its Lines were copied, and `[motion]` lists the new Line too. A deleted, cut or joined Line leaves its block, and a block with no Line left goes.
+- **A gradient's settings.** `tag:` is a tag's name and its first and last value, `tag: 1c &H000000FF &H00FF0000`: a colour as elsewhere in the file, an alpha as `&HFF`, any other tag a number. Points are `x y` in script pixels, and `mask:` is the mask's two or three points in a row. The tool writes at most three decimals and only what its mode uses. The two flags are on when they are there: `merge` joins equal strips, `measured` spaces characters by their width instead of their count. A value the tool wouldn't take is an error in the block.
+- **A gradient with more than one `source:`** blends from Line to Line in the strip modes, with no `tag:`: all its strips come at the last Line and the others give none. In `by-line` each Line gets one step of the `tag:` values. A Line that moves (`\move`) is measured where it starts.
 - **One generator for each Line** (Q918). A Line is the source of at most one effect or motion block. A second one is listed in Problems. To chain (motion over gradient strips, say), Bake the first.
+- **`layers` values.** A colour is `&H00BBGGRR`, or `-` for the Line's own. An alpha is `&HAA`. No `glow:`, `border`, `second-border:` or `shadow` means that part is off. `under:` is `border` or `transparent`, and `fade-fix:` is milliseconds or `off`. Without `border-blur:` and `steps:` the tool works them out from the Line.
 - Lua macros that add Lines, Gradient Factory among them, still make real Lines (Q892).
 
 ### `[motion id]`
@@ -478,6 +485,67 @@ Motion data and its options, generated at compile (Q892, Q911):
 | `clip-track:` | The separate clip track, the same way | none |
 
 A source Line with a frame outside `frames:` can't follow the track: the block is listed in Problems and nothing is compiled. A comment Line stays as it is.
+
+### `[change id]`
+
+```
+[change c3p6m2qa]
+source: r6m2q4za
+by: t5k2m7qa
+at: syl 3 loop 2
+unit: no
+start: -0.12
+was-layer: 2
+layer: 4
+was-text: {\an5\pos(640,360)\t(0,190,\fscx120)}no
+> {\an5\pos(640,350)\t(0,190,\fscx120)}no
+```
+
+What the user changed in one generated Line. The Line itself isn't stored: its block makes it again, and the change is laid over it ([Changes to generated Lines](#changes-to-generated-lines)). The first fields say which Line:
+
+| Field | Value | Default |
+| --- | --- | --- |
+| `source:` | The id of the Line or karaoke block it is made from. Always written | — |
+| `by:` | The id of the template, graph, effect or motion block that makes it. Always written | — |
+| `node:` | In a graph's output, the id of the Emit node | none |
+| `at:` | Its place in what that block makes from the source, as in [Places](#places) | none: it is the only one |
+| `unit:` | The text of the first unit that `at:` counts (a syllable, word or character), as it was | none |
+| `source-times:` | The source's start and end when the change was made. Only with `at: time` | — |
+
+The others say what is different. Only what the user changed is written, after the value it replaced:
+
+| Field | Value |
+| --- | --- |
+| `removed` | Flag: the Line is left out. No field below is read with it |
+| `start:`, `end:` | How much later the Line starts or ends than it is made, as a time that may be negative. So it needs no old value, and it stays right when the source moves |
+| `was-style:`, `style:` | The style |
+| `was-layer:`, `layer:` | The layer |
+| `was-actor:`, `actor:` | The Actor field |
+| `was-effect:`, `effect:` | The Effect field |
+| `was-margins:`, `margins:` | Left, right and vertical |
+| `comment:` | `yes` or `no`: whether it is a comment Line. The old value is the other one |
+| `was-text:`, `>` | The whole text, as made and as changed |
+
+- **An empty old or new value** is the key with nothing after it: `was-actor:`.
+- **One of a pair without the other** is an error.
+- **The text line** is the block's last item, as in a Line.
+
+#### Places
+
+`at:` is a list of parts, each a word, with a name after a colon where the table says so, and a number: `syl 3 loop:spark 2`. Every maker counts from 1. A space in a name is written `%20`, and a `%` is `%25`.
+
+| Block | Parts |
+| --- | --- |
+| `[template]` | `kanji` or `translation` when it is made from that line of the karaoke block. Then `syl`, `word`, `furi` or `highlight` and its number in the karaoke line, and `char` and its number in that unit, or in the line when there is none. Then `loop` for each loop, the outer one first; a named loop is `loop:name` |
+| `[graph]` | The same units, then `loop:` with the node's id for each node that makes several of one, the outer one first: `loop:petals 3`. So a node added between them doesn't move a change to another Line |
+| `[effect]` `gradient` | `along` and a point from 0 to 1 on the gradient's way: the strip that covers it. With `mode: by-char`, `char`. None when there is one Line |
+| `[effect]` `layers` | `glow` and its number in the block, `second-border`, `border`, `shadow` and its step, the nearest first, or `text` for the source as the effect leaves it |
+| `[effect]` `frames` | `time` and a number of seconds from the source's start: the Line shown at that moment |
+| `[motion]` | `frame` and its number in the track, as `reference:` counts. None when the motion is linear |
+
+- **`nth`** and a number is the last part, for Lines that are the same in all of this: `nth 2` is the second of them. The first has no `nth`.
+- **Points.** `along` and `time` name a point inside the Line, not its number. So a change stays where it is in the picture when strips get wider or a Line is trimmed. HikariSub writes the middle of the Line.
+- **A word a reader doesn't know** is kept, and the change finds no Line.
 
 ### `[edition id]`
 
@@ -677,7 +745,8 @@ To compile is to make a target file from a `.hss` and its includes, with the gen
 - **What goes in** (Q895):
   - every Line, with comment Lines as `Comment:`;
   - each karaoke block's `\k` Lines, or its templates' output;
-  - the Lines that every graph, effect and motion block generates.
+  - the Lines that every graph, effect and motion block generates;
+  - the `[change]` blocks, laid over those Lines.
 - **What doesn't:** karaoke sources, templates, graphs, effects, motion, notes, groups, bookmarks, the hidden flag, speakers, the forced and sound flags, status and origin, chapters, mux blocks, the video check, `x-` keys and `[plugin]` blocks.
 - **A file that requires an unknown feature** doesn't compile ([Versions and unknown data](#versions-and-unknown-data)).
 - **Include sources for Aegisub** (Export, off by default) also writes:
@@ -693,7 +762,7 @@ To compile is to make a target file from a `.hss` and its includes, with the gen
   - `[Aegisub Extradata]` holds the Lines' `data:` entries and the generated-Line links, with ids counted from 1 in event order.
   - Then the `[ass]` block's sections, and `[Fonts]` and `[Graphics]` when **Embed fonts** is on (Q861).
   - Line ends and the byte order mark are as the app's ASS writer writes a new file.
-- **Event order** is Line order. Each karaoke block's output sits in the block's place. A gradient's or frames output takes its source Line's place, a `layers` output goes right before its source Line, and motion output takes its source Line's place. A graph's output follows its source ([what the source shows](#graph-id-name)).
+- **Event order** is Line order. Each karaoke block's output sits in the block's place. Effect and motion output takes its source Line's place. A graph's output follows its source ([what the source shows](#graph-id-name)).
 - **Generated Lines are linked** to their source by Hikari's existing extradata (Q917). Template and graph output carries `_hikari_kara_from` with `1;` and the karaoke block's id. Effect and motion output carries `_hikari_from` with `1;` and the source Line's id. So HikariSub's `.ass` Grid folds them under their source, and the read-back below can split them.
 - **The stamp** is the last `[Script Info]` key (Q905):
 
@@ -701,8 +770,9 @@ To compile is to make a target file from a `.hss` and its includes, with the gen
   HikariSub Source: <input hash> <output hash>
   ```
 
-  - The input hash is the file-level cache key below, as 64 lowercase hex digits. It covers the app's version, the `engine:` level and the `requires:` features without writing them (Q886).
-  - The output hash is the SHA-256 of the generated Lines' event lines, in order, each ending in LF.
+  - The input hash covers what [the cache's keys](#the-cache) cover, for the whole file, and the `[change]` blocks, as 64 lowercase hex digits. It covers the app's version, the `engine:` level and the `requires:` features without writing them (Q886). **Embed fonts** and the forced-only and no-SDH versions don't change it.
+  - The output hash is the SHA-256 of the generated Lines' event lines, with their changes, in order, each ending in LF. When templates or graphs add styles (a furigana style, say), those `Style:` lines follow, written the same way. They are the last ones in `[V4+ Styles]`.
+  - An export whose steps or choice of Lines changed the generated Lines has no stamp.
 
 ### To other formats
 
@@ -714,23 +784,71 @@ To compile is to make a target file from a `.hss` and its includes, with the gen
 ### `hikarisub compile`
 
 ```
-hikarisub compile in.hss -o out.ass [--format ass|srt|vtt|ttml|srv3] [--include-sources] [--embed-fonts] [--regenerate]
+hikarisub compile <in.hss> -o <out> [--format ass|srt|vtt|ttml|srv3] [--include-sources] [--embed-fonts] [--trust]
 ```
 
-It runs without a window or a display (Q864). It reads the cache and the read-back as the app does, unless `--regenerate` is given. It exits non-zero on an error, with `path:line:column` messages. A Lua template is refused unless the folder is a Trusted folder or `--trust` is given ([ADR 0030](../adr/0030-open-a-folder-as-a-project.md)).
+- It runs without a window or a display (Q864), and writes the bytes that Export writes with its own options as they are at first. `--include-sources` and `--embed-fonts` are for ASS only, and both are off unless they are given.
+- Without `--format`, the ending of `<out>` says the format.
+- An `<out>` that exists is replaced, in one step, so a failed write leaves the earlier file. The `.hss`, a file it includes, and its fonts and graphics are never replaced, and neither is any other `.hss`.
+- **Exit codes** are those of [`hikarisub mux`](../ux/mkv-mux.md#the-cli): 0 done, 1 done with warnings, 2 failed, with nothing written.
+- **Messages** are `path:line:column: message`, one per line, or `path: message` when they are about the whole file. A problem in an included file names that file.
+- **Templates, graphs, effects and motion** make their Lines as in Export. When one can't, the command fails with a message at each such block, and writes nothing. There is no video, so a block that needs frame times and doesn't hold them fails too.
+- **A Lua template is refused** unless the folder is a Trusted folder or `--trust` is given ([ADR 0030](../adr/0030-open-a-folder-as-a-project.md)).
 
 ## Generated Lines
 
 - **Never stored** in the `.hss` (Q869). The app previews them live, folded under their source in the Grid. Export and the CLI produce them.
 - **Bake** turns a source's generated Lines into ordinary Lines, in the source's place, cut loose from it:
-  - a karaoke block gets the `comment` flag, so it stays as data and isn't compiled again;
-  - an effect or motion block is removed, and its source Line becomes a comment Line right before the baked Lines, as the tools do in `.ass` today.
+  - a karaoke block gets the `comment` flag, so it stays as data and isn't compiled again. Its kanji and translation Lines that no template or graph took the place of are baked too;
+  - an effect or motion block is removed, and its source Line becomes a comment Line right before the baked Lines, as the tools do in `.ass` today. The source of `layers` stays as it is, right after them. An effect with several `source:` Lines is baked with all of them; a `[motion]` block keeps the Lines that weren't baked;
+  - a graph's block stays, for its other sources;
+  - the Lines are baked with their changes, and those `[change]` blocks are removed. A change that has no Line stays, and stays in Problems.
+- **Baking changes nothing that shows.** The file compiles to the same Lines before and after. If one source's Lines aren't made yet or failed, Bake changes nothing; **Bake all** leaves such a source, and one in an included file, as it is.
+
+### Changes to generated Lines
+
+**Change only this line** makes one generated Line different from what its block makes, and keeps the block. The difference is a [`[change]`](#change-id) block. It is laid over the made Lines each time they are made, before direction marks and links are added, and it runs no generator.
+
+**Finding the Line.** The made Lines of the change's `source:` whose block, `node:` and place are the change's. Each part must be the same, with these rules:
+
+- **A unit's number** (`syl`, `word`, `char`, `furi` or `highlight`) counts only with the same `unit:` text. If the unit with that number has another text, the change goes to the nearest unit with the same text, the earlier one of two as near. That is only for the first unit in `at:`.
+- **`along` and `time`** find the Line that covers the point.
+- **`time` after the source's times changed:** when its length or its start is as in `source-times:`, the point is counted from the start. When only its end is, it is counted from the end. Otherwise the place is gone.
+- **A Line takes one change.** One with the same number goes first, then the others in file order.
+
+**Laying it over:**
+
+- **A made value that is as it was** takes the changed value.
+- **A made value that is different now** (the template was edited, the source moved, a seed was rerolled):
+  - `start:` and `end:` move with the new times;
+  - `style:`, `layer:`, `actor:`, `effect:`, `margins:` and `comment:` keep the user's value;
+  - text is joined piece by piece. The pieces are the override tags, the notes in braces, and the text between them. What the user changed, added or took out stays so, and every other piece is as it is made now. Neighbouring braces may be joined. Inside a `\t`, its times and each of its tags are pieces of their own. When both changed the same piece, the user's stays. The old and the new text are matched in order, with as many equal pieces as can be, and then as many of the same tag. For a text of more than 4,000 pieces the user's whole text stays.
+- **So the user's change is never dropped to make room for a made one.** `was-…` is only for finding out what the user changed.
+
+**A change whose Line is gone** isn't applied and isn't removed. Problems lists it with the source it belongs to and what it changed, with **Remove** and **Go to line**. It applies again when its place comes back, after an undo for example. Export and `hikarisub compile` write the file and warn. A change also has no Line when another one took it.
+
+**What the app does with changes when the source or the block is edited.** Each is part of the same undo step:
+
+| Edit | The changes |
+| --- | --- |
+| The same Line is changed again | The same block, with `was-…` as it is made now. When nothing is different any more, or with **Undo this change**, the block is removed |
+| The block's settings, a template or a graph, Reroll, Update rules | Stay, and find their Lines by the rules above |
+| The source's text or times | Stay. `at:`, `unit:` and `source-times:` follow a syllable or character that was moved, renamed or retimed in the app |
+| The source is deleted or cut | Go with it, and come back with undo |
+| Its effect is removed, or the template or graph is deleted | Go with it, and the notice says how many |
+| Duplicate, copy and paste | Copied with new ids. `source:` and `by:` name the pasted blocks, or the same template or graph as before. When that block isn't in the file pasted into, they are left out and the notice says how many |
+| Split | A change goes to the part that has its unit, or its moment for `time`. Any other is copied to both parts |
+| Join | The first Line's stay. The second's come along, counted on from the first's, when the same block makes the joined Line's output and their place is a unit or a `time`. The others go, and the notice says how many |
+| Bake | Baked into the Lines, as above |
+
+A change of an included file's Line is made in that file, as any other edit of it.
 
 ### The cache
 
 - **Keys** (Q903):
-  - one key for each native generator's block (graphs, effects, motion and `hikari` templates);
-  - one key for each file's Lua templates together, since they share `math` and `line.i`.
+  - one key for each source Line of an effect or motion block, so an edit of one Line keeps the others;
+  - one key for each graph, which runs once for the whole file;
+  - one key for each file's templates together, since they share `math` and `line.i`.
 - **A key covers:**
   - the block's source and settings;
   - the Lines and styles it reads;
@@ -739,24 +857,24 @@ It runs without a window or a display (Q864). It reads the cache and the read-ba
   - each font it uses, by content;
   - the seed;
   - the file's `engine:` level and `requires:` features;
-  - the app version and LuaJIT's `jit.version`.
-- **The hash** is SHA-256 through `QCryptographicHash`.
+  - the app version and LuaJIT's version.
+- **The hash** is SHA-256.
 - **The cache lives in the user cache folder** (Q904), not the User folder: `~/.cache/hikarisub/generated` (`$XDG_CACHE_HOME`), or `%LOCALAPPDATA%\HikariSub\cache\generated`. It is capped at 2 GB, least recently used first, and has a `CACHEDIR.TAG`.
-- **An entry** is the generated Lines as ASS event lines, with its output hash.
+- **An entry** is the generated Lines as ASS event lines, each with its [place](#places), with the styles they add and a hash of them. An entry that is damaged, cut off or over 256 MB is made again. They are the Lines as made: changes are laid over them afterwards, and are in no key.
 
 ### Reading back from the last compiled ASS
 
 With no cache entry, the app looks for the ASS that **Also write ASS on save** or the last Export wrote, whose path it remembers in the User folder (Q905):
 
-- **The input hash matches, and the output hash matches its generated Lines:** the app takes those Lines, split by their extradata links, and fills the cache with them.
+- **The input hash matches, and the output hash matches its generated Lines:** the app takes those Lines, split by their extradata links, and fills the cache with them. Only this file finds them there, so an `.ass` that came with a file can't change what another one shows. They have their changes in them, and no places. So a source that has a change doesn't fill the cache, its Lines are taken only while its `[change]` blocks are the same, and no change is laid over them again. A source's Lines are made again before one of them can be changed.
 - **The input hash differs:** it regenerates.
-- **The output hash differs** (someone edited the compiled Lines): a bar says so. Regenerating asks first, and **Bake the edits** is offered first.
-- **Settings › General › Saving › Generated Lines:** **Reuse cache and compiled output** (default) or **Always regenerate**.
+- **The output hash differs** (someone edited the compiled Lines): a bar says so. Regenerating asks first, and **Bake the edits** is offered first. Until one of them is chosen, **Also write ASS on save** leaves that `.ass` as it is. If the `.hss` has changed since, the edits belong to an older version of it, and the bar only offers to make the Lines again.
+- **Settings › General › Saving › Generated lines:** **Use the finished lines again** (default) or **Always make them again**.
 
 ### Seeds
 
 - **The master seed** is the header's `seed:`, picked when the file is made (Q906). Template, graph and effect blocks can set their own `seed:`, and **Reroll** picks a new one.
-- **Each Line's seed** is the first 8 bytes, little-endian, of the SHA-256 of three things: the block's seed, its id and the source Line's id, joined by NUL bytes. A `once` template uses an empty Line id.
+- **Each Line's seed** is the first 8 bytes, little-endian, of the SHA-256 of three things: the block's seed, its id and the source Line's id, joined by NUL bytes. A `once` template uses an empty Line id. A template that runs for each syllable, word or character joins the number of the run as well, from the second one on (`1`, `2`, …), so that they don't all get the same numbers.
 - **Lua.** Before a template runs for a Line, `math.random` is reseeded with that seed's low 53 bits. So output is the same every run, but it won't match Aegisub's (Q906).
 - **The node engine.** "The graph's seed" uses the graph block's seed (the master `seed:`, plus the block's own `seed:` and id), never the per-Line seed. "Each line", "Each unit" and "Each piece" mix the per-Line seed in. The `seed` inside the graph's JSON is added to the graph's seed.
 
@@ -804,9 +922,9 @@ Lua's `math.*` and the node engine use a bundled, correctly rounded maths librar
   - styles are the file's own and the included ones. Changing an included style from a script overrides it in this file without asking;
   - each Line is a Dialogue, and a comment Line has `comment = true`. Extradata (`extra`) reads and writes the Line's `[ass]` `data:` entries and the fields with an extradata form.
 - **A karaoke block** is a Dialogue whose text is built from it, with `\k` tags, `|` furigana, `#` highlights and `\-` inline-fx. Its kanji line and translation follow it as Dialogues in their styles. Writing one back parses it into the block again (Q913).
-- **Generated Lines aren't in `subs`.** Scripts work on them after Bake (Q913). Templates, graphs, notes, groups, effects and motion aren't in `subs` either.
+- **Generated Lines aren't in `subs`.** Scripts work on them after Bake (Q913). Templates, graphs, notes, groups, effects, motion and changes aren't in `subs` either.
 - **A Line inserted through `subs`** gets a new id. Moving one keeps its id.
-- **`.hss`-only data** (ids, groups, notes, karaoke, templates, graphs, effects, motion) is reached through new Hikari API operations, open to every plugin at API version 1, with `since` 1 (Q868). They read and write blocks by id and kind, with fields as in this page, with the same access as the existing `document.*` and `lines.*` operations. The names land in [api.md](../api.md) with the part that implements each one.
+- **`.hss`-only data** (ids, groups, notes, karaoke, templates, graphs, effects, motion, changes) is reached through new Hikari API operations, open to every plugin at API version 1, with `since` 1 (Q868). They read and write blocks by id and kind, with fields as in this page, with the same access as the existing `document.*` and `lines.*` operations. The names land in [api.md](../api.md) with the part that implements each one.
 
 ### Plugin and tool data
 
@@ -837,6 +955,7 @@ Lua's `math.*` and the node engine use a bundled, correctly rounded maths librar
 
   - The merge driver matches Lines by id. It merges as the Merge tab does, and keeps both of two Lines inserted at the same place, ordered by start (Q882). It leaves Git's markers around conflicting blocks only.
   - The diff driver prints changes per Line.
+  - `[change]` blocks merge by id and field by field, as other blocks do. When both sides changed the same generated Line, each has its own block: both are kept, the first one applies, and Problems lists the other.
 
 ### Merging in Git
 

@@ -39,17 +39,7 @@ impl GraphScope {
     pub fn runs_on(&self, source: &HssBlock) -> bool {
         let (is_comment, styles) = match source {
             HssBlock::Line(line) => (line.comment, vec![line.style.as_str()]),
-            HssBlock::Karaoke(kara) => {
-                let own = kara.style.as_str();
-                let mut styles = vec![own];
-                if !kara.kanji.is_empty() {
-                    styles.push(kara.kanji_style.as_deref().unwrap_or(own));
-                }
-                if kara.translation.is_some() {
-                    styles.push(kara.translation_style.as_deref().unwrap_or(own));
-                }
-                (kara.comment, styles)
-            }
+            HssBlock::Karaoke(kara) => (kara.comment, kara.shown_styles().collect()),
             _ => return false,
         };
         if is_comment || !styles.iter().any(|style| self.takes_style(style)) {
