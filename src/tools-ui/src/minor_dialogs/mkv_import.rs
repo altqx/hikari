@@ -24,7 +24,7 @@ use hikari_shell::{
 };
 use serde_json::Value;
 
-use super::kit::{self, DialogBody, Palette, body_column, button, tr, tr_args};
+use super::kit::{self, DialogBody, Palette, body_column, button, mirrored_row, tr, tr_args};
 
 pub(super) const CANCEL_COMMAND_ID: &str = "matroska.cancel_import";
 const SAVE_QUESTION_ID: &str = "mkvSaveQuestion";
@@ -524,10 +524,8 @@ impl Render for SaveQuestion {
             .flex()
             .flex_col()
             .child(
-                body_column().child(
-                    div()
-                        .flex()
-                        .flex_row()
+                body_column(cx).child(
+                    mirrored_row(cx)
                         .gap(px(12.0))
                         .child(kit::icon(
                             "notice-warning",
