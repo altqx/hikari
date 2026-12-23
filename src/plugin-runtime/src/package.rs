@@ -265,7 +265,10 @@ fn default_theme_check(bytes: &[u8]) -> Result<ThemeSummary, ThemeCheckError> {
             message: "missing theme type".to_owned(),
         });
     };
-    if !matches!(theme_type, "dark" | "light" | "high-contrast") {
+    if !matches!(
+        theme_type,
+        "light" | "dark" | "highContrastLight" | "highContrastDark"
+    ) {
         return Err(ThemeCheckError {
             path: "/type".to_owned(),
             message: format!("unknown theme type {theme_type}"),
