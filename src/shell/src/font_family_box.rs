@@ -176,6 +176,11 @@ impl FontFamilyBoxView {
         self
     }
 
+    pub fn set_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.label = Some(label.into());
+        cx.notify();
+    }
+
     pub fn state(&self) -> &FontFamilyBoxState {
         &self.state
     }

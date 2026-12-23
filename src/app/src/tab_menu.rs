@@ -8,7 +8,7 @@ use hikari_settings::WindowId;
 use hikari_shell::{
     CommandError, CommandRegistry, DialogButton, DialogButtonRole, DialogSpec, I18nHandle,
     KeymapHandle, LiteralMenuItem, MenuItem, TabId, ViewTabId, WorkspaceEntity, WorkspaceHandle,
-    is_shell_window_open, other_shell_windows,
+    command_dialog_host, is_shell_window_open, other_shell_windows,
 };
 use serde_json::{Value, json};
 
@@ -147,7 +147,7 @@ fn confirm_close_all(window: Option<&Window>, cx: &mut App) -> Result<Value, Com
                 close_tabs(tabs.unwrap_or_default(), Wording::All, cx);
             }
         });
-    let dialogs = crate::chrome::dialog_host(window, cx)
+    let dialogs = command_dialog_host(window, cx)
         .ok_or_else(|| CommandError::Execution("the main window is not open".into()))?;
     dialogs.update(cx, |dialogs, cx| dialogs.open(spec, cx));
     Ok(Value::Null)
@@ -391,12 +391,12 @@ mod tests {
 
     use gpui::{
         AppContext as _, Context, Empty, FocusHandle, Focusable, IntoElement, Render, SharedString,
-        TestAppContext, Window,
+        TestAppContext,
     };
     use hikari_shell::{
-        I18nEntity, LogNoticeRequest, LogPost, LogSeverity, OpenProject, ProjectsHandle, TabView,
-        ViewTabState, document_project, install_shell_globals, open_view_tab,
-        register_shell_window, set_app_log_sink,
+        DialogHost, I18nEntity, LogNoticeRequest, LogPost, LogSeverity, OpenProject,
+        ProjectsHandle, TabView, ViewTabState, document_project, install_shell_globals,
+        open_view_tab, register_shell_window, set_app_log_sink,
     };
 
     use super::*;
@@ -436,6 +436,38 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[gpui::test]
+    fn close_all_asks_in_the_window_the_command_came_from(cx: &mut TestAppContext) {
+        let i18n = cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n.clone()));
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            workspace.update(cx, |ws, cx| ws.create_new(cx));
+            cx.set_global(WorkspaceHandle(workspace));
+            register_tab_menu_commands(cx);
+            i18n
+        });
+        let windows = [(); 2].map(|_| {
+            cx.add_window(|window, cx| {
+                register_shell_window(window, cx);
+                let mut host = DialogHost::new(i18n.clone());
+                host.bind_window(window.window_handle().window_id());
+                host
+            })
+        });
+        cx.run_until_parked();
+        for (at, asked) in [(0, [1, 0]), (1, [1, 1])] {
+            cx.update_window(windows[at].into(), |_, window, cx| {
+                CommandRegistry::dispatch_global(CLOSE_ALL_CMD, &Value::Null, Some(window), cx)
+            })
+            .expect("open")
+            .expect("runs");
+            let depths = windows.map(|w| w.read_with(cx, |host, _| host.depth()).expect("open"));
+            assert_eq!(depths, asked);
+        }
     }
 
     #[gpui::test]
