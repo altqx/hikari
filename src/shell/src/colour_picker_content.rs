@@ -16,7 +16,7 @@ use crate::controls::{
 use crate::{LayoutDirection, LocaleDirectionExt as _};
 
 const MODES: [ColourMode; 3] = [ColourMode::Rgb, ColourMode::Hsl, ColourMode::Hsv];
-const POPOVER_PADDING: f32 = 12.0;
+pub(crate) const POPOVER_PADDING: f32 = 12.0;
 
 #[derive(Clone, Copy)]
 enum ColourText {

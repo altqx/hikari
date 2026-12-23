@@ -2391,6 +2391,17 @@ fn build_embedded_section(
     }
 }
 
+/// The offset that an `include:` gives a motion block, for a hash of the block. Empty without one.
+pub fn include_offset_of(block: &HssBlock) -> Vec<u8> {
+    match block {
+        HssBlock::Motion(motion) if motion.include_offset != DocumentTime::default() => {
+            let offset = motion.include_offset.microseconds();
+            offset.to_le_bytes().to_vec()
+        }
+        _ => Vec::new(),
+    }
+}
+
 fn compute_input_hash(
     doc: &HssDocument,
     styles: &[StyleBlock],
@@ -2423,6 +2434,7 @@ fn compute_input_hash(
         text.clear();
         crate::writer::write_block(&mut text, b);
         text.push(0);
+        text.extend(include_offset_of(b));
         hasher.update(&text);
     }
     hex_lower(&hasher.finalize())

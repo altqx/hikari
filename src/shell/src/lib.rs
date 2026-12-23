@@ -8,6 +8,7 @@ pub mod choose_styles;
 pub mod clash_review;
 pub mod colour_picker_content;
 mod colour_picker_parts;
+mod colour_picker_window;
 pub mod colour_popover;
 pub mod command_needs;
 pub mod commands;
@@ -167,9 +168,9 @@ pub use fonts::{
 };
 pub use generated_lines::{
     GeneratedLinesChanged, GeneratedLinesReady, GeneratedLinesStore, SELECT_GENERATED_AT,
-    SHOW_GENERATED_LINES, TOGGLE_GENERATED_IN_PICTURE, UnseenSources, generated_lines,
-    picture_shows_generated_lines, ready_generated_lines, remembered_unseen_sources,
-    shows_generated_lines, unseen_generated_sources,
+    SHOW_GENERATED_LINES, TOGGLE_GENERATED_IN_PICTURE, UnseenSources, current_generated_lines,
+    generated_lines, picture_shows_generated_lines, ready_generated_lines,
+    remembered_unseen_sources, shows_generated_lines, unseen_generated_sources,
 };
 pub use generator_failure::generator_failure_text;
 pub use guide::{

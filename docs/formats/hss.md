@@ -486,6 +486,8 @@ Motion data and its options, generated at compile (Q892, Q911):
 
 A source Line with a frame outside `frames:` can't follow the track: the block is listed in Problems and nothing is compiled. A comment Line stays as it is.
 
+In an included file with an offset, `frames:` counts from the times in that file, and the offset moves the Lines that come out.
+
 ### `[change id]`
 
 ```
@@ -839,7 +841,7 @@ hikarisub compile <in.hss> -o <out> [--format ass|srt|vtt|ttml|srv3] [--include-
 | A template or graph is deleted, or a tool takes its block away | Stay without a Line, so Problems lists them |
 | Duplicate, copy and paste | Copied with new ids. `source:` and `by:` name the pasted blocks, or the same template or graph as before. When that block isn't in the file pasted into, they are left out and the notice says how many |
 | Split | A change goes to the part that has its unit, or its moment for `time`. Any other is copied to both parts |
-| Join | The first Line's stay. The second's come along, counted on from the first's, when the same block makes the joined Line's output and their place is a unit or a `time`. The others go, and the notice says how many |
+| Join | The first Line's stay. The second's come along, counted on from the first's, when the same block makes the joined Line's output, their place is a unit or a `time`, and the first has no change there. The others go, and the notice says how many |
 | Bake | Baked into the Lines, as above |
 
 A change of an included file's Line is made in that file, as any other edit of it.
@@ -854,7 +856,9 @@ A change of an included file's Line is made in that file, as any other edit of i
   - the block's source and settings;
   - the Lines and styles it reads;
   - Script Info;
-  - the video size and frame times;
+  - the video's frame times, if the file has `frames`, motion that follows the video, or template Lua that can ask for them;
+  - the video's size, if that Lua can ask for it, or the file has templates or graphs and the video isn't the shape of `playres:`;
+  - the sound, if a graph reads it. So a file that reads none of these has the same stamp from the app with a video open and from `hikarisub compile`;
   - each font it uses, by content;
   - the seed;
   - the file's `engine:` level and `requires:` features;
