@@ -370,6 +370,9 @@ fn ask_bake(
     window: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
+    if args.get("key").and_then(Value::as_str) == Some("enter") {
+        return edit_source(args, window, cx);
+    }
     let open = open_in(window.as_deref(), cx)?;
     let Some(shell) = command_window(window.as_deref(), cx) else {
         return Ok(json!({ "asked": false }));
@@ -662,6 +665,13 @@ mod tests {
             };
             assert_eq!(labels(cx), ["Edit line 1", "Bake into ordinary lines"]);
             run(CLOSE_BAR, Value::Null, cx);
+            assert!(!shown_bars(cx).contains(&"hss-bake-bar".to_owned()));
+
+            run(
+                ASK_BAKE,
+                json!({ "line": source.0, "index": 1, "key": "enter" }),
+                cx,
+            );
             assert!(!shown_bars(cx).contains(&"hss-bake-bar".to_owned()));
 
             run(ASK_BAKE, asked, cx);
