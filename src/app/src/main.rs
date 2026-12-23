@@ -1475,11 +1475,12 @@ fn main() -> ExitCode {
     gpui_platform::application()
         .with_assets(HikariAssets)
         .run(move |cx: &mut App| {
+            let credentials = Arc::clone(services.credential_store());
             install_standard_globals(cx, user_folder_for_app.as_deref(), services, plugin_runtime);
             crash_monitor_log::log_failure(monitor_failure, cx);
             comparison::install(cx);
             projects::install(user_folder_for_app.as_deref(), Some(windows::open_for), cx);
-            source_control::install(cx);
+            source_control::install(credentials, user_folder_for_app.as_deref(), cx);
             lifecycle::install(
                 lifecycle::LifecycleConfig {
                     user_folder: user_folder_for_app.clone(),

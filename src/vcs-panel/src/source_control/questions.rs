@@ -14,7 +14,7 @@ use super::app::UnsavedDocument;
 use super::text::{name_list, tr, tr_args, tr_name};
 
 pub(super) const CANCEL: &str = "cancel";
-pub(super) const GO: &str = "go";
+pub(crate) const GO: &str = "go";
 pub(super) const IGNORE: &str = "ignore";
 pub(super) const USE_LFS: &str = "lfs";
 pub(super) const STASH: &str = "stash";
@@ -23,7 +23,7 @@ pub(super) const WITHOUT_IGNORE_FILE: &str = "without";
 
 pub(super) const FIELD_WIDTH: f32 = 300.0;
 
-pub(super) fn button(
+pub(crate) fn button(
     id: &'static str,
     label: &'static str,
     role: DialogButtonRole,
@@ -36,7 +36,7 @@ pub(super) fn button(
 }
 
 /// A question whose way on loses something, so Enter cancels.
-fn danger(
+pub(crate) fn danger(
     title: &'static str,
     message: impl Into<SharedString>,
     go_on: &'static str,
@@ -489,7 +489,7 @@ impl Render for SignInFields {
     }
 }
 
-pub(super) fn labelled(
+pub(crate) fn labelled(
     id: &'static str,
     label: SharedString,
     field: &Entity<InputState>,

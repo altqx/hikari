@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod accounts;
 pub mod controller;
 pub mod source_control;
 pub mod views;

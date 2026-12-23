@@ -470,9 +470,14 @@ fn fetch_authenticated_username(
         body: None,
     })?;
     if resp.status < 200 || resp.status >= 300 {
+        let problem = if matches!(resp.status, 401 | 403) {
+            VcsProblem::SignInNeeded
+        } else {
+            VcsProblem::Failed
+        };
         return Err(VcsFailure::new(
-            VcsProblem::Failed,
-            format!("Host rejected credentials (HTTP {})", resp.status),
+            problem,
+            format!("The site didn't take the sign-in (HTTP {}).", resp.status),
         ));
     }
     let v: Value = serde_json::from_slice(&resp.body)

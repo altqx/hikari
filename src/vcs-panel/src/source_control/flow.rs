@@ -13,7 +13,7 @@ use super::service::SourceControl;
 use super::sign_in::{GivenPassword, answer_prompts};
 use super::text::tr;
 
-pub(super) enum Stop {
+pub(crate) enum Stop {
     ByUser,
     Failed(VcsFailure),
 }
@@ -57,7 +57,7 @@ pub(super) struct Flow {
 }
 
 /// The pressed button's id, or [`Stop::ByUser`] for Cancel and Escape.
-pub(super) async fn ask(
+pub(crate) async fn ask(
     cx: &mut AsyncWindowContext,
     question: impl FnOnce(&mut Window, &mut App) -> DialogSpec,
 ) -> Result<String, Stop> {
@@ -85,7 +85,7 @@ pub(super) fn say(cx: &mut AsyncWindowContext, severity: LogSeverity, id: &'stat
     });
 }
 
-pub(super) fn show_failure(title: &'static str, failure: &VcsFailure, cx: &mut App) {
+pub(crate) fn show_failure(title: &'static str, failure: &VcsFailure, cx: &mut App) {
     let reason = match failure.problem {
         VcsProblem::Conflict => tr(cx, "source-control-has-conflicts"),
         VcsProblem::TimedOut => tr(cx, "source-control-took-too-long"),

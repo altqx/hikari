@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::mpsc as blocking;
 
@@ -7,6 +7,7 @@ use futures::channel::mpsc;
 use futures::{FutureExt as _, StreamExt as _, select_biased};
 use gpui::{App, AsyncWindowContext, Window};
 use hikari_shell::{LogSeverity, dialog_host_for};
+use hikari_vcs::hosts::shared::Hosts;
 use hikari_vcs::{AskpassBridge, GitEngine, SignInPrompt, VcsFailure, VcsProblem};
 
 use super::flow::{Stop, ask, say};
@@ -20,26 +21,43 @@ pub(super) struct Asked {
 
 pub(super) type PromptSender = mpsc::UnboundedSender<Asked>;
 
-/// Runs `job` with a Git whose sign-in prompts go to `asked`. Without a `helper` they fail.
+/// Who answers the sign-in prompts of one Git job.
+pub(super) struct Answers {
+    /// The program that Git starts for a prompt. Without it, prompts fail.
+    pub helper: Option<PathBuf>,
+    /// The user's accounts, and the addresses that the job goes to.
+    pub accounts: Option<(Hosts, Vec<String>)>,
+    /// Where the rest goes. `None` refuses it.
+    pub user: Option<PromptSender>,
+}
+
+/// Runs `job` in `folder` with a Git whose sign-in prompts go to `answers`.
 pub(super) fn with_prompts<T>(
     git: &GitEngine,
-    helper: Option<PathBuf>,
-    asked: PromptSender,
+    folder: &Path,
+    answers: Answers,
     job: impl FnOnce(&GitEngine) -> T,
 ) -> T {
+    let Some(helper) = answers.helper else {
+        return job(git);
+    };
+    let mut git = git.clone();
+    let accounts = answers.accounts;
+    let accounts = accounts.map(|(hosts, to)| hosts.answer_for(&mut git, folder, &to));
+    let user = answers.user;
     let bridge = AskpassBridge::start(move |prompt| {
-        let (answer, answered) = blocking::channel();
-        asked.unbounded_send(Asked { prompt, answer }).ok()?;
-        answered.recv().ok()
+        let known = accounts.as_ref().and_then(|it| it.answer(&prompt));
+        known.or_else(|| {
+            let (answer, answered) = blocking::channel();
+            let asked = Asked { prompt, answer };
+            user.as_ref()?.unbounded_send(asked).ok()?;
+            answered.recv().ok()
+        })
     });
-    match (helper, bridge) {
-        (Some(helper), Ok(bridge)) => {
-            let mut git = git.clone();
-            git.set_askpass(&helper, &bridge);
-            job(&git)
-        }
-        _ => job(git),
+    if let Ok(bridge) = &bridge {
+        git.set_askpass(&helper, bridge);
     }
+    job(&git)
 }
 
 /// What the user gave for one address. Git asks for the name and the password apart, and once for
@@ -108,7 +126,7 @@ pub(super) async fn answer_prompts<T>(
 }
 
 /// Closes the dialog `id` if it is the top one, as Escape does.
-pub(super) fn close_dialog(id: &str, window: &Window, cx: &mut App) {
+pub(crate) fn close_dialog(id: &str, window: &Window, cx: &mut App) {
     if let Some(host) = dialog_host_for(window.window_handle().window_id(), cx)
         && host.read(cx).top_id() == Some(id)
     {

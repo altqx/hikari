@@ -18,9 +18,14 @@ impl GitEngine {
         check_output(&out, repo)
     }
 
-    /// Fetches without asking the user anything: a remote that needs a sign-in fails.
+    /// Fetches without asking the user anything: a remote that needs a sign-in fails, unless the
+    /// askpass helper's own bridge answers it.
     pub fn fetch_in_background(&self, repo: &Path) -> Result<(), VcsFailure> {
-        self.without_prompts().fetch(repo)
+        if self.has_askpass() {
+            self.without_helper_windows().fetch(repo)
+        } else {
+            self.without_prompts().fetch(repo)
+        }
     }
 
     /// Pulls the current branch's upstream. Without `rebase` it follows the user's Git settings,

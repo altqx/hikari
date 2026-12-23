@@ -21,6 +21,12 @@ mod sync;
 mod tests;
 mod text;
 
+pub(crate) use flow::{Stop, ask, show_failure};
+pub(crate) use panel::direction;
+pub(crate) use questions::{GO, button, danger, labelled};
+pub(crate) use sign_in::close_dialog;
+pub(crate) use text::{tr, tr_args, tr_name};
+
 pub use app::{FolderChosen, SourceControlApp, Trash, UnsavedDocument};
 pub use commands::install_source_control_commands;
 pub use line_history::{install_line_history, last_change_of_line};

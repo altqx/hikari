@@ -19,7 +19,7 @@ use hikari_vcs::{
 use super::app::{SourceControlApp, UnsavedDocument};
 use super::changes::{ChangesView, ShownFile};
 use super::places::{Around, Found, KnownFolder, Place, Tab, real_path};
-use super::sign_in::{PromptSender, with_prompts};
+use super::sign_in::{Answers, PromptSender, with_prompts};
 use super::sync::is_sync;
 
 const SHOW_JOB_AFTER: Duration = Duration::from_millis(400);
@@ -89,6 +89,14 @@ impl Repository {
         }
     }
 
+    /// Where a fetch, pull or push may go.
+    fn addresses(&self) -> Vec<String> {
+        let remotes = self.snapshot.iter().flat_map(|it| &it.remotes);
+        remotes
+            .flat_map(|remote| [remote.fetch_url.clone(), remote.push_url.clone()])
+            .collect()
+    }
+
     /// Where the last commit has a file that is staged under the new name `path`.
     pub(super) fn staged_from(&self, path: &str) -> Option<&str> {
         let mut entries = self.snapshot.as_ref()?.status.entries.iter();
@@ -128,6 +136,7 @@ pub struct SourceControl {
     /// Watches folders without a repository, which `git init` could make one.
     waiting: BTreeMap<PathBuf, Task<()>>,
     _check: Task<()>,
+    hosts: Option<Hosts>,
     /// `None` while the user fetches by hand.
     fetching: Option<Task<()>>,
     last_fetch: Option<Instant>,
@@ -152,11 +161,17 @@ impl SourceControl {
             was_shown: false,
             waiting: BTreeMap::new(),
             _check: Task::ready(()),
+            hosts: None,
             fetching: None,
             last_fetch: None,
         };
         this.check_git(cx);
         this
+    }
+
+    /// Git gets the user's accounts at these sites when it asks for a sign-in.
+    pub fn set_hosts(&mut self, hosts: Hosts) {
+        self.hosts = Some(hosts);
     }
 
     pub fn app(&self) -> Rc<dyn SourceControlApp> {
@@ -347,7 +362,14 @@ impl SourceControl {
         for repo in &self.repositories {
             let can_fetch = repo.side_bar().is_some_and(|bar| bar.can_fetch());
             if can_fetch && !repo.is_busy && repo.jobs.is_empty() {
-                repo.session.run(GitEngine::fetch_in_background);
+                let answers = Answers {
+                    helper: self.app.askpass_helper(),
+                    accounts: self.hosts.clone().map(|hosts| (hosts, repo.addresses())),
+                    user: None,
+                };
+                repo.session.run(move |git, root| {
+                    with_prompts(git, root, answers, |git| git.fetch_in_background(root))
+                });
             }
         }
     }
@@ -681,9 +703,15 @@ impl SourceControl {
     {
         let (answer, answered) = oneshot::channel();
         let helper = self.app.askpass_helper();
+        let hosts = self.hosts.clone().filter(|_| is_sync(doing));
         if let Some(repo) = self.repository_mut(root) {
+            let answers = Answers {
+                helper,
+                accounts: hosts.map(|hosts| (hosts, repo.addresses())),
+                user: Some(prompts),
+            };
             let id = repo.session.run(move |git, root| {
-                let result = with_prompts(git, helper, prompts, |git| job(git, root));
+                let result = with_prompts(git, root, answers, |git| job(git, root));
                 let outcome = result.as_ref().map(|_| ()).map_err(Clone::clone);
                 let _ = answer.send(result);
                 outcome
@@ -734,9 +762,14 @@ impl SourceControl {
     ) -> Task<Result<PathBuf, VcsFailure>> {
         let mut engine = self.engine.for_job(cancel, on_progress);
         engine.set_trust(TrustMode::Trusted);
-        let helper = self.app.askpass_helper();
+        let answers = Answers {
+            helper: self.app.askpass_helper(),
+            accounts: self.hosts.clone().map(|it| (it, vec![address.clone()])),
+            user: Some(prompts),
+        };
         cx.background_spawn(async move {
-            with_prompts(&engine, helper, prompts, |git| {
+            let parent = dest.parent().unwrap_or(&dest).to_path_buf();
+            with_prompts(&engine, &parent, answers, |git| {
                 git.clone_repo(&address, &dest)?;
                 Ok(real_path(&dest))
             })

@@ -362,7 +362,7 @@ impl Focusable for SourceControlPanelView {
     }
 }
 
-pub(super) fn direction(cx: &App) -> LayoutDirection {
+pub(crate) fn direction(cx: &App) -> LayoutDirection {
     cx.try_global::<I18nHandle>()
         .map_or(LayoutDirection::Ltr, |i18n| i18n.0.read(cx).direction())
 }

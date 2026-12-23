@@ -10,15 +10,22 @@ use hikari_document::{BackgroundLoadOptions, DocumentId, LineId};
 use hikari_i18n::FluentArgs;
 use hikari_package_info::{PackageKind, detect_current_package_kind};
 use hikari_panel_grid::{RowNotes, grid_action_lines};
+use hikari_seams::CredentialStore;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle,
     LogNoticeRequest, LogSeverity, OpenFileRequest, PanelRegistrationStore, ProjectChanged,
-    ProjectsHandle, SettingRowExtra, SettingsChanged, SettingsHandle, StatusBarHandle,
-    WorkspaceHandle, apply_unapplied_work, command_window, commit_pending_edits,
+    ProjectsHandle, SettingRowExtra, SettingsChanged, SettingsHandle, SettingsPageRegistry,
+    StatusBarHandle, WorkspaceHandle, apply_unapplied_work, command_window, commit_pending_edits,
     has_unapplied_work, post_notice, register_setting_row_extra, window_project,
 };
+use hikari_vcs::hosts::shared::Hosts;
+use hikari_vcs::hosts::sign_in::HostSignIns;
+use hikari_vcs::hosts::transport::HttpsTransport;
 use hikari_vcs::{GitEngine, GitVersion, MIN_GIT_VERSION};
+use hikari_vcs_panel::accounts::{
+    Accounts, AccountsHandle, AccountsPageRegistration, saved_instances,
+};
 use hikari_vcs_panel::source_control::{FolderChosen, Trash};
 use hikari_vcs_panel::{
     GitState, PANEL_SOURCE_CONTROL, SourceControl, SourceControlApp, SourceControlHandle,
@@ -318,11 +325,33 @@ fn git_row(source_control: &Entity<SourceControl>, cx: &App) -> SettingRowExtra 
     }
 }
 
+fn install_accounts(hosts: Hosts, cx: &mut App) -> Entity<Accounts> {
+    let accounts = cx.new(|_| Accounts::new(hosts));
+    cx.set_global(AccountsHandle(accounts.clone()));
+    let saved = saved_instances(cx);
+    accounts.update(cx, |it, cx| it.read_saved(&saved, cx));
+    if cx.has_global::<SettingsPageRegistry>() {
+        cx.update_global::<SettingsPageRegistry, _>(|pages, _| {
+            pages.register(AccountsPageRegistration);
+        });
+    }
+    accounts
+}
+
 /// Installs the Source control panel and keeps it on the open project, documents and settings.
-pub(crate) fn install(cx: &mut App) {
+pub(crate) fn install(
+    credentials: Arc<dyn CredentialStore>,
+    user_folder: Option<&Path>,
+    cx: &mut App,
+) {
     let mut git = GitEngine::new();
     git.set_git(git_path(cx));
     let source_control = cx.new(|cx| SourceControl::new(Rc::new(AppAround), git, cx));
+    let locks = user_folder.map_or_else(env::temp_dir, Path::to_path_buf);
+    let sign_ins = HostSignIns::new(credentials, locks.join("sign-ins"));
+    let hosts = Hosts::new(Arc::new(HttpsTransport::new()), Arc::new(sign_ins));
+    source_control.update(cx, |it, _| it.set_hosts(hosts.clone()));
+    let accounts = install_accounts(hosts, cx);
     cx.set_global(SourceControlHandle(source_control.clone()));
     install_source_control_commands(cx);
     install_row_marks(&source_control, cx);
@@ -374,6 +403,10 @@ pub(crate) fn install(cx: &mut App) {
             }
             if changed(ids::SCM_FETCH_AUTOMATICALLY) {
                 follow_auto_fetch(&source_control, cx);
+            }
+            if changed(ids::HOSTS_INSTANCES) {
+                let saved = saved_instances(cx);
+                accounts.update(cx, |it, cx| it.read_saved(&saved, cx));
             }
             if changed(ids::TRUST_FOLDERS) {
                 source_control.update(cx, |it, cx| it.update_engines(cx));

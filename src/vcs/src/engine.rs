@@ -205,7 +205,16 @@ impl GitEngine {
     /// The askpass helper still runs, so that nothing else asks, but it has nobody to ask.
     pub(crate) fn without_prompts(&self) -> Self {
         self.with_environment(ASKPASS_ADDRESS, String::new())
-            .with_environment("GCM_INTERACTIVE", "never".to_owned())
+            .without_helper_windows()
+    }
+
+    /// Git Credential Manager doesn't open its own sign-in.
+    pub(crate) fn without_helper_windows(&self) -> Self {
+        self.with_environment("GCM_INTERACTIVE", "never".to_owned())
+    }
+
+    pub(crate) fn has_askpass(&self) -> bool {
+        self.prompts_open.is_some()
     }
 
     /// Git in `folder` doesn't look for a repository in the folders above it.
