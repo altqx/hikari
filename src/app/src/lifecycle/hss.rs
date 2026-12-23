@@ -692,6 +692,32 @@ style: Default
                 assert!(written.contains(std::str::from_utf8(text).unwrap()));
                 assert!(written.contains("La la"), "the included Line is in it");
             }
+
+            let by_hand = format!("{}; by hand\n", fs::read_to_string(&ass).unwrap());
+            fs::write(&ass, &by_hand).unwrap();
+            type_text(b"No place to keep it", cx);
+            assert_eq!(fs::read_to_string(&ass).unwrap(), by_hand);
+
+            crate::lifecycle::autosave::install(Some(&opened.dir.join("user")), cx);
+            for text in [&b"Third"[..], b"Fourth"] {
+                type_text(text, cx);
+                let written = fs::read_to_string(&ass).unwrap();
+                assert!(written.contains(std::str::from_utf8(text).unwrap()));
+            }
+            let kept: Vec<Vec<u8>> = crate::lifecycle::autosave::replaced_files(cx)
+                .unwrap()
+                .bundles()
+                .into_iter()
+                .filter(|kept| kept.latest.title == "ep04.ass")
+                .flat_map(|kept| {
+                    let store = crate::lifecycle::autosave::replaced_files(cx).unwrap();
+                    let key = kept.key.clone();
+                    kept.generations
+                        .into_iter()
+                        .filter_map(move |at| Some(store.read(&key, at)?.bytes))
+                })
+                .collect();
+            assert_eq!(kept, [by_hand.into_bytes()], "only the edited file is kept");
         });
     }
 }

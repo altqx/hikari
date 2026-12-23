@@ -2,12 +2,12 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui::{App, Global, SharedString};
 use hikari_ass::load_ass;
-use hikari_document::{DocumentId, SubtitleDocument, atomic_write};
+use hikari_document::{DocumentId, RecoveryStore, SaveTarget, SubtitleDocument, atomic_write};
 use hikari_export::ExportOptions;
 use hikari_hss::{NoopGeneratorProvider, SOURCE_STAMP_KEY};
 use hikari_hss_compile::{CompileFailure, CompileJob, Compiled, Target, compile_document};
@@ -20,6 +20,7 @@ use hikari_shell::{
 use hikari_workspace::nearest_project_root;
 use serde_json::Value;
 
+use super::autosave::{keep_replaced_file, replaced_files};
 use super::dialog_window::{tr, tr_args};
 use crate::document_commands::save_target_of;
 
@@ -39,7 +40,7 @@ pub(crate) fn after_save(id: DocumentId, file: &Path, first_save: bool, cx: &mut
         document_settings_window(id, cx),
         cx,
     ) {
-        let written = write_ass(&document, file);
+        let written = AssCopy::new(document, file, cx).write();
         tell_ass(id, file, written, cx);
     } else if first_save && !setting(ids::WORKSPACE_TOLD_HSS_PLAYERS, WindowId(0), cx) {
         turn_on(ids::WORKSPACE_TOLD_HSS_PLAYERS, cx);
@@ -66,27 +67,72 @@ enum NoAss {
     NotCompiled(CompileFailure),
 }
 
-fn write_ass(document: &SubtitleDocument, file: &Path) -> Result<(), NoAss> {
-    let ass = file.with_extension("ass");
-    let before = match fs::read(&ass) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => return Err(NoAss::NotWritten),
-    };
-    if before.as_deref().is_some_and(|bytes| !is_compiled(bytes)) {
-        return Err(NoAss::AnotherFile);
+type Digest = [u8; 20];
+
+/// What this run wrote last to each `.ass`, so that a file changed since then is kept before it is replaced.
+#[derive(Clone, Default)]
+struct WrittenAss(Arc<Mutex<HashMap<SaveTarget, Digest>>>);
+
+impl Global for WrittenAss {}
+
+impl WrittenAss {
+    fn is(&self, target: &Path, bytes: &[u8]) -> bool {
+        let written = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        written.get(&SaveTarget::of(target)) == Some(&digest(bytes))
     }
-    let compiled = compile(document, file, &ass).map_err(NoAss::NotCompiled)?;
-    if !compiled.not_run.is_empty() {
-        return Err(NoAss::GeneratedLines);
+
+    fn set(&self, target: &Path, bytes: &[u8]) {
+        let mut written = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        written.insert(SaveTarget::of(target), digest(bytes));
     }
-    if before.is_some_and(|before| before == compiled.bytes) {
-        return Ok(());
+}
+
+fn digest(bytes: &[u8]) -> Digest {
+    sha1_smol::Sha1::from(bytes).digest().bytes()
+}
+
+/// The `.ass` beside a saved `.hss`, ready to be made on any thread.
+struct AssCopy {
+    document: SubtitleDocument,
+    file: PathBuf,
+    written: WrittenAss,
+    replaced: Option<RecoveryStore>,
+}
+
+impl AssCopy {
+    fn new(document: SubtitleDocument, file: &Path, cx: &mut App) -> Self {
+        Self {
+            document,
+            file: file.to_path_buf(),
+            written: cx.default_global::<WrittenAss>().clone(),
+            replaced: replaced_files(cx),
+        }
     }
-    let target = save_target_of(&ass).map_err(|_| NoAss::NotWritten)?;
-    match atomic_write(&target, &compiled.bytes, None) {
-        Ok(_) => Ok(()),
-        Err(_) => Err(NoAss::NotWritten),
+
+    fn write(&self) -> Result<(), NoAss> {
+        let ass = self.file.with_extension("ass");
+        let before = match fs::read(&ass) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return Err(NoAss::NotWritten),
+        };
+        if before.as_deref().is_some_and(|bytes| !is_compiled(bytes)) {
+            return Err(NoAss::AnotherFile);
+        }
+        let compiled = compile(&self.document, &self.file, &ass).map_err(NoAss::NotCompiled)?;
+        if !compiled.not_run.is_empty() {
+            return Err(NoAss::GeneratedLines);
+        }
+        let target = save_target_of(&ass).map_err(|_| NoAss::NotWritten)?;
+        if before.as_ref() != Some(&compiled.bytes) {
+            if let Some(before) = before.filter(|before| !self.written.is(&target, before)) {
+                let store = self.replaced.as_ref().ok_or(NoAss::NotWritten)?;
+                keep_replaced_file(store, &ass, before).map_err(|_| NoAss::NotWritten)?;
+            }
+            atomic_write(&target, &compiled.bytes, None).map_err(|_| NoAss::NotWritten)?;
+        }
+        self.written.set(&target, &compiled.bytes);
+        Ok(())
     }
 }
 
