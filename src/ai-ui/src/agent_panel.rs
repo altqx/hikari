@@ -188,7 +188,6 @@ impl PanelRegistration for AgentPanelRegistration {
     }
 }
 
-type OpenSettingsCb = Arc<dyn Fn(&str) + Send + Sync>;
 type RestoreCheckpointCb = Arc<dyn Fn(i64) + Send + Sync>;
 
 pub struct AgentPanelView {
@@ -215,7 +214,6 @@ pub struct AgentPanelView {
     answer: answer::AnswerState,
     proposal_focus: FocusHandle,
     proposal_wants_focus: bool,
-    open_settings_cb: Option<OpenSettingsCb>,
     download: component::ComponentDownload,
     _controller_events: Task<()>,
     _i18n_sub: Option<Subscription>,
@@ -325,17 +323,12 @@ impl AgentPanelView {
             answer: answer::AnswerState::default(),
             proposal_focus: cx.focus_handle(),
             proposal_wants_focus: false,
-            open_settings_cb: None,
             download,
             _controller_events,
             _i18n_sub,
             _settings_sub,
             _field_subs,
         }
-    }
-
-    pub fn set_open_settings(&mut self, cb: Arc<dyn Fn(&str) + Send + Sync>) {
-        self.open_settings_cb = Some(cb);
     }
 
     /// Shows "Restore checkpoint" under user messages and calls `cb` with the message's turn.
@@ -564,9 +557,15 @@ impl AgentPanelView {
             ModelPickerEvent::ActionRequested { action, key } if action == "retry" => {
                 self.controller.retry_agent_models(key);
             }
-            ModelPickerEvent::ActionRequested { action, key } => {
-                let page = if key.is_empty() { action } else { key };
-                self.open_settings(page, hikari_settings::ids::AI_AGENT_MODELS, window, cx);
+            ModelPickerEvent::ActionRequested { key, .. } => {
+                let section = if key.starts_with("ai.agent.") {
+                    "ai.externalAgents"
+                } else if key.starts_with("ai.provider.") {
+                    "ai.providers"
+                } else {
+                    "ai.models"
+                };
+                self.open_settings(section, window, cx);
             }
             ModelPickerEvent::Cancelled => {}
         }
@@ -624,11 +623,7 @@ impl AgentPanelView {
         cx.notify();
     }
 
-    fn open_settings(&self, page: &str, setting: &str, window: &mut Window, cx: &mut App) {
-        if let Some(cb) = &self.open_settings_cb {
-            cb(page);
-            return;
-        }
+    fn open_settings(&self, setting: &str, window: &mut Window, cx: &mut App) {
         let _ = CommandRegistry::dispatch_global(
             "GLOBAL_SETTINGS",
             &serde_json::json!({ "link": format!("hikarisub://settings/{setting}") }),

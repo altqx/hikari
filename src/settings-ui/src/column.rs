@@ -781,7 +781,7 @@ impl SettingsPanelView {
 #[cfg(test)]
 pub(crate) mod tests {
     use gpui::{AppContext as _, Entity, Render, TestAppContext, VisualTestContext, size};
-    use hikari_settings::{Defaults, WindowId, ids};
+    use hikari_settings::{Defaults, SettingLink, WindowId, ids};
     use hikari_shell::{
         I18nEntity, SettingsEntity, SettingsPageMeta, SettingsPageRegistration,
         SettingsPageRegistry, SettingsPageState, SettingsSectionMeta, ensure_theme_initialized,
@@ -1020,5 +1020,20 @@ pub(crate) mod tests {
                 assert_eq!(panel.active_section(), Some(section));
             });
         }
+
+        panel.update(cx, |panel, cx| panel.select_page("ai", cx));
+        draw_all_frames(cx);
+        panel.update(cx, |panel, cx| {
+            let link = SettingLink {
+                setting: "ai.mcp".to_owned(),
+                project: false,
+            };
+            panel.open_link(&link, cx);
+            assert_eq!(panel.search_query(), "");
+        });
+        draw_all_frames(cx);
+        panel.read_with(cx, |panel, _| {
+            assert_eq!(panel.column.handle.offset().y, mcp);
+        });
     }
 }
