@@ -78,6 +78,8 @@ export-the-style-options-can-t = The style options can’t be saved in this file
 
 export-is-the-open-file = “{ $arg1 }” is the file you have open. To keep your changes in it, use File › Save. To export, choose another name.
 
+export-is-named-hss = Exported files can’t end in .hss, because that is how HikariSub’s own files are named. Choose another name.
+
 export-only-an-ass-file-can = Only an ASS file can be exported as ASS. Use File › Save as… to convert this one.
 
 export-youtube-timed-text-couldn-t = YouTube timed text couldn’t be made from this file: { $arg1 }
@@ -449,3 +451,11 @@ export-hide = Hide
 export-open = Open
 
 export-saved-file = Saved { $arg1 }.
+
+export-hss-has-generated-lines = Not exported: this file has templates, graphs or effects that HikariSub can’t turn into lines yet.
+
+export-hss-has-a-problem = Not exported: there is a problem in line { $line } of { $file }.
+
+export-hss-not-saveable = Not exported: a .hss file can’t hold some of the changes. Save it to see which.
+
+export-hss-is-read-only = Not exported: this file has a problem, so it is open read-only.

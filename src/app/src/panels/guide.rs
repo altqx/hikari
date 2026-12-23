@@ -1,4 +1,4 @@
-use gpui::{App, Window};
+use gpui::{App, Entity, Window};
 use hikari_dock::DockWorkspace;
 use hikari_shell::follows_pointer;
 use hikari_spelling_ui::{CheckPanelMode, SpellCheckerPanel};
@@ -29,10 +29,13 @@ fn guide_page_id(panel: &str, checks_grammar: bool) -> &str {
     }
 }
 
+pub(super) fn spellchecker(dock: &DockWorkspace, name: &str) -> Option<Entity<SpellCheckerPanel>> {
+    let entry = dock.catalog().get(name)?;
+    entry.any_view().downcast::<SpellCheckerPanel>().ok()
+}
+
 fn checks_grammar(dock: &DockWorkspace, cx: &App) -> bool {
-    dock.catalog()
-        .get(ids::SPELLCHECKER)
-        .and_then(|entry| entry.any_view().downcast::<SpellCheckerPanel>().ok())
+    spellchecker(dock, ids::SPELLCHECKER)
         .is_some_and(|panel| panel.read(cx).mode() == CheckPanelMode::Grammar)
 }
 

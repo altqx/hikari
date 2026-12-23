@@ -21,7 +21,7 @@ pub use grammar::{
 pub use grammar_walk::GrammarWalkFinding;
 pub use panel::{
     CheckPanelMode, SPELLCHECKER_PANEL_NAME, SpellCheckerPanel, SpellCheckerPanelRegistration,
-    open_spellchecker, register_spellchecker_panel, spellchecker_is_checking,
+    check_shown_panel, open_spellchecker, register_spellchecker_panel, spellchecker_is_checking,
 };
 pub use settings_page::{
     GettingStartedGrammarControl, HARPER_VERSION, SPELLING_SETTINGS_PAGE_ID,

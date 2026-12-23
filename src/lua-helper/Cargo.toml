@@ -135,6 +135,7 @@ hikari-node-effects = { path = "../node-effects" }
 hikari-os-hooks.workspace = true
 hikari-perf.workspace = true
 hikari-subtitle.workspace = true
+hikari-tools = { path = "../tools" }
 serde_json.workspace = true
 
 [lints]

@@ -1156,6 +1156,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
         id: 5251,
     },
     HotkeyActionDef {
+        symbol: "GLOBAL_SHOW_CHAPTERS",
+        id: 5398,
+    },
+    HotkeyActionDef {
         symbol: "GLOBAL_SHOW_EXPLORER",
         id: 5337,
     },
@@ -1812,6 +1816,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
         id: 2002,
     },
     HotkeyActionDef {
+        symbol: "VIDEO_ADD_CHAPTER",
+        id: 2047,
+    },
+    HotkeyActionDef {
         symbol: "VIDEO_ASPECT_RATIO",
         id: 2015,
     },
@@ -2072,6 +2080,7 @@ pub const HOTKEY_SYMBOLS_BY_ID: &[(i32, &str)] = &[
     (2044, "VIDEO_TOOL_TEXT_ON_PATH"),
     (2045, "VIDEO_VECTOR_CLIP_FREEHAND"),
     (2046, "VIDEO_COMPARE_SOURCE"),
+    (2047, "VIDEO_ADD_CHAPTER"),
     (3000, "EDITBOX_CHANGE_FONT"),
     (3001, "EDITBOX_CHANGE_UNDERLINE"),
     (3002, "EDITBOX_CHANGE_STRIKEOUT"),
@@ -2459,6 +2468,7 @@ pub const HOTKEY_SYMBOLS_BY_ID: &[(i32, &str)] = &[
     (5374, "GLOBAL_FULL_SCREEN_TYPESETTING"),
     (5375, "GLOBAL_IMPORT_TEXT"),
     (5394, "GLOBAL_MUX_TO_MKV"),
+    (5398, "GLOBAL_SHOW_CHAPTERS"),
     (6001, "NODE_GRAPH_ADD_NODE"),
     (6002, "NODE_GRAPH_COPY"),
     (6003, "NODE_GRAPH_CUT"),
@@ -2571,6 +2581,7 @@ pub const HOTKEY_NAMES: &[(i32, &str)] = &[
     (2044, "Text on path"),
     (2045, "Vector clip: freehand"),
     (2046, "Compare with the source"),
+    (2047, "Add chapter here"),
     (3000, "Choose font…"),
     (3001, "Underline"),
     (3002, "Strikethrough"),
@@ -2958,6 +2969,7 @@ pub const HOTKEY_NAMES: &[(i32, &str)] = &[
     (5374, "Full screen typesetting"),
     (5375, "Import text…"),
     (5394, "Mux to MKV…"),
+    (5398, "Chapters"),
     (6001, "Add node…"),
     (6002, "Copy"),
     (6003, "Cut"),
@@ -3954,8 +3966,8 @@ pub const GLOBAL_ORDER: &[i32] = &[
     5266, 5267, 5282, 5271, 5272, 5273, 5274, 5275, 5276, 5277, 5278, 5279, 5280, 5281, 5307, 5306,
     5309, 5308, 5311, 5310, 5313, 5312, 5315, 5314, 5317, 5316, 5285, 5286, 5287, 5288, 5289, 5290,
     5291, 5292, 5293, 5294, 5295, 5296, 5297, 5298, 5299, 5334, 5335, 5303, 5336, 5168, 5373, 5167,
-    5158, 5159, 5304, 5305, 5300, 5215, 5029, 5283, 5284, 5252, 5253, 5251, 5248, 5247, 5245, 5246,
-    5249, 5250, 5254, 5243, 5242, 5345,
+    5158, 5159, 5304, 5305, 5300, 5215, 5029, 5398, 5283, 5284, 5252, 5253, 5251, 5248, 5247, 5245,
+    5246, 5249, 5250, 5254, 5243, 5242, 5345,
 ];
 pub const GRID_ORDER: &[i32] = &[
     4514, 4515, 4516, 4517, 4518, 4519, 4527, 4526, 4559, 4560, 4528, 4529, 4530, 4547, 4521, 4522,
@@ -3970,9 +3982,9 @@ pub const EDITOR_ORDER: &[i32] = &[
     3111, 3112, 3113, 3114, 3115, 3116, 3117, 3118, 3119,
 ];
 pub const VIDEO_ORDER: &[i32] = &[
-    2000, 2001, 2003, 2002, 2004, 2005, 2010, 2011, 2008, 2009, 2007, 2006, 2013, 2012, 2021, 2015,
-    2014, 2017, 2018, 2019, 2020, 2042, 2041, 2022, 2023, 2024, 2025, 2026, 2027, 2033, 2028, 2029,
-    2030, 2031, 2032, 2043, 2044, 2034, 2035, 2036, 2037, 2038, 2039, 2045, 2040, 2046,
+    2000, 2001, 2003, 2002, 2004, 2005, 2010, 2011, 2008, 2009, 2007, 2006, 2013, 2047, 2012, 2021,
+    2015, 2014, 2017, 2018, 2019, 2020, 2042, 2041, 2022, 2023, 2024, 2025, 2026, 2027, 2033, 2028,
+    2029, 2030, 2031, 2032, 2043, 2044, 2034, 2035, 2036, 2037, 2038, 2039, 2045, 2040, 2046,
 ];
 pub const AUDIO_ORDER: &[i32] = &[
     1011, 1001, 1012, 1002, 1015, 1016, 1017, 1018, 1020, 1021, 1019, 1022, 1031, 1032, 1013, 1003,
@@ -4061,6 +4073,7 @@ pub const HOTKEY_FTL_IDS: &[(i32, &str)] = &[
     (2044, "hotkeys-text-on-path"),
     (2045, "hotkeys-vector-clip-freehand"),
     (2046, "hotkeys-compare-with-the-source"),
+    (2047, "hotkeys-add-chapter-here"),
     (3000, "hotkeys-choose-font"),
     (3001, "hotkeys-underline"),
     (3002, "hotkeys-strikethrough"),
@@ -4424,6 +4437,7 @@ pub const HOTKEY_FTL_IDS: &[(i32, &str)] = &[
     (5374, "hotkeys-full-screen-typesetting"),
     (5375, "hotkeys-import-text"),
     (5394, "hotkeys-mux-to-mkv"),
+    (5398, "hotkeys-chapters"),
     (6001, "hotkeys-add-node"),
     (6002, "hotkeys-copy"),
     (6003, "hotkeys-cut"),

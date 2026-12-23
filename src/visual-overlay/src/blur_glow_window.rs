@@ -3,18 +3,22 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, EntityId, FocusHandle, Focusable,
-    IntoElement, KeyDownEvent, MouseButton, Pixels, Render, Rgba, SharedString, Stateful,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, EntityId, FocusHandle,
+    Focusable, IntoElement, MouseButton, Pixels, Render, Rgba, SharedString, Stateful,
     Subscription, Task, Window, div, prelude::*, px, rgb,
 };
+use hikari_a11y::ControlA11yExt as _;
 use hikari_document::DocumentSession;
 use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
+use hikari_shell::controls::{
+    CheckBox, ControlColours, FieldAlign, Segment, SegmentedButtons, drawn_button, rgba,
+};
 use hikari_shell::{
     ColourPickerOptions, ColourPopover, ColourPopoverEvent, CommandRegistry, DialogContent,
-    DialogWindowSpec, I18nHandle, Modality, PreviewSource, SettingsHandle, TagColour, ToastHandle,
-    ToastLevel, VideoChange, WorkspaceHandle, colour_to_rgba, hide_from_video, open_dialog_window,
-    show_on_video,
+    DialogWindowSpec, I18nHandle, LocaleDirectionExt as _, Modality, PreviewSource, SettingsHandle,
+    TagColour, ToastHandle, ToastLevel, VideoChange, WorkspaceHandle, colour_to_rgba, dialog_body,
+    hide_from_video, open_dialog_window, show_on_video,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ThemeMetrics;
@@ -25,11 +29,13 @@ use hikari_visual_tools::{
 use serde_json::{Map, Value, json};
 
 use crate::commands::shell_for;
-use crate::dialog_kit::{DialogHandle, check_box, push_button};
+use crate::dialog_kit::{
+    DialogHandle, TextBoxes, check_box, flipping, icon_push_button, push_button,
+};
 use crate::grid_lines::ShownLines;
 use crate::host::{commit_typed_text, editable_session_entity};
 use crate::views::translate;
-use crate::widgets::{BoundsCell, Palette, bounds_probe, icon, tip_builder, tool_button};
+use crate::widgets::{BoundsCell, Palette, bounds_probe, column, icon, row, tip_builder};
 use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of};
 
 const FIELD_WIDTH: f32 = 56.0;
@@ -510,7 +516,7 @@ pub(crate) fn toast(ok: bool, text: String, cx: &mut App) {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum FieldId {
     GlowBlur(usize),
     GlowBorder(usize),
@@ -559,7 +565,7 @@ pub struct BlurGlowWindow {
     preview: bool,
     preview_shown: bool,
     closing: bool,
-    editing: Option<(FieldId, usize)>,
+    fields: TextBoxes<FieldId, Self>,
     colour: Option<ColourEdit>,
     picker: Option<Entity<ColourPopover>>,
     status: Option<(StatusKey, Status)>,
@@ -608,7 +614,14 @@ impl BlurGlowWindow {
             preview: true,
             preview_shown: false,
             closing: false,
-            editing: None,
+            fields: TextBoxes::new(|this, field, text, cx| {
+                if let Some(value) = this.field_mut(field)
+                    && *value != text
+                {
+                    *value = text;
+                    this.edited(cx);
+                }
+            }),
             colour: None,
             picker: None,
             status: None,
@@ -756,13 +769,6 @@ impl BlurGlowWindow {
         })
     }
 
-    fn begin_edit(&mut self, field: FieldId, window: &mut Window, cx: &mut Context<Self>) {
-        let caret = self.field_text(field).map_or(0, |t| t.chars().count());
-        self.editing = Some((field, caret));
-        window.focus(&self.focus, cx);
-        cx.notify();
-    }
-
     fn colour_text(&self, target: ColourTarget) -> String {
         match target {
             ColourTarget::Glow(i) => self
@@ -830,7 +836,6 @@ impl BlurGlowWindow {
         self.keep_open_colour(&picker, cx);
         let before = self.colour_text(target);
         let (r, g, b) = rgb_of(&before).unwrap_or((255, 255, 255));
-        self.editing = None;
         self.colour = Some(ColourEdit {
             target,
             before,
@@ -895,145 +900,29 @@ impl BlurGlowWindow {
         }
     }
 
-    fn edit_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        let Some((field, caret)) = self.editing else {
-            return false;
-        };
-        let ks = &ev.keystroke;
-        let Some(text) = self.field_text(field).cloned() else {
-            self.editing = None;
-            return false;
-        };
-        let chars: Vec<char> = text.chars().collect();
-        let caret = caret.min(chars.len());
-        let ctrl = ks.modifiers.control || ks.modifiers.platform;
-        let mut next = chars.clone();
-        let mut at = caret;
-        match ks.key.as_str() {
-            "backspace" if caret > 0 => {
-                next.remove(caret - 1);
-                at -= 1;
-            }
-            "delete" if caret < chars.len() => {
-                next.remove(caret);
-            }
-            "left" => at = caret.saturating_sub(1),
-            "right" => at = (caret + 1).min(chars.len()),
-            "home" => at = 0,
-            "end" => at = chars.len(),
-            "enter" => {
-                self.build(cx);
-                return true;
-            }
-            "escape" | "tab" => return false,
-            _ => {
-                let typed = ks
-                    .key_char
-                    .as_deref()
-                    .filter(|s| !ctrl && !s.chars().any(char::is_control));
-                let Some(typed) = typed else {
-                    return ks.key == "backspace" || ks.key == "delete";
-                };
-                for ch in typed.chars() {
-                    next.insert(at, ch);
-                    at += 1;
-                }
-            }
-        }
-        self.editing = Some((field, at));
-        if next != chars {
-            if let Some(slot) = self.field_mut(field) {
-                *slot = next.into_iter().collect();
-            }
-            self.edited(cx);
-        } else {
-            cx.notify();
-        }
-        true
-    }
-
-    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.edit_key(ev, cx) {
-            cx.stop_propagation();
-        }
-    }
-
     fn field(
-        &self,
+        &mut self,
         field: FieldId,
         id: impl Into<gpui::ElementId>,
         spec: Spec,
-        p: &Palette,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Stateful<gpui::Div> {
-        let Spec {
-            width,
-            placeholder,
-            enabled,
-            name: accessible,
-        } = spec;
+    ) -> gpui::Div {
         let text = self.field_text(field).cloned().unwrap_or_default();
-        let caret = self
-            .editing
-            .filter(|(f, _)| *f == field && enabled)
-            .map(|(_, c)| c);
-        let chars: Vec<char> = text.chars().collect();
-        let mut content = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_end()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .flex_1();
-        let colour = if enabled { p.text } else { p.disabled };
-        match caret {
-            Some(c) => {
-                let c = c.min(chars.len());
-                let before: String = chars[..c].iter().collect();
-                let after: String = chars[c..].iter().collect();
-                content = content
-                    .child(div().text_color(colour).child(SharedString::from(before)))
-                    .child(div().w(px(1.0)).h(px(14.0)).bg(p.text))
-                    .child(div().text_color(colour).child(SharedString::from(after)));
-            }
-            None if text.is_empty() => {
-                if let Some(ph) = placeholder {
-                    content = content.child(div().text_color(p.muted).child(ph));
-                }
-            }
-            None => {
-                content = content.child(div().text_color(colour).child(SharedString::from(text)));
-            }
-        }
-        let mut el = div()
-            .id(id)
-            .h(px(24.0))
-            .w(px(width))
-            .px(px(6.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .rounded(px(ThemeMetrics::RADIUS))
-            .border_1()
-            .border_color(if caret.is_some() {
-                p.accent
-            } else if enabled {
-                p.control
-            } else {
-                p.line
-            })
-            .bg(p.field)
-            .tooltip(tip_builder(accessible))
-            .child(content);
-        if enabled {
-            el = el
-                .cursor_text()
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.begin_edit(field, window, cx);
-                }));
-        }
-        el
+        let shown = self.fields.show(
+            field,
+            id,
+            &text,
+            spec.placeholder.unwrap_or_default(),
+            window,
+            cx,
+        );
+        div().w(px(spec.width)).flex_none().child(
+            shown
+                .align(FieldAlign::Right)
+                .aria_label(spec.name)
+                .disabled(!spec.enabled),
+        )
     }
 
     fn swatch(
@@ -1042,9 +931,10 @@ impl BlurGlowWindow {
         id: impl Into<gpui::ElementId>,
         enabled: bool,
         tip: SharedString,
-        p: &Palette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
+        let p = Palette::of(cx);
         let colour = self.colour_text(target);
         let inner = match (colour.is_empty(), rgb_of(&colour)) {
             (false, Some(rgb)) => div().size_full().rounded(px(3.0)).bg(rgba_of(rgb)),
@@ -1061,8 +951,36 @@ impl BlurGlowWindow {
         };
         let open = self.colouring(target);
         let bounds = BoundsCell::default();
-        let mut el = div()
-            .id(id)
+        let press = {
+            let bounds = bounds.clone();
+            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                if !this.colouring(target) {
+                    let anchor = bounds.get();
+                    // MUST KILL: opening at once would hand the last swatch's queued Preview to this one
+                    cx.defer_in(window, move |this, _, cx| {
+                        this.open_colour(target, anchor, cx);
+                    });
+                }
+            }
+        };
+        let (face, focused) = if enabled {
+            let press = press.clone();
+            let by_key = cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if matches!(event, ClickEvent::Keyboard(_)) {
+                    press(this, window, cx);
+                }
+            });
+            drawn_button(id, tip.clone(), by_key, window, cx)
+        } else {
+            (div().id(id).a11y_button(tip.clone()), false)
+        };
+        let inner_edge = if focused {
+            rgba(ControlColours::active(cx).focus)
+        } else {
+            p.line
+        };
+        let mut el = face
+            .flex_none()
             .w(px(34.0))
             .h(px(24.0))
             .p(px(3.0))
@@ -1078,7 +996,7 @@ impl BlurGlowWindow {
             .bg(p.raised)
             .relative()
             .tooltip(tip_builder(tip))
-            .child(inner.border_1().border_color(p.line))
+            .child(inner.border_1().border_color(inner_edge))
             .child(bounds_probe(bounds.clone(), None));
         if !enabled {
             el = el.opacity(0.5);
@@ -1086,51 +1004,12 @@ impl BlurGlowWindow {
             el = el.cursor_pointer().on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
-                    if !this.colouring(target) {
-                        let anchor = bounds.get();
-                        // MUST KILL: opening at once would hand the last swatch's queued Preview to this one
-                        cx.defer_in(window, move |this, _, cx| {
-                            this.open_colour(target, anchor, cx);
-                        });
-                    }
+                    press(this, window, cx);
                     cx.stop_propagation();
                 }),
             );
         }
         el
-    }
-
-    fn switch(
-        id: &'static str,
-        on: bool,
-        p: &Palette,
-        cx: &mut Context<Self>,
-        toggle: impl Fn(&mut Self) + 'static,
-    ) -> Stateful<gpui::Div> {
-        let knob = div()
-            .w(px(16.0))
-            .h_full()
-            .rounded(px(2.0))
-            .border_1()
-            .border_color(p.control)
-            .bg(p.raised);
-        div()
-            .id(id)
-            .w(px(36.0))
-            .h(px(16.0))
-            .flex()
-            .flex_row()
-            .when(on, |d| d.justify_end())
-            .rounded(px(2.0))
-            .border_1()
-            .border_color(p.control)
-            .bg(if on { p.accent } else { p.field })
-            .cursor_pointer()
-            .child(knob)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                toggle(this);
-                this.edited(cx);
-            }))
     }
 
     fn section_head(
@@ -1139,33 +1018,38 @@ impl BlurGlowWindow {
         summary: SharedString,
         on: bool,
         p: &Palette,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
         toggle: impl Fn(&mut Self) + 'static,
     ) -> gpui::Div {
-        div()
+        row(8.0, p.dir)
+            .w_full()
             .mt(px(4.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
             .child(
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_size(px(13.0))
-                    .child(title),
+                    .child(title.clone()),
             )
             .child(if on {
                 div().flex_1()
             } else {
                 div()
                     .flex_1()
-                    .overflow_hidden()
+                    .min_w_0()
                     .truncate()
                     .text_size(px(12.0))
                     .text_color(p.muted)
                     .child(summary)
             })
-            .child(Self::switch(id, on, p, cx, toggle))
+            .child(
+                CheckBox::switch(id, "")
+                    .aria_label(title)
+                    .checked(on)
+                    .on_toggle(flipping(cx, move |this: &mut Self, cx| {
+                        toggle(this);
+                        this.edited(cx);
+                    })),
+            )
     }
 }
 
@@ -1181,7 +1065,8 @@ impl Render for BlurGlowWindow {
             icon("chevron-right", 12.0, p.roles.muted(), window, cx)
         };
 
-        let mut body = div().w(px(470.0)).flex().flex_col().gap(px(8.0));
+        let dir = p.dir;
+        let mut body = column(8.0, dir);
 
         body = body.child(Self::section_head(
             "layers-glow-on",
@@ -1193,164 +1078,97 @@ impl Render for BlurGlowWindow {
             |this| this.form.glow = !this.form.glow,
         ));
         if self.form.glow {
-            let columns = [FIELD_WIDTH, FIELD_WIDTH, 44.0, FIELD_WIDTH, 24.0];
-            let heads = [
-                t(cx, "layers-blur"),
-                t(cx, "layers-border"),
-                t(cx, "layers-colour"),
-                t(cx, "layers-alpha"),
-            ];
-            let header = div().ml(px(2.0)).flex().flex_row().gap(px(10.0)).children(
-                heads
-                    .into_iter()
-                    .zip(columns)
-                    .map(|(text, w)| label(text).w(px(w))),
-            );
-            let mut grid = div()
-                .ml(px(2.0))
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(header);
             let count = self.form.glows.len();
+            let head = |id: &'static str, cx: &App| {
+                column(6.0, dir).child(label(t(cx, id)).h(px(17.0)).whitespace_nowrap())
+            };
+            let mut blurs = head("layers-blur", cx);
+            let mut borders = head("layers-border", cx);
+            let mut colours = head("layers-colour", cx);
+            let mut alphas = head("layers-alpha", cx);
+            let mut removes = column(6.0, dir).child(div().h(px(17.0)));
             for row in 0..count {
-                let n = (row + 1).to_string();
-                let colour_empty = self.form.glows[row].colour.is_empty();
-                let colour_tip = if colour_empty {
-                    format(
-                        cx,
-                        "layers-glow-colour-the-line-s",
-                        None,
-                        &[("arg1", n.clone())],
-                    )
-                } else {
-                    format(cx, "layers-glow-colour", None, &[("arg1", n.clone())])
+                let numbered = |id: &'static str, cx: &App| -> SharedString {
+                    format(cx, id, None, &[("arg1", (row + 1).to_string())]).into()
                 };
-                let remove = tool_button(
-                    ("layers-glow-remove", row),
-                    "remove",
-                    24.0,
-                    false,
-                    count > 1,
+                let field = |id: &'static str, cx: &App| Spec {
+                    width: FIELD_WIDTH,
+                    placeholder: None,
+                    enabled: true,
+                    name: numbered(id, cx),
+                };
+                blurs = blurs.child(self.field(
+                    FieldId::GlowBlur(row),
+                    ("layers-glow-blur", row),
+                    field("layers-glow-blur", cx),
                     window,
                     cx,
-                )
-                .w(px(34.0))
-                .border_1()
-                .border_color(p.control)
-                .tooltip(tip_builder(format(
+                ));
+                borders = borders.child(self.field(
+                    FieldId::GlowBorder(row),
+                    ("layers-glow-border", row),
+                    field("layers-glow-border-added-to-the", cx),
+                    window,
                     cx,
-                    "layers-remove-glow",
-                    None,
-                    &[("arg1", n.clone())],
-                )));
-                let remove = if count > 1 {
-                    remove.on_click(cx.listener(move |this, _, _, cx| {
-                        if this.form.glows.len() > 1 && row < this.form.glows.len() {
-                            this.form.glows.remove(row);
-                            this.editing = None;
-                            this.drop_colour_edit(cx);
-                            this.edited(cx);
-                        }
-                    }))
+                ));
+                let tip = if self.form.glows[row].colour.is_empty() {
+                    "layers-glow-colour-the-line-s"
                 } else {
-                    remove
+                    "layers-glow-colour"
                 };
-                grid = grid.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(
-                            self.field(
-                                FieldId::GlowBlur(row),
-                                ("layers-glow-blur", row),
-                                Spec {
-                                    width: FIELD_WIDTH,
-                                    placeholder: None,
-                                    enabled: true,
-                                    name: format(
-                                        cx,
-                                        "layers-glow-blur",
-                                        None,
-                                        &[("arg1", n.clone())],
-                                    )
-                                    .into(),
-                                },
-                                &p,
-                                cx,
-                            ),
+                colours = colours.child(self.swatch(
+                    ColourTarget::Glow(row),
+                    ("layers-glow-colour", row),
+                    true,
+                    numbered(tip, cx),
+                    window,
+                    cx,
+                ));
+                alphas = alphas.child(self.field(
+                    FieldId::GlowAlpha(row),
+                    ("layers-glow-alpha", row),
+                    field("layers-glow-alpha-hex", cx),
+                    window,
+                    cx,
+                ));
+                removes = removes.child(
+                    div().h(px(24.0)).flex().items_center().child(
+                        icon_push_button(
+                            ("layers-glow-remove", row),
+                            "remove",
+                            numbered("layers-remove-glow", cx),
                         )
-                        .child(
-                            self.field(
-                                FieldId::GlowBorder(row),
-                                ("layers-glow-border", row),
-                                Spec {
-                                    width: FIELD_WIDTH,
-                                    placeholder: None,
-                                    enabled: true,
-                                    name: format(
-                                        cx,
-                                        "layers-glow-border-added-to-the",
-                                        None,
-                                        &[("arg1", n.clone())],
-                                    )
-                                    .into(),
-                                },
-                                &p,
-                                cx,
-                            ),
-                        )
-                        .child(div().w(px(44.0)).child(self.swatch(
-                            ColourTarget::Glow(row),
-                            ("layers-glow-colour", row),
-                            true,
-                            colour_tip.into(),
-                            &p,
-                            cx,
-                        )))
-                        .child(
-                            self.field(
-                                FieldId::GlowAlpha(row),
-                                ("layers-glow-alpha", row),
-                                Spec {
-                                    width: FIELD_WIDTH,
-                                    placeholder: None,
-                                    enabled: true,
-                                    name: format(
-                                        cx,
-                                        "layers-glow-alpha-hex",
-                                        None,
-                                        &[("arg1", n.clone())],
-                                    )
-                                    .into(),
-                                },
-                                &p,
-                                cx,
-                            ),
-                        )
-                        .child(remove),
+                        .disabled(count < 2)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.form.glows.len() > 1 && row < this.form.glows.len() {
+                                this.form.glows.remove(row);
+                                this.drop_colour_edit(cx);
+                                this.edited(cx);
+                            }
+                        })),
+                    ),
                 );
             }
-            body = body.child(grid);
+            body = body.child(
+                row(10.0, dir)
+                    .items_start()
+                    .ms_for(dir, px(2.0))
+                    .child(blurs)
+                    .child(borders)
+                    .child(colours)
+                    .child(alphas)
+                    .child(removes),
+            );
             let can_add = count < MAX_GLOWS;
-            let add = tool_button("layers-add-glow", "add", 24.0, false, can_add, window, cx)
-                .w(px(34.0))
-                .border_1()
-                .border_color(p.control)
-                .tooltip(tip_builder(t(cx, "layers-add-a-glow-layer")));
-            let add = if can_add {
-                add.on_click(cx.listener(|this, _, _, cx| {
+            let add = icon_push_button("layers-add-glow", "add", t(cx, "layers-add-a-glow-layer"))
+                .disabled(!can_add)
+                .on_click(cx.listener(|this, _, _, cx| {
                     if this.form.glows.len() < MAX_GLOWS {
                         this.form.glows.push(GlowRow::default());
                         this.edited(cx);
                     }
-                }))
-            } else {
-                add
-            };
-            body = body.child(div().ml(px(-4.0)).child(add));
+                }));
+            body = body.child(div().ms_for(dir, px(-4.0)).child(add));
         }
 
         body = body.child(rule());
@@ -1364,40 +1182,27 @@ impl Render for BlurGlowWindow {
             |this| this.form.border = !this.form.border,
         ));
         if self.form.border {
-            let segment = |ix: usize, text: SharedString, chosen: bool, cx: &mut Context<Self>| {
-                div()
-                    .id(("layers-under", ix))
-                    .h_full()
-                    .px(px(10.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(chosen, |d| d.bg(p.accent).text_color(p.on_accent))
-                    .when(!chosen, |d| d.hover(|s| s.bg(p.hover)))
-                    .cursor_pointer()
-                    .child(text)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let transparent = ix == 1;
-                        if this.form.under_transparent != transparent {
-                            this.form.under_transparent = transparent;
-                            this.edited(cx);
-                        }
-                    }))
-            };
-            let transparent = self.form.under_transparent;
+            let view = cx.weak_entity();
+            let under = SegmentedButtons::new(
+                "layers-under",
+                vec![
+                    Segment::new(t(cx, "layers-border-colour")),
+                    Segment::new(t(cx, "layers-transparent"))
+                        .tip(t(cx, "layers-a-thin-fill-coloured-border")),
+                ],
+                usize::from(self.form.under_transparent),
+            )
+            .aria_label(t(cx, "layers-under-the-border"))
+            .on_activate(move |index, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.form.under_transparent = index == 1;
+                    this.edited(cx);
+                });
+            });
             let under = div()
                 .h(px(24.0))
-                .flex()
-                .flex_row()
-                .rounded(px(ThemeMetrics::RADIUS))
-                .border_1()
-                .border_color(p.control)
-                .overflow_hidden()
-                .child(segment(0, t(cx, "layers-border-colour"), !transparent, cx))
-                .child(
-                    segment(1, t(cx, "layers-transparent"), transparent, cx)
-                        .tooltip(tip_builder(t(cx, "layers-a-thin-fill-coloured-border"))),
-                );
+                .w(px(under.least_width(window)))
+                .child(under);
             let blur_field = self.field(
                 FieldId::BorderBlur,
                 "layers-border-blur",
@@ -1407,19 +1212,14 @@ impl Render for BlurGlowWindow {
                     enabled: true,
                     name: t(cx, "layers-border-blur"),
                 },
-                &p,
+                window,
                 cx,
             );
             body = body.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(10.0))
+                row(10.0, dir)
+                    .items_start()
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.0))
+                        column(8.0, dir)
                             .child(
                                 div()
                                     .h(px(24.0))
@@ -1436,42 +1236,27 @@ impl Render for BlurGlowWindow {
                             ),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.0))
-                            .child(div().flex().child(under))
-                            .child(
-                                div()
-                                    .h(px(24.0))
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .child(blur_field)
-                                    .child(hint(t(cx, "layers-the-fill-keeps-the-line"))),
-                            ),
+                        column(8.0, dir).child(under).child(
+                            row(6.0, dir)
+                                .h(px(24.0))
+                                .child(blur_field)
+                                .child(hint(t(cx, "layers-the-fill-keeps-the-line"))),
+                        ),
                     ),
             );
             let fade_on = self.form.fade_fix;
             body = body.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        check_box(
-                            "layers-fade-fix",
-                            t(cx, "layers-hide-the-fill-under-the"),
-                            fade_on,
-                            &p,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
+                row(6.0, dir)
+                    .child(check_box(
+                        "layers-fade-fix",
+                        t(cx, "layers-hide-the-fill-under-the"),
+                        fade_on,
+                        cx,
+                        |this: &mut Self, cx| {
                             this.form.fade_fix = !this.form.fade_fix;
                             this.edited(cx);
-                        })),
-                    )
+                        },
+                    ))
                     .child(self.field(
                         FieldId::FadeMs,
                         "layers-fade-ms",
@@ -1481,7 +1266,7 @@ impl Render for BlurGlowWindow {
                             enabled: fade_on,
                             name: t(cx, "layers-fade-transition-ms"),
                         },
-                        &p,
+                        window,
                         cx,
                     ))
                     .child(t(cx, "layers-ms")),
@@ -1493,23 +1278,17 @@ impl Render for BlurGlowWindow {
                 t(cx, "layers-second-border-colour")
             };
             body = body.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        check_box(
-                            "layers-second-border",
-                            t(cx, "layers-second-border"),
-                            second_on,
-                            &p,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
+                row(6.0, dir)
+                    .child(check_box(
+                        "layers-second-border",
+                        t(cx, "layers-second-border"),
+                        second_on,
+                        cx,
+                        |this: &mut Self, cx| {
                             this.form.second = !this.form.second;
                             this.edited(cx);
-                        })),
-                    )
+                        },
+                    ))
                     .child(self.field(
                         FieldId::SecondWidth,
                         "layers-second-width",
@@ -1519,7 +1298,7 @@ impl Render for BlurGlowWindow {
                             enabled: second_on,
                             name: t(cx, "layers-second-border-width"),
                         },
-                        &p,
+                        window,
                         cx,
                     ))
                     .child(self.swatch(
@@ -1527,7 +1306,7 @@ impl Render for BlurGlowWindow {
                         "layers-second-colour",
                         second_on,
                         second_tip,
-                        &p,
+                        window,
                         cx,
                     )),
             );
@@ -1563,7 +1342,7 @@ impl Render for BlurGlowWindow {
                     enabled: true,
                     name: t(cx, "layers-steps"),
                 },
-                &p,
+                window,
                 cx,
             );
             let near = self.swatch(
@@ -1571,7 +1350,7 @@ impl Render for BlurGlowWindow {
                 "layers-near-colour",
                 true,
                 near_tip,
-                &p,
+                window,
                 cx,
             );
             let far = self.swatch(
@@ -1579,7 +1358,7 @@ impl Render for BlurGlowWindow {
                 "layers-far-colour",
                 true,
                 far_tip,
-                &p,
+                window,
                 cx,
             );
             let near_alpha = self.field(
@@ -1591,7 +1370,7 @@ impl Render for BlurGlowWindow {
                     enabled: true,
                     name: t(cx, "layers-nearest-copy-alpha-hex"),
                 },
-                &p,
+                window,
                 cx,
             );
             let far_alpha = self.field(
@@ -1603,44 +1382,29 @@ impl Render for BlurGlowWindow {
                     enabled: true,
                     name: t(cx, "layers-farthest-copy-alpha-hex"),
                 },
-                &p,
+                window,
                 cx,
             );
-            let row = || {
-                div()
-                    .h(px(24.0))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-            };
+            let line = || row(6.0, dir).h(px(24.0));
             body = body.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(10.0))
+                row(10.0, dir)
+                    .items_start()
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.0))
-                            .child(row().child(t(cx, "layers-steps")))
-                            .child(row().child(t(cx, "layers-colour")))
-                            .child(row().child(t(cx, "layers-alpha"))),
+                        column(8.0, dir)
+                            .child(line().child(t(cx, "layers-steps")))
+                            .child(line().child(t(cx, "layers-colour")))
+                            .child(line().child(t(cx, "layers-alpha"))),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.0))
+                        column(8.0, dir)
                             .child(
-                                row()
+                                line()
                                     .child(steps)
                                     .child(hint(t(cx, "layers-auto-one-a-pixel-of"))),
                             )
-                            .child(row().child(near).children(chevron(window, cx)).child(far))
+                            .child(line().child(near).children(chevron(window, cx)).child(far))
                             .child(
-                                row()
+                                line()
                                     .child(near_alpha)
                                     .children(chevron(window, cx))
                                     .child(far_alpha),
@@ -1651,11 +1415,7 @@ impl Render for BlurGlowWindow {
 
         body = body.child(rule());
         body = body.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
+            row(6.0, dir)
                 .child(t(cx, "layers-blur-where-a-line-has"))
                 .child(self.field(
                     FieldId::DefaultBlur,
@@ -1666,7 +1426,7 @@ impl Render for BlurGlowWindow {
                         enabled: true,
                         name: t(cx, "layers-blur-where-a-line-has"),
                     },
-                    &p,
+                    window,
                     cx,
                 )),
         );
@@ -1687,12 +1447,11 @@ impl Render for BlurGlowWindow {
             StatusKind::Idle | StatusKind::Ok => "notice-info",
         };
         body = body.child(
-            div()
+            row(6.0, dir)
+                .items_start()
+                .w_full()
                 .mt(px(4.0))
                 .min_h(px(34.0))
-                .flex()
-                .flex_row()
-                .gap(px(6.0))
                 .child(
                     div()
                         .mt(px(1.0))
@@ -1711,46 +1470,33 @@ impl Render for BlurGlowWindow {
         let root = div()
             .id("blur-and-glow-layers")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if this.editing.is_some() {
-                        this.editing = None;
-                        cx.notify();
-                    }
-                }),
-            )
-            .child(body);
+            .child(dialog_body(470.0, body));
         root.children(self.picker.clone())
     }
 }
 
 impl DialogContent for BlurGlowWindow {
     fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
         let preview = check_box(
             "layers-preview",
             translate(cx, "layers-preview-on-video"),
             self.preview,
-            &p,
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.preview = !this.preview;
-            this.changed(cx);
-        }));
+            cx,
+            |this: &mut Self, cx| {
+                this.preview = !this.preview;
+                this.changed(cx);
+            },
+        );
         vec![preview.into_any_element()]
     }
 
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
         let can_apply = self.status(cx).can_apply;
         let build = push_button(
             "layers-build",
             translate(cx, "layers-build-layers"),
             true,
             can_apply,
-            &p,
         )
         .track_focus(&self.build_focus);
         let build = if can_apply {
@@ -1758,14 +1504,8 @@ impl DialogContent for BlurGlowWindow {
         } else {
             build
         };
-        let cancel = push_button(
-            "layers-cancel",
-            translate(cx, "layers-cancel"),
-            false,
-            true,
-            &p,
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
+        let cancel = push_button("layers-cancel", translate(cx, "layers-cancel"), false, true)
+            .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
         vec![build.into_any_element(), cancel.into_any_element()]
     }
 }
@@ -1787,6 +1527,9 @@ pub(crate) fn open_blur_and_glow(window: &mut Window, cx: &mut App) -> bool {
     spec.modality = Modality::None;
     spec.resizable = false;
     spec.default_button = Some(view.read(cx).build_focus.clone());
+    if !view.update(cx, |this, cx| this.status(cx).can_apply) {
+        spec.initial_focus = Some(view.read(cx).focus.clone());
+    }
     spec.on_enter = Some(Rc::new(move |_, cx| {
         if let Some(view) = enter.upgrade() {
             view.update(cx, |this, cx| this.build(cx));

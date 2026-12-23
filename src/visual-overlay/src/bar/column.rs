@@ -5,12 +5,13 @@ use gpui::{
     relative,
 };
 use hikari_a11y::ControlA11yExt;
+use hikari_shell::LocaleDirectionExt as _;
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{Family, ToolOption, ToolValue};
 
 use super::{Item, Popup, VisualSubBar, ordered_segments, popover, tag_popup};
 use crate::chrome::handle_names;
-use crate::fullscreen_typesetting::{SegmentChoice, segmented, translate_args};
+use crate::fullscreen_typesetting::{SegmentChoice, Segmented, segmented, translate_args};
 use crate::guide::render_guide;
 use crate::views::{family_short_ftl, group_label_text, translate, translate_count};
 use crate::widgets::{Palette, bounds_probe, icon, tip_builder, tool_button};
@@ -153,6 +154,7 @@ impl VisualSubBar {
         let entity = cx.entity_id();
         let narrow = f32::from(window.viewport_size().width) < 1400.0;
 
+        let dir = p.dir;
         let guide_cell = self.anchor("__inspector_guide");
         let area = self.area.clone();
         let guide_open = matches!(self.popup, Some(Popup::Guide { .. }));
@@ -173,8 +175,14 @@ impl VisualSubBar {
             this.popup = if matches!(this.popup, Some(Popup::Guide { .. })) {
                 None
             } else {
+                let area = area.get();
+                let left = if dir.is_rtl() {
+                    area.right() + px(8.0)
+                } else {
+                    area.left() - px(332.0)
+                };
                 Some(Popup::Guide {
-                    at: point(area.get().origin.x - px(332.0), guide_cell.get().origin.y),
+                    at: point(left, guide_cell.get().origin.y),
                 })
             };
             cx.notify();
@@ -188,11 +196,12 @@ impl VisualSubBar {
             .p(px(12.0))
             .flex()
             .flex_col()
+            .text_align_for(dir)
             .gap(px(12.0))
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(p.dir)
                     .items_center()
                     .gap(px(4.0))
                     .child(
@@ -216,7 +225,7 @@ impl VisualSubBar {
                 .p(px(6.0))
                 .rounded(px(ThemeMetrics::RADIUS))
                 .flex()
-                .flex_row()
+                .flex_row_for(p.dir)
                 .gap(px(6.0));
             boxed = if p.high_contrast {
                 boxed.border_1().border_color(p.line)
@@ -249,7 +258,7 @@ impl VisualSubBar {
             let mut flow = div()
                 .w_full()
                 .flex()
-                .flex_row()
+                .flex_row_for(p.dir)
                 .flex_wrap()
                 .items_center()
                 .gap(px(4.0));
@@ -287,7 +296,7 @@ impl VisualSubBar {
                 list = list.child(
                     div()
                         .flex()
-                        .flex_row()
+                        .flex_row_for(p.dir)
                         .items_center()
                         .gap(px(8.0))
                         .child(mark_glyph(marks[row], &p))
@@ -314,6 +323,18 @@ impl VisualSubBar {
                 &[batch_count.to_string().as_str()],
             );
             let tools = self.tools.clone();
+            let picked = Segmented {
+                id: "visual-apply-to",
+                choices: vec![
+                    SegmentChoice::new(translate(cx, "visual-tools-this-line")),
+                    SegmentChoice::new(picked)
+                        .tip(translate(cx, "visual-tools-picks-the-selected-lines-the")),
+                ],
+                current: usize::from(batch_count > 0),
+                enabled,
+                fill: true,
+                height: ThemeMetrics::CONTROL_HEIGHT,
+            };
             let mut apply = div()
                 .w_full()
                 .flex()
@@ -321,15 +342,7 @@ impl VisualSubBar {
                 .gap(px(4.0))
                 .child(small_label(translate(cx, "visual-tools-apply-to"), &p))
                 .child(segmented(
-                    "visual-apply-to",
-                    vec![
-                        SegmentChoice::new(translate(cx, "visual-tools-this-line")),
-                        SegmentChoice::new(picked)
-                            .tip(translate(cx, "visual-tools-picks-the-selected-lines-the")),
-                    ],
-                    usize::from(batch_count > 0),
-                    enabled,
-                    true,
+                    picked,
                     Rc::new(move |index: usize, _: &mut Window, cx: &mut App| {
                         tools.update(cx, |c, cx| {
                             if index == 1 {
@@ -340,7 +353,6 @@ impl VisualSubBar {
                         });
                     }),
                     window,
-                    cx,
                 ));
             if family == Family::Hydra {
                 apply = apply.child(div().text_color(p.muted).child(Self::target_text(

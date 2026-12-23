@@ -61,6 +61,7 @@ pub struct Button {
     disabled: bool,
     checked: bool,
     joined: JoinedEdges,
+    height: Option<f32>,
     min_width: f32,
     side_padding: f32,
     elide: bool,
@@ -88,6 +89,7 @@ impl Button {
             disabled: false,
             checked: false,
             joined: JoinedEdges::default(),
+            height: None,
             min_width: 80.0,
             side_padding: 12.0,
             elide: false,
@@ -173,6 +175,12 @@ impl Button {
 
     pub fn min_width(mut self, width: f32) -> Self {
         self.min_width = width;
+        self
+    }
+
+    /// Overrides the height, for buttons qt-final sizes explicitly.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
         self
     }
 
@@ -520,7 +528,7 @@ impl RenderOnce for Button {
             .h(px(if icon_only {
                 ICON + 6.0
             } else {
-                button_height(window, cx)
+                self.height.unwrap_or_else(|| button_height(window, cx))
             }))
             .when(self.opens_list, |button| button.w_full())
             .min_w(px(if self.elide || icon_only || self.opens_list {
@@ -661,6 +669,36 @@ impl MenuChevron {
             )
             .child(chevron)
     }
+}
+
+/// A push button for the caller to draw, as qt-final's `Button`s with their own `background` are,
+/// with whether its focus outline shows.
+pub fn drawn_button(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Stateful<Div>, bool) {
+    let id = id.into();
+    let focus = control_focus(&id, None, true, window, cx);
+    let outlined = tab_focused(&focus, window, cx);
+    note_push_button(&focus, window, cx);
+    let space = space_held(&id, window, cx);
+    let on_click = Rc::new(on_click);
+    let on_space = Rc::clone(&on_click);
+    let button = div().id(id).track_focus(&focus).a11y_button(name.into());
+    let button = space_activates(
+        button,
+        space,
+        Rc::new(move |window, cx| on_space(&keyboard_click(), window, cx)),
+    )
+    .on_click(move |event, window, cx| {
+        if !is_space_click(event) {
+            on_click(event, window, cx);
+        }
+    });
+    (button, outlined)
 }
 
 fn keyboard_click() -> ClickEvent {

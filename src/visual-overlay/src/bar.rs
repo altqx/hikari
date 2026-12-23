@@ -8,7 +8,7 @@ use gpui::{
     Point, Render, SharedString, Subscription, Window, canvas, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_shell::{WorkspaceHandle, media_session_in};
+use hikari_shell::{LocaleDirectionExt as _, WorkspaceHandle, media_session_in};
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{Family, ToolOption, ToolOptionKind, ToolValue, ValueEdit};
 
@@ -503,7 +503,11 @@ impl VisualSubBar {
                 b.into_any_element()
             }
             ToolOptionKind::Switch => {
-                let mut row = div().flex().flex_row().items_center().h(px(BUTTON));
+                let mut row = div()
+                    .flex()
+                    .flex_row_for(p.dir)
+                    .items_center()
+                    .h(px(BUTTON));
                 for (ix, choice) in opt.choices.iter().enumerate() {
                     let chosen = ix as i32 == opt.index;
                     let text = entry_text(choice, cx);
@@ -511,7 +515,7 @@ impl VisualSubBar {
                         .id(SharedString::from(format!("{id_base}-{ix}")))
                         .h(px(BUTTON))
                         .px(px(10.0))
-                        .when(ix > 0, |d| d.ml(px(-1.0)))
+                        .when(ix > 0, |d| d.ms_for(p.dir, px(-1.0)))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -596,11 +600,11 @@ impl VisualSubBar {
                 .id(SharedString::from(id_base))
                 .h(px(BUTTON))
                 .flex()
-                .flex_row()
+                .flex_row_for(p.dir)
                 .items_center()
                 .gap(px(6.0))
-                .pl(px(6.0))
-                .pr(px(20.0))
+                .ps_for(p.dir, px(6.0))
+                .pe_for(p.dir, px(20.0))
                 .rounded(px(2.0))
                 .border_1()
                 .bg(p.raised)
@@ -646,11 +650,11 @@ impl VisualSubBar {
                 .id(SharedString::from(id_base))
                 .h(px(BUTTON))
                 .flex()
-                .flex_row()
+                .flex_row_for(p.dir)
                 .items_center()
                 .gap(px(8.0))
-                .pl(px(8.0))
-                .pr(px(6.0))
+                .ps_for(p.dir, px(8.0))
+                .pe_for(p.dir, px(6.0))
                 .rounded(px(2.0))
                 .border_1()
                 .bg(p.raised)
@@ -747,7 +751,7 @@ impl VisualSubBar {
                 .is_some_and(|s| s.name == val.name && s.active);
         let mut row = div()
             .flex()
-            .flex_row()
+            .flex_row_for(p.dir)
             .items_center()
             .gap(px(ITEM_SPACING))
             .flex_shrink_0();
@@ -756,7 +760,7 @@ impl VisualSubBar {
                 div()
                     .w(px(22.0))
                     .h(px(22.0))
-                    .mr(px(3.0))
+                    .ms_for(p.dir.flipped(), px(3.0))
                     .rounded(px(2.0))
                     .border_1()
                     .border_color(p.control)
@@ -829,7 +833,7 @@ impl VisualSubBar {
             };
             let mut content = div()
                 .flex()
-                .flex_row()
+                .flex_row_for(p.dir)
                 .items_center()
                 .justify_end()
                 .flex_1();
@@ -862,11 +866,11 @@ impl VisualSubBar {
                     } else {
                         7.0 * unit.chars().count() as f32 + 4.0
                     }))
-                .pl(px(8.0))
-                .pr(px(6.0))
+                .ps_for(p.dir, px(8.0))
+                .pe_for(p.dir, px(6.0))
                 .gap(px(4.0))
                 .flex()
-                .flex_row()
+                .flex_row_for(p.dir)
                 .items_center()
                 .rounded(px(ThemeMetrics::RADIUS))
                 .border_1()
@@ -922,8 +926,9 @@ impl VisualSubBar {
             row = row.child(
                 div()
                     .min_w(px(44.0))
-                    .mr(px(4.0))
+                    .ms_for(p.dir.flipped(), px(4.0))
                     .flex()
+                    .flex_row_for(p.dir)
                     .justify_end()
                     .text_color(p.text)
                     .when(!shown, |d| d.invisible())
@@ -947,7 +952,7 @@ impl VisualSubBar {
         let p = Palette::of(cx);
         let mut row = div()
             .flex()
-            .flex_row()
+            .flex_row_for(p.dir)
             .items_center()
             .h(px(26.0))
             .gap(px(ITEM_SPACING))
@@ -958,7 +963,7 @@ impl VisualSubBar {
         if !seg.group.is_empty() {
             row = row.child(
                 div()
-                    .mr(px(3.0))
+                    .ms_for(p.dir.flipped(), px(3.0))
                     .text_size(px(12.0))
                     .text_color(p.muted)
                     .child(SharedString::from(group_label_text(&seg.group, cx))),
@@ -1237,7 +1242,7 @@ impl Render for VisualSubBar {
             .min_w_0()
             .overflow_hidden()
             .flex()
-            .flex_row()
+            .flex_row_for(p.dir)
             .items_center()
             .gap(px(GROUP_SPACING));
         for (i, seg) in segments.iter().enumerate() {
@@ -1250,7 +1255,7 @@ impl Render for VisualSubBar {
 
         let mut row = div()
             .flex()
-            .flex_row()
+            .flex_row_for(p.dir)
             .items_center()
             .gap(px(ROW_SPACING))
             .size_full()
@@ -1320,7 +1325,7 @@ impl Render for VisualSubBar {
             let mut picker = div()
                 .relative()
                 .flex()
-                .flex_row()
+                .flex_row_for(p.dir)
                 .items_center()
                 .gap(px(ROW_SPACING))
                 .child(bounds_probe(self.picker.clone(), Some(entity)));
@@ -1354,7 +1359,7 @@ impl Render for VisualSubBar {
             picker = picker.child(pick);
             if hydra {
                 let text = Self::target_text(batch_count, target_count, cx);
-                picker = picker.child(div().ml(px(4.0)).text_color(p.text).child(text));
+                picker = picker.child(div().ms_for(p.dir, px(4.0)).text_color(p.text).child(text));
             } else if batch_count > 0 {
                 let text = if batch_count == 1 {
                     translate(cx, "visual-tools-1-line").to_string()
@@ -1397,8 +1402,8 @@ impl Render for VisualSubBar {
             .flex_shrink_0()
             .pt(px(3.0))
             .pb(px(3.0))
-            .pl(px(6.0))
-            .pr(px(4.0))
+            .ps_for(p.dir, px(6.0))
+            .pe_for(p.dir, px(4.0))
             .bg(p.panel)
             .text_color(p.text)
             .text_size(px(13.0))
@@ -1411,7 +1416,7 @@ impl Render for VisualSubBar {
             let mut body = div().flex().flex_col().gap(px(6.0)).child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(p.dir)
                     .items_center()
                     .gap(px(4.0))
                     .child(
@@ -1492,6 +1497,7 @@ fn popover(
                     .border_1()
                     .border_color(p.line)
                     .shadow_md()
+                    .text_align_for(p.dir)
                     .text_color(p.text)
                     .text_size(px(13.0))
                     .on_mouse_down_out(move |_, _, cx| {

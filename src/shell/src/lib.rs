@@ -93,10 +93,10 @@ pub mod window_values;
 
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
-    I18nEntity, LocaleChanged, NewFileStylesSource, OpenedFileHook, ProjectGarbageSource,
-    SettingsChanged, SettingsEntity, SharedSessionEntity, TabId, TabText, TabView, ViewTabId,
-    ViewTabState, WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity, ask_view_to_close,
-    open_view_tab,
+    I18nEntity, LocaleChanged, NEW_FORMAT_HSS, NewFileStylesSource, OpenedFileHook,
+    ProjectGarbageSource, SettingsChanged, SettingsEntity, SharedSessionEntity, TabId, TabText,
+    TabView, ViewTabId, ViewTabState, WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity,
+    ask_view_to_close, open_view_tab,
 };
 pub use app_log::{
     LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
@@ -328,8 +328,8 @@ pub use status_bar::{
     StatusBarInputs, StatusBarProgress, StatusSegment, StopPlugin, WorkingPlugin,
     format_plugins_busy, format_selection_status, hide_status_items, install_status_bar,
     set_plugin_status_items, set_review_waiting, set_status_text, set_status_text_in,
-    set_working_plugins, show_status_message, source_aspect, status_bar_in, status_bars,
-    toggle_status_bar_item_visibility,
+    set_working_plugins, show_status_message, show_status_message_in, source_aspect, status_bar_in,
+    status_bars, toggle_status_bar_item_visibility,
 };
 pub use text_menu::{
     TEXT_MENU_ROW, TextMenu, TextMenuAction, TextMenuCapabilities, TextMenuInput, TextMenuRow,

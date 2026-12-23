@@ -516,7 +516,7 @@ impl VideoPanelView {
                     .child(chrome.line_box);
                 let body = div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(program_direction(cx))
                     .flex_1()
                     .min_h_0()
                     .w_full()

@@ -12,13 +12,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use common::{open_ass_in_workspace, setup_env, temp_dir};
-use gpui::{App, AppContext as _, Entity, TestAppContext, VisualTestContext, px};
-use hikari_document::LineId;
+use gpui::{App, AppContext as _, Context, Entity, TestAppContext, VisualTestContext, px};
 use hikari_document::document_files::ProjectGarbageEdit;
+use hikari_document::{LineId, Selection, StagedOpen};
 use hikari_export::{ExportFormat, srv3_style_options};
+use hikari_hss_session::open_hss_file;
 use hikari_i18n::Pseudo;
 use hikari_settings::{MemoryStorage, SettingValue, SettingsStorage as _, WindowId, find_setting};
-use hikari_shell::{CommandRegistry, UiFont, WorkspaceHandle};
+use hikari_shell::{CommandRegistry, UiFont, WorkspaceEntity, WorkspaceHandle};
 use hikari_tools_ui::dialog_window::is_dialog_open;
 use hikari_tools_ui::{
     EXPORT_COMMAND_ID, ExportDialogView, ExportLineScope, ExportQuestionKind, ShownLines,
@@ -610,4 +611,92 @@ fn only_an_ass_export_goes_on_to_the_mux_window(cx: &mut TestAppContext) {
     }
     let expected = dir.join("out.ass").to_string_lossy().into_owned();
     assert_eq!(*muxed.lock().unwrap(), [expected]);
+}
+
+#[gpui::test]
+fn a_hss_export_is_compiled_and_writes_nothing_when_lines_are_missing(cx: &mut TestAppContext) {
+    const OPENING: &str = "HikariSub Source 1
+
+[style Sign]
+font: 50 Arial
+srv3: glow - - - -
+
+@bbbbbbbb 0 1
+style: Sign
+> Opening
+";
+    const EPISODE: &str = "HikariSub Source 1
+include: op.hss 0:10
+
+[style Default]
+font: 72 Arial
+
+@aaaaaaaa 1 2
+style: Default
+> First
+
+@cccccccc 3 4
+style: Default
+> Second
+";
+    let dir = temp_dir("export-hss");
+    fs::write(dir.join("op.hss"), OPENING).expect("write the opening");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    let open = |name: &str, text: &str, cx: &mut TestAppContext| {
+        let path = dir.join(name);
+        fs::write(&path, text).expect("write the episode");
+        let staged = StagedOpen {
+            loaded: open_hss_file(text.as_bytes(), &path, None),
+            path,
+            file_bytes: text.as_bytes().to_vec(),
+            replaces: None,
+        };
+        let open = |ws: &mut WorkspaceEntity, cx: &mut Context<WorkspaceEntity>| {
+            ws.activate_staged(staged, cx).expect("open the episode")
+        };
+        cx.update(|cx| env.workspace.update(cx, open));
+    };
+    let export = |file: &str, format: &str, lines: &str, cx: &mut TestAppContext| {
+        let path = dir.join(file);
+        let args = json!({ "path": path.to_string_lossy(), "format": format, "lines": lines });
+        let done = cx.update(|cx| {
+            CommandRegistry::dispatch_global(EXPORT_COMMAND_ID, &args, None, cx).map(|_| ())
+        });
+        done.map(|()| fs::read_to_string(path).expect("the export"))
+    };
+
+    open("ep.hss", EPISODE, cx);
+    cx.update(|cx| {
+        let session = env.workspace.read(cx).active_session_entity().unwrap();
+        let second = session.read(cx).document().lines().last().unwrap().id;
+        session.update(cx, |session, cx| {
+            session.set_selection(Selection::single(second), cx);
+        });
+    });
+    let selected = export("selected.srt", "srt", "selected", cx).expect("exports");
+    assert!(selected.contains("Second") && !selected.contains("First"));
+    let ass = export("all.ass", "ass", "all", cx).expect("exports");
+    for wanted in ["0:00:10.00,0:00:11.00,Sign", "First", "HikariSub Source: "] {
+        assert!(ass.contains(wanted), "{wanted:?} isn't in {ass}");
+    }
+    assert!(export("ep.hss", "srt", "all", cx).is_err());
+    assert_eq!(fs::read_to_string(dir.join("ep.hss")).unwrap(), EPISODE);
+
+    let graph = format!("{EPISODE}\n[graph gggggggg] Sparkles\nbody:\n  {{}}\n");
+    open("graph.hss", &graph, cx);
+    let unmade = dir.join("unmade.srt");
+    let dialog = cx.update(|cx| {
+        let (workspace, settings) = (env.workspace.clone(), env.settings.clone());
+        let focus = env.editor_focus.clone();
+        let dialog = cx.new(|cx| ExportDialogView::new(workspace, settings, focus, cx));
+        dialog.update(cx, |d, cx| {
+            assert!(d.open_for_active_document(cx));
+            d.choose("srt", unmade.to_string_lossy(), cx);
+        });
+        dialog
+    });
+    run(&dialog, cx);
+    let problem = dialog.read_with(cx, |d, _| d.problem().to_owned());
+    assert!(problem.contains("graphs"), "{problem}");
+    assert!(!unmade.exists());
 }

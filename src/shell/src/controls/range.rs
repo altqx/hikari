@@ -227,6 +227,8 @@ impl RenderOnce for Slider {
         } else {
             0.0
         };
+        let mirrored = !self.vertical && program_direction(cx).is_rtl();
+        let from_left = if mirrored { 1.0 - position } else { position };
         let handle = if pressed { HANDLE_PRESSED } else { HANDLE };
         let groove_colour = if !enabled {
             c.disabled
@@ -286,10 +288,14 @@ impl RenderOnce for Slider {
         let fill = enabled.then(|| {
             let fill = div()
                 .absolute()
-                .left_0()
                 .bottom_0()
                 .rounded(px(GROOVE / 2.0))
                 .bg(rgba(c.accent));
+            let fill = if mirrored {
+                fill.right_0()
+            } else {
+                fill.left_0()
+            };
             if vertical {
                 fill.w_full().h(gpui::relative(position))
             } else {
@@ -341,7 +347,7 @@ impl RenderOnce for Slider {
             travel
                 .bottom_0()
                 .right(px(handle))
-                .child(div().absolute().left(gpui::relative(position)).child(knob))
+                .child(div().absolute().left(gpui::relative(from_left)).child(knob))
         });
         if let Some(focus) = &focus {
             root = root.track_focus(focus);
@@ -357,7 +363,12 @@ impl RenderOnce for Slider {
                 let fraction = slider_fraction(bounds.bottom() - at.y, bounds.size.height);
                 snap(min + fraction * (max - min), min, max, step)
             } else {
-                slider_value_at(at.x, bounds, min, max, step)
+                let x = if mirrored {
+                    bounds.left() + bounds.right() - at.x
+                } else {
+                    at.x
+                };
+                slider_value_at(x, bounds, min, max, step)
             }
         };
         let press = drag.clone();
@@ -391,6 +402,8 @@ impl RenderOnce for Slider {
         let key_handler = Rc::clone(&handler);
         root = root.on_key_down(move |event: &KeyDownEvent, window, cx| {
             let next = match event.keystroke.key.as_str() {
+                "left" if mirrored => value + key_step,
+                "right" if mirrored => value - key_step,
                 "left" | "down" => value - key_step,
                 "right" | "up" => value + key_step,
                 "pagedown" => value - key_step * 10.0,
@@ -1055,16 +1068,19 @@ fn scroll_to(
 mod tests {
     use gpui::{Modifiers, PlatformInput, TestAppContext};
 
+    use hikari_i18n::Pseudo;
+
     use super::*;
     use crate::theme_bridge::ensure_theme_initialized;
+    use crate::{I18nEntity, I18nHandle};
 
-    struct SliderAt(f64);
+    struct SliderAt(f64, f64);
 
     impl Render for SliderAt {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let view = cx.entity();
             let slider = Slider::new("slider", self.0, 0.0, 100.0)
-                .step(1.0)
+                .step(self.1)
                 .on_change(move |value, _, cx| {
                     view.update(cx, |this, cx| {
                         this.0 = value;
@@ -1080,7 +1096,7 @@ mod tests {
     #[gpui::test]
     fn click_released_before_the_next_paint_ends_the_drag(cx: &mut TestAppContext) {
         cx.update(ensure_theme_initialized);
-        let (view, cx) = cx.add_window_view(|_, _| SliderAt(0.0));
+        let (view, cx) = cx.add_window_view(|_, _| SliderAt(0.0, 1.0));
         cx.run_until_parked();
         let position = point(px(56.0), px(7.0));
         cx.update(|window, cx| {
@@ -1112,6 +1128,26 @@ mod tests {
         cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(elsewhere, MouseButton::Left, Modifiers::default());
         assert_eq!(view.read_with(cx, |view, _| view.0), 80.0);
+    }
+
+    #[gpui::test]
+    fn a_mirrored_slider_counts_its_steps_from_its_least_value(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            ensure_theme_initialized(cx);
+            let i18n = cx.new(|cx| {
+                let mut i18n = I18nEntity::bundled();
+                i18n.set_pseudo(Pseudo::RightToLeft, cx);
+                i18n
+            });
+            cx.set_global(I18nHandle(i18n));
+        });
+        let (view, cx) = cx.add_window_view(|_, _| SliderAt(50.0, 3.0));
+        cx.run_until_parked();
+        for (x, expected) in [(106.0, 0.0), (81.0, 24.0), (6.0, 99.0)] {
+            let at = point(px(x), px(7.0));
+            cx.simulate_click(at, Modifiers::default());
+            assert_eq!(view.read_with(cx, |view, _| view.0), expected, "x {x}");
+        }
     }
 
     struct UprightSlider(f64);

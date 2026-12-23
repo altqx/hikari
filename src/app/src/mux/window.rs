@@ -6,10 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, IntoElement,
-    ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
+    IntoElement, ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
 };
-use gpui_component::input::InputState;
+use gpui_component::input::{InputEvent, InputState};
 use hikari_fonts::FontServicePort;
 use hikari_fonts_ui::{FontCatalogsHandle, FontServiceGlobal};
 use hikari_matroska::mux::presets::{PresetId, preset_from_plan};
@@ -153,6 +153,34 @@ pub(super) struct MuxWindow {
     stage: Stage,
     problem: Option<MuxError>,
     chooser_failure: Option<String>,
+}
+
+/// A field for a language tag, with the common ones in a list.
+pub(crate) fn language_box(
+    id: impl Into<ElementId>,
+    field: &Entity<InputState>,
+    cx: &App,
+) -> EditableComboBox {
+    let languages = COMMON_LANGUAGES
+        .iter()
+        .map(|(tag, name)| SharedString::from(format!("{tag} · {}", tr(cx, name))));
+    let picks = field.clone();
+    EditableComboBox::new(id, field, languages.collect::<Vec<_>>())
+        .aria_label(tr(cx, "matroska-mux-field-language"))
+        .on_select(move |picked, window, cx| pick_language(&picks, picked, window, cx))
+}
+
+pub(crate) fn pick_language(
+    field: &Entity<InputState>,
+    picked: usize,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    field.update(cx, |field, cx| {
+        field.set_value(COMMON_LANGUAGES[picked].0, window, cx);
+        // gpui-component's `set_value` emits no `Change`.
+        cx.emit(InputEvent::Change);
+    });
 }
 
 impl MuxWindow {
@@ -1127,21 +1155,8 @@ impl MuxWindow {
                 cx.notify();
             });
         });
-        let language = fields.language.clone();
-        let picker = EditableComboBox::new(
-            ("mux-language", index),
-            &fields.language,
-            COMMON_LANGUAGES
-                .iter()
-                .map(|(tag, name)| SharedString::from(format!("{tag} · {}", tr(cx, name))))
-                .collect::<Vec<_>>(),
-        )
-        .aria_label(tr(cx, "matroska-mux-field-language"))
-        .disabled(!track.keep)
-        .on_select(move |picked, window, cx| {
-            let tag = COMMON_LANGUAGES[picked].0;
-            language.update(cx, |field, cx| field.set_value(tag, window, cx));
-        });
+        let picker =
+            language_box(("mux-language", index), &fields.language, cx).disabled(!track.keep);
         div()
             .flex()
             .items_center()

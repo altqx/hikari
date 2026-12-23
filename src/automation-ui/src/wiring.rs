@@ -70,8 +70,7 @@ pub fn register_automation_runtime(
     register_commands(Arc::clone(&show_panel), cx);
     register_panel_menu(cx, PANEL_AUTOMATION, panel_rows);
 
-    let shows_panel = Arc::clone(&show_panel);
-    pin_progress_card(&runtime, show_panel, cx);
+    pin_progress_card(&runtime, cx);
     cx.subscribe(
         &runtime,
         move |runtime, event: &AutomationRuntimeEvent, cx| {
@@ -85,7 +84,7 @@ pub fn register_automation_runtime(
                     move |cx| show_question(&runtime, cx)
                 }),
                 AutomationRuntimeEvent::Installed(script) => {
-                    tell_installed(script, &shows_panel, cx);
+                    tell_installed(script, &show_panel, cx);
                 }
                 AutomationRuntimeEvent::Changed | AutomationRuntimeEvent::RunFinished(_) => {}
             }
@@ -342,11 +341,11 @@ fn take_answer(
     runtime.update(cx, |rt, cx| rt.answer_question(question.id, answer, cx));
 }
 
-fn pin_progress_card(runtime: &Entity<AutomationRuntime>, show_panel: ShowPanelHook, cx: &mut App) {
+fn pin_progress_card(runtime: &Entity<AutomationRuntime>, cx: &mut App) {
     let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) else {
         return;
     };
-    let card = cx.new(|cx| ProgressCard::new(runtime.clone(), show_panel, cx));
+    let card = cx.new(|cx| ProgressCard::new(runtime.clone(), cx));
     toasts.update(cx, |toasts, cx| {
         toasts.pin(0, card, ProgressCard::is_shown, cx);
     });
@@ -482,7 +481,7 @@ fn register_commands(show_panel: ShowPanelHook, cx: &mut App) {
         registry.set_availability(COMMAND_RELOAD_AUTOLOAD, probe(|rt| when(!rt.running())));
         registry.set_availability(
             COMMAND_CLEAR_RUNS,
-            probe(|rt| when(rt.progress().runs().count() > usize::from(rt.running()))),
+            probe(|rt| when(rt.progress().runs().can_clear())),
         );
         registry.set_availability(COMMAND_LOAD_LAST_SCRIPT, probe(|rt| when(!rt.running())));
         registry.set_availability(COMMAND_RERUN_LAST, probe(|rt| when(rt.can_rerun())));

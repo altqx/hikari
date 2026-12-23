@@ -14,7 +14,8 @@ use hikari_shell::controls::{
     CheckBox, ComboBox, Segment, SegmentedButtons, TextField, control_scope,
 };
 use hikari_shell::{
-    HeaderTool, HeaderTools, LineLoop, active_shell_window, header_row, shell_window_of,
+    HeaderTool, HeaderTools, LineLoop, LocaleDirectionExt as _, active_shell_window, header_row,
+    shell_window_of,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{UiFont, UiFontStyled as _};
@@ -353,14 +354,14 @@ impl NodeSourcesView {
                     .flex_shrink_0()
                     .h(UiFont::label_height(cx))
                     .flex()
-                    .flex_row()
+                    .flex_row_for(pal.dir)
                     .items_center()
                     .gap(px(8.0))
                     .child(
                         div()
-                            .ml(px(6.0))
+                            .ms_for(pal.dir, px(6.0))
                             .w(px(20.0))
-                            .text_right()
+                            .text_align_for(pal.dir.flipped())
                             .text_color(pal.muted)
                             .child(SharedString::from(l.layer.value.to_string())),
                     )
@@ -376,7 +377,8 @@ impl NodeSourcesView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .mr(px(6.0))
+                            .ms_for(pal.dir.flipped(), px(6.0))
+                            .text_align_by(&String::from_utf8_lossy(&l.text))
                             .mono_font(cx)
                             .overflow_hidden()
                             .whitespace_nowrap()
@@ -423,7 +425,7 @@ impl NodeSourcesView {
             .h(px(ROW_HEIGHT))
             .px(px(10.0))
             .flex()
-            .flex_row()
+            .flex_row_for(pal.dir)
             .items_center()
             .gap(px(10.0))
             .when(current, |d| d.bg(pal.select))
@@ -465,7 +467,7 @@ impl NodeSourcesView {
             div()
                 .w(px(28.0))
                 .flex_shrink_0()
-                .text_right()
+                .text_align_for(pal.dir.flipped())
                 .mono_font(cx)
                 .text_color(pal.muted)
                 .child(SharedString::from(r.number.to_string())),
@@ -485,6 +487,7 @@ impl NodeSourcesView {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
+                .text_align_by(&r.style)
                 .child(SharedString::from(r.style.clone())),
         )
         .child(
@@ -494,6 +497,7 @@ impl NodeSourcesView {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
+                .text_align_by(&r.text)
                 .child(SharedString::from(r.text.clone())),
         )
         .on_mouse_down(
@@ -571,7 +575,7 @@ impl NodeSourcesView {
             .w_full()
             .flex_shrink_0()
             .flex()
-            .flex_row()
+            .flex_row_for(pal.dir)
             .items_center()
             .gap(px(8.0))
             .child(
@@ -710,7 +714,7 @@ impl NodeSourcesView {
                 div()
                     .w_full()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(pal.dir)
                     .gap(px(8.0))
                     .child(
                         div()
@@ -733,7 +737,7 @@ impl NodeSourcesView {
                 div()
                     .w_full()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(pal.dir)
                     .items_start()
                     .gap(px(6.0))
                     .child(div().mt(px(1.0)).child(icon(
@@ -769,7 +773,12 @@ impl NodeSourcesView {
             window,
             cx,
         );
-        let mut filters = div().w_full().flex().flex_row().items_center().gap(px(6.0));
+        let mut filters = div()
+            .w_full()
+            .flex()
+            .flex_row_for(pal.dir)
+            .items_center()
+            .gap(px(6.0));
         if styles.len() > 1 {
             let shown = if self.style_filter.is_empty() {
                 tr(cx, "node-effects-all-styles-47cacef4")
@@ -831,10 +840,10 @@ impl NodeSourcesView {
             div()
                 .w_full()
                 .flex()
-                .flex_row()
+                .flex_row_for(pal.dir)
                 .flex_wrap()
                 .gap(px(4.0))
-                .ml(px(-12.0))
+                .ms_for(pal.dir, px(-12.0))
                 .child(
                     button(
                         "node-source-choose-all",
@@ -909,6 +918,7 @@ impl NodeSourcesView {
             .size_full()
             .flex()
             .flex_col()
+            .text_align_for(pal.dir)
             .child(preview)
             .child(div().w_full().h(px(1.0)).flex_shrink_0().bg(pal.line))
             .child(sources_head)

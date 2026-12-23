@@ -1460,7 +1460,7 @@ fn opened_session(loaded: Loaded) -> DocumentSession {
 }
 
 /// The index of `.hss` in the choices of `documents.newFormat`.
-const NEW_FORMAT_HSS: i64 = 0;
+pub const NEW_FORMAT_HSS: i64 = 0;
 
 fn new_documents_are_hss(window: WindowId, cx: &App) -> bool {
     cx.try_global::<SettingsHandle>().is_some_and(|settings| {
@@ -1973,13 +1973,18 @@ impl WorkspaceEntity {
         })
     }
 
-    pub fn apply_save_completion(&mut self, completion: SaveCompletion, cx: &mut Context<Self>) {
+    /// Whether the document took it. One that was closed or read again since the save started doesn't.
+    pub fn apply_save_completion(
+        &mut self,
+        completion: SaveCompletion,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let doc_id = completion.document;
         let Some(meta) = self.meta.get_mut(&doc_id) else {
-            return;
+            return false;
         };
         if meta.generation != completion.generation {
-            return;
+            return false;
         }
         let status = SaveStatus {
             permit: completion.permit,
@@ -2003,6 +2008,7 @@ impl WorkspaceEntity {
             cx.emit(WorkspaceChanged::Saved(doc_id));
         }
         cx.notify();
+        true
     }
 
     fn take_document_id(&mut self) -> DocumentId {

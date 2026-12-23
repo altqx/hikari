@@ -12,10 +12,11 @@ use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task, WeakEntity,
 };
 use hikari_automation::{
-    AutomationManager, BUILTIN_KARAOKE_TEMPLATER, BehindDrive, DialogHandler, DialogReply,
-    MacroRef, RecommendedScriptSpec, Resolution, RunLineLevel, RunOutcome, ScriptHostEvent,
-    ServiceHandler, ServiceReply, automation_folders, choose_autoload_scripts, is_builtin_script,
-    macro_snapshot_of, script_file_name,
+    AutomationExportFilterRunner, AutomationManager, BUILTIN_KARAOKE_TEMPLATER, BehindDrive,
+    DialogHandler, DialogReply, MacroRef, RecommendedScriptSpec, Resolution, RunLineLevel,
+    RunOutcome, ScriptHostEvent, ServiceHandler, ServiceReply, automation_folders,
+    choose_autoload_scripts, export_scripts_info, is_builtin_script, macro_snapshot_of,
+    script_file_name,
 };
 use hikari_document::{DocumentId, SessionSerial};
 use hikari_helper_framing::MAX_PAYLOAD;
@@ -210,6 +211,27 @@ struct ActiveRun {
     declined: bool,
 }
 
+/// How a run that [`AutomationRuntime::begin_templater_run`] put in the log ended.
+pub(crate) enum TemplaterRunEnd {
+    Applied {
+        problems: bool,
+        summary: String,
+        details: String,
+    },
+    Cancelled(String),
+    Failed(String),
+}
+
+impl TemplaterRunEnd {
+    pub(crate) fn applied() -> Self {
+        Self::Applied {
+            problems: false,
+            summary: String::new(),
+            details: String::new(),
+        }
+    }
+}
+
 enum Wake {
     Events,
     Dialog(DialogRequest, DialogReply),
@@ -259,7 +281,7 @@ async fn let_the_window_draw() {
 pub struct AutomationRuntime {
     config: AutomationRuntimeConfig,
     recording: Option<(String, usize)>,
-    wanted_run: Option<i32>,
+    wanted_run: Option<(WindowId, i32)>,
     wanted_script: Option<String>,
     manager: AutomationManager,
     scripts: Vec<ScriptStatus>,
@@ -448,6 +470,19 @@ impl AutomationRuntime {
         self.manager.unchanged_since_load(path)
     }
 
+    /// The loaded scripts' export filters, and what runs them.
+    pub fn export_filters(
+        &self,
+    ) -> (
+        Vec<hikari_tools::export_steps::ExportScriptInfo>,
+        AutomationExportFilterRunner,
+    ) {
+        (
+            export_scripts_info(&self.manager),
+            AutomationExportFilterRunner::new(&self.manager),
+        )
+    }
+
     pub(crate) fn registry(&mut self) -> &hikari_automation::AutomationRegistry {
         self.manager.registry()
     }
@@ -458,9 +493,9 @@ impl AutomationRuntime {
         cx.notify();
     }
 
-    /// Asks the panel to show a run's log.
-    pub(crate) fn ask_run(&mut self, run: i32, cx: &mut Context<Self>) {
-        self.wanted_run = Some(run);
+    /// Asks the panel in the main window `shell` to show a run's log.
+    pub(crate) fn ask_run(&mut self, shell: WindowId, run: i32, cx: &mut Context<Self>) {
+        self.wanted_run = Some((shell, run));
         cx.notify();
     }
 
@@ -474,8 +509,10 @@ impl AutomationRuntime {
         self.wanted_script.take()
     }
 
-    pub(crate) fn take_wanted_run(&mut self) -> Option<i32> {
-        self.wanted_run.take()
+    pub(crate) fn take_wanted_run(&mut self, shell: WindowId) -> Option<i32> {
+        self.wanted_run
+            .take_if(|(asked_in, _)| *asked_in == shell)
+            .map(|(_, run)| run)
     }
 
     pub(crate) fn take_recording(&mut self) -> Option<(String, usize)> {
@@ -615,16 +652,45 @@ impl AutomationRuntime {
         cx.notify();
     }
 
-    fn document_title(&self, cx: &App) -> String {
-        let Some(workspace) = cx.try_global::<WorkspaceHandle>() else {
-            return String::new();
+    /// Puts a run of the karaoke templater, which the template editor does itself, in the run log.
+    pub(crate) fn begin_templater_run(
+        &mut self,
+        macro_name: &str,
+        session: &Entity<DocumentSessionEntity>,
+        cx: &mut Context<Self>,
+    ) -> i32 {
+        let document = document_title(session, cx);
+        let script = script_file_name(BUILTIN_KARAOKE_TEMPLATER);
+        cx.notify();
+        self.progress
+            .runs_mut()
+            .begin(macro_name, script, &document)
+    }
+
+    pub(crate) fn finish_templater_run(
+        &mut self,
+        run_id: i32,
+        end: &TemplaterRunEnd,
+        cx: &mut Context<Self>,
+    ) {
+        let runs = self.progress.runs_mut();
+        let (state, message, lines, level) = match end {
+            TemplaterRunEnd::Applied {
+                problems,
+                summary,
+                details,
+            } => (
+                if *problems { "problems" } else { "applied" },
+                summary,
+                details,
+                RunLineLevel::HostInfo,
+            ),
+            TemplaterRunEnd::Cancelled(said) => ("cancelled", said, said, RunLineLevel::HostInfo),
+            TemplaterRunEnd::Failed(said) => ("failed", said, said, RunLineLevel::HostError),
         };
-        let ws = workspace.0.read(cx);
-        ws.active_document()
-            .and_then(|id| ws.destination(id))
-            .and_then(Path::file_name)
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default()
+        runs.note(run_id, lines, level);
+        runs.finish(run_id, state, message);
+        cx.notify();
     }
 
     fn start_card_clock(&mut self, cx: &mut Context<Self>) {
@@ -1025,6 +1091,18 @@ impl AutomationRuntime {
         let _ = self.manager.shutdown(2_000);
         self.release_document(cx);
     }
+}
+
+fn document_title(session: &Entity<DocumentSessionEntity>, cx: &App) -> String {
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>() else {
+        return String::new();
+    };
+    let ws = workspace.0.read(cx);
+    ws.document_of(session)
+        .and_then(|id| ws.destination(id))
+        .and_then(Path::file_name)
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {

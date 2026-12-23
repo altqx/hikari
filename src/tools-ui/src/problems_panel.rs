@@ -44,6 +44,7 @@ use hikari_shell::{
 };
 use hikari_subtitle::{Line, SubtitleFormat};
 use hikari_theme::{Colour, TypeRole, UiFontStyled as _};
+use hikari_tools::line_runs::RunCache;
 use hikari_tools::problems::{
     HeldProblem, MOST_PROBLEMS_PER_DOCUMENT, Problem, ProblemField, ProblemFix, ProblemSeverity,
     Problems, QC_SOURCE, problem_field_text,
@@ -55,7 +56,7 @@ use hikari_tools::qc_notes::{
 use hikari_tools::reading_limits::{ReadingLimits, reading_limits};
 use serde_json::json;
 
-use crate::external_problems::{ExternalProblemsChanged, ExternalProblemsHandle, external_sources};
+use crate::external_problems::{ExternalProblemsChanged, external_problems, external_sources};
 use crate::qc_notes_panel::{
     QcEditing, QcEditorEvent, QcEditorText, QcModel, QcNoteEditor, QcRow, choose_notes_file,
     filter_chip, save_notes_file, tnum, toggle_listener,
@@ -270,21 +271,34 @@ pub fn compute_reading_problems(
 pub fn compute_reading_problems_with(
     document: &SubtitleDocument,
     limits: ReadingLimits,
+    measure: MeasureOptions,
+    i18n: &I18n,
+) -> Vec<Problem> {
+    let lines = document.lines().map(|line| &**line);
+    let mut out = reading_problems_of(lines, document.parts().format, limits, measure, i18n);
+    out.truncate(MOST_PROBLEMS_PER_DOCUMENT);
+    out
+}
+
+fn reading_problems_of<'a>(
+    lines: impl Iterator<Item = &'a Line>,
+    format: SubtitleFormat,
+    limits: ReadingLimits,
     mut measure: MeasureOptions,
     i18n: &I18n,
 ) -> Vec<Problem> {
     measure.line_length = limits.line_length.max(1) as usize;
     measure.max_lines = limits.max_lines.max(1) as usize;
     let mut out = Vec::new();
-    for line in document.lines() {
+    for line in lines {
         if line.comment {
             continue;
         }
         let text = String::from_utf8_lossy(&line.text);
-        let measured = measure_line(&text, document.parts().format, measure);
+        let measured = measure_line(&text, format, measure);
         let start_ms = line.start.value.microseconds() / 1000;
         let end_ms = line.end.value.microseconds() / 1000;
-        if document.parts().format != SubtitleFormat::TmPlayer && end_ms > start_ms {
+        if format != SubtitleFormat::TmPlayer && end_ms > start_ms {
             let cps = legacy_cps(measured.chars, start_ms, end_ms);
             let is_error = cps >= limits.cps_error;
             if is_error || cps >= limits.cps_warning {
@@ -337,15 +351,14 @@ pub fn compute_reading_problems_with(
             ));
         }
     }
-    if out.len() > MOST_PROBLEMS_PER_DOCUMENT {
-        out.truncate(MOST_PROBLEMS_PER_DOCUMENT);
-    }
     out
 }
 
 #[derive(Default)]
 struct ReadingSeen {
     revision: Option<u64>,
+    measured_with: Option<(SubtitleFormat, ReadingLimits)>,
+    runs: RunCache<Vec<Problem>>,
     problems: Vec<Problem>,
 }
 
@@ -366,9 +379,7 @@ impl ReadingProblemsSource {
             return;
         }
         self.settings = settings;
-        for entry in self.seen.values_mut() {
-            entry.revision = None;
-        }
+        self.invalidate_cache();
         if !self.settings.shown {
             problems.clear(READING_SOURCE, None, None);
             self.seen.clear();
@@ -378,6 +389,7 @@ impl ReadingProblemsSource {
     pub fn invalidate_cache(&mut self) {
         for entry in self.seen.values_mut() {
             entry.revision = None;
+            entry.runs.clear();
         }
     }
 
@@ -404,16 +416,25 @@ impl ReadingProblemsSource {
             }
             entry.revision = Some(session.revision());
             let doc = session.document();
-            let computed = compute_reading_problems_with(
-                doc,
-                reading_limits(doc, self.settings.profile),
-                MeasureOptions {
-                    all_chars_for_cps: self.settings.all_chars_for_cps,
-                    all_chars_for_wraps: self.settings.all_chars_for_wraps,
-                    ..MeasureOptions::default()
-                },
-                i18n,
-            );
+            let format = doc.parts().format;
+            let limits = reading_limits(doc, self.settings.profile);
+            if entry.measured_with.replace((format, limits)) != Some((format, limits)) {
+                entry.runs.clear();
+            }
+            let measure = MeasureOptions {
+                all_chars_for_cps: self.settings.all_chars_for_cps,
+                all_chars_for_wraps: self.settings.all_chars_for_wraps,
+                ..MeasureOptions::default()
+            };
+            let computed: Vec<Problem> = entry
+                .runs
+                .refresh(doc, |lines| {
+                    reading_problems_of(lines, format, limits, measure, i18n)
+                })
+                .flatten()
+                .take(MOST_PROBLEMS_PER_DOCUMENT)
+                .cloned()
+                .collect();
             if computed == entry.problems {
                 continue;
             }
@@ -525,6 +546,7 @@ struct EffectsLineCache {
 #[derive(Default)]
 struct EffectsSeen {
     revision: Option<u64>,
+    graphs: RunCache<Vec<LineId>>,
     lines: BTreeMap<u64, EffectsLineCache>,
     problems: Vec<Problem>,
 }
@@ -568,10 +590,14 @@ impl EffectsProblemsSource {
             entry.revision = Some(session.revision());
             let mut next_lines = BTreeMap::new();
             let mut all = Vec::new();
-            for line in session.document().lines() {
-                if graph_name_of(line).is_none() {
-                    continue;
-                }
+            let document = session.document();
+            let graphs = entry.graphs.refresh(document, |lines| {
+                lines
+                    .filter(|line| graph_name_of(line).is_some())
+                    .map(|line| line.id)
+                    .collect()
+            });
+            for line in graphs.flatten().filter_map(|&id| document.line(id)) {
                 let cached = match entry.lines.remove(&line.id.0) {
                     Some(prev) if prev.text == line.text => prev,
                     _ => EffectsLineCache {
@@ -987,7 +1013,7 @@ pub struct ProblemsPanelView {
     scroll_to_chosen: bool,
     _i18n_sub: Subscription,
     _settings_sub: Subscription,
-    _external_sub: Option<Subscription>,
+    _external_sub: Subscription,
     _workspace_sub: Subscription,
 }
 
@@ -1027,22 +1053,16 @@ impl ProblemsPanelView {
             }
             this.publish_qc_marks(cx);
         });
-        let external = cx
-            .try_global::<ExternalProblemsHandle>()
-            .map(|h| h.0.clone());
-        if let Some(external) = &external {
-            let ext = external.read(cx);
-            ext.copy_into(&ext.keys(), &mut store);
-        }
-        let _external_sub = external.map(|external| {
-            cx.subscribe(
-                &external,
-                |this, external, changed: &ExternalProblemsChanged, cx| {
-                    external.read(cx).copy_into(&changed.0, &mut this.store);
-                    cx.notify();
-                },
-            )
-        });
+        let external = external_problems(cx);
+        let given = external.read(cx);
+        given.copy_into(&given.keys(), &mut store);
+        let _external_sub = cx.subscribe(
+            &external,
+            |this, external, changed: &ExternalProblemsChanged, cx| {
+                external.read(cx).copy_into(&changed.0, &mut this.store);
+                cx.notify();
+            },
+        );
         let _workspace_sub = cx.subscribe(&workspace, |this, _, _: &WorkspaceChanged, cx| {
             this.queue_follow(cx);
         });
@@ -3424,8 +3444,92 @@ pub const fn seam_severity(severity: ProblemSeverity) -> SeamProblemSeverity {
 #[cfg(test)]
 mod tests {
     use gpui::{Empty, TestAppContext};
+    use hikari_settings::Defaults;
 
     use super::*;
+    use crate::external_problems::{ExternalSet, ExternalSetKey};
+
+    #[gpui::test]
+    fn problems_from_a_service_that_starts_after_the_panel_are_listed(cx: &mut TestAppContext) {
+        let panel = cx.update(|cx| {
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            let problems = cx.new(|_| ProblemsEntity::new());
+            let focus = cx.new(|_| EditorFocusEntity::new());
+            cx.new(|cx| ProblemsPanelView::new(workspace, settings, i18n, problems, focus, cx))
+        });
+        let key = ExternalSetKey {
+            source: "plugin:p/terms".to_owned(),
+            document: 1,
+            set: "text".to_owned(),
+        };
+        let found = ExternalSet {
+            problems: vec![Problem::default()],
+            ..ExternalSet::default()
+        };
+        cx.update(|cx| external_problems(cx).update(cx, |all, cx| all.set(key, found, cx)));
+        assert_eq!(
+            panel.read_with(cx, |panel, _| panel.problems().of(1).len()),
+            1
+        );
+    }
+
+    #[test]
+    fn reading_problems_after_an_edit_are_those_of_a_fresh_pass() {
+        let long = "Far too much text to read in so little time, really, for anyone at all";
+        let mut script = String::from(
+            "[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        );
+        for row in 0..600 {
+            let text = if row % 50 == 0 { long } else { "Hi" };
+            script.push_str(&format!(
+                "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{text}\n"
+            ));
+        }
+        let mut session = DocumentSession::new(
+            SubtitleDocument::new(hikari_ass::load_ass(script.as_bytes()).document),
+            false,
+        );
+        let id = DocumentId(1);
+        let mut source = ReadingProblemsSource::new();
+        let mut store = Problems::new();
+        let mut check = |session: &DocumentSession, settings: &ReadingProblemsSettings| {
+            source.set_settings(settings.clone(), &mut store);
+            source.sync(&[(id, session)], &mut store);
+            let document = session.document();
+            let fresh = compute_reading_problems(
+                document,
+                reading_limits(document, settings.profile),
+                MeasureOptions::default(),
+            );
+            let held: Vec<Problem> = store
+                .of(id.0)
+                .into_iter()
+                .map(|held| held.problem)
+                .collect();
+            assert_eq!(held, fresh);
+            held.len()
+        };
+        let mut settings = ReadingProblemsSettings::default();
+        let at_first = check(&session, &settings);
+
+        let mut line = (**session.document().lines().nth(301).unwrap()).clone();
+        line.text = long.into();
+        let command = Command::new(
+            b"Edit".to_vec(),
+            session.revision(),
+            [line.id].into(),
+            false,
+            |document: &mut SubtitleDocument| document.replace_line(SharedLine::new(line)),
+        );
+        session.run(command).unwrap();
+        let after_edit = check(&session, &settings);
+        assert!(after_edit > at_first);
+
+        settings.profile.line_length = 1;
+        assert!(check(&session, &settings) > after_edit);
+    }
 
     #[gpui::test]
     fn caret_fixes_use_the_shown_text_and_list_whole_line_problems_last(cx: &mut TestAppContext) {

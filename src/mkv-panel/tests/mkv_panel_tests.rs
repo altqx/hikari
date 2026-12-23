@@ -1,9 +1,8 @@
 use std::path::PathBuf;
 
-use hikari_matroska::Timecodes;
 use hikari_matroska::mux::runner::MuxJobState;
 use hikari_matroska::mux::{ChapterSourceChoice, MuxPlan, MuxTrackPlan, TrackFlags, TrackType};
-use hikari_mkv_panel::{ChaptersController, MuxQueueController};
+use hikari_mkv_panel::MuxQueueController;
 
 fn sample_plan(video_path: &str, out_path: &str) -> MuxPlan {
     MuxPlan {
@@ -45,7 +44,7 @@ fn sample_plan(video_path: &str, out_path: &str) -> MuxPlan {
 }
 
 #[test]
-fn mux_queue_and_chapters_controllers_manage_jobs_and_editions() {
+fn mux_queue_controller_manages_jobs() {
     let mut queue = MuxQueueController::new();
     queue.set_max_concurrent_jobs(9);
     assert_eq!(queue.max_concurrent_jobs, 4);
@@ -75,17 +74,4 @@ fn mux_queue_and_chapters_controllers_manage_jobs_and_editions() {
         queue.last_batch_summary.as_deref(),
         Some("Mux changed episodes: 3 queued · 9 up to date, skipped")
     );
-
-    let mut ch = ChaptersController::new();
-    let tc = Timecodes::from_fps(24_000.0 / 1_001.0).unwrap();
-    ch.add_chapter_at_ms(0, Some("Intro".to_owned()), Some(&tc));
-    ch.add_chapter_at_ms(90_000, Some("OP".to_owned()), Some(&tc));
-    assert_eq!(ch.rows().len(), 2);
-    ch.renumber("Part {n}");
-    assert_eq!(ch.rows()[0].title, "Part 1");
-    assert_eq!(ch.rows()[1].title, "Part 2");
-    ch.shift_ms(1_000);
-    assert!(ch.rows()[0].start_ns >= 1_000_000_000);
-    assert!(ch.remove_chapter(0));
-    assert_eq!(ch.rows().len(), 1);
 }

@@ -7,8 +7,8 @@ use gpui::{
 };
 use hikari_shell::controls::{ControlColours, over, rgba, with_tooltip};
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, CompareKey, HotkeyWindow, VideoCover, VideoCoverHandle,
-    command_window,
+    CommandAvailability, CommandRegistry, CompareKey, HotkeyWindow, LocaleDirectionExt as _,
+    VideoCover, VideoCoverHandle, command_window,
 };
 
 use crate::controller::NodeEffectsController;
@@ -240,7 +240,7 @@ fn video_node_badge(effects: Entity<NodeEffects>, window: &Window, cx: &mut App)
         .h(px(CONTROL_HEIGHT))
         .px(px(10.0))
         .flex()
-        .flex_row()
+        .flex_row_for(pal.dir)
         .items_center()
         .gap(px(6.0))
         .rounded(px(CONTROL_HEIGHT / 2.0))

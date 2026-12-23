@@ -91,7 +91,8 @@ pub(crate) fn close_tabs(tabs: Vec<TabId>, wording: Wording, cx: &mut App) {
     after_review(
         move |cx| {
             let closing = tabs.clone();
-            review_tabs_then(&tabs, wording, move |cx| close_now(closing, cx), cx);
+            let listed = move |_: &App| tabs.clone();
+            review_tabs_then(listed, wording, move |cx| close_now(closing, cx), cx);
         },
         cx,
     );

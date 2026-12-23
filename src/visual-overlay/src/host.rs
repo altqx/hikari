@@ -8,9 +8,9 @@ use hikari_document::{Command, CommandRefusal, DocumentSession, InvalidCommitPol
 use hikari_seams::TextMeasurePort;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    DocumentSessionEntity, LogSeverity, PreviewSource, ServiceRegistryGlobal, SettingsHandle,
-    VideoChange, WorkspaceHandle, active_theme, hide_from_video, log_notice, media_session_in,
-    show_on_video,
+    DocumentSessionEntity, LineSpan, LineText, LogSeverity, PreviewSource, ServiceRegistryGlobal,
+    SettingsHandle, VideoChange, WorkspaceHandle, active_theme, hide_from_video, line_selection,
+    log_notice, media_session_in, select_in_line, show_on_video,
 };
 use hikari_subtitle::{Line, LineId, SharedLine, SubtitleFormat};
 use hikari_visual_tools::{
@@ -59,7 +59,6 @@ pub(crate) struct VisualHostState {
     pub freehand_smoothing: BTreeMap<Family, i32>,
     pub shape_presets: PresetList<ShapePreset>,
     pub all_tags_settings: PresetList<AllTagsSetting>,
-    pub editor_selection: (usize, usize),
     pub ignore_filtered: bool,
     pub handle_scale: f32,
     pub warnings_off: bool,
@@ -91,7 +90,6 @@ impl VisualHostState {
             freehand_smoothing: BTreeMap::new(),
             shape_presets: PresetList::default(),
             all_tags_settings: PresetList::default(),
-            editor_selection: (0, 0),
             ignore_filtered: false,
             handle_scale: 1.0,
             warnings_off: false,
@@ -501,11 +499,14 @@ impl VisualHost for VisualHostBridge<'_> {
     }
 
     fn editor_selection(&self) -> (usize, usize) {
-        self.state.editor_selection
+        line_selection(self.state.shell, LineText::OnVideo, self.cx).map_or((0, 0), |selection| {
+            (selection.raw_utf16.start, selection.raw_utf16.end)
+        })
     }
 
     fn set_editor_selection(&mut self, from: usize, to: usize) {
-        self.state.editor_selection = (from, to);
+        let span = LineSpan::Raw(from.min(to)..from.max(to));
+        select_in_line(self.state.shell, LineText::OnVideo, span, self.cx);
     }
 
     fn shown_lines(&self) -> Option<Box<dyn Fn(LineId) -> bool + '_>> {

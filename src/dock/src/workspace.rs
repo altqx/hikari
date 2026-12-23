@@ -83,6 +83,8 @@ pub enum DockWorkspaceEvent {
     PanelShown {
         panel_name: String,
     },
+    /// A floating window closed with its panels, by its own close button or its menu.
+    FloatingPanelsClosed,
 }
 
 /// Builds a panel that is known by name but not yet in the catalog (lazy first open).
@@ -201,6 +203,7 @@ impl DockWorkspace {
             let _ = weak.update(cx, |ws, cx| {
                 ws.closed_floating.extend(panels);
                 cx.emit(DockWorkspaceEvent::SideBarsChanged);
+                cx.emit(DockWorkspaceEvent::FloatingPanelsClosed);
                 cx.notify();
             });
         });
@@ -445,6 +448,7 @@ impl DockWorkspace {
     /// Replaces both side bars (toggle, swap, reset) and tells subscribers to persist them.
     pub fn set_sidebars(&mut self, state: SideBarFrameState, cx: &mut Context<Self>) {
         self.sidebars = state;
+        self.measure_middle_again();
         cx.emit(DockWorkspaceEvent::SideBarsChanged);
         cx.notify();
     }
@@ -756,6 +760,7 @@ impl DockWorkspace {
         self.closed_floating.clone_from(&target.closed_floating);
         self.preset.clone_from(&target.preset);
         self.saved_layout.clone_from(&target.saved_layout);
+        self.measure_middle_again();
         self.refresh_constraints(window, cx);
         let floating = target.resolved_floating_windows();
         for panel in floating.iter().flat_map(|window| &window.panels) {
@@ -1785,6 +1790,9 @@ impl DockWorkspace {
     /// Raises every middle split slot that is below its panels' least size, as KDDW clamps
     /// to `Docking.setMinimumSize`, taking the room from the nearest siblings that can spare it.
     pub fn fit_middle_to_minimums(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.middle_size.get() == Size::default() {
+            return;
+        }
         let least = self.panel_least_sizes(cx);
         let mut fits = Vec::new();
         if let Some(tree) = self.dock_area.read(cx).layout(DockPlacement::Center) {
@@ -1798,6 +1806,10 @@ impl DockWorkspace {
                 area.set_split_sizes(node, sizes, window, cx);
             }
         });
+    }
+
+    fn measure_middle_again(&self) {
+        self.middle_size.set(Size::default());
     }
 
     fn middle_measurer(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -1945,6 +1957,9 @@ impl DockWorkspace {
                     });
                     ws.update(cx, |ws, _| ws.closed_floating.insert(name));
                 }
+                ws.update(cx, |_, cx| {
+                    cx.emit(DockWorkspaceEvent::FloatingPanelsClosed);
+                });
             }
         }
         Ok(())
@@ -3148,6 +3163,65 @@ pub(crate) mod tests {
         assert_eq!(slots(vcx), [vec![600.0, 600.0], vec![360.0, 440.0]]);
     }
 
+    fn middle_split_sizes(
+        ws: &Entity<DockWorkspace>,
+        vcx: &mut gpui::VisualTestContext,
+    ) -> Vec<Option<f32>> {
+        ws.read_with(vcx, |ws, cx| {
+            let tree = ws.dock_area.read(cx).layout(DockPlacement::Center);
+            let PaneRef::Split { sizes, .. } = tree.unwrap().root().kind() else {
+                panic!("a split");
+            };
+            sizes
+                .iter()
+                .map(|size| size.map(|size| f32::from(size).round()))
+                .collect()
+        })
+    }
+
+    #[gpui::test]
+    fn a_restored_layout_keeps_its_widths_when_a_side_bar_closes_with_it(cx: &mut TestAppContext) {
+        let (ws, vcx) = video_and_editor(
+            |area, panels, window, cx| {
+                let group = |name| {
+                    let view = panels.get(name).unwrap().panel_view();
+                    crate::DockLayout::tabs().panel_view(view, cx)
+                };
+                let split = crate::DockLayout::h_split()
+                    .child(group("video"), Some(px(880.0)))
+                    .child(group("Editor"), Some(px(420.0)));
+                area.set_center(split, window, cx);
+            },
+            cx,
+        );
+        vcx.simulate_resize(gpui::size(px(1300.0), px(800.0)));
+        vcx.update(|window, cx| {
+            let catalog = ws.read(cx).catalog().clone();
+            crate::register_catalog_panels(&catalog, |_, _, _, _| None, cx);
+            ws.update(cx, |ws, cx| {
+                let least = Some(gpui::size(px(400.0), px(100.0)));
+                ws.set_panel_min_size("Editor", least, window, cx);
+            });
+        });
+        vcx.run_until_parked();
+        let saved = vcx.update(|_, cx| DockWorkspace::save_layout_json(&ws, cx).unwrap());
+        let mut bars = SideBarFrameState::with_defaults(&["Grid"], &[], 2400.0);
+        ws.update(vcx, |ws, cx| ws.set_sidebars(bars.clone(), cx));
+        vcx.run_until_parked();
+        assert_ne!(middle_split_sizes(&ws, vcx), [Some(880.0), Some(420.0)]);
+
+        bars.left.open = false;
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.set_sidebars(bars, cx);
+                ws.restore_layout_json(&saved, false, None, window, cx)
+                    .detach();
+            });
+        });
+        vcx.run_until_parked();
+        assert_eq!(middle_split_sizes(&ws, vcx), [Some(880.0), Some(420.0)]);
+    }
+
     #[gpui::test]
     fn panels_keep_their_minimum_width_when_the_middle_gets_another_width(cx: &mut TestAppContext) {
         let (ws, vcx) = video_and_editor(
@@ -3166,16 +3240,7 @@ pub(crate) mod tests {
         let widths = |width: f32, vcx: &mut gpui::VisualTestContext| {
             vcx.simulate_resize(gpui::size(px(width), px(800.0)));
             vcx.run_until_parked();
-            ws.read_with(vcx, |ws, cx| {
-                let tree = ws.dock_area.read(cx).layout(DockPlacement::Center);
-                let PaneRef::Split { sizes, .. } = tree.unwrap().root().kind() else {
-                    panic!("a split");
-                };
-                sizes
-                    .iter()
-                    .map(|size| size.map(|size| f32::from(size).round()))
-                    .collect::<Vec<_>>()
-            })
+            middle_split_sizes(&ws, vcx)
         };
         widths(960.0, vcx);
         vcx.update(|window, cx| {

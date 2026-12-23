@@ -877,6 +877,7 @@ hotkeys-rename = Rename…
 hotkeys-about-this-node = About this node
 
 hotkeys-compare-with-the-source = Compare with the source
+hotkeys-add-chapter-here = Add chapter here
 
 hotkeys-global = Global
 
@@ -952,6 +953,7 @@ hotkeys-set-start-time-from-video = Set start time from video
 
 hotkeys-export-as = Export as…
 hotkeys-mux-to-mkv = Mux to MKV…
+hotkeys-chapters = Chapters
 
 hotkeys-apply-the-audio-selection-and = Apply the audio selection and end the previous line there
 

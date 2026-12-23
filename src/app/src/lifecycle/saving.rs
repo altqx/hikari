@@ -35,10 +35,12 @@ use super::file_menu::{Unsaved, edited_documents};
 use super::hss::{NewFormat, new_format};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use crate::automation_plugins::formats::{self, document_format, format_to_save, writable_format};
+use crate::background_save::file_of;
 use crate::document_commands::{
-    ENCODING_NOT_CHOSEN, SaveFailure, document_to_save, is_saved_by_plugin, mixes_encodings,
-    save_and_then, save_document, tell_refused,
+    ENCODING_NOT_CHOSEN, SaveFailure, document_to_save, mixes_encodings, save_and_tell,
+    save_and_then, tell_refused,
 };
+use crate::drive::ask_drive;
 use crate::file_bars::choose_encoding;
 
 const DISK_QUESTION: &str = "diskSaveQuestion";
@@ -205,12 +207,16 @@ pub(super) fn ask_for_encoding(id: DocumentId, done: SaveAnswer, cx: &mut App) {
     );
 }
 
-pub(super) fn read_only(path: &std::path::Path) -> bool {
-    path.exists()
-        && std::fs::OpenOptions::new()
-            .append(true)
-            .open(path)
-            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+/// `false` when the drive doesn't answer.
+pub(super) fn read_only(path: &Path, cx: &mut App) -> bool {
+    let refuses_writes = |path: &Path| {
+        path.exists()
+            && std::fs::OpenOptions::new()
+                .append(true)
+                .open(path)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+    };
+    ask_drive(path, refuses_writes, cx).unwrap_or(false)
 }
 
 pub(super) type Picked = Box<dyn FnOnce(Option<PathBuf>, &mut App)>;
@@ -281,7 +287,7 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
             }
             let target = completed_target(id, format, path.clone(), cx);
             confirm_replacing(
-                target != path && target.exists(),
+                target != path && ask_drive(&target, Path::exists, cx).unwrap_or(true),
                 target,
                 Box::new(move |target, cx| confirm_conversion(id, target, done, cx)),
                 cx,
@@ -379,7 +385,7 @@ fn confirm_conversion(id: DocumentId, target: Option<PathBuf>, done: Picked, cx:
         done(None, cx);
         return;
     };
-    if read_only(&target) {
+    if read_only(&target, cx) {
         done(Some(target), cx);
         return;
     }
@@ -415,7 +421,7 @@ pub(super) fn save_as(id: DocumentId, done: SaveAnswer, cx: &mut App) {
                 done(false, cx);
                 return;
             };
-            if read_only(&path) {
+            if read_only(&path, cx) {
                 let name = path
                     .file_name()
                     .unwrap_or_default()
@@ -463,10 +469,8 @@ fn again_or(id: DocumentId, done: SaveAnswer) -> Answered {
     })
 }
 
-fn destination_read_only(id: DocumentId, cx: &App) -> bool {
-    cx.try_global::<WorkspaceHandle>()
-        .and_then(|ws| ws.0.read(cx).destination(id).map(read_only))
-        .unwrap_or(false)
+fn destination_read_only(id: DocumentId, cx: &mut App) -> bool {
+    file_of(id, cx).is_some_and(|file| read_only(&file, cx))
 }
 
 /// The video that names the file, when "Save with the video's name" is on.
@@ -492,10 +496,8 @@ fn video_to_name_after(id: DocumentId, cx: &App) -> Option<PathBuf> {
 
 fn needs_dialog(id: DocumentId, cx: &App) -> bool {
     let video = video_to_name_after(id, cx);
-    let destination = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|ws| ws.0.read(cx).destination(id));
-    needs_save_dialog_for_video_name(video.is_some(), destination, video.as_deref())
+    let file = file_of(id, cx);
+    needs_save_dialog_for_video_name(video.is_some(), file.as_deref(), video.as_deref())
         || (document_format(id, cx).is_some() && writable_format(id, cx).is_none())
 }
 
@@ -576,11 +578,9 @@ pub(crate) fn save_active(window: Option<&Window>, cx: &mut App) -> Result<Value
             }
         });
     }
-    if is_saved_by_plugin(id, None, cx) {
-        save_to(id, None, Box::new(|_, _| {}), cx);
-        return Ok(json!({ "waiting": true }));
-    }
-    save_document(id, None, cx)
+    save_and_tell(id, None, cx)
+        .take()
+        .unwrap_or_else(|| Ok(json!({ "saving": true })))
 }
 
 enum Later {

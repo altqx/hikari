@@ -29,6 +29,8 @@ use hikari_shell::{
 use hikari_subtitle::LineId;
 
 use crate::karaoke_report;
+use crate::run_log::open_run;
+use crate::runtime::{AutomationRuntime, AutomationRuntimeHandle, TemplaterRunEnd};
 use crate::template_editor::TemplateEditorController;
 use crate::template_presets::PluginKaraokePreset;
 
@@ -40,8 +42,6 @@ pub enum TemplateEditorEvent {
     Changed,
     /// What the preview shows on the video changed.
     VideoChanged,
-    /// Show the log of this run.
-    DetailsRequested { run_id: i32 },
 }
 
 /// How far a templater run is.
@@ -80,6 +80,7 @@ struct ApplyRun {
     document: SessionSerial,
     snapshot: MacroSnapshot,
     progress: TemplateRunProgress,
+    logged_as: Option<i32>,
 }
 
 /// What the change last put on the video was made from.
@@ -253,6 +254,7 @@ impl TemplateEditor {
                 this.take_off_video(cx);
                 if let Some(run) = this.run.take() {
                     run.release_document(cx);
+                    run.log_end(&cancelled(cx), cx);
                 }
             }),
         ];
@@ -485,6 +487,10 @@ impl TemplateEditor {
             document,
             snapshot,
             progress: TemplateRunProgress::default(),
+            logged_as: in_run_log(cx, |runtime, cx| {
+                let name = KaraokePreviewRunner::applied_macro(selected_only);
+                runtime.begin_templater_run(name, &session, cx)
+            }),
         });
         self.controller.run_started(document);
         self.after_change(cx);
@@ -513,10 +519,11 @@ impl TemplateEditor {
         };
         run.release_document(cx);
         let document = run.document;
+        let mut written = None;
         let (ended, text_id) = match ran.outcome {
             RunOutcome::Ok => match run.write(&ran, cx) {
                 Ok(report) => {
-                    show_report(&report, cx);
+                    written = show_report(&report, cx);
                     self.edit(cx, |c, session| {
                         c.applied(&report, Some(document), session);
                     });
@@ -529,14 +536,30 @@ impl TemplateEditor {
             RunOutcome::HelperLost => ("lost", Some("automation-the-script-s-helper-ended")),
             RunOutcome::ForceStopped => ("stopped", Some("automation-the-macro-was-force-stopped")),
         };
-        let text = text_id.map_or(ran.message, |id| {
-            cx.try_global::<I18nHandle>()
-                .map(|i18n| i18n.0.read(cx).get(id).into_owned())
-                .unwrap_or_default()
-        });
+        let text = text_id.map_or(ran.message, |id| text_of(id, cx));
+        let end = match ended {
+            "applied" => written.unwrap_or_else(TemplaterRunEnd::applied),
+            "cancelled" => cancelled(cx),
+            _ => TemplaterRunEnd::Failed(text.clone()),
+        };
+        run.log_end(&end, cx);
         self.edit(cx, |c, session| {
-            c.run_ended(ended, &text, 0, document, session);
+            c.run_ended(
+                ended,
+                &text,
+                run.logged_as.unwrap_or_default(),
+                document,
+                session,
+            );
         });
+    }
+
+    /// Opens the Automation panel of this window at a run in its log.
+    pub fn show_run(run_id: i32, window: &mut Window, cx: &mut App) {
+        if let Some(runtime) = cx.try_global::<AutomationRuntimeHandle>() {
+            let runtime = runtime.0.clone();
+            open_run(run_id, &runtime, window, cx);
+        }
     }
 
     /// Makes `line` the active line of the document.
@@ -558,6 +581,14 @@ impl TemplateEditor {
             FromHelper::Progress(percent) => {
                 if let Some(run) = &mut self.run {
                     run.progress.percent = Some(percent);
+                    let run_id = run.logged_as.unwrap_or_default();
+                    in_run_log(cx, |runtime, cx| {
+                        runtime
+                            .progress_mut()
+                            .runs_mut()
+                            .set_progress(run_id, percent);
+                        cx.notify();
+                    });
                     cx.emit(TemplateEditorEvent::Changed);
                     cx.notify();
                 }
@@ -644,21 +675,48 @@ impl TemplateEditor {
     }
 }
 
-fn show_report(report: &str, cx: &mut App) {
-    let Some(report) = read_karaoke_report(report) else {
-        return;
-    };
-    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
+fn in_run_log<R>(
+    cx: &mut App,
+    f: impl FnOnce(&mut AutomationRuntime, &mut Context<AutomationRuntime>) -> R,
+) -> Option<R> {
+    let runtime = cx.try_global::<AutomationRuntimeHandle>()?.0.clone();
+    Some(runtime.update(cx, f))
+}
+
+fn text_of(id: &str, cx: &App) -> String {
+    cx.try_global::<I18nHandle>()
+        .map(|i18n| i18n.0.read(cx).get(id).into_owned())
+        .unwrap_or_default()
+}
+
+fn cancelled(cx: &App) -> TemplaterRunEnd {
+    TemplaterRunEnd::Cancelled(text_of("automation-the-macro-was-cancelled-nothing", cx))
+}
+
+fn show_report(report: &str, cx: &mut App) -> Option<TemplaterRunEnd> {
+    let report = read_karaoke_report(report)?;
+    let i18n = cx.try_global::<I18nHandle>()?.0.clone();
     let runtime = i18n.read(cx).runtime();
     let summary = karaoke_report::summary(runtime, &report);
     let details = karaoke_report::details(runtime, &report);
-    show_status_message(summary, STATUS_TIME, cx);
-    log_line(cx, LogSeverity::Info, "", details);
+    show_status_message(summary.clone(), STATUS_TIME, cx);
+    log_line(cx, LogSeverity::Info, "", details.clone());
+    Some(TemplaterRunEnd::Applied {
+        problems: report.problems > 0,
+        summary,
+        details,
+    })
 }
 
 impl ApplyRun {
+    fn log_end(&self, end: &TemplaterRunEnd, cx: &mut App) {
+        if let Some(run_id) = self.logged_as {
+            in_run_log(cx, |runtime, cx| {
+                runtime.finish_templater_run(run_id, end, cx);
+            });
+        }
+    }
+
     fn release_document(&self, cx: &mut App) {
         let _ = self.session.update(cx, |s, cx| {
             cx.notify();
@@ -743,6 +801,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::runtime::AutomationRuntimeConfig;
 
     struct OneLineTemplater;
 
@@ -880,9 +939,32 @@ mod tests {
             });
         };
 
+        let runtime = cx.update(|cx| {
+            let config = AutomationRuntimeConfig {
+                helper_path: "no-helper".into(),
+                shipped_dir: "no-scripts".into(),
+                user_dir: None,
+                behind_drive: None,
+            };
+            let runtime = cx.new(|cx| AutomationRuntime::new(config, None, cx));
+            cx.set_global(AutomationRuntimeHandle(runtime.clone()));
+            runtime
+        });
+        workspace.update(cx, |w, cx| {
+            w.set_destination(document, Some("mine.ass".into()), cx);
+            let other = w.create_new_in(WindowId(1), cx);
+            w.set_active(other, cx);
+            assert_ne!(w.active_document(), Some(document));
+        });
         ends(RunOutcome::HelperLost, cx);
         assert!(!read_only(cx));
         assert_eq!(lines(cx), before);
+        let run_id = editor.read_with(cx, |e, _| e.controller().outcome().expect("ended").run_id);
+        runtime.read_with(cx, |rt, _| {
+            let run = rt.progress().runs().run(run_id).expect("in the log");
+            assert_eq!(run.state, "failed");
+            assert_eq!(run.document, "mine.ass");
+        });
 
         ends(RunOutcome::Ok, cx);
         assert!(!read_only(cx));

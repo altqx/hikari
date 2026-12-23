@@ -6,7 +6,9 @@ use gpui::{
     ParentElement as _, Pixels, Rgba, SharedString, Stateful, StatefulInteractiveElement as _,
     Styled as _, Window, canvas, div, px,
 };
-use hikari_shell::{LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba};
+use hikari_shell::{
+    LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba, text_tooltip,
+};
 use hikari_theme::{Colour, IconBridge};
 
 pub const ICON_BUTTON_SIZE: f32 = 24.0;
@@ -18,6 +20,8 @@ pub const CONTROLS_SPACING: f32 = 2.0;
 
 const HANDLE_SIZE: f32 = 12.0;
 const HANDLE_PRESSED_SIZE: f32 = 14.0;
+const MARK_HEIGHT: f32 = 10.0;
+const MARK_POINTER_WIDTH: f32 = 7.0;
 const GROOVE_HEIGHT: f32 = 3.0;
 
 #[derive(Clone, Copy)]
@@ -250,6 +254,43 @@ pub fn slider(
                 .right(px(HANDLE_SIZE / 2.0))
                 .child(handle_el),
         )
+}
+
+/// A place on a [`slider`], from 0 to 1, with its tooltip.
+pub(crate) struct SliderMark {
+    pub ratio: f32,
+    pub name: SharedString,
+}
+
+/// 1 px marks over a [`slider`], where its handle's middle is at the same ratio.
+pub(crate) fn slider_marks(
+    marks: impl Iterator<Item = SliderMark>,
+    dir: LayoutDirection,
+    pal: &TransportPalette,
+) -> Div {
+    let ink = pal.muted;
+    let marks = marks.enumerate().map(|(index, mark)| {
+        div()
+            .id(("slider-mark", index))
+            .absolute()
+            .top(gpui::relative(0.5))
+            .mt(px(-MARK_HEIGHT / 2.0))
+            .left(gpui::relative(ratio_from_left(mark.ratio, dir)))
+            .ml(px(-MARK_POINTER_WIDTH / 2.0))
+            .w(px(MARK_POINTER_WIDTH))
+            .h(px(MARK_HEIGHT))
+            .flex()
+            .justify_center()
+            .child(div().w(px(1.0)).h_full().bg(ink))
+            .tooltip(text_tooltip(mark.name))
+    });
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(HANDLE_SIZE / 2.0))
+        .right(px(HANDLE_SIZE / 2.0))
+        .children(marks)
 }
 
 #[cfg(test)]

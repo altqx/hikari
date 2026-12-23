@@ -20,7 +20,8 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     ColourPickerOptions, ColourPopover, ColourPopoverEvent, FontFamilyBoxEvent, FontFamilyBoxView,
-    I18nHandle, SettingsHandle, TagColour, key_dispatch_context, shell_window_of,
+    I18nHandle, LocaleDirectionExt as _, SettingsHandle, TagColour, key_dispatch_context,
+    program_direction, shell_window_of,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
@@ -1098,6 +1099,11 @@ impl NodeInspectorView {
             };
             let t = (f32::from(ev.position.x - b.origin.x) / f32::from(b.size.width))
                 .clamp(0.0, 1.0) as f64;
+            let t = if program_direction(cx).is_rtl() {
+                1.0 - t
+            } else {
+                t
+            };
             let raw = sl.min + t * (sl.max - sl.min);
             let v = if sl.alpha {
                 raw.round()
@@ -1144,7 +1150,7 @@ impl NodeInspectorView {
             .w_full()
             .mt(px(12.0))
             .flex()
-            .flex_row()
+            .flex_row_for(pal.dir)
             .items_center()
             .gap(px(8.0))
             .child(
@@ -1158,7 +1164,7 @@ impl NodeInspectorView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_right()
+                    .text_align_for(pal.dir.flipped())
                     .type_role(TypeRole::SMALL, cx)
                     .text_color(pal.muted)
                     .overflow_hidden()
@@ -1396,7 +1402,11 @@ impl NodeInspectorView {
                 .when(enabled, move |d| {
                     d.hover(move |s| s.bg(hover)).cursor_pointer()
                 })
-                .child(if dir < 0.0 { "‹" } else { "›" })
+                .child(if dir < 0.0 {
+                    pal.dir.chevron_back()
+                } else {
+                    pal.dir.chevron_forward()
+                })
                 .when(enabled, |d| {
                     let held = target.clone();
                     d.on_mouse_down(
@@ -1483,6 +1493,7 @@ impl NodeInspectorView {
         let view = cx.weak_entity();
         let spin = target.clone();
         field_frame(look, &c)
+            .flex_row_for(pal.dir)
             .id(SharedString::from(id.clone()))
             .role(accesskit::Role::SpinButton)
             .aria_label(spoken)
@@ -1518,7 +1529,7 @@ impl NodeInspectorView {
             .when(!unit.is_empty(), |d| {
                 d.child(
                     div()
-                        .mr(self.scaled(2.0))
+                        .ms_for(pal.dir.flipped(), self.scaled(2.0))
                         .text_size(px(size))
                         .text_color(pal.muted)
                         .child(SharedString::from(unit.clone())),
@@ -1678,7 +1689,12 @@ impl NodeInspectorView {
         let top_aligned = f.code || f.kind == "List" || f.kind == "Fade7";
 
         let editor: AnyElement = if is_wired || port {
-            let mut row = div().w_full().flex().flex_row().items_center().gap(px(4.0));
+            let mut row = div()
+                .w_full()
+                .flex()
+                .flex_row_for(pal.dir)
+                .items_center()
+                .gap(px(4.0));
             if is_wired {
                 row = row.child(
                     div()
@@ -1686,7 +1702,7 @@ impl NodeInspectorView {
                         .px(px(8.0))
                         .min_w_0()
                         .flex()
-                        .flex_row()
+                        .flex_row_for(pal.dir)
                         .items_center()
                         .gap(px(4.0))
                         .rounded(px(RADIUS))
@@ -1807,7 +1823,12 @@ impl NodeInspectorView {
             let mut col = div().w_full().flex().flex_col().gap(px(4.0));
             for (i, v) in values.iter().enumerate() {
                 let text = text_of(Some(v));
-                let mut row = div().w_full().flex().flex_row().items_center().gap(px(4.0));
+                let mut row = div()
+                    .w_full()
+                    .flex()
+                    .flex_row_for(pal.dir)
+                    .items_center()
+                    .gap(px(4.0));
                 if list_type == "colour" {
                     let target = Target::ListItem {
                         field: name.clone(),
@@ -1927,7 +1948,7 @@ impl NodeInspectorView {
                 )
             };
             let mut col = div().w_full().flex().flex_col().gap(px(4.0));
-            let mut alphas = div().w_full().flex().flex_row().gap(px(4.0));
+            let mut alphas = div().w_full().flex().flex_row_for(pal.dir).gap(px(4.0));
             for (i, &value) in vals.iter().enumerate().take(3) {
                 let s = Scrub {
                     value,
@@ -1949,7 +1970,7 @@ impl NodeInspectorView {
             }
             col = col.child(alphas);
             for r in 0..2 {
-                let mut row = div().w_full().flex().flex_row().gap(px(4.0));
+                let mut row = div().w_full().flex().flex_row_for(pal.dir).gap(px(4.0));
                 for c in 0..2 {
                     let slot = r * 2 + c;
                     let s = Scrub {
@@ -2023,7 +2044,7 @@ impl NodeInspectorView {
                         .child(
                             div()
                                 .absolute()
-                                .left_0()
+                                .end_for(pal.dir.flipped(), px(0.0))
                                 .top_0()
                                 .h_full()
                                 .w(gpui::relative(t))
@@ -2035,7 +2056,7 @@ impl NodeInspectorView {
                     div()
                         .absolute()
                         .top(px((height - knob) / 2.0))
-                        .left(gpui::relative(t))
+                        .left(gpui::relative(if pal.dir.is_rtl() { 1.0 - t } else { t }))
                         .ml(px(-knob / 2.0))
                         .size(px(knob))
                         .rounded_full()
@@ -2077,7 +2098,7 @@ impl NodeInspectorView {
             div()
                 .w_full()
                 .flex()
-                .flex_row()
+                .flex_row_for(pal.dir)
                 .items_center()
                 .gap(self.scaled(8.0))
                 .child(slider)
@@ -2221,7 +2242,7 @@ impl NodeInspectorView {
             div()
                 .w_full()
                 .flex()
-                .flex_row()
+                .flex_row_for(pal.dir)
                 .gap(px(4.0))
                 .child(self.swatch(
                     Target::Colour(name.clone()),
@@ -2249,7 +2270,12 @@ impl NodeInspectorView {
                 .into_any_element()
         } else if f.kind == "Point" {
             let vals = point_values(f.value.as_ref());
-            let mut row = div().w_full().flex().flex_row().items_center().gap(px(4.0));
+            let mut row = div()
+                .w_full()
+                .flex()
+                .flex_row_for(pal.dir)
+                .items_center()
+                .gap(px(4.0));
             for (i, &value) in vals.iter().enumerate().take(2) {
                 let s = Scrub {
                     value,
@@ -2384,7 +2410,7 @@ impl NodeInspectorView {
         let mut row = div()
             .w_full()
             .flex()
-            .flex_row()
+            .flex_row_for(pal.dir)
             .gap(px(8.0))
             .when(!top_aligned, |d| d.items_center());
         if f.kind != "TagList" {
@@ -2455,7 +2481,7 @@ impl NodeInspectorView {
         let under = |text: String, colour| {
             div()
                 .w_full()
-                .pl(px(label_width + 8.0))
+                .ps_for(pal.dir, px(label_width + 8.0))
                 .type_role(TypeRole::SMALL, cx)
                 .text_color(colour)
                 .child(SharedString::from(text))
@@ -2540,7 +2566,7 @@ impl NodeInspectorView {
             .flex_1()
             .min_w_0()
             .flex()
-            .flex_row()
+            .flex_row_for(pal.dir)
             .items_center()
             .gap(px(8.0))
             .overflow_hidden()
@@ -2569,7 +2595,7 @@ impl NodeInspectorView {
             .w(px(width))
             .flex_shrink_0()
             .flex()
-            .flex_row()
+            .flex_row_for(pal.dir)
             .items_center()
             .gap(px(4.0))
             .when(top, |d| d.mt(px(4.0)).h(px(16.0)))
@@ -2640,7 +2666,7 @@ impl NodeInspectorView {
                 div()
                     .w_full()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(pal.dir)
                     .items_center()
                     .gap(px(4.0))
                     .child(
@@ -2649,7 +2675,7 @@ impl NodeInspectorView {
                             .px(px(6.0))
                             .min_w_0()
                             .flex()
-                            .flex_row()
+                            .flex_row_for(pal.dir)
                             .items_center()
                             .gap(px(4.0))
                             .rounded(px(RADIUS))
@@ -2723,7 +2749,7 @@ impl NodeInspectorView {
                 div()
                     .w_full()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(pal.dir)
                     .gap(px(4.0))
                     .child(self.swatch(
                         Target::TagColour {
@@ -2836,7 +2862,7 @@ impl NodeInspectorView {
             let row = div()
                 .w_full()
                 .flex()
-                .flex_row()
+                .flex_row_for(pal.dir)
                 .items_center()
                 .gap(px(4.0))
                 .child(chooser)
@@ -2940,7 +2966,7 @@ impl NodeInspectorView {
                             div()
                                 .w_full()
                                 .flex()
-                                .flex_row()
+                                .flex_row_for(pal.dir)
                                 .gap(px(4.0))
                                 .child(cell(
                                     0,
@@ -2980,7 +3006,7 @@ impl NodeInspectorView {
                                 div()
                                     .w_full()
                                     .flex()
-                                    .flex_row()
+                                    .flex_row_for(pal.dir)
                                     .gap(px(4.0))
                                     .child(cell(
                                         a,
@@ -3030,7 +3056,7 @@ impl NodeInspectorView {
                         } else {
                             fade7_values(None)
                         };
-                        let mut alphas = div().w_full().flex().flex_row().gap(px(4.0));
+                        let mut alphas = div().w_full().flex().flex_row_for(pal.dir).gap(px(4.0));
                         for (a, &value) in v.iter().enumerate().take(3) {
                             alphas = alphas.child(cell(
                                 a,
@@ -3047,7 +3073,8 @@ impl NodeInspectorView {
                         }
                         row_col = row_col.child(alphas);
                         for r2 in 0..2 {
-                            let mut times = div().w_full().flex().flex_row().gap(px(4.0));
+                            let mut times =
+                                div().w_full().flex().flex_row_for(pal.dir).gap(px(4.0));
                             for c2 in 0..2 {
                                 let slot = r2 * 2 + c2;
                                 times = times.child(cell(
@@ -3245,6 +3272,7 @@ impl Render for NodeInspectorView {
             .bg(pal.panel)
             .type_role(TypeRole::BODY, cx)
             .text_color(pal.text)
+            .text_align_for(pal.dir)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down));
         let mut root = control_scope(root);
@@ -3369,7 +3397,7 @@ impl Render for NodeInspectorView {
         let mut head = div()
             .w_full()
             .flex()
-            .flex_row()
+            .flex_row_for(pal.dir)
             .items_center()
             .gap(px(8.0))
             .child(
@@ -3427,7 +3455,7 @@ impl Render for NodeInspectorView {
             body = body.child(
                 div()
                     .w_full()
-                    .text_right()
+                    .text_align_for(pal.dir.flipped())
                     .type_role(TypeRole::SMALL, cx)
                     .text_color(pal.danger)
                     .child(SharedString::from(self.name_refusal.clone())),
@@ -3566,7 +3594,7 @@ impl Render for NodeInspectorView {
                     div()
                         .w_full()
                         .flex()
-                        .flex_row()
+                        .flex_row_for(pal.dir)
                         .gap(px(8.0))
                         .child(
                             port_name("value", port, label_width, &pal, window, cx)
@@ -3606,7 +3634,7 @@ impl Render for NodeInspectorView {
                         div()
                             .w_full()
                             .flex()
-                            .flex_row()
+                            .flex_row_for(pal.dir)
                             .items_center()
                             .gap(px(8.0))
                             .child(
@@ -3614,7 +3642,7 @@ impl Render for NodeInspectorView {
                                     .w(px(label_width))
                                     .flex_shrink_0()
                                     .flex()
-                                    .flex_row()
+                                    .flex_row_for(pal.dir)
                                     .items_center()
                                     .gap(px(4.0))
                                     .child(port_marker(t, false, &pal))
@@ -3655,7 +3683,7 @@ impl Render for NodeInspectorView {
                 .child(
                     div()
                         .flex()
-                        .flex_row()
+                        .flex_row_for(pal.dir)
                         .flex_wrap()
                         .gap(px(4.0))
                         .child(
@@ -3737,7 +3765,7 @@ impl Render for NodeInspectorView {
                     div()
                         .w_full()
                         .flex()
-                        .flex_row()
+                        .flex_row_for(pal.dir)
                         .items_start()
                         .gap(px(8.0))
                         .child(icon(role, 16.0, colour, colour, window, cx))

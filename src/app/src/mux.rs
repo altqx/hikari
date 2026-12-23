@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
 use futures::channel::oneshot;
-use gpui::{App, BorrowAppContext as _, Window};
+use gpui::{App, BorrowAppContext as _, SharedString, Window};
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::SubtitleDocument;
 use hikari_fonts::FontAttachment;
@@ -36,6 +36,10 @@ mod window;
 use hss::FromHss;
 use presets::{AllowedPreset, PresetList};
 use window::MuxWindow;
+
+pub(crate) use window::language_box;
+#[cfg(test)]
+pub(crate) use window::pick_language;
 
 const COMMAND: &str = "GLOBAL_MUX_TO_MKV";
 const DEFAULT_OUTPUT: &str = "mux/{video}.mkv";
@@ -230,7 +234,11 @@ fn on_own_thread<T: Send + 'static>(
     result
 }
 
-fn chosen_folder(cx: &App) -> Option<PathBuf> {
+pub(crate) fn error_text(error: &MuxError, cx: &App) -> SharedString {
+    text::error(error, cx)
+}
+
+pub(crate) fn chosen_folder(cx: &App) -> Option<PathBuf> {
     let settings = cx.try_global::<SettingsHandle>()?;
     let folder = settings
         .0
@@ -411,6 +419,15 @@ mod tests {
             (names(part_a), part_a.start_ns),
             (vec!["pl Part A".into()], 180_000_000_000)
         );
+
+        let mistaken = source.replace("language: pl", "playres: 640x360");
+        assert_ne!(mistaken, source);
+        let open = open_hss_file(mistaken.as_bytes(), &file, Some(&folder)).document;
+        let refused = Script::of_hss(&Document::new(open), "ep04.hss".into(), Some(file.clone()));
+        assert!(matches!(
+            refused,
+            Err(NotCopied::Hss(hss::NotCompiled::Error { line: 5, .. }))
+        ));
 
         fs::remove_file(folder.join("signs.hss")).unwrap();
         let open = open_hss_file(source.as_bytes(), &file, Some(&folder)).document;
