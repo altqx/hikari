@@ -1,23 +1,18 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use gpui::{App, SharedString};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_panel_video::{VideoSnapshotMode, video_open_policy_from_settings, video_panel_in};
-use hikari_seams::{TextMeasurePort, TextMeasureStyle};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     MessageBoxOutcome, MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity,
-    ServiceRegistryGlobal, SettingsHandle, ToastLevel, WorkspaceHandle, active_shell_window,
-    ask_question,
+    SettingsHandle, WorkspaceHandle, active_shell_window, ask_question,
 };
 use hikari_subtitle::SubtitleFormat;
-use hikari_tools::perspective;
-use hikari_tools::resample::{
-    ResampleOptions, ResolutionChoice, change_resolution, script_resolution,
-};
+use hikari_tools::resample::{ResampleOptions, ResolutionChoice, script_resolution};
 use hikari_tools::script_resolution::Resolution as ScriptResolution;
+use hikari_tools_ui::change_resolution_with_notices;
 use hikari_video::properties::{
     LayoutResMismatch, Resolution, VideoColour, VideoOpenAutoAction, VideoOpenPlan,
     VideoOpenPolicy, VideoOpenPrompt, VideoOpenWarning, VideoPropertyAction,
@@ -26,7 +21,7 @@ use hikari_video::properties::{
 use hikari_video::sources::is_dummy_video;
 
 use crate::lifecycle::{Answer, Sizes, ask_resolution};
-use crate::media_commands::{post_notice, translate, translate_args};
+use crate::media_commands::{translate, translate_args};
 use crate::video_wiring::LiveVideoHandle;
 use crate::window_media::{
     default_window_state, for_window, media_window, window_state, window_video_panel,
@@ -184,21 +179,6 @@ fn tools_size(size: Resolution) -> ScriptResolution {
     }
 }
 
-struct Measure(Arc<dyn TextMeasurePort>);
-
-impl perspective::TextMeasurePort for Measure {
-    fn measure(&mut self, style: &[String], text: &str) -> Option<perspective::TextExtents> {
-        let style = TextMeasureStyle::from_ass_style_fields(style);
-        let size = self.0.measure(&style, text)?;
-        Some(perspective::TextExtents {
-            width: size.width,
-            height: size.height,
-            descent: size.descent,
-            extlead: size.ext_lead,
-        })
-    }
-}
-
 /// qt-final's `matchVideoResolution`: one undo step, nothing if the script's size changed meanwhile.
 fn fit_to_video(document: DocumentId, sizes: Sizes, answer: &Answer, cx: &mut App) {
     let video = sizes.video;
@@ -219,51 +199,18 @@ fn fit_to_video(document: DocumentId, sizes: Sizes, answer: &Answer, cx: &mut Ap
     let Some(session) = session else {
         return;
     };
-    let mut measure = cx
-        .try_global::<ServiceRegistryGlobal>()
-        .map(|services| Arc::clone(services.0.text_measure()))
-        .filter(|port| !port.is_noop())
-        .map(Measure);
-    let (mut unscaled, mut unadjusted) = (0_i64, 0_i64);
-    let done = session.update(cx, |entity, cx| {
-        entity.update_session(cx, |s| {
-            if script_resolution(s.document()) != sizes.subtitles {
-                return Ok(());
-            }
-            let mut count_unscaled = |_: i32, _: &str, _: &str| unscaled += 1;
-            let mut count_unadjusted = |_: i32| unadjusted += 1;
-            let options = ResampleOptions {
-                stretch: answer.choice == ResolutionChoice::Stretch,
-                frame_height: video.height,
-                layout: answer.set_layout.then_some(video),
-                measure: perspective::TextMeasure {
-                    port: measure
-                        .as_mut()
-                        .map(|port| port as &mut dyn perspective::TextMeasurePort),
-                    ..Default::default()
-                },
-                unscaled: Some(&mut count_unscaled),
-                unadjusted: Some(&mut count_unadjusted),
-                ..ResampleOptions::default()
-            };
-            let resample = answer.choice != ResolutionChoice::SizeOnly;
-            change_resolution(s, sizes.subtitles, video, resample, options)
-        })
-    });
-    if let Err(err) = done {
-        eprintln!("subtitles not fitted to the video: {err:?}");
+    if script_resolution(session.read(cx).document()) != sizes.subtitles {
+        return;
     }
-    for (count, text) in [
-        (unscaled, "conversion-value-s-could-not-be"),
-        (unadjusted, "conversion-rotated-line-s-could-not"),
-    ] {
-        if count > 0 {
-            let mut args = FluentArgs::new();
-            args.set("count", count);
-            let title = translate("conversion-resample-subtitles", cx);
-            let text = translate_args(text, &args, cx);
-            post_notice(ToastLevel::Warning, title, text, cx);
-        }
+    let options = ResampleOptions {
+        stretch: answer.choice == ResolutionChoice::Stretch,
+        frame_height: video.height,
+        layout: answer.set_layout.then_some(video),
+        ..ResampleOptions::default()
+    };
+    let resample = answer.choice != ResolutionChoice::SizeOnly;
+    if !change_resolution_with_notices(&session, sizes.subtitles, video, resample, options, cx) {
+        eprintln!("subtitles not fitted to the video");
     }
 }
 
