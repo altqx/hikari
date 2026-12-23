@@ -7,7 +7,7 @@ use hikari_hss::{EffectKind, GeneratedAssLine, HssBlock, HssId, TemplateClass};
 use hikari_subtitle::{DocumentTime, GroupMarker, Line, LineId, LockReason};
 use std::collections::BTreeMap;
 
-/// Generated Lines by the id of the block that made them, as a compile or a read-back gives them.
+/// Generated Lines by the id of their source, as a compile or a read-back gives them.
 pub type GeneratedLines = BTreeMap<HssId, Vec<GeneratedAssLine>>;
 
 /// The kind of a Grid row, as `docs/ux/hss-grid.md` lists them.
@@ -117,18 +117,15 @@ impl HssBinding {
                 _ => {}
             }
         }
-        let style = match source_block {
-            Some(HssBlock::Karaoke(k)) => &k.style,
-            Some(HssBlock::Line(l)) => &l.style,
+        let (style, is_karaoke) = match (self.karaoke.blocks.get(source), source_block) {
+            (Some(k), _) => (&k.style, true),
+            (None, Some(HssBlock::Karaoke(k))) => (&k.style, true),
+            (None, Some(HssBlock::Line(l))) => (&l.style, false),
             _ => return Generator::Unknown,
         };
-        if matches!(source_block, Some(HssBlock::Karaoke(_)))
+        if is_karaoke
             && let Some(template) = blocks.iter().find_map(|b| match b {
-                HssBlock::Template(t)
-                    if t.all || t.styles.is_empty() || t.styles.iter().any(|s| s == style) =>
-                {
-                    Some(t)
-                }
+                HssBlock::Template(t) if t.selects(style) => Some(t),
                 _ => None,
             })
         {
@@ -140,11 +137,9 @@ impl HssBinding {
         blocks
             .iter()
             .find_map(|b| match b {
-                HssBlock::Graph(g) if g.style.as_ref().is_none_or(|s| s == style) => {
-                    Some(Generator::Graph {
-                        name: g.name.clone(),
-                    })
-                }
+                HssBlock::Graph(g) if g.selects(style) => Some(Generator::Graph {
+                    name: g.name.clone(),
+                }),
                 _ => None,
             })
             .unwrap_or(Generator::Unknown)

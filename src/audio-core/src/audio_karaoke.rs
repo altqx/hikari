@@ -2210,4 +2210,27 @@ mod tests {
         );
         assert_eq!(strings(k.syllables()), vec!["ka·", "ra"]);
     }
+
+    #[test]
+    fn readings_kept_apart_follow_their_letters_through_split_and_join() {
+        let mut karaoke = AudioKaraoke::new();
+        karaoke.set_readings_apart(true);
+        let line = KaraokeLine {
+            text: to_u16("{\\k20}ka|か{\\k20}#|あ{\\k40}ri"),
+            start_ms: 0,
+            end_ms: 800,
+        };
+        karaoke.split_tags(&line, None);
+        assert!(karaoke.is_highlight(1) && !karaoke.is_highlight(2));
+        assert_eq!(from_u16(&karaoke.sung(0)), "ka");
+        assert!(karaoke.split_syllable(0, 1, 0));
+        let text = |karaoke: &AudioKaraoke| from_u16(&karaoke.text(0));
+        assert_eq!(text(&karaoke), "{\\k10}k{\\k10}a|か{\\k20}#|あ{\\k40}ri");
+        assert!(karaoke.join(0));
+        assert!(karaoke.join(0));
+        assert_eq!(text(&karaoke), "{\\k40}ka|かあ{\\k40}ri");
+        assert!(karaoke.split_syllable(0, 2, 0));
+        assert_eq!(from_u16(&karaoke.sung(1)), "");
+        assert_eq!(from_u16(&karaoke.reading(0).unwrap()), "かあ");
+    }
 }

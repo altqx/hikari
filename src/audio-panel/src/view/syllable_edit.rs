@@ -6,7 +6,8 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_audio_core::{
-    KARAOKE_ROW_HEIGHT, KaraokeCharClass, KaraokeLine, READINGS_ROW_HEIGHT, karaoke_rows_height,
+    KARAOKE_ROW_HEIGHT, KaraokeCharClass, KaraokeLine, KaraokeMousePort, READINGS_ROW_HEIGHT,
+    karaoke_rows_height,
 };
 use hikari_document::{DocumentTime, LineId};
 use hikari_hss::{KaraokeBlock, KaraokeTag};

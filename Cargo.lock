@@ -3940,6 +3940,7 @@ dependencies = [
  "hikari-document",
  "hikari-helper-framing",
  "hikari-helper-messages",
+ "hikari-hss-session",
  "hikari-media-protocol",
  "hikari-peak-pyramid",
  "hikari-perf",

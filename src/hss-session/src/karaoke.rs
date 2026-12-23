@@ -2,7 +2,9 @@ use crate::binding::HssBinding;
 use crate::project::{KANJI_SKIP_KEY, KaraokePart, Origin, OriginKind, karaoke_lines};
 use crate::reconcile::{StyleNames, same_locked_line, text};
 use hikari_document::SubtitleDocument;
-use hikari_hss::{BlockMeta, HssBlock, HssId, KaraokeBlock, LineBlock, has_karaoke_tags};
+use hikari_hss::{
+    BlockMeta, HssBlock, HssDocument, HssId, KaraokeBlock, LineBlock, has_karaoke_tags,
+};
 use hikari_subtitle::{Line, LineId, NativeSource, SharedLine};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -90,6 +92,28 @@ impl HssBinding {
         match read? {
             HssBlock::Karaoke(block) => Some(block),
             _ => None,
+        }
+    }
+
+    /// The opened file with its karaoke blocks as they are now.
+    pub(crate) fn with_edited_karaoke(&self) -> HssDocument {
+        let mut hss = HssDocument::clone(&self.hss);
+        for block in &mut hss.blocks {
+            if let Some(edited) = block.id().and_then(|id| self.karaoke.blocks.get(id)) {
+                *block = HssBlock::Karaoke(KaraokeBlock::clone(edited));
+            }
+        }
+        hss
+    }
+
+    /// Shows `block`, a changed karaoke block of the file, in the Lines of the one with its id.
+    pub(crate) fn show_block(&mut self, document: &mut SubtitleDocument, block: KaraokeBlock) {
+        let is_main = |origin: &Origin| {
+            origin.id == block.id && matches!(origin.kind, OriginKind::Karaoke { .. })
+        };
+        let main = self.origins().find(|(_, origin)| is_main(origin));
+        if let Some(shown) = main.and_then(|(line, _)| self.shown_with(line)) {
+            self.show(document, shown, block);
         }
     }
 

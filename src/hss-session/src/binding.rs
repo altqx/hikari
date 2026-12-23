@@ -742,7 +742,7 @@ impl HssBinding {
                 });
             }
         }
-        for (line, _) in self.karaoke.origins.iter() {
+        for line in self.karaoke.origins.keys() {
             if let Some(opened) = self.opened_origins.get(line)
                 && matches!(opened.kind, OriginKind::Own { .. })
             {

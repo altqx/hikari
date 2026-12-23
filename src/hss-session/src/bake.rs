@@ -1,0 +1,546 @@
+use crate::binding::HssBinding;
+use crate::edit::{HssEditError, edit_hss};
+use crate::generated::{GeneratedView, SourceState};
+use crate::karaoke::edit_karaoke;
+use crate::project::{OriginKind, int_field, shown_style_name, time_field};
+use crate::rows::GeneratedLines;
+use hikari_ass::KARA_FROM_KEY;
+use hikari_document::SubtitleDocument;
+use hikari_hss::{
+    CURRENT_ENGINE, EFFECT_FROM_KEY, EffectKind, GeneratedAssLine, HssBlock, HssDocument, HssId,
+    IdError, KaraokeBlock, TextDirection,
+};
+use hikari_subtitle::{Arranged, Extradata, Line, LineId, LineVisibility, SharedLine};
+use std::collections::{HashMap, HashSet};
+use std::convert::Infallible;
+use std::sync::Arc;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GeneratedEditError {
+    NotHss,
+    ReadOnly,
+    /// An included file has the source, so this file can't change it.
+    Included(LineId),
+    /// Nothing makes Lines from this Line, or what does made none.
+    NothingGenerated(LineId),
+    /// The Lines of this source aren't made for the Document as it is now, so baking could lose some.
+    NotMade(HssId),
+    Id(IdError),
+}
+
+impl From<IdError> for GeneratedEditError {
+    fn from(error: IdError) -> Self {
+        Self::Id(error)
+    }
+}
+
+impl From<HssEditError<Infallible>> for GeneratedEditError {
+    fn from(error: HssEditError<Infallible>) -> Self {
+        match error {
+            HssEditError::NotHss | HssEditError::OtherBlocks => Self::NotHss,
+            HssEditError::ReadOnly => Self::ReadOnly,
+            HssEditError::Edit(never) => match never {},
+        }
+    }
+}
+
+/// The ordinary Lines a bake made, by source, in Document order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Baked {
+    pub sources: Vec<(LineId, Vec<LineId>)>,
+}
+
+impl Baked {
+    pub fn line_count(&self) -> usize {
+        self.sources.iter().map(|(_, lines)| lines.len()).sum()
+    }
+
+    pub fn lines_of(&self, source: LineId) -> &[LineId] {
+        let found = self.sources.iter().find(|(line, _)| *line == source);
+        found.map_or(&[], |(_, lines)| lines)
+    }
+}
+
+/// The effect or motion block that makes each Line's output: the first effect that names it, else the first motion.
+fn generators(hss: &HssDocument) -> HashMap<&HssId, usize> {
+    let mut found = HashMap::new();
+    let effects = hss.blocks.iter().enumerate().filter_map(|(at, b)| match b {
+        HssBlock::Effect(effect) => Some((at, &effect.sources)),
+        _ => None,
+    });
+    let motions = hss.blocks.iter().enumerate().filter_map(|(at, b)| match b {
+        HssBlock::Motion(motion) => Some((at, &motion.sources)),
+        _ => None,
+    });
+    for (at, sources) in effects.chain(motions) {
+        for source in sources {
+            found.entry(source).or_insert(at);
+        }
+    }
+    found
+}
+
+fn remove_blocks(hss: &mut HssDocument, removed: &HashSet<usize>) {
+    let mut at = 0..;
+    hss.blocks
+        .retain(|_| at.next().is_none_or(|at| !removed.contains(&at)));
+}
+
+/// Takes baked Lines out of a second generator, which would run on them once the first is gone.
+fn release(hss: &mut HssDocument, baked: &HashSet<HssId>) {
+    hss.blocks.retain_mut(|block| {
+        let sources = match block {
+            HssBlock::Effect(effect) => &mut effect.sources,
+            HssBlock::Motion(motion) => &mut motion.sources,
+            _ => return true,
+        };
+        let before = sources.len();
+        sources.retain(|source| !baked.contains(source));
+        sources.len() == before || !sources.is_empty()
+    });
+}
+
+/// The Lines that blocks show in, a karaoke block's main one: the file's own and the included ones.
+#[derive(Default)]
+struct Shown {
+    own: HashMap<HssId, LineId>,
+    included: HashMap<HssId, LineId>,
+}
+
+impl Shown {
+    fn of(binding: &HssBinding, document: &SubtitleDocument) -> Self {
+        let mut shown = Self::default();
+        for line in document.lines() {
+            let lines = match binding.origin(line.id).map(|origin| &origin.kind) {
+                None | Some(OriginKind::Own { .. } | OriginKind::Karaoke { .. }) => &mut shown.own,
+                Some(OriginKind::Included { .. }) => &mut shown.included,
+                Some(OriginKind::KaraokePart(_) | OriginKind::Group { .. }) => continue,
+            };
+            if let Some(id) = binding.hss_id(line.id) {
+                lines.entry(id).or_insert(line.id);
+            }
+        }
+        shown
+    }
+}
+
+fn ids_of(
+    binding: &HssBinding,
+    sources: &[LineId],
+) -> Result<Vec<(LineId, HssId)>, GeneratedEditError> {
+    let ids = sources.iter().map(|&line| {
+        let id = binding.hss_id(line);
+        Ok((line, id.ok_or(GeneratedEditError::NothingGenerated(line))?))
+    });
+    ids.collect()
+}
+
+/// What one bake turns into ordinary Lines.
+#[derive(Default)]
+struct Plan {
+    sources: HashSet<HssId>,
+    blocks: HashSet<usize>,
+}
+
+struct Planner<'a> {
+    hss: &'a HssDocument,
+    made: &'a GeneratedView,
+    shown: Shown,
+    generators: HashMap<&'a HssId, usize>,
+}
+
+impl<'a> Planner<'a> {
+    fn of(binding: &'a HssBinding, document: &SubtitleDocument, made: &'a GeneratedView) -> Self {
+        Self {
+            hss: &binding.hss,
+            made,
+            shown: Shown::of(binding, document),
+            generators: generators(&binding.hss),
+        }
+    }
+
+    /// The Lines the block that makes `source` works on: they share it, so they are baked together.
+    fn baked_with(&self, source: &'a HssId) -> (Option<usize>, Vec<&'a HssId>) {
+        let Some(&at) = self.generators.get(source) else {
+            return (None, vec![source]);
+        };
+        let sources = match &self.hss.blocks[at] {
+            HssBlock::Effect(effect) => &effect.sources,
+            HssBlock::Motion(motion) => &motion.sources,
+            _ => return (None, vec![source]),
+        };
+        let own = sources
+            .iter()
+            .filter(|source| self.generators.get(source) == Some(&at));
+        (Some(at), own.collect())
+    }
+
+    fn add(
+        &self,
+        plan: &mut Plan,
+        line: LineId,
+        source: &'a HssId,
+    ) -> Result<(), GeneratedEditError> {
+        let (block, mut together) = self.baked_with(source);
+        if let Some(&line) = together.iter().find_map(|id| self.shown.included.get(*id)) {
+            return Err(GeneratedEditError::Included(line));
+        }
+        together.retain(|id| self.shown.own.contains_key(*id));
+        let is_ready = |id: &HssId| self.made.sources.get(id) == Some(&SourceState::Ready);
+        let made = |id: &HssId| self.made.lines.get(id).is_some_and(|made| !made.is_empty());
+        if let Some(&missing) = together.iter().find(|id| made(id) && !is_ready(id)) {
+            return Err(GeneratedEditError::NotMade(missing.clone()));
+        }
+        if !together.iter().any(|id| made(id)) {
+            return Err(GeneratedEditError::NothingGenerated(line));
+        }
+        if let Some(&missing) = together.iter().find(|id| !is_ready(id)) {
+            return Err(GeneratedEditError::NotMade(missing.clone()));
+        }
+        plan.sources.extend(together.into_iter().cloned());
+        plan.blocks.extend(block);
+        Ok(())
+    }
+}
+
+fn without_direction_marks(text: &str, direction: TextDirection) -> String {
+    let mark = match direction {
+        TextDirection::Auto => return text.to_owned(),
+        TextDirection::Ltr => '\u{200e}',
+        TextDirection::Rtl => '\u{200f}',
+    };
+    let rows = text.split("\\N");
+    let rows = rows.map(|row| row.strip_prefix(mark).unwrap_or(row));
+    rows.collect::<Vec<_>>().join("\\N")
+}
+
+fn baked_line(made: &GeneratedAssLine, source: &Line, direction: TextDirection) -> SharedLine {
+    let links = [EFFECT_FROM_KEY, KARA_FROM_KEY];
+    let extra = made
+        .extradata
+        .iter()
+        .filter(|(key, _)| !links.contains(&key.as_bytes()))
+        .map(|(key, value)| Extradata {
+            key: key.as_bytes().to_vec(),
+            value: value.clone(),
+        });
+    SharedLine::new(Line {
+        comment: made.comment,
+        layer: int_field(made.layer),
+        start: time_field(made.start),
+        end: time_field(made.end),
+        style: shown_style_name(&made.style).into_bytes(),
+        actor: made.actor.as_bytes().to_vec(),
+        margin_left: int_field(made.margin_left),
+        margin_right: int_field(made.margin_right),
+        margin_vertical: int_field(made.margin_vertical),
+        effect: made.effect.as_bytes().to_vec(),
+        text: without_direction_marks(&made.text, direction).into_bytes(),
+        extra: extra.collect(),
+        group: source.group,
+        outer_groups: source.outer_groups.clone(),
+        visibility: if source.is_in_closed_group() {
+            LineVisibility::Hidden
+        } else {
+            LineVisibility::Visible
+        },
+        edited: true,
+        inserted: true,
+        ..Line::default()
+    })
+}
+
+fn apply(
+    document: &mut SubtitleDocument,
+    view: &GeneratedView,
+    plan: &Plan,
+) -> Result<Baked, GeneratedEditError> {
+    let binding = HssBinding::of(document).ok_or(GeneratedEditError::NotHss)?;
+    let lines = Shown::of(binding, document).own;
+    let direction_of = binding.directions();
+    let mut before = HashMap::new();
+    let mut after = HashMap::new();
+    let mut replaced = Vec::new();
+    for id in &plan.sources {
+        let Some(source) = lines.get(id).and_then(|line| document.line(*line)) else {
+            continue;
+        };
+        let baked = view.lines.get(id).into_iter().flatten().map(|made| {
+            let direction = direction_of.get(&*shown_style_name(&made.style));
+            baked_line(made, source, direction.copied().unwrap_or_default())
+        });
+        let mut baked: Vec<SharedLine> = baked.collect();
+        match view.before_own.get(id) {
+            Some(&own) => {
+                let above = baked.split_off(own.min(baked.len()));
+                before.insert(source.id, baked);
+                after.insert(source.id, above);
+            }
+            None => {
+                after.insert(source.id, baked);
+                replaced.push(source.id);
+            }
+        }
+    }
+
+    edit_hss(document, |hss| {
+        remove_blocks(hss, &plan.blocks);
+        release(hss, &plan.sources);
+        Ok(())
+    })?;
+    for source in replaced {
+        if edit_karaoke(document, source, |karaoke| karaoke.comment = true).is_ok() {
+            continue;
+        }
+        if let Some(line) = document.line(source).filter(|line| !line.comment) {
+            let mut line = Line::clone(line);
+            line.comment = true;
+            document.replace_line(SharedLine::new(line));
+        }
+    }
+    Ok(place(document, before, after))
+}
+
+fn place(
+    document: &mut SubtitleDocument,
+    mut before: HashMap<LineId, Vec<SharedLine>>,
+    mut after: HashMap<LineId, Vec<SharedLine>>,
+) -> Baked {
+    let is_part = |line: LineId| {
+        let origin = HssBinding::of(document).and_then(|binding| binding.origin(line));
+        matches!(
+            origin.map(|origin| &origin.kind),
+            Some(OriginKind::KaraokePart(_))
+        )
+    };
+    let mut order = Vec::new();
+    let mut source_of = Vec::new();
+    let mut waiting: Option<(LineId, Vec<SharedLine>)> = None;
+    let mut put = |order: &mut Vec<_>, source: LineId, lines: Vec<SharedLine>| {
+        source_of.extend((order.len()..).zip(&lines).map(|(at, _)| (at, source)));
+        order.extend(lines.into_iter().map(Arranged::New));
+    };
+    for line in document.lines() {
+        if !is_part(line.id)
+            && let Some((source, lines)) = waiting.take()
+        {
+            put(&mut order, source, lines);
+        }
+        if let Some(lines) = before.remove(&line.id) {
+            put(&mut order, line.id, lines);
+        }
+        order.push(Arranged::Keep(line.id));
+        if let Some(lines) = after.remove(&line.id) {
+            waiting = Some((line.id, lines));
+        }
+    }
+    if let Some((source, lines)) = waiting {
+        put(&mut order, source, lines);
+    }
+    document.arrange_lines(order);
+
+    let ids: Vec<LineId> = document.lines().map(|line| line.id).collect();
+    let mut baked = Baked::default();
+    for (at, source) in source_of {
+        match baked.sources.last_mut() {
+            Some((last, lines)) if *last == source => lines.push(ids[at]),
+            _ => baked.sources.push((source, vec![ids[at]])),
+        }
+    }
+    baked
+}
+
+impl GeneratedView {
+    /// The Lines read back from a compiled ASS, as a finished run on `document` gives them.
+    pub fn read_back(document: &SubtitleDocument, lines: GeneratedLines) -> Self {
+        let blocks = HssBinding::of(document).map_or(&[][..], |binding| &binding.hss.blocks);
+        let layers = blocks.iter().filter_map(|block| match block {
+            HssBlock::Effect(effect) if effect.kind == EffectKind::Layers => Some(&effect.sources),
+            _ => None,
+        });
+        let before = |id: &HssId| Some((id.clone(), lines.get(id)?.len()));
+        let before_own = layers.flatten().filter_map(before).collect();
+        let sources = lines.keys().map(|id| (id.clone(), SourceState::Ready));
+        Self {
+            before_own: Arc::new(before_own),
+            sources: Arc::new(sources.collect()),
+            lines: Arc::new(lines),
+        }
+    }
+}
+
+/// Turns what the blocks of `sources` made into ordinary Lines, in the place it compiles to. A karaoke block becomes a
+/// comment; an effect or motion block goes, with the output of its other sources baked too.
+///
+/// `view` must be about `document` as it is now. On an error the Document is unchanged.
+pub fn bake(
+    document: &mut SubtitleDocument,
+    view: &GeneratedView,
+    sources: &[LineId],
+) -> Result<Baked, GeneratedEditError> {
+    let binding = HssBinding::of(document).ok_or(GeneratedEditError::NotHss)?;
+    let ids = ids_of(binding, sources)?;
+    let planner = Planner::of(binding, document, view);
+    let mut plan = Plan::default();
+    for (line, id) in &ids {
+        planner.add(&mut plan, *line, id)?;
+    }
+    apply(document, view, &plan)
+}
+
+/// As [`bake`], for every source of the file itself. What an included file has, or what isn't made yet,
+/// stays generated.
+pub fn bake_all(
+    document: &mut SubtitleDocument,
+    view: &GeneratedView,
+) -> Result<Baked, GeneratedEditError> {
+    let binding = HssBinding::of(document).ok_or(GeneratedEditError::NotHss)?;
+    let planner = Planner::of(binding, document, view);
+    let mut plan = Plan::default();
+    for id in view.lines.keys() {
+        if let Some(&line) = planner.shown.own.get(id) {
+            planner.add(&mut plan, line, id).ok();
+        }
+    }
+    apply(document, view, &plan)
+}
+
+/// Removes the effect and motion blocks of `sources`, which stay as ordinary Lines. Gives how many blocks went.
+pub fn remove_effects(
+    document: &mut SubtitleDocument,
+    sources: &[LineId],
+) -> Result<usize, GeneratedEditError> {
+    let binding = HssBinding::of(document).ok_or(GeneratedEditError::NotHss)?;
+    let ids = ids_of(binding, sources)?;
+    let generators = generators(&binding.hss);
+    let mut blocks = HashSet::new();
+    for (line, id) in &ids {
+        let at = generators.get(id);
+        blocks.insert(*at.ok_or(GeneratedEditError::NothingGenerated(*line))?);
+    }
+    edit_hss(document, |hss| {
+        remove_blocks(hss, &blocks);
+        Ok(())
+    })?;
+    Ok(blocks.len())
+}
+
+fn seed_of(block: &mut HssBlock) -> Option<&mut Option<HssId>> {
+    match block {
+        HssBlock::Template(template) => Some(&mut template.seed),
+        HssBlock::Graph(graph) => Some(&mut graph.seed),
+        HssBlock::Effect(effect) => Some(&mut effect.seed),
+        _ => None,
+    }
+}
+
+impl HssBinding {
+    fn directions(&self) -> HashMap<String, TextDirection> {
+        let included = self.included.iter().flat_map(|included| &included.styles);
+        let own = self.hss.blocks.iter().filter_map(|block| match block {
+            HssBlock::Style(style) => Some(style),
+            _ => None,
+        });
+        let styles = included.chain(own);
+        let styles = styles.map(|style| (shown_style_name(&style.name), style.direction));
+        styles.collect()
+    }
+
+    /// The template, graph, effect and motion blocks of the file itself that make Lines from `source`.
+    pub fn generator_blocks(&self, source: LineId) -> Vec<&HssBlock> {
+        self.generator_places(source)
+            .into_iter()
+            .map(|at| &self.hss.blocks[at])
+            .collect()
+    }
+
+    fn karaoke_of(&self, line: LineId) -> Option<&KaraokeBlock> {
+        let origin = self.origin(line)?;
+        if !matches!(origin.kind, OriginKind::Included { .. }) {
+            return self.karaoke_block(line);
+        }
+        let mut blocks = self.included.iter().flat_map(|included| &included.blocks);
+        match blocks.find(|(block, _)| block.id() == Some(&origin.id)) {
+            Some((HssBlock::Karaoke(karaoke), _)) => Some(karaoke),
+            _ => None,
+        }
+    }
+
+    fn generator_places(&self, source: LineId) -> Vec<usize> {
+        let Some(id) = self.hss_id(source) else {
+            return Vec::new();
+        };
+        let karaoke = self.karaoke_of(source).filter(|karaoke| !karaoke.comment);
+        let effect = generators(&self.hss).get(&id).copied();
+        let blocks = self.hss.blocks.iter().enumerate();
+        let selecting = blocks.filter(|(_, block)| match block {
+            HssBlock::Template(template) => karaoke.is_some_and(|k| template.selects(&k.style)),
+            HssBlock::Graph(graph) => karaoke.is_some_and(|k| graph.selects(&k.style)),
+            _ => false,
+        });
+        effect
+            .into_iter()
+            .chain(selecting.map(|(at, _)| at))
+            .collect()
+    }
+}
+
+/// Gives the blocks that make Lines from `sources` a new `seed:`. A block's other sources change with it.
+pub fn reroll(
+    document: &mut SubtitleDocument,
+    sources: &[LineId],
+) -> Result<(), GeneratedEditError> {
+    let binding = HssBinding::of(document).ok_or(GeneratedEditError::NotHss)?;
+    let mut places = HashSet::new();
+    for &source in sources {
+        let found = binding.generator_places(source);
+        let mut seeded = found
+            .into_iter()
+            .filter(|at| !matches!(binding.hss.blocks[*at], HssBlock::Motion(_)))
+            .peekable();
+        if seeded.peek().is_none() {
+            return Err(GeneratedEditError::NothingGenerated(source));
+        }
+        places.extend(seeded);
+    }
+    let seed = HssId::generate()?;
+    edit_hss(document, |hss| {
+        for at in places {
+            if let Some(own) = seed_of(&mut hss.blocks[at]) {
+                *own = Some(seed.clone());
+            }
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// Gives the file, and each block that has its own, a new `seed:`.
+pub fn reroll_all(document: &mut SubtitleDocument) -> Result<(), GeneratedEditError> {
+    let seed = HssId::generate()?;
+    edit_hss(document, |hss| {
+        for block in &mut hss.blocks {
+            if let Some(own) = seed_of(block)
+                && own.is_some()
+            {
+                *own = Some(seed.clone());
+            }
+        }
+        hss.header.seed = Some(seed);
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// Raises the file's `engine:` to this version's rules. False when it already has them.
+pub fn update_rules(document: &mut SubtitleDocument) -> Result<bool, GeneratedEditError> {
+    let binding = HssBinding::of(document).ok_or(GeneratedEditError::NotHss)?;
+    if binding.hss.header.engine >= CURRENT_ENGINE {
+        return Ok(false);
+    }
+    edit_hss(document, |hss| {
+        hss.header.engine = CURRENT_ENGINE;
+        Ok(())
+    })?;
+    Ok(true)
+}
