@@ -29,7 +29,9 @@ impl FolderWatch {
         let (tx, mut events) = mpsc::unbounded::<()>();
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                if event.is_ok_and(|e| !e.kind.is_access() && e.paths.iter().any(|p| is_font(p))) {
+                if event.is_ok_and(|e| {
+                    !e.kind.is_access() && e.paths.iter().any(|p| is_font(p) || is_folder(p))
+                }) {
                     let _ = tx.unbounded_send(());
                 }
             })
@@ -66,9 +68,17 @@ impl FolderWatch {
     }
 }
 
+/// A path that is gone can't be asked, so any visible name without an extension counts.
+fn is_folder(path: &Path) -> bool {
+    let hidden = path
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with('.'));
+    path.extension().is_none() && !hidden
+}
+
 fn is_font(path: &Path) -> bool {
     path.extension().is_some_and(|ext| {
-        ["ttf", "otf", "ttc", "pfb"]
+        ["ttf", "otf", "ttc", "otc", "pfb"]
             .iter()
             .any(|font| ext.eq_ignore_ascii_case(font))
     })

@@ -1,27 +1,39 @@
+mod listed_rows;
+mod recommended;
+mod recorder;
+mod row_menu;
+mod runs_view;
+
 use std::collections::BTreeSet;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, EventEmitter,
     FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render,
-    SharedString, Subscription, Window, anchored, deferred, div, prelude::*, px,
+    ScrollHandle, SharedString, Stateful, Subscription, Window, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_automation::{AutomationRun, AutomationRuns, RunLineLevel, script_file_name};
+use hikari_automation::script_file_name;
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
-use hikari_lua_protocol::ScriptStatus;
-use hikari_shell::controls::HkTooltip as _;
+use hikari_settings::WindowId;
+use hikari_shell::controls::{BusyIcon, HkTooltip as _};
 use hikari_shell::{
     CommandRegistry, I18nEntity, LocaleChanged, PanelDescriptor, PanelRegistration, active_theme,
     colour_to_rgba,
 };
 use hikari_theme::ThemeMetrics;
 
+use crate::macro_keys;
 use crate::panel::{AutomationPanelController, PANEL_AUTOMATION, ScriptRow, ScriptRowState};
 use crate::runtime::{AutomationRuntime, AutomationRuntimeEvent, AutomationRuntimeHandle};
 use crate::widgets::{
     TextField, TextFieldEvent, checkbox, chevron, icon, icon_tool_button, segmented, small_px,
 };
+use listed_rows::HeldBack;
+use recommended::{RecommendedEvent, RecommendedView};
+use recorder::Recording;
+use row_menu::{MenuAnchors, menu_anchor};
+use runs_view::RunsView;
 
 pub const COMMAND_LOAD_SCRIPT: &str = "GLOBAL_AUTOMATION_LOAD_SCRIPT";
 pub const COMMAND_RELOAD_AUTOLOAD: &str = "GLOBAL_AUTOMATION_RELOAD_AUTOLOAD";
@@ -53,18 +65,9 @@ enum Row {
         description: String,
         ready: bool,
     },
-}
-
-#[derive(Debug, Clone)]
-enum RowMenu {
-    Script {
+    HeldBack {
         path: String,
-        at: Point<Pixels>,
-    },
-    Macro {
-        path: String,
-        ordinal: usize,
-        at: Point<Pixels>,
+        why: HeldBack,
     },
 }
 
@@ -73,15 +76,22 @@ pub struct AutomationPanelView {
     runtime: Entity<AutomationRuntime>,
     i18n: Entity<I18nEntity>,
     view: ManagerView,
+    shell_window: WindowId,
     filter: Entity<TextField>,
-    log_filter: Entity<TextField>,
     folded: BTreeSet<&'static str>,
     current: Option<(String, usize)>,
     hovered: Option<(String, usize)>,
     full_errors: BTreeSet<String>,
-    chosen_run: i32,
-    menu: Option<RowMenu>,
+    runs: Option<Entity<RunsView>>,
+    recommended: Option<Entity<RecommendedView>>,
+    anchors: MenuAnchors,
+    scroll: ScrollHandle,
     focus: FocusHandle,
+    recording: Option<Recording>,
+    recorder: FocusHandle,
+    question: FocusHandle,
+    recorder_blur: Option<Subscription>,
+    _recorder_keys: Subscription,
     _subs: Vec<Subscription>,
 }
 
@@ -113,46 +123,52 @@ impl AutomationPanelView {
     ) -> Self {
         let filter_hint =
             SharedString::from(i18n.read(cx).get("automation-filter-macros").into_owned());
-        let log_hint = SharedString::from(i18n.read(cx).get("automation-filter").into_owned());
         let filter = cx.new(|cx| TextField::new(filter_hint, cx));
-        let log_filter = cx.new(|cx| TextField::new(log_hint, cx));
         let subs = vec![
-            cx.subscribe(&runtime, |this, _, event: &AutomationRuntimeEvent, cx| {
-                if let AutomationRuntimeEvent::RunFinished { .. } = event {
-                    this.chosen_run = 0;
-                }
-                cx.notify();
-            }),
+            cx.subscribe(&runtime, |_, _, _: &AutomationRuntimeEvent, cx| cx.notify()),
             cx.observe(&runtime, |_, _, cx| cx.notify()),
             cx.subscribe(&i18n, |this, i18n, _: &LocaleChanged, cx| {
                 let hint =
                     SharedString::from(i18n.read(cx).get("automation-filter-macros").into_owned());
-                let log = SharedString::from(i18n.read(cx).get("automation-filter").into_owned());
                 this.filter.update(cx, |f, _| f.set_placeholder(hint));
-                this.log_filter.update(cx, |f, _| f.set_placeholder(log));
                 cx.notify();
             }),
             cx.subscribe(&filter, |this, _, event: &TextFieldEvent, cx| match event {
                 TextFieldEvent::Down => this.step(1, cx),
                 TextFieldEvent::Edited(_) | TextFieldEvent::Escape => cx.notify(),
             }),
-            cx.subscribe(&log_filter, |_, _, _: &TextFieldEvent, cx| cx.notify()),
         ];
         let mut folded = BTreeSet::new();
         folded.insert("missing");
+        let panel = cx.weak_entity();
+        let recorder_keys = cx.intercept_keystrokes(move |event, window, cx| {
+            let taken = panel.update(cx, |panel, cx| {
+                panel.record_key(&event.keystroke, window, cx)
+            });
+            if taken.unwrap_or(false) {
+                cx.stop_propagation();
+            }
+        });
         Self {
             runtime,
             i18n,
             view: ManagerView::Scripts,
+            shell_window: WindowId(0),
             filter,
-            log_filter,
             folded,
             current: None,
             hovered: None,
             full_errors: BTreeSet::new(),
-            chosen_run: 0,
-            menu: None,
+            runs: None,
+            recommended: None,
+            anchors: MenuAnchors::default(),
+            scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
+            recording: None,
+            recorder: cx.focus_handle(),
+            question: cx.focus_handle(),
+            recorder_blur: None,
+            _recorder_keys: recorder_keys,
             _subs: subs,
         }
     }
@@ -162,11 +178,8 @@ impl AutomationPanelView {
     }
 
     fn tr_args(&self, id: &str, args: &[(&str, String)], cx: &App) -> SharedString {
-        let mut fluent = FluentArgs::new();
-        for (k, v) in args {
-            fluent.set(*k, v.clone());
-        }
-        SharedString::from(self.i18n.read(cx).runtime().format(id, &fluent))
+        let args: Vec<(&str, &str)> = args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        format_text(&self.i18n, id, &args, cx)
     }
 
     fn model(&self, cx: &App) -> (AutomationPanelController, Vec<(String, bool)>) {
@@ -208,7 +221,11 @@ impl AutomationPanelView {
                     .iter()
                     .find(|(p, _)| *p == script.path)
                     .is_some_and(|(_, d)| *d);
-                if doc != in_document {
+                let shown = self
+                    .runtime
+                    .read(cx)
+                    .shown_in(&script.path, self.shell_window);
+                if doc != in_document || !shown {
                     continue;
                 }
                 let named = matches(&script.name);
@@ -252,6 +269,29 @@ impl AutomationPanelView {
                         ready,
                     });
                 }
+            }
+        }
+        let rt = self.runtime.read(cx);
+        let untrusted = rt.locked_scripts(self.shell_window);
+        let untrusted = untrusted
+            .iter()
+            .map(|path| (path.clone(), HeldBack::Untrusted));
+        let waiting = rt.unapproved_scripts(self.shell_window, cx).into_iter();
+        let held: Vec<_> = untrusted
+            .chain(waiting.map(|path| (path, HeldBack::NotApproved)))
+            .filter(|(path, _)| matches(script_file_name(path)))
+            .collect();
+        if !held.is_empty() {
+            out.push(Row::Section {
+                key: "locked",
+                title: self.tr("automation-this-project", cx),
+                count: held.len(),
+            });
+            if !self.folded.contains("locked") {
+                out.extend(
+                    held.into_iter()
+                        .map(|(path, why)| Row::HeldBack { path, why }),
+                );
             }
         }
         (out, controller.scripts().len())
@@ -302,10 +342,13 @@ impl AutomationPanelView {
                 self.run_macro(&path, ordinal, cx);
             }
             "menu" => {
-                if let Some((path, ordinal)) = self.current.clone() {
-                    let at = window.mouse_position();
-                    self.menu = Some(RowMenu::Macro { path, ordinal, at });
-                    cx.notify();
+                let Some((path, ordinal)) = self.current.clone() else {
+                    return;
+                };
+                let (rows, _) = self.rows(cx);
+                let is_current = |row: &Row| matches!(row, Row::Macro { path: p, ordinal: o, .. } if *p == path && *o == ordinal);
+                if let Some(index) = rows.iter().position(is_current) {
+                    self.open_macro_menu(index, &path, ordinal, window, cx);
                 }
             }
             _ => return,
@@ -349,12 +392,12 @@ impl AutomationPanelView {
             current,
             move |index, _window, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    this.view = match index {
+                    let view = match index {
                         0 => ManagerView::Scripts,
                         1 => ManagerView::Runs,
                         _ => ManagerView::Recommended,
                     };
-                    cx.notify();
+                    this.show_view(view, cx);
                 });
             },
             cx,
@@ -404,33 +447,9 @@ impl AutomationPanelView {
         count: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let roles = active_theme(cx).roles;
         let folded = self.folded.contains(key);
-        div()
-            .id(("section", key.len() * 31 + key.as_bytes()[0] as usize))
-            .a11y_button(title.clone())
-            .h(px(28.0))
-            .pl(px(12.0))
-            .pr(px(12.0))
-            .pt(px(6.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(4.0))
-            .cursor_pointer()
-            .child(chevron(folded, colour_to_rgba(roles.text()).into()))
-            .child(
-                div()
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(colour_to_rgba(roles.text()))
-                    .child(title),
-            )
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(colour_to_rgba(roles.muted()))
-                    .child(count.to_string()),
-            )
+        let id = ("section", key.len() * 31 + key.as_bytes()[0] as usize);
+        section_row(id, title, count, folded, cx)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 if !this.folded.remove(key) {
                     this.folded.insert(key);
@@ -507,6 +526,13 @@ impl AutomationPanelView {
             title = title.hk_tooltip(SharedString::from(script.description.clone()));
         }
         header = header.child(title);
+        let tier = self
+            .runtime
+            .read(cx)
+            .is_project_script(&script.path, self.shell_window, cx);
+        if let Some(project) = tier.filter(|_| !in_document) {
+            header = header.child(self.tier_chip(project, true, window, cx));
+        }
         let state_text = match state {
             ScriptRowState::Loading => Some(("automation-loading", roles.muted())),
             ScriptRowState::Running => Some(("automation-running", roles.muted())),
@@ -543,18 +569,10 @@ impl AutomationPanelView {
             icon_tool_button(("scriptMenu", index), "panel-menu", true, window, cx)
                 .a11y_button(self.tr("workspace-more-options", cx))
                 .hk_tooltip(self.tr("workspace-more-options", cx))
-                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    let at = event.position();
-                    let at = if at == Point::default() {
-                        window.mouse_position()
-                    } else {
-                        at
-                    };
-                    this.menu = Some(RowMenu::Script {
-                        path: menu_path.clone(),
-                        at,
-                    });
-                    cx.notify();
+                .relative()
+                .child(menu_anchor(&self.anchors, index))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.open_script_menu(index, &menu_path, None, window, cx);
                 })),
         );
 
@@ -565,12 +583,9 @@ impl AutomationPanelView {
             .flex_col()
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.menu = Some(RowMenu::Script {
-                        path: right_click_path.clone(),
-                        at: event.position,
-                    });
-                    cx.notify();
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    let at = Some(event.position);
+                    this.open_script_menu(index, &right_click_path, at, window, cx);
                 }),
             )
             .child(header);
@@ -649,17 +664,20 @@ impl AutomationPanelView {
         let hovered = self.hovered.as_ref() == Some(&key);
         let select = colour_to_rgba(roles.select());
         let accent = colour_to_rgba(roles.accent());
+        let shortcut = macro_keys::shortcut_id(path, ordinal);
+        let label = match macro_keys::keys_of(&shortcut, cx) {
+            Some((keys, _)) => format!("{name}, {keys}"),
+            None => name.to_owned(),
+        };
         let mut row = div()
             .id(("macro", index))
-            .a11y_button(SharedString::from(name.to_owned()))
+            .a11y_button(label)
             .relative()
             .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(6.0))
-            .min_h(px(28.0))
+            .flex_col()
             .pl(px(40.0))
-            .pr(px(8.0));
+            .pr(px(8.0))
+            .child(menu_anchor(&self.anchors, index));
         if current {
             row = row.bg(select).child(
                 div()
@@ -670,7 +688,7 @@ impl AutomationPanelView {
                     .w(px(3.0))
                     .bg(accent),
             );
-            if self.focus.contains_focused(window, cx) {
+            if self.focus.is_focused(window) {
                 row = row.border_1().border_color(colour_to_rgba(roles.text()));
             }
         } else if hovered {
@@ -684,22 +702,28 @@ impl AutomationPanelView {
         } else {
             roles.disabled()
         };
-        row = row.child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .text_color(colour_to_rgba(label_colour))
-                .child(name.to_owned()),
-        );
+        let mut line = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .min_h(px(28.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_color(colour_to_rgba(label_colour))
+                    .child(name.to_owned()),
+            );
         if busy_here {
-            row = row.child(icon("run-busy", 14.0, roles.text(), window, cx));
+            line = line.child(BusyIcon::new(14.0));
         }
         if current || hovered {
             let (run_path, run_ordinal) = key.clone();
-            row = row.child(
+            line = line.child(
                 icon_tool_button(("run", index), "media-play", runnable, window, cx)
                     .a11y_button(self.tr("automation-run", cx))
                     .hk_tooltip(self.tr("automation-run-enter", cx))
@@ -711,6 +735,10 @@ impl AutomationPanelView {
                     }),
             );
         }
+        line = line.children(self.render_keys(index, path, ordinal, window, cx));
+        row = row
+            .child(line)
+            .children(self.render_keys_note(&shortcut, window, cx));
         let hover_key = key.clone();
         let click_key = key.clone();
         let menu_key = key;
@@ -733,14 +761,8 @@ impl AutomationPanelView {
         }))
         .on_mouse_down(
             MouseButton::Right,
-            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                this.current = Some(menu_key.clone());
-                this.menu = Some(RowMenu::Macro {
-                    path: menu_key.0.clone(),
-                    ordinal: menu_key.1,
-                    at: event.position,
-                });
-                cx.notify();
+            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                this.open_macro_menu(index, &menu_key.0, menu_key.1, window, cx);
             }),
         )
         .into_any_element()
@@ -752,6 +774,7 @@ impl AutomationPanelView {
         let (rows, script_count) = self.rows(cx);
         let mut body = div().flex().flex_col().flex_1().min_h_0();
         body = body.child(div().p(px(8.0)).child(self.filter.clone()));
+        body = body.children(self.render_offer(cx));
         if script_count == 0 && rows.is_empty() {
             let load_label = self.tr("automation-load-script", cx);
             let recommended = self.tr("automation-browse-recommended-scripts", cx);
@@ -806,8 +829,7 @@ impl AutomationPanelView {
                                 .child(icon("plugin-install", 14.0, roles.accent(), window, cx))
                                 .child(recommended)
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.view = ManagerView::Recommended;
-                                    cx.notify();
+                                    this.show_view(ManagerView::Recommended, cx);
                                 })),
                         ),
                 )
@@ -832,6 +854,7 @@ impl AutomationPanelView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .flex()
             .flex_col()
             .pb(px(8.0));
@@ -853,6 +876,7 @@ impl AutomationPanelView {
                 } => {
                     self.render_macro(index, path, *ordinal, name, description, *ready, window, cx)
                 }
+                Row::HeldBack { path, why } => self.render_held_back(index, path, *why, window, cx),
             };
             list = list.child(element);
         }
@@ -870,470 +894,119 @@ impl AutomationPanelView {
         .into_any_element()
     }
 
-    fn run_summary(&self, run: &AutomationRun, cx: &App) -> String {
-        if run.state == "running" {
-            let pct = (run.progress >= 0.0).then(|| format!("{} %", run.progress.round()));
-            return match (run.task.is_empty(), pct) {
-                (false, Some(p)) => format!("{} · {p}", run.task),
-                (true, Some(p)) => p,
-                _ => run.task.clone(),
-            };
-        }
-        let word = match run.state.as_str() {
-            "applied" => self.tr("automation-applied", cx).to_string(),
-            "problems" => self.tr("automation-applied-problems-named", cx).to_string(),
-            "cancelled" => self.tr("automation-cancelled-de829e4f", cx).to_string(),
-            "failed" => self.tr("automation-failed-3f4ee3f8", cx).to_string(),
-            _ => String::new(),
-        };
-        let lines = match run.lines.len() {
-            0 => self
-                .tr("automation-nothing-logged-082026da", cx)
-                .to_string(),
-            1 => self.tr("automation-1-line", cx).to_string(),
-            n => {
-                let mut args = FluentArgs::new();
-                args.set("count", n);
-                self.i18n
-                    .read(cx)
-                    .runtime()
-                    .format("automation-lines", &args)
-            }
-        };
-        let duration = duration_text(run.duration_ms.unwrap_or(0));
-        [format!("{word}, {duration}"), run.document.clone(), lines]
-            .into_iter()
-            .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ")
-    }
-
-    fn render_runs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let roles = active_theme(cx).roles;
-        let muted = colour_to_rgba(roles.muted());
-        let runs = self.runtime.read(cx).progress().runs();
-        if runs.count() == 0 {
-            return div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(muted)
-                .child(self.tr("automation-no-macro-has-run-yet", cx))
-                .into_any_element();
-        }
-        let shown = if self.chosen_run > 0 && runs.row_of(self.chosen_run).is_some() {
-            self.chosen_run
-        } else {
-            runs.id_at(0)
-        };
-        let field = colour_to_rgba(roles.field());
-        let line = colour_to_rgba(roles.line());
-        let mut list = div()
-            .id("runList")
-            .max_h(px(5.0 * 52.0 + 2.0))
-            .overflow_y_scroll()
-            .bg(field)
-            .border_1()
-            .border_color(line)
-            .flex()
-            .flex_col();
-        let runs_snapshot: Vec<AutomationRun> = (0..runs.count())
-            .filter_map(|i| runs.run_at(i).cloned())
-            .collect();
-        for (row, run) in runs_snapshot.iter().enumerate() {
-            let chosen = run.id == shown;
-            let (role, tint) = match run.state.as_str() {
-                "applied" => ("run-applied", roles.text()),
-                "problems" => ("notice-warning", roles.warning()),
-                "cancelled" => ("run-cancelled", roles.warning()),
-                "failed" => ("notice-error", roles.danger()),
-                _ => ("run-busy", roles.text()),
-            };
-            let id = run.id;
-            let mut item = div()
-                .id(("run", row))
-                .relative()
-                .flex()
-                .flex_row()
-                .gap(px(10.0))
-                .px(px(10.0))
-                .py(px(6.0))
-                .cursor_pointer()
-                .child(div().pt(px(1.0)).child(icon(role, 16.0, tint, window, cx)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .gap(px(6.0))
-                                .child(
-                                    div()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(colour_to_rgba(roles.text()))
-                                        .child(run.macro_name.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .text_color(muted)
-                                        .child(run.script.clone()),
-                                )
-                                .child(div().text_color(muted).child(format!(
-                                    "{:02}:{:02}",
-                                    run.started.hour, run.started.minute
-                                ))),
-                        )
-                        .child(
-                            div()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_size(small_px(window, 1.0))
-                                .text_color(muted)
-                                .child(self.run_summary(run, cx)),
-                        ),
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.chosen_run = id;
-                    cx.notify();
-                }));
-            if chosen {
-                item = item.bg(colour_to_rgba(roles.select())).child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .bottom_0()
-                        .w(px(2.0))
-                        .bg(colour_to_rgba(roles.accent())),
-                );
-            } else {
-                let raised = colour_to_rgba(roles.raised());
-                item = item.hover(move |s| s.bg(raised));
-            }
-            if row > 0 {
-                item = item.border_t_1().border_color(line);
-            }
-            list = list.child(item);
-        }
-
-        let filter = self.log_filter.read(cx).text().trim().to_lowercase();
-        let run = runs.run(shown).cloned();
-        let lines: Vec<(RunLineLevel, String)> = run
-            .as_ref()
-            .map(|r| {
-                r.lines
-                    .iter()
-                    .filter(|l| filter.is_empty() || l.text.to_lowercase().contains(&filter))
-                    .map(|l| (l.level, l.text.clone()))
-                    .collect()
+    fn runs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<RunsView> {
+        self.runs
+            .get_or_insert_with(|| {
+                let (runtime, i18n) = (self.runtime.clone(), self.i18n.clone());
+                cx.new(|cx| RunsView::new(runtime, i18n, window, cx))
             })
-            .unwrap_or_default();
-        let total = run.as_ref().map_or(0, |r| r.lines.len());
-        let copy_text = runs.text(
-            shown,
-            false,
-            |l| filter.is_empty() || l.text.to_lowercase().contains(&filter),
-            false,
-        );
-        let can_copy = !lines.is_empty();
-        let tools = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(4.0))
-            .child(div().flex_1().child(self.log_filter.clone()))
-            .child(
-                icon_tool_button("runLogCopy", "edit-copy", can_copy, window, cx)
-                    .a11y_button(self.tr("automation-copy", cx))
-                    .hk_tooltip(self.tr("automation-copy-the-lines-shown", cx))
-                    .when(can_copy, |b| {
-                        b.on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
-                        })
-                    }),
-            );
-        let mono_size = small_px(window, 1.0);
-        let mono = move || div().font_family("monospace").text_size(mono_size);
-        let mut log = div()
-            .id("runLog")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .bg(field)
-            .border_1()
-            .border_color(line)
-            .p(px(4.0))
-            .flex()
-            .flex_col();
-        if lines.is_empty() {
-            log = log
-                .items_center()
-                .justify_center()
-                .child(div().text_color(muted).child(if total > 0 {
-                    self.tr("automation-no-lines-match", cx)
-                } else {
-                    self.tr("automation-nothing-logged-fd0c978b", cx)
-                }));
-        } else {
-            for (level, text) in lines {
-                let colour = match level {
-                    RunLineLevel::Debug(0) | RunLineLevel::Debug(1) | RunLineLevel::HostError => {
-                        roles.danger()
-                    }
-                    RunLineLevel::Debug(2) => roles.warning(),
-                    RunLineLevel::HostInfo => roles.muted(),
-                    _ => roles.text(),
-                };
-                let prefix = match level {
-                    RunLineLevel::Debug(_) => format!("[{}] ", AutomationRuns::level_name(level)),
-                    _ => String::new(),
-                };
-                log = log.child(
-                    mono()
-                        .text_color(colour_to_rgba(colour))
-                        .child(format!("{prefix}{text}")),
-                );
-            }
-        }
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .p(px(8.0))
-            .child(list)
-            .child(tools)
-            .child(log)
-            .into_any_element()
+            .clone()
     }
 
-    fn render_recommended(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let roles = active_theme(cx).roles;
-        let muted = colour_to_rgba(roles.muted());
-        let mut body = div().flex_1().min_h_0().flex().flex_col();
-        body = body.child(
-            div()
-                .px(px(10.0))
-                .pt(px(8.0))
-                .pb(px(2.0))
-                .text_size(small_px(window, 1.0))
-                .text_color(muted)
-                .child(self.tr("automation-installs-from-each-author-s", cx)),
-        );
-        let mut list = div()
-            .id("recommendedScripts")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col();
-        let autoload = self.runtime.read(cx).autoload_paths();
-        let installed =
-            |file: &str| !file.is_empty() && autoload.iter().any(|p| script_file_name(p) == file);
-        let mut group = String::new();
-        for (i, script) in crate::packages::recommended_scripts()
-            .into_iter()
-            .enumerate()
-        {
-            if script.group != group {
-                group = script.group.clone();
-                list = list.child(
-                    div()
-                        .h(px(28.0))
-                        .pl(px(12.0))
-                        .pt(px(6.0))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(colour_to_rgba(roles.text()))
-                        .child(group.clone()),
-                );
-            }
-            let is_installed = installed(&script.file_name);
-            let mut head = div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .min_h(px(26.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(colour_to_rgba(roles.text()))
-                        .child(script.name.clone()),
-                );
-            if is_installed {
-                head = head
-                    .child(icon("run-applied", 14.0, roles.text(), window, cx))
-                    .child(
-                        div()
-                            .text_color(colour_to_rgba(roles.text()))
-                            .child(self.tr("automation-installed-3be73273", cx)),
-                    );
-            }
-            list = list.child(
-                div()
-                    .id(("recommended", i))
-                    .pl(px(20.0))
-                    .pr(px(8.0))
-                    .pt(px(6.0))
-                    .pb(px(7.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.0))
-                    .child(head)
-                    .child(
-                        div()
-                            .pr(px(8.0))
-                            .text_color(colour_to_rgba(roles.text()))
-                            .child(script.line.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(small_px(window, 1.0))
-                            .text_color(muted)
-                            .child(script.author.clone()),
-                    ),
-            );
+    fn show_view(&mut self, view: ManagerView, cx: &mut Context<Self>) {
+        if view == ManagerView::Recommended && self.view != view {
+            self.runtime.update(cx, |rt, cx| rt.read_packages(cx));
         }
-        body.child(list).into_any_element()
-    }
-
-    fn render_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let menu = self.menu.clone()?;
-        let roles = active_theme(cx).roles;
-        let rt = self.runtime.read(cx);
-        let mut items: Vec<Option<(SharedString, bool, MenuAction)>> = Vec::new();
-        let at = match &menu {
-            RowMenu::Script { path, at } => {
-                let status = rt.scripts().iter().find(|s| s.path == *path);
-                let state = status.map(|s| ScriptRowState::from_protocol(s.state));
-                let builtin = hikari_automation::is_builtin_script(path);
-                let idle = !matches!(
-                    state,
-                    Some(ScriptRowState::Running) | Some(ScriptRowState::Loading) | None
-                );
-                items.push(Some((
-                    self.tr("automation-reload", cx),
-                    idle,
-                    MenuAction::Reload(path.clone()),
-                )));
-                items.push(Some((
-                    self.tr("automation-edit-script", cx),
-                    !builtin,
-                    MenuAction::Edit(path.clone()),
-                )));
-                items.push(None);
-                items.push(Some((
-                    self.tr("automation-unload", cx),
-                    state.is_some() && state != Some(ScriptRowState::Running) && !builtin,
-                    MenuAction::Unload(path.clone()),
-                )));
-                *at
-            }
-            RowMenu::Macro { path, ordinal, at } => {
-                let ready = rt.scripts().iter().find(|s| s.path == *path).is_some_and(
-                    |s: &ScriptStatus| s.state == hikari_lua_protocol::ScriptState::Ready,
-                );
-                items.push(Some((
-                    self.tr("automation-run", cx),
-                    ready && !rt.running(),
-                    MenuAction::Run(path.clone(), *ordinal),
-                )));
-                *at
-            }
-        };
-        let raised = colour_to_rgba(roles.raised());
-        let hover = colour_to_rgba(roles.hover());
-        let line = colour_to_rgba(roles.line());
-        let mut popup = div()
-            .id("automation-row-menu")
-            .occlude()
-            .child(hikari_shell::covers_web_views())
-            .min_w(px(180.0))
-            .py(px(4.0))
-            .bg(raised)
-            .border_1()
-            .border_color(line)
-            .rounded(px(ThemeMetrics::POPUP_RADIUS))
-            .shadow_md()
-            .flex()
-            .flex_col()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.menu = None;
-                cx.notify();
-            }));
-        for (i, item) in items.into_iter().enumerate() {
-            match item {
-                None => {
-                    popup = popup.child(div().h(px(1.0)).my(px(4.0)).mx(px(8.0)).bg(line));
-                }
-                Some((label, enabled, action)) => {
-                    let colour = if enabled {
-                        roles.text()
-                    } else {
-                        roles.disabled()
-                    };
-                    let mut row = div()
-                        .id(("menu-item", i))
-                        .a11y_menu_item(label.clone(), None, None, !enabled)
-                        .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                        .px(px(12.0))
-                        .flex()
-                        .items_center()
-                        .text_color(colour_to_rgba(colour))
-                        .child(label);
-                    if enabled {
-                        row =
-                            row.cursor_pointer()
-                                .hover(move |s| s.bg(hover))
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.menu = None;
-                                    this.apply(action.clone(), cx);
-                                }));
-                    }
-                    popup = popup.child(row);
-                }
-            }
-        }
-        Some(
-            deferred(anchored().position(at).snap_to_window().child(popup))
-                .with_priority(1)
-                .into_any_element(),
-        )
-    }
-
-    fn apply(&mut self, action: MenuAction, cx: &mut Context<Self>) {
-        match action {
-            MenuAction::Reload(path) => self.runtime.update(cx, |rt, cx| {
-                rt.reload(&path, cx);
-            }),
-            MenuAction::Unload(path) => self.runtime.update(cx, |rt, cx| rt.unload(&path, cx)),
-            MenuAction::Edit(path) => crate::runtime::edit_script(&path, cx),
-            MenuAction::Run(path, ordinal) => self.run_macro(&path, ordinal, cx),
-        }
+        self.view = view;
         cx.notify();
+    }
+
+    fn show_run(&mut self, run: i32, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_view(ManagerView::Runs, cx);
+        self.runs(window, cx)
+            .update(cx, |runs, cx| runs.choose(run, cx));
+    }
+
+    fn show_script(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_view(ManagerView::Scripts, cx);
+        self.filter.update(cx, |filter, cx| filter.clear(cx));
+        self.folded.remove("autoload");
+        let (rows, _) = self.rows(cx);
+        let first = rows.iter().enumerate().find_map(|(index, row)| match row {
+            Row::Macro {
+                path: of, ordinal, ..
+            } if of == path => Some((index, *ordinal)),
+            _ => None,
+        });
+        if let Some((index, ordinal)) = first {
+            self.current = Some((path.to_owned(), ordinal));
+            self.scroll.scroll_to_item(index);
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    fn recommended(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<RecommendedView> {
+        if let Some(view) = &self.recommended {
+            return view.clone();
+        }
+        let (runtime, i18n) = (self.runtime.clone(), self.i18n.clone());
+        let view = cx.new(|cx| RecommendedView::new(runtime, i18n, window, cx));
+        let shows = |this: &mut Self,
+                     _: &Entity<RecommendedView>,
+                     event: &RecommendedEvent,
+                     window: &mut Window,
+                     cx: &mut Context<Self>| match event {
+            RecommendedEvent::ShowScript(path) => this.show_script(path, window, cx),
+            RecommendedEvent::ShowRun(run) => this.show_run(*run, window, cx),
+        };
+        self._subs.push(cx.subscribe_in(&view, window, shows));
+        self.recommended = Some(view.clone());
+        view
     }
 }
 
-#[derive(Debug, Clone)]
-enum MenuAction {
-    Reload(String),
-    Edit(String),
-    Unload(String),
-    Run(String, usize),
+fn format_text(
+    i18n: &Entity<I18nEntity>,
+    id: &str,
+    args: &[(&str, &str)],
+    cx: &App,
+) -> SharedString {
+    let mut fluent = FluentArgs::new();
+    for (key, value) in args {
+        fluent.set(*key, (*value).to_owned());
+    }
+    SharedString::from(i18n.read(cx).runtime().format(id, &fluent))
+}
+
+/// The head of a group of rows; pressing it folds the group.
+fn section_row(
+    id: impl Into<ElementId>,
+    title: SharedString,
+    count: usize,
+    folded: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let roles = active_theme(cx).roles;
+    let text = colour_to_rgba(roles.text());
+    div()
+        .id(id)
+        .a11y_button(title.clone())
+        .flex_none()
+        .h(px(28.0))
+        .px(px(12.0))
+        .pt(px(6.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .cursor_pointer()
+        .child(chevron(folded, text.into()))
+        .child(
+            div()
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(text)
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(colour_to_rgba(roles.muted()))
+                .child(count.to_string()),
+        )
 }
 
 fn shown_error(script: &ScriptRow) -> String {
@@ -1377,15 +1050,36 @@ fn duration_text(ms: i64) -> String {
 
 impl Render for AutomationPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some((path, ordinal)) = self.runtime.update(cx, |rt, _| rt.take_recording()) {
+            cx.defer_in(window, move |this, window, cx| {
+                this.record(&path, ordinal, window, cx);
+            });
+        }
+        if let Some(run) = self.runtime.update(cx, |rt, _| rt.take_wanted_run()) {
+            self.show_run(run, window, cx);
+        }
+        if let Some(path) = self.runtime.update(cx, |rt, _| rt.take_wanted_script()) {
+            self.show_script(&path, window, cx);
+        }
+        self.shell_window = Self::shell_window(window, cx);
         let roles = active_theme(cx).roles;
         let header = self.render_header(window, cx);
         let body = match self.view {
             ManagerView::Scripts => self.render_scripts(window, cx),
-            ManagerView::Runs => self.render_runs(window, cx),
-            ManagerView::Recommended => self.render_recommended(window, cx),
+            ManagerView::Runs => div()
+                .flex_1()
+                .min_h_0()
+                .child(self.runs(window, cx))
+                .into_any_element(),
+            ManagerView::Recommended => div()
+                .flex_1()
+                .min_h_0()
+                .child(self.recommended(window, cx))
+                .into_any_element(),
         };
-        let mut root = div()
+        div()
             .id("hikari-automation-panel")
+            .relative()
             .size_full()
             .min_w(px(240.0))
             .bg(colour_to_rgba(roles.panel()))
@@ -1393,11 +1087,8 @@ impl Render for AutomationPanelView {
             .flex()
             .flex_col()
             .child(header)
-            .child(body);
-        if let Some(menu) = self.render_menu(cx) {
-            root = root.child(menu);
-        }
-        root
+            .child(body)
+            .children(self.render_question(cx))
     }
 }
 

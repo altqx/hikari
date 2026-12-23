@@ -80,7 +80,7 @@ impl HeaderTool {
             None => row,
         };
         match self.checked {
-            Some(checked) => row.checked(checked),
+            Some(checked) => row.toggle(checked),
             None => row,
         }
         .into()

@@ -10,7 +10,9 @@ use hikari_dock::{BasePanel, Panel, PanelEvent};
 use hikari_shell::controls::{
     CheckBox, ComboBox, Segment, SegmentedButtons, TextField, control_scope,
 };
-use hikari_shell::{HeaderTool, HeaderTools, LineLoop, MediaSessionHandle, header_row};
+use hikari_shell::{
+    HeaderTool, HeaderTools, LineLoop, active_shell_window, header_row, shell_window_of,
+};
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{UiFont, UiFontStyled as _};
 
@@ -58,6 +60,9 @@ impl EventEmitter<PanelEvent> for NodeSourcesView {}
 impl NodeSourcesView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let effects = NodeEffects::of(window, cx);
+        let shell = shell_window_of(window.window_handle().window_id(), cx)
+            .unwrap_or_else(|| active_shell_window(cx));
+        let line_loop = LineLoop::new(shell);
         let mut subscriptions =
             vec![
                 cx.subscribe(&effects, |this, _, event: &NodeEffectsEvent, cx| {
@@ -67,15 +72,7 @@ impl NodeSourcesView {
                     }
                 }),
             ];
-        if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
-            let mut seen = (LineLoop::has_video(cx), LineLoop::is_looping(cx));
-            subscriptions.push(cx.observe(&media, move |_, _, cx| {
-                let now = (LineLoop::has_video(cx), LineLoop::is_looping(cx));
-                if std::mem::replace(&mut seen, now) != now {
-                    cx.notify();
-                }
-            }));
-        }
+        subscriptions.extend(line_loop.redraw_on_change(cx));
         Self {
             effects,
             focus: cx.focus_handle(),
@@ -85,7 +82,7 @@ impl NodeSourcesView {
             style_filter: String::new(),
             chosen_only: false,
             anchor_row: None,
-            line_loop: LineLoop::default(),
+            line_loop,
             list_scroll: UniformListScrollHandle::new(),
             preview_scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
@@ -253,8 +250,8 @@ impl NodeSourcesView {
     fn header_tools(&self, cx: &mut Context<Self>) -> [HeaderTool; 2] {
         let c = self.effects.read(cx).controller();
         let preview_on = c.preview_on_video();
-        let can_loop = LineLoop::has_video(cx) && c.source().is_some();
-        let looping = LineLoop::is_looping(cx);
+        let can_loop = self.line_loop.has_video(cx) && c.source().is_some();
+        let looping = self.line_loop.is_looping(cx);
         let effects = self.effects.clone();
         let view = cx.entity();
         [
@@ -906,5 +903,98 @@ impl Render for NodeSourcesView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .child(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use gpui::{TestAppContext, WindowHandle};
+    use hikari_ass::load_ass;
+    use hikari_document::{DraftChange, SubtitleDocument};
+    use hikari_settings::WindowId;
+    use hikari_shell::{
+        MediaSessionEntity, MediaSessionHandle, VideoRequest, WorkspaceEntity, WorkspaceHandle,
+        media_session_in, register_shell_window,
+    };
+    use hikari_subtitle::DocumentTime;
+
+    use super::*;
+
+    #[gpui::test]
+    fn a_loop_follows_only_the_line_of_its_own_window(cx: &mut TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            let media = cx.new(|_| MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(media));
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+        });
+        let activate = |shell, cx: &mut TestAppContext| {
+            workspace.update(cx, |w, cx| w.activate_window(shell, cx));
+            cx.run_until_parked();
+        };
+        let [(first_panel, first), (panel, second)] = [0, 1].map(|_| {
+            let mut shell = WindowId(0);
+            let panel: WindowHandle<NodeSourcesView> = cx.add_window(|window, cx| {
+                shell = register_shell_window(window, cx);
+                NodeSourcesView::new(window, cx)
+            });
+            let effects = panel
+                .read_with(cx, |view, _| view.effects.clone())
+                .expect("open");
+            let song = load_ass(
+                b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                  Dialogue: 0,0:00:01.00,0:00:09.00,Default,,0,0,0,,{\\k50}ki{\\k50}ra\n",
+            );
+            let document = SubtitleDocument::new(song.document);
+            workspace.update(cx, |w, cx| w.create_unsaved_in(shell, document, cx));
+            activate(shell, cx);
+            let added = effects.update(cx, |e, cx| e.edit(cx, |c, doc| c.new_graph(doc)));
+            assert_eq!(added, Some(true));
+            (panel, shell)
+        });
+        let move_start_to =
+            |panel: WindowHandle<NodeSourcesView>, start_ms: i64, cx: &mut TestAppContext| {
+                let effects = panel
+                    .read_with(cx, |view, _| view.effects.clone())
+                    .expect("open");
+                let change = DraftChange {
+                    start: Some(DocumentTime::from_microseconds(start_ms * 1_000)),
+                    ..DraftChange::default()
+                };
+                let moved = effects.update(cx, |e, cx| {
+                    let line = e.controller().source().expect("a source line");
+                    e.edit(cx, |_, doc| {
+                        doc.edit_draft(line, &change) && doc.commit_draft()
+                    })
+                });
+                assert_eq!(moved, Some(true));
+                cx.run_until_parked();
+            };
+        let media = cx.update(|cx| media_session_in(second, cx)).expect("open");
+        let asked: Rc<RefCell<Vec<VideoRequest>>> = Rc::default();
+        let seen = Rc::clone(&asked);
+        let _sub = cx.update(|cx| {
+            cx.subscribe(&media, move |_, request: &VideoRequest, _| {
+                seen.borrow_mut().push(*request);
+            })
+        });
+        let loop_from = |start_ms| VideoRequest::LoopSpan {
+            start_ms,
+            end_ms: 9_000,
+        };
+
+        panel
+            .update(cx, |view, _, cx| view.loop_source(cx))
+            .expect("open");
+        media.update(cx, |media, cx| media.set_video_loops(true, cx));
+        move_start_to(panel, 3_000, cx);
+        assert_eq!(asked.take(), [loop_from(1_000), loop_from(3_000)]);
+
+        activate(first, cx);
+        move_start_to(first_panel, 4_000, cx);
+        assert_eq!(asked.take(), []);
     }
 }

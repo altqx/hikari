@@ -170,6 +170,11 @@ impl UiFont {
         self.mono_text_line_height(self.role_size(role), cx)
     }
 
+    /// Height of one line inside a text field, as Qt's `TextInput.contentHeight`.
+    pub fn field_text_height(&self, role: TypeRole, cx: &App) -> Pixels {
+        Self::font_height(&self.family, self.role_size(role), cx)
+    }
+
     pub fn install(family: SharedString, points: f32, cx: &mut App) {
         let next = Self::new(family, points, cx);
         cx.set_global(next);

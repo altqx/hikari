@@ -193,7 +193,7 @@ pub fn format_crash_record(record: &CrashRecord) -> String {
         }
     }
     let push_frames = |out: &mut String, key: &str, frames: &[CrashFrame]| {
-        for frame in frames.iter().take(MAX_CRASH_FRAMES) {
+        for frame in frames.iter().take(STRICT_MAX_FRAMES) {
             out.push_str(&format!("{key} {} 0x{:x}", frame.module, frame.offset));
             if let (Some(base), Some(debug_id)) = (frame.base, frame.debug_id.as_deref())
                 && !debug_id.is_empty()
@@ -511,5 +511,34 @@ fn matches_load(s: &str) -> bool {
                 && frac.bytes().all(|b| b.is_ascii_digit())
         }
         None => (1..=4).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_record_of_a_deep_stack_can_be_read() {
+        let deep = |module: &str| -> Vec<CrashFrame> {
+            (0..100)
+                .map(|offset| CrashFrame::plain(module, offset))
+                .collect()
+        };
+        let record = CrashRecord {
+            version: "0.1.0".to_owned(),
+            record_type: FREEZE_TYPE.to_owned(),
+            mechanism: "watchdog".to_owned(),
+            seconds: Some(12),
+            frames: deep("hikarisub"),
+            render_frames: deep("libc.so.6"),
+            ..CrashRecord::default()
+        };
+        let read = parse_strict_crash_record(&format_crash_record(&record)).unwrap();
+        assert_eq!(read.frames, record.frames[..STRICT_MAX_FRAMES]);
+        assert_eq!(
+            read.render_frames,
+            record.render_frames[..STRICT_MAX_FRAMES]
+        );
     }
 }

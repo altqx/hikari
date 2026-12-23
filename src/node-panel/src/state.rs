@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter, Global,
+    App, AppContext as _, BorrowAppContext as _, Context, Entity, EntityId, EventEmitter, Global,
     Subscription, Task, WeakEntity, Window,
 };
 use hikari_document::{DocumentId, DocumentSession, SessionSerial, SubtitleDocument};
@@ -14,11 +14,11 @@ use hikari_node_effects::sync_plugin_nodes_from_provider;
 use hikari_seams::{BlockedNodePlugin, NodePluginProvider, Point2D};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    ActiveDocumentChanged, CommandAvailability, CommandRegistry, DocumentSessionChanged,
-    DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged, LuaTrustGlobal,
-    MediaSessionChanged, MediaSessionEntity, MediaSessionHandle, PointPickCallback, PreviewSource,
-    ProjectsHandle, ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel,
-    VideoChange, VideoOverlayRegistry, WindowDocumentChanged, WorkspaceHandle, active_shell_window,
+    CommandAvailability, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
+    DraftFlushHook, I18nHandle, LocaleChanged, LuaTrustGlobal, MediaSessionChanged,
+    MediaSessionEntity, MediaSessionHandle, PointPickCallback, PreviewSource, ProjectsHandle,
+    ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel, VideoChange,
+    VideoOverlayRegistry, WindowDocumentChanged, WorkspaceHandle, active_shell_window,
     command_window, document_project, hide_from_video, lua_trust, lua_trust_given,
     media_session_in, register_panel_commands, shell_window_of, show_on_video,
 };
@@ -69,6 +69,7 @@ pub struct NodeEffects {
     poll_task: Option<Task<()>>,
     shown_on_video: Option<OnVideo>,
     attached: Attached,
+    followed_media: Option<(EntityId, Subscription)>,
     _subscriptions: Vec<Subscription>,
     _session_sub: Option<Subscription>,
     flush_hook: Option<u64>,
@@ -94,7 +95,6 @@ struct OnVideo {
 struct Attached {
     workspace: bool,
     i18n: bool,
-    media: bool,
     projects: bool,
 }
 
@@ -181,7 +181,7 @@ impl NodeEffects {
         let subscriptions = vec![
             cx.observe_global::<WorkspaceHandle>(|this, cx| this.attach_globals(cx)),
             cx.observe_global::<I18nHandle>(|this, cx| this.attach_globals(cx)),
-            cx.observe_global::<MediaSessionHandle>(|this, cx| this.attach_globals(cx)),
+            cx.observe_global::<MediaSessionHandle>(Self::follow_active_media),
             cx.observe_global::<ProjectsHandle>(|this, cx| this.attach_globals(cx)),
             cx.observe_global::<ServiceRegistryGlobal>(|this, cx| this.attach_services(cx)),
             cx.observe_global::<LuaTrustGlobal>(|this, cx| {
@@ -211,6 +211,7 @@ impl NodeEffects {
             poll_task: None,
             shown_on_video: None,
             attached: Attached::default(),
+            followed_media: None,
             _subscriptions: subscriptions,
             _session_sub: None,
             flush_hook: None,
@@ -282,24 +283,7 @@ impl NodeEffects {
                 }));
             self.attached.i18n = true;
         }
-        if !self.attached.media
-            && let Some(media) = self.media(cx)
-        {
-            self._subscriptions.push(cx.subscribe(
-                &media,
-                |this, media, event: &MediaSessionChanged, cx| {
-                    if event.clock_changed || event.timeline_changed {
-                        let ms = media.read(cx).position_ms(Instant::now());
-                        this.video_time_changed(ms, cx);
-                    }
-                    if event.timeline_changed {
-                        this.media_changed(cx);
-                    }
-                },
-            ));
-            self.attached.media = true;
-            self.media_changed(cx);
-        }
+        self.follow_media(cx);
         if !self.attached.projects
             && let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone())
         {
@@ -321,17 +305,33 @@ impl NodeEffects {
                     }
                 },
             ));
-            self._subscriptions.push(
-                cx.subscribe(&workspace, |this, _, _: &ActiveDocumentChanged, cx| {
-                    this.push_video_preview(cx)
-                }),
-            );
             self.attached.workspace = true;
             self.document = workspace.read(cx).active_in(window);
             self.project_changed(cx);
             let session = workspace.read(cx).active_session_in(window);
             self.bind_session(session, cx);
         }
+    }
+
+    fn follow_media(&mut self, cx: &mut Context<Self>) {
+        let Some(media) = self.media(cx) else {
+            return;
+        };
+        let followed = self.followed_media.as_ref().map(|(id, _)| *id);
+        if followed == Some(media.entity_id()) {
+            return;
+        }
+        let subscription = cx.subscribe(&media, |this, media, event: &MediaSessionChanged, cx| {
+            if event.clock_changed || event.timeline_changed {
+                let ms = media.read(cx).position_ms(Instant::now());
+                this.video_time_changed(ms, cx);
+            }
+            if event.timeline_changed {
+                this.media_changed(cx);
+            }
+        });
+        self.followed_media = Some((media.entity_id(), subscription));
+        self.media_changed(cx);
     }
 
     pub fn controller(&self) -> &NodeEffectsController {
@@ -475,7 +475,7 @@ impl NodeEffects {
     }
 
     fn video_time_changed(&mut self, ms: i64, cx: &mut Context<Self>) {
-        if !self.controller.shown() || !self.in_active_window(cx) {
+        if !self.controller.shown() {
             return;
         }
         let Some(session) = &self.session else {
@@ -780,7 +780,7 @@ impl NodeEffects {
     }
 
     fn push_video_preview(&mut self, cx: &mut Context<Self>) {
-        let session = self.session.clone().filter(|_| self.in_active_window(cx));
+        let session = self.session.clone();
         let shown = session.as_ref().and_then(|session| {
             Some(OnVideo {
                 document: session.read(cx).session().serial(),
@@ -811,11 +811,6 @@ impl NodeEffects {
         {
             hide_from_video(PreviewSource::NodeEffects(window), cx);
         }
-    }
-
-    fn in_active_window(&self, cx: &App) -> bool {
-        cx.try_global::<WorkspaceHandle>()
-            .is_some_and(|w| Some(w.0.read(cx).active_window()) == self.window)
     }
 }
 
@@ -1244,6 +1239,48 @@ mod tests {
         cx.run_until_parked();
         let file = String::from_utf8_lossy(&written(cx)).into_owned();
         assert!(file.contains("\"seed\":4711") && file.contains("com.example.glow"));
+    }
+
+    #[gpui::test]
+    fn the_source_line_follows_the_video_of_its_own_window(cx: &mut TestAppContext) {
+        let workspace = workspace(cx);
+        let media = cx.new(|_| MediaSessionEntity::new());
+        cx.update(|cx| cx.set_global(MediaSessionHandle(media)));
+        let windows = [open_window(cx), open_window(cx)];
+        let effects = windows[1].1.clone();
+        let song = load_ass(
+            b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}ki\n\
+              Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\\k50}ra\n",
+        );
+        let document = SubtitleDocument::new(song.document);
+        workspace.update(cx, |w, cx| w.create_unsaved_in(WindowId(1), document, cx));
+        cx.run_until_parked();
+        effects.update(cx, |e, cx| {
+            e.controller_mut(cx)
+                .set_measure(Some(Arc::new(NoopTextMeasurePort)));
+            e.set_mode(true, cx);
+            assert_eq!(e.edit(cx, |c, doc| c.new_graph(doc)), Some(true));
+            e.controller_mut(cx).set_preview_on_video(true);
+        });
+
+        let source_start_after = |window: usize, ms, cx: &mut TestAppContext| {
+            let media = windows[window].1.read_with(cx, |e, cx| e.media(cx));
+            media
+                .expect("open")
+                .update(cx, |media, cx| media.seek_ms(ms, Instant::now(), cx));
+            effects.read_with(cx, |e, cx| {
+                e.controller()
+                    .source_start_ms(e.document(cx).expect("open"))
+            })
+        };
+        for active in [0, 1] {
+            workspace.update(cx, |w, cx| w.activate_window(WindowId(active), cx));
+            cx.run_until_parked();
+            assert_eq!(source_start_after(1, 3_500, cx), 3_000);
+            assert_eq!(source_start_after(0, 1_500, cx), 3_000);
+            assert_eq!(source_start_after(1, 1_500, cx), 1_000);
+        }
     }
 
     #[gpui::test]

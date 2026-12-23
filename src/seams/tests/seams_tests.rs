@@ -7,8 +7,8 @@ use hikari_seams::{
     AudioMetadata, AudioPeakBuckets, AudioPeaksError, AudioPeaksPort, AudioTrackMeta,
     ChapterMarker, CombineOp, ComparisonSnapshot, CompiledRegex, CredentialStore, EditorField,
     EditorFocusChannel, FontDiagnostic, FontEnvironment, FontFaceInfo, FontQuery, FontResolver,
-    GlyphOutlinePort, GlyphStyle, JoinType, LineComparisonMarks, LuaNodeExecutor, MediaTimeline,
-    MemoryFont, MemoryFontSource, MorphAnalyzer, MorphToken, NodeCall, NodeFailure,
+    GlyphOutlinePort, GlyphStyle, JoinType, LineComparisonMarks, LuaNodeExecutor, MediaIndex,
+    MediaTimeline, MemoryFont, MemoryFontSource, MorphAnalyzer, MorphToken, NodeCall, NodeFailure,
     NodePluginListing, NodePluginProvider, NodePortSpec, NodePortType, NodeRows, NodeValue,
     PlaybackClock, PlaybackRangeUs, Point2D, ProblemFix, ProblemMarker, ProblemMarkersSnapshot,
     ProblemMarkersStore, ProblemSeverity, Rect2D, RegexCompileError, RegexEngine, RegexFlags,
@@ -110,7 +110,10 @@ fn media_timeline_maps_cfr_vfr_and_keyframes() {
     assert_eq!(timeline.frame_bounds_ms(4), Some((200, 242)));
     assert_eq!(timeline.ms_at_frame_for(3, true), Some(200));
 
-    timeline.set_handed_over_index(Some(PathBuf::from("/tmp/ep01.ffindex")));
+    timeline.set_video_index(Some(MediaIndex::saved(
+        PathBuf::from("ep01.ffindex"),
+        Some(1),
+    )));
     timeline.set_audio_tracks(vec![AudioTrackMeta {
         track: 1,
         language: "jpn".to_owned(),
@@ -214,6 +217,7 @@ fn editor_focus_problems_and_row_marks_isolate_sources() {
             code: Cow::Borrowed("cps"),
             message_ftl: Cow::Borrowed("problems-cps"),
             fallback_text: "high CPS".to_owned(),
+            source_name: None,
             fixes: Vec::new(),
         }],
         1,
@@ -228,6 +232,7 @@ fn editor_focus_problems_and_row_marks_isolate_sources() {
             code: Cow::Borrowed("spell"),
             message_ftl: Cow::Borrowed("grammar-typo"),
             fallback_text: "typo".to_owned(),
+            source_name: None,
             fixes: vec![ProblemFix {
                 label: "Fix".to_owned(),
                 replacement: "test".to_owned(),
@@ -283,6 +288,7 @@ fn editor_focus_problems_and_row_marks_isolate_sources() {
             code: Cow::Borrowed("hint"),
             message_ftl: Cow::Borrowed("problems-hint"),
             fallback_text: "suggestion".to_owned(),
+            source_name: None,
             fixes: Vec::new(),
         }],
         3,
@@ -372,7 +378,7 @@ impl SubtitleRenderer for StubSubRenderer {
     fn configure(&mut self, _cfg: &SubtitleRenderConfig) -> Result<(), ServiceError> {
         Ok(())
     }
-    fn add_memory_font(&mut self, _name: &str, _bytes: &[u8]) {}
+    fn add_memory_font(&mut self, _name: &str, _bytes: &Arc<[u8]>) {}
     fn clear_memory_fonts(&mut self) {}
     fn set_script(&mut self, _ass_bytes: &[u8]) -> Result<(), ServiceError> {
         Ok(())

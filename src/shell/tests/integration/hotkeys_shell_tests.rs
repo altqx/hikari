@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -8,7 +9,10 @@ use gpui::{
     IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext,
     Window, div,
 };
-use hikari_hotkeys::{HotkeyAnswer, RegisteredPluginCommand, VIDEO_PLAY_PAUSE_ID, hotkey_id_of};
+use hikari_hotkeys::{
+    HotkeyAnswer, MacroProblem, RegisteredMacroCommand, RegisteredPluginCommand, UnusableMacro,
+    VIDEO_PLAY_PAUSE_ID, hotkey_id_of,
+};
 use hikari_i18n::I18n;
 use hikari_settings::{AutomationHotkey, Defaults};
 use hikari_shell::{
@@ -204,6 +208,10 @@ fn a_plugin_shortcut_runs_its_command_and_shows_in_its_menu_row(cx: &mut TestApp
             km.display_shortcut_for("plugin.hello.run", None).as_deref(),
             Some("Alt+Ctrl+H")
         );
+        for n in 0..8 {
+            let uninstalled = format!("plugin.uninstalled-{n}.run");
+            km.set_script_binding(&uninstalled, HotkeyWindow::Global, "Alt-Ctrl-H", cx);
+        }
     });
     let (_, cx) = cx.add_window_view(|window, cx| {
         let focus = cx.focus_handle();
@@ -251,6 +259,51 @@ fn stored_shortcuts_of_retired_commands_are_removed_and_reported(cx: &mut TestAp
     assert!(notices[0].1.contains("Ctrl-1"));
     assert_eq!(notices[1].0, LogSeverity::Warning);
     assert!(notices[1].1.contains("Nokey"));
+}
+
+#[gpui::test]
+fn a_changed_script_gets_its_shortcut_back_only_when_a_shortcut_is_recorded(
+    cx: &mut TestAppContext,
+) {
+    const ID: &str = "Script clean.lua-0";
+    let clean = |script_sha256: &str| RegisteredMacroCommand {
+        id: ID.to_owned(),
+        title: "Clean".to_owned(),
+        script_name: "Cleaner".to_owned(),
+        script_sha256: script_sha256.to_owned(),
+    };
+    let keymap = cx.new(|_| KeymapEntity::with_defaults());
+    keymap.update(cx, |km, cx| {
+        let saved_sha256 = |km: &KeymapEntity| {
+            let saved = km.saved_script_binding(ID).unwrap();
+            saved.script_sha256.clone()
+        };
+        km.set_macros([clean("old")], BTreeMap::new(), cx);
+        km.set_script_binding(ID, HotkeyWindow::Global, "Alt-Ctrl-C", cx);
+        assert_eq!(km.script_registry().macro_problem(ID), None);
+
+        let changed = UnusableMacro {
+            problem: MacroProblem::Changed,
+            current: Some(clean("new")),
+        };
+        km.set_macros([], BTreeMap::from([(ID.to_owned(), changed)]), cx);
+        assert_eq!(
+            km.script_registry().macro_problem(ID),
+            Some(MacroProblem::Changed)
+        );
+        assert_eq!(km.script_registry().active_shortcut(ID), None);
+
+        km.set_script_binding(ID, HotkeyWindow::Global, "Ctrl+Alt+C", cx);
+        assert_eq!(saved_sha256(km), "old");
+        km.record_macro_shortcut(ID, "Alt-Ctrl-C", cx);
+        assert_eq!(saved_sha256(km), "new");
+
+        km.set_macros([], BTreeMap::new(), cx);
+        assert_eq!(
+            km.script_registry().macro_problem(ID),
+            Some(MacroProblem::MissingScript)
+        );
+    });
 }
 
 struct DialogRoot(Entity<DialogHost>);

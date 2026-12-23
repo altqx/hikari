@@ -116,7 +116,8 @@ mod tests {
             cx.set_global(VideoCoverHandle(Rc::new(Recorded(Rc::clone(&sent)))));
             i18n
         });
-        let (view, vcx) = cx.add_window_view(|_, cx| VideoPanelView::new(i18n, cx));
+        let (view, vcx) =
+            cx.add_window_view(|_, cx| VideoPanelView::new(hikari_settings::WindowId(0), i18n, cx));
         let press = |name: &'static str, is_held: bool, vcx: &mut gpui::VisualTestContext| {
             let ev = KeyDownEvent {
                 keystroke: Keystroke::parse(name).expect("a key"),

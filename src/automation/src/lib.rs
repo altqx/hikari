@@ -28,6 +28,7 @@ pub mod manager;
 pub mod project_automation;
 pub mod registry;
 pub mod runs;
+pub mod script_approval;
 pub mod script_host;
 pub mod script_resolution;
 pub mod services;
@@ -55,7 +56,8 @@ pub use extents_cache::{
     TextMeasurePort, TextMeasureStyle, parse_text_measure_style,
 };
 pub use folders::{
-    AutomationFolders, automation_folders, choose_autoload_scripts, script_in_folder,
+    AutomationFolders, BehindDrive, automation_folders, choose_autoload_scripts, folder_holding,
+    script_in_folder,
 };
 pub use frame_times::{AegisubFrameTimes, TIMECODES_DENOMINATOR, Timecodes};
 pub use frequency_peaks::{
@@ -113,6 +115,10 @@ pub use runs::{
     AutomationRun, AutomationRunLine, AutomationRunLines, AutomationRuns, RunLineLevel,
     RunTimestamp,
 };
+pub use script_approval::{
+    AskedFile, LoadPermission, ScriptApprovals, content_sha256, guard_allows, guard_allows_native,
+    script_files_under,
+};
 pub use script_host::{
     DialogHandler, DialogReply, EventListener, LuaScriptHost, RunOutcome, ScriptHostEvent,
     ScriptHostState, ServiceHandler, ServiceReply,
@@ -128,8 +134,8 @@ pub use script_resolution::{
 pub use services::{
     AutomationServiceRouter, ClipboardPort, EditorPort, FilePickerMode, FilePickerPort,
     FilePickerRequest, GlyphOutline, GlyphOutlinePort, GlyphStyle, HelperTransport, MacroMediaPort,
-    PeakAudio, ProjectProperties, ScriptResolutionPort, ScriptResolutionRequest, VideoFrame,
-    VideoSize,
+    PeakAudio, ProjectProperties, RouterMemory, ScriptResolutionPort, ScriptResolutionRequest,
+    VideoFrame, VideoSetup, VideoSize,
 };
 pub use template_preview::{
     KaraokeTemplaterPort, PreviewRun, TemplateKind, TemplatePreviewWindow, is_generated_line,

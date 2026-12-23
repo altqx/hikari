@@ -4,6 +4,7 @@ pub mod analysis;
 mod decode_thread;
 pub mod frame;
 pub mod fullscreen;
+pub mod index_helper;
 pub mod indexed_source;
 pub mod overlay;
 pub mod playback;

@@ -555,10 +555,6 @@ main-window-don-t-ask-again = மீண்டும் கேட்காதே
 
 main-window-details = விவரங்கள்
 
-main-window-expanded = விரிக்கப்பட்டது
-
-main-window-collapsed = சுருக்கப்பட்டது
-
 main-window-copy-details = விவரங்களை நகலெடு
 
 main-window-notices = அறிவிப்புகள்

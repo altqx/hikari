@@ -338,12 +338,6 @@ styles-style-named-already-exists = “{ $arg1 }” 스타일이 이미 있습�
 
 styles-none = 없음
 
-styles-styles-used-styles-deleted =
-    사용된 스타일:
-    { $arg1 }
-    삭제된 스타일:
-    { $arg2 }
-
 styles-line = { $arg1 }번 줄 · { $arg2 }
 
 styles-styles-aae0192b = 스타일

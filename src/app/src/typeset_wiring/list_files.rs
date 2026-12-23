@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -7,12 +8,15 @@ use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::App;
 use hikari_i18n::FluentArgs;
-use hikari_settings::{FileProblem, project_path_of};
+use hikari_settings::{FileProblem, WindowId, project_path_of};
 use hikari_shell::{
     I18nHandle, LogNoticeRequest, LogSeverity, ProjectChanged, ProjectsHandle, SettingsHandle,
-    WorkspaceHandle, active_project, document_project, log_line, post_notice,
+    log_line, post_notice,
 };
-use hikari_visual_overlay::{set_project_list_files, visual_tools};
+use hikari_visual_overlay::{
+    VisualToolsController, flush_list_files, set_project_list_files, set_user_list_files,
+    windows_with_tools,
+};
 use hikari_workspace::list_files::{
     ConvertFn, ListFile, ListFormat, ListReport, SHAPES_FORMAT, TAGS_FORMAT, read_legacy_shapes,
     read_legacy_tags, shapes_to_toml, tags_to_toml,
@@ -115,23 +119,49 @@ fn report_to(events: &UnboundedSender<FileEvent>) -> ListReport {
 }
 
 #[derive(Clone)]
+struct FollowedProject {
+    root: PathBuf,
+    shapes: Option<Arc<ListFile>>,
+    tags: Option<Arc<ListFile>>,
+}
+
+#[derive(Clone)]
 struct ProjectLists {
-    root: Rc<RefCell<Option<PathBuf>>>,
+    followed: Rc<RefCell<BTreeMap<WindowId, FollowedProject>>>,
     events: UnboundedSender<FileEvent>,
 }
 
 impl ProjectLists {
     fn follow(&self, cx: &mut App) {
-        let root = match cx.global::<WorkspaceHandle>().0.read(cx).active_document() {
-            Some(document) => document_project(document, cx),
-            None => active_project(cx),
+        for shell in windows_with_tools(cx) {
+            let projects = cx.global::<ProjectsHandle>().0.read(cx);
+            let root = projects.project(shell).map(|project| project.root.clone());
+            let known = self.followed.borrow().get(&shell).map(|p| p.root.clone());
+            if known == root {
+                continue;
+            }
+            let project = root.map(|root| self.lists_of(root));
+            let (shapes, tags) = match project {
+                Some(project) => {
+                    self.followed.borrow_mut().insert(shell, project.clone());
+                    (project.shapes, project.tags)
+                }
+                None => {
+                    self.followed.borrow_mut().remove(&shell);
+                    (None, None)
+                }
+            };
+            set_project_list_files(shell, shapes, tags, cx);
         }
-        .map(|project| project.root);
-        if self.root.replace(root.clone()) == root {
-            return;
+    }
+
+    fn lists_of(&self, root: PathBuf) -> FollowedProject {
+        let followed = self.followed.borrow();
+        if let Some(open) = followed.values().find(|project| project.root == root) {
+            return open.clone();
         }
         let file = |id: &str, format: &'static ListFormat| {
-            let path = project_path_of(id, root.as_deref()?)?;
+            let path = project_path_of(id, &root)?;
             Some(ListFile::new(
                 path,
                 None,
@@ -140,24 +170,25 @@ impl ProjectLists {
                 report_to(&self.events),
             ))
         };
-        let shapes = file("shapes", &SHAPES_FORMAT);
-        let tags = file("tags", &TAGS_FORMAT);
-        set_project_list_files(shapes, tags, cx);
+        FollowedProject {
+            shapes: file("shapes", &SHAPES_FORMAT),
+            tags: file("tags", &TAGS_FORMAT),
+            root,
+        }
+    }
+
+    fn follow_soon(&self, cx: &mut App) {
+        let lists = self.clone();
+        cx.defer(move |cx| lists.follow(cx));
     }
 
     fn install(self, cx: &mut App) {
         let projects = cx.global::<ProjectsHandle>().0.clone();
-        let workspace = cx.global::<WorkspaceHandle>().0.clone();
         let lists = self.clone();
         cx.subscribe(&projects, move |_, _: &ProjectChanged, cx| lists.follow(cx))
             .detach();
-        let lists = self.clone();
-        cx.observe(&workspace, move |_, cx| {
-            let lists = lists.clone();
-            cx.defer(move |cx| lists.follow(cx));
-        })
-        .detach();
-        self.follow(cx);
+        cx.observe_new(move |_: &mut VisualToolsController, _, cx| self.follow_soon(cx))
+            .detach();
     }
 }
 
@@ -187,7 +218,6 @@ pub(super) fn install(cx: &mut App) {
     }) else {
         return;
     };
-    let tools = visual_tools(cx);
     let (sender, mut events) = unbounded();
     let shapes = list_file(
         &folder,
@@ -205,12 +235,9 @@ pub(super) fn install(cx: &mut App) {
         Arc::new(|path| read_legacy_tags(path).map(|items| tags_to_toml(&items))),
         report_to(&sender),
     );
-    tools.update(cx, |tools, cx| {
-        tools.set_shapes_file(shapes, cx);
-        tools.set_all_tags_file(tags, cx);
-    });
+    set_user_list_files(shapes, tags, cx);
     ProjectLists {
-        root: Rc::default(),
+        followed: Rc::default(),
         events: sender,
     }
     .install(cx);
@@ -221,7 +248,7 @@ pub(super) fn install(cx: &mut App) {
     })
     .detach();
     cx.on_app_quit(move |cx| {
-        tools.read(cx).flush_list_files();
+        flush_list_files(cx);
         async {}
     })
     .detach();
@@ -230,15 +257,17 @@ pub(super) fn install(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use gpui::AppContext as _;
-    use hikari_settings::{Defaults, WindowId};
+    use hikari_settings::Defaults;
     use hikari_shell::{
-        I18nEntity, OpenProject, SettingsEntity, WorkspaceEntity, install_shell_globals,
+        I18nEntity, OpenProject, SettingsEntity, WorkspaceEntity, WorkspaceHandle,
+        install_shell_globals,
     };
+    use hikari_visual_overlay::visual_tools;
 
     use super::*;
 
     fn shape_names(cx: &mut App) -> Vec<String> {
-        let tools = visual_tools(cx);
+        let tools = visual_tools(WindowId(0), cx);
         let shapes = tools.read(cx).shape_presets();
         shapes.iter().map(|shape| shape.name.clone()).collect()
     }

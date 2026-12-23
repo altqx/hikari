@@ -1,30 +1,35 @@
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use gpui::{App, BorrowAppContext as _, ClipboardItem, Entity, WeakEntity};
 use hikari_document::{CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_grid_core::{
-    FilterSettings, FrameAnimations, FrameTimes, GridTagsMode, InsertWhere, JoinKind,
-    LegacyTimebase, OriginalColumns, PasteConversion, SortKey, SplitText, TextExtents,
-    TextMeasurePort, convert_folds_to_groups, copy_rows, copy_rows_extradata,
-    default_word_segments, delete_lines, delete_text, delete_text_keep_tags, duplicate_lines,
-    filter_by, filter_lines, hide_selected_lines, insert_line, insert_with_frame_times, join_lines,
-    make_continuous, make_groups, move_lines, paste_rows, set_fps_from_video, sort_lines,
-    split_at_video_time, split_by_karaoke, split_by_text, split_into_frames, swap_lines,
-    translation_mode, turn_off_filtering,
+    FilterSettings, FoldConversion, FrameAnimations, FrameTimes, GridColumn, GridTagsMode,
+    InsertWhere, JoinKind, LegacyTimebase, OriginalColumns, PasteConversion, SortKey, SplitText,
+    TextExtents, TextMeasurePort, can_move_lines, convert_folds_to_groups, copy_rows,
+    copy_rows_extradata, default_word_segments, delete_lines, delete_text, delete_text_keep_tags,
+    duplicate_lines, filter_by, filter_lines, hide_selected_lines, insert_line,
+    insert_with_frame_times, join_lines, make_continuous, make_groups, move_lines, paste_rows,
+    set_fps_from_video, sort_lines, split_at_video_time, split_by_karaoke, split_by_text,
+    split_into_frames, swap_lines, translation_mode, turn_off_filtering,
 };
+use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_seams::{TextMeasureStyle, Timecodes};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, DocumentSessionEntity,
-    GRID_AI_MENU, HotkeyWindow, MediaSessionHandle, MenuItem, ServiceRegistryGlobal,
-    SettingsHandle, WorkspaceHandle,
+    GRID_AI_MENU, HotkeyWindow, I18nHandle, LogSeverity, MediaSessionHandle, MenuItem,
+    ServiceRegistryGlobal, SettingsHandle, WorkspaceHandle, log_notice, register_panel_menu,
+    show_status_message,
 };
 use hikari_subtitle::{LineId, LineVisibility, Record, SubtitleFormat};
 use hikari_tools::text_commands::{self, TextCommand, TextServices};
 use serde_json::{Value, json};
 
-use crate::view::GridView;
+use crate::selection_facts::SelectionFact;
+use crate::video_commands::{select_line_from_video, select_visible_lines, snap_to_keyframe};
+use crate::view::{GridView, PANEL_GRID, has_aegisub_folds};
 
 const EXTRADATA_MIME: &str = "application/x-hikarisub-extradata";
 
@@ -42,10 +47,49 @@ const COLUMN_TOGGLES: [(&str, u32, &str, bool); 11] = [
     ("GRID_HIDE_WRAPS", 8192, "grid-line-wraps", false),
 ];
 
+const HSS_COLUMN_TOGGLES: [(&str, GridColumn, &str, &str); 2] = [
+    (
+        "grid.toggle_speaker_column",
+        GridColumn::Speaker,
+        "grid-speaker",
+        "GRID_HIDE_ACTOR",
+    ),
+    (
+        "grid.toggle_status_column",
+        GridColumn::Status,
+        "grid-status",
+        "GRID_HIDE_EFFECT",
+    ),
+];
+
+const TAGS_MODE_MESSAGE_TIME: Duration = Duration::from_secs(5);
+
 const TOGGLE_FILTER_STYLE: &str = "grid.toggle_filter_style";
 
+fn show_tags_mode(mode: GridTagsMode, cx: &mut App) {
+    let message = match mode {
+        GridTagsMode::Show => "grid-tags-in-the-grid-show",
+        GridTagsMode::ReplaceWithSymbol => "grid-tags-in-the-grid-replace",
+        GridTagsMode::Hide => "grid-tags-in-the-grid-hide",
+    };
+    let Some(i18n) = cx.try_global::<I18nHandle>() else {
+        return;
+    };
+    let text = i18n.0.read(cx).get(message).into_owned();
+    show_status_message(text, TAGS_MODE_MESSAGE_TIME, cx);
+}
+
 /// Rows the Grid adds to the top of its panel ⋯ menu, in qt-final order (Main.qml `hostedMenus`, `panelOwnItems`).
-pub fn grid_panel_menu_items() -> Vec<MenuItem> {
+fn grid_panel_menu_items(cx: &mut App) -> Vec<MenuItem> {
+    let styles = filter_style_choices(cx)
+        .into_iter()
+        .map(|(name, on)| {
+            MenuItem::literal(TOGGLE_FILTER_STYLE, name.replace('&', "&&"))
+                .args(json!({ "style": name }))
+                .toggle(on)
+                .into()
+        })
+        .collect();
     let filtering = vec![
         MenuItem::command("GRID_FILTER", "grid-filter"),
         MenuItem::command("GRID_FILTER_BY_NOTHING", "grid-turn-off-filtering"),
@@ -55,11 +99,9 @@ pub fn grid_panel_menu_items() -> Vec<MenuItem> {
             "grid-filter-hides-selected-lines",
         ),
         MenuItem::command("GRID_FILTER_BY_DIALOGUES", "grid-hide-comments"),
-        MenuItem::submenu(
-            "grid.filter_styles",
-            "grid-hide-lines-with-styles",
-            Vec::new(),
-        ),
+        MenuItem::submenu("grid.filter_styles", "grid-hide-lines-with-styles", styles)
+            .submenu_icon("styles")
+            .submenu_enabled(active_is_ass(cx)),
         MenuItem::command("GRID_FILTER_BY_DOUBTFUL", "grid-show-unconfirmed"),
         MenuItem::command("GRID_FILTER_BY_UNTRANSLATED", "grid-show-untranslated"),
         MenuItem::Separator,
@@ -74,8 +116,9 @@ pub fn grid_panel_menu_items() -> Vec<MenuItem> {
         ),
     ];
     vec![
-        MenuItem::submenu("grid.filtering", "grid-filtering", filtering),
-        MenuItem::submenu("grid.columns", "grid-columns", column_menu_items()),
+        MenuItem::submenu("grid.filtering", "grid-filtering", filtering).submenu_icon("filter"),
+        MenuItem::submenu("grid.columns", "grid-columns", column_menu_items())
+            .submenu_icon("columns"),
         MenuItem::command(
             "GRID_FILTER_IGNORE_IN_ACTIONS",
             "grid-ignore-filtering-in-some-actions",
@@ -86,10 +129,16 @@ pub fn grid_panel_menu_items() -> Vec<MenuItem> {
 
 /// Column show/hide rows shared by the panel ⋯ Columns submenu and the header right-click menu.
 pub fn column_menu_items() -> Vec<MenuItem> {
-    let mut columns: Vec<MenuItem> = COLUMN_TOGGLES
-        .iter()
-        .map(|&(id, _, label, _)| MenuItem::command(id, label))
-        .collect();
+    let mut columns: Vec<MenuItem> = Vec::new();
+    for (id, _, label, _) in COLUMN_TOGGLES {
+        columns.push(MenuItem::command(id, label));
+        columns.extend(
+            HSS_COLUMN_TOGGLES
+                .iter()
+                .filter(|(.., after)| *after == id)
+                .map(|&(id, _, label, _)| MenuItem::command(id, label)),
+        );
+    }
     columns.extend([
         MenuItem::Separator,
         MenuItem::command("grid.toggle_hide_empty_columns", "grid-hide-empty-columns"),
@@ -98,15 +147,11 @@ pub fn column_menu_items() -> Vec<MenuItem> {
     columns
 }
 
-/// Style names of the active script with whether "Hide lines with styles" holds each; rows run
-/// `grid.toggle_filter_style` with `{"style": name}`.
-pub fn grid_filter_style_choices(cx: &App) -> Vec<(String, bool)> {
+fn filter_style_choices(cx: &App) -> Vec<(String, bool)> {
     let Some(session) = active_session(cx) else {
         return Vec::new();
     };
-    let held: Vec<String> = cx
-        .try_global::<GridMenuGrid>()
-        .and_then(|g| g.0.upgrade())
+    let held: Vec<String> = active_grid(cx)
         .map(|g| g.read(cx).filter_styles().to_vec())
         .unwrap_or_default();
     session
@@ -128,21 +173,51 @@ pub fn grid_filter_style_choices(cx: &App) -> Vec<(String, bool)> {
         .collect()
 }
 
-struct GridMenuGrid(WeakEntity<GridView>);
+#[derive(Default)]
+struct WindowGrids(HashMap<WindowId, WeakEntity<GridView>>);
 
-impl gpui::Global for GridMenuGrid {}
+impl gpui::Global for WindowGrids {}
+
+pub(crate) fn active_window(cx: &App) -> WindowId {
+    cx.try_global::<WorkspaceHandle>()
+        .map_or(WindowId(0), |workspace| {
+            workspace.0.read(cx).active_window()
+        })
+}
+
+pub(crate) fn active_grid(cx: &App) -> Option<Entity<GridView>> {
+    cx.try_global::<WindowGrids>()?
+        .0
+        .get(&active_window(cx))?
+        .upgrade()
+}
+
+pub(crate) fn update_active_grid<R>(
+    cx: &mut App,
+    f: impl FnOnce(&mut GridView, &mut gpui::Context<GridView>) -> R,
+) -> Result<R, CommandError> {
+    let grid =
+        active_grid(cx).ok_or_else(|| CommandError::Execution("grid panel closed".into()))?;
+    Ok(grid.update(cx, f))
+}
 
 /// Lines grid actions apply to, qt-final's `shownLines()`; `None` without a grid.
 pub fn grid_action_lines(cx: &App) -> Option<HashSet<LineId>> {
-    let grid = cx.try_global::<GridMenuGrid>()?.0.upgrade()?;
-    Some(grid.read(cx).action_lines())
+    Some(active_grid(cx)?.read(cx).action_lines())
+}
+
+/// "Ignore filtering in actions", qt-final's `ignoreInActions()`.
+pub fn grid_ignores_filter_in_actions(cx: &App) -> bool {
+    cx.try_global::<GridMenuGrid>()
+        .and_then(|grid| grid.0.upgrade())
+        .is_some_and(|grid| grid.read(cx).ignore_filtering())
 }
 
 pub fn update_grid_original_columns(
     change: impl FnOnce(&mut OriginalColumns, &SubtitleDocument, bool),
     cx: &mut App,
 ) {
-    let grid = cx.try_global::<GridMenuGrid>().and_then(|g| g.0.upgrade());
+    let grid = active_grid(cx);
     let document = active_session(cx).map(|s| s.read(cx).document().clone());
     if let (Some(grid), Some(document)) = (grid, document) {
         grid.update(cx, |grid, cx| {
@@ -154,6 +229,11 @@ pub fn update_grid_original_columns(
 fn active_is_ass(cx: &App) -> bool {
     active_session(cx)
         .is_some_and(|s| s.read(cx).session().document().parts().format == SubtitleFormat::Ass)
+}
+
+fn active_has_end_times(cx: &App) -> bool {
+    active_session(cx)
+        .is_none_or(|s| s.read(cx).session().document().parts().format != SubtitleFormat::TmPlayer)
 }
 
 fn enabled_if(on: bool) -> CommandAvailability {
@@ -259,7 +339,7 @@ fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
         .active_session_entity()
 }
 
-fn require_session(cx: &App) -> Result<Entity<DocumentSessionEntity>, CommandError> {
+pub(crate) fn require_session(cx: &App) -> Result<Entity<DocumentSessionEntity>, CommandError> {
     active_session(cx).ok_or_else(|| CommandError::Execution("no active document".into()))
 }
 
@@ -272,7 +352,7 @@ fn shown_frame(cx: &App) -> Option<(i64, i64)> {
     Some((start, next))
 }
 
-fn video_position_ms(cx: &App) -> i64 {
+pub(crate) fn video_position_ms(cx: &App) -> i64 {
     cx.try_global::<MediaSessionHandle>()
         .and_then(|h| {
             let media = h.0.read(cx);
@@ -288,7 +368,7 @@ fn video_position_ms(cx: &App) -> i64 {
         .unwrap_or(0)
 }
 
-fn timebase(cx: &App) -> LegacyTimebase {
+pub(crate) fn timebase(cx: &App) -> LegacyTimebase {
     let Some(media) = cx.try_global::<MediaSessionHandle>() else {
         return LegacyTimebase::default();
     };
@@ -320,7 +400,7 @@ fn timebase(cx: &App) -> LegacyTimebase {
 
 fn setting_bool(id: &str, cx: &App) -> bool {
     cx.try_global::<SettingsHandle>()
-        .is_some_and(|s| s.0.read(cx).boolean(id, WindowId(0)))
+        .is_some_and(|s| s.0.read(cx).boolean(id, active_window(cx)))
 }
 
 fn collated(a: &[u8], b: &[u8]) -> Ordering {
@@ -386,18 +466,14 @@ fn utf16_line_breaks(text: &[u16]) -> Vec<usize> {
     out
 }
 
-fn run_text_command(
-    c: &GridCommands,
-    command: TextCommand,
-    cx: &mut App,
-) -> Result<Value, CommandError> {
+fn run_text_command(command: TextCommand, cx: &mut App) -> Result<Value, CommandError> {
     let mut port = measure(cx);
     let services = TextServices {
         upper: &utf16_upper,
         lower: &utf16_lower,
         line_breaks: &utf16_line_breaks,
     };
-    c.edit(cx, |s, visible| {
+    edit(cx, |s, visible| {
         text_commands::run(s, command, &services, &mut port, visible)
     })
 }
@@ -410,64 +486,39 @@ fn measure(cx: &App) -> SeamMeasure {
     SeamMeasure(port)
 }
 
-struct GridCommands {
-    grid: WeakEntity<GridView>,
+fn edit(
+    cx: &mut App,
+    f: impl FnOnce(&mut DocumentSession, Option<&dyn Fn(LineId) -> bool>) -> Result<(), CommandRefusal>,
+) -> Result<Value, CommandError> {
+    let session = require_session(cx)?;
+    let shown = grid_action_lines(cx);
+    let visible = shown
+        .as_ref()
+        .map(|set| move |id: LineId| set.contains(&id));
+    let result = session.update(cx, |s, cx| {
+        s.update_session(cx, |doc| {
+            f(doc, visible.as_ref().map(|v| v as &dyn Fn(LineId) -> bool))
+        })
+    });
+    Ok(json!({ "applied": result.is_ok() }))
 }
 
-impl GridCommands {
-    fn shown(&self, cx: &App) -> Option<HashSet<LineId>> {
-        self.grid.upgrade().map(|g| g.read(cx).action_lines())
-    }
-
-    fn edit(
-        &self,
-        cx: &mut App,
-        f: impl FnOnce(
-            &mut DocumentSession,
-            Option<&dyn Fn(LineId) -> bool>,
-        ) -> Result<(), CommandRefusal>,
-    ) -> Result<Value, CommandError> {
-        let session = require_session(cx)?;
-        let shown = self.shown(cx);
-        let visible = shown
-            .as_ref()
-            .map(|set| move |id: LineId| set.contains(&id));
-        let result = session.update(cx, |s, cx| {
-            s.update_session(cx, |doc| {
-                f(doc, visible.as_ref().map(|v| v as &dyn Fn(LineId) -> bool))
-            })
-        });
-        Ok(json!({ "applied": result.is_ok() }))
-    }
-
-    fn filter(
-        &self,
-        cx: &mut App,
-        f: impl FnOnce(
-            &mut DocumentSession,
-            Option<&dyn Fn(LineId) -> bool>,
-        ) -> Result<(), CommandRefusal>,
-    ) -> Result<Value, CommandError> {
-        let session = require_session(cx)?;
-        let kept = session.read(cx).selection().clone();
-        let out = self.edit(cx, f)?;
-        session.update(cx, |s, cx| {
-            s.set_selection(kept, cx);
-        });
-        Ok(out)
-    }
-
-    fn grid_update<R>(
-        &self,
-        cx: &mut App,
-        f: impl FnOnce(&mut GridView, &mut gpui::Context<GridView>) -> R,
-    ) -> Result<R, CommandError> {
-        let grid = self
-            .grid
-            .upgrade()
-            .ok_or_else(|| CommandError::Execution("grid panel closed".into()))?;
-        Ok(grid.update(cx, f))
-    }
+fn selection_fact(fact: SelectionFact, cx: &App) -> bool {
+    let work_out = |session: &DocumentSession, visible: Option<&dyn Fn(LineId) -> bool>| match fact
+    {
+        SelectionFact::CanMoveUp => can_move_lines(session, true, visible),
+        SelectionFact::CanMoveDown => can_move_lines(session, false, visible),
+        SelectionFact::WrapsAtBreaksOnly => {
+            text_commands::selection_wraps_at_breaks_only(session, visible)
+        }
+    };
+    active_session(cx).is_some_and(|session| {
+        let session = session.read(cx).session();
+        match active_grid(cx) {
+            Some(grid) => grid.read(cx).selection_fact(fact, session, work_out),
+            None => work_out(session, None),
+        }
+    })
 }
 
 fn available(need: Need, cx: &App) -> CommandAvailability {
@@ -481,14 +532,37 @@ fn available(need: Need, cx: &App) -> CommandAvailability {
 
 fn register(
     reg: &mut CommandRegistry,
-    commands: &std::sync::Arc<GridCommands>,
     id: &'static str,
     need: Need,
-    run: impl Fn(&GridCommands, &mut App) -> Result<Value, CommandError> + Send + Sync + 'static,
+    run: impl Fn(&mut App) -> Result<Value, CommandError> + Send + Sync + 'static,
 ) {
-    let commands = std::sync::Arc::clone(commands);
-    reg.register_handler(id, move |_args, _window, cx| run(&commands, cx));
+    reg.register_handler(id, move |_args, _window, cx| run(cx));
     reg.set_availability(id, move |cx| available(need, cx));
+}
+
+fn tell_folds_converted(folds: FoldConversion, cx: &mut App) {
+    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let (title, text) = {
+        let i18n = i18n.read(cx);
+        let counted = |id: &str, count: usize| {
+            let mut args = FluentArgs::new();
+            args.set("count", FluentValue::from(count as i64));
+            i18n.format(id, &args)
+        };
+        let mut text = counted("grid-aegisub-folds-became-line-groups", folds.converted);
+        if folds.skipped > 0 {
+            text.push(' ');
+            text.push_str(&counted(
+                "grid-folds-were-skipped-they-overlap",
+                folds.skipped,
+            ));
+        }
+        let title = i18n.get("grid-convert-aegisub-folds-to-line");
+        (title.into_owned(), text)
+    };
+    log_notice(cx, LogSeverity::Info, title, text);
 }
 
 fn copy_lines(cx: &mut App) -> Result<Value, CommandError> {
@@ -529,8 +603,8 @@ fn clipboard_rows(cx: &App) -> (Vec<u8>, Vec<u8>) {
 fn insert(
     where_: InsertWhere,
     video: Option<bool>,
-) -> impl Fn(&GridCommands, &mut App) -> Result<Value, CommandError> {
-    move |c, cx| {
+) -> impl Fn(&mut App) -> Result<Value, CommandError> {
+    move |cx| {
         let frame = match video {
             None => None,
             Some(_) => match shown_frame(cx) {
@@ -538,105 +612,97 @@ fn insert(
                 None => return Ok(json!({ "applied": false })),
             },
         };
-        c.edit(cx, |s, visible| match (video, frame) {
+        edit(cx, |s, _| match (video, frame) {
             (Some(true), Some((start_ms, end_ms))) => {
                 insert_with_frame_times(s, where_, FrameTimes { start_ms, end_ms })
             }
-            (Some(false), Some((start, _))) => insert_line(s, where_, Some(start), visible),
-            _ => insert_line(s, where_, None, visible),
+            (Some(false), Some((start, _))) => insert_line(s, where_, Some(start)),
+            _ => insert_line(s, where_, None),
         })
     }
 }
 
-fn split_text(kind: SplitText) -> impl Fn(&GridCommands, &mut App) -> Result<Value, CommandError> {
-    move |c, cx| {
+fn split_text(kind: SplitText) -> impl Fn(&mut App) -> Result<Value, CommandError> {
+    move |cx| {
         let mut port = measure(cx);
-        c.filter(cx, |s, visible| {
+        edit(cx, |s, visible| {
             split_by_text(s, kind, &mut port, &default_word_segments, visible)
         })
     }
 }
 
-/// Registers the Grid's `GRID_*`, sort, tag-mode and line commands against the active document.
-pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
+/// Registers the Grid's `GRID_*`, sort, tag-mode and line commands; they act on the active window's
+/// document and Grid.
+pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
-    cx.set_global(GridMenuGrid(grid.clone()));
-    let commands = std::sync::Arc::new(GridCommands { grid });
+    let grids = &mut cx.default_global::<WindowGrids>().0;
+    grids.retain(|_, grid| grid.upgrade().is_some());
+    grids.insert(window, grid);
+    register_panel_menu(cx, PANEL_GRID, grid_panel_menu_items);
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         use Need::{Selection, Session, Video};
-        let c = &commands;
         register(
             reg,
-            c,
             "GRID_INSERT_BEFORE",
             Selection,
             insert(InsertWhere::Before, None),
         );
         register(
             reg,
-            c,
             "GRID_INSERT_AFTER",
             Selection,
             insert(InsertWhere::After, None),
         );
         register(
             reg,
-            c,
             "GRID_INSERT_BEFORE_VIDEO",
             Video,
             insert(InsertWhere::Before, Some(false)),
         );
         register(
             reg,
-            c,
             "GRID_INSERT_AFTER_VIDEO",
             Video,
             insert(InsertWhere::After, Some(false)),
         );
         register(
             reg,
-            c,
             "GRID_INSERT_BEFORE_WITH_VIDEO_FRAME",
             Video,
             insert(InsertWhere::Before, Some(true)),
         );
         register(
             reg,
-            c,
             "GRID_INSERT_AFTER_WITH_VIDEO_FRAME",
             Video,
             insert(InsertWhere::After, Some(true)),
         );
-        register(reg, c, "GRID_DUPLICATE_LINES", Selection, |c, cx| {
+        register(reg, "GRID_DUPLICATE_LINES", Selection, |cx| {
             let keep = setting_bool(ids::GRID_DUPLICATION_DONT_CHANGE_SELECTION, cx);
-            c.edit(cx, |s, _| duplicate_lines(s, None, keep))
+            edit(cx, |s, _| duplicate_lines(s, None, keep))
         });
-        register(reg, c, "GRID_COPY", Selection, |_, cx| copy_lines(cx));
-        register(reg, c, "GRID_CUT", Selection, |c, cx| {
+        register(reg, "GRID_COPY", Selection, copy_lines);
+        register(reg, "GRID_CUT", Selection, |cx| {
             copy_lines(cx)?;
-            c.edit(cx, |s, _| delete_lines(s))
+            edit(cx, |s, _| delete_lines(s))
         });
-        register(reg, c, "GRID_PASTE", Session, |c, cx| {
+        register(reg, "GRID_PASTE", Session, |cx| {
             let (text, extradata) = clipboard_rows(cx);
-            c.edit(cx, |s, visible| {
+            edit(cx, |s, visible| {
                 paste_rows(s, &text, visible, &PasteConversion::default(), &extradata)
             })
         });
-        register(reg, c, "GLOBAL_REMOVE_LINES", Selection, |c, cx| {
-            c.edit(cx, |s, _| delete_lines(s))
+        register(reg, "GLOBAL_REMOVE_LINES", Selection, |cx| {
+            edit(cx, |s, _| delete_lines(s))
         });
-        register(reg, c, "GLOBAL_REMOVE_TEXT", Selection, |c, cx| {
-            c.edit(cx, delete_text)
+        register(reg, "GLOBAL_REMOVE_TEXT", Selection, |cx| {
+            edit(cx, delete_text)
         });
-        register(
-            reg,
-            c,
-            "GLOBAL_REMOVE_TEXT_KEEP_TAGS",
-            Selection,
-            |c, cx| c.edit(cx, delete_text_keep_tags),
-        );
+        register(reg, "GLOBAL_REMOVE_TEXT_KEEP_TAGS", Selection, |cx| {
+            edit(cx, delete_text_keep_tags)
+        });
         for (id, kind) in [
             ("GRID_JOIN_LINES", JoinKind::Join),
             ("GRID_JOIN_TO_FIRST_LINE", JoinKind::KeepFirst),
@@ -645,154 +711,130 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
             ("GLOBAL_JOIN_WITH_PREVIOUS", JoinKind::WithPrevious),
             ("GLOBAL_JOIN_WITH_NEXT", JoinKind::WithNext),
         ] {
-            register(reg, c, id, Selection, move |c, cx| {
-                c.edit(cx, |s, _| join_lines(s, kind, None))
+            register(reg, id, Selection, move |cx| {
+                edit(cx, |s, _| join_lines(s, kind, None))
             });
         }
-        register(reg, c, "GRID_SWAP_LINES", Selection, |c, cx| {
-            c.edit(cx, |s, _| swap_lines(s))
+        register(reg, "GRID_SWAP_LINES", Selection, |cx| {
+            edit(cx, |s, _| swap_lines(s))
         });
-        register(reg, c, "GRID_MOVE_UP", Selection, |c, cx| {
-            c.edit(cx, |s, visible| move_lines(s, true, visible))
+        for (id, up, can_move) in [
+            ("GRID_MOVE_UP", true, SelectionFact::CanMoveUp),
+            ("GRID_MOVE_DOWN", false, SelectionFact::CanMoveDown),
+        ] {
+            register(reg, id, Selection, move |cx| {
+                edit(cx, |s, visible| move_lines(s, up, visible))
+            });
+            reg.set_availability(id, move |cx| enabled_if(selection_fact(can_move, cx)));
+        }
+        register(reg, "GRID_MAKE_CONTINOUS_PREVIOUS_LINE", Selection, |cx| {
+            edit(cx, |s, _| make_continuous(s, true, None))
         });
-        register(reg, c, "GRID_MOVE_DOWN", Selection, |c, cx| {
-            c.edit(cx, |s, visible| move_lines(s, false, visible))
+        register(reg, "GRID_MAKE_CONTINOUS_NEXT_LINE", Selection, |cx| {
+            edit(cx, |s, _| make_continuous(s, false, None))
         });
-        register(
-            reg,
-            c,
-            "GRID_MAKE_CONTINOUS_PREVIOUS_LINE",
-            Selection,
-            |c, cx| c.edit(cx, |s, _| make_continuous(s, true, None)),
-        );
-        register(
-            reg,
-            c,
-            "GRID_MAKE_CONTINOUS_NEXT_LINE",
-            Selection,
-            |c, cx| c.edit(cx, |s, _| make_continuous(s, false, None)),
-        );
-        register(reg, c, "GRID_SPLIT_BY_VIDEO_TIME", Video, |c, cx| {
+        register(reg, "GRID_SPLIT_BY_VIDEO_TIME", Video, |cx| {
             let Some((at, _)) = shown_frame(cx) else {
                 return Ok(json!({ "applied": false }));
             };
             let tb = timebase(cx);
-            c.filter(cx, |s, visible| split_at_video_time(s, &tb, at, visible))
+            edit(cx, |s, visible| split_at_video_time(s, &tb, at, visible))
         });
-        register(reg, c, "GRID_SPLIT_BY_FRAME", Video, |c, cx| {
+        register(reg, "GRID_SPLIT_BY_FRAME", Video, |cx| {
             let tb = timebase(cx);
             let animations = if setting_bool(ids::GRID_SPLIT_FRAMES_BAKE_ANIMATIONS, cx) {
                 FrameAnimations::Bake
             } else {
                 FrameAnimations::Keep
             };
-            c.filter(cx, |s, visible| {
+            edit(cx, |s, visible| {
                 split_into_frames(s, &tb, animations, visible)
             })
         });
         register(
             reg,
-            c,
             "GRID_SPLIT_BY_CHARS",
             Selection,
             split_text(SplitText::Characters),
         );
         register(
             reg,
-            c,
             "GRID_SPLIT_BY_WORDS",
             Selection,
             split_text(SplitText::Words),
         );
         register(
             reg,
-            c,
             "GRID_SPLIT_BY_WRAPS",
             Selection,
             split_text(SplitText::Wraps),
         );
         register(
             reg,
-            c,
             "GRID_SPLIT_AT_TAG_BLOCKS",
             Selection,
             split_text(SplitText::TagBlocks),
         );
-        register(reg, c, "GLOBAL_SPLIT_BY_KARAOKE", Selection, |c, cx| {
+        register(reg, "GLOBAL_SPLIT_BY_KARAOKE", Selection, |cx| {
             let mut port = measure(cx);
             let keep_layout = setting_bool(ids::GRID_SPLIT_KARAOKE_KEEP_LAYOUT, cx);
-            c.filter(cx, |s, visible| {
+            edit(cx, |s, visible| {
                 let layout = keep_layout.then_some(&mut port as &mut dyn TextMeasurePort);
                 split_by_karaoke(s, layout, visible)
             })
         });
-        register(reg, c, "GRID_TREE_MAKE", Selection, |c, cx| {
-            c.filter(cx, |s, visible| make_groups(s, visible))
+        register(reg, "GRID_TREE_MAKE", Selection, |cx| {
+            edit(cx, |s, visible| make_groups(s, visible))
         });
-        register(
-            reg,
-            c,
-            "GLOBAL_CONVERT_FOLDS_TO_GROUPS",
-            Session,
-            |c, cx| c.filter(cx, |s, _| convert_folds_to_groups(s).map(|_| ())),
-        );
+        register(reg, "GLOBAL_CONVERT_FOLDS_TO_GROUPS", Session, |cx| {
+            let mut converted = None;
+            let out = edit(cx, |s, _| {
+                converted = Some(convert_folds_to_groups(s)?);
+                Ok(())
+            });
+            if let Some(folds) = converted {
+                tell_folds_converted(folds, cx);
+            }
+            out
+        });
         reg.set_availability("GLOBAL_CONVERT_FOLDS_TO_GROUPS", |cx| {
-            if active_session(cx).is_some() && !GridView::active_has_aegisub_folds(cx) {
+            if active_session(cx).is_some_and(|session| !has_aegisub_folds(&session, cx)) {
                 CommandAvailability::Disabled(Some("main-window-no-aegisub-folds-in-this"))
             } else {
                 available(Session, cx)
             }
         });
-        register(reg, c, "GRID_SET_FPS_FROM_VIDEO", Video, |c, cx| {
+        register(reg, "GRID_SET_FPS_FROM_VIDEO", Video, |cx| {
             let Some((at, _)) = shown_frame(cx) else {
                 return Ok(json!({ "applied": false }));
             };
-            c.edit(cx, |s, visible| set_fps_from_video(s, at, visible))
+            edit(cx, |s, visible| set_fps_from_video(s, at, visible))
         });
-        register(reg, c, "GRID_SELECT_VISIBLE_LINES", Session, |c, cx| {
-            let session = require_session(cx)?;
-            let tell_ms = video_position_ms(cx);
-            let grid = c.grid.upgrade();
-            let shown = |id: LineId| {
-                grid.as_ref().is_none_or(|g| {
-                    let g = g.read(cx);
-                    g.ignore_filtering() || g.row_of_line(id).is_some()
-                })
-            };
-            let next = {
-                let s = session.read(cx);
-                let active = s.selection().active;
-                let draft = s.draft_record().filter(|d| Some(d.id) == active);
-                let ms = |t: &hikari_subtitle::TimeField| t.value.microseconds() / 1_000;
-                let found: Vec<LineId> = s
-                    .document()
-                    .lines()
-                    .filter(|l| shown(l.id) && !l.unparsed && !l.comment)
-                    .filter(|l| {
-                        let line = draft.as_ref().filter(|d| d.id == l.id).unwrap_or(l);
-                        tell_ms >= ms(&line.start) - 5 && tell_ms < ms(&line.end) - 5
-                    })
-                    .map(|l| l.id)
-                    .collect();
-                let mut next = s.selection().clone();
-                next.selected.clear();
-                next.selected.extend(found.iter().copied());
-                if let Some(&first) = found.first() {
-                    next.active = Some(first);
-                }
-                next
-            };
-            let applied = session.update(cx, |s, cx| s.set_selection(next, cx));
-            Ok(json!({ "applied": applied }))
+        register(reg, "GRID_SELECT_VISIBLE_LINES", Session, |cx| {
+            let ignores_filter = active_grid(cx).is_none_or(|g| g.read(cx).ignore_filtering());
+            let shown = grid_action_lines(cx).filter(|_| !ignores_filter);
+            select_visible_lines(|id| shown.as_ref().is_none_or(|s| s.contains(&id)), cx)
         });
-        register(reg, c, "GRID_HIDE_SELECTED", Selection, |c, cx| {
-            c.filter(cx, hide_selected_lines)
+        register(reg, "GLOBAL_SELECT_FROM_VIDEO", Session, |cx| {
+            let shown = grid_action_lines(cx);
+            select_line_from_video(|id| shown.as_ref().is_none_or(|s| s.contains(&id)), cx)
         });
-        register(reg, c, "GRID_FILTER_BY_NOTHING", Session, |c, cx| {
-            c.filter(cx, |s, _| turn_off_filtering(s))
+        for (id, snap_start) in [
+            ("GLOBAL_SNAP_WITH_START", true),
+            ("GLOBAL_SNAP_WITH_END", false),
+        ] {
+            register(reg, id, Session, move |cx| {
+                snap_to_keyframe(snap_start, grid_action_lines(cx), cx)
+            });
+        }
+        register(reg, "GRID_HIDE_SELECTED", Selection, |cx| {
+            edit(cx, hide_selected_lines)
         });
-        register(reg, c, "GRID_FILTER", Session, |c, cx| {
-            let settings = c.grid_update(cx, |g, _| FilterSettings {
+        register(reg, "GRID_FILTER_BY_NOTHING", Session, |cx| {
+            edit(cx, |s, _| turn_off_filtering(s))
+        });
+        register(reg, "GRID_FILTER", Session, |cx| {
+            let settings = update_active_grid(cx, |g, _| FilterSettings {
                 filter_by: g.filter_by(),
                 styles: g
                     .filter_styles()
@@ -802,64 +844,85 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
                 invert: g.filter_inverted(),
                 add_to_filter: g.add_to_filter(),
             })?;
-            c.filter(cx, |s, visible| filter_lines(s, &settings, visible, false))
+            edit(cx, |s, visible| filter_lines(s, &settings, visible, false))
         });
-        register(reg, c, "GRID_FILTER_INVERT", Session, |c, cx| {
-            let on = c.grid_update(cx, |g, cx| {
+        register(reg, "GRID_FILTER_INVERT", Session, |cx| {
+            let on = update_active_grid(cx, |g, cx| {
                 let on = !g.filter_inverted();
                 g.set_filter_inverted(on, cx);
                 on
             })?;
             Ok(json!({ "checked": on }))
         });
-        register(reg, c, "GRID_FILTER_DO_NOT_RESET", Session, |c, cx| {
-            let on = c.grid_update(cx, |g, cx| {
+        register(reg, "GRID_FILTER_DO_NOT_RESET", Session, |cx| {
+            let on = update_active_grid(cx, |g, cx| {
                 let on = !g.add_to_filter();
                 g.set_add_to_filter(on, cx);
                 on
             })?;
             Ok(json!({ "checked": on }))
         });
-        register(reg, c, "GRID_FILTER_AFTER_SUBS_LOAD", Session, |c, cx| {
-            let on = c.grid_update(cx, |g, cx| {
+        register(reg, "GRID_FILTER_AFTER_SUBS_LOAD", Session, |cx| {
+            let on = update_active_grid(cx, |g, cx| {
                 let on = !g.filter_after_load();
                 g.set_filter_after_load(on, cx);
                 on
             })?;
             Ok(json!({ "checked": on }))
         });
+        reg.set_checked("GRID_FILTER_INVERT", |cx| {
+            active_grid(cx).is_some_and(|g| g.read(cx).filter_inverted())
+        });
+        reg.set_checked("GRID_FILTER_DO_NOT_RESET", |cx| {
+            active_grid(cx).is_some_and(|g| g.read(cx).add_to_filter())
+        });
+        reg.set_checked("GRID_FILTER_AFTER_SUBS_LOAD", |cx| {
+            active_grid(cx).is_some_and(|g| g.read(cx).filter_after_load())
+        });
         for (id, bit) in FILTER_TOGGLES {
-            let commands = std::sync::Arc::clone(c);
             reg.register_handler(id, move |_args, _window, cx| {
-                let on = commands.grid_update(cx, |g, cx| {
+                let on = update_active_grid(cx, |g, cx| {
                     let on = g.filter_by() & bit == 0;
                     g.set_filter_by(bit, on, cx);
                     on
                 })?;
                 Ok(json!({ "checked": on }))
             });
-            let checked = std::sync::Arc::clone(c);
             reg.set_checked(id, move |cx| {
-                checked
-                    .grid
-                    .upgrade()
-                    .is_some_and(|g| g.read(cx).filter_by() & bit != 0)
+                active_grid(cx).is_some_and(|g| g.read(cx).filter_by() & bit != 0)
             });
         }
         for (id, bit, _, ass_only) in COLUMN_TOGGLES {
-            let commands = std::sync::Arc::clone(c);
             reg.register_handler(id, move |_args, _window, cx| {
-                commands.grid_update(cx, |g, cx| g.toggle_column(bit, cx))?;
+                update_active_grid(cx, |g, cx| g.toggle_column(bit, cx))?;
                 Ok(json!({ "toggled": bit }))
             });
-            let checked = std::sync::Arc::clone(c);
             reg.set_checked(id, move |cx| {
-                checked
-                    .grid
-                    .upgrade()
-                    .is_some_and(|g| g.read(cx).hidden_columns() & bit == 0)
+                active_grid(cx).is_some_and(|g| g.read(cx).hidden_columns() & bit == 0)
             });
-            reg.set_availability(id, move |cx| enabled_if(!ass_only || active_is_ass(cx)));
+            reg.set_availability(id, move |cx| {
+                enabled_if(
+                    (!ass_only || active_is_ass(cx))
+                        && (id != "GRID_HIDE_END" || active_has_end_times(cx)),
+                )
+            });
+        }
+        for (id, column, ..) in HSS_COLUMN_TOGGLES {
+            let bit = column.hide_bit();
+            reg.register_handler(id, move |_args, _window, cx| {
+                update_active_grid(cx, |g, cx| g.toggle_column(bit, cx))?;
+                Ok(json!({ "toggled": bit }))
+            });
+            reg.set_checked(id, move |cx| {
+                active_grid(cx).is_some_and(|g| g.read(cx).hidden_columns() & bit == 0)
+            });
+            reg.set_availability(id, |cx| {
+                if active_grid(cx).is_some_and(|g| g.read(cx).model.has_source_rows()) {
+                    CommandAvailability::Enabled
+                } else {
+                    CommandAvailability::Hidden
+                }
+            });
         }
         for id in ["GRID_FILTER_BY_DIALOGUES", "GRID_FILTER_AFTER_SUBS_LOAD"] {
             reg.set_availability(id, |cx| enabled_if(active_is_ass(cx)));
@@ -880,14 +943,13 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
                     .any(|l| l.visibility != LineVisibility::Visible)
             }))
         });
-        let styles = std::sync::Arc::clone(c);
         reg.register_handler(TOGGLE_FILTER_STYLE, move |args, _window, cx| {
             let style = args
                 .get("style")
                 .and_then(Value::as_str)
                 .ok_or_else(|| CommandError::InvalidArgs("style".into()))?
                 .to_owned();
-            let on = styles.grid_update(cx, |g, cx| {
+            let on = update_active_grid(cx, |g, cx| {
                 let on = !g.filter_styles().contains(&style);
                 g.set_filter_style(&style, on, cx);
                 on
@@ -895,44 +957,34 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
             Ok(json!({ "checked": on }))
         });
         reg.set_availability(TOGGLE_FILTER_STYLE, |cx| enabled_if(active_is_ass(cx)));
-        let fold = std::sync::Arc::clone(c);
         reg.register_handler("grid.toggle_fold_generated", move |_args, _window, cx| {
-            let on = fold.grid_update(cx, |g, cx| {
+            let on = update_active_grid(cx, |g, cx| {
                 let on = !g.preferences().fold_generated;
                 g.set_fold_generated(on, cx);
                 on
             })?;
             Ok(json!({ "checked": on }))
         });
-        let fold_checked = std::sync::Arc::clone(c);
         reg.set_checked("grid.toggle_fold_generated", move |cx| {
-            fold_checked
-                .grid
-                .upgrade()
-                .is_some_and(|g| g.read(cx).preferences().fold_generated)
+            active_grid(cx).is_some_and(|g| g.read(cx).preferences().fold_generated)
         });
         for (all, selected, key) in SORT_KEYS {
             for (id, only_selected) in [(all, false), (selected, true)] {
                 let need = if only_selected { Selection } else { Session };
-                register(reg, c, id, need, move |c, cx| {
-                    c.edit(cx, |s, _| {
+                register(reg, id, need, move |cx| {
+                    edit(cx, |s, _| {
                         sort_lines(s, key, only_selected, Some(&collated))
                     })
                 });
             }
         }
         for (id, mode) in TAG_MODES {
-            let commands = std::sync::Arc::clone(c);
             reg.register_handler(id, move |_args, _window, cx| {
-                commands.grid_update(cx, |g, cx| g.set_tags_mode_setting(mode, cx))?;
+                update_active_grid(cx, |g, cx| g.set_tags_mode_setting(mode, cx))?;
                 Ok(json!({ "mode": mode as i64 }))
             });
-            let checked = std::sync::Arc::clone(c);
             reg.set_checked(id, move |cx| {
-                checked
-                    .grid
-                    .upgrade()
-                    .is_some_and(|g| g.read(cx).preferences().tags_mode == mode)
+                active_grid(cx).is_some_and(|g| g.read(cx).preferences().tags_mode == mode)
             });
         }
         reg.register_handler("GLOBAL_GRID_MARK_CURRENT_FRAME", |_args, _window, cx| {
@@ -950,50 +1002,37 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
             setting_bool(ids::GRID_MARK_CURRENT_FRAME, cx)
         });
         for (id, command) in TEXT_COMMANDS {
-            register(reg, c, id, Selection, move |c, cx| {
-                run_text_command(c, command, cx)
-            });
+            register(reg, id, Selection, move |cx| run_text_command(command, cx));
         }
-        let reset = std::sync::Arc::clone(c);
+        reg.set_checked("GLOBAL_TEXT_WRAP_AT_BREAKS_ONLY", |cx| {
+            selection_fact(SelectionFact::WrapsAtBreaksOnly, cx)
+        });
         reg.register_handler("grid.reset_column_widths", move |_args, _window, cx| {
-            reset.grid_update(cx, |g, cx| g.reset_column_widths(cx))?;
+            update_active_grid(cx, |g, cx| g.reset_column_widths(cx))?;
             Ok(json!({ "reset": true }))
         });
-        let widths = std::sync::Arc::clone(c);
         reg.set_availability("grid.reset_column_widths", move |cx| {
-            enabled_if(
-                widths
-                    .grid
-                    .upgrade()
-                    .is_some_and(|g| g.read(cx).has_custom_column_widths()),
-            )
+            enabled_if(active_grid(cx).is_some_and(|g| g.read(cx).has_custom_column_widths()))
         });
-        let ai_menu = std::sync::Arc::clone(c);
         reg.register(CommandDescriptor::custom(GRID_AI_MENU, HotkeyWindow::Grid));
-        reg.register_handler(GRID_AI_MENU, move |_args, window, cx| {
+        reg.register_handler(GRID_AI_MENU, |_args, window, cx| {
             if let Some(window) = window {
-                ai_menu.grid_update(cx, |grid, cx| grid.show_ai_menu(window, cx))?;
+                update_active_grid(cx, |grid, cx| grid.show_ai_menu(window, cx))?;
             }
             Ok(Value::Null)
         });
-        let auto_hide = std::sync::Arc::clone(c);
         reg.register_handler(
             "grid.toggle_hide_empty_columns",
             move |_args, _window, cx| {
-                let on = auto_hide.grid_update(cx, |g, cx| g.toggle_auto_hide_columns(cx))?;
+                let on = update_active_grid(cx, |g, cx| g.toggle_auto_hide_columns(cx))?;
                 Ok(json!({ "checked": on }))
             },
         );
-        let auto_hide_checked = std::sync::Arc::clone(c);
         reg.set_checked("grid.toggle_hide_empty_columns", move |cx| {
-            auto_hide_checked
-                .grid
-                .upgrade()
-                .is_some_and(|g| g.read(cx).preferences().auto_hide_columns)
+            active_grid(cx).is_some_and(|g| g.read(cx).preferences().auto_hide_columns)
         });
-        let cycle = std::sync::Arc::clone(c);
         reg.register_handler("GLOBAL_HIDE_TAGS", move |_args, _window, cx| {
-            let mode = cycle.grid_update(cx, |g, cx| {
+            let mode = update_active_grid(cx, |g, cx| {
                 let next = match g.preferences().tags_mode {
                     GridTagsMode::Show => GridTagsMode::ReplaceWithSymbol,
                     GridTagsMode::ReplaceWithSymbol => GridTagsMode::Hide,
@@ -1002,6 +1041,7 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
                 g.set_tags_mode_setting(next, cx);
                 next
             })?;
+            show_tags_mode(mode, cx);
             Ok(json!({ "mode": mode as i64 }))
         });
     });

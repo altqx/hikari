@@ -23,7 +23,7 @@ pub(crate) fn register_graph_menu(cx: &mut App) {
         vec![
             MenuItem::literal(MINIMAP_ROW, tr(cx, "node-effects-minimap"))
                 .enabled(has_graph)
-                .checked(shown)
+                .toggle(shown)
                 .into(),
         ]
     });

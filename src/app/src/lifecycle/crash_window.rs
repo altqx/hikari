@@ -12,19 +12,29 @@ use gpui::{
 };
 use gpui::{Entity, Focusable as _, Subscription};
 use gpui_component::input::{InputEvent, OutdentInline, TextareaState};
-use hikari_crash_report::{CrashRecord, CrashReports, CrashReportsConfig, TelemetrySink};
-use hikari_os_hooks::RecoveryCallback;
+use hikari_a11y::ControlA11yExt as _;
+use hikari_crash_report::{
+    CrashRecord, CrashReports, CrashReportsConfig, TelemetrySink, record_of_minidump,
+    write_crash_record,
+};
+use hikari_os_hooks::{CRASH_RECORD_FILE, RecoveryCallback};
 use hikari_settings::WindowId;
 use hikari_shell::controls::Button;
-use hikari_shell::{CommandRegistry, SettingsHandle, ToastButton, ToastHandle, ToastLevel};
+use hikari_shell::{
+    CommandRegistry, I18nHandle, LocaleChanged, SettingsHandle, ToastButton, ToastHandle,
+    ToastLevel,
+};
 use serde_json::Value;
 
 use super::dialog_window::{
     BODY_TEXT_PX, DialogChrome, DialogSpec, dialog_chrome, field_box, icon, icon_text_button,
-    open_dialog, palette, plain_button, primary_button, tr, tr_args, tr_count,
+    open_dialog, palette, plain_button, primary_button, retitle_with_language, tr, tr_args,
+    tr_count,
 };
+use super::local_time::{local, short_date, short_time};
 use super::report_issue::check_box;
 use super::telemetry::{self, EntitySettings};
+use crate::crash_test;
 
 const START: &str = "start";
 const FREEZE: &str = "freeze";
@@ -43,51 +53,14 @@ struct CrashUi {
 
 impl Global for CrashUi {}
 
-const MINIDUMP_EXCEPTION_STREAM: u32 = 6;
-
-fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {
-    let raw = bytes.get(at..at.checked_add(4)?)?;
-    Some(u32::from_le_bytes(raw.try_into().ok()?))
-}
-
-/// Signal number from a minidump's exception stream; on Linux the exception code is the signal.
-fn minidump_signal(dump: &[u8]) -> Option<u32> {
-    if dump.get(..4)? != b"MDMP" {
-        return None;
-    }
-    let streams = read_u32(dump, 8)? as usize;
-    let directory = read_u32(dump, 12)? as usize;
-    (0..streams.min(256)).find_map(|i| {
-        let entry = directory + i * 12;
-        (read_u32(dump, entry)? == MINIDUMP_EXCEPTION_STREAM)
-            .then(|| read_u32(dump, read_u32(dump, entry + 8)? as usize + 8))
-            .flatten()
-    })
-}
-
-fn signal_name(signal: Option<u32>) -> &'static str {
-    match signal {
-        Some(4) => "SIGILL",
-        Some(5) => "SIGTRAP",
-        Some(6) => "SIGABRT",
-        Some(7) => "SIGBUS",
-        Some(8) => "SIGFPE",
-        Some(11) => "SIGSEGV",
-        _ => "NATIVE_CRASH",
-    }
-}
-
-/// The out-of-process crash monitor leaves only a minidump, so a crash record is written from it here.
+/// The crash monitor writes the record beside its dump. A dump of an older version has none yet.
 fn adopt_minidumps(crashes: &Path, version: &str) {
-    let record = crashes.join("crash-record.txt");
+    let record = crashes.join(CRASH_RECORD_FILE);
     for dump in hikari_os_hooks::discover_pending_dumps(crashes) {
-        if !record.exists() {
-            let signal = std::fs::read(&dump).ok().and_then(|d| minidump_signal(&d));
-            let body = format!(
-                "hikari-crash 1\nversion {version}\ntype {}\nmechanism signal\n",
-                signal_name(signal)
-            );
-            let _ = std::fs::write(&record, body);
+        if !record.exists()
+            && let Ok(bytes) = std::fs::read(&dump)
+        {
+            write_crash_record(&record, &record_of_minidump(&bytes, &[], version));
         }
         let _ = std::fs::rename(&dump, dump.with_extension("dmp-seen"));
     }
@@ -105,7 +78,7 @@ pub(crate) fn install(user_folder: &Path, version: &str, cx: &mut App) {
     let copied = Rc::new(RefCell::new(None));
     let current_file = Rc::new(RefCell::new(None));
     let config = CrashReportsConfig {
-        crash_record: Some(crashes.join("crash-record.txt")),
+        crash_record: Some(crashes.join(CRASH_RECORD_FILE)),
         freeze_record: Some(crashes.join("hang-record.txt")),
         pending_file: Some(reports_dir.join("crash-report.json")),
         log_tail: Some(reports_dir.join("log-tail.txt")),
@@ -138,26 +111,18 @@ pub(crate) fn install(user_folder: &Path, version: &str, cx: &mut App) {
         }
     })
     .detach();
-    if cfg!(debug_assertions)
-        && let Ok(how) = std::env::var("HIKARISUB_CRASH_TEST")
-    {
-        crash_for_test(&how, cx);
+    if crash_test::requested().as_deref() == Some("hang") {
+        crash_test::say_where("hang", &crashes.join("hang-record.txt"));
+        freeze_for_test(cx);
     }
 }
 
-fn crash_for_test(how: &str, cx: &mut App) {
-    eprintln!("HIKARISUB_CRASH_TEST={how}");
-    match how {
-        "hang" => cx
-            .spawn(async move |cx: &mut AsyncApp| {
-                cx.background_executor().timer(Duration::from_secs(3)).await;
-                cx.update(|_| std::thread::sleep(Duration::from_secs(15)));
-            })
-            .detach(),
-        "abort" => std::process::abort(),
-        "rust-panic" => panic!("HIKARISUB_CRASH_TEST=rust-panic"),
-        _ => {}
-    }
+fn freeze_for_test(cx: &App) {
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        cx.background_executor().timer(Duration::from_secs(3)).await;
+        cx.update(|_| std::thread::sleep(Duration::from_secs(15)));
+    })
+    .detach();
 }
 
 mod open {
@@ -445,69 +410,29 @@ pub(crate) fn usage_package() -> &'static str {
     }
 }
 
-fn utc_offset_secs() -> i64 {
-    std::process::Command::new("date")
-        .arg("+%z")
-        .output()
-        .ok()
-        .and_then(|out| String::from_utf8(out.stdout).ok())
-        .and_then(|text| {
-            let text = text.trim();
-            let sign = if text.starts_with('-') { -1 } else { 1 };
-            let digits = text.trim_start_matches(['+', '-']);
-            let hours: i64 = digits.get(0..2)?.parse().ok()?;
-            let minutes: i64 = digits.get(2..4)?.parse().ok()?;
-            Some(sign * (hours * 3600 + minutes * 60))
-        })
-        .unwrap_or(0)
-}
-
 fn when_text(when_secs: Option<i64>, cx: &App) -> String {
     let Some(when) = when_secs else {
         return String::new();
     };
-    let offset = utc_offset_secs();
+    const DAY_SECS: i64 = 24 * 60 * 60;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let local = when + offset;
-    let days = (now + offset).div_euclid(86_400) - local.div_euclid(86_400);
-    let seconds_of_day = local.rem_euclid(86_400);
-    let (hour, minute) = (seconds_of_day / 3600, (seconds_of_day / 60) % 60);
-    let (h12, suffix) = match hour {
-        0 => (12, "AM"),
-        1..=11 => (hour, "AM"),
-        12 => (12, "PM"),
-        _ => (hour - 12, "PM"),
+        .map_or(0, |since| since.as_secs() as i64);
+    let day = |secs: i64| {
+        let time = local(secs * 1_000);
+        (time.year, time.month, time.day)
     };
-    let time = format!("{h12}:{minute:02}\u{202f}{suffix}");
-    match days {
-        0 => tr_args(cx, "reports-today-at", &[("arg1", time)]).to_string(),
-        1 => tr_args(cx, "reports-yesterday-at", &[("arg1", time)]).to_string(),
-        _ => {
-            let (y, m, d) = civil_from_days(local.div_euclid(86_400));
-            tr_args(
-                cx,
-                "reports-on-at",
-                &[("arg1", format!("{m}/{d}/{:02}", y % 100)), ("arg2", time)],
-            )
-            .to_string()
-        }
-    }
-}
-
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { y + 1 } else { y }, m, d)
+    let at = local(when * 1_000);
+    let time = short_time(&at);
+    let text = if day(when) == day(now) {
+        tr_args(cx, "reports-today-at", &[("arg1", time)])
+    } else if day(when) == day(now - DAY_SECS) {
+        tr_args(cx, "reports-yesterday-at", &[("arg1", time)])
+    } else {
+        let args = [("arg1", short_date(&at)), ("arg2", time)];
+        tr_args(cx, "reports-on-at", &args)
+    };
+    text.to_string()
 }
 
 pub(crate) struct CrashReportWindow {
@@ -518,7 +443,7 @@ pub(crate) struct CrashReportWindow {
     note: Entity<TextareaState>,
     work: Option<UnsavedWork>,
     work_height: f32,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: Vec<Subscription>,
 }
 
 #[derive(PartialEq)]
@@ -560,30 +485,31 @@ impl CrashReportWindow {
             reports.borrow().pending().to_owned()
         };
         let title = if source == SENT {
-            tr(cx, "reports-crash-report")
+            "reports-crash-report"
         } else if kind == "crash" {
-            tr(cx, "reports-hikarisub-closed-unexpectedly")
+            "reports-hikarisub-closed-unexpectedly"
         } else if source == FREEZE {
-            tr(cx, "reports-report-a-freeze")
+            "reports-report-a-freeze"
         } else {
-            tr(cx, "reports-hikarisub-stopped-responding")
+            "reports-hikarisub-stopped-responding"
         };
         let spec = DialogSpec {
             id: "crashReport",
-            title,
+            title: tr(cx, title),
             width: CRASH_SIZE.0,
             height: CRASH_SIZE.1,
             resizable: false,
             activate: true,
         };
         let placeholder = if kind == "crash" {
-            tr(cx, "reports-what-were-you-doing-when-fd8d0970")
+            "reports-what-were-you-doing-when-fd8d0970"
         } else {
-            tr(cx, "reports-what-were-you-doing-when-0eeebbe4")
+            "reports-what-were-you-doing-when-0eeebbe4"
         };
         open_dialog(spec, cx, move |window, cx| {
+            retitle_with_language(move |cx| tr(cx, title), window, cx);
             let focus = cx.focus_handle();
-            let note = super::report_issue::text_area_state(placeholder, window, cx);
+            let note = super::report_issue::text_area_state(tr(cx, placeholder), window, cx);
             let note_events = cx.subscribe_in(
                 &note,
                 window,
@@ -604,6 +530,18 @@ impl CrashReportWindow {
             let activation = cx.observe_window_activation(window, |this: &mut Self, _, cx| {
                 this.refresh_work(cx);
             });
+            let mut subscriptions = vec![note_events, offer_events, activation];
+            if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
+                subscriptions.push(cx.subscribe_in(
+                    &i18n,
+                    window,
+                    move |this: &mut Self, _, _: &LocaleChanged, window, cx| {
+                        let text = tr(cx, placeholder);
+                        this.note
+                            .update(cx, |note, cx| note.set_placeholder(text, window, cx));
+                    },
+                ));
+            }
             if source == SENT {
                 window.focus(&focus, cx);
             } else {
@@ -622,7 +560,7 @@ impl CrashReportWindow {
                 note,
                 work: UnsavedWork::left(source, cx),
                 work_height: 0.0,
-                _subscriptions: [note_events, offer_events, activation],
+                _subscriptions: subscriptions,
             }
         });
     }
@@ -894,6 +832,14 @@ impl Render for CrashReportWindow {
                                 .overflow_y_scroll()
                                 .font_family("monospace")
                                 .text_size(px(BODY_TEXT_PX))
+                                .a11y_text_field(
+                                    tr(cx, "reports-report-text"),
+                                    report_text.clone(),
+                                    true,
+                                )
+                                .a11y_synthetic_children(|builder| {
+                                    builder.parent_node().set_read_only();
+                                })
                                 .child(SharedString::from(report_text)),
                         )
                         .child(div().absolute().top(px(4.0)).right(px(4.0)).child(copy)),
@@ -1097,7 +1043,7 @@ mod tests {
         dump.extend_from_slice(&2_u32.to_le_bytes());
         dump.extend_from_slice(&32_u32.to_le_bytes());
         dump.resize(32, 0);
-        for (kind, rva) in [(3_u32, 0_u32), (MINIDUMP_EXCEPTION_STREAM, 56)] {
+        for (kind, rva) in [(3_u32, 0_u32), (6, 56)] {
             dump.extend_from_slice(&kind.to_le_bytes());
             dump.extend_from_slice(&16_u32.to_le_bytes());
             dump.extend_from_slice(&rva.to_le_bytes());
@@ -1124,10 +1070,6 @@ mod tests {
         assert_eq!(parsed.record_type, "SIGSEGV");
         assert_eq!(parsed.mechanism, "signal");
         assert!(hikari_os_hooks::discover_pending_dumps(&dir).is_empty());
-        assert_eq!(
-            minidump_signal(b"MDMP\0\0\0\0\x09\0\0\0\xff\xff\xff\xff"),
-            None
-        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -163,3 +163,22 @@ where
         leaks.join("\n")
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_reads_the_way_its_first_letter_does() {
+        for text in [
+            "שלום Alice",
+            "10 مرحبا",
+            "\u{200F}\u{202E}[~Find]\u{202C}\u{200F}",
+        ] {
+            assert_eq!(text_direction(text), LayoutDirection::Rtl, "{text:?}");
+        }
+        for text in ["Alice שלום", "10", "0:00:16.00", ""] {
+            assert_eq!(text_direction(text), LayoutDirection::Ltr, "{text:?}");
+        }
+    }
+}

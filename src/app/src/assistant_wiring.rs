@@ -1,6 +1,6 @@
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, EntityId, Global, SharedString,
-    Subscription, WeakEntity, Window, px,
+    Subscription, Window, px,
 };
 use gpui_component::Placement;
 use hikari_dock::{
@@ -10,8 +10,8 @@ use hikari_document::DocumentId;
 use hikari_editor::{EDITOR_PANEL_NAME, EditorPanel};
 use hikari_panel_grid::update_grid_original_columns;
 use hikari_shell::{
-    CommandRegistry, DialogButton, DialogButtonRole, DialogHost, DialogSpec, I18nHandle,
-    NoticeSeverity, WorkspaceHandle,
+    CommandRegistry, DialogButton, DialogButtonRole, DialogSpec, I18nHandle, NoticeSeverity,
+    WorkspaceHandle, command_dialog_host,
 };
 use hikari_tools_ui::{
     ORIGINAL_PANEL_NAME, OriginalTextPanelView, TIMING_ASSISTANT_COMMAND_ID,
@@ -26,22 +26,20 @@ use crate::panels::{PRESET_TIMING, close_panel, in_main_window, show_panel};
 
 const ORIGINAL_PANEL_HEIGHT_PX: f32 = 140.0;
 
-struct AssistantHosts {
-    dialogs: WeakEntity<DialogHost>,
+struct OriginalSyncHandle {
     _original_sync: Entity<OriginalSync>,
 }
 
-impl Global for AssistantHosts {}
+impl Global for OriginalSyncHandle {}
 
-/// Lets the assistant commands ask questions in the main window, and keeps the
-/// Original panel shown while the active file is in Translation mode.
-pub fn bind_assistant_hosts(dialogs: &Entity<DialogHost>, cx: &mut App) {
+/// Keeps the Original panel shown while the active file is in Translation mode.
+pub fn bind_original_sync(cx: &mut App) {
     bind_layout_modes(cx);
     let original_sync = cx.new(OriginalSync::new);
-    cx.set_global(AssistantHosts {
-        dialogs: dialogs.downgrade(),
+    cx.set_global(OriginalSyncHandle {
         _original_sync: original_sync,
     });
+    arrangement_swapped(cx);
     cx.set_global(TranslationModeHook(|change, cx| {
         update_grid_original_columns(
             |columns, document, show_original| match change {
@@ -172,7 +170,7 @@ pub(crate) fn preset_chosen(preset: &str, cx: &mut App) {
     }
 }
 
-/// While `dock` shows its Original panel, its Line editor's original field sits in that panel.
+/// While `dock` shows its Original panel in Translation mode, its Line editor's original field sits in that panel.
 pub(crate) fn follow_original_panel(dock: &Entity<DockWorkspace>, cx: &mut App) {
     host_original_field(dock, cx);
     let area = dock.read(cx).dock_area().clone();
@@ -183,29 +181,39 @@ pub(crate) fn follow_original_panel(dock: &Entity<DockWorkspace>, cx: &mut App) 
             host_original_field(&dock, cx);
         }
     };
-    let (on_area, on_floating) = (again.clone(), again);
+    let (on_area, on_floating, on_editor) = (again.clone(), again.clone(), again);
     cx.observe(dock, |dock, cx| host_original_field(&dock, cx))
         .detach();
     cx.observe(&area, move |_, cx| on_area(cx)).detach();
     cx.observe(&floating, move |_, cx| on_floating(cx)).detach();
+    if let Some(editor) = line_editor(dock, cx) {
+        cx.observe(&editor, move |_, cx| on_editor(cx)).detach();
+    }
+}
+
+fn line_editor(dock: &Entity<DockWorkspace>, cx: &App) -> Option<Entity<EditorPanel>> {
+    let entry = dock.read(cx).catalog().get(EDITOR_PANEL_NAME)?;
+    entry.any_view().downcast().ok()
+}
+
+fn original_panel(dock: &Entity<DockWorkspace>, cx: &App) -> Option<Entity<OriginalTextPanelView>> {
+    let entry = dock.read(cx).catalog().get(ORIGINAL_PANEL_NAME)?;
+    entry.any_view().downcast().ok()
 }
 
 fn host_original_field(dock: &Entity<DockWorkspace>, cx: &mut App) {
-    let workspace = dock.read(cx);
-    let shown = workspace.is_panel_shown(ORIGINAL_PANEL_NAME, cx);
-    let view_of = |name| Some(workspace.catalog().get(name)?.any_view());
-    let editor = view_of(EDITOR_PANEL_NAME).and_then(|view| view.downcast::<EditorPanel>().ok());
-    let panel =
-        view_of(ORIGINAL_PANEL_NAME).and_then(|view| view.downcast::<OriginalTextPanelView>().ok());
-    let Some(editor) = editor else {
+    let shown = dock.read(cx).is_panel_shown(ORIGINAL_PANEL_NAME, cx);
+    let Some(editor) = line_editor(dock, cx) else {
         return;
     };
-    title_line_editor(dock, shown, cx);
     let field = editor.update(cx, |editor, cx| {
         editor.set_original_panel_shown(shown, cx);
-        shown.then(|| editor.original_input().clone().into())
+        editor
+            .original_shown()
+            .then(|| editor.original_input().clone().into())
     });
-    if let Some(panel) = panel {
+    title_line_editor(dock, editor.read(cx).original_shown(), cx);
+    if let Some(panel) = original_panel(dock, cx) {
         panel.update(cx, |panel, cx| panel.set_original_input(field, cx));
     }
 }
@@ -238,11 +246,8 @@ fn active_document(cx: &App) -> Option<DocumentId> {
         .active_document()
 }
 
-fn confirm_turn_off(cx: &mut App) -> bool {
-    let Some(dialogs) = cx
-        .try_global::<AssistantHosts>()
-        .and_then(|h| h.dialogs.upgrade())
-    else {
+fn confirm_turn_off(window: Option<&Window>, cx: &mut App) -> bool {
+    let Some(dialogs) = command_dialog_host(window, cx) else {
         return turn_off_translation_mode_now(cx);
     };
     let (text, detail) = cx
@@ -285,7 +290,7 @@ fn confirm_turn_off(cx: &mut App) -> bool {
 }
 
 /// Registers `GLOBAL_TIMING_ASSISTANT` and the `GLOBAL_TRANSLATION_MODE` toggle, which need the
-/// main window's dock and dialog host.
+/// main window's dock.
 pub fn register_assistant_commands(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
@@ -298,17 +303,83 @@ pub fn register_assistant_commands(cx: &mut App) {
             });
             Ok(json!({ "panel": TIMING_POSTPROCESSOR_PANEL_NAME }))
         });
-        reg.register_handler(TRANSLATION_MODE_COMMAND_ID, |args, _window, cx| {
+        reg.register_handler(TRANSLATION_MODE_COMMAND_ID, |args, window, cx| {
             let confirmed = args.get("confirmed").and_then(serde_json::Value::as_bool);
             if translation_mode_on(cx) {
                 if confirmed == Some(true) {
                     let off = turn_off_translation_mode_now(cx);
                     return Ok(json!({ "on": !off }));
                 }
-                let asked = confirm_turn_off(cx);
+                let asked = confirm_turn_off(window.as_deref(), cx);
                 return Ok(json!({ "on": true, "asked": asked }));
             }
             Ok(json!({ "on": turn_on_translation_mode(cx) }))
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_ass::load_ass;
+    use hikari_document::Document;
+    use hikari_plugins_ui::PluginRuntimeGlobal;
+    use hikari_tools::translation_mode::turn_on_translation_mode_step;
+
+    use super::*;
+    use crate::{ShellWindow, build_service_registry, install_standard_globals, panels};
+
+    #[test]
+    fn the_original_field_is_in_one_panel_at_a_time() {
+        hikari_test_support::run_headless_no_gpu(|session| async move {
+            session.update(|cx| {
+                let plugin_runtime = PluginRuntimeGlobal::new(None);
+                let services = build_service_registry(&plugin_runtime, None);
+                install_standard_globals(cx, None, services, plugin_runtime);
+                let source =
+                    b"[Events]\nFormat: Start, End, Text\nDialogue: 0:00:01.00,0:00:02.00,Hi\n";
+                let document = Document::new(load_ass(source).document);
+                let workspace = cx.global::<WorkspaceHandle>().0.clone();
+                workspace.update(cx, |workspace, cx| workspace.create_unsaved(document, cx));
+            });
+            let window = session
+                .open_window(hikari_test_support::viewport(1280, 800), |window, cx| {
+                    cx.new(|cx| ShellWindow::new(window, cx))
+                })
+                .await?;
+            let hosts = |cx: &App| {
+                let dock = panels::dock(cx).expect("the window has a dock");
+                let editor = line_editor(&dock, cx).expect("the Line editor");
+                let panel = original_panel(&dock, cx).expect("the Original panel");
+                let field = editor.read(cx).original_input().entity_id();
+                (
+                    panel.read(cx).original_input().map(|view| view.entity_id()) == Some(field),
+                    editor.read(cx).original_shown(),
+                )
+            };
+
+            session.update_window(window, |_, window, cx| {
+                let dock = panels::dock(cx).expect("the window has a dock");
+                show_panel(&dock, ORIGINAL_PANEL_NAME, window, cx);
+            })?;
+            session.draw_window(window)?;
+            assert_eq!(session.update(|cx| hosts(cx)), (false, false));
+
+            session.update(|cx| {
+                let workspace = cx.global::<WorkspaceHandle>().0.clone();
+                let document = workspace
+                    .read(cx)
+                    .active_session_entity()
+                    .expect("an open file");
+                document.update(cx, |document, cx| {
+                    document
+                        .update_session(cx, turn_on_translation_mode_step)
+                        .expect("Translation mode turns on");
+                });
+            });
+            session.draw_window(window)?;
+            assert_eq!(session.update(|cx| hosts(cx)), (true, true));
+            Ok(())
+        })
+        .expect("the Original panel shows in a headless window");
+    }
 }

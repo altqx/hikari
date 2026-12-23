@@ -20,11 +20,11 @@ use hikari_document::{CommandRefusal, DocumentSession, SessionSerial};
 use hikari_lua_protocol::MacroSnapshot;
 use hikari_settings::WindowId;
 use hikari_shell::{
-    ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
-    I18nHandle, LocaleChanged, LogSeverity, LuaTrustGlobal, MediaSessionChanged,
-    MediaSessionHandle, PreviewSource, ServiceRegistryGlobal, VideoChange, WindowDocumentChanged,
-    WorkspaceChanged, WorkspaceHandle, hide_from_video, log_line, lua_trust, lua_trust_given,
-    media_session_in, shell_window_of, show_on_video, show_status_message,
+    DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged,
+    LogSeverity, LuaTrustGlobal, MediaSessionChanged, MediaSessionHandle, PreviewSource,
+    ServiceRegistryGlobal, VideoChange, WindowDocumentChanged, WorkspaceChanged, WorkspaceHandle,
+    hide_from_video, log_line, lua_trust, lua_trust_given, media_session_in, shell_window_of,
+    show_on_video, show_status_message,
 };
 use hikari_subtitle::LineId;
 
@@ -321,11 +321,6 @@ impl TemplateEditor {
                     }
                 },
             ));
-            self._subscriptions.push(
-                cx.subscribe(&workspace, |this, _, _: &ActiveDocumentChanged, cx| {
-                    this.push_to_video(cx)
-                }),
-            );
             self._subscriptions.push(cx.subscribe(
                 &workspace,
                 |this, _, event: &WorkspaceChanged, cx| {
@@ -559,13 +554,7 @@ impl TemplateEditor {
 
     /// Puts the previewed lines on the video, or takes them off it.
     fn push_to_video(&mut self, cx: &mut Context<Self>) {
-        let active = cx
-            .try_global::<WorkspaceHandle>()
-            .and_then(|workspace| workspace.0.read(cx).active_session_entity());
-        let session = self
-            .session
-            .clone()
-            .filter(|session| active.as_ref() == Some(session));
+        let session = self.session.clone();
         let now = self
             .window
             .zip(session.as_ref())

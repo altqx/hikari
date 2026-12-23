@@ -49,6 +49,7 @@ struct Panel<'a> {
     parent: RawWindowHandle,
     backend: &'a dyn WebViewBackend,
     session: WebViewPanelSession,
+    data_folder: PathBuf,
     sender: mpsc::Sender<String>,
     receiver: mpsc::Receiver<String>,
     keys: Vec<String>,
@@ -58,11 +59,13 @@ impl<'a> Panel<'a> {
     fn new(parent: RawWindowHandle, backend: &'a dyn WebViewBackend, root: PathBuf) -> Self {
         let (sender, receiver) = mpsc::channel();
         let theme = ThemeTokens::dark_default();
+        let data_folder = root.with_extension("data");
         let session = WebViewPanelSession::new(spec(root), window::SUPPORT, None, theme, "en-US");
         Self {
             parent,
             backend,
             session,
+            data_folder,
             sender,
             receiver,
             keys: Vec::new(),
@@ -70,7 +73,7 @@ impl<'a> Panel<'a> {
     }
 
     fn show(&mut self) {
-        let mut start = self.backend.begin_start();
+        let mut start = self.backend.begin_start(&self.data_folder);
         let deadline = Instant::now() + Duration::from_secs(60);
         while let Some(false) = start.as_mut().map(|start| start.poll().unwrap()) {
             assert!(Instant::now() < deadline, "the engine never started");
@@ -80,7 +83,7 @@ impl<'a> Panel<'a> {
         let bounds = LogicalRect::new(0.0, 0.0, 400.0, 300.0);
         let request = self
             .session
-            .request_view(bounds, self.backend, &LineCount)
+            .request_view(bounds, self.backend, &self.data_folder, &LineCount)
             .unwrap();
         let sender = self.sender.clone();
         let callbacks = WebViewCallbacks {
@@ -163,13 +166,7 @@ fn a_panel_page_opens_but_reaches_no_network_downloads_or_devices(parent: RawWin
     )
     .unwrap();
 
-    #[cfg(target_os = "windows")]
-    let data = root.with_extension("data");
-    #[cfg(target_os = "windows")]
-    let backend = WryWebViewBackend::keeping_data_in(data.clone());
-    #[cfg(not(target_os = "windows"))]
-    let backend = WryWebViewBackend::default();
-    let mut panel = Panel::new(parent, &backend, root.clone());
+    let mut panel = Panel::new(parent, &WryWebViewBackend, root.clone());
     let started = Instant::now();
     panel.show();
     assert_eq!(panel.next_event(), SessionEvent::LimitsChecked(true));
@@ -184,11 +181,30 @@ fn a_panel_page_opens_but_reaches_no_network_downloads_or_devices(parent: RawWin
         assert_ne!(window::focused(), window::id_of(parent));
         panel.session.focus_parent().unwrap();
         assert_eq!(window::focused(), window::id_of(parent));
+
+        let another = window::open();
+        panel.session.focus_webview().unwrap();
+        for next in [another, parent] {
+            panel.backend.pump_events();
+            window::focus(next);
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while window::focused() == window::id_of(parent) {
+            assert!(
+                Instant::now() < deadline,
+                "the page never got the keyboard back"
+            );
+            panel.backend.pump_events();
+        }
     }
     panel.session.close(&LineCount, None);
     let _ = std::fs::remove_dir_all(&root);
-    #[cfg(target_os = "windows")]
-    assert!(data.join("EBWebView").is_dir());
+    let mut stored = std::fs::read_dir(&panel.data_folder).unwrap();
+    assert!(
+        stored.next().is_some(),
+        "the engine stored its data elsewhere"
+    );
+    let _ = std::fs::remove_dir_all(&panel.data_folder);
 
     assert_eq!(panel.keys, ["Escape"], "the page used the first one itself");
     assert_eq!(
@@ -232,7 +248,7 @@ mod window {
     use super::*;
     use raw_window_handle::XlibWindowHandle;
     use x11rb::connection::Connection as _;
-    use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass};
+    use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, InputFocus, WindowClass};
 
     pub const SUPPORT: DisplaySupport = DisplaySupport::ReadyX11;
 
@@ -265,6 +281,15 @@ mod window {
             RawWindowHandle::Xlib(window) => window.window.try_into().unwrap(),
             other => panic!("not an X11 window: {other:?}"),
         }
+    }
+
+    pub fn focus(window: RawWindowHandle) {
+        let (connection, _) = x11rb::connect(None).unwrap();
+        connection
+            .set_input_focus(InputFocus::PARENT, id_of(window), x11rb::CURRENT_TIME)
+            .unwrap()
+            .check()
+            .unwrap();
     }
 
     pub fn focused() -> u32 {

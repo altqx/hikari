@@ -36,6 +36,7 @@ FILE_TYPES = [
     ("ssa", 110),
     ("srt", 111),
     ("sub", 112),
+    ("hss", 127),
 ]
 
 SEMVER = re.compile(

@@ -688,7 +688,8 @@ pub(crate) fn render_group_header(
         HeaderMode::Tab => {
             header = header
                 .role(accesskit::Role::TabList)
-                .aria_label(labels.panels.clone());
+                .aria_label(labels.panels.clone())
+                .aria_size_of_set(tab_count);
             for (ix, tab) in layout.tabs.iter().enumerate() {
                 let selected = tab.selected;
                 let title = tab.title.clone();
@@ -706,7 +707,6 @@ pub(crate) fn render_group_header(
                     .aria_label(title.clone())
                     .aria_selected(selected)
                     .aria_position_in_set(ix)
-                    .aria_size_of_set(tab_count)
                     .track_focus(&focus.tabs[ix])
                     .absolute()
                     .left(px(tab.x))

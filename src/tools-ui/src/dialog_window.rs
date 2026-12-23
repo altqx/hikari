@@ -9,8 +9,8 @@ use gpui::{
 use hikari_a11y::ControlA11yExt as _;
 use hikari_i18n::FluentArgs;
 use hikari_shell::{
-    IntMargins, IntRect, IntSize, LogSeverity, UiFontStyled as _, active_theme,
-    centred_dialog_rect, colour_to_rgba, log_notice,
+    IntMargins, IntRect, IntSize, LocaleDirectionExt as _, LogSeverity, UiFontStyled as _,
+    active_theme, centred_dialog_rect, colour_to_rgba, log_notice, program_direction,
 };
 
 use crate::with_app_i18n;
@@ -267,6 +267,7 @@ impl DialogLayout {
         on_enter: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     ) -> Div {
         let roles = active_theme(cx).roles;
+        let dir = program_direction(cx);
         let has_footer = !self.buttons.is_empty() || !self.leading.is_empty();
         let footer_margin = if self.footer_rule { 20.0 } else { 24.0 };
         let margin = if self.flush { 0.0 } else { BODY_MARGIN };
@@ -330,7 +331,7 @@ impl DialogLayout {
             column = column.child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(FOOTER_SPACING))
                     .px(px(BODY_MARGIN))
@@ -340,7 +341,7 @@ impl DialogLayout {
                     .child(
                         div()
                             .flex()
-                            .flex_row()
+                            .flex_row_for(dir)
                             .gap(px(FOOTER_SPACING))
                             .children(self.buttons),
                     ),
@@ -353,6 +354,7 @@ impl DialogLayout {
             .size_full()
             .when(fit_width, |d| d.flex().items_start())
             .ui_font(cx)
+            .text_align_for(dir)
             .bg(colour_to_rgba(roles.panel()))
             .text_color(colour_to_rgba(roles.text()))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {

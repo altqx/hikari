@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use hikari_ass::{extradata_value, load_ass};
+use hikari_ass::{SaveOptions, encode_ass, extradata_value, load_ass};
 use hikari_document::{Command, DocumentSession, Selection};
 use hikari_motion_data::{
     DeriveProblem, ExtendAt, FitConfidence, FrameTimes, MotionFollow, MotionOptions, PolynomialFit,
@@ -623,6 +623,8 @@ fn extrapolate_move_carries_its_speed_to_the_whole_line() {
             "{\\pos(1,2)}B".to_owned(),
         ]
     );
+    let saved = encode_ass(session.document().parts(), SaveOptions::default());
+    assert!(String::from_utf8_lossy(&saved).contains("{\\move(0.00,100.00,500.00,600.00)}A"));
 
     let mut still = session_with("Dialogue: 0,0:00:01.00,0:00:01.50,Flat,,0,0,0,,{\\pos(1,2)}B\n");
     select_all(&mut still);

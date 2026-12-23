@@ -47,6 +47,8 @@ pub struct ProblemMarker {
     pub code: Cow<'static, str>,
     pub message_ftl: Cow<'static, str>,
     pub fallback_text: String,
+    /// Who reported it, for problems the line editor marks in its text.
+    pub source_name: Option<String>,
     pub fixes: Vec<ProblemFix>,
 }
 

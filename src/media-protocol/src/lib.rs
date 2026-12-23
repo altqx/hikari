@@ -38,10 +38,11 @@ pub enum Command {
     Close = 16,
     FrameBatch = 17,
     FrameBatchDecoders = 18,
+    Index = 19,
 }
 
 impl Command {
-    pub const ALL: [Command; 17] = [
+    pub const ALL: [Command; 18] = [
         Command::Open,
         Command::Frame,
         Command::OpenAudio,
@@ -59,6 +60,7 @@ impl Command {
         Command::Close,
         Command::FrameBatch,
         Command::FrameBatchDecoders,
+        Command::Index,
     ];
 
     pub fn from_u8(byte: u8) -> Option<Command> {
@@ -140,6 +142,13 @@ pub enum Request<'a> {
         idle_ms: i32,
     },
     FrameBatchDecoders,
+    /// Indexes the file as `Open` does, and opens nothing.
+    Index {
+        path: &'a [u8],
+        audio_track: i32,
+        index_file: &'a [u8],
+        handoff_file: &'a [u8],
+    },
 }
 
 /// Why a payload is not a request. The helper answers both with a terminal: `Unsupported` for an unknown command,
@@ -172,6 +181,7 @@ impl<'a> Request<'a> {
             Request::Close => Command::Close,
             Request::FrameBatch { .. } => Command::FrameBatch,
             Request::FrameBatchDecoders => Command::FrameBatchDecoders,
+            Request::Index { .. } => Command::Index,
         }
     }
 
@@ -240,6 +250,16 @@ impl<'a> Request<'a> {
                 .i32(decoders)
                 .i32(idle_ms),
             Request::Close | Request::FrameBatchDecoders => &mut out,
+            Request::Index {
+                path,
+                audio_track,
+                index_file,
+                handoff_file,
+            } => out
+                .str(path)
+                .i32(audio_track)
+                .str(index_file)
+                .str(handoff_file),
         };
         out.into_vec()
     }
@@ -308,6 +328,12 @@ impl<'a> Request<'a> {
                 idle_ms: in_.i32(),
             },
             Command::FrameBatchDecoders => Request::FrameBatchDecoders,
+            Command::Index => Request::Index {
+                path: in_.str(),
+                audio_track: in_.i32(),
+                index_file: in_.str(),
+                handoff_file: in_.str(),
+            },
         };
         if in_.ok() {
             Ok(request)
@@ -378,6 +404,12 @@ mod tests {
                 idle_ms: 5_000,
             },
             Request::FrameBatchDecoders,
+            Request::Index {
+                path: b"/media/a.mkv",
+                audio_track: 1,
+                index_file: b"/tmp/a.ffindex",
+                handoff_file: b"/tmp/b.ffindex",
+            },
         ]
     }
 
@@ -391,7 +423,7 @@ mod tests {
         }
         assert_eq!(Command::from_u8(10), None);
         assert_eq!(Command::from_u8(0), None);
-        assert_eq!(Command::from_u8(19), None);
+        assert_eq!(Command::from_u8(20), None);
     }
 
     #[test]

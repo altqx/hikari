@@ -13,7 +13,7 @@ use hikari_settings::{SettingValue, WindowId};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DocumentSessionChanged,
     DocumentSessionEntity, I18nHandle, LiteralMenuItem, MenuItem, SettingsHandle, TabId,
-    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, update_context_menu,
+    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, shell_window_of, update_context_menu,
 };
 use hikari_tools::subtitle_comparison::{
     ComparedDocument, SubtitleComparison, common_styles, compare_by,
@@ -428,9 +428,12 @@ fn refresh_tab_menu(args: &Value, window: Option<&mut Window>, cx: &mut App) {
     let (Some(tab), Some(window)) = (tab_from(args), window) else {
         return;
     };
+    let Some(shell) = shell_window_of(window.window_handle().window_id(), cx) else {
+        return;
+    };
     let first_visible = tab_from(&args["first_visible"]);
     window.defer(cx, move |window, cx| {
-        let rows = crate::tab_menu::tab_menu_items(Some(tab), first_visible, cx);
+        let rows = crate::tab_menu::tab_menu_items(shell, Some(tab), first_visible, cx);
         update_context_menu(window, cx, rows);
     });
 }

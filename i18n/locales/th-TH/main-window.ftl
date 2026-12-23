@@ -547,10 +547,6 @@ main-window-don-t-ask-again = ไม่ต้องถามอีก
 
 main-window-details = รายละเอียด
 
-main-window-expanded = ขยายอยู่
-
-main-window-collapsed = ยุบอยู่
-
 main-window-copy-details = คัดลอกรายละเอียด
 
 main-window-notices = การแจ้งเตือน

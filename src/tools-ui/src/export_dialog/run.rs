@@ -85,6 +85,7 @@ pub(super) struct ExportJob {
     pub filters: Option<Arc<dyn ExportFilterRunner>>,
     pub srv3_changed: Option<Vec<Srv3StyleOptions>>,
     pub consent: ExportConsent,
+    pub mux: bool,
 }
 
 pub(super) enum ExportOutcome {

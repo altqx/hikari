@@ -1,9 +1,9 @@
 # Export as…
 
-**File › Export as…** (`GLOBAL_EXPORT_SUBS_AS`, 5212) writes a copy of the editing target in another format. The open Document stays as it is: still ASS, with the same revision and the same file on disk. The one exception is changed srv3 style options, which are saved in it (below). The writer is `core::exportDocument` (`src/core/export.cpp`). It reads the editor's draft, so text typed but not yet committed is exported too.
+**File › Export as…** (`GLOBAL_EXPORT_SUBS_AS`, 5212) writes a copy of the editing target in another format, or an ASS copy. The open Document stays as it is: still ASS, with the same revision and the same file on disk. The one exception is changed srv3 style options, which are saved in it (below). The writer is `core::exportDocument` (`src/core/export.cpp`). It reads the editor's draft, so text typed but not yet committed is exported too.
 
 ## Which Lines go out
-- Dialogue Lines only. Comments and unparsed lines are skipped and counted.
+- Dialogue Lines only. Comments and unparsed lines are skipped and counted. An ASS export keeps them (below).
 - **All**, **Selected** (the grid selection) or **Shown** (the rows the grid's filter and folds show).
 - A Line with nothing visible left after conversion (a drawing, empty text) or with no duration is skipped and counted. Plain text keeps zero-length Lines, because it has no times.
 - Timed formats are sorted by start time; plain text keeps document order.
@@ -27,6 +27,16 @@ The steps, the order they run in and their settings, as Aegisub's export filters
 - Recipes are named step lists with their settings, without the format: `export.recipes`, with a Project's in `.hikari/presets.toml` ([Project tiers](project-tiers.md)).
 - In the dialog (`BeforeExportSteps.qml`), the row's menu offers No steps, the recipes by tier, From this file (Aegisub), Save recipe… and Manage recipes…; **Add steps** starts a new list with every step off. Each step's settings open inline under it. A Lua filter's config dialog is drawn there by `ScriptDialogControls.qml`, the grid the automation dialog uses, asked of the script with the open Document read-only. Plugin formats hide the row.
 
+## ASS
+**Advanced SubStation Alpha (ASS)** writes a copy of the open Document as Save would write it now: script info, styles, comment Lines, attached fonts and graphics, and extradata. qt-final has no ASS export. The writer is `export_document` with `ExportFormat::Ass` (`src/export/src/ass.rs`), for the window and for `GLOBAL_EXPORT_SUBS_AS` with a `path`.
+
+- **Lines:** **All** keeps every Line, comments too. **Selected** and **Shown** keep only those Lines; the rest of the file stays.
+- **Before export** steps run on the copy, as for the other formats.
+- **The open file is safe:** exporting over the Document's own file is refused, also through a link, and the message points to File › Save. The suggested name is `episode.export.ass` for `episode.ass`.
+- **Only for an ASS Document:** the window doesn't list ASS for a Document in another format; use [Save as ASS](#save-as-ass).
+- **What it leaves out:** the Active Line, the layout and the generator comment, which Save writes for the open Document.
+- **Mux into the video** opens [Mux to MKV](ux/mkv-mux.md) with the written file once the export is done. The choice is remembered with the other options.
+
 ## Shared conversion
 | ASS | Export |
 |---|---|
@@ -45,6 +55,7 @@ Spaces at the start and end of each row are trimmed, and empty rows are dropped,
 ## Formats
 | Format | Extension | Times | Carries | Options |
 |---|---|---|---|---|
+| Advanced SubStation Alpha (ASS) | `.ass` | as in the file | everything ([above](#ass)) | Mux into the video |
 | SubRip (SRT) | `.srt` | `00:00:01,000`, CRLF | `<b>` `<i>` `<u>` (nested properly); `<font color>`; `{\anN}` | alignment tags (on), font colours (off), merge overlaps (off) |
 | WebVTT | `.vtt` | `00:00:01.000`, LF | `<b>` `<i>` `<u>`; one `::cue(.Style)` rule per Style used (colour, alpha, font, bold, italic, decoration, outline as `text-shadow`, opaque box as `background-color`); colour tags as `::cue(.cRRGGBB)` classes; `line`/`position`/`align` from alignment, `\pos` and margins over PlayRes | positions (on), styles and colours (on), karaoke timestamps (off) |
 | YouTube SBV | `.sbv` | `0:00:01.000,0:00:02.000`, CRLF | text only | merge overlaps |
@@ -121,7 +132,7 @@ After writing, the window lists every Line that lost or had something approximat
 srv3 reports what YTSubConverter ignores. **Drawing** is `\p1` and up, **Clip** is `\clip` and `\iclip`, and **Rotation** is the `\fr…` tags, `\fax`, `\fay` and `\org`. **Font** covers `\fscx`, `\fscy` and `\fsp`. **Outline** is the border, shadow and blur tags. **Formatting** is `\s1`, **Position** is `\a`, **Karaoke** is `\kf`, `\ko` and `\K`, and **Effect** is Banner and Scroll.
 
 ## Text encoding
-SRT, SBV, plain text, MicroDVD, MPL2 and TMPlayer exports have an **Encoding** row ([#1214](https://github.com/altqx/hikari/issues/1214)) with the encodings Reopen with encoding offers; UTF-8 is the default. WebVTT, TTML, DFXP and srv3 are always UTF-8, and ASS saves stay UTF-8. A UTF-16 export starts with a byte order mark; any other drops the exporter's. When the encoding can't hold some characters, nothing is written yet: a question lists them (the first 40), and **Write anyway** writes each as the encoding's substitute character. The encoding is remembered with the other options; an export in an always-UTF-8 format keeps the one remembered.
+SRT, SBV, plain text, MicroDVD, MPL2 and TMPlayer exports have an **Encoding** row ([#1214](https://github.com/altqx/hikari/issues/1214)) with the encodings Reopen with encoding offers; UTF-8 is the default. WebVTT, TTML, DFXP and srv3 are always UTF-8, and ASS saves and exports stay UTF-8. A UTF-16 export starts with a byte order mark; any other drops the exporter's. When the encoding can't hold some characters, nothing is written yet: a question lists them (the first 40), and **Write anyway** writes each as the encoding's substitute character. The encoding is remembered with the other options; an export in an always-UTF-8 format keeps the one remembered.
 
 ## Save as ASS
 Export as leaves the Document alone. To turn an SRT, WebVTT, SBV, MicroDVD, MPL2 or TMPlayer Document into ASS, use **File › Save as…**. For a Document in another format, it lists that format plus **ASS subtitles (\*.ass)**. A name ending in `.ass` also picks ASS. Choosing ASS first asks **Convert “…” to ASS before saving it?** and lists what changes. The list comes from a dry run of `core::convertDocument` with the **Settings › Conversion** options (frame rate or From video, style and catalog, new end times, time per character, tags at the start of each line, resolution): Lines given the conversion style, tags converted, times changed, sorting, and duplicates, empty Lines and markers removed. **Cancel** leaves the Document unconverted and saves nothing. **Convert to ASS** converts as one undoable step, "Subtitles conversion", writes the same list to the Log under "Save as ASS", then saves. If the frame rate is invalid, an error says so and nothing is converted or written. The save dialog on close asks the same way.

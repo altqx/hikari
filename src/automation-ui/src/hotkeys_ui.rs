@@ -576,6 +576,7 @@ impl<S: SettingsStorage> AutomationHotkeysController<S> {
                 id: legacy,
                 title: m.name.clone(),
                 script_name: m.script_path.clone(),
+                script_sha256: m.script_sha256.clone(),
             });
         }
 

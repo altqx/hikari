@@ -14,8 +14,8 @@ use hikari_document::{
     DocumentId, DocumentSession, LineId, Selection, SessionDiff, SubtitleDocument, atomic_write,
 };
 use hikari_shell::{
-    ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, WorkspaceChanged,
-    WorkspaceEntity, WorkspaceHandle,
+    ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, LinesToReview,
+    LinesToReviewHandle, WaitingLine, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
 };
 
 pub const PANEL_REVIEW: &str = "Review";
@@ -216,6 +216,28 @@ impl DocumentMarks {
             .into_iter()
             .map(|(caller, count)| (caller.to_owned(), count))
             .collect();
+    }
+
+    fn waiting_lines(&self, review: &AiReview) -> HashMap<LineId, WaitingLine> {
+        let changes: HashMap<u64, &ReviewChange> = review
+            .documents()
+            .into_iter()
+            .flat_map(|document| review.changes(document))
+            .map(|change| (change.id, change))
+            .collect();
+        let waiting = |(line, mark): (&LineId, &Mark)| {
+            let (change, item) = mark.oldest;
+            let before = changes.get(&change)?.items[item].before.clone();
+            let edited_since = mark.edited_since;
+            Some((
+                *line,
+                WaitingLine {
+                    before,
+                    edited_since,
+                },
+            ))
+        };
+        self.marks.iter().filter_map(waiting).collect()
     }
 
     pub fn waiting(&self) -> usize {
@@ -653,6 +675,8 @@ impl AiReviewHub {
     ) -> Entity<AiReviewHub> {
         let hub = cx.new(|cx| Self::new(controller, features, cx));
         cx.set_global(AiReviewHandle(hub.clone()));
+        let lines = cx.new(|_| LinesToReview::default());
+        cx.set_global(LinesToReviewHandle(lines));
         hub
     }
 
@@ -754,8 +778,25 @@ impl AiReviewHub {
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
+        self.publish_lines(cx);
         cx.emit(ReviewHubChanged);
         cx.notify();
+    }
+
+    fn publish_lines(&self, cx: &mut Context<Self>) {
+        let Some(shown) = cx.try_global::<LinesToReviewHandle>().map(|h| h.0.clone()) else {
+            return;
+        };
+        let lines = self.controller.with_review(|review| {
+            let of_document =
+                |(id, marks): (&DocumentId, &DocumentMarks)| (*id, marks.waiting_lines(review));
+            self.marks.iter().map(of_document).collect()
+        });
+        shown.update(cx, |shown, cx| {
+            if shown.replace(lines) {
+                cx.notify();
+            }
+        });
     }
 
     fn reread(&mut self, cx: &mut Context<Self>) {

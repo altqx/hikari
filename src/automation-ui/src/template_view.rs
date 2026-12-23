@@ -26,8 +26,8 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     ContextMenuSpec, GuideSurface, HeaderTool, HeaderTools, I18nEntity, I18nHandle, LineLoop,
-    LuaTrustBar, MediaSessionHandle, MenuItem, PanelDescriptor, PanelRegistration, TextMenu,
-    active_theme, context_menu_for, guide_url, header_row, show_context_menu,
+    LuaTrustBar, MenuItem, PanelDescriptor, PanelRegistration, TextMenu, active_shell_window,
+    active_theme, context_menu_for, guide_url, header_row, shell_window_of, show_context_menu,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
@@ -518,16 +518,10 @@ impl TemplateEditorView {
                 }
             }),
         ];
-        if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|m| m.0.clone()) {
-            let mut seen = (LineLoop::has_video(cx), LineLoop::is_looping(cx));
-            subscriptions.push(cx.observe(&media, move |_, _, cx| {
-                let now = (LineLoop::has_video(cx), LineLoop::is_looping(cx));
-                if now != seen {
-                    seen = now;
-                    cx.notify();
-                }
-            }));
-        }
+        let shell = shell_window_of(window.window_handle().window_id(), cx)
+            .unwrap_or_else(|| active_shell_window(cx));
+        let line_loop = LineLoop::new(shell);
+        subscriptions.extend(line_loop.redraw_on_change(cx));
         let mut this = Self {
             editor,
             focus: cx.focus_handle(),
@@ -543,7 +537,7 @@ impl TemplateEditorView {
             picker: None,
             menu: None,
             preview_unfolded: false,
-            line_loop: LineLoop::default(),
+            line_loop,
             size: Rc::default(),
             effect_at: Rc::default(),
             new_at: Rc::default(),
@@ -2180,7 +2174,7 @@ impl TemplateEditorView {
         let (can_apply, has_source) = editor.session(cx).map_or((false, false), |session| {
             (c.can_apply(session), c.source().is_some())
         });
-        let looping = LineLoop::is_looping(cx);
+        let looping = self.line_loop.is_looping(cx);
         let view = cx.entity();
         let does = |act: fn(&mut Self, &mut Context<Self>)| {
             let view = view.clone();
@@ -2200,7 +2194,7 @@ impl TemplateEditorView {
                 "template-loop",
                 tr(cx, "template-editor-loop-the-line"),
                 does(|this, cx| {
-                    if LineLoop::is_looping(cx) {
+                    if this.line_loop.is_looping(cx) {
                         this.line_loop.stop(cx);
                     } else if let Some(span) = this.source_span(cx) {
                         this.line_loop.start(span, cx);
@@ -2210,7 +2204,7 @@ impl TemplateEditorView {
             )
             .icon("loop")
             .checked(looping)
-            .enabled(LineLoop::has_video(cx) && has_source),
+            .enabled(self.line_loop.has_video(cx) && has_source),
             HeaderTool::new(
                 "template-apply",
                 tr(cx, "template-editor-apply-templates"),

@@ -1,3 +1,4 @@
+use crate::MediaIndex;
 use hikari_subtitle::{DocumentTime, FrameRate, FrameTimeline, Provenance, VideoFrameIndex};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -325,7 +326,7 @@ fn keyframe_times_without_video(frame: i32) -> (i64, i64) {
 pub struct MediaTimeline {
     video_path: Option<PathBuf>,
     audio_path: Option<PathBuf>,
-    handed_over_index: Option<PathBuf>,
+    video_index: Option<MediaIndex>,
     video: Option<VideoMetadata>,
     audio: Option<AudioMetadata>,
     audio_tracks: Arc<[AudioTrackMeta]>,
@@ -351,7 +352,7 @@ impl MediaTimeline {
         Self {
             video_path: None,
             audio_path: None,
-            handed_over_index: None,
+            video_index: None,
             video: None,
             audio: None,
             audio_tracks: Arc::from([]),
@@ -375,8 +376,9 @@ impl MediaTimeline {
         self.audio_path.as_deref()
     }
 
-    pub fn handed_over_index(&self) -> Option<&Path> {
-        self.handed_over_index.as_deref()
+    /// The open video's index, for opening its audio.
+    pub fn video_index(&self) -> Option<&MediaIndex> {
+        self.video_index.as_ref()
     }
 
     pub const fn video(&self) -> Option<VideoMetadata> {
@@ -555,11 +557,11 @@ impl MediaTimeline {
         self.bump();
     }
 
-    pub fn set_handed_over_index(&mut self, index_path: Option<PathBuf>) {
-        if self.handed_over_index == index_path {
+    pub fn set_video_index(&mut self, index: Option<MediaIndex>) {
+        if self.video_index == index {
             return;
         }
-        self.handed_over_index = index_path;
+        self.video_index = index;
         self.bump();
     }
 
@@ -580,7 +582,7 @@ impl MediaTimeline {
     pub fn clear_video(&mut self) {
         if self.video_path.is_none()
             && self.video.is_none()
-            && self.handed_over_index.is_none()
+            && self.video_index.is_none()
             && self.audio_tracks.is_empty()
             && self.chapters.is_empty()
             && matches!(self.timecodes, Timecodes::None)
@@ -590,7 +592,7 @@ impl MediaTimeline {
             return;
         }
         self.video_path = None;
-        self.handed_over_index = None;
+        self.video_index = None;
         self.video = None;
         self.audio_tracks = Arc::from([]);
         self.chapters = Arc::from([]);

@@ -3,7 +3,10 @@ use gpui::{
     Styled as _, Window, accesskit, div, prelude::*, px,
 };
 use hikari_i18n::{FluentArgs, FluentValue};
-use hikari_shell::{I18nEntity, TypeRole, UiFont, active_theme, colour_to_rgba};
+use hikari_shell::{
+    I18nEntity, LocaleDirectionExt as _, TypeRole, UiFont, active_theme, colour_to_rgba,
+    program_direction,
+};
 use hikari_subtitle::{Colour as StyleColour, StyleValues};
 
 use crate::qt_controls::{
@@ -189,15 +192,18 @@ pub(crate) fn style_row(
     let name_line = label_height(UiFont::current(cx).size, window, cx);
     let small_line = label_height(role_px(TypeRole::SMALL, cx), window, cx);
     let thumb = sample_thumbnail(row, opts.sample, window, cx);
+    let dir = program_direction(cx);
     let warning = colour_to_rgba(roles.warning());
     let mut column = div()
         .flex_1()
         .min_w(px(0.0))
         .flex()
         .flex_col()
+        .text_left()
         .child(
             div()
                 .flex()
+                // MUST KILL: qt-final keeps the style's name and font on the left in right-to-left
                 .flex_row()
                 .items_center()
                 .gap(px(4.0))
@@ -233,7 +239,7 @@ pub(crate) fn style_row(
         column = column.child(
             div()
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .items_center()
                 .gap(px(4.0))
                 .text_size(role_px(TypeRole::SMALL, cx))
@@ -245,6 +251,7 @@ pub(crate) fn style_row(
                         .whitespace_nowrap()
                         .overflow_hidden()
                         .text_ellipsis()
+                        .text_align_for(dir)
                         .child(missing),
                 ),
         );
@@ -277,10 +284,10 @@ pub(crate) fn style_row(
         .w_full()
         .min_h(px(SAMPLE_HEIGHT + 12.0))
         .py(px(6.0))
-        .pl(px(8.0))
-        .pr(px(12.0))
+        .ps_for(dir, px(8.0))
+        .pe_for(dir, px(12.0))
         .flex()
-        .flex_row()
+        .flex_row_for(dir)
         .items_center()
         .gap(px(8.0))
         .when(chosen, |d| d.bg(colour_to_rgba(roles.select())))
