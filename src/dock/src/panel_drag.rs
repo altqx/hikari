@@ -43,7 +43,6 @@ impl Dragged {
 
 struct DraggedPanels;
 
-/// A header held down that hasn't moved far enough yet.
 pub(crate) struct DragPress {
     source: AnyWindowHandle,
     from: Point<Pixels>,
@@ -416,7 +415,6 @@ fn pointer_moved(
     cx.stop_propagation();
 }
 
-/// Whether a held header has to move further before its drag begins, which it does here.
 fn holds_still(
     host: &Entity<FloatingHost>,
     position: Point<Pixels>,
@@ -438,7 +436,6 @@ fn holds_still(
     })
 }
 
-/// Ends a drag that no window hears the release of.
 fn abandon(host: &Entity<FloatingHost>, window: &mut Window, cx: &mut App) {
     let ended = host.update(cx, |host, _| {
         let pressed = host.drag_press.take().is_some();
@@ -461,14 +458,33 @@ fn abandon(host: &Entity<FloatingHost>, window: &mut Window, cx: &mut App) {
     });
 }
 
+fn select_clicked(press: &DragPress, window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let Dragged::Panels { names, shown } = &press.dragged else {
+        return;
+    };
+    let Some(ws) = workspace_for_window(id, cx).filter(|_| press.source.window_id() == id) else {
+        return;
+    };
+    let entry = names
+        .get(*shown)
+        .and_then(|name| ws.read(cx).catalog().get(name));
+    let area = ws.read(cx).floating_host().read(cx).area_in(id);
+    if let (Some(entry), Some(area)) = (entry, area) {
+        let panel = entry.panel_id(cx);
+        area.update(cx, |area, cx| area.select_panel(panel, window, cx));
+    }
+}
+
 fn pointer_released(
     host: &Entity<FloatingHost>,
     event: &MouseUpEvent,
     window: &mut Window,
     cx: &mut App,
 ) {
-    if host.update(cx, |host, _| host.drag_press.take()).is_some() {
+    if let Some(press) = host.update(cx, |host, _| host.drag_press.take()) {
         cx.stop_active_drag(window);
+        select_clicked(&press, window, cx);
         return;
     }
     let id = window.window_handle().window_id();
@@ -799,12 +815,6 @@ fn dock(ws: &Entity<DockWorkspace>, drag: &PanelDrag, target: PanelDrop, cx: &mu
     let Some(area) = host.read(cx).area_in(target_id) else {
         return;
     };
-    let gone = drag
-        .window
-        .is_some_and(|w| host.read(cx).area_in(w.window_id()).is_none());
-    if gone || region_of(area.read(cx), target.node).is_none() {
-        return;
-    }
     let catalog = ws.read(cx).catalog().clone();
     let entries: Vec<(PanelId, DockPanelEntry)> = drag
         .panels
@@ -812,6 +822,15 @@ fn dock(ws: &Entity<DockWorkspace>, drag: &PanelDrag, target: PanelDrop, cx: &mu
         .filter_map(|name| catalog.get(name))
         .map(|entry| (entry.panel_id(cx), entry))
         .collect();
+    let still_there = match drag.window.map(|window| window.window_id()) {
+        Some(window) => window != target_id && host.read(cx).area_in(window).is_some(),
+        None => entries
+            .iter()
+            .all(|(id, _)| area.read(cx).panel(*id).is_some()),
+    };
+    if !still_there || region_of(area.read(cx), target.node).is_none() {
+        return;
+    }
     let mut steps = Vec::new();
     let from = drag
         .window
@@ -1051,26 +1070,33 @@ mod tests {
         let float = float.expect("a panel released outside the windows floats");
 
         let mut float_cx = gpui::VisualTestContext::from_window(float, vcx);
-        grab(&mut float_cx, 40.0);
-        float_cx.update(|_, cx| {
-            let host = ws.read(cx).floating_host().clone();
-            host.update(cx, |host, _| {
-                host.drag.as_mut().expect("dragging").drop = Some(PanelDrop {
-                    window: main,
-                    node: editors_old_group,
-                    spot: DropSpot::Tab(Some(0)),
+        let own_group = ws.read_with(vcx, |ws, cx| {
+            let editor = ws.catalog().get("Editor").unwrap().panel_id(cx);
+            let area = ws.floating_host().read(cx).area_in(float.window_id());
+            group_of(area.unwrap().read(cx), editor).expect("floating")
+        });
+        for (window, node) in [(main, editors_old_group), (float, own_group)] {
+            grab(&mut float_cx, 40.0);
+            float_cx.update(|_, cx| {
+                let host = ws.read(cx).floating_host().clone();
+                host.update(cx, |host, _| {
+                    host.drag.as_mut().expect("dragging").drop = Some(PanelDrop {
+                        window,
+                        node,
+                        spot: DropSpot::Tab(Some(0)),
+                    });
                 });
             });
-        });
-        release(&mut float_cx, point(px(4000.0), px(300.0)));
-        assert_eq!(groups(vcx), "video | Grid");
-        assert!(
-            ws.read_with(vcx, |ws, cx| ws
-                .floating_host()
-                .read(cx)
-                .is_floating("Editor")),
-            "a drop on a group that is gone leaves the panel floating"
-        );
+            release(&mut float_cx, point(px(4000.0), px(300.0)));
+            assert_eq!(groups(vcx), "video | Grid");
+            assert!(
+                ws.read_with(vcx, |ws, cx| ws
+                    .floating_host()
+                    .read(cx)
+                    .is_floating("Editor")),
+                "a drop on a group that is gone or its own leaves the panel floating"
+            );
+        }
 
         let origin = vcx.update(|_, cx| {
             float
@@ -1090,6 +1116,26 @@ mod tests {
         assert_eq!(
             ws.read_with(vcx, |ws, cx| ws.floating_host().read(cx).floating_count()),
             0
+        );
+
+        let shows = |vcx: &mut gpui::VisualTestContext, name: &str| {
+            ws.read_with(vcx, |ws, cx| {
+                let panel = ws.catalog().get(name).unwrap().panel_id(cx);
+                let area = ws.dock_area().read(cx);
+                let tree = area.layout(DockPlacement::Center).unwrap();
+                shown_panels(tree.root()).contains(&panel)
+            })
+        };
+        assert!(shows(vcx, "Grid") && !shows(vcx, "video"));
+        let tab = place(vcx, "video").origin + point(px(20.0), px(15.0));
+        let shaken = tab + point(px(5.0), px(0.0));
+        vcx.simulate_mouse_down(tab, MouseButton::Left, none);
+        vcx.simulate_mouse_move(shaken, MouseButton::Left, none);
+        vcx.simulate_mouse_up(shaken, MouseButton::Left, none);
+        vcx.run_until_parked();
+        assert!(
+            shows(vcx, "video"),
+            "a click with a shaky hand shows the tab"
         );
     }
 }
