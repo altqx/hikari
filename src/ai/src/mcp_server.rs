@@ -439,7 +439,8 @@ impl Drop for McpServer {
                 stop.store(true, Ordering::SeqCst);
             }
             let closers: Vec<ClientCloser> = g.local_clients.drain().map(|(_, (_, c))| c).collect();
-            let host = g.host.take();
+            let gated = g.channel.is_empty();
+            let host = g.host.take().filter(|_| gated);
             (closers, host)
         };
         for c in closers {
