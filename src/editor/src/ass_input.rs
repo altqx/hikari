@@ -13,7 +13,10 @@ use gpui::{
 use hikari_a11y::{ControlA11yExt as _, TextRunsA11y};
 use hikari_editor_core::{SyntaxRole, SyntaxRun};
 use hikari_seams::{SpellMark, SpellMarkKind};
-use hikari_shell::{active_theme, colour_to_rgba, command_of_key, note_used_text_field};
+use hikari_shell::{
+    TextMenuAction, TextMenuCapabilities, active_theme, clipboard_has_text, colour_to_rgba,
+    command_of_key, note_used_text_field,
+};
 use hikari_theme::{ResolvedTheme, ThemeMetrics};
 use smallvec::SmallVec;
 
@@ -247,6 +250,7 @@ pub enum AssTextInputEvent {
     Changed {
         text: String,
         caret_utf16: usize,
+        typed: bool,
     },
     SelectionChanged {
         start_utf16: usize,
@@ -551,29 +555,42 @@ impl AssTextInput {
         ))
     }
 
-    pub fn copy_selection(&self, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty()
-            && let Some(slice) = self.content.get(self.selected_range.clone())
-        {
-            cx.write_to_clipboard(ClipboardItem::new_string(slice.to_owned()));
+    pub fn menu_capabilities(&self, cx: &App) -> TextMenuCapabilities {
+        TextMenuCapabilities {
+            read_only: self.read_only,
+            has_selection: !self.selected_range.is_empty(),
+            has_text: !self.content.is_empty(),
+            can_undo: self.history.can_undo(),
+            can_redo: self.history.can_redo(),
+            can_paste: clipboard_has_text(cx),
         }
     }
 
-    pub fn cut_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.read_only || self.selected_range.is_empty() {
-            return;
+    pub fn run_menu_action(
+        &mut self,
+        action: TextMenuAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            TextMenuAction::Undo => self.undo(&Undo, window, cx),
+            TextMenuAction::Redo => self.redo(&Redo, window, cx),
+            TextMenuAction::Cut => self.cut(&Cut, window, cx),
+            TextMenuAction::Copy => self.copy(&Copy, window, cx),
+            TextMenuAction::Paste => self.paste(&Paste, window, cx),
+            TextMenuAction::Delete => self.delete(&Delete, window, cx),
+            TextMenuAction::SelectAll => self.select_all(&SelectAll, window, cx),
         }
-        self.copy_selection(cx);
-        self.replace_text_in_range(None, "", window, cx);
     }
 
-    pub fn paste_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.read_only {
-            return;
-        }
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.replace_text_in_range(None, &text, window, cx);
-        }
+    /// Shows `name` for the typed start of it, with the rest selected so that typing on replaces it.
+    pub(crate) fn show_completion(&mut self, name: &str, window: &Window, cx: &mut Context<Self>) {
+        let typed = self.content.len();
+        self.content = SharedString::from(name.to_owned());
+        self.selected_range = typed..name.len();
+        self.selection_reversed = true;
+        window.notify_text_input_changed(&self.focus_handle);
+        cx.notify();
     }
 
     fn delete_to(&mut self, target: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -588,10 +605,6 @@ impl AssTextInput {
             self.selected_range = target.min(cursor)..target.max(cursor);
         }
         self.replace_text_in_range(None, "", window, cx);
-    }
-
-    pub fn delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.delete_to(next_grapheme(&self.content, self.cursor_utf8()), window, cx);
     }
 
     pub fn select_all_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1129,7 +1142,8 @@ impl AssTextInput {
             cx.emit(AssTextInputEvent::Masked(MaskedKey::Delete));
             return;
         }
-        self.delete_selection(window, cx);
+        let end = next_grapheme(&self.content, self.cursor_utf8());
+        self.delete_to(end, window, cx);
     }
 
     fn delete_word_before(
@@ -1493,6 +1507,7 @@ impl AssTextInput {
         cx.emit(AssTextInputEvent::Changed {
             text: self.content.to_string(),
             caret_utf16: self.offset_to_utf16(caret),
+            typed: false,
         });
         cx.notify();
     }
@@ -1635,6 +1650,7 @@ impl EntityInputHandler for AssTextInput {
         cx.emit(AssTextInputEvent::Changed {
             text: next,
             caret_utf16,
+            typed: !new_text.is_empty(),
         });
         cx.notify();
     }

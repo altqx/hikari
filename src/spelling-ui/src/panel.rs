@@ -17,6 +17,7 @@ use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, DockToolbarRoom, Panel, PanelEvent, PanelState,
     workspace_for_window,
 };
+use hikari_document::CommandRefusal;
 use hikari_grammar::project;
 use hikari_i18n::FluentArgs;
 use hikari_settings::{Tier, WindowId, ids};
@@ -445,6 +446,17 @@ impl SpellCheckerPanel {
         post_toast(ToastLevel::Error, title, text, Vec::new(), cx);
     }
 
+    fn post_refusal(&self, action: &str, refusal: CommandRefusal, cx: &mut Context<Self>) {
+        let document_named_the_lines = refusal == CommandRefusal::LockedLines;
+        if document_named_the_lines {
+            return;
+        }
+        let i18n = self.i18n.read(cx).runtime();
+        let title = i18n.get(action).into_owned();
+        let text = i18n.get(refusal_text(refusal)).into_owned();
+        post_toast(ToastLevel::Error, title, text, Vec::new(), cx);
+    }
+
     fn replace(&mut self, cx: &mut Context<Self>) {
         let text = self.replacement_value(cx);
         match self.mode {
@@ -566,6 +578,10 @@ impl SpellCheckerPanel {
             WalkOp::AddWord(tier) => Some(tier),
             _ => None,
         };
+        let action = match op {
+            WalkOp::ReplaceAll(_) => "spelling-replace-all",
+            _ => "spelling-replace",
+        };
         let (step, changed) = self.spelling.update(cx, |sp, sp_cx| {
             session.update(sp_cx, |entity, entity_cx| {
                 entity.update_session(entity_cx, |s| sp.run_walk_op(doc_id, s, op))
@@ -579,7 +595,13 @@ impl SpellCheckerPanel {
                 cx.emit(SpellingUiEvent::SpellingChanged)
             });
         }
-        let step = step.unwrap_or_default();
+        let step = match step {
+            Ok(step) => step,
+            Err(refusal) => {
+                self.post_refusal(action, refusal, cx);
+                return;
+            }
+        };
         if step.unchanged {
             return;
         }
@@ -1477,6 +1499,15 @@ struct FoundView {
     colour: Colour,
     suggestions: Vec<String>,
     word: bool,
+}
+
+fn refusal_text(refusal: CommandRefusal) -> &'static str {
+    match refusal {
+        CommandRefusal::Protected => "documents-the-reference-is-protected-read",
+        CommandRefusal::ReadOnly => "documents-a-macro-is-running-on",
+        CommandRefusal::InvalidDraft => "documents-the-edited-line-cannot-be",
+        _ => "documents-the-change-was-refused",
+    }
 }
 
 fn post_toast(

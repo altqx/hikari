@@ -1,15 +1,17 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::Duration;
 
 use gpui::{App, AsyncApp, Entity, Global, Subscription, Window};
+use hikari_automation_ui::{AutomationRuntime, AutomationRuntimeEvent, ScriptFailure};
 use hikari_crash_report::{ReportEvents, TelemetrySink};
 use hikari_dock::{DockWorkspace, DockWorkspaceEvent};
 use hikari_settings::{
-    Defaults, SettingDefinition, SettingValue, Settings, SettingsStorage, UserFolder, WindowId,
+    Defaults, MANIFEST_NAME, SettingDefinition, SettingValue, Settings, SettingsStorage,
+    UserFolder, WindowId,
 };
 use hikari_shell::{
     CommandVia, SettingsChanged, SettingsHandle, active_shell_window, on_command_use,
@@ -18,6 +20,7 @@ use hikari_telemetry::{
     Analytics, AnalyticsConfig, BatchRequest, BatchResponse, BatchTransport, StartFacts,
     do_not_track,
 };
+use hikari_video::sources::is_dummy_video;
 use serde_json::{Map, Value};
 
 const USAGE_DATA: &str = "privacy.usageData";
@@ -199,6 +202,7 @@ pub(crate) fn install(version: &str, cx: &mut App) {
             agent: agent(QUIT_TIMEOUT),
         },
     );
+    crate::video_wiring::count_frame_times(analytics.frame_counter(), cx);
     let subscription = cx
         .try_global::<SettingsHandle>()
         .map(|h| h.0.clone())
@@ -303,6 +307,40 @@ pub(crate) fn follow_dock(dock: &Entity<DockWorkspace>, cx: &mut App) {
         }
     })
     .detach();
+}
+
+pub(crate) fn follow_scripts(runtime: &Entity<AutomationRuntime>, cx: &mut App) {
+    cx.subscribe(runtime, |_, event, cx| {
+        if let AutomationRuntimeEvent::ScriptFailed { script, failure } = event {
+            script_failed(script, *failure, cx);
+        }
+    })
+    .detach();
+}
+
+fn script_failed(script: &str, failure: ScriptFailure, cx: &mut App) {
+    let kind = match failure {
+        ScriptFailure::NotLoaded => "load_failed",
+        ScriptFailure::RunFailed => "failed",
+        ScriptFailure::HelperLost => "lost",
+        ScriptFailure::ForceStopped => "stopped",
+    };
+    let shipped = hikari_settings_import::program_folder().join(MANIFEST_NAME);
+    with_analytics(cx, |a| a.automation_error(kind, script, &shipped));
+}
+
+pub(crate) fn video_opened(path: &Path, took: Duration, ready: bool, cx: &mut App) {
+    let dummy = is_dummy_video(&path.to_string_lossy());
+    media_opened(true, took, ready, if dummy { "dummy" } else { "file" }, cx);
+}
+
+pub(crate) fn audio_opened(kind: &'static str, took: Duration, ready: bool, cx: &mut App) {
+    media_opened(false, took, ready, kind, cx);
+}
+
+fn media_opened(video: bool, took: Duration, ready: bool, kind: &'static str, cx: &mut App) {
+    let took = i64::try_from(took.as_millis()).unwrap_or(i64::MAX);
+    with_analytics(cx, |a| a.media_opened(video, took, ready, kind));
 }
 
 fn layout_name(cx: &App) -> String {
@@ -499,7 +537,82 @@ pub(crate) fn finish_report_sink(
 
 #[cfg(test)]
 mod tests {
+    use gpui::TestAppContext;
     use hikari_telemetry::panel_id;
+    use serde_json::json;
+
+    use super::*;
+
+    #[gpui::test]
+    fn errors_and_times_wait_for_consent_and_name_no_file(cx: &mut TestAppContext) {
+        let settings = Rc::new(RefCell::new(Settings::new(EntitySettings::default())));
+        let analytics = Rc::new(RefCell::new(Analytics::new(
+            Rc::clone(&settings),
+            AnalyticsConfig {
+                key: "key".to_owned(),
+                ..AnalyticsConfig::default()
+            },
+            HttpBatchTransport {
+                agent: agent(QUIT_TIMEOUT),
+            },
+        )));
+        cx.update(|cx| {
+            cx.set_global(Telemetry {
+                storage: EntitySettings::default(),
+                settings: Rc::clone(&settings),
+                analytics: Rc::clone(&analytics),
+                agent: agent(SEND_TIMEOUT),
+                settled: Arc::default(),
+                save_due: false,
+                facts: None,
+                _settings_changed: None,
+            });
+        });
+        let consent = |given: bool| {
+            let set = settings
+                .borrow_mut()
+                .set(USAGE_DATA, SettingValue::Bool(given));
+            assert!(set.is_ok());
+            analytics.borrow_mut().setting_changed(USAGE_DATA);
+        };
+        let mut use_the_app = || {
+            cx.update(|cx| {
+                analytics.borrow().frame_counter().frame_rendered(10.0);
+                script_failed("/home/me/secret.lua", ScriptFailure::RunFailed, cx);
+                let second = Duration::from_secs(1);
+                video_opened(Path::new("/home/me/secret.mkv"), second, true, cx);
+                audio_opened("from_video", second, false, cx);
+            });
+        };
+
+        consent(false);
+        use_the_app();
+        assert!(analytics.borrow().queued().is_empty());
+
+        consent(true);
+        use_the_app();
+        analytics.borrow_mut().quit(false);
+        let queued = analytics.borrow().queued();
+        let events: Vec<_> = queued.iter().map(|sent| &sent["event"]).collect();
+        assert_eq!(
+            events,
+            [
+                "automation_error",
+                "video_opened",
+                "audio_opened",
+                "app_closed"
+            ]
+        );
+        let own = |index: usize, keys: &[&str]| -> Vec<Value> {
+            let sent = &queued[index]["properties"];
+            keys.iter().map(|key| sent[key].clone()).collect()
+        };
+        assert_eq!(own(0, &["kind", "script"]), ["failed", "user script"]);
+        assert_eq!(own(1, &["kind", "outcome"]), ["file", "ready"]);
+        assert_eq!(own(2, &["kind", "outcome"]), ["from_video", "failed"]);
+        assert_eq!(own(3, &["render_frames_8_16ms"]), [json!(1)]);
+        assert!(!json!(queued).to_string().contains("secret"));
+    }
 
     #[test]
     fn every_reported_panel_is_known_by_its_dock_name() {

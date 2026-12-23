@@ -39,11 +39,11 @@ use hikari_shell::controls::{
     Button, CheckBox, ComboBox, FieldAlign, FieldError, Segment, SegmentedButtons, TextField,
 };
 use hikari_shell::{
-    CommandRegistry, DocumentSessionEntity, EditorFocusEntity, FileDialogOutcome, FileDialogRole,
-    FileDialogService, FileFilter, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
-    SaveFileRequest, SettingsEntity, TypeRole, UiFont, WorkspaceEntity, active_theme,
-    all_files_filter, colour_to_rgba, commit_pending_edits, program_direction, show_line_in_grid,
-    shown_lines,
+    BackgroundRun, CommandRegistry, DocumentSessionEntity, EditorFocusEntity, FileDialogOutcome,
+    FileDialogRole, FileDialogService, FileFilter, I18nHandle, LocaleChanged,
+    LocaleDirectionExt as _, RunCard, SaveFileRequest, SettingsEntity, TypeRole, UiFont,
+    WorkspaceEntity, active_theme, all_files_filter, colour_to_rgba, commit_pending_edits,
+    program_direction, run_line, show_line_in_grid, shown_lines,
 };
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_view};
@@ -70,6 +70,7 @@ use recipes::RecipeStore;
 use report::ReportList;
 pub use report::{ExportLossGroup, ExportReport};
 use run::{ExportJob, ExportOutcome, PROGRESS_INTERVAL, RunSignals, RunningExport, WrittenExport};
+use srv3_table::Srv3Colours;
 use versions::HssChoices;
 
 pub const EXPORT_COMMAND_ID: &str = "GLOBAL_EXPORT_SUBS_AS";
@@ -86,6 +87,60 @@ impl Global for ExportFiltersToSave {}
 struct RunsOn(Option<Entity<ExportDialogView>>);
 
 impl Global for RunsOn {}
+
+const RUN_CARD_PLACE: u32 = 20;
+
+struct ExportRunCard(Entity<RunCard>);
+
+impl Global for ExportRunCard {}
+
+fn run_without_window(cx: &App) -> Option<BackgroundRun> {
+    let view = cx.try_global::<RunsOn>()?.0.as_ref()?.read(cx);
+    let has_window = view.visible && is_dialog_open(DIALOG_ID, cx);
+    if has_window || !view.exporting() {
+        return None;
+    }
+    let (doing, progress) = view.run_progress(cx);
+    let title = crate::with_app_i18n(cx, |i| i.get("export-exporting").into_owned());
+    Some(BackgroundRun {
+        title: title.into(),
+        doing: doing.into(),
+        progress,
+        can_stop: view.plugin_format.is_none(),
+    })
+}
+
+fn stop_run_without_window(cx: &mut App) {
+    let running = cx.try_global::<RunsOn>().and_then(|runs| runs.0.clone());
+    if let Some(view) = running {
+        view.update(cx, |view, cx| view.stop_export(cx));
+    }
+}
+
+fn refresh_run_card(cx: &mut App) {
+    let run = run_without_window(cx);
+    let pinned = cx.try_global::<ExportRunCard>().map(|card| card.0.clone());
+    let card = match pinned {
+        Some(card) => card,
+        None if run.is_none() => return,
+        None => {
+            let open = |window: &mut Window, cx: &mut App| {
+                let _ = open_export_window(Some(window), cx);
+            };
+            let card = RunCard::pin(
+                RUN_CARD_PLACE,
+                "exportRunCard",
+                "export",
+                stop_run_without_window,
+                open,
+                cx,
+            );
+            cx.set_global(ExportRunCard(card.clone()));
+            card
+        }
+    };
+    card.update(cx, |card, cx| card.show(run, cx));
+}
 
 /// The `[Aegisub Project Garbage]` `Export Filters` value qt-final writes when `document` is saved:
 /// the Before Export steps that were on in its last successful export, `|`-separated in Aegisub's
@@ -676,29 +731,6 @@ pub enum Srv3ColourSlot {
     Shadow,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Srv3ColourPopoverState {
-    pub opened: bool,
-    pub row_index: usize,
-    pub slot: Srv3ColourSlot,
-    pub has_alpha: bool,
-    pub can_clear: bool,
-    pub hex: String,
-}
-
-impl Default for Srv3ColourPopoverState {
-    fn default() -> Self {
-        Self {
-            opened: false,
-            row_index: 0,
-            slot: Srv3ColourSlot::Text,
-            has_alpha: false,
-            can_clear: true,
-            hex: String::new(),
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Srv3StyleUse {
     pub all: bool,
@@ -743,6 +775,14 @@ impl Srv3StyleRowState {
         }
     }
 
+    fn set_colour(&mut self, slot: Srv3ColourSlot, colour: Option<u32>) {
+        match slot {
+            Srv3ColourSlot::Text => self.options.current_word_text = colour,
+            Srv3ColourSlot::Outline => self.options.current_word_outline = colour,
+            Srv3ColourSlot::Shadow => self.options.current_word_shadow = colour,
+        }
+    }
+
     pub fn colour_enabled(&self, slot: Srv3ColourSlot) -> bool {
         match slot {
             Srv3ColourSlot::Text | Srv3ColourSlot::Outline | Srv3ColourSlot::Shadow => {
@@ -784,7 +824,7 @@ pub struct ExportDialogView {
     srv3_rows: Vec<Srv3StyleRowState>,
     srv3_focus: Vec<srv3_table::Srv3RowFocus>,
     srv3_show_all: bool,
-    srv3_popover: Srv3ColourPopoverState,
+    srv3_colours: Srv3Colours,
     before_export: BeforeExportState,
     recipes: RecipeStore,
     steps_ui: StepsUi,
@@ -833,6 +873,7 @@ impl ExportDialogView {
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
             .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+        cx.observe_self(|_, cx| cx.defer(refresh_run_card)).detach();
         Self {
             focus_handle: cx.focus_handle().tab_stop(true),
             workspace,
@@ -855,7 +896,7 @@ impl ExportDialogView {
             srv3_rows: Vec::new(),
             srv3_focus: Vec::new(),
             srv3_show_all: false,
-            srv3_popover: Srv3ColourPopoverState::default(),
+            srv3_colours: Srv3Colours::default(),
             before_export: BeforeExportState::default(),
             recipes: RecipeStore::default(),
             steps_ui: StepsUi::default(),
@@ -997,10 +1038,6 @@ impl ExportDialogView {
             .is_some_and(|row| self.srv3_show_all || row.used.in_scope(self.line_scope))
     }
 
-    pub fn srv3_popover(&self) -> &Srv3ColourPopoverState {
-        &self.srv3_popover
-    }
-
     pub fn options(&self) -> &ExportOptions {
         &self.options
     }
@@ -1124,7 +1161,7 @@ impl ExportDialogView {
         self.language_text.clear();
         self.encoding_index = 0;
         self.srv3_show_all = false;
-        self.srv3_popover = Srv3ColourPopoverState::default();
+        self.srv3_colours = Srv3Colours::default();
         self.load_before_export(doc_id, cx);
         self.mux = false;
         self.hss_choices = HssChoices::default();
@@ -1332,7 +1369,7 @@ impl ExportDialogView {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
         self.question = None;
-        self.srv3_popover.opened = false;
+        self.srv3_colours = Srv3Colours::default();
         cx.emit(ExportDialogEvent::Closed);
         cx.notify();
     }
@@ -1465,67 +1502,6 @@ impl ExportDialogView {
             return;
         };
         row.options = row.defaults.clone();
-        cx.notify();
-    }
-
-    pub fn open_srv3_colour_popover(
-        &mut self,
-        row_index: usize,
-        slot: Srv3ColourSlot,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(row) = self.srv3_rows.get(row_index) else {
-            return false;
-        };
-        if !row.colour_enabled(slot) {
-            return false;
-        }
-        let current = row.colour(slot);
-        self.srv3_popover = Srv3ColourPopoverState {
-            opened: true,
-            row_index,
-            slot,
-            has_alpha: false,
-            can_clear: true,
-            hex: format_hex_rgb(current),
-        };
-        cx.notify();
-        true
-    }
-
-    pub fn set_srv3_popover_hex(&mut self, hex: impl Into<String>, cx: &mut Context<Self>) {
-        self.srv3_popover.hex = hex.into();
-        cx.notify();
-    }
-
-    pub fn accept_srv3_popover(&mut self, cx: &mut Context<Self>) {
-        if !self.srv3_popover.opened {
-            return;
-        }
-        let parsed = parse_hex_rgb(&self.srv3_popover.hex);
-        if let Some(row) = self.srv3_rows.get_mut(self.srv3_popover.row_index) {
-            match self.srv3_popover.slot {
-                Srv3ColourSlot::Text => row.options.current_word_text = parsed,
-                Srv3ColourSlot::Outline => row.options.current_word_outline = parsed,
-                Srv3ColourSlot::Shadow => row.options.current_word_shadow = parsed,
-            }
-        }
-        self.srv3_popover.opened = false;
-        cx.notify();
-    }
-
-    pub fn clear_srv3_popover(&mut self, cx: &mut Context<Self>) {
-        if !self.srv3_popover.opened {
-            return;
-        }
-        if let Some(row) = self.srv3_rows.get_mut(self.srv3_popover.row_index) {
-            match self.srv3_popover.slot {
-                Srv3ColourSlot::Text => row.options.current_word_text = None,
-                Srv3ColourSlot::Outline => row.options.current_word_outline = None,
-                Srv3ColourSlot::Shadow => row.options.current_word_shadow = None,
-            }
-        }
-        self.srv3_popover.opened = false;
         cx.notify();
     }
 
@@ -2020,14 +1996,6 @@ fn save_srv3_options(
         })
     });
     if saved { options.len() } else { 0 }
-}
-
-fn parse_hex_rgb(text: &str) -> Option<u32> {
-    let trimmed = text.trim().trim_start_matches('#');
-    if trimmed.len() != 6 {
-        return None;
-    }
-    u32::from_str_radix(trimmed, 16).ok()
 }
 
 fn format_hex_rgb(rgb: Option<u32>) -> String {
@@ -2668,27 +2636,26 @@ impl ExportDialogView {
             .is_some_and(|running| running.progress_shown)
     }
 
+    /// What the run does now and how far it is, once it is known.
+    fn run_progress(&self, cx: &App) -> (String, Option<f32>) {
+        let started = (self.running.as_ref()).and_then(|running| running.signals.started());
+        let Some(step) = started else {
+            let exporting = crate::with_app_i18n(cx, |i| i.get("export-exporting").into_owned());
+            return (exporting, None);
+        };
+        let mut args = FluentArgs::new();
+        args.set("arg1", FluentValue::from(step.name.as_str()));
+        args.set("arg2", FluentValue::from(step.step as i64));
+        args.set("arg3", FluentValue::from(step.count as i64));
+        let doing = crate::with_app_i18n(cx, |i| i.format("export-before-export-step-of", &args));
+        (doing, Some((step.step - 1) as f32 / step.count as f32))
+    }
+
     fn running_row(&self, cx: &mut Context<Self>) -> gpui::Div {
         let dir = program_direction(cx);
         let roles = active_theme(cx).roles;
         let t = |key: &str, cx: &App| crate::with_app_i18n(cx, |i| i.get(key).into_owned());
-        let step = self
-            .running
-            .as_ref()
-            .and_then(|running| running.signals.started());
-        let (doing, progress) = match step {
-            None => (t("export-exporting", cx), 0.0),
-            Some(step) => {
-                let mut args = FluentArgs::new();
-                args.set("arg1", FluentValue::from(step.name.as_str()));
-                args.set("arg2", FluentValue::from(step.step as i64));
-                args.set("arg3", FluentValue::from(step.count as i64));
-                (
-                    crate::with_app_i18n(cx, |i| i.format("export-before-export-step-of", &args)),
-                    (step.step - 1) as f32 / step.count as f32,
-                )
-            }
-        };
+        let (doing, progress) = self.run_progress(cx);
         let closing = t("export-closing-the-window-keeps-it", cx);
         div()
             .flex()
@@ -2716,18 +2683,7 @@ impl ExportDialogView {
                         )
                     }),
             )
-            .child(
-                div()
-                    .h(px(2.0))
-                    .w_full()
-                    .bg(colour_to_rgba(roles.line()))
-                    .child(
-                        div()
-                            .h_full()
-                            .w(gpui::relative(progress))
-                            .bg(colour_to_rgba(roles.accent())),
-                    ),
-            )
+            .child(run_line(Some(progress.unwrap_or_default()), cx))
     }
 
     fn show_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3083,7 +3039,7 @@ impl Render for ExportDialogView {
                 if this.reported {
                     this.close(cx);
                     window.remove_window();
-                } else if this.question.is_none() {
+                } else if this.question.is_none() && !this.srv3_colours.picking(cx) {
                     this.run_export(cx);
                 }
             },

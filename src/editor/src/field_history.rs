@@ -26,6 +26,14 @@ impl FieldHistory {
         *self = Self::default();
     }
 
+    pub(crate) fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub(crate) fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
     pub(crate) fn record(&mut self, before: State, replaced: &Range<usize>, new_text: &str) {
         let removed = &before.0[replaced.clone()];
         let is_letter = |text: &str| text.graphemes(true).count() == 1;

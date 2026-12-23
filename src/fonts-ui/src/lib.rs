@@ -512,6 +512,8 @@ pub fn register_fonts_ui(
             cx,
         )
     });
+    cx.observe(&collector, |_, cx| collector_view::refresh_run_card(cx))
+        .detach();
     cx.set_global(FontCollectorHandle(collector.clone()));
 
     let picker =

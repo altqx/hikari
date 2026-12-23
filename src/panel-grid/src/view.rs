@@ -66,7 +66,8 @@ use crate::colors::{
 use crate::commands::{RowNotes, active_grid, active_window};
 use crate::comparison_source::{GridComparisonTables, grid_comparison};
 use crate::context_menu::{
-    self, GridMenuToggles, LINE_HISTORY, OPEN_REVIEW_THREAD, grid_group_menu, grid_row_menu,
+    self, GridMenuToggles, KEEP_AI_CHANGE, LINE_HISTORY, OPEN_REVIEW_THREAD, grid_group_menu,
+    grid_row_menu,
 };
 use crate::folds::{
     GridToggleRequested, RowLabels, paint_block_mark, paint_fold_arrow, paint_folded_edges,
@@ -227,6 +228,7 @@ pub struct GridView {
     current_column_kind: GridColumn,
     resizing: Option<ColumnResizeDrag>,
     dragging_rows: bool,
+    scroll_handle_grab: Option<f32>,
     origin: Point<Pixels>,
     hover_tooltip: String,
     hover_tooltip_cell: Option<Bounds<Pixels>>,
@@ -303,6 +305,7 @@ impl GridView {
             current_column_kind: GridColumn::Text,
             resizing: None,
             dragging_rows: false,
+            scroll_handle_grab: None,
             origin: point(px(0.0), px(0.0)),
             hover_tooltip: String::new(),
             hover_tooltip_cell: None,
@@ -1450,7 +1453,7 @@ impl GridView {
         let mut next_cell = None;
         let mut rests_on = None;
 
-        if local_x >= 0.0 && local_y >= 0.0 {
+        if local_x >= 0.0 && local_y >= 0.0 && !self.layout.on_horizontal_bar(local_y) {
             if local_x > self.layout.viewport_width() && self.layout.vertical_scrollbar_shown() {
                 let track_top = self.layout.geometry.header_height;
                 let track_h = (self.layout.viewport_height() - track_top).max(1.0);
@@ -1545,6 +1548,13 @@ impl GridView {
         double_click: bool,
         cx: &mut Context<Self>,
     ) -> Option<GridClickEvent> {
+        if self.layout.on_horizontal_bar(local_y) {
+            if local_x <= self.layout.viewport_width() {
+                self.press_horizontal_bar(local_x, cx);
+            }
+            return None;
+        }
+
         if local_x > self.layout.viewport_width() && self.layout.vertical_scrollbar_shown() {
             let track_top = self.layout.geometry.header_height;
             let track_h = (self.layout.viewport_height() - track_top).max(1.0);
@@ -1618,6 +1628,52 @@ impl GridView {
         };
         cx.emit(event);
         Some(event)
+    }
+
+    fn press_horizontal_bar(&mut self, x: f32, cx: &mut Context<Self>) {
+        let (left, width) = self.layout.scroll_handle();
+        let grab = if (left..=left + width).contains(&x) {
+            x - left
+        } else {
+            width / 2.0
+        };
+        self.scroll_handle_grab = Some(grab);
+        self.layout.move_scroll_handle(x - grab);
+        cx.notify();
+    }
+
+    fn scroll_bar_held(&self) -> bool {
+        self.scroll_handle_grab.is_some() || self.minimap.is_dragging()
+    }
+
+    fn drag_scroll_bar(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if !event.dragging() {
+            self.release_scroll_bar(cx);
+            return;
+        }
+        let (x, y) = self.local_point(event.position);
+        if let Some(grab) = self.scroll_handle_grab {
+            self.layout.move_scroll_handle(x - grab);
+        } else {
+            let track_top = self.layout.geometry.header_height;
+            let track_h = (self.layout.viewport_height() - track_top).max(1.0);
+            let (_, target_y) = MinimapState::scroll_y_for_track_y(
+                y,
+                track_top,
+                track_h,
+                &self.layout,
+                self.row_count(),
+            );
+            self.layout.set_content_y(target_y, self.row_count());
+        }
+        cx.notify();
+    }
+
+    fn release_scroll_bar(&mut self, cx: &mut Context<Self>) {
+        self.minimap.set_dragging(false);
+        if self.scroll_handle_grab.take().is_some() {
+            cx.notify();
+        }
     }
 
     pub fn wheel_scroll(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
@@ -1758,8 +1814,13 @@ impl GridView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus(&self.focus_handle, cx);
         let (_, y) = self.local_point(event.position);
+        if self.layout.on_horizontal_bar(y) {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        window.focus(&self.focus_handle, cx);
         if !self.own_menus {
             if let Some(row) = self
                 .row_at(y)
@@ -1787,7 +1848,10 @@ impl GridView {
             {
                 self.apply_row_click(row, Modifiers::default(), cx);
             }
-            self.show_row_menu(event.position, window, cx);
+            let anchor = event.position;
+            cx.defer_in(window, move |grid, window, cx| {
+                grid.show_row_menu(anchor, window, cx);
+            });
         }
         cx.stop_propagation();
     }
@@ -1840,6 +1904,9 @@ impl GridView {
                 .selection()
                 .active
                 .is_some_and(|line| Self::review_thread_on(line, cx).is_some()),
+            has_ai_change: cx.try_global::<CommandRegistry>().is_some_and(|commands| {
+                commands.availability(KEEP_AI_CHANGE, cx) == CommandAvailability::Enabled
+            }),
         };
         let selected = self.selected_count();
         let mut items = self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles));
@@ -2006,9 +2073,14 @@ impl GridView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus(&self.focus_handle, cx);
         let (x, y) = self.local_point(event.position);
         let double_click = event.click_count >= 2;
+        if self.layout.on_horizontal_bar(y) {
+            window.prevent_default();
+            self.handle_press_at(x, y, event.modifiers, double_click, cx);
+            return;
+        }
+        window.focus(&self.focus_handle, cx);
         if let Some(thread) = self
             .review_thread_at(x, y, cx)
             .filter(|_| !event.modifiers.modified() && !double_click)
@@ -2049,22 +2121,7 @@ impl GridView {
             }
             return;
         }
-        if self.minimap.is_dragging() {
-            if event.dragging() {
-                let track_top = self.layout.geometry.header_height;
-                let track_h = (self.layout.viewport_height() - track_top).max(1.0);
-                let (_, target_y) = MinimapState::scroll_y_for_track_y(
-                    y,
-                    track_top,
-                    track_h,
-                    &self.layout,
-                    self.row_count(),
-                );
-                self.layout.set_content_y(target_y, self.row_count());
-                cx.notify();
-            } else {
-                self.minimap.set_dragging(false);
-            }
+        if self.scroll_bar_held() {
             return;
         }
         if self.dragging_rows {
@@ -2092,7 +2149,7 @@ impl GridView {
             self.persist_column_widths(cx);
         }
         self.dragging_rows = false;
-        self.minimap.set_dragging(false);
+        self.release_scroll_bar(cx);
     }
 
     fn on_scroll(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -2425,7 +2482,8 @@ struct GridPrepaint {
     content_x: f32,
     viewport_width: f32,
     viewport_height: f32,
-    content_width: f32,
+    scroll_handle: (f32, f32),
+    scroll_handle_held: bool,
     row_height: f32,
     header_height: f32,
     row_count: usize,
@@ -2549,7 +2607,8 @@ impl Element for SubtitleGridElement {
             let content_y = view.layout.content_y;
             let viewport_width = view.layout.viewport_width();
             let viewport_height = view.layout.viewport_height();
-            let content_width = view.layout.content_width();
+            let scroll_handle = view.layout.scroll_handle();
+            let scroll_handle_held = view.scroll_handle_grab.is_some();
             let row_height = view.layout.geometry.row_height;
             let header_height = view.layout.geometry.header_height;
             let row_count = view.row_count();
@@ -2942,7 +3001,8 @@ impl Element for SubtitleGridElement {
                 content_x,
                 viewport_width,
                 viewport_height,
-                content_width,
+                scroll_handle,
+                scroll_handle_held,
                 row_height,
                 header_height,
                 row_count,
@@ -3430,17 +3490,34 @@ impl Element for SubtitleGridElement {
             let track_bounds =
                 Bounds::new(point(px(ox), px(track_y)), size(px(vw), px(SCROLLBAR_ROOM)));
             window.paint_quad(fill(track_bounds, colour_to_hsla(palette.panel)));
-            let cw = prepaint.content_width.max(1.0);
-            let thumb_w = ((vw / cw) * vw).clamp(vw.min(24.0), vw);
-            let max_x = (cw - vw).max(1.0);
-            let thumb_x = ox + (prepaint.content_x / max_x).clamp(0.0, 1.0) * (vw - thumb_w);
+            let (left, width) = prepaint.scroll_handle;
+            let handle = if prepaint.scroll_handle_held {
+                palette.text.with_alpha(230)
+            } else {
+                palette.muted.with_alpha(140)
+            };
             window.paint_quad(fill(
                 Bounds::new(
-                    point(px(thumb_x), px(track_y + 3.0)),
-                    size(px(thumb_w), px(SCROLLBAR_ROOM - 6.0)),
+                    point(px(ox + left), px(track_y + 3.0)),
+                    size(px(width), px(SCROLLBAR_ROOM - 6.0)),
                 ),
-                colour_to_hsla(palette.muted.with_alpha(140)),
+                colour_to_hsla(handle),
             ));
+        }
+
+        if self.view.read(cx).scroll_bar_held() {
+            let view = self.view.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase.capture() {
+                    view.update(cx, |view, cx| view.drag_scroll_bar(event, cx));
+                }
+            });
+            let view = self.view.clone();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase.capture() && event.button == MouseButton::Left {
+                    view.update(cx, |view, cx| view.release_scroll_bar(cx));
+                }
+            });
         }
 
         let elapsed = t_paint.elapsed().as_secs_f64() * 1000.0;

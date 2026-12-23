@@ -24,7 +24,7 @@ mod tooltip;
 pub use busy_ring::busy_ring;
 pub use button::{
     Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, ToolFill, drawn_button,
-    icon_element, theme_icon, tinted_icon,
+    drawn_button_with_focus, icon_element, theme_icon, tinted_icon,
 };
 pub use choice_list::{ChoiceDetail, ChoiceSearch};
 pub use date_picker::{
@@ -34,7 +34,8 @@ pub use date_picker::{
 pub use field::{
     ComboBox, ComboPopupList, ComboTier, DismissHandler, EditableComboBox, FieldAlign, FieldInput,
     FieldLook, SelectHandler, SpinBox, SpinBoxEvent, TEXT_AREA_WRAP_ROOM, TextArea, TextField,
-    field_frame, int_input, number_format, padded_text_area, room_below_text, spin_box_height,
+    completion, field_frame, int_input, next_starting_with, number_format, padded_text_area,
+    room_below_text, spin_box_height,
 };
 pub use focus::{
     CONTROL_SCOPE_CONTEXT, ControlKeysBound, FocusNext, FocusPrevious, bind_control_keys,

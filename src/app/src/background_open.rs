@@ -85,8 +85,6 @@ pub struct OpenTarget {
     pub video: Option<VideoToOpen>,
     /// The videos that go with the files, in order; one more than there are files gets its own tab.
     pub tab_videos: Vec<PathBuf>,
-    /// Files after one that can't be read still open, as when saved tabs come back.
-    pub past_failures: bool,
     /// The row of the last file to select.
     pub row: Option<i64>,
 }
@@ -560,10 +558,8 @@ fn show_loaded(mut request: OpenRequest, cx: &mut App) {
             Some(LoadedFile::Staged(staged)) => files.push(*staged),
             Some(LoadedFile::Failed(message)) => {
                 report_failed_open(message, cx);
-                if !target.past_failures {
-                    target.tab_videos.truncate(files.len());
-                    break;
-                }
+                target.tab_videos.truncate(files.len());
+                break;
             }
             Some(LoadedFile::Cancelled) | None => {
                 if files.len() < target.tab_videos.len() {
@@ -1280,7 +1276,6 @@ mod tests {
             let paths = names.iter().map(|n| file(n)).collect();
             let target = OpenTarget {
                 place,
-                past_failures: names.last() == Some(&"c.ass"),
                 ..OpenTarget::default()
             };
             service.update(cx, |s, cx| {
@@ -1304,7 +1299,7 @@ mod tests {
         workspace.update(cx, |ws, cx| ws.create_new(cx));
         let tabs = open(&["b.ass", "a.ass"], OpenPlace::UntouchedTab, cx);
         assert_eq!(tabs, ["b.ass", "a.ass"]);
-        let tabs = open(&["missing.ass", "c.ass"], OpenPlace::UntouchedTab, cx);
+        let tabs = open(&["c.ass"], OpenPlace::UntouchedTab, cx);
         assert_eq!(tabs, ["b.ass", "a.ass", "c.ass"]);
         let tabs = open(&["d.ass", "missing.ass", "a.ass"], OpenPlace::NewTab, cx);
         assert_eq!(tabs, ["b.ass", "a.ass", "c.ass", "d.ass"]);
