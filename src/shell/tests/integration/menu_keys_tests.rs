@@ -143,9 +143,7 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
             DockWorkspace::new(
                 "menu-keys-dock",
                 PanelCatalog::new(),
-                1,
                 |area, _, cx| WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx)),
-                WorkspaceEnvelope::new("Translation", Default::default()),
                 SideBarFrameState::with_defaults(&[], &[], 1200.0),
                 FloatingWindowConfig::default(),
                 window,
@@ -910,6 +908,8 @@ fn the_pointer_takes_the_focus_only_from_a_text_field_nobody_uses(cx: &mut TestA
 
     vcx.deactivate_window();
     assert!(stays(vcx), "window in the background");
+    vcx.update(|window, _| window.activate_window());
+    assert!(stays(vcx), "back in the window");
 }
 
 #[gpui::test]
@@ -1203,4 +1203,55 @@ fn a_number_pad_key_with_a_shortcut_still_types_into_a_text_field(cx: &mut TestA
     vcx.simulate_keystrokes("numpad*");
     let typed = root.read_with(vcx, |root, cx| root.field.read(cx).value().to_string());
     assert_eq!((typed.as_str(), runs.load(Ordering::SeqCst)), ("*", 0));
+}
+
+struct Panels {
+    grid: FocusHandle,
+    list: FocusHandle,
+    field: FocusHandle,
+}
+
+impl Render for Panels {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let list = div()
+            .track_focus(&self.list)
+            .on_key_down(|_, _, cx| cx.stop_propagation());
+        route_shell_keys(div())
+            .child(div().key_context(GRID_KEY_CONTEXT).track_focus(&self.grid))
+            .child(list)
+            .child(
+                div()
+                    .key_context(TEXT_INPUT_KEY_CONTEXT)
+                    .track_focus(&self.field),
+            )
+    }
+}
+
+#[gpui::test]
+fn space_plays_the_video_from_a_panel_that_has_no_use_for_it(cx: &mut TestAppContext) {
+    let plays = Arc::new(AtomicUsize::new(0));
+    let played = plays.clone();
+    cx.update(|cx| {
+        install_shell_globals(cx);
+        let mut reg = CommandRegistry::with_builtin_actions();
+        reg.register_handler("VIDEO_PLAY_PAUSE", move |_, _, _| {
+            played.fetch_add(1, Ordering::SeqCst);
+            Ok(serde_json::Value::Null)
+        });
+        cx.set_global(reg);
+    });
+    let (root, vcx) = cx.add_window_view(|_, cx| Panels {
+        grid: cx.focus_handle(),
+        list: cx.focus_handle(),
+        field: cx.focus_handle(),
+    });
+    let [grid, list, field] = root.read_with(vcx, |panels, _| {
+        [&panels.grid, &panels.list, &panels.field].map(Clone::clone)
+    });
+    for (focus, expected) in [(grid, 1), (list, 0), (field, 0)] {
+        plays.store(0, Ordering::SeqCst);
+        vcx.update(|window, cx| window.focus(&focus, cx));
+        vcx.simulate_keystrokes("space");
+        assert_eq!(plays.load(Ordering::SeqCst), expected);
+    }
 }

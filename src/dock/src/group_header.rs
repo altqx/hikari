@@ -253,7 +253,11 @@ fn header_layout(
     {
         descriptor.toolbar = Some(ToolbarSpec::new(name, measured));
     }
-    compute_group_header_layout(measurements, active_ix, &descriptor, width)
+    let mut layout = compute_group_header_layout(measurements, active_ix, &descriptor, width);
+    if state.rtl.get() {
+        layout.mirror_tabs(width);
+    }
+    layout
 }
 
 fn menu_button_bounds(header: Bounds<Pixels>, menu_x: f32) -> Bounds<Pixels> {
@@ -509,7 +513,7 @@ pub(crate) fn render_group_header(
                 _ => return,
             };
             cx.stop_propagation();
-            let next = step_header_focus(mode, tab_count, active_ix, current, direction);
+            let next = step_header_focus(mode, tab_count, active_ix, current, direction, rtl);
             if next.focus == current {
                 return;
             }
@@ -816,7 +820,12 @@ pub(crate) fn render_group_header(
                     let group_for_drop = group.clone();
                     tab_el = tab_el
                         .drag_over::<DragPanel>(move |s, _, _, _| {
-                            s.border_l(px(2.0)).border_color(palette.accent)
+                            let s = if rtl {
+                                s.border_r(px(2.0))
+                            } else {
+                                s.border_l(px(2.0))
+                            };
+                            s.border_color(palette.accent)
                         })
                         .on_drop(move |drag: &DragPanel, window, cx| {
                             cx.stop_propagation();

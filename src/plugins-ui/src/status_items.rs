@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use gpui::{App, BorrowAppContext as _, Global};
 use hikari_plugin_protocol::manifest::StatusItem;
-use hikari_shell::{PluginStatusItem, PluginStatusTone, StatusBarHandle};
+use hikari_shell::{PluginStatusItem, PluginStatusTone, set_plugin_status_items};
 use hikari_theme::plugin_icon_role;
 use serde_json::Value;
 
@@ -125,9 +125,7 @@ fn update<R>(cx: &mut App, change: impl FnOnce(&mut StatusItems) -> R) -> R {
         let out = change(items);
         (out, items.rows())
     });
-    if let Some(bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) {
-        bar.update(cx, |bar, cx| bar.set_plugin_items(rows, cx));
-    }
+    set_plugin_status_items(rows, cx);
     out
 }
 

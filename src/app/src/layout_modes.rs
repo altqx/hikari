@@ -1,8 +1,10 @@
+use std::collections::BTreeMap;
+
 use gpui::{App, Global, Subscription};
-use hikari_settings::{SettingValue, ids};
+use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{SettingsChanged, SettingsHandle, active_settings_window};
 
-use crate::panels::{PRESET_KARAOKE, PRESET_TRANSLATION};
+use crate::panels::{PRESET_KARAOKE, PRESET_TRANSLATION, windows};
 use crate::translation_question::ask_translation_mode;
 
 const KARAOKE_SETTINGS: [&str; 2] = [ids::AUDIO_KARAOKE, ids::GRID_FOLD_GENERATED];
@@ -24,44 +26,43 @@ impl LayoutMode {
 }
 
 struct LayoutModes {
-    chosen: Option<LayoutMode>,
+    chosen: BTreeMap<WindowId, LayoutMode>,
     last_seen: [bool; 2],
     _settings: Subscription,
 }
 
 impl Global for LayoutModes {}
 
-/// Picks up the settings an earlier run's Karaoke layout turned on.
-pub(crate) fn bind_layout_modes(cx: &mut App) {
+/// Picks up the settings an earlier run's Karaoke layout turned on, in `first`, the first window.
+pub(crate) fn bind_layout_modes(first: WindowId, cx: &mut App) {
+    if cx.has_global::<LayoutModes>() {
+        return;
+    }
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
         return;
     };
     let subscription = cx.subscribe(&settings, |_, _: &SettingsChanged, cx| {
         forget_settings_changed_by_others(cx);
     });
+    let resumed = (!turned_on_by_karaoke(cx).is_empty()).then_some((first, LayoutMode::Karaoke));
     let modes = LayoutModes {
-        chosen: (!turned_on_by_karaoke(cx).is_empty()).then_some(LayoutMode::Karaoke),
+        chosen: resumed.into_iter().collect(),
         last_seen: KARAOKE_SETTINGS.map(|id| is_on(id, cx)),
         _settings: subscription,
     };
     cx.set_global(modes);
 }
 
-/// Turns on what `preset` works in, and undoes what the layout it replaces had turned on.
-pub(crate) fn choose_mode_of(preset: &str, cx: &mut App) {
+/// Turns on what `preset` works in, now that `window` shows it, and undoes what Karaoke had turned
+/// on once no window shows Karaoke any more.
+pub(crate) fn choose_mode_of(preset: &str, window: WindowId, cx: &mut App) {
     if !cx.has_global::<LayoutModes>() {
         return;
     }
     let chosen = LayoutMode::of_preset(preset);
-    let left = std::mem::replace(&mut cx.global_mut::<LayoutModes>().chosen, chosen);
-    if left == Some(LayoutMode::Karaoke) && chosen != left {
-        for id in turned_on_by_karaoke(cx) {
-            turn(&id, false, cx);
-        }
-        set_turned_on_by_karaoke(Vec::new(), cx);
-    }
+    set_mode(window, chosen, cx);
     match chosen {
-        Some(LayoutMode::Translation) => ask_translation_mode(cx),
+        Some(LayoutMode::Translation) => ask_translation_mode(window, cx),
         Some(LayoutMode::Karaoke) => {
             let mut turned_on = turned_on_by_karaoke(cx);
             for id in KARAOKE_SETTINGS {
@@ -73,6 +74,31 @@ pub(crate) fn choose_mode_of(preset: &str, cx: &mut App) {
             set_turned_on_by_karaoke(turned_on, cx);
         }
         None => {}
+    }
+}
+
+/// Forgets a window that closed. The last one leaves its Karaoke settings on for the next start.
+pub(crate) fn forget_mode_of(window: WindowId, cx: &mut App) {
+    if !cx.has_global::<LayoutModes>() {
+        return;
+    }
+    if windows(cx).iter().any(|open| *open != window) {
+        set_mode(window, None, cx);
+    } else {
+        cx.global_mut::<LayoutModes>().chosen.remove(&window);
+    }
+}
+
+fn set_mode(window: WindowId, mode: Option<LayoutMode>, cx: &mut App) {
+    let modes = &mut cx.global_mut::<LayoutModes>().chosen;
+    let left = modes.remove(&window);
+    modes.extend(mode.map(|mode| (window, mode)));
+    let in_karaoke = modes.values().any(|mode| *mode == LayoutMode::Karaoke);
+    if left == Some(LayoutMode::Karaoke) && !in_karaoke {
+        for id in turned_on_by_karaoke(cx) {
+            turn(&id, false, cx);
+        }
+        set_turned_on_by_karaoke(Vec::new(), cx);
     }
 }
 
@@ -131,6 +157,9 @@ mod tests {
     use super::*;
     use crate::panels::PRESET_EDITING;
 
+    const FIRST: WindowId = WindowId(0);
+    const SECOND: WindowId = WindowId(1);
+
     fn shown(cx: &mut TestAppContext) -> [bool; 2] {
         cx.run_until_parked();
         cx.update(|cx| KARAOKE_SETTINGS.map(|id| is_on(id, cx)))
@@ -144,26 +173,38 @@ mod tests {
             cx.set_global(SettingsHandle(settings));
             set(ids::GRID_FOLD_GENERATED, SettingValue::Bool(true), cx);
             set(ids::AUDIO_KARAOKE, SettingValue::Bool(false), cx);
-            bind_layout_modes(cx);
+            bind_layout_modes(FIRST, cx);
         });
 
-        cx.update(|cx| choose_mode_of(PRESET_KARAOKE, cx));
+        cx.update(|cx| choose_mode_of(PRESET_KARAOKE, FIRST, cx));
         assert_eq!(shown(cx), [true, true]);
-        cx.update(|cx| choose_mode_of(PRESET_KARAOKE, cx));
-        cx.update(|cx| choose_mode_of(PRESET_EDITING, cx));
+        cx.update(|cx| choose_mode_of(PRESET_KARAOKE, FIRST, cx));
+        cx.update(|cx| choose_mode_of(PRESET_EDITING, FIRST, cx));
         assert_eq!(shown(cx), [false, true]);
 
-        cx.update(|cx| choose_mode_of(PRESET_KARAOKE, cx));
-        cx.update(bind_layout_modes);
-        cx.update(|cx| choose_mode_of(PRESET_EDITING, cx));
+        cx.update(|cx| choose_mode_of(PRESET_KARAOKE, FIRST, cx));
+        cx.update(|cx| {
+            cx.remove_global::<LayoutModes>();
+            bind_layout_modes(FIRST, cx);
+        });
+        cx.update(|cx| choose_mode_of(PRESET_EDITING, FIRST, cx));
         assert_eq!(shown(cx), [false, true], "undone after a restart too");
 
-        cx.update(|cx| choose_mode_of(PRESET_KARAOKE, cx));
+        cx.update(|cx| {
+            choose_mode_of(PRESET_KARAOKE, FIRST, cx);
+            choose_mode_of(PRESET_KARAOKE, SECOND, cx);
+            choose_mode_of(PRESET_EDITING, FIRST, cx);
+        });
+        assert_eq!(shown(cx), [true, true], "the second window is in Karaoke");
+        cx.update(|cx| choose_mode_of(PRESET_EDITING, SECOND, cx));
+        assert_eq!(shown(cx), [false, true]);
+
+        cx.update(|cx| choose_mode_of(PRESET_KARAOKE, FIRST, cx));
         for on in [false, true] {
             cx.update(|cx| set(ids::AUDIO_KARAOKE, SettingValue::Bool(on), cx));
             cx.run_until_parked();
         }
-        cx.update(|cx| choose_mode_of(PRESET_EDITING, cx));
+        cx.update(|cx| choose_mode_of(PRESET_EDITING, FIRST, cx));
         assert_eq!(shown(cx), [true, true], "the user turned karaoke on again");
     }
 }

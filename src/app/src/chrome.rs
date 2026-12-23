@@ -4,7 +4,7 @@ use std::sync::{Arc, LazyLock};
 
 use crate::banners::{self, BannerStrip};
 use crate::lifecycle::{Wording, telemetry};
-use crate::panels::{current_preset, current_saved_layout, layout_rows};
+use crate::panels::{current_preset, current_saved_layout, edge_slot, is_locked, layout_rows};
 use crate::quick_open::{QuickOpen, store_recent_commands};
 use crate::translation_question::TranslationQuestion;
 use gpui::{
@@ -481,7 +481,7 @@ impl WindowChrome {
             strip,
             center: None,
             custom: draws_own_frame(window, cx),
-            translation_question: TranslationQuestion::new(Rc::clone(&switcher_bounds), cx),
+            translation_question: TranslationQuestion::new(Rc::clone(&switcher_bounds), shell, cx),
             switcher_bounds,
             lead_bounds: Rc::default(),
             tail_bounds: Rc::default(),
@@ -620,18 +620,16 @@ impl WindowChrome {
         self.context_menu.update(cx, |menu, cx| menu.open(spec, cx));
     }
 
-    fn layout_label(cx: &App) -> (SharedString, bool) {
-        let reg = cx.global::<CommandRegistry>();
-        let locked = reg.is_checked("GLOBAL_TOGGLE_LOCK_LAYOUT", cx);
-        let label = current_saved_layout(cx).unwrap_or_else(|| {
-            let preset = current_preset(cx).unwrap_or_default();
+    fn layout_label(shell: WindowId, cx: &App) -> (SharedString, bool) {
+        let label = current_saved_layout(shell, cx).unwrap_or_else(|| {
+            let preset = current_preset(shell, cx).unwrap_or_default();
             let ftl = LAYOUT_PRESETS
                 .iter()
                 .find(|(name, _, _)| *name == preset)
                 .map_or(LAYOUT_PRESETS[0].2, |(_, _, ftl)| ftl);
             cx.global::<I18nHandle>().0.read(cx).get(ftl).into_owned()
         });
-        (label.into(), locked)
+        (label.into(), is_locked(shell, cx))
     }
 
     fn render_switcher(
@@ -642,7 +640,7 @@ impl WindowChrome {
     ) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
-        let (label, locked) = Self::layout_label(cx);
+        let (label, locked) = Self::layout_label(self.shell, cx);
         let open = self
             .context_menu
             .read(cx)
@@ -993,9 +991,7 @@ impl Render for WindowChrome {
         let has_document = cx
             .try_global::<WorkspaceHandle>()
             .is_some_and(|ws| ws.0.read(cx).active_in(self.shell).is_some());
-        let layout_locked = cx
-            .global::<CommandRegistry>()
-            .is_checked("GLOBAL_TOGGLE_LOCK_LAYOUT", cx);
+        let layout_locked = self.dock.read(cx).is_locked(cx);
         let node_enabled = node_checked || (has_document && !layout_locked);
         self.title_stops = [TitleStop::Switcher]
             .into_iter()
@@ -1043,9 +1039,9 @@ impl Render for WindowChrome {
                 cx,
             ))
             .child(record_bounds(&self.lead_bounds));
-        let reg = cx.global::<CommandRegistry>();
-        let left_open = reg.is_checked(LEFT_SIDE_BAR, cx);
-        let right_open = reg.is_checked(RIGHT_SIDE_BAR, cx);
+        let side_bars = self.dock.read(cx).sidebars();
+        let left_open = edge_slot(side_bars, true).open;
+        let right_open = edge_slot(side_bars, false).open;
         let trail = div()
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .flex()

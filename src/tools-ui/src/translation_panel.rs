@@ -39,10 +39,15 @@ pub fn translation_mode_on(cx: &App) -> bool {
 
 /// Translation mode needs a saved ASS file, as in Qt's `translatorModeAvailable`.
 pub fn translation_mode_available(cx: &App) -> bool {
+    let active = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|ws| ws.0.read(cx).active_document());
+    active.is_some_and(|document| translation_mode_available_for(document, cx))
+}
+
+/// [`translation_mode_available`] for `id` instead of the active document.
+pub fn translation_mode_available_for(id: DocumentId, cx: &App) -> bool {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
-        return false;
-    };
-    let Some(id) = ws.active_document() else {
         return false;
     };
     let Some(session) = ws.session_entity(id) else {

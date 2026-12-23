@@ -1,186 +1,207 @@
-pub const DOCK_SEPARATOR_THICKNESS: f32 = 1.0;
-pub const DOCK_SEPARATOR_HANDLE_EXTENT: f32 = 11.0;
+use std::collections::HashMap;
 
-/// Orientation of a dock split separator line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SeparatorOrientation {
-    Vertical,
-    Horizontal,
+use gpui::{
+    Along as _, App, AppContext as _, Axis, Bounds, CursorStyle, DragMoveEvent, EmptyView, Entity,
+    EntityId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point,
+    Size, StatefulInteractiveElement as _, Styled as _, div, point, px, size,
+};
+use gpui_component::dock::{NodeId, PaneNode, PaneRef, PanelId};
+
+use crate::panel::{DockArea, DockPlacement};
+use crate::workspace::{layout_least, middle_bounds, scaled_to};
+
+const LINE_WIDTH: Pixels = px(1.0);
+
+/// How far from a border the pointer still takes hold of it.
+const REACH: Pixels = px(5.0);
+
+/// The line between two neighbours of a split.
+#[derive(Clone)]
+struct Border {
+    split: NodeId,
+    index: usize,
+    axis: Axis,
+    line: Bounds<Pixels>,
+    sizes: Vec<f32>,
+    least: Vec<f32>,
 }
 
-/// Cursor shape requested when hovering a separator line or junction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SeparatorCursor {
-    None,
-    HorizontalResize,
-    VerticalResize,
-    MoveJunction,
-}
-
-/// One draggable 1 px dock separator line with an 11 px hit handle centered on `position`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SeparatorSegment {
-    pub id: usize,
-    pub orientation: SeparatorOrientation,
-    /// X coordinate for [`SeparatorOrientation::Vertical`] or Y coordinate for [`SeparatorOrientation::Horizontal`].
-    pub position: f32,
-    /// Span start along the perpendicular axis (Y for vertical, X for horizontal).
-    pub start: f32,
-    /// Span end along the perpendicular axis.
-    pub end: f32,
-    /// Minimum allowed `position` respecting neighbour minimum sizes.
-    pub min_pos: f32,
-    /// Maximum allowed `position` respecting neighbour minimum sizes.
-    pub max_pos: f32,
-}
-
-impl SeparatorSegment {
-    pub const fn thickness(&self) -> f32 {
-        DOCK_SEPARATOR_THICKNESS
+impl Border {
+    fn reach(&self) -> Bounds<Pixels> {
+        self.line.dilate(REACH)
     }
 
-    pub const fn handle_extent(&self) -> f32 {
-        DOCK_SEPARATOR_HANDLE_EXTENT
+    /// The split's sizes with the border moved `by`. The nearest neighbours give their room first,
+    /// each down to its least size.
+    fn moved(&self, by: f32) -> Vec<f32> {
+        let mut sizes = self.sizes.clone();
+        let (grows, gives): (usize, Vec<usize>) = if by > 0.0 {
+            (self.index, (self.index + 1..sizes.len()).collect())
+        } else {
+            (self.index + 1, (0..=self.index).rev().collect())
+        };
+        let mut wanted = by.abs();
+        for ix in gives {
+            let room = (sizes[ix] - self.least[ix]).max(0.0).min(wanted);
+            sizes[ix] -= room;
+            sizes[grows] += room;
+            wanted -= room;
+        }
+        sizes
     }
 
-    pub fn contains_point(&self, point: (f32, f32), half_handle: f32) -> bool {
-        let (x, y) = point;
-        match self.orientation {
-            SeparatorOrientation::Vertical => {
-                (x - self.position).abs() <= half_handle
-                    && y >= self.start - half_handle
-                    && y <= self.end + half_handle
-            }
-            SeparatorOrientation::Horizontal => {
-                (y - self.position).abs() <= half_handle
-                    && x >= self.start - half_handle
-                    && x <= self.end + half_handle
-            }
+    fn evened_out(&self) -> Vec<f32> {
+        self.moved((self.sizes[self.index + 1] - self.sizes[self.index]) / 2.0)
+    }
+}
+
+fn borders(
+    node: &PaneNode,
+    place: Bounds<Pixels>,
+    least: &HashMap<PanelId, Size<Pixels>>,
+    found: &mut Vec<Border>,
+) {
+    let PaneRef::Split {
+        axis,
+        children,
+        sizes,
+    } = node.kind()
+    else {
+        return;
+    };
+    let stored: Option<Vec<f32>> = sizes.iter().map(|size| size.map(f32::from)).collect();
+    let Some(stored) = stored else {
+        return;
+    };
+    let sizes = scaled_to(&stored, f32::from(place.size.along(axis)));
+    let least_sizes: Vec<f32> = children
+        .iter()
+        .map(|child| layout_least(child, axis, least))
+        .collect();
+    let mut slot = place;
+    for (index, child) in children.iter().enumerate() {
+        slot.size = place.size.apply_along(axis, |_| px(sizes[index]));
+        borders(child, slot, least, found);
+        slot.origin = slot
+            .origin
+            .apply_along(axis, |start| start + px(sizes[index]));
+        if index + 1 < children.len() {
+            found.push(Border {
+                split: node.id(),
+                index,
+                axis,
+                line: Bounds::new(slot.origin, place.size.apply_along(axis, |_| LINE_WIDTH)),
+                sizes: sizes.clone(),
+                least: least_sizes.clone(),
+            });
         }
     }
-
-    pub fn move_by(&mut self, delta: f32) -> f32 {
-        let clamped = (self.position + delta).clamp(self.min_pos, self.max_pos);
-        let applied = clamped - self.position;
-        self.position = clamped;
-        applied
-    }
 }
 
-/// Hit-test outcome on a set of dock [`SeparatorSegment`]s.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SeparatorHit {
-    None,
-    Single {
-        id: usize,
-        orientation: SeparatorOrientation,
-    },
-    Junction {
-        vertical_ids: Vec<usize>,
-        horizontal_ids: Vec<usize>,
-    },
+/// Where borders of both directions meet, with every border that reaches there.
+fn crossings(borders: &[Border]) -> Vec<(Point<Pixels>, Vec<Border>)> {
+    let along = |axis| borders.iter().filter(move |border| border.axis == axis);
+    along(Axis::Horizontal)
+        .flat_map(|upright| along(Axis::Vertical).map(move |level| (upright, level)))
+        .filter(|(upright, level)| upright.reach().intersects(&level.reach()))
+        .map(|(upright, level)| {
+            let at = point(upright.line.origin.x, level.line.origin.y);
+            let reaching = borders.iter().filter(|border| border.reach().contains(&at));
+            (at, reaching.cloned().collect())
+        })
+        .collect()
 }
 
-impl SeparatorHit {
-    pub fn cursor(&self) -> SeparatorCursor {
-        match self {
-            Self::None => SeparatorCursor::None,
-            Self::Single {
-                orientation: SeparatorOrientation::Vertical,
-                ..
-            } => SeparatorCursor::HorizontalResize,
-            Self::Single {
-                orientation: SeparatorOrientation::Horizontal,
-                ..
-            } => SeparatorCursor::VerticalResize,
-            Self::Junction { .. } => SeparatorCursor::MoveJunction,
+struct CrossingDrag {
+    area: EntityId,
+    at: Point<Pixels>,
+    borders: Vec<Border>,
+}
+
+fn set_sizes(
+    area: &Entity<DockArea>,
+    sizes: Vec<(NodeId, Vec<f32>)>,
+    window: &mut gpui::Window,
+    cx: &mut App,
+) {
+    area.update(cx, |area, cx| {
+        for (split, sizes) in sizes {
+            area.set_split_sizes(split, sizes.into_iter().map(px).collect(), window, cx);
         }
-    }
+    });
 }
 
-/// Hit-tests `point` against `segments` using [`DOCK_SEPARATOR_HANDLE_EXTENT`] (11 px).
-///
-/// When both a vertical and horizontal separator lie within the handle radius (a T-junction
-/// or +-junction), all collinear segments meeting at that junction are returned together.
-pub fn hit_test_separators(segments: &[SeparatorSegment], point: (f32, f32)) -> SeparatorHit {
-    let half = DOCK_SEPARATOR_HANDLE_EXTENT / 2.0;
-    let mut vertical_ids = Vec::new();
-    let mut horizontal_ids = Vec::new();
+/// Lies over `area`: dragging where borders cross moves them all, and a double-click on a border
+/// makes its two neighbours equally large.
+pub(crate) fn border_layer(
+    area: &Entity<DockArea>,
+    least: &HashMap<PanelId, Size<Pixels>>,
+    cx: &App,
+) -> Option<impl IntoElement + use<>> {
+    let dock = area.read(cx);
+    let tree = dock
+        .layout(DockPlacement::Center)
+        .filter(|_| !dock.is_zoomed())?;
+    let mut found = Vec::new();
+    borders(tree.root(), middle_bounds(dock), least, &mut found);
+    let corner = dock.bounds().origin;
+    let covering = |at: Bounds<Pixels>| {
+        let at = at - corner;
+        div()
+            .absolute()
+            .left(at.origin.x)
+            .top(at.origin.y)
+            .w(at.size.width)
+            .h(at.size.height)
+    };
 
-    for seg in segments {
-        if seg.contains_point(point, half) {
-            match seg.orientation {
-                SeparatorOrientation::Vertical => vertical_ids.push(seg.id),
-                SeparatorOrientation::Horizontal => horizontal_ids.push(seg.id),
-            }
-        }
-    }
-
-    match (vertical_ids.is_empty(), horizontal_ids.is_empty()) {
-        (true, true) => SeparatorHit::None,
-        (false, true) => SeparatorHit::Single {
-            id: vertical_ids[0],
-            orientation: SeparatorOrientation::Vertical,
-        },
-        (true, false) => SeparatorHit::Single {
-            id: horizontal_ids[0],
-            orientation: SeparatorOrientation::Horizontal,
-        },
-        (false, false) => SeparatorHit::Junction {
-            vertical_ids,
-            horizontal_ids,
-        },
-    }
-}
-
-/// Applies a pointer drag `(dx, dy)` to every separator captured by `hit`, clamping each
-/// collinear axis to the tightest `[min_pos, max_pos]` constraint across its participating
-/// segments while keeping orthogonal axes independent.
-pub fn drag_separator_hit(
-    segments: &mut [SeparatorSegment],
-    hit: &SeparatorHit,
-    dx: f32,
-    dy: f32,
-) -> (f32, f32) {
-    match hit {
-        SeparatorHit::None => (0.0, 0.0),
-        SeparatorHit::Single { id, orientation } => {
-            if let Some(seg) = segments.iter_mut().find(|s| s.id == *id) {
-                match orientation {
-                    SeparatorOrientation::Vertical => (seg.move_by(dx), 0.0),
-                    SeparatorOrientation::Horizontal => (0.0, seg.move_by(dy)),
+    let crossings = crossings(&found);
+    let lines = found.into_iter().enumerate().map(|(ix, border)| {
+        let area = area.clone();
+        covering(border.reach())
+            .id(("hikari-border", ix))
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                if event.click_count == 2 {
+                    cx.stop_propagation();
+                    set_sizes(&area, vec![(border.split, border.evened_out())], window, cx);
                 }
-            } else {
-                (0.0, 0.0)
-            }
-        }
-        SeparatorHit::Junction {
-            vertical_ids,
-            horizontal_ids,
-        } => {
-            let applied_x = apply_group_delta(segments, vertical_ids, dx);
-            let applied_y = apply_group_delta(segments, horizontal_ids, dy);
-            (applied_x, applied_y)
-        }
-    }
-}
-
-fn apply_group_delta(segments: &mut [SeparatorSegment], ids: &[usize], delta: f32) -> f32 {
-    if ids.is_empty() {
-        return 0.0;
-    }
-    let mut min_delta = f32::NEG_INFINITY;
-    let mut max_delta = f32::INFINITY;
-    for seg in segments.iter().filter(|s| ids.contains(&s.id)) {
-        min_delta = min_delta.max(seg.min_pos - seg.position);
-        max_delta = max_delta.min(seg.max_pos - seg.position);
-    }
-    if min_delta > max_delta {
-        return 0.0;
-    }
-    let applied = delta.clamp(min_delta, max_delta);
-    for seg in segments.iter_mut().filter(|s| ids.contains(&s.id)) {
-        seg.position += applied;
-    }
-    applied
+            })
+    });
+    let handles = crossings
+        .into_iter()
+        .enumerate()
+        .map(|(ix, (at, borders))| {
+            let drag = CrossingDrag {
+                area: area.entity_id(),
+                at,
+                borders,
+            };
+            covering(Bounds::new(at, size(px(0.0), px(0.0))).dilate(REACH))
+                .id(("hikari-border-crossing", ix))
+                .occlude()
+                .cursor(CursorStyle::AllScroll)
+                .on_drag(drag, |_, _, _, cx| cx.new(|_| EmptyView))
+        });
+    let moved_area = area.clone();
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .children(lines)
+            .children(handles)
+            .on_drag_move(move |moved: &DragMoveEvent<CrossingDrag>, window, cx| {
+                let drag = moved.drag(cx);
+                if drag.area != moved_area.entity_id() {
+                    return;
+                }
+                let by = moved.event.position - drag.at;
+                let sizes = drag
+                    .borders
+                    .iter()
+                    .map(|border| (border.split, border.moved(by.along(border.axis).into())))
+                    .collect();
+                cx.set_active_drag_cursor_style(CursorStyle::AllScroll, window);
+                set_sizes(&moved_area, sizes, window, cx);
+            }),
+    )
 }
