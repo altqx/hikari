@@ -222,7 +222,7 @@ fn a_damaged_frame_fails_only_once_playback_reaches_it() {
 }
 
 #[test]
-fn closing_does_not_wait_for_a_running_decode_or_show_it_later() {
+fn closing_does_not_wait_for_a_running_decode_or_lose_an_ordered_picture() {
     let t0 = Instant::now();
     let (mut video, stuck) = opened(None, t0);
     video.seek_frame(20, t0).expect("seek");
@@ -235,7 +235,7 @@ fn closing_does_not_wait_for_a_running_decode_or_show_it_later() {
     finish_seek(&mut video);
     let released = stuck.open();
     assert!(released.recv().is_err(), "the old decoder is dropped");
-    assert_eq!(ordered.wait(), Err(VideoDecodeError::NotOpen));
+    assert_eq!(ordered.wait().expect("picture").bgra[0], 5);
     video.receive().expect("nothing to show");
     assert_eq!(on_screen(&video), Some(0));
 }

@@ -139,8 +139,8 @@ impl DecodeThread {
         &self.keyframes
     }
 
-    /// Decodes `frame` after a waiting seek and before more reading ahead. The answer never comes if
-    /// the decoder closes first.
+    /// Decodes `frame` after a waiting seek and before more reading ahead, also when the video closes
+    /// meanwhile.
     pub fn picture(&self, frame: i64) -> Receiver<Result<BgraPicture, VideoDecodeError>> {
         let (answer, picture) = channel();
         let mut desk = lock(&self.shared);
@@ -232,7 +232,10 @@ fn run(mut decoder: Box<dyn VideoDecoder>, shared: &Shared) {
             let mut desk = lock(shared);
             loop {
                 if desk.closing {
-                    return;
+                    let Some(picture) = desk.pictures.pop_front() else {
+                        return;
+                    };
+                    break Job::Picture(picture);
                 }
                 for buffer in desk.returned.drain(..) {
                     pool.recycle_vec(buffer);

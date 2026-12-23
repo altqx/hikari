@@ -657,7 +657,7 @@ pub struct OrderedPicture {
 }
 
 impl OrderedPicture {
-    /// Waits for the decoder. Fails when the video is closed before.
+    /// Waits for the decoder, which finishes the picture also when the video closes meanwhile.
     pub fn wait(self) -> Result<IndexedFrame, VideoDecodeError> {
         let BgraPicture {
             width,
