@@ -8,6 +8,7 @@ pub mod choose_styles;
 pub mod clash_review;
 pub mod colour_picker_content;
 mod colour_picker_parts;
+mod colour_picker_window;
 pub mod colour_popover;
 pub mod command_needs;
 pub mod commands;

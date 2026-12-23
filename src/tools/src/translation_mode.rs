@@ -69,7 +69,7 @@ pub fn turn_off_translation_mode(session: &mut DocumentSession) -> Result<(), Co
         .filter(|line| {
             let translated =
                 !line.translation.is_empty() || line.unconfirmed || line.original_span.is_some();
-            translated && session.line_lock(line.id).is_none()
+            translated && session.edit_lock(line.id).is_none()
         })
         .map(|line| line.id)
         .collect();

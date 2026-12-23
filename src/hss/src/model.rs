@@ -826,6 +826,8 @@ pub struct MotionBlock {
     pub generator: Option<u32>,
     pub track: Vec<MotionFrame>,
     pub clip_track: Vec<MotionFrame>,
+    /// How much later than its own file says an `include:` shows its Lines. Not written.
+    pub include_offset: DocumentTime,
     pub meta: BlockMeta,
 }
 
