@@ -23,6 +23,8 @@ use hikari_tools_ui::{
 use serde_json::{Value, json};
 
 use super::timing_tools::show_history;
+use crate::lifecycle::telemetry;
+
 use super::{
     apply_preset, apply_saved_layout, current_preset, current_saved_layout, dismiss_layout_notice,
     dock, edge_slot, has_backup, hide_panel, ids, in_node_effects, in_shell_window, is_locked,
@@ -325,6 +327,7 @@ pub(super) fn register(cx: &mut App) {
             reg.register_handler(id, move |_, window, cx| {
                 run_in(window.as_deref(), cx, move |_, window, cx| {
                     apply_preset(preset, window, cx);
+                    telemetry::with_analytics(cx, |a| a.layout_changed(preset));
                 })
             });
             reg.set_availability(id, locked_reason);
@@ -342,7 +345,9 @@ pub(super) fn register(cx: &mut App) {
             };
             let name = name.to_owned();
             run_in(window.as_deref(), cx, move |_, window, cx| {
-                apply_saved_layout(&name, window, cx);
+                if apply_saved_layout(&name, window, cx) {
+                    telemetry::with_analytics(cx, |a| a.layout_changed("saved"));
+                }
             })
         });
         reg.set_availability(VIEW_LAYOUT_APPLY_SAVED, locked_reason);

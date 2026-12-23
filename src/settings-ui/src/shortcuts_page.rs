@@ -179,7 +179,12 @@ impl LiveShortcuts {
                     id: entry.id,
                     script: entry.group_label,
                     title: entry.title,
-                    problem: entry.taken_default_note.unwrap_or_default(),
+                    problem: entry.taken_default.map_or_else(String::new, |taken| {
+                        let mut args = FluentArgs::new();
+                        args.set("arg1", taken.keys);
+                        args.set("arg2", taken.owner);
+                        i18n.runtime().format("plugins-is-taken-by", &args)
+                    }),
                 }
             };
             live.add(name, entry.window, entry.accel);

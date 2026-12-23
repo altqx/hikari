@@ -3,7 +3,7 @@ use hikari_dock::{DockWorkspace, DockWorkspaceEvent, workspace_for_window};
 use hikari_settings::{WindowId, ids};
 use serde_json::Value;
 
-use crate::commands::CommandRegistry;
+use crate::commands::{CommandRegistry, CommandVia, note_command_use};
 use crate::controls::{popover_is_open, tab_focused};
 use crate::key_router::{
     FULLSCREEN_BAR_COMMAND, PLAY_PAUSE_COMMAND, install_menu_key_interceptor, key_dispatch_context,
@@ -147,7 +147,9 @@ pub(crate) fn run_shortcut_of_hovered_panel(
         Some(HoveredKey::Run(command)) => command,
     };
     let run = |window: &mut Window, cx: &mut App| {
-        let _ = CommandRegistry::dispatch_global(&command, &Value::Null, Some(window), cx);
+        if CommandRegistry::dispatch_global(&command, &Value::Null, Some(window), cx).is_ok() {
+            note_command_use(&command, CommandVia::Key, cx);
+        }
     };
     let main = dock.read(cx).main_window();
     if main.window_id() == id {

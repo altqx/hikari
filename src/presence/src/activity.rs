@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
-use hikari_settings::{
-    Hub, LayeredStorage, SettingValue, Settings, SettingsStorage, WindowId, find_setting,
-};
+use hikari_settings::{Hub, SettingValue, WindowId};
 use serde_json::{Map, Value, json};
+
+use crate::presence::SITE_URL;
 
 const MAX_TEXT: usize = 128;
 const MIN_TEXT: usize = 2;
@@ -46,29 +46,22 @@ pub fn activity_key(activity: Activity) -> &'static str {
     }
 }
 
-pub fn activity_label(activity: Activity) -> &'static str {
-    match activity {
-        Activity::Watching => "Watching",
-        Activity::Effects => "Effects",
-        Activity::Styling => "Styling",
-        Activity::Spelling => "Spell-checking",
-        Activity::Reviewing => "Reviewing",
-        Activity::Exporting => "Exporting",
-        Activity::Agent => "With the AI agent",
-    }
-}
-
 pub fn activity_from_key(key: &str) -> Option<Activity> {
     ACTIVITY_ORDER
         .into_iter()
         .find(|&activity| activity_key(activity) == key)
 }
 
-pub fn preset_label(preset: &str) -> &str {
-    match preset {
-        "Editing" | "Timing" | "Translation" | "Typesetting" | "Karaoke" => preset,
-        other => other,
-    }
+/// The words sent to Discord, in the interface language.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PresenceTexts {
+    pub idle: String,
+    pub in_app: String,
+    pub home: String,
+    pub editing_subtitles: String,
+    pub get_app: String,
+    /// Names by mode key: the [`activity_key`]s and the lower-case [`WORKSPACE_PRESETS`].
+    pub modes: BTreeMap<&'static str, String>,
 }
 
 /// The `privacy.discord*` choices read from settings or staged UI values.
@@ -142,22 +135,6 @@ impl Choices {
             link_url: text("privacy.discordLinkUrl"),
         }
     }
-
-    pub fn from_settings<S: SettingsStorage>(settings: &Settings<S>) -> Self {
-        Self::read(|id| settings.value(id))
-    }
-
-    pub fn from_staged<S: SettingsStorage>(
-        settings: &Settings<S>,
-        staged: &BTreeMap<String, SettingValue>,
-    ) -> Self {
-        Self::read(|id| {
-            staged
-                .get(id)
-                .cloned()
-                .unwrap_or_else(|| settings.value(id))
-        })
-    }
 }
 
 /// How the active project overrides presence text.
@@ -216,14 +193,6 @@ impl ProjectChoice {
             }
             _ => Self::default(),
         }
-    }
-
-    pub fn from_layered<U: SettingsStorage>(settings: &Settings<LayeredStorage<U>>) -> Self {
-        Self::read(
-            settings.storage().trusted(),
-            |id| settings.value(id),
-            |id| find_setting(id).is_some_and(|def| settings.storage().from_project(def)),
-        )
     }
 
     pub fn from_hub(hub: &Hub, window: WindowId) -> Self {
@@ -317,7 +286,7 @@ pub fn link_url_valid(url: &str) -> bool {
 }
 
 /// Composes the Discord activity payload; an empty map clears the status.
-pub fn compose(choices: &Choices, scene: &Scene) -> Map<String, Value> {
+pub fn compose(choices: &Choices, scene: &Scene, texts: &PresenceTexts) -> Map<String, Value> {
     if scene.project.kind == ProjectChoiceKind::Hide || (scene.idle && choices.idle == "clear") {
         return Map::new();
     }
@@ -327,7 +296,7 @@ pub fn compose(choices: &Choices, scene: &Scene) -> Map<String, Value> {
     });
     if scene.idle && choices.idle != "keep" {
         let mut idle = Map::new();
-        idle.insert("details".into(), Value::String(String::from("Idle")));
+        idle.insert("details".into(), Value::String(texts.idle.clone()));
         idle.insert("assets".into(), large);
         return idle;
     }
@@ -336,18 +305,19 @@ pub fn compose(choices: &Choices, scene: &Scene) -> Map<String, Value> {
         (
             String::new(),
             String::new(),
-            String::from("In HikariSub"),
-            String::from("Home"),
+            texts.in_app.clone(),
+            texts.home.clone(),
         )
     } else {
         let mode_key = match scene.activity {
             Some(a) => activity_key(a).to_owned(),
             None => scene.layout_mode.to_ascii_lowercase(),
         };
-        let mode_label = match scene.activity {
-            Some(a) => activity_label(a).to_owned(),
-            None => preset_label(&scene.layout_mode).to_owned(),
-        };
+        let mode_label = texts
+            .modes
+            .get(mode_key.as_str())
+            .cloned()
+            .unwrap_or_default();
         let file = if choices.file_name {
             scene.file_name.as_str()
         } else {
@@ -385,7 +355,6 @@ pub fn compose(choices: &Choices, scene: &Scene) -> Map<String, Value> {
                 parts.push(part);
             }
         }
-        let standard_details = "Editing subtitles";
         let standard_state = parts.join(" · ");
 
         let line = |project_text: &str, own_text: &str, standard: &str| {
@@ -397,7 +366,11 @@ pub fn compose(choices: &Choices, scene: &Scene) -> Map<String, Value> {
                 standard.to_owned()
             }
         };
-        let details = line(&scene.project.details, &choices.details, standard_details);
+        let details = line(
+            &scene.project.details,
+            &choices.details,
+            &texts.editing_subtitles,
+        );
         let state = line(&scene.project.state, &choices.state, &standard_state);
         (mode_key, mode_label, details, state)
     };
@@ -424,8 +397,8 @@ pub fn compose(choices: &Choices, scene: &Scene) -> Map<String, Value> {
     let mut buttons = Vec::new();
     if choices.get_button {
         buttons.push(json!({
-            "label": "Get HikariSub",
-            "url": "https://hikarisub.org",
+            "label": texts.get_app,
+            "url": SITE_URL,
         }));
     }
     let label = fit(&choices.link_label, MAX_LABEL);

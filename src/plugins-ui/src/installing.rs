@@ -18,6 +18,7 @@ use hikari_shell::{
     OpenFolderRequest, ToastButton, ToastHandle, ToastLevel,
 };
 
+use crate::dev_reload::set_dev_problem;
 use crate::manager::PluginManagerController;
 use crate::manifest_text::{package_problem_text, package_read_text, refusal_text, say};
 use crate::market_client::DownloadProblem;
@@ -316,6 +317,7 @@ fn ask_install(review: InstallReview, origin: Origin, cx: &mut App) {
 fn install(review: InstallReview, origin: Origin, cx: &mut App) {
     let id = review.package.manifest.id.clone();
     let plugin = id.clone();
+    let is_dev = matches!(origin, Origin::Folder(_));
     let change = move |installer: &Installer| match origin {
         Origin::Folder(folder) => installer.install_dev(&review, &folder),
         Origin::File | Origin::Marketplace { .. } => {
@@ -323,7 +325,12 @@ fn install(review: InstallReview, origin: Origin, cx: &mut App) {
         }
     };
     let done = move |installed: Result<(), String>, cx: &mut App| match installed {
-        Ok(()) => cx.set_global(PluginsPanelRequest::Choose(id)),
+        Ok(()) => {
+            if is_dev {
+                set_dev_problem(&id, None, cx);
+            }
+            cx.set_global(PluginsPanelRequest::Choose(id));
+        }
         Err(why) => tell_not_installed(Some(why), cx),
     };
     change_files(&plugin, change, done, cx);
@@ -344,7 +351,7 @@ pub fn install_reviewed(
 }
 
 /// Stops the plugin, runs `change` on its files in the background, starts what is there then and calls `done`.
-fn change_files<T: Send + 'static>(
+pub(crate) fn change_files<T: Send + 'static>(
     plugin: &str,
     change: impl FnOnce(&Installer) -> Result<T, String> + Send + 'static,
     done: impl FnOnce(Result<T, String>, &mut App) + 'static,

@@ -13,6 +13,8 @@ mod loaded;
 pub mod locale_formats;
 pub mod message_box;
 pub mod os_sandbox;
+#[cfg(target_os = "linux")]
+pub mod portal_look;
 pub mod private_pipe;
 pub mod protocol_channel;
 pub mod reveal;

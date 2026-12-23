@@ -33,16 +33,17 @@ use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    ActiveDocumentChanged, CommandError, CommandRegistry, ContextMenuSpec, CurrentMisspellGlobal,
-    DocumentSessionChanged, DocumentSessionEntity, EditorFocusHandle, EmptyStateView,
-    GRID_AI_SUBMENU, HotkeyWindow, I18nEntity, InlineAiHandle, KeymapHandle, LineJump,
-    LineJumpGlobal, LinesToReviewHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity,
-    MediaSessionHandle, MenuContributions, PanelDescriptor, PanelRegistration, ProblemsChanged,
-    ProblemsHandle, SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged, SettingsEntity,
-    SettingsHandle, ShellPreferences, ShowFocusedContextMenu, WindowDocumentChanged,
-    WindowSpelling, WorkspaceHandle, active_theme,
+    ActiveDocumentChanged, CommandError, CommandRegistry, CommandVia, ContextMenuSpec,
+    CurrentMisspellGlobal, DocumentSessionChanged, DocumentSessionEntity, EditorFocusHandle,
+    EmptyStateView, GRID_AI_SUBMENU, HotkeyWindow, I18nEntity, InlineAiHandle, KeymapHandle,
+    LineJump, LineJumpGlobal, LinesToReviewHandle, LocaleChanged, MediaSessionChanged,
+    MediaSessionEntity, MediaSessionHandle, MenuContributions, PanelDescriptor, PanelRegistration,
+    ProblemsChanged, ProblemsHandle, SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged,
+    SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu, ShownLines,
+    WindowDocumentChanged, WindowSpelling, WorkspaceHandle, active_theme,
     controls::{TextField, tooltip_body},
-    shell_window_of, show_context_menu, shown_lines_changed, status_bar_in, window_spell_checker,
+    note_command_use, shell_window_of, show_context_menu, shown_lines_changed, status_bar_in,
+    window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, UiFont, points_to_px};
@@ -3854,6 +3855,7 @@ impl GridPanelView {
             panel.sync_problems(&problems, cx);
         }
 
+        subs.push(cx.observe_global::<ShownLines>(|this, cx| this.publish_selection_counts(cx)));
         subs.push(cx.observe_global::<SearchHitsGlobal>(Self::sync_search_hits));
         subs.push(cx.observe_global::<CurrentMisspellGlobal>(Self::sync_current_misspell));
         subs.push(cx.observe_global::<LineJumpGlobal>(Self::follow_line_jump));
@@ -4402,7 +4404,9 @@ impl GridPanelView {
                 _ => None,
             };
             if let Some(id) = clipboard {
-                let _ = CommandRegistry::dispatch_global(id, &Value::Null, Some(window), cx);
+                if CommandRegistry::dispatch_global(id, &Value::Null, Some(window), cx).is_ok() {
+                    note_command_use(id, CommandVia::Key, cx);
+                }
                 cx.stop_propagation();
                 return;
             }
@@ -4425,7 +4429,9 @@ impl GridPanelView {
         {
             return;
         }
-        let _ = CommandRegistry::dispatch_global(&action_id, &Value::Null, Some(window), cx);
+        if CommandRegistry::dispatch_global(&action_id, &Value::Null, Some(window), cx).is_ok() {
+            note_command_use(&action_id, CommandVia::Key, cx);
+        }
         cx.stop_propagation();
     }
 }

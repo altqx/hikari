@@ -70,19 +70,19 @@ const LAYOUTS: [&str; 6] = [
 ];
 
 const PANELS: [(&str, &str); 13] = [
-    ("Video", "video"),
-    ("Audio", "audio"),
+    ("video", "video"),
+    ("audio", "audio"),
     ("Editor", "editor"),
-    ("Grid", "grid"),
-    ("Reference", "reference"),
-    ("Timing", "timing"),
-    ("Search", "search"),
-    ("Automation", "automation"),
-    ("Original", "original"),
+    ("grid", "grid"),
+    ("reference", "reference"),
+    ("timing", "timing"),
+    ("search", "search"),
+    ("hikari.automation", "automation"),
+    ("original", "original"),
     ("Log", "log"),
-    ("Styles", "styles"),
-    ("Template", "template"),
-    ("Spellchecker", "spellchecker"),
+    ("styles", "styles"),
+    ("hikari.templateEditor", "template"),
+    ("spellchecker", "spellchecker"),
 ];
 
 const DIALOGS: [&str; 46] = [
@@ -139,8 +139,6 @@ const LANGUAGES: [&str; 5] = ["en", "ko_KR", "pl", "ta", "th_TH"];
 const PAGES: [&str; 8] = [
     "language", "import", "look", "layout", "media", "editing", "ai", "updates",
 ];
-
-const PLUGIN_FEATURES: [&str; 5] = ["run_macro", "set_keyframes", "frames", "job", "row_marks"];
 
 /// HTTP POST request emitted by [`Analytics`] for a batch or crash report.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -349,7 +347,7 @@ pub fn frame_bucket(ms: f64) -> usize {
 /// Returns `path`'s file name when its bytes match a bundled script of that name in
 /// `manifest_path` (`sha256 Automation/...` per line), or `"kara-templater.lua"` for the
 /// built-in templater sentinel; `None` otherwise.
-pub fn bundled_script(path: &str, manifest_path: &Path) -> Option<String> {
+fn bundled_script(path: &str, manifest_path: &Path) -> Option<String> {
     if path == BUILTIN_KARAOKE_TEMPLATER {
         return Some(String::from("kara-templater.lua"));
     }
@@ -682,20 +680,6 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
         self.capture("dialog_opened", props);
     }
 
-    pub fn plugin_feature_used(&mut self, feature: &str) {
-        if !PLUGIN_FEATURES.contains(&feature) {
-            return;
-        }
-        let once = format!("plugin:{feature}");
-        if !self.active() || self.once.contains(&once) {
-            return;
-        }
-        self.once.insert(once);
-        let mut props = Map::new();
-        props.insert("feature".into(), Value::String(feature.to_owned()));
-        self.capture("plugin_feature_used", props);
-    }
-
     pub fn layout_changed(&mut self, layout: &str) {
         let id = if layout == "saved" {
             String::from("saved")
@@ -730,12 +714,15 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
         self.capture("getting_started_skipped", Map::new());
     }
 
-    pub fn automation_error(&mut self, kind: &str, bundled: &str) {
-        let script = if bundled.is_empty() {
-            String::from("user script")
-        } else {
-            bundled.replace(' ', "_")
-        };
+    /// `script_path` is only named when its bytes match a bundled script in `hash_list`.
+    pub fn automation_error(&mut self, kind: &str, script_path: &str, hash_list: &Path) {
+        if !self.active() {
+            return;
+        }
+        let script = bundled_script(script_path, hash_list).map_or_else(
+            || String::from("user script"),
+            |name| name.replace(' ', "_"),
+        );
         let mut props = Map::new();
         props.insert("kind".into(), Value::String(kind.to_owned()));
         props.insert("script".into(), Value::String(script));
@@ -1164,7 +1151,6 @@ fn is_known_event(event: &str) -> bool {
             | "command_used"
             | "panel_opened"
             | "dialog_opened"
-            | "plugin_feature_used"
             | "layout_changed"
             | "getting_started_finished"
             | "getting_started_skipped"
@@ -1615,9 +1601,6 @@ fn property_conforms(event: &str, key: &str, value: &Value) -> bool {
             key == "panel" && s.is_some_and(|v| PANELS.iter().any(|&(_, id)| id == v))
         }
         "dialog_opened" => key == "dialog" && s.is_some_and(is_known_dialog),
-        "plugin_feature_used" => {
-            key == "feature" && s.is_some_and(|v| PLUGIN_FEATURES.contains(&v))
-        }
         "layout_changed" => key == "layout" && s.is_some_and(|v| LAYOUTS.contains(&v)),
         "getting_started_finished" => {
             key == "pages_changed"
@@ -1778,5 +1761,35 @@ mod tests {
         assert_eq!(a.queued()[0], first);
         assert_eq!(a.finish_flush(batch.ticket, BatchResponse::Status(204)), 1);
         assert_eq!(a.queued().len(), MAX_EVENTS - 1);
+    }
+
+    #[test]
+    fn a_script_is_named_only_while_its_bytes_match_the_hash_list() {
+        let folder =
+            std::env::temp_dir().join(format!("hikari-script-names-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let script = folder.join("my secret.lua");
+        let path = script.to_string_lossy().into_owned();
+        let list = folder.join("bundled-files.sha256");
+        std::fs::write(&script, "bundled").unwrap();
+        let mut a = analytics();
+        let mut sent = |list: &Path| {
+            a.automation_error("failed", &path, list);
+            a.queued().last().unwrap()["properties"]["script"].clone()
+        };
+
+        assert_eq!(sent(&list), "user script");
+        std::fs::write(&list, [0xff, 0xfe, b'\n']).unwrap();
+        assert_eq!(sent(&list), "user script");
+        let digest = hex_lower(&Sha256::digest(b"bundled"));
+        std::fs::write(
+            &list,
+            format!("{digest} Automation/automation/Autoload/my secret.lua\n"),
+        )
+        .unwrap();
+        assert_eq!(sent(&list), "my_secret.lua");
+        std::fs::write(&script, "changed by the user").unwrap();
+        assert_eq!(sent(&list), "user script");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

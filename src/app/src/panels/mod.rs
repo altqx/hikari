@@ -53,7 +53,9 @@ use hikari_theme::ThemeMetrics;
 use crate::assistant_wiring::{arrangement_swapped, preset_chosen};
 use crate::layout_modes::{choose_mode_of, forget_mode_of};
 use layout::{Area, NODE_EFFECTS, preset_layout, preset_panels};
-pub(crate) use layout::{PRESET_EDITING, PRESET_KARAOKE, PRESET_TIMING, PRESET_TRANSLATION};
+pub(crate) use layout::{
+    PRESET_EDITING, PRESET_KARAOKE, PRESET_TIMING, PRESET_TRANSLATION, PRESET_TYPESETTING,
+};
 use layout_files::LayoutSave;
 use saved::{Arrangement, LayoutNotice, QtFloat, QtNode, SavedLayoutRow, SavedLayouts};
 
@@ -269,15 +271,15 @@ fn default_side_bars(project: bool, window_width: f32, cx: &App) -> SideBarFrame
     state
 }
 
-fn middle_area(window: &Window, sidebars: &SideBarFrameState, middle_min: f32) -> Area {
+fn middle_area(window: &Window, sidebars: &SideBarFrameState, middle_min: f32, cx: &App) -> Area {
     let size = window.bounds().size;
     let (left, _, right) = sidebars.resolved_widths(f32::from(size.width), middle_min);
     Area {
         width: (f32::from(size.width) - left - right).max(320.0),
         height: (f32::from(size.height)
             - ThemeMetrics::TITLE_BAR_HEIGHT
-            - ThemeMetrics::STATUS_BAR_HEIGHT)
-            .max(240.0),
+            - hikari_shell::status_bar::status_bar_height(cx))
+        .max(240.0),
         editor_natural: EDITOR_NATURAL_HEIGHT,
     }
 }
@@ -421,7 +423,7 @@ pub(crate) fn build_dock(
     let default_side_bars = default_side_bars(false, window_width, cx);
     let mut sidebars = side_bars::read(default_side_bars, by_qt_final, cx);
     sidebars.rtl = rtl;
-    let area = middle_area(window, &sidebars, 0.0);
+    let area = middle_area(window, &sidebars, 0.0, cx);
     let saved_side_bars = (!by_qt_final).then(|| sidebars.clone());
     let preset = saved
         .as_ref()
@@ -742,7 +744,9 @@ fn subscribe(
                 move_out_of_side_bar(dock, &name, window, cx);
             });
         }
-        DockWorkspaceEvent::PanelHovered { .. } | DockWorkspaceEvent::ClickMovedFocus { .. } => {}
+        DockWorkspaceEvent::PanelShown { .. }
+        | DockWorkspaceEvent::PanelHovered { .. }
+        | DockWorkspaceEvent::ClickMovedFocus { .. } => {}
     })
     .detach();
     let area = dock.read(cx).dock_area().clone();
@@ -766,6 +770,11 @@ pub(crate) fn is_locked(window: WindowId, cx: &App) -> bool {
 
 pub(crate) fn current_preset(window: WindowId, cx: &App) -> Option<String> {
     panels(window, cx).map(|p| p.preset.clone())
+}
+
+/// The preset the active main window is in or started from.
+pub(crate) fn base_preset(cx: &App) -> String {
+    current_preset(active_shell_window(cx), cx).unwrap_or_else(|| PRESET_EDITING.to_owned())
 }
 
 pub(crate) fn in_karaoke_layout(cx: &App) -> bool {
@@ -1202,7 +1211,7 @@ fn install_tree(dock: &Entity<DockWorkspace>, tree_for: &str, window: &mut Windo
     }
     let sidebars = dock.read(cx).sidebars().clone();
     let middle_min = dock.read(cx).middle_least_width(cx);
-    let area_size = middle_area(window, &sidebars, middle_min);
+    let area_size = middle_area(window, &sidebars, middle_min, cx);
     let panel = |name: &str| catalog.get(name).map(|e| e.panel_view());
     let Some(tree) = preset_layout(tree_for, area_size, &panel, cx) else {
         return;

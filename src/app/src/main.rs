@@ -30,6 +30,7 @@ mod comparison;
 mod crash_monitor_log;
 mod crash_test;
 mod document_commands;
+mod earlier_folders;
 mod file_bars;
 mod file_io;
 mod launch_handover;
@@ -45,6 +46,7 @@ mod motion_wiring;
 mod mux;
 mod node_mode;
 mod panels;
+mod presence;
 mod project_garbage;
 mod project_key_providers;
 mod projects;
@@ -53,7 +55,6 @@ mod reference_wiring;
 mod sample_frame;
 mod secondary_panels;
 mod settings_start;
-#[cfg(windows)]
 mod system_appearance;
 mod tab_media;
 mod tab_menu;
@@ -543,6 +544,7 @@ fn install_ai_runtime(
         cx,
     );
     cx.set_global(AiSettingsBridgeHandle(bridge));
+    cx.set_global(presence::PresenceAgent(agent_controller.clone()));
 
     cx.update_global::<SettingsPageRegistry, _>(|pages, _| {
         pages.register(
@@ -838,7 +840,7 @@ fn install_standard_globals(
         let media = cx.new(|_| MediaSessionEntity::new());
         cx.set_global(MediaSessionHandle(media));
     }
-    let folders = user_folder.map(|_| UserFolder::locate(&UserFolderEnv::current(false, None)));
+    let folders = user_folder.map(|_| UserFolder::current());
     let index_file = folders
         .as_ref()
         .map(|folders| audio_wiring::index_files_in(folders.cache()));
@@ -942,8 +944,7 @@ fn install_standard_globals(
     }
     cx.set_global(UiFontResolver(hikari_font_sys::platform_ui_family));
     if !cx.has_global::<SettingsLiveSyncGuard>() {
-        #[cfg(windows)]
-        system_appearance::install(cx);
+        system_appearance::install(user_folder.is_some(), cx);
         let sub = hikari_settings_ui::register_settings_ui(cx);
         cx.set_global(SettingsLiveSyncGuard(sub));
     }
@@ -982,7 +983,7 @@ fn install_standard_globals(
             build_webview_backend(),
             automation_plugins::panel_log(cx),
             webview_ledger_path(user_folder),
-            UserFolder::locate(&UserFolderEnv::current(false, None)).web_view_data(),
+            UserFolder::current().web_view_data(),
             cx,
         ) {
             eprintln!("warning: {warning}");
@@ -1292,6 +1293,7 @@ impl ShellWindow {
         );
         install_video_resize_sink(resize_sink, cx);
         audio_wiring::bind_audio_dock(&dock, cx);
+        lifecycle::telemetry::follow_dock(&dock, cx);
         assistant_wiring::bind_original_sync(shell_window, cx);
         cx.set_global(hikari_tools_ui::ShownLines(
             hikari_panel_grid::grid_action_lines,
@@ -1410,7 +1412,7 @@ impl Render for ShellWindow {
 
 /// Installed and portable copies share one running app; a user folder set by hand stands alone.
 fn instance_location(user_folder: &Path) -> Option<SingleInstanceLocation> {
-    match UserFolderEnv::current(false, None).user_dir_override {
+    match UserFolderEnv::current().user_dir_override {
         Some(_) => SingleInstance::for_session_and_folder(user_folder),
         None => SingleInstance::for_session(),
     }
@@ -1557,7 +1559,7 @@ fn run() -> ExitCode {
     {
         return ExitCode::SUCCESS;
     }
-    let located_folder = UserFolder::locate(&UserFolderEnv::current(false, None));
+    let located_folder = UserFolder::current();
     let user_folder = located_folder.root().to_path_buf();
     let user_folder_for_app = Some(user_folder.clone());
 
@@ -1594,6 +1596,7 @@ fn run() -> ExitCode {
         handover = Some(own);
     }
 
+    let moved_in = interactive.then(earlier_folders::move_in);
     let seed_from = interactive.then(hikari_settings_import::program_folder);
     let seeded_automation = seed_from
         .as_deref()
@@ -1622,6 +1625,9 @@ fn run() -> ExitCode {
         .with_assets(HikariAssets)
         .run(move |cx: &mut App| {
             install_standard_globals(cx, user_folder_for_app.as_deref(), services, plugin_runtime);
+            if let Some(moved) = &moved_in {
+                earlier_folders::report(moved, cx);
+            }
             crash_monitor_log::log_failure(monitor_failure, cx);
             bundled_files::log_seeded(seeded_automation, seeded_dictionaries, cx);
             comparison::install(cx);
@@ -1637,6 +1643,9 @@ fn run() -> ExitCode {
                 cx,
             );
             audio_wiring::replace_audio_peaks(cx, audio_peaks);
+            if interactive {
+                presence::install(cx);
+            }
             if !quit_after_first && commands_path.is_none() {
                 background_open::set_async_launch(true, cx);
             }

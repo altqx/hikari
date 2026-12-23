@@ -3,6 +3,7 @@
 pub mod commands;
 pub mod controller;
 pub mod coordination;
+mod dev_reload;
 mod dialogs;
 pub mod events;
 pub mod files;
@@ -20,6 +21,7 @@ mod package_files;
 pub mod panel;
 pub mod panels;
 pub mod processes;
+mod program_control;
 mod question;
 pub mod quick_input;
 pub mod runtime;
@@ -38,9 +40,7 @@ pub use commands::{
     CommandConditions, PluginApiCommand, PluginPaletteCommand, api_commands, command_facts,
     palette_commands, run_palette_command,
 };
-pub use controller::{
-    PluginDetailsViewModel, PluginsPanelController, PluginsTab, SelectedPluginTarget,
-};
+pub use controller::{ChosenPlugin, PluginsPanelController, PluginsTab, SelectedPluginTarget};
 pub use events::{PluginEvents, emit_plugin_event, emit_program_event};
 pub use files::{PluginFileAccess, PluginFileAccessHandle, forget_plugin_folder};
 pub use formats::{
@@ -63,6 +63,9 @@ pub use processes::{
     end_all_processes, force_stop_plugin, let_plugins_start, on_plugins_changed,
     once_plugins_may_start, plugin_answers_user, plugin_process_state, queue_plugin_command,
     set_start_settings, start_plugin,
+};
+pub use program_control::{
+    PluginProgram, PluginProgramControl, PluginProgramControls, PluginProgramState, StoppedServer,
 };
 pub use quick_input::PluginQuickInput;
 pub use runtime::{

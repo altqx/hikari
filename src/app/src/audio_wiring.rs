@@ -66,7 +66,11 @@ impl AppAudioHandle {
         }
     }
 
-    fn loaded(&self) -> Option<Arc<DisplayAudio>> {
+    pub(crate) fn is_opening(&self) -> bool {
+        self.opening.is_some()
+    }
+
+    pub(crate) fn loaded(&self) -> Option<Arc<DisplayAudio>> {
         self.shared.audio.lock().ok()?.clone()
     }
 }

@@ -110,8 +110,8 @@ pub use colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent}
 pub use command_needs::{Need, needs_met};
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandCaller, CommandDescriptor,
-    CommandError, CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
-    MenuRowExtras,
+    CommandError, CommandHandler, CommandId, CommandObserver, CommandRegistry, CommandVia,
+    KeyDispatchContext, MenuRowExtras, note_command_use, on_command_use,
 };
 pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
 pub use current_misspell::{CurrentMisspell, CurrentMisspellGlobal, set_current_misspell};

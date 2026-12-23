@@ -78,6 +78,9 @@ pub enum DockWorkspaceEvent {
     ClickMovedFocus {
         window: AnyWindowHandle,
     },
+    PanelShown {
+        panel_name: String,
+    },
 }
 
 /// Builds a panel that is known by name but not yet in the catalog (lazy first open).
@@ -1348,6 +1351,9 @@ impl DockWorkspace {
             }
             return Ok(());
         }
+        cx.emit(DockWorkspaceEvent::PanelShown {
+            panel_name: panel_name.to_string(),
+        });
         let both_fit = self.both_side_bars_fit(window, cx);
         if self.sidebars.show_panel(panel_name, both_fit).is_some() {
             self.focus_panel(panel_name, window, cx);

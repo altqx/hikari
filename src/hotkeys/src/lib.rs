@@ -48,5 +48,5 @@ pub use map::{
 pub use scripts::{
     CommandsByKind, CustomShortcutKind, LegacyScriptImport, MacroProblem, RegisteredMacroCommand,
     RegisteredPluginCommand, SavedScriptBinding, ScriptCommandEntry, ScriptShortcutRegistry,
-    UnusableMacro,
+    TakenDefault, UnusableMacro,
 };

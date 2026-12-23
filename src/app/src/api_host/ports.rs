@@ -9,9 +9,9 @@ use std::sync::Arc;
 use gpui::App;
 use hikari_ai::review_controller::ReviewController;
 use hikari_api::{
-    APP_SETTINGS, AiReviewHost, AppPlaces, DocumentHost, FileHost, NODE_GRAPH_FOLDER, ProjectHost,
-    ProjectState, SettingInfo, SettingRefusal, SettingsHost, StagedFile, TranslationHost,
-    WorkspaceDocument,
+    APP_SETTINGS, AiReviewHost, AppPlaces, DocumentHost, FileHost, NODE_GRAPH_FOLDER, PresenceHost,
+    ProjectHost, ProjectState, SettingInfo, SettingRefusal, SettingsHost, StagedFile,
+    TranslationHost, WorkspaceDocument,
 };
 use hikari_document::{
     ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument, atomic_write,
@@ -173,6 +173,15 @@ fn project_state(project: OpenProject) -> ProjectState {
         name: project.name,
         root: project.root.to_string_lossy().into_owned(),
         trusted: project.trusted,
+    }
+}
+
+pub(super) struct PresencePort<'a, 'b>(pub(super) AppCell<'a, 'b>);
+
+impl PresenceHost for PresencePort<'_, '_> {
+    fn set_plugin_text(&mut self, plugin: &str, text: &str) {
+        self.0
+            .update(|cx| crate::presence::set_plugin_text(plugin, text, cx));
     }
 }
 

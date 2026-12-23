@@ -18,7 +18,7 @@ use serde_json::Value as JsonValue;
 
 use crate::adapters::{I18nEntity, LocaleChanged, SettingsEntity};
 use crate::app_log::{LogSeverity, log_line};
-use crate::commands::CommandRegistry;
+use crate::commands::{CommandRegistry, CommandVia, note_command_use};
 use crate::controls::{
     Button, ButtonKind, ControlColours, DialogCard, FooterRole, ProgressBar, ToolButton,
     control_scope, focus_as_tab, footer_order, push_button_focused, rgba, toast_surface,
@@ -2610,7 +2610,7 @@ impl Render for ToastHost {
         let mut stack = div()
             .absolute()
             .bottom(px(
-                ThemeMetrics::STATUS_BAR_HEIGHT + ThemeMetrics::SPACING[2]
+                crate::status_bar::status_bar_height(cx) + ThemeMetrics::SPACING[2]
             ))
             .w(px(TOAST_WIDTH))
             .flex()
@@ -3211,6 +3211,7 @@ impl ContextMenuHost {
             self.close(cx);
         }
         cx.emit(ContextMenuEvent::CommandTriggered(command_id.clone()));
+        note_command_use(&command_id, CommandVia::Pointer, cx);
         let handled = handler.is_some_and(|h| h(&command_id, &args, window, cx));
         if !handled && !command_id.is_empty() {
             let _ = CommandRegistry::dispatch_global(&command_id, &args, Some(window), cx);
