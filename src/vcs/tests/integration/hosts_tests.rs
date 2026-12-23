@@ -1373,7 +1373,10 @@ fn replies_show_on_the_commits_that_pending_comments_were_written_for() {
     merged.request.head_commit = "pushed".to_owned();
     merged.request.state = PullRequestState::Merged;
     let thread = &mut merged.threads[0];
-    thread.line = line(Some(6), None);
+    thread.line = Some(TextLine {
+        old: Some(6),
+        new: None,
+    });
     thread.is_resolved = true;
     thread.comments.push(thread.comments[0].clone());
     let mut new = thread.clone();
