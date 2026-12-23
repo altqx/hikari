@@ -236,20 +236,20 @@ impl DockWorkspace {
         })
         .detach();
 
-        cx.subscribe_in(
-            &dock_area,
-            window,
-            |this, _, event: &DockEvent, window, cx| {
-                if let DockEvent::DragDrop { item, target } = event {
-                    let target = PanelDrop::on(*target, window);
-                    dropped_on_area(&this.floating_host.clone(), item, target, cx);
-                }
-                if matches!(event, DockEvent::LayoutChanged) {
+        // `subscribe_in` hands over the window that drew the workspace last, which can be a float.
+        cx.subscribe(&dock_area, |this, _, event: &DockEvent, cx| {
+            let main_window = this.main_window;
+            if let DockEvent::DragDrop { item, target } = event {
+                let target = PanelDrop::on(*target, main_window);
+                dropped_on_area(&this.floating_host.clone(), item, target, cx);
+            }
+            if matches!(event, DockEvent::LayoutChanged) {
+                let _ = main_window.update(cx, |_, window, cx| {
                     this.fit_middle_to_minimums(window, cx);
-                    cx.notify();
-                }
-            },
-        )
+                });
+                cx.notify();
+            }
+        })
         .detach();
 
         cx.on_release(move |this: &mut Self, cx| {
@@ -1804,7 +1804,7 @@ impl DockWorkspace {
 
     /// Raises every middle split slot that is below its panels' least size, as KDDW clamps
     /// to `Docking.setMinimumSize`, taking the room from the nearest siblings that can spare it.
-    pub fn fit_middle_to_minimums(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn fit_middle_to_minimums(&mut self, window: &mut Window, cx: &mut App) {
         if self.middle_size.get() == Size::default() {
             return;
         }
@@ -2597,7 +2597,9 @@ pub(crate) mod tests {
     }
 
     impl Render for FieldPanel {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let window = window.window_handle().window_id();
+            let _read_as_app_panels_do = crate::focus::workspace_for_window(window, cx);
             div()
                 .size_full()
                 .track_focus(&self.focus)
