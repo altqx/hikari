@@ -1,8 +1,10 @@
+use std::rc::Rc;
+
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, KeyboardButton, ParentElement as _, Render,
-    Styled as _, Subscription, Window, div, px,
+    Global, InteractiveElement as _, IntoElement, KeyDownEvent, KeyboardButton, ParentElement as _,
+    Render, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::input::InputState;
 use hikari_document::{DocumentSession, Selection};
@@ -341,11 +343,26 @@ pub const EXTEND_COMMANDS: [(&str, TimingHelper); 2] = [
     ),
 ];
 
+type NudgeSyllableEnd = Rc<dyn Fn(i32, bool, &mut App) -> Option<bool>>;
+
+/// Moves the end of the Audio panel's current syllable by so many milliseconds. The flag also
+/// shifts the syllables after it. `None` means that no syllable is being timed.
+#[derive(Clone)]
+pub struct SyllableEnd(pub NudgeSyllableEnd);
+
+impl Global for SyllableEnd {}
+
 /// Runs one Timing-menu helper on the active document; `false` means no line changed.
 pub fn run_timing_helper(helper: TimingHelper, cx: &mut App) -> bool {
     let Some(entity) = active_session(cx) else {
         return false;
     };
+    if let TimingHelper::Nudge(TimingEdge::End, steps, follow) = helper
+        && let Some(SyllableEnd(nudge)) = cx.try_global::<SyllableEnd>().cloned()
+        && let Some(moved) = nudge(steps * NUDGE_STEP_MS, follow, cx)
+    {
+        return moved;
+    }
     let timing = video_timing(cx);
     let lead_ms = |edge: TimingEdge, cx: &App| {
         cx.try_global::<SettingsHandle>().map_or(0, |h| {
