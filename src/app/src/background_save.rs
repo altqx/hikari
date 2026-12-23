@@ -15,7 +15,7 @@ use hikari_ass::{encode_subtitle, with_generator_comment};
 use hikari_document::document_files::edited_keys;
 use hikari_document::{
     DocumentId, EndedSave, PermitId, SaveCompletion, SaveJob, SavePlan, SaveQueue, SaveTarget,
-    SaveTicket, SubtitleDocument, SubtitleFormat, WriteOutcome, atomic_write,
+    SaveTicket, SubtitleDocument, SubtitleFormat, WakeFn, WriteOutcome, atomic_write,
     document_with_save_extras,
 };
 use hikari_hss_session::{LocalPath, MovedPaths};
@@ -58,6 +58,8 @@ struct Saves {
     queue: SaveQueue<Finished, Saved>,
     asked: Vec<Asked>,
     waiting: Vec<(Awaited, Then)>,
+    /// Without the app's pool every save is over when it returns.
+    in_background: bool,
     _wake: Task<()>,
 }
 
@@ -287,16 +289,22 @@ fn install(cx: &mut App) {
             cx.update(finish_ended);
         }
     });
-    let pool = cx
-        .try_global::<TaskPoolGlobal>()
-        .map_or_else(|| Arc::new(TaskPool::new(0)), |pool| Arc::clone(&pool.0));
-    let on_ended = Arc::new(move || {
+    let app_pool = cx.try_global::<TaskPoolGlobal>();
+    let app_pool = app_pool.map(|pool| Arc::clone(&pool.0));
+    let in_background = app_pool.is_some();
+    let on_ended: WakeFn = Arc::new(move || {
         let _ = tx.unbounded_send(());
     });
+    // MUST KILL: gpui's test scheduler refuses a wake from another thread, so tests call `drain`.
+    let on_ended = (!cfg!(test)).then_some(on_ended);
     cx.set_global(Saves {
-        queue: SaveQueue::new(pool, Some(on_ended)),
+        queue: SaveQueue::new(
+            app_pool.unwrap_or_else(|| Arc::new(TaskPool::new(1))),
+            on_ended,
+        ),
         asked: Vec::new(),
         waiting: Vec::new(),
+        in_background,
         _wake: wake,
     });
     cx.on_app_quit(|cx| {
@@ -325,6 +333,7 @@ pub(crate) fn write_in_background(save: StartedSave, content: Content, done: Sav
     };
     let target = SaveTarget::of(&destination);
     let saves = cx.global_mut::<Saves>();
+    let in_background = saves.in_background;
     let ticket = saves.queue.ask(SaveJob {
         document,
         destination,
@@ -338,7 +347,11 @@ pub(crate) fn write_in_background(save: StartedSave, content: Content, done: Sav
         target,
         number,
     });
-    finish_ended(cx);
+    if in_background {
+        finish_ended(cx);
+    } else {
+        drain(cx);
+    }
 }
 
 fn finish_ended(cx: &mut App) {
