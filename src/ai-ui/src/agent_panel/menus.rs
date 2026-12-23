@@ -100,6 +100,7 @@ impl AgentPanelView {
         if !active.is_empty() {
             rows.push(
                 MenuItem::literal("active", active)
+                    .file_name()
                     .icon("open-subtitles")
                     .detail(tr_cx(cx, "agent-active-tab"))
                     .checked(true)
@@ -109,6 +110,7 @@ impl AgentPanelView {
         }
         rows.extend(attachable.into_iter().map(|doc| {
             MenuItem::literal(doc.id.to_string(), doc.title.clone())
+                .file_name()
                 .icon("open-subtitles")
                 .help(doc.title)
                 .checked(attached.contains(&doc.id))

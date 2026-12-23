@@ -268,6 +268,7 @@ pub struct LiteralMenuItem {
     pub closes_menu: bool,
     pub toggles: bool,
     pub hides_icon_and_shortcut: bool,
+    pub is_file_name: bool,
 }
 
 impl LiteralMenuItem {
@@ -291,7 +292,14 @@ impl LiteralMenuItem {
             closes_menu: false,
             toggles: false,
             hides_icon_and_shortcut: false,
+            is_file_name: false,
         }
+    }
+
+    /// A label too long for the menu is shortened in the middle, so its extension stays readable.
+    pub fn file_name(mut self) -> Self {
+        self.is_file_name = true;
+        self
     }
 
     pub fn without_icon_and_shortcut(mut self) -> Self {

@@ -944,6 +944,7 @@ fn label(i18n: &I18n, ftl_or_text: &str) -> (SharedString, Option<Range<usize>>)
 struct RowContent {
     reason: Option<SharedString>,
     label: SharedString,
+    is_file_name: bool,
     mnemonic: Option<Range<usize>>,
     keys: Option<SharedString>,
     detail: Option<SharedString>,
@@ -965,6 +966,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
             Some(RowContent {
                 reason: None,
                 label,
+                is_file_name: false,
                 mnemonic,
                 keys: painter.shortcut(command_id),
                 detail: None,
@@ -989,6 +991,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 tooltip,
                 description,
                 hides_icon_and_shortcut,
+                is_file_name,
                 ..
             } = lit.as_ref();
             let shows_command = !hides_icon_and_shortcut && !command_id.is_empty();
@@ -996,6 +999,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
             Some(RowContent {
                 reason: None,
                 label: SharedString::from(parsed.text.to_string()),
+                is_file_name: *is_file_name,
                 mnemonic: parsed.mnemonic_range,
                 keys: shortcut.clone().or_else(|| {
                     shows_command
@@ -1025,6 +1029,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
             Some(RowContent {
                 reason: None,
                 label,
+                is_file_name: false,
                 mnemonic,
                 keys: None,
                 detail: detail.clone(),
@@ -1043,6 +1048,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
             Some(RowContent {
                 reason: None,
                 label,
+                is_file_name: false,
                 mnemonic,
                 keys: None,
                 detail: None,
@@ -1395,7 +1401,8 @@ fn render_row<V: MenuPopupHost>(
                 ..Default::default()
             },
         )])),
-        None => label.text_ellipsis_middle().child(content.label.clone()),
+        None if content.is_file_name => label.text_ellipsis_middle().child(content.label.clone()),
+        None => label.child(content.label.clone()),
     };
     let column = content
         .keys
