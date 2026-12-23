@@ -1870,7 +1870,7 @@ mod tests {
             Ok(())
         }
 
-        fn add_memory_font(&mut self, _name: &str, _bytes: &[u8]) {}
+        fn add_memory_font(&mut self, _name: &str, _bytes: &Arc<[u8]>) {}
 
         fn clear_memory_fonts(&mut self) {}
 

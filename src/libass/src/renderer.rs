@@ -2,10 +2,11 @@ use crate::blend::{ClippedBitmap, blend_path, clear_and_blend_bands, overlay_poo
 use crate::sys::{
     self, ASS_FontDiagnostics, ASS_FontSelection, ASS_Image, ASS_Library, ASS_Renderer, ASS_Track,
 };
+use hikari_fonts::subtitle_fonts_generation;
 use hikari_seams::{ServiceError, SubtitleRenderer, SubtitleRendererFactory};
 use hikari_video::overlay::{
     FontLease, OverlayBuffers, OverlayFrame, OverlayPixels, PixelOrder, PixelRect, RenderCost,
-    RenderError, RenderSnapshot, subtitle_fonts_reloads,
+    RenderError, RenderSnapshot,
 };
 use hikari_video::subtitle_render::{
     FontDiagnostic, SubtitleAtlas, SubtitleAtlasQuad, SubtitleAtlasStatus, SubtitleDirtyRect,
@@ -301,13 +302,13 @@ impl FontKey {
         let leases = snapshot
             .fonts
             .iter()
-            .map(|f| (f.family.clone(), Arc::as_ptr(&f.bytes) as usize))
+            .map(|f| (f.family.clone(), f.bytes.as_ptr() as usize))
             .collect();
         Self {
             leases,
             default_family: snapshot.default_family.clone(),
             system_fonts: snapshot.system_fonts,
-            reloads: subtitle_fonts_reloads(),
+            reloads: subtitle_fonts_generation(),
             fonts_dir: fonts_dir.cloned(),
         }
     }
@@ -907,11 +908,11 @@ impl LibassRenderer {
         Ok(())
     }
 
-    pub fn add_memory_font(&mut self, name: &str, bytes: &[u8]) {
+    pub fn add_memory_font(&mut self, name: &str, bytes: &Arc<[u8]>) {
         let mut guard = self.state.lock().expect("libass state lock");
         guard.memory_fonts.push(FontLease {
             family: name.to_owned(),
-            bytes: Arc::new(bytes.to_vec()),
+            bytes: Arc::clone(bytes),
         });
     }
 
@@ -1624,7 +1625,7 @@ impl SubtitleRenderer for LibassRenderer {
         LibassRenderer::configure(self, cfg).map_err(render_error_to_service)
     }
 
-    fn add_memory_font(&mut self, name: &str, bytes: &[u8]) {
+    fn add_memory_font(&mut self, name: &str, bytes: &Arc<[u8]>) {
         LibassRenderer::add_memory_font(self, name, bytes);
     }
 

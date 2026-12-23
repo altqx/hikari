@@ -4,7 +4,7 @@ use std::time::Duration;
 use hikari_document::{AttachmentFile, AttachmentWarning, attachment_warnings_for_files};
 use hikari_fonts::{
     Block, BlockHeader, CollectorAction, CollectorResult, CollectorReview, INCOMPLETE_LABEL,
-    MatroskaFont, MatroskaFontsSaved, Note, NoteKind,
+    MatroskaFont, MatroskaFontTab, MatroskaFontTabStatus, MatroskaFontsSaved, Note, NoteKind,
 };
 use hikari_i18n::{FluentArgs, I18n};
 
@@ -300,6 +300,26 @@ pub(crate) fn outcome(
     }
     if attaching && result.written {
         also("fonts-undo-removes-them-from-in", &[subtitles]);
+    }
+    out
+}
+
+pub(crate) fn left_out(status: MatroskaFontTabStatus) -> Option<&'static str> {
+    match status {
+        MatroskaFontTabStatus::NotMkv => Some("fonts-this-video-is-not-an"),
+        MatroskaFontTabStatus::CannotOpen => Some("fonts-cannot-open-mkv-file"),
+        MatroskaFontTabStatus::NoFonts => Some("fonts-loaded-mkv-file-does-not"),
+        MatroskaFontTabStatus::Fonts => None,
+    }
+}
+
+pub(crate) fn videos_left_out(text: &I18n, tabs: &[MatroskaFontTab]) -> String {
+    let mut out = String::new();
+    for tab in tabs {
+        if let Some(id) = left_out(tab.status) {
+            out.push_str(&line(text, "fonts-video", &[&tab.video_path]));
+            out.push_str(&line(text, id, &[]));
+        }
     }
     out
 }
