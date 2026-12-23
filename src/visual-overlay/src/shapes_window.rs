@@ -606,7 +606,10 @@ impl ShapesWindow {
                 &text,
                 window,
                 |this, text, event: &InputEvent, _, cx| match event {
-                    InputEvent::Change => this.text_typed(&text.read(cx).value().to_string(), cx),
+                    InputEvent::Change => {
+                        let typed = text.read(cx).value();
+                        this.text_typed(&typed, cx);
+                    }
                     InputEvent::Blur => this.text_left(cx),
                     InputEvent::Focus | InputEvent::PressEnter { .. } => {}
                 },
