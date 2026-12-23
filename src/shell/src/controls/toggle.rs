@@ -292,6 +292,7 @@ impl RenderOnce for CheckBox {
         let on = self.state != CheckState::Unchecked;
         let enabled = !self.disabled;
         let radio = self.shape == Shape::Radio;
+        let zoom = self.zoom;
         let group: SharedString = format!("hikari-check-{:?}", self.id).into();
         let focus = (enabled && self.focusable)
             .then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));

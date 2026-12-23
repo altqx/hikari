@@ -212,8 +212,9 @@ impl NodeSourcesView {
         let picked: Vec<SourceLineRow> = self
             .rows(cx)
             .shown
-            .into_iter()
+            .iter()
             .filter(|r| r.selected || Some(r.line) == source)
+            .cloned()
             .collect();
         if picked.is_empty() {
             return;

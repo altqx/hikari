@@ -3181,6 +3181,7 @@ mod tests {
             let panel = cx.new(|cx| StubPanel {
                 name: "video",
                 focus: cx.focus_handle(),
+                heard: Rc::default(),
             });
             video = Some(panel.clone());
             let entry = DockPanelEntry::new(DockPanelMeta::new("video", "video"), panel);
