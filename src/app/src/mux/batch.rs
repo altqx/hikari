@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,7 +11,9 @@ use hikari_hss::{HssBlock, IncludeError};
 use hikari_hss_session::HssBinding;
 use hikari_matroska::mux::picks::PicksLeftOut;
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome};
-use hikari_matroska::mux::{MkvToolNixTools, MuxError, MuxPlan, output_place, read_input_hashes};
+use hikari_matroska::mux::{
+    MayReplace, MkvToolNixTools, MuxError, MuxPlan, OutputPlaces, read_input_hashes,
+};
 use hikari_shell::OpenProject;
 use hikari_subtitle::Document;
 
@@ -66,7 +68,7 @@ pub(super) struct Ready {
     pub all_fonts: Vec<FontAttachment>,
     pub fonts: Option<FontCheck>,
     pub proof: Option<FontProof>,
-    pub may_replace: bool,
+    pub replaces: MayReplace,
     pub confined_to: Option<PathBuf>,
 }
 
@@ -80,8 +82,7 @@ pub(super) enum NotQueued {
     EffectsLeftOut(Vec<String>),
     SameOutput,
     SeriesUnread(IncludeError),
-    /// A file that HikariSub didn't mux is in the output's place.
-    NotOurs(PathBuf),
+    NotOurs(Vec<PathBuf>),
     NotCompiled(NotCompiled),
     Mux(MuxError),
     Fonts(FontCheckError),
@@ -113,7 +114,7 @@ pub(super) struct Batch {
     pub fonts: Option<(Arc<dyn FontServicePort>, Vec<FontAttachment>)>,
     /// Files in an output's place that HikariSub didn't mux are replaced too.
     pub force: bool,
-    pub made_twice: HashSet<PathBuf>,
+    pub made_twice: Vec<OutputPlaces>,
 }
 
 impl Batch {
@@ -124,18 +125,20 @@ impl Batch {
         files: impl IntoIterator<Item = PathBuf>,
         cancel: &AtomicBool,
     ) {
-        let mut makers: HashMap<PathBuf, usize> = HashMap::new();
+        let mut places = Vec::new();
         for file in files {
             if is_cancelled(cancel) {
                 return;
             }
             if let Ok(Some(prepared)) = self.prepare(&file, None, true) {
-                let place = output_place(&prepared.plan.output_path);
-                *makers.entry(place).or_default() += 1;
+                places.push(OutputPlaces::of(&prepared.plan));
             }
         }
-        let twice = makers.into_iter().filter(|(_, count)| *count > 1);
-        self.made_twice = twice.map(|(place, _)| place).collect();
+        let is_twice = |place: &&OutputPlaces| {
+            let same = places.iter().filter(|other| other.meet(place));
+            same.count() > 1
+        };
+        self.made_twice = places.iter().filter(is_twice).cloned().collect();
     }
 
     pub(super) fn look_at(
@@ -154,21 +157,31 @@ impl Batch {
         if !effects.is_empty() {
             return Err(NotQueued::EffectsLeftOut(effects));
         }
-        let output = &prepared.plan.output_path;
-        if self.made_twice.contains(&output_place(output)) {
+        if self.made_twice.contains(&OutputPlaces::of(&prepared.plan)) {
             return Err(NotQueued::SameOutput);
         }
-        let made = made_before(&prepared.plan.output_path);
-        if made.is_none() && episodes == Episodes::Changed {
+        let (script, video) = (&prepared.script, Some(&prepared.video));
+        script.refuse_own_files(&prepared.plan, video)?;
+        let made = self.made_before(&prepared.plan, cancel)?;
+        if made.is_empty() && episodes == Episodes::Changed {
             return Ok(Looked::NeverMade);
         }
         let mut ready = self.with_fonts(prepared, cancel)?;
-        ready.may_replace = made.is_some();
-        if let Some(made) = &made
-            && self.is_up_to_date(made, &ready.plan, cancel)?
-        {
+        ready.replaces = match self.force {
+            true => MayReplace::anything(),
+            false => MayReplace::only_muxed(),
+        };
+        if is_up_to_date(&made, &ready.plan) {
             return Ok(Looked::UpToDate);
         }
+        let there = ready.plan.existing_outputs();
+        let refused = ready
+            .replaces
+            .refuse_others(&self.tools, there, Some(cancel));
+        refused.map_err(|why| match why {
+            MuxError::OutputExists { files } => NotQueued::NotOurs(files),
+            why => why.into(),
+        })?;
         Ok(Looked::ToMux(Box::new(ready)))
     }
 
@@ -253,7 +266,7 @@ impl Batch {
             attachments,
             ..
         } = prepared;
-        script.refuse_own_files(&plan.output_path, Some(&video))?;
+        script.refuse_own_files(&plan, Some(&video))?;
         let all_fonts = video.fonts_with(&script);
         let mut proof = None;
         let mut fonts = None;
@@ -289,29 +302,46 @@ impl Batch {
             all_fonts,
             fonts,
             proof,
-            may_replace: false,
+            replaces: MayReplace::default(),
             confined_to,
         })
     }
 
-    fn is_up_to_date(
+    /// The files that HikariSub muxed for this output, by part, with their input hashes.
+    fn made_before(
         &self,
-        made: &Path,
         plan: &MuxPlan,
         cancel: &AtomicBool,
-    ) -> Result<bool, NotQueued> {
-        let hashes = match read_input_hashes(&self.tools, made, Some(cancel)) {
-            Err(MuxError::Cancelled) => return Err(MuxError::Cancelled.into()),
-            hashes => hashes.unwrap_or_default(),
+    ) -> Result<Vec<(usize, Vec<String>)>, NotQueued> {
+        let files = match plan.has_numbered_parts() {
+            true => plan.earlier_parts(),
+            false => {
+                let made = made_before(&plan.first_output());
+                made.into_iter().map(|file| (1, file)).collect()
+            }
         };
-        if hashes.is_empty() && !self.force {
-            return Err(NotQueued::NotOurs(made.to_path_buf()));
+        let mut made = Vec::new();
+        for (number, file) in files {
+            match read_input_hashes(&self.tools, &file, Some(cancel)) {
+                Err(MuxError::Cancelled) => return Err(MuxError::Cancelled.into()),
+                Ok(hashes) if !hashes.is_empty() => made.push((number, hashes)),
+                _ if self.force => made.push((number, Vec::new())),
+                _ if plan.has_numbered_parts() => {}
+                _ => return Err(NotQueued::NotOurs(vec![file])),
+            }
         }
-        Ok(plan
-            .input_hash
-            .as_ref()
-            .is_some_and(|now| hashes.contains(now)))
+        Ok(made)
     }
+}
+
+/// Whether every part is there up to the highest that was made from the same as `plan`.
+fn is_up_to_date(made: &[(usize, Vec<String>)], plan: &MuxPlan) -> bool {
+    let Some(now) = &plan.input_hash else {
+        return false;
+    };
+    let same = made.iter().filter(|(_, hashes)| hashes.contains(now));
+    let numbers: BTreeSet<usize> = same.map(|(number, _)| *number).collect();
+    numbers.last().is_some_and(|last| *last == numbers.len())
 }
 
 impl Prepared {
@@ -358,7 +388,7 @@ impl Ready {
         report: impl FnMut(&GuiMessage),
     ) -> Result<MuxRunOutcome, MuxError> {
         let (plan, proof) = (self.plan.clone(), self.proof.clone());
-        subset::run(tools, plan, proof, self.may_replace, cancel, report)
+        subset::run(tools, plan, proof, &self.replaces, cancel, report)
     }
 }
 
@@ -369,8 +399,8 @@ impl From<Ready> for NewJob {
             plan: ready.plan,
             script: ready.script,
             fonts: ready.all_fonts,
-            may_replace: ready.may_replace,
-            replaces_only_muxed: true,
+            replaces: ready.replaces,
+            replaces_outputs_of: Vec::new(),
             confined_to: ready.confined_to,
         }
     }
@@ -474,7 +504,7 @@ exit 2
             },
             fonts: None,
             force: true,
-            made_twice: HashSet::new(),
+            made_twice: Vec::new(),
         };
         let never = AtomicBool::new(false);
 
@@ -523,7 +553,39 @@ exit 2
         let plain = look_at(&script("ep04.hss", &to("mux/ep04.mkv")));
         assert!(matches!(plain, Ok(Looked::ToMux(_))));
         assert!(!folder.join("started").exists());
+
+        let split = to("mux/ep04.mkv") + "split: size:1G\n";
+        fs::write(folder.join("mux/ep04-002.mkv"), "not ours").unwrap();
+        batch.force = false;
+        let looked = batch.look_at(&script("ep04.hss", &split), Episodes::All, &never);
+        let Err(NotQueued::NotOurs(files)) = looked else {
+            panic!("a file in the place of the second part is not named");
+        };
+        assert_eq!(files, [folder.join("mux/ep04-002.mkv")]);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_split_episode_is_up_to_date_only_with_all_its_parts() {
+        let plan = MuxPlan {
+            input_hash: Some("now".into()),
+            ..MuxPlan::default()
+        };
+        let is_up_to_date = |parts: &[(usize, &str)]| {
+            let made = parts.iter().map(|(n, hash)| (*n, vec![(*hash).to_owned()]));
+            is_up_to_date(&made.collect::<Vec<_>>(), &plan)
+        };
+        assert!(is_up_to_date(&[(1, "now"), (2, "now")]));
+        assert!(is_up_to_date(&[(1, "now"), (2, "now"), (3, "old")]));
+        for parts in [
+            &[(1, "now"), (3, "now")][..],
+            &[(1, "now"), (2, "old"), (3, "now")],
+            &[(2, "now")],
+            &[(1, "old")],
+            &[],
+        ] {
+            assert!(!is_up_to_date(parts), "{parts:?}");
+        }
     }
 
     #[test]

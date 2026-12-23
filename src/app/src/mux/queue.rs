@@ -12,11 +12,11 @@ use gpui::{App, AppContext as _, BorrowAppContext as _, Context, Entity, Global,
 use hikari_dock::DockWorkspace;
 use hikari_fonts::{FontAttachment, FontServicePort};
 use hikari_matroska::mux::queue::{
-    Confined, LoadedQueue, MuxJob, MuxJobState, MuxQueue, NewMuxJob, keep_files,
+    Confined, LoadedQueue, MuxJob, MuxJobState, MuxQueue, NewMuxJob, QueuedOutput, keep_files,
 };
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome};
 use hikari_matroska::mux::{
-    MkvToolNixTools, MuxError, MuxPlan, output_place, read_input_hashes, read_source,
+    MayReplace, MkvToolNixTools, MuxError, MuxPlan, output_place, read_source,
 };
 use hikari_mkv_panel::{
     BatchNews, MUX_ALL_COMMAND, MUX_CHANGED_COMMAND, MuxQueueAction, MuxQueueHandle,
@@ -427,7 +427,7 @@ fn look_at_episodes(episodes: Episodes, shell: Option<WindowId>, cx: &mut App) {
             tools,
             fonts,
             force: false,
-            made_twice: HashSet::new(),
+            made_twice: Vec::new(),
         };
         let files = search.map(ProjectFileSearch::run).unwrap_or_default();
         let files = files.into_iter().map(|file| file.path);
@@ -502,7 +502,7 @@ fn take_step(step: Step, tally: &mut Tally, cx: &mut App) -> Option<(String, New
             if ready.leaves_chapters_out() {
                 tally.chapters_left_out.push(name.clone());
             }
-            if !will_write(&ready.plan.output_path, cx) {
+            if will_write(&ready.plan, cx).is_empty() {
                 return Some((name, (*ready).into()));
             }
             let why = tr(cx, "matroska-mux-not-queued-twice");
@@ -588,8 +588,8 @@ pub(super) fn is_here(cx: &App) -> bool {
     runner.is_some_and(|runner| !runner.is_elsewhere())
 }
 
-pub(super) fn will_write(output: &Path, cx: &App) -> bool {
-    queue(cx).is_some_and(|queue| queue.read(cx).will_write(output))
+pub(super) fn will_write(plan: &MuxPlan, cx: &App) -> Vec<QueuedOutput> {
+    queue(cx).map_or_else(Vec::new, |queue| queue.read(cx).will_write(plan))
 }
 
 /// A mux that the window hands to the queue.
@@ -599,9 +599,8 @@ pub(super) struct NewJob {
     /// The script's fonts and the ones of the files added to it.
     pub fonts: Vec<FontAttachment>,
     pub proves_fonts: bool,
-    pub may_replace: bool,
-    /// Whether `may_replace` is only for a file that HikariSub muxed.
-    pub replaces_only_muxed: bool,
+    pub replaces: MayReplace,
+    pub replaces_outputs_of: Vec<u64>,
     pub confined_to: Option<PathBuf>,
 }
 
@@ -630,8 +629,8 @@ pub(super) fn add(job: NewJob, cx: &mut App) -> oneshot::Receiver<Result<(), Mux
         script,
         fonts,
         proves_fonts,
-        may_replace,
-        replaces_only_muxed,
+        replaces,
+        replaces_outputs_of,
         confined_to,
     } = job;
     let label = script.title.clone();
@@ -645,10 +644,9 @@ pub(super) fn add(job: NewJob, cx: &mut App) -> oneshot::Receiver<Result<(), Mux
         let confined = confined_to.map(|folder| Confined::new(&plan, folder));
         kept.map(|()| NewMuxJob {
             label,
-            place: output_place(&plan.output_path),
             plan,
-            may_replace,
-            replaces_only_muxed,
+            replaces,
+            replaces_outputs_of,
             confined,
         })
     });
@@ -656,12 +654,11 @@ pub(super) fn add(job: NewJob, cx: &mut App) -> oneshot::Receiver<Result<(), Mux
         let Ok(kept) = kept.await else { return };
         let added = kept.and_then(|job| {
             cx.update(|cx| {
-                let was_asked = job.may_replace && !job.replaces_only_muxed;
-                if !was_asked && will_write(&job.plan.output_path, cx) {
+                let mut others = will_write(&job.plan, cx).into_iter();
+                let agreed = &job.replaces_outputs_of;
+                if let Some(other) = others.find(|other| !agreed.contains(&other.job)) {
                     cx.global::<Runner>().forget(id);
-                    return Err(MuxError::OutputBusy {
-                        file: job.plan.output_path,
-                    });
+                    return Err(MuxError::OutputBusy { file: other.file });
                 }
                 change(cx, |queue| queue.add(id, job));
                 start_more(cx);
@@ -706,8 +703,7 @@ fn start(id: u64, cx: &mut App) {
     };
     let MuxJob {
         mut plan,
-        may_replace,
-        replaces_only_muxed,
+        replaces,
         confined,
         ..
     } = job;
@@ -737,14 +733,7 @@ fn start(id: u64, cx: &mut App) {
             confined.check()?;
         }
         let tools = find_tools(tools_folder.as_deref())?;
-        if replaces_only_muxed
-            && plan.output_path.is_file()
-            && read_input_hashes(&tools, &plan.output_path, Some(&cancel))?.is_empty()
-        {
-            return Err(MuxError::OutputExists {
-                file: plan.output_path,
-            });
-        }
+        replaces.refuse_others(&tools, plan.existing_outputs(), Some(&cancel))?;
         plan.input_hash = Some(input_hash(&plan, &cancel)?);
         let place = folder.join("check");
         let proof = match fonts {
@@ -754,7 +743,7 @@ fn start(id: u64, cx: &mut App) {
             None => Ok(None),
         };
         let outcome =
-            proof.and_then(|proof| subset::run(&tools, plan, proof, may_replace, &cancel, report));
+            proof.and_then(|proof| subset::run(&tools, plan, proof, &replaces, &cancel, report));
         let _ = fs::remove_dir_all(&place);
         outcome
     });
@@ -809,10 +798,15 @@ fn finish(id: u64, outcome: Result<MuxRunOutcome, MuxError>, cx: &mut App) {
     }
     let mut said = Vec::new();
     let mut written = None;
+    let mut made = Vec::new();
     let (state, notes) = match outcome {
         Ok(outcome) => {
-            let notes = text::notes_of(&outcome, cx);
+            let mut notes = text::notes_of(&outcome, cx);
             let state = outcome.state();
+            if state != MuxJobState::Failed {
+                notes.splice(0..0, text::parts_made(&outcome, cx));
+                made = outcome.outputs;
+            }
             said = outcome.log_lines;
             written = match state {
                 MuxJobState::Failed => outcome.partial_output,
@@ -831,6 +825,7 @@ fn finish(id: u64, outcome: Result<MuxRunOutcome, MuxError>, cx: &mut App) {
         let _ = fs::remove_dir_all(runner.job_folder(id));
     }
     let output = change(cx, |queue| {
+        queue.made(id, &made);
         let job = queue.job_mut(id)?;
         job.end(state, &notes, written);
         Some(job.plan.output_path.clone())

@@ -964,6 +964,9 @@ fn write_mux(out: &mut Vec<u8>, b: &MuxBlock) {
     if let Some(v) = &b.source {
         push_field(out, &b.meta, "source", v);
     }
+    for (nth, file) in b.append.iter().enumerate() {
+        push_nth_field(out, &b.meta, "append", nth, file);
+    }
     if let Some(v) = &b.output {
         push_field(out, &b.meta, "output", v);
     }

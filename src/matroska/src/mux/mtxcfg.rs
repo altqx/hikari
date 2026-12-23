@@ -27,7 +27,7 @@ pub struct ImportedMtxcfg {
 /// A setting of the `.mtxcfg` file that isn't in the choices as it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotImported {
-    /// Files that are appended to another, or parts of it.
+    /// Files that are appended to another than the video, or parts of one.
     AppendedFiles,
     AudioEmphasis,
     /// Kept as additional options: the file is used as it is.
@@ -258,14 +258,21 @@ impl Import<'_> {
                 self.leave_out(NotImported::Playlist);
                 continue;
             }
-            for appended in ["appendedFiles", "additionalParts"] {
-                if file.list(appended).next().is_some() {
-                    self.leave_out(NotImported::AppendedFiles);
-                }
+            if file.list("additionalParts").next().is_some() {
+                self.leave_out(NotImported::AppendedFiles);
             }
             let title = file.group("properties").text("title");
             may_have_title |= title.is_some();
-            for (id, track) in self.tracks_of(file) {
+            let had_video = self.done.video.is_some();
+            let of_file = self.tracks_of(file);
+            for appended in file.list("appendedFiles") {
+                if had_video || self.done.video.is_none() {
+                    self.leave_out(NotImported::AppendedFiles);
+                } else if let Some(name) = self.input(appended.text("fileName")) {
+                    self.done.picks.append.push(name);
+                }
+            }
+            for (id, track) in of_file {
                 let at = order.iter().position(|other| Some(*other) == id);
                 tracks.push((at.unwrap_or(usize::MAX), track));
             }
@@ -807,6 +814,9 @@ files\0\tracks\1\id=7
 files\0\tracks\2\objectID=13
 files\0\tracks\2\type=0
 files\0\tracks\2\muxThis=false
+files\0\appendedFiles\numberOfEntries=1
+files\0\appendedFiles\0\objectID=6
+files\0\appendedFiles\0\fileName=/show/raws/ep04b.mkv
 files\0\attachedFiles\numberOfEntries=1
 files\0\attachedFiles\0\type=7
 files\0\attachedFiles\0\name=old.ttf
@@ -830,7 +840,12 @@ attachments\1\fileName=/gone.pdf
     #[test]
     fn both_forms_of_a_settings_file_give_the_same_choices() {
         let folder = std::env::temp_dir().join(format!("hikari-mtxcfg-{}", std::process::id()));
-        for file in ["raws/ep04.mkv", "ep04.ass", "art/cover.jpg"] {
+        for file in [
+            "raws/ep04.mkv",
+            "raws/ep04b.mkv",
+            "ep04.ass",
+            "art/cover.jpg",
+        ] {
             let file = folder.join(file);
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(file, "").unwrap();
@@ -861,6 +876,7 @@ attachments\1\fileName=/gone.pdf
         assert_eq!(imported.not_imported, left_out);
         let picks = &imported.picks;
         assert_eq!(picks.source.as_deref(), Some("raws/ep04.mkv"));
+        assert_eq!(picks.append, ["raws/ep04b.mkv"]);
         assert_eq!(picks.output.as_deref(), Some("mux/ep04 v2.mkv"));
         assert_eq!(picks.title.as_deref(), Some(""));
         assert_eq!(picks.split.as_deref(), Some("size:4G"));

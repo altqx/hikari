@@ -13,6 +13,7 @@ pub mod presets;
 pub mod queue;
 pub mod recipes;
 pub mod runner;
+pub mod split;
 mod tool;
 pub mod track_fields;
 
@@ -20,7 +21,10 @@ pub use check::verify_muxed_output;
 pub use error::{MuxError, MuxMismatch, TrackFlag, TrackMismatch};
 pub use find::{find_mkvtoolnix, mkvmerge_version};
 pub use input_hash::{VideoHashCache, compute_mux_input_hash, read_input_hashes};
-pub use output::{output_place, refuse_subtitles_as_output, resolved};
+pub use output::{
+    AgreedFile, FileStamp, MayReplace, OutputPlaces, output_place, refuse_subtitles_as_output,
+    resolved,
+};
 pub use tool::{MatroskaPart, extract_to_files, is_same_file, read_chapters, read_source};
 
 use std::path::{Path, PathBuf};
@@ -358,6 +362,10 @@ pub struct MuxPlan {
     pub title: Option<String>,
     pub deterministic_seed: Option<u64>,
     pub tracks: Vec<MuxTrackPlan>,
+    /// The files that go on where the video ends, in their order. Each track goes on with the one
+    /// that has its number there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub appended: Vec<PathBuf>,
     pub source_attachments: Vec<SourceAttachmentPlan>,
     pub attachments: Vec<MuxAttachmentPlan>,
     pub chapters_choice: ChapterSourceChoice,
@@ -368,13 +376,75 @@ pub struct MuxPlan {
     pub subset_fonts: bool,
     pub webm_mode: bool,
     pub stop_after_video_ends: bool,
-    pub split_args: Vec<String>,
+    /// Where the output is split, as mkvmerge's `--split` takes it: `size:4G`.
+    pub split: Option<String>,
     pub additional_options: Vec<String>,
     /// Written into the file, so a later run can tell that its inputs didn't change (Q950).
     pub input_hash: Option<String>,
 }
 
 impl MuxPlan {
+    fn split_or_option(&self) -> Option<&str> {
+        let options = &self.additional_options;
+        let at = options.iter().position(|option| option == "--split");
+        let option = at.and_then(|at| options.get(at + 1));
+        self.split.as_ref().or(option).map(String::as_str)
+    }
+
+    /// Whether the output leaves out or divides what the video has.
+    pub(crate) fn is_cut(&self) -> bool {
+        self.split_or_option().is_some()
+    }
+
+    /// Whether mkvmerge numbers the files that it makes.
+    pub fn has_numbered_parts(&self) -> bool {
+        let split = self.split_or_option();
+        split.is_some_and(|split| !split::makes_one_file(split))
+    }
+
+    /// The first file that the mux makes.
+    pub fn first_output(&self) -> PathBuf {
+        match self.has_numbered_parts() {
+            true => output::numbered(&self.output_path, 1),
+            false => self.output_path.clone(),
+        }
+    }
+
+    /// Everything in the places that the mux may write.
+    pub fn existing_outputs(&self) -> Vec<PathBuf> {
+        if self.has_numbered_parts() {
+            let has_checksum = self
+                .output_path
+                .to_string_lossy()
+                .contains(output::CRC_TOKEN);
+            let parts = self.earlier_parts().into_iter();
+            return parts
+                .filter(|_| !has_checksum)
+                .map(|(_, part)| part)
+                .collect();
+        }
+        let output = Some(self.output_path.clone());
+        let there = output.filter(|output| output.symlink_metadata().is_ok());
+        there.into_iter().collect()
+    }
+
+    /// The numbered parts in the output's folder, also ones whose name has another checksum.
+    pub fn earlier_parts(&self) -> Vec<(usize, PathBuf)> {
+        match self.has_numbered_parts() {
+            true => output::likely_parts(&self.output_path),
+            false => Vec::new(),
+        }
+    }
+
+    /// Refuses a split output when a link would lead one of its parts somewhere else.
+    pub fn refuse_linked_parts(&self) -> Result<(), MuxError> {
+        let mut parts = self.earlier_parts().into_iter();
+        match parts.find(|(_, part)| part.is_symlink()) {
+            Some((_, file)) => Err(MuxError::PartIsLink { file }),
+            None => Ok(()),
+        }
+    }
+
     /// The additional options as a user types them.
     pub fn additional_options_text(&self) -> String {
         recipes::join_shell_options(&self.additional_options)
@@ -430,6 +500,7 @@ impl MuxPlan {
         std::iter::once(&self.output_path)
             .chain(of_tracks)
             .chain(named.into_iter().flatten())
+            .chain(&self.appended)
             .chain(self.source_attachments.iter().map(|a| &a.source_file))
             .chain(self.attachments.iter().map(|a| &a.path))
             .map(PathBuf::as_path)

@@ -152,10 +152,9 @@ impl Export {
 
     pub(super) fn write(mut self, cancel: &AtomicBool) -> Result<Exported, MuxError> {
         let files = self.files();
-        if !self.may_replace
-            && let Some(file) = self.taken().into_iter().next()
-        {
-            return Err(MuxError::OutputExists { file });
+        let taken = self.taken();
+        if !self.may_replace && !taken.is_empty() {
+            return Err(MuxError::OutputExists { files: taken });
         }
         let mut whole_fonts = Vec::new();
         let run = if let Some(beside) = self.files_folder() {
@@ -214,7 +213,7 @@ fn write(file: &Path, bytes: &[u8], may_replace: bool) -> Result<(), MuxError> {
         .and_then(|mut file| file.write_all(bytes));
     written.map_err(|error| match error.kind() {
         io::ErrorKind::AlreadyExists => MuxError::OutputExists {
-            file: file.to_path_buf(),
+            files: vec![file.to_path_buf()],
         },
         _ => not_writable(file)(error),
     })

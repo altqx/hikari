@@ -24,6 +24,9 @@ const ATTACHMENT: &str = "attachment";
 #[serde(rename_all = "kebab-case", default)]
 pub struct MuxPicks {
     pub source: Option<String>,
+    /// The files that go on where the source video ends.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub append: Vec<String>,
     pub output: Option<String>,
     pub title: Option<String>,
     pub chapters: Option<ChapterSourceChoice>,
@@ -155,8 +158,6 @@ pub struct PicksLeftOut {
     pub options: bool,
     pub output: bool,
     pub files: bool,
-    /// Splitting isn't supported yet.
-    pub split: bool,
     /// The names of attachments whose files are missing or have changed.
     pub attachments: Vec<String>,
     /// Track fields that this version doesn't know.
@@ -174,7 +175,6 @@ impl PicksLeftOut {
         self.options |= other.options;
         self.output |= other.output;
         self.files |= other.files;
-        self.split |= other.split;
         self
     }
 }
@@ -202,8 +202,8 @@ impl MuxPicks {
         files
     }
 
-    /// Whether it sets more than a file's source, output, title, chapters and splitting, and its
-    /// tracks' names, languages and places.
+    /// Whether it sets more than a file's source, output, title and chapters, and its tracks' names,
+    /// languages and places.
     pub fn sets_more_than_the_basics(&self) -> bool {
         let basics = |track: &TrackPicks| TrackPicks {
             key: track.key.clone(),
@@ -218,7 +218,6 @@ impl MuxPicks {
                 output: self.output.clone(),
                 title: self.title.clone(),
                 chapters: self.chapters,
-                split: self.split.clone(),
                 track: self.track.iter().map(basics).collect(),
                 ..Self::default()
             }
@@ -340,11 +339,19 @@ pub fn apply_picks(
     );
     plan.legacy_font_types |= picks.legacy_font_types;
     plan.subset_fonts |= picks.subset_fonts;
+    if !picks.append.is_empty() {
+        let named = picks.append.iter().filter(|file| !file.trim().is_empty());
+        let named = named.cloned().map(Some);
+        let appended = named.filter_map(|file| allowed_file(&file, &mut left_out));
+        plan.appended = appended.collect();
+    }
     let tags = allowed_file(&picks.global_tags, &mut left_out);
     plan.global_tags_file = tags.or(plan.global_tags_file.take());
     let info = allowed_file(&picks.segment_info, &mut left_out);
     plan.segment_info_file = info.or(plan.segment_info_file.take());
-    left_out.split = picks.split.is_some();
+    if let Some(split) = &picks.split {
+        plan.split = Some(split.clone()).filter(|split| !split.trim().is_empty());
+    }
     if picks.options.is_some() {
         let options = allowed_options(&picks.options, &mut left_out)?;
         if !left_out.options {
@@ -686,6 +693,23 @@ pub fn changed_picks(
             &without.segment_info_file,
         ],
         &own.segment_info,
+    )?;
+    let appended = [&plan.appended, &with.appended, &without.appended];
+    let own_appended = Some(own.append.clone());
+    let appended = pick(appended, &own_appended, |files| {
+        if files.is_empty() {
+            return Ok(vec![String::new()]);
+        }
+        let name = |file: &PathBuf| {
+            relative(file).ok_or_else(|| MuxError::NotNameable { file: file.clone() })
+        };
+        files.iter().map(name).collect()
+    })?;
+    picks.append = appended.unwrap_or_default();
+    picks.split = pick(
+        [&plan.split, &with.split, &without.split],
+        &own.split,
+        |split| Ok(split.clone().unwrap_or_default()),
     )?;
     picks.legacy_font_types |= plan.legacy_font_types && !with.legacy_font_types;
     picks.subset_fonts |= plan.subset_fonts && !with.subset_fonts;
@@ -1158,7 +1182,6 @@ mod tests {
         assert_eq!(left_out.fields, ["later-field"]);
         assert_eq!(left_out.name_parts, ["{show}"]);
         assert_eq!(with.title, without.title);
-        assert!(left_out.split && with.split_args.is_empty());
         assert_eq!(with.tracks[0].properties[0].0, "colour-range");
         let before = PicksBefore {
             without: &without,
@@ -1247,6 +1270,28 @@ mod tests {
         assert_eq!(picks.track[2].delay_ms, Some(-40));
         plan.title = Some("{4}".into());
         assert!(changed_picks(&plan, before, place, in_show).is_err());
+    }
+
+    #[test]
+    fn a_file_can_turn_off_what_its_series_splits_and_appends() {
+        let (source, tokens) = (source(), OutputTokens::default());
+        let place = place(&source, &tokens);
+        let mut with_series = preset_plan(&source, &tokens);
+        with_series.split = Some("size:1G".into());
+        with_series.appended = vec!["/show/raws/ep04b.mkv".into()];
+        let before = PicksBefore {
+            without: &with_series,
+            with: &with_series,
+            own: &MuxPicks::default(),
+            fonts: &[],
+        };
+        let mut plan = with_series.clone();
+        plan.split = None;
+        plan.appended.clear();
+        let picks = changed_picks(&plan, before, place, in_show).unwrap();
+        let mut again = with_series.clone();
+        let left_out = apply_picks(&picks, place, &mut again).unwrap();
+        assert_eq!((again, left_out), (plan, PicksLeftOut::default()));
     }
 
     #[test]

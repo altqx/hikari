@@ -35,6 +35,8 @@ matroska-mux-step-chapters = Chapters
 matroska-mux-step-output = Output
 matroska-mux-browse = Browse…
 matroska-mux-add-files = Add files…
+matroska-mux-append-files = Append files…
+matroska-mux-appended = Then { $file }
 matroska-mux-export-recipe = Export recipe…
 matroska-mux-save-template = Save as template…
 matroska-mux-add-to-queue = Add to queue
@@ -106,8 +108,12 @@ matroska-mux-episodes-chapters-left-out = Some episodes include a file with chap
 matroska-mux-episodes-fonts-differ = Some episodes may look different: check their fonts in the Mux window
 matroska-mux-not-queued-no-video = No video. Mux it once in the Mux window to choose one.
 matroska-mux-not-queued-choices-left-out = Some of its mux choices can’t be used. Open it in the Mux window to see which.
-matroska-mux-not-queued-not-ours = HikariSub did not make { $file }, so it is not replaced.
-matroska-mux-cli-exists = { $file } already exists. Use --force to replace it.
+matroska-mux-not-queued-not-ours = HikariSub did not make { $file }, so nothing is replaced.
+matroska-mux-cli-exists =
+    { $count ->
+        [one] { $file } already exists. Use --force to replace it.
+       *[other] These files already exist: { $file }. Use --force to replace them.
+    }
 matroska-mux-cli-no-lines = This file has no lines to mux.
 matroska-mux-cli-no-preset = There is no preset “{ $name }”.
 matroska-mux-cli-no-video = No video. Name one with --video.
@@ -235,8 +241,7 @@ matroska-mux-remember-in-project = Remember these choices in the project
 matroska-mux-remember-undo = Mux choices
 matroska-mux-picks-video-outside = This file names a video outside its folder. It isn’t in a trusted project, so choose the video here.
 matroska-mux-picks-video-missing = This file’s video wasn’t found: { $file }
-matroska-mux-picks-split-left-out = This file asks to split the output. HikariSub can’t do that yet, so it makes one file.
-matroska-mux-picks-set-more = This file also sets options, tags or flags that this window doesn’t show.
+matroska-mux-picks-set-more = This file also sets options, tags, flags or splitting that this window doesn’t show.
 matroska-mux-picks-unknown-fields = This version doesn’t know these track fields: { $fields }
 matroska-mux-picks-unknown-name-parts = This version doesn’t know these name parts, so the output or title with them was left out: { $parts }
 matroska-mux-not-remembered = Couldn’t remember the mux choices
@@ -270,7 +275,7 @@ matroska-mux-copy-command = Copy command
 matroska-mux-import-settings = Import MKVToolNix settings…
 matroska-mux-choose-settings = Choose a MKVToolNix settings file
 matroska-mux-mtxcfg-files = MKVToolNix settings
-matroska-mux-not-imported-appended = Not imported: files that are appended to others.
+matroska-mux-not-imported-appended = Not imported: files that are appended to another file than the video, or parts of one.
 matroska-mux-not-imported-emphasis = Not imported: the audio emphasis.
 matroska-mux-not-imported-chapter-file = The chapter file is only in the additional options, so it is added as it is.
 matroska-mux-not-imported-generation = Generated chapters are only in the additional options.
@@ -342,8 +347,17 @@ matroska-mux-show-in-folder = Show in folder
 matroska-mux-checking = Checking the file…
 matroska-mux-done = { $file } is ready
 matroska-mux-done-with-warnings = { $file } is ready, with warnings from MKVToolNix
+matroska-mux-done-parts =
+    { $count ->
+        [one] { $count } file is ready
+       *[other] { $count } files are ready
+    }
 matroska-mux-failed = { $file } was not made
 matroska-mux-partial-kept = The unfinished file was kept, and nothing was replaced.
+matroska-mux-partial-parts-kept = Unfinished files were kept, and nothing was replaced: { $files }
+matroska-mux-old-parts = Old files from a mux that was cut off: { $files }
+# Files beside the parts of a split output, with the names of further parts.
+matroska-mux-other-parts = Not from this mux: { $files }
 matroska-mux-fonts-checking = Checking the fonts…
 matroska-mux-fonts-not-checked = Fonts weren’t checked. The MKV keeps the fonts the video already has.
 matroska-mux-fonts-none-used = no fonts used
@@ -406,6 +420,16 @@ matroska-mux-field-description = Description
 matroska-mux-picks-attachments-gone = These attachments weren’t found or have changed, so they were left out: { $names }
 matroska-mux-legacy-font-types = Legacy font types, for older players
 matroska-mux-subset-fonts = Subset fonts
+matroska-mux-field-split = Split
+matroska-mux-field-split-places = Where to split
+matroska-mux-split-none = Don’t split
+matroska-mux-split-size = After a size
+matroska-mux-split-duration = After a duration
+matroska-mux-split-timestamps = At timestamps
+matroska-mux-split-parts = Only parts, by timestamps
+matroska-mux-split-parts-frames = Only parts, by frames
+matroska-mux-split-frames = After frames
+matroska-mux-split-chapters = Before chapters
 matroska-mux-legacy-font-types-need = Legacy font types need MKVToolNix { $version } or newer
 matroska-mux-webm = WebM mode
 matroska-mux-stop-after-video = Stop after the video ends
@@ -475,12 +499,17 @@ matroska-mux-error-tool-not-started = { $tool } could not be started: { $reason 
 matroska-mux-error-tool-failed = { $tool } failed: { $said }
 matroska-mux-error-tool-timed-out = { $tool } didn’t answer in time.
 matroska-mux-error-output-exists = { $file } already exists.
+matroska-mux-error-outputs-exist = These files already exist: { $files }
+matroska-mux-error-part-is-link = { $file } is a link, and a split output does not follow links. Remove it, or choose another name.
+matroska-mux-error-number-in-name = MKVToolNix would write the numbers of the parts over the “%d” in { $file }. Choose a name and a folder without it.
+matroska-mux-error-not-put-back = The old files could not be put back ({ $reason }). They are here now: { $files }
+matroska-mux-error-stretch-appended = MKVToolNix can’t stretch a track of a video with appended files. Remove the stretch or the files.
 matroska-mux-error-not-enough-space = Not enough disk space: the MKV needs { $needed } GB and { $free } GB is free.
 matroska-mux-error-unsupported-source = MKVToolNix can’t read { $file }.
 matroska-mux-error-unreadable = { $file } could not be read: { $reason }
 matroska-mux-error-not-writable = { $file } could not be written: { $reason }
 matroska-mux-error-unknown-name-part = Unknown name part { $part }
-matroska-mux-error-no-splitting = Splitting the output isn’t supported yet.
+matroska-mux-error-bad-split = MKVToolNix can’t split the output at “{ $split }”.
 matroska-mux-error-messages-redirected = Additional options can’t redirect MKVToolNix’s messages to a file.
 matroska-mux-error-unknown-track-property = Unknown track property { $name }
 matroska-mux-error-bad-chapters = Could not read the chapters: { $reason }
@@ -494,6 +523,8 @@ matroska-mux-error-leads-outside = { $file } leads out of the project’s folder
 matroska-mux-error-queue-elsewhere = The mux queue runs in another HikariSub.
 matroska-mux-error-crashed = Muxing stopped unexpectedly.
 matroska-mux-error-output-in-queue = { $file } is in the mux queue. Choose another name, or add this mux to the queue.
+matroska-mux-outputs-are-queued = The mux queue makes these files too. Replace them when this mux runs?
+matroska-mux-part-and-others = { $file } and its other parts
 matroska-mux-output-is-queued = A mux in the queue makes { $file } too. Replace it when this mux runs?
 matroska-mux-queue-jobs-unreadable =
     { $count ->

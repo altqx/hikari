@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf, absolute};
@@ -20,7 +20,7 @@ use hikari_matroska::mux::presets::stays_inside;
 use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::recipes::{build_mkvmerge_options, format_command_line};
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome};
-use hikari_matroska::mux::{MkvToolNixTools, MuxError};
+use hikari_matroska::mux::{MayReplace, MkvToolNixTools, MuxError};
 use hikari_panel_explorer::ProjectFileSearch;
 use hikari_settings::{Defaults, FileProblem, FileStore, UserFolder, WindowId, ids};
 use hikari_shell::{I18nEntity, I18nHandle, OpenProject, SettingsEntity, SettingsHandle};
@@ -32,7 +32,7 @@ use super::fonts::FontTicks;
 use super::presets::PresetList;
 use super::recipe::{Chosen, Export, Part, import_as_recipe};
 use super::{chosen_folder, find_tools, text};
-use crate::lifecycle::dialog_window::{tr, tr_args};
+use crate::lifecycle::dialog_window::{tr, tr_args, tr_count};
 use crate::projects;
 
 const USAGE: &str = "\
@@ -191,7 +191,7 @@ fn batch_for(cli: &MuxCli, root: PathBuf, cx: &App) -> Result<Batch, Ended> {
         tools,
         fonts: Some((Arc::new(LibassFontService::new()), fonts)),
         force: cli.force,
-        made_twice: HashSet::new(),
+        made_twice: Vec::new(),
     })
 }
 
@@ -250,7 +250,9 @@ fn mux_file(cli: &MuxCli, file: &Path, cx: &App) -> Ended {
         Ok(ready) => ready,
         Err(why) => return refused(why),
     };
-    ready.may_replace = cli.force;
+    if cli.force {
+        ready.replaces = MayReplace::anything();
+    }
     let ended = if exports {
         export_recipe(cli, file, &ready, &batch.tools, cx)
     } else if cli.dry_run {
@@ -329,15 +331,15 @@ fn import_settings(cli: &MuxCli, settings: &Path, cx: &App) -> Ended {
 }
 
 fn not_written(file: &Path, why: &MuxError, cx: &App) -> Ended {
-    let MuxError::OutputExists { file: taken } = why else {
+    let MuxError::OutputExists { files: taken } = why else {
         return fail(file, text::error(why, cx));
     };
-    already_exists(file, taken, cx)
-}
-
-fn already_exists(file: &Path, output: &Path, cx: &App) -> Ended {
-    let args = [("file", output.display().to_string())];
-    fail(file, tr_args(cx, "matroska-mux-cli-exists", &args))
+    let taken: Vec<String> = taken
+        .iter()
+        .map(|file| file.display().to_string())
+        .collect();
+    let (count, args) = (taken.len() as i64, [("file", taken.join(", "))]);
+    fail(file, tr_count(cx, "matroska-mux-cli-exists", count, &args))
 }
 
 /// Says how the mux of `file` ended.
@@ -350,13 +352,14 @@ fn tell(file: &Path, ready: &Ready, outcome: Result<MuxRunOutcome, MuxError>, cx
     for note in text::notes_of(&outcome, cx) {
         eprintln!("{}: {note}", file.display());
     }
-    let output = outcome.final_output.display();
     let (ended, state) = match outcome.state() {
         MuxJobState::Failed => return fail(file, tr(cx, "matroska-mux-state-failed")),
         MuxJobState::Done if !fonts_differ => (Ended::Done, "matroska-mux-state-done"),
         _ => (Ended::WithWarnings, "matroska-mux-state-done-with-warnings"),
     };
-    println!("{output}: {}", tr(cx, state));
+    for output in &outcome.outputs {
+        println!("{}: {}", output.display(), tr(cx, state));
+    }
     ended
 }
 
@@ -389,7 +392,7 @@ fn show_plan(file: &Path, ready: &Ready, tools: &MkvToolNixTools, cx: &App) -> E
     };
     let fonts_differ = tell_fonts(file, ready, cx);
     let shown = file.display();
-    println!("{shown}: {}", ready.plan.output_path.display());
+    println!("{shown}: {}", ready.plan.first_output().display());
     for track in ready.plan.tracks.iter().filter(|track| track.keep) {
         let kind = tr(cx, text::track_type(track.track_type));
         let parts = [
@@ -409,9 +412,9 @@ fn show_plan(file: &Path, ready: &Ready, tools: &MkvToolNixTools, cx: &App) -> E
         "{}",
         format_command_line(&tools.mkvmerge.to_string_lossy(), &options)
     );
-    let output = &ready.plan.output_path;
-    if !ready.may_replace && output.symlink_metadata().is_ok() {
-        return already_exists(file, output, cx);
+    let there = ready.plan.existing_outputs();
+    if let Err(why) = ready.replaces.refuse_others(tools, there, Some(&STOPPED)) {
+        return not_written(file, &why, cx);
     }
     match fonts_differ {
         true => Ended::WithWarnings,

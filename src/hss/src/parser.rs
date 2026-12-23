@@ -3520,7 +3520,7 @@ impl<'a> Parser<'a> {
                         });
                         continue;
                     }
-                    if !seen.insert(key.to_owned()) {
+                    if key != "append" && !seen.insert(key.to_owned()) {
                         self.push_diag(
                             HssSeverity::Warning,
                             HssDiagnosticKind::RepeatedKey {
@@ -3536,6 +3536,10 @@ impl<'a> Parser<'a> {
                         "source" => {
                             record_comments(&mut meta, key, comments);
                             mux.source = Some(val.to_owned());
+                        }
+                        "append" => {
+                            record_repeated_comments(&mut meta, key, comments);
+                            mux.append.push(val.to_owned());
                         }
                         "output" => {
                             record_comments(&mut meta, key, comments);
