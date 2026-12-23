@@ -8,7 +8,7 @@ use hikari_visual_tools::transform::Context;
 use hikari_visual_tools::{
     GradientMaskShape as Shape, GradientMode as Mode, GradientSource, GradientSpec,
     GradientTagStops, gradient_change, gradient_changes, gradient_is_between_lines,
-    gradient_problem_id, gradient_tags, start_ms,
+    gradient_problem_id, gradient_shares_a_block, gradient_tags, start_ms,
 };
 use std::ops::RangeInclusive;
 
@@ -190,6 +190,7 @@ fn read_items(items: &[ExtraItem], sources: usize) -> Result<GradientSpec, Gener
         read.ok_or_else(|| bad(key))?;
     }
     spec.picked_lines = sources > 1;
+    spec.picked_lines = gradient_is_between_lines(&spec);
     Ok(spec)
 }
 
@@ -299,9 +300,10 @@ fn write_items(items: &mut Vec<ExtraItem>, spec: &GradientSpec) {
     }
 }
 
-/// `spec` as a block with that many sources holds it: only what its mode reads, numbers with three
-/// decimals, whole colour values.
-pub fn settled_gradient(spec: &GradientSpec, sources: usize) -> GradientSpec {
+/// `spec` as the block or blocks of that many Lines hold it: only what its mode reads, numbers with
+/// three decimals, whole colour values.
+pub fn settled_gradient(spec: &GradientSpec, lines: usize) -> GradientSpec {
+    let sources = if gradient_shares_a_block(spec) { lines } else { 1 };
     let mut items = Vec::new();
     write_items(&mut items, spec);
     read_items(&items, sources).unwrap_or_else(|_| spec.clone())

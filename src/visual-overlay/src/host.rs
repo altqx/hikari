@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Entity};
+use hikari_hss_session::HssBinding;
 use hikari_document::{Command, CommandRefusal, DocumentSession, InvalidCommitPolicy, Selection};
 use hikari_seams::TextMeasurePort;
 use hikari_settings::{SettingValue, WindowId, ids};
@@ -14,11 +15,13 @@ use hikari_shell::{
 };
 use hikari_subtitle::{Line, LineId, SharedLine, SubtitleFormat};
 use hikari_visual_tools::{
-    AllTagsSetting, BatchPicker, Family, Gesture, HandleColours, LegacyTimebase, PointerShape,
-    PreviewLines, ShapePreset, ToolNotice, VideoView, VisualHost, VisualTool as LogicVisualTool,
+    AllTagsSetting, BatchPicker, Family, Gesture, GradientRefusal, GradientSpec, HandleColours,
+    KeptGradient, LegacyTimebase, PointerShape, PreviewLines, ShapePreset, ToolNotice, VideoView,
+    VisualHost, VisualTool as LogicVisualTool, family_info,
 };
 
 use crate::grid_lines::{ShownLines, filter_ignored_in_actions};
+use crate::hss_gradient;
 use crate::preset_lists::PresetList;
 use crate::views::{family_tooltip_ftl, notice_text, translate};
 
@@ -407,6 +410,51 @@ impl VisualHost for VisualHostBridge<'_> {
             Err(refusal) => self.state.blocked_refusal = Some(refusal),
         }
         result
+    }
+
+    fn settled_gradient(&self, spec: &GradientSpec, lines: usize) -> Option<GradientSpec> {
+        HssBinding::of(self.session()?.document())
+            .map(|_| hikari_hss_generate::settled_gradient(spec, lines))
+    }
+
+    fn kept_gradients(&self, lines: &[LineId]) -> Vec<Option<KeptGradient>> {
+        self.session().map_or_else(
+            || vec![None; lines.len()],
+            |session| hss_gradient::kept_gradients(session.document(), lines),
+        )
+    }
+
+    fn keep_gradient(
+        &mut self,
+        lines: &[LineId],
+        spec: &GradientSpec,
+    ) -> Result<(), GradientRefusal> {
+        let session = self.session_entity.clone();
+        let session = session.ok_or(GradientRefusal::NotEditable)?;
+        session.update(self.cx, |session, cx| {
+            let has_draft = |session: &DocumentSessionEntity| {
+                let draft = session.session().draft_line();
+                draft.is_some_and(|line| lines.contains(&line))
+            };
+            if has_draft(session) && !session.commit_draft(cx) && has_draft(session) {
+                return Err(GradientRefusal::NotEditable);
+            }
+            let mut kept = Ok(());
+            let command = Command::new(
+                family_info(Family::Gradient).history,
+                session.session().revision(),
+                BTreeSet::new(),
+                true,
+                |document| {
+                    kept = hss_gradient::keep_gradient(document, lines, spec);
+                    kept.is_ok()
+                },
+            );
+            let ran = session.run(command, cx);
+            kept.and(ran.map_err(|_| GradientRefusal::NotEditable))
+        })?;
+        self.state.committed_revision = self.session().map(DocumentSession::revision);
+        Ok(())
     }
 
     fn cancel_gesture(&mut self) {
