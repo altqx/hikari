@@ -6,8 +6,8 @@ mod thread_marks;
 
 pub use panel::{PANEL_PULL_REQUESTS, PullRequestsPanelRegistration, PullRequestsPanelView};
 pub(crate) use panel::{checks_glyph, explain, state_glyph};
+pub(crate) use service::pull_requests;
 pub use service::{Hosted, Lists, PullRequests, PullRequestsHandle, Whereabouts};
-pub(crate) use service::{pull_requests, whereabouts};
 pub(crate) use tab::open_pull_request;
 pub use thread_marks::install_thread_marks;
 

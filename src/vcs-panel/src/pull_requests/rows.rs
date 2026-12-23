@@ -174,6 +174,6 @@ mod tests {
         assert_eq!(shown("#42"), [42]);
         assert_eq!(shown("#7"), [7]);
         assert_eq!(shown(" BO "), [42]);
-        assert_eq!(shown("nobody"), []);
+        assert!(shown("nobody").is_empty());
     }
 }

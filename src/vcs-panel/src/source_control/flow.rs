@@ -9,7 +9,7 @@ use hikari_vcs::{GitEngine, VcsFailure, VcsProblem};
 
 use super::merge::open_first_conflict;
 use super::questions;
-use super::service::SourceControl;
+use super::service::{Repository, SourceControl};
 use super::sign_in::{GivenPassword, answer_prompts};
 use super::text::tr;
 

@@ -2,7 +2,7 @@ use gpui::{App, BorrowAppContext as _, Entity, Window};
 use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandRegistry, HotkeyWindow, MenuItem, PanelAction,
-    command_window, register_panel_menu, request_panel,
+    active_shell_window, command_window, register_panel_menu, request_panel,
 };
 use hikari_vcs::{CommitBlocked, SideBar, TrustMode};
 use serde_json::Value;
@@ -324,10 +324,9 @@ pub fn install_source_control_commands(cx: &mut App) {
                     Ok(Value::Null)
                 });
                 registry.set_availability(command.id, move |cx| {
-                    let shell = command_window(None, cx);
-                    let handle = cx.try_global::<SourceControlHandle>();
-                    match shell.zip(handle) {
-                        Some((shell, handle)) => command.availability(&handle.0, shell, cx),
+                    let shell = active_shell_window(cx);
+                    match cx.try_global::<SourceControlHandle>() {
+                        Some(handle) => command.availability(&handle.0, shell, cx),
                         None => CommandAvailability::Disabled(None),
                     }
                 });

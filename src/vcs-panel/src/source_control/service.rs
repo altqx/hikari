@@ -10,6 +10,7 @@ use futures::{FutureExt as _, StreamExt as _};
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task, Window};
 use hikari_document::DocumentId;
 use hikari_settings::WindowId;
+use hikari_vcs::hosts::shared::Hosts;
 use hikari_vcs::{
     ChangeGroups, ChangedFile, Compared, GitEngine, GitProgress, GitVersion, JobId, RepoEvent,
     RepoLocation, RepoSession, RepoSnapshot, SideBar, TrustMode, VcsFailure, VcsProblem,

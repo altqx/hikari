@@ -16,7 +16,7 @@ use hikari_shell::{
     panel_padding_px,
 };
 use hikari_vcs::hosts::discussion::TextLine;
-use hikari_vcs::{AssDiff, Compared, FileVersion, LineDiffKind};
+use hikari_vcs::{AssDiff, Compared, FileVersion};
 use serde_json::Value;
 
 use super::super::actions::{Actions, ChosenPart, PickedPart};
