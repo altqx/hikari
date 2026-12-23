@@ -8,7 +8,9 @@ use gpui::{
     deferred, div, point, prelude::*, px, size, svg,
 };
 use hikari_a11y::ControlA11yExt as _;
-use hikari_editor_core::{EditorTextRole, MarginSlot, TimeFieldRole};
+use hikari_editor_core::{
+    EditorTextRole, MarginSlot, STATUS_CHOICES, TimeFieldRole, status_message,
+};
 use hikari_shell::controls::{
     ComboPopupList, ControlColours, focus_outline, forget_tab_focus, tab_focused, with_tooltip,
 };
@@ -105,6 +107,8 @@ pub(super) struct Anchors {
     pub style: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub actor: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub effect: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub speaker: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub status: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub colours: [Rc<Cell<Option<Bounds<Pixels>>>>; 4],
     pub more: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub add: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -420,6 +424,22 @@ impl EditorPanel {
             + 2.0
     }
 
+    fn status_text(&self, cx: &App) -> SharedString {
+        let status = self.state.details().status;
+        self.tr(status_message(status), cx)
+    }
+
+    fn status_minimum(&self, window: &Window, cx: &App) -> f32 {
+        let widest = STATUS_CHOICES
+            .into_iter()
+            .map(|status| {
+                let text = self.tr(status_message(status), cx);
+                text_width(window, &text, small_size(cx), FontWeight::NORMAL)
+            })
+            .fold(0.0, f32::max);
+        STYLE_INSET + widest.ceil() + COMBO_RIGHT_PADDING + 2.0
+    }
+
     fn slot_minimum(&self, slot: InspectorSlot, window: &Window, cx: &App) -> f32 {
         let measured = |key: &str| {
             text_width(
@@ -440,6 +460,12 @@ impl EditorPanel {
             InspectorSlot::Effect => labelled("editor-effect", VALUE_BOX_MINIMUM),
             InspectorSlot::Layer => labelled("editor-layer", LAYER_MINIMUM),
             InspectorSlot::Comment => measured("editor-comment") + CHECK_INDICATOR + CHECK_SPACING,
+            InspectorSlot::Speaker => labelled("grid-speaker", VALUE_BOX_MINIMUM),
+            InspectorSlot::Status => labelled("grid-status", self.status_minimum(window, cx)),
+            InspectorSlot::Forced => measured("grid-forced") + CHECK_INDICATOR + CHECK_SPACING,
+            InspectorSlot::Sound => {
+                measured("grid-sound-description") + CHECK_INDICATOR + CHECK_SPACING
+            }
             InspectorSlot::Margins => {
                 labelled("editor-margins", 3.0 * MARGIN_MINIMUM + 2.0 * BOX_SPACING)
             }
@@ -457,6 +483,10 @@ impl EditorPanel {
             InspectorSlot::Actor,
             InspectorSlot::Effect,
             InspectorSlot::Margins,
+            InspectorSlot::Speaker,
+            InspectorSlot::Status,
+            InspectorSlot::Forced,
+            InspectorSlot::Sound,
         ]
         .into_iter()
         .map(|slot| (slot, self.slot_minimum(slot, window, cx)))
@@ -501,7 +531,8 @@ impl EditorPanel {
             0.0
         };
         let gaps = 1 + shown_texts;
-        let text_minimum = 2.0 * f32::from(window.line_height()) + TEXT_CHROME_Y;
+        let text_lines = if self.state.keeps_details() { 1.0 } else { 2.0 };
+        let text_minimum = text_lines * f32::from(window.line_height()) + TEXT_CHROME_Y;
         let height = TOOL
             + shown_texts as f32 * (caption + text_minimum)
             + self.inspector_layout().height

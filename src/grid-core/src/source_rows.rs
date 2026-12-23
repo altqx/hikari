@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use hikari_hss::LineStatus;
 use hikari_subtitle::LineId;
 
 /// What a `.hss` says about its Lines that a Line can't hold.
@@ -11,8 +10,6 @@ pub type SourceRows = Arc<HashMap<LineId, SourceRow>>;
 pub struct SourceRow {
     /// `None` for the file's own Lines.
     pub kind: Option<SourceKind>,
-    pub speaker: Option<String>,
-    pub status: Option<LineStatus>,
     pub open_notes: Vec<SourceNote>,
 }
 

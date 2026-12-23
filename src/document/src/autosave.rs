@@ -7,7 +7,8 @@ use crate::state::{AutosaveResult, AutosaveStatus, SaveError};
 use crate::store::with_save_extras;
 use hikari_ass::{SaveOptions, encode_subtitle};
 use hikari_subtitle::{
-    DocumentParts, DocumentTime, NativeCopy, NativeSource, SavePlace, SharedLine, SubtitleFormat,
+    DetailsChange, DocumentParts, DocumentTime, LineStatus, NativeCopy, NativeSource, SavePlace,
+    SharedLine, SubtitleFormat,
 };
 use hikari_task_pool::TaskPool;
 use std::collections::BTreeMap;
@@ -119,6 +120,39 @@ pub struct RecoveryEntry {
     pub latest: RecoveryContent,
 }
 
+fn push_details(out: &mut Vec<u8>, details: &DetailsChange) {
+    if let Some(speaker) = &details.speaker {
+        push_field(
+            out,
+            "draft.speaker",
+            speaker.as_deref().unwrap_or("").as_bytes(),
+        );
+    }
+    if let Some(status) = details.status {
+        let status = status.map_or("", LineStatus::as_str);
+        push_field(out, "draft.status", status.as_bytes());
+    }
+    for (key, flag) in [
+        ("draft.forced", details.forced),
+        ("draft.sound", details.sound),
+    ] {
+        if let Some(on) = flag {
+            push_field(out, key, if on { b"1" } else { b"0" });
+        }
+    }
+}
+
+fn read_details(fields: &BTreeMap<String, Vec<u8>>) -> DetailsChange {
+    let flag = |key| field_str(fields, key).map(|on| on == "1");
+    DetailsChange {
+        speaker: field_str(fields, "draft.speaker")
+            .map(|name| (!name.is_empty()).then(|| name.to_owned())),
+        status: field_str(fields, "draft.status").map(LineStatus::parse),
+        forced: flag("draft.forced"),
+        sound: flag("draft.sound"),
+    }
+}
+
 fn encode_meta(content: &RecoveryContent) -> Vec<u8> {
     let mut out = Vec::new();
     push_field(&mut out, "format", RECOVERY_FORMAT.as_bytes());
@@ -183,6 +217,7 @@ fn encode_meta(content: &RecoveryContent) -> Vec<u8> {
             if let Some(ref effect) = draft.effect {
                 push_field(&mut out, "draft.effect", effect);
             }
+            push_details(&mut out, &draft.details);
             if let Some(frame) = draft.start_frame {
                 let text = frame.map_or_else(|| String::from("none"), |v| v.to_string());
                 push_field(&mut out, "draft.startFrame", text.as_bytes());
@@ -253,6 +288,7 @@ fn decode_generation(bundle_dir: &Path, generation: u64) -> Option<RecoveryConte
         start_frame: field_opt_frame(&fields, "draft.startFrame"),
         end_frame: field_opt_frame(&fields, "draft.endFrame"),
         extra: None,
+        details: read_details(&fields),
         translation_carried: false,
         restores_provenance: false,
     });

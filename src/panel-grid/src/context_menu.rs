@@ -1,6 +1,8 @@
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::{GRID_AI_SUBMENU, LiteralMenuItem, MenuItem};
 
+use crate::line_details::{DetailsTicks, details_menu};
+
 pub const LINE_HISTORY: &str = "source_control.line_history";
 pub const OPEN_REVIEW_THREAD: &str = "source_control.open_review_thread";
 pub const TOGGLE_SETTING: &str = "grid.menu.toggleSetting";
@@ -20,6 +22,7 @@ pub struct GridMenuToggles {
     pub has_aegisub_folds: bool,
     pub has_history: bool,
     pub has_review_thread: bool,
+    pub line_details: Option<DetailsTicks>,
 }
 
 fn counted(i18n: &I18n, id: &str, count: usize) -> String {
@@ -323,8 +326,9 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
         ),
         M::command("GRID_SHOW_PREVIEW", "grid-show-subtitles-preview"),
         M::command("GRID_TRANSLATION_DIALOG", "grid-translation-matching"),
-        M::command("GLOBAL_ADD_QC_NOTE", "qc-notes-add-qc-note"),
     ]);
+    items.extend(toggles.line_details.map(|ticks| details_menu(i18n, ticks)));
+    items.push(M::command("GLOBAL_ADD_QC_NOTE", "qc-notes-add-qc-note"));
     if toggles.has_history {
         items.push(M::command(LINE_HISTORY, "source-control-line-history"));
     }

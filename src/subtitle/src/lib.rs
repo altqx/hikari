@@ -6,6 +6,7 @@ mod chunked;
 mod document;
 mod history;
 mod line;
+mod line_details;
 mod native;
 mod parts;
 mod records;
@@ -32,6 +33,7 @@ pub use history::{
 pub use line::{
     GroupMarker, Line, LineFields, LineId, LineView, LineVisibility, SharedLine, same_line,
 };
+pub use line_details::{DetailsChange, HeldDetails, LineDetails, LineStatus};
 pub use native::{LockReason, LockedLine, NativeCopy, NativeFormat, NativeSource, SavePlace};
 pub use parts::DocumentParts;
 pub use records::{

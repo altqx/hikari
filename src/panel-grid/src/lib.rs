@@ -13,6 +13,7 @@ pub mod geometry;
 mod group_description;
 mod hss_rows;
 mod karaoke_strip;
+mod line_details;
 pub mod minimap;
 mod run_marks;
 mod selection_facts;

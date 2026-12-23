@@ -6,11 +6,13 @@ use hikari_document::{
     Command, CommandRefusal, ContentId, DocumentSession, DraftChange, DraftProblem,
     InvalidCommitPolicy, Selection, SessionSerial, SubtitleDocument,
 };
+use hikari_grid_core::speakers;
 use hikari_grid_core::split::{SplitTimes, split_at_cursor, split_text_at};
 use hikari_grid_core::timebase::LegacyTimebase as GridTimebase;
 use hikari_settings::{Settings, SettingsStorage, ids};
 use hikari_subtitle::{
-    DocumentTime, Line, LineId, LineVisibility, LockReason, SharedLine, SubtitleFormat, TimeField,
+    DetailsChange, DocumentTime, Line, LineDetails, LineId, LineVisibility, LockReason, SharedLine,
+    SubtitleFormat, TimeField,
 };
 
 use crate::colour::TagColour;
@@ -435,12 +437,15 @@ pub struct LineEditorState {
     style_index: Option<usize>,
     actor: String,
     effect: String,
+    details: LineDetails,
+    keeps_details: bool,
     alignment: i32,
     alignment_mixed: bool,
 
     styles: Vec<StyleValues>,
     style_names: Vec<String>,
     actors: Vec<String>,
+    speakers: Vec<String>,
     effects: Vec<String>,
 
     as_it_was: Option<Line>,
@@ -513,6 +518,9 @@ impl LineEditorState {
             style: String::new(),
             style_index: None,
             actor: String::new(),
+            details: LineDetails::default(),
+            keeps_details: false,
+            speakers: Vec::new(),
             effect: String::new(),
             alignment: 2,
             alignment_mixed: false,
@@ -946,6 +954,19 @@ impl LineEditorState {
 
     pub fn effect(&self) -> &str {
         &self.effect
+    }
+
+    /// Whether the file format saves the Line's [`details`](Self::details).
+    pub fn keeps_details(&self) -> bool {
+        self.keeps_details
+    }
+
+    pub fn details(&self) -> &LineDetails {
+        &self.details
+    }
+
+    pub fn speakers(&self) -> &[String] {
+        &self.speakers
     }
 
     pub fn actors(&self) -> &[String] {
@@ -1423,6 +1444,12 @@ impl LineEditorState {
             }
         }
         self.actors = actor_set.into_iter().collect();
+        self.keeps_details = doc.keeps_line_details();
+        self.speakers = if self.keeps_details {
+            speakers(doc)
+        } else {
+            Vec::new()
+        };
         self.effects = effect_set.into_iter().collect();
     }
 
@@ -1454,6 +1481,7 @@ impl LineEditorState {
             self.style.clear();
             self.style_index = None;
             self.actor.clear();
+            self.details = LineDetails::default();
             self.effect.clear();
             self.alignment = 2;
             self.alignment_mixed = false;
@@ -1470,6 +1498,7 @@ impl LineEditorState {
         self.style = String::from_utf8_lossy(&line.style).into_owned();
         self.style_index = self.style_names.iter().position(|s| s == &self.style);
         self.actor = String::from_utf8_lossy(&line.actor).into_owned();
+        self.details = LineDetails::clone(&line.details);
         self.effect = String::from_utf8_lossy(&line.effect).into_owned();
 
         let style_align = self.style_alignment(&self.style);
@@ -2276,6 +2305,31 @@ impl LineEditorState {
         }
         self.reload_from_session(session);
         true
+    }
+
+    /// Changes the pending edit's details; nothing in a format that doesn't keep any.
+    pub fn set_details(&mut self, session: &mut DocumentSession, details: DetailsChange) -> bool {
+        let Some(active) = session.selection().active.filter(|_| self.keeps_details) else {
+            return false;
+        };
+        let change = DraftChange {
+            details,
+            ..Default::default()
+        };
+        if !session.edit_draft(active, &change) {
+            return false;
+        }
+        self.reload_from_session(session);
+        true
+    }
+
+    pub fn choose_details(
+        &mut self,
+        session: &mut DocumentSession,
+        details: DetailsChange,
+    ) -> bool {
+        self.set_details(session, details)
+            && (self.commit(session) || session.draft_line().is_none())
     }
 
     pub fn set_effect(&mut self, session: &mut DocumentSession, effect: &str) -> bool {

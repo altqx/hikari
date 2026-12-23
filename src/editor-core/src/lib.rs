@@ -7,6 +7,7 @@ pub mod editor_font_colour;
 pub mod line_editor_state;
 pub mod lua_pattern;
 pub mod measures {
+    pub use hikari_grid_core::{STATUS_CHOICES, status_message};
     pub use hikari_line_measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
 }
 pub mod screen_sampler;

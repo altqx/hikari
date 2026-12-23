@@ -3,9 +3,9 @@ use crate::id::HssId;
 use crate::time::format_hss_number;
 use hikari_ass::{extradata_line, parse_extradata_line};
 use hikari_subtitle::{
-    DocumentParts, DocumentTime, Extradata, ExtradataEntry, FormatRecord, IntField, Line, LineId,
-    LineVisibility, PropertyRecord, Record, Section, SectionKind, Sections, SourceSpan,
-    StyleRecord, SubtitleFormat, TextEncoding, TimeField,
+    DocumentParts, DocumentTime, Extradata, ExtradataEntry, FormatRecord, IntField, Line,
+    LineDetails, LineId, LineStatus, LineVisibility, PropertyRecord, Record, Section, SectionKind,
+    Sections, SourceSpan, StyleRecord, SubtitleFormat, TextEncoding, TimeField,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -291,38 +291,6 @@ pub struct GroupBlock {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LineStatus {
-    Draft,
-    Translated,
-    Edited,
-    Checked,
-    Final,
-}
-
-impl LineStatus {
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "draft" => Some(Self::Draft),
-            "translated" => Some(Self::Translated),
-            "edited" => Some(Self::Edited),
-            "checked" => Some(Self::Checked),
-            "final" => Some(Self::Final),
-            _ => None,
-        }
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Draft => "draft",
-            Self::Translated => "translated",
-            Self::Edited => "edited",
-            Self::Checked => "checked",
-            Self::Final => "final",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineOrigin {
     AiTranscribed,
     AiTranslated,
@@ -443,6 +411,13 @@ impl LineBlock {
             inserted: true,
             translation: translation.as_bytes().to_vec(),
             extra,
+            details: LineDetails {
+                speaker: (self.speaker.clone()).filter(|name| !name.trim().is_empty()),
+                status: self.status,
+                forced: self.forced,
+                sound: self.sound,
+            }
+            .into(),
             ..Line::default()
         }
     }

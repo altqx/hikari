@@ -86,12 +86,18 @@ pub(crate) fn shown_text(
         return label.to_string();
     }
     let text = model.display_text(row, column);
-    let (Some(source), Some(words)) = (model.source_row(row), &labels.source) else {
+    let Some(words) = &labels.source else {
         return text;
     };
-    match (column, source.status, &source.kind) {
-        (GridColumn::Status, Some(status), _) => words.status(status).to_string(),
-        (GridColumn::Style, _, Some(SourceKind::KaraokePart { translation, .. })) => {
+    if column == GridColumn::Status {
+        let status = model.details(row).and_then(|details| details.status);
+        return status.map_or(text, |status| words.status(status).to_string());
+    }
+    let Some(source) = model.source_row(row) else {
+        return text;
+    };
+    match (column, &source.kind) {
+        (GridColumn::Style, Some(SourceKind::KaraokePart { translation, .. })) => {
             let part = if *translation {
                 &words.translation
             } else {

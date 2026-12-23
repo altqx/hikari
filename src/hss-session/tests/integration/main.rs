@@ -1,5 +1,6 @@
 mod convert;
 mod edits;
+mod line_details;
 mod rows;
 mod session;
 

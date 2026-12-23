@@ -338,6 +338,11 @@ impl<L: LinePayload> Document<L> {
         &self.parts
     }
 
+    /// Whether the file format saves each Line's details, as `.hss` does and `.ass` can't.
+    pub fn keeps_line_details(&self) -> bool {
+        self.parts.native.is_some()
+    }
+
     /// The next new Line gets the id `next` or a later one.
     pub(crate) fn reserve_line_ids(&mut self, next: u64) {
         self.parts.next_line_id = self.parts.next_line_id.max(next);

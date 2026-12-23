@@ -45,10 +45,6 @@ pub(crate) fn source_rows(document: &SubtitleDocument) -> Option<SourceRows> {
             kind,
             ..SourceRow::default()
         };
-        if let Some(HssBlock::Line(line)) = block {
-            row.speaker = line.speaker.clone().filter(|name| !name.trim().is_empty());
-            row.status = line.status;
-        }
         let is_part = matches!(row.kind, Some(SourceKind::KaraokePart { .. }));
         if let Some(notes) = id
             .as_ref()

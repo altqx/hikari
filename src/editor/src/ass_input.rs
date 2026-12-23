@@ -450,8 +450,11 @@ impl AssTextInput {
     }
 
     pub fn set_aria_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.aria_label = label.into();
-        cx.notify();
+        let label = label.into();
+        if self.aria_label != label {
+            self.aria_label = label;
+            cx.notify();
+        }
     }
 
     pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
