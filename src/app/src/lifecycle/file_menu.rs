@@ -20,9 +20,10 @@ use hikari_tools_ui::{translation_mode_on, turn_off_translation_mode_of};
 use serde_json::{Value, json};
 
 use super::dialog_window::{
-    BODY_TEXT_PX, body_text, danger_button, default_button, field_box, footer, icon, open_hosted,
+    BODY_TEXT_PX, body_text, danger_button, default_button, field_box, footer, open_hosted,
     palette, plain_button, scroll_list, tr, tr_args, tr_count,
 };
+use super::message_box::{Severity, message_body};
 use super::saving::{
     ask_for_encoding, confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as,
     save_then, tab_title,
@@ -558,40 +559,9 @@ fn answer_save(question: &WeakEntity<CloseQuestion>, cx: &mut App) {
 
 impl Render for CloseQuestion {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx);
-        let w = words(self.kind, 1, &self.doc.title, cx);
-        let mut row = div().flex().gap(px(16.0)).w(px(420.0)).mt(px(8.0));
-        if let Some(glyph) = icon(
-            "notice-warning",
-            32.0,
-            p.raw_warning,
-            p.raw_warning,
-            window,
-            cx,
-        ) {
-            row = row.child(div().flex_none().child(glyph));
-        }
-        body_text(
-            row.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .mt(px(4.0))
-                    .flex_1()
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(w.one),
-                    )
-                    .child(
-                        div()
-                            .text_color(p.muted)
-                            .child(tr(cx, "documents-changes-you-don-t-save")),
-                    ),
-            ),
-        )
+        let text = words(self.kind, 1, &self.doc.title, cx).one;
+        let detail = vec![tr(cx, "documents-changes-you-don-t-save")];
+        message_body(Severity::Warning, text, detail, window, cx)
     }
 }
 
