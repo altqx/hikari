@@ -1,5 +1,4 @@
 use crate::manifest::{Manifest, Setting};
-use crate::registry::{InstalledPlugin, Registry};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
 
@@ -10,30 +9,27 @@ pub struct ProjectPlugins {
     pub settings: BTreeMap<String, Value>,
 }
 
-pub fn plugin_on(id: &str, installed: &InstalledPlugin, project: Option<&ProjectPlugins>) -> bool {
-    if installed.revoked.is_some() {
-        return false;
+/// Whether a plugin is on in a window. `switched_on` is the user's own switch.
+pub fn plugin_on(id: &str, switched_on: bool, project: Option<&ProjectPlugins>) -> bool {
+    let named = |ids: &[String]| ids.iter().any(|named| named == id);
+    match project {
+        Some(project) if named(&project.disabled) => false,
+        Some(project) if named(&project.enabled) => true,
+        _ => switched_on,
     }
-    if let Some(proj) = project {
-        if proj.disabled.iter().any(|x| x == id) {
-            return false;
-        }
-        if proj.enabled.iter().any(|x| x == id) {
-            return true;
-        }
-    }
-    installed.enabled
 }
 
-pub fn plugin_runs_anywhere(
+/// Whether a plugin is on in one of the `windows`, or by the user's own switch while none is open.
+pub fn plugin_runs_anywhere<'a>(
     id: &str,
-    installed: &InstalledPlugin,
-    windows: &[Option<&ProjectPlugins>],
+    switched_on: bool,
+    windows: impl IntoIterator<Item = Option<&'a ProjectPlugins>>,
 ) -> bool {
-    if windows.is_empty() {
-        return plugin_on(id, installed, None);
+    let mut windows = windows.into_iter().peekable();
+    if windows.peek().is_none() {
+        return switched_on;
     }
-    windows.iter().any(|proj| plugin_on(id, installed, *proj))
+    windows.any(|project| plugin_on(id, switched_on, project))
 }
 
 pub fn projectable(setting: &Setting) -> bool {
@@ -69,30 +65,24 @@ pub fn project_settings(
     Value::Object(out)
 }
 
-pub fn missing_plugins(project: &ProjectPlugins, registry: &Registry) -> Vec<String> {
+/// The plugins the Project turns on that aren't installed, each once.
+pub fn missing_plugins(
+    project: &ProjectPlugins,
+    is_installed: impl Fn(&str) -> bool,
+) -> Vec<String> {
     let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for id in &project.enabled {
-        if !registry.contains_key(id) && seen.insert(id.as_str()) {
-            out.push(id.clone());
-        }
-    }
-    out
+    let missing = project.enabled.iter();
+    missing
+        .filter(|id| !is_installed(id) && seen.insert(id.as_str()))
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::manifest::SettingType;
-    use crate::registry::Revoked;
     use serde_json::json;
-
-    fn installed(enabled: bool) -> InstalledPlugin {
-        InstalledPlugin {
-            enabled,
-            ..Default::default()
-        }
-    }
 
     #[test]
     fn the_project_overrides_the_users_switch_per_id() {
@@ -101,25 +91,11 @@ mod tests {
             disabled: vec!["off".into()],
             settings: BTreeMap::new(),
         };
-        assert!(plugin_on("on", &installed(false), Some(&project)));
-        assert!(!plugin_on("off", &installed(true), Some(&project)));
-        assert!(plugin_on("other", &installed(true), Some(&project)));
-        assert!(!plugin_on("other", &installed(false), Some(&project)));
-        assert!(!plugin_on("on", &installed(false), None));
-    }
-
-    #[test]
-    fn a_revoked_plugin_stays_off_whatever_the_project_says() {
-        let mut revoked = installed(false);
-        revoked.revoked = Some(Revoked {
-            reason: "bad".into(),
-            last_good: String::new(),
-        });
-        let project = ProjectPlugins {
-            enabled: vec!["x".into()],
-            ..Default::default()
-        };
-        assert!(!plugin_on("x", &revoked, Some(&project)));
+        assert!(plugin_on("on", false, Some(&project)));
+        assert!(!plugin_on("off", true, Some(&project)));
+        assert!(plugin_on("other", true, Some(&project)));
+        assert!(!plugin_on("other", false, Some(&project)));
+        assert!(!plugin_on("on", false, None));
     }
 
     #[test]
@@ -132,19 +108,11 @@ mod tests {
             disabled: vec!["x".into()],
             ..Default::default()
         };
-        assert!(plugin_runs_anywhere(
-            "x",
-            &installed(false),
-            &[Some(&off), Some(&on)]
-        ));
-        assert!(!plugin_runs_anywhere("x", &installed(true), &[Some(&off)]));
-        assert!(plugin_runs_anywhere(
-            "x",
-            &installed(true),
-            &[Some(&off), None]
-        ));
-        assert!(plugin_runs_anywhere("x", &installed(true), &[]));
-        assert!(!plugin_runs_anywhere("x", &installed(false), &[]));
+        assert!(plugin_runs_anywhere("x", false, [Some(&off), Some(&on)]));
+        assert!(!plugin_runs_anywhere("x", true, [Some(&off)]));
+        assert!(plugin_runs_anywhere("x", true, [Some(&off), None]));
+        assert!(plugin_runs_anywhere("x", true, []));
+        assert!(!plugin_runs_anywhere("x", false, []));
     }
 
     #[test]
@@ -202,8 +170,6 @@ mod tests {
 
     #[test]
     fn enabled_ids_that_arent_installed_are_missing() {
-        let mut registry = Registry::new();
-        registry.insert("have".into(), installed(true));
         let project = ProjectPlugins {
             enabled: vec![
                 "have".into(),
@@ -215,7 +181,7 @@ mod tests {
             settings: BTreeMap::new(),
         };
         assert_eq!(
-            missing_plugins(&project, &registry),
+            missing_plugins(&project, |id| id == "have"),
             vec!["gone".to_owned(), "also-gone".to_owned()]
         );
     }

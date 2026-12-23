@@ -1,4 +1,5 @@
 use gpui::{AnyView, App, AppContext as _, Context, Render, Window, div, prelude::*, px};
+use hikari_settings::WindowId;
 use hikari_shell::controls::{BODY_TEXT, Button, ControlColours, LinkButton, icon_element, rgba};
 use hikari_shell::{LocaleDirectionExt as _, program_direction};
 
@@ -38,9 +39,15 @@ impl Render for PanelStandIn {
     }
 }
 
-/// What a panel titled `title` shows while its plugin doesn't run; `None` while it does.
-pub fn panel_stand_in(plugin: &str, panel: &str, title: &str, cx: &mut App) -> Option<AnyView> {
-    let status = panel_status(plugin, panel, cx);
+/// What a panel titled `title` in `window` shows while its plugin isn't on there; `None` while it is.
+pub fn panel_stand_in(
+    plugin: &str,
+    panel: &str,
+    title: &str,
+    window: WindowId,
+    cx: &mut App,
+) -> Option<AnyView> {
+    let status = panel_status(plugin, panel, window, cx);
     if status == PanelStatus::Running {
         return None;
     }
@@ -91,6 +98,13 @@ pub(crate) fn stand_in(
             "plugin-turn-on",
             false,
         ),
+        PanelStatus::OffInProject => (
+            named("plugins-is-turned-off-by-this-project"),
+            String::new(),
+            "plugins-open-plugins",
+            "plugins",
+            false,
+        ),
         PanelStatus::Failed(reason) => (
             named("plugins-didn-t-start-6ba6a093"),
             reason.clone(),
@@ -117,7 +131,9 @@ pub(crate) fn stand_in(
     let action = Button::new("pluginPanelAction", tr(cx, action, &[]))
         .icon(action_icon)
         .on_click(move |_, _, cx| match &status {
-            PanelStatus::Missing => open_plugins_panel(Some(&act_on), cx),
+            PanelStatus::Missing | PanelStatus::OffInProject => {
+                open_plugins_panel(Some(&act_on), cx);
+            }
             PanelStatus::Off => {
                 if let Err(reason) = set_plugin_enabled(&act_on, true, cx) {
                     report_error("plugins-the-plugin-didn-t-start", &reason, cx);

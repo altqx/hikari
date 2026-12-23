@@ -6,13 +6,13 @@ use hikari_plugin_protocol::manifest::{Command, Manifest, MenuLocation};
 use hikari_plugin_runtime::process::{RunRefusal, Via};
 use hikari_shell::{
     CommandAvailability, CommandCaller, CommandError, CommandRegistry, LiteralMenuItem,
-    MenuContributions, MenuItem, ToastLevel,
+    MenuContributions, MenuItem, ToastLevel, active_shell_window,
 };
 use hikari_theme::plugin_icon_role;
 use serde_json::{Value, json};
 
 use crate::processes::{plugin_load_error, queue_plugin_command, takes_commands};
-use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeGlobal};
+use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeGlobal, PluginRuntimeState};
 use crate::wiring::{notice, tr};
 
 const COMMAND_PREFIX: &str = "plugin.";
@@ -86,19 +86,28 @@ pub(crate) fn command_id(plugin: &str, command: &str) -> String {
     format!("{COMMAND_PREFIX}{plugin}.{command}")
 }
 
-fn enabled_by_name(cx: &App) -> Vec<(String, String, Manifest)> {
+fn running_by_name(
+    cx: &App,
+    is_shown: impl Fn(&PluginRuntimeState, &ManagedPluginSnapshot) -> bool,
+) -> Vec<(String, String, Manifest)> {
     let Some(rt) = cx.try_global::<PluginRuntimeGlobal>() else {
         return Vec::new();
     };
     let mut plugins = rt.with_state(|st| {
         st.plugins
             .values()
-            .filter(|p| p.enabled)
+            .filter(|p| is_shown(st, p))
             .map(|p| (p.id.clone(), p.name.clone(), p.manifest.clone()))
             .collect::<Vec<_>>()
     });
     plugins.sort_by_cached_key(|(_, name, _)| name.to_lowercase());
     plugins
+}
+
+/// The plugins that are on in the window used last, by name.
+fn shown_by_name(cx: &App) -> Vec<(String, String, Manifest)> {
+    let window = active_shell_window(cx);
+    running_by_name(cx, |st, plugin| st.is_on_in(plugin, window))
 }
 
 fn read_command<R>(
@@ -107,8 +116,9 @@ fn read_command<R>(
     cx: &App,
     read: impl FnOnce(&ManagedPluginSnapshot, &Command) -> R,
 ) -> Option<R> {
+    let window = active_shell_window(cx);
     cx.try_global::<PluginRuntimeGlobal>()?.with_state(|st| {
-        let plugin = st.plugins.get(plugin).filter(|p| p.enabled)?;
+        let plugin = st.plugins.get(plugin).filter(|p| st.is_on_in(p, window))?;
         let command = plugin.manifest.commands.iter().find(|c| c.id == command)?;
         Some(read(plugin, command))
     })
@@ -174,7 +184,7 @@ fn run(plugin: &str, command: &str, via: Via, cx: &mut App) -> Result<(), String
 /// The commands of the plugins that are on, by plugin name, without those a plugin keeps out of the palette.
 pub fn palette_commands(cx: &App) -> Vec<PluginPaletteCommand> {
     let facts = command_facts(cx);
-    enabled_by_name(cx)
+    shown_by_name(cx)
         .iter()
         .flat_map(|(plugin, name, manifest)| {
             let listed = manifest.commands.iter().filter(|c| c.palette);
@@ -192,7 +202,7 @@ pub fn palette_commands(cx: &App) -> Vec<PluginPaletteCommand> {
 
 /// Runs the palette command with this [`PluginPaletteCommand::id`]. The user already saw a returned reason.
 pub fn run_palette_command(id: &str, cx: &mut App) -> Result<(), String> {
-    let found = enabled_by_name(cx)
+    let found = shown_by_name(cx)
         .into_iter()
         .find_map(|(plugin, _, manifest)| {
             let mut commands = manifest.commands.into_iter();
@@ -214,7 +224,7 @@ pub fn api_commands(plugin: &str, facts: &ConditionFacts, cx: &App) -> Vec<Plugi
         return Vec::new();
     };
     let commands = rt.with_state(|st| {
-        let plugin = st.plugins.get(plugin).filter(|p| p.enabled);
+        let plugin = st.plugins.get(plugin).filter(|p| st.runs(p));
         plugin.map_or_else(Vec::new, |p| p.manifest.commands.clone())
     });
     commands
@@ -268,21 +278,22 @@ fn submenus(plugins: &[(String, String, Manifest)]) -> Vec<MenuItem> {
         .collect()
 }
 
-/// Registers the commands of the plugins that are on, and places them in the menus.
+/// Registers the commands of the running plugins, and places those of the window used last in the menus.
 pub(crate) fn refresh_plugin_commands(cx: &mut App) {
     if !cx.has_global::<PluginRuntimeGlobal>() {
         return;
     }
-    let plugins = enabled_by_name(cx);
+    let running = running_by_name(cx, PluginRuntimeState::runs);
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|registry, _| {
-            for (plugin, _, manifest) in &plugins {
+            for (plugin, _, manifest) in &running {
                 for command in &manifest.commands {
                     register(registry, plugin, &command.id);
                 }
             }
         });
     }
+    let plugins = shown_by_name(cx);
     for (location, menu) in MENUS {
         let mut rows = placed_rows(&plugins, location);
         if location == MenuLocation::MenuBar {
