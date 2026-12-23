@@ -5,7 +5,7 @@ use gpui::{
     ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
 };
 use hikari_shell::controls::FooterRole;
-use hikari_shell::{DialogContent, DialogWindowSpec, Modality};
+use hikari_shell::{DialogContent, DialogWindowSpec, Modality, dialog_text_size};
 
 use super::dialog_window::{
     accept, body_text, close, danger_button, default_button, footer, icon, open_hosted, palette,
@@ -129,7 +129,7 @@ pub(super) fn message_body(
                 .min_w_0()
                 .child(
                     div()
-                        .text_size(px(14.0))
+                        .text_size(dialog_text_size(14.0, cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(text),
                 )

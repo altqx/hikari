@@ -3846,6 +3846,9 @@ impl AgentThreads {
             _ => "The cost cap stopped the turn.",
         };
         self.close_asks(id, close_reason, why);
+        if let Some(host) = host {
+            host.cancel_calls_of(id);
+        }
     }
 
     fn close_asks(&self, thread_id: &str, why: &str, withdrawn_for: &str) {

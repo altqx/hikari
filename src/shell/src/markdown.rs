@@ -1,5 +1,6 @@
+use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use gpui::{
     AnyElement, App, Div, ElementId, FontWeight, HighlightStyle, InteractiveText, IntoElement,
@@ -261,6 +262,46 @@ fn parse(markdown: &str) -> Vec<Block> {
     .blocks_until("\u{0}")
 }
 
+const PARSED_TEXTS: usize = 400;
+
+/// The texts shown last, because a view asks for its text each time it is drawn.
+#[derive(Default)]
+struct ParsedTexts {
+    texts: HashMap<Arc<str>, (u64, Arc<[Block]>)>,
+    uses: u64,
+}
+
+static PARSED: LazyLock<Mutex<ParsedTexts>> = LazyLock::new(Mutex::default);
+
+fn parsed(markdown: &str) -> Arc<[Block]> {
+    let known = || PARSED.lock().unwrap_or_else(PoisonError::into_inner);
+    {
+        let mut known = known();
+        known.uses += 1;
+        let now = known.uses;
+        if let Some((used, blocks)) = known.texts.get_mut(markdown) {
+            *used = now;
+            return Arc::clone(blocks);
+        }
+    }
+    let blocks: Arc<[Block]> = parse(markdown).into();
+    let mut known = known();
+    if known.texts.len() >= PARSED_TEXTS {
+        let oldest = known.texts.iter().min_by_key(|(_, (used, _))| *used);
+        if let Some(oldest) = oldest.map(|(text, _)| Arc::clone(text)) {
+            known.texts.remove(&oldest);
+        }
+    }
+    let entry = (known.uses, Arc::clone(&blocks));
+    known.texts.insert(markdown.into(), entry);
+    blocks
+}
+
+/// Parses a text on the caller's thread, so that [`markdown`] has it at hand.
+pub fn prepare_markdown(text: &str) {
+    parsed(text);
+}
+
 /// What a click on a link does with its address.
 pub type OpenLink = Arc<dyn Fn(&str, &mut App)>;
 
@@ -420,7 +461,7 @@ pub fn markdown(prefix: impl Into<SharedString>, text: &str, open: OpenLink, cx:
         prefix: prefix.into(),
         next_id: 0,
     };
-    let children = renderer.blocks(&parse(text));
+    let children = renderer.blocks(&parsed(text));
     div().flex().flex_col().gap(px(6.0)).children(children)
 }
 

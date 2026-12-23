@@ -1,5 +1,6 @@
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 use std::{env, fs, process};
 
 use gpui::{AppContext as _, TestAppContext};
@@ -935,7 +936,7 @@ fn only_the_package_the_user_approved_is_installed(cx: &mut TestAppContext) {
         let done = Box::new(move |result| answer.send(result).unwrap());
         host.submit(&caller, operation, json!({ "file": file }), done);
         cx.run_until_parked();
-        heard.try_recv().unwrap()
+        heard.recv_timeout(Duration::from_secs(30)).unwrap()
     };
     let installed = || runtime.with_state(|state| state.plugins.contains_key("org.example.hello"));
 

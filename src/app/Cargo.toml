@@ -46,6 +46,7 @@ hikari-dock.workspace = true
 hikari-document.workspace = true
 gpui-component.workspace = true
 hikari-editor = { path = "../editor" }
+hikari-editor-core = { path = "../editor-core" }
 hikari-export = { path = "../export" }
 hikari-external-aligner = { path = "../external-aligner" }
 hikari-ffms2 = { path = "../ffms2" }
@@ -136,7 +137,6 @@ gpui_platform.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-hikari-editor-core = { path = "../editor-core" }
 hikari-panel-tabs = { path = "../panel-tabs" }
 hikari-test-support.workspace = true
 

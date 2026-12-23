@@ -688,8 +688,8 @@ fn find_closing_backticks(s: &str, count: usize) -> Option<usize> {
 }
 
 fn decode_angle_entity(s: &str) -> Option<(&'static str, usize)> {
-    let semi = s[1..].find(';')?;
-    if semi == 0 || semi > 8 {
+    let semi = s.bytes().skip(1).take(9).position(|b| b == b';')?;
+    if semi == 0 {
         return None;
     }
     let body = &s[1..1 + semi];
@@ -792,8 +792,17 @@ fn match_dropped_container(s: &str) -> Option<&'static str> {
     None
 }
 
+const LABEL_BYTES: usize = 1000;
+const TAG_BYTES: usize = 2000;
+const ADDRESS_BYTES: usize = 2000;
+
+/// Keeps a text of nothing but opening marks from being read to its end for each of them.
+fn first_bytes(s: &str, most: usize) -> &str {
+    &s[..s.floor_char_boundary(most)]
+}
+
 fn find_tag_end(s: &str) -> Option<usize> {
-    let bytes = s.as_bytes();
+    let bytes = first_bytes(s, TAG_BYTES).as_bytes();
     let mut i = 1;
     let mut quote: Option<u8> = None;
     while i < bytes.len() {
@@ -813,6 +822,7 @@ fn find_tag_end(s: &str) -> Option<usize> {
 }
 
 fn parse_bracket_content(s: &str) -> Option<(&str, usize)> {
+    let s = first_bytes(s, LABEL_BYTES);
     let bytes = s.as_bytes();
     if bytes.first() != Some(&b'[') {
         return None;
@@ -848,6 +858,7 @@ fn parse_bracket_content(s: &str) -> Option<(&str, usize)> {
 }
 
 fn parse_paren_dest(s: &str) -> Option<(String, usize)> {
+    let s = first_bytes(s, ADDRESS_BYTES);
     let bytes = s.as_bytes();
     if bytes.first() != Some(&b'(') {
         return None;
@@ -975,7 +986,7 @@ fn parse_link(s: &str, defs: &HashMap<String, String>) -> Option<(String, String
 
 fn scan_bare_url(s: &str) -> usize {
     let mut end = 0;
-    for (idx, ch) in s.char_indices() {
+    for (idx, ch) in first_bytes(s, ADDRESS_BYTES).char_indices() {
         if ch.is_whitespace() || matches!(ch, '<' | '>' | '`') {
             break;
         }

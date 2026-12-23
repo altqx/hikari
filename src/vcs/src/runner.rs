@@ -70,6 +70,7 @@ pub fn run_git_command(opts: RunOptions<'_>) -> GitCommandOutput {
         quiet: stall,
         prompts_open: opts.prompts_open,
         cancel: opts.cancel,
+        wanted: None,
     };
 
     let mut stdout = Vec::new();

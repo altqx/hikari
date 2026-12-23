@@ -41,6 +41,7 @@ pub mod launch;
 pub mod line_advance;
 pub mod line_jumps;
 pub mod line_loop;
+pub mod line_suggestions;
 pub mod lua_trust;
 pub mod lua_trust_bar;
 pub mod markdown;
@@ -215,6 +216,7 @@ pub use launch::{
 };
 pub use line_jumps::{LineJump, LineJumpGlobal, show_line_in_grid};
 pub use line_loop::LineLoop;
+pub use line_suggestions::{EditedPlace, LineSuggestions, LineSuggestionsHandle, line_suggestions};
 pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
 pub use lua_trust_bar::LuaTrustBar;
 pub use menu_bar::{
@@ -363,7 +365,8 @@ pub use wheel_scroll::{
 };
 pub use widgets::{
     BODY_TEXT_SIZE, InlineBarParts, InlineBarSeverity, OnBarClose, PushButtonKind, ToolButtonState,
-    icon_tool_button, inline_bar, text_tooltip, tool_button_frame, type_role_size,
+    dialog_text_size, icon_tool_button, inline_bar, text_tooltip, tool_button_frame,
+    type_role_size,
 };
 pub use window_frame::{
     AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, TitleBarHit,

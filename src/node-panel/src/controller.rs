@@ -4628,7 +4628,7 @@ fn default_style(doc: &SubtitleDocument, source: Option<LineId>) -> String {
 #[cfg(test)]
 mod tests {
     use hikari_ass::load_ass;
-    use hikari_seams::{NoopLuaNodeExecutor, NoopTextMeasurePort};
+    use hikari_seams::{NoopLuaNodeExecutor, TextExtents, TextMeasureStyle};
     use serde_json::json;
 
     use super::*;
@@ -4707,16 +4707,31 @@ mod tests {
         (c, doc)
     }
 
+    struct SquareLetters;
+
+    impl TextMeasurePort for SquareLetters {
+        fn measure(&self, _: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
+            Some(TextExtents {
+                width: 10.0 * text.len() as f64,
+                height: 10.0,
+                ..TextExtents::default()
+            })
+        }
+    }
+
     #[test]
     fn applying_a_graph_keeps_the_trust_of_its_file() {
         let mut doc = DocumentSession::from_loaded(load_ass(
-            b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+            b"[V4+ Styles]\n\
+              Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+              Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n\
+              [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
               Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,code once,x = 1\n\
               Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}ki{\\k50}ra\n",
         ));
         let mut c = NodeEffectsController::new();
         c.set_editable(true);
-        c.set_measure(Some(Arc::new(NoopTextMeasurePort)));
+        c.set_measure(Some(Arc::new(SquareLetters)));
         c.refresh(&doc);
         assert!(c.new_graph(&mut doc));
         c.trust_document(&mut doc);

@@ -248,8 +248,11 @@ impl Studio {
             }
             Wanted::Align { request, audio } => {
                 let quitting = Arc::clone(&self.quitting);
-                let started =
-                    run_apart(reply, move || Done::Align(align(request, audio, &quitting)));
+                let waiting = Arc::clone(waiting);
+                let started = run_apart(reply, move || {
+                    let wanted = || waiting() && !quitting.load(Ordering::SeqCst);
+                    Done::Align(align(request, audio, &wanted))
+                });
                 let mut aligners = self.aligners.lock().unwrap_or_else(PoisonError::into_inner);
                 aligners.retain(|aligner| !aligner.is_finished());
                 aligners.extend(started);
@@ -305,7 +308,7 @@ impl AudioSource for AlignedAudio {
 fn align(
     request: AlignRequest,
     audio: Option<Arc<DisplayAudio>>,
-    quitting: &AtomicBool,
+    wanted: &dyn Fn() -> bool,
 ) -> AlignResult {
     let job = AlignJob {
         program: if request.program == "mfa" {
@@ -327,7 +330,7 @@ fn align(
         program.as_deref(),
         &job,
         audio.as_ref().map(|audio| audio as &dyn AudioSource),
-        quitting,
+        wanted,
     );
     AlignResult {
         outcome: match outcome.kind {

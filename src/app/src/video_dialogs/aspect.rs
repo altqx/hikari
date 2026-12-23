@@ -10,12 +10,13 @@ use gpui::{
 use hikari_i18n::FluentValue;
 use hikari_panel_video::{AspectChoice, video_panel_in};
 use hikari_settings::WindowId;
+use hikari_shell::controls::body_text;
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionChanged, Modality,
     active_theme, command_window, dispatch_global_shortcut, media_session_in, open_dialog_window,
     program_direction,
 };
-use hikari_theme::{IconBridge, ThemeMetrics};
+use hikari_theme::{IconBridge, ThemeMetrics, TypeRole, UiFont};
 use hikari_video::view_model::{aspect_from_slider, aspect_label_number, aspect_slider_value};
 use hikari_visual_overlay::{close_stage_popover, show_stage_popover};
 
@@ -320,7 +321,7 @@ impl Render for AspectRatioWindow {
             .absolute()
             .size_full(),
         );
-        let small = px(11.0);
+        let small = UiFont::current(cx).role_size(TypeRole::NOTE);
         let body = div()
             .flex()
             .flex_col()
@@ -353,7 +354,7 @@ impl Render for AspectRatioWindow {
                 .border_1()
                 .border_color(p.line)
                 .shadow_lg()
-                .text_size(px(13.0))
+                .text_size(body_text(cx))
                 .text_color(p.text)
                 .flex()
                 .flex_col()

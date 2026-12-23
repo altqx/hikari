@@ -7,7 +7,7 @@ use gpui::{
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::{FluentArgs, FluentValue};
-use hikari_shell::{DialogWindowHandle, I18nHandle, active_theme, colour_to_rgba};
+use hikari_shell::{DialogWindowHandle, I18nHandle, active_theme, colour_to_rgba, type_role_size};
 use hikari_theme::ThemeMetrics;
 
 pub(crate) type DialogHandle = Rc<RefCell<Option<DialogWindowHandle>>>;
@@ -61,7 +61,7 @@ impl Render for Tip {
             .border_1()
             .border_color(p.line)
             .text_color(p.text)
-            .text_size(px(12.0))
+            .text_size(type_role_size(12.0, cx))
             .child(self.0.clone())
     }
 }

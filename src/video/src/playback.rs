@@ -639,6 +639,25 @@ const SEEK_PATIENCE: Duration = Duration::from_millis(8);
 /// The next frame takes one decode, any other one everything since its keyframe.
 const NEXT_FRAME_PATIENCE: Duration = Duration::from_millis(25);
 
+/// Leaves the caller at least as much time to draw as seeks held it, however fast they follow each other.
+#[derive(Default)]
+struct SeekPauses {
+    next_wait: Option<Instant>,
+}
+
+impl SeekPauses {
+    fn patience(&self, wanted: Duration, now: Instant) -> Duration {
+        match self.next_wait {
+            Some(next_wait) if now < next_wait => Duration::ZERO,
+            _ => wanted,
+        }
+    }
+
+    fn waited(&mut self, waited: Duration, now: Instant) {
+        self.next_wait = Some(now + 2 * waited);
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PresentedFrame {
     pub generation: u64,
@@ -686,6 +705,7 @@ pub struct VideoSession {
     last_error: Option<String>,
     decoder: Option<DecoderSeat>,
     seeking: Option<i64>,
+    seek_pauses: SeekPauses,
     reading_ahead: bool,
     unreadable_ahead: Option<(i64, VideoDecodeError)>,
     renderer: Option<Box<dyn SubtitleRendererPort>>,
@@ -724,6 +744,7 @@ impl VideoSession {
             last_error: None,
             decoder: None,
             seeking: None,
+            seek_pauses: SeekPauses::default(),
             reading_ahead: false,
             unreadable_ahead: None,
             renderer: None,
@@ -1363,7 +1384,13 @@ impl VideoSession {
             self.seeking = Some(target);
             self.failed_frame = None;
             self.ended = false;
-            return self.receive_within(patience);
+            let patience = self.seek_pauses.patience(patience, now);
+            let started = Instant::now();
+            let received = self.receive_within(patience);
+            if !patience.is_zero() {
+                self.seek_pauses.waited(started.elapsed(), now);
+            }
+            return received;
         }
         match self.decode_and_render(target) {
             Ok((frame, overlay)) => {
@@ -1423,10 +1450,11 @@ impl VideoSession {
             } = finished;
             match (order, decoded) {
                 (Order::Seek, Ok(frame)) => {
-                    self.seeking = None;
+                    self.seeking.take_if(|target| *target == index);
                     let overlay = self.frame_overlay(&frame);
                     self.install_presented(frame, overlay);
                 }
+                (Order::Seek, Err(_)) if self.seeking != Some(index) => {}
                 (Order::Seek, Err(error)) => {
                     self.seeking = None;
                     self.failed_frame = Some(index);
@@ -1716,5 +1744,28 @@ impl VideoSession {
         }) {
             self.pool.recycle_frame(prev.frame);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_that_repeats_faster_than_frames_decode_leaves_half_the_time_to_draw() {
+        let (repeat, decode) = (Duration::from_millis(20), Duration::from_millis(22));
+        let start = Instant::now();
+        let mut pauses = SeekPauses::default();
+        let (mut free, mut waited) = (start, Duration::ZERO);
+        for key in 0..100 {
+            let now = free.max(start + key * repeat);
+            let wait = pauses.patience(NEXT_FRAME_PATIENCE, now).min(decode);
+            if !wait.is_zero() {
+                pauses.waited(wait, now);
+            }
+            free = now + wait;
+            waited += wait;
+        }
+        assert!(waited * 2 <= free - start, "{waited:?}");
     }
 }

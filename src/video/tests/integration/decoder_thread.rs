@@ -124,7 +124,9 @@ fn the_newest_seek_wins_and_steps_count_from_it() {
     let t0 = Instant::now();
     let (mut video, gate) = opened(None, t0);
 
-    for frame in [10, 20, 30] {
+    video.seek_frame(10, t0).expect("seek");
+    assert_eq!(gate.started.recv(), Ok(10));
+    for frame in [20, 30] {
         video.seek_frame(frame, t0).expect("seek");
     }
     video.step_frames(1, t0).expect("step");
@@ -133,14 +135,16 @@ fn the_newest_seek_wins_and_steps_count_from_it() {
     assert_eq!(video.current_frame(), 32);
     assert_eq!(on_screen(&video), Some(0));
 
-    assert_eq!(gate.let_through(), 10);
+    gate.allow.send(()).expect("the decoder waits");
     assert_eq!(
         gate.started.recv(),
         Ok(32),
         "20, 30 and 31 are never decoded"
     );
-    video.receive().expect("nothing to show");
-    assert_eq!(on_screen(&video), Some(0), "10 is out of date");
+    video.receive().expect("the frame decodes");
+    assert_eq!(on_screen(&video), Some(10), "a held key shows its pictures");
+    assert!(video.is_seeking());
+    assert_eq!(video.current_frame(), 32);
 
     gate.allow.send(()).expect("the decoder waits");
     finish_seek(&mut video);

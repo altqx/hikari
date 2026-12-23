@@ -690,7 +690,7 @@ global_entity_handle!(
     ProblemsEntity
 );
 global_entity_handle!(
-    "Global handle to the main window [`ToastHost`].",
+    "Global handle to the [`ToastHost`] with the notices of every main window.",
     ToastHandle,
     ToastHost
 );
