@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::mem;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -64,18 +64,43 @@ pub(crate) fn install_threads(cx: &mut App) {
 
 /// Finding a path's file asks its drive, which may hang, so each path is only asked about once.
 #[derive(Default)]
-struct KnownTargets(HashMap<PathBuf, SaveTarget>);
+struct KnownTargets {
+    found: HashMap<PathBuf, SaveTarget>,
+    /// Paths that go by their name until no save runs, as a running one was asked for under that name.
+    unanswered: HashSet<PathBuf>,
+}
 
 impl Global for KnownTargets {}
 
 pub(crate) fn target_of(file: &Path, cx: &mut App) -> SaveTarget {
-    if let Some(target) = cx.default_global::<KnownTargets>().0.get(file) {
+    let saves = cx.try_global::<Saves>();
+    let is_saving = saves.is_some_and(|saves| !saves.queue.is_idle());
+    let known = cx.default_global::<KnownTargets>();
+    if let Some(target) = known.found.get(file) {
         return target.clone();
     }
-    let target = ask_drive(file, SaveTarget::of, cx).unwrap_or_else(|| SaveTarget::as_named(file));
-    let known = &mut cx.default_global::<KnownTargets>().0;
-    known.insert(file.to_path_buf(), target.clone());
-    target
+    if is_saving && known.unanswered.contains(file) {
+        return SaveTarget::as_named(file);
+    }
+    let found = ask_drive(file, SaveTarget::of, cx);
+    let known = cx.default_global::<KnownTargets>();
+    match found {
+        Some(target) => {
+            known.learn(file, target.clone());
+            target
+        }
+        None => {
+            known.unanswered.insert(file.to_path_buf());
+            SaveTarget::as_named(file)
+        }
+    }
+}
+
+impl KnownTargets {
+    fn learn(&mut self, file: &Path, target: SaveTarget) {
+        self.unanswered.remove(file);
+        self.found.insert(file.to_path_buf(), target);
+    }
 }
 
 /// Set once nobody waits for a save any more, so that it leaves its files alone.
@@ -631,8 +656,8 @@ fn apply_finished(finished: Finished, cx: &mut App) -> Result<Value, SaveFailure
         found_target,
         result,
     } = finished;
-    let known = &mut cx.default_global::<KnownTargets>().0;
-    known.insert(save.plan.destination.clone(), found_target);
+    cx.default_global::<KnownTargets>()
+        .learn(&save.plan.destination, found_target);
     let id = save.plan.document;
     let file = save.plan.destination.clone();
     let written = match result {
