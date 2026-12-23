@@ -14,6 +14,7 @@ use crate::controls::{
     Button, CheckBox, ControlColours, Popover, ScrollBar, TextField, control_focus, icon_element,
     rgba,
 };
+use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
 
 const ROW_HEIGHT: f32 = 22.0;
 const SHOWN_ROWS: f32 = 8.0;
@@ -327,7 +328,7 @@ impl ChooseStylesPopover {
                 .absolute()
                 .top(inset)
                 .bottom(inset)
-                .right(inset)
+                .end_for(program_direction(cx), inset)
                 .child(
                     ScrollBar::vertical("choose-styles-bar", &self.scroll.0.borrow().base_handle)
                         .always_on(),
