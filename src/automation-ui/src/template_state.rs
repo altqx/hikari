@@ -24,7 +24,7 @@ use hikari_shell::{
     LogSeverity, LuaTrustGlobal, MediaSessionChanged, MediaSessionHandle, PluginContent,
     PreviewSource, ServiceRegistryGlobal, VideoChange, WindowDocumentChanged, WorkspaceChanged,
     WorkspaceHandle, hide_from_video, log_line, lua_trust, lua_trust_given, media_session_in,
-    plugin_content, shell_window_of, show_on_video, show_status_message,
+    plugin_content, shell_window_of, show_on_video, show_status_message_in,
 };
 use hikari_subtitle::LineId;
 
@@ -528,7 +528,7 @@ impl TemplateEditor {
         let (ended, text_id) = match ran.outcome {
             RunOutcome::Ok => match run.write(&ran, cx) {
                 Ok(report) => {
-                    written = show_report(&report, cx);
+                    written = show_report(&report, self.window, cx);
                     self.edit(cx, |c, session| {
                         c.applied(&report, Some(document), session);
                     });
@@ -708,13 +708,15 @@ fn cancelled(cx: &App) -> TemplaterRunEnd {
     TemplaterRunEnd::Cancelled(text_of("automation-the-macro-was-cancelled-nothing", cx))
 }
 
-fn show_report(report: &str, cx: &mut App) -> Option<TemplaterRunEnd> {
+fn show_report(report: &str, window: Option<WindowId>, cx: &mut App) -> Option<TemplaterRunEnd> {
     let report = read_karaoke_report(report)?;
     let i18n = cx.try_global::<I18nHandle>()?.0.clone();
     let runtime = i18n.read(cx).runtime();
     let summary = karaoke_report::summary(runtime, &report);
     let details = karaoke_report::details(runtime, &report);
-    show_status_message(summary.clone(), STATUS_TIME, cx);
+    if let Some(window) = window {
+        show_status_message_in(window, summary.clone(), STATUS_TIME, cx);
+    }
     log_line(cx, LogSeverity::Info, "", details.clone());
     Some(TemplaterRunEnd::Applied {
         problems: report.problems > 0,

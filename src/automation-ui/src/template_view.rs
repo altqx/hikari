@@ -22,7 +22,8 @@ use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::controls::{
     Button, ComboBox, ControlColours, HkTooltip as _, ProgressBar, ScrollBar, SpinBox,
     SpinBoxEvent, TEXT_AREA_WRAP_ROOM, TextField, control_focus, control_scope, focus_as_tab,
-    focus_outline, icon_element, padded_text_area, pressable, rgba, tab_focused, with_opacity,
+    focus_outline, icon_element, padded_text_area, pressable, rgba, room_below_text, tab_focused,
+    with_opacity,
 };
 use hikari_shell::{
     ContextMenuSpec, GuideSurface, HeaderTool, HeaderTools, I18nEntity, I18nHandle, LineLoop,
@@ -1751,6 +1752,8 @@ impl TemplateEditorView {
             .id("template-text")
             .relative()
             .text_left()
+            .flex()
+            .flex_col()
             .w_full()
             .min_h(px(TEXT_MIN_HEIGHT))
             .bg(rgba(c.field))
@@ -1758,6 +1761,9 @@ impl TemplateEditorView {
             .border_color(rgba(border))
             .children(under)
             .child(div().mr(px(-TEXT_AREA_WRAP_ROOM)).child(input))
+            .when(shown.editable, |frame| {
+                frame.child(room_below_text(&self.text))
+            })
             .children(after)
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
                 if this.step_completion(1, cx) {
