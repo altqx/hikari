@@ -33,7 +33,8 @@ impl StyleManagerView {
             self.choose_rows(false, first, window, cx);
         }
         if !name.is_empty() && self.active_session(cx).is_some() {
-            self.ask_create(name, window, cx);
+            // MUST KILL: a window that is still being built can't be the parent of a question.
+            cx.defer_in(window, |this, window, cx| this.ask_create(name, window, cx));
         }
     }
 
