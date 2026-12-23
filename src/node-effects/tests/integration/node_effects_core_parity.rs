@@ -369,7 +369,8 @@ const LUA_GRAPH: &str = r#"{"format": 1, "nodes": [
 
 #[test]
 fn a_stopped_run_leaves_nothing_for_the_next_one_to_reuse() {
-    let doc = fixture_with(&comment_line("graph lua", LUA_GRAPH));
+    let graph = graph_text(&graph_of(LUA_GRAPH));
+    let doc = fixture_with(&comment_line("graph lua", &graph));
     let cache = NodeEffectCache::new();
     let progress = Arc::new(NodeEffectProgress::default());
     let stopping = EchoNode {
