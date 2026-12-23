@@ -637,6 +637,10 @@ plugins-its-manifest-now-says-the = Its manifest now says the id is “{ $arg1 }
 
 plugins-stopped-020af7ed = { $arg1 } stopped: { $arg2 }
 
+plugins-theme-gone = “{ $theme }” from { $plugin } is no longer available, so HikariSub uses { $instead } in its place.
+
+plugins-icon-theme-gone = The icons “{ $theme }” from { $plugin } are no longer available, so HikariSub uses its own.
+
 plugins-save-a-copy-as-a = Save a copy as a theme plugin…
 
 plugins-choose-where-to-save-the = Choose where to save the theme plugin
