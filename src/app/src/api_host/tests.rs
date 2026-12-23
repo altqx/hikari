@@ -1,11 +1,11 @@
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::{env, fs, process};
 
 use gpui::{AppContext as _, TestAppContext};
-use hikari_ai::ApiCaller;
 use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiSettingsStore};
 use hikari_ai::review_controller::ReviewController;
+use hikari_ai::{ApiCaller, StillWaiting};
 use hikari_ai_ui::review::AiReviewHub;
 use hikari_api::{Caller, errors};
 use hikari_ass::load_ass;
@@ -343,19 +343,17 @@ fn a_call_from_the_window_thread_is_answered_later_and_never_waits(cx: &mut Test
     let waited = host.call(&caller, "documents.list", json!({}));
     assert_eq!(waited.unwrap_err().code, errors::UNAVAILABLE);
 
-    let answers = Arc::new(Mutex::new(Vec::new()));
-    let answered = Arc::clone(&answers);
+    let (answered, answers) = mpsc::channel();
     host.submit(
         &caller,
         "documents.list",
         json!({}),
-        Box::new(move |result| answered.lock().unwrap().push(result.unwrap())),
+        Box::new(move |result| answered.send(result.unwrap()).unwrap()),
     );
-    assert!(answers.lock().unwrap().is_empty());
+    assert!(answers.try_recv().is_err());
     cx.run_until_parked();
-    let answers = answers.lock().unwrap();
-    assert_eq!(answers.len(), 1);
-    assert_eq!(answers[0]["documents"][0]["document"], json!(document.0));
+    let answer = answers.recv().unwrap();
+    assert_eq!(answer["documents"][0]["document"], json!(document.0));
 }
 
 #[gpui::test]
@@ -829,13 +827,14 @@ async fn an_agents_script_runs_only_when_approved_and_is_unloaded_after(cx: &mut
         ..Caller::default()
     };
     let mut call = cx.to_async();
-    let refused = call_api(&agent, "automation.run", &params, &mut call).await;
+    let waiting: StillWaiting = Arc::new(|| true);
+    let refused = call_api(&agent, "automation.run", &params, &waiting, &mut call).await;
     assert_eq!(refused.unwrap_err().code, errors::NOT_GRANTED);
     assert!(!saved.exists());
 
     agent.script_approved = true;
     for _ in 0..2 {
-        let ran = call_api(&agent, "automation.run", &params, &mut call).await;
+        let ran = call_api(&agent, "automation.run", &params, &waiting, &mut call).await;
         let ran = ran.expect("the call ends though the script's helper can't start");
         assert_eq!(ran["outcome"], "failed");
         assert_eq!(ran["file"], "Fade.lua");

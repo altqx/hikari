@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak, mpsc};
 use std::thread::JoinHandle;
 
 use futures::channel::oneshot;
+use hikari_ai::StillWaiting;
 use hikari_api::{
     AlignRequest, AlignResult, AlignedWord, LuaRun, LuaScript, LuaStart, MacroRequest, MacroStart,
     OverlayFrame, PixelRect, SmallFrames, VideoFrameData, VideoFrameRequest, composite_overlay,
@@ -120,6 +121,7 @@ pub(super) enum Done {
 pub(super) struct SlowWork {
     done: Vec<(Wanted, Done)>,
     missing: Option<Wanted>,
+    frame_shown: Option<u64>,
 }
 
 impl SlowWork {
@@ -140,6 +142,11 @@ impl SlowWork {
         done.any(|(_, done)| matches!(done, Done::Macro(Ok(_))))
     }
 
+    /// The frame the video showed when the call began, however far playback is by now.
+    pub(super) fn frame_shown(&mut self, now: impl FnOnce() -> u64) -> u64 {
+        *self.frame_shown.get_or_insert_with(now)
+    }
+
     pub(super) fn take_missing(&mut self) -> Option<Wanted> {
         self.missing.take()
     }
@@ -152,7 +159,7 @@ impl SlowWork {
 type Reply = oneshot::Sender<Done>;
 
 enum VideoJob {
-    Work(VideoWork, Reply),
+    Work(VideoWork, StillWaiting, Reply),
     KeepOnly(Option<PathBuf>),
 }
 
@@ -198,8 +205,10 @@ impl Studio {
                 };
                 for job in jobs {
                     match job {
-                        VideoJob::Work(work, reply) => {
-                            let _ = reply.send(desk.run(&work));
+                        VideoJob::Work(work, waiting, reply) => {
+                            if waiting() {
+                                let _ = reply.send(desk.run(&work, &waiting));
+                            }
                         }
                         VideoJob::KeepOnly(video) => desk.keep_only(video.as_deref()),
                     }
@@ -218,12 +227,14 @@ impl Studio {
         let _ = self.video.send(VideoJob::KeepOnly(video));
     }
 
-    /// The answer, or a cancelled receiver when the work can't be started.
-    pub(super) fn run(&self, wanted: Wanted) -> oneshot::Receiver<Done> {
+    /// The answer, or a cancelled receiver when the work can't be started or nobody waits for it.
+    pub(super) fn run(&self, wanted: Wanted, waiting: &StillWaiting) -> oneshot::Receiver<Done> {
         let (reply, done) = oneshot::channel();
         match wanted {
             Wanted::Video(work) => {
-                let _ = self.video.send(VideoJob::Work(work, reply));
+                let _ = self
+                    .video
+                    .send(VideoJob::Work(work, Arc::clone(waiting), reply));
             }
             Wanted::Onsets(audio) => {
                 let found = Arc::clone(&self.onsets);
@@ -269,6 +280,10 @@ struct AlignedAudio(Arc<DisplayAudio>);
 impl AudioSource for AlignedAudio {
     fn sample_rate(&self) -> u32 {
         self.0.sample_rate().max(0).unsigned_abs()
+    }
+
+    fn sample_count(&self) -> usize {
+        usize::try_from(self.0.sample_count()).unwrap_or_default()
     }
 
     fn is_finished(&self) -> bool {
@@ -350,7 +365,7 @@ impl Desk {
         }
     }
 
-    fn run(&mut self, work: &VideoWork) -> Done {
+    fn run(&mut self, work: &VideoWork, waiting: &StillWaiting) -> Done {
         match work {
             VideoWork::Picture {
                 video,
@@ -361,7 +376,7 @@ impl Desk {
                 video,
                 request,
                 titles,
-            } => Done::Small(self.small(video, *request, titles.as_ref())),
+            } => Done::Small(self.small(video, *request, titles.as_ref(), waiting)),
             VideoWork::Overlay {
                 titles,
                 width,
@@ -422,6 +437,7 @@ impl Desk {
         video: &VideoFile,
         request: VideoFrameRequest,
         titles: Option<&Titles>,
+        waiting: &StillWaiting,
     ) -> Result<SmallFrames, u64> {
         let mut out = SmallFrames {
             width: 0,
@@ -429,6 +445,9 @@ impl Desk {
             pixels: Vec::new(),
         };
         for (nth, frame) in request.frames().enumerate() {
+            if !waiting() {
+                return Err(frame);
+            }
             let picture = self.picture(video, frame, titles, nth).ok_or(frame)?;
             let shrunk = shrink_frame(
                 &picture.bgra,
@@ -554,7 +573,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn one_call_runs_an_aligner_once_even_when_its_lines_change() {
+    fn one_call_keeps_its_aligner_run_and_its_frame_whatever_changes_meanwhile() {
         let wanted = |start_ms| Wanted::Align {
             request: AlignRequest {
                 start_ms,
@@ -569,5 +588,6 @@ mod tests {
 
         assert!(matches!(slow.ask(wanted(500)), Some(Done::Align(_))));
         assert!(slow.take_missing().is_none());
+        assert_eq!([7, 8].map(|now| slow.frame_shown(|| now)), [7, 7]);
     }
 }

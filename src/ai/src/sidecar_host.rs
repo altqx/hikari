@@ -2,7 +2,7 @@ use crate::sandbox::{
     ProcessHandle, ProcessStart, Sandbox, SandboxCoverage, StartedProcess, start_unconfined,
     warn_incomplete,
 };
-use crate::{AiApiHost, ApiCaller, ApiError, api_errors};
+use crate::{AiApiHost, ApiCaller, ApiError, ApiReply, api_errors};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::OsString;
@@ -225,6 +225,30 @@ fn error_body(code: i32, message: String, data: Value) -> Value {
         err.insert("data".to_owned(), data);
     }
     json!({ "error": Value::Object(err) })
+}
+
+/// Submits what `request` asks for. The sidecar can cancel it, which ends its slow work.
+fn submit_for(
+    request: &Arc<SidecarRequest>,
+    hikari: &dyn AiApiHost,
+    caller: &ApiCaller,
+    operation: &str,
+    params: Value,
+    done: ApiReply,
+) {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let waiting = Arc::clone(&cancelled);
+    let asked = Arc::downgrade(request);
+    request.on_cancel(move || {
+        cancelled.store(true, Ordering::SeqCst);
+        if let Some(asked) = asked.upgrade()
+            && asked.open()
+        {
+            asked.fail(rpc::REQUEST_CANCELLED, "cancelled", Value::Null);
+        }
+    });
+    let waiting = Arc::new(move || !waiting.load(Ordering::SeqCst));
+    hikari.submit_while(caller, operation, params, waiting, done);
 }
 
 fn fail_api(request: &SidecarRequest, error: ApiError) {
@@ -1421,6 +1445,7 @@ impl HostCore {
                     Err(err) => fail_api(&req_admit, err),
                     Ok(adm) => {
                         let ran = adm.ran;
+                        let req_waits = Arc::clone(&req_admit);
                         let done = Box::new(move |res| {
                             if let Some(ran) = ran {
                                 ran(&res);
@@ -1430,7 +1455,7 @@ impl HostCore {
                                 Err(err) => fail_api(&req_admit, err),
                             }
                         });
-                        hikari.submit(&adm.caller, &op_name, op_params, done);
+                        submit_for(&req_waits, &*hikari, &adm.caller, &op_name, op_params, done);
                     }
                 }
             });
@@ -1487,10 +1512,12 @@ impl HostCore {
             default_caller
         };
 
-        match hikari.call(&caller, &operation, call_params) {
-            Ok(val) => request.respond(val),
-            Err(err) => fail_api(&request, err),
-        }
+        let answered = Arc::clone(&request);
+        let done = Box::new(move |result| match result {
+            Ok(val) => answered.respond(val),
+            Err(err) => fail_api(&answered, err),
+        });
+        submit_for(&request, &*hikari, &caller, &operation, call_params, done);
     }
 
     fn gate_session(
