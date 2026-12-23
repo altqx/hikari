@@ -92,7 +92,7 @@ pub(super) fn section(
 /// qt-final's `SettingsRow`: the label over its control, highlighted under the mouse.
 pub(super) fn form_row(
     id: impl Into<ElementId>,
-    label: SharedString,
+    label: impl IntoElement,
     control: impl IntoElement,
     cx: &App,
 ) -> impl IntoElement {

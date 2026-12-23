@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::pin::pin;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -33,16 +34,24 @@ use crate::component_section::AiComponentSectionView;
 use crate::settings_bridge::flush_ai_settings_outbound;
 use crate::{tr_bundled, tr_cx};
 
+mod agent;
+mod inline_actions;
 mod models;
 mod parts;
 mod provider_form;
 mod providers;
+mod setting_rows;
+mod skills;
 mod web_search;
 
-use models::{FileSetting, RoleButton, RolePicker};
+use agent::CostCaps;
+use inline_actions::{ActionEditor, InlineFields};
+use models::{RoleButton, RolePicker};
 pub(crate) use parts::failure_text;
 use parts::{bullet_box, check_note, direction, section, tracked};
 use provider_form::ProviderFormView;
+use setting_rows::FileSetting;
+use skills::SkillsList;
 use web_search::SearchKeyEntry;
 
 const SECTION_GAP: f32 = 24.0;
@@ -69,6 +78,7 @@ pub struct AiSettingsPageRegistration {
     settings: Arc<Mutex<AiSettingsStore>>,
     mcp_servers: Arc<AiMcpServers>,
     mcp: Option<Arc<AiMcp>>,
+    skills_folder: Option<PathBuf>,
 }
 
 impl AiSettingsPageRegistration {
@@ -85,7 +95,14 @@ impl AiSettingsPageRegistration {
             settings,
             mcp_servers,
             mcp,
+            skills_folder: None,
         }
+    }
+
+    /// The folder with the user's own skills.
+    pub fn with_skills_folder(mut self, folder: Option<PathBuf>) -> Self {
+        self.skills_folder = folder;
+        self
     }
 }
 
@@ -104,10 +121,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     literal_title: None,
                     keywords_ftl: None,
                     project: false,
-                    setting_ids: vec![
-                        Cow::Borrowed(setting_ids::AI_OFF),
-                        Cow::Borrowed(setting_ids::AI_PROMPT_CACHING),
-                    ],
+                    setting_ids: vec![Cow::Borrowed(setting_ids::AI_OFF)],
                 },
                 SettingsSectionMeta {
                     id: Cow::Borrowed("ai-providers"),
@@ -145,14 +159,7 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     literal_title: None,
                     keywords_ftl: None,
                     project: false,
-                    setting_ids: vec![
-                        Cow::Borrowed(setting_ids::AI_AGENT_MODE),
-                        Cow::Borrowed(setting_ids::AI_AGENT_THREAD_CAP_CENTS),
-                        Cow::Borrowed(setting_ids::AI_AGENT_DAILY_CAP_CENTS),
-                        Cow::Borrowed(setting_ids::AI_AGENT_COST_METER),
-                        Cow::Borrowed(setting_ids::AI_AGENT_AUTO_COMPACT),
-                        Cow::Borrowed(setting_ids::AI_AGENTS_CUSTOM),
-                    ],
+                    setting_ids: vec![Cow::Borrowed(setting_ids::AI_AGENTS_CUSTOM)],
                 },
                 SettingsSectionMeta {
                     id: Cow::Borrowed("ai-mcp"),
@@ -169,12 +176,57 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     ],
                 },
                 SettingsSectionMeta {
+                    id: Cow::Borrowed("ai-agent"),
+                    title_ftl: Cow::Borrowed("options-agent"),
+                    literal_title: None,
+                    keywords_ftl: None,
+                    project: false,
+                    setting_ids: vec![
+                        Cow::Borrowed(setting_ids::AI_AGENT_MODE),
+                        Cow::Borrowed(setting_ids::AI_AGENT_THREAD_CAP_CENTS),
+                        Cow::Borrowed(setting_ids::AI_AGENT_DAILY_CAP_CENTS),
+                        Cow::Borrowed(setting_ids::AI_AGENT_COST_METER),
+                        Cow::Borrowed(setting_ids::AI_AGENT_AUTO_COMPACT),
+                    ],
+                },
+                SettingsSectionMeta {
+                    id: Cow::Borrowed("ai-skills"),
+                    title_ftl: Cow::Borrowed("options-skills"),
+                    literal_title: None,
+                    keywords_ftl: None,
+                    project: false,
+                    setting_ids: Vec::new(),
+                },
+                SettingsSectionMeta {
+                    id: Cow::Borrowed("ai-inline"),
+                    title_ftl: Cow::Borrowed("options-inline-actions"),
+                    literal_title: None,
+                    keywords_ftl: None,
+                    project: false,
+                    setting_ids: vec![
+                        Cow::Borrowed(setting_ids::AI_INLINE_ACTIONS),
+                        Cow::Borrowed(setting_ids::AI_INLINE_TRANSLATE_TO),
+                        Cow::Borrowed(setting_ids::AI_INLINE_CONTEXT_LINES),
+                    ],
+                },
+                SettingsSectionMeta {
                     id: Cow::Borrowed("ai-components"),
                     title_ftl: Cow::Borrowed("options-ai-components"),
                     literal_title: None,
                     keywords_ftl: None,
                     project: false,
                     setting_ids: vec![Cow::Borrowed(setting_ids::AI_AUTO_UPDATE)],
+                },
+                SettingsSectionMeta {
+                    id: Cow::Borrowed("ai-privacy"),
+                    title_ftl: Cow::Borrowed("options-privacy"),
+                    literal_title: None,
+                    keywords_ftl: None,
+                    project: false,
+                    setting_ids: vec![
+                        Cow::Borrowed(setting_ids::AI_PROMPT_CACHING),
+                        Cow::Borrowed(setting_ids::AI_EXCLUDE),
+                    ],
                 },
                 SettingsSectionMeta {
                     id: Cow::Borrowed("ai-project"),
@@ -206,8 +258,19 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
         let mcp_servers = Arc::clone(&self.mcp_servers);
         let mcp = self.mcp.clone();
         let features = self.features.clone();
+        let skills_folder = self.skills_folder.clone();
         cx.new(|cx| {
-            AiSettingsPageView::new(state, features, settings, controller, mcp_servers, mcp, cx)
+            let mut page = AiSettingsPageView::new(
+                state,
+                features,
+                settings,
+                controller,
+                mcp_servers,
+                mcp,
+                cx,
+            );
+            page.set_skills_folder(skills_folder, cx);
+            page
         })
         .into()
     }
@@ -243,6 +306,11 @@ pub struct AiSettingsPageView {
     role_picker: Option<RolePicker>,
     translation_models: Option<[FileSetting; 2]>,
     search_key: Option<SearchKeyEntry>,
+    cost_caps: Option<CostCaps>,
+    skills: SkillsList,
+    action_editor: Option<ActionEditor>,
+    inline_fields: Option<InlineFields>,
+    never_sent: Option<FileSetting>,
     components: Entity<AiComponentSectionView>,
     messages: Entity<MessageHost>,
     _changes: Task<()>,
@@ -266,9 +334,12 @@ impl AiSettingsPageView {
         mcp: Option<Arc<AiMcp>>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sub = cx.observe(&state, |_this, _state, cx| {
+        let sub = cx.observe(&state, |this, state, cx| {
+            let project = state.read(cx).project_root.clone();
+            this.set_skills_project(project, cx);
             cx.notify();
         });
+        let skills = SkillsList::of_project(state.read(cx).project_root.clone());
         let _i18n_sub = cx
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
@@ -306,6 +377,11 @@ impl AiSettingsPageView {
             role_picker: None,
             translation_models: None,
             search_key: None,
+            cost_caps: None,
+            skills,
+            action_editor: None,
+            inline_fields: None,
+            never_sent: None,
             components,
             messages: cx.new(|cx| MessageHost::new(i18n, cx)),
             features,
@@ -321,6 +397,7 @@ impl AiSettingsPageView {
             _settings_sub,
         };
         page.sync_search_service(cx);
+        page.read_skill_folders(cx);
         page
     }
 
@@ -681,6 +758,9 @@ impl Render for AiSettingsPageView {
         let providers = self.providers_section(cx);
         let models = self.models_section(window, cx);
         let web_search = self.web_search_section(window, cx);
+        let agent = self.agent_section(window, cx);
+        let inline = self.inline_section(window, cx);
+        let privacy = self.privacy_section(window, cx);
         let page = page
             .child(tracked(&self.page_bounds, div()).absolute().size_full())
             .children(self.role_picker_view())
@@ -688,11 +768,15 @@ impl Render for AiSettingsPageView {
             .child(models)
             .child(web_search)
             .child(self.agents_section(cx))
-            .child(self.mcp_section(cx));
-        if self.components.read(cx).present(cx) {
+            .child(self.mcp_section(cx))
+            .child(agent)
+            .child(self.skills_section(window, cx))
+            .child(inline);
+        let page = if self.components.read(cx).present(cx) {
             page.child(self.components_section(cx))
         } else {
             page
-        }
+        };
+        page.child(privacy)
     }
 }

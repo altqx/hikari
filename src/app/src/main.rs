@@ -536,13 +536,16 @@ fn install_ai_runtime(
     cx.set_global(AiSettingsBridgeHandle(bridge));
 
     cx.update_global::<SettingsPageRegistry, _>(|pages, _| {
-        pages.register(AiSettingsPageRegistration::new(
-            ai_settings_controller,
-            features.clone(),
-            Arc::clone(&settings),
-            mcp_servers,
-            Some(mcp),
-        ));
+        pages.register(
+            AiSettingsPageRegistration::new(
+                ai_settings_controller,
+                features.clone(),
+                Arc::clone(&settings),
+                mcp_servers,
+                Some(mcp),
+            )
+            .with_skills_folder(user_folder.map(|folder| folder.join("ai").join("skills"))),
+        );
     });
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
         panels.register(AgentPanelRegistration::new(agent_controller.clone()));
