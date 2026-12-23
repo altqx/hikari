@@ -757,6 +757,7 @@ impl TemplateEditorView {
                 enabled: None,
                 checked: None,
                 detail: None,
+                needs: &[],
             },
             MenuItem::Separator,
             MenuItem::view(note),
