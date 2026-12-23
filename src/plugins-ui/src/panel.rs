@@ -16,8 +16,9 @@ use hikari_shell::controls::{
     Button, CheckBox, LinkButton, Popover, Segment, SegmentedButtons, ToolButton,
 };
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, EmptyStateView, I18nEntity, PanelDescriptor,
-    PanelRegistration, SettingsHandle, active_theme, colour_to_rgba, panel_padding_px,
+    CommandAvailability, CommandRegistry, EmptyStateView, I18nEntity, LocaleDirectionExt as _,
+    PanelDescriptor, PanelRegistration, SettingsHandle, active_theme, colour_to_rgba,
+    panel_padding_px, program_direction,
 };
 use hikari_theme::{IconBridge, ThemeMetrics};
 use serde_json::{Value, json};
@@ -27,7 +28,7 @@ use crate::controller::{
 };
 use crate::installing::{ask_uninstall, edit_installed, pick_plugin_package, roll_back, tell};
 use crate::market::{MarketStatus, MarketplaceHandle, setting};
-use crate::market_view::{MarketView, t};
+use crate::market_view::{MarketView, t, text_padding};
 use crate::marketplace::Offer;
 use crate::runtime::PluginRuntimeGlobal;
 use crate::wiring::{
@@ -94,19 +95,19 @@ fn bar(
     };
     let icon = IconBridge::try_global(cx)
         .and_then(|icons| icons.icon_element(icon_role, px(16.0), normal, accent, false, window));
-    div()
+    let dir = program_direction(cx);
+    text_padding(div(), 10.0, 6.0, dir)
         .flex()
         .flex_col()
         .gap(px(6.0))
         .py(px(6.0))
-        .pl(px(10.0))
-        .pr(px(6.0))
         .bg(colour_to_rgba(roles.raised()))
         .border_y_1()
         .border_color(colour_to_rgba(roles.line()))
         .child(
             div()
                 .flex()
+                .flex_row_for(dir)
                 .items_center()
                 .gap(px(8.0))
                 .children(icon)
@@ -115,8 +116,9 @@ fn bar(
         .child(
             div()
                 .flex()
+                .flex_row_for(dir)
                 .flex_wrap()
-                .justify_end()
+                .justify_end_for(dir)
                 .gap(px(8.0))
                 .children(buttons),
         )
@@ -305,9 +307,8 @@ impl PluginsPanelView {
                 .on_toggle(move |on, _, cx| set_setting(id, on, cx))
         };
         let note = |id: &str| {
-            div()
+            text_padding(div(), 22.0, 0.0, program_direction(cx))
                 .max_w(px(300.0))
-                .pl(px(22.0))
                 .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
                 .child(t(cx, id, &[]))
         };
@@ -367,6 +368,7 @@ impl PluginsPanelView {
         let muted = colour_to_rgba(roles.muted());
         let line = colour_to_rgba(roles.line());
         let danger = colour_to_rgba(roles.danger());
+        let dir = program_direction(cx);
 
         let icon_el = IconBridge::try_global(cx).and_then(|b| {
             b.icon_element(
@@ -415,6 +417,7 @@ impl PluginsPanelView {
             .child(
                 div()
                     .flex()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(ThemeMetrics::SPACING[1]))
                     .children(icon_el)
@@ -437,7 +440,7 @@ impl PluginsPanelView {
             let link = LinkButton::new("pluginRollBack", label)
                 .icon("undo")
                 .on_click(move |_, _, cx| roll_back(&plugin, cx));
-            pane = pane.child(div().flex().child(link));
+            pane = pane.child(div().flex().flex_row_for(dir).child(link));
         }
 
         if let Some(since) = &details.built_in_since {
@@ -479,6 +482,7 @@ impl PluginsPanelView {
         };
         let mut actions = div()
             .flex()
+            .flex_row_for(dir)
             .flex_wrap()
             .items_center()
             .gap(px(ThemeMetrics::SPACING[1]));
@@ -595,6 +599,7 @@ impl Panel for PluginsPanelView {
         });
         div()
             .flex()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .gap_1()
             .children(icon)
@@ -682,6 +687,7 @@ impl Render for PluginsPanelView {
         let tab_bar = div()
             .id("plugins-panel-tabs")
             .flex()
+            .flex_row_for(program_direction(cx))
             .flex_wrap()
             .items_center()
             .gap(px(ThemeMetrics::SPACING[1]))
@@ -729,6 +735,7 @@ impl Render for PluginsPanelView {
             .gap(px(ThemeMetrics::SPACING[1]))
             .bg(bg)
             .text_color(text)
+            .text_align_for(program_direction(cx))
             .p(pad)
             .track_focus(&self.focus_handle)
             .child(tab_bar);

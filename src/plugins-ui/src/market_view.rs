@@ -2,13 +2,15 @@ use std::rc::Rc;
 
 use gpui::accesskit::Role;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight, KeyDownEvent,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent,
     ObjectFit, Render, Rgba, ScrollHandle, ScrollStrategy, SharedString, StyledImage as _,
     Subscription, UniformListScrollHandle, Window, div, img, prelude::*, px, uniform_list,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_shell::controls::{Button, ComboBox, LinkButton, ScrollBar, TextField, with_tooltip};
-use hikari_shell::{active_theme, colour_to_rgba};
+use hikari_shell::{
+    LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba, program_direction,
+};
 use hikari_theme::{IconBridge, ThemeMetrics};
 
 use crate::installing::text;
@@ -27,7 +29,7 @@ pub(crate) fn t(cx: &App, id: &str, args: &[&str]) -> SharedString {
 }
 
 #[derive(Clone, Copy)]
-struct Colours {
+pub(crate) struct Colours {
     text: Rgba,
     muted: Rgba,
     line: Rgba,
@@ -39,7 +41,7 @@ struct Colours {
 }
 
 impl Colours {
-    fn active(cx: &App) -> Self {
+    pub(crate) fn active(cx: &App) -> Self {
         let roles = active_theme(cx).roles;
         Self {
             text: colour_to_rgba(roles.text()),
@@ -65,6 +67,7 @@ fn badge(role: &str, label: SharedString, colour: Rgba, window: &Window, cx: &Ap
     div()
         .flex_none()
         .flex()
+        .flex_row_for(program_direction(cx))
         .items_center()
         .gap(px(3.0))
         .children(icon(role, 12.0, window, cx))
@@ -78,6 +81,36 @@ fn heading(label: SharedString) -> AnyElement {
         .font_weight(FontWeight::BOLD)
         .child(label)
         .into_any_element()
+}
+
+/// A mark over the edge where a row of the list begins.
+pub(crate) fn chosen_mark(c: Colours, dir: LayoutDirection) -> Div {
+    let mark = div().absolute().top_0().w(px(3.0)).h_full().bg(c.accent);
+    if dir.is_rtl() {
+        mark.right_0()
+    } else {
+        mark.left_0()
+    }
+}
+
+/// The scroll bar over the edge where the rows of a list end.
+pub(crate) fn list_bar(bar: ScrollBar, dir: LayoutDirection) -> Div {
+    let edge = div().absolute().top_0().bottom_0().child(bar);
+    if dir.is_rtl() {
+        edge.left_0()
+    } else {
+        edge.right_0()
+    }
+}
+
+/// Padding for the edges where text begins and ends.
+pub(crate) fn text_padding(el: Div, start: f32, end: f32, dir: LayoutDirection) -> Div {
+    let (left, right) = if dir.is_rtl() {
+        (end, start)
+    } else {
+        (start, end)
+    };
+    el.pl(px(left)).pr(px(right))
 }
 
 /// The Marketplace view of the Plugins panel.
@@ -218,7 +251,9 @@ impl MarketView {
     ) -> AnyElement {
         let c = Colours::active(cx);
         let chosen = self.chosen.as_ref() == Some(&listing.id);
-        let mut title = div().flex().items_center().gap(px(6.0)).child(
+        let dir = program_direction(cx);
+        let row = div().flex().flex_row_for(dir).items_center();
+        let mut title = row.gap(px(6.0)).child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -253,18 +288,10 @@ impl MarketView {
             .h(px(ROW_HEIGHT))
             .px(px(8.0))
             .flex()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(8.0))
-            .when(chosen, |row| {
-                let bar = div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .w(px(3.0))
-                    .h_full()
-                    .bg(c.accent);
-                row.bg(c.select).child(bar)
-            })
+            .when(chosen, |row| row.bg(c.select).child(chosen_mark(c, dir)))
             .child(self.picture(listing, 32.0, window, cx))
             .child(
                 div().flex_1().min_w_0().child(title).child(
@@ -363,14 +390,10 @@ impl MarketView {
         let handle = self.rows.0.borrow().base_handle.clone();
         frame
             .child(rows)
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .child(ScrollBar::vertical("marketListBar", &handle)),
-            )
+            .child(list_bar(
+                ScrollBar::vertical("marketListBar", &handle),
+                program_direction(cx),
+            ))
             .into_any_element()
     }
 
@@ -383,6 +406,7 @@ impl MarketView {
                     div()
                         .flex_none()
                         .flex()
+                        .flex_row_for(program_direction(cx))
                         .items_center()
                         .gap(px(4.0))
                         .children(icon("plugin-installed", 16.0, window, cx))
@@ -412,7 +436,8 @@ impl MarketView {
         if listing.screenshots.is_empty() {
             return None;
         }
-        let mut shots = div().flex().flex_wrap().gap(px(8.0));
+        let dir = program_direction(cx);
+        let mut shots = div().flex().flex_row_for(dir).flex_wrap().gap(px(8.0));
         for (index, shot) in listing.screenshots.iter().enumerate() {
             let picture = self.market.update(cx, |market, cx| {
                 market.media(&shot.url, MediaKind::Screenshot, cx)
@@ -432,6 +457,7 @@ impl MarketView {
     }
 
     fn facts(&self, listing: &ShownListing, c: Colours, cx: &App) -> AnyElement {
+        let dir = program_direction(cx);
         let fact = |text: SharedString| div().h(px(FACT_HEIGHT)).truncate().child(text);
         let mut names = div().flex_none().text_color(c.muted);
         let mut values = div().flex_1().min_w_0();
@@ -451,11 +477,13 @@ impl MarketView {
             let link = LinkButton::new("marketSource", shown.to_owned())
                 .icon("open-link")
                 .on_click(move |_, _, cx| cx.open_url(&repo));
-            values = values.child(div().h(px(FACT_HEIGHT)).flex().items_center().child(link));
+            let row = div().h(px(FACT_HEIGHT)).flex().flex_row_for(dir);
+            values = values.child(row.items_center().child(link));
         }
         div()
             .pt(px(6.0))
             .flex()
+            .flex_row_for(dir)
             .gap(px(16.0))
             .child(names)
             .child(values)
@@ -469,8 +497,10 @@ impl MarketView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let dir = program_direction(cx);
         let mut badges = div()
             .flex()
+            .flex_row_for(dir)
             .flex_wrap()
             .items_center()
             .gap_x(px(6.0))
@@ -510,14 +540,14 @@ impl MarketView {
             let lines = listing.permissions.iter();
             lines.map(|line| line.clone().into()).collect()
         };
-        let mut details = div()
+        let mut details = text_padding(div(), 0.0, ScrollBar::THICKNESS + 2.0, dir)
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .pr(px(ScrollBar::THICKNESS + 2.0))
             .child(
                 div()
                     .flex()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(10.0))
                     .child(self.picture(listing, 48.0, window, cx))
@@ -531,7 +561,7 @@ impl MarketView {
             )
             .children(
                 self.action(listing, window, cx)
-                    .map(|a| div().flex().child(a)),
+                    .map(|a| div().flex().flex_row_for(dir).child(a)),
             )
             .children(refusal.map(|why| div().text_color(c.danger).child(why)))
             .child(description)
@@ -564,6 +594,7 @@ impl MarketView {
         let list = self.focus.clone();
         div()
             .flex()
+            .flex_row_for(program_direction(cx))
             .gap(px(6.0))
             .child(
                 div()
@@ -627,14 +658,10 @@ impl Render for MarketView {
                         .track_scroll(&self.details)
                         .child(self.listing(listing, c, window, cx)),
                 )
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right_0()
-                        .child(ScrollBar::vertical("marketDetailsBar", &self.details)),
-                )
+                .child(list_bar(
+                    ScrollBar::vertical("marketDetailsBar", &self.details),
+                    program_direction(cx),
+                ))
         });
         div()
             .flex_1()
@@ -642,6 +669,7 @@ impl Render for MarketView {
             .flex()
             .flex_col()
             .gap(px(ThemeMetrics::SPACING[1]))
+            .text_align_for(program_direction(cx))
             .text_color(c.text)
             .child(self.filters(cx))
             .child(self.list(found, c, cx))
