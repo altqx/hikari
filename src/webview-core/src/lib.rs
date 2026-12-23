@@ -9,6 +9,7 @@ pub mod ledger;
 pub mod limits;
 pub mod platform;
 pub mod protocol;
+pub mod text_menu;
 pub mod warnings;
 
 pub use backend::{
@@ -35,4 +36,5 @@ pub use protocol::{
     AllowedNavigation, FULL_TRUST_REQUIRED_ERROR, MAX_ASSET_BYTES, PLUGIN_SCHEME, ProtocolResponse,
     allow_new_window, plugin_url, serve_plugin_request, validate_panel_entry,
 };
+pub use text_menu::{PageTextCommand, PageTextMenu, TextMenuCallback};
 pub use warnings::{MAX_WARNINGS_PER_MINUTE, PanelWarningLimiter, WARNING_WINDOW};
