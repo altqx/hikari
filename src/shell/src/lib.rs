@@ -36,6 +36,7 @@ pub mod keymap;
 pub use hikari_hotkeys as keymap_data;
 pub mod launch;
 pub mod line_advance;
+pub mod line_loop;
 pub mod lua_trust;
 pub mod menu_bar;
 pub mod menu_data;
@@ -195,6 +196,7 @@ pub use launch::{
     format_crash_record, is_app_link, launch_files, parse_app_link, parse_crash_record,
     parse_file_url,
 };
+pub use line_loop::LineLoop;
 pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
 pub use menu_bar::{
     LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuContributions, MenuItem,
@@ -274,7 +276,7 @@ pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
     ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsHandle, SharedSessionHandle,
-    StatusBarHandle, TapTimingOn, TaskPoolGlobal, ToastHandle, WorkspaceHandle,
+    StatusBarHandle, TapTimingOn, TaskPoolGlobal, ToastHandle, VideoRequest, WorkspaceHandle,
 };
 pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
