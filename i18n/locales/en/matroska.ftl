@@ -245,6 +245,7 @@ matroska-mux-template-place = Save in
 matroska-mux-template-save = Save
 matroska-mux-template-name-taken = There is already a preset with this name.
 matroska-mux-template-bad-name = This name can’t be used for a file.
+matroska-mux-template-would-lose-text = This would remove comments from the preset. Save it as a new template.
 matroska-mux-template-not-saved = Couldn’t save the template: { $reason }
 
 matroska-mux-no-video-selected = No video selected

@@ -38,7 +38,7 @@ use super::fonts::{
 use super::hashes::input_hash;
 use super::hss::chapter_count;
 use super::picks::{Choices, FilePicks, KeptIn, NotRemembered, PickedVideo};
-use super::presets::PresetList;
+use super::presets::{NotSaved, PresetList};
 use super::queue::{self, NewJob};
 use super::template::{TemplateForm, preset_name};
 use super::{
@@ -171,7 +171,7 @@ pub(super) struct MuxWindow {
     /// The plans of the preset the next window starts with, without and with the file's choices.
     without_own: MuxPlan,
     as_kept: MuxPlan,
-    template_failure: Option<String>,
+    template_failure: Option<SharedString>,
     plan: MuxPlan,
     fields: Vec<TrackFields>,
     fonts: Fonts,
@@ -564,7 +564,12 @@ impl MuxWindow {
                 self.preset = Some(id);
                 self.stage = Stage::Editing;
             }
-            Err(reason) => self.template_failure = Some(reason.to_string()),
+            Err(why) => {
+                self.template_failure = Some(match why {
+                    NotSaved::WouldLoseText => tr(cx, "matroska-mux-template-would-lose-text"),
+                    NotSaved::Io(error) => error.to_string().into(),
+                });
+            }
         }
         cx.notify();
     }
@@ -1692,7 +1697,7 @@ impl MuxWindow {
                 tr_args(
                     cx,
                     "matroska-mux-template-not-saved",
-                    &[("reason", self.template_failure.clone()?)],
+                    &[("reason", self.template_failure.clone()?.to_string())],
                 ),
                 Vec::new(),
             ),
