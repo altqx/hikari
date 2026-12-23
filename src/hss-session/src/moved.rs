@@ -111,6 +111,9 @@ impl Moved {
     }
 
     fn fix_mux(&mut self, block: &mut HssBlock) {
+        if let HssBlock::Mux(mux) = block {
+            mux.append.iter_mut().for_each(|file| self.fix(file));
+        }
         let paths = match block {
             HssBlock::Mux(mux) => [
                 mux.source.as_mut(),

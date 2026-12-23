@@ -74,6 +74,7 @@ fn expected_chapters(
                 .starts_with('<');
             is_xml.then(|| parse_chapters_xml(&written)).transpose()
         }
+        (ChapterSourceChoice::Video, _) if !plan.appended.is_empty() => Ok(None),
         (ChapterSourceChoice::Video, _) => match plan.video_file() {
             Some(video) if is_matroska(video) => read_chapters(tools, video, cancel).map(Some),
             _ => Ok(None),

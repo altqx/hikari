@@ -43,7 +43,7 @@ MKVToolNix's Multiplexer model, with every option (Q921, Q947):
   - under each root, its tracks, its chapters, its tags and its attachments;
   - each row has a tick (keep), the type glyph, the name and the language;
   - rows drag to reorder, and the order is the output's track order;
-  - the header has **Add files…**, **Append files…** and ⋯.
+  - the header has **Add files…**, **Append files…** and ⋯. An appended file goes on where the source video ends, and shows under its tracks. Each kept track goes on with the one of the same number in the appended file, and mkvmerge says when the two don't fit. The appended file's chapters follow when the video's are used; its attachments aren't taken, and the font check covers its subtitles.
 - **The property panel**, on the right, edits the selected row in groups:
   - General: name, language ([BCP 47](#languages)), the eight flags (Default, Enabled, Forced, Hearing impaired, Visual impaired, Text descriptions, Original, Commentary), tags, compression;
   - Timing: delay and stretch, default duration or FPS, timestamp file;
@@ -270,7 +270,8 @@ Owner addition after Q949. **Import MKVToolNix settings…** (Global 5399, and a
 | `chapters` (a file), `chapterLanguage`, `chapterCharacterSet`, `chapterDelay`, `chapterStretchBy`, `chapterCueNameFormat` | `--chapters …` and its options, and the chapter picker set to **None**. The chapter editor imports the file as `[chapter]` blocks |
 | `chapterGenerationMode`, `chapterGenerationNameTemplate`, `chapterGenerationInterval` | `--generate-chapters …` and `--generate-chapters-name-template …` |
 | `chapterTitleNumber`, `audioEmphasis` | Not kept |
-| `appendedFiles`, `additionalParts` | Not kept until **Append files** is there |
+| `appendedFiles` | The video's are `append:` files. Those of another file aren't kept |
+| `additionalParts` | Not kept |
 | `isPlaylist`, `playlistFiles` (Blu-ray playlists) | Not kept: the import says "Playlists aren't supported" |
 | `destinationAuto`, `destinationUniquenessSuffix`, `firstInputFileName`, `probeRangePercentage`, `setAspectRatio`, `…WasPresent`, `aacSbrWasDetected`, `size` | GUI state, not kept |
 | A file that is missing, that no relative path leads to, or on a network share where neither the settings file nor the `.hss` or `.ass` is | Not kept |

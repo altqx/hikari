@@ -284,6 +284,7 @@ pub fn build_mkvmerge_options(
     }
 
     let files = plan.track_files();
+    let video = plan.video_file();
     for file in &files {
         refuse_hss(file)?;
         if is_same_file(file, &plan.output_path) {
@@ -298,9 +299,20 @@ pub fn build_mkvmerge_options(
                 push_track(&mut options, track, version >= ENABLED_FLAG_MIN_VERSION)?;
             }
         }
-        options.push_alone("(");
-        options.push_alone(&path_str(file));
-        options.push_alone(")");
+        options.push_input(file);
+        if Some(*file) == video {
+            for appended in &plan.appended {
+                refuse_hss(appended)?;
+                if is_same_file(appended, &plan.output_path) {
+                    return Err(MuxError::OutputReplacesInput);
+                }
+                push_tracks(&mut options, plan, file);
+                push_chapters(&mut options, plan, file);
+                options.push_alone("--no-attachments");
+                options.push_alone("+");
+                options.push_input(appended);
+            }
+        }
     }
 
     for attachment in plan.attachments.iter().filter(|a| a.keep) {
@@ -326,8 +338,13 @@ pub fn build_mkvmerge_options(
         .iter()
         .filter(|track| track.keep)
         .filter_map(|track| {
-            let file = files.iter().position(|file| track.source_file == *file)?;
-            Some(format!("{file}:{}", track.source_track_id))
+            let before = files.iter().take_while(|file| track.source_file != **file);
+            let places = before.map(|file| match Some(*file) == video {
+                true => 1 + plan.appended.len(),
+                false => 1,
+            });
+            let place: usize = places.sum();
+            Some(format!("{place}:{}", track.source_track_id))
         })
         .collect();
     if !order.is_empty() {
@@ -340,6 +357,20 @@ pub fn build_mkvmerge_options(
 
 /// Which tracks, attachments and chapters mkvmerge takes from `file`.
 fn push_selection(options: &mut Options, plan: &MuxPlan, file: &Path) {
+    push_tracks(options, plan, file);
+    let attachments = || {
+        plan.source_attachments
+            .iter()
+            .filter(|attachment| attachment.source_file == file)
+    };
+    if attachments().any(|attachment| !attachment.keep) {
+        let kept = attachments().filter(|a| a.keep).map(|a| a.id);
+        options.push_ids("--attachments", "--no-attachments", kept);
+    }
+    push_chapters(options, plan, file);
+}
+
+fn push_tracks(options: &mut Options, plan: &MuxPlan, file: &Path) {
     for (track_type, some, none) in [
         (TrackType::Video, "--video-tracks", "--no-video"),
         (TrackType::Audio, "--audio-tracks", "--no-audio"),
@@ -353,15 +384,9 @@ fn push_selection(options: &mut Options, plan: &MuxPlan, file: &Path) {
             .map(|t| t.source_track_id);
         options.push_ids(some, none, kept);
     }
-    let attachments = || {
-        plan.source_attachments
-            .iter()
-            .filter(|attachment| attachment.source_file == file)
-    };
-    if attachments().any(|attachment| !attachment.keep) {
-        let kept = attachments().filter(|a| a.keep).map(|a| a.id);
-        options.push_ids("--attachments", "--no-attachments", kept);
-    }
+}
+
+fn push_chapters(options: &mut Options, plan: &MuxPlan, file: &Path) {
     let takes_chapters =
         plan.chapters_choice == ChapterSourceChoice::Video && plan.video_file() == Some(file);
     if !takes_chapters {
@@ -449,6 +474,12 @@ impl Options {
 
     fn push(&mut self, option: &str, value: String) {
         self.0.extend([option.to_owned(), value]);
+    }
+
+    fn push_input(&mut self, file: &Path) {
+        for part in ["(", &path_str(file), ")"] {
+            self.push_alone(part);
+        }
     }
 
     fn push_file(&mut self, option: &str, file: &Path) {

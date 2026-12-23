@@ -19,6 +19,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     FileDialogRole, FileFilter, OpenFileRequest, active_theme, dialog_text_size, program_direction,
+    video_filters,
 };
 
 use super::text;
@@ -737,6 +738,37 @@ impl MuxWindow {
             .into_any_element()
     }
 
+    fn appended_rows(
+        &self,
+        plan: &MuxPlan,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let p = palette(cx);
+        let muted = active_theme(cx).roles.muted();
+        let rows = plan.appended.iter().enumerate().map(|(at, file)| {
+            let weak = cx.entity().downgrade();
+            let removed = file.clone();
+            let label = tr(cx, "matroska-mux-remove-file");
+            let remove =
+                Button::new(("mux-remove-appended", at), label).on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |this, cx| this.remove_appended(&removed, cx));
+                });
+            let name = tr_args(cx, "matroska-mux-appended", &[("file", name_of(file))]);
+            row(cx)
+                .items_center()
+                .gap(px(6.0))
+                .w_full()
+                .h(px(ROW_HEIGHT))
+                .px(px(8.0))
+                .children(icon("file-video", 14.0, muted, p.raw_accent, window, cx))
+                .child(div().flex_1().min_w_0().truncate().child(name))
+                .child(remove)
+                .into_any_element()
+        });
+        rows.collect()
+    }
+
     fn tree(&self, plan: &MuxPlan, window: &Window, cx: &mut Context<Self>) -> Div {
         let p = palette(cx);
         let muted = active_theme(cx).roles.muted();
@@ -774,6 +806,9 @@ impl MuxWindow {
             for index in tracks {
                 rows.push(self.tree_track(index, plan, window, cx));
             }
+            if at == 0 {
+                rows.extend(self.appended_rows(plan, window, cx));
+            }
         }
         let scroll = &self.advanced.tree_scroll;
         let bar = ScrollBar::vertical("mux-tree-bar", scroll);
@@ -797,6 +832,18 @@ impl MuxWindow {
                 let _ = weak.update(cx, |this, cx| this.browse_files(window, cx));
             },
         );
+        let weak = cx.entity().downgrade();
+        let append = icon_text_button(
+            "mux-append-files",
+            "add",
+            tr(cx, "matroska-mux-append-files"),
+            self.is_read(),
+            window,
+            cx,
+            move |_, window, cx| {
+                let _ = weak.update(cx, |this, cx| this.browse_appended(window, cx));
+            },
+        );
         div()
             .w(px(TREE_WIDTH))
             .flex_none()
@@ -814,8 +861,10 @@ impl MuxWindow {
                     .justify_between()
                     .px(px(8.0))
                     .py(px(6.0))
+                    .flex_wrap()
+                    .gap(px(6.0))
                     .child(section_label(tr(cx, "matroska-mux-tracks"), cx))
-                    .child(add),
+                    .child(row(cx).flex_wrap().gap(px(6.0)).child(add).child(append)),
             )
             .child(
                 div()
@@ -1340,6 +1389,12 @@ impl MuxWindow {
         if let Some(dialogs) = dialogs(cx) {
             dialogs.open_files(request, start, prompt, cx, done);
         }
+    }
+
+    fn browse_appended(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.browse(true, video_filters(), window, cx, |this, files, _, cx| {
+            this.append_files(files, cx);
+        });
     }
 
     pub(super) fn browse_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {

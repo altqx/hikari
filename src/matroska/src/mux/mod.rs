@@ -359,6 +359,10 @@ pub struct MuxPlan {
     pub title: Option<String>,
     pub deterministic_seed: Option<u64>,
     pub tracks: Vec<MuxTrackPlan>,
+    /// The files that go on where the video ends, in their order. Each track goes on with the one
+    /// that has its number there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub appended: Vec<PathBuf>,
     pub source_attachments: Vec<SourceAttachmentPlan>,
     pub attachments: Vec<MuxAttachmentPlan>,
     pub chapters_choice: ChapterSourceChoice,
@@ -458,6 +462,7 @@ impl MuxPlan {
         std::iter::once(&self.output_path)
             .chain(of_tracks)
             .chain(named.into_iter().flatten())
+            .chain(&self.appended)
             .chain(self.source_attachments.iter().map(|a| &a.source_file))
             .chain(self.attachments.iter().map(|a| &a.path))
             .map(PathBuf::as_path)

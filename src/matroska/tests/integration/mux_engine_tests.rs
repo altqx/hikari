@@ -9,6 +9,7 @@ use hikari_matroska::mux::chapters::{
 use hikari_matroska::mux::cli::{MuxCli, MuxCliTask};
 use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
 use hikari_matroska::mux::presets::preset_from_plan;
+use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::recipes::{
     AddedSubtitle, MuxInputs, MuxPreset, build_mkvmerge_options, build_plan_from_preset,
 };
@@ -21,7 +22,8 @@ use hikari_matroska::mux::{
     MIN_MKVTOOLNIX_VERSION, MkvToolNixTools, MkvToolNixVersion, MuxAttachmentPlan, MuxError,
     MuxMismatch, MuxPlan, MuxTrackPlan, OutputTokens, TrackFlags, TrackMismatch, TrackType,
     VideoHashCache, compute_mux_input_hash, deterministic_seed, expand_output_pattern,
-    font_mime_type, mkvmerge_version, parse_mkvmerge_version, verify_muxed_output,
+    find_mkvtoolnix, font_mime_type, mkvmerge_version, parse_mkvmerge_version, read_source,
+    verify_muxed_output,
 };
 use hikari_matroska::timecodes::Timecodes;
 
@@ -544,6 +546,15 @@ fn options_hold_every_choice_and_only_what_the_version_knows() {
     let no_chapters = |options: &[String]| options.iter().filter(|o| *o == "--no-chapters").count();
     assert_eq!((no_chapters(before_video), no_chapters(from_video)), (1, 0));
     assert!(!options.contains(&"unticked.ass".to_owned()));
+
+    let mut longer = plan.clone();
+    longer.appended = vec!["ep04b.mkv".into(), "ep04c.mkv".into()];
+    let after = MuxTrackPlan::new("after.ass", 0, TrackType::Subtitles, "SubStationAlpha");
+    longer.tracks.push(after);
+    let options = build_mkvmerge_options(&longer, NEWEST).unwrap();
+    assert!(has_pair(&options, "--track-order", "0:0,1:0,1:1,4:0"));
+    let last = ["--no-attachments", "+", "(", "ep04c.mkv", ")"];
+    assert!(options.windows(last.len()).any(|part| part == last));
 
     let for_54 = build_mkvmerge_options(&plan, MIN_MKVTOOLNIX_VERSION).unwrap();
     assert!(options.contains(&"--track-enabled-flag".to_owned()));

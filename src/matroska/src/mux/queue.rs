@@ -289,6 +289,7 @@ pub fn keep_files(plan: &mut MuxPlan, from: &Path, into: &Path) -> Result<(), Mu
     let attached = plan.attachments.iter_mut();
     let files = tracks
         .chain(named.into_iter().flatten())
+        .chain(&mut plan.appended)
         .chain(in_sources.map(|attachment| &mut attachment.source_file))
         .chain(attached.map(|attachment| &mut attachment.path));
     for file in files {

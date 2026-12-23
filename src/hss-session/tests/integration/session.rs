@@ -394,6 +394,7 @@ style: Default
 
 [mux]
 source: raw/ep.mkv
+append: raw/b.mkv
 
 [mux-track extra/commentary.mka#1]
 name: Commentary
@@ -433,15 +434,18 @@ name: Commentary
         .blocks
         .iter()
         .filter_map(|block| match block {
-            HssBlock::Mux(mux) => mux.source.as_deref(),
-            HssBlock::MuxTrack(track) => Some(track.key.as_str()),
+            HssBlock::Mux(mux) => Some([mux.source.as_deref()?, mux.append.first()?].to_vec()),
+            HssBlock::MuxTrack(track) => Some(vec![track.key.as_str()]),
             _ => None,
         })
+        .flatten()
         .collect();
-    assert_eq!(
-        mux,
-        ["../ep01/raw/ep.mkv", "../ep01/extra/commentary.mka#1"]
-    );
+    let moved_files = [
+        "../ep01/raw/ep.mkv",
+        "../ep01/raw/b.mkv",
+        "../ep01/extra/commentary.mka#1",
+    ];
+    assert_eq!(mux, moved_files);
 
     let reopened =
         SubtitleDocument::new(open_hss_file(&save.bytes, &target, Some(&project)).document);

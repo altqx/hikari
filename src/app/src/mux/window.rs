@@ -511,6 +511,7 @@ impl MuxWindow {
                         track.keep = old.keep;
                     }
                 }
+                planned.plan.appended = mem::take(&mut self.plan.appended);
                 planned.plan.attachments = mem::take(&mut self.plan.attachments);
                 planned.plan.source_attachments = mem::take(&mut self.plan.source_attachments);
                 self.preset = preset;
@@ -597,6 +598,28 @@ impl MuxWindow {
         cx.notify();
     }
 
+    /// Lets `files` go on where the video ends.
+    pub(super) fn append_files(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let video = self.video.as_ref().map(|video| &video.file);
+        for file in files {
+            if Some(&file) != video && !self.plan.appended.contains(&file) {
+                self.plan.appended.push(file);
+            }
+        }
+        self.read_fonts_again(cx);
+    }
+
+    pub(super) fn remove_appended(&mut self, file: &Path, cx: &mut Context<Self>) {
+        self.plan.appended.retain(|appended| appended != file);
+        self.read_fonts_again(cx);
+    }
+
+    fn read_fonts_again(&mut self, cx: &mut Context<Self>) {
+        self.font_inputs = None;
+        self.check_the_fonts(cx);
+        cx.notify();
+    }
+
     fn add_tracks(&mut self, added: Added, window: &mut Window, cx: &mut Context<Self>) {
         let Some(video) = &mut self.video else {
             return;
@@ -642,9 +665,7 @@ impl MuxWindow {
         let attachments = &mut self.plan.source_attachments;
         attachments.retain(|attachment| attachment.source_file != muxed);
         self.show_plan_in_fields(window, cx);
-        self.font_inputs = None;
-        self.check_the_fonts(cx);
-        cx.notify();
+        self.read_fonts_again(cx);
     }
 
     pub(super) fn check_the_fonts(&mut self, cx: &mut Context<Self>) {

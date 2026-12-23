@@ -535,6 +535,7 @@ The recipe for muxing this track into a video ([Muxing to MKV](../ux/mkv-mux.md)
 | Field | Value | Default |
 | --- | --- | --- |
 | `source:` | The source video, a relative path | the header's `video:` |
+| `append:` | A file that goes on where the source video ends, a relative path. Repeated, in order. Each kept track of the video goes on with the track of the same number | none |
 | `output:` | The output name pattern, with [the tokens](../ux/mkv-mux.md#output-names) | the preset's, or `mux/{video}.mkv` |
 | `title:` | The segment title, with the tokens | none |
 | `chapters:` | `hss`, `video` or `none` (Q931) | `hss` when this file has chapters, else `video` when the video has some, else `none` |

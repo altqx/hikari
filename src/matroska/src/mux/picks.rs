@@ -24,6 +24,9 @@ const ATTACHMENT: &str = "attachment";
 #[serde(rename_all = "kebab-case", default)]
 pub struct MuxPicks {
     pub source: Option<String>,
+    /// The files that go on where the source video ends.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub append: Vec<String>,
     pub output: Option<String>,
     pub title: Option<String>,
     pub chapters: Option<ChapterSourceChoice>,
@@ -337,6 +340,11 @@ pub fn apply_picks(
     );
     plan.legacy_font_types |= picks.legacy_font_types;
     plan.subset_fonts |= picks.subset_fonts;
+    if !picks.append.is_empty() {
+        let named = picks.append.iter().cloned().map(Some);
+        let appended = named.filter_map(|file| allowed_file(&file, &mut left_out));
+        plan.appended = appended.collect();
+    }
     let tags = allowed_file(&picks.global_tags, &mut left_out);
     plan.global_tags_file = tags.or(plan.global_tags_file.take());
     let info = allowed_file(&picks.segment_info, &mut left_out);
@@ -684,6 +692,15 @@ pub fn changed_picks(
         ],
         &own.segment_info,
     )?;
+    let appended = [&plan.appended, &with.appended, &without.appended];
+    let own_appended = Some(own.append.clone());
+    let appended = pick(appended, &own_appended, |files| {
+        let name = |file: &PathBuf| {
+            relative(file).ok_or_else(|| MuxError::NotNameable { file: file.clone() })
+        };
+        files.iter().map(name).collect()
+    })?;
+    picks.append = appended.unwrap_or_default();
     picks.split = pick(
         [&plan.split, &with.split, &without.split],
         &own.split,
