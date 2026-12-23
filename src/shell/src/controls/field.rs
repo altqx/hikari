@@ -12,7 +12,7 @@ use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaSta
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::Tier;
-use hikari_theme::Colour;
+use hikari_theme::{Colour, UiFont};
 
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 use crate::text_menu::TextMenu;
@@ -317,6 +317,7 @@ impl RenderOnce for TextField {
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
+            .line_height(UiFont::label_height(cx))
             .text_size(px(size))
             .text_color(rgba(if self.disabled {
                 c.disabled
@@ -778,6 +779,7 @@ impl RenderOnce for ComboBox {
             COMBO_TEXT_LEFT,
             COMBO_TEXT_RIGHT,
         )
+        .h(px(combo_box_height(window, cx)))
         .id(self.id.clone())
         .a11y_combobox(self.label.clone(), current_text.clone(), open)
         .min_w(px(self.min_width))
@@ -1007,6 +1009,7 @@ impl RenderOnce for EditableComboBox {
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
+            .line_height(UiFont::label_height(cx))
             .text_size(
                 self.font
                     .as_ref()
@@ -1082,7 +1085,9 @@ impl RenderOnce for EditableComboBox {
             frame = menu.attach(frame, cx);
         }
         let mut face = frame
-            .when_some(self.height, |face, height| face.h(px(height)))
+            .h(px(self
+                .height
+                .unwrap_or_else(|| combo_box_height(window, cx))))
             .id(self.id.clone())
             .a11y_combobox(self.label.unwrap_or_default(), text.clone(), open)
             .role(accesskit::Role::EditableComboBox)
@@ -1677,6 +1682,7 @@ impl Render for SpinBox {
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
+            .line_height(UiFont::label_height(cx))
             .text_size(body_text(cx))
             .text_center()
             .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
@@ -1729,6 +1735,11 @@ impl Render for SpinBox {
         }
         frame
     }
+}
+
+/// qt-final `ComboBox`: only the text line itself grows the 24 px box.
+fn combo_box_height(window: &Window, cx: &App) -> f32 {
+    CONTROL_HEIGHT.max(label_height(window, cx))
 }
 
 /// qt-final's `SpinBox` is Fusion's, which keeps its 4 px top and bottom padding around the
