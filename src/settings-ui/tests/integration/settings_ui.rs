@@ -3,22 +3,25 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, Focusable as _, Subscription, TestAppContext,
-    VisualTestContext, px, size,
+    App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, TestAppContext, VisualTestContext, Window, div, px, size,
 };
 use gpui_component::Root;
 use hikari_i18n::Pseudo;
-use hikari_settings::{Defaults, SETTING_DEFINITIONS, SettingDisposition};
+use hikari_settings::{
+    Defaults, SETTING_DEFINITIONS, SettingDisposition, SettingValue, WindowId, ids,
+};
 use hikari_settings_ui::{
-    SettingsPanelView, ShortcutItem, ShortcutsPageView, SystemColorScheme, register_settings_ui,
+    SettingsPanelView, ShortcutItem, ShortcutsPageView, SystemColorScheme, open_settings_dialog,
+    register_settings_ui,
 };
 use hikari_shell::keymap_data::{
     HotkeyAnswer, HotkeyFilterMode, RegisteredMacroCommand, RegisteredPluginCommand,
 };
 use hikari_shell::{
-    HotkeyWindow, I18nEntity, I18nHandle, KeymapEntity, KeymapHandle, LayoutDirection,
+    DialogHost, HotkeyWindow, I18nEntity, I18nHandle, KeymapEntity, KeymapHandle, LayoutDirection,
     SettingsChanged, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
-    assert_pseudo_localized, install_shell_globals,
+    assert_pseudo_localized, dialog_window_handle, install_shell_globals,
 };
 use hikari_theme::ThemeType;
 
@@ -315,4 +318,48 @@ fn settings_panel_localizes_page_headers_and_shortcuts_and_mirrors_rtl(cx: &mut 
     vcx.update(|window, cx| {
         window.draw(cx).clear(cx);
     });
+}
+
+struct DialogOpener(Entity<DialogHost>);
+
+impl Render for DialogOpener {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+#[gpui::test]
+fn settings_open_again_at_the_page_shown_last(cx: &mut TestAppContext) {
+    let _sub =
+        cx.update(|cx| setup_globals(cx, SettingsEntity::in_memory(Defaults::default()), None));
+    let (settings, i18n) = cx.update(|cx| {
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        settings
+            .update(cx, |settings, cx| {
+                let video = SettingValue::Text("video".to_owned());
+                settings.set(ids::WORKSPACE_SETTINGS_PAGE, video, cx)
+            })
+            .expect("a page");
+        (settings, cx.global::<I18nHandle>().0.clone())
+    });
+    let (_, opener) = cx.add_window_view(|_, cx| DialogOpener(cx.new(|_| DialogHost::new(i18n))));
+    for time in ["first", "second"] {
+        opener.update(|_, cx| open_settings_dialog(None, cx));
+        opener.run_until_parked();
+        let dialog = opener
+            .update(|_, cx| dialog_window_handle("settings", cx)?.window(cx))
+            .expect("Settings is open");
+        let mut dialog = VisualTestContext::from_window(dialog, opener);
+        for _ in 0..5 {
+            dialog.update(|window, cx| window.simulate_next_frame(cx));
+            dialog.run_until_parked();
+        }
+        let page = settings.read_with(opener, |settings, _| {
+            settings.text(ids::WORKSPACE_SETTINGS_PAGE, WindowId::YOURS)
+        });
+        assert_eq!(page, "video", "{time}");
+        dialog.simulate_keystrokes("escape");
+        dialog.run_until_parked();
+        assert_eq!(opener.windows().len(), 1);
+    }
 }
