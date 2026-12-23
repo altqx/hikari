@@ -528,7 +528,7 @@ impl<S: SettingsStorage> CrashReports<S> {
     }
 
     /// [`Self::write_tail`] as work for another thread. `None` when the tail isn't kept.
-    pub fn tail_write(&self) -> Option<impl FnOnce() -> bool + Send + 'static> {
+    pub fn tail_write(&self) -> Option<impl FnOnce() -> bool + Send + use<S>> {
         let path = self.config.log_tail.clone()?;
         let body = self.tail.join("\n");
         Some(move || {
