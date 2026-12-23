@@ -87,10 +87,13 @@ pub(super) fn service_name(id: &str) -> String {
     .to_owned()
 }
 
+/// What a text keeps beside its buttons before they move to the next row.
+const TEXT_BESIDE_BUTTONS: f32 = 120.0;
+
 fn card_title(icon: &str, text: SharedString, window: &Window, cx: &App) -> Div {
     flow_row(cx)
         .flex_1()
-        .min_w_0()
+        .min_w(px(TEXT_BESIDE_BUTTONS))
         .items_center()
         .gap(px(8.0))
         .child(theme_icon(icon, 14.0, true, window, cx))
@@ -207,6 +210,7 @@ impl AgentPanelView {
     }
 
     fn toggle_expanded(&mut self, index: usize, tag: u32, cx: &mut Context<Self>) {
+        self.timeline_unfolds = true;
         if !self.expanded.remove(&(index, tag)) {
             self.expanded.insert((index, tag));
         }
@@ -393,6 +397,7 @@ impl AgentPanelView {
     ) -> Div {
         flow_row(cx).child(link_button(id, "chevron-down", label, window, cx).on_click(
             cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.timeline_unfolds = true;
                 this.expanded.insert((index, tag));
                 cx.notify();
             }),
@@ -811,6 +816,7 @@ impl AgentPanelView {
             .child(
                 flow_row(cx)
                     .w_full()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
                     .child(card_title(
@@ -1019,6 +1025,7 @@ impl AgentPanelView {
         card_view = card_view.child(
             flow_row(cx)
                 .w_full()
+                .flex_wrap()
                 .items_center()
                 .gap(px(6.0))
                 .child(card_title(
@@ -1169,12 +1176,7 @@ impl AgentPanelView {
                 (_, "cap" | "dailyCap") => "agent-withdrawn-the-cost-cap-stopped",
                 _ => "agent-no-longer-needed",
             };
-            card_view = card_view.child(
-                div()
-                    .whitespace_nowrap()
-                    .text_color(colour_to_rgba(roles.muted()))
-                    .child(tr_cx(cx, key)),
-            );
+            card_view = card_view.child(wrap_label(tr_cx(cx, key), roles.muted()));
         }
         card_view.into_any_element()
     }
@@ -1214,6 +1216,7 @@ impl AgentPanelView {
             lua = lua.child(
                 flow_row(cx)
                     .w_full()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
                     .child(card_title("run-script", title, window, cx))
@@ -1339,6 +1342,7 @@ impl AgentPanelView {
         lua.child(
             flow_row(cx)
                 .w_full()
+                .flex_wrap()
                 .items_center()
                 .gap(px(6.0))
                 .child(theme_icon(
@@ -1351,7 +1355,7 @@ impl AgentPanelView {
                 .child(
                     div()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(px(TEXT_BESIDE_BUTTONS))
                         .text_color(colour_to_rgba(if status == "ran" || running {
                             roles.text()
                         } else {
@@ -1463,6 +1467,7 @@ impl AgentPanelView {
                 .child(
                     flow_row(cx)
                         .w_full()
+                        .flex_wrap()
                         .items_center()
                         .gap(px(6.0))
                         .child(theme_icon(
@@ -1479,7 +1484,7 @@ impl AgentPanelView {
                         .child(
                             div()
                                 .flex_1()
-                                .min_w_0()
+                                .min_w(px(TEXT_BESIDE_BUTTONS))
                                 .text_color(colour_to_rgba(if installed || status == "running" {
                                     roles.text()
                                 } else {
@@ -1513,6 +1518,7 @@ impl AgentPanelView {
             .child(
                 flow_row(cx)
                     .w_full()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
                     .child(card_title(
@@ -1756,6 +1762,7 @@ impl AgentPanelView {
                     .child(
                         flow_row(cx)
                             .id(("agentCompactionToggle", index))
+                            .min_w_0()
                             .p(px(2.0))
                             .items_center()
                             .gap(px(4.0))
@@ -1778,7 +1785,12 @@ impl AgentPanelView {
                                         cx,
                                     ))
                             })
-                            .child(div().text_color(colour_to_rgba(roles.muted())).child(label)),
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_color(colour_to_rgba(roles.muted()))
+                                    .child(label),
+                            ),
                     )
                     .child(line()),
             )
@@ -2037,6 +2049,7 @@ impl AgentPanelView {
         .child(
             flow_row(cx)
                 .w_full()
+                .flex_wrap()
                 .items_center()
                 .gap(px(6.0))
                 .child(card_title(
@@ -2114,12 +2127,13 @@ impl AgentPanelView {
                     .child(
                         flow_row(cx)
                             .w_full()
+                            .flex_wrap()
                             .items_center()
                             .gap(px(6.0))
                             .child(
                                 div()
                                     .flex_1()
-                                    .min_w_0()
+                                    .min_w(px(TEXT_BESIDE_BUTTONS))
                                     .text_ellipsis()
                                     .whitespace_nowrap()
                                     .font_weight(FontWeight::SEMIBOLD)
