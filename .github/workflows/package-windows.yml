@@ -308,7 +308,8 @@ jobs:
           test -f symbols-check/hikari-plugin-host.pdb
           test -f symbols-check/hikari-lua-helper.pdb
           test -f symbols-check/hikarisub-confine.pdb
-          python3 tools/crash/posthog_symbols.py symbols-check --dry-run --dwarf-reduce /bin/true
+          cargo build --release --locked --manifest-path tools/crash/dwarf_reduce/Cargo.toml
+          python3 tools/crash/posthog_symbols.py symbols-check --dry-run
 
       - name: Build the installer
         run: |

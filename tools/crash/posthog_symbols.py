@@ -5,7 +5,7 @@ posthog_symbols.py DIR [--dry-run] [--fail-above BYTES] [--dwarf-reduce PATH]
 
 Each goes up as the symbol set posthog-cli makes for an ELF, under the debug id the app sends in `$debug_images`,
 unless PostHog already has one under that id.
-posthog-cli takes no PDB, and uploads hikarisub.debug's full DWARF, which is over PostHog's limits.
+posthog-cli takes no PDB, and uploads hikarisub.debug's full DWARF, which is over PostHog's limits, as is HikariSub.pdb.
 Needs objcopy, zstd and dwarf-reduce (`cargo build --release` in tools/crash/dwarf_reduce).
 Reads POSTHOG_CLI_API_KEY, POSTHOG_CLI_PROJECT_ID and POSTHOG_CLI_HOST.
 """
@@ -136,10 +136,12 @@ def symbol_sets(folder):
 
 
 def debug_data(path, dwarf_reduce=DWARF_REDUCE):
-    """The file's bytes; an ELF's uncompressed, so zstd can pack them, with only the DWARF cymbal reads."""
-    if path.suffix.lower() == ".pdb":
-        return path.read_bytes()
+    """The file with only what cymbal reads; an ELF's sections uncompressed, so zstd can pack them."""
     with tempfile.TemporaryDirectory() as scratch:
+        if path.suffix.lower() == ".pdb":
+            pdb = Path(scratch) / "reduced.pdb"
+            subprocess.run([str(dwarf_reduce), str(path), str(pdb)], check=True)
+            return pdb.read_bytes()
         plain, reduced, out = (Path(scratch) / name for name in ("plain", "reduced", "out"))
         reduced.mkdir()
         subprocess.run(["objcopy", "--decompress-debug-sections", str(path), str(plain)], check=True)
