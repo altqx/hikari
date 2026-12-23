@@ -780,7 +780,7 @@ impl GitEngine {
         }
     }
 
-    fn has_branch(&self, repo: &Path, name: &str) -> Result<bool, VcsFailure> {
+    pub(crate) fn has_branch(&self, repo: &Path, name: &str) -> Result<bool, VcsFailure> {
         let full = format!("refs/heads/{name}");
         let args = svec(&["show-ref", "--verify", "--quiet", &full]);
         let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;

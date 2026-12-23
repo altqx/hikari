@@ -4,9 +4,10 @@ use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
+use hikari_vcs::hosts::HostKind;
 use hikari_vcs::{
-    AskpassBridge, GitEngine, PushTarget, RepoOperation, SignInPrompt, TrustMode, VcsProblem,
-    askpass_client_exchange, find_git_executable,
+    AskpassBridge, GitEngine, PushTarget, RepoOperation, RequestedBranch, RequestedFileKind,
+    SignInPrompt, TrustMode, VcsProblem, askpass_client_exchange, find_git_executable,
 };
 
 use crate::git_engine_tests::{TempDir, commit_file, configure_repo_identity};
@@ -266,4 +267,60 @@ mod over_http {
             format!("http://{site}/hub.git")
         );
     }
+}
+
+#[test]
+fn a_pull_request_of_a_fork_is_compared_from_where_it_branched_and_checked_out_once() {
+    let tmp = TempDir::new("pull-request");
+    let engine = trusted_engine();
+    let (hub, mine) = hub_and_mine(&tmp, &engine);
+    let fork = clone_of(&hub, tmp.path.join("fork"), &engine);
+    git(&fork, &["mv", "ep01.ass", "signs.ass"]);
+    fs::write(fork.join("new.txt"), "new\n").unwrap();
+    git(&fork, &["add", "new.txt"]);
+    git(&fork, &["commit", "-qm", "Signs"]);
+    git(&fork, &["push", "-q", "origin", "HEAD:refs/pull/7/head"]);
+    commit_file(&engine, &fork, "later\n", "Not in the pull request");
+    git(&fork, &["reset", "-q", "--hard", "HEAD~2"]);
+    let since = git(&fork, &["rev-parse", "HEAD"]);
+    commit_file(&engine, &fork, "base moved on\n", "Base again");
+    git(&fork, &["push", "-q", "origin", "main"]);
+
+    let request = RequestedBranch {
+        remote: "origin".to_owned(),
+        site: HostKind::GitHub,
+        number: 7,
+        head_branch: "main".to_owned(),
+        is_on_remote: false,
+        head_commit: git(&hub, &["rev-parse", "refs/pull/7/head"]),
+        base_branch: "main".to_owned(),
+        base_commit: git(&hub, &["rev-parse", "main"]),
+    };
+    assert!(!engine.has_pull_request(&mine, &request).unwrap());
+    engine.fetch_pull_request(&mine, &request).unwrap();
+    assert!(engine.has_pull_request(&mine, &request).unwrap());
+
+    let changes = engine.requested_changes(&mine, &request).unwrap();
+    assert_eq!(changes.since, since);
+    let files: Vec<_> = changes
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.old_path.as_deref(), file.kind))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("new.txt", None, RequestedFileKind::Added),
+            ("signs.ass", Some("ep01.ass"), RequestedFileKind::Renamed),
+        ]
+    );
+
+    let main_before = git(&mine, &["rev-parse", "main"]);
+    for _ in 0..2 {
+        engine.check_out_pull_request(&mine, &request).unwrap();
+        assert_eq!(git(&mine, &["branch", "--show-current"]), "pull-request-7");
+        assert_eq!(git(&mine, &["rev-parse", "HEAD"]), request.head_commit);
+        git(&mine, &["switch", "-q", "main"]);
+    }
+    assert_eq!(git(&mine, &["rev-parse", "main"]), main_before);
 }
