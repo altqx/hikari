@@ -1,0 +1,6 @@
+# MKVToolNix for the Windows package, shipped as mkvtoolnix/ beside the executable (ADR 0037): the programs and
+# their source, which goes to each release. The source's SHA-256 is the one that Debian has, too.
+#
+# name    version  sha256  url
+programs  104.0    74fc4c80a3c0dae127b6a392ede5f87ec5a24108c3709a1f1ec2cb1360087d78  https://mkvtoolnix.download/windows/releases/104.0/mkvtoolnix-64-bit-104.0.zip
+source    104.0    8f07b39d6cea1aad029f253e0e6e6a54c0e0f3ba91bfc3b2157915630d48a62b  https://mkvtoolnix.download/sources/mkvtoolnix-104.0.tar.xz
