@@ -1,16 +1,20 @@
 mod dock_panel;
 mod panel;
 
-use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription, WeakEntity};
+use std::collections::HashMap;
+
+use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription, WeakEntity, Window};
+use hikari_dock::DockWorkspace;
 use hikari_document::{DocumentId, DocumentSession, Selection};
 use hikari_panel_grid::{GridComparisonTables, GridTopRow, GridView, PANEL_GRID};
 use hikari_panel_reference::{
     AlsoInRow, LinkedSource, PANEL_REFERENCE, ReferenceNavigation, ReferenceToolbar,
 };
+use hikari_settings::WindowId;
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandError, CommandRegistry,
-    DocumentSessionChanged, DocumentSessionEntity, PanelAction, PanelRegistrationStore,
-    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, request_panel,
+    DocumentSessionChanged, DocumentSessionEntity, PanelRegistrationStore, WorkspaceChanged,
+    WorkspaceEntity, WorkspaceHandle,
 };
 use serde_json::{Value, json};
 
@@ -24,8 +28,8 @@ const GRID_SHOW_PREVIEW: &str = "GRID_SHOW_PREVIEW";
 #[derive(Default)]
 pub(super) struct ReferenceState {
     pub(super) navigation: ReferenceNavigation,
-    pub(super) grid: Option<WeakEntity<GridView>>,
-    pub(super) toolbar: Option<WeakEntity<ReferenceToolbar>>,
+    pub(super) grids: HashMap<WindowId, WeakEntity<GridView>>,
+    pub(super) toolbars: HashMap<WindowId, WeakEntity<ReferenceToolbar>>,
     pub(super) occurrences: Vec<AlsoInRow>,
     editing_session_sub: Option<Subscription>,
     pub(super) reference_session_sub: Option<Subscription>,
@@ -33,6 +37,18 @@ pub(super) struct ReferenceState {
 }
 
 impl Global for ReferenceState {}
+
+pub(super) fn reference_grids(cx: &App) -> Vec<Entity<GridView>> {
+    cx.try_global::<ReferenceState>()
+        .map(|state| {
+            state
+                .grids
+                .values()
+                .filter_map(WeakEntity::upgrade)
+                .collect()
+        })
+        .unwrap_or_default()
+}
 
 pub(super) fn workspace_entity(cx: &App) -> Option<Entity<WorkspaceEntity>> {
     cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone())
@@ -83,11 +99,21 @@ fn reference_panel_open(cx: &App) -> bool {
 
 fn sync_reference_dock(has_reference: bool, cx: &mut App) {
     if has_reference && grid_panel_open(cx) {
-        request_panel(PANEL_REFERENCE, PanelAction::Show, cx);
+        crate::panels::in_main_window(cx, show_reference_panel);
     } else if reference_panel_open(cx) {
         crate::panels::in_main_window(cx, |dock, window, cx| {
             crate::panels::close_panel(dock, PANEL_REFERENCE, window, cx);
         });
+    }
+}
+
+/// Opens the panel but leaves the keyboard where it was, as qt-final does.
+fn show_reference_panel(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
+    let focused = window.focused(cx);
+    crate::panels::show_panel(dock, PANEL_REFERENCE, window, cx);
+    match focused {
+        Some(focused) => window.focus(&focused, cx),
+        None => window.blur(cx),
     }
 }
 
@@ -111,12 +137,9 @@ pub(super) fn show_reference_row(row: usize, cx: &mut App) {
     session.update(cx, |s, cx| {
         s.set_selection(selection.clone(), cx);
     });
-    let grid = cx
-        .try_global::<ReferenceState>()
-        .and_then(|state| state.grid.as_ref()?.upgrade());
-    if let Some(grid) = grid {
+    for grid in reference_grids(cx) {
         grid.update(cx, |g, cx| {
-            g.set_selection(selection, Some(line_id), cx);
+            g.set_selection(selection.clone(), Some(line_id), cx);
             g.reveal_active_row(cx);
         });
     }
@@ -137,7 +160,7 @@ pub(super) fn follow_and_show(force: bool, cx: &mut App) {
     publish_navigation(cx);
 }
 
-/// Scrolls the linked reference along with the compared grid; its selection stays.
+/// Scrolls the linked reference in the compared grid's window along with it; its selection stays.
 fn scroll_with_compared_grid(cx: &mut App) {
     let (Some(top), Some(state)) = (
         cx.try_global::<GridTopRow>().copied(),
@@ -145,7 +168,9 @@ fn scroll_with_compared_grid(cx: &mut App) {
     ) else {
         return;
     };
-    let grid = state.grid.as_ref().and_then(WeakEntity::upgrade);
+    let grid = workspace_entity(cx)
+        .and_then(|ws| ws.read(cx).window_of(top.document))
+        .and_then(|window| state.grids.get(&window)?.upgrade());
     let row = with_linked_source(cx, |source| {
         let (target, _) = source.target?;
         (target == top.document)
@@ -267,7 +292,7 @@ pub(crate) fn install(cx: &mut App) {
             &ws,
             |_, event: &WorkspaceChanged, cx| match event {
                 WorkspaceChanged::Reference(reference) => {
-                    panel::bind_reference_grid(cx);
+                    panel::bind_reference_grids(cx);
                     follow_and_show(true, cx);
                     publish_title(cx);
                     sync_reference_dock(reference.is_some(), cx);
@@ -385,7 +410,7 @@ mod tests {
 
     #[gpui::test]
     fn a_linked_partner_scrolls_with_the_compared_grid(cx: &mut TestAppContext) {
-        let (panel, reference) = cx.update(|cx| {
+        let (panel, reference, other_window) = cx.update(|cx| {
             install_shell_globals(cx);
             let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
             settings.update(cx, |s, cx| {
@@ -411,9 +436,13 @@ mod tests {
             });
             let i18n = cx.new(|_| I18nEntity::bundled());
             let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
-            let reference = cx.new(GridView::new);
-            cx.global_mut::<ReferenceState>().grid = Some(reference.downgrade());
-            (panel, reference)
+            let [reference, other_window] = [WindowId(0), WindowId(1)].map(|window| {
+                let grid = cx.new(GridView::new);
+                let grids = &mut cx.global_mut::<ReferenceState>().grids;
+                grids.insert(window, grid.downgrade());
+                grid
+            });
+            (panel, reference, other_window)
         });
         cx.run_until_parked();
         cx.update(|cx| {
@@ -439,7 +468,11 @@ mod tests {
         };
         let (_, active) = scroll(0, cx);
         assert_eq!(active, Some(5));
+        let top_in_other_window =
+            |cx: &mut TestAppContext| cx.read(|cx| other_window.read(cx).top_visible_row());
+        let before = top_in_other_window(cx);
         assert_eq!(scroll(30, cx), (35, active));
+        assert_eq!(top_in_other_window(cx), before);
 
         cx.update(|cx| {
             cx.update_global::<ReferenceState, _>(|state, cx| {
