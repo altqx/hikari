@@ -1191,30 +1191,19 @@ impl DockWorkspace {
     /// Minimum extent required by panels currently docked in `placement` (including header height
     /// for bottom docks).
     pub fn dock_min_extent(&self, placement: DockPlacement, cx: &App) -> Pixels {
-        let state = self.dock_area.read(cx).dump(cx);
-        let dock_panel = match placement {
-            DockPlacement::Left => state.left_dock.as_ref().map(|d| d.panel()),
-            DockPlacement::Right => state.right_dock.as_ref().map(|d| d.panel()),
-            DockPlacement::Bottom => state.bottom_dock.as_ref().map(|d| d.panel()),
-            DockPlacement::Center => None,
+        let area = self.dock_area.read(cx);
+        let docked = |name: &str| {
+            let id = self.catalog.get(name)?.panel_id(cx);
+            find_panel_placement(area, id).filter(|&at| at == placement)
         };
-        let Some(panel_state) = dock_panel else {
-            return px(0.0);
-        };
-        let mut names = Vec::new();
-        collect_all_panel_names(panel_state, &mut names);
-        let mut min_extent = 0.0f32;
-        for name in names {
-            if let Some(size) = self.panel_min_sizes.get(&name) {
-                let needed = match placement {
-                    DockPlacement::Left | DockPlacement::Right => f32::from(size.width),
-                    DockPlacement::Bottom => f32::from(size.height) + DOCK_HEADER_HEIGHT,
-                    DockPlacement::Center => 0.0,
-                };
-                min_extent = min_extent.max(needed);
-            }
-        }
-        px(min_extent)
+        self.panel_min_sizes
+            .iter()
+            .filter_map(|(name, least)| match docked(name)? {
+                DockPlacement::Left | DockPlacement::Right => Some(least.width),
+                DockPlacement::Bottom => Some(least.height + px(DOCK_HEADER_HEIGHT)),
+                DockPlacement::Center => None,
+            })
+            .fold(px(0.0), Pixels::max)
     }
 
     /// Current live extent of `placement` from `DockArea`.
@@ -2114,21 +2103,6 @@ fn collect_active_panels(state: &PanelState, out: &mut Vec<String>) {
         PanelInfo::Stack { .. } => {
             for child in &state.children {
                 collect_active_panels(child, out);
-            }
-        }
-    }
-}
-
-fn collect_all_panel_names(state: &PanelState, out: &mut Vec<String>) {
-    match state.info {
-        PanelInfo::Panel(_) => {
-            if !state.panel_name.is_empty() {
-                out.push(state.panel_name.clone());
-            }
-        }
-        PanelInfo::Tabs { .. } | PanelInfo::Stack { .. } => {
-            for child in &state.children {
-                collect_all_panel_names(child, out);
             }
         }
     }
@@ -3062,6 +3036,50 @@ mod tests {
                 "{width}"
             );
         }
+    }
+
+    #[gpui::test]
+    fn the_least_dock_size_is_known_while_a_panel_draws(cx: &mut TestAppContext) {
+        let mut video = None;
+        let (ws, vcx) = cx.add_window_view(|window, cx| {
+            gpui_component::init(cx);
+            let catalog = PanelCatalog::new();
+            let panel = cx.new(|cx| StubPanel {
+                name: "video",
+                focus: cx.focus_handle(),
+            });
+            video = Some(panel.clone());
+            let entry = DockPanelEntry::new(DockPanelMeta::new("video", "video"), panel);
+            let view = entry.panel_view();
+            catalog.insert(entry);
+            DockWorkspace::new(
+                "test-dock",
+                catalog,
+                1,
+                move |area, window, cx| {
+                    area.update(cx, |a, cx| {
+                        a.add_panel_view(view, DockPlacement::Bottom, None, window, cx);
+                    });
+                    WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
+                },
+                WorkspaceEnvelope::new("Translation", DockAreaState::default()),
+                SideBarFrameState::with_defaults(&[], &[], 2400.0),
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            )
+        });
+        let least = vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                let body = gpui::size(px(462.0), px(200.0));
+                ws.set_panel_min_size("video", Some(body), window, cx);
+            });
+            video.unwrap().update(cx, |_, cx| {
+                [DockPlacement::Bottom, DockPlacement::Left]
+                    .map(|placement| ws.read(cx).dock_min_extent(placement, cx))
+            })
+        });
+        assert_eq!(least, [px(200.0 + DOCK_HEADER_HEIGHT), px(0.0)]);
     }
 
     #[gpui::test]
