@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak, mpsc};
 use std::thread::JoinHandle;
 
 use futures::channel::oneshot;
+use hikari_ai::StillWaiting;
 use hikari_api::{
     AlignRequest, AlignResult, AlignedWord, OverlayFrame, PixelRect, SmallFrames, VideoFrameData,
     VideoFrameRequest, composite_overlay,
@@ -144,7 +145,7 @@ impl SlowWork {
 type Reply = oneshot::Sender<Done>;
 
 enum VideoJob {
-    Work(VideoWork, Reply),
+    Work(VideoWork, StillWaiting, Reply),
     KeepOnly(Option<PathBuf>),
 }
 
@@ -190,8 +191,10 @@ impl Studio {
                 };
                 for job in jobs {
                     match job {
-                        VideoJob::Work(work, reply) => {
-                            let _ = reply.send(desk.run(&work));
+                        VideoJob::Work(work, waiting, reply) => {
+                            if waiting() {
+                                let _ = reply.send(desk.run(&work, &waiting));
+                            }
                         }
                         VideoJob::KeepOnly(video) => desk.keep_only(video.as_deref()),
                     }
@@ -210,12 +213,14 @@ impl Studio {
         let _ = self.video.send(VideoJob::KeepOnly(video));
     }
 
-    /// The answer, or a cancelled receiver when the work can't be started.
-    pub(super) fn run(&self, wanted: Wanted) -> oneshot::Receiver<Done> {
+    /// The answer, or a cancelled receiver when the work can't be started or nobody waits for it.
+    pub(super) fn run(&self, wanted: Wanted, waiting: &StillWaiting) -> oneshot::Receiver<Done> {
         let (reply, done) = oneshot::channel();
         match wanted {
             Wanted::Video(work) => {
-                let _ = self.video.send(VideoJob::Work(work, reply));
+                let _ = self
+                    .video
+                    .send(VideoJob::Work(work, Arc::clone(waiting), reply));
             }
             Wanted::Onsets(audio) => {
                 let found = Arc::clone(&self.onsets);
@@ -345,7 +350,7 @@ impl Desk {
         }
     }
 
-    fn run(&mut self, work: &VideoWork) -> Done {
+    fn run(&mut self, work: &VideoWork, waiting: &StillWaiting) -> Done {
         match work {
             VideoWork::Picture {
                 video,
@@ -356,7 +361,7 @@ impl Desk {
                 video,
                 request,
                 titles,
-            } => Done::Small(self.small(video, *request, titles.as_ref())),
+            } => Done::Small(self.small(video, *request, titles.as_ref(), waiting)),
             VideoWork::Overlay {
                 titles,
                 width,
@@ -417,6 +422,7 @@ impl Desk {
         video: &VideoFile,
         request: VideoFrameRequest,
         titles: Option<&Titles>,
+        waiting: &StillWaiting,
     ) -> Result<SmallFrames, u64> {
         let mut out = SmallFrames {
             width: 0,
@@ -424,6 +430,9 @@ impl Desk {
             pixels: Vec::new(),
         };
         for (nth, frame) in request.frames().enumerate() {
+            if !waiting() {
+                return Err(frame);
+            }
             let picture = self.picture(video, frame, titles, nth).ok_or(frame)?;
             let shrunk = shrink_frame(
                 &picture.bgra,

@@ -1,5 +1,5 @@
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::{env, fs, process};
 
 use gpui::{AppContext as _, TestAppContext};
@@ -343,19 +343,17 @@ fn a_call_from_the_window_thread_is_answered_later_and_never_waits(cx: &mut Test
     let waited = host.call(&caller, "documents.list", json!({}));
     assert_eq!(waited.unwrap_err().code, errors::UNAVAILABLE);
 
-    let answers = Arc::new(Mutex::new(Vec::new()));
-    let answered = Arc::clone(&answers);
+    let (answered, answers) = mpsc::channel();
     host.submit(
         &caller,
         "documents.list",
         json!({}),
-        Box::new(move |result| answered.lock().unwrap().push(result.unwrap())),
+        Box::new(move |result| answered.send(result.unwrap()).unwrap()),
     );
-    assert!(answers.lock().unwrap().is_empty());
+    assert!(answers.try_recv().is_err());
     cx.run_until_parked();
-    let answers = answers.lock().unwrap();
-    assert_eq!(answers.len(), 1);
-    assert_eq!(answers[0]["documents"][0]["document"], json!(document.0));
+    let answer = answers.recv().unwrap();
+    assert_eq!(answer["documents"][0]["document"], json!(document.0));
 }
 
 #[gpui::test]
