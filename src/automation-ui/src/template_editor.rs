@@ -1010,8 +1010,8 @@ impl TemplateEditorController {
     }
 
     /// Whether the edits since [`Self::set_trusted_by_host`] are the user's own in trusted code.
-    pub fn keeps_host_trust(&self) -> bool {
-        self.keeps_host_trust
+    pub fn take_host_trust(&mut self) -> bool {
+        std::mem::take(&mut self.keeps_host_trust)
     }
 
     /// Whether a newline in a template's text stays one.

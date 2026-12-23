@@ -27,8 +27,8 @@ use hikari_shell::{
     LocaleChanged, LogSeverity, LuaTrustGlobal, MediaSessionChanged, MediaSessionHandle,
     PluginContent, PreviewSource, ServiceRegistryGlobal, VideoChange, WindowDocumentChanged,
     WorkspaceChanged, WorkspaceHandle, allow_hss_lua, allow_hss_lua_codes, hide_from_video,
-    log_line, lua_trust, lua_trust_given, media_session_in, plugin_content, shell_window_of,
-    show_on_video, show_panel, show_status_message_in, waiting_hss_lua,
+    hss_lua_permission, log_line, lua_trust, lua_trust_given, media_session_in, plugin_content,
+    shell_window_of, show_on_video, show_panel, show_status_message_in, waiting_hss_lua,
 };
 use hikari_subtitle::LineId;
 
@@ -416,20 +416,31 @@ impl TemplateEditor {
         self.follow_reference(cx);
     }
 
-    /// Writes the edits of the templates into `real`. The user's own keep the trust they had.
+    /// Writes the edits of the templates into `real`. The user's own may run when all of its code could before.
     fn write_hss(
         hss: &mut HssTemplates,
-        controller: &TemplateEditorController,
+        controller: &mut TemplateEditorController,
         document: Option<DocumentId>,
         real: &mut DocumentSession,
         cx: &mut App,
     ) {
-        if !hss.write(real) || !controller.keeps_host_trust() {
+        let is_own = controller.take_host_trust();
+        if !hss.has_edits() {
             return;
         }
-        let codes = HssBinding::of(real.document()).map(|binding| lua_codes(binding.blocks()));
-        if let Some((document, codes)) = document.zip(codes) {
-            cx.defer(move |cx| allow_hss_lua_codes(document, codes, cx));
+        let codes = |real: &DocumentSession| {
+            let binding = HssBinding::of(real.document());
+            binding.map(|binding| lua_codes(binding.blocks()))
+        };
+        let before = codes(real).unwrap_or_default();
+        if !hss.write(real) || !is_own {
+            return;
+        }
+        if let Some((document, codes)) = document.zip(codes(real)) {
+            let permission = hss_lua_permission(document, cx);
+            if before.iter().all(|code| permission.allows(code)) {
+                cx.defer(move |cx| allow_hss_lua_codes(document, codes, cx));
+            }
         }
     }
 
@@ -488,7 +499,7 @@ impl TemplateEditor {
                         return;
                     };
                     this.controller.commit(&mut hss.session);
-                    Self::write_hss(hss, &this.controller, this.document, session, cx);
+                    Self::write_hss(hss, &mut this.controller, this.document, session, cx);
                 });
             });
             session.update(cx, |s, _| s.add_before_history_move_hook(commit))

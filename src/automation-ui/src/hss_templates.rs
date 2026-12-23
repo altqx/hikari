@@ -256,10 +256,14 @@ impl HssTemplates {
         preview
     }
 
+    pub(crate) fn has_edits(&self) -> bool {
+        self.session.revision() != self.written_revision
+    }
+
     /// Writes the edits of [`Self::session`] into `real`, as one undo step. `false` when there were
     /// none, or `real` didn't take them.
     pub(crate) fn write(&mut self, real: &mut DocumentSession) -> bool {
-        if self.session.revision() == self.written_revision {
+        if !self.has_edits() {
             return false;
         }
         self.written_revision = self.session.revision();
