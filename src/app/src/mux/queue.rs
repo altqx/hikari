@@ -1,8 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
@@ -10,19 +11,23 @@ use futures::future::join_all;
 use gpui::{App, AppContext as _, BorrowAppContext as _, Context, Entity, Global, SharedString};
 use hikari_dock::DockWorkspace;
 use hikari_fonts::{FontAttachment, FontServicePort};
-use hikari_matroska::mux::queue::{MuxJob, MuxJobState, MuxQueue, keep_files};
+use hikari_matroska::mux::queue::{
+    Confined, LoadedQueue, MuxJob, MuxJobState, MuxQueue, NewMuxJob, keep_files,
+};
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
-use hikari_matroska::mux::{MkvToolNixTools, MuxError, MuxMismatch, MuxPlan, read_source};
+use hikari_matroska::mux::{
+    MkvToolNixTools, MuxError, MuxMismatch, MuxPlan, output_place, read_source,
+};
 use hikari_mkv_panel::{
     BatchNews, MUX_ALL_COMMAND, MUX_CHANGED_COMMAND, MuxQueueAction, MuxQueueHandle,
     MuxQueuePanelRegistration, PANEL_MUX_QUEUE,
 };
 use hikari_panel_explorer::ProjectFileSearch;
-use hikari_settings::{WindowId, ids};
+use hikari_settings::{FolderLock, WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandRegistry, HotkeyWindow, LogSeverity, MenuItem,
-    PanelRegistrationStore, SettingsChanged, SettingsHandle, active_project, command_window,
-    log_notice, register_panel_menu, window_project,
+    PanelRegistrationStore, SettingsChanged, SettingsHandle, WorkspaceHandle, active_project,
+    command_window, log_notice, register_panel_menu, window_project,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -42,10 +47,14 @@ use crate::panels;
 
 const CLEAR_FINISHED: &str = "muxQueue.clearFinished";
 const MOST_AT_ONCE: i64 = 4;
+const QUEUE_ELSEWHERE: &str = "matroska-mux-error-queue-elsewhere";
+const LOOK_AGAIN_FOR_THE_QUEUE: Duration = Duration::from_secs(5);
 
 /// The muxes that run now, and where the queue is kept.
 struct Runner {
     folder: PathBuf,
+    /// Another running HikariSub that holds it runs the queue, and this one only shows it.
+    lock: QueueLock,
     running: HashMap<u64, Running>,
     batch: Option<Arc<AtomicBool>>,
     quitting: bool,
@@ -58,7 +67,72 @@ struct Running {
 
 impl Global for Runner {}
 
+enum QueueLock {
+    Held(#[expect(dead_code, reason = "held until the app quits")] FolderLock),
+    /// The folder is on a drive without locks.
+    NoLocks,
+    Elsewhere,
+}
+
+impl QueueLock {
+    fn take(folder: &Path) -> Self {
+        match FolderLock::try_lock(folder) {
+            Ok(Some(lock)) => Self::Held(lock),
+            Ok(None) => Self::Elsewhere,
+            Err(_) => Self::NoLocks,
+        }
+    }
+}
+
 impl Runner {
+    fn is_elsewhere(&self) -> bool {
+        matches!(self.lock, QueueLock::Elsewhere)
+    }
+
+    /// Reads the queue. One that can't be read as a whole is kept beside the new one.
+    fn load(&self) -> (MuxQueue, Option<Unread>) {
+        let file = self.queue_file();
+        let beside = file.with_extension("json.unreadable");
+        let loaded = match MuxQueue::load(&file) {
+            Ok(loaded) => loaded,
+            Err(why) => {
+                if !self.is_elsewhere() {
+                    let _ = fs::rename(&file, beside);
+                }
+                return (MuxQueue::default(), Some(Unread::All(why)));
+            }
+        };
+        let LoadedQueue {
+            queue,
+            unreadable_jobs,
+        } = loaded;
+        if unreadable_jobs == 0 {
+            if !self.is_elsewhere() {
+                self.forget_all_but(&queue);
+            }
+            return (queue, None);
+        }
+        if !self.is_elsewhere() {
+            let _ = fs::copy(&file, beside);
+        }
+        (queue, Some(Unread::Jobs(unreadable_jobs)))
+    }
+
+    /// Removes what jobs left that aren't in the queue any more.
+    fn forget_all_but(&self, queue: &MuxQueue) {
+        let entries = fs::read_dir(&self.folder).into_iter().flatten().flatten();
+        for entry in entries {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let id = name.strip_suffix(".log").unwrap_or(&name).parse();
+            if let Ok(id) = id
+                && queue.job(id).is_none()
+            {
+                self.forget(id);
+            }
+        }
+    }
+
     fn queue_file(&self) -> PathBuf {
         self.folder.join("queue.json")
     }
@@ -77,24 +151,34 @@ impl Runner {
     }
 }
 
+enum Unread {
+    All(MuxError),
+    Jobs(usize),
+}
+
+fn tell_unread(why: Option<Unread>, cx: &mut App) {
+    let text = match why {
+        None => return,
+        Some(Unread::All(why)) => text::error(&why, cx),
+        Some(Unread::Jobs(count)) => {
+            tr_count(cx, "matroska-mux-queue-jobs-unreadable", count as i64, &[])
+        }
+    };
+    log_notice(cx, LogSeverity::Warning, text, "");
+}
+
 /// Shows the queue kept in `folder` and goes on with its pending jobs.
 pub(crate) fn install(folder: PathBuf, cx: &mut App) {
     let runner = Runner {
+        lock: QueueLock::take(&folder),
         folder,
         running: HashMap::new(),
         batch: None,
         quitting: false,
     };
-    let loaded = MuxQueue::load(&runner.queue_file());
-    if loaded.is_err() {
-        let file = runner.queue_file();
-        let _ = fs::rename(&file, file.with_extension("json.unreadable"));
-    }
+    let (kept, unread) = runner.load();
+    let is_elsewhere = runner.is_elsewhere();
     cx.set_global(runner);
-    let (kept, unreadable) = match loaded {
-        Ok(queue) => (queue, None),
-        Err(why) => (MuxQueue::default(), Some(why)),
-    };
     let queue = cx.new(|_| kept);
     let batch = cx.new(|_| BatchNews::default());
     cx.set_global(MuxQueueHandle {
@@ -144,12 +228,48 @@ pub(crate) fn install(folder: PathBuf, cx: &mut App) {
     })
     .detach();
     cx.defer(move |cx| {
-        if let Some(why) = unreadable {
-            log_notice(cx, LogSeverity::Warning, text::error(&why, cx), "");
-        }
+        tell_unread(unread, cx);
         queue.update(cx, |_, cx| cx.notify());
         start_more(cx);
     });
+    if is_elsewhere {
+        take_over_later(cx);
+    }
+}
+
+/// Runs the queue once the other HikariSub, which may be one that an update replaces, has quit.
+fn take_over_later(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        loop {
+            let wait = cx.background_executor().timer(LOOK_AGAIN_FOR_THE_QUEUE);
+            wait.await;
+            let is_done = cx.update(|cx| {
+                let runner = cx.global_mut::<Runner>();
+                runner.lock = QueueLock::take(&runner.folder);
+                let is_elsewhere = runner.is_elsewhere();
+                let is_quitting = runner.quitting;
+                let (kept, unread) = runner.load();
+                if let Some(queue) = queue(cx).cloned() {
+                    queue.update(cx, |queue, cx| {
+                        if *queue != kept {
+                            *queue = kept;
+                            cx.notify();
+                        }
+                    });
+                }
+                if is_elsewhere {
+                    return is_quitting;
+                }
+                tell_unread(unread, cx);
+                start_more(cx);
+                true
+            });
+            if is_done {
+                return;
+            }
+        }
+    })
+    .detach();
 }
 
 fn show_count(dock: &mut DockWorkspace, cx: &mut Context<DockWorkspace>) {
@@ -171,6 +291,9 @@ fn register_clear_finished(cx: &mut App) {
             Ok(Value::Null)
         });
         registry.set_availability(CLEAR_FINISHED, |cx| {
+            if cx.global::<Runner>().is_elsewhere() {
+                return CommandAvailability::Disabled(Some(QUEUE_ELSEWHERE));
+            }
             let jobs = queue(cx).map(|queue| &queue.read(cx).jobs);
             if jobs.is_some_and(|jobs| jobs.iter().any(|job| !job.state.is_active())) {
                 CommandAvailability::Enabled
@@ -206,6 +329,9 @@ fn register_batches(cx: &mut App) {
                     return CommandAvailability::Disabled(Some("matroska-mux-needs-project"));
                 }
                 match cx.try_global::<Runner>() {
+                    Some(runner) if runner.is_elsewhere() => {
+                        CommandAvailability::Disabled(Some(QUEUE_ELSEWHERE))
+                    }
                     Some(runner) if runner.batch.is_none() => CommandAvailability::Enabled,
                     _ => CommandAvailability::Disabled(None),
                 }
@@ -230,6 +356,8 @@ fn say(text: SharedString, running: bool, cx: &mut App) {
 
 enum Step {
     LookingAt(String),
+    /// The episode is open with edits that its file doesn't have.
+    Unsaved(String),
     Looked(String, Result<Looked, NotQueued>),
     NoTools(MuxError),
 }
@@ -241,6 +369,8 @@ struct Tally {
     never_made: usize,
     not_queued: Vec<String>,
     fonts_differ: Vec<String>,
+    chapters_left_out: Vec<String>,
+    unsaved: Vec<String>,
 }
 
 /// Looks at every episode of the Project and queues the ones that need a mux.
@@ -249,11 +379,18 @@ fn look_at_episodes(episodes: Episodes, shell: Option<WindowId>, cx: &mut App) {
     let (Some(project), None) = (project, &cx.global::<Runner>().batch) else {
         return;
     };
+    let preset = match PresetList::for_window(shell, cx).for_batch() {
+        Ok(preset) => preset,
+        Err(why) => {
+            let why = text::preset_unread(&why, cx);
+            say(why.clone(), false, cx);
+            log_notice(cx, LogSeverity::Error, why, "");
+            return;
+        }
+    };
     let cancel = Arc::new(AtomicBool::new(false));
     cx.global_mut::<Runner>().batch = Some(Arc::clone(&cancel));
-    let presets = PresetList::for_window(shell, cx);
-    let preset = presets.first().and_then(|id| presets.allowed(&id));
-    let preset = preset.unwrap_or_default();
+    let unsaved = unsaved_files(cx);
     let search = shell.and_then(|shell| ProjectFileSearch::new(shell, cx));
     let tools_folder = chosen_folder(cx);
     let fonts = font_service(cx).map(|service| (service, fonts_in_folders(cx)));
@@ -267,19 +404,19 @@ fn look_at_episodes(episodes: Episodes, shell: Option<WindowId>, cx: &mut App) {
                 return;
             }
         };
-        let batch = Batch {
+        let mut batch = Batch {
             project,
             preset,
             tools,
             fonts,
             force: false,
+            made_twice: HashSet::new(),
         };
         let files = search.map(ProjectFileSearch::run).unwrap_or_default();
-        for file in files
-            .into_iter()
-            .map(|file| file.path)
-            .filter(|file| is_hss(file))
-        {
+        let files = files.into_iter().map(|file| file.path);
+        let files: Vec<PathBuf> = files.filter(|file| is_hss(file)).collect();
+        batch.compare_outputs(&files, &stop);
+        for file in files {
             if is_cancelled(&stop) {
                 return;
             }
@@ -287,6 +424,10 @@ fn look_at_episodes(episodes: Episodes, shell: Option<WindowId>, cx: &mut App) {
             let name = name.to_string_lossy().into_owned();
             let _ = sender.unbounded_send(Step::LookingAt(name.clone()));
             let looked = batch.look_at(&file, episodes, &stop);
+            let has_recipe = !matches!(looked, Ok(Looked::NoRecipe));
+            if has_recipe && unsaved.contains(&output_place(&file)) {
+                let _ = sender.unbounded_send(Step::Unsaved(name.clone()));
+            }
             let _ = sender.unbounded_send(Step::Looked(name, looked));
         }
     });
@@ -297,11 +438,12 @@ fn look_at_episodes(episodes: Episodes, shell: Option<WindowId>, cx: &mut App) {
             let job = cx.update(|cx| take_step(step, &mut tally, cx));
             if let Some((name, job)) = job {
                 let added = cx.update(|cx| add(job, cx)).await;
-                if let Ok(Err(why)) = added {
-                    let why = cx.update(|cx| text::error(&why, cx));
-                    tally.not_queued.push(format!("{name}: {why}"));
-                } else {
-                    tally.queued += 1;
+                match added.unwrap_or(Err(MuxError::Crashed)) {
+                    Ok(()) => tally.queued += 1,
+                    Err(why) => {
+                        let why = cx.update(|cx| text::error(&why, cx));
+                        tally.not_queued.push(format!("{name}: {why}"));
+                    }
                 }
             }
         }
@@ -313,16 +455,35 @@ fn look_at_episodes(episodes: Episodes, shell: Option<WindowId>, cx: &mut App) {
     .detach();
 }
 
+fn unsaved_files(cx: &App) -> HashSet<PathBuf> {
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>() else {
+        return HashSet::new();
+    };
+    let workspace = workspace.0.read(cx);
+    let is_dirty = |id| {
+        workspace
+            .session(id, cx)
+            .is_some_and(|open| open.is_dirty())
+    };
+    let documents = workspace.documents().into_iter().filter(|id| is_dirty(*id));
+    let files = documents.filter_map(|id| workspace.destination(id));
+    files.map(output_place).collect()
+}
+
 fn take_step(step: Step, tally: &mut Tally, cx: &mut App) -> Option<(String, NewJob)> {
     match step {
         Step::LookingAt(file) => {
             let text = tr_args(cx, "matroska-mux-batch-looking-at", &[("file", file)]);
             say(text, true, cx);
         }
+        Step::Unsaved(name) => tally.unsaved.push(name),
         Step::NoTools(why) => tally.not_queued.push(text::error(&why, cx).to_string()),
         Step::Looked(name, Ok(Looked::ToMux(ready))) => {
             if ready.fonts_differ() {
                 tally.fonts_differ.push(name.clone());
+            }
+            if ready.leaves_chapters_out() {
+                tally.chapters_left_out.push(name.clone());
             }
             if !will_write(&ready.plan.output_path, cx) {
                 return Some((name, (*ready).into()));
@@ -332,7 +493,8 @@ fn take_step(step: Step, tally: &mut Tally, cx: &mut App) -> Option<(String, New
         }
         Step::Looked(_, Ok(Looked::UpToDate)) => tally.up_to_date += 1,
         Step::Looked(_, Ok(Looked::NeverMade)) => tally.never_made += 1,
-        Step::Looked(_, Ok(Looked::NoRecipe) | Err(NotQueued::Mux(MuxError::Cancelled))) => {}
+        Step::Looked(_, Ok(Looked::NoRecipe)) => {}
+        Step::Looked(_, Err(why)) if why.is_cancelled() => {}
         Step::Looked(name, Err(why)) => {
             let why = text::not_queued(&why, &name, cx);
             tally.not_queued.push(format!("{name}: {why}"));
@@ -363,6 +525,11 @@ fn end_batch(episodes: Episodes, tally: &Tally, cx: &mut App) {
     let lists = [
         ("matroska-mux-episodes-not-queued", &tally.not_queued),
         ("matroska-mux-episodes-fonts-differ", &tally.fonts_differ),
+        (
+            "matroska-mux-episodes-chapters-left-out",
+            &tally.chapters_left_out,
+        ),
+        ("matroska-mux-episodes-unsaved", &tally.unsaved),
     ];
     for (id, files) in lists.into_iter().filter(|(_, files)| !files.is_empty()) {
         let title = tr(cx, id);
@@ -374,8 +541,11 @@ fn queue(cx: &App) -> Option<&Entity<MuxQueue>> {
     Some(&cx.try_global::<MuxQueueHandle>()?.queue)
 }
 
-/// Changes the queue and saves it. `None` without a queue.
+/// Changes the queue and saves it. `None` when this app doesn't run it.
 fn change<R>(cx: &mut App, change: impl FnOnce(&mut MuxQueue) -> R) -> Option<R> {
+    if cx.global::<Runner>().is_elsewhere() {
+        return None;
+    }
     let queue = queue(cx)?.clone();
     let (result, saved) = queue.update(cx, |queue, cx| {
         let result = change(queue);
@@ -397,7 +567,8 @@ fn change<R>(cx: &mut App, change: impl FnOnce(&mut MuxQueue) -> R) -> Option<R>
 }
 
 pub(super) fn is_here(cx: &App) -> bool {
-    cx.has_global::<MuxQueueHandle>()
+    let runner = cx.try_global::<Runner>();
+    runner.is_some_and(|runner| !runner.is_elsewhere())
 }
 
 pub(super) fn will_write(output: &Path, cx: &App) -> bool {
@@ -412,6 +583,8 @@ pub(super) struct NewJob {
     pub fonts: Vec<FontAttachment>,
     pub proves_fonts: bool,
     pub may_replace: bool,
+    /// The untrusted folder that the choices may not lead out of.
+    pub confined_to: Option<PathBuf>,
 }
 
 /// Copies what the job needs from its window, then puts it in line.
@@ -420,6 +593,10 @@ pub(super) fn add(job: NewJob, cx: &mut App) -> oneshot::Receiver<Result<(), Mux
     let Some(queue) = queue(cx).cloned() else {
         return answer;
     };
+    if !is_here(cx) {
+        let _ = done.send(Err(MuxError::QueueElsewhere));
+        return answer;
+    }
     let id = queue.update(cx, |queue, cx| {
         let runner = cx.global::<Runner>();
         loop {
@@ -436,6 +613,7 @@ pub(super) fn add(job: NewJob, cx: &mut App) -> oneshot::Receiver<Result<(), Mux
         fonts,
         proves_fonts,
         may_replace,
+        confined_to,
     } = job;
     let label = script.title.clone();
     let kept = on_own_thread(move || {
@@ -445,13 +623,20 @@ pub(super) fn add(job: NewJob, cx: &mut App) -> oneshot::Receiver<Result<(), Mux
         if kept.is_err() {
             let _ = fs::remove_dir_all(&folder);
         }
-        kept.map(|()| plan)
+        let confined = confined_to.map(|folder| Confined::new(&plan, folder));
+        kept.map(|()| NewMuxJob {
+            label,
+            place: output_place(&plan.output_path),
+            plan,
+            may_replace,
+            confined,
+        })
     });
     cx.spawn(async move |cx| {
         let Ok(kept) = kept.await else { return };
-        let added = kept.map(|plan| {
+        let added = kept.map(|job| {
             cx.update(|cx| {
-                change(cx, |queue| queue.add(id, label, plan, may_replace));
+                change(cx, |queue| queue.add(id, job));
                 start_more(cx);
             });
         });
@@ -472,7 +657,7 @@ fn at_once(cx: &App) -> usize {
 fn start_more(cx: &mut App) {
     if cx
         .try_global::<Runner>()
-        .is_none_or(|runner| runner.quitting)
+        .is_none_or(|runner| runner.quitting || runner.is_elsewhere())
     {
         return;
     }
@@ -486,9 +671,9 @@ fn start(id: u64, cx: &mut App) {
     let started = change(cx, |queue| {
         let job = queue.job_mut(id)?;
         job.state = MuxJobState::Running;
-        Some((job.plan.clone(), job.may_replace))
+        Some((job.plan.clone(), job.may_replace, job.confined.clone()))
     });
-    let Some((mut plan, may_replace)) = started.flatten() else {
+    let Some((mut plan, may_replace, confined)) = started.flatten() else {
         return;
     };
     let cancel = Arc::new(AtomicBool::new(false));
@@ -513,10 +698,11 @@ fn start(id: u64, cx: &mut App) {
                 let _ = sender.unbounded_send(*percent);
             }
         };
-        let tools = find_tools(tools_folder.as_deref())?;
-        if plan.input_hash.is_none() {
-            plan.input_hash = Some(input_hash(&plan, &cancel)?);
+        if let Some(confined) = confined {
+            confined.check()?;
         }
+        let tools = find_tools(tools_folder.as_deref())?;
+        plan.input_hash = Some(input_hash(&plan, &cancel)?);
         let prove = |muxed: &Path| match fonts {
             Some((service, in_folders)) => {
                 prove_fonts(&tools, &service, in_folders, &plan, &folder, muxed, &cancel)
@@ -538,7 +724,7 @@ fn start(id: u64, cx: &mut App) {
                 }
             });
         }
-        let Ok(outcome) = outcome.await else { return };
+        let outcome = outcome.await.unwrap_or(Err(MuxError::Crashed));
         cx.update(|cx| finish(id, outcome, cx));
     })
     .detach();
@@ -605,10 +791,7 @@ fn finish(id: u64, outcome: Result<MuxRunOutcome, MuxError>, cx: &mut App) {
     }
     let output = change(cx, |queue| {
         let job = queue.job_mut(id)?;
-        job.state = state;
-        job.progress = None;
-        job.notes = notes.clone();
-        job.written = written;
+        job.end(state, &notes, written);
         Some(job.plan.output_path.clone())
     });
     if state == MuxJobState::Failed
@@ -624,6 +807,10 @@ fn finish(id: u64, outcome: Result<MuxRunOutcome, MuxError>, cx: &mut App) {
 }
 
 fn act(action: MuxQueueAction, id: u64, cx: &mut App) {
+    if !is_here(cx) && action != MuxQueueAction::ShowInFolder {
+        log_notice(cx, LogSeverity::Info, tr(cx, QUEUE_ELSEWHERE), "");
+        return;
+    }
     match action {
         MuxQueueAction::Cancel => {
             let running = cx.global::<Runner>().running.get(&id);
@@ -676,13 +863,21 @@ fn edit(id: u64, cx: &mut App) {
         }
     };
     let log = runner.log_file(id);
-    let Some(MuxJob { plan, .. }) = change(cx, |queue| queue.take(id)).flatten() else {
+    let Some(MuxJob { plan, confined, .. }) = change(cx, |queue| queue.take(id)).flatten() else {
         return;
     };
     let _ = fs::remove_file(log);
     let shell = command_window(None, cx);
     let presets = PresetList::for_window(shell, cx);
-    MuxWindow::open(script, presets, Start::Job(Box::new(plan)), cx);
+    MuxWindow::open(
+        script,
+        presets,
+        Start::Job {
+            plan: Box::new(plan),
+            confined_to: confined.map(|confined| confined.folder().to_path_buf()),
+        },
+        cx,
+    );
 }
 
 fn read_log(job: u64, cx: &App) -> String {

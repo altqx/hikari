@@ -4,9 +4,12 @@ use std::io::{IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf, absolute};
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
+use async_signal::{Signal, Signals};
+use futures::StreamExt as _;
+use futures::executor::block_on;
 use gpui::{App, AppContext as _};
 use hikari_font_sys::LibassFontService;
 use hikari_fonts::catalogs::default_lower;
@@ -22,7 +25,7 @@ use hikari_shell::{I18nEntity, I18nHandle, OpenProject, SettingsEntity, Settings
 use hikari_workspace::nearest_project_root;
 use hikari_workspace::project_file::ProjectFile;
 
-use super::batch::{Batch, Episodes, Looked, NotQueued, Ready, is_hss};
+use super::batch::{Batch, Episodes, Looked, NotQueued, Ready, is_cancelled, is_hss};
 use super::fonts::FontTicks;
 use super::presets::PresetList;
 use super::{chosen_folder, find_tools, text};
@@ -45,6 +48,7 @@ enum Ended {
 /// Runs `hikarisub mux` without a window or a display.
 pub(crate) fn run(args: &[String]) -> ExitCode {
     let args = args.to_vec();
+    stop_on_signals();
     let ended = Rc::new(Cell::new(Ended::Failed));
     let ending = Rc::clone(&ended);
     gpui_platform::headless().run(move |cx: &mut App| {
@@ -59,6 +63,28 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
         cx.quit();
     });
     ExitCode::from(ended.get() as u8)
+}
+
+/// Set when the user or the system ends the command. A mux then removes its unfinished file.
+static STOPPED: AtomicBool = AtomicBool::new(false);
+
+/// The first signal stops the muxes, the second one ends the process at once.
+fn stop_on_signals() {
+    const ENDED_BY_USER: i32 = 130;
+    let ends: &[Signal] = if cfg!(windows) {
+        &[Signal::Int]
+    } else {
+        &[Signal::Int, Signal::Term, Signal::Hup]
+    };
+    let Ok(mut signals) = Signals::new(ends) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        block_on(signals.next());
+        STOPPED.store(true, Ordering::SeqCst);
+        block_on(signals.next());
+        std::process::exit(ENDED_BY_USER);
+    });
 }
 
 fn install(cx: &mut App) {
@@ -91,8 +117,14 @@ fn fail(file: &Path, why: impl std::fmt::Display) -> Ended {
     Ended::Failed
 }
 
-fn full_path(path: &Path) -> PathBuf {
-    absolute(path).unwrap_or_else(|_| path.to_path_buf())
+/// The path as the app would open it: its folder without links and `..`, which could hide that it
+/// isn't in a trusted folder.
+fn full_path(file: &Path) -> PathBuf {
+    let file = &absolute(file).unwrap_or_else(|_| file.to_path_buf());
+    match (file.parent(), file.file_name()) {
+        (Some(folder), Some(name)) => projects::real_folder(folder).join(name),
+        _ => projects::real_folder(file),
+    }
 }
 
 /// What every mux of this run shares, or how it failed.
@@ -104,26 +136,29 @@ fn batch_for(cli: &MuxCli, root: PathBuf, cx: &App) -> Result<Batch, Ended> {
     };
     let personal = UserFolder::current().root().join("mux-presets");
     let presets = PresetList::of_project(project.clone(), Some(personal));
+    let unread = |why| fail(&project.root, text::preset_unread(&why, cx));
+    presets.refuse_unread_project().map_err(unread)?;
     let preset = match &cli.preset {
-        None => presets.first(),
-        Some(name) => Some(presets.named(name).ok_or_else(|| {
-            let args = [("name", name.clone())];
-            fail(
-                &project.root,
-                tr_args(cx, "matroska-mux-cli-no-preset", &args),
-            )
-        })?),
+        None => presets.for_batch().map_err(unread)?,
+        Some(name) => {
+            let named = presets.named(name).and_then(|id| presets.allowed(&id));
+            named.ok_or_else(|| {
+                let args = [("name", name.clone())];
+                let why = tr_args(cx, "matroska-mux-cli-no-preset", &args);
+                fail(&project.root, why)
+            })?
+        }
     };
-    let preset = preset.and_then(|id| presets.allowed(&id));
     let tools = find_tools(chosen_folder(cx).as_deref());
     let tools = tools.map_err(|why| fail(&project.root, text::error(&why, cx)))?;
     let fonts = fonts_of(&project.root, cx);
     Ok(Batch {
         project,
-        preset: preset.unwrap_or_default(),
+        preset,
         tools,
         fonts: Some((Arc::new(LibassFontService::new()), fonts)),
         force: cli.force,
+        made_twice: HashSet::new(),
     })
 }
 
@@ -175,8 +210,7 @@ fn mux_file(cli: &MuxCli, file: &Path, cx: &App) -> Ended {
     for note in &left_out {
         eprintln!("{}: {note}", file.display());
     }
-    let never = AtomicBool::new(false);
-    let mut ready = match batch.with_fonts(prepared, &never) {
+    let mut ready = match batch.with_fonts(prepared, &STOPPED) {
         Ok(ready) => ready,
         Err(why) => return refused(why),
     };
@@ -186,7 +220,7 @@ fn mux_file(cli: &MuxCli, file: &Path, cx: &App) -> Ended {
     } else {
         let mut shown = None;
         let is_seen = std::io::stderr().is_terminal();
-        let outcome = ready.run(&batch.tools, &never, |message| {
+        let outcome = ready.run(&batch.tools, &STOPPED, |message| {
             if let GuiMessage::Progress(percent) = message
                 && is_seen
                 && shown.replace(*percent) != Some(*percent)
@@ -228,6 +262,15 @@ fn tell(file: &Path, ready: &Ready, outcome: Result<MuxRunOutcome, MuxError>, cx
     };
     println!("{output}: {}", tr(cx, state));
     ended
+}
+
+fn tell_chapters(file: &Path, ready: &Ready, cx: &App) -> Ended {
+    if !ready.leaves_chapters_out() {
+        return Ended::Done;
+    }
+    let note = tr(cx, "matroska-mux-hss-included-chapters-left-out");
+    eprintln!("{}: {note}", file.display());
+    Ended::WithWarnings
 }
 
 /// Warns when the subtitles may look different. Answers whether it did.
@@ -278,42 +321,40 @@ fn show_plan(file: &Path, ready: &Ready, tools: &MkvToolNixTools, cx: &App) -> E
 
 enum Episode {
     UpToDate,
-    MadeTwice,
     NotQueued(NotQueued),
     Planned(Box<Ready>),
     Muxed(Box<Ready>, Result<MuxRunOutcome, MuxError>),
 }
 
 fn mux_folder(cli: &MuxCli, folder: Option<&Path>, episodes: Episodes, cx: &App) -> Ended {
-    let folder = full_path(folder.unwrap_or(Path::new(".")));
+    let folder = projects::real_folder(folder.unwrap_or(Path::new(".")));
+    if !folder.is_dir() {
+        return fail(&folder, tr(cx, "matroska-mux-cli-no-folder"));
+    }
     let root = nearest_project_root(&folder.join("episode")).unwrap_or_else(|| folder.clone());
-    let batch = match batch_for(cli, root, cx) {
+    let mut batch = match batch_for(cli, root, cx) {
         Ok(batch) => batch,
         Err(ended) => return ended,
     };
-    let search = ProjectFileSearch::in_folder(folder, WindowId(0), cx);
+    let search = ProjectFileSearch::in_folder(folder.clone(), WindowId(0), cx);
     let files = search.map(ProjectFileSearch::run).unwrap_or_default();
     let files = files.into_iter().map(|file| file.path);
-    let files = Mutex::new(files.filter(|file| is_hss(file)));
-    let outputs = Mutex::new(HashSet::new());
+    let files: Vec<PathBuf> = files.filter(|file| is_hss(file)).collect();
+    batch.compare_outputs(&files, &STOPPED);
+    let batch = batch;
+    let files = Mutex::new(files.into_iter());
     let (sender, looked) = mpsc::channel();
     let work = |sender: mpsc::Sender<(PathBuf, Episode)>| {
-        let never = AtomicBool::new(false);
-        loop {
+        while !is_cancelled(&STOPPED) {
             let next = files.lock().unwrap_or_else(PoisonError::into_inner).next();
             let Some(file) = next else { return };
-            let is_new = |output: &Path| {
-                let mut outputs = outputs.lock().unwrap_or_else(PoisonError::into_inner);
-                outputs.insert(output.to_path_buf())
-            };
-            let episode = match batch.look_at(&file, episodes, &never) {
+            let episode = match batch.look_at(&file, episodes, &STOPPED) {
                 Err(why) => Episode::NotQueued(why),
                 Ok(Looked::NoRecipe | Looked::NeverMade) => continue,
                 Ok(Looked::UpToDate) => Episode::UpToDate,
-                Ok(Looked::ToMux(ready)) if !is_new(&ready.plan.output_path) => Episode::MadeTwice,
                 Ok(Looked::ToMux(ready)) if cli.dry_run => Episode::Planned(ready),
                 Ok(Looked::ToMux(ready)) => {
-                    let outcome = ready.run(&batch.tools, &never, |_| {});
+                    let outcome = ready.run(&batch.tools, &STOPPED, |_| {});
                     Episode::Muxed(ready, outcome)
                 }
             };
@@ -332,15 +373,28 @@ fn mux_folder(cli: &MuxCli, folder: Option<&Path>, episodes: Episodes, cx: &App)
                 println!("{}: {up_to_date}", file.display());
                 Ended::Done
             }
-            Episode::MadeTwice => fail(&file, tr(cx, "matroska-mux-cli-twice")),
             Episode::NotQueued(why) => {
                 let name = file.file_name().unwrap_or_default().to_string_lossy();
                 fail(&file, text::not_queued(&why, &name, cx))
             }
-            Episode::Planned(ready) => show_plan(&file, &ready, &batch.tools, cx),
-            Episode::Muxed(ready, outcome) => tell(&file, &ready, outcome, cx),
+            Episode::Planned(ready) => {
+                let ended = show_plan(&file, &ready, &batch.tools, cx);
+                ended.max(tell_chapters(&file, &ready, cx))
+            }
+            Episode::Muxed(ready, outcome) => {
+                let ended = tell(&file, &ready, outcome, cx);
+                ended.max(tell_chapters(&file, &ready, cx))
+            }
         });
-        ends.max().unwrap_or(Ended::Done)
+        let ended = ends.max();
+        if is_cancelled(&STOPPED) {
+            return fail(&folder, text::error(&MuxError::Cancelled, cx));
+        }
+        ended.unwrap_or_else(|| {
+            let none = tr(cx, "matroska-mux-cli-no-episodes");
+            println!("{}: {none}", folder.display());
+            Ended::Done
+        })
     })
 }
 
@@ -350,6 +404,7 @@ mod tests {
 
     use gpui::TestAppContext;
     use hikari_matroska::mux::read_source;
+    use hikari_settings::SettingValue;
 
     use super::*;
 
@@ -414,6 +469,85 @@ mod tests {
         write("ep01.hss", "Cba");
         assert_eq!(run("--changed"), Ended::Done);
         assert_ne!(fs::read(&output).unwrap(), first);
+
+        let script = |name: &str, more: &str| {
+            let source = format!(
+                "HikariSub Source 1\n\n[style Default]\nfont: 72 HikariAttachedTest\n\n\
+                 @aaaaaaaa 0 1\nstyle: Default\n> Abc\n\n{more}"
+            );
+            fs::write(folder.join(name), source).unwrap();
+        };
+        fs::remove_file(folder.join("ep01.hss")).unwrap();
+        fs::create_dir_all(folder.join("en")).unwrap();
+        let to = "[mux]\nsource: ../raw.mkv\noutput: ../mux/new/../twice.mkv\n";
+        script("en/ep03.hss", to);
+        script(
+            "ep03.hss",
+            "[mux]\nsource: raw.mkv\noutput: mux/twice.mkv\n",
+        );
+        for _ in 0..2 {
+            assert_eq!(run("--all --jobs 2"), Ended::Failed);
+            assert!(!folder.join("mux/twice.mkv").exists());
+        }
+        fs::remove_dir_all(folder.join("en")).unwrap();
+        assert_eq!(run("--all"), Ended::Done);
+
+        fs::remove_file(folder.join("ep03.hss")).unwrap();
+        script("ep04.hss", "[mux]\nsource: raw.mkv\noutput: {hss}.hss\n");
+        let own = fs::read(folder.join("ep04.hss")).unwrap();
+        assert_eq!(run("--all --force"), Ended::Failed);
+        assert_eq!(fs::read(folder.join("ep04.hss")).unwrap(), own);
+
+        let effect = "[effect e2a3b4c5] gradient\nsource: aaaaaaaa\nmode: rect\n\n";
+        script("ep04.hss", &format!("{effect}[mux]\nsource: raw.mkv\n"));
+        assert_eq!(run("--all"), Ended::Failed);
+        assert!(!folder.join("mux/ep04.mkv").exists());
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_unreadable_project_stops_the_run_and_a_path_cannot_hide_where_it_leads(
+        cx: &mut TestAppContext,
+    ) {
+        let folder = std::env::temp_dir().join(format!("hikari-mux-root-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        for inner in ["shows/.hikari", "away/x", "broken/.hikari"] {
+            fs::create_dir_all(folder.join(inner)).unwrap();
+        }
+        let folder = projects::real_folder(&folder);
+        let shows = folder.join("shows");
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        settings.update(cx, |settings, cx| {
+            let trusted = SettingValue::List(vec![shows.display().to_string()]);
+            settings.set(ids::TRUST_FOLDERS, trusted, cx).unwrap();
+        });
+        cx.update(|cx| cx.set_global(SettingsHandle(settings)));
+        let file = full_path(&shows.join("../away/x/ep04.hss"));
+        assert_eq!(file, folder.join("away/x/ep04.hss"));
+        assert_eq!(nearest_project_root(&file), None);
+        cx.update(|cx| {
+            assert!(!projects::trusted(file.parent().unwrap(), cx));
+            assert!(projects::trusted(&shows, cx));
+        });
+
+        let project_file = folder.join("broken/.hikari/project.toml");
+        for text in [
+            "version = 1\n[mux\n",
+            "version = 1\n[mux]\nchapters = \"all\"\n",
+        ] {
+            fs::write(&project_file, text).unwrap();
+            let args = ["--all", "--dry-run"].map(str::to_owned);
+            let path = folder.join("broken").display().to_string();
+            let cli = MuxCli::parse(&[&args[..], &[path]].concat()).unwrap();
+            assert_eq!(cx.update(|cx| run_task(cli, cx)), Ended::Failed);
+            assert_eq!(fs::read_to_string(&project_file).unwrap(), text);
+        }
+        let missing = [
+            "--all".to_owned(),
+            folder.join("shwos").display().to_string(),
+        ];
+        let missing = MuxCli::parse(&missing).unwrap();
+        assert_eq!(cx.update(|cx| run_task(missing, cx)), Ended::Failed);
         fs::remove_dir_all(&folder).unwrap();
     }
 }

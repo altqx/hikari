@@ -5,6 +5,7 @@ mod error;
 mod find;
 pub mod identify;
 mod input_hash;
+mod output;
 pub mod picks;
 pub mod presets;
 pub mod queue;
@@ -16,6 +17,7 @@ pub use check::verify_muxed_output;
 pub use error::{MuxError, MuxMismatch, TrackFlag, TrackMismatch};
 pub use find::{find_mkvtoolnix, mkvmerge_version};
 pub use input_hash::{VideoHashCache, compute_mux_input_hash, read_input_hashes};
+pub use output::{output_place, refuse_subtitles_as_output, resolved};
 pub use tool::{MatroskaPart, extract_to_files, is_same_file, read_chapters, read_source};
 
 use std::path::{Path, PathBuf};
@@ -249,6 +251,7 @@ impl ChapterSourceChoice {
 
 /// Planned track entry inside a [`MuxPlan`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MuxTrackPlan {
     pub source_file: PathBuf,
     pub source_track_id: u64,
@@ -272,6 +275,12 @@ pub struct MuxTrackPlan {
     pub additional_options: Vec<String>,
     /// The track's size in its source file, when that file says it.
     pub source_bytes: Option<u64>,
+}
+
+impl Default for MuxTrackPlan {
+    fn default() -> Self {
+        Self::new(PathBuf::new(), 0, TrackType::Video, "")
+    }
 }
 
 impl MuxTrackPlan {
@@ -340,6 +349,7 @@ impl MuxAttachmentPlan {
 
 /// Complete mux plan shared by the Mux window, the Queue, and `hikarisub mux` CLI.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MuxPlan {
     pub output_path: PathBuf,
     pub title: Option<String>,
@@ -385,6 +395,25 @@ impl MuxPlan {
             }
         }
         files
+    }
+
+    /// Every file that the plan reads or writes.
+    pub fn named_files(&self) -> impl Iterator<Item = &Path> {
+        let of_tracks = self.tracks.iter().flat_map(|track| {
+            let named = [&track.timestamps_file, &track.tags_file];
+            std::iter::once(&track.source_file).chain(named.into_iter().flatten())
+        });
+        let named = [
+            &self.chapters_file,
+            &self.global_tags_file,
+            &self.segment_info_file,
+        ];
+        std::iter::once(&self.output_path)
+            .chain(of_tracks)
+            .chain(named.into_iter().flatten())
+            .chain(self.source_attachments.iter().map(|a| &a.source_file))
+            .chain(self.attachments.iter().map(|a| &a.path))
+            .map(PathBuf::as_path)
     }
 
     /// The files whose tracks go to mkvmerge, in its order. One without a kept track counts only

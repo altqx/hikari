@@ -1,7 +1,8 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::{App, SharedString};
 use hikari_fonts::FontError;
+use hikari_hss::IncludeError;
 use hikari_matroska::mux::picks::PicksLeftOut;
 use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::runner::MuxRunOutcome;
@@ -9,11 +10,13 @@ use hikari_matroska::mux::{MuxError, MuxMismatch, TrackFlag, TrackMismatch, Trac
 
 use super::batch::NotQueued;
 use super::fonts::{FontCheck, FontCheckError, FontTicks};
-use super::hss::NotCompiled;
+use super::hss::{FromHss, NotCompiled};
+use super::presets::PresetUnread;
+use super::template::preset_name;
 use super::{LeftOut, NotAdded};
 use crate::lifecycle::dialog_window::{tr, tr_args, tr_count};
 
-fn name(file: &Path) -> String {
+pub(super) fn name(file: &Path) -> String {
     file.file_name()
         .unwrap_or_default()
         .to_string_lossy()
@@ -63,6 +66,19 @@ pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {
         MuxError::OutputExists { file } => {
             with("matroska-mux-error-output-exists", &[("file", name(file))])
         }
+        MuxError::OutputBusy { file } => {
+            with("matroska-mux-error-output-busy", &[("file", name(file))])
+        }
+        MuxError::OutputIsSubtitles { file } => with(
+            "matroska-mux-error-output-is-subtitles",
+            &[("file", name(file))],
+        ),
+        MuxError::LeadsOutside { file } => with(
+            "matroska-mux-error-leads-outside",
+            &[("file", file.display().to_string())],
+        ),
+        MuxError::QueueElsewhere => tr(cx, "matroska-mux-error-queue-elsewhere"),
+        MuxError::Crashed => tr(cx, "matroska-mux-error-crashed"),
         MuxError::OutputInQueue { file } => with(
             "matroska-mux-error-output-in-queue",
             &[("file", name(file))],
@@ -234,6 +250,48 @@ pub(super) fn left_out(preset: LeftOut, picks: &PicksLeftOut, cx: &App) -> Vec<S
     notes
 }
 
+/// What a `.hss` and the `other` files with effects have that the mux doesn't.
+pub(super) fn hss_left_out(
+    hss: Option<&FromHss>,
+    other: &[(PathBuf, usize)],
+    cx: &App,
+) -> Vec<SharedString> {
+    let effects = hss.map_or(0, |hss| hss.effects_left_out);
+    let mut notes = Vec::new();
+    if effects > 0 {
+        let id = "matroska-mux-hss-effects-left-out";
+        notes.push(tr_count(cx, id, effects as i64, &[]));
+    }
+    if !other.is_empty() {
+        let files: Vec<String> = other.iter().map(|(file, _)| name(file)).collect();
+        let args = [("files", files.join(", "))];
+        notes.push(tr_args(cx, "matroska-mux-added-effects-left-out", &args));
+    }
+    if hss.is_some_and(|hss| hss.included_chapters_left_out) {
+        notes.push(tr(cx, "matroska-mux-hss-included-chapters-left-out"));
+    }
+    notes
+}
+
+pub(super) fn preset_unread(why: &PresetUnread, cx: &App) -> SharedString {
+    let first_line = |reason: &str| reason.lines().next().unwrap_or_default().to_owned();
+    match why {
+        PresetUnread::ProjectFile { file, line, reason } => {
+            let mut file = file.display().to_string();
+            if *line > 0 {
+                file.push_str(&format!(":{line}"));
+            }
+            let args = [("file", file), ("reason", first_line(reason))];
+            tr_args(cx, "matroska-mux-project-file-unreadable", &args)
+        }
+        PresetUnread::Preset { id, reason } => {
+            let name = preset_name(id, cx).to_string();
+            let args = [("name", name), ("reason", first_line(reason))];
+            tr_args(cx, "matroska-mux-preset-unreadable", &args)
+        }
+    }
+}
+
 /// Why an episode called `name` was not queued.
 pub(super) fn not_queued(why: &NotQueued, name: &str, cx: &App) -> SharedString {
     match why {
@@ -244,6 +302,18 @@ pub(super) fn not_queued(why: &NotQueued, name: &str, cx: &App) -> SharedString 
             &[("tracks", tracks.join(", "))],
         ),
         NotQueued::ChoicesLeftOut => tr(cx, "matroska-mux-not-queued-choices-left-out"),
+        NotQueued::EffectsLeftOut(files) => tr_args(
+            cx,
+            "matroska-mux-not-queued-effects",
+            &[("files", files.join(", "))],
+        ),
+        NotQueued::SameOutput => tr(cx, "matroska-mux-not-queued-same-output"),
+        NotQueued::SeriesUnread(IncludeError::NotFound(file)) => tr_args(
+            cx,
+            "matroska-mux-not-queued-series-missing",
+            &[("file", file.clone())],
+        ),
+        NotQueued::SeriesUnread(_) => tr(cx, "matroska-mux-not-queued-series-unreadable"),
         NotQueued::NotOurs(output) => tr_args(
             cx,
             "matroska-mux-not-queued-not-ours",

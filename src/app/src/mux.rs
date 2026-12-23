@@ -16,7 +16,8 @@ use hikari_matroska::mux::presets::stays_inside;
 use hikari_matroska::mux::recipes::{AddedSubtitle, MuxInputs, build_plan_from_preset};
 use hikari_matroska::mux::{
     AddedFile, MkvToolNixTools, MkvToolNixVersion, MuxError, MuxPlan, MuxSource, OutputTokens,
-    deterministic_seed, expand_output_pattern, find_mkvtoolnix, read_source,
+    deterministic_seed, expand_output_pattern, find_mkvtoolnix, output_place, read_source,
+    refuse_subtitles_as_output,
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
@@ -77,6 +78,7 @@ pub(crate) fn register(cx: &mut App) {
             let picks = shell_window
                 .filter(|_| exported.is_none())
                 .map_or(Ok(None), |shell| picks_of_active_document(shell, cx));
+            let picks = picks.map(|picks| picks.map(Box::new));
             MuxWindow::open(script, presets, Start::File { picks, video }, cx);
             Ok(json!({ "opened": true }))
         });
@@ -173,11 +175,7 @@ impl Script {
     }
 
     /// Reads a file whose tracks a mux adds to the ones of the video, and the fonts it has.
-    fn add(
-        &self,
-        tools: &MkvToolNixTools,
-        file: &Path,
-    ) -> Result<(AddedFile, Vec<FontAttachment>), NotAdded> {
+    fn add(&self, tools: &MkvToolNixTools, file: &Path) -> Result<Added, NotAdded> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let folder = self
             .folder
@@ -192,12 +190,14 @@ impl Script {
             language: None,
         };
         let mut fonts = Vec::new();
+        let mut effects_left_out = 0;
         let is_apart_already = file.starts_with(&self.folder);
         if !is_apart_already && (is_hss || ending == "ass" || ending == "ssa") {
             let mut bytes = fs::read(file).map_err(unreadable(file))?;
             if is_hss {
                 let (ass, from_hss) =
                     hss::compile(&open_saved_hss(&bytes, file), file).map_err(NotAdded::Hss)?;
+                effects_left_out = from_hss.effects_left_out;
                 added.language = Some(from_hss.language).filter(|language| !language.is_empty());
                 bytes = ass;
             }
@@ -208,7 +208,11 @@ impl Script {
         }
         added.source = read_source(tools, &added.muxed, None)?;
         fonts.extend(fonts::fonts_in(tools, file, &added.source, &folder)?);
-        Ok((added, fonts))
+        Ok(Added {
+            file: added,
+            fonts,
+            effects_left_out,
+        })
     }
 
     fn write(
@@ -249,6 +253,23 @@ impl Script {
         stem_of(Path::new(&self.title))
     }
 
+    /// Refuses an output that is one of the files the user made this from. mkvmerge only sees
+    /// copies of them.
+    fn refuse_own_files(&self, output: &Path, video: Option<&Video>) -> Result<(), MuxError> {
+        refuse_subtitles_as_output(output)?;
+        let place = output_place(output);
+        let hss = self.hss.iter().flat_map(|hss| &hss.includes);
+        let video = video.into_iter().flat_map(|video| {
+            let added = video.added.iter().map(|added| &added.file);
+            added.chain([&video.file])
+        });
+        let mut own = self.document.iter().chain(hss).chain(video);
+        if own.any(|file| output_place(file) == place) {
+            return Err(MuxError::OutputReplacesInput);
+        }
+        Ok(())
+    }
+
     /// Where a relative output goes: beside the document, or beside the video of an unsaved one.
     fn output_folder(&self, video: &Path) -> PathBuf {
         let beside = self.document.as_deref().unwrap_or(video);
@@ -260,6 +281,13 @@ impl Drop for Script {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.folder);
     }
+}
+
+/// Another file whose tracks a mux adds, and the fonts it has.
+struct Added {
+    file: AddedFile,
+    fonts: Vec<FontAttachment>,
+    effects_left_out: usize,
 }
 
 enum NotCopied {
@@ -392,6 +420,8 @@ struct Video {
     added: Vec<AddedFile>,
     added_fonts: Vec<(PathBuf, Vec<FontAttachment>)>,
     not_added: Vec<(PathBuf, NotAdded)>,
+    /// The other files with effects that don't run, and how many.
+    effects_left_out: Vec<(PathBuf, usize)>,
 }
 
 impl Video {
@@ -428,11 +458,15 @@ fn read_video(
         crc32: None,
     };
     let (mut added, mut added_fonts, mut not_added) = (Vec::new(), Vec::new(), Vec::new());
+    let mut effects_left_out = Vec::new();
     for file in other {
         match script.add(tools, file) {
-            Ok((file, fonts)) => {
-                added_fonts.push((file.muxed.clone(), fonts));
-                added.push(file);
+            Ok(read) => {
+                if read.effects_left_out > 0 {
+                    effects_left_out.push((file.clone(), read.effects_left_out));
+                }
+                added_fonts.push((read.file.muxed.clone(), read.fonts));
+                added.push(read.file);
             }
             Err(why) => not_added.push((file.clone(), why)),
         }
@@ -444,6 +478,7 @@ fn read_video(
         added,
         added_fonts,
         not_added,
+        effects_left_out,
         hss_chapters: script.write_chapters(tools.version)?,
     })
 }
@@ -688,6 +723,7 @@ mod tests {
             added: Vec::new(),
             added_fonts: Vec::new(),
             not_added: Vec::new(),
+            effects_left_out: Vec::new(),
         };
         let project = OpenProject {
             root: folder.clone(),
@@ -842,6 +878,7 @@ mod tests {
             added: Vec::new(),
             added_fonts: Vec::new(),
             not_added: Vec::new(),
+            effects_left_out: Vec::new(),
         };
         let document = Some(folder.join("subs/ep04.ass"));
         let script = Document::new(load_ass(b"").document);

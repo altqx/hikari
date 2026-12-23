@@ -159,6 +159,17 @@ fn canonical_folder(path: &Path) -> Option<PathBuf> {
     Some(fs::canonicalize(path).map_or_else(|_| path.to_path_buf(), without_prefix))
 }
 
+/// `path` as [`canonical_folder`] gives it, also when it isn't there yet.
+pub(crate) fn real_folder(path: &Path) -> PathBuf {
+    canonical_folder(path).unwrap_or_else(|| {
+        if cfg!(windows) {
+            std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+        } else {
+            hikari_matroska::mux::resolved(path)
+        }
+    })
+}
+
 /// Windows adds `\\?\` to a resolved path. It stays where the path means another folder without it.
 fn without_prefix(resolved: PathBuf) -> PathBuf {
     if !cfg!(windows) {

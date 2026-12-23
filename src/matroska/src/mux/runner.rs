@@ -8,6 +8,7 @@ use crc32fast::Hasher as Crc32Hasher;
 use crate::mux::check::check_against_plan;
 use crate::mux::error::{not_writable, refuse_redirected_messages, unreadable};
 use crate::mux::input_hash::tags_xml;
+use crate::mux::output::{OutputLock, refuse_subtitles_as_output};
 use crate::mux::queue::MuxJobState;
 use crate::mux::recipes::build_mkvmerge_options;
 use crate::mux::tool::{
@@ -94,6 +95,7 @@ pub fn run_mkvmerge(
         return Err(MuxError::NoOutput);
     }
     let output = path::absolute(&plan.output_path).map_err(not_writable(&plan.output_path))?;
+    refuse_subtitles_as_output(&output)?;
     let name_needs_crc = output.to_string_lossy().contains(CRC_TOKEN);
     if !allow_overwrite && !name_needs_crc {
         refuse_existing(&output)?;
@@ -112,6 +114,7 @@ pub fn run_mkvmerge(
     if let Some(folder) = partial.parent() {
         fs::create_dir_all(folder).map_err(not_writable(folder))?;
     }
+    let _only_this_mux = OutputLock::take(&partial, &output)?;
     match fs::remove_file(&partial) {
         Err(e) if e.kind() != ErrorKind::NotFound => {
             return Err(not_writable(&partial)(e));

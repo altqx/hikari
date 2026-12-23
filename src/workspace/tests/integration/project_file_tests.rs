@@ -372,7 +372,7 @@ fn a_file_that_cant_be_read_stays_byte_for_byte_the_same() {
             assert!(project.last_write_failed());
             project.remove(spelling);
             assert!(project.last_write_failed());
-            assert!(!project.set_mux_preset(Some("BD"), &table));
+            assert!(project.set_mux_preset(Some("BD"), &table).is_err());
             let written = project.set_mux_file("a.ass", &table);
             assert_eq!(written, Err(NotChanged::NotWritten));
         }
@@ -507,12 +507,12 @@ track = [
     let no_rules = toml::Table::new();
     let rules = "[mux]\ntitle = \"T\"\n\n[[mux.rule]]\n{}keep = false\n\n[plugins]\n";
     let with_rules = |comment: &str| format!("{without_title}\n{}", rules.replace("{}", comment));
-    dir.write(".hikari/project.toml", &with_rules("# the dub\n"));
+    dir.write(".hikari/project.toml", with_rules("# the dub\n"));
     let mut project = ProjectFile::open(dir.path());
     let refused = Err(NotChanged::WouldLoseText);
     assert_eq!(project.set_mux_preset(None, &no_rules), refused);
     assert_eq!(read_all(&shared), with_rules("# the dub\n"));
-    dir.write(".hikari/project.toml", &with_rules(""));
+    dir.write(".hikari/project.toml", with_rules(""));
     let mut project = ProjectFile::open(dir.path());
     let new_rules: toml::Table = "title = \"T\"\nrule = [{ keep = true }, { keep = false }]"
         .parse()

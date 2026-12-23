@@ -14,6 +14,21 @@ pub(super) struct PresetList {
     project: Option<OpenProject>,
     personal: Option<PathBuf>,
     presets: Presets,
+    project_file_unread: Option<PresetUnread>,
+}
+
+/// Why a mux without a window can't know its preset.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum PresetUnread {
+    ProjectFile {
+        file: PathBuf,
+        line: usize,
+        reason: String,
+    },
+    Preset {
+        id: PresetId,
+        reason: String,
+    },
 }
 
 /// A preset as this window may use it.
@@ -54,8 +69,16 @@ impl PresetList {
 
     fn read(project: Option<OpenProject>, personal: Option<PathBuf>) -> Self {
         let mut presets = Presets::default();
+        let mut project_file_unread = None;
         if let Some(project) = &project {
-            presets.add_project(&ProjectFile::open(&project.root).mux());
+            let file = ProjectFile::open(&project.root);
+            presets.add_project(&file.mux());
+            let problem = file.problems().first();
+            project_file_unread = problem.map(|problem| PresetUnread::ProjectFile {
+                file: problem.file.clone(),
+                line: problem.failure.line,
+                reason: problem.failure.message.clone(),
+            });
         }
         if let Some(folder) = &personal {
             presets.add_personal(folder);
@@ -64,7 +87,26 @@ impl PresetList {
             project,
             personal,
             presets,
+            project_file_unread,
         }
+    }
+
+    /// Fails when the Project's file can't be read, so its choices and its presets aren't known.
+    pub(super) fn refuse_unread_project(&self) -> Result<(), PresetUnread> {
+        self.project_file_unread.clone().map_or(Ok(()), Err)
+    }
+
+    /// The preset of muxes that no window shows, where nobody would see that it can't be read.
+    pub(super) fn for_batch(&self) -> Result<AllowedPreset, PresetUnread> {
+        self.refuse_unread_project()?;
+        let default = PresetId::ProjectDefault;
+        if let Some((id, reason)) = self.unreadable().iter().find(|(id, _)| *id == default) {
+            return Err(PresetUnread::Preset {
+                id: id.clone(),
+                reason: reason.clone(),
+            });
+        }
+        Ok(self.allowed(&default).unwrap_or_default())
     }
 
     /// The preset a video starts with: the Project's own.

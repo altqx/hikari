@@ -17,7 +17,7 @@ use hikari_matroska::mux::presets::{PresetId, preset_from_plan};
 use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::{
-    ChapterSourceChoice, MkvToolNixTools, MuxError, MuxPlan, MuxSource, TrackType, is_same_file,
+    ChapterSourceChoice, MkvToolNixTools, MuxError, MuxPlan, MuxSource, TrackType,
 };
 use hikari_shell::controls::{
     ComboBox, EditableComboBox, FooterRole, ProgressBar, RadioButton, TextField,
@@ -138,11 +138,14 @@ impl Fonts {
 /// What a window starts with.
 pub(super) enum Start {
     File {
-        picks: Result<Option<FilePicks>, String>,
+        picks: Result<Option<Box<FilePicks>>, String>,
         video: Option<PathBuf>,
     },
     /// A job taken back from the queue.
-    Job(Box<MuxPlan>),
+    Job {
+        plan: Box<MuxPlan>,
+        confined_to: Option<PathBuf>,
+    },
 }
 
 struct TrackFields {
@@ -161,7 +164,9 @@ pub(super) struct MuxWindow {
     presets: PresetList,
     preset: Option<PresetId>,
     left_out: LeftOut,
-    picks: Option<FilePicks>,
+    picks: Option<Box<FilePicks>>,
+    /// The untrusted folder that a job taken back may not lead out of.
+    job_confined_to: Option<PathBuf>,
     picks_unreadable: Option<String>,
     picks_left_out: PicksLeftOut,
     picked_video: Option<PickedVideo>,
@@ -218,19 +223,20 @@ pub(crate) fn pick_language(
 
 impl MuxWindow {
     pub(super) fn open(script: Script, presets: PresetList, start: Start, cx: &mut App) {
+        let mut job_confined_to = None;
         let (picks, video, taken) = match start {
             Start::File { picks, video } => (picks, video, None),
-            Start::Job(plan) => (
-                Ok(None),
-                plan.video_file().map(Path::to_path_buf),
-                Some(plan),
-            ),
+            Start::Job { plan, confined_to } => {
+                job_confined_to = confined_to;
+                let video = plan.video_file().map(Path::to_path_buf);
+                (Ok(None), video, Some(plan))
+            }
         };
         let (picks, picks_unreadable) = match picks {
             Ok(picks) => (picks, None),
             Err(why) => (None, Some(why)),
         };
-        let picked_video = picks.as_ref().and_then(FilePicks::video);
+        let picked_video = picks.as_ref().and_then(|picks| picks.video());
         let video = match &picked_video {
             Some(PickedVideo::Here(video)) => Some(video.clone()),
             _ => video,
@@ -266,6 +272,7 @@ impl MuxWindow {
                 presets,
                 left_out: LeftOut::default(),
                 picks,
+                job_confined_to,
                 picks_unreadable,
                 picks_left_out: PicksLeftOut::default(),
                 picked_video,
@@ -349,7 +356,7 @@ impl MuxWindow {
             .map(|plan| plan.added_files(&script.ass));
         let other = of_job.unwrap_or_else(|| {
             let picks = self.picks.as_ref();
-            picks.map(FilePicks::other_files).unwrap_or_default()
+            picks.map(|picks| picks.other_files()).unwrap_or_default()
         });
         let video = on_own_thread(move || read_video(&tools, video, &other, &script));
         cx.spawn_in(window, async move |this, cx| {
@@ -413,7 +420,7 @@ impl MuxWindow {
         let allowed = preset.and_then(|id| self.presets.allowed(id));
         plan_for_file(
             allowed.unwrap_or_default(),
-            self.picks.as_ref(),
+            self.picks.as_deref(),
             video,
             &self.script,
         )
@@ -473,7 +480,7 @@ impl MuxWindow {
         let Some(service) = font_service(cx) else {
             self.fonts = Fonts::NotChecked {
                 why: None,
-                attach: unchecked(&self.script),
+                attach: self.every_font(),
             };
             return;
         };
@@ -516,7 +523,7 @@ impl MuxWindow {
                     }
                     Err(why) => Fonts::NotChecked {
                         why: Some(why),
-                        attach: unchecked(&this.script),
+                        attach: this.every_font(),
                     },
                 };
                 if let Some((plan, check)) = this.ticks_from.take().zip(this.fonts.check()) {
@@ -526,6 +533,21 @@ impl MuxWindow {
             });
         })
         .detach();
+    }
+
+    fn every_font(&self) -> FontCheck {
+        let video = self.video.as_ref();
+        let fonts = video.map(|video| video.fonts_with(&self.script));
+        unchecked(&fonts.unwrap_or_default(), &self.script.folder)
+    }
+
+    fn confined_to(&self) -> Option<PathBuf> {
+        let by_picks = self.picks.as_ref().and_then(|p| p.confined_to.clone());
+        let preset = self.preset.as_ref();
+        let by_preset = || self.presets.allowed(preset?)?.confined_to;
+        by_picks
+            .or_else(by_preset)
+            .or_else(|| self.job_confined_to.clone())
     }
 
     fn is_read(&self) -> bool {
@@ -694,10 +716,11 @@ impl MuxWindow {
         let Some(tools) = self.tools.clone().filter(|_| self.can_mux(&plan, cx)) else {
             return;
         };
-        let document = self.script.document.as_deref();
-        let problem = if document.is_some_and(|document| is_same_file(document, &plan.output_path))
-        {
-            Some(MuxError::OutputReplacesInput)
+        let own = self
+            .script
+            .refuse_own_files(&plan.output_path, self.video.as_ref());
+        let problem = if let Err(why) = own {
+            Some(why)
         } else if queue::will_write(&plan.output_path, cx) {
             Some(MuxError::OutputInQueue {
                 file: plan.output_path.clone(),
@@ -760,7 +783,7 @@ impl MuxWindow {
                     }
                 });
             }
-            let Ok(outcome) = outcome.await else { return };
+            let outcome = outcome.await.unwrap_or(Err(MuxError::Crashed));
             let _ = this.update(cx, |this, cx| {
                 this.finish(outcome);
                 cx.notify();
@@ -777,6 +800,13 @@ impl MuxWindow {
         }
         let output = &plan.output_path;
         self.problem = None;
+        let own = self.script.refuse_own_files(output, self.video.as_ref());
+        if let Err(why) = own {
+            self.stage = Stage::Editing;
+            self.problem = Some(why);
+            cx.notify();
+            return;
+        }
         if !replace && (output.symlink_metadata().is_ok() || queue::will_write(output, cx)) {
             self.stage = Stage::AskingToReplace { for_queue: true };
             cx.notify();
@@ -798,19 +828,19 @@ impl MuxWindow {
                 .unwrap_or_default(),
             proves_fonts,
             may_replace: replace,
+            confined_to: self.confined_to(),
         };
         let added = queue::add(job, cx);
         cx.spawn_in(window, async move |this, cx| {
             let added = added.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.stage = Stage::Editing;
-                match added {
-                    Ok(Ok(())) => {
+                match added.unwrap_or(Err(MuxError::Crashed)) {
+                    Ok(()) => {
                         close_window(window);
                         cx.defer(show_the_queue);
                     }
-                    Ok(Err(problem)) => this.problem = Some(problem),
-                    Err(_) => {}
+                    Err(problem) => this.problem = Some(problem),
                 }
                 cx.notify();
             });
@@ -1551,25 +1581,18 @@ impl MuxWindow {
             let name = file.file_name().unwrap_or_default().to_string_lossy();
             notes.push(text::not_added(why, &name, cx));
         }
-        let sets_more = self.picks.as_ref().map(FilePicks::sets_more_than_shown);
+        let sets_more = self
+            .picks
+            .as_ref()
+            .map(|picks| picks.sets_more_than_shown());
         let is_left_out = self.picks_left_out.options || self.picks_left_out.files;
         if sets_more == Some(true) && !is_left_out {
             notes.push(tr(cx, "matroska-mux-picks-set-more"));
         }
-        if let Some(hss) = &self.script.hss {
-            if hss.effects_left_out > 0 {
-                let count = hss.effects_left_out as i64;
-                notes.push(tr_count(
-                    cx,
-                    "matroska-mux-hss-effects-left-out",
-                    count,
-                    &[],
-                ));
-            }
-            if hss.included_chapters_left_out {
-                notes.push(tr(cx, "matroska-mux-hss-included-chapters-left-out"));
-            }
-        }
+        let video = self.video.as_ref();
+        let effects = video.map(|video| video.effects_left_out.as_slice());
+        let hss = self.script.hss.as_ref();
+        notes.extend(text::hss_left_out(hss, effects.unwrap_or_default(), cx));
         notes.extend(self.picks_unreadable.iter().map(|reason| {
             let first_line = reason.lines().next().unwrap_or_default().to_owned();
             tr_args(

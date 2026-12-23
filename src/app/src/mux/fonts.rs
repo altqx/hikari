@@ -16,7 +16,7 @@ use hikari_matroska::mux::{
 };
 use hikari_subtitle::{Document, SharedLine, embedding_restricted};
 
-use super::{Script, not_writable, unreadable};
+use super::{not_writable, unreadable};
 
 const ASS_CODEC: &str = "SubStationAlpha";
 const MATROSKA: &str = "Matroska";
@@ -487,11 +487,11 @@ fn written(font: &Font, folder: &Path) -> Result<PathBuf, FontCheckError> {
     Ok(file)
 }
 
-/// What to attach when the check couldn't run: all the script brings, as MKVToolNix would.
-pub(super) fn unchecked(script: &Script) -> FontCheck {
-    let fonts = script.fonts.iter().filter_map(|font| {
+/// What to attach when the check couldn't run: all the subtitles bring, as MKVToolNix would.
+pub(super) fn unchecked(fonts: &[FontAttachment], folder: &Path) -> FontCheck {
+    let fonts = fonts.iter().filter_map(|font| {
         let font = font_from(font);
-        let file = written(&font, &script.folder).ok()?;
+        let file = written(&font, folder).ok()?;
         Some(MuxFont {
             place: FontPlace::New(file),
             restricted: embedding_restricted(&font.bytes),

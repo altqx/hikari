@@ -330,9 +330,6 @@ impl ProjectFile {
     ) -> Result<(), NotChanged> {
         let mut texts = Vec::new();
         for (kind, place, old, new) in changes.iter().filter(|(_, _, old, new)| old != new) {
-            if *kind == ProjectFileKind::Shared && !self.writable {
-                return Err(NotChanged::NotWritten);
-            }
             let text = self.text_of(*kind).ok_or(NotChanged::NotWritten)?;
             let text = patch_toml_keys(&text, place, old, new);
             texts.push((*kind, text.ok_or(NotChanged::WouldLoseText)?));

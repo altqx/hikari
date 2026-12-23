@@ -571,7 +571,7 @@ pub fn changed_picks(
         None => Ok(None),
     };
     let named_pick = |files: [&Option<PathBuf>; 3], own: &Option<String>| {
-        let pick = pick(files, &own.clone().map(Some), &named)?;
+        let pick = pick(files, &own.clone().map(Some), named)?;
         Ok::<_, MuxError>(pick.flatten())
     };
     picks.global_tags = named_pick(

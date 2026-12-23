@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, Entity, WeakEntity};
 use hikari_document::{Command, document_files::relative_file_path};
-use hikari_hss::{HssBlock, HssDocument, IncludeLimits, resolve_includes};
+use hikari_hss::{HssBlock, HssDocument, IncludeError, IncludeLimits, resolve_includes};
 use hikari_hss_mux::{picks_of, picks_with_includes, set_picks};
 use hikari_hss_session::{FsIncludeResolver, HssBinding, edit_hss};
 use hikari_matroska::mux::picks::{MuxPicks, PicksBefore, PicksPlace, changed_picks, named_file};
@@ -40,6 +40,8 @@ pub(super) struct FilePicks {
     pub own: MuxPicks,
     /// What the series files that a `.hss` includes choose.
     pub series: MuxPicks,
+    /// Why the series files can't be read.
+    pub series_unread: Option<IncludeError>,
     /// Set when the file isn't in a trusted project.
     pub confined_to: Option<PathBuf>,
     file: PathBuf,
@@ -78,7 +80,8 @@ impl FilePicks {
         let (kept_in, own, series) = if let Some(binding) = HssBinding::of(document) {
             let hss = binding.hss();
             let kept_in = KeptIn::Hss(session.downgrade());
-            (kept_in, picks_of(hss), series_picks(hss, file))
+            let series = series_picks(hss, file).unwrap_or_default();
+            (kept_in, picks_of(hss), series)
         } else {
             let Some(project) = project else {
                 return Ok(None);
@@ -102,8 +105,14 @@ impl FilePicks {
 
     /// The choices of a saved `.hss` in `project`.
     pub(super) fn of_saved_hss(file: &Path, hss: &HssDocument, project: &OpenProject) -> Self {
-        let series = series_picks(hss, file);
-        Self::new(file, Some(project), None, picks_of(hss), series)
+        let (series, series_unread) = match series_picks(hss, file) {
+            Ok(series) => (series, None),
+            Err(why) => (MuxPicks::default(), Some(why)),
+        };
+        Self {
+            series_unread,
+            ..Self::new(file, Some(project), None, picks_of(hss), series)
+        }
     }
 
     /// The choices that `project` keeps for a saved file that isn't a `.hss`.
@@ -137,6 +146,7 @@ impl FilePicks {
             kept_in,
             own,
             series,
+            series_unread: None,
             confined_to,
             file: file.to_path_buf(),
             folder,
@@ -283,7 +293,7 @@ fn table_of(root: &Path, file: &str) -> toml::Table {
     table.cloned().unwrap_or_default()
 }
 
-fn series_picks(hss: &HssDocument, file: &Path) -> MuxPicks {
+fn series_picks(hss: &HssDocument, file: &Path) -> Result<MuxPicks, IncludeError> {
     let mut without_own = hss.clone();
     let is_own = |block: &HssBlock| matches!(block, HssBlock::Mux(_) | HssBlock::MuxTrack(_));
     without_own.blocks.retain(|block| !is_own(block));
@@ -291,7 +301,6 @@ fn series_picks(hss: &HssDocument, file: &Path) -> MuxPicks {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     resolve_includes(&without_own, &name, &includes, IncludeLimits::default())
         .map(|resolved| picks_with_includes(&resolved))
-        .unwrap_or_default()
 }
 
 fn store_in_hss(

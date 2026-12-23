@@ -178,7 +178,8 @@ Q925, Q928, Q938:
 - **Header:** **Mux all** and **Mux changed**, the Mux all episodes and Mux changed episodes commands (Q928), then ⋯ with **Clear finished**, which removes every job that ended. A line under it says what the last run queued: "Mux changed episodes: 3 queued · 9 up to date, skipped".
   - **Mux all episodes** queues every `.hss` in the Project that has a recipe, its own or included. It skips outputs that are up to date.
   - **Mux changed episodes** queues only the ones whose inputs changed since their output was made. An episode without an output isn't queued.
-  - Both read the saved files. A file in the output's place that HikariSub didn't mux is never replaced. An episode without a video, or whose picked tracks are gone, isn't queued; the Log says why.
+  - Both read the saved files. A file in the output's place that HikariSub didn't mux is never replaced. An episode without a video, whose picked tracks or series file are gone, whose effects don't run here, or that makes the same file as another episode, isn't queued; the Log says why. It also names the open episodes with unsaved edits, which weren't muxed. When the Project's file or its preset can't be read, nothing is queued.
+  - A queue that another running HikariSub holds is only shown. This one takes it over when that one quits.
   - **Up to date** means the output exists and holds the same input hash. That hash is the SHA-256 of the resolved recipe and the content of every input: video, subtitles, fonts, chapter files. HikariSub writes it into the output's global tags as `HIKARISUB_MUX_INPUT`. Video hashes are cached in the user cache folder by path, size and modified time.
 
 ## Running a mux
@@ -306,10 +307,11 @@ hikarisub mux --import-mtxcfg <file.mtxcfg> -o <recipe.mux.hss>
 - It runs without a window or a display, and uses the same plan, check and queue rules (Q925, Q938). It reads the saved files, and the settings of the app: the MKVToolNix folder, the font folder, the trusted folders and the language of its messages.
 - The video is the one that the file's choices name, or `--video`. `--preset` takes a Project preset by its name, or else a personal one.
 - `--all` and `--changed` run the [queue](#the-queue)'s list in the folder (the current one by default), one job at a time unless `--jobs <1–4>` is given.
-- An output that exists is refused without `--force`. With `--all` and `--changed`, an earlier mux of HikariSub's is replaced, and `--force` also replaces files it didn't make. An up-to-date output is always skipped.
+- An output that exists is refused without `--force`. A subtitle file, and a file the mux is made from, is never replaced. With `--all` and `--changed`, an earlier mux of HikariSub's is replaced, and `--force` also replaces files it didn't make. An up-to-date output is always skipped.
 - `--dry-run` prints the output, the tracks and the mkvmerge command line, and writes nothing.
-- **Exit codes:** 0 done, 1 done with warnings, 2 failed. With several episodes it is the worst one. Something left out of a file's choices, or a font that isn't right, is a warning. Messages are `path: message`, one per line.
-- `--trust` treats the folder as trusted for this run: its presets may add mkvmerge options and write outside it. Lua templates in a compile need a Trusted folder or `--trust` too, as `hikarisub compile` does.
+- **Exit codes:** 0 done, 1 done with warnings, 2 failed. With several episodes it is the worst one. Something left out of a file's choices, effects that don't run here, or a font that isn't right, is a warning. With `--all` and `--changed` an episode with one of the first two fails. A folder that isn't there, and a Project file or preset that can't be read, end the run before it starts. Messages are `path: message`, one per line.
+- `--trust` treats the folder as trusted for this run: its presets may add mkvmerge options and write outside it.
+- Ctrl+C stops the run and removes its unfinished file.
 
 ## Keys
 
