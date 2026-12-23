@@ -310,7 +310,7 @@ impl ChangesView {
     }
 
     fn part_at(&self, index: usize) -> Option<PickedPart> {
-        let shown = self.shown()?;
+        let shown = self.shown().filter(|_| self.has_two_sides())?;
         let chosen = match self.rows.get(index)? {
             Row::Line(line) if self.rows[index].is_change(self.lines()) => {
                 match self.line_changes()? {
@@ -780,6 +780,14 @@ impl ChangesView {
             cx.stop_propagation();
             start(line, window, cx);
         }))
+    }
+
+    /// A new or deleted file is staged and discarded as a whole.
+    fn has_two_sides(&self) -> bool {
+        let change = self.shown().map(|shown| &shown.change);
+        change.is_some_and(|change| {
+            matches!(change.old, FileVersion::Text(_)) && matches!(change.new, FileVersion::Text(_))
+        })
     }
 
     /// The buttons on a changed Line, or on the first row of a hunk.

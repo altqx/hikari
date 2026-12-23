@@ -205,7 +205,7 @@ fn git_merge_and_diff_drivers_and_repository_setup_work_end_to_end() {
         DriverSetupStatus::NotConfigured
     );
 
-    let fake_exe = tmp.path.join("hikarisub-fake");
+    let fake_exe = tmp.path.join("100% $fake");
     fs::write(&fake_exe, b"bin").unwrap();
     install_gitattributes_and_drivers(&engine, &repo, &fake_exe, &|_| false).unwrap();
     assert_eq!(
@@ -221,6 +221,29 @@ fn git_merge_and_diff_drivers_and_repository_setup_work_end_to_end() {
         check_driver_setup(&engine, &repo).unwrap(),
         DriverSetupStatus::NeedsLocalConfig { .. }
     ));
+
+    let git = |args: &[&str]| {
+        let mut git = Command::new(find_git_executable(None, None).unwrap());
+        let out = git.args(args).current_dir(&repo).output().unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let write = |text: &str| fs::write(repo.join("ep01.ass"), text).unwrap();
+    let commit = |text: &str| {
+        write(text);
+        git(&["add", "ep01.ass"]);
+        git(&["commit", "-q", "-m", "Edit"]);
+    };
+    commit("one\n2\n3\n4\n5\nsix\n");
+    git(&["switch", "-q", "-c", "side"]);
+    commit("theirs\n2\n3\n4\n5\nSIX\n");
+    git(&["switch", "-q", "main"]);
+    commit("ours\n2\n3\n4\n5\nsix\n");
+    git(&["merge", "side"]);
+    let merged = fs::read_to_string(repo.join("ep01.ass")).unwrap();
+    assert!(merged.starts_with("<<<<<<< ours\n") && merged.ends_with("SIX\n"));
+    git(&["merge", "--abort"]);
+    write("new\n2\n3\n4\n5\nsix\n");
+    assert!(git(&["diff"]).contains("+new"));
 }
 
 #[test]

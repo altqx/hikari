@@ -278,6 +278,17 @@ fn line_endings_that_git_converts_are_no_change_and_hunks_are_stored_converted()
         .unwrap();
     let on_disk = fs::read(repo.folder.join("notes.txt")).unwrap();
     assert_eq!(on_disk, b"one\r\ntwo\r\nTHREE\r\n");
+
+    repo.git(&["config", "core.autocrlf", "false"]);
+    repo.commit("old.txt", "one\r\ntwo\r\nthree\r\n");
+    repo.git(&["config", "core.autocrlf", "true"]);
+    repo.write("old.txt", "ONE\r\ntwo\r\nTHREE\r\n");
+    let change = repo.change("old.txt", Compared::WorkingTree);
+    let (old, new) = texts(&change);
+    let hunks = diff_text(old, new);
+    let part = ChangedPart::Hunks(&hunks[1..]);
+    repo.engine.stage_part(&repo.folder, &change, part).unwrap();
+    assert_eq!(repo.staged("old.txt"), "one\r\ntwo\r\nTHREE\r\n");
 }
 
 #[test]
@@ -304,6 +315,20 @@ fn a_finished_merge_is_staged_and_on_disk_unless_the_file_changed() {
     assert_eq!(refused.problem, VcsProblem::ChangedMeanwhile);
 
     repo.write("[v2] ep01.ass", with_markers);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let allow = |mode| fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o555);
+        if fs::write(folder.join("root.txt"), "").is_err() {
+            engine.finish_merge(folder, &merge, &result).unwrap_err();
+        }
+        allow(0o755);
+        let again = engine.open_merge(folder, "[v2] ep01.ass").unwrap().unwrap();
+        assert!(
+            again.is_same_conflict_as(&merge) && engine.looks_unmerged(folder, "[v2] ep01.ass")
+        );
+    }
     engine.finish_merge(folder, &merge, &result).unwrap();
     assert_eq!(repo.staged("[v2] ep01.ass"), theirs);
     let on_disk = fs::read_to_string(folder.join("[v2] ep01.ass")).unwrap();

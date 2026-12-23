@@ -13,7 +13,7 @@ use crate::text_diff::{TextHunk, apply_hunks, revert_hunks};
 use crate::types::TrustMode;
 
 /// Git looks this far into a file for a NUL byte to tell binary files from text.
-const BINARY_CHECK: usize = 8000;
+pub(crate) const BINARY_CHECK: usize = 8000;
 const LFS_POINTER: &[u8] = b"version https://git-lfs.github.com/spec/";
 const REGULAR_FILES: [&str; 2] = ["100644", "100755"];
 
@@ -131,8 +131,30 @@ impl GitEngine {
         };
         let mode = self.staged_mode(repo, &change.path)?;
         let filtered = format!("--path={}", change.path);
-        let id = self.store(repo, &[&filtered], &contents.ok_or_else(not_in_parts)?)?;
+        // `git add` keeps line ends that the index already has, and `hash-object` doesn't.
+        let how = if self.is_staged_with_crlf(repo, &change.path, old)? {
+            "--no-filters"
+        } else {
+            &filtered
+        };
+        let id = self.store(repo, &[how], &contents.ok_or_else(not_in_parts)?)?;
         self.set_staged(repo, &change.path, &mode, &id)
+    }
+
+    /// Whether the index has CRLF in the file `path`, which reads as `text` on disk.
+    fn is_staged_with_crlf(
+        &self,
+        repo: &Path,
+        path: &str,
+        text: &[u8],
+    ) -> Result<bool, VcsFailure> {
+        if !text.windows(2).any(|pair| pair == b"\r\n") {
+            return Ok(false);
+        }
+        let args = svec(&["cat-file", "blob", &format!(":0:{path}")]);
+        let out = self.run_untrusted(repo, &args, self.file_bytes(), b"")?;
+        check_output(&out, repo)?;
+        Ok(out.stdout == text)
     }
 
     /// Takes a part of a [`Compared::Staged`] change out of what is staged.
@@ -166,7 +188,11 @@ impl GitEngine {
             &AtomicBool::new(false),
             &WriteOptions::default(),
         );
-        if written != WriteOutcome::Written {
+        let is_there = matches!(
+            written,
+            WriteOutcome::Written | WriteOutcome::DurabilityUncertain
+        );
+        if !is_there {
             let message = format!("{} couldn't be written.", change.path);
             return Err(VcsFailure::new(VcsProblem::Failed, message));
         }

@@ -29,6 +29,8 @@ pub enum TrustMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GitLimits {
     pub timeout_ms: u64,
+    /// For the status, which looks at every file. A large folder on a busy disk takes long.
+    pub all_files_timeout_ms: u64,
     /// Longer than `timeout_ms`, because a commit or a switch runs the user's own hooks.
     pub write_timeout_ms: u64,
     pub network_stall_ms: u64,
@@ -41,6 +43,7 @@ impl Default for GitLimits {
     fn default() -> Self {
         Self {
             timeout_ms: 10_000,
+            all_files_timeout_ms: 120_000,
             write_timeout_ms: 600_000,
             network_stall_ms: 60_000,
             file_bytes: 16 << 20,

@@ -5,7 +5,7 @@ use hikari_hss::{BlockKey, HssConflict, HssMerge, HssResolutionError, Resolution
 use crate::ass_diff::AssLineSnapshot;
 use crate::ass_merge::{AssMergeResult, ConflictResolution, HeaderResolution, merge_ass_three_way};
 use crate::drivers::{EMPTY_HSS, HSS_START};
-use crate::engine::{GitEngine, svec};
+use crate::engine::{GitEngine, TimeLimit, check_output, svec};
 use crate::error::{VcsFailure, VcsProblem};
 use crate::file_change::FileVersion;
 use crate::history::hss_lines;
@@ -193,6 +193,15 @@ impl FileMerge {
         if answers.len() < self.conflicts.len() {
             return Err(BadAnswer(answers.len()));
         }
+        let sides = [&self.stages.ours, &self.stages.theirs];
+        let takes_all_text = sides.into_iter().flatten().all(|side| is_unicode(side));
+        let is_foreign = |answer: &MergeAnswer| match answer {
+            MergeAnswer::Custom(text) => !takes_all_text && !text.is_ascii(),
+            _ => false,
+        };
+        if let Some(index) = answers.iter().position(is_foreign) {
+            return Err(BadAnswer(index));
+        }
         match &self.merge {
             Merge::Hss(merge) => {
                 let answers: Vec<Resolution> = answers.iter().map(for_hss).collect();
@@ -229,7 +238,10 @@ impl FileMerge {
                         .map(|(answer, index)| match answer {
                             MergeAnswer::Yours => Ok(HeaderResolution::TakeOurs),
                             MergeAnswer::Theirs => Ok(HeaderResolution::TakeTheirs),
-                            MergeAnswer::Custom(text) if !text.contains(['\n', '\r', '[']) => {
+                            MergeAnswer::Custom(text)
+                                if !text.contains(['\n', '\r'])
+                                    && !text.trim_start().starts_with('[') =>
+                            {
                                 Ok(HeaderResolution::Custom(text.clone()))
                             }
                             _ => Err(BadAnswer(index)),
@@ -281,9 +293,48 @@ impl GitEngine {
         }
         let mode = self.staged_mode(repo, path)?;
         let id = self.store(repo, &["--no-filters"], result)?;
-        self.set_staged(repo, path, &mode, &id)?;
-        self.write(repo, &svec(&["checkout-index", "-f", "--", path]))
+        let conflict = self.conflict_entries(repo, path)?;
+        let git = self.not_cancelled();
+        git.set_staged(repo, path, &mode, &id)?;
+        let written = git.write(repo, &svec(&["checkout-index", "-f", "--", path]));
+        if written.is_err() {
+            let entries = [format!("0 {}\t{path}\0", "0".repeat(id.len())), conflict].concat();
+            let args = svec(&["update-index", "-z", "--index-info"]);
+            let back = git.run_trusted(repo, &args, entries.as_bytes(), TimeLimit::Write)?;
+            check_output(&back, repo)?;
+        }
+        written
     }
+
+    /// The versions of a file in conflict, as `git update-index --index-info` takes them.
+    fn conflict_entries(&self, repo: &Path, path: &str) -> Result<String, VcsFailure> {
+        let args = svec(&["--literal-pathspecs", "ls-files", "-u", "-z", "--", path]);
+        let out = self.run_untrusted(repo, &args, self.list_bytes(), b"")?;
+        check_output(&out, repo)?;
+        String::from_utf8(out.stdout).map_err(|_| {
+            VcsFailure::new(VcsProblem::Failed, format!("{path} can't be merged here."))
+        })
+    }
+
+    /// Whether the file in conflict lacks what the other side did: it still has Git's marks, or
+    /// it is exactly one side's version.
+    pub fn looks_unmerged(&self, repo: &Path, path: &str) -> bool {
+        let is_one_side = || -> Result<bool, VcsFailure> {
+            let FileVersion::Text(text) = self.on_disk(repo, path)? else {
+                return Ok(false);
+            };
+            let stages = self.index_stages(repo, path)?;
+            let sides = [&stages.ours, &stages.theirs].into_iter().flatten();
+            let as_lf = |text: &[u8]| String::from_utf8_lossy(text).replace("\r\n", "\n");
+            Ok({ sides }.any(|side| as_lf(side) == as_lf(&text)))
+        };
+        self.has_conflict_marks(repo, path) || is_one_side().unwrap_or(false)
+    }
+}
+
+fn is_unicode(file: &[u8]) -> bool {
+    let is_utf16 = file.starts_with(&[0xFF, 0xFE]) || file.starts_with(&[0xFE, 0xFF]);
+    is_utf16 || std::str::from_utf8(file).is_ok()
 }
 
 #[cfg(test)]

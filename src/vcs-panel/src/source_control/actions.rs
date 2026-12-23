@@ -244,13 +244,11 @@ impl<'a> Actions<'a> {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             save_unsaved(flow, cx, Unsaved::In(&path)).await?;
             let checked = path.clone();
-            let has_marks = flow
-                .job(cx, move |git, root| {
-                    Ok(git.has_conflict_marks(root, &checked))
-                })
+            let looks_unmerged = flow
+                .job(cx, move |git, root| Ok(git.looks_unmerged(root, &checked)))
                 .await?;
-            if has_marks {
-                ask(cx, |_, cx| questions::resolved_with_marks(&path, cx)).await?;
+            if looks_unmerged {
+                ask(cx, |_, cx| questions::resolved_unmerged(&path, cx)).await?;
             }
             flow.job(cx, move |git, root| git.stage_files(root, &[&path]))
                 .await
@@ -448,7 +446,8 @@ impl<'a> Actions<'a> {
         let work = async move |flow: &Flow, cx: &mut AsyncWindowContext| {
             let is_line = part.chosen.is_line();
             ask(cx, |_, cx| questions::discard_part(is_line, cx)).await?;
-            change_files(flow, cx, move |git, root| {
+            save_unsaved(flow, cx, Unsaved::In(&part.of.path)).await?;
+            flow.job(cx, move |git, root| {
                 git.discard_part(root, &part.of, part.chosen.for_git())
             })
             .await

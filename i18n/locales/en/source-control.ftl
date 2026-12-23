@@ -260,9 +260,9 @@ source-control-loose-commits-question =
        *[other] { $count } commits here are on no branch. Once you leave them, they don’t show here any more.
     }
 source-control-loose-commits-leave = Leave without them
-source-control-marks-left-title = Mark it resolved?
-source-control-marks-left-question = { $name } still has the marks Git puts around a conflict.
-source-control-marks-left-anyway = Mark resolved anyway
+source-control-unmerged-title = Mark it resolved?
+source-control-unmerged-question = { $name } doesn’t look merged. It still has the marks Git puts around a conflict, or only one side’s version.
+source-control-unmerged-anyway = Mark resolved anyway
 source-control-still-stashed = Your changes couldn’t be put back on this branch. They are safe in the newest stash.
 source-control-stash-message = HikariSub: changes put aside
 source-control-stash-left-behind = Changes that HikariSub put aside are still in the newest stash. Pop it to get them back.

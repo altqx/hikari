@@ -33,8 +33,8 @@ use super::service::{PullRequests, PullRequestsHandle, Whereabouts};
 use super::tab::open_pull_request;
 use crate::accounts::{connect_host, sign_in_to};
 use crate::source_control::{
-    Actions, GitState, SourceControl, age, buttons, card, column, direction, git_card, measured,
-    one_line, tr, tr_args, tr_name,
+    Actions, GitState, ListFocus, SourceControl, age, buttons, card, column, direction, git_card,
+    measured, one_line, tr, tr_args, tr_name,
 };
 
 pub const PANEL_PULL_REQUESTS: &str = "PullRequests";
@@ -51,7 +51,7 @@ pub struct PullRequestsPanelView {
     source_control: Entity<SourceControl>,
     shell: WindowId,
     filter: Entity<InputState>,
-    focus: FocusHandle,
+    focus: ListFocus,
     folded: BTreeSet<Section>,
     rows: Vec<Row>,
     selected: Option<RowKey>,
@@ -90,7 +90,7 @@ impl PullRequestsPanelView {
             source_control,
             shell,
             filter,
-            focus: cx.focus_handle().tab_stop(true),
+            focus: ListFocus::new(cx),
             folded: BTreeSet::new(),
             rows: Vec::new(),
             selected: None,
@@ -285,12 +285,14 @@ impl PanelRegistration for PullRequestsPanelRegistration {
 
 impl Focusable for PullRequestsPanelView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+        self.focus.panel.clone()
     }
 }
 
 impl Render for PullRequestsPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_listed = self.is_listed(cx);
+        self.focus.follow(is_listed, window, cx);
         let c = ControlColours::active(cx);
         let panel = column()
             .id("pull-requests")
@@ -443,6 +445,13 @@ impl PullRequestsPanelView {
         )
     }
 
+    fn is_listed(&self, cx: &App) -> bool {
+        let is_ready = matches!(self.source_control.read(cx).git(), GitState::Ready(_));
+        let at = self.root(cx);
+        let at = at.and_then(|root| self.pull_requests.read(cx).whereabouts(&root, cx));
+        is_ready && matches!(at, Some(Whereabouts::At(_)))
+    }
+
     fn list(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let rows: Vec<AnyElement> = (0..self.rows.len())
             .map(|index| self.row(index, window, cx))
@@ -460,7 +469,7 @@ impl PullRequestsPanelView {
             .relative()
             .flex_1()
             .min_h_0()
-            .track_focus(&self.focus)
+            .track_focus(&self.focus.list)
             .on_key_down(cx.listener(Self::on_key_down))
             .child(measured(&self.list_bounds))
             .child(list)
@@ -503,7 +512,7 @@ impl PullRequestsPanelView {
             .when(!is_selected, |row| row.hover(move |s| s.bg(rgba(c.raised))))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.select(index, cx);
-                window.focus(&this.focus, cx);
+                window.focus(&this.focus.list, cx);
                 this.activate(index, window, cx);
             }))
             .on_mouse_down(

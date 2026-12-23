@@ -66,7 +66,7 @@ pub struct SourceControlPanelView {
     shell: WindowId,
     message: Entity<TextareaState>,
     message_of: Option<PathBuf>,
-    focus: FocusHandle,
+    focus: ListFocus,
     folded: BTreeSet<Section>,
     rows: Vec<Row>,
     selected: Option<RowKey>,
@@ -128,7 +128,7 @@ impl SourceControlPanelView {
             shell,
             message,
             message_of: None,
-            focus: cx.focus_handle().tab_stop(true),
+            focus: ListFocus::new(cx),
             folded: Section::folded_at_first(),
             rows: Vec::new(),
             selected: None,
@@ -232,7 +232,7 @@ impl SourceControlPanelView {
         cx: &mut Context<Self>,
     ) {
         self.select(index, cx);
-        window.focus(&self.focus, cx);
+        window.focus(&self.focus.list, cx);
         match self.rows.get(index) {
             Some(Row::File {
                 section: Section::Conflicts,
@@ -360,7 +360,34 @@ impl PanelRegistration for SourceControlPanelRegistration {
 
 impl Focusable for SourceControlPanelView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+        self.focus.panel.clone()
+    }
+}
+
+/// The dock tracks the panel's own focus around the panel, so the list inside has another one.
+pub(crate) struct ListFocus {
+    pub panel: FocusHandle,
+    pub list: FocusHandle,
+}
+
+impl ListFocus {
+    pub fn new(cx: &mut App) -> Self {
+        Self {
+            panel: cx.focus_handle(),
+            list: cx.focus_handle().tab_stop(true),
+        }
+    }
+
+    /// Hands the panel's focus on to its list, and back when the list isn't shown any more.
+    pub fn follow(&self, is_listed: bool, window: &mut Window, cx: &mut App) {
+        let (from, to) = match is_listed {
+            true => (&self.panel, &self.list),
+            false => (&self.list, &self.panel),
+        };
+        if from.is_focused(window) {
+            let to = to.clone();
+            window.defer(cx, move |window, cx| window.focus(&to, cx));
+        }
     }
 }
 
@@ -395,6 +422,8 @@ impl Render for SourceControlPanelView {
             let source_control = self.source_control.clone();
             cx.defer(move |cx| source_control.update(cx, |it, cx| it.note_shown(cx)));
         }
+        let is_listed = self.is_listed(cx);
+        self.focus.follow(is_listed, window, cx);
         let c = ControlColours::active(cx);
         let panel = column()
             .id("source-control")
@@ -435,6 +464,13 @@ impl Render for SourceControlPanelView {
 }
 
 impl SourceControlPanelView {
+    fn is_listed(&self, cx: &App) -> bool {
+        let source_control = self.source_control.read(cx);
+        let repo = source_control.current(self.shell);
+        matches!(source_control.git(), GitState::Ready(_))
+            && repo.is_some_and(|repo| repo.snapshot.is_some())
+    }
+
     fn without_repository(&self, cx: &mut Context<Self>) -> Div {
         if self.source_control.read(cx).is_searching(self.shell) {
             return div();
@@ -811,7 +847,7 @@ impl SourceControlPanelView {
             .relative()
             .flex_1()
             .min_h_0()
-            .track_focus(&self.focus)
+            .track_focus(&self.focus.list)
             .on_key_down(cx.listener(Self::on_key_down))
             .child(measured(&self.list_bounds))
             .child(list)

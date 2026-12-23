@@ -11,6 +11,7 @@ use crate::ass_merge::merge_ass_three_way;
 use crate::attributes::LineEndsKept;
 use crate::engine::{GitEngine, check_output};
 use crate::error::{VcsFailure, VcsProblem};
+use crate::file_change::BINARY_CHECK;
 use crate::hss_changes::HssChanges;
 use crate::snapshot::read_small_text;
 use crate::text_diff::{TextHunk, diff_text, text_lines};
@@ -21,6 +22,7 @@ const LONGEST_ATTRIBUTES: u64 = 1 << 20;
 const MERGE_DRIVER: &str = "--git-merge-driver";
 const DIFF_DRIVER: &str = "--git-diff-driver";
 const MARKER_SIZE: usize = 7;
+const IS_THERE: &str = "test -f ";
 
 pub(crate) const HSS_START: &[u8] = b"HikariSub Source ";
 pub(crate) const EMPTY_HSS: &[u8] = b"HikariSub Source 1\n";
@@ -125,13 +127,23 @@ fn merge_hss_by_block(
     Some(Merged { output, is_clean })
 }
 
-/// Merges like Git does without a driver, into the first of `files`.
+/// Merges like Git does without a driver, into the first of `files`. A file that isn't text stays
+/// as it is, in conflict.
 fn merge_as_text(
     files: [&Path; 3],
     marker_size: usize,
     labels: [&str; 3],
 ) -> Result<bool, VcsFailure> {
     const MOST_CONFLICTS: i32 = 127;
+    let is_binary = |file: &Path| {
+        let bytes = read_driver_file(file)?;
+        Ok(bytes[..bytes.len().min(BINARY_CHECK)].contains(&0))
+    };
+    for file in files {
+        if is_binary(file)? {
+            return Ok(false);
+        }
+    }
     let mut args = vec![
         "merge-file".to_owned(),
         "-q".to_owned(),
@@ -319,7 +331,12 @@ pub(crate) fn run_as_driver(args: &[OsString], before_printing: fn()) -> Option<
     match (driver.to_str()?, args) {
         (MERGE_DRIVER, [base, ours, theirs, marker_size, names @ ..]) => {
             let marker_size = text(marker_size).parse().unwrap_or(MARKER_SIZE);
-            let name = |index: usize, other: &str| names.get(index).map_or(other.to_owned(), text);
+            // Git before 2.44 doesn't fill in the names.
+            let known = |name: &&OsString| !["%X", "%Y"].iter().any(|it| name == it);
+            let name = |index: usize, other: &str| {
+                let name = names.get(index).filter(known);
+                name.map_or(other.to_owned(), text)
+            };
             let merged = run_git_merge_driver(
                 Path::new(base),
                 Path::new(ours),
@@ -372,10 +389,12 @@ pub fn check_driver_setup(
     let merge_driver = engine.config_get_local(repo, "merge.hikarisub.driver")?;
     let diff_cmd = engine.config_get_local(repo, "diff.hikarisub.command")?;
 
-    let merge_ok = merge_driver
-        .as_deref()
-        .is_some_and(driver_executable_exists);
-    let diff_ok = diff_cmd.as_deref().is_some_and(driver_executable_exists);
+    let merge_ok = merge_driver.as_deref().is_some_and(|command| {
+        driver_executable(command).is_some_and(|exe| Path::new(&exe.replace("%%", "%")).is_file())
+    });
+    let diff_ok = diff_cmd.as_deref().is_some_and(|command| {
+        driver_executable(command).is_some_and(|exe| Path::new(&exe).is_file())
+    });
 
     if merge_ok && diff_ok {
         Ok(DriverSetupStatus::Configured)
@@ -386,15 +405,24 @@ pub fn check_driver_setup(
     }
 }
 
-/// Writes `.git/config` merge and diff driver definitions pointing at `executable`.
+/// Writes `.git/config` merge and diff driver definitions pointing at `executable`. When that
+/// isn't there any more, Git merges and compares as it does without them.
 pub fn install_local_drivers(
     engine: &GitEngine,
     repo: &Path,
     executable: &Path,
 ) -> Result<(), VcsFailure> {
     let exe = quote_driver_path(executable)?;
-    let merge_cmd = format!("{exe} {MERGE_DRIVER} %O %A %B %L %X %Y");
-    let diff_cmd = format!("{exe} {DIFF_DRIVER}");
+    let diff_cmd = format!(
+        "hikarisub() {{ if {IS_THERE}{exe}; then {exe} {DIFF_DRIVER} \"$@\"; \
+         elif test $# -gt 4; then printf '%s\\n' \"--- a/$1\" \"+++ b/$1\"; \
+         git --no-pager diff --no-index --no-ext-diff -- \"$2\" \"$5\" || :; fi; }}; hikarisub"
+    );
+    let exe = exe.replace('%', "%%");
+    let merge_cmd = format!(
+        "if {IS_THERE}{exe}; then {exe} {MERGE_DRIVER} %O %A %B %L %X %Y; \
+         else git merge-file --marker-size=%L -L ours -L base -L theirs %A %O %B || exit 1; fi"
+    );
     engine.config_set_local(repo, "merge.hikarisub.name", "HikariSub subtitle merge")?;
     engine.config_set_local(repo, "merge.hikarisub.driver", &merge_cmd)?;
     engine.config_set_local(repo, "diff.hikarisub.command", &diff_cmd)?;
@@ -481,27 +509,18 @@ fn quote_driver_path(path: &Path) -> Result<String, VcsFailure> {
     Ok(escaped)
 }
 
-fn driver_executable_exists(command: &str) -> bool {
-    let trimmed = command.trim();
-    let exe = if let Some(rest) = trimmed.strip_prefix('"') {
-        let mut out = String::new();
-        let mut chars = rest.chars();
-        while let Some(ch) = chars.next() {
-            if ch == '\\' {
-                if let Some(next) = chars.next() {
-                    out.push(next);
-                }
-            } else if ch == '"' {
-                break;
-            } else {
-                out.push(ch);
-            }
+/// The program that a command of [`install_local_drivers`] looks for.
+fn driver_executable(command: &str) -> Option<String> {
+    let (_, quoted) = command.split_once(&format!("{IS_THERE}\""))?;
+    let mut path = String::new();
+    let mut chars = quoted.chars();
+    loop {
+        match chars.next()? {
+            '\\' => path.push(chars.next()?),
+            '"' => return Some(path),
+            ch => path.push(ch),
         }
-        out
-    } else {
-        trimmed.split_whitespace().next().unwrap_or("").to_owned()
-    };
-    !exe.is_empty() && Path::new(&exe).is_file()
+    }
 }
 
 #[cfg(test)]

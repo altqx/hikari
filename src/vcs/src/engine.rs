@@ -498,10 +498,12 @@ impl GitEngine {
             "--untracked-files=all",
             "--ignore-submodules=dirty",
         ]);
+        let mut git = self.clone();
+        git.limits.timeout_ms = self.limits.all_files_timeout_ms;
         let out = if self.trust == TrustMode::Trusted {
-            self.run_trusted(repo, &args, b"", TimeLimit::Read)?
+            git.run_trusted(repo, &args, b"", TimeLimit::Read)?
         } else {
-            self.run_untrusted_on_files(repo, &args, self.limits.list_bytes)?
+            git.run_untrusted_on_files(repo, &args, self.limits.list_bytes)?
         };
         check_output(&out, repo)?;
         let mut status = parse_porcelain_v2_z(&out.stdout);

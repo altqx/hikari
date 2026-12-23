@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use hikari_hss::{HssChangeKind, HssDiffRow, HssFieldChange, HssId, diff_hss, parse_hss};
 
@@ -25,22 +25,25 @@ pub struct HssChanges {
 struct Version<'a> {
     text: Vec<&'a str>,
     ids: Vec<HssId>,
+    rows: HashMap<HssId, usize>,
     lines: Vec<AssLineSnapshot>,
 }
 
 impl<'a> Version<'a> {
     fn read(text: &'a str) -> Self {
         let blocks = parse_hss(text.as_bytes()).document.blocks;
-        let (ids, lines) = blocks.iter().filter_map(line_of_block).unzip();
+        let (ids, lines): (Vec<HssId>, _) = blocks.iter().filter_map(line_of_block).unzip();
+        let numbered = ids.iter().cloned().enumerate().rev();
         Self {
             text: text.lines().collect(),
+            rows: numbered.map(|(row, id)| (id, row)).collect(),
             ids,
             lines,
         }
     }
 
     fn row_of(&self, id: &HssId) -> Option<usize> {
-        self.ids.iter().position(|it| it == id)
+        self.rows.get(id).copied()
     }
 
     /// The head of the block at `line`, counted from 1, and the text under it.

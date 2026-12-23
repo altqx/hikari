@@ -6,10 +6,10 @@ use gpui::{
     ParentElement, SharedString, Styled, StyledText, UnderlineStyle, div,
     prelude::FluentBuilder as _, px,
 };
-use hikari_shell::{LocaleDirectionExt as _, text_direction};
 use hikari_updates::render_markdown;
 
 use crate::controls::{ControlColours, rgba};
+use crate::{LocaleDirectionExt as _, text_direction};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Run {

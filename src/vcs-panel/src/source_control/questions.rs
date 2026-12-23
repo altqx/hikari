@@ -81,11 +81,11 @@ pub(super) fn discard_part(is_line: bool, cx: &App) -> DialogSpec {
     danger(title, tr(cx, question), "source-control-discard")
 }
 
-pub(super) fn resolved_with_marks(path: &str, cx: &App) -> DialogSpec {
+pub(super) fn resolved_unmerged(path: &str, cx: &App) -> DialogSpec {
     danger(
-        "source-control-marks-left-title",
-        tr_name(cx, "source-control-marks-left-question", path),
-        "source-control-marks-left-anyway",
+        "source-control-unmerged-title",
+        tr_name(cx, "source-control-unmerged-question", path),
+        "source-control-unmerged-anyway",
     )
 }
 

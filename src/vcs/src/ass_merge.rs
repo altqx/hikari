@@ -204,7 +204,7 @@ pub fn merge_ass_three_way(base: &[u8], ours: &[u8], theirs: &[u8]) -> Option<As
     }
     let form = TextForm::of(ours);
     let [base, ours, theirs] = [base, ours, theirs].map(TextForm::decode);
-    if !form.can_hold(&theirs) {
+    if !form.can_hold(&theirs) || !is_one_encoding(&ours, &theirs) {
         return None;
     }
     let eol: &'static [u8] = match ours.iter().position(|&b| b == b'\n') {
@@ -237,6 +237,12 @@ pub fn merge_ass_three_way(base: &[u8], ours: &[u8], theirs: &[u8]) -> Option<As
     };
     merge.sections(&base, &ours, &theirs)?;
     Some(merge.result)
+}
+
+/// Whether not just one of the two is in UTF-8. Text without other characters fits both.
+fn is_one_encoding(ours: &[u8], theirs: &[u8]) -> bool {
+    let is_utf8 = |text: &[u8]| std::str::from_utf8(text).is_ok();
+    ours.is_ascii() || theirs.is_ascii() || is_utf8(ours) == is_utf8(theirs)
 }
 
 struct LineIds {
