@@ -37,3 +37,12 @@ pub const fn theme_pair_setting(side: ThemeType) -> &'static str {
         ThemeType::HighContrastDark => ids::APPEARANCE_HIGH_CONTRAST_DARK_THEME,
     }
 }
+
+pub const fn builtin_theme_title(theme: BuiltinTheme) -> &'static str {
+    match theme {
+        BuiltinTheme::Light => "options-light",
+        BuiltinTheme::Dark => "options-dark",
+        BuiltinTheme::HighContrastWhite => "options-high-contrast-white",
+        BuiltinTheme::HighContrastBlack => "options-high-contrast-black",
+    }
+}

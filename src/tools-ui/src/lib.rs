@@ -4,6 +4,7 @@ pub mod attachments_window;
 pub mod dialog_window;
 pub mod export_dialog;
 pub mod external_problems;
+mod file_problems;
 mod find_files;
 mod find_questions;
 pub mod find_replace_panel;
@@ -100,6 +101,7 @@ pub use external_problems::{
     ExternalProblems, ExternalProblemsChanged, ExternalSet, ExternalSetKey, external_problems,
     external_sources,
 };
+pub use file_problems::{diagnostic_text, file_text, generator_text};
 pub use find_replace_panel::{
     FIND_NEXT_COMMAND_ID, FIND_PANEL_NAME, FIND_PREVIOUS_COMMAND_ID, FIND_REPLACE_COMMAND_ID,
     FindReplacePanelRegistration, FindReplacePanelView, OpenFoundFile, OpenedFound,
@@ -115,10 +117,10 @@ pub use problems_panel::{
     ProblemsPanelView, QC_DELETE_ALL_COMMAND_ID, QC_EXPORT_COMMAND_ID,
     QC_IMPORT_CLIPBOARD_COMMAND_ID, QC_IMPORT_COMMAND_ID, QC_MARK_ALL_NOT_DONE_COMMAND_ID,
     QC_NOTES_COMMAND_ID, QC_UNSUPPORTED_REASON, READING_SOURCE, ReadingProblemsSettings,
-    ReadingProblemsSource, SeverityCountChip, SourceCountChip, apply_problem_fix,
-    compute_graph_line_problems, compute_graph_line_problems_with, compute_reading_problems,
-    compute_reading_problems_with, problem_markers, qc_notes_menu_rows, quick_fixes_at_caret,
-    seam_severity, severity_from_id, severity_id,
+    ReadingProblemsSource, SHOW_PROBLEMS_COMMAND_ID, SeverityCountChip, SourceCountChip,
+    apply_problem_fix, compute_graph_line_problems, compute_graph_line_problems_with,
+    compute_reading_problems, compute_reading_problems_with, problem_markers, qc_notes_menu_rows,
+    qc_notes_panel, quick_fixes_at_caret, seam_severity, severity_from_id, severity_id,
 };
 pub use resample_dialog::{
     Aspect, RESAMPLE_COMMAND_ID, ResampleDialogEvent, ResampleDialogView, ResampleVideoMatrix,
@@ -745,6 +747,16 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                     panel.start_adding(ms, window, cx);
                 });
                 Ok(json!({ "panel": PROBLEMS_PANEL_NAME, "addQcNote": true }))
+            });
+            reg.register(CommandDescriptor::custom(
+                SHOW_PROBLEMS_COMMAND_ID,
+                HotkeyWindow::Global,
+            ));
+            reg.register_handler(SHOW_PROBLEMS_COMMAND_ID, |_args, _window, cx| {
+                problems_panel::in_shown_qc_notes_panel(cx, |panel, window, cx| {
+                    panel.show_problems(window, cx);
+                });
+                Ok(json!({ "panel": PROBLEMS_PANEL_NAME }))
             });
             for (cmd, forward) in [
                 (problems_panel::NEXT_QC_NOTE_COMMAND_ID, true),

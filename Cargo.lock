@@ -4056,6 +4056,14 @@ name = "hikari-base64"
 version = "0.1.0"
 
 [[package]]
+name = "hikari-cmath-sys"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "hikari-vcpkg-build",
+]
+
+[[package]]
 name = "hikari-crash-report"
 version = "0.1.0"
 dependencies = [
@@ -4475,6 +4483,7 @@ name = "hikari-luajit"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "hikari-cmath-sys",
  "hikari-vcpkg-build",
  "mlua",
  "mlua-sys",

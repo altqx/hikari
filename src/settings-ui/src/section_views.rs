@@ -2,7 +2,7 @@ use gpui::{AnyElement, App, Context, IntoElement as _, Window};
 use hikari_settings::{CATALOGUE_SECTIONS, section_shows_in_yours};
 use hikari_shell::SettingsPageRegistry;
 
-use crate::appearance_page::{has_accents, has_icon_themes, has_user_colours};
+use crate::appearance_page::has_icon_themes;
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::sidebar::parent_page_of;
 
@@ -78,8 +78,8 @@ impl SettingsPanelView {
     /// Whether the page leaves the section out, title included; the page list still shows it.
     fn section_hidden(&self, section: &str, cx: &App) -> bool {
         match section {
-            "appearance.accentColour" => !has_accents(self.shown_theme(cx)),
-            "appearance.uiColours" => !has_user_colours(self.shown_theme(cx)),
+            "appearance.accentColour" => self.shown_theme(cx).file.accents.is_empty(),
+            "appearance.uiColours" => self.shown_theme(cx).file.user_colours.is_empty(),
             "appearance.icons" => !has_icon_themes(cx),
             _ => false,
         }

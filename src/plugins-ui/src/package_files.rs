@@ -1,3 +1,5 @@
+use std::fs::File;
+use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -18,6 +20,14 @@ pub fn package_file(root: &Path, relative: &str) -> Option<PathBuf> {
         }
     }
     path.symlink_metadata().ok()?.is_file().then_some(path)
+}
+
+/// What a file in a plugin's own folder holds, unless it's larger than `limit` bytes.
+pub(crate) fn read_package_file(root: &Path, relative: &str, limit: u64) -> Option<Vec<u8>> {
+    let file = File::open(package_file(root, relative)?).ok()?;
+    let mut data = Vec::new();
+    file.take(limit + 1).read_to_end(&mut data).ok()?;
+    (data.len() as u64 <= limit).then_some(data)
 }
 
 pub(crate) fn package_image(root: &Path, relative: &str) -> Option<Arc<Path>> {
