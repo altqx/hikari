@@ -1576,14 +1576,11 @@ impl NodeEffectsController {
         self.preview_seconds * 1_000.0
     }
 
-    pub fn preview_lines(&self) -> Vec<Line> {
-        if !self.trusted() {
-            return Vec::new();
-        }
+    pub fn preview_lines(&self) -> &[Line] {
         self.preview
             .as_ref()
-            .map(|r| r.lines.clone())
-            .unwrap_or_default()
+            .filter(|_| self.trusted())
+            .map_or(&[], |r| &r.lines)
     }
 
     pub fn preview_resolution(&self) -> Option<Resolution> {
@@ -1755,9 +1752,8 @@ impl NodeEffectsController {
         for fields in &preview.styles {
             out.append_style(fields.clone());
         }
-        for l in &preview.lines {
-            out.append_line(&SharedLine::new(l.clone()));
-        }
+        let lines: Vec<_> = preview.lines.iter().cloned().map(SharedLine::new).collect();
+        out.append_lines(&lines);
         Some(out)
     }
 
