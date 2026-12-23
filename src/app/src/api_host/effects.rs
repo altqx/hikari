@@ -6,12 +6,14 @@ use hikari_node_effects::{AudioPeaksInput, NodeEffectOptions};
 use hikari_seams::{AudioPeaksPort as _, FontEnvironment, ServiceRegistry};
 use hikari_visual_tools::PerspectiveTextMeasure;
 
+type FillInQuestion = dyn Fn(&str, bool, bool, &str) -> bool;
+
 /// Node effects and text measuring over the app's services.
 pub(super) struct EffectsPort {
     pub(super) services: Option<ServiceRegistry>,
     audio: Option<Arc<SharedAudioPeaks>>,
     is_session_font: Box<dyn Fn(&str) -> bool>,
-    may_fill_in: Box<dyn Fn(&str, bool, bool, &str) -> bool>,
+    may_fill_in: Box<FillInQuestion>,
 }
 
 impl EffectsPort {
