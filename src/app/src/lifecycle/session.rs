@@ -1873,7 +1873,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_two_window_session_restores_and_saves_every_tab_from_one_window(cx: &mut TestAppContext) {
+    fn a_two_window_session_keeps_a_tab_whose_file_is_gone(cx: &mut TestAppContext) {
         let folder = user_folder("two-window-session");
         let paths = ["one.ass", "two.ass", "unplugged.ass"].map(|name| folder.join(name));
         for path in &paths[..2] {
@@ -1892,9 +1892,14 @@ mod tests {
             let workspace = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(workspace.clone()));
             cx.set_global(CommandRegistry::with_builtin_actions());
+            workspace
+        });
+        for _ in 0..2 {
+            crate::windows::tests::shell_window(cx);
+        }
+        cx.update(|cx| {
             install(Some(&folder), "test", false, cx);
             load_last_session(cx).expect("load");
-            workspace
         });
         cx.run_until_parked();
 
