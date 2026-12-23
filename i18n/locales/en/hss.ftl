@@ -167,6 +167,31 @@ hss-bar-show-problems = Show problems
 
 hss-bar-save-copy = Save a copy…
 
+hss-bar-templates = { $count ->
+    [one] This file has { $count } template that hasn’t run on this computer, so its lines are missing.
+   *[other] This file has { $count } templates that haven’t run on this computer, so their lines are missing.
+}
+
+# A graph is a node effect
+hss-bar-graphs = { $count ->
+    [one] This file has { $count } graph with Lua code that hasn’t run on this computer, so its lines are missing.
+   *[other] This file has { $count } graphs with Lua code that haven’t run on this computer, so their lines are missing.
+}
+
+hss-bar-run-templates = Run templates
+
+hss-bar-run-graphs = Run graphs
+
+hss-bar-trust-folder = Trust this folder…
+
+hss-trust-folder-title = Trust this folder?
+
+hss-trust-folder-text = The Lua code of templates and graphs in { $folder } then runs without asking. You can change this in Settings › General › Trusted folders.
+
+hss-run-lua-title = Run this file’s Lua code?
+
+hss-run-lua-text = Run it only if you trust where the file comes from.
+
 hss-problem-row = Row { $row }, column { $column }: { $text }
 
 hss-copy-saved = Saved a copy as { $file }

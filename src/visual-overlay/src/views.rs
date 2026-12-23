@@ -5,7 +5,8 @@ use gpui::{App, SharedString};
 use hikari_i18n::FluentArgs;
 use hikari_shell::{HotkeyWindow, I18nHandle, Keymap};
 use hikari_visual_tools::{
-    Family, LineWarning, ToolNotice, ToolOption, ToolOptionKind, ToolValue, family_info, rail_order,
+    Family, GradientRefusal, LineWarning, ToolNotice, ToolOption, ToolOptionKind, ToolValue,
+    family_info, rail_order,
 };
 
 /// Returns the Fluent message ID for a visual tool family's short rail label.
@@ -248,6 +249,14 @@ pub fn notice_text(notice: &ToolNotice, cx: &App) -> String {
         ToolNotice::BadRange => translate(cx, "visual-tools-bad-range").to_string(),
         ToolNotice::GradientProblem(p) => {
             translate(cx, hikari_visual_tools::gradient_problem_id(*p)).to_string()
+        }
+        ToolNotice::GradientRefused(refusal) => {
+            let id = match refusal {
+                GradientRefusal::AnotherTool => "visual-tools-line-has-another-tools-lines",
+                GradientRefusal::NotOwnLine => "visual-tools-line-cant-have-a-gradient",
+                GradientRefusal::NotEditable => "visual-tools-gradient-was-not-saved",
+            };
+            translate(cx, id).to_string()
         }
         ToolNotice::TextOnPathProblem(p) => {
             let id = match p {

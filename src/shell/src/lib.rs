@@ -33,6 +33,7 @@ pub mod guide;
 pub mod header_tools;
 pub mod held_key;
 pub mod hotkey_capture;
+pub mod hss_lua;
 pub mod i18n_layout;
 pub mod inline_ai;
 pub mod inline_bars;
@@ -165,10 +166,10 @@ pub use fonts::{
     is_supported_font_path,
 };
 pub use generated_lines::{
-    GeneratedLinesChanged, GeneratedLinesReady, GeneratedLinesStore, SHOW_GENERATED_LINES,
-    TOGGLE_GENERATED_IN_PICTURE, UnseenSources, generated_lines, picture_shows_generated_lines,
-    ready_generated_lines, remembered_unseen_sources, shows_generated_lines,
-    unseen_generated_sources,
+    GeneratedLinesChanged, GeneratedLinesReady, GeneratedLinesStore, SELECT_GENERATED_AT,
+    SHOW_GENERATED_LINES, TOGGLE_GENERATED_IN_PICTURE, UnseenSources, generated_lines,
+    picture_shows_generated_lines, ready_generated_lines, remembered_unseen_sources,
+    shows_generated_lines, unseen_generated_sources,
 };
 pub use generator_failure::generator_failure_text;
 pub use guide::{
@@ -186,6 +187,10 @@ pub use hotkey_capture::{
     CustomCaptureValidator, HotkeyCaptureCallback, HotkeyCaptureConflict, HotkeyCaptureEvent,
     HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyCapturePopup, HotkeyCaptureRequest,
     HotkeyClearCallback, HotkeyConflictCallback, split_key_parts,
+};
+pub use hss_lua::{
+    HssLua, WaitingLua, allow_hss_lua, allow_hss_lua_codes, close_hss_lua_bar, edit_hss_lua,
+    hss_lua_permission, hss_lua_saved, install_hss_lua, is_hss_lua_bar_closed, waiting_hss_lua,
 };
 pub use i18n_layout::{
     LayoutDirection, LocaleDirectionExt, assert_pseudo_localized, is_pseudo_localized,
@@ -381,7 +386,7 @@ pub use video_overlay::{
     VideoToolChromeFactory, VideoWheelEvent, VisualTool,
 };
 pub use video_preview::{
-    PreviewSource, VideoChange, document_on_video, graph_is_on_video, hide_from_video,
+    PreviewSource, VideoChange, document_on_video, hide_from_video, maker_is_on_video,
     show_on_video,
 };
 pub use wheel_scroll::{

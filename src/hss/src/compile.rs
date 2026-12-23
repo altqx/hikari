@@ -241,7 +241,7 @@ pub struct GeneratorFile<'a> {
 impl GeneratorContext<'_> {
     /// The seed of a block: its own `seed:`, or the file's.
     pub fn block_seed(&self, own: Option<&HssId>) -> HssId {
-        own.cloned().unwrap_or_else(|| document_seed(self.doc))
+        own.cloned().unwrap_or_else(|| self.doc.seed())
     }
 }
 
@@ -690,7 +690,7 @@ impl<'a> Plan<'a> {
             motion_by_source: HashMap::new(),
             data_by_line: HashMap::new(),
             changes: HashMap::new(),
-            doc_seed: document_seed(doc),
+            doc_seed: doc.seed(),
             run,
             options,
         };
@@ -1952,9 +1952,12 @@ fn append_matching_graphs<'a>(
     Ok(())
 }
 
-fn document_seed(doc: &HssDocument) -> HssId {
-    let seed = doc.header.seed.clone();
-    seed.unwrap_or_else(|| HssId::parse("aaaaaaaa").expect("valid default seed"))
+impl HssDocument {
+    /// The seed of every block that has none of its own.
+    pub fn seed(&self) -> HssId {
+        let seed = self.header.seed.clone();
+        seed.unwrap_or_else(|| HssId::parse("aaaaaaaa").expect("valid default seed"))
+    }
 }
 
 impl KaraokeBlock {
@@ -1975,7 +1978,7 @@ impl KaraokeBlock {
                 ..line
             })
             .collect();
-        lines[0].text = self.source_text().into_bytes();
+        lines[0].text = self.sung_text().into_bytes();
         if !self.kanji.is_empty() {
             lines[1].text = self.kanji_source_text().into_bytes();
         }
@@ -2108,7 +2111,7 @@ fn karaoke_as_source_comment(kara: &KaraokeBlock) -> Line {
         margin_right: int_field(kara.margin_right),
         margin_vertical: int_field(kara.margin_vertical),
         effect: b"karaoke".to_vec(),
-        text: kara.source_text().into_bytes(),
+        text: kara.sung_text().into_bytes(),
         edited: true,
         inserted: true,
         ..Line::default()
@@ -2183,6 +2186,11 @@ fn template_as_comment_line(t: &TemplateBlock, style: &str, name: Option<&str>) 
     }
     if let Some(fxg) = &t.fxgroup {
         effect.push_str(&format!(" fxgroup {fxg}"));
+    }
+    for (word, condition) in [("if", &t.if_cond), ("unless", &t.unless_cond)] {
+        if let Some(condition) = condition {
+            effect.push_str(&format!(" {word} {condition}"));
+        }
     }
     if let Some(extra) = &t.extra {
         effect.push(' ');

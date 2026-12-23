@@ -351,6 +351,11 @@ impl HssBinding {
                     comment: line.comment,
                     ..shown
                 };
+                let block = KaraokeBlock {
+                    comment: sources.is_comment(&line.view()),
+                    effect: String::new(),
+                    ..block
+                };
                 same_locked_line(&retyped, line).then_some((line.id, block, kind))
             })
             .collect()

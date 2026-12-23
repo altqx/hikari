@@ -23,8 +23,8 @@ pub mod user_folder;
 pub mod value;
 
 pub use apply::{
-    APPEARANCE_SETTINGS, EXTRA_DIALOG_SETTINGS, apply_settings_batch, settings_window_extras,
-    valid_ai_sidebar_edge, valid_appearance_value, valid_title_bar,
+    APPEARANCE_SETTINGS, EXTRA_DIALOG_SETTINGS, GIVEN_HERE_ONLY, apply_settings_batch,
+    settings_window_extras, valid_ai_sidebar_edge, valid_appearance_value, valid_title_bar,
 };
 pub use apply_audit::{
     ApplyAuditCounts, ApplyMode, SETTING_APPLY_AUDIT, SettingApplyAuditEntry, apply_notice_ftl,
