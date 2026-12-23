@@ -35,7 +35,6 @@ pub struct ExportReport {
     pub nothing_lost_text: String,
     pub ran_before: String,
     pub srv3_saved: String,
-    /// One text for each file after the first.
     pub also_saved: Vec<String>,
     pub lost: Vec<ExportLossGroup>,
     pub lines_written: usize,

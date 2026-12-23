@@ -15,8 +15,8 @@ mod writer;
 
 pub use compile::{
     CompileError, CompileOptions, CompiledAss, CompiledAssReadBack, EFFECT_FROM_KEY,
-    GeneratedAssLine, GeneratorContext, GeneratorProvider, NoopGeneratorProvider, SOURCE_STAMP_KEY,
-    ass_uu_decode, ass_uu_encode, compile_to_ass, verify_compiled_ass,
+    GeneratedAssLine, GeneratorContext, GeneratorProvider, LineSource, NoopGeneratorProvider,
+    SOURCE_STAMP_KEY, ass_uu_decode, ass_uu_encode, compile_to_ass, verify_compiled_ass,
 };
 pub use diagnostics::{HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity, ReadOnlyReason};
 pub use hikari_subtitle::AttachmentKind;

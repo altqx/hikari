@@ -100,8 +100,11 @@ pub(super) enum ExportOutcome {
     Refused(String),
     Unencodable(Vec<char>),
     AskReplace(Vec<PathBuf>),
-    WriteFailed(PathBuf, ExportWriteError),
-    /// One for each version, in the job's order.
+    WriteFailed {
+        file: PathBuf,
+        error: ExportWriteError,
+        written: Vec<PathBuf>,
+    },
     Written(Vec<WrittenExport>),
 }
 
@@ -112,7 +115,6 @@ pub(super) struct WrittenExport {
     pub steps: Vec<ExportStepOutcome>,
 }
 
-/// One version, ready to be written.
 struct Made {
     export: WrittenExport,
     bytes: Vec<u8>,
@@ -142,7 +144,6 @@ impl ExportJob {
         Ok((document, options))
     }
 
-    /// Makes every version before it writes the first one.
     pub fn run(&self, signals: &RunSignals) -> ExportOutcome {
         let versions = self.versions.iter();
         let made: Result<Vec<Made>, ExportOutcome> = versions
@@ -168,10 +169,14 @@ impl ExportJob {
         if !signals.leave_preparing(WRITING) {
             return ExportOutcome::Stopped;
         }
-        let mut written = Vec::new();
+        let mut written: Vec<WrittenExport> = Vec::new();
         for Made { export, bytes, .. } in made {
             if let Err(error) = write_export(&export.file, &bytes) {
-                return ExportOutcome::WriteFailed(export.file, error);
+                return ExportOutcome::WriteFailed {
+                    file: export.file,
+                    error,
+                    written: written.into_iter().map(|it| it.file).collect(),
+                };
             }
             written.push(export);
         }

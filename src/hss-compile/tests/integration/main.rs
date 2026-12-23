@@ -319,3 +319,80 @@ style: Default
         "the order decides which Line stacks on which"
     );
 }
+
+#[test]
+fn chosen_lines_bring_their_aegisub_sources_and_no_other_line() {
+    const SOURCE: &str = "HikariSub Source 1
+
+[style Default]
+font: 72 Gandhi Sans
+
+[style Sign]
+font: 50 Gandhi Sans
+
+[template tttttttt]
+class: line
+style: Sign
+body:
+  unused()
+
+@aaaaaaaa 0:01.000 0:02.000
+style: Default
+> Hello
+
+[karaoke r6m2q4za] 0:05.000 0:06.000
+style: Default
+~ 50 ka
+~ 50 ra
+kanji-style: Default
+kanji:
+  2 光
+translation: Light
+";
+    let project = Project::new("aegisub", &files());
+    let file = project.0.join("ep/ep.hss");
+    let opened = open_hss_file(SOURCE.as_bytes(), &file, Some(&project.0));
+    let document = SubtitleDocument::new(opened.document);
+    let shown: Vec<_> = document.lines().map(|line| line.id).collect();
+    let [hello, karaoke, kanji, translation] = shown[..] else {
+        panic!("{} rows", shown.len());
+    };
+    let cases = [
+        (hello, false),
+        (karaoke, true),
+        (kanji, true),
+        (translation, true),
+    ];
+    for (chosen, has_karaoke_source) in cases {
+        let job = CompileJob {
+            file: &file,
+            project: Some(&project.0),
+            output: &project.0.join("ep/ep.ass"),
+            target: Target::Ass {
+                include_sources: true,
+                embed_fonts: false,
+            },
+            forced_only: false,
+            no_sdh: false,
+            app_version: "test",
+            export: ExportOptions {
+                lines: Some([chosen].into()),
+                ..ExportOptions::default()
+            },
+            generators: &NoopGeneratorProvider,
+        };
+        let source = export_source(&document, &job).unwrap();
+        let written = source.options.lines.unwrap();
+        let written = (source.document.lines()).filter(|line| written.contains(&line.id));
+        let (sources, lines): (Vec<_>, Vec<_>) = written.partition(|line| line.comment);
+
+        let effects: Vec<_> = sources.iter().map(|line| &line.effect[..]).collect();
+        let mut wanted = vec![&b"template line"[..]];
+        wanted.extend(has_karaoke_source.then_some(&b"karaoke"[..]));
+        assert_eq!(effects, wanted);
+        let row = document.lines().find(|line| line.id == chosen).unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].id, chosen);
+        assert!(lines[0].text.ends_with(&row.text), "{:?}", lines[0].text);
+    }
+}

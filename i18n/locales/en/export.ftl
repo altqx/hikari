@@ -80,6 +80,8 @@ export-is-the-open-file = “{ $arg1 }” is the file you have open. To keep you
 
 export-is-named-hss = Exported files can’t end in .hss, because that is how HikariSub’s own files are named. Choose another name.
 
+export-is-a-link-to-hss = { $arg1 } is a link to a .hss file, so it can’t be replaced. Choose another name.
+
 export-only-an-ass-file-can = Only a .hss or ASS file can be exported as ASS. Use File › Save as… to convert this one.
 
 export-youtube-timed-text-couldn-t = YouTube timed text couldn’t be made from this file: { $arg1 }
@@ -129,6 +131,8 @@ export-exporting = Exporting
 export-untitled = Untitled
 
 export-replace-19ff6690 = Replace “{ $arg1 }”?
+
+export-replace-these-files = Replace these files? { $arg1 }
 
 export-a-file-with-this-name = A file with this name already exists.
 
@@ -348,7 +352,9 @@ export-version =
 
 export-embed-files = Embed the fonts and graphics
 
-export-include-sources = Include the karaoke and templates, for Aegisub
+export-include-sources = Include the karaoke, for Aegisub
+
+export-already-saved = Already saved: { $files }
 
 export-also-saved =
     { $count ->

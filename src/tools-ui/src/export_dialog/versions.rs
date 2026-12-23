@@ -34,7 +34,6 @@ impl HssVersion {
         }
     }
 
-    /// Where this version goes when Save to names `file`.
     pub(super) fn file(self, file: &Path) -> PathBuf {
         if self == Self::Everything {
             return file.to_path_buf();
@@ -50,7 +49,6 @@ impl HssVersion {
     }
 }
 
-/// What the dialog asks about an open `.hss` only.
 pub(super) struct HssChoices {
     versions: Vec<HssVersion>,
     pub(super) contents: AssContents,
@@ -70,7 +68,10 @@ impl HssChoices {
         let mut choices = Self::default();
         if let Some(ids) = choice.get(VERSIONS_KEY).and_then(Value::as_array) {
             let has = |version: &HssVersion| ids.iter().any(|id| id == version.id());
-            choices.versions = HssVersion::ALL.into_iter().filter(has).collect();
+            let versions: Vec<_> = HssVersion::ALL.into_iter().filter(has).collect();
+            if !versions.is_empty() {
+                choices.versions = versions;
+            }
         }
         let is_on = |key| choice.get(key).and_then(Value::as_bool);
         if let Some(on) = is_on(EMBED_KEY) {
@@ -83,14 +84,16 @@ impl HssChoices {
     }
 
     pub(super) fn remember_in(&self, choice: &mut Value) {
-        let versions: Vec<_> = self.versions.iter().map(|version| version.id()).collect();
-        choice[VERSIONS_KEY] = json!(versions);
         choice[EMBED_KEY] = json!(self.contents.embed_files);
         choice[SOURCES_KEY] = json!(self.contents.include_sources);
     }
+
+    pub(super) fn remember_versions_in(&self, choice: &mut Value) {
+        let versions: Vec<_> = self.versions.iter().map(|version| version.id()).collect();
+        choice[VERSIONS_KEY] = json!(versions);
+    }
 }
 
-/// The Lines that some versions treat apart.
 #[derive(Default)]
 pub(super) struct MarkedLines {
     forced: HashSet<LineId>,
@@ -118,7 +121,6 @@ impl MarkedLines {
         marked
     }
 
-    /// How many of `chosen` Lines `version` has, where `is_chosen` says which they are.
     fn count(
         &self,
         version: HssVersion,
@@ -154,6 +156,7 @@ impl ExportDialogView {
             versions.push(version);
             versions.sort_unstable();
         }
+        self.question = None;
         cx.notify();
     }
 
@@ -162,7 +165,6 @@ impl ExportDialogView {
         cx.notify();
     }
 
-    /// The number of Lines each version gets, in the order of [`HssVersion::ALL`].
     pub(super) fn count_versions(
         &mut self,
         (all, selected, shown): (usize, usize, usize),
@@ -217,7 +219,6 @@ impl ExportDialogView {
             .children(rows)
     }
 
-    /// What an ASS made from a `.hss` can have besides its Lines.
     pub(super) fn ass_contents_rows(&self, cx: &Context<Self>) -> Vec<CheckBox> {
         if !self.versions_visible() || self.format != ExportFormat::Ass {
             return Vec::new();
