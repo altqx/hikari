@@ -79,14 +79,16 @@ pub(crate) fn popover_backdrop(
     on_press: impl Fn(&mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
-) -> impl IntoElement + use<> {
+) -> AnyElement {
     let id = id.into();
     window.use_keyed_state(id.clone(), cx, |_, cx| PopoverLevel::push(cx));
     let cover = backdrop(id, window.viewport_size()).on_any_mouse_down(move |_, _, cx| {
         cx.stop_propagation();
         on_press(cx);
     });
-    deferred(anchored().position(point(px(0.0), px(0.0))).child(cover)).with_priority(2)
+    deferred(anchored().position(point(px(0.0), px(0.0))).child(cover))
+        .with_priority(2)
+        .into_any_element()
 }
 
 /// A popover's panel: Enter keeps, Esc reverts.
