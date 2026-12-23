@@ -28,8 +28,9 @@ use hikari_shell::{
     CommandRegistry, CurrentMisspell, I18nEntity, I18nHandle, LocaleChanged,
     LocaleDirectionExt as _, Need, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
     SettingsChanged, SettingsHandle, SharedSessionHandle, ToastButton, ToastHandle, ToastLevel,
-    WorkspaceHandle, active_theme, dictionary_tier, register_panel_menu, remember_dictionary_tier,
-    set_current_misspell, shell_window_of, show_line_in_grid, type_role_size,
+    WorkspaceHandle, active_theme, dictionary_tier, program_direction, register_panel_menu,
+    remember_dictionary_tier, set_current_misspell, shell_window_of, show_line_in_grid,
+    type_role_size,
 };
 use hikari_spelling::WordTier;
 use hikari_theme::{Colour, UiFont};
@@ -214,6 +215,7 @@ impl SpellCheckerPanel {
         cx.notify();
         self.checking = false;
         self.walk = None;
+        self.spelling.update(cx, |spelling, _| spelling.end_walk());
         self.grammar_walk = GrammarWalkViewState::default();
         set_current_misspell(None, cx);
         let window = self.window(cx);
@@ -839,7 +841,7 @@ impl SpellCheckerPanel {
             .items_center()
             .justify_center()
             .px(px(8.0))
-            .child(Self::holds_actions(div(), cx).child(empty))
+            .child(Self::holds_actions(div(), cx).w_full().child(empty))
             .into_any_element()
     }
 
@@ -1297,8 +1299,17 @@ impl RenderOnce for EmptyState {
                 }
             })
             .child(self.heading);
-        let row = || div().flex().max_w_full().justify_center().gap(px(8.0));
+        let dir = program_direction(cx);
+        let row = || {
+            div()
+                .flex()
+                .flex_row_for(dir)
+                .max_w_full()
+                .justify_center()
+                .gap(px(8.0))
+        };
         div()
+            .w_full()
             .flex()
             .flex_col()
             .items_center()

@@ -329,14 +329,45 @@ mod tests {
         assert!(accepts(FIRST_WINDOW, "Mizuki", cx));
     }
 
+    fn one_line(text: &str) -> DocumentSession {
+        let ass = format!(
+            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{text}\n"
+        );
+        DocumentSession::from_loaded(load_ass(ass.as_bytes()))
+    }
+
+    #[gpui::test]
+    fn an_ended_check_offers_a_new_one(cx: &mut TestAppContext) {
+        let folder = Folder::new("ended-check");
+        cx.update(|cx| install(&folder.0, cx));
+        load(cx);
+        let mut session = one_line("fyne");
+        let i18n = I18n::bundled();
+        let spelling = cx.update(|cx| window_spelling_service(FIRST_WINDOW, cx));
+        spelling.update(cx, |spelling, _| {
+            let state = |spelling: &SpellingServiceEntity| {
+                spelling.walk_view_state(None, false, false, false, &i18n)
+            };
+            spelling
+                .run_walk_op(1, &mut session, WalkOp::Start)
+                .0
+                .unwrap();
+            assert!(state(spelling).current.is_some());
+
+            spelling.end_walk();
+            let idle = state(spelling);
+            assert!(idle.current.is_none());
+            assert_eq!(idle.empty_action, i18n.get("spelling-check-spelling"));
+        });
+    }
+
     #[gpui::test]
     fn a_check_reads_the_line_still_being_typed(cx: &mut TestAppContext) {
         let folder = Folder::new("typed-line");
         cx.update(|cx| install(&folder.0, cx));
         load(cx);
         assert!(accepts(FIRST_WINDOW, "fine", cx));
-        let ass = "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,fine\n";
-        let mut session = DocumentSession::from_loaded(load_ass(ass.as_bytes()));
+        let mut session = one_line("fine");
         let line = session.document().lines().next().unwrap().id;
         let i18n = I18n::bundled();
         let mut typed_then = |text: &str, op, cx: &mut TestAppContext| {
