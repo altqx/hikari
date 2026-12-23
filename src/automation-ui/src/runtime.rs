@@ -54,7 +54,7 @@ pub use editor::edit_script;
 pub(crate) use editor::{edit_in_set_editor, show_unapproved};
 use listed::Listed;
 pub use listed::{AskedAbout, ScriptAnswer, ScriptQuestion};
-pub use media::{FrameReply, MacroMediaHandle, MacroMediaSource, MacroSound, MediaPlace};
+pub use media::{FrameReply, MacroMediaHandle, MacroMediaSource, MediaPlace};
 use packages::ActiveTask;
 use requested::add_to_log;
 pub use requested::{FinishedRun, MacroOutcome, MacroRequest, NotStarted};

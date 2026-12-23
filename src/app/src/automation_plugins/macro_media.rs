@@ -3,10 +3,8 @@ use std::sync::Arc;
 
 use gpui::App;
 use hikari_audio_core::DisplayAudio;
-use hikari_automation::{AudioPcmSource, VideoFrame, VideoSetup};
-use hikari_automation_ui::{
-    FrameReply, MacroMediaHandle, MacroMediaSource, MacroSound, MediaPlace,
-};
+use hikari_automation::{AudioPcmSource, PeakAudio, VideoFrame, VideoSetup};
+use hikari_automation_ui::{FrameReply, MacroMediaHandle, MacroMediaSource, MediaPlace};
 use hikari_panel_video::video_panel_in;
 use hikari_shell::{WorkspaceHandle, window_value};
 
@@ -26,6 +24,10 @@ struct Samples(Arc<DisplayAudio>);
 impl AudioPcmSource for Samples {
     fn sample_rate(&self) -> i32 {
         self.0.sample_rate()
+    }
+
+    fn sample_count(&self) -> i64 {
+        self.0.sample_count()
     }
 
     fn read(&self, start_sample: i64, out: &mut [i16]) {
@@ -51,14 +53,14 @@ impl MacroMediaSource for OpenMedia {
         }
     }
 
-    fn sound(&self, place: MediaPlace, cx: &App) -> MacroSound {
+    fn sound(&self, place: MediaPlace, cx: &App) -> PeakAudio {
         let Some(audio) = window_value::<AppAudioHandle>(place.window, cx) else {
-            return MacroSound::None;
+            return PeakAudio::None;
         };
         match audio.loaded() {
-            _ if audio.is_opening() => MacroSound::Opening,
-            Some(loaded) => MacroSound::Ready(Arc::new(Samples(loaded))),
-            None => MacroSound::None,
+            _ if audio.is_opening() => PeakAudio::Opening,
+            Some(loaded) => PeakAudio::Ready(Arc::new(Samples(loaded))),
+            None => PeakAudio::None,
         }
     }
 

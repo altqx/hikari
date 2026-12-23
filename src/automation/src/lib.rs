@@ -134,8 +134,8 @@ pub use script_resolution::{
 pub use services::{
     AutomationServiceRouter, ClipboardPort, EditorPort, FilePickerMode, FilePickerPort,
     FilePickerRequest, GlyphOutline, GlyphOutlinePort, GlyphStyle, HelperTransport, MacroMediaPort,
-    PeakAudio, ProjectProperties, RouterMemory, ScriptResolutionPort, ScriptResolutionRequest,
-    VideoFrame, VideoSetup, VideoSize,
+    PeakAudio, PeakWork, ProjectProperties, RouterMemory, ScriptResolutionPort,
+    ScriptResolutionRequest, VideoFrame, VideoSetup, VideoSize,
 };
 pub use template_preview::{
     KaraokeTemplaterPort, PreviewRun, TemplateKind, TemplatePreviewWindow, is_generated_line,

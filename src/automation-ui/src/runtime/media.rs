@@ -1,11 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{App, Entity, Global};
 use hikari_automation::{
-    AegisubFrameTimes, AudioPcmSource, MacroMediaPort, PeakAudio, ProjectProperties, VideoFrame,
-    VideoSetup, VideoSize,
+    AegisubFrameTimes, FrequencyPeaks, MacroMediaPort, PeakAudio, PeakWork, ProjectProperties,
+    VideoFrame, VideoSetup, VideoSize,
 };
 use hikari_document::{DocumentId, DocumentSession};
 use hikari_seams::{MediaTimeline, Timecodes};
@@ -13,16 +12,6 @@ use hikari_settings::WindowId;
 use hikari_shell::{WorkspaceEntity, WorkspaceHandle, active_shell_window, media_session_in};
 
 pub type FrameReply = Box<dyn FnOnce(Option<VideoFrame>)>;
-
-/// The sound a script can measure.
-#[derive(Clone, Default)]
-pub enum MacroSound {
-    #[default]
-    None,
-    /// The audio is still being opened.
-    Opening,
-    Ready(Arc<dyn AudioPcmSource>),
-}
 
 /// A document, and the shell window whose media is open for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +57,7 @@ fn workspace(cx: &App) -> Option<&WorkspaceEntity> {
 /// What only the app knows of the media at a [`MediaPlace`].
 pub trait MacroMediaSource {
     fn video_setup(&self, place: MediaPlace, cx: &App) -> VideoSetup;
-    fn sound(&self, place: MediaPlace, cx: &App) -> MacroSound;
+    fn sound(&self, place: MediaPlace, cx: &App) -> PeakAudio;
     /// Reads frame `number` in the video's own size; answers `None` when there is none.
     fn frame(
         &self,
@@ -84,21 +73,33 @@ pub struct MacroMediaHandle(pub Rc<dyn MacroMediaSource>);
 
 impl Global for MacroMediaHandle {}
 
-/// A frame a script asked for, read once the router is finished with the request.
-pub(super) struct AskedFrame {
-    place: MediaPlace,
-    number: i64,
-    with_subtitles: bool,
-    reply: FrameReply,
+/// Slow work a script asked for, begun once the router is finished with the request.
+pub(super) enum SlowRead {
+    Frame {
+        place: MediaPlace,
+        number: i64,
+        with_subtitles: bool,
+        reply: FrameReply,
+    },
+    Peaks(PeakWork, Box<dyn FnOnce(FrequencyPeaks)>),
 }
 
-impl AskedFrame {
-    pub(super) fn read(self, cx: &mut App) {
-        match cx.try_global::<MacroMediaHandle>().map(|m| Rc::clone(&m.0)) {
-            Some(source) => {
-                source.frame(self.place, self.number, self.with_subtitles, self.reply, cx);
+impl SlowRead {
+    pub(super) fn begin(self, cx: &mut App) {
+        match self {
+            Self::Frame {
+                place,
+                number,
+                with_subtitles,
+                reply,
+            } => match cx.try_global::<MacroMediaHandle>().map(|m| Rc::clone(&m.0)) {
+                Some(source) => source.frame(place, number, with_subtitles, reply, cx),
+                None => reply(None),
+            },
+            Self::Peaks(work, reply) => {
+                let found = cx.background_executor().spawn(async move { work() });
+                cx.spawn(async move |_| reply(found.await)).detach();
             }
-            None => (self.reply)(None),
         }
     }
 }
@@ -106,18 +107,15 @@ impl AskedFrame {
 pub(super) struct Media<'a> {
     cx: &'a App,
     place: MediaPlace,
-    sound: MacroSound,
-    pub(super) asked_frame: Option<AskedFrame>,
+    pub(super) slow: Option<SlowRead>,
 }
 
 impl<'a> Media<'a> {
     pub(super) fn new(place: MediaPlace, cx: &'a App) -> Self {
-        let source = cx.try_global::<MacroMediaHandle>();
         Self {
             cx,
             place,
-            sound: source.map_or(MacroSound::None, |source| source.0.sound(place, cx)),
-            asked_frame: None,
+            slow: None,
         }
     }
 
@@ -199,7 +197,7 @@ impl MacroMediaPort for Media<'_> {
     }
 
     fn frame(&mut self, number: i64, with_subtitles: bool, reply: FrameReply) {
-        self.asked_frame = Some(AskedFrame {
+        self.slow = Some(SlowRead::Frame {
             place: self.place,
             number,
             with_subtitles,
@@ -242,11 +240,14 @@ impl MacroMediaPort for Media<'_> {
         Some(path.file_name()?.to_string_lossy().into_owned())
     }
 
-    fn peak_audio(&self) -> PeakAudio<'_> {
-        match &self.sound {
-            MacroSound::None => PeakAudio::None,
-            MacroSound::Opening => PeakAudio::Opening,
-            MacroSound::Ready(audio) => PeakAudio::Ready(audio.as_ref()),
-        }
+    fn peak_audio(&self) -> PeakAudio {
+        let source = self.cx.try_global::<MacroMediaHandle>();
+        source.map_or(PeakAudio::None, |source| {
+            source.0.sound(self.place, self.cx)
+        })
+    }
+
+    fn measure_peaks(&mut self, work: PeakWork, reply: Box<dyn FnOnce(FrequencyPeaks)>) {
+        self.slow = Some(SlowRead::Peaks(work, reply));
     }
 }

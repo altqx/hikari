@@ -184,8 +184,8 @@ fn answer_templater(
     router.set_translation(|source| translated(source, app));
     router.handle(request, reply);
     drop(router);
-    if let Some(frame) = media.asked_frame {
-        frame.read(cx);
+    if let Some(slow) = media.slow {
+        slow.begin(cx);
     }
 }
 
@@ -304,7 +304,7 @@ impl AutomationRuntime {
     ) {
         let later = Later::default();
         let place = self.run_place(cx);
-        let asked_frame = {
+        let slow = {
             let app: &App = cx;
             let mut media = Media::new(place, app);
             let mut clipboard = Clipboard(app);
@@ -324,10 +324,10 @@ impl AutomationRuntime {
             router.set_translation(|source| translated(source, app));
             router.handle(request, reply);
             drop(router);
-            media.asked_frame
+            media.slow
         };
-        if let Some(frame) = asked_frame {
-            frame.read(cx);
+        if let Some(slow) = slow {
+            slow.begin(cx);
         }
         for task in later.0.take() {
             match task {
@@ -456,12 +456,12 @@ pub(super) type ServiceMemory = RouterMemory;
 #[cfg(test)]
 mod tests {
     use gpui::{AppContext as _, Entity, TestAppContext};
-    use hikari_automation::{VideoFrame, VideoSetup};
+    use hikari_automation::{PeakAudio, VideoFrame, VideoSetup};
     use hikari_lua_protocol::{HostServiceReply, HostServiceStatus};
     use hikari_seams::{Timecodes, VideoMetadata};
     use hikari_shell::{MediaSessionEntity, MediaSessionHandle};
 
-    use super::super::media::{FrameReply, MacroMediaHandle, MacroMediaSource, MacroSound};
+    use super::super::media::{FrameReply, MacroMediaHandle, MacroMediaSource};
     use super::*;
 
     struct OpenMedia;
@@ -475,8 +475,8 @@ mod tests {
             }
         }
 
-        fn sound(&self, _: MediaPlace, _: &App) -> MacroSound {
-            MacroSound::Opening
+        fn sound(&self, _: MediaPlace, _: &App) -> PeakAudio {
+            PeakAudio::Opening
         }
 
         fn frame(

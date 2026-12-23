@@ -1,7 +1,7 @@
 use crate::decode_path::{AutomationPathContext, decode_automation_path};
 use crate::extents_cache::TextMeasurePort;
 use crate::frame_times::AegisubFrameTimes;
-use crate::frequency_peaks::{AudioPcmSource, legacy_frequency_peaks};
+use crate::frequency_peaks::{AudioPcmSource, FrequencyPeaks, legacy_frequency_peaks};
 use crate::script_resolution::Resolution;
 use hikari_lua_protocol::{HostService, HostServiceReply, HostServiceRequest};
 use std::cell::RefCell;
@@ -23,12 +23,11 @@ pub struct VideoFrame {
     pub bgra: Vec<u8>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProjectProperties {
     pub video_frame_shown: i64,
     pub audio_file: String,
     pub video_file: String,
-    /// `None` when the app can't tell: a script then finds none of these keys.
     pub video_setup: VideoSetup,
 }
 
@@ -49,23 +48,17 @@ impl Default for VideoSetup {
     }
 }
 
-impl Default for ProjectProperties {
-    fn default() -> Self {
-        Self {
-            video_frame_shown: 0,
-            audio_file: String::new(),
-            video_file: String::new(),
-            video_setup: VideoSetup::default(),
-        }
-    }
+/// The sound `FrequencyPeaks` measures.
+#[derive(Clone, Default)]
+pub enum PeakAudio {
+    #[default]
+    None,
+    /// The audio is still being opened.
+    Opening,
+    Ready(Arc<dyn AudioPcmSource>),
 }
 
-/// Optional audio source for `FrequencyPeaks`: `None` without audio, `Some(None)` while opening.
-pub enum PeakAudio<'a> {
-    None,
-    Opening,
-    Ready(&'a dyn AudioPcmSource),
-}
+pub type PeakWork = Box<dyn FnOnce() -> FrequencyPeaks + Send>;
 
 pub trait MacroMediaPort {
     fn frame_from_ms(&self, ms: i64) -> Option<i64>;
@@ -82,8 +75,12 @@ pub trait MacroMediaPort {
     fn audio_selection(&self) -> Option<(i64, i64)>;
     fn project(&self) -> Option<ProjectProperties>;
     fn file_name(&self) -> Option<String>;
-    fn peak_audio(&self) -> PeakAudio<'_> {
+    fn peak_audio(&self) -> PeakAudio {
         PeakAudio::None
+    }
+    /// Does `work`, which can take seconds for a long range, and hands on what it finds.
+    fn measure_peaks(&mut self, work: PeakWork, reply: Box<dyn FnOnce(FrequencyPeaks)>) {
+        reply(work());
     }
 }
 
@@ -608,7 +605,7 @@ impl<'a> AutomationServiceRouter<'a> {
                 None => reply(HostServiceReply::unavailable()),
             },
             HostService::FrequencyPeaks => {
-                let Some(media) = self.media.as_deref() else {
+                let Some(media) = self.media.as_deref_mut() else {
                     reply(HostServiceReply::unavailable());
                     return;
                 };
@@ -616,23 +613,32 @@ impl<'a> AutomationServiceRouter<'a> {
                     PeakAudio::None => reply(HostServiceReply::unavailable()),
                     PeakAudio::Opening => reply(integers_reply(vec![1])),
                     PeakAudio::Ready(audio) => {
-                        let mut out = integers_reply(vec![0]);
-                        let start = integer(request, 0);
-                        let end = integer(request, 1);
-                        if start >= 0 && end >= 0 && start < end {
-                            let peaks = legacy_frequency_peaks(
-                                audio,
+                        let [start, end] = [0, 1].map(|at| integer(request, at));
+                        let [lowest, highest, peek] =
+                            [2, 3, 4].map(|at| integer(request, at) as i32);
+                        if start < 0 || end < 0 || start >= end {
+                            return reply(integers_reply(vec![0]));
+                        }
+                        let work = move || {
+                            legacy_frequency_peaks(
+                                audio.as_ref(),
                                 start,
                                 end,
-                                integer(request, 2) as i32,
-                                integer(request, 3) as i32,
-                                integer(request, 4) as i32,
-                            );
-                            out.integers.extend(peaks.times.into_iter().map(i64::from));
-                            out.numbers
-                                .extend(peaks.intensities.into_iter().map(f64::from));
-                        }
-                        reply(out);
+                                lowest,
+                                highest,
+                                peek,
+                            )
+                        };
+                        media.measure_peaks(
+                            Box::new(work),
+                            Box::new(move |peaks| {
+                                let mut out = integers_reply(vec![0]);
+                                out.integers.extend(peaks.times.into_iter().map(i64::from));
+                                out.numbers
+                                    .extend(peaks.intensities.into_iter().map(f64::from));
+                                reply(out);
+                            }),
+                        );
                     }
                 }
             }
