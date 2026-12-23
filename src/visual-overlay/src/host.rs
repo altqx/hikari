@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 use gpui::{App, Entity};
 use hikari_document::{Command, CommandRefusal, DocumentSession, InvalidCommitPolicy, Selection};
+use hikari_hss_generate::{kept_gradients, set_gradient};
+use hikari_hss_session::HssBinding;
 use hikari_seams::{FontEnvironment, TextMeasurePort};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
@@ -14,8 +16,9 @@ use hikari_shell::{
 };
 use hikari_subtitle::{Line, LineId, SharedLine, SubtitleFormat};
 use hikari_visual_tools::{
-    AllTagsSetting, BatchPicker, Family, Gesture, HandleColours, LegacyTimebase, PointerShape,
-    PreviewLines, ShapePreset, ToolNotice, VideoView, VisualHost, VisualTool as LogicVisualTool,
+    AllTagsSetting, BatchPicker, Family, Gesture, GradientRefusal, GradientSpec, HandleColours,
+    KeptGradient, LegacyTimebase, PointerShape, PreviewLines, ShapePreset, ToolNotice, VideoView,
+    VisualHost, VisualTool as LogicVisualTool, family_info,
 };
 
 use crate::grid_lines::{ShownLines, filter_ignored_in_actions};
@@ -411,6 +414,40 @@ impl VisualHost for VisualHostBridge<'_> {
         result
     }
 
+    fn settled_gradient(&self, spec: &GradientSpec, lines: usize) -> Option<GradientSpec> {
+        HssBinding::of(self.session()?.document())
+            .map(|_| hikari_hss_generate::settled_gradient(spec, lines))
+    }
+
+    fn kept_gradients(&self, lines: &[LineId]) -> Vec<Option<KeptGradient>> {
+        self.session().map_or_else(
+            || vec![None; lines.len()],
+            |session| kept_gradients(session.document(), lines),
+        )
+    }
+
+    fn keep_gradient(
+        &mut self,
+        lines: &[LineId],
+        spec: &GradientSpec,
+    ) -> Result<(), GradientRefusal> {
+        let session = self.session_entity.clone();
+        let session = session.ok_or(GradientRefusal::NotEditable)?;
+        session.update(self.cx, |session, cx| {
+            let has_draft = |session: &DocumentSessionEntity| {
+                let draft = session.session().draft_line();
+                draft.is_some_and(|line| lines.contains(&line))
+            };
+            if has_draft(session) && !session.commit_draft(cx) && has_draft(session) {
+                return Err(GradientRefusal::NotEditable);
+            }
+            let name = family_info(Family::Gradient).history;
+            session.update_session(cx, |session| set_gradient(session, name, lines, spec))
+        })?;
+        self.state.committed_revision = self.session().map(DocumentSession::revision);
+        Ok(())
+    }
+
     fn cancel_gesture(&mut self) {
         if self.state.gesture.take().is_some() {
             self.state.dirty_preview = true;
@@ -544,5 +581,157 @@ impl VisualHost for VisualHostBridge<'_> {
 
     fn notice(&mut self, notice: ToolNotice) {
         self.state.pending_notices.push(notice);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::window_tools::visual_tools;
+    use gpui::{App, AppContext as _, Entity};
+    use hikari_document::{Selection, SubtitleDocument};
+    use hikari_hss_session::{HssBinding, open_hss};
+    use hikari_settings::WindowId;
+    use hikari_shell::{
+        DocumentSessionEntity, MediaSessionEntity, MediaSessionHandle, WorkspaceEntity,
+        WorkspaceHandle, install_shell_globals,
+    };
+    use hikari_visual_tools::{Family, Key, keys};
+
+    const HEAD: &str = "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 640 360\n\n[style Default]\nfont: 40 Arial\n\n";
+    const LINES: &str =
+        "@aaaaaaaa 1 5\nstyle: Default\n> Sign\n\n@bbbbbbbb 1 5\nstyle: Default\n> Post\n";
+
+    fn saved(session: &Entity<DocumentSessionEntity>, cx: &App) -> String {
+        let document = session.read(cx).document();
+        let binding = HssBinding::of(document).expect("an .hss");
+        let save = binding.encode(document).expect("saves");
+        String::from_utf8(save.bytes).expect("UTF-8")
+    }
+
+    fn effects(file: &str) -> Vec<String> {
+        file.split("\n\n")
+            .filter(|block| block.contains("[effect "))
+            .map(|block| {
+                let fields = block.lines().filter(|line| !line.starts_with("[effect "));
+                fields.collect::<Vec<_>>().join("\n")
+            })
+            .collect()
+    }
+
+    fn with_open_file(
+        file: String,
+        check: impl FnOnce(Entity<DocumentSessionEntity>, &mut App) + 'static,
+    ) {
+        hikari_test_support::run_headless_no_gpu(|session| async move {
+            session.update(|cx| {
+                install_shell_globals(cx);
+                let workspace = cx.new(|_| WorkspaceEntity::new());
+                cx.set_global(WorkspaceHandle(workspace.clone()));
+                let media = cx.new(|_| MediaSessionEntity::new());
+                cx.set_global(MediaSessionHandle(media));
+                crate::register(cx);
+                let document = SubtitleDocument::new(open_hss(file.as_bytes(), None).document);
+                let id = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
+                let entity = workspace.read(cx).session_entity(id).expect("session");
+                check(entity, cx);
+            });
+            Ok(())
+        })
+        .expect("headless test");
+    }
+
+    const ENTER: Key = Key {
+        key: keys::RETURN,
+        control: false,
+        alt: false,
+        auto_repeat: false,
+        shift: false,
+        release: false,
+    };
+
+    #[test]
+    fn the_tool_writes_reopens_and_changes_its_block_one_undo_step_each() {
+        with_open_file(format!("{HEAD}{LINES}"), |session, cx| {
+            let before = saved(&session, cx);
+            let lines: Vec<_> = session.read(cx).document().lines().map(|l| l.id).collect();
+            session.update(cx, |s, cx| s.set_selection(Selection::single(lines[0]), cx));
+            let tools = visual_tools(WindowId(0), cx);
+            let by_char = |cx: &mut App| {
+                tools.update(cx, |tools, cx| {
+                    tools.select_family(Family::Gradient, cx);
+                    tools.set_option("mode5", 0, cx);
+                    assert!(tools.handle_key(&ENTER, cx));
+                });
+            };
+            let accel = |cx: &mut App| {
+                tools.update(cx, |tools, cx| {
+                    let values = tools.values(cx);
+                    values
+                        .into_iter()
+                        .find(|v| v.name == "accel")
+                        .map(|v| v.text)
+                })
+            };
+
+            by_char(cx);
+            let first = saved(&session, cx);
+            let block = "source: aaaaaaaa\nmode: by-char\ntag: 1c &H00FFFFFF &H00000000\nmeasured";
+            assert_eq!(effects(&first), [block]);
+            assert_eq!(session.read(cx).document().lines().count(), 2);
+
+            session.update(cx, |s, cx| s.set_selection(Selection::single(lines[1]), cx));
+            assert_eq!(effects(&saved(&session, cx)).len(), 1);
+            session.update(cx, |s, cx| s.set_selection(Selection::single(lines[0]), cx));
+            let shown = accel(cx);
+            tools.update(cx, |tools, cx| {
+                tools.set_value("accel", "2", hikari_visual_tools::ValueEdit::Commit, cx);
+                assert!(tools.handle_key(&ENTER, cx));
+            });
+            let changed = saved(&session, cx);
+            assert_eq!(
+                effects(&changed),
+                [block.replace("measured", "accel: 2\nmeasured")]
+            );
+            assert_ne!(accel(cx), shown);
+
+            session.update(cx, |s, cx| s.undo(cx));
+            assert_eq!(saved(&session, cx), first);
+            assert_eq!(accel(cx), shown);
+            session.update(cx, |s, cx| s.undo(cx));
+            assert_eq!(saved(&session, cx), before);
+        });
+    }
+
+    #[test]
+    fn another_tools_line_is_refused_and_a_shared_block_is_split() {
+        let motion = "\n[effect cccccccc] layers\nsource: aaaaaaaa\nglow: 2\n";
+        with_open_file(format!("{HEAD}{LINES}{motion}"), |session, cx| {
+            let before = saved(&session, cx);
+            let line = session.read(cx).document().lines().next().expect("line").id;
+            session.update(cx, |s, cx| s.set_selection(Selection::single(line), cx));
+            visual_tools(WindowId(0), cx).update(cx, |tools, cx| {
+                tools.select_family(Family::Gradient, cx);
+                tools.set_option("mode5", 0, cx);
+                tools.handle_key(&ENTER, cx);
+            });
+            assert_eq!(saved(&session, cx), before);
+            assert!(!session.read(cx).session().can_undo());
+        });
+
+        let shared = "\n[effect cccccccc] gradient\n# opening\nsource: aaaaaaaa\nsource: bbbbbbbb\nmode: by-line\ntag: 1c &H00FFFFFF &H00000000\n";
+        with_open_file(format!("{HEAD}{LINES}{shared}"), |session, cx| {
+            let line = session.read(cx).document().lines().next().expect("line").id;
+            session.update(cx, |s, cx| s.set_selection(Selection::single(line), cx));
+            visual_tools(WindowId(0), cx).update(cx, |tools, cx| {
+                tools.select_family(Family::Gradient, cx);
+                tools.set_option("mode5", 0, cx);
+                tools.handle_key(&ENTER, cx);
+            });
+            let file = saved(&session, cx);
+            assert_eq!(effects(&file).len(), 2, "{file}");
+            assert!(file.contains("[effect cccccccc] gradient"), "{file}");
+            assert_eq!(file.matches("source: ").count(), 2, "{file}");
+            assert_eq!(file.matches("mode: by-char").count(), 2, "{file}");
+        });
     }
 }

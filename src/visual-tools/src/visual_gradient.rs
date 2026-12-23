@@ -8,6 +8,7 @@ use crate::gradient::{
     mask_text, start_value, strip_shapes, strips, strips_from_stops, vector_clip,
 };
 use crate::gradient_geometry::{MaskFrame, Point, Rect, linear_frame};
+use crate::script::start_ms;
 use crate::tag_lerp::{self as lerp, Blend, Kind, Value};
 use crate::tools::{
     Family, Key, NamedHandle, Overlay, OverlayLine, OverlayPolygon, OverlayText, Pointer,
@@ -404,9 +405,34 @@ pub fn gradient_changes(
         .collect()
 }
 
+/// A gradient the file keeps as its settings, instead of the Lines it makes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeptGradient {
+    pub spec: Spec,
+    pub lines: Vec<LineId>,
+}
+
+/// Why the file can't keep a gradient for these Lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GradientRefusal {
+    /// Another tool already makes Lines from one of them.
+    AnotherTool,
+    /// One is a karaoke Line, or comes from an included file.
+    NotOwnLine,
+    /// The Document takes no edit now.
+    NotEditable,
+}
+
+/// Whether the gradient's Lines need one block together.
+pub fn gradient_shares_a_block(spec: &Spec) -> bool {
+    gradient_is_between_lines(spec) || spec.mode == Mode::ByLine
+}
+
 #[derive(Default)]
 pub struct GradientTool {
     spec: Spec,
+    kept: Option<KeptGradient>,
+    is_unchanged: bool,
     current: String,
     placed: bool,
     line_set: bool,
@@ -418,6 +444,24 @@ pub struct GradientTool {
     hidden: Vec<LineId>,
     replaced: Vec<(LineId, Vec<Vec<u8>>)>,
     changed: Vec<(LineId, Vec<u8>)>,
+}
+
+fn ids_of(sources: &[GradientSource]) -> Vec<LineId> {
+    sources.iter().map(|source| source.record.id).collect()
+}
+
+/// Whether the file already keeps `spec` for exactly these Lines.
+fn is_kept(host: &dyn VisualHost, spec: &Spec, lines: &[LineId]) -> bool {
+    let kept = host.kept_gradients(lines);
+    let has_own_block = !gradient_shares_a_block(spec);
+    !lines.is_empty()
+        && kept.len() == lines.len()
+        && kept.iter().zip(lines).all(|(kept, line)| {
+            kept.as_ref().is_some_and(|kept| {
+                kept.spec == *spec
+                    && (kept.lines == lines || has_own_block && kept.lines == [*line])
+            })
+        })
 }
 
 impl GradientTool {
@@ -444,15 +488,29 @@ impl GradientTool {
         let Some(session) = host.session() else {
             return Vec::new();
         };
-        let ctx = Context::from_host(host, true);
+        let mut ctx = Context::from_host(host, true);
+        let is_kept_in_file = host.settled_gradient(&self.spec, 1).is_some();
         let draft = session.draft_record();
         let record = |id: LineId| match &draft {
             Some(draft) if draft.id == id => Some(draft.clone()),
             _ => session.document().line(id).map(|line| (**line).clone()),
         };
-        let targets = host.batch_targets().into_iter().filter_map(record);
+        let mut targets = host.batch_targets();
+        if let Some(kept) = &self.kept
+            && targets.iter().all(|id| kept.lines.contains(id))
+        {
+            targets.clone_from(&kept.lines);
+        }
+        let mut read = |line: Line| {
+            if is_kept_in_file {
+                ctx.time_ms = start_ms(&line);
+            }
+            GradientSource::read(&ctx, line)
+        };
         targets
-            .map(|line| GradientSource::read(&ctx, line))
+            .into_iter()
+            .filter_map(record)
+            .map(&mut read)
             .collect()
     }
 
@@ -466,6 +524,7 @@ impl GradientTool {
         self.replaced.clear();
         self.changed.clear();
         self.problem = None;
+        self.is_unchanged = false;
         if !self.placed || host.session().is_none() {
             return;
         }
@@ -473,13 +532,25 @@ impl GradientTool {
         if ts.is_empty() {
             return;
         }
-        let changes = match gradient_changes(&self.spec, &ts, host.text_measure()) {
+        if gradient_is_between_lines(&self.spec) && ts.len() < 2 {
+            self.problem = Some(Problem::TooFewStops);
+            return;
+        }
+        let settled = host.settled_gradient(&self.spec, ts.len());
+        self.is_unchanged = settled
+            .as_ref()
+            .is_some_and(|spec| is_kept(host, spec, &ids_of(&ts)));
+        let spec = settled.as_ref().unwrap_or(&self.spec);
+        let changes = match gradient_changes(spec, &ts, host.text_measure()) {
             Ok(changes) => changes,
             Err(problem) => {
                 self.problem = Some(problem);
                 return;
             }
         };
+        if self.is_unchanged {
+            return;
+        }
         for (source, change) in ts.iter().zip(changes) {
             let id = source.record.id;
             let lines = change.lines(&source.record);
@@ -491,6 +562,51 @@ impl GradientTool {
             }
             self.preview.extend(lines);
         }
+    }
+
+    /// Shows the gradient the file keeps for the active Line, unless it is the one already shown.
+    fn open_kept(&mut self, host: &dyn VisualHost) {
+        let kept = host
+            .active_line()
+            .and_then(|line| host.kept_gradients(&[line]).pop().flatten());
+        if kept == self.kept {
+            return;
+        }
+        self.grabbed = -1;
+        self.placed = kept.is_some();
+        self.line_set = self.placed;
+        self.mask_set = self.placed;
+        if let Some(kept) = &kept {
+            self.show(kept.spec.clone());
+        }
+        self.kept = kept;
+    }
+
+    fn show(&mut self, spec: Spec) {
+        self.current = spec
+            .tags
+            .last()
+            .map_or_else(String::new, |tag| tag.key.clone());
+        self.spec = spec;
+    }
+
+    /// Gives the file the gradient to keep. It stays open in the tool.
+    fn keep(&mut self, spec: &Spec, host: &mut dyn VisualHost) -> bool {
+        if self.is_unchanged {
+            return false;
+        }
+        let lines = ids_of(&self.targets(host));
+        if let Err(refusal) = host.keep_gradient(&lines, spec) {
+            host.bell();
+            host.notice(ToolNotice::GradientRefused(refusal));
+            return false;
+        }
+        self.kept = host
+            .active_line()
+            .and_then(|line| host.kept_gradients(&[line]).pop().flatten());
+        self.refresh(host);
+        host.tool_changed();
+        true
     }
 
     fn stops_of_mut(&mut self, key: &str) -> Option<&mut TagStops> {
@@ -673,6 +789,10 @@ impl GradientTool {
             host.notice(ToolNotice::GradientProblem(problem));
             return false;
         }
+        let count = self.targets(host).len();
+        if let Some(spec) = host.settled_gradient(&self.spec, count) {
+            return self.keep(&spec, host);
+        }
         let mut ids: Vec<LineId> = Vec::with_capacity(self.replaced.len() + self.changed.len());
         for (id, _) in &self.replaced {
             ids.push(*id);
@@ -718,17 +838,22 @@ impl VisualTool for GradientTool {
         self.grabbed = -1;
         self.line_set = false;
         self.mask_set = false;
-        if self.spec.tags.is_empty() {
-            self.add_tag("1c", host);
+        self.kept = None;
+        self.open_kept(host);
+        if self.kept.is_none() {
+            if self.spec.tags.is_empty() {
+                self.add_tag("1c", host);
+            }
+            self.place(host);
         }
-        self.place(host);
         self.refresh(host);
         host.tool_changed();
     }
 
     fn reset(&mut self, host: &mut dyn VisualHost) {
         self.grabbed = -1;
-        if self.spec.tags.is_empty() {
+        self.open_kept(host);
+        if self.spec.tags.is_empty() && self.kept.is_none() {
             self.add_tag("1c", host);
         }
         self.refresh(host);
@@ -736,6 +861,7 @@ impl VisualTool for GradientTool {
     }
 
     fn targets_changed(&mut self, host: &mut dyn VisualHost) {
+        self.open_kept(host);
         self.refresh(host);
         host.tool_changed();
     }
@@ -818,14 +944,17 @@ impl VisualTool for GradientTool {
     }
 
     fn has_pending(&self) -> bool {
-        self.placed
+        self.placed && !self.is_unchanged
     }
 
     fn cancel_pending(&mut self, host: &mut dyn VisualHost) -> bool {
-        if !self.placed {
+        if !self.has_pending() {
             return false;
         }
-        self.placed = false;
+        match self.kept.clone() {
+            Some(kept) => self.show(kept.spec),
+            None => self.placed = false,
+        }
         self.grabbed = -1;
         self.refresh(host);
         host.tool_changed();
@@ -847,7 +976,7 @@ impl VisualTool for GradientTool {
             return out;
         }
         let v = host.view();
-        if strip_mode(self.spec.mode) && !self.hidden.is_empty() {
+        if strip_mode(self.spec.mode) && (self.is_unchanged || !self.hidden.is_empty()) {
             let ts = self.targets(host);
             if let Some(first) = ts.first()
                 && let Ok(shapes) = strip_shapes(&self.spec, &first.input)
