@@ -144,12 +144,16 @@ fn tag_stops(text: &str) -> Option<GradientTagStops> {
 
 /// The gradient tool's settings in an `[effect]` block.
 pub fn gradient_spec(effect: &EffectBlock) -> Result<GradientSpec, GeneratorFailure> {
+    read_items(&effect.items, effect.sources.len())
+}
+
+fn read_items(items: &[ExtraItem], sources: usize) -> Result<GradientSpec, GeneratorFailure> {
     let mut spec = GradientSpec {
         merge: false,
         measured: false,
         ..GradientSpec::default()
     };
-    for item in &effect.items {
+    for item in items {
         let (key, text) = match item {
             ExtraItem::Field { key, value, .. } => (key, value.as_deref().unwrap_or_default()),
             ExtraItem::Flag { key, .. } => {
@@ -185,7 +189,7 @@ pub fn gradient_spec(effect: &EffectBlock) -> Result<GradientSpec, GeneratorFail
         };
         read.ok_or_else(|| bad(key))?;
     }
-    spec.picked_lines = effect.sources.len() > 1;
+    spec.picked_lines = sources > 1;
     Ok(spec)
 }
 
@@ -271,7 +275,11 @@ fn fields(spec: &GradientSpec) -> Vec<(&'static str, Option<String>)> {
 
 /// Gives the block these settings. Its comments stay on the settings they were written for.
 pub fn write_gradient(effect: &mut EffectBlock, spec: &GradientSpec) {
-    let mut before = std::mem::take(&mut effect.items);
+    write_items(&mut effect.items, spec);
+}
+
+fn write_items(items: &mut Vec<ExtraItem>, spec: &GradientSpec) {
+    let mut before = std::mem::take(items);
     for (key, value) in fields(spec) {
         let known = before.iter().position(|item| item.key() == key);
         let comments = match known.map(|at| before.remove(at)) {
@@ -279,7 +287,7 @@ pub fn write_gradient(effect: &mut EffectBlock, spec: &GradientSpec) {
             None => Vec::new(),
         };
         let key = key.to_owned();
-        effect.items.push(match value {
+        items.push(match value {
             Some(value) => ExtraItem::Field {
                 key,
                 value: Some(value),
@@ -291,34 +299,12 @@ pub fn write_gradient(effect: &mut EffectBlock, spec: &GradientSpec) {
     }
 }
 
-/// `spec` as a block holds it: numbers with three decimals, whole colour values.
-pub fn settled_gradient(spec: &GradientSpec) -> GradientSpec {
-    let settle = |number: f64| (number * 1000.0).round() / 1000.0;
-    let settle_point = |at: Point| Point {
-        x: settle(at.x),
-        y: settle(at.y),
-    };
-    let mut settled = spec.clone();
-    for (_, field, _) in &NUMBERS {
-        let number = field(&mut settled);
-        *number = settle(*number);
-    }
-    let MaskFrame { p1, p2, p3 } = settled.mask;
-    settled.mask = MaskFrame {
-        p1: settle_point(p1),
-        p2: settle_point(p2),
-        p3: settle_point(p3),
-    };
-    settled.start = settle_point(settled.start);
-    settled.end = settle_point(settled.end);
-    for stops in &mut settled.tags {
-        if let Some(kind) = kind_of(&stops.key) {
-            for value in [&mut stops.from, &mut stops.to] {
-                *value = tag_value(kind, &tag_text(kind, *value)).unwrap_or(*value);
-            }
-        }
-    }
-    settled
+/// `spec` as a block with that many sources holds it: only what its mode reads, numbers with three
+/// decimals, whole colour values.
+pub fn settled_gradient(spec: &GradientSpec, sources: usize) -> GradientSpec {
+    let mut items = Vec::new();
+    write_items(&mut items, spec);
+    read_items(&items, sources).unwrap_or_else(|_| spec.clone())
 }
 
 pub(crate) fn lines(
@@ -627,7 +613,7 @@ mod tests {
         for (texts, options, values) in cases {
             let file = file(texts);
             let (tool, on_ass) = applied_on_ass(&file, options, values);
-            let spec = settled_gradient(tool.spec());
+            let spec = settled_gradient(tool.spec(), texts.len());
             let in_hss = with_gradient(&file, &spec, texts.len());
             let made = compiled_lines(&in_hss, &generators()).unwrap();
             let made: Vec<_> = made.lines().map(|line| generated_line(line)).collect();
