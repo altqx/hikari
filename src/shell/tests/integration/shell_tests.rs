@@ -27,7 +27,7 @@ use hikari_shell::{
 
 #[test]
 fn hotkey_tables_match_qt_final_and_round_trip() {
-    assert_eq!(hotkey_actions().len(), 521);
+    assert_eq!(hotkey_actions().len(), 529);
     assert_eq!(main_default_hotkeys().len(), 134);
     assert_eq!(audio_default_hotkeys().len(), 28);
 
