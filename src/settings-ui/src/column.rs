@@ -49,7 +49,7 @@ pub(crate) struct ColumnScroll {
     followed: Pixels,
     target: Option<Anchor>,
     landed: bool,
-    moved_to: Option<Pixels>,
+    just_moved: bool,
     pub(crate) row_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     drawing: Option<Anchor>,
     rows: HashMap<String, Anchor>,
@@ -220,7 +220,7 @@ impl ColumnScroll {
         let top = (places[index].top - px(above)).max(px(0.0));
         if places[..index].iter().all(|place| place.known) {
             self.handle.set_offset(point(self.handle.offset().x, -top));
-            self.moved_to = Some(top);
+            self.just_moved = true;
             if !matches!(self.target, Some(Anchor::Row(_))) {
                 self.target = None;
                 self.landed = true;
@@ -272,8 +272,9 @@ impl ColumnScroll {
     /// The page and section at the top of the view, when it was scrolled since the last call.
     fn scrolled_to(&mut self) -> Option<(String, Option<String>)> {
         let offset = self.handle.offset().y;
-        if let Some(top) = self.moved_to.take() {
-            self.followed = -top.min(self.handle.max_offset().y).max(px(0.0));
+        if std::mem::take(&mut self.just_moved) {
+            self.followed = offset;
+            return None;
         }
         if self.target.is_some() || offset == self.followed {
             return None;
@@ -687,7 +688,7 @@ impl SettingsPanelView {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, size};
     use hikari_settings::{Defaults, WindowId, ids};
     use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
@@ -713,7 +714,7 @@ pub(crate) mod tests {
         (panel, cx)
     }
 
-    pub(crate) fn draw_all_frames(cx: &mut VisualTestContext) {
+    fn draw_all_frames(cx: &mut VisualTestContext) {
         for _ in 0..20 {
             cx.run_until_parked();
             if cx.update(|window, cx| window.simulate_next_frame(cx)) == 0 {

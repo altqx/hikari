@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_i18n::{
-    FluentArgs, I18n, LAYOUT_DIRECTION_ID, LoadError, Pseudo, first_start_language, native_name,
-    resolve,
+    FluentArgs, I18n, LAYOUT_DIRECTION_ID, LoadError, Pseudo, first_start_language, ids_by_english,
+    native_name, resolve,
 };
 
 struct TempDir(PathBuf);
@@ -190,6 +190,20 @@ fn format_into_reuses_scratch_and_evaluates_args_and_plurals() {
 
     assert!(!i18n.format_into("missing-key", &args, &mut out));
     assert_eq!(out, "missing-key");
+}
+
+#[test]
+fn a_tool_text_is_found_by_its_english_source() {
+    let ids = ids_by_english("visual-tools.ftl");
+    let mut i18n = I18n::bundled();
+    assert!(i18n.set_language("pl"));
+    for english in [
+        "Clip rectangle with \\t animation",
+        "Visual editing tools\ndo not work on comments",
+    ] {
+        let translated = i18n.get(&ids[english]);
+        assert!(!translated.is_empty() && translated != english, "{english}");
+    }
 }
 
 #[test]

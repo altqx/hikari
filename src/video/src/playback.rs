@@ -991,9 +991,6 @@ impl VideoSession {
     }
 
     pub fn set_screen_view(&mut self, screen: Option<ScreenView>) {
-        if self.screen == screen {
-            return;
-        }
         self.screen = screen;
         self.rerender_current_overlay();
     }

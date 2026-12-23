@@ -1415,10 +1415,11 @@ pub struct WorkspaceEntity {
     titles: HashMap<DocumentId, String>,
 }
 
-/// Builds a document's `[Aegisub Project Garbage]` edits for a save to the given destination;
-/// the flag says whether the document is the shown tab. Runs while the workspace is being updated.
+/// Builds a document's `[Aegisub Project Garbage]` edits for a save to the given destination. The
+/// window is the active one if it shows the document. Runs while the workspace is being updated, so
+/// it can't read the workspace.
 pub type ProjectGarbageSource =
-    Rc<dyn Fn(DocumentId, &Path, bool, &App) -> Vec<ProjectGarbageEdit>>;
+    Rc<dyn Fn(DocumentId, &Path, Option<WindowId>, &App) -> Vec<ProjectGarbageEdit>>;
 
 impl EventEmitter<WorkspaceChanged> for WorkspaceEntity {}
 impl EventEmitter<ActiveDocumentChanged> for WorkspaceEntity {}
@@ -1476,7 +1477,10 @@ impl WorkspaceEntity {
             .is_some_and(|s| s.parts().format == SubtitleFormat::Ass);
         let source = self.project_garbage_source.as_ref().filter(|_| ass);
         source
-            .map(|source| source(id, destination, self.active == Some(id), cx))
+            .map(|source| {
+                let shown_in = (self.active == Some(id)).then(|| self.active_window());
+                source(id, destination, shown_in, cx)
+            })
             .unwrap_or_default()
     }
 

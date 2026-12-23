@@ -6,18 +6,32 @@ use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_settings::WindowId;
 
 use crate::adapters::DocumentSessionEntity;
-use crate::seams_adapters::{MediaSessionHandle, WorkspaceHandle};
+use crate::seams_adapters::WorkspaceHandle;
+use crate::shell_windows::media_session_in;
 
 /// Who shows a change on the video before it is written to the document. Of several, the video shows
 /// the first one here, with the visual tool's change on top of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PreviewSource {
-    VisualTool,
-    VideoAnalysis,
-    Layers,
+    VisualTool(WindowId),
+    VideoAnalysis(WindowId),
+    Layers(WindowId),
     NodeEffects(WindowId),
     TemplateEditor(WindowId),
-    Interpolate,
+    Interpolate(WindowId),
+}
+
+impl PreviewSource {
+    const fn window(self) -> WindowId {
+        match self {
+            Self::VisualTool(window)
+            | Self::VideoAnalysis(window)
+            | Self::Layers(window)
+            | Self::NodeEffects(window)
+            | Self::TemplateEditor(window)
+            | Self::Interpolate(window) => window,
+        }
+    }
 }
 
 /// Makes the changed document from the one the video would show without the change.
@@ -42,12 +56,14 @@ impl VideoPreviews {
         }
     }
 
-    fn shown(&self, document: DocumentId) -> impl Iterator<Item = &VideoChange> {
+    fn shown(&self, document: DocumentId, window: WindowId) -> impl Iterator<Item = &VideoChange> {
         let of = |tool: bool| {
             self.0
                 .iter()
                 .find(move |(source, (owner, _))| {
-                    *owner == document && (**source == PreviewSource::VisualTool) == tool
+                    *owner == document
+                        && source.window() == window
+                        && matches!(source, PreviewSource::VisualTool(_)) == tool
                 })
                 .map(|(_, (_, change))| change)
         };
@@ -55,7 +71,8 @@ impl VideoPreviews {
     }
 }
 
-/// Shows `change` on the video while the video belongs to `session`'s document.
+/// Shows `change` on the video of the source's window while that video belongs to `session`'s
+/// document.
 pub fn show_on_video(
     source: PreviewSource,
     session: &Entity<DocumentSessionEntity>,
@@ -73,20 +90,24 @@ pub fn hide_from_video(source: PreviewSource, cx: &mut App) {
 }
 
 fn set_change(source: PreviewSource, change: Option<(DocumentId, VideoChange)>, cx: &mut App) {
-    if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+    if let Some(media) = media_session_in(source.window(), cx) {
         media.update(cx, |media, cx| media.set_video_change(source, change, cx));
     }
 }
 
-/// `document` with the changes the video shows for it.
+/// `document` with the changes the video of its window shows for it.
 pub fn document_on_video(id: DocumentId, document: SubtitleDocument, cx: &App) -> SubtitleDocument {
-    let Some(media) = cx.try_global::<MediaSessionHandle>() else {
+    let window = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|workspace| workspace.0.read(cx).window_of(id));
+    let Some((window, media)) =
+        window.and_then(|window| Some((window, media_session_in(window, cx)?)))
+    else {
         return document;
     };
     media
-        .0
         .read(cx)
         .video_previews()
-        .shown(id)
+        .shown(id, window)
         .fold(document, |document, change| change(&document, cx))
 }

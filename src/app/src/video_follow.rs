@@ -10,7 +10,7 @@ use hikari_video::timing::{
     FollowedLine, GridPress, PlayAfter, SeekAfter, VideoFollow, VideoState, follow_edit,
     follow_grid_press, follow_shown_line,
 };
-use hikari_visual_overlay::VisualToolsHandle;
+use hikari_visual_overlay::tools_in;
 use hikari_visual_tools::Family;
 
 /// The active line as the video last followed it.
@@ -149,9 +149,12 @@ fn follow_edited(line: LineId, cx: &mut App) {
     let Some(line) = with_session(cx, |session, cx| followed_line(session, line, cx)) else {
         return;
     };
-    let visual_tool = cx
-        .try_global::<VisualToolsHandle>()
-        .is_some_and(|tools| tools.0.read(cx).active_family() != Family::Crosshair);
+    let shell = cx
+        .try_global::<WorkspaceHandle>()
+        .map(|workspace| workspace.0.read(cx).active_window());
+    let visual_tool = shell
+        .and_then(|shell| tools_in(shell, cx))
+        .is_some_and(|tools| tools.read(cx).active_family() != Family::Crosshair);
     apply(
         follow_edit(seek_after(cx), video_state(cx), visual_tool, line),
         cx,
