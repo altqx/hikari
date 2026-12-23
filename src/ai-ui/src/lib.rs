@@ -7,6 +7,7 @@ use hikari_shell::I18nHandle;
 pub mod agent_panel;
 pub mod commands;
 pub mod component_section;
+mod direction;
 mod inline_menu;
 pub mod inline_ui;
 pub mod model_picker;
