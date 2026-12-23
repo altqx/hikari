@@ -708,6 +708,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "",
     ),
     (
+        "app.hss.run_templates",
+        "main-window-runs-the-templates",
+        "",
+    ),
+    (
         "app.open_user_folder",
         "main-window-opens-the-folder-that-holds",
         "",

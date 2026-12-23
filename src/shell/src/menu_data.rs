@@ -272,6 +272,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                             "GLOBAL_UPDATE_GENERATED_LINE_RULES",
                             "main-window-update-rules",
                         ),
+                        MenuItem::command("app.hss.run_templates", "main-window-run-templates"),
                     ],
                 )
                 .submenu_needs(&[Need::Document]),

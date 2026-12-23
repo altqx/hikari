@@ -317,6 +317,7 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("VIDEO_SAVE_SUBTITLES_TO_PNG", "subtitles-snapshot"),
     ("VIDEO_STOP", "media-stop"),
     ("VIEW_RESET_SIDE_BARS", "restore-default"),
+    ("app.hss.run_templates", "run-script"),
     ("app.open_user_folder", "show-in-folder"),
     ("app.whats_new", "whats-new"),
     ("editor-split-here", "split-lines"),

@@ -125,7 +125,8 @@ fn editor_of(open: &Open, cx: &App) -> Option<(&'static str, Value)> {
         GeneratorKind::Layers => Some(("GLOBAL_BLUR_AND_GLOW_LAYERS", Value::Null)),
         GeneratorKind::Motion => Some(("GLOBAL_APPLY_MOTION_DATA", json!({ "edit": true }))),
         GeneratorKind::Graph => Some(("GLOBAL_NODE_EFFECTS", Value::Null)),
-        GeneratorKind::Frames | GeneratorKind::Template => None,
+        GeneratorKind::Template => Some(("app.hss.edit_template", Value::Null)),
+        GeneratorKind::Frames => None,
     }
 }
 

@@ -50,7 +50,8 @@ impl GeneratorKind {
             Self::Layers => Some("hss-edit-layers"),
             Self::Motion => Some("hss-edit-motion"),
             Self::Graph => Some("hss-edit-graph"),
-            Self::Frames | Self::Template => None,
+            Self::Template => Some("hss-edit-template"),
+            Self::Frames => None,
         }
     }
 
