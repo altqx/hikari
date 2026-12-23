@@ -41,7 +41,7 @@ pub use effects::{
 pub use fs_includes::FsIncludeResolver;
 pub use generated::{BlockFailure, GeneratedView, SourceState, with_generated_lines};
 pub use hikari_subtitle::LockReason;
-pub use karaoke::{KaraokeEditError, edit_karaoke};
+pub use karaoke::{KaraokeEditError, edit_karaoke, karaoke_to_blocks};
 pub use line_details::LineDetails;
 pub use line_kinds::{LineKind, LineKinds};
 pub use media::LocalPath;
