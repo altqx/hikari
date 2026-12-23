@@ -8,7 +8,7 @@ use hikari_export::{
     ExportFormat, ExportLoss, ExportOptions, ExportResult, SRV3_SOFT_SHADOW, Srv3StyleOptions,
     TtmlProfile, export_document, set_srv3_style_options,
 };
-use hikari_subtitle::{LineId, SubtitleFormat};
+use hikari_subtitle::{Line, LineId, SharedLine, SubtitleFormat};
 
 const DEFAULT_STYLE: &str = "Style: Default,Arial,72,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,60,60,54,1\n";
 
@@ -636,4 +636,46 @@ fn frame_and_line_formats_read_back() {
             String::from_utf8_lossy(&lines[0].text)
         );
     }
+}
+
+#[test]
+fn ass_keeps_the_whole_file_and_a_limited_export_only_drops_lines() {
+    let mut document = ass(
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{=0}{\\pos(1,2)}first\n\
+         Comment: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,template line,{\\k1}note\n\
+         Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\\p1}m 0 0 l 1 1\n\n\
+         [Aegisub Extradata]\nData: 0,script,uvalue\n\n\
+         [Fonts]\nfontname: a_0.ttf\n!!!!\n\n\
+         [Graphics]\nfilename: logo.png\n!!!!\n",
+    );
+    let mut edited = Line::clone(document.lines().next().expect("a line"));
+    edited.text = b"edited".to_vec();
+    assert!(document.replace_line(SharedLine::new(edited)));
+    let ids: Vec<LineId> = document.lines().map(|line| line.id).collect();
+
+    let whole = export_document(&document, ExportFormat::Ass, &ExportOptions::default());
+    assert_eq!(
+        whole.bytes,
+        encode_ass(document.parts(), SaveOptions::default())
+    );
+    assert_eq!((whole.lines_written, whole.notes.len()), (3, 0));
+
+    let limited = export_document(
+        &document,
+        ExportFormat::Ass,
+        &ExportOptions {
+            lines: Some(BTreeSet::from([ids[0], ids[1]])),
+            ..ExportOptions::default()
+        },
+    );
+    let whole = String::from_utf8(whole.bytes).expect("UTF-8");
+    let drawing = whole
+        .split_inclusive('\n')
+        .find(|line| line.contains("\\p1"))
+        .expect("the drawing");
+    assert_eq!(
+        String::from_utf8(limited.bytes).expect("UTF-8"),
+        whole.replace(drawing, "")
+    );
+    assert_eq!(limited.lines_written, 2);
 }
