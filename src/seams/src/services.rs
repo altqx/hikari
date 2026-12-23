@@ -6,8 +6,6 @@ use std::sync::Arc;
 use hikari_shape::Point;
 use hikari_subtitle::SubtitleFormat;
 
-use crate::editor::EditorField;
-
 /// Canonical names of every required service slot tracked by [`ServiceRegistry::missing`].
 pub const SERVICE_SLOTS: [&str; 12] = [
     "spell_checker",
