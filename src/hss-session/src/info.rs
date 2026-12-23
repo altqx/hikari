@@ -2,7 +2,8 @@ use crate::binding::UnsupportedEdit;
 use crate::draft::Draft;
 use crate::reconcile::text;
 use hikari_hss::{
-    AssBlock, BlockMeta, Collisions, HssBlock, HssHeader, is_view_state_key, parse_hss_number,
+    AssBlock, BlockMeta, Collisions, HssBlock, HssHeader, SOURCE_STAMP_KEY, is_view_state_key,
+    parse_hss_number,
 };
 use std::collections::BTreeMap;
 
@@ -131,7 +132,7 @@ pub(crate) fn reconcile_info(hss: &mut Draft, document: &[InfoPair]) {
     let mut info = Vec::new();
     for (key, value) in document {
         let (key, value) = (text(key), text(value));
-        if is_view_state_key(&key) || paired(&key) || apply_info(&mut header, &key, value.trim()) {
+        if is_unheld_key(&key) || paired(&key) || apply_info(&mut header, &key, value.trim()) {
             continue;
         }
         info.push(format!("{key}: {value}"));
@@ -169,6 +170,11 @@ pub(crate) fn reconcile_info(hss: &mut Draft, document: &[InfoPair]) {
     }
 }
 
+/// View state, and the stamp of the `.hss` that an `.ass` was made from.
+fn is_unheld_key(key: &str) -> bool {
+    is_view_state_key(key) || key.eq_ignore_ascii_case(SOURCE_STAMP_KEY)
+}
+
 /// Every value by key, spelled one way, without view state and without values that are the default.
 fn facts(pairs: &[InfoPair]) -> BTreeMap<String, Vec<String>> {
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -190,7 +196,7 @@ fn facts(pairs: &[InfoPair]) -> BTreeMap<String, Vec<String>> {
                 | ("ScaledBorderAndShadow", "yes")
                 | ("Collisions", "normal")
         );
-        if !default && !is_view_state_key(&key) {
+        if !default && !is_unheld_key(&key) {
             out.entry(key).or_default().push(value);
         }
     }

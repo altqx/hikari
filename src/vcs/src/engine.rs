@@ -754,7 +754,34 @@ impl GitEngine {
         path: &str,
     ) -> Result<(), VcsFailure> {
         self.stage_files(repo, &[path])?;
-        let args = svec(&["commit", "-q", "--only", "-F", "-", "--", path]);
+        self.commit_paths(repo, message, &[path])
+    }
+
+    /// Commits that `to` replaced the deleted file `from`, and nothing else that is staged.
+    pub fn commit_replacement(
+        &self,
+        repo: &Path,
+        from: &str,
+        to: &str,
+        message: &str,
+    ) -> Result<(), VcsFailure> {
+        self.stage_files(repo, &[to])?;
+        let remove = ["rm", "--cached", "-f", "-q", "--ignore-unmatch"];
+        let removed = self.run_on_paths(repo, &remove, &[from])?;
+        self.check_write(&removed, repo)?;
+        let committed = svec(&["ls-tree", "-z", "--full-tree", "HEAD", from]);
+        let committed = self.run_untrusted(repo, &committed, self.limits.list_bytes, b"")?;
+        if committed.exit_code == 0 && !committed.stdout.is_empty() {
+            self.commit_paths(repo, message, &[from, to])
+        } else {
+            self.commit_paths(repo, message, &[to])
+        }
+    }
+
+    fn commit_paths(&self, repo: &Path, message: &str, paths: &[&str]) -> Result<(), VcsFailure> {
+        let mut args = svec(&["--literal-pathspecs", "commit", "-q", "--only"]);
+        args.extend(svec(&["-F", "-", "--"]));
+        args.extend(svec(paths));
         let out = self.run_trusted(repo, &args, message.as_bytes(), TimeLimit::Write)?;
         self.check_write(&out, repo)
     }

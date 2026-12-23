@@ -11,6 +11,6 @@ pub use pull_requests::{
 pub use source_control::{
     GitState, PANEL_SOURCE_CONTROL, RowMarksHandle, SourceControl, SourceControlApp,
     SourceControlHandle, SourceControlPanelRegistration, SourceControlPanelView, Tab,
-    UnsavedDocument, install_line_history, install_row_marks, install_source_control_commands,
-    last_change_of_line, status_actions,
+    UnsavedDocument, commit_replacement, install_line_history, install_row_marks,
+    install_source_control_commands, last_change_of_line, repository_to_commit, status_actions,
 };

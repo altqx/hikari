@@ -7,21 +7,22 @@ use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Div,
     Entity, EventEmitter, FocusHandle, Focusable, FontFeatures, FontWeight, Global,
     InteractiveElement, IntoElement, MouseButton, ParentElement as _, Pixels, Render, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TextRun, WeakEntity,
-    Window, accesskit, canvas, div, prelude::FluentBuilder as _, px, relative, size,
+    SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription, TextRun,
+    WeakEntity, Window, accesskit, canvas, div, prelude::FluentBuilder as _, px, relative, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::ControlA11yExt as _;
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, DockToolbarRoom, Panel, PanelEvent, PanelState,
+    workspace_for_window,
 };
 use hikari_grammar::project;
 use hikari_i18n::FluentArgs;
 use hikari_settings::{Tier, WindowId, ids};
 use hikari_shell::controls::{
     Button, ButtonKind, CONTROL_HEIGHT, ComboPopupList, ControlColours, FieldLook, Segment,
-    SegmentedButtons, TextField, TierSaveArrow, field_frame, over, paint_chevron, rgba,
-    with_tooltip,
+    SegmentedButtons, TextField, TierSaveArrow, button_height, field_frame, over, paint_chevron,
+    rgba, with_tooltip,
 };
 use hikari_shell::widgets::icon;
 use hikari_shell::{
@@ -50,6 +51,49 @@ use crate::windows::window_spelling_service;
 pub const SPELLCHECKER_PANEL_NAME: &str = "spellchecker";
 
 const LANGUAGE_WIDTH: f32 = 140.0;
+const BODY_MARGIN: f32 = 8.0;
+const COLUMN_GAP: f32 = 24.0;
+const WORD_LEAST_WIDTH: f32 = 220.0;
+const SUGGESTIONS_WIDTH: f32 = 220.0;
+const SUGGESTIONS_LEAST_WIDTH: f32 = 160.0;
+const SUGGESTION_HEIGHT: f32 = 22.0;
+const ACTIONS_WIDTH: f32 = 260.0;
+const ACTION_GAP: f32 = 8.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BodyLayout {
+    stacked: bool,
+    lookup_height: f32,
+    least: Size<Pixels>,
+}
+
+impl BodyLayout {
+    fn new(width: Option<f32>, word_height: f32, button_height: f32, widest_action: f32) -> Self {
+        let beside = WORD_LEAST_WIDTH
+            + SUGGESTIONS_WIDTH
+            + ACTIONS_WIDTH
+            + 2.0 * COLUMN_GAP
+            + 2.0 * BODY_MARGIN;
+        let stacked = width.is_some_and(|width| width < beside);
+        let lookup_height = word_height.max(4.0 * SUGGESTION_HEIGHT + 2.0);
+        let lookup_width = WORD_LEAST_WIDTH + COLUMN_GAP + SUGGESTIONS_LEAST_WIDTH;
+        let columns = if stacked { 3.0 } else { 2.0 };
+        let actions_width = columns * widest_action + (columns - 1.0) * ACTION_GAP;
+        let height = if stacked {
+            lookup_height + ACTION_GAP + 2.0 * button_height + ACTION_GAP
+        } else {
+            lookup_height.max(2.0 * (button_height + ACTION_GAP) + CONTROL_HEIGHT)
+        };
+        Self {
+            stacked,
+            lookup_height,
+            least: size(
+                px((lookup_width.max(actions_width) + 2.0 * BODY_MARGIN).ceil()),
+                px((height + 2.0 * BODY_MARGIN).ceil()),
+            ),
+        }
+    }
+}
 
 pub(crate) fn program_text(element: Div, cx: &App) -> Div {
     let font = UiFont::current(cx);
@@ -84,7 +128,6 @@ fn text_width(
     f32::from(shaped.width).ceil()
 }
 
-/// What the header has room for beside the Spelling and Grammar switch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ToolbarFit {
     language: bool,
@@ -126,6 +169,8 @@ pub struct SpellCheckerPanel {
     replacement: Option<Entity<InputState>>,
     language_open: bool,
     language_anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
+    body_width: Option<f32>,
+    reported_least: Option<Size<Pixels>>,
     pending_replacement: Option<String>,
     focus_replacement: bool,
     action_pressed: bool,
@@ -181,6 +226,8 @@ impl SpellCheckerPanel {
             replacement: None,
             language_open: false,
             language_anchor: Rc::default(),
+            body_width: None,
+            reported_least: None,
             pending_replacement: None,
             focus_replacement: false,
             action_pressed: false,
@@ -883,6 +930,7 @@ impl SpellCheckerPanel {
     fn render_found(
         &mut self,
         found: FoundView,
+        layout: BodyLayout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -952,7 +1000,7 @@ impl SpellCheckerPanel {
             .flex_col()
             .gap(px(4.0))
             .flex_1()
-            .min_w(px(220.0))
+            .min_w(px(WORD_LEAST_WIDTH))
             .child(
                 div()
                     .flex()
@@ -1044,7 +1092,7 @@ impl SpellCheckerPanel {
                     .aria_label(text.clone())
                     .aria_selected(on)
                     .relative()
-                    .h(px(22.0))
+                    .h(px(SUGGESTION_HEIGHT))
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -1080,8 +1128,12 @@ impl SpellCheckerPanel {
             );
         }
         let suggestions = Self::holds_actions(div(), cx)
-            .w(px(220.0))
-            .min_w(px(160.0))
+            .w(px(if layout.stacked {
+                SUGGESTIONS_LEAST_WIDTH
+            } else {
+                SUGGESTIONS_WIDTH
+            }))
+            .min_w(px(SUGGESTIONS_LEAST_WIDTH))
             .h_full()
             .p(px(1.0))
             .rounded(px(4.0))
@@ -1090,77 +1142,163 @@ impl SpellCheckerPanel {
             .bg(rgba(c.field))
             .child(list);
         let [replace, replace_all, ignore, ignore_all, ignore_rule] = labels;
-        let action = |button: Button| div().flex_1().child(button);
-        let row = || div().flex().flex_row().gap(px(8.0));
-        let replace = action(
+        let mut actions = vec![
             Button::new("spell-replace", replace)
                 .primary()
                 .on_click(cx.listener(|this, _, _, cx| this.replace(cx))),
-        );
-        let ignore = action(
-            Button::new("spell-ignore", ignore)
-                .on_click(cx.listener(|this, _, _, cx| this.ignore(cx))),
-        );
-        let rows = if grammar {
-            [
-                row().child(replace).child(ignore),
-                row().child(action(
-                    Button::new("grammar-ignore-rule", ignore_rule)
-                        .on_click(cx.listener(|this, _, _, cx| this.ignore_rule(cx))),
-                )),
-            ]
+        ];
+        let ignore = Button::new("spell-ignore", ignore)
+            .on_click(cx.listener(|this, _, _, cx| this.ignore(cx)));
+        if grammar {
+            actions.push(ignore);
         } else {
-            [
-                row().child(replace).child(action(
-                    Button::new("spell-replace-all", replace_all).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            let text = this.replacement_value(cx);
-                            this.run(WalkOp::ReplaceAll(&text), cx);
-                        },
-                    )),
+            actions.push(
+                Button::new("spell-replace-all", replace_all).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        let text = this.replacement_value(cx);
+                        this.run(WalkOp::ReplaceAll(&text), cx);
+                    },
                 )),
-                row().child(ignore).child(action(
-                    Button::new("spell-ignore-all", ignore_all)
-                        .on_click(cx.listener(|this, _, _, cx| this.run(WalkOp::IgnoreAll, cx))),
-                )),
-            ]
-        };
-        let actions = Self::holds_actions(div(), cx)
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .w(px(260.0))
-            .flex_shrink_0()
-            .children(rows)
-            .child(
-                div()
-                    .flex()
-                    .flex_row_for(self.i18n.read(cx).direction())
-                    .gap(px(1.0))
-                    .child(action(
-                        Button::new("spell-add-word", add)
-                            .icon("dictionary-add")
-                            .height(CONTROL_HEIGHT)
-                            .disabled(!found.word)
-                            .on_click(cx.listener(|this, _, _, cx| this.add_word(cx))),
-                    ))
-                    .children(tier.map(|tier| {
-                        TierSaveArrow::new("spell-add-word-arrow", &self.i18n, tier)
-                            .texts(to_project, to_mine, where_to_add)
-                            .disabled(!found.word)
-                            .on_tier_change(|tier, _, cx| remember_dictionary_tier(tier, cx))
-                    })),
             );
-        div()
-            .size_full()
+            actions.push(ignore);
+            actions.push(
+                Button::new("spell-ignore-all", ignore_all)
+                    .on_click(cx.listener(|this, _, _, cx| this.run(WalkOp::IgnoreAll, cx))),
+            );
+        }
+        let ignore_rule = grammar.then(|| {
+            div().when(!layout.stacked, |cell| cell.col_span(2)).child(
+                Button::new("grammar-ignore-rule", ignore_rule)
+                    .on_click(cx.listener(|this, _, _, cx| this.ignore_rule(cx))),
+            )
+        });
+        let add_word = div()
+            .col_span(2)
             .flex()
-            .flex_row()
-            .gap(px(24.0))
-            .p(px(8.0))
+            .flex_row_for(self.i18n.read(cx).direction())
+            .gap(px(1.0))
+            .child(
+                div().flex_1().child(
+                    Button::new("spell-add-word", add)
+                        .icon("dictionary-add")
+                        .height(CONTROL_HEIGHT)
+                        .disabled(!found.word)
+                        .on_click(cx.listener(|this, _, _, cx| this.add_word(cx))),
+                ),
+            )
+            .children(tier.map(|tier| {
+                TierSaveArrow::new("spell-add-word-arrow", &self.i18n, tier)
+                    .texts(to_project, to_mine, where_to_add)
+                    .disabled(!found.word)
+                    .on_tier_change(|tier, _, cx| remember_dictionary_tier(tier, cx))
+            }));
+        let actions = Self::holds_actions(div(), cx)
+            .grid()
+            .grid_cols(if layout.stacked { 3 } else { 2 })
+            .items_center()
+            .gap(px(ACTION_GAP))
+            .flex_shrink_0()
+            .children(actions.into_iter().map(|button| div().child(button)))
+            .children(ignore_rule)
+            .child(add_word);
+        let body = div().size_full().flex().p(px(BODY_MARGIN));
+        if layout.stacked {
+            let lookup = div()
+                .flex()
+                .flex_row()
+                .gap(px(COLUMN_GAP))
+                .flex_1()
+                .min_h(px(layout.lookup_height))
+                .child(word_column)
+                .child(suggestions);
+            return body
+                .flex_col()
+                .gap(px(ACTION_GAP))
+                .child(lookup)
+                .child(actions.w_full())
+                .into_any_element();
+        }
+        body.flex_row()
+            .gap(px(COLUMN_GAP))
             .child(word_column)
             .child(suggestions)
-            .child(actions)
+            .child(actions.w(px(ACTIONS_WIDTH)))
             .into_any_element()
+    }
+
+    fn body_layout(&self, window: &Window, cx: &App) -> BodyLayout {
+        let font = UiFont::current(cx);
+        let line = f32::from(font.line_height);
+        let word = f32::from(font.text_line_height(type_role_size(20.0, cx), cx));
+        let grammar = self.mode == CheckPanelMode::Grammar;
+        let message = if grammar { line + 4.0 } else { 0.0 };
+        let labels: &[&str] = if grammar {
+            &[
+                "spelling-replace",
+                "spelling-ignore",
+                "spelling-ignore-this-rule",
+            ]
+        } else {
+            &[
+                "spelling-replace",
+                "spelling-replace-all",
+                "spelling-ignore",
+                "spelling-ignore-all",
+            ]
+        };
+        let i18n = self.i18n.read(cx).runtime();
+        let widest = labels
+            .iter()
+            .map(|id| {
+                let label = SharedString::from(i18n.get(id).into_owned());
+                text_width(&label, font.size, FontWeight::SEMIBOLD, window, cx) + 24.0
+            })
+            .fold(80.0, f32::max);
+        BodyLayout::new(
+            self.body_width,
+            word + 4.0 + message + line + 4.0 + CONTROL_HEIGHT,
+            button_height(window, cx),
+            widest,
+        )
+    }
+
+    fn report_least(&mut self, least: Size<Pixels>, window: &Window, cx: &mut App) {
+        if self.reported_least.replace(least) == Some(least) {
+            return;
+        }
+        let shown_in = window.window_handle().window_id();
+        cx.defer(move |cx| {
+            let Some(dock) = workspace_for_window(shown_in, cx) else {
+                return;
+            };
+            let main = dock.read(cx).main_window();
+            let _ = main.update(cx, |_, window, cx| {
+                dock.update(cx, |dock, cx| {
+                    dock.set_panel_min_size(SPELLCHECKER_PANEL_NAME, Some(least), window, cx);
+                });
+            });
+        });
+    }
+
+    fn measure_body(&self, cx: &Context<Self>) -> impl IntoElement {
+        let shown = self.body_width;
+        let view = cx.entity().downgrade();
+        canvas(
+            move |bounds, _, cx| {
+                let width = f32::from(bounds.size.width);
+                if shown != Some(width) {
+                    cx.defer(move |cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.body_width = Some(width);
+                            cx.notify();
+                        });
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
     }
 }
 
@@ -1176,8 +1314,10 @@ impl Render for SpellCheckerPanel {
         let dir = self.i18n.read(cx).direction();
         let found = self.checking.then(|| self.found_view(cx)).flatten();
         let walking = self.grammar_walk.walking;
+        let layout = self.body_layout(window, cx);
+        self.report_least(layout.least, window, cx);
         let body = match (found, self.mode) {
-            (Some(found), _) => self.render_found(found, window, cx),
+            (Some(found), _) => self.render_found(found, layout, window, cx),
             (None, CheckPanelMode::Spelling) => self.render_empty(cx),
             (None, CheckPanelMode::Grammar) => self.render_grammar_empty(window, cx),
         };
@@ -1203,6 +1343,7 @@ impl Render for SpellCheckerPanel {
                         .bg(rgba(c.accent)),
                 )
             })
+            .child(self.measure_body(cx))
             .child(div().flex_1().min_h_0().child(body))
     }
 }
@@ -1409,7 +1550,7 @@ impl PanelRegistration for SpellCheckerPanelRegistration {
         let mut desc = PanelDescriptor::new(SPELLCHECKER_PANEL_NAME, "spelling-spellchecker");
         desc.icon = Some(Cow::Borrowed("spellcheck"));
         desc.preferred_placement = DockPlacement::Right;
-        desc.minimum_body_hint = size(px(300.0), px(220.0));
+        desc.minimum_body_hint = size(px(420.0), px(106.0));
         desc.toggle_command = Some(Cow::Borrowed(SPELL_CHECK_COMMAND_ID));
         desc
     }
@@ -1505,4 +1646,22 @@ pub fn build_spellchecker_panel_for_test(
 ) -> Entity<SpellCheckerPanel> {
     let i18n = cx.global::<I18nHandle>().0.clone();
     cx.new(|cx| SpellCheckerPanel::new(i18n, spelling, grammar, cx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_narrow_panel_puts_the_actions_under_the_word() {
+        let layout = |width| BodyLayout::new(Some(width), 77.0, 24.0, 107.0);
+        let (wide, narrow) = (layout(764.0), layout(763.0));
+        assert!(!wide.stacked);
+        assert!(narrow.stacked);
+        assert_eq!(wide.least, size(px(420.0), px(106.0)));
+        assert_eq!(narrow.least, size(px(420.0), px(170.0)));
+
+        let long_labels = BodyLayout::new(Some(500.0), 122.0, 32.0, 160.0);
+        assert_eq!(long_labels.least, size(px(512.0), px(218.0)));
+    }
 }
