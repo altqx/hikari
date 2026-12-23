@@ -7,7 +7,7 @@ use std::{env, fs, process};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use gpui::{App, AppContext as _, Entity, Window};
+use gpui::{App, AppContext as _, Entity, Task, Window};
 use hikari_document::DocumentId;
 use hikari_settings::WindowId;
 use hikari_shell::install_shell_globals;
@@ -32,8 +32,8 @@ impl SourceControlApp for TestApp {
     fn finish_edits(&self, _: &mut App) {}
     fn note_removed(&self, _: Vec<DocumentId>, _: &mut App) {}
     fn reload_changed(&self, _: Vec<DocumentId>, _: &mut App) {}
-    fn save_document(&self, _: DocumentId, _: &mut App) -> bool {
-        false
+    fn save_document(&self, _: DocumentId, _: &mut App) -> Task<bool> {
+        Task::ready(false)
     }
     fn trash(&self) -> Trash {
         Arc::new(|_| Err(io::ErrorKind::Unsupported.into()))

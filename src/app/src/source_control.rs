@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Window};
+use futures::channel::oneshot;
+use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Task, Window};
 use hikari_document::DocumentId;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
@@ -24,7 +25,7 @@ use hikari_workspace::explorer::{FileKind, classify};
 use hikari_workspace::folder_trusted;
 use serde_json::{Value, json};
 
-use crate::document_commands::{SaveFailure, try_save_document};
+use crate::document_commands::{SaveFailure, save_and_then};
 use crate::{file_bars, projects};
 
 const ANY_WINDOW: WindowId = WindowId(0);
@@ -68,21 +69,22 @@ impl SourceControlApp for AppAround {
         commit_pending_edits(cx);
     }
 
-    fn save_document(&self, id: DocumentId, cx: &mut App) -> bool {
+    fn save_document(&self, id: DocumentId, cx: &mut App) -> Task<bool> {
         if !apply_unapplied_work(id, cx) {
-            return false;
+            return Task::ready(false);
         }
-        match try_save_document(id, None, cx) {
-            Ok(_) => true,
-            Err(SaveFailure::NotConverted(_) | SaveFailure::NotWritten(_)) => false,
-            Err(SaveFailure::Refused(error)) => {
+        let (answer, answered) = oneshot::channel();
+        let saved = move |saved: Result<Value, SaveFailure>, cx: &mut App| {
+            if let Err(SaveFailure::Refused(error)) = &saved {
                 let i18n = cx.global::<I18nHandle>().0.read(cx);
                 let title = i18n.get("source-control-save-failed").into_owned();
                 let notice = LogNoticeRequest::new(LogSeverity::Error, title, error.to_string());
                 post_notice(cx, notice);
-                false
             }
-        }
+            let _ = answer.send(saved.is_ok());
+        };
+        save_and_then(id, None, Box::new(saved), cx);
+        cx.spawn(async move |_| answered.await.unwrap_or(false))
     }
 
     fn note_removed(&self, documents: Vec<DocumentId>, cx: &mut App) {
