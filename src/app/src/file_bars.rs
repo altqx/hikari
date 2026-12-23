@@ -501,6 +501,9 @@ pub(crate) fn choose_encoding(window: &mut Window, cx: &mut App) {
 }
 
 pub fn install(cx: &mut App) {
+    if cx.has_global::<FileBars>() {
+        return;
+    }
     cx.set_global(FileBars::default());
     if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         cx.subscribe(&ws, |_, change: &WorkspaceChanged, cx| {

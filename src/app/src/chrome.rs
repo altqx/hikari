@@ -962,7 +962,7 @@ impl Render for WindowChrome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_center(window, cx);
         banners::refresh_startup_offer(window, cx);
-        let card = banners::home_continue(cx);
+        let card = banners::home_continue(window, cx);
         self.home_view
             .update(cx, |home, cx| home.set_continue(card, cx));
         self.custom = draws_own_frame(window, cx);
