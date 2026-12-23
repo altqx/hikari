@@ -240,3 +240,7 @@ editor-keep-times = Keep times
 editor-at-the-video-frame = At the video frame
 
 editor-nothing-to-split-both-halves = Nothing to split: both halves need text.
+
+editor-line-from-included-file = This line comes from an included file, so it can’t be changed here.
+
+editor-line-from-karaoke-block = This line belongs to a karaoke block, so it can’t be changed here.

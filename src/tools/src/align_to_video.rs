@@ -315,7 +315,7 @@ pub fn align_active_line(
             changed
         },
     );
-    match session.run(command) {
+    match session.run_on_unlocked(command) {
         Ok(()) => {
             session.set_selection(selection);
             Ok(())

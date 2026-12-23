@@ -1,6 +1,11 @@
+use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportOptions};
 use hikari_hss::{HssDiagnosticKind, HssId, IncludeError, NoopGeneratorProvider};
-use hikari_hss_compile::{CompileFailure, CompileJob, Compiled, ProblemKind, Target, compile_file};
+use hikari_hss_compile::{
+    CompileFailure, CompileJob, Compiled, ProblemKind, Target, compile_document, compile_file,
+};
+use hikari_hss_session::open_hss_file;
+use hikari_subtitle::{AttachmentKind, Line, SharedLine};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -204,4 +209,38 @@ fn failures_name_the_file_and_the_line() {
     .unwrap();
     let (file, line, _) = failure("a broken include", EPISODE.to_owned());
     assert_eq!((file, line), (PathBuf::from("../shared/signs.hss"), 8));
+}
+
+#[test]
+fn an_open_file_compiles_with_its_unsaved_edits_and_fonts() {
+    let project = Project::new("open", &files());
+    let file = project.0.join("ep/ep.hss");
+    let opened = open_hss_file(EPISODE.as_bytes(), &file, Some(&project.0));
+    let mut document = SubtitleDocument::new(opened.document);
+    let hello = document.lines().find(|line| line.text == b"Hello").unwrap();
+    let mut edited = Line::clone(hello);
+    edited.text = b"Goodbye".to_vec();
+    assert!(document.replace_line(SharedLine::new(edited)));
+    assert!(document.add_attachment(AttachmentKind::Font, b"new.ttf", b"unsaved"));
+
+    let compiled = compile_document(
+        &document,
+        &CompileJob {
+            file: &file,
+            project: Some(&project.0),
+            output: &project.0.join("ep/ep.ass"),
+            target: ASS,
+            forced_only: false,
+            no_sdh: false,
+            app_version: "test",
+            export: ExportOptions::default(),
+            generators: &NoopGeneratorProvider,
+        },
+    );
+    let text = String::from_utf8(compiled.unwrap().bytes).unwrap();
+    for wanted in ["Goodbye", "Shared", "fontname: a.ttf", "fontname: new.ttf"] {
+        assert!(text.contains(wanted), "{wanted}: {text}");
+    }
+    assert!(!text.contains("Hello"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), EPISODE);
 }

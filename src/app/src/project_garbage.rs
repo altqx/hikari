@@ -1,9 +1,11 @@
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::App;
 use hikari_document::DocumentId;
-use hikari_document::document_files::{ProjectGarbageEdit, aegisub_decimal, aspect_garbage};
+use hikari_document::document_files::{
+    ProjectGarbageEdit, aegisub_decimal, aspect_garbage, relative_file_path,
+};
 use hikari_panel_grid::grid_scroll_position;
 use hikari_panel_video::video_panel_in;
 use hikari_settings::WindowId;
@@ -96,64 +98,6 @@ fn garbage_path(path: &str, folder: &Path) -> String {
         return relative;
     }
     with_forward_slashes(file)
-}
-
-/// `QDir(folder).relativeFilePath(file)`: `None` when no relative path exists (another drive).
-fn relative_file_path(folder: &Path, file: &Path) -> Option<String> {
-    let folder = clean_components(folder);
-    let file = clean_components(file);
-    let root_len = |parts: &[Component<'_>]| {
-        parts
-            .iter()
-            .take_while(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
-            .count()
-    };
-    let (folder_root, file_root) = (root_len(&folder), root_len(&file));
-    if folder_root == 0
-        || folder[..folder_root].len() != file[..file_root].len()
-        || !folder[..folder_root]
-            .iter()
-            .zip(&file[..file_root])
-            .all(|(a, b)| same_component(a, b))
-    {
-        return None;
-    }
-    let common = folder[folder_root..]
-        .iter()
-        .zip(&file[file_root..])
-        .take_while(|(a, b)| same_component(a, b))
-        .count();
-    let ups = folder.len() - folder_root - common;
-    let mut parts: Vec<String> = vec!["..".to_owned(); ups];
-    parts.extend(
-        file[file_root + common..]
-            .iter()
-            .map(|c| c.as_os_str().to_string_lossy().into_owned()),
-    );
-    Some(parts.join("/"))
-}
-
-/// `QDir::cleanPath`'s components: `.` dropped and `..` folded into its parent.
-fn clean_components(path: &Path) -> Vec<Component<'_>> {
-    let mut parts: Vec<Component<'_>> = Vec::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir if matches!(parts.last(), Some(Component::Normal(_))) => {
-                parts.pop();
-            }
-            other => parts.push(other),
-        }
-    }
-    parts
-}
-
-fn same_component(a: &Component<'_>, b: &Component<'_>) -> bool {
-    if cfg!(windows) {
-        a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
-    } else {
-        a == b
-    }
 }
 
 fn with_forward_slashes(path: &Path) -> String {

@@ -71,7 +71,7 @@ pub fn center_times_in_frames(
             changed
         },
     );
-    let ran = session.run(command);
+    let ran = session.run_on_unlocked(command);
     if !changed {
         return Ok(());
     }
