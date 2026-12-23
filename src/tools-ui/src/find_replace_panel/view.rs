@@ -320,10 +320,7 @@ impl FindReplacePanelView {
                             div()
                                 .absolute()
                                 .top(px(3.0))
-                                .map(|dot| match dir {
-                                    LayoutDirection::Ltr => dot.right(px(3.0)),
-                                    LayoutDirection::Rtl => dot.left(px(3.0)),
-                                })
+                                .end_for(dir, px(3.0))
                                 .size(px(6.0))
                                 .rounded(px(3.0))
                                 .bg(colour_to_rgba(roles.accent())),
@@ -823,10 +820,7 @@ impl FindReplacePanelView {
         let beside_results = self.results_pane_visible() && !wide;
         div()
             .id("findOptions")
-            .map(|d| match dir {
-                LayoutDirection::Ltr => d.ml(px(FOLD_WIDTH + GAP)),
-                LayoutDirection::Rtl => d.mr(px(FOLD_WIDTH + GAP)),
-            })
+            .ms_for(dir, px(FOLD_WIDTH + GAP))
             .overflow_scroll()
             .min_h_0()
             .when(beside_results, |d| {

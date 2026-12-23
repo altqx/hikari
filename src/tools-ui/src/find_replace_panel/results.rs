@@ -8,10 +8,7 @@ use gpui::{
 };
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::controls::{Button, CheckBox, ScrollBar, ToolButton};
-use hikari_shell::{
-    LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba, program_direction,
-    text_direction,
-};
+use hikari_shell::{LocaleDirectionExt as _, active_theme, colour_to_rgba, program_direction};
 use hikari_tools::find_replace::FindResult;
 
 use super::FindReplacePanelView;
@@ -289,10 +286,7 @@ impl FindReplacePanelView {
                 div()
                     .absolute()
                     .top_0()
-                    .map(|bar| match program_direction(cx) {
-                        LayoutDirection::Ltr => bar.right_0(),
-                        LayoutDirection::Rtl => bar.left_0(),
-                    })
+                    .end_for(program_direction(cx), px(0.0))
                     .h_full()
                     .child(ScrollBar::vertical("findResultsBar", &bar)),
             )
@@ -328,10 +322,7 @@ impl FindReplacePanelView {
             .w_full()
             .flex()
             .flex_row_for(dir)
-            .map(|line| match dir {
-                LayoutDirection::Ltr => line.pl(indent),
-                LayoutDirection::Rtl => line.pr(indent),
-            })
+            .ps_for(dir, indent)
             .items_center()
             .gap(px(4.0))
             .whitespace_nowrap();
@@ -345,7 +336,7 @@ impl FindReplacePanelView {
                             .min_w_0()
                             .overflow_hidden()
                             .text_ellipsis_middle()
-                            .text_align_for(text_direction(&text))
+                            .text_align_by(&text)
                             .font_weight(gpui::FontWeight::BOLD)
                             .on_click(
                                 cx.listener(move |this, _, _, cx| {

@@ -14,9 +14,7 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::Tier;
 use hikari_theme::Colour;
 
-use crate::i18n_layout::{
-    LayoutDirection, LocaleDirectionExt as _, program_direction, text_direction,
-};
+use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 use crate::text_menu::TextMenu;
 
 use super::focus::{control_focus, tab_focused, tab_key_focused};
@@ -47,19 +45,7 @@ fn combo_chevron(face: Bounds<Pixels>, dir: LayoutDirection) -> Bounds<Pixels> {
 }
 
 fn padded_for<E: Styled>(element: E, dir: LayoutDirection, start: f32, end: f32) -> E {
-    if dir.is_rtl() {
-        element.pr(px(start)).pl(px(end))
-    } else {
-        element.pl(px(start)).pr(px(end))
-    }
-}
-
-fn at_end_for<E: Styled>(element: E, dir: LayoutDirection, end: f32) -> E {
-    if dir.is_rtl() {
-        element.left(px(end))
-    } else {
-        element.right(px(end))
-    }
+    element.ps_for(dir, px(start)).pe_for(dir, px(end))
 }
 
 /// What a [`field_frame`] shows: Qt's `FieldBackground` states.
@@ -351,7 +337,7 @@ impl RenderOnce for TextField {
                 } else {
                     typed
                 };
-                input.text_align_for(text_direction(&shown))
+                input.text_align_by(&shown)
             }
             FieldAlign::Centre => input.text_center(),
             FieldAlign::Right => input.text_right(),
@@ -388,7 +374,9 @@ impl RenderOnce for TextField {
         }
         if let Some((leading, x)) = self.leading {
             frame = frame.child(
-                at_end_for(div().absolute(), dir.flipped(), x)
+                div()
+                    .absolute()
+                    .end_for(dir.flipped(), px(x))
                     .top_0()
                     .bottom_0()
                     .flex()
@@ -398,7 +386,9 @@ impl RenderOnce for TextField {
         }
         if let Some(trailing) = self.trailing {
             frame = frame.child(
-                at_end_for(div().absolute(), dir, 2.0)
+                div()
+                    .absolute()
+                    .end_for(dir, px(2.0))
                     .top_0()
                     .bottom_0()
                     .flex()

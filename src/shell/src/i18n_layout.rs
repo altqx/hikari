@@ -1,5 +1,4 @@
-use gpui::{App, Styled};
-use unicode_bidi::{Direction, get_base_direction};
+use gpui::{App, Pixels, Styled};
 
 use crate::overlays::SheetSide;
 use crate::seams_adapters::I18nHandle;
@@ -13,7 +12,9 @@ pub fn program_direction(cx: &App) -> LayoutDirection {
 
 /// The direction `text` reads in, from its first strong character; left-to-right without one.
 pub fn text_direction(text: &str) -> LayoutDirection {
-    LayoutDirection::from_rtl(get_base_direction(text) == Direction::Rtl)
+    LayoutDirection::from_rtl(
+        unicode_bidi::get_base_direction(text) == unicode_bidi::Direction::Rtl,
+    )
 }
 
 /// Horizontal reading and layout direction derived from the active locale.
@@ -79,6 +80,32 @@ pub trait LocaleDirectionExt: Styled + Sized {
         }
     }
 
+    /// Aligns a field's text the way it reads, whatever the program language is.
+    fn text_align_by(self, text: &str) -> Self {
+        self.text_align_for(text_direction(text))
+    }
+
+    /// Padding on the side a line starts.
+    fn ps_for(self, dir: LayoutDirection, length: Pixels) -> Self {
+        match dir {
+            LayoutDirection::Ltr => self.pl(length),
+            LayoutDirection::Rtl => self.pr(length),
+        }
+    }
+
+    /// Padding on the side a line ends.
+    fn pe_for(self, dir: LayoutDirection, length: Pixels) -> Self {
+        self.ps_for(dir.flipped(), length)
+    }
+
+    /// Margin on the side a line starts.
+    fn ms_for(self, dir: LayoutDirection, length: Pixels) -> Self {
+        match dir {
+            LayoutDirection::Ltr => self.ml(length),
+            LayoutDirection::Rtl => self.mr(length),
+        }
+    }
+
     fn justify_start_for(self, dir: LayoutDirection) -> Self {
         match dir {
             LayoutDirection::Ltr => self.justify_start(),
@@ -90,6 +117,14 @@ pub trait LocaleDirectionExt: Styled + Sized {
         match dir {
             LayoutDirection::Ltr => self.justify_end(),
             LayoutDirection::Rtl => self.justify_start(),
+        }
+    }
+
+    /// Places an absolute element `inset` from the side a line ends.
+    fn end_for(self, dir: LayoutDirection, inset: Pixels) -> Self {
+        match dir {
+            LayoutDirection::Ltr => self.right(inset),
+            LayoutDirection::Rtl => self.left(inset),
         }
     }
 }
