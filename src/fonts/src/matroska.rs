@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -116,33 +117,46 @@ fn attachment_name(a: &MatroskaAttachmentInput) -> String {
     name
 }
 
+/// Leaves out repeated fonts and gives another font with a used name its own: `Name (2).ttf`.
+fn with_own_names(fonts: impl IntoIterator<Item = MatroskaFont>) -> Vec<MatroskaFont> {
+    let mut seen = HashSet::new();
+    let mut taken = HashSet::new();
+    let mut own = Vec::new();
+    for mut font in fonts {
+        if !seen.insert((font.name.to_lowercase(), Arc::clone(&font.data))) {
+            continue;
+        }
+        let (stem, dot, extension) = match font.name.rfind('.') {
+            Some(at) if at > 0 => (&font.name[..at], ".", &font.name[at + 1..]),
+            _ => (font.name.as_str(), "", ""),
+        };
+        let numbered = (2..).map(|n| format!("{stem} ({n}){dot}{extension}"));
+        let free = std::iter::once(font.name.clone())
+            .chain(numbered)
+            .find(|name| taken.insert(name.to_lowercase()));
+        font.name = free.unwrap_or_default();
+        own.push(font);
+    }
+    own
+}
+
 /// Filters `attachments` to font payloads and sanitizes each attachment's basename.
 pub fn matroska_fonts(attachments: &[MatroskaAttachmentInput]) -> Vec<MatroskaFont> {
-    attachments
-        .iter()
-        .filter(|a| is_font_mimetype(&a.mimetype))
-        .map(|a| MatroskaFont {
-            track: a.track,
-            name: attachment_name(a),
-            data: Arc::clone(&a.data),
-        })
-        .collect()
+    let fonts = attachments.iter().filter(|a| is_font_mimetype(&a.mimetype));
+    with_own_names(fonts.map(|a| MatroskaFont {
+        track: a.track,
+        name: attachment_name(a),
+        data: Arc::clone(&a.data),
+    }))
 }
 
 /// Filters `hikari-matroska` attachments directly to sanitized [`MatroskaFont`] entries.
 pub fn matroska_fonts_from_attachments(attachments: &[MatroskaAttachment]) -> Vec<MatroskaFont> {
-    attachments
+    let inputs: Vec<_> = attachments
         .iter()
-        .filter(|a| is_font_mimetype(&a.mimetype))
-        .map(|a| {
-            let input = MatroskaAttachmentInput::from(a);
-            MatroskaFont {
-                track: input.track,
-                name: attachment_name(&input),
-                data: input.data,
-            }
-        })
-        .collect()
+        .map(MatroskaAttachmentInput::from)
+        .collect();
+    matroska_fonts(&inputs)
 }
 
 /// Lists container attachments through `reader`, skipping non-font MIME types before reading payloads.
@@ -178,7 +192,7 @@ pub fn read_matroska_fonts(
             data: input.data,
         });
     }
-    Ok(fonts)
+    Ok(with_own_names(fonts))
 }
 
 /// Returns `true` if `video_path` has a `.mkv` extension (ASCII case-insensitive).
@@ -226,8 +240,10 @@ pub fn save_matroska_fonts(
             out[t].saved.push(ok);
         }
     }
-    if opened {
-        output.commit();
+    if opened && !output.commit() {
+        for tab in &mut out {
+            tab.saved.fill(false);
+        }
     }
     out
 }

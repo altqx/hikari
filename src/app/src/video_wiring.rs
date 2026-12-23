@@ -42,7 +42,7 @@ use serde_json::json;
 use crate::lifecycle::dialog_window::{tr, tr_args};
 use crate::media_tabs::{media_path, video_asked, video_shown};
 use crate::video_open::VideoAudio;
-use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot};
+use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot, SubtitleDrawing};
 use crate::windows::video_fullscreen;
 
 pub const MAX_SUBTITLE_BYTES: u64 = 64 << 20;
@@ -360,6 +360,7 @@ pub fn install_subtitle_providers(cx: &mut App) {
         missing_reported: String::new(),
         _follow_setting: None,
     });
+    apply_subtitle_drawing_settings(cx);
     cx.spawn(async move |cx| {
         let found = cx
             .background_executor()
@@ -379,19 +380,36 @@ pub fn install_subtitle_providers(cx: &mut App) {
                 None => {}
             }
             apply_subtitle_provider_setting(cx);
-            follow_subtitle_provider_setting(cx);
+            follow_subtitle_settings(cx);
         });
     })
     .detach();
 }
 
-fn follow_subtitle_provider_setting(cx: &mut App) {
+fn apply_subtitle_drawing_settings(cx: &mut App) {
+    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.read(cx)) else {
+        return;
+    };
+    let drawing = SubtitleDrawing {
+        at_screen_size: settings.integer(ids::VIDEO_PREVIEW_SUBTITLES_AT, WindowId(0)) == 1,
+        count_cost: settings.boolean(ids::VIDEO_RENDER_COST, WindowId(0)),
+    };
+    if let Some(live) = cx.try_global::<LiveVideoHandle>() {
+        live.0.set_subtitle_drawing(drawing);
+    }
+}
+
+fn follow_subtitle_settings(cx: &mut App) {
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
         return;
     };
     let subscription = cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
         if event.full_reload || event.changed_ids.contains(&ids::VIDEO_SUBTITLE_PROVIDER) {
             apply_subtitle_provider_setting(cx);
+        }
+        let drawn_by = [ids::VIDEO_PREVIEW_SUBTITLES_AT, ids::VIDEO_RENDER_COST];
+        if event.full_reload || drawn_by.iter().any(|id| event.changed_ids.contains(id)) {
+            apply_subtitle_drawing_settings(cx);
         }
     });
     cx.global_mut::<SubtitleProviders>()._follow_setting = Some(subscription);
