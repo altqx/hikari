@@ -97,6 +97,10 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 
 - **A source Line** has its tool's icon in the # column, and its generated Lines folded under it ([hss-grid.md](hss-grid.md#row-kinds)).
 - **Its context menu**, on the source or the fold: **Edit gradient…** (or layers, motion, template), **Reroll** (only when it uses chance), **Bake**, **Remove gradient**. Removing leaves the source Line, so it is also what Revert did.
+- **Copy effect and Paste effect**, in the Grid's context menu, in Subtitles › Generated lines and as commands. Copy takes the active Line's effect or motion, or karaoke's style with its templates and graphs. Paste gives it to every selected Line of this or another `.hss` in one undo step, with ids and seeds of their own.
+  - It takes the place of a Line's own effect or motion. The toast says "Pasted the effect on 3 lines", how many had another, and **Undo**.
+  - Motion goes only on Lines whose every frame the track covers. Effects go on ordinary Lines, templates on karaoke. The toast counts the Lines left out and why.
+  - Karaoke takes the copied style. A file without it gets the style, its templates and its graphs. A file whose own style of that name has other templates gets the copy as "OP 2", so its other karaoke stays as it is.
 - **Subtitles › Generated lines ›** Bake all, Reroll all, Update rules…, Run templates. Each is one undo step, so Bake all doesn't ask. Its toast says "Baked 97 lines" with **Undo**.
 - **Progress:** they are made in the background. The fold says "Making 79 lines…"; after a second a task toast shows with **Cancel**. The earlier result stays in the picture until the new one is ready.
 - **An error** shows on the fold, "Couldn't make lines · gradient needs two points", and in Problems. Enter or a click on it opens Problems.
