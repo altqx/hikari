@@ -279,6 +279,7 @@ pub static SETTING_APPLY_AUDIT: &[SettingApplyAuditEntry] = &[
     entry("home.recentTab", ApplyMode::OnAction { owner: "hikari-panel-home::home_page" }),
     entry("home.whatsNewClosed", ApplyMode::OnAction { owner: "hikari-panel-home::home_page" }),
     entry("lyrics.importOptions", ApplyMode::OnAction { owner: "hikari-workspace::import_options" }),
+    entry("mux.mkvToolNixFolder", ApplyMode::OnAction { owner: "hikari-app::mux" }),
     entry("new.styleCatalog", ApplyMode::OnAction { owner: "hikari-panel-workspace::project_tiers + hikari-panel-home::home_page" }),
     entry("nodeEffects.exportFormat", ApplyMode::OnAction { owner: "hikari-node-panel::controller" }),
     entry("notices.hiddenQuestions", ApplyMode::Live { owner: "hikari-settings-ui::sync -> ShellPreferences + DialogHost" }),
