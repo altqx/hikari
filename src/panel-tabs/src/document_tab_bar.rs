@@ -405,7 +405,6 @@ impl DocumentTabBar {
     fn render_tab(
         &self,
         index: usize,
-        count: usize,
         tab: &DocumentTab,
         window_active: bool,
         window: &mut Window,
@@ -503,7 +502,6 @@ impl DocumentTabBar {
             .aria_label(tab.title.clone())
             .aria_selected(tab.current)
             .aria_position_in_set(index)
-            .aria_size_of_set(count)
             .when(!state_text.is_empty(), |d| d.aria_description(state_text))
             .track_focus(&focus)
             .relative()
@@ -619,7 +617,7 @@ impl Render for DocumentTabBar {
         let rendered: Vec<_> = tabs
             .iter()
             .enumerate()
-            .map(|(index, tab)| self.render_tab(index, tabs.len(), tab, window_active, window, cx))
+            .map(|(index, tab)| self.render_tab(index, tab, window_active, window, cx))
             .collect();
         let new_tab = icon_tool_button(
             "document-tab-new",
@@ -644,6 +642,7 @@ impl Render for DocumentTabBar {
         control_scope(div().id("document-tab-bar"))
             .role(Role::TabList)
             .aria_label(list_label)
+            .aria_size_of_set(tabs.len())
             .size_full()
             .min_w_0()
             .flex()
