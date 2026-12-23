@@ -219,7 +219,7 @@ pub fn change_chapters(
             sort_by_start(&mut edition.atoms);
         }
         let mut refused = None;
-        let revision = session.revision();
+        let revision = session.session().revision();
         let command = Command::new(
             name.as_bytes().to_vec(),
             revision,

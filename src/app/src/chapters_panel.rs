@@ -104,7 +104,7 @@ fn delete_lines(
     session.update(cx, |session, cx| {
         let still_here = |id: &LineId| session.document().line(*id).is_some();
         let lines: BTreeSet<LineId> = lines.into_iter().filter(still_here).collect();
-        let (name, revision) = (name.as_bytes().to_vec(), session.revision());
+        let (name, revision) = (name.as_bytes().to_vec(), session.session().revision());
         let command = Command::new(name, revision, lines.clone(), false, |document| {
             document.remove_lines_if(|line| lines.contains(&line.id)) > 0
         });
