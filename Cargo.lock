@@ -4309,10 +4309,12 @@ name = "hikari-hss-generate"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-automation",
  "hikari-document",
  "hikari-fonts",
  "hikari-hss",
  "hikari-hss-session",
+ "hikari-lua-protocol",
  "hikari-motion-data",
  "hikari-node-effects",
  "hikari-seams",
@@ -4428,6 +4430,8 @@ dependencies = [
  "hikari-helper-framing",
  "hikari-helper-host",
  "hikari-helper-messages",
+ "hikari-hss",
+ "hikari-hss-generate",
  "hikari-i18n",
  "hikari-lua-protocol",
  "hikari-luajit",

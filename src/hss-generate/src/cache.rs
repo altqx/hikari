@@ -4,8 +4,8 @@ use hikari_hss::{
     CompileError, CompileOptions, CompiledAssReadBack, EFFECT_FROM_KEY, EffectBlock,
     GeneratedAssLine, GeneratedOutput, GeneratorContext, GeneratorFile, GeneratorProvider,
     GraphBlock, HssBlock, HssDocument, HssId, IncludeResolver, KaraokeBlock, MotionBlock,
-    TemplateBlock, compile_to_ass, decode_generated, encode_block, encode_generated, encode_hss,
-    verify_compiled_ass,
+    TemplateBlock, TemplateLines, compile_to_ass, decode_generated, encode_block, encode_generated,
+    encode_hss, verify_compiled_ass,
 };
 use hikari_node_effects::{GraphTarget, parse_graph};
 use hikari_subtitle::{StyleRecord, TextEncoding};
@@ -27,6 +27,8 @@ const MARK_USE_AFTER: Duration = Duration::from_secs(60 * 60);
 const LEFT_OVER_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 const ENTRY_MARK: &str = "HikariSub generated lines 1";
 const LONGEST_FONT_NAME: usize = 128;
+const MOST_BYTES_OF_LUA: u64 = 64 << 20;
+const DEEPEST_LUA_FOLDER: usize = 8;
 const UNFINISHED: &str = "part";
 const TAG_FILE: &str = "CACHEDIR.TAG";
 const TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55
@@ -287,6 +289,12 @@ impl<'a> CachedGenerators<'a> {
             Some(audio) => hasher.part("sound").part(&audio.identity),
             None => hasher.part([]),
         };
+        if let Some(helper) = &inputs.services.templater
+            && file.blocks.iter().any(loads_lua_files)
+        {
+            let folders = helper.include.lines();
+            hasher = hasher.parts(folders.flat_map(|folder| lua_files(Path::new(folder))));
+        }
         if let Some(fonts) = self.setup.fonts {
             for (family, digest) in fonts.digests(&font_names(file)) {
                 hasher = hasher.part(&family).part(digest);
@@ -358,7 +366,8 @@ impl<'a> CachedGenerators<'a> {
     fn call<'c>(
         &self,
         made_by: MadeBy<'c>,
-        source: &'c HssBlock,
+        source: Option<&'c HssId>,
+        own_block: Option<&HssBlock>,
         ctx: &GeneratorContext<'_>,
     ) -> Option<Call<'c>> {
         let file = lock(&self.file);
@@ -373,15 +382,15 @@ impl<'a> CachedGenerators<'a> {
             .part(file.common)
             .part([u8::from(ctx.include_sources_for_aegisub)])
             .part(block);
-        let key = match made_by {
-            MadeBy::EffectOrMotion(_) => key
+        let key = match own_block {
+            Some(source) => key
                 .part(ctx.derived_seed.to_le_bytes())
                 .part(encode_block(source)),
-            MadeBy::Templates | MadeBy::Graph(_) => key,
+            None => key,
         };
         Some(Call {
             key: key.finish(),
-            source: source.id()?,
+            source: source?,
             made_by,
         })
     }
@@ -575,11 +584,11 @@ impl Binding {
                 }
         };
         let mut left = lock(&self.left);
-        let of_source = left.lines.get_mut(call.source)?;
+        let of_source = left.lines.entry(call.source.clone()).or_default();
         let (lines, others): (Lines, Lines) =
             std::mem::take(of_source).into_iter().partition(is_of_call);
         *of_source = others;
-        if lines.is_empty() {
+        if lines.is_empty() && !call.made_by.is_whole_run() {
             return None;
         }
         for style in &left.styles {
@@ -716,6 +725,37 @@ fn is_generator(block: &HssBlock) -> bool {
     )
 }
 
+fn loads_lua_files(block: &HssBlock) -> bool {
+    let loads = |line: &String| line.contains("require") || line.contains("include");
+    matches!(block, HssBlock::Template(template) if template.body.iter().any(loads))
+}
+
+/// The names and contents of the Lua files below `folder`, sorted by name.
+fn lua_files(folder: &Path) -> Vec<Vec<u8>> {
+    let mut files = BTreeMap::new();
+    let mut folders = vec![(folder.to_path_buf(), 0)];
+    let mut left = MOST_BYTES_OF_LUA;
+    while let Some((at, depth)) = folders.pop() {
+        for entry in fs::read_dir(at).into_iter().flatten().flatten() {
+            let (path, kind) = (entry.path(), entry.file_type());
+            if kind.is_ok_and(|kind| kind.is_dir()) && depth < DEEPEST_LUA_FOLDER {
+                folders.push((path, depth + 1));
+            } else if path.extension().is_some_and(|ending| ending == "lua") {
+                let size = entry.metadata().map_or(0, |meta| meta.len());
+                let content = (size <= left).then(|| fs::read(&path).ok()).flatten();
+                left = left.saturating_sub(size);
+                let name = path.strip_prefix(folder).unwrap_or(&path);
+                let name = name.to_string_lossy().replace('\\', "/");
+                files.insert(name.into_bytes(), content.unwrap_or_default());
+            }
+        }
+    }
+    files
+        .into_iter()
+        .flat_map(|(name, content)| [name, content])
+        .collect()
+}
+
 /// Every name in the file that can be a font's, and whether it is one for sure.
 fn font_names(file: &GeneratorFile<'_>) -> BTreeMap<String, bool> {
     let mut names: BTreeMap<String, bool> = BTreeMap::new();
@@ -758,18 +798,31 @@ impl GeneratorProvider for CachedGenerators<'_> {
     fn run_templates(
         &self,
         templates: &[&TemplateBlock],
-        karaoke: &KaraokeBlock,
+        karaoke: &[&KaraokeBlock],
         ctx: &GeneratorContext<'_>,
-    ) -> Made {
-        let source = HssBlock::Karaoke(karaoke.clone());
-        let call = self.call(MadeBy::Templates, &source, ctx);
-        self.lines(call, ctx, || {
-            self.setup.generators.run_templates(templates, karaoke, ctx)
-        })
+    ) -> Result<Option<TemplateLines>, CompileError> {
+        let run = || self.setup.generators.run_templates(templates, karaoke, ctx);
+        let mut made = None;
+        let mut lines = TemplateLines::new();
+        for block in karaoke {
+            let call = self.call(MadeBy::Templates, Some(&block.id), None, ctx);
+            let of_block = self.lines(call, ctx, || {
+                if made.is_none() {
+                    made = Some(run()?);
+                }
+                let made = made.as_ref().and_then(Option::as_ref);
+                Ok(made.map(|made| made.get(&block.id).cloned().unwrap_or_default()))
+            })?;
+            let Some(of_block) = of_block else {
+                return Ok(None);
+            };
+            lines.insert(block.id.clone(), of_block);
+        }
+        Ok(Some(lines))
     }
 
     fn run_graph(&self, graph: &GraphBlock, source: &HssBlock, ctx: &GeneratorContext<'_>) -> Made {
-        let call = self.call(MadeBy::Graph(graph), source, ctx);
+        let call = self.call(MadeBy::Graph(graph), source.id(), None, ctx);
         self.lines(call, ctx, || {
             self.setup.generators.run_graph(graph, source, ctx)
         })
@@ -781,7 +834,12 @@ impl GeneratorProvider for CachedGenerators<'_> {
         source: &HssBlock,
         ctx: &GeneratorContext<'_>,
     ) -> Made {
-        let call = self.call(MadeBy::EffectOrMotion(&effect.id), source, ctx);
+        let call = self.call(
+            MadeBy::EffectOrMotion(&effect.id),
+            source.id(),
+            Some(source),
+            ctx,
+        );
         self.lines(call, ctx, || {
             self.setup.generators.run_effect(effect, source, ctx)
         })
@@ -793,7 +851,12 @@ impl GeneratorProvider for CachedGenerators<'_> {
         source: &HssBlock,
         ctx: &GeneratorContext<'_>,
     ) -> Made {
-        let call = self.call(MadeBy::EffectOrMotion(&motion.id), source, ctx);
+        let call = self.call(
+            MadeBy::EffectOrMotion(&motion.id),
+            source.id(),
+            Some(source),
+            ctx,
+        );
         self.lines(call, ctx, || {
             self.setup.generators.run_motion(motion, source, ctx)
         })
@@ -803,6 +866,7 @@ impl GeneratorProvider for CachedGenerators<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::LuaHelper;
     use hikari_fonts::{
         FontCollection, FontError, FontReport, FontRequest, FontServiceEnvironment,
         FontServicePort, ReimportCheck, RequestReport, ResolvedFace, SystemFace,
@@ -908,10 +972,12 @@ style: Song
         fn run_templates(
             &self,
             by: &[&TemplateBlock],
-            _: &KaraokeBlock,
+            karaoke: &[&KaraokeBlock],
             ctx: &GeneratorContext<'_>,
-        ) -> Made {
-            self.make(&by[0].id, "fx", "Song", ctx)
+        ) -> Result<Option<TemplateLines>, CompileError> {
+            let made = self.make(&by[0].id, "fx", "Song", ctx)?.unwrap();
+            let first = karaoke[0].id.clone();
+            Ok(Some(TemplateLines::from([(first, made)])))
         }
 
         fn run_graph(&self, by: &GraphBlock, _: &HssBlock, ctx: &GeneratorContext<'_>) -> Made {
@@ -1056,7 +1122,7 @@ style: Song
             ..setup
         };
         let first = compiled(setup, FILE);
-        assert_eq!(runs.count(), 7);
+        assert_eq!(runs.count(), 6);
         let again = GeneratedCache::new(folder.0.clone());
         let second = compiled(
             CacheSetup {
@@ -1074,7 +1140,7 @@ style: Song
             },
             FILE,
         );
-        assert_eq!((uncached.ass_bytes, runs.count()), (first.ass_bytes, 7));
+        assert_eq!((uncached.ass_bytes, runs.count()), (first.ass_bytes, 6));
 
         let times = FrameTimes::from_frame_starts(vec![0, 40, 80]);
         let with_video = [
@@ -1111,17 +1177,39 @@ style: Song
         ] {
             let changed = compiled(changed, FILE);
             assert_ne!(changed.input_hash, first.input_hash);
-            assert_eq!(runs.count(), 7);
+            assert_eq!(runs.count(), 6);
+        }
+        let modules = Folder::new();
+        fs::create_dir_all(modules.0.join("lib")).unwrap();
+        let mut with_modules = Inputs::default();
+        with_modules.services.templater = Some(LuaHelper {
+            path: PathBuf::new(),
+            include: modules.0.display().to_string(),
+        });
+        let with_modules = CacheSetup {
+            inputs: &with_modules,
+            ..setup
+        };
+        let loads = FILE.replace("  $syl", "  !require(\"lib.shine\")!");
+        for (text, content, reruns) in [
+            (loads.as_str(), "return 1", 6),
+            (&loads, "return 2", 6),
+            (&loads, "return 2", 0),
+            (FILE, "return 2", 0),
+        ] {
+            fs::write(modules.0.join("lib/shine.lua"), content).unwrap();
+            compiled(with_modules, text);
+            assert_eq!(runs.count(), reruns, "{content}");
         }
         for (from, to, reruns) in [
             ("> two", "> 2", 1),
             ("> one", "> 1", 2),
             ("Glow, soft", "Glow", 2),
-            ("50 ke", "50 k", 4),
-            ("class: syl", "class: line", 4),
+            ("50 ke", "50 k", 3),
+            ("class: syl", "class: line", 3),
             ("style: Sign\n> three", "style: Song\n> three", 5),
-            ("60 Noto", "61 Noto", 7),
-            ("seed: a2b3c4d5", "seed: b2b3c4d5", 7),
+            ("60 Noto", "61 Noto", 6),
+            ("seed: a2b3c4d5", "seed: b2b3c4d5", 6),
         ] {
             compiled(setup, &FILE.replace(from, to));
             assert_eq!(runs.count(), reruns, "{to}");
@@ -1148,7 +1236,7 @@ style: Song
                 fs::write(&place, entry).unwrap();
             }
             let made = compiled(setup(&runs, &inputs, &cache), FILE);
-            assert_eq!((made.ass_bytes, runs.count()), (first.ass_bytes.clone(), 7));
+            assert_eq!((made.ass_bytes, runs.count()), (first.ass_bytes.clone(), 6));
         }
         let places = folder.entries();
         fs::rename(&places[0], &places[1]).unwrap();
@@ -1207,7 +1295,7 @@ style: Song
             },
             FILE,
         );
-        assert_eq!(runs.count(), 7, "another file doesn't trust these Lines");
+        assert_eq!(runs.count(), 6, "another file doesn't trust these Lines");
 
         let text = String::from_utf8(made.ass_bytes).unwrap();
         let edited = text.replacen("e2b3c4d5 ", "by hand ", 1);

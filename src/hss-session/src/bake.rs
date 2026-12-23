@@ -110,7 +110,7 @@ impl Shown {
     fn of(binding: &HssBinding, document: &SubtitleDocument) -> Self {
         let mut shown = Self::default();
         for line in document.lines() {
-            let lines = match binding.origins.get(&line.id).map(|origin| &origin.kind) {
+            let lines = match binding.origin(line.id).map(|origin| &origin.kind) {
                 None | Some(OriginKind::Own { .. } | OriginKind::Karaoke { .. }) => &mut shown.own,
                 Some(OriginKind::Included { .. }) => &mut shown.included,
                 Some(OriginKind::KaraokePart(_) | OriginKind::Group { .. }) => continue,
@@ -310,7 +310,7 @@ fn place(
     mut after: HashMap<LineId, Vec<SharedLine>>,
 ) -> Baked {
     let is_part = |line: LineId| {
-        let origin = HssBinding::of(document).and_then(|binding| binding.origins.get(&line));
+        let origin = HssBinding::of(document).and_then(|binding| binding.origin(line));
         matches!(
             origin.map(|origin| &origin.kind),
             Some(OriginKind::KaraokePart(_))
@@ -458,7 +458,7 @@ impl HssBinding {
     }
 
     fn karaoke_of(&self, line: LineId) -> Option<&KaraokeBlock> {
-        let origin = self.origins.get(&line)?;
+        let origin = self.origin(line)?;
         let block = match &origin.kind {
             OriginKind::Karaoke { block } => &self.hss.blocks[*block],
             OriginKind::KaraokePart(_) => self.hss.block_by_id(&origin.id)?,

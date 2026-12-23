@@ -1,4 +1,4 @@
-use crate::{Inputs, LuaPermission, Made, WholeFile, generated_line};
+use crate::{Inputs, Made, WholeFile, generated_line, graph_code};
 use hikari_hss::{
     CompileError, GeneratedAssLine, GeneratorContext, GeneratorFailure, GraphBlock, HssBlock,
     HssId, derive_line_seed,
@@ -6,7 +6,7 @@ use hikari_hss::{
 use hikari_node_effects::karaoke_layout::Resolution;
 use hikari_node_effects::{
     AudioPeaksInput, NodeEffectOptions, NodeEffectProblem, NodeEffectProgress, NodeEffectRun,
-    NodeGraph, ProblemSeverity, chosen_sources, holds_lua, parse_graph, run_node_effect,
+    NodeGraph, ProblemSeverity, chosen_sources, parse_graph, run_node_effect,
 };
 use hikari_subtitle::{LineId, StyleRecord};
 use std::collections::{BTreeMap, HashMap};
@@ -50,8 +50,7 @@ fn run_graph(
 ) -> Result<BySource, GeneratorFailure> {
     let mut graph = parse_graph(&block.body.join("\n"))
         .map_err(|problem| GeneratorFailure::Script(words(&problem.node, &problem.message)))?;
-    let trust_lua = inputs.lua == LuaPermission::Allowed;
-    if !trust_lua && holds_lua(&graph) {
+    if graph_code(block).is_some_and(|code| !inputs.lua.allows(&code)) {
         return Err(GeneratorFailure::LuaNotAllowed);
     }
     let file = WholeFile::of(ctx).map_err(|error| match error {
@@ -143,7 +142,7 @@ fn run(
         }),
         sources: chosen_sources(&document, &block.name, style, graph),
         line_seeds,
-        trust_lua: inputs.lua == LuaPermission::Allowed,
+        trust_lua: true,
         threads: 0,
         progress: Some(&progress),
         ..NodeEffectOptions::default()

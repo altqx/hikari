@@ -4,8 +4,8 @@ use hikari_hss::{
     EffectBlock, GeneratedAssLine, GeneratorContext, GeneratorProvider, GraphBlock, HssBlock,
     HssDiagnosticKind, HssId, ImportOptions, IncludeError, IncludeResolver, KaraokeBlock,
     KaraokeTag, MotionBlock, NoopGeneratorProvider, NoteKind, SOURCE_STAMP_KEY, TemplateBlock,
-    TemplaterKind, ass_uu_decode, ass_uu_encode, compile_to_ass, derive_line_seed, encode_hss,
-    import_ass, lua_seed_53, parse_hss, verify_compiled_ass,
+    TemplateLines, TemplaterKind, ass_uu_decode, ass_uu_encode, compile_to_ass, derive_line_seed,
+    encode_hss, import_ass, lua_seed_53, parse_hss, verify_compiled_ass,
 };
 use hikari_subtitle::{DocumentTime, LineFields, Record, SectionKind};
 use std::collections::HashMap;
@@ -60,15 +60,21 @@ impl GeneratorProvider for RecordingGenerator {
     fn run_templates(
         &self,
         templates: &[&TemplateBlock],
-        karaoke: &KaraokeBlock,
+        karaoke: &[&KaraokeBlock],
         ctx: &GeneratorContext<'_>,
-    ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
+    ) -> Result<Option<TemplateLines>, CompileError> {
+        let karaoke = karaoke[0];
+        let seed = derive_line_seed(
+            &ctx.block_seed(templates[0].seed.as_ref()),
+            &templates[0].id,
+            Some(&karaoke.id),
+        );
         self.seen_seeds.lock().unwrap().push((
             format!("template:{}:{}", templates[0].id, karaoke.id),
-            ctx.derived_seed,
-            ctx.lua_seed_53,
+            seed,
+            lua_seed_53(seed),
         ));
-        Ok(Some(vec![GeneratedAssLine {
+        let line = GeneratedAssLine {
             comment: false,
             layer: 5,
             start: karaoke.start,
@@ -81,7 +87,11 @@ impl GeneratorProvider for RecordingGenerator {
             effect: "fx".to_owned(),
             text: "Generated karaoke".to_owned(),
             extradata: Vec::new(),
-        }]))
+        };
+        Ok(Some(TemplateLines::from([(
+            karaoke.id.clone(),
+            vec![line],
+        )])))
     }
 
     fn run_graph(
@@ -260,7 +270,7 @@ fn compile_karaoke_and_bidi_fixture_emits_rtl_vertical_and_builtin_karaoke() {
     assert!(text.contains("Style: VerticalSign,@Noto Serif JP,56,"));
     assert!(text.contains("\u{200F}Line one\\N\u{200F}Line two"));
     assert!(text.contains("{\\kf45}hi{\\kf45}ka{\\kf260}ri"));
-    assert!(text.contains("OP Kanji,,0,0,0,,光"));
+    assert!(text.contains("OP Kanji,,0,0,0,,{\\kf350}光"));
     assert!(text.contains("OP TL,,0,0,0,,Light"));
 }
 

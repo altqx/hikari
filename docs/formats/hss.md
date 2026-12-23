@@ -755,7 +755,7 @@ With no cache entry, the app looks for the ASS that **Also write ASS on save** o
 ### Seeds
 
 - **The master seed** is the header's `seed:`, picked when the file is made (Q906). Template, graph and effect blocks can set their own `seed:`, and **Reroll** picks a new one.
-- **Each Line's seed** is the first 8 bytes, little-endian, of the SHA-256 of three things: the block's seed, its id and the source Line's id, joined by NUL bytes. A `once` template uses an empty Line id.
+- **Each Line's seed** is the first 8 bytes, little-endian, of the SHA-256 of three things: the block's seed, its id and the source Line's id, joined by NUL bytes. A `once` template uses an empty Line id. A template that runs for each syllable, word or character joins the number of the run as well, from the second one on (`1`, `2`, …), so that they don't all get the same numbers.
 - **Lua.** Before a template runs for a Line, `math.random` is reseeded with that seed's low 53 bits. So output is the same every run, but it won't match Aegisub's (Q906).
 - **The node engine.** "The graph's seed" uses the graph block's seed (the master `seed:`, plus the block's own `seed:` and id), never the per-Line seed. "Each line", "Each unit" and "Each piece" mix the per-Line seed in.
 

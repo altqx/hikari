@@ -3,11 +3,11 @@ use hikari_document::{Command, DocumentSession, SubtitleDocument};
 use hikari_hss::{
     CompileError, CompileOptions, CompiledAssReadBack, EffectBlock, GeneratedAssLine,
     GeneratorContext, GeneratorProvider, GraphBlock, HssBlock, KanjiGroup, KaraokeBlock,
-    MotionBlock, TemplateBlock, compile_to_ass, parse_hss, verify_compiled_ass,
+    MotionBlock, TemplateBlock, TemplateLines, compile_to_ass, parse_hss, verify_compiled_ass,
 };
 use hikari_hss_session::{
     GeneratedEditError, GeneratedView, HssBinding, SourceState, bake, bake_all, edit_hss,
-    remove_effects, reroll, reroll_all,
+    edit_karaoke, remove_effects, reroll, reroll_all,
 };
 use hikari_subtitle::{Line, LineId};
 use std::collections::{BTreeSet, HashMap};
@@ -131,11 +131,17 @@ fn two(
 impl GeneratorProvider for Two {
     fn run_templates(
         &self,
-        _: &[&TemplateBlock],
-        karaoke: &KaraokeBlock,
+        templates: &[&TemplateBlock],
+        karaoke: &[&KaraokeBlock],
         ctx: &GeneratorContext<'_>,
-    ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
-        two("template", &HssBlock::Karaoke(karaoke.clone()), ctx)
+    ) -> Result<Option<TemplateLines>, CompileError> {
+        let is_selected = |block: &&&KaraokeBlock| templates[0].selects(&block.style);
+        let made = karaoke.iter().filter(is_selected).map(|block| {
+            let source = HssBlock::Karaoke(KaraokeBlock::clone(block));
+            let lines = two("template", &source, ctx)?.unwrap_or_default();
+            Ok((block.id.clone(), lines))
+        });
+        made.collect::<Result<_, _>>().map(Some)
     }
 
     fn run_graph(
@@ -251,6 +257,23 @@ fn baking_keeps_every_line_that_compiles_and_undo_brings_the_blocks_back() {
 }
 
 #[test]
+fn a_bake_keeps_what_was_typed_in_the_karaoke_before() {
+    let mut doc = open(SOURCE, &includes());
+    let karaoke = id_of(&doc, "r6m2q4za");
+    let translate = |doc: &mut SubtitleDocument, to: &str| {
+        edit_karaoke(doc, karaoke, |block| block.translation = Some(to.into())).unwrap();
+    };
+    translate(&mut doc, "Lamp");
+    let (before, made) = compiled(&doc);
+    bake(&mut doc, &made, &[karaoke]).unwrap();
+    assert_eq!(compiled(&doc).0, before);
+    let baked = saved(&doc);
+    assert!(baked.contains("comment") && baked.contains("translation: Lamp"));
+    translate(&mut doc, "Light");
+    assert_eq!(saved(&doc), baked.replace("Lamp", "Light"));
+}
+
+#[test]
 fn a_bake_that_would_lose_lines_is_refused() {
     let mut doc = open(SOURCE, &includes());
     let (_, mut made) = compiled(&doc);
@@ -338,7 +361,7 @@ fn a_karaoke_blocks_lines_follow_an_edit_of_it() {
     let doc = session.document();
     assert_eq!(shown(doc, "r6m2q4za").last().unwrap(), "A light");
     assert_eq!(shown(doc, "r6m2q4za").len(), 2);
-    assert_eq!(shown(doc, "r6m2q4zb").last().unwrap(), "野");
+    assert_eq!(shown(doc, "r6m2q4zb").last().unwrap(), "{\\k300}野");
     let after = saved(doc);
     let reopened = open(&after, &includes());
     for id in ["r6m2q4za", "r6m2q4zb"] {

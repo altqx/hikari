@@ -215,7 +215,7 @@ impl HssBinding {
         let mut pending: Option<(LineId, &HssId, usize)> = None;
         for line in document.lines() {
             let line: &Line = line;
-            let origin = self.origins.get(&line.id);
+            let origin = self.origin(line.id);
             if let Some((source, id, depth)) = pending
                 && origin.map(|origin| &origin.id) != Some(id)
             {
