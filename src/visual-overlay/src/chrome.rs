@@ -1,35 +1,36 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, App, AppContext as _, Context, FocusHandle, Global, IntoElement, KeyDownEvent, Pixels,
-    Point, Render, SharedString, Subscription, Window, anchored, deferred, div, point, prelude::*,
-    px,
+    AnyView, App, AppContext as _, Context, Entity, FocusHandle, Global, IntoElement, KeyDownEvent,
+    Pixels, Point, Render, SharedString, Subscription, Window, anchored, deferred, div, point,
+    prelude::*, px,
 };
+use hikari_settings::WindowId;
 use hikari_shell::{VideoToolChrome, VideoToolChromeFactory};
 use hikari_visual_tools::{Family, LastChange, ToolValue};
 
 use crate::bar::VisualSubBar;
-use crate::controller::VisualToolsHandle;
+use crate::controller::VisualToolsController;
 use crate::rail::{SharedHint, VisualToolRail, observe_visual_sources};
 use crate::views::{group_label_text, translate, warning_text};
 use crate::widgets::{Palette, tip_builder, tool_button};
+use crate::window_tools::visual_tools;
 
 /// The X and Y readout qt-final `VisualPointerReadout` shows in the transport row while the pointer tool is active.
-#[derive(Default)]
 pub struct VisualPointerReadout {
+    tools: Entity<VisualToolsController>,
     subs: Option<Vec<Subscription>>,
 }
 
 impl Render for VisualPointerReadout {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.subs.is_none() {
-            self.subs = Some(observe_visual_sources(cx));
+            self.subs = Some(observe_visual_sources(&self.tools, cx));
         }
         let p = Palette::of(cx);
-        let Some(ctrl) = cx.try_global::<VisualToolsHandle>().map(|h| h.0.clone()) else {
-            return div();
-        };
-        let (family, values) = ctrl.update(cx, |c, cx| (c.active_family(), c.values(cx)));
+        let (family, values) = self
+            .tools
+            .update(cx, |c, cx| (c.active_family(), c.values(cx)));
         if family != Family::Crosshair {
             return div();
         }
@@ -66,13 +67,13 @@ impl Render for VisualPointerReadout {
 }
 
 #[derive(Default)]
-struct StagePopover(Option<(Point<Pixels>, AnyView)>);
+struct StagePopover(Option<(WindowId, Point<Pixels>, AnyView)>);
 
 impl Global for StagePopover {}
 
-/// Shows `view` as qt-final's `Popover` under the window point `at`, over the active video stage.
-pub fn show_stage_popover(at: Point<Pixels>, view: AnyView, cx: &mut App) {
-    cx.set_global(StagePopover(Some((at, view))));
+/// Shows `view` as qt-final's `Popover` under the window point `at`, over `shell`'s video stage.
+pub fn show_stage_popover(shell: WindowId, at: Point<Pixels>, view: AnyView, cx: &mut App) {
+    cx.set_global(StagePopover(Some((shell, at, view))));
 }
 
 /// Closes the popover [`show_stage_popover`] opened.
@@ -82,8 +83,8 @@ pub fn close_stage_popover(cx: &mut App) {
 
 /// Stage layer above the video: the qt-final `VisualOverlay` warning label for a line the tool
 /// cannot edit here, and the `VisualLastChange` card of the All tags tool.
-#[derive(Default)]
 pub struct VisualStageOverlay {
+    tools: Entity<VisualToolsController>,
     subs: Option<Vec<Subscription>>,
     focus: Option<FocusHandle>,
     editing: Option<(String, String)>,
@@ -100,9 +101,8 @@ impl VisualStageOverlay {
             "enter" => {
                 let (name, text) = (name.clone(), draft.clone());
                 self.editing = None;
-                if let Some(ctrl) = cx.try_global::<VisualToolsHandle>().map(|h| h.0.clone()) {
-                    ctrl.update(cx, |c, cx| c.edit_last_change(&name, &text, cx));
-                }
+                self.tools
+                    .update(cx, |c, cx| c.edit_last_change(&name, &text, cx));
             }
             "backspace" => {
                 draft.pop();
@@ -252,13 +252,9 @@ impl VisualStageOverlay {
                             cx,
                         )
                         .tooltip(tip_builder(close_text))
-                        .on_click(|_, _, cx| {
-                            if let Some(ctrl) =
-                                cx.try_global::<VisualToolsHandle>().map(|h| h.0.clone())
-                            {
-                                ctrl.update(cx, |c, cx| c.dismiss_last_change(cx));
-                            }
-                        }),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.tools.update(cx, |c, cx| c.dismiss_last_change(cx));
+                        })),
                     ),
             )
             .child(values)
@@ -274,18 +270,18 @@ impl VisualStageOverlay {
 impl Render for VisualStageOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.subs.is_none() {
-            let mut subs = observe_visual_sources(cx);
-            if let Some(media) = cx
-                .try_global::<hikari_shell::MediaSessionHandle>()
-                .map(|h| h.0.clone())
-            {
+            let mut subs = observe_visual_sources(&self.tools, cx);
+            if let Some(media) = hikari_shell::media_session_in(self.tools.read(cx).shell(), cx) {
                 subs.push(cx.observe(&media, |_, _, cx| cx.notify()));
             }
             subs.push(cx.observe_global::<StagePopover>(|_, cx| cx.notify()));
             self.subs = Some(subs);
         }
         let mut root = div().absolute().inset_0();
-        if let Some((at, view)) = cx.try_global::<StagePopover>().and_then(|s| s.0.clone()) {
+        let popover = cx.try_global::<StagePopover>().and_then(|s| s.0.clone());
+        if let Some((shell, at, view)) = popover
+            && shell == self.tools.read(cx).shell()
+        {
             root = root.child(
                 deferred(
                     anchored()
@@ -296,10 +292,7 @@ impl Render for VisualStageOverlay {
                 .with_priority(3),
             );
         }
-        let Some(ctrl) = cx.try_global::<VisualToolsHandle>().map(|h| h.0.clone()) else {
-            return root;
-        };
-        let (family, warning, rect, last, enabled, hovered) = ctrl.update(cx, |c, cx| {
+        let (family, warning, rect, last, enabled, hovered) = self.tools.update(cx, |c, cx| {
             (
                 c.active_family(),
                 c.warning(cx),
@@ -433,19 +426,28 @@ pub(crate) fn handle_names(family: Family) -> &'static [&'static str] {
     }
 }
 
-pub(crate) fn build_chrome(cx: &mut App) -> VideoToolChrome {
+pub(crate) fn build_chrome(shell: WindowId, cx: &mut App) -> VideoToolChrome {
+    let tools = visual_tools(shell, cx);
     let hint = SharedHint::default();
     let rail_hint = hint.clone();
-    let rail = cx.new(|_| VisualToolRail::with_hint(rail_hint));
-    let bar = cx.new(|_| VisualSubBar::with_hint(hint));
-    let readout = cx.new(|_| VisualPointerReadout::default());
-    let stage = cx.new(|_| VisualStageOverlay::default());
+    let rail = cx.new(|_| VisualToolRail::with_hint(tools.clone(), rail_hint));
+    let bar = cx.new(|_| VisualSubBar::with_hint(tools.clone(), hint));
+    let readout = cx.new(|_| VisualPointerReadout {
+        tools: tools.clone(),
+        subs: None,
+    });
+    let stage = cx.new(|_| VisualStageOverlay {
+        tools: tools.clone(),
+        subs: None,
+        focus: None,
+        editing: None,
+    });
     VideoToolChrome {
         rail: rail.into(),
         bar: bar.into(),
         readout: readout.into(),
         stage: stage.into(),
-        typesetting: crate::fullscreen_typesetting::build(cx),
+        typesetting: crate::fullscreen_typesetting::build(tools, cx),
     }
 }
 

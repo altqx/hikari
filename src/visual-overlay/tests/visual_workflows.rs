@@ -14,8 +14,9 @@ use hikari_shell::{
     CommandRegistry, I18nEntity, I18nHandle, MediaSessionEntity, MediaSessionHandle,
     SharedSessionEntity, SharedSessionHandle, VideoOverlayRegistry, VideoPointerEvent,
     VideoPointerKind, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
+    register_shell_window,
 };
-use hikari_visual_overlay::{VisualSubBar, VisualToolRail, register};
+use hikari_visual_overlay::{VisualSubBar, VisualToolRail, register, visual_tools};
 use serde_json::json;
 
 struct OverlayHarnessRoot {
@@ -157,9 +158,10 @@ fn visual_overlay_takes_wheel_and_yields_to_point_pick() {
     hikari_test_support::run_headless_no_gpu(|session| async move {
         session.update(|cx| setup_shell_with_script(cx, SUBTITLES));
         let window = session
-            .open_window(size(px(640.0), px(480.0)), |_window, cx| {
-                let rail = cx.new(|_| VisualToolRail::new());
-                let bar = cx.new(|_| VisualSubBar::new());
+            .open_window(size(px(640.0), px(480.0)), |window, cx| {
+                let tools = visual_tools(register_shell_window(window, cx), cx);
+                let rail = cx.new(|_| VisualToolRail::new(tools.clone()));
+                let bar = cx.new(|_| VisualSubBar::new(tools));
                 cx.new(|_| OverlayHarnessRoot { rail, bar })
             })
             .await?;
@@ -170,10 +172,13 @@ fn visual_overlay_takes_wheel_and_yields_to_point_pick() {
 
         session.update_window(window, |_, win, cx| {
             let pos = Point2D::new(200.0, 150.0);
-            assert!(
-                !cx.global::<VideoOverlayRegistry>()
-                    .takes_wheel(&vp, pos, Modifiers::none())
-            );
+            assert!(!cx.global::<VideoOverlayRegistry>().takes_wheel(
+                &vp,
+                pos,
+                Modifiers::none(),
+                win,
+                cx
+            ));
 
             let _ = CommandRegistry::dispatch_global(
                 "VIDEO_TOOL_VECTOR_CLIP",
@@ -182,15 +187,18 @@ fn visual_overlay_takes_wheel_and_yields_to_point_pick() {
                 cx,
             )
             .expect("vector clip");
-            assert!(
-                cx.global::<VideoOverlayRegistry>()
-                    .takes_wheel(&vp, pos, Modifiers::none())
-            );
+            assert!(cx.global::<VideoOverlayRegistry>().takes_wheel(
+                &vp,
+                pos,
+                Modifiers::none(),
+                win,
+                cx
+            ));
             let mut ctrl = Modifiers::none();
             ctrl.control = true;
             assert!(
                 !cx.global::<VideoOverlayRegistry>()
-                    .takes_wheel(&vp, pos, ctrl)
+                    .takes_wheel(&vp, pos, ctrl, win, cx)
             );
 
             let _pick_id = VideoOverlayRegistry::begin_point_pick_global(
@@ -204,7 +212,8 @@ fn visual_overlay_takes_wheel_and_yields_to_point_pick() {
             )
             .expect("start point pick");
             assert_eq!(
-                cx.global::<VideoOverlayRegistry>().cursor(pos, &vp),
+                cx.global::<VideoOverlayRegistry>()
+                    .cursor(pos, &vp, win, cx),
                 CursorStyle::Crosshair
             );
             dispatch_click(cx, win, &vp, pos, Modifiers::none());

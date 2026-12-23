@@ -5,7 +5,7 @@ use std::time::Instant;
 use gpui::{AnyWindowHandle, App, Entity, Global};
 use hikari_audio_panel::{AudioPanelView, active_audio_panel, audio_panel_in};
 use hikari_document::DocumentId;
-use hikari_panel_video::{VideoPanelView, active_video_panel, video_panel_in};
+use hikari_panel_video::{VideoPanelView, video_panel_in};
 use hikari_settings::WindowId;
 use hikari_shell::{
     ActiveShellWindow, MediaSessionEntity, WorkspaceHandle, active_shell_window,
@@ -125,13 +125,7 @@ pub(crate) fn window_session(cx: &App) -> Option<Entity<MediaSessionEntity>> {
 }
 
 pub(crate) fn window_video_panel(cx: &App) -> Option<Entity<VideoPanelView>> {
-    video_panel_of(media_window(cx), cx)
-}
-
-/// `window`'s Video panel, or one that was built for no window.
-pub(crate) fn video_panel_of(window: WindowId, cx: &App) -> Option<Entity<VideoPanelView>> {
-    video_panel_in(window, cx)
-        .or_else(|| active_video_panel(cx).filter(|panel| panel_window(panel, cx).is_none()))
+    video_panel_in(media_window(cx), cx)
 }
 
 pub(crate) fn window_audio_panel(cx: &App) -> Option<Entity<AudioPanelView>> {

@@ -1,13 +1,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, Global, IntoElement,
-    KeyDownEvent, Pixels, Point, Render, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent,
+    Pixels, Point, Render, SharedString, Window, div, prelude::*, px,
 };
 use hikari_i18n::FluentArgs;
-use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, Modality, open_dialog_window,
-};
+use hikari_shell::{DialogContent, DialogWindowSpec, I18nHandle, Modality, open_dialog_window};
 use hikari_visual_tools::OrgMode;
 
 use crate::dialog_kit::{
@@ -17,6 +15,7 @@ use crate::dialogs::PerspectiveTrackingDialogState;
 use crate::tracking_file::choose_tracking_file;
 use crate::views::translate;
 use crate::widgets::{BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu};
+use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of};
 
 fn format1(cx: &App, id: &'static str, args: &[(&'static str, String)]) -> String {
     let mut fa = FluentArgs::new();
@@ -27,10 +26,6 @@ fn format1(cx: &App, id: &'static str, args: &[(&'static str, String)]) -> Strin
         .map(|h| h.0.read(cx).format(id, &fa))
         .unwrap_or_else(|| id.to_owned())
 }
-
-struct OpenPerspectiveTracking(DialogWindowHandle);
-
-impl Global for OpenPerspectiveTracking {}
 
 /// qt-final `PerspectiveTrackingWindow`: pastes or opens Power-Pin data and applies it to the selected lines.
 pub struct PerspectiveTrackingWindow {
@@ -456,15 +451,14 @@ impl DialogContent for PerspectiveTrackingWindow {
 
 /// Opens the "Apply Power-Pin data" window when the selection can be tracked.
 pub fn open_perspective_tracking(window: &mut Window, cx: &mut App) -> bool {
-    if let Some(open) = cx
-        .try_global::<OpenPerspectiveTracking>()
-        .map(|open| open.0.clone())
-        && open.is_open(cx)
-    {
+    let Some(shell) = shell_of(window, cx) else {
+        return false;
+    };
+    if let Some(open) = open_dialog(shell, ToolDialog::PerspectiveTracking, cx) {
         open.raise(cx);
         return true;
     }
-    let mut state = PerspectiveTrackingDialogState::default();
+    let mut state = PerspectiveTrackingDialogState::new(shell);
     if !state.open_from_clipboard(cx) {
         return false;
     }
@@ -497,6 +491,6 @@ pub fn open_perspective_tracking(window: &mut Window, cx: &mut App) -> bool {
         return false;
     };
     *handle.borrow_mut() = Some(opened.clone());
-    cx.set_global(OpenPerspectiveTracking(opened));
+    dialog_opened(shell, ToolDialog::PerspectiveTracking, opened, cx);
     true
 }

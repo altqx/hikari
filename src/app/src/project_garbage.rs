@@ -5,13 +5,14 @@ use gpui::App;
 use hikari_document::DocumentId;
 use hikari_document::document_files::{ProjectGarbageEdit, aegisub_decimal, aspect_garbage};
 use hikari_panel_grid::grid_scroll_position;
+use hikari_panel_video::video_panel_in;
+use hikari_settings::WindowId;
 use hikari_shell::WorkspaceHandle;
 use hikari_tools_ui::export_filters_to_save;
 use hikari_video::sources::{KEYFRAMES_FILE_KEY, TIMECODES_FILE_KEY};
 
-use crate::media_tabs::{is_dummy_media, window_showing};
+use crate::media_tabs::is_dummy_media;
 use crate::tab_media::{MediaFile, tab_media};
-use crate::window_media::video_panel_of;
 
 /// Installs the save-time source of qt-final's `[Aegisub Project Garbage]` media rows.
 pub fn install_project_garbage(cx: &mut App) {
@@ -19,8 +20,8 @@ pub fn install_project_garbage(cx: &mut App) {
         return;
     };
     workspace.update(cx, |workspace, _| {
-        workspace.set_project_garbage_source(Rc::new(|document, destination, shown, cx| {
-            let mut edits = media_file_garbage(document, destination, shown, cx);
+        workspace.set_project_garbage_source(Rc::new(|document, destination, shown_in, cx| {
+            let mut edits = media_file_garbage(document, destination, shown_in, cx);
             if let Some(line) = export_filters_to_save(document, cx) {
                 edits.push(edit(b"Export Filters", Some(line)));
             }
@@ -32,7 +33,7 @@ pub fn install_project_garbage(cx: &mut App) {
 fn media_file_garbage(
     document: DocumentId,
     destination: &Path,
-    shown: bool,
+    shown_in: Option<WindowId>,
     cx: &App,
 ) -> Vec<ProjectGarbageEdit> {
     let Some(media) = tab_media(document, cx) else {
@@ -58,11 +59,8 @@ fn media_file_garbage(
             i64::try_from(scroll).unwrap_or(i64::MAX),
         ));
     }
-    if !shown {
-        return edits;
-    }
-    let Some(view) = window_showing(document, cx)
-        .and_then(|window| video_panel_of(window, cx))
+    let Some(view) = shown_in
+        .and_then(|window| video_panel_in(window, cx))
         .and_then(|panel| panel.read(cx).project_view_state(cx))
     else {
         return edits;
@@ -164,7 +162,59 @@ fn with_forward_slashes(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    use gpui::{AppContext as _, TestAppContext};
+    use hikari_ass::load_ass;
+    use hikari_document::SubtitleDocument;
+    use hikari_panel_video::VideoPanelView;
+    use hikari_shell::{
+        I18nEntity, WorkspaceEntity, install_shell_globals, note_window_panel,
+        register_shell_window,
+    };
+
     use super::*;
+    use crate::tab_media::update_tab_media;
+
+    #[gpui::test]
+    fn a_save_writes_the_frame_shown_in_the_documents_window(cx: &mut TestAppContext) {
+        let workspace = cx.update(|cx| {
+            install_shell_globals(cx);
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            install_project_garbage(cx);
+            workspace
+        });
+        cx.add_window(|window, cx| {
+            let shell = register_shell_window(window, cx);
+            note_window_panel(&cx.entity(), window, cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            let mut panel = VideoPanelView::new(shell, i18n, cx);
+            panel.set_dummy_video(1280, 720, cx);
+            panel.seek_to_frame(7, cx);
+            panel
+        });
+        let id = cx.update(|cx| {
+            let document = SubtitleDocument::new(load_ass(b"[Events]\n").document);
+            let id = workspace.update(cx, |workspace, cx| workspace.create_unsaved(document, cx));
+            update_tab_media(id, cx, |media| media.set_video("/v/ep01.mkv".to_owned()));
+            id
+        });
+        let writes_the_frame = |cx: &mut TestAppContext| {
+            let plan = workspace.update(cx, |workspace, cx| {
+                workspace.prepare_save(id, Some(PathBuf::from("/v/ep01.ass")), None, cx)
+            });
+            let edits = plan.expect("save plan").project_garbage;
+            edits.contains(&count(b"Video Position", 7))
+        };
+        assert!(writes_the_frame(cx));
+
+        let other = cx
+            .add_window(|_, _| gpui::Empty)
+            .update(cx, |_, window, cx| register_shell_window(window, cx));
+        workspace.update(cx, |workspace, cx| {
+            assert!(workspace.activate_window(other.expect("open"), cx));
+        });
+        assert!(writes_the_frame(cx));
+    }
 
     #[test]
     fn garbage_paths_follow_qdir_relative_file_path() {

@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::{App, BorrowAppContext as _, Entity, Subscription};
 use hikari_document::SubtitleFormat;
-use hikari_panel_video::{ActiveVideoPanelHandle, VideoPanelView};
+use hikari_panel_video::{VideoPanelView, active_video_panel};
 use hikari_seams::Timecodes;
 use hikari_shell::{
     CommandDescriptor, CommandRegistry, HotkeyWindow, MediaSessionChanged, MediaSessionHandle,
@@ -113,10 +113,7 @@ fn register_toggle_item(cx: &mut App) {
 }
 
 fn follow_video_panel(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
-    let panel = cx
-        .try_global::<ActiveVideoPanelHandle>()
-        .and_then(|h| h.0.as_ref())
-        .and_then(|weak| weak.upgrade());
+    let panel = active_video_panel(cx);
     if panel.as_ref().map(Entity::entity_id)
         == feed.borrow().video_panel.as_ref().map(Entity::entity_id)
     {
@@ -161,6 +158,7 @@ pub(crate) fn install(cx: &mut App) {
         cx.subscribe(
             &workspace,
             move |_, _: &hikari_shell::ActiveDocumentChanged, cx| {
+                follow_video_panel(&feed, cx);
                 refresh(&feed, cx);
             },
         )
@@ -168,9 +166,12 @@ pub(crate) fn install(cx: &mut App) {
     }
     {
         let feed = feed.clone();
-        cx.observe_global::<ActiveVideoPanelHandle>(move |cx| {
-            follow_video_panel(&feed, cx);
-            refresh(&feed, cx);
+        cx.observe_new::<VideoPanelView>(move |_, _, cx| {
+            let feed = feed.clone();
+            cx.defer(move |cx| {
+                follow_video_panel(&feed, cx);
+                refresh(&feed, cx);
+            });
         })
         .detach();
     }

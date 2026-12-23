@@ -4,7 +4,7 @@ use std::sync::Arc;
 use gpui::{App, SharedString};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
-use hikari_panel_video::{VideoSnapshotMode, video_open_policy_from_settings};
+use hikari_panel_video::{VideoSnapshotMode, video_open_policy_from_settings, video_panel_in};
 use hikari_seams::{TextMeasurePort, TextMeasureStyle};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
@@ -29,8 +29,7 @@ use crate::lifecycle::{Answer, Sizes, ask_resolution};
 use crate::media_commands::{post_notice, translate, translate_args};
 use crate::video_wiring::LiveVideoHandle;
 use crate::window_media::{
-    default_window_state, for_window, media_window, video_panel_of, window_state,
-    window_video_panel,
+    default_window_state, for_window, media_window, window_state, window_video_panel,
 };
 use crate::windows::handle_of;
 
@@ -147,7 +146,7 @@ impl Shown {
 }
 
 fn ask_all(questions: Vec<Question>, shown: &Shown, cx: &mut App) {
-    let over = video_panel_of(shown.window, cx)
+    let over = video_panel_in(shown.window, cx)
         .and_then(|panel| panel.read(cx).fullscreen_window())
         .or_else(|| handle_of(shown.window, cx));
     for question in questions {

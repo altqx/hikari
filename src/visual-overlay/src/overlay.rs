@@ -1,7 +1,7 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
-
-use gpui::{App, CursorStyle, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, Window};
+use gpui::{
+    App, CursorStyle, Entity, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, Window,
+    WindowId as GpuiWindowId,
+};
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_shell::{
     Keymap, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent,
@@ -10,45 +10,38 @@ use hikari_shell::{
 use hikari_visual_tools::Family;
 
 use crate::controller::{
-    VisualKeyContext, VisualKeyOutcome, VisualToolsHandle, dispatch_visual_key_press,
-    dispatch_visual_key_release, family_tool_id,
+    VisualKeyContext, VisualKeyOutcome, VisualToolsController, dispatch_visual_key_press,
+    dispatch_visual_key_release,
 };
+use crate::window_tools::tools_of;
 
-/// Thin `hikari_shell::VisualTool` + `VideoOverlay` adapter for one visual-tool [`Family`].
+/// Hands a video stage's pointer, keys and painting to the visual tools of the stage's own window.
+#[derive(Default)]
 pub struct VisualToolAdapter {
-    family: Family,
-    id: &'static str,
-    last_cursor: Arc<RwLock<CursorStyle>>,
-    last_hide_cursor: Arc<AtomicBool>,
-    middle_held: bool,
+    middle_held_in: Option<GpuiWindowId>,
 }
 
 impl VisualToolAdapter {
-    pub fn new(family: Family) -> Self {
-        Self {
-            family,
-            id: family_tool_id(family),
-            last_cursor: Arc::new(RwLock::new(CursorStyle::Arrow)),
-            last_hide_cursor: Arc::new(AtomicBool::new(false)),
-            middle_held: false,
-        }
-    }
+    pub const ID: &str = "visual.tools";
 
-    pub const fn family(&self) -> Family {
-        self.family
+    fn tools_at(
+        pos: Point2D,
+        viewport: &VideoViewport,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Entity<VisualToolsController>> {
+        (viewport.is_valid() && viewport.contains_video(pos)).then(|| tools_of(window, cx))?
     }
+}
 
-    fn sync_cursor(&self, cursor: CursorStyle, hide: bool) {
-        if let Ok(mut slot) = self.last_cursor.write() {
-            *slot = cursor;
-        }
-        self.last_hide_cursor.store(hide, Ordering::Relaxed);
-    }
+fn point_pick_active(cx: &App) -> bool {
+    cx.try_global::<VideoOverlayRegistry>()
+        .is_some_and(VideoOverlayRegistry::is_point_pick_active)
 }
 
 impl VideoOverlay for VisualToolAdapter {
     fn id(&self) -> &str {
-        self.id
+        Self::ID
     }
 
     fn z_order(&self) -> i32 {
@@ -59,108 +52,101 @@ impl VideoOverlay for VisualToolAdapter {
         viewport.is_valid() && viewport.contains_video(pos)
     }
 
-    fn takes_wheel(&self, viewport: &VideoViewport, pos: Point2D, mods: Modifiers) -> bool {
-        if mods.control || !viewport.is_valid() || !viewport.contains_video(pos) {
-            return false;
-        }
-        matches!(
-            self.family,
-            Family::VectorClip
-                | Family::Drawing
-                | Family::TextOnPath
-                | Family::Perspective
-                | Family::Hydra
-        )
+    fn takes_wheel(
+        &self,
+        viewport: &VideoViewport,
+        pos: Point2D,
+        mods: Modifiers,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        !mods.control
+            && Self::tools_at(pos, viewport, window, cx).is_some_and(|tools| {
+                matches!(
+                    tools.read(cx).active_family(),
+                    Family::VectorClip
+                        | Family::Drawing
+                        | Family::TextOnPath
+                        | Family::Perspective
+                        | Family::Hydra
+                )
+            })
     }
 
     fn handle_pointer(
         &mut self,
         event: &VideoPointerEvent,
         viewport: &VideoViewport,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> VideoOverlayOutcome {
-        if cx
-            .try_global::<VideoOverlayRegistry>()
-            .is_some_and(VideoOverlayRegistry::is_point_pick_active)
-        {
+        if point_pick_active(cx) {
             return VideoOverlayOutcome::Ignored;
         }
-        let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() else {
+        let Some(tools) = tools_of(window, cx) else {
             return VideoOverlayOutcome::Ignored;
         };
-        let (outcome, cursor, hide) = handle.0.update(cx, |ctrl, ctrl_cx| {
-            if ctrl.active_family() != self.family {
-                ctrl.select_family(self.family, ctrl_cx);
-            }
-            if event.button == Some(MouseButton::Middle) && !ctrl.takes_middle_button() {
+        let stage = window.window_handle().window_id();
+        tools.update(cx, |tools, cx| {
+            if event.button == Some(MouseButton::Middle) && !tools.takes_middle_button() {
                 match event.kind {
                     VideoPointerKind::Down | VideoPointerKind::DoubleClick => {
-                        self.middle_held = true;
-                        return (
-                            VideoOverlayOutcome::Ignored,
-                            ctrl.cursor(),
-                            ctrl.hide_cursor(),
-                        );
+                        self.middle_held_in = Some(stage);
+                        return VideoOverlayOutcome::Ignored;
                     }
-                    VideoPointerKind::Up if std::mem::take(&mut self.middle_held) => {
+                    VideoPointerKind::Up if self.middle_held_in.take() == Some(stage) => {
                         let press = VideoPointerEvent {
                             kind: VideoPointerKind::Down,
                             ..*event
                         };
-                        ctrl.handle_pointer(&press, viewport, ctrl_cx);
+                        tools.handle_pointer(&press, viewport, cx);
                     }
                     _ => {}
                 }
             }
-            let outcome = ctrl.handle_pointer(event, viewport, ctrl_cx);
-            (outcome, ctrl.cursor(), ctrl.hide_cursor())
-        });
-        self.sync_cursor(cursor, hide);
-        if self.family == Family::Crosshair {
-            outcome.unclaimed()
-        } else {
-            outcome
-        }
+            let outcome = tools.handle_pointer(event, viewport, cx);
+            if tools.active_family() == Family::Crosshair {
+                outcome.unclaimed()
+            } else {
+                outcome
+            }
+        })
     }
 
     fn paint(&mut self, viewport: &VideoViewport, window: &mut Window, cx: &mut App) {
-        if cx
-            .try_global::<VideoOverlayRegistry>()
-            .is_some_and(VideoOverlayRegistry::is_point_pick_active)
-        {
+        if point_pick_active(cx) {
             return;
         }
-        let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() else {
-            return;
-        };
-        handle.0.update(cx, |ctrl, ctrl_cx| {
-            if ctrl.active_family() == self.family {
-                ctrl.paint(viewport, window, ctrl_cx);
-            }
-        });
+        if let Some(tools) = tools_of(window, cx) {
+            tools.update(cx, |tools, cx| tools.paint(viewport, window, cx));
+        }
     }
 }
 
 impl ShellVisualTool for VisualToolAdapter {
     fn tool_id(&self) -> &str {
-        self.id
+        Self::ID
     }
 
-    fn cursor(&self, pos: Point2D, viewport: &VideoViewport) -> CursorStyle {
-        if !viewport.is_valid() || !viewport.contains_video(pos) {
-            return CursorStyle::Arrow;
-        }
-        self.last_cursor
-            .read()
-            .map(|guard| *guard)
-            .unwrap_or(CursorStyle::Arrow)
+    fn cursor(
+        &self,
+        pos: Point2D,
+        viewport: &VideoViewport,
+        window: &Window,
+        cx: &App,
+    ) -> CursorStyle {
+        Self::tools_at(pos, viewport, window, cx)
+            .map_or(CursorStyle::Arrow, |tools| tools.read(cx).cursor())
     }
 
-    fn hides_cursor(&self, pos: Point2D, viewport: &VideoViewport) -> bool {
-        viewport.is_valid()
-            && viewport.contains_video(pos)
-            && self.last_hide_cursor.load(Ordering::Relaxed)
+    fn hides_cursor(
+        &self,
+        pos: Point2D,
+        viewport: &VideoViewport,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        Self::tools_at(pos, viewport, window, cx).is_some_and(|tools| tools.read(cx).hide_cursor())
     }
 
     fn handle_key_down(
@@ -198,46 +184,13 @@ impl ShellVisualTool for VisualToolAdapter {
         &mut self,
         event: &KeyUpEvent,
         viewport: &VideoViewport,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> VideoOverlayOutcome {
-        if dispatch_visual_key_release(&event.keystroke, viewport, cx) {
+        if dispatch_visual_key_release(&event.keystroke, viewport, window, cx) {
             VideoOverlayOutcome::ConsumedAndNeedsRepaint
         } else {
             VideoOverlayOutcome::Ignored
-        }
-    }
-
-    fn activate(&mut self, cx: &mut App) {
-        if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
-            let (cursor, hide) = handle.0.update(cx, |ctrl, ctrl_cx| {
-                if ctrl.active_family() != self.family {
-                    ctrl.select_family(self.family, ctrl_cx);
-                }
-                (ctrl.cursor(), ctrl.hide_cursor())
-            });
-            self.sync_cursor(cursor, hide);
-        }
-    }
-
-    fn deactivate(&mut self, cx: &mut App) {
-        if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
-            handle.0.update(cx, |ctrl, ctrl_cx| {
-                if ctrl.active_family() == self.family {
-                    ctrl.cancel(ctrl_cx);
-                }
-            });
-        }
-        self.sync_cursor(CursorStyle::Arrow, false);
-    }
-
-    fn cancel(&mut self, cx: &mut App) {
-        if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
-            let (cursor, hide) = handle.0.update(cx, |ctrl, ctrl_cx| {
-                ctrl.cancel(ctrl_cx);
-                (ctrl.cursor(), ctrl.hide_cursor())
-            });
-            self.sync_cursor(cursor, hide);
         }
     }
 }

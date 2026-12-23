@@ -1,12 +1,13 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use gpui::App;
+use gpui::{App, Window};
 use hikari_document::{CommandRefusal, DocumentSession};
 use hikari_seams::TextMeasurePort;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, ServiceRegistryGlobal, SettingsHandle, WorkspaceHandle,
+    command_window,
 };
 use hikari_subtitle::{Line, LineId};
 use hikari_visual_tools::position_commands::{self, Axis, Edge, Geometry, RelativeTo, Size};
@@ -19,8 +20,8 @@ mod align_to_video;
 
 pub use align_to_video::open_align_to_video;
 
-use crate::controller::VisualToolsHandle;
 use crate::host::editable_session_entity;
+use crate::window_tools::tools_in;
 
 const EDGES: [(&str, Edge); 6] = [
     ("GLOBAL_ALIGN_LEFT_EDGES", Edge::Left),
@@ -58,23 +59,26 @@ pub(crate) fn when_editing(cx: &App) -> CommandAvailability {
     }
 }
 
-pub(crate) fn hidden_lines(cx: &App) -> Option<BTreeSet<LineId>> {
-    cx.try_global::<VisualToolsHandle>()
-        .and_then(|h| h.0.read(cx).hidden_lines().cloned())
+pub(crate) fn hidden_lines(shell: WindowId, cx: &App) -> Option<BTreeSet<LineId>> {
+    tools_in(shell, cx)?.read(cx).hidden_lines().cloned()
 }
 
 fn run_positioned(
+    window: Option<&Window>,
     cx: &mut App,
     command: impl FnOnce(&mut DocumentSession, &Geometry<'_>, Visible<'_>) -> Result<(), CommandRefusal>,
 ) -> bool {
-    let Some(entity) = editable_session_entity(cx) else {
+    let Some(shell) = command_window(window, cx) else {
+        return false;
+    };
+    let Some(entity) = editable_session_entity(shell, cx) else {
         return false;
     };
     let measure: Option<Arc<dyn TextMeasurePort>> = cx
         .try_global::<ServiceRegistryGlobal>()
         .map(|reg| Arc::clone(reg.text_measure()))
         .filter(|tm| !tm.is_noop());
-    let hidden = hidden_lines(cx);
+    let hidden = hidden_lines(shell, cx);
     let document = entity.read(cx).document().clone();
     let resolution = script_resolution(&document);
     let ctx = Context {
@@ -122,8 +126,8 @@ fn align_to_video_frame(cx: &App) -> bool {
 
 pub(crate) fn register(reg: &mut CommandRegistry) {
     for (an, id) in (1..).zip(ALIGNMENTS) {
-        reg.register_handler(id, move |_args, _window, cx| {
-            let applied = run_positioned(cx, |s, g, shown| {
+        reg.register_handler(id, move |_args, window, cx| {
+            let applied = run_positioned(window.as_deref(), cx, |s, g, shown| {
                 position_commands::change_alignment(s, an, g, shown)
             });
             Ok(json!({ "applied": applied }))
@@ -131,13 +135,13 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
         reg.set_availability(id, when_editing);
     }
     for (id, edge) in EDGES {
-        reg.register_handler(id, move |_args, _window, cx| {
+        reg.register_handler(id, move |_args, window, cx| {
             let to = if align_to_video_frame(cx) {
                 RelativeTo::VideoFrame
             } else {
                 RelativeTo::ActiveLine
             };
-            let applied = run_positioned(cx, |s, g, shown| {
+            let applied = run_positioned(window.as_deref(), cx, |s, g, shown| {
                 position_commands::align(s, edge, to, g, shown)
             });
             Ok(json!({ "applied": applied }))
@@ -148,21 +152,29 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
         ("GLOBAL_DISTRIBUTE_HORIZONTALLY", Axis::Horizontal),
         ("GLOBAL_DISTRIBUTE_VERTICALLY", Axis::Vertical),
     ] {
-        reg.register_handler(id, move |_args, _window, cx| {
-            let applied = run_positioned(cx, |s, g, shown| {
+        reg.register_handler(id, move |_args, window, cx| {
+            let applied = run_positioned(window.as_deref(), cx, |s, g, shown| {
                 position_commands::distribute(s, axis, g, shown)
             });
             Ok(json!({ "applied": applied }))
         });
         reg.set_availability(id, when_editing);
     }
-    reg.register_handler("GLOBAL_POSITION_TO_MARGINS", |_args, _window, cx| {
-        let applied = run_positioned(cx, position_commands::position_to_margins);
+    reg.register_handler("GLOBAL_POSITION_TO_MARGINS", |_args, window, cx| {
+        let applied = run_positioned(
+            window.as_deref(),
+            cx,
+            position_commands::position_to_margins,
+        );
         Ok(json!({ "applied": applied }))
     });
     reg.set_availability("GLOBAL_POSITION_TO_MARGINS", when_editing);
-    reg.register_handler("GLOBAL_MARGINS_TO_POSITION", |_args, _window, cx| {
-        let applied = run_positioned(cx, position_commands::margins_to_position);
+    reg.register_handler("GLOBAL_MARGINS_TO_POSITION", |_args, window, cx| {
+        let applied = run_positioned(
+            window.as_deref(),
+            cx,
+            position_commands::margins_to_position,
+        );
         Ok(json!({ "applied": applied }))
     });
     reg.set_availability("GLOBAL_MARGINS_TO_POSITION", when_editing);
