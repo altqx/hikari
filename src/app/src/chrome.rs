@@ -6,6 +6,7 @@ use std::sync::{Arc, LazyLock};
 use crate::banners::{self, BannerStrip};
 use crate::lifecycle::Wording;
 use crate::panels::{current_preset, current_saved_layout, layout_rows};
+use crate::translation_question::TranslationQuestion;
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle,
     Focusable as _, Global, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
@@ -303,6 +304,7 @@ pub struct WindowChrome {
     center: Option<Center>,
     custom: bool,
     switcher_bounds: Rc<Cell<Bounds<Pixels>>>,
+    translation_question: Entity<TranslationQuestion>,
     lead_bounds: Rc<Cell<Bounds<Pixels>>>,
     tail_bounds: Rc<Cell<Bounds<Pixels>>>,
     title_stops: Vec<TitleStop>,
@@ -404,6 +406,7 @@ impl WindowChrome {
             }
             cx.notify();
         }));
+        let switcher_bounds = Rc::new(Cell::new(Bounds::default()));
         Self {
             dock,
             menu_bar,
@@ -414,7 +417,8 @@ impl WindowChrome {
             strip,
             center: None,
             custom: draws_own_frame(window, cx),
-            switcher_bounds: Rc::default(),
+            translation_question: TranslationQuestion::new(Rc::clone(&switcher_bounds), cx),
+            switcher_bounds,
             lead_bounds: Rc::default(),
             tail_bounds: Rc::default(),
             title_stops: Vec::new(),
@@ -1008,6 +1012,7 @@ impl Render for WindowChrome {
             .when(!self.custom && rtl, |d| d.mr(px(2.0)))
             .child(div().flex_none().h_full().child(self.menu_bar.clone()))
             .child(self.render_switcher(is_current(TitleStop::Switcher), window, cx))
+            .child(div().absolute().child(self.translation_question.clone()))
             .child(Self::command_tool(
                 "node-effects-toggle",
                 "node-editor",

@@ -1439,6 +1439,21 @@ impl FloatingHost {
         Some(floating)
     }
 
+    /// Makes a floating panel the shown tab of its group.
+    pub fn select_panel(&mut self, panel_name: &str, cx: &mut Context<Self>) {
+        let Some(floating) = self.entries.get(panel_name) else {
+            return;
+        };
+        let (window, panel_id) = (floating.window, floating.entry.panel_id(cx));
+        let Some(record) = self.windows.get(&window.window_id()) else {
+            return;
+        };
+        let area = record.area.clone();
+        let _ = window.update(cx, |_, window, cx| {
+            area.update(cx, |area, cx| area.select_panel(panel_id, window, cx));
+        });
+    }
+
     /// Returns the current integer screen rectangle tracked for a floating panel.
     pub fn floating_bounds(&self, panel_name: &str) -> Option<ScreenRect> {
         let (x, y, w, h) = self.entries.get(panel_name)?.last_bounds.rect();
