@@ -271,7 +271,7 @@ mod tests {
         hikari_test_support::run_headless(|app| async move {
             app.update(|cx| {
                 let document = open_hss(SOURCE.as_bytes(), None).document;
-                let session = DocumentSession::new(SubtitleDocument::new(document));
+                let session = DocumentSession::new(SubtitleDocument::new(document), false);
                 let session = cx.new(|_| DocumentSessionEntity::new(session));
                 let opened = shown(session.read(cx));
                 let opening = (90_000, 0, "Opening".to_owned());

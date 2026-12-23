@@ -39,7 +39,7 @@ use serde_json::Value;
 use super::{can_add, has_chapters_file, session_in, tr};
 use crate::mux::{chosen_folder, error_text};
 use crate::panels::in_shell_window;
-use crate::window_media::{media_window, window_session};
+use crate::window_media::window_session;
 
 const FROM_FILE: &str = "chapters.import_file";
 const FROM_VIDEO: &str = "chapters.from_video";
