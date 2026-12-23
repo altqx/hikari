@@ -336,7 +336,7 @@ impl NodeEffects {
             return;
         }
         let subscription = cx.subscribe(&media, |this, media, event: &MediaSessionChanged, cx| {
-            if event.clock_changed || event.timeline_changed {
+            if event.clock_changed || event.timeline_changed || event.frame_changed {
                 let ms = media.read(cx).position_ms(Instant::now());
                 this.video_time_changed(ms, cx);
             }
@@ -1171,6 +1171,50 @@ mod tests {
         assert!(gone.upgrade().is_none());
         assert!(!changed_on_video(cx));
         assert!(cx.update(|cx| NodeEffects::active(cx) == Some(second)));
+    }
+
+    #[gpui::test]
+    fn the_source_shown_on_the_video_follows_a_seek(cx: &mut TestAppContext) {
+        let workspace = workspace(cx);
+        let media = cx.new(|_| MediaSessionEntity::new());
+        cx.update(|cx| cx.set_global(MediaSessionHandle(media.clone())));
+        let (_window, effects) = open_window(cx);
+        let document = workspace.update(cx, |w, cx| w.create_new_in(WindowId(0), cx));
+        let session = workspace
+            .read_with(cx, |w, _| w.session_entity(document))
+            .expect("open");
+        let signs = load_ass(
+            b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,one\n\
+              Dialogue: 0,0:00:02.00,0:00:03.00,Sign,,0,0,0,,two\n",
+        );
+        session.update(cx, |s, cx| {
+            s.replace_session(DocumentSession::from_loaded(signs), cx);
+        });
+        cx.run_until_parked();
+        let ids = effects.update(cx, |e, cx| {
+            e.set_mode(true, cx);
+            let lines = e.document(cx).expect("open").lines();
+            let ids: Vec<LineId> = lines.map(|l| l.id).collect();
+            e.edit(cx, |_, s| {
+                s.set_selection(Selection {
+                    selected: ids.iter().copied().collect(),
+                    active: Some(ids[0]),
+                    ..Selection::default()
+                });
+            });
+            assert!(e.target_selected_lines(cx));
+            e.edit(cx, |c, s| c.add_typesetting_graph(0, "Sign", s));
+            e.edit(cx, |c, _| c.set_preview_on_video(true));
+            ids
+        });
+        for (ms, shown) in [(2500, ids[1]), (1500, ids[0])] {
+            media.update(cx, |media, cx| {
+                media.show_video_frame(ms / 40, ms * 1_000, false, Instant::now(), cx);
+            });
+            cx.run_until_parked();
+            effects.read_with(cx, |e, _| assert_eq!(e.controller().source(), Some(shown)));
+        }
     }
 
     struct OnePlugin {
