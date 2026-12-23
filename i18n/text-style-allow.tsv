@@ -78,3 +78,5 @@ HikariSub.Nodes	How far it is from From to To.	title-case	names Calculate’s in
 HikariSub.Nodes	The graph’s seed	leading-the	choice label from docs/node-effects.md, beside Each line, Each unit and Each piece
 HikariSub.Layers	%n line has no border and skips Border.	title-case	names the Border layer toggle
 HikariSub.Layers	%n lines have no border and skip Border.	title-case	names the Border layer toggle
+HikariSub.SourceControl	GitHub, GitLab, Codeberg, Forgejo, Gitea, sign in, token	title-case	search words with the sites’ own names
+HikariSub.SourceControl	Make a token under Settings › Applications, with write:repository, write:issue, read:user and read:organization. To publish new repositories, add write:user or write:organization.	spelling	Forgejo’s own names of the scopes

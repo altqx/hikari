@@ -38,6 +38,7 @@ fn failure(failure: VcsFailure) -> Box<ApiError> {
         VcsProblem::ChangedMeanwhile => (errors::REFUSED, "changed_meanwhile"),
         VcsProblem::NotInParts => (errors::REFUSED, "not_in_parts"),
         VcsProblem::SignInNeeded => (errors::REFUSED, "sign_in_needed"),
+        VcsProblem::Unreachable => (errors::UNAVAILABLE, "unreachable"),
         VcsProblem::PushRejected => (errors::REFUSED, "push_rejected"),
         VcsProblem::HostNotTrusted => (errors::REFUSED, "host_not_trusted"),
         VcsProblem::Failed => (errors::UNAVAILABLE, "failed"),
