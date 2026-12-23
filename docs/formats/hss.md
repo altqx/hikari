@@ -699,8 +699,9 @@ To compile is to make a target file from a `.hss` and its includes, with the gen
   HikariSub Source: <input hash> <output hash>
   ```
 
-  - The input hash is the file-level cache key below, as 64 lowercase hex digits. It covers the app's version, the `engine:` level and the `requires:` features without writing them (Q886).
-  - The output hash is the SHA-256 of the generated Lines' event lines, in order, each ending in LF.
+  - The input hash covers what [the cache's keys](#the-cache) cover, for the whole file, as 64 lowercase hex digits. It covers the app's version, the `engine:` level and the `requires:` features without writing them (Q886). **Embed fonts** and the forced-only and no-SDH versions don't change it.
+  - The output hash is the SHA-256 of the generated Lines' event lines, in order, each ending in LF. When templates or graphs add styles (a furigana style, say), those `Style:` lines follow, written the same way. They are the last ones in `[V4+ Styles]`.
+  - An export whose steps or choice of Lines changed the generated Lines has no stamp.
 
 ### To other formats
 
@@ -729,8 +730,9 @@ It runs without a window or a display (Q864). It reads the cache and the read-ba
 ### The cache
 
 - **Keys** (Q903):
-  - one key for each native generator's block (graphs, effects, motion and `hikari` templates);
-  - one key for each file's Lua templates together, since they share `math` and `line.i`.
+  - one key for each source Line of an effect or motion block, so an edit of one Line keeps the others;
+  - one key for each graph, which runs once for the whole file;
+  - one key for each file's templates together, since they share `math` and `line.i`.
 - **A key covers:**
   - the block's source and settings;
   - the Lines and styles it reads;
@@ -740,23 +742,23 @@ It runs without a window or a display (Q864). It reads the cache and the read-ba
   - the seed;
   - the file's `engine:` level and `requires:` features;
   - the app version and LuaJIT's `jit.version`.
-- **The hash** is SHA-256 through `QCryptographicHash`.
+- **The hash** is SHA-256.
 - **The cache lives in the user cache folder** (Q904), not the User folder: `~/.cache/hikarisub/generated` (`$XDG_CACHE_HOME`), or `%LOCALAPPDATA%\HikariSub\cache\generated`. It is capped at 2 GB, least recently used first, and has a `CACHEDIR.TAG`.
-- **An entry** is the generated Lines as ASS event lines, with its output hash.
+- **An entry** is the generated Lines as ASS event lines, with the styles they add and a hash of them. An entry that is damaged, cut off or over 256 MB is made again.
 
 ### Reading back from the last compiled ASS
 
 With no cache entry, the app looks for the ASS that **Also write ASS on save** or the last Export wrote, whose path it remembers in the User folder (Q905):
 
-- **The input hash matches, and the output hash matches its generated Lines:** the app takes those Lines, split by their extradata links, and fills the cache with them.
+- **The input hash matches, and the output hash matches its generated Lines:** the app takes those Lines, split by their extradata links, and fills the cache with them. Only this file finds them there, so an `.ass` that came with a file can't change what another one shows.
 - **The input hash differs:** it regenerates.
-- **The output hash differs** (someone edited the compiled Lines): a bar says so. Regenerating asks first, and **Bake the edits** is offered first.
-- **Settings › General › Saving › Generated Lines:** **Reuse cache and compiled output** (default) or **Always regenerate**.
+- **The output hash differs** (someone edited the compiled Lines): a bar says so. Regenerating asks first, and **Bake the edits** is offered first. Until one of them is chosen, **Also write ASS on save** leaves that `.ass` as it is. If the `.hss` has changed since, the edits belong to an older version of it, and the bar only offers to make the Lines again.
+- **Settings › General › Saving › Generated lines:** **Use the finished lines again** (default) or **Always make them again**.
 
 ### Seeds
 
 - **The master seed** is the header's `seed:`, picked when the file is made (Q906). Template, graph and effect blocks can set their own `seed:`, and **Reroll** picks a new one.
-- **Each Line's seed** is the first 8 bytes, little-endian, of the SHA-256 of three things: the block's seed, its id and the source Line's id, joined by NUL bytes. A `once` template uses an empty Line id.
+- **Each Line's seed** is the first 8 bytes, little-endian, of the SHA-256 of three things: the block's seed, its id and the source Line's id, joined by NUL bytes. A `once` template uses an empty Line id. A template that runs for each syllable, word or character joins the number of the run as well, from the second one on (`1`, `2`, …), so that they don't all get the same numbers.
 - **Lua.** Before a template runs for a Line, `math.random` is reseeded with that seed's low 53 bits. So output is the same every run, but it won't match Aegisub's (Q906).
 - **The node engine.** "The graph's seed" uses the graph block's seed (the master `seed:`, plus the block's own `seed:` and id), never the per-Line seed. "Each line", "Each unit" and "Each piece" mix the per-Line seed in.
 

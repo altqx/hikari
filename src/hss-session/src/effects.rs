@@ -107,7 +107,7 @@ pub fn set_effect(
     let mut changed = false;
     edit_hss(document, |hss| {
         for &line in lines {
-            let origin = binding.origins.get(&line).map(|origin| &origin.kind);
+            let origin = binding.origin(line).map(|origin| &origin.kind);
             if matches!(
                 origin,
                 Some(OriginKind::Karaoke { .. } | OriginKind::KaraokePart(_))

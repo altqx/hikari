@@ -7,7 +7,7 @@ use gpui::{App, Global, SharedString};
 use hikari_ass::load_ass;
 use hikari_document::{DocumentId, RecoveryStore, SaveTarget, SubtitleDocument};
 use hikari_export::ExportOptions;
-use hikari_hss::{NoopGeneratorProvider, SOURCE_STAMP_KEY};
+use hikari_hss::{NoopGeneratorProvider, SOURCE_STAMP_KEY, has_changed_generated_lines};
 use hikari_hss_compile::{CompileFailure, CompileJob, Compiled, Target, compile_document};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
@@ -51,25 +51,36 @@ fn turn_on(id: &str, cx: &mut App) {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum NoAss {
     AnotherFile,
+    WasEdited([u8; 20]),
     NotWritten,
     GeneratedLines,
     NotCompiled(CompileFailure),
 }
 
+type Contents = Arc<Mutex<HashMap<SaveTarget, [u8; 20]>>>;
+
 #[derive(Clone, Default)]
-struct WrittenAss(Arc<Mutex<HashMap<SaveTarget, [u8; 20]>>>);
+struct WrittenAss {
+    ours: Contents,
+    settled: Contents,
+}
 
 impl Global for WrittenAss {}
 
-impl WrittenAss {
-    fn is(&self, target: &Path, bytes: &[u8]) -> bool {
-        let written = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        written.get(&SaveTarget::of(target)) == Some(&digest(bytes))
-    }
+fn is_known(contents: &Contents, target: &Path, bytes: &[u8]) -> bool {
+    let contents = contents.lock().unwrap_or_else(PoisonError::into_inner);
+    contents.get(&SaveTarget::of(target)) == Some(&digest(bytes))
+}
 
-    fn set(&self, target: &Path, bytes: &[u8]) {
-        let mut written = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        written.insert(SaveTarget::of(target), digest(bytes));
+fn set_known(contents: &Contents, target: &Path, content: [u8; 20]) {
+    let mut contents = contents.lock().unwrap_or_else(PoisonError::into_inner);
+    contents.insert(SaveTarget::of(target), content);
+}
+
+/// The user settled the edits in `ass`, so a save may replace this content of it.
+pub(super) fn let_replace(ass: &Path, content: [u8; 20], cx: &mut App) {
+    if let Ok(target) = save_target_of(ass) {
+        set_known(&cx.default_global::<WrittenAss>().settled, &target, content);
     }
 }
 
@@ -103,20 +114,28 @@ impl AssCopy {
         if before.as_deref().is_some_and(|bytes| !is_compiled(bytes)) {
             return Err(NoAss::AnotherFile);
         }
+        let target = save_target_of(&ass).map_err(|_| NoAss::NotWritten)?;
+        let is_ours = |bytes: &[u8]| is_known(&self.written.ours, &target, bytes);
+        if let Some(bytes) = &before
+            && !is_ours(bytes)
+            && !is_known(&self.written.settled, &target, bytes)
+            && has_changed_generated_lines(bytes)
+        {
+            return Err(NoAss::WasEdited(digest(bytes)));
+        }
         let compiled = compile(document, &self.file, &ass).map_err(NoAss::NotCompiled)?;
         if !compiled.not_run.is_empty() {
             return Err(NoAss::GeneratedLines);
         }
-        let target = save_target_of(&ass).map_err(|_| NoAss::NotWritten)?;
         if before.as_ref() != Some(&compiled.bytes) {
             let kept = before.clone();
-            if let Some(before) = kept.filter(|before| !self.written.is(&target, before)) {
+            if let Some(before) = kept.filter(|before| !is_ours(before)) {
                 let store = self.replaced.as_ref().ok_or(NoAss::NotWritten)?;
                 keep_replaced_file(store, &ass, before).map_err(|_| NoAss::NotWritten)?;
             }
             replace(&target, before, &compiled.bytes, stop).map_err(|_| NoAss::NotWritten)?;
         }
-        self.written.set(&target, &compiled.bytes);
+        set_known(&self.written.ours, &target, digest(&compiled.bytes));
         Ok(())
     }
 }
@@ -173,7 +192,14 @@ fn tell_ass(id: DocumentId, file: &Path, written: Result<(), NoAss>, cx: &mut Ap
         return;
     };
     let ass = name_of(&ass_beside(file));
+    if let NoAss::WasEdited(content) = &why {
+        super::hss_finished::found_by_save(id, &ass_beside(file), *content, cx);
+    }
     let (text, details) = match &why {
+        NoAss::WasEdited(_) => (
+            tr_args(cx, "hss-ass-was-changed", &[("ass", ass.clone())]),
+            String::new(),
+        ),
         NoAss::AnotherFile => (
             tr_args(cx, "hss-ass-is-another-file", &[("ass", ass.clone())]),
             String::new(),

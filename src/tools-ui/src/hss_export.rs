@@ -9,7 +9,8 @@ use hikari_hss::NoopGeneratorProvider;
 use hikari_hss_compile::{CompileFailure, CompileJob, Problem, Target, export_source};
 use hikari_hss_session::{HssBinding, HssSaveRefusal};
 use hikari_i18n::{FluentArgs, FluentValue};
-use hikari_shell::WorkspaceHandle;
+use hikari_settings::{SettingValue, WindowId, ids};
+use hikari_shell::{SettingsHandle, WorkspaceHandle};
 use hikari_workspace::nearest_project_root;
 
 /// The version that compiled files name as their maker.
@@ -153,6 +154,44 @@ fn problem_text(problem: &Problem, cx: &App) -> String {
     args.set("file", FluentValue::from(name.to_string_lossy()));
     args.set("line", FluentValue::from(problem.line.to_string()));
     crate::with_app_i18n(cx, |i18n| i18n.format("export-hss-has-a-problem", &args))
+}
+
+const REMEMBERED_ASS_FILES: usize = 100;
+
+fn remembered(cx: &App) -> Vec<String> {
+    let settings = cx.try_global::<SettingsHandle>();
+    settings.map_or_else(Vec::new, |settings| {
+        let settings = settings.0.read(cx);
+        settings.list(ids::WORKSPACE_FINISHED_ASS, WindowId(0))
+    })
+}
+
+/// Keeps the place of an ASS that an export made of `hss`, for [`finished_ass_of`].
+pub fn remember_finished_ass(hss: &HssExport, ass: &Path, cx: &mut App) {
+    let row = |ass: &Path| {
+        let row = [hss.file.to_str()?, ass.to_str()?];
+        let fits = |path: &str| !path.contains(['\t', '\n']);
+        row.into_iter().all(fits).then(|| row.join("\t"))
+    };
+    let Some((row, settings)) = row(ass).zip(cx.try_global::<SettingsHandle>().cloned()) else {
+        return;
+    };
+    let mut rows = remembered(cx);
+    let of_this = format!("{}\t", hss.file.display());
+    rows.retain(|other| !other.starts_with(&of_this));
+    rows.insert(0, row);
+    rows.truncate(REMEMBERED_ASS_FILES);
+    let _ = settings.0.update(cx, |settings, cx| {
+        settings.set(ids::WORKSPACE_FINISHED_ASS, SettingValue::List(rows), cx)
+    });
+}
+
+/// The ASS that the last export of `hss` made.
+pub fn finished_ass_of(hss: &Path, cx: &App) -> Option<PathBuf> {
+    let rows = remembered(cx);
+    let mut rows = rows.iter().filter_map(|row| row.split_once('\t'));
+    let (_, ass) = rows.find(|(of, _)| Path::new(of) == hss)?;
+    Some(PathBuf::from(ass))
 }
 
 /// `wanted` as `document` can save it: an included style keeps the options its own file gives it.

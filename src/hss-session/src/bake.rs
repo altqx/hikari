@@ -99,7 +99,7 @@ impl Shown {
     fn of(binding: &HssBinding, document: &SubtitleDocument) -> Self {
         let mut shown = Self::default();
         for line in document.lines() {
-            let lines = match binding.origins.get(&line.id).map(|origin| &origin.kind) {
+            let lines = match binding.origin(line.id).map(|origin| &origin.kind) {
                 None | Some(OriginKind::Own { .. } | OriginKind::Karaoke { .. }) => &mut shown.own,
                 Some(OriginKind::Included { .. }) => &mut shown.included,
                 Some(OriginKind::KaraokePart(_) | OriginKind::Group { .. }) => continue,
@@ -229,36 +229,39 @@ fn baked_line(made: &GeneratedAssLine, source: &Line, direction: TextDirection) 
     in_place_of(line, source)
 }
 
-/// The Lines of `karaoke` that still show beside what its graphs made: a graph takes the place of the Lines in its
-/// style, and a template that of all of them.
-fn plain_lines(hss: &HssDocument, karaoke: &KaraokeBlock, made: &[GeneratedAssLine]) -> Vec<Line> {
-    let has_template = hss.blocks.iter().any(
-        |block| matches!(block, HssBlock::Template(template) if template.selects(&karaoke.style)),
-    );
-    let graphs: HashMap<String, &GraphBlock> = hss
-        .blocks
+/// What `karaoke` shows beside its generated Lines `made`: the Lines in the styles that no template and no graph took.
+/// They come after the first `usize` of `made`, those of the templates.
+fn plain_lines(
+    binding: &HssBinding,
+    karaoke: &KaraokeBlock,
+    made: &[GeneratedAssLine],
+) -> (usize, Vec<Line>) {
+    let included = binding.included.iter().flat_map(|file| &file.blocks);
+    let blocks = binding.hss.blocks.iter();
+    let blocks: Vec<&HssBlock> = blocks.chain(included.map(|(block, _)| block)).collect();
+    let graphs: HashMap<String, &GraphBlock> = blocks
         .iter()
         .filter_map(|block| match block {
             HssBlock::Graph(graph) => Some((format!("fx {}", graph.name), graph)),
             _ => None,
         })
         .collect();
-    let ran: Option<Vec<&GraphBlock>> = made
-        .iter()
-        .map(|line| graphs.get(&line.effect).copied())
-        .collect();
-    let Some(ran) = ran.filter(|_| !has_template) else {
-        return Vec::new();
+    let is_of_graph = |line: &&GeneratedAssLine| graphs.contains_key(&line.effect);
+    let of_templates = made.iter().take_while(|line| !is_of_graph(line)).count();
+    let ran = made.iter().filter_map(|line| graphs.get(&line.effect));
+    let ran: Vec<&&GraphBlock> = ran.collect();
+    let is_taken = |style: &str| {
+        let by_template = blocks
+            .iter()
+            .any(|block| matches!(block, HssBlock::Template(template) if template.replaces(style)));
+        by_template || ran.iter().any(|graph| graph.selects(style))
     };
-    let is_replaced = |line: &Line| {
-        ran.iter().any(|graph| {
-            let style = graph.style.as_deref();
-            style.is_none_or(|style| shown_style_name(style).as_bytes() == line.style)
-        })
-    };
-    let mut lines = karaoke.plain_lines();
-    lines.retain(|line| !is_replaced(line));
-    lines
+    let lines = karaoke
+        .plain_lines()
+        .into_iter()
+        .zip(karaoke.shown_styles());
+    let shown = lines.filter(|(_, style)| !is_taken(style));
+    (of_templates, shown.map(|(line, _)| line).collect())
 }
 
 /// The Lines to put beside a source, with whether a block made each.
@@ -302,8 +305,9 @@ fn apply(
         });
         let mut baked: Beside = baked.collect();
         if let Some(karaoke) = binding.karaoke_of(source.id) {
-            let plain = plain_lines(&binding.hss, karaoke, made).into_iter();
-            baked.splice(0..0, plain.map(|line| (in_place_of(line, source), false)));
+            let (at, plain) = plain_lines(binding, karaoke, made);
+            let plain = plain.into_iter();
+            baked.splice(at..at, plain.map(|line| (in_place_of(line, source), false)));
         } else if let Some(&own) = view.before_own.get(id) {
             let above = baked.split_off(own.min(baked.len()));
             before.insert(source.id, baked);
@@ -345,7 +349,7 @@ fn place(
     mut after: HashMap<LineId, Beside>,
 ) -> Baked {
     let is_part = |line: LineId| {
-        let origin = HssBinding::of(document).and_then(|binding| binding.origins.get(&line));
+        let origin = HssBinding::of(document).and_then(|binding| binding.origin(line));
         matches!(
             origin.map(|origin| &origin.kind),
             Some(OriginKind::KaraokePart(_))
@@ -509,19 +513,14 @@ impl HssBinding {
             .collect()
     }
 
+    /// The karaoke block `line` shows, as it is now, in the file itself or an included one.
     fn karaoke_of(&self, line: LineId) -> Option<&KaraokeBlock> {
-        let origin = self.origins.get(&line)?;
-        let block = match &origin.kind {
-            OriginKind::Karaoke { block } => &self.hss.blocks[*block],
-            OriginKind::KaraokePart(_) => self.hss.block_by_id(&origin.id)?,
-            OriginKind::Included { .. } => {
-                let mut blocks = self.included.iter().flat_map(|included| &included.blocks);
-                let found = blocks.find(|(block, _)| block.id() == Some(&origin.id));
-                &found?.0
-            }
-            OriginKind::Own { .. } | OriginKind::Group { .. } => return None,
-        };
-        match block {
+        let origin = self.origin(line)?;
+        if !matches!(origin.kind, OriginKind::Included { .. }) {
+            return self.karaoke_block(line);
+        }
+        let mut blocks = self.included.iter().flat_map(|included| &included.blocks);
+        match &blocks.find(|(block, _)| block.id() == Some(&origin.id))?.0 {
             HssBlock::Karaoke(karaoke) => Some(karaoke),
             _ => None,
         }
@@ -535,8 +534,12 @@ impl HssBinding {
         let effect = generators(&self.hss).get(&id).copied();
         let blocks = self.hss.blocks.iter().enumerate();
         let selecting = blocks.filter(|(_, block)| match block {
-            HssBlock::Template(template) => karaoke.is_some_and(|k| template.selects(&k.style)),
-            HssBlock::Graph(graph) => karaoke.is_some_and(|k| graph.selects(&k.style)),
+            HssBlock::Template(template) => {
+                karaoke.is_some_and(|k| k.shown_styles().any(|style| template.selects(style)))
+            }
+            HssBlock::Graph(graph) => {
+                karaoke.is_some_and(|k| k.shown_styles().any(|style| graph.selects(style)))
+            }
             _ => false,
         });
         effect

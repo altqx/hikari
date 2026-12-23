@@ -4,6 +4,7 @@ use crate::draft::{Draft, DraftBlock};
 use crate::follow::follow;
 use crate::fs_includes::FsIncludeResolver;
 use crate::info::{InfoPair, reconcile_info};
+use crate::karaoke::KaraokeEdits;
 use crate::media::{LocalPath, Media, unheld_sections};
 use crate::moved::Moved;
 use crate::project::{
@@ -86,14 +87,15 @@ impl From<IdError> for HssSaveRefusal {
 /// A `.hss` file as it was opened, matched to the Document's Lines by [`LineId`].
 ///
 /// It stays as opened for as long as the Document is open, so undo brings back what an edit removed even after a save.
-/// Only [`edit_hss`](crate::edit_hss) gives the Document a changed one.
+/// Only [`edit_hss`](crate::edit_hss) and an edit of karaoke give the Document a changed one.
 #[derive(Debug, Clone)]
 pub struct HssBinding {
-    pub(crate) hss: HssDocument,
-    pub(crate) included: Option<IncludedContent>,
-    pub(crate) origins: HashMap<LineId, Origin>,
-    baseline_info: Vec<InfoPair>,
-    baseline_styles: Vec<StyleRecord>,
+    pub(crate) hss: Arc<HssDocument>,
+    pub(crate) included: Option<Arc<IncludedContent>>,
+    opened_origins: Arc<HashMap<LineId, Origin>>,
+    pub(crate) karaoke: Arc<KaraokeEdits>,
+    baseline_info: Arc<[InfoPair]>,
+    baseline_styles: Arc<[StyleRecord]>,
     baseline_media: Media,
     attachments: Arc<Attachments>,
     include_problem: Option<IncludeProblem>,
@@ -276,7 +278,19 @@ impl NativeFormat for HssBinding {
     }
 
     fn lock_of(&self, line: LineId) -> Option<LockReason> {
-        self.origins.get(&line).and_then(Self::lock_of_origin)
+        self.origin(line).and_then(Self::lock_of_origin)
+    }
+
+    fn takes_edits(&self, line: LineId) -> bool {
+        self.is_own_karaoke(line)
+    }
+
+    fn take_edits(&self, document: &mut SubtitleDocument) {
+        self.take_karaoke_edits(document);
+    }
+
+    fn join_kanji(&self, document: &mut SubtitleDocument, karaoke: LineId, kanji: LineId) -> bool {
+        self.take_kanji_line(document, karaoke, kanji)
     }
 
     fn locked_changes(
@@ -284,24 +298,20 @@ impl NativeFormat for HssBinding {
         before: &SubtitleDocument,
         after: &SubtitleDocument,
     ) -> Vec<LockedLine> {
-        let changed = Self::of(after);
-        let is_shown_by_its_block = |line: LineId| {
-            let origin = changed.and_then(|binding| binding.origins.get(&line));
-            match (after.line(line), origin) {
-                (Some(now), Some(origin)) => same_locked_line(&origin.shown, now),
-                (None, None) => changed.is_some(),
-                _ => false,
-            }
-        };
+        let edited = Self::of(after).unwrap_or(self);
         let mut locked: Vec<LockedLine> = after
             .touched()
             .iter()
             .filter_map(|&line| {
                 let lock = NativeFormat::lock_of(self, line)?;
-                let was = before.line(line)?;
-                if lock != LockReason::Included && is_shown_by_its_block(line) {
-                    return None;
+                if self.is_own_karaoke(line) {
+                    let kept = match (edited.origin(line), after.line(line)) {
+                        (Some(origin), Some(now)) => same_locked_line(&origin.shown, now),
+                        (origin, now) => origin.is_none() && now.is_none(),
+                    };
+                    return (!kept).then_some(LockedLine { line, lock });
                 }
+                let was = before.line(line)?;
                 let kept = after.line(line).is_some_and(|now| {
                     let included = lock == LockReason::Included;
                     same_locked_line(was, now)
@@ -350,13 +360,14 @@ impl HssBinding {
         }
         let styles = effective_styles(&hss, included.as_ref());
         Self {
-            baseline_info: info_pairs(&hss, &styles),
-            baseline_styles: style_records(&styles),
+            baseline_info: info_pairs(&hss, &styles).into(),
+            baseline_styles: style_records(&styles).into(),
             baseline_media,
             attachments: Arc::new(attachments),
-            hss,
-            included,
-            origins,
+            hss: Arc::new(hss),
+            included: included.map(Arc::new),
+            opened_origins: Arc::new(origins),
+            karaoke: Arc::default(),
             include_problem,
             diagnostics,
             new_ids: Arc::default(),
@@ -412,6 +423,36 @@ impl HssBinding {
         &self.hss
     }
 
+    pub(crate) fn origin(&self, line: LineId) -> Option<&Origin> {
+        match self.karaoke.origins.get(&line) {
+            Some(edited) => edited.as_ref(),
+            None => self.opened_origins.get(&line),
+        }
+    }
+
+    pub(crate) fn origins(&self) -> impl Iterator<Item = (LineId, &Origin)> {
+        let edits = &self.karaoke.origins;
+        let opened = self.opened_origins.iter();
+        opened
+            .filter(|(line, _)| !edits.contains_key(line))
+            .chain(
+                edits
+                    .iter()
+                    .filter_map(|(line, o)| Some((line, o.as_ref()?))),
+            )
+            .map(|(line, origin)| (*line, origin))
+    }
+
+    pub(crate) fn opened_origins_mut(&mut self) -> impl Iterator<Item = &mut Origin> {
+        let edited = Arc::make_mut(&mut self.karaoke).origins.values_mut();
+        let opened = Arc::make_mut(&mut self.opened_origins).values_mut();
+        opened.chain(edited.flatten())
+    }
+
+    pub(crate) fn opened_as(&self, line: LineId) -> Option<&Line> {
+        self.opened_origins.get(&line).map(|origin| &*origin.shown)
+    }
+
     pub fn diagnostics(&self) -> &[HssDiagnostic] {
         &self.diagnostics
     }
@@ -442,7 +483,7 @@ impl HssBinding {
     ///
     /// A Line added since the file was opened gets its id at the first save.
     pub fn hss_id(&self, line: LineId) -> Option<HssId> {
-        match self.origins.get(&line) {
+        match self.origin(line) {
             Some(origin) => Some(origin.id.clone()),
             None => self.new_ids().lines.get(&line).cloned(),
         }
@@ -469,7 +510,7 @@ impl HssBinding {
         let mut used = self.ids_in_use(&ids);
         let mut line_ids = Vec::with_capacity(lines.len());
         for line in lines {
-            let known = self.origins.get(line).map(|origin| &origin.id);
+            let known = self.origin(*line).map(|origin| &origin.id);
             let id = match known.or_else(|| ids.lines.get(line)) {
                 Some(id) => id.clone(),
                 None => {
@@ -497,12 +538,12 @@ impl HssBinding {
     pub(crate) fn lines_of<'a>(&self, ids: HashSet<&'a HssId>) -> HashMap<LineId, &'a HssId> {
         let mut first: HashMap<&'a HssId, LineId> = HashMap::with_capacity(ids.len());
         if !ids.is_empty() {
-            for (line, origin) in &self.origins {
+            for (line, origin) in self.origins() {
                 if let Some(&id) = ids.get(&origin.id)
                     && !matches!(origin.kind, OriginKind::KaraokePart(_))
                 {
-                    let known = first.entry(id).or_insert(*line);
-                    *known = (*known).min(*line);
+                    let known = first.entry(id).or_insert(line);
+                    *known = (*known).min(line);
                 }
             }
         }
@@ -518,9 +559,18 @@ impl HssBinding {
         }
     }
 
+    pub(crate) fn style_names(&self) -> StyleNames {
+        let included = self.included.iter().flat_map(|included| &included.styles);
+        let own = self.hss.blocks.iter().filter_map(|block| match block {
+            HssBlock::Style(style) => Some(style),
+            _ => None,
+        });
+        StyleNames::of(included.chain(own))
+    }
+
     fn ids_in_use(&self, new: &NewIds) -> HashSet<HssId> {
         let read = self.hss.blocks.iter().filter_map(HssBlock::id);
-        let shown = self.origins.values().map(|origin| &origin.id);
+        let shown = self.opened_origins.values().map(|origin| &origin.id);
         let new = new.lines.values().chain(new.notes.values());
         read.chain(shown).chain(new).cloned().collect()
     }
@@ -532,7 +582,7 @@ impl HssBinding {
         let new: Vec<LineId> = document
             .lines()
             .map(|line| line.id)
-            .filter(|line| !self.origins.contains_key(line))
+            .filter(|&line| self.origin(line).is_none())
             .collect();
         let mut ids = self.new_ids();
         let mut used = None;
@@ -565,10 +615,8 @@ impl HssBinding {
     fn removed_lines(&self, document: &SubtitleDocument) -> Vec<(LineId, &Origin)> {
         let kept: HashSet<LineId> = document.lines().map(|line| line.id).collect();
         let mut removed: Vec<_> = self
-            .origins
-            .iter()
+            .origins()
             .filter(|(line, _)| !kept.contains(line))
-            .map(|(line, origin)| (*line, origin))
             .collect();
         removed.sort_by_key(|(line, _)| *line);
         removed
@@ -596,12 +644,7 @@ impl HssBinding {
         let mut order = Vec::new();
         let mut unread = UnreadLines::default();
         let included_styles = self.included.as_ref().map_or(&[][..], |i| &i.styles);
-        let names = StyleNames::of(included_styles.iter().chain(
-            self.hss.blocks.iter().filter_map(|b| match b {
-                HssBlock::Style(style) => Some(style),
-                _ => None,
-            }),
-        ));
+        let names = self.style_names();
         let mut moved_lines = HashMap::new();
         let data_before = line_data(self.hss.blocks.iter());
         let mut data = data_before.clone();
@@ -613,7 +656,7 @@ impl HssBinding {
 
         for shared in document.lines() {
             let line: &Line = shared;
-            let origin = self.origins.get(&line.id);
+            let origin = self.origin(line.id);
             let names_group = line.group == GroupMarker::Description;
             open_groups.resize(line.group_depth(), None);
             let group = open_groups.last().cloned().flatten();
@@ -687,11 +730,20 @@ impl HssBinding {
                 }
                 OriginKind::Karaoke { block: at } => {
                     order.push(Slot::Existing(at));
-                    if regrouped && let HssBlock::Karaoke(read) = &self.hss.blocks[at] {
+                    let edited = self.karaoke.blocks.get(&origin.id);
+                    if (regrouped || edited.is_some())
+                        && let Some(read) = self.karaoke_block(line.id)
+                    {
+                        if let Some(opened) = self.opened_as(line.id)
+                            && opened.style != line.style
+                        {
+                            moved_lines.insert(text(&line.style), text(&opened.style));
+                        }
                         let mut block = read.clone();
                         block.group.clone_from(&group);
                         block.meta.edited = true;
                         hss.blocks[at] = HssBlock::Karaoke(block).into();
+                        unread.changed.insert(origin.id.clone(), line.id);
                     }
                     karaoke_group.clone_from(&group);
                     unread.own.push((line, group));
@@ -717,7 +769,7 @@ impl HssBinding {
             }
         }
         let mut removed_groups = Vec::new();
-        if known_lines < self.origins.len() {
+        if known_lines < self.origins().count() {
             for (line, origin) in self.removed_lines(document) {
                 match (Self::lock_of_origin(origin), &origin.kind) {
                     (Some(lock), _) => {
@@ -768,7 +820,7 @@ impl HssBinding {
             &self.baseline_styles,
             &renames,
         );
-        if info != self.baseline_info {
+        if *info != *self.baseline_info {
             reconcile_info(&mut hss, &tools.other);
             reconcile_notes(&mut hss, tools.notes.clone(), |note| {
                 self.id_of_new_note(note)
@@ -803,7 +855,7 @@ impl HssBinding {
                 HssSaveRefusal::Unsupported(unreadable)
             });
         }
-        let Projection { parts, origins } = project(&read.document, self.included.as_ref());
+        let Projection { parts, origins } = project(&read.document, self.included.as_deref());
         problems.extend(lost_files(&hss.header, &read.document.header));
         let read_blocks = read.document.blocks;
         let read = SubtitleDocument::new(parts);
@@ -849,6 +901,9 @@ fn unreadable_edits(hss: &Draft, changed: &HashMap<HssId, LineId>) -> Vec<Unsupp
         .filter_map(|block| match &**block {
             HssBlock::Line(line) => changed
                 .get(&line.id)
+                .map(|line| UnsupportedEdit::LineNotKept { line: *line }),
+            HssBlock::Karaoke(karaoke) => changed
+                .get(&karaoke.id)
                 .map(|line| UnsupportedEdit::LineNotKept { line: *line }),
             HssBlock::Group(group) => changed
                 .get(&group.id)

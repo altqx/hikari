@@ -54,7 +54,7 @@ pub(crate) fn follow(before: &SubtitleDocument, after: &mut SubtitleDocument) ->
     }
 
     let is_part = |line: &LineId| {
-        let origin = binding.origins.get(line);
+        let origin = binding.origin(*line);
         origin.is_some_and(|origin| matches!(origin.kind, OriginKind::KaraokePart(_)))
     };
     let removed: Vec<HssId> = after
@@ -151,7 +151,7 @@ pub fn copied_effects(document: &SubtitleDocument, is_copied: impl Fn(LineId) ->
         .lines()
         .filter(|line| is_copied(line.id))
         .map(|line| {
-            let origin = binding.origins.get(&line.id);
+            let origin = binding.origin(line.id);
             let is_part =
                 origin.is_some_and(|origin| matches!(origin.kind, OriginKind::KaraokePart(_)));
             let id = binding.hss_id(line.id).filter(|_| !is_part);

@@ -2,6 +2,7 @@ mod bake;
 mod convert;
 mod edits;
 mod follow;
+mod karaoke;
 mod rows;
 mod session;
 

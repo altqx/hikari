@@ -478,6 +478,7 @@ pub static SETTING_APPLY_AUDIT: &[SettingApplyAuditEntry] = &[
     entry("video.zoomPercent", ApplyMode::Live { owner: "hikari-panel-video" }),
     entry("workspace.audioBoxHeight", ApplyMode::OnAction { owner: "hikari-settings::legacy_import" }),
     entry("workspace.dialogGeometry", ApplyMode::OnAction { owner: "hikari-shell::dialog_frame + hikari-automation-ui::dialog_memory" }),
+    entry("workspace.finishedAss", ApplyMode::OnAction { owner: "hikari-tools-ui::hss_export" }),
     entry("workspace.gettingStarted", ApplyMode::OnAction { owner: "hikari-onboarding" }),
     entry("workspace.karaokeTurnedOn", ApplyMode::OnAction { owner: "hikari-panel-layouts::karaoke" }),
     entry("workspace.monitorPosition", ApplyMode::OnAction { owner: "hikari-settings::legacy_import" }),
