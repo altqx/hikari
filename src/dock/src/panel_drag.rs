@@ -473,10 +473,9 @@ fn follow_pointer(
         if drag.passing_on || drag.released || drag.source != id {
             return None;
         }
-        let settled = !drag.moves(id) || drag.asked.is_none_or(|asked| asked.is_done(origin));
-        if settled {
+        drag.at = at;
+        if drag.asked.is_some_and(|asked| asked.is_done(origin)) {
             drag.asked = None;
-            drag.at = at;
         }
         Some(drag.over)
     })?;
