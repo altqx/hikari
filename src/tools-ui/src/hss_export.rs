@@ -28,9 +28,11 @@ impl Global for AppVersion {}
 type Exported = Result<ExportSource, CompileFailure>;
 type Export<'a> = dyn Fn(&dyn GeneratorProvider) -> Exported + 'a;
 
+pub type RunExport = dyn Fn(&Path, &Export<'_>) -> Exported + Send + Sync;
+
 /// Runs an export of the `.hss` at the path with what makes its Lines.
 #[derive(Clone)]
-pub struct WithGenerators(pub Arc<dyn Fn(&Path, &Export<'_>) -> Exported + Send + Sync>);
+pub struct WithGenerators(pub Arc<RunExport>);
 
 impl Default for WithGenerators {
     fn default() -> Self {
