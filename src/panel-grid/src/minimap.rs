@@ -219,9 +219,8 @@ impl MinimapState {
         if bucket.source_control != SourceControlMark::None {
             return Some(match bucket.source_control {
                 SourceControlMark::Added => palette.success,
-                SourceControlMark::Changed => palette.warning,
+                SourceControlMark::Changed | SourceControlMark::ReviewThread => palette.accent,
                 SourceControlMark::Removed => palette.danger,
-                SourceControlMark::ReviewThread => palette.accent,
                 SourceControlMark::None => palette.muted,
             });
         }
