@@ -185,6 +185,7 @@ impl ExportDialogView {
         let label = t_for("export-show-all-styles", self.srv3_rows.len() as i64, cx);
         CheckBox::new("exportSrv3All", label)
             .checked(self.srv3_show_all)
+            .disabled(self.reported)
             .on_toggle(move |on, _, cx| {
                 let _ = weak.update(cx, |this, cx| this.set_srv3_show_all(on, cx));
             })
@@ -208,7 +209,7 @@ impl ExportDialogView {
                     .aria_label(t_for(aria, row.style_name.clone(), cx))
                     .min_width(52.0)
                     .checked(row.options.shadows & bit != 0)
-                    .disabled(!row.has_shadow)
+                    .disabled(self.reported || !row.has_shadow)
                     .track_focus(focus)
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.toggle_srv3_shadow(index, bit, cx)),
@@ -228,6 +229,7 @@ impl ExportDialogView {
         let karaoke = CheckBox::new(("exportSrv3Karaoke", index), "")
             .aria_label(t_for("export-karaoke-for", row.style_name.clone(), cx))
             .checked(row.options.karaoke)
+            .disabled(self.reported)
             .track_focus(&focus[KARAOKE])
             .on_toggle(move |_, _, cx| {
                 let _ = weak.update(cx, |this, cx| this.toggle_srv3_karaoke(index, cx));
@@ -239,6 +241,7 @@ impl ExportDialogView {
                 "restore-default",
                 t_for("export-reset", row.style_name.clone(), cx),
             )
+            .disabled(self.reported)
             .track_focus(&focus[RESET])
             .on_click(cx.listener(move |this, _, _, cx| this.reset_srv3_row(index, cx)))
         });
@@ -336,7 +339,7 @@ impl ExportDialogView {
             slot, tip, name, ..
         } = COLOURS[column];
         let colour = row.colour(slot);
-        let enabled = row.colour_enabled(slot);
+        let enabled = !self.reported && row.colour_enabled(slot);
         let focus = &self.srv3_focus[index].0[FIRST_COLOUR + column];
         let (shown, tip) = match colour {
             Some(_) => {
