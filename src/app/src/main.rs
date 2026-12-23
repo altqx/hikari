@@ -36,6 +36,7 @@ mod drive;
 mod earlier_folders;
 mod file_bars;
 mod file_io;
+mod freed_memory;
 mod launch_handover;
 mod layout_modes;
 mod library_check;
@@ -1580,6 +1581,7 @@ fn run() -> ExitCode {
         }
         AppMode::Desktop(cfg) => cfg,
     };
+    freed_memory::limit_arenas();
 
     let interactive = !config.quit_after_first_frame;
     if interactive
@@ -1665,6 +1667,7 @@ fn run() -> ExitCode {
             crash_monitor_log::log_failure(monitor_failure, cx);
             bundled_files::log_seeded(seeded_automation, seeded_dictionaries, cx);
             comparison::install(cx);
+            freed_memory::return_on_close(cx);
             projects::install(user_folder_for_app.as_deref(), Some(windows::open_for), cx);
             source_control::install(cx);
             lifecycle::install(
