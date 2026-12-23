@@ -24,7 +24,7 @@ use hikari_settings::{MemoryStorage, Settings, WindowId, ids};
 use hikari_settings_import::SettingsImportStore;
 use hikari_shell::controls::{
     Button, ButtonKind, ComboBox, DatePicker, DatePickerEvent, DateShortcut, FooterRole, Popover,
-    TextField, ToolButton, local_today,
+    ScrollBar, TextField, ToolButton, local_today,
 };
 use hikari_shell::{
     CalendarDate, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
@@ -1032,6 +1032,7 @@ impl AutosavesWindow {
             div().flex_1().min_h_0(),
             "autosaves-list",
             &self.scroll,
+            ScrollBar::vertical("autosaves-list-scroll-bar", &self.scroll),
             0.0,
             rows,
         );
