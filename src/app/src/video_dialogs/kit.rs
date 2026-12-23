@@ -293,6 +293,7 @@ pub(crate) fn popup_list<V: 'static>(
     let mut list = div()
         .id(id)
         .occlude()
+        .child(hikari_shell::covers_web_views())
         .min_w(px(width))
         .py(px(4.0))
         .rounded(px(6.0))

@@ -1485,6 +1485,7 @@ fn popover(
                 div()
                     .id(id)
                     .occlude()
+                    .child(hikari_shell::covers_web_views())
                     .p(px(12.0))
                     .rounded(px(ThemeMetrics::POPUP_RADIUS))
                     .bg(p.panel)

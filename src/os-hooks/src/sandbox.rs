@@ -77,28 +77,6 @@ pub const fn own_profile_names() -> &'static [&'static str] {
     &OWN_PROFILE_NAMES
 }
 
-/// Returns the sandbox profile for `hikari-lua-helper` node evaluation:
-/// read/execute on the helper's directory and no network.
-pub fn lua_node_profile(helper_path: &Path) -> Profile {
-    let helper_dir = std::path::absolute(helper_path)
-        .unwrap_or_else(|_| helper_path.to_path_buf())
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default();
-    Profile {
-        name: profile_name(OwnProfile::LuaNodes).to_owned(),
-        read_execute: if helper_dir.as_os_str().is_empty() {
-            Vec::new()
-        } else {
-            vec![helper_dir]
-        },
-        read: Vec::new(),
-        read_write: Vec::new(),
-        network: Network::None,
-        low_rights_helper: None,
-    }
-}
-
 /// What the current machine enforces for a sandbox profile.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Coverage {
@@ -1270,10 +1248,10 @@ mod platform {
     use std::thread::{self, JoinHandle};
     use std::time::Duration;
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_BAD_ARGUMENTS, ERROR_SUCCESS,
-        GENERIC_ALL, GENERIC_EXECUTE, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE,
-        HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, LocalFree, SetHandleInformation, SetLastError,
-        WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+        CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_BAD_ARGUMENTS,
+        ERROR_ILLEGAL_DLL_RELOCATION, ERROR_SUCCESS, GENERIC_ALL, GENERIC_EXECUTE, GENERIC_READ,
+        GENERIC_WRITE, GetLastError, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, LocalFree,
+        SetHandleInformation, SetLastError, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
     use windows_sys::Win32::Security::Authorization::{
         ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -1421,6 +1399,9 @@ mod platform {
             }
         }
     }
+
+    const NOT_RELOCATABLE: &str =
+        "Windows can’t start this program in a sandbox, because its file has no relocation table";
 
     struct ProcThreadAttrList {
         buf: Vec<u8>,
@@ -2421,7 +2402,14 @@ mod platform {
             drop(err_write);
             drop(attr_list);
             if ok == 0 {
-                return Err(io::Error::last_os_error());
+                let error = io::Error::last_os_error();
+                let fixed_address =
+                    error.raw_os_error() == Some(ERROR_ILLEGAL_DLL_RELOCATION as i32);
+                return Err(if has_container && fixed_address {
+                    io::Error::new(io::ErrorKind::Unsupported, NOT_RELOCATABLE)
+                } else {
+                    error
+                });
             }
             let _thread_guard = OwnedHandle::new(pi.hThread);
             let proc_guard = OwnedHandle::new(pi.hProcess).ok_or_else(io::Error::last_os_error)?;

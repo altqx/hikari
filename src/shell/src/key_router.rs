@@ -9,6 +9,7 @@ use crate::controls::mark_focused_as_tab;
 use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, PressDetails, command_id_of};
 use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, dialog_host_for, menu_bar_for};
 use crate::pointer_focus::note_used_text_field;
+use crate::timing_keys::run_timing_key;
 
 pub const GRID_KEY_CONTEXT: &str = "SubtitleGrid";
 pub const EDITOR_KEY_CONTEXT: &str = "HikariEditor";
@@ -86,6 +87,8 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
 }
 
 const USER_GUIDE_COMMAND: &str = "GLOBAL_HELP";
+/// The Video shortcut that only the full screen window takes; its default key is Tab.
+pub const FULLSCREEN_BAR_COMMAND: &str = "VIDEO_FULLSCREEN_BAR";
 
 fn resolve(ks: &Keystroke, key_ctx: KeyDispatchContext, cx: &App) -> Option<String> {
     let resolve_in = |keymap: &Keymap| {
@@ -166,12 +169,21 @@ fn shortcut_command(event: &KeyDownEvent, window: &Window, cx: &App) -> Option<S
     let key_ctx = key_dispatch_context(&window.context_stack(), cx);
     let action = resolve(&event.keystroke, key_ctx, cx)?;
     let id = command_id_of(&action);
+    if id == FULLSCREEN_BAR_COMMAND {
+        return None;
+    }
     cx.try_global::<CommandRegistry>()?
         .has_handler(id)
         .then(|| id.to_owned())
 }
 
 fn dispatch_shortcut(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
+    if !records_keys(window)
+        && key_dispatch_context(&window.context_stack(), cx).scope == HotkeyWindow::Editor
+        && run_timing_key(HotkeyWindow::Editor, event, window, cx)
+    {
+        return true;
+    }
     let Some(id) = shortcut_command(event, window, cx) else {
         return false;
     };

@@ -380,29 +380,33 @@ impl RenderOnce for SegmentedButtons {
         let count = self.segments.len();
         let least_width = self.least_width(window);
         let corner = px(RADIUS - 1.0);
+        let dir = program_direction(cx);
         let mut strip = div()
             .id(self.id.clone())
             .role(accesskit::Role::RadioGroup)
             .aria_label(self.label.clone())
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .map(|strip| {
                 if self.wraps_labels {
                     strip.w_full().min_h(px(CONTROL_HEIGHT)).items_stretch()
                 } else {
-                    strip.h(px(CONTROL_HEIGHT)).min_w(px(least_width))
+                    strip.size_full()
                 }
             })
             .rounded(px(RADIUS))
             .border_1()
             .border_color(rgba(rule))
             .overflow_hidden();
+        let mut focused = None;
         for (index, segment) in self.segments.into_iter().enumerate() {
             let enabled = segment.enabled && !self.disabled;
             let checked = index == self.current;
             let cell_id = ElementId::from((self.id.clone(), index.to_string()));
             let focus = enabled.then(|| control_focus(&cell_id, None, true, window, cx));
-            let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
+            if focus.as_ref().is_some_and(|f| tab_focused(f, window, cx)) {
+                focused = Some(index);
+            }
             let base = if checked { Some(c.select) } else { None };
             let mut cell = div()
                 .id(cell_id)
@@ -430,14 +434,18 @@ impl RenderOnce for SegmentedButtons {
                         cell.px(px(10.0)).whitespace_nowrap()
                     }
                 });
-            if index == 0 {
+            let (leftmost, rightmost) = if dir.is_rtl() {
+                (index + 1 == count, index == 0)
+            } else {
+                (index == 0, index + 1 == count)
+            };
+            if leftmost {
                 cell = cell.rounded_l(corner);
-            }
-            if index + 1 == count {
-                cell = cell.rounded_r(corner);
-            }
-            if index > 0 {
+            } else {
                 cell = cell.border_l_1().border_color(rgba(rule));
+            }
+            if rightmost {
+                cell = cell.rounded_r(corner);
             }
             if checked {
                 cell = cell.font_weight(FontWeight::SEMIBOLD).child(
@@ -455,10 +463,6 @@ impl RenderOnce for SegmentedButtons {
                 cell = cell
                     .hover(move |s| s.bg(rgba(hover)))
                     .active(move |s| s.bg(rgba(down)));
-            }
-            if ring {
-                let rule_width = if index > 0 { 1.0 } else { 0.0 };
-                cell = cell.child(focus_outline(0.0, 0.0, &c).left(px(-1.0 - rule_width)));
             }
             if let Some(role) = &segment.icon
                 && let Some(icon) =
@@ -483,7 +487,28 @@ impl RenderOnce for SegmentedButtons {
             }
             strip = strip.child(with_tooltip(cell, segment.tip));
         }
-        strip
+        let outline = focused.map(|focused| {
+            div()
+                .absolute()
+                .inset(px(1.0))
+                .flex()
+                .flex_row_for(dir)
+                .children((0..count).map(|index| {
+                    let cell = div().relative().flex_1().flex_basis(px(0.0));
+                    cell.when(index == focused, |d| d.child(focus_outline(0.0, 0.0, &c)))
+                }))
+        });
+        div()
+            .relative()
+            .map(|frame| {
+                if self.wraps_labels {
+                    frame.w_full()
+                } else {
+                    frame.h(px(CONTROL_HEIGHT)).min_w(px(least_width))
+                }
+            })
+            .child(strip)
+            .children(outline)
     }
 }
 

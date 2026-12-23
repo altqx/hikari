@@ -13,19 +13,22 @@ use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{control_scope, focus_as_tab, tab_focused};
 use hikari_shell::widgets::icon;
 use hikari_shell::{
-    CommandRegistry, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    ToolButtonState, WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba,
-    icon_tool_button, text_tooltip,
+    CommandRegistry, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, TabId,
+    ToolButtonState, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, active_theme,
+    colour_to_rgba, icon_tool_button, text_tooltip,
 };
 use hikari_theme::ThemeMetrics;
 use serde_json::Value;
 
-/// One open document as the title-bar tab strip shows it.
+/// One tab as the title-bar tab strip shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentTab {
-    pub id: DocumentId,
+    pub id: TabId,
     pub name: String,
     pub title: String,
+    pub icon: Option<&'static str>,
+    pub tooltip: Option<SharedString>,
+    pub modified: bool,
     pub unsaved_step: Option<usize>,
     pub current: bool,
     pub reference: bool,
@@ -39,17 +42,19 @@ pub struct TabReview {
     pub by_child: Vec<(String, usize)>,
 }
 
+const NEW_TAB_GAP: f32 = 4.0;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DocumentTabBarEvent {
-    CloseRequested(DocumentId),
+    CloseRequested(TabId),
     MenuRequested {
-        tab: Option<DocumentId>,
-        first_visible: Option<DocumentId>,
+        tab: Option<TabId>,
+        first_visible: Option<TabId>,
         position: Point<Pixels>,
     },
 }
 
-struct DraggedTab(DocumentId);
+struct DraggedTab(TabId);
 
 /// Where the tab at `from` belongs with the pointer `x` from the row's start. It passes a
 /// neighbour only once it would end up under the pointer, so tabs of unlike widths don't flicker.
@@ -73,12 +78,13 @@ fn dragged_place(widths: &[f32], from: usize, x: f32) -> usize {
     place
 }
 
-/// Qt's `DocumentTabBar`: the open documents in the title row, with the current tab's accent line,
+/// Qt's `DocumentTabBar`: the open tabs in the title row, with the current tab's accent line,
 /// modified mark, AI-review badge, close button and the new-tab button. Hidden while Home shows.
 pub struct DocumentTabBar {
     scroll: ScrollHandle,
-    drawn: Vec<DocumentId>,
-    focus: HashMap<DocumentId, FocusHandle>,
+    drawn: Vec<TabId>,
+    shown_tab: Option<TabId>,
+    focus: HashMap<TabId, FocusHandle>,
     reviews: HashMap<DocumentId, TabReview>,
     _subscriptions: Vec<Subscription>,
 }
@@ -89,15 +95,20 @@ impl DocumentTabBar {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut subscriptions = Vec::new();
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-            subscriptions.push(cx.subscribe(&ws, |this, _, change: &WorkspaceChanged, cx| {
-                if matches!(
-                    change,
-                    WorkspaceChanged::Activated(_) | WorkspaceChanged::Opened(_)
-                ) {
-                    this.keep_current_in_view(cx);
-                }
-                cx.notify();
-            }));
+            subscriptions.push(
+                cx.subscribe(&ws, |this, ws, change: &WorkspaceChanged, cx| {
+                    let shown = ws.read(cx).current_tab(ws.read(cx).active_window());
+                    if std::mem::replace(&mut this.shown_tab, shown) != shown
+                        || matches!(
+                            change,
+                            WorkspaceChanged::Activated(_) | WorkspaceChanged::Opened(_)
+                        )
+                    {
+                        this.keep_current_in_view(cx);
+                    }
+                    cx.notify();
+                }),
+            );
             subscriptions.push(cx.observe(&ws, |_, _, cx| cx.notify()));
         }
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
@@ -106,6 +117,7 @@ impl DocumentTabBar {
         Self {
             scroll: ScrollHandle::new(),
             drawn: Vec::new(),
+            shown_tab: None,
             focus: HashMap::new(),
             reviews: HashMap::new(),
             _subscriptions: subscriptions,
@@ -117,27 +129,64 @@ impl DocumentTabBar {
             return Vec::new();
         };
         let ws = ws.0.read(cx);
-        let active = ws.active_document();
-        ws.open_documents()
+        let current = ws.current_tab(ws.active_window());
+        ws.tabs()
             .iter()
             .filter_map(|&id| {
-                let text = ws.tab_text(id, cx)?;
-                Some(DocumentTab {
-                    id,
-                    name: text.name,
-                    title: ws.tab_name(id, cx)?,
-                    unsaved_step: text.unsaved_step,
-                    current: active == Some(id),
-                    reference: ws.reference() == Some(id),
-                })
+                let mut tab = match id {
+                    TabId::Document(document) => Self::document_tab(document, ws, cx)?,
+                    TabId::View(view) => {
+                        let state = ws.view_state(view)?;
+                        DocumentTab {
+                            id,
+                            name: state.title.to_string(),
+                            title: state.title.to_string(),
+                            icon: Some(state.icon),
+                            tooltip: state.tooltip.clone(),
+                            modified: state.changed,
+                            unsaved_step: None,
+                            current: false,
+                            reference: false,
+                        }
+                    }
+                };
+                tab.current = current == Some(id);
+                Some(tab)
             })
             .collect()
     }
 
-    /// Whether the strip shows: Qt hides it while the window shows Home, which is whenever no document is open.
+    fn document_tab(id: DocumentId, ws: &WorkspaceEntity, cx: &App) -> Option<DocumentTab> {
+        let text = ws.tab_text(id, cx)?;
+        Some(DocumentTab {
+            id: id.into(),
+            name: text.name,
+            title: ws.tab_name(id, cx)?,
+            icon: None,
+            tooltip: None,
+            modified: text.unsaved_step.is_some(),
+            unsaved_step: text.unsaved_step,
+            current: false,
+            reference: ws.reference() == Some(id),
+        })
+    }
+
+    /// Whether the strip shows: Qt hides it while the window shows Home, which is whenever no tab is open.
     pub fn shown(cx: &App) -> bool {
         cx.try_global::<WorkspaceHandle>()
-            .is_some_and(|ws| !ws.0.read(cx).open_documents().is_empty())
+            .is_some_and(|ws| !ws.0.read(cx).tabs().is_empty())
+    }
+
+    /// The width that shows the current tab whole beside the new-tab button, as last drawn.
+    pub fn minimum_width(&self, cx: &App) -> Pixels {
+        let tabs = Self::tabs(cx);
+        let drawn = |index| {
+            self.scroll
+                .bounds_for_item(index)
+                .map_or(px(0.0), |bounds| bounds.size.width)
+        };
+        let current = tabs.iter().position(|tab| tab.current).map(drawn);
+        current.unwrap_or_default() + px(NEW_TAB_GAP) + drawn(tabs.len())
     }
 
     fn keep_current_in_view(&self, cx: &App) {
@@ -173,7 +222,7 @@ impl DocumentTabBar {
         Some((widths, f32::from(from_start)))
     }
 
-    fn first_visible(&self, rtl: bool) -> Option<DocumentId> {
+    fn first_visible(&self, rtl: bool) -> Option<TabId> {
         let row = self.scroll.bounds();
         let (widths, hidden) = self.drawn_row(if rtl { row.right() } else { row.left() }, rtl)?;
         let mut end = 0.0_f32;
@@ -203,19 +252,14 @@ impl DocumentTabBar {
         };
         if place != from {
             ws.update(cx, |ws, cx| {
-                if let Some(window) = ws.window_of(id) {
+                if let Some(window) = ws.tab_window(id) {
                     ws.move_tab(id, window, place, cx);
                 }
             });
         }
     }
 
-    fn request_menu(
-        &self,
-        tab: Option<DocumentId>,
-        position: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
+    fn request_menu(&self, tab: Option<TabId>, position: Point<Pixels>, cx: &mut Context<Self>) {
         let rtl = cx.global::<I18nHandle>().0.read(cx).right_to_left();
         cx.emit(DocumentTabBarEvent::MenuRequested {
             tab,
@@ -226,7 +270,7 @@ impl DocumentTabBar {
 
     fn on_tab_key(
         &mut self,
-        id: DocumentId,
+        id: TabId,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -296,9 +340,9 @@ impl DocumentTabBar {
         }
     }
 
-    fn select(id: DocumentId, cx: &mut App) {
+    fn select(id: TabId, cx: &mut App) {
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-            ws.update(cx, |ws, cx| ws.set_active(id, cx));
+            ws.update(cx, |ws, cx| ws.select_tab(id, cx));
         }
     }
 
@@ -313,11 +357,14 @@ impl DocumentTabBar {
 
     fn tip_text(tab: &DocumentTab, review: &TabReview, cx: &App) -> String {
         let i18n = cx.global::<I18nHandle>().0.read(cx);
-        let mut lines = vec![tab.title.clone()];
+        let first = tab.tooltip.as_ref().map(ToString::to_string);
+        let mut lines = vec![first.unwrap_or_else(|| tab.title.clone())];
         if let Some(step) = tab.unsaved_step {
             let mut args = FluentArgs::new();
             args.set("arg1", step.to_string());
             lines.push(i18n.format("tabs-modified-history-step", &args));
+        } else if tab.modified {
+            lines.push(i18n.get("tabs-modified").into_owned());
         }
         if review.waiting > 0 {
             lines.push(Self::review_text(review, cx));
@@ -338,7 +385,7 @@ impl DocumentTabBar {
     fn state_text(tab: &DocumentTab, cx: &App) -> String {
         let i18n = cx.global::<I18nHandle>().0.read(cx);
         [
-            (tab.unsaved_step.is_some(), "tabs-modified"),
+            (tab.modified, "tabs-modified"),
             (tab.reference, "tabs-protected-reference"),
         ]
         .into_iter()
@@ -376,7 +423,11 @@ impl DocumentTabBar {
             args.set("arg1", tab.title.clone());
             i18n.format("tabs-close-e51898a3", &args)
         };
-        let review = self.reviews.get(&id).cloned().unwrap_or_default();
+        let review = id
+            .document()
+            .and_then(|document| self.reviews.get(&document))
+            .cloned()
+            .unwrap_or_default();
         let tip = Self::tip_text(tab, &review, cx);
         let state_text = Self::state_text(tab, cx);
         let focus = self.focus[&id].clone();
@@ -437,7 +488,10 @@ impl DocumentTabBar {
         });
 
         div()
-            .id(("document-tab", tab.id.0))
+            .id(match id {
+                TabId::Document(id) => ("document-tab", id.0),
+                TabId::View(id) => ("view-tab", id.0),
+            })
             .role(Role::Tab)
             .aria_label(tab.title.clone())
             .aria_selected(tab.current)
@@ -485,7 +539,11 @@ impl DocumentTabBar {
                         .border_color(colour_to_rgba(roles.focus())),
                 )
             })
-            .when(tab.unsaved_step.is_some(), |d| {
+            .children(
+                tab.icon
+                    .and_then(|role| icon(role, 16.0, ink, ink, window, cx)),
+            )
+            .when(tab.modified, |d| {
                 d.children(icon("document-modified", 16.0, ink, ink, window, cx))
             })
             .child(SharedString::from(tab.name.clone()))
@@ -566,8 +624,8 @@ impl Render for DocumentTabBar {
             window,
             cx,
         )
-        .when(dir.is_rtl(), |d| d.mr(px(4.0)))
-        .when(!dir.is_rtl(), |d| d.ml(px(4.0)))
+        .when(dir.is_rtl(), |d| d.mr(px(NEW_TAB_GAP)))
+        .when(!dir.is_rtl(), |d| d.ml(px(NEW_TAB_GAP)))
         .role(Role::Button)
         .aria_label(new_tab_label.clone())
         .tooltip(text_tooltip(new_tab_label))

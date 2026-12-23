@@ -279,6 +279,7 @@ impl Render for TagPicker {
         div()
             .id("visual-tag-picker")
             .occlude()
+            .child(hikari_shell::covers_web_views())
             .w(px(268.0))
             .p(px(4.0))
             .rounded(px(ThemeMetrics::POPUP_RADIUS))

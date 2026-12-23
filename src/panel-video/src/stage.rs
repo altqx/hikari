@@ -3,15 +3,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, BorrowAppContext as _, Bounds, CursorStyle, Element, ElementId, GlobalElementId, Hitbox,
-    HitboxBehavior, InspectorElementId, LayoutId, Pixels, Rgba, Style, VideoFrameData, Window,
-    fill, point, px, relative, size,
+    App, BorderStyle, BorrowAppContext as _, Bounds, ContentMask, CursorStyle, Element, ElementId,
+    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, LayoutId, Pixels, Rgba, Style,
+    VideoFrameData, Window, fill, outline, point, px, relative, size,
 };
 use hikari_seams::{Point2D, Rect2D, VideoViewport};
 use hikari_settings::WindowId;
 use hikari_shell::{VideoOverlayRegistry, WorkspaceHandle};
 use hikari_video_panel_fit::Size as FitSize;
-use hikari_visual_tools::{Resolution, script_resolution};
+use hikari_visual_tools::{Resolution, SourceGeometry, VideoView, ZoomModel, script_resolution};
 
 use crate::source::{SUBTITLE_SURFACE_ID, VIDEO_SURFACE_ID, VideoFrameSource, VideoSourceMeta};
 
@@ -29,6 +29,14 @@ pub struct StagePaintStats {
     pub cursor_hidden: bool,
 }
 
+const ZOOM_FRAME_DIM: Rgba = Rgba {
+    r: 0.0,
+    g: 0.0,
+    b: 0.0,
+    a: 136.0 / 255.0,
+};
+const ZOOM_EDGE_REACH: f32 = 5.0;
+
 /// Mutable stage state shared between [`crate::VideoPanelView`] and [`VideoStageElement`].
 #[derive(Debug, Default)]
 pub(crate) struct StageShared {
@@ -38,6 +46,133 @@ pub(crate) struct StageShared {
     pub pending_snap_stage: Option<FitSize>,
     pub suppress_next_snap: bool,
     pub stats: StagePaintStats,
+    pub view: VideoView,
+    pub zoom_cursor: Option<CursorStyle>,
+    geometry: Option<SourceGeometry>,
+    level_stale: bool,
+}
+
+impl StageShared {
+    fn follow_layout(
+        &mut self,
+        geometry: Option<SourceGeometry>,
+        aspect: f64,
+        stage: Rect2D,
+        scale_factor: f32,
+        model: ZoomModel,
+    ) {
+        let view = &mut self.view;
+        view.set_zoom_model(model);
+        view.set_device_pixel_ratio(f64::from(scale_factor));
+        if geometry != self.geometry {
+            self.geometry = geometry;
+            match geometry {
+                Some(geometry) => view.open(geometry),
+                None => view.close(),
+            }
+        }
+        if view.aspect_ratio() != aspect as f32 {
+            view.set_aspect_ratio(aspect as f32);
+        }
+        let (width, height) = (view.to_device(stage.width), view.to_device(stage.height));
+        if (width, height) != (view.client_width(), view.client_height()) {
+            view.set_client(width, height, 0);
+        }
+    }
+
+    /// The zoom and the logical offset that take the fitted picture to where the view shows it.
+    fn zoom_and_pan(&self) -> (f64, Point2D) {
+        let view = &self.view;
+        if view.zoom_model() == ZoomModel::Aegisub35 {
+            let pan = view.pan();
+            let pan = Point2D::new(view.to_logical(pan.x), view.to_logical(pan.y));
+            return (view.content_zoom(), pan);
+        }
+        let (crop, picture) = (view.source_rect(), view.video_rect());
+        if crop.width() <= 0 || !view.has_video() {
+            return (1.0, Point2D::default());
+        }
+        let zoom = f64::from(view.frame_width()) / f64::from(crop.width());
+        let offset = |frame: i32, crop_ends: i32, shown: i32| {
+            let scale = f64::from(shown) / f64::from(frame) * zoom;
+            view.to_logical(f64::from(frame - crop_ends) / 2.0 * scale)
+        };
+        let pan = Point2D::new(
+            offset(view.frame_width(), crop.left + crop.right, picture.width()),
+            offset(
+                view.frame_height(),
+                crop.top + crop.bottom,
+                picture.height(),
+            ),
+        );
+        (zoom, pan)
+    }
+
+    pub fn zoom_frame_shown(&self) -> bool {
+        self.view.has_video() && self.view.zoom_mode()
+    }
+
+    /// Whether the pointer's shape changes at device pixel (`x`, `y`).
+    pub fn point_at_zoom_frame(&mut self, x: i32, y: i32) -> bool {
+        let edges = self.view.zoom_rect();
+        let near = |at: i32, edge: f32| (at as f32 - edge).abs() < ZOOM_EDGE_REACH;
+        // MUST KILL: at a corner the bottom edge wins over the right, the right over the top
+        let cursor = if near(y, edges.height) {
+            Some(CursorStyle::ResizeUpDown)
+        } else if near(x, edges.width) {
+            Some(CursorStyle::ResizeLeftRight)
+        } else if near(y, edges.y) {
+            Some(CursorStyle::ResizeUpDown)
+        } else if near(x, edges.x) {
+            Some(CursorStyle::ResizeLeftRight)
+        } else {
+            None
+        };
+        std::mem::replace(&mut self.zoom_cursor, cursor) != cursor
+    }
+
+    /// Where the legacy model crops the zoomed picture, relative to the stage.
+    fn picture_clip(&self) -> Option<Rect2D> {
+        let view = &self.view;
+        (view.zoom_model() == ZoomModel::Legacy).then(|| {
+            let picture = view.video_rect();
+            let logical = |device: i32| view.to_logical(f64::from(device));
+            Rect2D::new(
+                logical(picture.left),
+                logical(picture.top),
+                logical(picture.width()),
+                logical(picture.height()),
+            )
+        })
+    }
+
+    /// The dimmed parts around the zoom frame and the frame itself, relative to the stage.
+    fn zoom_frame(&self) -> ([Rect2D; 4], Rect2D) {
+        let view = &self.view;
+        let (edges, picture) = (view.zoom_rect(), view.video_rect());
+        let logical = |device: f32| view.to_logical(f64::from(device));
+        let (left, top) = (logical(edges.x), logical(edges.y));
+        let (right, bottom) = (logical(edges.width - 1.0), logical(edges.height - 1.0));
+        let full_width = logical(picture.right as f32);
+        let full_height = logical(picture.bottom as f32);
+        let hole_height = bottom - top;
+        (
+            [
+                Rect2D::new(0.0, 0.0, full_width, top.max(0.0)),
+                Rect2D::new(0.0, bottom, full_width, (full_height - bottom).max(0.0)),
+                Rect2D::new(0.0, top, left.max(0.0), hole_height),
+                Rect2D::new(right, top, (full_width - right).max(0.0), hole_height),
+            ],
+            Rect2D::new(left, top, right - left + 1.0, hole_height + 1.0),
+        )
+    }
+}
+
+fn bounds_of(rect: Rect2D) -> Bounds<Pixels> {
+    Bounds::new(
+        point(px(rect.x as f32), px(rect.y as f32)),
+        size(px(rect.width as f32), px(rect.height as f32)),
+    )
 }
 
 /// Computes the fitted picture rectangle inside `stage` for `aspect_height_over_width`,
@@ -85,8 +220,8 @@ pub(crate) struct StagePaintInput {
     pub matte: Rgba,
     pub meta: Option<VideoSourceMeta>,
     pub aspect_override: Option<f64>,
-    pub zoom: f64,
-    pub pan: Point2D,
+    pub zoom_model: ZoomModel,
+    pub zoom_frame_ink: Rgba,
     pub frame: Option<i64>,
     pub pts_ms: i64,
     pub video_frame: Option<Arc<VideoFrameData>>,
@@ -127,19 +262,33 @@ impl VideoStageElement {
             None
         };
 
-        let (video_width, video_height, sar_num, sar_den, image_rect) =
-            if let Some(meta) = &self.input.meta {
-                let aspect = meta
-                    .fit_aspect_height_over_width(self.input.aspect_override)
-                    .unwrap_or(9.0 / 16.0);
-                let img =
-                    compute_fitted_image_rect(stage_rect, aspect, self.input.zoom, self.input.pan);
-                (meta.width, meta.height, meta.sar_num, meta.sar_den, img)
-            } else {
-                (0, 0, 1, 1, Rect2D::default())
-            };
+        let meta = self.input.meta.as_ref();
+        let aspect = meta
+            .and_then(|meta| meta.fit_aspect_height_over_width(self.input.aspect_override))
+            .unwrap_or(9.0 / 16.0);
+        let scale_factor = scale_factor.max(f32::EPSILON);
 
         let mut shared = self.input.shared.borrow_mut();
+        let level = shared.view.readout_percent();
+        shared.follow_layout(
+            meta.map(|m| SourceGeometry::new(m.width, m.height, m.sar_num, m.sar_den)),
+            aspect,
+            stage_rect,
+            scale_factor,
+            self.input.zoom_model,
+        );
+        shared.level_stale |= shared.view.readout_percent() != level;
+        let (zoom, pan) = shared.zoom_and_pan();
+        let (video_width, video_height, sar_num, sar_den, image_rect) = match meta {
+            Some(meta) => (
+                meta.width,
+                meta.height,
+                meta.sar_num,
+                meta.sar_den,
+                compute_fitted_image_rect(stage_rect, aspect, zoom, pan),
+            ),
+            None => (0, 0, 1, 1, Rect2D::default()),
+        };
         let prev = shared.viewport;
         let next_without_gen = VideoViewport {
             script_width: script.map_or(prev.script_width, |r| f64::from(r.width)),
@@ -150,9 +299,9 @@ impl VideoStageElement {
             sar_den,
             stage_rect,
             image_rect,
-            zoom: self.input.zoom,
-            pan: self.input.pan,
-            scale_factor: scale_factor.max(f32::EPSILON),
+            zoom,
+            pan,
+            scale_factor,
             frame: self.input.frame,
             pts_ms: self.input.pts_ms,
             generation: prev.generation,
@@ -240,6 +389,14 @@ impl Element for VideoStageElement {
         } else {
             (CursorStyle::Arrow, false)
         };
+        let (cursor, hides_cursor) = {
+            let shared = self.input.shared.borrow();
+            if shared.zoom_frame_shown() {
+                (shared.zoom_cursor.unwrap_or(CursorStyle::Arrow), false)
+            } else {
+                (cursor, hides_cursor)
+            }
+        };
         let cursor_hidden = hides_cursor || self.input.force_hide_cursor;
         {
             let mut shared = self.input.shared.borrow_mut();
@@ -268,27 +425,28 @@ impl Element for VideoStageElement {
     ) {
         if !prepaint.cursor_hidden {
             window.set_cursor_style(prepaint.cursor, &prepaint.hitbox);
-        } else {
-            // MUST KILL: gpui 0.3.0 has no CursorStyle::None or Window::hide_cursor yet
+        }
+        if self.input.force_hide_cursor
+            && window.is_window_active()
+            && prepaint.hitbox.is_hovered(window)
+        {
+            cx.hide_cursor_until_mouse_moves();
         }
         window.paint_quad(fill(bounds, self.input.matte));
 
         let viewport = prepaint.viewport;
         if viewport.image_rect.is_valid() {
-            let image_bounds = Bounds::new(
-                point(
-                    px(viewport.image_rect.x as f32),
-                    px(viewport.image_rect.y as f32),
-                ),
-                size(
-                    px(viewport.image_rect.width as f32),
-                    px(viewport.image_rect.height as f32),
-                ),
-            );
+            let image_bounds = bounds_of(viewport.image_rect);
+            let clip = self.input.shared.borrow().picture_clip();
+            let mask = clip.map(|clip| ContentMask {
+                bounds: bounds_of(clip) + bounds.origin,
+            });
 
             if let Some(video_frame) = self.input.video_frame.clone() {
                 let generation = video_frame.generation;
-                window.paint_video_frame(image_bounds, VIDEO_SURFACE_ID, video_frame);
+                window.with_content_mask(mask, |window| {
+                    window.paint_video_frame(image_bounds, VIDEO_SURFACE_ID, video_frame);
+                });
                 let mut shared = self.input.shared.borrow_mut();
                 shared.stats.video_paints += 1;
                 shared.stats.last_video_generation = Some(generation);
@@ -297,7 +455,9 @@ impl Element for VideoStageElement {
             if let Some(subtitle_frame) = self.input.subtitle_frame.clone() {
                 let generation = subtitle_frame.generation;
                 let dirty = subtitle_frame.dirty_rect;
-                window.paint_video_frame(image_bounds, SUBTITLE_SURFACE_ID, subtitle_frame);
+                window.with_content_mask(mask, |window| {
+                    window.paint_video_frame(image_bounds, SUBTITLE_SURFACE_ID, subtitle_frame);
+                });
                 let mut shared = self.input.shared.borrow_mut();
                 shared.stats.subtitle_paints += 1;
                 shared.stats.last_subtitle_generation = Some(generation);
@@ -314,10 +474,78 @@ impl Element for VideoStageElement {
             self.input.shared.borrow_mut().stats.overlay_paints += 1;
         }
 
+        if std::mem::take(&mut self.input.shared.borrow_mut().level_stale) {
+            window.on_next_frame(|window, _| window.refresh());
+        }
+        let zoom_frame = {
+            let shared = self.input.shared.borrow();
+            shared.zoom_frame_shown().then(|| shared.zoom_frame())
+        };
+        if let Some((dimmed, frame)) = zoom_frame {
+            for part in dimmed {
+                window.paint_quad(fill(bounds_of(part) + bounds.origin, ZOOM_FRAME_DIM));
+            }
+            window.paint_quad(outline(
+                bounds_of(frame) + bounds.origin,
+                self.input.zoom_frame_ink,
+                BorderStyle::Solid,
+            ));
+        }
+
         if prepaint.viewport_changed
             && let Some(source) = &self.input.source
         {
             source.on_viewport_changed(&viewport);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown_picture(stage: &StageShared, area: Rect2D) -> Rect2D {
+        let (zoom, pan) = stage.zoom_and_pan();
+        compute_fitted_image_rect(area, 9.0 / 16.0, zoom, pan)
+    }
+
+    #[test]
+    fn zooming_keeps_the_point_under_the_pointer_and_the_legacy_crop_fills_the_picture() {
+        let area = Rect2D::new(40.0, 30.0, 800.0, 600.0);
+        let geometry = Some(SourceGeometry::new(1920, 1080, 1, 1));
+        let scale = 1.5;
+        let mut stage = StageShared::default();
+        stage.follow_layout(
+            geometry,
+            9.0 / 16.0,
+            area,
+            scale as f32,
+            ZoomModel::Aegisub35,
+        );
+
+        let pointer = Point2D::new(240.0, 210.0);
+        let under_pointer = |picture: Rect2D| {
+            Point2D::new(
+                (pointer.x - picture.x) / picture.width,
+                (pointer.y - picture.y) / picture.height,
+            )
+        };
+        let before = under_pointer(shown_picture(&stage, area));
+        for _ in 0..3 {
+            let at = ((pointer.x - area.x) * scale, (pointer.y - area.y) * scale);
+            stage.view.wheel_zoom(1.0, at.0, at.1);
+        }
+        let zoomed = shown_picture(&stage, area);
+        let after = under_pointer(zoomed);
+        assert!(zoomed.width > 1.4 * area.width);
+        assert!((after.x - before.x).abs() < 2e-3 && (after.y - before.y).abs() < 2e-3);
+
+        stage.follow_layout(geometry, 9.0 / 16.0, area, scale as f32, ZoomModel::Legacy);
+        stage.view.zoom_at(2.0, 0, 0);
+        let picture = shown_picture(&stage, area);
+        let clip = stage.picture_clip().expect("the legacy model crops");
+        assert!((picture.x - area.x - clip.x).abs() < 1.0);
+        assert!((picture.y - area.y - clip.y).abs() < 1.0);
+        assert!((picture.width - 2.0 * clip.width).abs() < 2.0);
     }
 }
