@@ -88,6 +88,7 @@ pub mod unapplied_work;
 pub mod video_cover;
 pub mod video_overlay;
 mod video_preview;
+pub mod video_still;
 pub mod wheel_scroll;
 pub mod widgets;
 pub mod window_frame;
