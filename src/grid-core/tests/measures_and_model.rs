@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::collections::HashSet;
+
 use hikari_document::{Selection, SubtitleDocument};
 use hikari_grid_core::{
     GridColumn, LineFilterModel, LineTableModel, MeasureOptions, legacy_cps, measure_line,
@@ -114,6 +116,12 @@ fn passes_the_model_tester() {
             assert!(sr < m.row_count());
             assert_eq!(f.proxy_row(sr), Some(pr));
         }
+        let every_line: HashSet<LineId> = (0..m.row_count()).filter_map(|r| m.line_at(r)).collect();
+        let passing: HashSet<LineId> = (0..m.row_count())
+            .filter(|&r| f.passes(m, r))
+            .filter_map(|r| m.line_at(r))
+            .collect();
+        assert_eq!(f.passing_lines(m).unwrap_or(every_line), passing);
     };
 
     model.set_document(&load(LINES), None);

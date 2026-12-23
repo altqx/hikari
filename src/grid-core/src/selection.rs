@@ -1,34 +1,20 @@
-use std::collections::HashMap;
-
 use hikari_document::Selection;
 use hikari_subtitle::LineId;
 
+use crate::model::{LineFilterModel, LineTableModel};
+
 /// Document-order and displayed-order Grid selection state transitions.
-pub struct GridSelection {
-    document: Vec<LineId>,
-    document_index: HashMap<LineId, usize>,
-    displayed: Vec<LineId>,
-    displayed_index: HashMap<LineId, usize>,
+pub struct GridSelection<'a> {
+    document: &'a LineTableModel,
+    displayed: &'a LineFilterModel,
     change_active: bool,
 }
 
-impl GridSelection {
-    pub fn new(document: Vec<LineId>, displayed: Vec<LineId>) -> Self {
-        let document_index = document
-            .iter()
-            .enumerate()
-            .map(|(i, &id)| (id, i))
-            .collect();
-        let displayed_index = displayed
-            .iter()
-            .enumerate()
-            .map(|(i, &id)| (id, i))
-            .collect();
+impl<'a> GridSelection<'a> {
+    pub fn new(document: &'a LineTableModel, displayed: &'a LineFilterModel) -> Self {
         Self {
             document,
-            document_index,
             displayed,
-            displayed_index,
             change_active: true,
         }
     }
@@ -37,52 +23,31 @@ impl GridSelection {
         self.change_active = on;
     }
 
-    fn doc_index(&self, id: LineId) -> Option<usize> {
-        self.document_index.get(&id).copied()
-    }
-
-    fn disp_index(&self, id: LineId) -> Option<usize> {
-        self.displayed_index.get(&id).copied()
-    }
-
     fn interval(&self, a: LineId, b: LineId) -> Vec<LineId> {
-        let (Some(mut i), Some(mut j)) = (self.doc_index(a), self.doc_index(b)) else {
+        let (Some(i), Some(j)) = (self.document.row_of(a), self.document.row_of(b)) else {
             return vec![b];
         };
-        if i > j {
-            std::mem::swap(&mut i, &mut j);
-        }
-        self.document[i..=j].to_vec()
+        (i.min(j)..=i.max(j))
+            .filter_map(|row| self.document.line_at(row))
+            .collect()
     }
 
     pub fn displayed_from(&self, origin: Option<LineId>, rows: i64) -> Option<LineId> {
-        if self.displayed.is_empty() {
-            return None;
-        }
-        let at: i64 = match origin.and_then(|id| self.disp_index(id)) {
-            Some(idx) => idx as i64,
-            None => match origin.and_then(|id| self.doc_index(id)) {
-                Some(doc) => {
-                    let mut found = None;
-                    for (k, &disp_id) in self.displayed.iter().enumerate() {
-                        if self.doc_index(disp_id).is_some_and(|d| d >= doc) {
-                            found = Some(if rows > 0 { k as i64 - 1 } else { k as i64 });
-                            break;
-                        }
-                    }
-                    found.unwrap_or(self.displayed.len() as i64)
-                }
-                None => {
-                    if rows > 0 {
-                        -1
-                    } else {
-                        0
-                    }
-                }
+        let last = self.displayed.row_count().checked_sub(1)?;
+        let at = match origin.and_then(|id| self.document.row_of(id)) {
+            Some(row) => match self.displayed.proxy_row(row) {
+                Some(shown) => shown as i64,
+                None => match self.displayed.first_shown_from(row) {
+                    Some(shown) if rows > 0 => shown as i64 - 1,
+                    Some(shown) => shown as i64,
+                    None => last as i64 + 1,
+                },
             },
+            None if rows > 0 => -1,
+            None => 0,
         };
-        let target = (at + rows).clamp(0, (self.displayed.len() - 1) as i64) as usize;
-        Some(self.displayed[target])
+        let target = (at + rows).clamp(0, last as i64) as usize;
+        self.document.line_at(self.displayed.source_row(target)?)
     }
 
     pub fn plain(&self, current: &Selection, destination: LineId) -> Selection {
@@ -164,7 +129,9 @@ impl GridSelection {
 
     pub fn select_all(&self, current: &Selection) -> Selection {
         let mut s = current.clone();
-        s.selected = self.document.iter().copied().collect();
+        s.selected = (0..self.document.row_count())
+            .filter_map(|row| self.document.line_at(row))
+            .collect();
         s
     }
 }
