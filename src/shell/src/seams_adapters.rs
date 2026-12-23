@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -8,10 +9,9 @@ use gpui::{Context, Entity, EventEmitter, Global, SharedString};
 use hikari_document::{DocumentId, LineId};
 use hikari_seams::{
     AudioMetadata, AudioTrackMeta, ChapterMarker, EditorField, EditorFocusChannel,
-    EditorFocusRequest, FontEnvironment, MediaTimeline, PlaybackClock, PlaybackRangeUs,
-    ProblemCounts, ProblemMarker, ProblemMarkersSnapshot, ProblemMarkersStore, ProblemSeverity,
-    RowMark, RowMarksSnapshot, RowMarksStore, ServiceRegistry, TextOffsetSpace, Timecodes,
-    VideoMetadata,
+    EditorFocusRequest, FontEnvironment, MediaTimeline, PlaybackClock, ProblemCounts,
+    ProblemMarker, ProblemMarkersSnapshot, ProblemMarkersStore, ProblemSeverity, RowMark,
+    RowMarksSnapshot, RowMarksStore, ServiceRegistry, TextOffsetSpace, Timecodes, VideoMetadata,
 };
 use hikari_task_pool::TaskPool;
 
@@ -36,15 +36,28 @@ pub struct MediaSessionChanged {
     pub timeline_generation: u64,
 }
 
+/// What another panel asks of the video. The Video panel carries it out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoRequest {
+    /// Play this time over and over until a pause or a seek.
+    LoopSpan {
+        start_ms: i64,
+        end_ms: i64,
+    },
+    Pause,
+}
+
 /// Thin GPUI [`Entity`] adapter over `hikari-seams` [`PlaybackClock`] and [`MediaTimeline`].
 pub struct MediaSessionEntity {
     clock: PlaybackClock,
     timeline: MediaTimeline,
     previews: VideoPreviews,
+    video_loops: bool,
     font_environment: FontEnvironment,
 }
 
 impl EventEmitter<MediaSessionChanged> for MediaSessionEntity {}
+impl EventEmitter<VideoRequest> for MediaSessionEntity {}
 
 /// Whether karaoke tap timing is on in the Audio panel.
 pub struct TapTimingOn(pub bool);
@@ -63,6 +76,7 @@ impl MediaSessionEntity {
             clock: PlaybackClock::default(),
             timeline: MediaTimeline::new(),
             previews: VideoPreviews::default(),
+            video_loops: false,
             font_environment: FontEnvironment::default(),
         }
     }
@@ -179,12 +193,16 @@ impl MediaSessionEntity {
         self.update_clock(|clock| clock.set_rate(rate, now), cx)
     }
 
-    pub fn set_loop_range_us(
-        &mut self,
-        range: Option<PlaybackRangeUs>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.update_clock(|clock| clock.set_loop_range_us(range), cx)
+    /// Whether the video plays one span over and over.
+    pub fn video_loops(&self) -> bool {
+        self.video_loops
+    }
+
+    pub fn set_video_loops(&mut self, loops: bool, cx: &mut Context<Self>) {
+        if self.video_loops != loops {
+            self.video_loops = loops;
+            cx.notify();
+        }
     }
 
     pub fn sync_audio_master_us(
@@ -414,11 +432,19 @@ pub struct ProblemsChanged {
     pub row_marks_changed: bool,
 }
 
+/// The shown QC notes of the active Document, for the Grid's flags.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QcMarks {
+    pub notes: HashMap<LineId, Vec<String>>,
+    pub current: Option<LineId>,
+}
+
 /// Thin GPUI [`Entity`] adapter over [`ProblemMarkersStore`] and [`RowMarksStore`].
 pub struct ProblemsEntity {
     problems: ProblemMarkersStore,
     row_marks: RowMarksStore,
     row_marks_since: Option<SharedString>,
+    qc_marks: QcMarks,
 }
 
 impl EventEmitter<ProblemsChanged> for ProblemsEntity {}
@@ -435,6 +461,7 @@ impl ProblemsEntity {
             problems: ProblemMarkersStore::new(),
             row_marks: RowMarksStore::new(),
             row_marks_since: None,
+            qc_marks: QcMarks::default(),
         }
     }
 
@@ -444,6 +471,24 @@ impl ProblemsEntity {
 
     pub fn row_marks(&self) -> &RowMarksSnapshot {
         self.row_marks.snapshot()
+    }
+
+    pub fn qc_marks(&self) -> &QcMarks {
+        &self.qc_marks
+    }
+
+    pub fn set_qc_marks(&mut self, marks: QcMarks, cx: &mut Context<Self>) {
+        if marks == self.qc_marks {
+            return;
+        }
+        self.qc_marks = marks;
+        cx.emit(ProblemsChanged {
+            problems_generation: self.problems.snapshot().generation(),
+            row_marks_generation: self.row_marks.snapshot().generation(),
+            problems_changed: false,
+            row_marks_changed: true,
+        });
+        cx.notify();
     }
 
     #[inline]

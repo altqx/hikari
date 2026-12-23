@@ -148,6 +148,76 @@ pub fn darker(colour: Colour, factor: f32) -> Colour {
     Colour::from_rgba(to(r), to(g), to(b), colour.a())
 }
 
+/// Fusion's `highlightedOutline` for the accent: 25 % darker, or lightness 160 while brighter.
+pub(crate) fn highlighted_outline(accent: Colour) -> Colour {
+    const LIGHTNESS: f32 = 160.0;
+    let dark = darker(accent, 1.25);
+    let channels = [dark.r(), dark.g(), dark.b()].map(f32::from);
+    let max = channels.into_iter().fold(0.0, f32::max);
+    let min = channels.into_iter().fold(255.0, f32::min);
+    if max <= LIGHTNESS {
+        return dark;
+    }
+    let saturation = (max - min) / max;
+    let reach = (255.0 - LIGHTNESS) * saturation;
+    let [r, g, b] = channels.map(|c| {
+        let hue = if max > min {
+            (c - min) / (max - min)
+        } else {
+            0.5
+        };
+        (LIGHTNESS + reach * (2.0 * hue - 1.0)).round() as u8
+    });
+    Colour::from_rgba(r, g, b, dark.a())
+}
+
+/// Fusion's `buttonColor` for a pressed `button`, which its list rows also show while pressed.
+pub fn pressed_button_colour(button: Colour) -> Colour {
+    let [r, g, b] = [button.r(), button.g(), button.b()].map(i32::from);
+    let grey = (r * 11 + g * 16 + b * 5) / 32;
+    let lighter = 100 + ((180 - grey) / 6).max(1);
+    let lit = darker(button, 100.0 / lighter as f32);
+    let max = lit.r().max(lit.g()).max(lit.b());
+    let paler = |c: u8| max - (f32::from(max - c) * 0.75).round() as u8;
+    darker(
+        Colour::from_rgba(paler(lit.r()), paler(lit.g()), paler(lit.b()), button.a()),
+        1.1,
+    )
+}
+
+/// Fusion's `buttonOutline`.
+pub(crate) fn button_outline(colours: &ControlColours, highlighted: bool, enabled: bool) -> Colour {
+    if !enabled {
+        darker(darker(colours.panel, 1.4), 1.0 / 1.15)
+    } else if highlighted {
+        highlighted_outline(colours.accent)
+    } else {
+        darker(colours.panel, 1.4)
+    }
+}
+
+/// Qt's `QColor::lighter(factor * 100)`: multiplies the HSV value by `factor`, and takes what goes
+/// over the top off the saturation.
+pub fn lighter(colour: Colour, factor: f32) -> Colour {
+    let channels = [colour.r(), colour.g(), colour.b()].map(|c| f32::from(c) / 255.0);
+    let max = channels.into_iter().fold(0.0, f32::max);
+    let min = channels.into_iter().fold(1.0, f32::min);
+    if max <= 0.0 {
+        return colour;
+    }
+    let value = max * factor;
+    let saturation = ((max - min) / max - (value - 1.0).max(0.0)).max(0.0);
+    let [r, g, b] = channels.map(|c| {
+        let away = if max > min {
+            (max - c) / (max - min)
+        } else {
+            0.0
+        };
+        (value.min(1.0) * (1.0 - saturation * away) * 255.0).round() as u8
+    });
+    Colour::from_rgba(r, g, b, colour.a())
+}
+
 /// qt-final's `FocusFrame`: a 1 px outline just outside a control whose own border is `border` wide.
 /// Add it as the control's child.
 pub fn focus_outline(radius: f32, border: f32, colours: &ControlColours) -> Div {

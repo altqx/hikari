@@ -2,6 +2,7 @@ mod common;
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -11,11 +12,89 @@ use hikari_fonts::{
     FontPreviewSource, FontReport, FontRequest, FontServiceEnvironment, FontServicePort,
     MatroskaAttachmentInput, MatroskaFont, MatroskaFontTab, MatroskaFontTabStatus, ReimportCheck,
     SessionFonts, SystemFace, fonts_from_mkv_enabled, is_font_mimetype, is_mkv_extension,
-    matroska_fonts, reload_subtitle_fonts, save_matroska_fonts, sha256_bytes,
+    matroska_fonts, memory_fonts, read_matroska_font_tabs, reload_subtitle_fonts,
+    save_matroska_fonts, sha256_bytes, usable_matroska_fonts,
 };
-use hikari_seams::{MemoryFontSource, TextMeasurePort, TextMeasureStyle};
+use hikari_matroska::{
+    AttachmentBlob, AttachmentMeta, AttachmentReadLimits, AttachmentReader, MatroskaError,
+    MatroskaFailure,
+};
+use hikari_seams::{MemoryFont, MemoryFontSource, TextMeasurePort, TextMeasureStyle};
 
 use common::{fixture_base_ttf, fixture_collection_ttc, fixture_refresh_ttf, repo_root};
+
+/// Videos that each hold fonts with the given names and bytes.
+struct Videos(HashMap<PathBuf, Vec<(&'static str, &'static [u8])>>);
+
+impl AttachmentReader for Videos {
+    fn list(&self, path: &Path) -> Result<Vec<AttachmentMeta>, MatroskaError> {
+        let fonts = self
+            .0
+            .get(path)
+            .ok_or_else(|| MatroskaError::new(MatroskaFailure::CannotOpen, ""))?;
+        let metas = (0..).zip(fonts).map(|(uid, (name, bytes))| AttachmentMeta {
+            track: 1,
+            uid: Some(uid),
+            has_filename: true,
+            filename: name.as_bytes().to_vec(),
+            mimetype: b"font/ttf".to_vec(),
+            size: bytes.len() as u64,
+            description: None,
+        });
+        Ok(metas.collect())
+    }
+
+    fn read_attachment(
+        &self,
+        path: &Path,
+        uid: u64,
+        limits: AttachmentReadLimits,
+    ) -> Result<AttachmentBlob, MatroskaError> {
+        let meta = self.list(path)?.swap_remove(uid as usize);
+        let data = self.0[path][uid as usize].1;
+        if data.len() > limits.max_attachment_bytes {
+            return Err(MatroskaError::new(MatroskaFailure::LimitExceeded, ""));
+        }
+        let data = data.into();
+        Ok(AttachmentBlob { meta, data })
+    }
+}
+
+#[test]
+fn fonts_of_several_videos_never_share_a_name_and_repeats_are_left_out() {
+    let [first, second, lost, other] =
+        ["1.mkv", "2.mkv", "lost.mkv", "other.mp4"].map(PathBuf::from);
+    let videos = Videos(HashMap::from([
+        (
+            first.clone(),
+            vec![("a.ttf", &b"one"[..]), ("b.ttf", &b"both"[..])],
+        ),
+        (
+            second.clone(),
+            vec![("A.ttf", &b"two"[..]), ("b.ttf", &b"both"[..])],
+        ),
+    ]));
+    let limits = AttachmentReadLimits::default();
+    let paths = [first.clone(), second, lost, other];
+    let go_on = AtomicBool::new(false);
+    let tabs = read_matroska_font_tabs(&videos, &paths, limits, &go_on).expect("not cancelled");
+    let names = |tab: &MatroskaFontTab| -> Vec<String> {
+        tab.fonts.iter().map(|font| font.name.clone()).collect()
+    };
+    assert_eq!(names(&tabs[0]), ["a.ttf", "b.ttf"]);
+    assert_eq!(names(&tabs[1]), ["A (2).ttf"]);
+    assert_eq!(&tabs[1].fonts[0].data[..], b"two");
+    assert_eq!(tabs[2].status, MatroskaFontTabStatus::CannotOpen);
+    assert_eq!(tabs[3].status, MatroskaFontTabStatus::NotMkv);
+
+    let small = AttachmentReadLimits {
+        max_attachment_bytes: 3,
+        ..limits
+    };
+    let usable = usable_matroska_fonts(&videos, &first, small);
+    assert_eq!(usable.len(), 1);
+    assert_eq!(usable[0].name, "a.ttf");
+}
 
 struct PureBytesService;
 
@@ -183,6 +262,8 @@ fn font_attachments_and_their_names() {
         att(15, false, b"", b"application/vnd.ms-opentype", b"j"),
         att(16, true, b"dir/", b"font/ttf", b"k"),
         att(17, true, b".", b"FONT/TTF", b"l"),
+        att(18, true, b"DUP.ttf", b"font/ttf", b"h"),
+        att(19, true, b"DUP.ttf", b"font/ttf", b"m"),
     ];
     let fonts = matroska_fonts(&attachments);
     let names: Vec<&str> = fonts.iter().map(|f| f.name.as_str()).collect();
@@ -197,12 +278,13 @@ fn font_attachments_and_their_names() {
             "Zażółć.ttf",
             "Café.ttf",
             "dup.ttf",
-            "dup.ttf",
+            "dup (2).ttf",
             "attachment_15.otf",
             "attachment_16.ttf",
+            "DUP (3).ttf",
         ]
     );
-    assert_eq!(tracks, vec![6, 7, 8, 9, 10, 11, 13, 14, 15, 16]);
+    assert_eq!(tracks, vec![6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 19]);
     assert_eq!(fonts[1].data, attachments[1].data);
 }
 
@@ -238,23 +320,36 @@ fn mkv_sfnt_and_collection_mimetypes_and_session_fonts_dedup() {
 
     let mut session = SessionFonts::new();
     assert_eq!(session.generation(), 0);
-    assert!(session.set_mkv_fonts(&extracted));
+    let video = || -> Arc<[MemoryFont]> {
+        let fonts = extracted.iter().map(|font| FontAttachment {
+            name: font.name.clone(),
+            bytes: Arc::clone(&font.data),
+        });
+        memory_fonts(fonts, MemoryFontSource::MkvAttachment).into()
+    };
+    assert!(session.set_video_fonts(video()));
     assert_eq!(session.generation(), 1);
-    assert!(!session.set_mkv_fonts(&extracted));
+    assert!(!session.set_video_fonts(video()));
     assert_eq!(session.generation(), 1);
 
     // Duplicate bytes in external folder are SHA-256 deduplicated without adding a second MemoryFont.
-    assert!(!session.set_external_fonts(vec![FontAttachment {
-        name: "/ext/dup.ttf".to_owned(),
-        bytes: Arc::clone(&ttf),
-    }]));
+    let external = |bytes: Arc<[u8]>| {
+        let font = FontAttachment {
+            name: "/ext/dup.ttf".to_owned(),
+            bytes,
+        };
+        memory_fonts([font], MemoryFontSource::ExternalDirectory)
+    };
+    assert!(!session.set_external_fonts(external(Arc::clone(&ttf))));
+    assert!(!session.set_external_fonts(external(Arc::from(&ttf[..]))));
+    assert!(Arc::ptr_eq(&session.external_fonts()[0].bytes, &ttf));
     assert_eq!(session.generation(), 1);
     let snap = session.snapshot();
     assert_eq!(snap.memory_fonts.len(), 2);
     assert_eq!(snap.memory_fonts[0].sha256, sha256_bytes(&ttf));
     assert_eq!(snap.memory_fonts[0].source, MemoryFontSource::MkvAttachment);
 
-    assert!(session.clear_mkv_fonts());
+    assert!(session.set_video_fonts(Arc::from([])));
     assert_eq!(session.generation(), 2);
     assert_eq!(session.snapshot().memory_fonts.len(), 1);
     assert_eq!(

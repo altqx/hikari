@@ -4,10 +4,10 @@ use gpui::{App, SharedString};
 use hikari_ass::{ConversionReport, ConversionResult};
 use hikari_document::{Command, DocumentId, Selection, SubtitleDocument};
 use hikari_seams::Timecodes;
-use hikari_settings::ids;
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandError, DocumentSessionEntity, LogNoticeRequest, LogSeverity, MediaSessionHandle,
-    SettingsHandle, WorkspaceHandle, document_settings_window, post_notice,
+    CommandError, DocumentSessionEntity, LogNoticeRequest, LogSeverity, SettingsHandle,
+    WorkspaceHandle, document_settings_window, media_session_in, post_notice,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use hikari_tools::conversion::convert_document_with_collate_from_hub;
@@ -16,6 +16,7 @@ use hikari_tools::style_manager::StyleCatalogs;
 use super::dialog_window::{tr, tr_args, tr_count};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use super::saving::{Then, tab_title};
+use crate::document_commands::SaveFailure;
 
 /// qt-final's `extensionFor`: the extension a document's own format is saved with.
 pub(super) fn own_extension(format: SubtitleFormat) -> &'static str {
@@ -35,16 +36,29 @@ fn becomes_ass(format: SubtitleFormat, path: &Path) -> bool {
     own_extension(format) != "ass" && has_extension(path, "ass")
 }
 
-/// qt-final's `saveTargetFor`: `path`, ending in `.ass` or in the format's own extension.
-pub(super) fn save_target(format: SubtitleFormat, path: PathBuf) -> PathBuf {
-    let extension = own_extension(format);
-    if becomes_ass(format, &path) || has_extension(&path, extension) {
+/// The extension of a document whose format holds more than a Document shows, such as `.hss`.
+pub(super) fn native_extension(id: DocumentId, cx: &App) -> Option<&'static str> {
+    let entity = session(id, cx)?;
+    let native = entity.read(cx).parts().native.as_ref()?;
+    Some(native.format().extension())
+}
+
+pub(super) fn ending_in(path: PathBuf, extension: &str) -> PathBuf {
+    if has_extension(&path, extension) {
         return path;
     }
     let mut name = path.into_os_string();
     name.push(".");
     name.push(extension);
     name.into()
+}
+
+/// qt-final's `saveTargetFor`: `path`, ending in `.ass` or in the format's own extension.
+pub(super) fn save_target(format: SubtitleFormat, path: PathBuf) -> PathBuf {
+    if becomes_ass(format, &path) {
+        return path;
+    }
+    ending_in(path, own_extension(format))
 }
 
 fn session(id: DocumentId, cx: &App) -> Option<gpui::Entity<DocumentSessionEntity>> {
@@ -58,8 +72,9 @@ pub(super) fn format_of(id: DocumentId, cx: &App) -> Option<SubtitleFormat> {
     Some(session(id, cx)?.read(cx).parts().format)
 }
 
-fn video_frame_ms(cx: &App) -> Option<f64> {
-    let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
+fn video_frame_ms(window: WindowId, cx: &App) -> Option<f64> {
+    let media = media_session_in(window, cx)?;
+    let media = media.read(cx);
     media.timeline().video_path()?;
     match media.timeline().timecodes() {
         Timecodes::Cfr {
@@ -75,13 +90,14 @@ fn video_frame_ms(cx: &App) -> Option<f64> {
 /// `None` when Settings › Conversion has no valid frame rate.
 fn converted(id: DocumentId, source: &SubtitleDocument, cx: &App) -> Option<ConversionResult> {
     let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
+    let window = document_settings_window(id, cx);
     convert_document_with_collate_from_hub(
         source,
         SubtitleFormat::Ass,
         settings.hub(),
-        document_settings_window(id, cx),
+        window,
         &StyleCatalogs::new(super::style_catalog_folder(cx)),
-        video_frame_ms(cx),
+        video_frame_ms(window, cx),
         |a, b| {
             let lower = |text: &[u8]| String::from_utf8_lossy(text).to_lowercase();
             lower(a).cmp(&lower(b)).then_with(|| a.cmp(b))
@@ -177,12 +193,16 @@ pub(super) fn confirm(id: DocumentId, path: &Path, then: Then, cancelled: Then, 
     );
 }
 
+fn refused(why: String) -> SaveFailure {
+    SaveFailure::Refused(CommandError::Execution(why))
+}
+
 /// Converts `id` in one undo step when it is about to be written to an `.ass` file in another format.
 pub(crate) fn convert_for_save(
     id: DocumentId,
     destination: &Path,
     cx: &mut App,
-) -> Result<(), CommandError> {
+) -> Result<(), SaveFailure> {
     let Some(entity) = session(id, cx) else {
         return Ok(());
     };
@@ -191,7 +211,7 @@ pub(crate) fn convert_for_save(
     }
     entity
         .update(cx, |doc, cx| doc.prepare_save_with_flush(cx).map(drop))
-        .map_err(|err| CommandError::Execution(format!("cannot save document: {err:?}")))?;
+        .map_err(|err| refused(format!("cannot save document: {err:?}")))?;
     let title = tr(cx, "documents-save-as-ass");
     let Some(result) = converted(id, entity.read(cx).document(), cx) else {
         let text = tr(cx, "documents-the-frame-rate-in-settings");
@@ -199,7 +219,9 @@ pub(crate) fn convert_for_save(
             cx,
             LogNoticeRequest::new(LogSeverity::Error, title, text.clone()),
         );
-        return Err(CommandError::Execution(text.to_string()));
+        return Err(SaveFailure::NotConverted(CommandError::Execution(
+            text.to_string(),
+        )));
     };
     let ConversionResult { document, report } = result;
     let ran = entity.update(cx, |doc, cx| {
@@ -230,7 +252,7 @@ pub(crate) fn convert_for_save(
         }
         ran
     });
-    ran.map_err(|err| CommandError::Execution(format!("cannot convert to ASS: {err:?}")))?;
+    ran.map_err(|err| refused(format!("cannot convert to ASS: {err:?}")))?;
     let changes = changes(id, &report, cx);
     if !changes.is_empty() {
         post_notice(
@@ -243,12 +265,15 @@ pub(crate) fn convert_for_save(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::fs;
+    use std::rc::Rc;
 
     use gpui::{AppContext as _, TestAppContext};
-    use hikari_document::{LoadCompletion, start_background_load};
+    use hikari_document::{DraftChange, LoadCompletion, start_background_load};
     use hikari_settings::Defaults;
-    use hikari_shell::{SettingsEntity, WorkspaceEntity, install_shell_globals};
+    use hikari_shell::{SettingsEntity, WorkspaceEntity, install_shell_globals, set_app_log_sink};
+    use hikari_subtitle::DocumentTime;
     use hikari_task_pool::TaskPool;
 
     use super::*;
@@ -350,8 +375,29 @@ mod tests {
                 .update(cx, |s, cx| s.set(ids::CONVERT_FPS, "0".to_owned(), cx))
                 .expect("setting");
             let refused = dir.join("refused.ass");
+            let notices = Rc::new(Cell::new(0));
+            let posted = Rc::clone(&notices);
+            set_app_log_sink(cx, move |_, _| posted.set(posted.get() + 1));
             assert!(save_document(id, Some(refused.clone()), cx).is_err());
             assert!(!refused.exists());
+            assert_eq!(notices.take(), 1, "refused conversion");
+
+            let folder = dir.join("folder.srt");
+            fs::create_dir(&folder).expect("folder");
+            assert!(save_document(id, Some(folder), cx).is_err());
+            assert_eq!(notices.take(), 1, "a folder has that name");
+
+            let session = workspace.read(cx).session_entity(id).expect("open");
+            session.update(cx, |doc, cx| {
+                let line = doc.document().lines().next().expect("a line").id;
+                let change = DraftChange {
+                    end: Some(DocumentTime::from_microseconds(0)),
+                    ..DraftChange::default()
+                };
+                doc.edit_draft(line, &change, cx);
+            });
+            assert!(save_document(id, None, cx).is_err());
+            assert_eq!(notices.take(), 1, "invalid line");
         });
 
         let target = |format, path: &str| save_target(format, path.into());

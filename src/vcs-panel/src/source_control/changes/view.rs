@@ -695,7 +695,7 @@ impl ChangesView {
                             .top_0()
                             .bottom_0()
                             .right_0()
-                            .child(ScrollBar::of_list("changes-scroll", &self.list)),
+                            .child(ScrollBar::vertical("changes-scroll", &self.list)),
                     ),
             )
             .into_any_element()

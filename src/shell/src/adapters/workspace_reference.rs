@@ -1,7 +1,9 @@
 use gpui::{AppContext as _, Context};
-use hikari_document::{DocumentId, DocumentSession, LoadError, StagedOpen};
+use hikari_document::{DocumentId, LoadError, StagedOpen};
 
-use super::{DocumentMeta, DocumentSessionEntity, WorkspaceChanged, WorkspaceEntity};
+use super::{
+    DocumentMeta, DocumentSessionEntity, WorkspaceChanged, WorkspaceEntity, opened_session,
+};
 
 /// The protected, read-only reference document, per qt-final's `Workspace` reference rules: one
 /// opened with Open reference sits outside the tabs; a tab made the reference stays a tab; a
@@ -37,14 +39,14 @@ impl WorkspaceEntity {
         } else {
             (Some(staged.path), None)
         };
-        let entity =
-            cx.new(|_| DocumentSessionEntity::new(DocumentSession::from_loaded(staged.loaded)));
+        let entity = cx.new(|_| DocumentSessionEntity::new(opened_session(staged.loaded)));
         self.sessions.insert(id, entity);
         self.meta.insert(
             id,
             DocumentMeta {
                 destination,
                 imported_from,
+                suggested_path: None,
                 known_bytes: Some(staged.file_bytes),
                 generation: 1,
                 last_save: None,

@@ -101,42 +101,58 @@ impl MessageView {
     }
 }
 
+pub(super) fn message_body(
+    severity: Severity,
+    text: SharedString,
+    detail: Vec<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let p = palette(cx);
+    let (role, colour, accent) = match severity {
+        Severity::Info => ("notice-info", p.raw_text, p.raw_accent),
+        Severity::Warning => ("notice-warning", p.raw_warning, p.raw_warning),
+        Severity::Error => ("notice-error", p.raw_danger, p.raw_danger),
+    };
+    let mut row = div().flex().gap(px(16.0)).w(px(420.0)).mt(px(8.0));
+    if let Some(glyph) = icon(role, 32.0, colour, accent, window, cx) {
+        row = row.child(div().flex_none().child(glyph));
+    }
+    body_text(
+        row.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .mt(px(4.0))
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(px(14.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(text),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .text_color(p.muted)
+                        .children(detail.into_iter().map(|line| div().child(line))),
+                ),
+        ),
+    )
+}
+
 impl Render for MessageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx);
-        let (role, colour, accent) = match self.message.severity {
-            Severity::Info => ("notice-info", p.raw_text, p.raw_accent),
-            Severity::Warning => ("notice-warning", p.raw_warning, p.raw_warning),
-            Severity::Error => ("notice-error", p.raw_danger, p.raw_danger),
-        };
-        let mut row = div().flex().gap(px(16.0)).w(px(420.0)).mt(px(8.0));
-        if let Some(glyph) = icon(role, 32.0, colour, accent, window, cx) {
-            row = row.child(div().flex_none().child(glyph));
-        }
-        let detail = self.message.detail.iter().cloned();
-        body_text(
-            row.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .mt(px(4.0))
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.message.text.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .text_color(p.muted)
-                            .children(detail.map(|line| div().child(line))),
-                    ),
-            ),
+        let message = &self.message;
+        message_body(
+            message.severity,
+            message.text.clone(),
+            message.detail.clone(),
+            window,
+            cx,
         )
     }
 }

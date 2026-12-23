@@ -6,6 +6,7 @@ use hikari_theme::IconBridge;
 
 use super::style::{ControlColours, rgba};
 use crate::adapters::I18nEntity;
+use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
 
 const HEIGHT: f32 = 20.0;
 const ICON: f32 = 14.0;
@@ -65,17 +66,20 @@ impl RenderOnce for TierChip {
         let icon = IconBridge::try_global(cx).and_then(|bridge| {
             bridge.icon_element(role, px(ICON), icon_ink, icon_accent, false, window)
         });
-        div()
-            .id(self.id)
+        let dir = program_direction(cx);
+        let chip = if dir.is_rtl() {
+            div().pr(px(4.0)).pl(px(6.0))
+        } else {
+            div().pl(px(4.0)).pr(px(6.0))
+        };
+        chip.id(self.id)
             .role(accesskit::Role::Label)
             .aria_label(text.clone())
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .flex_shrink_0()
             .h(px(HEIGHT))
-            .pl(px(4.0))
-            .pr(px(6.0))
             .gap(px(4.0))
             .rounded(px(HEIGHT / 2.0))
             .border_1()

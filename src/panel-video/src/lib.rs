@@ -8,20 +8,17 @@ pub mod context_menu;
 pub mod dummy_video_dialog;
 pub mod fit;
 pub mod hud;
+mod panel_menu;
+pub mod snapshot;
 pub mod source;
 pub mod stage;
 pub mod transport;
 pub mod view;
 
-pub use commands::{
-    ActiveVideoPanelHandle, active_video_panel, register_video_commands, set_active_video_panel,
-    video_loaded, video_panel_in,
-};
+pub use commands::{active_video_panel, register_video_commands, video_loaded, video_panel_in};
 pub use context_menu::{
-    CapturedRgbaSnapshot, MemorySnapshotClipboard, RecentMenuFile, VideoContextMenuInputs,
-    VideoContextMenuItem, VideoContextMenuModel, VideoFilterEntry, VideoSnapshotClipboard,
-    VideoSnapshotClipboardHandle, VideoSnapshotMode, build_video_context_menu,
-    capture_video_snapshot, install_video_snapshot_clipboard,
+    RecentMenuFile, VideoContextMenuInputs, VideoContextMenuItem, VideoContextMenuModel,
+    VideoFilterEntry, build_video_context_menu,
 };
 pub use dummy_video_dialog::{
     DUMMY_FPS_PRESETS, DummyVideoDialogEvent, DummyVideoDialogView, DummyVideoField,
@@ -38,9 +35,9 @@ pub use hikari_video::properties::{
     VideoOpenPlan, VideoOpenPolicy, VideoOpenPrompt, VideoOpenWarning, VideoPropertyAction,
     apply_video_open_auto_actions, evaluate_video_open_checks, resolutions_same_shape,
 };
-pub use hud::{
-    RenderCostOverlayState, RenderCostSample, TransportIconDescriptor, build_transport_icons,
-    format_video_timecode,
+pub use hud::{TransportIconDescriptor, build_transport_icons, format_video_timecode};
+pub use snapshot::{
+    SnapshotPicture, SnapshotPixels, UnsavedSnapshot, VideoSnapshot, VideoSnapshotMode,
 };
 pub use source::{
     DummyVideoFrameSource, SUBTITLE_SURFACE_ID, VIDEO_SURFACE_ID, VideoFrameSource,
@@ -52,8 +49,7 @@ pub use view::{
     FullscreenLeave, FullscreenSettings, InstalledSubtitleProviders, PANEL_VIDEO,
     PlaybackPlayerBackend, ProjectViewState, VideoFullscreenLeaveFn, VideoFullscreenLeaveHandler,
     VideoFullscreenOpener, VideoFullscreenOpenerFn, VideoFullscreenRoot, VideoIndexing,
-    VideoMonitors, VideoPanelRegistration, VideoPanelView, ZoomPreset,
-    install_video_fullscreen_leave_handler, install_video_fullscreen_opener, register_video_panel,
-    resolve_playback_player, resolve_subtitle_provider, video_fullscreen_root,
-    video_open_policy_from_settings,
+    VideoMonitors, VideoPanelRegistration, VideoPanelView, install_video_fullscreen_leave_handler,
+    install_video_fullscreen_opener, register_video_panel, resolve_playback_player,
+    resolve_subtitle_provider, video_fullscreen_root, video_open_policy_from_settings,
 };

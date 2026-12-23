@@ -951,6 +951,7 @@ hotkeys-set-end-time-from-video = Set end time from video
 hotkeys-set-start-time-from-video = Set start time from video
 
 hotkeys-export-as = Export as…
+hotkeys-mux-to-mkv = Mux to MKV…
 
 hotkeys-apply-the-audio-selection-and = Apply the audio selection and end the previous line there
 

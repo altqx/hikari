@@ -1,12 +1,14 @@
 use crate::atomic::atomic_write;
-use crate::document_files::{ProjectGarbageEdit, active_line_to_save};
+use crate::document_files::{ProjectGarbageEdit, active_line_to_save, edited_keys};
 use crate::draft::DraftChange;
 use crate::loader::WakeFn;
 use crate::session::DocumentSession;
 use crate::state::{AutosaveResult, AutosaveStatus, SaveError};
 use crate::store::with_save_extras;
 use hikari_ass::{SaveOptions, encode_subtitle};
-use hikari_subtitle::{DocumentParts, DocumentTime, SharedLine, SubtitleFormat};
+use hikari_subtitle::{
+    DocumentParts, DocumentTime, NativeCopy, NativeSource, SavePlace, SharedLine, SubtitleFormat,
+};
 use hikari_task_pool::TaskPool;
 use std::collections::BTreeMap;
 use std::fs;
@@ -96,6 +98,8 @@ pub struct RecoveryContent {
     pub draft_row: Option<usize>,
     pub draft: Option<DraftChange>,
     pub frame_rate: Option<(i64, i64)>,
+    /// Files the bytes name that weren't on disk, by their path beside the document.
+    pub files: Vec<(String, Vec<u8>)>,
 }
 
 /// Summary of one document's recovery bundle on disk.
@@ -193,6 +197,10 @@ fn encode_meta(content: &RecoveryContent) -> Vec<u8> {
         push_field(&mut out, "fps.num", num.to_string().as_bytes());
         push_field(&mut out, "fps.den", den.to_string().as_bytes());
     }
+    for (at, (path, bytes)) in content.files.iter().enumerate() {
+        push_field(&mut out, &format!("file.{at}.path"), path.as_bytes());
+        push_field(&mut out, &format!("file.{at}.bytes"), bytes);
+    }
     out
 }
 
@@ -252,6 +260,12 @@ fn decode_generation(bundle_dir: &Path, generation: u64) -> Option<RecoveryConte
         (Some(num), Some(den)) => Some((num, den)),
         _ => None,
     };
+    let files = (0usize..)
+        .map_while(|at| {
+            let path = field_str(&fields, &format!("file.{at}.path"))?.to_owned();
+            Some((path, fields.get(&format!("file.{at}.bytes"))?.clone()))
+        })
+        .collect();
     Some(RecoveryContent {
         extension: field_str(&fields, "extension").unwrap_or("ass").to_owned(),
         title: field_str(&fields, "title").unwrap_or_default().to_owned(),
@@ -265,6 +279,7 @@ fn decode_generation(bundle_dir: &Path, generation: u64) -> Option<RecoveryConte
         draft_row,
         draft,
         frame_rate,
+        files,
     })
 }
 
@@ -531,7 +546,24 @@ pub fn start_background_autosave(
             &request.project_garbage,
         );
         let parts = with_extras.as_ref().map_or(&request.parts, |d| d.parts());
-        let bytes = encode_subtitle(parts, request.options);
+        let native = parts.native.as_ref().map(NativeSource::format);
+        let placed_media = edited_keys(&request.project_garbage);
+        let place = SavePlace {
+            file: Path::new(&request.original_path),
+            placed_media: &placed_media,
+        };
+        let copy =
+            native.and_then(|format| Some((format.extension(), format.copy_of(parts, place)?)));
+        let (extension, copy) = copy.unwrap_or_else(|| {
+            let extension = match parts.format {
+                SubtitleFormat::Ass | SubtitleFormat::PlainText => "ass",
+                SubtitleFormat::Srt => "srt",
+                _ => "txt",
+            };
+            let bytes = encode_subtitle(parts, request.options);
+            let files = Vec::new();
+            (extension, NativeCopy { bytes, files })
+        });
         let written_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
@@ -540,15 +572,12 @@ pub fn start_background_autosave(
             .frame_rate
             .map(|r| (r.numerator, r.denominator));
         let content = RecoveryContent {
-            extension: String::from(match request.parts.format {
-                SubtitleFormat::Ass | SubtitleFormat::PlainText => "ass",
-                SubtitleFormat::Srt => "srt",
-                _ => "txt",
-            }),
+            extension: extension.to_owned(),
             title: request.title,
             original_path: request.original_path,
             written_ms,
-            bytes,
+            bytes: copy.bytes,
+            files: copy.files,
             draft_row: request.draft_row,
             draft: request.draft,
             frame_rate,

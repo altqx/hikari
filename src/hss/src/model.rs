@@ -1262,8 +1262,6 @@ impl HssDocument {
 
     /// Projects this `.hss` document's Script Info, Styles, and Lines onto
     /// [`hikari_subtitle::DocumentParts<Line>`] alongside the `(LineId, HssId)` bijection.
-    ///
-    /// Projects `SubtitleFormat::Ass` until `#2036` adds `SubtitleFormat::Hss`.
     pub fn to_subtitle_parts(&self) -> (DocumentParts<Line>, Vec<(LineId, HssId)>) {
         let mut sections_vec = Vec::with_capacity(3);
         let info_records = self.script_info_records();

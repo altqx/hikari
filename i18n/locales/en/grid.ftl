@@ -200,6 +200,8 @@ grid-end-time = End time
 
 grid-actor = Actor
 
+grid-speaker = Speaker
+
 grid-left-margin = Left margin
 
 grid-right-margin = Right margin
@@ -207,6 +209,22 @@ grid-right-margin = Right margin
 grid-vertical-margin = Vertical margin
 
 grid-effect = Effect
+
+# A Line's place in the work, a column of .hss files with the five values below
+grid-status = Status
+
+grid-status-draft = Draft
+
+grid-status-translated = Translated
+
+grid-status-edited = Edited
+
+grid-status-checked = Checked
+
+grid-status-final = Final
+
+# The kanji line of a karaoke block, before its style's name
+grid-karaoke-kanji = Kanji
 
 grid-text-de40cea7 = Text
 
@@ -235,6 +253,15 @@ grid-qc-note-s =
         [one] { $count } QC note
        *[other] { $count } QC notes
     }
+
+grid-note-s =
+    { $count ->
+        [one] { $count } note
+       *[other] { $count } notes
+    }
+
+# Said for a line that belongs to an included file
+grid-read-only = read-only
 
 grid-marked-by = marked by { $arg1 }
 

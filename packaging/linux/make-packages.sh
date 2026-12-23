@@ -66,7 +66,7 @@ cp -a "$payload/." "$tree/"
 for bin in hikarisub hikari-media-helper hikari-plugin-host hikari-lua-helper harper-ls; do
     [ -x "$tree/$bin" ] || { echo "error: the staged payload lacks executable $bin" >&2; exit 1; }
 done
-for f in LICENSE bundled-files.txt bundled-files.sha256 licenses/hikari-ffms2/LICENSE licenses/ffmpeg/LICENSE licenses/zlib/LICENSE licenses/luajit/LICENSE licenses/pcre2/LICENSE licenses/clipper2/LICENSE licenses/curl/LICENSE licenses/libass/LICENSE licenses/libva/LICENSE licenses/ffnvcodec/LICENSE licenses/dejavu/LICENSE licenses/vsfiltermod/LICENSE licenses/vsfiltermod/NOTICE.txt licenses/vsfiltermod/CSRI.txt Csri/vsfiltermod.so \
+for f in LICENSE bundled-files.txt bundled-files.sha256 licenses/hikari-ffms2/LICENSE licenses/ffmpeg/LICENSE licenses/zlib/LICENSE licenses/luajit/LICENSE licenses/pcre2/LICENSE licenses/clipper2/LICENSE licenses/curl/LICENSE licenses/openssl/LICENSE licenses/hunspell/LICENSE licenses/libass/LICENSE licenses/freetype/LICENSE licenses/fribidi/LICENSE licenses/harfbuzz/LICENSE licenses/libpng/LICENSE licenses/bzip2/LICENSE licenses/brotli/LICENSE licenses/fontconfig/LICENSE licenses/expat/LICENSE licenses/libva/LICENSE licenses/ffnvcodec/LICENSE licenses/dejavu/LICENSE licenses/vsfiltermod/LICENSE licenses/vsfiltermod/NOTICE.txt licenses/vsfiltermod/CSRI.txt Csri/vsfiltermod.so \
     Dictionary/unidic-lite/sys.dic Dictionary/unidic-lite/matrix.bin Dictionary/unidic-lite/char.bin \
     Dictionary/unidic-lite/unk.dic Dictionary/unidic-lite/dicrc Dictionary/unidic-lite/mecabrc \
     Dictionary/unidic-lite/BSD licenses/mecab/LICENSE licenses/unidic/LICENSE licenses/harper/LICENSE \
@@ -155,8 +155,12 @@ if want appimage; then
     install -m 0644 "$gen_dir/io.github.altqx.HikariSub.desktop" "$appdir/"
     install -m 0644 "$gen_dir/io.github.altqx.HikariSub.metainfo.xml" \
         "$appdir/usr/share/metainfo/io.github.altqx.HikariSub.appdata.xml"
-    mkdir -p "$appdir/usr/share/applications"
+    mkdir -p "$appdir/usr/share/applications" "$appdir/usr/share/mime/packages" "$appdir/usr/share/icons"
     install -m 0644 "$gen_dir/io.github.altqx.HikariSub.desktop" "$appdir/usr/share/applications/"
+    install -m 0644 "$source_dir/packaging/linux/mime/hikarisub.xml" "$appdir/usr/share/mime/packages/"
+    cp -r "$source_dir/packaging/linux/icons/hicolor" "$appdir/usr/share/icons/"
+    find "$appdir/usr/share/icons" -type f ! -name '*.png' -delete
+    normalize_modes "$appdir/usr/share"
     install -m 0644 "$source_dir/packaging/linux/icons/hicolor/256x256/apps/hikarisub.png" "$appdir/hikarisub.png"
     ln -s hikarisub.png "$appdir/.DirIcon"
     "$here/check-payload.sh" --min-glibc "$min_glibc" --max-glibcxx "$max_glibcxx" "$appdir"

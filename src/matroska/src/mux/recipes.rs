@@ -4,11 +4,12 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::mux::error::refuse_redirected_messages;
 use crate::mux::{
     ChapterSourceChoice, ENABLED_FLAG_MIN_VERSION, LEGACY_FONT_TYPES_MIN_VERSION,
     MkvToolNixVersion, MuxAttachmentPlan, MuxError, MuxPlan, MuxSource, MuxTrackPlan, OutputTokens,
-    STOP_AFTER_VIDEO_MIN_VERSION, SourceAttachmentPlan, TrackFlags, TrackType, expand_title,
-    is_same_file,
+    STOP_AFTER_VIDEO_MIN_VERSION, SourceAttachmentPlan, SourceTrack, TrackFlags, TrackType,
+    expand_title, is_same_file,
 };
 
 /// One track matching rule inside a [`MuxPreset`] (`[[mux.rule]]` in `project.toml`).
@@ -17,9 +18,13 @@ pub struct MuxRule {
     #[serde(rename = "type")]
     pub track_type: Option<TrackType>,
     pub language: Option<String>,
+    /// `source` for the video's own tracks, `this` for the added subtitles.
     pub from: Option<String>,
     pub keep: Option<bool>,
     pub name: Option<String>,
+    /// The language to give the track; `language` only selects it.
+    #[serde(rename = "set-language")]
+    pub set_language: Option<String>,
     pub default: Option<bool>,
     pub enabled: Option<bool>,
     pub forced: Option<bool>,
@@ -32,44 +37,18 @@ pub struct MuxPreset {
     pub output: Option<String>,
     pub title: Option<String>,
     pub chapters: Option<ChapterSourceChoice>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_off")]
     pub legacy_font_types: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_off")]
     pub subset_fonts: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub options: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rule: Vec<MuxRule>,
 }
 
-/// Top-level `[mux]` table in `.hikari/project.toml`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProjectMuxConfig {
-    #[serde(flatten)]
-    pub default_preset: MuxPreset,
-    #[serde(default)]
-    pub preset: BTreeMap<String, MuxPreset>,
-    #[serde(default)]
-    pub files: BTreeMap<String, MuxPlan>,
-}
-
-/// Parses a `[mux]` TOML preset or project mux configuration.
-pub fn parse_mux_preset_toml(toml_str: &str) -> Result<ProjectMuxConfig, MuxError> {
-    #[derive(Deserialize)]
-    struct Wrapper {
-        mux: Option<ProjectMuxConfig>,
-    }
-    if let Ok(w) = toml::from_str::<Wrapper>(toml_str)
-        && let Some(cfg) = w.mux
-    {
-        return Ok(cfg);
-    }
-    let preset: MuxPreset = toml::from_str(toml_str).map_err(bad_recipe)?;
-    Ok(ProjectMuxConfig {
-        default_preset: preset,
-        preset: BTreeMap::new(),
-        files: BTreeMap::new(),
-    })
+fn is_off(switch: &bool) -> bool {
+    !switch
 }
 
 /// A subtitle file to add to the source's own tracks.
@@ -101,41 +80,18 @@ pub fn build_plan_from_preset(
     if !source.has_video() {
         return Err(MuxError::NoVideo);
     }
+    let additional_options = split_shell_options(&preset.options);
+    refuse_redirected_messages(&additional_options)?;
 
     let mut tracks = Vec::new();
     for from in &source.tracks {
-        let mut track = MuxTrackPlan {
-            keep: !from.from_earlier_hikarisub_mux,
-            from_source: true,
-            name: from.name.clone(),
-            language: Some(from.effective_language().to_owned()),
-            flags: from.flags,
-            source_bytes: from.bytes,
-            ..MuxTrackPlan::new(
-                inputs.source_file,
-                from.id,
-                from.track_type,
-                from.codec.clone(),
-            )
-        };
-        if from.track_type == TrackType::Subtitles && track.flags.default.is_none() {
-            track.flags.default = Some(false);
-        }
+        let mut track = track_from_source(inputs.source_file, from);
         apply_first_matching_rule(&preset.rule, &mut track);
         tracks.push(track);
     }
     for subtitle in inputs.subtitles {
         refuse_hss(subtitle.file)?;
-        let mut track = MuxTrackPlan {
-            name: subtitle.name.map(str::to_owned),
-            language: Some(subtitle.language.unwrap_or("und").to_owned()),
-            flags: TrackFlags {
-                default: Some(true),
-                enabled: Some(true),
-                ..TrackFlags::default()
-            },
-            ..MuxTrackPlan::new(subtitle.file, 0, TrackType::Subtitles, "SubStationAlpha")
-        };
+        let mut track = track_to_add(subtitle.file, subtitle.name, subtitle.language);
         apply_first_matching_rule(&preset.rule, &mut track);
         tracks.push(track);
     }
@@ -169,9 +125,44 @@ pub fn build_plan_from_preset(
         chapters_file: inputs.hss_chapters.map(Path::to_path_buf),
         legacy_font_types: preset.legacy_font_types,
         subset_fonts: preset.subset_fonts,
-        additional_options: split_shell_options(&preset.options),
+        additional_options,
         ..MuxPlan::default()
     })
+}
+
+/// A source's track as it is muxed without a rule for it.
+pub(super) fn track_from_source(source_file: &Path, from: &SourceTrack) -> MuxTrackPlan {
+    let mut track = MuxTrackPlan {
+        keep: !from.from_earlier_hikarisub_mux,
+        from_source: true,
+        name: from.name.clone(),
+        language: Some(from.effective_language().to_owned()),
+        flags: from.flags,
+        source_bytes: from.bytes,
+        ..MuxTrackPlan::new(source_file, from.id, from.track_type, from.codec.clone())
+    };
+    if from.track_type == TrackType::Subtitles {
+        track.flags.default = Some(false);
+    }
+    track
+}
+
+/// An added subtitle file's track as it is muxed without a rule for it.
+pub(super) fn track_to_add(
+    file: &Path,
+    name: Option<&str>,
+    language: Option<&str>,
+) -> MuxTrackPlan {
+    MuxTrackPlan {
+        name: name.map(str::to_owned),
+        language: Some(language.unwrap_or("und").to_owned()),
+        flags: TrackFlags {
+            default: Some(true),
+            enabled: Some(true),
+            ..TrackFlags::default()
+        },
+        ..MuxTrackPlan::new(file, 0, TrackType::Subtitles, "SubStationAlpha")
+    }
 }
 
 fn refuse_hss(file: &Path) -> Result<(), MuxError> {
@@ -190,74 +181,15 @@ fn bad_recipe(reason: impl std::fmt::Display) -> MuxError {
 }
 
 fn apply_first_matching_rule(rules: &[MuxRule], track: &mut MuxTrackPlan) {
-    for rule in rules {
-        if let Some(tt) = rule.track_type
-            && tt != track.track_type
-        {
-            continue;
-        }
-        if let Some(from) = &rule.from {
-            let want_source = from.eq_ignore_ascii_case("source");
-            if want_source != track.from_source {
-                continue;
-            }
-        }
-        if let Some(lang_prefix) = &rule.language {
-            let tl = track.language.as_deref().unwrap_or("und");
-            if !bcp47_prefix_matches(tl, lang_prefix) {
-                continue;
-            }
-        }
-        if let Some(keep) = rule.keep {
-            track.keep = keep;
-        }
-        if let Some(name) = &rule.name {
-            track.name = Some(name.clone());
-        }
-        if let Some(d) = rule.default {
-            track.flags.default = Some(d);
-        }
-        if let Some(e) = rule.enabled {
-            track.flags.enabled = Some(e);
-        }
-        if let Some(f) = rule.forced {
-            track.flags.forced = Some(f);
-        }
-        break;
-    }
-}
-
-fn bcp47_prefix_matches(tag: &str, prefix: &str) -> bool {
-    let t = tag.to_ascii_lowercase();
-    let p = prefix.to_ascii_lowercase();
-    t == p || t.starts_with(&format!("{p}-"))
-}
-
-/// Converts a concrete [`MuxPlan`] into a rule-based [`MuxPreset`] ("Save as template…").
-pub fn preset_from_plan(plan: &MuxPlan, output_pattern: Option<String>) -> MuxPreset {
-    let rules: Vec<MuxRule> = plan
-        .tracks
-        .iter()
-        .map(|t| MuxRule {
-            track_type: Some(t.track_type),
-            language: t.language.clone(),
-            from: t.from_source.then(|| "source".to_owned()),
-            keep: Some(t.keep),
-            name: t.name.clone(),
-            default: t.flags.default,
-            enabled: t.flags.enabled,
-            forced: t.flags.forced,
-        })
-        .collect();
-    MuxPreset {
-        output: output_pattern,
-        title: plan.title.clone(),
-        chapters: Some(plan.chapters_choice),
-        legacy_font_types: plan.legacy_font_types,
-        subset_fonts: plan.subset_fonts,
-        options: join_shell_options(&plan.additional_options),
-        rule: rules,
-    }
+    let Some(rule) = rules.iter().find(|rule| rule.matches(track)) else {
+        return;
+    };
+    track.keep = rule.keep.unwrap_or(track.keep);
+    track.name = rule.name.clone().or_else(|| track.name.take());
+    track.language = rule.set_language.clone().or_else(|| track.language.take());
+    track.flags.default = rule.default.or(track.flags.default);
+    track.flags.enabled = rule.enabled.or(track.flags.enabled);
+    track.flags.forced = rule.forced.or(track.flags.forced);
 }
 
 /// The video and audio properties a track can have: mkvmerge's option names, in the spelling
@@ -398,6 +330,7 @@ pub fn build_mkvmerge_options(
         options.push("--track-order", order.join(","));
     }
     options.0.extend(plan.additional_options.iter().cloned());
+    refuse_redirected_messages(&options.0)?;
     Ok(options.0)
 }
 
@@ -939,7 +872,7 @@ fn split_shell_options(input: &str) -> Vec<String> {
 }
 
 /// Writes options as [`split_shell_options`] reads them.
-fn join_shell_options(options: &[String]) -> String {
+pub(super) fn join_shell_options(options: &[String]) -> String {
     let quoted = options.iter().map(|option| {
         let is_plain = !option.is_empty()
             && !option.contains(|c: char| c.is_whitespace() || c == '"' || c == '\'');

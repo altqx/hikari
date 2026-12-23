@@ -514,6 +514,7 @@ pub struct StatusBarHost {
     segments: Vec<StatusSegment>,
     hidden_items: BTreeSet<String>,
     selection_counts: Option<(usize, usize)>,
+    save_status: Option<&'static str>,
     last_status_inputs: StatusBarInputs,
     status_timecodes_file: String,
     has_status_inputs: bool,
@@ -539,6 +540,7 @@ impl StatusBarHost {
             segments: Vec::new(),
             hidden_items: BTreeSet::new(),
             selection_counts: None,
+            save_status: None,
             last_status_inputs: StatusBarInputs::default(),
             status_timecodes_file: String::new(),
             has_status_inputs: false,
@@ -703,6 +705,7 @@ impl StatusBarHost {
                 });
             }
         }
+        self.write_save_status(cx);
         if self.has_status_inputs {
             let i18n = self.i18n.read(cx).runtime();
             Self::write_status_segments(
@@ -909,6 +912,29 @@ impl StatusBarHost {
             self.remove_segment("selection", cx);
         } else {
             self.set_segment("selection", text, None, StatusAlignment::Left, cx);
+        }
+    }
+
+    /// Shows how the last save of the open document went; `None` when there is nothing to say.
+    pub fn set_save_status(&mut self, text_ftl: Option<&'static str>, cx: &mut Context<Self>) {
+        self.ensure_i18n_sub(cx);
+        if self.save_status != text_ftl {
+            self.save_status = text_ftl;
+            self.write_save_status(cx);
+            cx.notify();
+        }
+    }
+
+    fn write_save_status(&mut self, cx: &App) {
+        self.segments.retain(|segment| segment.id != "save");
+        if let Some(text_ftl) = self.save_status {
+            self.segments.push(StatusSegment {
+                id: "save".to_owned(),
+                text: self.i18n.read(cx).get(text_ftl).into_owned().into(),
+                tooltip: None,
+                alignment: StatusAlignment::Left,
+                warning: false,
+            });
         }
     }
 

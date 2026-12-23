@@ -89,7 +89,7 @@ type FocusSlot<T> = Option<Entity<T>>;
 struct SavePopover {
     name: Entity<InputState>,
     return_focus: Option<FocusHandle>,
-    _changes: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 /// The control the colour popover edits, and its colour from before.
@@ -1481,11 +1481,24 @@ impl ScriptDialogView {
     fn open_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("automation-preset-name")));
-        let changes = cx.observe(&name, |_, _, cx| cx.notify());
+        let subscriptions = [
+            cx.observe(&name, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &self.i18n.clone(),
+                window,
+                |this, _, _: &LocaleChanged, window, cx| {
+                    if let Some(save) = &this.save {
+                        save.name.update(cx, |field, cx| {
+                            field.set_placeholder(tr("automation-preset-name"), window, cx)
+                        });
+                    }
+                },
+            ),
+        ];
         self.save = Some(SavePopover {
             name,
             return_focus: window.focused(cx),
-            _changes: changes,
+            _subscriptions: subscriptions,
         });
     }
 

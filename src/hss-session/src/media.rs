@@ -68,7 +68,11 @@ pub(crate) fn garbage_pairs(header: &HssHeader) -> Vec<(Vec<u8>, Vec<u8>)> {
     pairs
 }
 
-fn is_absolute(path: &str) -> bool {
+pub(crate) fn is_dummy(path: &str) -> bool {
+    path.starts_with('?') || path.starts_with("dummy-audio:")
+}
+
+pub(crate) fn is_absolute(path: &str) -> bool {
     let bytes = path.as_bytes();
     matches!(bytes.first(), Some(b'/' | b'\\'))
         || (bytes.len() > 1 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
@@ -108,6 +112,25 @@ impl Media {
             automation: value(SCRIPTS).map_or_else(Vec::new, |v| script_paths_of(&v)),
             export_steps: list(FILTERS),
         }
+    }
+
+    /// The paths that are still as in `shown`, but for the `placed` keys.
+    pub(crate) fn paths_kept_from<'a>(
+        &'a mut self,
+        shown: &'a Self,
+        placed: &'a [Vec<u8>],
+    ) -> impl Iterator<Item = &'a mut String> {
+        let files = [
+            (VIDEO, &mut self.video, &shown.video),
+            (AUDIO, &mut self.audio, &shown.audio),
+            (KEYFRAMES, &mut self.keyframes, &shown.keyframes),
+            (TIMECODES, &mut self.timecodes, &shown.timecodes),
+        ]
+        .into_iter()
+        .filter(|(key, now, was)| *now == *was && !placed.iter().any(|p| p == key.as_bytes()))
+        .filter_map(|(_, now, _)| now.as_mut());
+        let scripts = self.automation.iter_mut();
+        files.chain(scripts.filter(|path| shown.automation.contains(path)))
     }
 
     /// Takes out the absolute paths, which `.hss` never holds.

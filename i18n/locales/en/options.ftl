@@ -397,6 +397,8 @@ options-preview-subtitles-at = Preview subtitles at
 
 options-screen-size-draws-subtitles-at = Screen size draws subtitles at the size the picture takes on screen, so they stay sharp on large and high-DPI screens. The script’s layout is the same either way. Also used by the previews in the Style manager, the font picker and the Template editor.
 
+options-video-resolution-only-with = Video resolution only with this filter.
+
 options-video-resolution-as-encoded = Video resolution (as encoded)
 
 options-screen-size-sharp = Screen size (sharp)
@@ -1154,6 +1156,8 @@ options-add-9348a0c5 = Add { $arg1 }
 options-name = Name
 
 options-base-url = Base URL
+
+options-api = API
 
 options-gemini-api-key = Gemini API key
 

@@ -21,6 +21,7 @@ use hikari_shell::{
 };
 use hikari_theme::{Colour, IconBridge, IconColours, Roles};
 
+use crate::settings_page::failure_text;
 use crate::{tr_cx, tr_fmt_cx};
 
 const WHATS_NEW_URL: &str = "https://github.com/altqx/hikari/releases/tag/ai-channel";
@@ -452,6 +453,7 @@ impl Render for AiComponentSectionView {
             .min_w_0();
         if show_busy {
             status_row = status_row.child(busy_icon(
+                "aiComponentBusy",
                 colour_to_rgba(icons.normal),
                 colour_to_rgba(icons.accent),
             ));
@@ -556,6 +558,8 @@ impl Render for AiComponentSectionView {
             "setting_ai.autoUpdate",
             tr_cx(cx, "options-update-ai-components-automatically"),
         )
+        .inset(1.0, 9.0)
+        .wrap()
         .checked(!policy_off && auto_update)
         .disabled(policy_off)
         .on_toggle(move |checked, _, cx| {
@@ -637,12 +641,12 @@ fn measure_label_width(labels: &[&SharedString], window: &Window) -> Pixels {
     px(max_w.ceil())
 }
 
-fn busy_icon(base: Rgba, accent: Rgba) -> AnyElement {
+pub(crate) fn busy_icon(id: &'static str, base: Rgba, accent: Rgba) -> AnyElement {
     div()
         .size(px(ICON_SIZE_PX))
         .flex_shrink_0()
         .with_animation(
-            "aiComponentBusy",
+            id,
             Animation::new(BUSY_ROTATION_DURATION).repeat(),
             move |el, delta| {
                 el.child(
@@ -705,16 +709,6 @@ fn format_tenths_mb(bytes: u64) -> String {
     format!("{:.1}", bytes as f64 / 1_000_000.0)
 }
 
-fn failure_text(error: &str, cx: &App) -> SharedString {
-    match error {
-        "downloadManifest" | "downloadNetwork" => tr_cx(cx, "options-can-t-download-the-ai"),
-        "downloadSignature" => tr_cx(cx, "options-couldn-t-check-bad-signature"),
-        "downloadDamaged" => tr_cx(cx, "options-downloaded-ai-component-is-damaged"),
-        "downloadDisk" => tr_cx(cx, "options-can-t-save-the-ai"),
-        _ => tr_cx(cx, "options-test-failed"),
-    }
-}
-
 fn checked_text(checked_at: SystemTime, cx: &App) -> SharedString {
     let elapsed = SystemTime::now()
         .duration_since(checked_at)
@@ -761,7 +755,7 @@ fn component_status(
             );
         }
         if let Some(code) = install.error {
-            return (Tone::Bad, failure_text(code, cx));
+            return (Tone::Bad, failure_text(code, 0, "", cx));
         }
         return (Tone::Muted, tr_cx(cx, "options-not-installed"));
     }
@@ -785,7 +779,7 @@ fn component_status(
         if matches!(code, "downloadNetwork" | "downloadManifest") {
             return (Tone::Bad, tr_cx(cx, "options-couldn-t-check-no-connection"));
         }
-        return (Tone::Bad, failure_text(code, cx));
+        return (Tone::Bad, failure_text(code, 0, "", cx));
     }
     if !snapshot.staged.is_empty() {
         let mut args = FluentArgs::new();

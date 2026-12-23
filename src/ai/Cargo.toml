@@ -39,6 +39,7 @@ rustix = { version = "=1.1.6", features = ["net"] }
 
 [dev-dependencies]
 hikari-ass.workspace = true
+hikari-hotkeys.workspace = true
 hikari-perf.workspace = true
 
 [[bin]]

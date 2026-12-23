@@ -558,10 +558,13 @@ fn import_ass_sanitizes_hostile_attachment_filenames() {
          fontname: .\n{payload}\n\
          fontname: trailing/\n{payload}\n\
          fontname: bad\0name.ttf\n{payload}\n\
-         fontname: C:drive.ttf\n{payload}\n"
+         fontname: C:drive.ttf\n{payload}\n\
+         fontname: con.ttf\n{payload}\n\
+         fontname: COM1.old.ttf\n{payload}\n\
+         fontname: dot.ttf.\n{payload}\n"
     );
     let imported = import_ass(ass.as_bytes(), &ImportOptions::default()).unwrap();
-    assert_eq!(imported.attachments.len(), 5);
+    assert_eq!(imported.attachments.len(), 8);
     for att in &imported.attachments {
         assert!(
             att.name.starts_with("attachment-"),

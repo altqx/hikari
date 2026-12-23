@@ -71,7 +71,7 @@ impl PullRequestView {
                     .top_0()
                     .bottom_0()
                     .right_0()
-                    .child(ScrollBar::of_list("conversation-scroll", &self.events)),
+                    .child(ScrollBar::vertical("conversation-scroll", &self.events)),
             )
             .into_any_element()
     }

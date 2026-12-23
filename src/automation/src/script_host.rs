@@ -1,12 +1,13 @@
+use crate::script_approval::AskedFile;
 use hikari_helper_framing::{MAX_PAYLOAD, Outcome, kind};
 use hikari_helper_host::{Event, HelperHandle, HelperHost, HostError, HostEvent, Limits};
 use hikari_helper_messages::{Reader, Writer};
 use hikari_lua_protocol::{
     Command, DialogRequest, DialogResult, HostServiceReply, HostServiceRequest, MacroCheck,
-    MacroResult, MacroSnapshot, PROTOCOL_VERSION, ProgressEvent, ScriptInfo, Service,
+    MacroResult, MacroSnapshot, PROTOCOL_VERSION, ProgressEvent, ScriptGuard, ScriptInfo, Service,
     decode_dialog_request, decode_host_request, decode_info, decode_macro_checks,
-    decode_macro_result_lazy, encode_dialog_request, encode_dialog_result, encode_host_reply,
-    encode_snapshot_into,
+    decode_macro_result_lazy, encode_dialog_request, encode_dialog_result, encode_guard_into,
+    encode_host_reply, encode_snapshot_into,
 };
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -43,6 +44,8 @@ pub enum ScriptHostEvent {
         text: String,
         level: i32,
     },
+    /// The script needs a file that isn't approved; the user can be asked about this content.
+    FileRefused(AskedFile),
     Progress(f64),
     MacroStarted,
     Task(String),
@@ -71,6 +74,7 @@ struct HostState {
     script_path: String,
     shared_include: String,
     compile_cache: String,
+    guard: Option<ScriptGuard>,
     trace_level: i32,
     protocol_version: u16,
     host: Option<Arc<HelperHost>>,
@@ -278,6 +282,7 @@ impl Shared {
                 .str(st.shared_include.as_bytes())
                 .i32(st.trace_level)
                 .str(st.compile_cache.as_bytes());
+            encode_guard_into(&mut w, st.guard.as_ref());
             (host.handle(), w.into_vec())
         };
 
@@ -313,6 +318,14 @@ impl Shared {
         }
     }
 
+    fn file_refused(&self, reader: &mut Reader<'_>) {
+        let path = String::from_utf8_lossy(reader.str()).into_owned();
+        let sha256 = String::from_utf8_lossy(reader.str()).into_owned();
+        if reader.ok() {
+            self.emit(ScriptHostEvent::FileRefused(AskedFile { path, sha256 }));
+        }
+    }
+
     fn on_load_event(self: &Arc<Self>, epoch: u64, ev: Result<Event, HostError>) {
         match ev {
             Err(_) => {
@@ -332,6 +345,12 @@ impl Shared {
             Ok(event) if event.kind == kind::SERVICE => {
                 let request = event.request;
                 self.handle_service(epoch, request, 0, event);
+            }
+            Ok(event) if event.kind == kind::PROGRESS => {
+                let mut r = Reader::new(&event.payload);
+                if ProgressEvent::from_i32(r.i32()) == Some(ProgressEvent::Refused) {
+                    self.file_refused(&mut r);
+                }
             }
             Ok(event) if event.kind == kind::TERMINAL => {
                 let emit_ev = {
@@ -570,6 +589,7 @@ impl Shared {
                     Some(ProgressEvent::Started) => {
                         self.emit(ScriptHostEvent::MacroStarted);
                     }
+                    Some(ProgressEvent::Refused) => self.file_refused(&mut r),
                     None => {}
                 }
             }
@@ -660,6 +680,7 @@ impl LuaScriptHost {
                     script_path: script_path.into(),
                     shared_include: shared_include.into(),
                     compile_cache: String::new(),
+                    guard: None,
                     trace_level: trace_level.clamp(0, 5),
                     protocol_version,
                     host: None,
@@ -712,6 +733,11 @@ impl LuaScriptHost {
 
     pub fn set_compile_cache(&self, dir: impl Into<String>) {
         self.shared.lock().compile_cache = dir.into();
+    }
+
+    /// Checks each file this script runs, from the next load on.
+    pub fn set_guard(&self, guard: Option<ScriptGuard>) {
+        self.shared.lock().guard = guard;
     }
 
     pub fn set_grace_period(&self, ms: u64) {

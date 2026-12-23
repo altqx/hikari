@@ -597,7 +597,7 @@ impl MergeView {
             .top_0()
             .bottom_0()
             .right_0()
-            .child(ScrollBar::of_list("merge-scroll", shown));
+            .child(ScrollBar::vertical("merge-scroll", shown));
         div()
             .flex_1()
             .min_h_0()

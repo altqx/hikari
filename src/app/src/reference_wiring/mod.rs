@@ -1,16 +1,20 @@
 mod dock_panel;
 mod panel;
 
-use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription, WeakEntity};
+use std::collections::HashMap;
+
+use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription, WeakEntity, Window};
+use hikari_dock::DockWorkspace;
 use hikari_document::{DocumentId, DocumentSession, Selection};
-use hikari_panel_grid::{GridComparisonTables, GridView, PANEL_GRID};
+use hikari_panel_grid::{GridComparisonTables, GridTopRow, GridView, PANEL_GRID};
 use hikari_panel_reference::{
     AlsoInRow, LinkedSource, PANEL_REFERENCE, ReferenceNavigation, ReferenceToolbar,
 };
+use hikari_settings::WindowId;
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandError, CommandRegistry,
-    DocumentSessionChanged, DocumentSessionEntity, PanelAction, PanelRegistrationStore,
-    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, request_panel,
+    DocumentSessionChanged, DocumentSessionEntity, PanelRegistrationStore, WorkspaceChanged,
+    WorkspaceEntity, WorkspaceHandle,
 };
 use serde_json::{Value, json};
 
@@ -24,8 +28,8 @@ const GRID_SHOW_PREVIEW: &str = "GRID_SHOW_PREVIEW";
 #[derive(Default)]
 pub(super) struct ReferenceState {
     pub(super) navigation: ReferenceNavigation,
-    pub(super) grid: Option<WeakEntity<GridView>>,
-    pub(super) toolbar: Option<WeakEntity<ReferenceToolbar>>,
+    pub(super) grids: HashMap<WindowId, WeakEntity<GridView>>,
+    pub(super) toolbars: HashMap<WindowId, WeakEntity<ReferenceToolbar>>,
     pub(super) occurrences: Vec<AlsoInRow>,
     editing_session_sub: Option<Subscription>,
     pub(super) reference_session_sub: Option<Subscription>,
@@ -33,6 +37,18 @@ pub(super) struct ReferenceState {
 }
 
 impl Global for ReferenceState {}
+
+pub(super) fn reference_grids(cx: &App) -> Vec<Entity<GridView>> {
+    cx.try_global::<ReferenceState>()
+        .map(|state| {
+            state
+                .grids
+                .values()
+                .filter_map(WeakEntity::upgrade)
+                .collect()
+        })
+        .unwrap_or_default()
+}
 
 pub(super) fn workspace_entity(cx: &App) -> Option<Entity<WorkspaceEntity>> {
     cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone())
@@ -83,11 +99,21 @@ fn reference_panel_open(cx: &App) -> bool {
 
 fn sync_reference_dock(has_reference: bool, cx: &mut App) {
     if has_reference && grid_panel_open(cx) {
-        request_panel(PANEL_REFERENCE, PanelAction::Show, cx);
+        crate::panels::in_main_window(cx, show_reference_panel);
     } else if reference_panel_open(cx) {
         crate::panels::in_main_window(cx, |dock, window, cx| {
             crate::panels::close_panel(dock, PANEL_REFERENCE, window, cx);
         });
+    }
+}
+
+/// Opens the panel but leaves the keyboard where it was, as qt-final does.
+fn show_reference_panel(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
+    let focused = window.focused(cx);
+    crate::panels::show_panel(dock, PANEL_REFERENCE, window, cx);
+    match focused {
+        Some(focused) => window.focus(&focused, cx),
+        None => window.blur(cx),
     }
 }
 
@@ -111,12 +137,9 @@ pub(super) fn show_reference_row(row: usize, cx: &mut App) {
     session.update(cx, |s, cx| {
         s.set_selection(selection.clone(), cx);
     });
-    let grid = cx
-        .try_global::<ReferenceState>()
-        .and_then(|state| state.grid.as_ref()?.upgrade());
-    if let Some(grid) = grid {
+    for grid in reference_grids(cx) {
         grid.update(cx, |g, cx| {
-            g.set_selection(selection, Some(line_id), cx);
+            g.set_selection(selection.clone(), Some(line_id), cx);
             g.reveal_active_row(cx);
         });
     }
@@ -135,6 +158,28 @@ pub(super) fn follow_and_show(force: bool, cx: &mut App) {
         show_reference_row(row, cx);
     }
     publish_navigation(cx);
+}
+
+/// Scrolls the linked reference in the compared grid's window along with it; its selection stays.
+fn scroll_with_compared_grid(cx: &mut App) {
+    let (Some(top), Some(state)) = (
+        cx.try_global::<GridTopRow>().copied(),
+        cx.try_global::<ReferenceState>(),
+    ) else {
+        return;
+    };
+    let grid = workspace_entity(cx)
+        .and_then(|ws| ws.read(cx).window_of(top.document))
+        .and_then(|window| state.grids.get(&window)?.upgrade());
+    let row = with_linked_source(cx, |source| {
+        let (target, _) = source.target?;
+        (target == top.document)
+            .then(|| state.navigation.compared_reference_row(source, top.row))
+            .flatten()
+    });
+    if let (Some(grid), Some(row)) = (grid, row) {
+        grid.update(cx, |grid, cx| grid.scroll_to_top_row(row, cx));
+    }
 }
 
 fn bind_editing_session(session: Option<Entity<DocumentSessionEntity>>, cx: &mut App) {
@@ -247,12 +292,13 @@ pub(crate) fn install(cx: &mut App) {
             &ws,
             |_, event: &WorkspaceChanged, cx| match event {
                 WorkspaceChanged::Reference(reference) => {
-                    panel::bind_reference_grid(cx);
+                    panel::bind_reference_grids(cx);
                     follow_and_show(true, cx);
                     publish_title(cx);
                     sync_reference_dock(reference.is_some(), cx);
                 }
                 WorkspaceChanged::Activated(_)
+                | WorkspaceChanged::Replaced { .. }
                 | WorkspaceChanged::Opened(_)
                 | WorkspaceChanged::Closed(_) => {
                     follow_and_show(false, cx);
@@ -271,6 +317,9 @@ pub(crate) fn install(cx: &mut App) {
         state
             ._workspace_subs
             .push(cx.observe_global::<GridComparisonTables>(panel::refresh_reference_marks));
+        state
+            ._workspace_subs
+            .push(cx.observe_global::<GridTopRow>(scroll_with_compared_grid));
         cx.set_global(state);
         bind_editing_session(initial_editing, cx);
     } else {
@@ -281,8 +330,13 @@ pub(crate) fn install(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use gpui::{AppContext as _, TestAppContext};
+    use hikari_ass::load_ass;
+    use hikari_document::SubtitleDocument;
+    use hikari_panel_grid::GridPanelView;
+    use hikari_settings::{Defaults, SettingValue, WindowId};
     use hikari_shell::{
-        CommandAvailability, CommandRegistry, WorkspaceEntity, install_shell_globals,
+        CommandAvailability, CommandRegistry, I18nEntity, SettingsEntity, SettingsHandle,
+        WorkspaceEntity, install_shell_globals,
     };
     use serde_json::Value;
 
@@ -338,5 +392,93 @@ mod tests {
             run(GRID_SHOW_PREVIEW, Value::Null, cx);
             assert_eq!(ws.read(cx).reference(), Some(compared));
         });
+    }
+
+    fn lines(lead: usize) -> SubtitleDocument {
+        let mut ass = String::from(
+            "[Script Info]\nScriptType: v4.00+\n\n[Events]\n\
+             Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        );
+        let at = |s: usize| format!("{}:{:02}:{:02}.00", s / 3600, s / 60 % 60, s % 60);
+        let starts = (3000..3000 + lead).chain(10..210);
+        for start in starts {
+            let (start, end) = (at(start), at(start + 1));
+            ass += &format!("Dialogue: 0,{start},{end},Default,,0,0,0,,line\n");
+        }
+        SubtitleDocument::new(load_ass(ass.as_bytes()).document)
+    }
+
+    #[gpui::test]
+    fn a_linked_partner_scrolls_with_the_compared_grid(cx: &mut TestAppContext) {
+        let (panel, reference, other_window) = cx.update(|cx| {
+            install_shell_globals(cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            settings.update(cx, |s, cx| {
+                s.set("comparison.type", SettingValue::Int(1), cx)
+                    .expect("compare by times");
+            });
+            cx.set_global(SettingsHandle(settings));
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            crate::comparison::install(cx);
+            install(cx);
+
+            let target = ws.update(cx, |w, cx| {
+                let target = w.create_unsaved(lines(0), cx);
+                w.create_unsaved(lines(5), cx);
+                w.set_active(target, cx);
+                target
+            });
+            let session = ws.read(cx).session_entity(target).expect("open");
+            session.update(cx, |s, cx| {
+                let first = s.document().lines().next().expect("a line").id;
+                s.set_selection(Selection::single(first), cx);
+            });
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
+            let [reference, other_window] = [WindowId(0), WindowId(1)].map(|window| {
+                let grid = cx.new(GridView::new);
+                let grids = &mut cx.global_mut::<ReferenceState>().grids;
+                grids.insert(window, grid.downgrade());
+                grid
+            });
+            (panel, reference, other_window)
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            for (id, args) in [
+                ("comparison.compare_with_tab", json!({ "tab": 1 })),
+                (GRID_SHOW_PREVIEW, Value::Null),
+            ] {
+                CommandRegistry::dispatch_global(id, &args, None, cx).expect("runs");
+            }
+        });
+        cx.run_until_parked();
+
+        let scroll = |row: usize, cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let grid = panel.read(cx).grid().clone();
+                grid.update(cx, |g, cx| g.scroll_to_top_row(row, cx));
+            });
+            cx.run_until_parked();
+            cx.read(|cx| {
+                let grid = reference.read(cx);
+                (grid.top_visible_row(), grid.current_row())
+            })
+        };
+        let (_, active) = scroll(0, cx);
+        assert_eq!(active, Some(5));
+        let top_in_other_window =
+            |cx: &mut TestAppContext| cx.read(|cx| other_window.read(cx).top_visible_row());
+        let before = top_in_other_window(cx);
+        assert_eq!(scroll(30, cx), (35, active));
+        assert_eq!(top_in_other_window(cx), before);
+
+        cx.update(|cx| {
+            cx.update_global::<ReferenceState, _>(|state, cx| {
+                with_linked_source(cx, |source| state.navigation.set_linked(false, source));
+            });
+        });
+        assert_eq!(scroll(60, cx), (35, active));
     }
 }

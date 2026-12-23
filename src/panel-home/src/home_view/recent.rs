@@ -611,6 +611,7 @@ impl HomePageView {
         let mut list = div()
             .id("home-recent-list")
             .role(accesskit::Role::List)
+            .aria_size_of_set(count)
             .aria_label(tr(
                 if projects {
                     "home-recent-projects"
@@ -684,7 +685,6 @@ impl HomePageView {
                     .aria_label(name)
                     .aria_selected(selected == index)
                     .aria_position_in_set(index)
-                    .aria_size_of_set(count)
                     .group(group)
                     .relative()
                     .flex()
@@ -801,8 +801,8 @@ impl HomePageView {
         }
         let scrolls = self.recent.scroll.max_offset().y > px(0.0);
         div().relative().size_full().child(list).when(scrolls, |d| {
-            let bar = ScrollBar::vertical("home-recent-scroll", &self.recent.scroll);
-            d.child(div().absolute().top_0().bottom_0().right_0().child(bar))
+            let bar = ScrollBar::vertical("home-recent-scroll", &self.recent.scroll).always_on();
+            d.child(bar.at_edge())
         })
     }
 

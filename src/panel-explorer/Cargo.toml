@@ -1,6 +1,6 @@
 [package]
 name = "hikari-panel-explorer"
-description = "L3 GPUI workspace Explorer panel and Quick Open / Command Palette overlay"
+description = "L3 GPUI workspace Explorer panel"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,17 +11,17 @@ publish.workspace = true
 layer = "L3"
 
 [dependencies]
+futures.workspace = true
 gpui.workspace = true
 gpui-component.workspace = true
-hikari-ass.workspace = true
 hikari-dock.workspace = true
 hikari-document.workspace = true
 hikari-i18n.workspace = true
 hikari-settings.workspace = true
 hikari-shell.workspace = true
-hikari-subtitle.workspace = true
 hikari-theme.workspace = true
 hikari-workspace = { path = "../workspace" }
+notify.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 

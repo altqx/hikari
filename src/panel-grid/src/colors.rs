@@ -5,6 +5,7 @@ use gpui::{Hsla, Rgba};
 use hikari_grid_core::{
     ComparisonKind, MarkColour, Rgb, RowMark, RowMarkKind as ShownMark, SpellMarksFn,
 };
+use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{
     MarkColour as SeamMarkColour, ProblemMarkersSnapshot, ProblemSeverity, RowMarkKind,
     RowMarksSnapshot, SpellChecker, SpellMark,
@@ -179,48 +180,57 @@ pub fn number_label_ink(label_bg: Rgb, roles: &Roles) -> Colour {
     }
 }
 
+const PROBLEM_SEVERITIES: [(ProblemSeverity, MarkColour, &str); 4] = [
+    (ProblemSeverity::Error, MarkColour::Danger, "grid-error-s"),
+    (
+        ProblemSeverity::Warning,
+        MarkColour::Warning,
+        "grid-warning-s",
+    ),
+    (ProblemSeverity::Info, MarkColour::Accent, "grid-info"),
+    (ProblemSeverity::Hint, MarkColour::Muted, "grid-hint-s"),
+];
+
 /// Converts a `hikari-seams` [`ProblemMarkersSnapshot`] + [`RowMarksSnapshot`] into Grid gutter marks
 /// matching `ProblemsUiTests::gridRowsMarkTheirWorstProblem`.
 pub fn collect_gutter_row_marks(
     problems: &ProblemMarkersSnapshot,
     external_marks: &RowMarksSnapshot,
     line_ids: impl IntoIterator<Item = LineId>,
+    i18n: &I18n,
 ) -> HashMap<LineId, Vec<RowMark>> {
     let mut out: HashMap<LineId, Vec<RowMark>> = HashMap::new();
 
-    let mut seen_lines: HashMap<LineId, (usize, usize, usize, ProblemSeverity)> = HashMap::new();
+    let mut counts: HashMap<LineId, [usize; PROBLEM_SEVERITIES.len()]> = HashMap::new();
     for marker in problems.all() {
-        let entry = seen_lines
-            .entry(marker.line)
-            .or_insert((0, 0, 0, marker.severity));
-        match marker.severity {
-            ProblemSeverity::Error => entry.0 += 1,
-            ProblemSeverity::Warning => entry.1 += 1,
-            ProblemSeverity::Info | ProblemSeverity::Hint => entry.2 += 1,
-        }
-        if marker.severity > entry.3 {
-            entry.3 = marker.severity;
-        }
+        let severity = PROBLEM_SEVERITIES
+            .iter()
+            .position(|&(severity, ..)| severity == marker.severity)
+            .unwrap_or(PROBLEM_SEVERITIES.len() - 1);
+        counts.entry(marker.line).or_default()[severity] += 1;
     }
 
-    for (line_id, (errors, warnings, infos, worst)) in seen_lines {
-        let total = errors + warnings + infos;
-        let colour = match worst {
-            ProblemSeverity::Error => MarkColour::Danger,
-            ProblemSeverity::Warning => MarkColour::Warning,
-            ProblemSeverity::Info | ProblemSeverity::Hint => MarkColour::Muted,
+    let counted = |id: &str, count: usize, list: &str| {
+        let mut args = FluentArgs::new();
+        args.set("count", FluentValue::from(count as i64));
+        args.set("arg1", FluentValue::from(list));
+        i18n.format(id, &args)
+    };
+    for (line_id, counts) in counts {
+        let found = || {
+            PROBLEM_SEVERITIES
+                .iter()
+                .zip(counts)
+                .filter(|&(_, count)| count > 0)
         };
-        let mut parts = Vec::new();
-        if errors > 0 {
-            parts.push(format!("{errors} error(s)"));
-        }
-        if warnings > 0 {
-            parts.push(format!("{warnings} warning(s)"));
-        }
-        if infos > 0 {
-            parts.push(format!("{infos} hint(s)"));
-        }
-        let note = format!("{total} problem(s): {}", parts.join(", "));
+        let Some((&(_, colour, _), _)) = found().next() else {
+            continue;
+        };
+        let parts: Vec<String> = found()
+            .map(|(&(.., id), count)| counted(id, count, ""))
+            .collect();
+        let total = counts.iter().sum();
+        let note = counted("grid-problem-s-cd0372f4", total, &parts.join(", "));
         out.entry(line_id).or_default().push(RowMark {
             kind: ShownMark::Noted,
             colour,

@@ -7,6 +7,7 @@ pub mod broker;
 pub mod ca_bundle;
 pub mod cited_answer;
 pub mod cli;
+mod command_arguments;
 pub mod compaction;
 pub mod config_store;
 pub mod features;
@@ -122,6 +123,11 @@ pub trait AiApiHost: Send + Sync {
 
     fn write_target(&self, _caller: &ApiCaller, _params: &Value) -> Option<String> {
         None
+    }
+
+    /// Whether the app runs code or reads settings from `path`.
+    fn holds_code_or_settings(&self, _path: &str) -> bool {
+        true
     }
 
     fn operation_summary(&self, _method: &str) -> Option<String> {

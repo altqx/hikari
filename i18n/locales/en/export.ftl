@@ -76,6 +76,10 @@ export-choose-an-encoding-from-the = Choose an encoding from the list.
 
 export-the-style-options-can-t = The style options can’t be saved in this file.
 
+export-is-the-open-file = “{ $arg1 }” is the file you have open. To keep your changes in it, use File › Save. To export, choose another name.
+
+export-only-an-ass-file-can = Only an ASS file can be exported as ASS. Use File › Save as… to convert this one.
+
 export-youtube-timed-text-couldn-t = YouTube timed text couldn’t be made from this file: { $arg1 }
 
 export-the-file-couldn-t-be = The file couldn’t be written in { $arg1 }.
@@ -215,6 +219,12 @@ export-hidden-by-the-project-s = Hidden by the project’s recipe of the same na
 export-save-recipe-cfd621c9 = Save recipe…
 
 export-manage-recipes-f9d92d18 = Manage recipes…
+
+export-mux-into-the-video = Mux into the video
+
+export-opens-mux-to-mkv-with = Opens Mux to MKV with the exported file.
+
+export-couldn-t-open-mux-to-mkv = The subtitles were exported, but Mux to MKV couldn’t open. Open it from the File menu.
 
 export-run-in-this-order-on = Run in this order on a copy; the document doesn’t change.
 

@@ -1,9 +1,10 @@
-use hikari_ffms2::Ffms2VideoDecoder;
-use hikari_video::frame::{FramePool, VideoDecoder, VideoFrame};
+use hikari_ffms2::{Ffms2DecoderFactory, Ffms2VideoDecoder};
+use hikari_video::frame::{FramePool, VideoDecoder, VideoDecoderFactory, VideoFrame};
 use hikari_video::playback::{SessionState, VideoSession};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime};
 
 fn repo_root() -> PathBuf {
@@ -239,11 +240,13 @@ fn an_index_file_is_reused_only_while_it_fits_the_video() {
             .and_then(|f| f.set_modified(time))
             .expect("set time");
     };
+    let helper = PathBuf::from(env!("CARGO_BIN_EXE_hikari-media-helper"));
+    let decoders = Ffms2DecoderFactory::new(1, Some(helper.clone()), Some(name));
+    decoders.hardware_switch().store(true, Ordering::Relaxed);
     let times = || {
-        Ffms2VideoDecoder::open_indexed(&video, 1, Some(&name), &mut |_, _| true)
-            .expect("open")
-            .timecodes()
-            .clone()
+        let opened = decoders.open(&video).expect("open");
+        assert_eq!(opened.index().expect("its index").file(), index);
+        opened.timecodes().clone()
     };
     let written = || {
         fs::metadata(&index)
@@ -279,7 +282,222 @@ fn an_index_file_is_reused_only_while_it_fits_the_video() {
 
     fs::remove_file(&index).expect("remove");
     let other = webm_fixture("vp9-vfr.webm");
-    Ffms2VideoDecoder::open_indexed(&other, 1, Some(&name), &mut |_, _| true).expect("other video");
+    decoders.open(&other).expect("other video");
     assert_eq!(times(), expected, "another video's index is not used");
+
+    let without_a_folder = Ffms2DecoderFactory::new(1, Some(helper), None);
+    let opened = without_a_folder.open(&video).expect("open");
+    assert_eq!(opened.timecodes(), &expected);
+    let temporary = opened.index().expect("its index").file().to_path_buf();
+    assert!(temporary.exists());
+    drop(opened);
+    assert!(!temporary.exists());
     fs::remove_dir_all(&folder).expect("clean up");
+}
+
+mod playing {
+    use super::*;
+    use hikari_ffms2::ahead::{Answer, DecodeAhead, FrameStamps, Limits, PictureSource, Stop};
+    use hikari_ffms2::media::MediaError;
+    use hikari_ffms2::playback::{Device, Picture, Stream};
+    use hikari_ffms2::playing::{PlayingDecoder, hardware_devices};
+    use hikari_video::frame::PixelFormat;
+    use std::sync::{Arc, mpsc};
+    use std::time::Duration;
+
+    const PATIENT: Limits = Limits {
+        open: Duration::from_secs(60),
+        picture: Duration::from_secs(60),
+        catch_up: Duration::from_secs(60),
+    };
+
+    fn fixture(name: &str) -> PathBuf {
+        repo_root().join("tests/fixtures/playback").join(name)
+    }
+
+    /// The device named by `HIKARI_TEST_PLAYBACK=hardware`, else FFmpeg's own decoders.
+    fn devices() -> Vec<Device> {
+        match std::env::var("HIKARI_TEST_PLAYBACK").as_deref() {
+            Ok("hardware") => hardware_devices(),
+            _ => vec![Device::Software],
+        }
+    }
+
+    fn open_ahead(path: &Path, exact: &Ffms2VideoDecoder, device: Device) -> DecodeAhead {
+        let stamps = FrameStamps::new(exact.raw_pts().to_vec(), exact.keyframes().to_vec())
+            .expect("distinct timestamps");
+        let bytes = path.as_os_str().as_encoded_bytes().to_vec();
+        let (track, metadata) = (exact.track(), exact.metadata());
+        DecodeAhead::start(
+            Arc::new(stamps),
+            (metadata.width, metadata.height),
+            PATIENT,
+            move || Stream::open(&bytes, track, &device),
+        )
+    }
+
+    fn row_samples(bytes: &[u8], wide: bool, shift: u32) -> Vec<u16> {
+        if wide {
+            let pairs = bytes.as_chunks::<2>().0;
+            pairs
+                .iter()
+                .map(|&b| u16::from_le_bytes(b) >> shift)
+                .collect()
+        } else {
+            bytes.iter().map(|&b| u16::from(b)).collect()
+        }
+    }
+
+    /// The luma, blue and red samples, whatever the memory layout.
+    fn samples(frame: &VideoFrame) -> [Vec<u16>; 3] {
+        let (wide, shift, interleaved) = match frame.format {
+            PixelFormat::Yuv420p8 => (false, 0, false),
+            PixelFormat::Nv12 => (false, 0, true),
+            PixelFormat::Yuv420p10 => (true, 0, false),
+            PixelFormat::P010 => (true, 6, true),
+            other => panic!("unexpected layout {other:?}"),
+        };
+        let cpu = frame.as_cpu_planes().expect("cpu planes");
+        let (width, height) = (frame.width as usize, frame.height as usize);
+        let read = |plane: usize, row: usize, rows: usize| -> Vec<u16> {
+            let plane = cpu.planes[plane].as_ref().expect("plane");
+            let row_bytes = row * if wide { 2 } else { 1 };
+            (0..rows)
+                .flat_map(|y| {
+                    let start = y * plane.stride;
+                    row_samples(&plane.bytes[start..start + row_bytes], wide, shift)
+                })
+                .collect()
+        };
+        let (half_width, half_height) = (width.div_ceil(2), height.div_ceil(2));
+        let luma = read(0, width, height);
+        if interleaved {
+            let both = read(1, half_width * 2, half_height);
+            let pick = |first: usize| both.iter().skip(first).step_by(2).copied().collect();
+            [luma, pick(0), pick(1)]
+        } else {
+            [
+                luma,
+                read(1, half_width, half_height),
+                read(2, half_width, half_height),
+            ]
+        }
+    }
+
+    #[test]
+    fn playback_shows_the_same_picture_as_ffms2_for_every_frame_number() {
+        let clips = [
+            "h264-open-gop.mkv",
+            "h264-edit-list.mp4",
+            "h264.ts",
+            "h264-late-start.mkv",
+            "h264-variable-rate.mkv",
+            "hevc-8bit.mkv",
+            "hevc-10bit.mkv",
+            "vp9.webm",
+            "av1.mkv",
+        ];
+        let mut checked = 0;
+        for clip in clips {
+            let path = fixture(clip);
+            let mut exact = Ffms2VideoDecoder::open(&path, 1).expect("exact decoder");
+            let count = exact.metadata().frame_count;
+            assert!(count >= 30, "{clip}: {count} frames");
+            for device in devices() {
+                let mut pool = FramePool::default();
+                let playing = PlayingDecoder::new(
+                    Ffms2VideoDecoder::open(&path, 1).expect("exact decoder"),
+                    &path,
+                    vec![device.clone()],
+                    PATIENT,
+                );
+                let mut ahead = open_ahead(&path, &exact, device.clone());
+                let starts = [0, 21, count - 5, 5];
+                let order = starts
+                    .into_iter()
+                    .flat_map(|start| start..count.min(start + 24));
+                for frame in order {
+                    let decoded = match ahead.take_waiting(frame, |bytes| pool.take(bytes)) {
+                        Answer::Picture(decoded) => decoded,
+                        Answer::Stopped(Stop::Failed(reason)) if device != Device::Software => {
+                            eprintln!("{clip} on {device:?}: {reason}");
+                            break;
+                        }
+                        other => panic!("{clip} on {device:?}, frame {frame}: {other:?}"),
+                    };
+                    let shown = playing.video_frame(frame, decoded).expect("known layout");
+                    let expected = exact.decode_frame(frame, &mut pool).expect("exact frame");
+                    assert_eq!(shown.pts_us, expected.pts_us, "{clip} frame {frame}");
+                    assert!(
+                        samples(&shown) == samples(&expected),
+                        "{clip} on {device:?}: frame {frame} is another picture"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 0);
+    }
+
+    /// FFmpeg hides the damage, and what it draws there depends on its thread count.
+    #[test]
+    fn damage_changes_no_picture_outside_its_group() {
+        const DAMAGED: std::ops::Range<i64> = 21..32;
+        let path = fixture("h264-damaged.mkv");
+        let mut exact = Ffms2VideoDecoder::open(&path, 1).expect("exact decoder");
+        let mut playing = PlayingDecoder::new(
+            Ffms2VideoDecoder::open(&path, 1).expect("exact decoder"),
+            &path,
+            devices(),
+            PATIENT,
+        );
+        let mut pool = FramePool::default();
+        for frame in 0..exact.metadata().frame_count {
+            let shown = playing
+                .decode_playing_frame(frame, &mut pool)
+                .expect("a picture");
+            let expected = exact.decode_frame(frame, &mut pool).expect("exact frame");
+            assert_eq!(shown.pts_us, expected.pts_us, "frame {frame}");
+            assert!(
+                DAMAGED.contains(&frame) || samples(&shown) == samples(&expected),
+                "frame {frame} is another picture"
+            );
+        }
+    }
+
+    struct HungDriver(mpsc::Receiver<()>);
+
+    impl PictureSource for HungDriver {
+        fn seek(&mut self, _pts: i64) -> Result<(), MediaError> {
+            Ok(())
+        }
+
+        fn next_picture(&mut self) -> Result<Option<Picture>, MediaError> {
+            let _ = self.0.recv();
+            Ok(None)
+        }
+
+        fn copy_picture(&mut self, _planes: &mut [(Vec<u8>, usize)]) -> Result<(), MediaError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_driver_that_never_answers_is_given_up() {
+        let (_release, hung) = mpsc::channel();
+        let stamps = FrameStamps::new((0..100).collect(), vec![0]).expect("distinct timestamps");
+        let limits = Limits {
+            open: Duration::from_secs(60),
+            picture: Duration::from_millis(20),
+            catch_up: Duration::from_secs(60),
+        };
+        let mut ahead = DecodeAhead::start(Arc::new(stamps), (320, 180), limits, move || {
+            Ok(HungDriver(hung))
+        });
+        let answer = ahead.take_waiting(0, |bytes| vec![0; bytes]);
+        assert!(
+            matches!(answer, Answer::Stopped(Stop::NoAnswer)),
+            "{answer:?}"
+        );
+    }
 }

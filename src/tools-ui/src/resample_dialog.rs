@@ -9,8 +9,9 @@ use hikari_shell::controls::{
     Button, CheckBox, ComboBox, Segment, SegmentedButtons, SpinBox, SpinBoxEvent,
 };
 use hikari_shell::{
-    ActiveDocumentChanged, CommandError, I18nHandle, LocaleChanged, MediaSessionHandle, TypeRole,
-    UiFont, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
+    ActiveDocumentChanged, CommandError, I18nHandle, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, MediaSessionHandle, TypeRole, UiFont, WorkspaceEntity,
+    WorkspaceHandle, active_theme, colour_to_rgba, program_direction,
 };
 use hikari_tools::matrix_conversion::names_convertible_matrix;
 use hikari_tools::resample::{
@@ -26,6 +27,7 @@ use crate::with_app_i18n;
 pub const RESAMPLE_COMMAND_ID: &str = "GLOBAL_OPEN_SUBS_RESAMPLE";
 const DIALOG_ID: &str = "resample";
 const WIDTH: f32 = 577.0;
+const HINT_WIDTH: f32 = 200.0;
 const HEIGHT: f32 = 298.0;
 
 #[derive(Clone, Debug)]
@@ -541,23 +543,46 @@ impl ResampleDialogView {
 }
 
 fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .flex()
+        .flex_row_for(program_direction(cx))
+        .child(hint_beside_label(text, cx))
+}
+
+/// A wrapping hint that asks for [`HINT_WIDTH`] in a row and takes the rest of it.
+fn hint_beside_label(text: impl Into<SharedString>, cx: &App) -> Div {
     let roles = active_theme(cx).roles;
     div()
-        .w_full()
+        .flex_1()
+        .flex_basis(px(HINT_WIDTH))
+        .min_w(px(0.0))
+        .overflow_x_hidden()
         .text_size(role_px(TypeRole::SMALL, cx))
         .line_height(UiFont::current(cx).role_line_height(TypeRole::SMALL))
         .text_color(colour_to_rgba(roles.muted()))
         .child(text.into())
 }
 
-fn hint_beside_label(text: impl Into<SharedString>, cx: &App) -> Div {
-    hint(text, cx).flex_1().min_w(px(0.0))
+fn label_column<const N: usize>(
+    labels: [&SharedString; N],
+    window: &mut Window,
+    cx: &mut App,
+) -> Pixels {
+    labels
+        .map(|label| text_width(label, FontWeight::NORMAL, window, cx).ceil())
+        .into_iter()
+        .fold(px(0.0), Pixels::max)
 }
 
-fn row(width: Pixels, label_text: Option<SharedString>, content: impl IntoElement) -> Div {
+fn row(
+    width: Pixels,
+    label_text: Option<SharedString>,
+    content: impl IntoElement,
+    dir: LayoutDirection,
+) -> Div {
     div()
         .flex()
-        .flex_row()
+        .flex_row_for(dir)
         .items_center()
         .gap(px(12.0))
         .child(
@@ -585,13 +610,14 @@ impl Render for ResampleDialogView {
             }
             SharedString::from(with_app_i18n(cx, |i| i.format(key, &fa)))
         };
+        let dir = program_direction(cx);
         let weak = cx.entity().downgrade();
         let spin = |i: Spin, this: &Self| div().w(px(120.0)).child(this.spins[i as usize].clone());
         let subs_source = Some(self.initial);
         let video_source = self.video_resolution;
         let subs_row = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(6.0))
             .child(spin(Spin::SubsW, self))
@@ -613,7 +639,7 @@ impl Render for ResampleDialogView {
             ));
         let target_row = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(6.0))
             .child(spin(Spin::TargetW, self))
@@ -652,23 +678,22 @@ impl Render for ResampleDialogView {
         };
         let subs_label = t("conversion-subtitles", cx);
         let target_label = t("conversion-target", cx);
-        let size_col = text_width(&subs_label, FontWeight::NORMAL, window, cx)
-            .max(text_width(&target_label, FontWeight::NORMAL, window, cx))
-            .ceil();
+        let size_col = label_column([&subs_label, &target_label], window, cx);
         let sizes = div()
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(row(size_col, Some(subs_label), subs_row))
+            .child(row(size_col, Some(subs_label), subs_row, dir))
             .child(row(
                 size_col,
                 None,
                 hint_beside_label(t("conversion-the-resolution-the-lines-are", cx), cx),
+                dir,
             ))
-            .child(row(size_col, Some(target_label), target_row))
-            .child(row(size_col, None, hint_beside_label(scale_hint, cx)));
+            .child(row(size_col, Some(target_label), target_row, dir))
+            .child(row(size_col, None, hint_beside_label(scale_hint, cx), dir));
 
-        let mut layout = DialogLayout::new(WIDTH).child(sizes);
+        let mut layout = DialogLayout::new(WIDTH).fit_width().child(sizes);
         if self.shape_differs() {
             let aspect_index = ASPECTS.iter().position(|a| *a == self.aspect);
             let aspect_hint = t(
@@ -737,17 +762,26 @@ impl Render for ResampleDialogView {
             });
             let muted = colour_to_rgba(active_theme(cx).roles.muted());
             let px_label = |cx: &App| div().text_color(muted).child(t("conversion-px", cx));
+            let [left, right, top, bottom] = [
+                "conversion-left-9e80019b",
+                "conversion-right-53c69821",
+                "conversion-top-7e49785a",
+                "conversion-bottom-74892548",
+            ]
+            .map(|key| t(key, cx));
+            let near_col = label_column([&left, &top], window, cx);
+            let far_col = label_column([&right, &bottom], window, cx);
             let edge_row =
                 |a: (SharedString, Spin), b: (SharedString, Spin), this: &Self, cx: &App| {
                     div()
                         .flex()
-                        .flex_row()
+                        .flex_row_for(dir)
                         .items_center()
                         .gap(px(6.0))
-                        .child(div().w(px(44.0)).child(a.0))
+                        .child(label(a.0).w(near_col))
                         .child(div().w(px(110.0)).child(this.spins[a.1 as usize].clone()))
                         .child(px_label(cx))
-                        .child(div().ml(px(12.0)).w(px(52.0)).child(b.0))
+                        .child(label(b.0).ms_for(dir, px(12.0)).w(far_col))
                         .child(div().w(px(110.0)).child(this.spins[b.1 as usize].clone()))
                         .child(px_label(cx))
                 };
@@ -767,18 +801,8 @@ impl Render for ResampleDialogView {
                         });
                     }
                 })
-                .child(edge_row(
-                    (t("conversion-left-9e80019b", cx), Spin::Left),
-                    (t("conversion-right-53c69821", cx), Spin::Right),
-                    self,
-                    cx,
-                ))
-                .child(edge_row(
-                    (t("conversion-top-7e49785a", cx), Spin::Top),
-                    (t("conversion-bottom-74892548", cx), Spin::Bottom),
-                    self,
-                    cx,
-                ))
+                .child(edge_row((left, Spin::Left), (right, Spin::Right), self, cx))
+                .child(edge_row((top, Spin::Top), (bottom, Spin::Bottom), self, cx))
                 .child(
                     CheckBox::new(
                         "resampleSameOnBothSides",
@@ -809,7 +833,7 @@ impl Render for ResampleDialogView {
             t("conversion-colours-are-converted-so-that", cx)
         };
         let matrix_label = t("conversion-ycbcr-matrix", cx);
-        let matrix_col = text_width(&matrix_label, FontWeight::NORMAL, window, cx).ceil();
+        let matrix_col = label_column([&matrix_label], window, cx);
         let matrix_w = self
             .matrix_items
             .iter()
@@ -842,8 +866,14 @@ impl Render for ResampleDialogView {
                         }
                     }),
                 ),
+                dir,
             ))
-            .child(row(matrix_col, None, hint_beside_label(matrix_hint, cx)));
+            .child(row(
+                matrix_col,
+                None,
+                hint_beside_label(matrix_hint, cx),
+                dir,
+            ));
         let rotations = div()
             .flex()
             .flex_col()
@@ -863,7 +893,7 @@ impl Render for ResampleDialogView {
             )
             .child(
                 div()
-                    .pl(px(20.0))
+                    .ps_for(dir, px(20.0))
                     .child(hint(t("conversion-rotated-lines-keep-their-shape", cx), cx)),
             );
         let ok = Button::new("resampleOk", t("conversion-resample", cx))

@@ -266,6 +266,8 @@ fn bench_translate(name: &'static str, line_count: usize, iterations: usize) -> 
                     })),
                     ..InlineWiring::default()
                 },
+                document: None,
+                before: Vec::new(),
                 translator: Some(ModelRef::new("or", "inline-upper")),
                 reviewer: None,
                 target_language: "French".to_owned(),

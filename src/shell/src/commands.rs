@@ -286,6 +286,12 @@ impl CommandRegistry {
         }
     }
 
+    pub fn unregister(&mut self, id: &str) {
+        if self.commands.remove(id).is_some() {
+            self.order.retain(|known| known != id);
+        }
+    }
+
     pub fn set_availability(
         &mut self,
         id: &str,
@@ -507,6 +513,9 @@ impl CommandRegistry {
         };
 
         let result = handler(args, window, cx);
+        if let Err(err @ (CommandError::Execution(_) | CommandError::InvalidArgs(_))) = &result {
+            eprintln!("{id}: {err}");
+        }
         if result.is_ok()
             && let Some(reg) = cx.try_global::<Self>()
         {

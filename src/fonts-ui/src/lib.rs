@@ -6,10 +6,14 @@ pub mod catalog_window;
 pub mod catalog_window_view;
 pub mod catalogs;
 pub mod collector;
+mod collector_log;
 pub mod collector_view;
+mod folder_watch;
 pub mod from_subtitles_view;
 pub mod picker;
+mod project_fonts;
 mod tiered_catalogs;
+mod video_fonts;
 mod widgets;
 
 use std::path::PathBuf;
@@ -24,7 +28,7 @@ use hikari_fonts::{
 };
 use hikari_seams::FontResolver;
 use hikari_shell::{
-    CommandRegistry, EditboxSelection, I18nHandle, MediaSessionHandle, ServiceRegistryGlobal,
+    CommandRegistry, EditboxSelection, I18nHandle, MediaSessionHandle, Need, ServiceRegistryGlobal,
     SettingsHandle, WorkspaceHandle, editbox_selection,
 };
 use hikari_subtitle::{AttachmentKind, Document, DocumentParts, Record, SharedLine};
@@ -40,8 +44,8 @@ pub use catalogs::{
     FontsFromSubtitlesOutcome,
 };
 pub use collector::{
-    CollectorRowView, CollectorStage, FontCollectorEntity, FontCollectorEvent,
-    GLOBAL_OPEN_FONT_COLLECTOR,
+    CollectorConflict, CollectorRowState, CollectorRowView, CollectorStage, CollectorStop,
+    FontCollectorEntity, FontCollectorEvent, GLOBAL_OPEN_FONT_COLLECTOR,
 };
 pub use collector_view::{FONT_COLLECTOR_DIALOG_ID, FontCollectorView, open_font_collector};
 pub use from_subtitles_view::{
@@ -492,6 +496,7 @@ pub fn register_fonts_ui(
     cx.set_global(FontCatalogWindowHandle(catalog_window));
     let from_subtitles = cx.new(|_| FontsFromSubtitlesState::new(catalogs.clone(), i18n.clone()));
     cx.set_global(FontsFromSubtitlesHandle(from_subtitles));
+    cx.set_global(FontsUiSubscriptions(Vec::new()));
 
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|registry, _| {
@@ -499,6 +504,7 @@ pub fn register_fonts_ui(
                 open_font_collector(cx);
                 Ok(Default::default())
             });
+            registry.set_needs(GLOBAL_OPEN_FONT_COLLECTOR, &[Need::AssDocument]);
             registry.register_handler(EDITBOX_CHANGE_FONT, move |args, _, cx| {
                 let selection = editbox_selection_from_args(args).or_else(|| editbox_selection(cx));
                 Ok(serde_json::json!({ "opened": open_font_picker(selection, cx) }))

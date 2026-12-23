@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{App, ElementId, Global};
+use hikari_settings::WindowId;
 use serde_json::Value;
 
 use crate::controls::{Button, ButtonKind};
@@ -70,6 +71,13 @@ impl InlineBarAction {
     }
 }
 
+/// A progress bar and a muted note, before the bar's buttons.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InlineBarProgress {
+    pub fraction: f32,
+    pub note: String,
+}
+
 /// One Qt `InlineBar`: `close` is `None` when the bar is not closable.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InlineBarSpec {
@@ -77,11 +85,12 @@ pub struct InlineBarSpec {
     pub severity: InlineBarSeverity,
     pub icon_role: Option<String>,
     pub text: String,
+    pub progress: Option<InlineBarProgress>,
     pub actions: Vec<InlineBarAction>,
     pub close: Option<BarCommand>,
 }
 
-type InlineBarSource = Rc<dyn Fn(&App) -> Vec<InlineBarSpec>>;
+type InlineBarSource = Rc<dyn Fn(WindowId, &App) -> Vec<InlineBarSpec>>;
 
 #[derive(Default)]
 pub struct InlineBarSources {
@@ -90,10 +99,11 @@ pub struct InlineBarSources {
 
 impl Global for InlineBarSources {}
 
-/// Adds a source of bars at `order` (see [`inline_bar_order`]); the strip asks every source on each frame.
+/// Adds a source of bars at `order` (see [`inline_bar_order`]); each shell window's strip asks every
+/// source for that window's bars on each frame.
 pub fn register_inline_bar_source(
     order: u32,
-    source: impl Fn(&App) -> Vec<InlineBarSpec> + 'static,
+    source: impl Fn(WindowId, &App) -> Vec<InlineBarSpec> + 'static,
     cx: &mut App,
 ) {
     let sources = &mut cx.default_global::<InlineBarSources>().sources;
@@ -101,11 +111,14 @@ pub fn register_inline_bar_source(
     sources.insert(at, (order, Rc::new(source)));
 }
 
-/// Every registered bar, in strip order.
-pub fn inline_bars(cx: &App) -> Vec<InlineBarSpec> {
+/// Every bar of the shell window `window`, in strip order.
+pub fn inline_bars(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
     let Some(sources) = cx.try_global::<InlineBarSources>() else {
         return Vec::new();
     };
     let sources: Vec<InlineBarSource> = sources.sources.iter().map(|(_, s)| s.clone()).collect();
-    sources.iter().flat_map(|source| source(cx)).collect()
+    sources
+        .iter()
+        .flat_map(|source| source(window, cx))
+        .collect()
 }

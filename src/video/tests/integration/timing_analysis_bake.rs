@@ -3,9 +3,9 @@ use hikari_document::{CommandRefusal, DocumentSession, DraftChange, Selection, S
 use hikari_motion_data::Track as MotionTrack;
 use hikari_subtitle::{DocumentTime, Line, LineId};
 use hikari_video::analysis::{
-    AegisubFrameTimes, ColourTrackOptions, FadeOptions, FadeProblem, FramePoint, KeyColour,
-    PointPath, ass_colour, colour_distance, colour_track_tags, find_fade, line_frames, point_clip,
-    replace_texts, tracked_alpha, with_colour_track, with_fade,
+    ColourTrackOptions, FadeOptions, FadeProblem, FramePoint, KeyColour, PointPath, ass_colour,
+    colour_distance, colour_track_tags, find_fade, line_frames, point_clip, replace_texts,
+    tracked_alpha, with_colour_track, with_fade,
 };
 use hikari_video::timing::{
     AudioLineSpan, FollowedLine, FrameShift, GridPress, KeyframeSnapContext, LegacyTimebase,
@@ -279,8 +279,9 @@ fn video_analysis_colour_track_fade_and_replace() {
         }),
         "&H332211&"
     );
-    let times = AegisubFrameTimes::cfr(25, 1);
-    let lf = line_frames(&times, 1000, 2000);
+    let frame_from_ms = |ms: i64| (ms + 39).div_euclid(40);
+    let ms_from_frame = |frame: i64| frame * 40 - 20;
+    let lf = line_frames(frame_from_ms, 1000, 2000);
     assert_eq!((lf.first, lf.count), (25, 25));
 
     let c1 = KeyColour { r: 255, g: 0, b: 0 };
@@ -327,12 +328,21 @@ fn video_analysis_colour_track_fade_and_replace() {
     assert!((colour_distance(black, white) - (255.0_f64 * 255.0 * 3.0).sqrt()).abs() < 1e-6);
 
     let dists = [Some(20.0), Some(10.0), Some(2.0), Some(1.0), Some(15.0)];
-    let fade = find_fade(&times, &dists, 10, 13, 400, 600, FadeOptions::default()).expect("fade");
-    assert_eq!(fade.in_frame, Some(12));
-    assert_eq!(fade.out_frame, Some(14));
+    let fade = find_fade(
+        ms_from_frame,
+        &dists,
+        10,
+        13,
+        400,
+        600,
+        FadeOptions::default(),
+    )
+    .expect("fade");
+    assert_eq!((fade.in_frame, fade.in_ms), (Some(12), Some(80)));
+    assert_eq!((fade.out_frame, fade.out_ms), (Some(14), Some(80)));
     assert_eq!(
         find_fade(
-            &times,
+            ms_from_frame,
             &[Some(20.0), Some(20.0)],
             10,
             11,

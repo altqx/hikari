@@ -10,7 +10,8 @@ use hikari_theme::{TypeRole, UiFontStyled as _};
 
 use crate::adapters::I18nEntity;
 use crate::controls::{
-    Button, ControlColours, FieldInput, ScrollBar, Segment, SegmentedButtons, TextField, rgba,
+    Button, ControlColours, FieldInput, ScrollBar, Segment, SegmentedButtons, TextField,
+    label_width, rgba,
 };
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::overlays::{
@@ -22,6 +23,8 @@ const DIFFERENCE_WIDTH: f32 = 150.0;
 const HEADER_HEIGHT: f32 = 28.0;
 const ROW_HEIGHT: f32 = 44.0;
 const TEXT_WIDTH: f32 = 640.0;
+const NEW_NAME_WIDTH: f32 = 120.0;
+const GAP: f32 = 10.0;
 
 /// What to do with one item in a [`open_clash_review`] window.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -241,6 +244,23 @@ impl ClashReview {
         self.i18n.read(cx).get(key).into_owned().into()
     }
 
+    /// Wide enough for a row that asks for a new name, whatever the action words' length.
+    fn natural_width(&self, window: &Window, cx: &App) -> f32 {
+        if !self.actions.contains(&ClashAction::Rename) {
+            return TEXT_WIDTH;
+        }
+        let actions =
+            SegmentedButtons::new("clashActionWidth", self.segments(cx), 0).least_width(window);
+        let mut columns = vec![NAME_WIDTH, DIFFERENCE_WIDTH, actions, NEW_NAME_WIDTH];
+        if self.name_taken.is_some() {
+            let taken = self.word("main-window-already-exists", cx);
+            columns.push(label_width(&taken, FontWeight::NORMAL, window));
+        }
+        let gaps = GAP * (columns.len() + 1) as f32;
+        let borders = 2.0;
+        (columns.iter().sum::<f32>() + gaps + borders).max(TEXT_WIDTH)
+    }
+
     fn word_for(&self, key: &str, name: &str, cx: &App) -> SharedString {
         let mut args = FluentArgs::new();
         args.set("arg1", name);
@@ -341,7 +361,7 @@ impl ClashReview {
             .as_ref()
             .filter(|_| row.action == ClashAction::Rename)
             .map(|(state, _)| {
-                div().flex_1().min_w(px(120.0)).child(
+                div().flex_1().min_w(px(NEW_NAME_WIDTH)).child(
                     TextField::new(("clashName", index), state)
                         .aria_label(self.word_for("main-window-new-name-for", &row.clash.name, cx))
                         .filter(move |text| {
@@ -356,11 +376,11 @@ impl ClashReview {
         div()
             .flex_none()
             .h(px(ROW_HEIGHT))
-            .px(px(10.0))
+            .px(px(GAP))
             .flex()
             .flex_row_for(self.i18n.read(cx).direction())
             .items_center()
-            .gap(px(10.0))
+            .gap(px(GAP))
             .when(index > 0, |line| {
                 line.border_t_1().border_color(rgba(colours.line))
             })
@@ -419,7 +439,7 @@ impl DialogContent for ClashReview {
 }
 
 impl Render for ClashReview {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = ControlColours::active(cx);
         let dir = self.i18n.read(cx).direction();
         let shared = self
@@ -475,8 +495,9 @@ impl Render for ClashReview {
             .flex_col()
             .flex_grow_1()
             .min_h_0()
-            .w(px(TEXT_WIDTH))
+            .w(px(self.natural_width(window, cx)))
             .min_w_full()
+            .max_w_full()
             .gap(px(12.0))
             .child(
                 div()
@@ -531,12 +552,7 @@ impl Render for ClashReview {
                             )
                             .when(overflows, |list| {
                                 list.child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .bottom_0()
-                                        .right_0()
-                                        .child(ScrollBar::vertical("clashReviewBar", &self.scroll)),
+                                    ScrollBar::vertical("clashReviewBar", &self.scroll).at_edge(),
                                 )
                             }),
                     ),
@@ -555,7 +571,7 @@ mod tests {
     use crate::theme_bridge::ensure_theme_initialized;
 
     #[gpui::test]
-    fn the_answer_reaches_the_caller_after_the_window_closed(cx: &mut TestAppContext) {
+    fn the_window_has_room_for_a_new_name_and_answers_once_it_closed(cx: &mut TestAppContext) {
         cx.update(|cx| {
             ensure_theme_initialized(cx);
             gpui_component::init(cx);
@@ -564,6 +580,7 @@ mod tests {
         let host_i18n = i18n.clone();
         let (host, cx) = cx.add_window_view(|_, _| DialogHost::new(host_i18n));
         let answers = Rc::new(RefCell::new(Vec::new()));
+        let mut widths = Vec::new();
         for button in [Some("apply"), None] {
             let (i18n, answers) = (i18n.clone(), answers.clone());
             cx.update(|window, cx| {
@@ -573,7 +590,10 @@ mod tests {
                     ..ClashRow::default()
                 };
                 let mut spec = ClashReviewSpec::new("clashes", "Copy", "Taken", vec![row]);
-                spec.action = ClashAction::Rename;
+                spec.can_rename = button.is_some();
+                if spec.can_rename {
+                    spec.action = ClashAction::Rename;
+                }
                 assert!(open_clash_review(
                     spec,
                     i18n,
@@ -585,9 +605,12 @@ mod tests {
                 ));
             });
             cx.run_until_parked();
+            let card = host.read_with(cx, |host, _| host.last_card_bounds().unwrap());
+            widths.push(card.size.width);
             host.update(cx, |host, cx| host.choose(button, cx));
             cx.run_until_parked();
         }
+        assert!(widths[0] > widths[1], "{widths:?}");
         let answers = answers.borrow();
         let renamed = answers[0].as_ref().unwrap();
         assert_eq!(renamed[0].action, ClashAction::Rename);

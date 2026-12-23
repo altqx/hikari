@@ -428,6 +428,19 @@ impl I18n {
         })
     }
 
+    /// Translates `source` through whichever of `ids` reads exactly so in English; `source` when none does.
+    pub fn translate_source<'a>(&'a self, source: &'a str, ids: &[&'a str]) -> Cow<'a, str> {
+        ids.iter()
+            .find(|id| {
+                self.catalogs
+                    .en
+                    .get_message(id)
+                    .and_then(|message| message.value())
+                    .is_some_and(|pattern| format_simple(&self.catalogs.en, pattern) == source)
+            })
+            .map_or(Cow::Borrowed(source), |id| self.get(id))
+    }
+
     /// Formats a message with arguments into a caller-supplied reusable `out` buffer via
     /// [`FluentBundle::write_pattern`].
     ///
@@ -626,28 +639,7 @@ impl I18n {
                 fs::read_to_string(root.join(locale).join(GETTEXT_FILE)).ok()?
             }
         };
-        let lang: LanguageIdentifier = locale.parse().ok()?;
-        let res = FluentResource::try_new(source).ok()?;
-        let mut bundle = FluentBundle::new(vec![lang]);
-        bundle.set_use_isolating(false);
-        let ids: Vec<String> = res
-            .entries()
-            .filter_map(|entry| match entry {
-                Entry::Message(msg) => Some(msg.id.name.to_string()),
-                _ => None,
-            })
-            .collect();
-        bundle.add_resource(res).ok()?;
-
-        let mut map =
-            DeterministicMap::with_capacity_and_hasher(ids.len(), BuildHasherDefault::default());
-        for id in ids {
-            if let Some(pat) = bundle.get_message(&id).and_then(|m| m.value()) {
-                let text = format_simple(&bundle, pat).into_owned();
-                map.insert(id, text);
-            }
-        }
-        Some(map)
+        texts_by_id(locale, source)
     }
 
     fn refresh_direction(&mut self) {
@@ -659,6 +651,45 @@ impl I18n {
                 .is_some_and(|dir| dir == "RTL"),
         };
     }
+}
+
+/// The message ids in a bundled UI catalog such as `visual-tools.ftl`, keyed by their English text,
+/// for texts that logic crates name by their English source.
+pub fn ids_by_english(file: &str) -> HashMap<String, String> {
+    BUNDLED_UI
+        .iter()
+        .find(|(locale, _)| *locale == "en")
+        .and_then(|(_, files)| files.iter().find(|(name, _)| *name == file))
+        .and_then(|(_, source)| texts_by_id("en", (*source).to_owned()))
+        .into_iter()
+        .flatten()
+        .map(|(id, english)| (english, id))
+        .collect()
+}
+
+fn texts_by_id(locale: &str, source: String) -> Option<DeterministicMap<String, String>> {
+    let lang: LanguageIdentifier = locale.parse().ok()?;
+    let res = FluentResource::try_new(source).ok()?;
+    let mut bundle = FluentBundle::new(vec![lang]);
+    bundle.set_use_isolating(false);
+    let ids: Vec<String> = res
+        .entries()
+        .filter_map(|entry| match entry {
+            Entry::Message(msg) => Some(msg.id.name.to_string()),
+            _ => None,
+        })
+        .collect();
+    bundle.add_resource(res).ok()?;
+
+    let mut map =
+        DeterministicMap::with_capacity_and_hasher(ids.len(), BuildHasherDefault::default());
+    for id in ids {
+        if let Some(pat) = bundle.get_message(&id).and_then(|m| m.value()) {
+            let text = format_simple(&bundle, pat).into_owned();
+            map.insert(id, text);
+        }
+    }
+    Some(map)
 }
 
 /// Resolves a saved or user-supplied language tag against `available` non-English BCP-47 catalogs.

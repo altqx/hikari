@@ -273,6 +273,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "main-window-loads-previously-loaded-files",
         "",
     ),
+    (
+        "GLOBAL_MUX_TO_MKV",
+        "main-window-puts-the-video-and-these",
+        "",
+    ),
     ("GLOBAL_NEXT_AI_CHANGE", "review-goes-to-the-next-line", ""),
     (
         "GLOBAL_NEXT_FRAME",
@@ -735,6 +740,7 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "main-window-shows-replaces-or-hides-tags",
         "",
     ),
+    ("review-re-view", "review-keeps-or-undoes-the-ai", ""),
     (
         "session.restore.0",
         "main-window-starts-with-no-files-open",

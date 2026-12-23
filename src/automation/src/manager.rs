@@ -1,12 +1,11 @@
 use crate::registry::{AutomationRegistry, RegisteredScript, is_builtin_script};
+use crate::script_approval::{LoadPermission, content_sha256};
 use crate::script_host::{
     DialogHandler, LuaScriptHost, RunOutcome, ScriptHostEvent, ScriptHostState, ServiceHandler,
 };
 use hikari_lua_protocol::{DialogRequest, MacroSnapshot, ScriptState, ScriptStatus};
 use hikari_settings::{SettingType, SettingValue, Settings, SettingsStorage, convert, ids};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -15,6 +14,8 @@ pub const MIN_TRACE_LEVEL: i32 = 0;
 pub const MAX_TRACE_LEVEL: i32 = 5;
 
 pub type IncludesFor = Arc<dyn Fn(&str) -> String + Send + Sync + 'static>;
+/// Whether a script may load now; [`ScriptApprovals`](crate::ScriptApprovals) has the rule.
+pub type PermissionFor = Arc<dyn Fn(&str) -> LoadPermission + Send + Sync + 'static>;
 pub type ManagerObserver = Arc<dyn Fn() + Send + Sync + 'static>;
 pub type RunFinishedHook = Arc<dyn Fn(&str, RunOutcome, &str) + Send + Sync + 'static>;
 pub type LogHook = Arc<dyn Fn(&str, &str, i32) + Send + Sync + 'static>;
@@ -24,21 +25,26 @@ struct ScriptEntry {
     generation: u64,
     sha256: String,
     modified: Option<SystemTime>,
+    /// The version that worked before the reload that is under way.
+    before: Option<Box<ScriptEntry>>,
+}
+
+impl ScriptEntry {
+    fn terminate(&self) {
+        self.host.terminate();
+        if let Some(before) = &self.before {
+            before.terminate();
+        }
+    }
 }
 
 fn read_sha256(path: &str) -> String {
     if is_builtin_script(path) {
         return String::new();
     }
-    let Ok(bytes) = std::fs::read(path) else {
-        return String::new();
-    };
-    let digest = Sha256::digest(&bytes);
-    let mut hex = String::with_capacity(64);
-    for b in digest {
-        let _ = write!(hex, "{b:02x}");
-    }
-    hex
+    std::fs::read(path)
+        .map(|bytes| content_sha256(&bytes))
+        .unwrap_or_default()
 }
 
 fn to_protocol_state(state: ScriptHostState) -> ScriptState {
@@ -65,6 +71,7 @@ pub struct AutomationManager {
     shared_include: String,
     compile_cache: String,
     includes_for: Option<IncludesFor>,
+    permission_for: Option<PermissionFor>,
     order: Vec<String>,
     entries: BTreeMap<String, ScriptEntry>,
     registry: AutomationRegistry,
@@ -86,6 +93,7 @@ impl AutomationManager {
             shared_include: shared_include.into(),
             compile_cache: String::new(),
             includes_for: None,
+            permission_for: None,
             order: Vec::new(),
             entries: BTreeMap::new(),
             registry: AutomationRegistry::default(),
@@ -103,6 +111,10 @@ impl AutomationManager {
 
     pub fn set_includes_for(&mut self, f: IncludesFor) {
         self.includes_for = Some(f);
+    }
+
+    pub fn set_permission_for(&mut self, f: PermissionFor) {
+        self.permission_for = Some(f);
     }
 
     pub fn set_observer(&mut self, observer: ManagerObserver) {
@@ -205,7 +217,13 @@ impl AutomationManager {
         std::mem::take(&mut *self.events.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    fn build_host(&self, path: &str) -> Arc<LuaScriptHost> {
+    /// `None` when `path` may not load.
+    fn build_host(&self, path: &str) -> Option<Arc<LuaScriptHost>> {
+        let guard = match self.permission_for.as_ref().map(|f| f(path)) {
+            None | Some(LoadPermission::Free) => None,
+            Some(LoadPermission::Guarded(guard)) => Some(guard),
+            Some(LoadPermission::Refused) => return None,
+        };
         let includes = self
             .includes_for
             .as_ref()
@@ -217,6 +235,7 @@ impl AutomationManager {
             includes,
             self.trace_level,
         ));
+        host.set_guard(guard);
         host.set_grace_period(self.grace_ms);
         host.set_compile_cache(self.compile_cache.clone());
         host.set_dialog_handler(self.dialog_handler.clone());
@@ -249,19 +268,23 @@ impl AutomationManager {
                 cb();
             }
         }));
-        host
+        Some(host)
     }
 
+    /// Loads `path` unless it is loaded already or may not load.
     pub fn load(&mut self, path: &str) {
         if self.entries.contains_key(path) {
             return;
         }
-        let host = self.build_host(path);
+        let Some(host) = self.build_host(path) else {
+            return;
+        };
         let entry = ScriptEntry {
             host: Arc::clone(&host),
             generation: 1,
             sha256: read_sha256(path),
             modified: read_mtime(path),
+            before: None,
         };
         self.order.push(path.to_owned());
         self.entries.insert(path.to_owned(), entry);
@@ -269,21 +292,32 @@ impl AutomationManager {
         self.rebuild_registry();
     }
 
+    /// Loads `path` again; one that may not load now stays as it was loaded.
+    /// [`Self::reload_ended`] has to follow the end of the load.
     pub fn reload(&mut self, path: &str) -> bool {
-        let Some(existing) = self.entries.get(path) else {
-            return false;
-        };
-        if existing.host.state() == ScriptHostState::Running {
+        let running = |entry: &ScriptEntry| entry.host.state() == ScriptHostState::Running;
+        if self.entries.get(path).is_none_or(running) {
             return false;
         }
-        let next_gen = existing.generation + 1;
-        existing.host.terminate();
-        let host = self.build_host(path);
+        let Some(host) = self.build_host(path) else {
+            return false;
+        };
+        let Some(mut existing) = self.entries.remove(path) else {
+            return false;
+        };
+        let generation = existing.generation + 1;
+        let before = if existing.host.state() == ScriptHostState::Ready {
+            Some(Box::new(existing))
+        } else {
+            existing.host.terminate();
+            existing.before.take()
+        };
         let entry = ScriptEntry {
             host: Arc::clone(&host),
-            generation: next_gen,
+            generation,
             sha256: read_sha256(path),
             modified: read_mtime(path),
+            before,
         };
         self.entries.insert(path.to_owned(), entry);
         host.load();
@@ -291,9 +325,32 @@ impl AutomationManager {
         true
     }
 
+    /// Ends the version from before a reload, or goes back to it when the new one was `refused` a file.
+    pub fn reload_ended(&mut self, path: &str, refused: bool) {
+        let Some(entry) = self.entries.get_mut(path) else {
+            return;
+        };
+        let state = entry.host.state();
+        if state == ScriptHostState::Loading {
+            return;
+        }
+        let Some(before) = entry.before.take() else {
+            return;
+        };
+        if refused && state == ScriptHostState::LoadFailed {
+            let refused = std::mem::replace(entry, *before);
+            entry.generation = refused.generation + 1;
+            entry.modified = refused.modified;
+            refused.terminate();
+        } else {
+            before.terminate();
+        }
+        self.rebuild_registry();
+    }
+
     pub fn unload(&mut self, path: &str) {
         if let Some(entry) = self.entries.remove(path) {
-            entry.host.terminate();
+            entry.terminate();
         }
         self.order.retain(|p| p != path);
         self.rebuild_registry();

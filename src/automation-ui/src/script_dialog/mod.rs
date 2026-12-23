@@ -10,4 +10,5 @@ pub use model::{
     is_button_id, is_colour_kind, is_growing_kind, is_numeric_kind, parse_mnemonic_label,
     validate_button_ids,
 };
+pub(crate) use model::{tr, tr_1, tr_count};
 pub use view::{ScriptDialogHandle, ScriptDialogView, ScriptDialogViewEvent, open_script_dialog};

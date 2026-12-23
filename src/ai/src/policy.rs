@@ -1,3 +1,4 @@
+use crate::command_arguments::command_arguments_risk;
 use hikari_hotkeys::{changes_repository, reaches_git_server};
 use hikari_settings::find_setting;
 use hikari_settings::migrations::RENAMED_SETTINGS;
@@ -317,6 +318,7 @@ pub fn always_ask<F>(
     operation: &str,
     params: &Value,
     write_target: F,
+    holds_code_or_settings: &dyn Fn(&str) -> bool,
     safe_folders: &[&str],
     project: &str,
 ) -> RiskCheck
@@ -396,7 +398,12 @@ where
                 reason: "It changes the Git repository.".to_owned(),
             };
         }
-        return named(RISKY_COMMANDS, command);
+        let named = named(RISKY_COMMANDS, command);
+        return if named.risk == Risk::None {
+            command_arguments_risk(params, safe_folders, holds_code_or_settings)
+        } else {
+            named
+        };
     }
     if operation == "plugins.run" {
         return RiskCheck {
@@ -611,7 +618,7 @@ mod tests {
     }
 
     fn risk_of(operation: &str, params: Value) -> Risk {
-        always_ask(operation, &params, write_target, SAFE, "").risk
+        always_ask(operation, &params, write_target, &|_| false, SAFE, "").risk
     }
 
     fn command_risk(command: &str) -> Risk {

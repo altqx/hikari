@@ -56,7 +56,7 @@ impl PluginEvents {
         self.table().timers.remove(&(plugin.to_owned(), id));
     }
 
-    fn forget(&self, plugin: &str) {
+    pub(crate) fn forget(&self, plugin: &str) {
         let mut table = self.table();
         table.subscribed.remove(plugin);
         table.timers.retain(|(p, _), _| p != plugin);

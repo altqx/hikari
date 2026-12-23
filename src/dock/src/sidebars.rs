@@ -22,6 +22,10 @@ use crate::tooltip::with_dock_tooltip;
 
 pub const SIDEBAR_DEFAULT_WIDTH: f32 = 320.0;
 pub const SIDEBAR_MIN_WIDTH: f32 = 240.0;
+const SIDEBAR_GRIP_OUTSIDE: f32 = 5.0;
+const SIDEBAR_GRIP_INSIDE: f32 = 6.0;
+/// How far a side bar's resize grip reaches over the body of its panel.
+pub const SIDEBAR_GRIP_OVER_BODY: f32 = SIDEBAR_GRIP_INSIDE - PANEL_BODY_MARGIN;
 pub const SIDEBAR_MAX_WIDTH: f32 = 2000.0;
 pub const MIDDLE_MIN_WIDTH: f32 = 1500.0;
 pub const BOTH_SIDEBARS_THRESHOLD: f32 = SIDEBAR_DEFAULT_WIDTH * 2.0 + MIDDLE_MIN_WIDTH;
@@ -670,6 +674,7 @@ impl SideBarFrameState {
             .id(("hikari-sb-tabs", edge_ix))
             .role(accesskit::Role::TabList)
             .aria_label(shown_title.clone().unwrap_or_else(|| sidebar_label.clone()))
+            .aria_size_of_set(slot.panels.len())
             .absolute()
             .top(px((SIDEBAR_STRIP_HEIGHT - SIDEBAR_ICON_SIZE) / 2.0))
             .gap(px(SIDEBAR_ICON_GAP))
@@ -679,7 +684,6 @@ impl SideBarFrameState {
         } else {
             icons.left(px(SIDEBAR_STRIP_MARGIN))
         };
-        let tab_count = slot.panels.len();
         for (ix, name) in slot.panels.iter().enumerate() {
             let meta = meta_of(name);
             let title = meta
@@ -724,7 +728,6 @@ impl SideBarFrameState {
                     .aria_label(label.clone())
                     .aria_selected(is_active)
                     .aria_position_in_set(ix)
-                    .aria_size_of_set(tab_count)
                     .track_focus(&icon_focus[ix])
                     .size(px(SIDEBAR_ICON_SIZE))
                     .flex()
@@ -962,15 +965,15 @@ impl SideBarFrameState {
             .absolute()
             .top_0()
             .h_full()
-            .w(px(11.0))
-            .when(visual_left, |d| d.right(px(-5.0)))
-            .when(!visual_left, |d| d.left(px(-5.0)))
+            .w(px(SIDEBAR_GRIP_OUTSIDE + SIDEBAR_GRIP_INSIDE))
+            .when(visual_left, |d| d.right(px(-SIDEBAR_GRIP_OUTSIDE)))
+            .when(!visual_left, |d| d.left(px(-SIDEBAR_GRIP_OUTSIDE)))
             .cursor_col_resize()
             .when(resizing, |d| {
                 d.child(
                     div()
                         .absolute()
-                        .left(px(5.0))
+                        .left(px(SIDEBAR_GRIP_OUTSIDE))
                         .w(px(1.0))
                         .h_full()
                         .bg(palette.accent),

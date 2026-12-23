@@ -8,16 +8,19 @@ use hikari_shell::{CommandAvailability, CommandError, CommandRegistry, GuideSurf
 use hikari_updates::ExitAction;
 use serde_json::{Value, json};
 
+mod ai_files;
 mod ass_conversion;
 mod autosave;
 mod crash_window;
-mod dialog_window;
+pub(crate) mod dialog_window;
 mod file_menu;
 mod help_dialogs;
+pub(crate) mod hss;
+mod line_groups;
 mod local_time;
 mod message_box;
 mod open_video_question;
-mod recent;
+pub(crate) mod recent;
 mod report_issue;
 mod resolution_question;
 mod saving;
@@ -26,8 +29,10 @@ pub(crate) mod telemetry;
 mod updates_ui;
 mod view_close;
 
+pub(crate) use ai_files::ai_files_question;
 pub(crate) use ass_conversion::convert_for_save;
 pub(crate) use crash_window::ai_component_rolled_back;
+pub(crate) use dialog_window::{tr, tr_args};
 #[cfg(test)]
 pub(crate) use file_menu::answer_review;
 pub(crate) use file_menu::{
@@ -36,7 +41,7 @@ pub(crate) use file_menu::{
 use help_dialogs::{AboutDialog, CreditsDialog};
 pub(crate) use open_video_question::ask_open_both;
 pub(crate) use resolution_question::{Answer, Sizes, ask_resolution};
-pub(crate) use saving::save_active;
+pub(crate) use saving::{save_active, tab_title};
 pub(crate) use updates_ui::quit;
 #[cfg(windows)]
 pub(crate) use updates_ui::windows_process_mode;
@@ -78,6 +83,12 @@ fn style_catalog_folder(cx: &App) -> PathBuf {
             || std::env::temp_dir().join("hikarisub-catalogs"),
             |folder| folder.join("catalogs"),
         )
+}
+
+/// The User folder's personal mux presets.
+pub(crate) fn mux_preset_folder(cx: &App) -> Option<PathBuf> {
+    let user_folder = cx.try_global::<Lifecycle>()?.user_folder.as_deref()?;
+    Some(user_folder.join("mux-presets"))
 }
 
 /// Whether What's new has release notes to show.
@@ -233,6 +244,7 @@ fn register_commands(cx: &mut App) {
 
 /// Installs updates, help commands, the hang watchdog and crash reports, as qt-final's `runWindow` did.
 pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
+    hss::install_lock_notices(cx);
     let watchdog = match (&config.user_folder, config.interactive) {
         (Some(folder), true) => {
             let crashes = crash_folder(folder);
@@ -265,6 +277,7 @@ pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
     register_commands(cx);
     file_menu::register(cx);
     recent::install(cx);
+    line_groups::install(cx);
     let session_folder = config.user_folder.as_deref().filter(|_| config.interactive);
     session::install(
         session_folder,

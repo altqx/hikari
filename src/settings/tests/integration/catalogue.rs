@@ -235,6 +235,11 @@ fn modified_and_plugin_tokens_and_the_project_tab_narrow_the_results() {
             .contains("audio.drawKeyframes")
     );
 
+    for page in CATALOGUE_PAGES {
+        let found = search_catalogue(&tr(page.name_ftl), &[], &empty_changed, false, &tr);
+        assert!(found.pages.contains_key(page.id), "{}", page.id);
+    }
+
     let plugins = vec![
         PluginCatalogueRow {
             setting: "plugin.line-tools.width".into(),
