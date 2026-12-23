@@ -644,6 +644,7 @@ fn run_macro_reports_start_failures() {
         (MacroStart::NoDocument, "no_document"),
         (MacroStart::Ambiguous, "ambiguous"),
         (MacroStart::Disabled, "disabled"),
+        (MacroStart::NotApproved, "not_approved"),
     ] {
         f.automation.next_run = Err(start);
         let res = f.call(
