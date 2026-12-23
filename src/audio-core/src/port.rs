@@ -1,3 +1,5 @@
+pub use hikari_media_protocol::probe::{AudioTrack, MediaProbe};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SampleFormat {
     #[default]
@@ -61,22 +63,6 @@ impl AudioBlock {
         let idx = ((frame as usize) * (self.channels as usize) + (channel as usize)) * 2;
         i16::from_le_bytes([self.samples[idx], self.samples[idx + 1]])
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct AudioTrack {
-    pub index: i32,
-    pub has_name: bool,
-    pub has_language: bool,
-    pub name: String,
-    pub language: String,
-    pub codec: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct MediaProbe {
-    pub has_video: bool,
-    pub audio: Vec<AudioTrack>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
