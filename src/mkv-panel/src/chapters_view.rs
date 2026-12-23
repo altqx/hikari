@@ -32,6 +32,7 @@ use crate::chapters::{
 use crate::views::PANEL_CHAPTERS;
 
 pub const ADD_CHAPTER_COMMAND: &str = "VIDEO_ADD_CHAPTER";
+pub const EDIT_CHAPTERS_COMMAND: &str = "chapters.edit";
 
 const ROW_HEIGHT: f32 = 26.0;
 const NESTED_INDENT: f32 = 16.0;
@@ -466,6 +467,10 @@ impl ChaptersPanelView {
     }
 }
 
+fn run(command: &str, window: &mut Window, cx: &mut App) {
+    let _ = CommandRegistry::dispatch_global(command, &Value::Null, Some(window), cx);
+}
+
 /// Says why the chapters stay as they were.
 pub fn chapters_not_changed(why: &ChaptersNotChanged, cx: &mut App) {
     let Some(i18n) = cx.try_global::<I18nHandle>().map(|i18n| i18n.0.clone()) else {
@@ -490,7 +495,8 @@ pub fn chapters_not_changed(why: &ChaptersNotChanged, cx: &mut App) {
     log_notice(cx, LogSeverity::Warning, title, reason);
 }
 
-fn chapter_time(ms: i64) -> SharedString {
+/// A chapter's time to the millisecond, as the panel and the editor show it.
+pub fn chapter_time(ms: i64) -> SharedString {
     let ms = ms.max(0);
     let (hours, minutes) = (ms / 3_600_000, ms / 60_000 % 60);
     let (seconds, thousandths) = (ms / 1_000 % 60, ms % 1_000);
@@ -521,17 +527,13 @@ impl Render for ChaptersPanelView {
             _ => None,
         };
         let add = Button::new("add-chapter", self.t("matroska-mux-add-chapter-here", cx))
-            .icon("add")
+            .icon("chapter-add")
             .disabled(!matches!(can_add, Some(CommandAvailability::Enabled)))
             .when_some(why_not, |button, why| button.tooltip(why))
-            .on_click(|_: &ClickEvent, window, cx| {
-                let _ = CommandRegistry::dispatch_global(
-                    ADD_CHAPTER_COMMAND,
-                    &Value::Null,
-                    Some(window),
-                    cx,
-                );
-            });
+            .on_click(|_: &ClickEvent, window, cx| run(ADD_CHAPTER_COMMAND, window, cx));
+        let edit = Button::new("edit-chapters", self.t("matroska-mux-edit-chapters", cx))
+            .disabled(self.rows.is_none())
+            .on_click(|_: &ClickEvent, window, cx| run(EDIT_CHAPTERS_COMMAND, window, cx));
         let empty = match &self.rows {
             None if self.session.is_some() => Some("matroska-mux-chapters-need-hss"),
             Some(rows) if !rows.is_empty() => None,
@@ -583,7 +585,15 @@ impl Render for ChaptersPanelView {
             .flex()
             .flex_col()
             .gap(px(ThemeMetrics::SPACING[1]))
-            .child(div().flex().flex_row_for(dir).child(add))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .flex_row_for(dir)
+                    .gap(px(ThemeMetrics::SPACING[1]))
+                    .child(add)
+                    .child(edit),
+            )
             .child(body)
     }
 }

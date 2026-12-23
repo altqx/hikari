@@ -1,3 +1,4 @@
+mod editor;
 mod import;
 
 use std::collections::BTreeSet;

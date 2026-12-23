@@ -119,7 +119,7 @@ pub fn snap_starts(chapters: &mut ChapterSet, start_of: impl Fn(i64) -> Option<i
     }
 }
 
-fn sort_by_start(atoms: &mut [ChapterAtom]) {
+pub(crate) fn sort_by_start(atoms: &mut [ChapterAtom]) {
     atoms.sort_by_key(|atom| atom.start_ns);
     for atom in atoms {
         sort_by_start(&mut atom.children);

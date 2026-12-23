@@ -23,15 +23,15 @@ use hikari_matroska::mux::{MuxError, find_mkvtoolnix, read_chapters};
 use hikari_mkv_panel::chapters::{
     change_chapters, chapter_rows, chapters_in, join_chapters, names_language, snap_starts,
 };
-use hikari_mkv_panel::{PANEL_CHAPTERS, chapters_not_changed};
+use hikari_mkv_panel::{EDIT_CHAPTERS_COMMAND, PANEL_CHAPTERS, chapters_not_changed};
 use hikari_settings::WindowId;
 use hikari_shell::controls::{BODY_TEXT, SpinBox, TextField};
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, DialogButton,
     DialogButtonRole, DialogSpec, DocumentSessionEntity, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, HotkeyWindow, I18nHandle, LocaleDirectionExt as _, LogSeverity,
-    MenuItem, OpenFileRequest, command_window, log_notice, program_direction, register_panel_menu,
-    show_dialog,
+    MenuItem, OpenFileRequest, command_window, log_notice, media_session_in, program_direction,
+    register_panel_menu, show_dialog,
 };
 use hikari_text_encoding::{suggested_encoding, utf8_from};
 use serde_json::Value;
@@ -39,7 +39,7 @@ use serde_json::Value;
 use super::{can_add, has_chapters_file, session_in, tr};
 use crate::mux::{chosen_folder, error_text};
 use crate::panels::in_shell_window;
-use crate::window_media::window_session;
+use crate::window_media::{media_window, window_session};
 
 const FROM_FILE: &str = "chapters.import_file";
 const FROM_VIDEO: &str = "chapters.from_video";
@@ -54,8 +54,15 @@ const NS_PER_MS: u64 = 1_000_000;
 type Run = fn(WindowId, Entity<DocumentSessionEntity>, &mut App);
 type Available = fn(&App) -> CommandAvailability;
 
-/// The commands of the Chapters panel's menu that add chapters from elsewhere.
-const IMPORTS: [(&str, &str, &str, Run, Available); 4] = [
+/// The commands of the Chapters panel's menu.
+const ROWS: [(&str, &str, &str, Run, Available); 5] = [
+    (
+        EDIT_CHAPTERS_COMMAND,
+        "matroska-mux-edit-chapters",
+        "edit",
+        super::editor::open,
+        has_chapters_file,
+    ),
     (
         FROM_FILE,
         "matroska-import-chapter-file",
@@ -88,7 +95,7 @@ const IMPORTS: [(&str, &str, &str, Run, Available); 4] = [
 
 pub(super) fn install(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|registry, _| {
-        for (id, _, _, run, available) in IMPORTS {
+        for (id, _, _, run, available) in ROWS {
             registry.register(CommandDescriptor::custom(id, HotkeyWindow::Global));
             registry.register_handler(id, move |_, window, cx| {
                 let window = command_window(window.as_deref(), cx);
@@ -111,7 +118,7 @@ pub(super) fn install(cx: &mut App) {
             };
             item.into()
         };
-        IMPORTS.map(row).into()
+        ROWS.map(row).into()
     });
 }
 
@@ -269,14 +276,22 @@ fn is_chapter_marker(effect: &[u8]) -> bool {
 }
 
 fn snap_to_frames(set: &mut ChapterSet, cx: &App) {
-    let Some(media) = window_session(cx) else {
-        return;
-    };
-    let timeline = media.read(cx).timeline();
-    snap_starts(set, |ms| {
+    if let Some(start_of) = snap_start_in(media_window(cx), cx) {
+        snap_starts(set, start_of);
+    }
+}
+
+/// Gives the start of the frame that the window's video shows at a millisecond.
+pub(super) fn snap_start_in(
+    window: WindowId,
+    cx: &App,
+) -> Option<impl Fn(i64) -> Option<i64> + use<>> {
+    let timeline = media_session_in(window, cx)?.read(cx).timeline().clone();
+    timeline.video()?;
+    Some(move |ms| {
         let frame = timeline.frame_at_ms(ms)?;
         timeline.ms_at_frame(frame)
-    });
+    })
 }
 
 struct IntervalForm {
