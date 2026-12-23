@@ -11,9 +11,7 @@ use hikari_shell::{
 };
 use hikari_subtitle::{Colour as StyleColour, StyleValues};
 
-use crate::qt_controls::{
-    RADIUS, icon, resolve_font_family, role_px, text_width_at, ui_font_family,
-};
+use crate::qt_controls::{RADIUS, icon, role_px, text_width_at, ui_font_family};
 
 const SAMPLE_WIDTH: f32 = 64.0;
 const SAMPLE_HEIGHT: f32 = 34.0;
@@ -81,7 +79,11 @@ pub(crate) fn sample_thumbnail(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let family = resolve_font_family(&text(&row.style.fontname), cx);
+    let family = match &row.missing {
+        Some(shown_in) if !shown_in.is_empty() => shown_in.clone(),
+        _ => text(&row.style.fontname),
+    };
+    let family = SharedString::from(family);
     let weight = if row.style.bold {
         FontWeight::BOLD
     } else {
