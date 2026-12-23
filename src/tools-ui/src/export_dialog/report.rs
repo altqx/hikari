@@ -12,7 +12,7 @@ use hikari_shell::{
 };
 
 use super::{ExportDialogView, export_hint};
-use crate::qt_controls::{POPUP_RADIUS, RADIUS, icon, mono_font_family, role_px, text_width_at};
+use crate::qt_controls::{POPUP_RADIUS, RADIUS, icon, mono_font_family, role_px};
 
 const HEADER_HEIGHT: f32 = 30.0;
 const HEADING_HEIGHT: f64 = 24.0;
@@ -245,7 +245,13 @@ impl ExportDialogView {
         let (first, rows) = self.report.rows_in(top..top + shown);
         let number_width = {
             let small = role_px(TypeRole::SMALL, cx);
-            text_width_at(&"00000".into(), FontWeight::NORMAL, small, window, cx).ceil()
+            let digits = "00000";
+            let mut run = window.text_style().to_run(digits.len());
+            run.font.family = mono_font_family(cx);
+            let line = window
+                .text_system()
+                .shape_line(digits.into(), small, &[run], None);
+            line.width.ceil()
         };
         let rows: Vec<_> = (rows.into_iter())
             .map(|row| self.list_row(row, number_width, cx))
