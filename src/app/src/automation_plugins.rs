@@ -23,13 +23,12 @@ use hikari_plugins_ui::{
 };
 use hikari_seams::SandboxLauncher as _;
 use hikari_shell::{
-    MessageBoxOutcome, MessageBoxSpec, PanelAction, PanelRegistrationStore, WorkspaceHandle,
+    MessageBoxSpec, PanelAction, PanelRegistrationStore, WorkspaceHandle, ask_question,
     request_panel,
 };
 use hikari_webview_panel::register_webview_panel;
 
 use crate::audio_wiring::has_audio;
-use crate::shell_messages;
 use crate::video_wiring::LiveVideoHandle;
 
 fn show_panel(panel_name: &str, cx: &mut App) {
@@ -38,16 +37,9 @@ fn show_panel(panel_name: &str, cx: &mut App) {
 
 fn ask(spec: MessageBoxSpec, answer: QuestionAnswer, cx: &mut App) {
     cx.defer(move |cx| {
-        let Some(window) = cx
-            .try_global::<WorkspaceHandle>()
-            .map(|workspace| workspace.0.read(cx).active_window())
-        else {
-            return;
-        };
-        let answered = move |outcome: MessageBoxOutcome, cx: &mut App| {
+        ask_question(None, spec, cx, move |outcome, cx| {
             answer(&outcome.choice_id, cx);
-        };
-        shell_messages::ask(window, spec, answered, cx);
+        });
     });
 }
 
