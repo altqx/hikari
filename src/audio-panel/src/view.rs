@@ -23,7 +23,9 @@ use hikari_audio_core::{
     line_selection_with_duration, touches_audio_setting,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelState};
-use hikari_document::{DocumentId, DocumentSession, Line, LineId, Selection, SessionDiff};
+use hikari_document::{
+    DocumentId, DocumentSession, Line, LineId, Selection, SessionDiff, SessionSerial,
+};
 use hikari_i18n::FluentArgs;
 use hikari_seams::{AudioMetadata, MediaTimeline, PlaybackClock};
 use hikari_settings::{SettingValue, WindowId, ids};
@@ -335,11 +337,56 @@ pub struct AudioPanelView {
 struct LiveSession {
     document: Option<DocumentId>,
     seen: Option<(EntityId, LineId, u64)>,
-    spans: Vec<AudioLineSpan>,
+    spans: Arc<Vec<AudioLineSpan>>,
+    spans_of: Option<DocumentState>,
     active_idx: i32,
     active_id: Option<LineId>,
     active_span: Option<(i32, i32)>,
     active_text: Vec<u8>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DocumentState {
+    session: SessionSerial,
+    generation: u64,
+}
+
+impl DocumentState {
+    fn of(session: &DocumentSession) -> Self {
+        Self {
+            session: session.serial(),
+            generation: session.generations().document,
+        }
+    }
+}
+
+fn span_ms(line: &Line) -> (i32, i32) {
+    let ms = |microseconds: i64| (microseconds / 1000) as i32;
+    (
+        ms(line.start.value.microseconds()),
+        ms(line.end.value.microseconds()),
+    )
+}
+
+fn line_spans(session: &DocumentSession, hidden: &HashSet<LineId>) -> Vec<AudioLineSpan> {
+    let lines = session.document().lines();
+    lines
+        .map(|line| {
+            let (start_ms, end_ms) = span_ms(line);
+            AudioLineSpan {
+                start_ms,
+                end_ms,
+                visible: !hidden.contains(&line.id),
+            }
+        })
+        .collect()
+}
+
+fn active_row(session: &DocumentSession) -> i32 {
+    let active = session.selection().active;
+    active
+        .and_then(|line| session.document().row(line))
+        .map_or(-1, |row| row as i32)
 }
 
 fn karaoke_source(line: &Line) -> &[u8] {
@@ -1382,6 +1429,7 @@ impl AudioPanelView {
         };
         if hidden != self.hidden_lines {
             self.hidden_lines = hidden;
+            self.live.spans_of = None;
             self.refresh_live_session(cx);
         }
     }
@@ -1414,20 +1462,19 @@ impl AudioPanelView {
             live.seen = live
                 .active_id
                 .map(|line| (entity.entity_id(), line, session.revision()));
-            for (idx, line) in session.document().lines().enumerate() {
-                let start_ms = (line.start.value.microseconds() / 1000) as i32;
-                let end_ms = (line.end.value.microseconds() / 1000) as i32;
-                if live.active_id == Some(line.id) {
-                    live.active_idx = idx as i32;
-                    live.active_span = Some((start_ms, end_ms));
-                    live.active_text = karaoke_source(line).to_vec();
-                }
-                live.spans.push(AudioLineSpan {
-                    start_ms,
-                    end_ms,
-                    visible: !self.hidden_lines.contains(&line.id),
-                });
+            live.active_idx = active_row(session);
+            let active = live.active_id.and_then(|id| session.document().line(id));
+            if let Some(line) = active {
+                live.active_span = Some(span_ms(line));
+                live.active_text = karaoke_source(line).to_vec();
             }
+            let state = Some(DocumentState::of(session));
+            live.spans = if self.live.spans_of == state {
+                Arc::clone(&self.live.spans)
+            } else {
+                Arc::new(line_spans(session, &self.hidden_lines))
+            };
+            live.spans_of = state;
         }
         self.live = live;
     }
@@ -1457,11 +1504,8 @@ impl AudioPanelView {
         if let Some(session) = self.shared.session.as_ref() {
             let session = session.lock().ok()?;
             let line = session.document().line(session.selection().active?)?;
-            return Some((
-                (line.start.value.microseconds() / 1000) as i32,
-                (line.end.value.microseconds() / 1000) as i32,
-                karaoke_source(line).to_vec(),
-            ));
+            let (start_ms, end_ms) = span_ms(line);
+            return Some((start_ms, end_ms, karaoke_source(line).to_vec()));
         }
         let (start, end) = self.live.active_span?;
         Some((start, end, self.live.active_text.clone()))
@@ -1474,27 +1518,15 @@ impl AudioPanelView {
         self.tap_line_changed(cx);
     }
 
-    fn session_line_spans(&self) -> (Vec<AudioLineSpan>, i32) {
-        let Some(session_arc) = self.shared.session.as_ref() else {
-            return (self.live.spans.clone(), self.live.active_idx);
+    fn session_line_spans(&self) -> (Arc<Vec<AudioLineSpan>>, i32) {
+        let Some(session) = self.shared.session.as_ref() else {
+            return (Arc::clone(&self.live.spans), self.live.active_idx);
         };
-        let Ok(session) = session_arc.lock() else {
-            return (Vec::new(), -1);
+        let Ok(session) = session.lock() else {
+            return (Arc::default(), -1);
         };
-        let active_id = session.selection().active;
-        let mut active_idx = -1i32;
-        let mut spans = Vec::new();
-        for (idx, line) in session.document().lines().enumerate() {
-            if active_id == Some(line.id) {
-                active_idx = idx as i32;
-            }
-            spans.push(AudioLineSpan {
-                start_ms: (line.start.value.microseconds() / 1000) as i32,
-                end_ms: (line.end.value.microseconds() / 1000) as i32,
-                visible: !self.hidden_lines.contains(&line.id),
-            });
-        }
-        (spans, active_idx)
+        let spans = line_spans(&session, &self.hidden_lines);
+        (Arc::new(spans), active_row(&session))
     }
 
     fn current_video_frame(&self) -> Option<AudioVideoFrame> {
@@ -2637,5 +2669,137 @@ impl AudioPanelView {
                 let _ = settings.set(id, SettingValue::Bool(value), cx);
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::Entity;
+    use hikari_document::{Command, DocumentTime, SharedLine, SubtitleDocument};
+    use hikari_shell::{DocumentSessionEntity, WorkspaceEntity, install_shell_globals};
+    use hikari_test_support::{run_headless_no_gpu, viewport};
+
+    use super::*;
+
+    struct Filter(HashSet<LineId>);
+
+    impl gpui::Global for Filter {}
+
+    fn edit(
+        session: &Entity<DocumentSessionEntity>,
+        cx: &mut App,
+        change: impl FnOnce(&mut SubtitleDocument) -> bool,
+    ) {
+        session.update(cx, |entity, cx| {
+            entity.update_session(cx, |session| {
+                let command =
+                    Command::new("Edit", session.revision(), BTreeSet::new(), false, change);
+                session.run(command).expect("the edit applies");
+            });
+        });
+    }
+
+    fn select(session: &Entity<DocumentSessionEntity>, line: LineId, cx: &mut App) {
+        session.update(cx, |entity, cx| {
+            entity.update_session(cx, |s| s.set_selection(Selection::single(line)));
+        });
+    }
+
+    #[test]
+    fn line_spans_stay_while_only_the_selection_changes_and_follow_every_other_change() {
+        run_headless_no_gpu(|app| async move {
+            let (workspace, first, second) = app.update(|cx| {
+                install_shell_globals(cx);
+                let workspace = cx.new(|_| WorkspaceEntity::new());
+                cx.set_global(WorkspaceHandle(workspace.clone()));
+                let ids = workspace.update(cx, |workspace, cx| {
+                    [(); 2].map(|()| workspace.create_new(cx))
+                });
+                let [first, second] = ids.map(|id| {
+                    let session = workspace.read(cx).session_entity(id).expect("open");
+                    (id, session)
+                });
+                workspace.update(cx, |workspace, cx| workspace.set_active(first.0, cx));
+                (workspace, first, second)
+            });
+            let lines = |cx: &App| -> Vec<LineId> {
+                let session = first.1.read(cx).session();
+                session.document().lines().map(|line| line.id).collect()
+            };
+            app.update(|cx| {
+                let only = lines(cx)[0];
+                edit(&first.1, cx, |document| {
+                    let mut line = document.line(only).expect("a line").clone();
+                    for start_s in 1..4 {
+                        let line = line.make_mut();
+                        line.start.value = DocumentTime::from_microseconds(start_s * 1_000_000);
+                        line.end.value = DocumentTime::from_microseconds(start_s * 1_500_000);
+                        document.append_line(&SharedLine::new(line.clone()));
+                    }
+                    true
+                });
+            });
+            let win = app
+                .open_window(viewport(400, 200), |_, cx| {
+                    cx.new(|cx| AudioPanelView::new(AudioPanelShared::default(), cx))
+                })
+                .await?;
+            let shown = || {
+                app.update_window(win, |view, _, cx| {
+                    let panel = view.downcast::<AudioPanelView>().expect("the Audio panel");
+                    panel.update(cx, |panel, cx| {
+                        panel.refresh_hidden_lines(cx);
+                        let session = shown_session(panel.shell, cx).expect("a document");
+                        let session = session.read(cx).session();
+                        let fresh = line_spans(session, &panel.hidden_lines);
+                        assert_eq!(*panel.live.spans, fresh);
+                        assert_eq!(panel.live.active_idx, active_row(session));
+                        Arc::clone(&panel.live.spans)
+                    })
+                })
+            };
+
+            let ids = app.update(|cx| lines(cx));
+            let before = shown()?;
+            assert_eq!(before.len(), 4);
+            app.update(|cx| select(&first.1, ids[2], cx));
+            assert!(Arc::ptr_eq(&shown()?, &before));
+
+            app.update(|cx| {
+                edit(&first.1, cx, |document| {
+                    let mut line = document.line(ids[1]).expect("a line").clone();
+                    line.make_mut().end.value = DocumentTime::from_microseconds(9_000_000);
+                    document.replace_line(line)
+                });
+            });
+            assert_eq!(shown()?[1].end_ms, 9_000);
+            app.update(|cx| {
+                first.1.update(cx, |entity, cx| {
+                    assert!(entity.update_session(cx, DocumentSession::undo));
+                });
+            });
+            assert_eq!(shown()?[1].end_ms, before[1].end_ms);
+            app.update(|cx| {
+                edit(&first.1, cx, |document| {
+                    document.move_line(ids[3], Some(ids[0])) && document.remove_line(ids[1])
+                });
+            });
+            let moved = shown()?;
+            assert_eq!((moved.len(), moved[0].start_ms), (3, before[3].start_ms));
+
+            app.update(|cx| {
+                cx.set_global(Filter(HashSet::from([ids[0], ids[2]])));
+                cx.set_global(ShownLines(|cx| Some(cx.global::<Filter>().0.clone())));
+            });
+            let visible: Vec<_> = shown()?.iter().map(|span| span.visible).collect();
+            assert_eq!(visible, [false, true, true]);
+
+            app.update(|cx| {
+                workspace.update(cx, |workspace, cx| workspace.set_active(second.0, cx));
+            });
+            assert_eq!(shown()?.len(), 1);
+            Ok(())
+        })
+        .expect("headless Audio panel");
     }
 }

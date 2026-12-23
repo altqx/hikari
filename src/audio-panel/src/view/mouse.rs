@@ -5,7 +5,7 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Window, canvas, prelude::*,
 };
 use hikari_audio_core::{
-    AudioFieldTime, AudioKaraoke, AudioKaraokeMouse, AudioLineSpan, AudioMouse, AudioMouseButton,
+    AudioFieldTime, AudioKaraoke, AudioKaraokeMouse, AudioMouse, AudioMouseButton,
     AudioMouseResult, AudioMouseType, AudioSnapContext, AudioTimingSelection, KaraokeMousePort,
     karaoke_label_measure,
 };
@@ -68,13 +68,7 @@ impl AudioPanelView {
             .lock()
             .map(|tl| (ints(tl.keyframes_ms()), ints(tl.keyframe_snap_ms())))
             .unwrap_or_default();
-        let private: (Vec<AudioLineSpan>, i32);
-        let (spans, active) = if self.shared.session.is_some() {
-            private = self.session_line_spans();
-            (private.0.as_slice(), private.1)
-        } else {
-            (self.live.spans.as_slice(), self.live.active_idx)
-        };
+        let (spans, active) = self.session_line_spans();
         let snap = AudioSnapContext {
             view: Some(&self.view),
             snap_to_keyframes: self.timing_options.snap_to_keyframes,
@@ -83,7 +77,7 @@ impl AudioPanelView {
             inactive_lines: self.display_options.inactive_lines,
             keyframes_ms: &keyframes,
             keyframe_snap_ms: &keyframe_snap,
-            lines: spans,
+            lines: &spans,
             active,
             video_frame: self
                 .display_options
