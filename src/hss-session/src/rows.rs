@@ -8,6 +8,7 @@ use hikari_hss::{
 };
 use hikari_subtitle::{DocumentTime, GroupMarker, Line, LineId, LockReason};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 /// Generated Lines by the id of their source, as a compile or a read-back gives them.
 pub type GeneratedLines = BTreeMap<HssId, Vec<GeneratedAssLine>>;
@@ -153,7 +154,7 @@ impl<'a> Makers<'a> {
         if let Some(generator) = self.by_source.get(source) {
             return generator.clone();
         }
-        let karaoke = self.binding.karaoke.blocks.get(source);
+        let karaoke = self.binding.karaoke.blocks.get(source).map(Arc::as_ref);
         let (style, is_karaoke) = match (karaoke, self.sources.get(source)) {
             (Some(k), _) | (None, Some(HssBlock::Karaoke(k))) => (&k.style, true),
             (None, Some(HssBlock::Line(l))) => (&l.style, false),
@@ -210,7 +211,7 @@ impl HssBinding {
                 });
                 open = true;
             } else if open && let Some(place) = places.last_mut() {
-                open = self.origins.get(&line.id).map(|origin| &origin.id) == Some(place.id);
+                open = self.origin(line.id).map(|origin| &origin.id) == Some(place.id);
                 if open {
                     place.last = line.id;
                 }

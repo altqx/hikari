@@ -1110,6 +1110,7 @@ body:
         effect: "fx".to_owned(),
         text: text.to_owned(),
         extradata: Vec::new(),
+        place: None,
     };
     let source = HssId::parse("r6m2q4za").unwrap();
     let made = vec![line(6_000_000, "mi"), line(5_000_000, "ki")];

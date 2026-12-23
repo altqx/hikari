@@ -63,6 +63,7 @@ fn generated(document: &SubtitleDocument) -> GeneratedView {
         effect: "fx".to_owned(),
         text: format!("{{\\pos(960,540)\\blur2\\c&H00FF00&\\t(0,200,\\fscx120)}}part {nth}"),
         extradata: Vec::new(),
+        place: None,
     };
     let sources = document.lines().take(GENERATED / GENERATED_OF_A_SOURCE);
     let lines: GeneratedLines = sources
