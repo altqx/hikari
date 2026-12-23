@@ -20,7 +20,9 @@ use hikari_text_encoding::{encoding_label, reopen_encodings, suggested_encoding,
 use serde_json::{Value, json};
 
 use crate::background_open::load_options;
-use crate::background_save::{is_writing, once_written, target_of};
+use crate::background_save::{
+    is_writing, once_written, target_of, was_written_since, writes_so_far,
+};
 
 mod chooser;
 
@@ -423,6 +425,12 @@ pub fn note_removed_by_git(documents: Vec<DocumentId>, cx: &mut App) {
     }
 }
 
+fn was_saved_since(id: DocumentId, writes: u64, cx: &mut App) -> bool {
+    let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+    let file = ws.destination(id).map(Path::to_path_buf);
+    file.is_some_and(|file| was_written_since(&file, writes, cx))
+}
+
 /// Reads `documents` again in the background if their files changed, without asking. One with
 /// unsaved changes keeps them and gets the disk-change bar when it is shown.
 pub fn reload_changed(documents: Vec<DocumentId>, cx: &mut App) {
@@ -441,6 +449,7 @@ pub fn reload_changed(documents: Vec<DocumentId>, cx: &mut App) {
             Some((path, known, reload_target(id, cx)?))
         })
         .collect();
+    let writes = writes_so_far(cx);
     let load = cx.background_spawn(async move {
         let changed = reads.into_iter().filter(|(path, known, _)| {
             fs::read(path).is_ok_and(|now| known.as_ref() != Some(&now))
@@ -455,11 +464,13 @@ pub fn reload_changed(documents: Vec<DocumentId>, cx: &mut App) {
         cx.update(|cx| {
             for staged in loaded {
                 let document = staged.replaces.map(|target| target.document);
-                if document.is_none_or(|id| has_unsaved_work(id, cx)) {
+                if document
+                    .is_none_or(|id| has_unsaved_work(id, cx) || was_saved_since(id, writes, cx))
+                {
                     continue;
                 }
                 if let Ok(id) = ws.update(cx, |ws, cx| ws.reload_in_place(staged, cx)) {
-                    remember(id, false, cx);
+                    remember(id, cx);
                 }
             }
             for id in documents {
