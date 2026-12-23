@@ -700,6 +700,7 @@ impl PreviewJob {
             cache: cached.then_some(self.cache.as_ref()),
             trace,
             progress: Some(self.progress.as_ref()),
+            ..NodeEffectOptions::default()
         };
         run_node_effect(
             &self.document,
@@ -4441,15 +4442,12 @@ impl NodeEffectsController {
                     audio: make_audio(),
                     glyphs: glyphs.as_deref(),
                     video,
-                    sources: None,
-                    line_seeds: BTreeMap::new(),
-                    before_lines: None,
                     trust_lua,
                     new_document: new_doc,
                     threads: 0,
                     cache: Some(cache.as_ref()),
-                    trace: None,
                     progress: Some(op.as_ref()),
+                    ..NodeEffectOptions::default()
                 };
                 Some(run_node_effect(&doc, &g.name, &g.style, &graph, opts))
             } else {
@@ -4462,14 +4460,12 @@ impl NodeEffectsController {
                 glyphs: glyphs.as_deref(),
                 video,
                 sources: (!every_line).then_some(lines_bg),
-                line_seeds: BTreeMap::new(),
-                before_lines: None,
                 trust_lua,
                 new_document: new_doc,
                 threads: 0,
                 cache: Some(cache.as_ref()),
-                trace: None,
                 progress: Some(rp.as_ref()),
+                ..NodeEffectOptions::default()
             };
             let run = run_node_effect(&doc, &g.name, &g.style, &graph, opts);
             if let Ok(mut guard) = res_clone.lock() {
