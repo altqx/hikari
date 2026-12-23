@@ -161,6 +161,7 @@ pub struct TextField {
     align: FieldAlign,
     font: Option<(SharedString, f32)>,
     italic: bool,
+    text_colour: Option<Colour>,
     filter: Option<InputFilter>,
     start_padding: f32,
     height: Option<f32>,
@@ -183,6 +184,7 @@ impl TextField {
             align: FieldAlign::Natural,
             font: None,
             italic: false,
+            text_colour: None,
             filter: None,
             start_padding: 8.0,
             height: None,
@@ -255,6 +257,12 @@ impl TextField {
         self
     }
 
+    /// Replaces the text colour, as QML's `color:` does.
+    pub fn text_colour(mut self, colour: Colour) -> Self {
+        self.text_colour = Some(colour);
+        self
+    }
+
     pub fn italic(mut self, italic: bool) -> Self {
         self.italic = italic;
         self
@@ -320,7 +328,7 @@ impl RenderOnce for TextField {
             } else if self.invalid {
                 c.danger
             } else {
-                c.text
+                self.text_colour.unwrap_or(c.text)
             }));
         if let Some(family) = family {
             input = input.font_family(family);
@@ -418,6 +426,7 @@ pub struct TextArea {
     font: Option<(SharedString, f32)>,
     line_height: Option<Pixels>,
     height: Option<f32>,
+    least_height: f32,
 }
 
 impl TextArea {
@@ -431,6 +440,7 @@ impl TextArea {
             font: None,
             line_height: None,
             height: None,
+            least_height: 0.0,
         }
     }
 
@@ -463,6 +473,12 @@ impl TextArea {
     /// The frame's height; text that doesn't fit scrolls.
     pub fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
+        self
+    }
+
+    /// The least height of a frame that grows with its text.
+    pub fn least_height(mut self, height: f32) -> Self {
+        self.least_height = height;
         self
     }
 }
@@ -508,7 +524,7 @@ impl RenderOnce for TextArea {
         let frame = frame.id(self.id).items_start();
         match self.height {
             Some(height) => frame.h(px(height)).child(input.h_full()),
-            None => frame.h_auto().child(input),
+            None => frame.h_auto().min_h(px(self.least_height)).child(input),
         }
     }
 }

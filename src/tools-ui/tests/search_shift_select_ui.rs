@@ -1033,3 +1033,51 @@ fn select_in_all_tabs_never_changes_the_reference(cx: &mut TestAppContext) {
     });
     assert_eq!(run(&mut cx), [(1, true), (1, true)]);
 }
+
+#[gpui::test]
+fn qc_notes_mark_grid_lines_while_the_panel_is_closed(cx: &mut TestAppContext) {
+    let dir = temp_dir("qc-grid-marks");
+    let content = format!(
+        "[Script Info]\nHikari QC 1: 0:00:01.50,Timing,open,late\\Nby 3\nHikari QC 2: 0:00:03.00,Typo,done,teh\n\n{K_EPISODE}"
+    );
+    let env = cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        open_ass_in_workspace(&env.workspace, &dir, "episode.ass", &content, cx);
+        env
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let session = env
+            .workspace
+            .read(cx)
+            .active_session_entity()
+            .expect("open document");
+        let lines: Vec<_> = session.read(cx).document().lines().map(|l| l.id).collect();
+        let marks = env.problems.read(cx).qc_marks().clone();
+        assert_eq!(marks.notes[&lines[0]], ["0:00:01.50 Timing: late by 3"]);
+        assert_eq!(marks.notes[&lines[1]], ["0:00:03 Typo: teh"]);
+        assert_eq!(marks.current, None);
+
+        let next = CommandRegistry::dispatch_global(
+            hikari_tools_ui::problems_panel::NEXT_QC_NOTE_COMMAND_ID,
+            &Value::Null,
+            None,
+            cx,
+        );
+        assert_eq!(next.expect("next note")["moved"], json!(true));
+        assert_eq!(env.problems.read(cx).qc_marks().current, Some(lines[0]));
+
+        env.settings.update(cx, |settings, cx| {
+            settings
+                .apply_batch([(ids::QC_NOTES_HIDE_DONE, SettingValue::Bool(true))], cx)
+                .expect("hide done notes");
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let marks = env.problems.read(cx).qc_marks();
+        assert_eq!(marks.notes.len(), 1);
+    });
+}
