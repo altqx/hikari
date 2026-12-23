@@ -9,7 +9,8 @@ use hikari_shell::commit_pending_edits;
 
 use super::{
     BASE_DIALOG_HEIGHT_PX, ExportConsent, ExportDialogEvent, ExportDialogView, ExportLineScope,
-    ExportQuestion, ExportQuestionKind, ExportReport, ExportWriteError, RunsOn, write_export,
+    ExportQuestion, ExportQuestionKind, ExportReport, ExportWriteError, RunsOn, file_names,
+    kept_file_text, write_export,
 };
 
 /// A file format that a plugin writes.
@@ -87,12 +88,17 @@ impl ExportDialogView {
             self.problem = text("export-is-a-folder", &folder, cx);
             return;
         }
+        let own = (self.document_id).and_then(|id| self.workspace.read(cx).destination(id));
+        if let Some(problem) = kept_file_text(&destination, own, cx) {
+            self.problem = problem;
+            return;
+        }
         self.destination = destination.to_string_lossy().into_owned();
-        if destination.exists() && consent.replace.as_ref() != Some(&destination) {
+        if destination.exists() && !consent.replace.contains(&destination) {
             self.question = Some(ExportQuestion {
                 kind: ExportQuestionKind::ReplaceExisting,
                 detail: String::new(),
-                destination,
+                replaced: vec![destination],
                 consent,
             });
             return;
@@ -153,10 +159,11 @@ impl ExportDialogView {
             }
         };
         if let Err(error) = write_export(&destination, &exported.bytes) {
-            self.show_write_error(&destination, error, cx);
+            self.show_write_error(&destination, error, &[], cx);
             return;
         }
         self.save_remembered_choice(cx);
+        self.shown_file.clone_from(&destination);
         let mut saved = FluentArgs::new();
         saved.set("arg1", FluentValue::from(name_of(&destination)));
         saved.set("count", FluentValue::from(exported.lines as i64));
@@ -180,10 +187,19 @@ impl ExportDialogView {
         &mut self,
         destination: &Path,
         error: ExportWriteError,
+        written: &[PathBuf],
         cx: &App,
     ) {
         self.write_failed = true;
         self.write_failed_text = error.text(destination, cx);
+        if !written.is_empty() {
+            let saved = text(
+                "export-already-saved",
+                &[("files", file_names(written))],
+                cx,
+            );
+            self.write_failed_text = format!("{}\n{saved}", self.write_failed_text);
+        }
         self.problem_details = match error {
             ExportWriteError::System(reason) => format!("{}\n{reason}", destination.display()),
             ExportWriteError::Other => destination.display().to_string(),
