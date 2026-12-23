@@ -912,6 +912,38 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_plugin_save_that_ends_after_a_later_one_is_dropped(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hikari-late-save-{}", std::process::id()));
+        fs::create_dir_all(&folder).expect("create temp dir");
+        let file = folder.join("show.stl");
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            let document = ws.update(cx, |ws, cx| ws.create_unsaved(sample_doc("text"), cx));
+            let start = |cx: &mut App| {
+                start_save(document, Some(file.clone()), cx)
+                    .ok()
+                    .expect("the save starts")
+            };
+            let (first, second) = (start(cx), start(cx));
+            let plugin_answers = |save, bytes: &str, cx: &mut App| {
+                write_plugin_save(save, "plugin:x/stl".into(), bytes.into(), cx)
+                    .ok()
+                    .expect("the save ends without an error")
+            };
+
+            let written = plugin_answers(second, "second", cx);
+            assert_eq!(written["bytes"], 6);
+            let late = plugin_answers(first, "first", cx);
+            assert_eq!(late, json!({ "superseded": true }));
+            assert_eq!(fs::read(&file).expect("read"), b"second");
+            assert_eq!(ws.read(cx).known_bytes(document), Some(&b"second"[..]));
+        });
+        fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    #[gpui::test]
     fn save_writes_the_document_of_the_window_it_came_from(cx: &mut TestAppContext) {
         let tmp = std::env::temp_dir().join(format!("hikari-save-window-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
