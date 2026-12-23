@@ -323,6 +323,12 @@ impl MadePlace {
         self.part(word, None, Covers::Nothing)
     }
 
+    pub fn has_word(&self, word: &str) -> bool {
+        let covers_nothing = |part: &&MadePart| part.covers == Covers::Nothing;
+        let mut words = self.parts.iter().filter(covers_nothing);
+        words.any(|part| part.word == word)
+    }
+
     /// A part with its number, counted from 1.
     #[must_use]
     pub fn number(self, word: &str, number: usize) -> Self {

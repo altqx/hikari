@@ -120,10 +120,14 @@ pub fn document_on_video(id: DocumentId, document: SubtitleDocument, cx: &App) -
     changes.fold(document, |document, (_, change)| change(&document, cx))
 }
 
-/// Whether the video shows a graph's preview. It takes the place of Lines the graph made, so a `.hss` needs its
-/// generated Lines in the document first.
-pub fn graph_is_on_video(id: DocumentId, cx: &App) -> bool {
+/// Whether the video shows the preview of a graph or a template. It takes the place of the Lines that one made, so
+/// a `.hss` needs its generated Lines in the document first.
+pub fn maker_is_on_video(id: DocumentId, cx: &App) -> bool {
     let changes = changes_on_video(id, cx);
-    let is_graph = |(source, _): &_| matches!(source, PreviewSource::NodeEffects(_));
-    changes.iter().any(is_graph)
+    changes.iter().any(|(source, _)| {
+        matches!(
+            source,
+            PreviewSource::NodeEffects(_) | PreviewSource::TemplateEditor(_)
+        )
+    })
 }

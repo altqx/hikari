@@ -1,8 +1,10 @@
 use crate::{MemoryIncludes, encode, line_of, open};
 use hikari_document::{Command, CommandRefusal, DocumentSession, DraftChange, SubtitleDocument};
-use hikari_hss_session::edit_karaoke;
+use hikari_hss::{GeneratedAssLine, HssId, MadePlace};
+use hikari_hss_session::{GeneratedView, edit_karaoke, with_generated_lines};
 use hikari_subtitle::{DocumentTime, Line, LineId, SharedLine};
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 const FILE: &str = "HikariSub Source 1
 seed: q4m7d2xa
@@ -183,4 +185,38 @@ fn a_line_that_gets_karaoke_tags_becomes_a_block() {
     assert_eq!(marked, Err(CommandRefusal::LockedLines));
     while session.undo() {}
     assert_eq!(saved(&session), FILE);
+}
+
+#[test]
+fn a_generated_line_names_the_line_of_its_own_part() {
+    let session = session(FILE);
+    let id = |id| HssId::parse(id).unwrap();
+    let place = MadePlace::new(id("t5k2m7qa"));
+    let places = [
+        place.clone().number("syl", 1),
+        place.clone().word("kanji").number("syl", 1),
+        place.word("translation"),
+    ];
+    let made = places.map(|place| GeneratedAssLine {
+        comment: false,
+        layer: 0,
+        start: DocumentTime::from_microseconds(5_000_000),
+        end: DocumentTime::from_microseconds(7_000_000),
+        style: "Romaji".to_owned(),
+        actor: String::new(),
+        margin_left: 0,
+        margin_right: 0,
+        margin_vertical: 0,
+        effect: "fx".to_owned(),
+        text: "ta".to_owned(),
+        extradata: Vec::new(),
+        place: Some(place),
+    });
+    let view = GeneratedView {
+        lines: Arc::new([(id("r6m2q4za"), made.to_vec())].into()),
+        ..GeneratedView::default()
+    };
+    let shown = with_generated_lines(session.document(), &view, &BTreeSet::new());
+    let sources: Vec<LineId> = shown.lines().map(|line| line.generated_from).collect();
+    assert_eq!(sources[..3], ids(&session));
 }

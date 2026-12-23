@@ -20,6 +20,16 @@ pub enum KaraokePart {
     Translation,
 }
 
+impl KaraokePart {
+    /// Its name in the places of generated Lines.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Kanji => "kanji",
+            Self::Translation => "translation",
+        }
+    }
+}
+
 /// The block a Document's Line shows.
 #[derive(Debug, Clone)]
 pub(crate) struct Origin {

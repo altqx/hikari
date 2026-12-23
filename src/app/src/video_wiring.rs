@@ -31,8 +31,8 @@ use hikari_shell::{
     CommandError, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
     GeneratedLinesChanged, GeneratedLinesStore, LogNoticeRequest, LogSeverity, MediaSessionChanged,
     SettingsChanged, SettingsHandle, SlowLinesStore, TriedLinesChanged, WindowDocumentChanged,
-    WorkspaceHandle, active_shell_window, document_on_video, generated_lines, graph_is_on_video,
-    log_line, picture_shows_generated_lines, post_notice, shell_window_of, tried_lines,
+    WorkspaceHandle, active_shell_window, document_on_video, generated_lines, log_line,
+    maker_is_on_video, picture_shows_generated_lines, post_notice, shell_window_of, tried_lines,
     unseen_generated_sources, window_value,
 };
 use hikari_subtitle::{
@@ -206,7 +206,7 @@ pub(crate) fn shown_script(id: DocumentId, session: &DocumentSession, cx: &App) 
     let view = view.filter(|_| picture_shows_generated_lines(id, cx));
     let unseen = unseen_generated_sources(id, cx);
     let mut typed = typed_document(session, cx);
-    let has_generated = graph_is_on_video(id, cx);
+    let has_generated = maker_is_on_video(id, cx);
     if let Some(view) = view.as_ref().filter(|_| has_generated) {
         typed = with_generated_lines(&typed, view, &unseen);
     }

@@ -227,7 +227,7 @@ impl OneChunk {
                     if written.is_empty() {
                         let mut records = Vec::with_capacity(lines.len());
                         let mut next = self.parts.next_line_id;
-                        push_generated(&mut records, lines, LineId(0), &mut next);
+                        push_generated(&mut records, lines, |_| LineId(0), &mut next);
                         *written = self.write(records);
                     }
                     script.extend_from_slice(written);
