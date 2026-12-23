@@ -378,6 +378,12 @@ styles-style-named-already-exists = “{ $arg1 }” என்று பெயர
 
 styles-none = எதுவுமில்லை
 
+styles-styles-used-styles-deleted =
+    பயன்படுத்தப்பட்ட பாணிகள்:
+    { $arg1 }
+    நீக்கப்பட்ட பாணிகள்:
+    { $arg2 }
+
 styles-line = வரி { $arg1 } · { $arg2 }
 
 styles-styles-aae0192b = பாணிகள்
