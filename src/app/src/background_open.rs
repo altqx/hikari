@@ -936,8 +936,14 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
     {
         let _ = live.set_subtitles(shown_script(id, session, cx));
     }
-    if let Some(video) = video.filter(|_| last.is_some()) {
-        crate::file_io::open_video(video.path, video.full_screen, staged.window, cx);
+    match (video, last) {
+        (Some(video), Some(id)) if shown.is_none() => {
+            crate::file_io::give_tab_video_or_audio(id, video.path, cx);
+        }
+        (Some(video), Some(_)) => {
+            crate::file_io::open_video(video.path, video.full_screen, staged.window, cx);
+        }
+        _ => {}
     }
     if let (Some(opened), Some(id)) = (staged.opened, last) {
         let _ = opened.send(id);
@@ -1345,6 +1351,7 @@ pub(crate) mod tests {
             let ws = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(ws.clone()));
             load_in_background(1, cx);
+            crate::tab_media::install(cx);
             let service = cx.global::<BackgroundOpenHandle>().0.clone();
             service.update(cx, |service, cx| {
                 service.set_load_options(BackgroundLoadOptions {
@@ -1354,7 +1361,14 @@ pub(crate) mod tests {
                     })),
                     ..BackgroundLoadOptions::default()
                 });
-                let target = OpenTarget::default();
+                let video = VideoToOpen {
+                    path: dir.path().join("kept.mkv"),
+                    full_screen: false,
+                };
+                let target = OpenTarget {
+                    video: Some(video),
+                    ..OpenTarget::default()
+                };
                 service.open_files(paths.to_vec(), OpenEntryPoint::FileOpen, target, cx);
             });
             (ws, service)
@@ -1362,7 +1376,7 @@ pub(crate) mod tests {
         cx.executor().advance_clock(LOADING_TAB_DELAY);
         cx.run_until_parked();
 
-        let kept = cx.update(|cx| {
+        let (kept, other) = cx.update(|cx| {
             let ws = workspace.read(cx);
             let [closed, kept] = ws.open_documents()[..] else {
                 panic!("two tabs");
@@ -1370,15 +1384,20 @@ pub(crate) mod tests {
             assert!(ws.is_loading(closed) && ws.is_loading(kept));
             assert_eq!(ws.active_document(), Some(kept));
             assert!(!shows_untouched_tab(ws.active_window(), cx));
-            workspace.update(cx, |ws, cx| ws.close(closed, cx));
-            kept
+            workspace.update(cx, |ws, cx| {
+                ws.close(closed, cx);
+                (kept, ws.create_new(cx))
+            })
         });
         release.send(()).unwrap();
         release.send(()).unwrap();
         wait_for_files(cx);
 
         workspace.read_with(cx, |ws, cx| {
-            assert_eq!(ws.open_documents(), [kept]);
+            assert_eq!(ws.open_documents(), [kept, other]);
+            assert_eq!(ws.active_document(), Some(other));
+            let has_video = |id| tab_media(id, cx).is_some_and(|media| !media.video.is_empty());
+            assert!(has_video(kept) && !has_video(other));
             assert_eq!(ws.destination(kept), Some(paths[1].as_path()));
             let session = ws.session(kept, cx).expect("session");
             assert_eq!(session.document().lines().count(), 2);

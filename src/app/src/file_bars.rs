@@ -54,7 +54,7 @@ struct FileBars {
     removed_by_git: HashMap<DocumentId, u64>,
     encodings: HashMap<DocumentId, String>,
     /// Tabs whose file is being read again, each with the read that waits for it.
-    reading: HashMap<DocumentId, Option<ReadAs>>,
+    reading: HashMap<DocumentId, Option<WaitingRead>>,
 }
 
 impl Global for FileBars {}
@@ -360,7 +360,12 @@ enum ReadAs {
     Encoding(String),
 }
 
-/// What a tab held when its file began to be read again.
+struct WaitingRead {
+    read_as: ReadAs,
+    before: BeforeReading,
+}
+
+/// What a tab held when its file was asked to be read again.
 struct BeforeReading {
     id: DocumentId,
     target: ReloadTarget,
@@ -381,7 +386,8 @@ impl BeforeReading {
     }
 
     fn was_edited_or_saved(&self, cx: &mut App) -> bool {
-        draft_record(self.id, cx) != self.draft
+        reload_target(self.id, cx) != Some(self.target)
+            || draft_record(self.id, cx) != self.draft
             || has_unapplied_work(self.id, cx) != self.has_unapplied_work
             || was_saved_since(self.id, self.writes, cx)
     }
@@ -401,13 +407,13 @@ fn read_again(id: DocumentId, read_as: ReadAs, cx: &mut App) {
     };
     let from = path.clone();
     let read = move |cx: &mut App| {
+        before.writes = writes_so_far(cx);
         let reading = &mut cx.global_mut::<FileBars>().reading;
         if let Some(waiting) = reading.get_mut(&id) {
-            *waiting = Some(read_as);
+            *waiting = Some(WaitingRead { read_as, before });
             return;
         }
         reading.insert(id, None);
-        before.writes = writes_so_far(cx);
         match read_as {
             ReadAs::Before => read_as_before(path, before, cx),
             ReadAs::Encoding(encoding) => read_with_encoding(encoding, path, before, cx),
@@ -416,10 +422,13 @@ fn read_again(id: DocumentId, read_as: ReadAs, cx: &mut App) {
     once_written(&from, read, cx);
 }
 
-/// Gives false for a tab that closed meanwhile.
+/// Starts the read that waits, unless the tab changed since that was asked for. Runs before the
+/// ended read is shown. Gives false for a tab that closed meanwhile.
 fn end_reading(id: DocumentId, cx: &mut App) -> bool {
     let waiting = cx.global_mut::<FileBars>().reading.remove(&id).flatten();
-    if let Some(read_as) = waiting {
+    if let Some(WaitingRead { read_as, before }) = waiting
+        && !before.was_edited_or_saved(cx)
+    {
         cx.defer(move |cx| read_again(id, read_as, cx));
     }
     let ws = cx.global::<WorkspaceHandle>().0.read(cx);
@@ -935,15 +944,19 @@ mod tests {
         assert_eq!(lines, expected);
 
         write("read too late");
-        start(RELOAD, Value::Null, cx);
         let session = ws.read_with(cx, |ws, _| ws.session_entity(id).expect("session"));
-        session.update(cx, |session, cx| {
-            let line = session.document().lines().next().expect("line").id;
-            assert!(session.edit_draft_text(line, b"typed".to_vec(), cx));
-        });
-        finish(cx);
-        let typed = session.read_with(cx, |session, _| session.draft_text().map(<[u8]>::to_vec));
-        assert_eq!(typed.as_deref(), Some(b"typed".as_slice()));
+        for (reloads, text) in [(1, "typed"), (2, "typed after the second")] {
+            for _ in 0..reloads {
+                start(RELOAD, Value::Null, cx);
+            }
+            session.update(cx, |session, cx| {
+                let line = session.document().lines().next().expect("line").id;
+                assert!(session.edit_draft_text(line, text.into(), cx));
+            });
+            finish(cx);
+            let kept = session.read_with(cx, |session, _| session.draft_text().map(<[u8]>::to_vec));
+            assert_eq!(kept.as_deref(), Some(text.as_bytes()));
+        }
 
         start(RELOAD, Value::Null, cx);
         write("third");
