@@ -20,6 +20,7 @@ use hikari_shell::{
     document_settings_window, media_session_in, shell_window_handle,
 };
 use hikari_tools::script_properties::{ScriptInfoChange, script_info_changes};
+use hikari_video::sources::is_dummy_video;
 use hikari_workspace::needs_save_dialog_for_video_name;
 use serde_json::{Value, json};
 
@@ -33,6 +34,7 @@ use super::dialog_window::{
 };
 use super::file_menu::{Unsaved, edited_documents};
 use super::hss::{NewFormat, new_format};
+use super::hss_bars::{is_read_only_hss, save_copy};
 use super::hss_convert::{can_convert, convert};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use crate::automation_plugins::formats::{self, document_format, format_to_save, writable_format};
@@ -43,6 +45,7 @@ use crate::document_commands::{
 };
 use crate::drive::ask_drive;
 use crate::file_bars::choose_encoding;
+use crate::tab_media::tab_media;
 
 const DISK_QUESTION: &str = "diskSaveQuestion";
 const READ_ONLY_QUESTION: &str = "readOnlyQuestion";
@@ -412,6 +415,10 @@ fn confirm_conversion(id: DocumentId, target: Option<PathBuf>, done: Picked, cx:
 }
 
 pub(super) fn save_as(id: DocumentId, done: SaveAnswer, cx: &mut App) {
+    if is_read_only_hss(id, cx) {
+        save_copy(id, done, cx);
+        return;
+    }
     if mixes_encodings(id, cx) {
         ask_for_encoding(id, done, cx);
         return;
@@ -489,18 +496,17 @@ fn video_to_name_after(id: DocumentId, cx: &App) -> Option<PathBuf> {
         s.0.read(cx)
             .boolean(ids::SUBTITLES_SAVE_WITH_VIDEO_NAME, window)
     });
-    let shown = cx
-        .try_global::<WorkspaceHandle>()?
-        .0
-        .read(cx)
-        .active_in(window)
-        == Some(id);
-    if !on || !shown {
+    if !on {
         return None;
     }
-    let media = media_session_in(window, cx)?;
-    let video = media.read(cx).timeline().video_path();
-    video.map(Path::to_path_buf)
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    if workspace.active_in(window) == Some(id) {
+        let media = media_session_in(window, cx)?;
+        let video = media.read(cx).timeline().video_path();
+        return video.map(Path::to_path_buf);
+    }
+    let video = &tab_media(id, cx)?.video;
+    (!video.is_empty() && !is_dummy_video(video)).then(|| PathBuf::from(video))
 }
 
 fn needs_dialog(id: DocumentId, cx: &App) -> bool {

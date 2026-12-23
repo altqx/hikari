@@ -138,6 +138,7 @@ pub struct DockPanelMeta {
     pub name: String,
     pub title: SharedString,
     pub icon: Option<SharedString>,
+    pub tip: Option<SharedString>,
     pub min_size: Size<Pixels>,
     pub closable: bool,
     pub floatable: bool,
@@ -151,6 +152,7 @@ impl DockPanelMeta {
             name: name.into(),
             title: title.into(),
             icon: None,
+            tip: None,
             min_size: size(px(240.0), px(160.0)),
             closable: true,
             floatable: true,
@@ -302,6 +304,15 @@ impl PanelCatalog {
             && let Some(entry) = guard.get_mut(name)
         {
             entry.meta.title = title;
+        }
+    }
+
+    /// Sets the tooltip of the panel's tab and title.
+    pub fn set_tip(&self, name: &str, tip: Option<SharedString>) {
+        if let Ok(mut guard) = self.entries.write()
+            && let Some(entry) = guard.get_mut(name)
+        {
+            entry.meta.tip = tip;
         }
     }
 

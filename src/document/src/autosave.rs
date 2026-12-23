@@ -496,6 +496,8 @@ pub struct AutosaveRequest {
     pub draft: Option<DraftChange>,
     pub active_line: Option<Vec<u8>>,
     pub project_garbage: Vec<ProjectGarbageEdit>,
+    /// The panel arrangement to write in the copy, as a save writes it.
+    pub layout: Option<Vec<u8>>,
 }
 
 impl AutosaveRequest {
@@ -526,6 +528,7 @@ impl AutosaveRequest {
             draft,
             active_line: active_line_to_save(session),
             project_garbage: Vec::new(),
+            layout: None,
         })
     }
 }
@@ -542,7 +545,7 @@ pub fn start_background_autosave(
         let with_extras = with_save_extras(
             &request.parts,
             request.active_line.as_deref(),
-            None,
+            request.layout.as_deref(),
             &request.project_garbage,
         );
         let parts = with_extras.as_ref().map_or(&request.parts, |d| d.parts());

@@ -292,7 +292,8 @@ fn notice(level: ToastLevel, title: &str, text: &str, cx: &mut App) {
     };
     let message = SharedString::from(format!("{}\n{text}", tr(cx, title)));
     toasts.update(cx, |host, cx| {
-        host.push(level, message, Some(NOTICE_TTL), cx);
+        let fades = level == ToastLevel::Info;
+        host.push(level, message, fades.then_some(NOTICE_TTL), cx);
     });
 }
 

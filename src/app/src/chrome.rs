@@ -17,6 +17,7 @@ use gpui::{
 use hikari_ai_ui::{AiReviewHub, ReviewHubChanged};
 use hikari_dock::{CenterOverlay, DockWorkspace, set_tab_focus_marker};
 use hikari_i18n::FluentArgs;
+use hikari_panel_explorer::EXPLORER_PANEL_NAME;
 use hikari_panel_home::{
     GettingStartedOutcome, GettingStartedSetup, HomeEvent, HomePageView, HomePluginsSummary,
     SAMPLE_FRAME_HEIGHT, SAMPLE_FRAME_WIDTH, open_getting_started, open_settings_import,
@@ -584,11 +585,16 @@ impl WindowChrome {
             Center::Home => Some(CenterOverlay {
                 view: self.home_view.clone().into(),
                 focus: self.home_view.focus_handle(cx),
+                beside: Some(EXPLORER_PANEL_NAME),
             }),
             Center::View(id) => cx
                 .try_global::<WorkspaceHandle>()
                 .and_then(|ws| ws.0.read(cx).view(id, cx))
-                .map(|(view, focus)| CenterOverlay { view, focus }),
+                .map(|(view, focus)| CenterOverlay {
+                    view,
+                    focus,
+                    beside: None,
+                }),
         };
         let focus = overlay.as_ref().map(|overlay| overlay.focus.clone());
         self.dock
