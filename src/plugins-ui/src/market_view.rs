@@ -103,7 +103,7 @@ pub(crate) fn badge(
         .into_any_element()
 }
 
-fn heading(label: SharedString) -> AnyElement {
+pub(crate) fn heading(label: SharedString) -> AnyElement {
     div()
         .pt(px(6.0))
         .font_weight(FontWeight::BOLD)

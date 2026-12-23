@@ -21,18 +21,20 @@ use hikari_ai::sandbox::low_rights_helper_beside;
 use hikari_automation::{
     DiagnosticSeverity, HeldLanguageProblem, LanguageField, LanguageProblem, LanguageProblemsSink,
     LanguageProblemsStore, LanguageServerConfig, LanguageServers, LanguageServersWiring,
-    OpenDocument, RegisteredLanguageServer, ServerScope, TagHandling, utf16_range_to_byte_range,
+    OpenDocument, RegisteredLanguageServer, ServerScope, StoppedLanguageServer, TagHandling,
+    utf16_range_to_byte_range,
 };
 use hikari_document::LineId;
 use hikari_i18n::FluentArgs;
 use hikari_os_hooks::OsSandbox;
 use hikari_panel_workspace::app_log;
 use hikari_plugin_protocol::manifest::{
-    LanguageServerScope, LanguageServerTags, Manifest, setting_values,
+    LanguageServerScope, LanguageServerTags, Manifest, Program, setting_values,
 };
 use hikari_plugin_protocol::project_plugins::{ProjectPlugins, project_settings};
 use hikari_plugin_runtime::confinement::ProgramConfinement;
 use hikari_plugin_runtime::net::{PluginHttpRelay, UreqTransport};
+use hikari_plugin_runtime::package::this_platform;
 use hikari_plugin_runtime::process::ProcessState;
 use hikari_plugin_runtime::program_downloads::PluginProgramDownloads;
 use hikari_plugin_runtime::programs::{
@@ -41,9 +43,10 @@ use hikari_plugin_runtime::programs::{
 use hikari_plugin_runtime::secrets::{PluginSecrets, SecretOwner};
 use hikari_plugins_ui::manager::PluginManagerController;
 use hikari_plugins_ui::{
-    PluginApiFallback, PluginFileAccessHandle, PluginFilesGuard, PluginRuntimeGlobal,
-    emit_plugin_event, emit_program_event, let_plugins_start, plugin_process_state, plugin_secrets,
-    report_program_refusal, set_start_settings, start_plugin,
+    PluginApiFallback, PluginFileAccessHandle, PluginFilesGuard, PluginProgram,
+    PluginProgramControl, PluginProgramControls, PluginProgramState, PluginRuntimeGlobal,
+    StoppedServer, emit_plugin_event, emit_program_event, let_plugins_start, plugin_process_state,
+    plugin_secrets, report_program_refusal, set_start_settings, start_plugin,
 };
 use hikari_seams::{ProblemFix as MarkerFix, ProblemMarker, SandboxLauncher as _, StartedProcess};
 use hikari_settings::{WindowId, ids};
@@ -66,6 +69,8 @@ const SETTINGS_CHANGED: &str = "plugin_settings.changed";
 enum ServersNews {
     Plugins,
     Documents,
+    States,
+    StartAgain { plugin: String, server: String },
     Quit(oneshot::Sender<()>),
 }
 
@@ -104,7 +109,11 @@ struct Shared {
     editing: Mutex<Option<(u64, LineId)>>,
     problems: LanguageProblemsStore,
     problems_dirty: AtomicBool,
+    fetching: Mutex<BTreeSet<String>>,
+    download_problems: Mutex<BTreeMap<String, String>>,
     downloads_done: Mutex<Vec<(String, Option<String>)>>,
+    stopped_servers: Mutex<BTreeMap<String, Vec<StoppedLanguageServer>>>,
+    details_dirty: AtomicBool,
     network_allowed: AtomicBool,
     sandbox_refusals: Mutex<Vec<(String, String)>>,
     replaced: Mutex<BTreeSet<String>>,
@@ -208,7 +217,6 @@ struct Tracked {
     active: Option<(u64, u64)>,
     painted: BTreeSet<String>,
     listed: BTreeMap<ExternalSetKey, Vec<Problem>>,
-    fetching: BTreeSet<String>,
     started: BTreeSet<String>,
     mcp: plugin_mcp::PluginMcpServers,
 }
@@ -282,6 +290,8 @@ pub fn install(user_folder: Option<PathBuf>, transport: Arc<UreqTransport>, cx: 
     let start_programs = programs.clone();
     let log_programs = programs.clone();
     let settings_shared = shared.clone();
+    let (servers, servers_news) = mpsc::channel();
+    let states_changed = servers.clone();
     let open_shared = shared.clone();
     let editing_shared = shared.clone();
     let wiring = LanguageServersWiring {
@@ -304,16 +314,20 @@ pub fn install(user_folder: Option<PathBuf>, transport: Arc<UreqTransport>, cx: 
         open: Some(Arc::new(move || lock(&open_shared.open).clone())),
         editing: Some(Arc::new(move || *lock(&editing_shared.editing))),
         problems: Some(Arc::new(ProblemsSink(shared.clone()))),
-        on_states_changed: None,
+        on_states_changed: Some(Arc::new(move || {
+            let _ = states_changed.send(ServersNews::States);
+        })),
     };
+    keep_servers_current(LanguageServers::new(wiring), servers_news, shared.clone());
     let global = PluginProgramsGlobal {
         programs,
-        servers: keep_servers_current(LanguageServers::new(wiring)),
+        servers,
         shared,
         installed,
         downloads,
     };
     cx.set_global(global.clone());
+    cx.set_global(PluginProgramControls(Rc::new(global.clone())));
     let guarded = global.clone();
     cx.set_global(PluginFilesGuard(Rc::new(move |plugin, _| {
         let_go(&guarded, plugin)
@@ -389,22 +403,109 @@ fn log_missing_sandbox(cx: &mut App) {
 }
 
 /// Starting a language server sets up its sandbox, which takes too long for the UI thread.
-fn keep_servers_current(servers: LanguageServers) -> mpsc::Sender<ServersNews> {
-    let (tell, news) = mpsc::channel();
+fn keep_servers_current(
+    servers: LanguageServers,
+    news: mpsc::Receiver<ServersNews>,
+    shared: Arc<Shared>,
+) {
     thread::spawn(move || {
         for changed in news {
             match changed {
                 ServersNews::Plugins => servers.servers_changed(),
                 ServersNews::Documents => servers.sync(),
+                ServersNews::States => {}
+                ServersNews::StartAgain { plugin, server } => servers.start_again(&plugin, &server),
                 ServersNews::Quit(ended) => {
                     drop(servers);
                     let _ = ended.send(());
                     return;
                 }
             }
+            note_stopped_servers(&servers, &shared);
         }
     });
-    tell
+}
+
+fn note_stopped_servers(servers: &LanguageServers, shared: &Shared) {
+    let plugins: Vec<String> = lock(&shared.plugins).keys().cloned().collect();
+    let stopped: BTreeMap<_, _> = plugins
+        .into_iter()
+        .map(|plugin| (plugin.clone(), servers.stopped(&plugin)))
+        .filter(|(_, stopped)| !stopped.is_empty())
+        .collect();
+    let before = std::mem::replace(&mut *lock(&shared.stopped_servers), stopped.clone());
+    if before != stopped {
+        shared.details_dirty.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Downloads the missing programs of a plugin in the background, one plugin at a time.
+fn fetch_programs(global: &PluginProgramsGlobal, plugin: &str, manifest: &Manifest) {
+    let shared = global.shared.clone();
+    if !lock(&shared.fetching).insert(plugin.to_owned()) {
+        return;
+    }
+    lock(&shared.download_problems).remove(plugin);
+    shared.details_dirty.store(true, Ordering::SeqCst);
+    let downloads = global.downloads.clone();
+    let network = shared.network_allowed.load(Ordering::SeqCst);
+    let (plugin, manifest) = (plugin.to_owned(), manifest.clone());
+    thread::spawn(move || {
+        let result = lock(&downloads).fetch(&plugin, &manifest, network);
+        lock(&shared.downloads_done).push((plugin, result.err()));
+    });
+}
+
+impl PluginProgramControl for PluginProgramsGlobal {
+    fn programs(&self, plugin: &str, manifest: &Manifest) -> Vec<PluginProgram> {
+        let missing = self.installed.missing(plugin, manifest);
+        let fetching = lock(&self.shared.fetching).contains(plugin);
+        let problem = lock(&self.shared.download_problems).get(plugin).cloned();
+        let state = |program: &Program| {
+            if !program.platforms.contains_key(this_platform()) {
+                PluginProgramState::Unavailable
+            } else if !missing.contains(&program.id) {
+                PluginProgramState::Ready
+            } else if fetching {
+                PluginProgramState::Downloading
+            } else {
+                PluginProgramState::Missing {
+                    problem: problem.clone(),
+                }
+            }
+        };
+        let programs = manifest.programs.iter();
+        programs
+            .map(|program| PluginProgram {
+                id: program.id.clone(),
+                title: program.title.clone(),
+                state: state(program),
+            })
+            .collect()
+    }
+
+    fn download(&self, plugin: &str, manifest: &Manifest) {
+        fetch_programs(self, plugin, manifest);
+    }
+
+    fn stopped_servers(&self, plugin: &str) -> Vec<StoppedServer> {
+        let stopped = lock(&self.shared.stopped_servers);
+        let of_plugin = stopped.get(plugin).into_iter().flatten();
+        of_plugin
+            .map(|server| StoppedServer {
+                id: server.server.clone(),
+                title: server.title.clone(),
+                reason: server.reason.clone(),
+            })
+            .collect()
+    }
+
+    fn start_server_again(&self, plugin: &str, server: &str) {
+        let _ = self.servers.send(ServersNews::StartAgain {
+            plugin: plugin.to_owned(),
+            server: server.to_owned(),
+        });
+    }
 }
 
 fn registered_servers(shared: &Shared) -> Vec<RegisteredLanguageServer> {
@@ -515,6 +616,9 @@ fn tick(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
         let _ = global.servers.send(ServersNews::Documents);
     }
     start_plugins(global, tracked, cx);
+    if global.shared.details_dirty.swap(false, Ordering::SeqCst) {
+        cx.refresh_windows();
+    }
     for (plugin, ids) in resettled {
         emit_plugin_event(
             SETTINGS_CHANGED,
@@ -541,7 +645,7 @@ fn start_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut 
         .iter()
         .filter(|(id, entry)| {
             !tracked.started.contains(id)
-                && !tracked.fetching.contains(id)
+                && !lock(&global.shared.fetching).contains(id)
                 && global.installed.missing(id, &entry.manifest).is_empty()
         })
         .map(|(id, _)| id.clone())
@@ -652,7 +756,8 @@ fn sync_plugins(
         return Vec::new();
     }
     for id in &replaced {
-        tracked.fetching.remove(id);
+        lock(&global.shared.fetching).remove(id);
+        lock(&global.shared.download_problems).remove(id);
     }
     tracked.plugins.retain(|(id, _)| !replaced.contains(id));
     let effective_by_id: BTreeMap<String, Map<String, Value>> = key
@@ -717,20 +822,10 @@ fn sync_plugins(
     global.shared.revision.fetch_add(1, Ordering::SeqCst);
     let _ = global.servers.send(ServersNews::Plugins);
 
-    let network = global.shared.network_allowed.load(Ordering::SeqCst);
     for (id, entry) in &tracked.plugins {
-        let missing = global.installed.missing(id, &entry.manifest);
-        if missing.is_empty() || !tracked.fetching.insert(id.clone()) {
-            continue;
+        if !global.installed.missing(id, &entry.manifest).is_empty() {
+            fetch_programs(global, id, &entry.manifest);
         }
-        let downloads = global.downloads.clone();
-        let shared = global.shared.clone();
-        let id = id.clone();
-        let manifest = entry.manifest.clone();
-        thread::spawn(move || {
-            let result = lock(&downloads).fetch(&id, &manifest, network);
-            lock(&shared.downloads_done).push((id, result.err()));
-        });
     }
     resettled
 }
@@ -741,10 +836,16 @@ fn finish_downloads(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &m
     if done.is_empty() {
         return;
     }
+    let mut has_new_programs = false;
     for (id, problem) in done {
-        tracked.fetching.remove(&id);
-        tracked.mcp.restarted(&id);
+        lock(&global.shared.fetching).remove(&id);
+        global.shared.details_dirty.store(true, Ordering::SeqCst);
+        if problem.is_none() {
+            has_new_programs = true;
+            tracked.mcp.restarted(&id);
+        }
         if let Some(problem) = problem {
+            lock(&global.shared.download_problems).insert(id.clone(), problem.clone());
             let name = tracked
                 .plugins
                 .iter()
@@ -762,9 +863,11 @@ fn finish_downloads(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &m
             }
         }
     }
-    tracked.mcp.offer(&tracked.plugins, cx);
-    global.shared.revision.fetch_add(1, Ordering::SeqCst);
-    let _ = global.servers.send(ServersNews::Plugins);
+    if has_new_programs {
+        tracked.mcp.offer(&tracked.plugins, cx);
+        global.shared.revision.fetch_add(1, Ordering::SeqCst);
+        let _ = global.servers.send(ServersNews::Plugins);
+    }
 }
 
 fn sync_documents(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) -> bool {

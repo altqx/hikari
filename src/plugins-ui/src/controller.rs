@@ -1,6 +1,4 @@
-use hikari_plugin_protocol::manifest::{DEFAULT_PANEL_ICON, TrustTier};
-
-use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeState};
+use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeState, RetiredBuiltInPlugin};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PluginsTab {
@@ -15,34 +13,11 @@ pub enum SelectedPluginTarget {
     RetiredBuiltIn(String),
 }
 
-/// View model for the Plugins details pane (#1657: link-only `"Settings…"` to Settings › Plugins › <name>).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PluginDetailsViewModel {
-    pub id: String,
-    pub name: String,
-    pub version: String,
-    pub author: String,
-    pub summary: String,
-    pub icon_role: String,
-    pub enabled: bool,
-    pub full_trust: bool,
-    pub official: bool,
-    pub is_dev: bool,
-    pub built_in_since: Option<String>,
-    pub settings_link: Option<String>,
-    pub permissions_count: usize,
-    pub commands_count: usize,
-    pub panels_count: usize,
-    pub remembered_folders: usize,
-    pub marked_lines: usize,
-    pub held: String,
-    pub last_good: String,
-    pub auto_update: bool,
-    pub from_marketplace: bool,
-    pub rollback_version: Option<String>,
-    pub revoked_reason: Option<String>,
-    pub last_error: Option<String>,
-    pub runs_code: bool,
+/// What the details pane of the Plugins panel shows.
+#[derive(Clone, Debug)]
+pub enum ChosenPlugin {
+    Installed(Box<ManagedPluginSnapshot>),
+    BuiltIn(RetiredBuiltInPlugin),
 }
 
 /// Pure UI controller for the dockable right-side-bar Plugins extensions view (#1657).
@@ -83,83 +58,18 @@ impl PluginsPanelController {
         }
     }
 
-    pub fn details(&self, state: &PluginRuntimeState) -> Option<PluginDetailsViewModel> {
+    pub fn chosen(&self, state: &PluginRuntimeState) -> Option<ChosenPlugin> {
         match self.selected.as_ref()? {
             SelectedPluginTarget::Installed(id) => state
                 .listed_plugins()
                 .get(id.as_str())
-                .map(|p| details_from_snapshot(p)),
-            SelectedPluginTarget::RetiredBuiltIn(id) => {
-                let r = state.retired_built_ins.iter().find(|r| &r.id == id)?;
-                Some(PluginDetailsViewModel {
-                    id: r.id.clone(),
-                    name: r.name.clone(),
-                    version: r.built_in_since.clone(),
-                    author: String::new(),
-                    summary: String::new(),
-                    icon_role: DEFAULT_PANEL_ICON.to_owned(),
-                    enabled: true,
-                    full_trust: false,
-                    official: true,
-                    is_dev: false,
-                    built_in_since: Some(r.built_in_since.clone()),
-                    settings_link: None,
-                    permissions_count: 0,
-                    commands_count: 0,
-                    panels_count: 0,
-                    remembered_folders: 0,
-                    marked_lines: 0,
-                    held: String::new(),
-                    last_good: String::new(),
-                    auto_update: false,
-                    from_marketplace: false,
-                    rollback_version: None,
-                    revoked_reason: None,
-                    last_error: None,
-                    runs_code: false,
-                })
-            }
+                .map(|plugin| ChosenPlugin::Installed(Box::new((*plugin).clone()))),
+            SelectedPluginTarget::RetiredBuiltIn(id) => state
+                .retired_built_ins
+                .iter()
+                .find(|built_in| &built_in.id == id)
+                .cloned()
+                .map(ChosenPlugin::BuiltIn),
         }
-    }
-}
-
-fn details_from_snapshot(p: &ManagedPluginSnapshot) -> PluginDetailsViewModel {
-    let perms = usize::from(p.manifest.permissions.all_documents.is_some())
-        + usize::from(p.manifest.permissions.vcs_read.is_some())
-        + usize::from(p.manifest.permissions.background.is_some())
-        + usize::from(p.manifest.permissions.programs.is_some())
-        + usize::from(p.manifest.permissions.presence.is_some())
-        + p.manifest.permissions.network_hosts.len()
-        + p.manifest.permissions.files.len();
-    PluginDetailsViewModel {
-        id: p.id.clone(),
-        name: p.name.clone(),
-        version: p.version.clone(),
-        author: p.author.clone(),
-        summary: p.summary.clone(),
-        icon_role: p.icon_role.clone(),
-        enabled: p.enabled,
-        full_trust: p.tier == TrustTier::Unrestricted,
-        official: p.official,
-        is_dev: p.is_dev,
-        built_in_since: None,
-        settings_link: p
-            .manifest
-            .settings
-            .first()
-            .map(|setting| format!("hikarisub://settings/plugin.{}.{}", p.id, setting.id)),
-        permissions_count: perms,
-        commands_count: p.manifest.commands.len(),
-        panels_count: p.manifest.panels.len(),
-        remembered_folders: p.remembered_folders.len(),
-        marked_lines: p.marked_lines,
-        held: p.held.clone(),
-        last_good: p.last_good.clone(),
-        auto_update: p.auto_update,
-        from_marketplace: p.from_marketplace,
-        rollback_version: p.rollback_version.clone(),
-        revoked_reason: p.revoked_reason.clone(),
-        last_error: p.last_error.clone(),
-        runs_code: !p.manifest.wasm.is_empty(),
     }
 }
