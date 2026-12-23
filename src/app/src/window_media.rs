@@ -7,7 +7,7 @@ use hikari_panel_video::{VideoPanelView, video_panel_in};
 use hikari_settings::WindowId;
 use hikari_shell::{
     ActiveShellWindow, MediaSessionEntity, WorkspaceHandle, active_shell_window,
-    drop_window_values, is_shell_window_open, media_session_in, panel_window, set_window_value,
+    drop_window_values, is_shell_window_open, media_session_in, set_window_value, window_of_panel,
     window_value, window_value_mut, window_value_or_default, windows_with_value,
 };
 
@@ -92,7 +92,7 @@ pub(crate) fn window_video_panel(cx: &App) -> Option<Entity<VideoPanelView>> {
 
 pub(crate) fn window_audio_panel(cx: &App) -> Option<Entity<AudioPanelView>> {
     audio_panel_in(media_window(cx), cx)
-        .or_else(|| active_audio_panel(cx).filter(|panel| panel_window(panel, cx).is_none()))
+        .or_else(|| active_audio_panel(cx).filter(|panel| window_of_panel(panel, cx).is_none()))
 }
 
 /// The main window that shows this media, or any window while there is no dock.
