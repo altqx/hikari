@@ -301,6 +301,7 @@ fn credit_row(
     div()
         .id(("credit", index))
         .flex()
+        .items_center()
         .gap(px(10.0))
         .pl(px(10.0))
         .pr(px(14.0))
@@ -308,6 +309,7 @@ fn credit_row(
             div()
                 .w(px(104.0))
                 .flex_shrink_0()
+                .self_start()
                 .pt(px(2.0))
                 .pb(px(4.0))
                 .child(SharedString::from(name.to_owned())),
