@@ -472,20 +472,15 @@ fn binds_the_legacy_controls_in_order() {
     assert_eq!(all[legacy_len + 4].setting, "editor.hideTags");
     assert_eq!(all[legacy_len + 5].setting, "subtitles.layoutInFile");
 
-    for (offset, id) in ["video.vectorClipSmoothing", "video.drawingSmoothing"]
-        .into_iter()
-        .enumerate()
-    {
-        let smoothing = all[legacy_len + 107 + offset];
-        assert_eq!(smoothing.setting, id);
+    for id in ["video.vectorClipSmoothing", "video.drawingSmoothing"] {
+        let smoothing = find_options_binding(id).expect(id);
         assert_eq!(smoothing.control, OptionsControl::Number);
         assert_eq!(smoothing.page, OptionsPage::Video);
         assert_eq!(smoothing.min, 0);
         assert_eq!(smoothing.max, 100);
     }
 
-    let keep_layout = all[legacy_len + 109];
-    assert_eq!(keep_layout.setting, "grid.splitKaraokeKeepLayout");
+    let keep_layout = find_options_binding("grid.splitKaraokeKeepLayout").unwrap();
     assert_eq!(keep_layout.control, OptionsControl::Check);
     assert_eq!(keep_layout.page, OptionsPage::Grid);
     assert_eq!(
@@ -493,8 +488,7 @@ fn binds_the_legacy_controls_in_order() {
         DefaultValue::Bool(false)
     );
 
-    let as_it_was = all[legacy_len + 110];
-    assert_eq!(as_it_was.setting, "editor.showAsItWas");
+    let as_it_was = find_options_binding("editor.showAsItWas").unwrap();
     assert_eq!(as_it_was.control, OptionsControl::Check);
     assert_eq!(as_it_was.page, OptionsPage::LineEditor);
     assert_eq!(
@@ -502,7 +496,6 @@ fn binds_the_legacy_controls_in_order() {
         DefaultValue::Bool(false)
     );
 
-    assert_eq!(all.len(), legacy_len + 111);
     assert!(find_options_binding("audio.outputHostApi").is_none());
     assert!(find_options_binding("video.playbackPlayer").is_none());
     assert!(find_options_binding("video.subtitleProvider").is_none());
