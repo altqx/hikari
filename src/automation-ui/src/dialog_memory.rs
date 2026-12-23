@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use gpui::App;
+pub use hikari_automation::filter_values::dialog_value_of;
 use hikari_lua_protocol::{
     DialogControl, DialogRequest, DialogResult, DialogValue, DialogValueType, dialog_value_type,
     initial_dialog_result,
@@ -24,47 +25,6 @@ pub struct LastDialogAnswer {
     pub sent: NamedDialogValues,
     pub answered: NamedDialogValues,
     pub pressed: i32,
-}
-
-pub fn dialog_value_of(control: &DialogControl, value: &DialogValue) -> Option<DialogValue> {
-    match dialog_value_type(&control.kind) {
-        DialogValueType::None => Some(DialogValue::None),
-        DialogValueType::Text => match value {
-            DialogValue::Text(s) => Some(DialogValue::Text(s.clone())),
-            _ => None,
-        },
-        DialogValueType::Integer => {
-            let raw = match value {
-                DialogValue::Integer(i) => *i,
-                DialogValue::Number(d)
-                    if d.is_finite()
-                        && d.trunc() == *d
-                        && *d >= f64::from(i32::MIN)
-                        && *d <= f64::from(i32::MAX) =>
-                {
-                    *d as i32
-                }
-                _ => return None,
-            };
-            Some(DialogValue::Integer(
-                raw.max(control.int_min).min(control.int_max),
-            ))
-        }
-        DialogValueType::Number => {
-            let raw = match value {
-                DialogValue::Number(d) if d.is_finite() => *d,
-                DialogValue::Integer(i) => f64::from(*i),
-                _ => return None,
-            };
-            Some(DialogValue::Number(
-                raw.max(control.number_min).min(control.number_max),
-            ))
-        }
-        DialogValueType::Boolean => match value {
-            DialogValue::Boolean(b) => Some(DialogValue::Boolean(*b)),
-            _ => None,
-        },
-    }
 }
 
 pub fn accepted_dialog_value(control: &DialogControl, value: &DialogValue) -> Option<DialogValue> {

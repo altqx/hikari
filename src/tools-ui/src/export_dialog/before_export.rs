@@ -23,8 +23,8 @@ use hikari_tools::export_steps::{
 };
 use serde_json::{Value, json};
 
-use super::recipes::{RecipePopover, RecipeStore};
-use super::step_settings::{RateFields, ScriptSettings, flag, is_constant, number, tag_kinds};
+use super::recipes::RecipePopover;
+use super::step_settings::{RateFields, ScriptQuestion, flag, is_constant, number, tag_kinds};
 use super::{ExportDialogView, ExportFiltersToSave, export_hint, loaded_scripts};
 use crate::qt_controls::{icon, role_px};
 use crate::style_catalogues::project_root;
@@ -111,25 +111,41 @@ impl BeforeExportState {
     fn choose(&mut self, steps: Vec<ExportStep>, recipe: Option<(String, Tier)>) {
         self.choose_none();
         self.steps = steps;
-        for step in &mut self.steps {
-            step.on &= lua_step_parts(&step.id).is_none()
-                || find_step(&self.available, &step.id).is_some();
-        }
         self.saved = Some(self.steps.clone());
         self.from_file = recipe.is_none();
         self.recipe = recipe;
         self.steps_visible = true;
     }
 
-    pub(super) fn mark_saved(&mut self, name: String, tier: Tier) {
-        self.recipe = Some((name, tier));
-        self.from_file = false;
-        self.saved = Some(self.steps.clone());
+    pub(super) fn source(&self) -> (Option<(String, Tier)>, bool) {
+        (self.recipe.clone(), self.from_file)
     }
 
-    pub(super) fn forget_recipe(&mut self) {
-        self.recipe = None;
-        self.saved = None;
+    pub(super) fn mark_saved(&mut self, name: String, tier: Tier, steps: Vec<ExportStep>) {
+        self.recipe = Some((name, tier));
+        self.from_file = false;
+        self.saved = Some(steps);
+    }
+
+    fn is_recipe(&self, name: &str, tier: Tier) -> bool {
+        (self.recipe.as_ref()).is_some_and(|(shown, of)| shown == name && *of == tier)
+    }
+
+    pub(super) fn rename_recipe(&mut self, tier: Tier, from: &str, to: String) {
+        if self.is_recipe(from, tier) {
+            self.recipe = Some((to, tier));
+        }
+    }
+
+    pub(super) fn forget_recipe(&mut self, name: &str, tier: Tier) {
+        if self.is_recipe(name, tier) {
+            self.recipe = None;
+            self.saved = None;
+        }
+    }
+
+    pub(super) fn update_scripts(&mut self, scripts: &[ExportScriptInfo]) {
+        self.available = available_steps(scripts);
     }
 
     pub fn is_changed(&self) -> bool {
@@ -235,7 +251,8 @@ impl BeforeExportState {
 
     fn summary(&self, step: &ExportStep, i18n: &I18n) -> String {
         if self.is_missing(step) {
-            let script = self.script_of(&step.id);
+            let script = Some(self.script_of(&step.id)).filter(|script| !script.is_empty());
+            let script = script.unwrap_or_else(|| self.name_of(step));
             return format_1(i18n, "export-isn-t-loaded-export-skips", script);
         }
         let words = |key: &str| i18n.get(key).into_owned();
@@ -283,7 +300,8 @@ pub(super) struct StepsUi {
     recipe_button: Rc<Cell<Bounds<Pixels>>>,
     pub(super) popover: Option<RecipePopover>,
     pub(super) rates: Option<RateFields>,
-    pub(super) script: Option<(String, ScriptSettings)>,
+    pub(super) script: Option<ScriptQuestion>,
+    pub(super) asked: u64,
 }
 
 struct DraggedStep(usize);
@@ -309,11 +327,12 @@ impl ExportDialogView {
         let available = &self.before_export.available;
         self.steps_ui = StepsUi {
             menu: self.steps_ui.menu.take(),
+            asked: self.steps_ui.asked,
             from_file: recipe_from_export_filters(&names, available).steps,
             ..StepsUi::default()
         };
         let project = project_root(document_settings_window(document, cx), cx);
-        self.recipes = RecipeStore::open(&project, &self.settings, cx);
+        self.load_recipes(project, cx);
     }
 
     fn menu_host(&mut self, cx: &mut Context<Self>) -> Option<Entity<ContextMenuHost>> {
@@ -498,6 +517,7 @@ impl ExportDialogView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        self.show_refused_names_again(window, cx);
         let menu = self.menu_host(cx);
         let state = &self.before_export;
         let mut column = div()
@@ -517,15 +537,17 @@ impl ExportDialogView {
             column = column.child(self.steps_panel(window, cx));
         }
         let missing = self.before_export.missing_count();
-        if missing > 0 {
-            let warning = crate::with_app_i18n(cx, |i18n| {
-                format_count(i18n, "export-step-s-won-t-run", missing)
-            });
-            column = column.child(
-                export_hint(warning, cx)
-                    .text_color(colour_to_rgba(active_theme(cx).roles.warning())),
-            );
-        }
+        let missing = (missing > 0).then(|| {
+            let warning = |i18n: &I18n| format_count(i18n, "export-step-s-won-t-run", missing);
+            crate::with_app_i18n(cx, warning).into()
+        });
+        let unread = (self.recipes.unreadable_file())
+            .map(|file| text_1("export-project-recipes-unread", file, cx));
+        let ink = colour_to_rgba(active_theme(cx).roles.warning());
+        let warnings: Vec<_> = (missing.into_iter().chain(unread))
+            .map(|warning: SharedString| export_hint(warning, cx).text_color(ink))
+            .collect();
+        let column = column.children(warnings);
         let popups = div()
             .absolute()
             .size_0()
@@ -638,13 +660,14 @@ impl ExportDialogView {
         let small = role_px(TypeRole::SMALL, cx);
         let font = UiFont::current(cx);
         let (missing, open) = (state.is_missing(step), state.settings_open == Some(index));
+        let runs = step.on && !missing;
         let name = state.name_of(step);
         let summary = crate::with_app_i18n(cx, |i18n| state.summary(step, i18n));
         let ink = |strong: bool| colour_to_rgba(if strong { roles.text() } else { roles.muted() });
         let view = cx.entity().downgrade();
         let on = CheckBox::new("on", "")
             .aria_label(text_1("export-run", name.clone(), cx))
-            .checked(step.on)
+            .checked(runs)
             .disabled(missing || self.reported)
             .on_toggle(move |on, _, cx| {
                 let _ = view.update(cx, |this, cx| {
@@ -688,8 +711,8 @@ impl ExportDialogView {
                 div()
                     .truncate()
                     .line_height(font.role_line_height(TypeRole::BODY))
-                    .when(step.on, |name| name.font_weight(FontWeight::SEMIBOLD))
-                    .text_color(ink(step.on))
+                    .when(runs, |name| name.font_weight(FontWeight::SEMIBOLD))
+                    .text_color(ink(runs))
                     .child(name.clone()),
             )
             .when(!summary.is_empty(), |names| {
@@ -707,22 +730,25 @@ impl ExportDialogView {
                         .child(summary),
                 )
             });
+        let script = state.script_of(&step.id);
         let kind = match lua_step_parts(&step.id) {
-            Some(_) => text_1("export-lua", state.script_of(&step.id), cx),
-            None => text("export-built-in", cx),
+            Some(_) => (!script.is_empty()).then(|| text_1("export-lua", script, cx)),
+            None => Some(text("export-built-in", cx)),
         };
-        let chip = div()
-            .flex_none()
-            .h(px(CHIP_HEIGHT))
-            .px(px(8.0))
-            .flex()
-            .items_center()
-            .rounded_full()
-            .border_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .text_size(role_px(TypeRole::CAPTION, cx))
-            .text_color(ink(false))
-            .child(kind);
+        let chip = kind.map(|kind| {
+            div()
+                .flex_none()
+                .h(px(CHIP_HEIGHT))
+                .px(px(8.0))
+                .flex()
+                .items_center()
+                .rounded_full()
+                .border_1()
+                .border_color(colour_to_rgba(roles.line()))
+                .text_size(role_px(TypeRole::CAPTION, cx))
+                .text_color(ink(false))
+                .child(kind)
+        });
         let settings = state.has_settings(&step.id).then(|| {
             let label = text_1("export-settings-for", name.clone(), cx);
             ToolButton::new("settings", "settings", label)
@@ -761,7 +787,7 @@ impl ExportDialogView {
             .child(grip)
             .child(on)
             .child(names)
-            .child(chip)
+            .children(chip)
             .children(settings)
             .child(measured(&bounds, more.into_any_element()));
         let settings = open
@@ -786,7 +812,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_moved_step_keeps_its_settings_open_and_a_missing_script_stays_off() {
+    fn a_moved_step_keeps_its_settings_open_and_a_missing_script_stays_as_saved() {
         let mut state = BeforeExportState::new(&[]);
         let step = |id: &str| ExportStep {
             id: id.to_owned(),
@@ -801,7 +827,7 @@ mod tests {
         state.choose(steps, Some(("TV".to_owned(), Tier::Mine)));
         assert_eq!(
             state.steps.iter().map(|s| s.on).collect::<Vec<_>>(),
-            [true, false, true]
+            [true, true, true]
         );
         assert!(!state.set_on(1, true));
         assert_eq!((state.missing_count(), state.is_changed()), (1, false));

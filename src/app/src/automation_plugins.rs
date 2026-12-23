@@ -64,6 +64,7 @@ pub(crate) fn ask_export_settings(request: ScriptSettingsRequest, cx: &mut App) 
         script_file,
         filter_name,
         document,
+        cancel,
         settings,
         on_change,
         on_ready,
@@ -78,10 +79,13 @@ pub(crate) fn ask_export_settings(request: ScriptSettingsRequest, cx: &mut App) 
     let (_, runner) = runtime.0.read(cx).export_filters();
     let asked = cx
         .background_executor()
-        .spawn(async move { runner.filter_dialog(&script_file, &filter_name, &document) });
+        .spawn(async move { runner.filter_dialog(&script_file, &filter_name, &document, &cancel) });
     cx.spawn(async move |cx| {
         let dialog = asked.await;
         cx.update(|cx| {
+            let Some(settings) = settings(cx) else {
+                return;
+            };
             let view = dialog
                 .map(|dialog| filter_settings_view(dialog, &settings, i18n, on_change, cx).into());
             on_ready(view, cx);

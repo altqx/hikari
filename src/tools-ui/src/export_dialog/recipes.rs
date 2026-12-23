@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::collections::{BTreeSet, VecDeque};
+use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, Focusable as _, IntoElement,
@@ -12,8 +13,7 @@ use hikari_settings::tiered_presets::{
 use hikari_settings::{Tier, WindowId, ids, tiers::TieredName};
 use hikari_shell::controls::{Button, Popover, TextField, TierChip, TierSaveButton, ToolButton};
 use hikari_shell::{
-    I18nHandle, LocaleDirectionExt as _, SettingsEntity, active_theme, colour_to_rgba,
-    program_direction,
+    I18nHandle, LocaleDirectionExt as _, active_theme, colour_to_rgba, program_direction,
 };
 use hikari_tools::export_steps::{ExportStep, ExportStepSettings, ExportStepValue};
 use serde_json::{Map, Value, json};
@@ -26,104 +26,201 @@ const SAVE_TIER_LIST: &str = "exportRecipes";
 const SAVE_WIDTH: f32 = 240.0;
 const NAME_WIDTH: f32 = 200.0;
 
-/// The saved step lists of the project and of the user.
-pub(super) struct RecipeStore {
-    presets: TieredPresets,
-    file: PresetsFile,
+const PROJECT_FILE: &str = ".hikari/presets.toml";
+const USER_FILE: &str = "settings.toml";
+
+pub(super) enum RecipeEdit {
+    Save(NamedPreset),
+    Rename { from: String, to: String },
+    Remove(String),
 }
 
-impl Default for RecipeStore {
-    fn default() -> Self {
-        Self {
-            presets: TieredPresets::default(),
-            file: PresetsFile::empty(),
+impl RecipeEdit {
+    fn apply(self, tier: Tier, presets: &mut TieredPresets) -> bool {
+        match self {
+            Self::Save(preset) => {
+                presets.save(tier, preset);
+                true
+            }
+            Self::Rename { from, to } => presets.rename(tier, &from, &to),
+            Self::Remove(name) => presets.remove(tier, &name),
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EditResult {
+    Written,
+    /// The list as it is saved now doesn't allow it.
+    Refused,
+    Failed,
+}
+
+type EditDone = Box<dyn FnOnce(&mut ExportDialogView, EditResult, &mut Context<ExportDialogView>)>;
+
+struct ProjectList {
+    presets: Vec<NamedPreset>,
+    readable: bool,
+}
+
+impl ProjectList {
+    fn of(file: &PresetsFile) -> Self {
+        Self {
+            presets: presets_of_rows(&file.list(ids::EXPORT_RECIPES)),
+            readable: file.is_readable(),
+        }
+    }
+}
+
+struct ProjectWork {
+    root: PathBuf,
+    edit: Option<(RecipeEdit, EditDone)>,
+}
+
+fn read_or_edit(root: &Path, edit: Option<RecipeEdit>) -> (ProjectList, EditResult) {
+    let mut file = PresetsFile::open(root);
+    let list = ProjectList::of(&file);
+    let Some(edit) = edit else {
+        return (list, EditResult::Written);
+    };
+    let mut presets = TieredPresets::default();
+    *presets.of_mut(Tier::Project) = list.presets;
+    let result = if !file.is_readable() {
+        EditResult::Failed
+    } else if !edit.apply(Tier::Project, &mut presets) {
+        EditResult::Refused
+    } else if file.set(ids::EXPORT_RECIPES, &rows_of(presets.of(Tier::Project))) {
+        EditResult::Written
+    } else {
+        EditResult::Failed
+    };
+    (ProjectList::of(&file), result)
+}
+
+/// The saved step lists of the project and of the user. The project's are read and written in the
+/// background, one edit after the other.
+#[derive(Default)]
+pub(super) struct RecipeStore {
+    presets: TieredPresets,
+    project: PathBuf,
+    unreadable: bool,
+    working: bool,
+    queue: VecDeque<ProjectWork>,
 }
 
 impl RecipeStore {
-    pub(super) fn open(project: &Path, settings: &Entity<SettingsEntity>, cx: &App) -> Self {
-        let mut store = Self::default();
-        if !project.as_os_str().is_empty() {
-            store.file = PresetsFile::open(project);
-            *store.presets.of_mut(Tier::Project) =
-                presets_of_rows(&store.file.list(ids::EXPORT_RECIPES));
-        }
-        let mine = settings.read(cx).list(ids::EXPORT_RECIPES, WindowId(0));
-        *store.presets.of_mut(Tier::Mine) = presets_of_rows(&mine);
-        store
+    pub(super) fn has_project(&self) -> bool {
+        !self.project.as_os_str().is_empty()
     }
 
-    pub(super) fn has_project(&self) -> bool {
-        !self.file.root().as_os_str().is_empty()
+    pub(super) fn unreadable_file(&self) -> Option<&'static str> {
+        self.unreadable.then_some(PROJECT_FILE)
     }
 
     pub(super) fn rows(&self) -> Vec<TieredName> {
         self.presets.rows()
     }
 
-    pub(super) fn has(&self, name: &str, tier: Tier) -> bool {
+    fn has(&self, name: &str, tier: Tier) -> bool {
         self.presets.of(tier).iter().any(|p| p.name == name)
     }
 
     pub(super) fn steps(&self, name: &str, tier: Tier) -> Option<Vec<ExportStep>> {
         Some(steps_of(&self.presets.preset(name, Some(tier))?.values))
     }
+}
 
-    pub(super) fn save(
-        &mut self,
-        name: &str,
-        tier: Tier,
-        steps: &[ExportStep],
-        settings: &Entity<SettingsEntity>,
-        cx: &mut App,
-    ) {
-        let preset = NamedPreset {
-            name: name.to_owned(),
-            values: values_of(steps),
+impl ExportDialogView {
+    pub(super) fn load_recipes(&mut self, project: PathBuf, cx: &mut Context<Self>) {
+        self.recipes = RecipeStore {
+            project,
+            working: self.recipes.working,
+            queue: std::mem::take(&mut self.recipes.queue),
+            ..RecipeStore::default()
         };
-        self.presets.save(tier, preset);
-        self.store(tier, settings, cx);
+        self.read_own_recipes(cx);
+        if self.recipes.has_project() {
+            self.queue_project_work(None, cx);
+        }
     }
 
-    pub(super) fn rename(
+    fn read_own_recipes(&mut self, cx: &App) {
+        let rows = (self.settings.read(cx)).list(ids::EXPORT_RECIPES, WindowId(0));
+        *self.recipes.presets.of_mut(Tier::Mine) = presets_of_rows(&rows);
+    }
+
+    fn edit_recipes(
         &mut self,
         tier: Tier,
-        from: &str,
-        to: &str,
-        settings: &Entity<SettingsEntity>,
-        cx: &mut App,
-    ) -> bool {
-        let renamed = self.presets.rename(tier, from, to);
-        if renamed {
-            self.store(tier, settings, cx);
+        edit: RecipeEdit,
+        done: impl FnOnce(&mut Self, EditResult, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if tier == Tier::Project {
+            self.queue_project_work(Some((edit, Box::new(done))), cx);
+            return;
         }
-        renamed
+        self.read_own_recipes(cx);
+        let result = if edit.apply(tier, &mut self.recipes.presets) {
+            let rows = rows_of(self.recipes.presets.of(tier));
+            let written =
+                (self.settings).update(cx, |s, cx| s.set(ids::EXPORT_RECIPES, rows, cx).is_ok());
+            if written {
+                EditResult::Written
+            } else {
+                EditResult::Failed
+            }
+        } else {
+            EditResult::Refused
+        };
+        self.read_own_recipes(cx);
+        self.tell_edit(USER_FILE, result, cx);
+        done(self, result, cx);
+        cx.notify();
     }
 
-    pub(super) fn remove(
-        &mut self,
-        tier: Tier,
-        name: &str,
-        settings: &Entity<SettingsEntity>,
-        cx: &mut App,
-    ) -> bool {
-        let removed = self.presets.remove(tier, name);
-        if removed {
-            self.store(tier, settings, cx);
-        }
-        removed
+    fn queue_project_work(&mut self, edit: Option<(RecipeEdit, EditDone)>, cx: &mut Context<Self>) {
+        let root = self.recipes.project.clone();
+        self.recipes.queue.push_back(ProjectWork { root, edit });
+        self.next_project_work(cx);
     }
 
-    fn store(&mut self, tier: Tier, settings: &Entity<SettingsEntity>, cx: &mut App) {
-        let rows = rows_of(self.presets.of(tier));
-        match tier {
-            Tier::Project => {
-                self.file.set(ids::EXPORT_RECIPES, &rows);
-            }
-            Tier::Mine => {
-                let _ = settings.update(cx, |s, cx| s.set(ids::EXPORT_RECIPES, rows, cx));
-            }
+    fn next_project_work(&mut self, cx: &mut Context<Self>) {
+        if self.recipes.working {
+            return;
+        }
+        let Some(ProjectWork { root, edit }) = self.recipes.queue.pop_front() else {
+            return;
+        };
+        self.recipes.working = true;
+        let (edit, done) = edit.unzip();
+        let worked = cx.background_executor().spawn(async move {
+            let (list, result) = read_or_edit(&root, edit);
+            (root, list, result)
+        });
+        let this = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let (root, list, result) = worked.await;
+            this.update(cx, |this, cx| {
+                this.recipes.working = false;
+                this.tell_edit(PROJECT_FILE, result, cx);
+                if root == this.recipes.project {
+                    *this.recipes.presets.of_mut(Tier::Project) = list.presets;
+                    this.recipes.unreadable = !list.readable;
+                    if let Some(done) = done {
+                        done(this, result, cx);
+                    }
+                }
+                this.next_project_work(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn tell_edit(&mut self, file: &str, result: EditResult, cx: &App) {
+        if result == EditResult::Failed {
+            self.problem = text_1("documents-could-not-be-saved-d32f0e79", file, cx).to_string();
         }
     }
 }
@@ -160,7 +257,10 @@ fn steps_of(values: &Map<String, Value>) -> Vec<ExportStep> {
         })
     };
     let steps = values.get("steps").and_then(Value::as_array);
-    steps.into_iter().flatten().filter_map(step).collect()
+    let mut seen = BTreeSet::new();
+    (steps.into_iter().flatten().filter_map(step))
+        .filter(|step| seen.insert(step.id.clone()))
+        .collect()
 }
 
 fn values_of(steps: &[ExportStep]) -> Map<String, Value> {
@@ -179,6 +279,8 @@ pub(super) struct RecipeName {
     name: String,
     tier: Tier,
     field: Entity<InputState>,
+    /// The typed name wasn't taken over, so the field shows the old one again.
+    refused: bool,
     _changes: Subscription,
 }
 
@@ -240,6 +342,19 @@ impl ExportDialogView {
         }
     }
 
+    fn is_typed_recipe_taken(&self, cx: &App) -> bool {
+        (self.recipes).has(&self.typed_recipe(cx), self.save_tier(cx))
+    }
+
+    /// Leaving the popover saves a new recipe, but replacing one takes a press on Replace.
+    fn keep_typed_recipe(&mut self, cx: &mut Context<Self>) {
+        if self.is_typed_recipe_taken(cx) {
+            self.close_recipe_popover(cx);
+        } else {
+            self.save_typed_recipe(cx);
+        }
+    }
+
     fn save_typed_recipe(&mut self, cx: &mut Context<Self>) {
         let name = self.typed_recipe(cx);
         self.close_recipe_popover(cx);
@@ -247,9 +362,18 @@ impl ExportDialogView {
             return;
         }
         let tier = self.save_tier(cx);
-        let steps = &self.before_export.steps;
-        self.recipes.save(&name, tier, steps, &self.settings, cx);
-        self.before_export.mark_saved(name, tier);
+        let steps = self.before_export.steps.clone();
+        let preset = NamedPreset {
+            name: name.clone(),
+            values: values_of(&steps),
+        };
+        let from = self.before_export.source();
+        let saved = move |this: &mut Self, result, _: &mut Context<Self>| {
+            if result == EditResult::Written && this.before_export.source() == from {
+                this.before_export.mark_saved(name, tier, steps);
+            }
+        };
+        self.edit_recipes(tier, RecipeEdit::Save(preset), saved, cx);
     }
 
     fn close_recipe_popover(&mut self, cx: &mut Context<Self>) {
@@ -276,6 +400,7 @@ impl ExportDialogView {
                     name: row.name,
                     tier: row.tier,
                     field,
+                    refused: false,
                     _changes: changes,
                 }
             })
@@ -284,40 +409,77 @@ impl ExportDialogView {
         cx.notify();
     }
 
+    fn managed_recipe(&mut self, name: &str, tier: Tier) -> Option<&mut RecipeName> {
+        match &mut self.steps_ui.popover {
+            Some(RecipePopover::Manage { names, .. }) => {
+                (names.iter_mut()).find(|row| (row.name.as_str(), row.tier) == (name, tier))
+            }
+            _ => None,
+        }
+    }
+
     fn rename_typed_recipes(&mut self, cx: &mut Context<Self>) {
         let Some(RecipePopover::Manage { names, .. }) = &mut self.steps_ui.popover else {
             return;
         };
+        let mut renamed = Vec::new();
         for row in names {
             let to = row.field.read(cx).value().trim().to_owned();
-            if to.is_empty() || to == row.name {
-                continue;
+            if to.is_empty() {
+                row.refused = true;
+            } else if to != row.name {
+                let from = std::mem::replace(&mut row.name, to.clone());
+                renamed.push((row.tier, from, to));
             }
-            let from = std::mem::replace(&mut row.name, to.clone());
-            if !(self.recipes).rename(row.tier, &from, &to, &self.settings, cx) {
-                row.name = from;
-            } else if let Some((shown, tier)) = &mut self.before_export.recipe
-                && (shown.as_str(), *tier) == (from.as_str(), row.tier)
-            {
-                *shown = to;
-            }
+        }
+        for (tier, from, to) in renamed {
+            let edit = RecipeEdit::Rename {
+                from: from.clone(),
+                to: to.clone(),
+            };
+            let done = move |this: &mut Self, result, _: &mut Context<Self>| {
+                if result == EditResult::Written {
+                    this.before_export.rename_recipe(tier, &from, to);
+                } else if let Some(row) = this.managed_recipe(&to, tier) {
+                    row.name = from;
+                    row.refused = true;
+                }
+            };
+            self.edit_recipes(tier, edit, done, cx);
         }
         cx.notify();
     }
 
-    fn delete_recipe(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn show_refused_names_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(RecipePopover::Manage { names, .. }) = &mut self.steps_ui.popover else {
             return;
         };
-        let row = &names[index];
-        if !(self.recipes).remove(row.tier, &row.name, &self.settings, cx) {
+        for row in names.iter_mut().filter(|row| row.refused) {
+            row.refused = false;
+            let name = row.name.clone();
+            (row.field).update(cx, |field, cx| field.set_value(name, window, cx));
+        }
+    }
+
+    fn delete_recipe(&mut self, index: usize, cx: &mut Context<Self>) {
+        let row = match &self.steps_ui.popover {
+            Some(RecipePopover::Manage { names, .. }) => names.get(index),
+            _ => None,
+        };
+        let Some((name, tier)) = row.map(|row| (row.name.clone(), row.tier)) else {
             return;
-        }
-        if self.before_export.recipe == Some((row.name.clone(), row.tier)) {
-            self.before_export.forget_recipe();
-        }
-        names.remove(index);
-        cx.notify();
+        };
+        let edit = RecipeEdit::Remove(name.clone());
+        let done = move |this: &mut Self, result, _: &mut Context<Self>| {
+            if result == EditResult::Failed {
+                return;
+            }
+            if let Some(RecipePopover::Manage { names, .. }) = &mut this.steps_ui.popover {
+                names.retain(|row| (&row.name, row.tier) != (&name, tier));
+            }
+            this.before_export.forget_recipe(&name, tier);
+        };
+        self.edit_recipes(tier, edit, done, cx);
     }
 
     pub(super) fn recipe_popover(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -338,7 +500,8 @@ impl ExportDialogView {
         let i18n = cx.try_global::<I18nHandle>()?.0.clone();
         let typed = self.typed_recipe(cx);
         let tier = self.save_tier(cx);
-        let taken = self.recipes.has(&typed, tier);
+        let taken = self.is_typed_recipe_taken(cx);
+        let ready = !typed.is_empty() && !self.recipes.working;
         let act = |act: WindowAction, cx: &mut Context<Self>| {
             let view = cx.entity().downgrade();
             move |_: &mut Window, cx: &mut App| {
@@ -365,7 +528,7 @@ impl ExportDialogView {
             .child(field)
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "enter" {
-                    if !this.typed_recipe(cx).is_empty() {
+                    if !this.typed_recipe(cx).is_empty() && !this.recipes.working {
                         this.save_typed_recipe(cx);
                     }
                     cx.stop_propagation();
@@ -374,7 +537,7 @@ impl ExportDialogView {
         let has_project = self.recipes.has_project();
         let save_button =
             TierSaveButton::new("recipeSave", &i18n, text(plain, cx), tier, has_project)
-                .disabled(typed.is_empty())
+                .disabled(!ready)
                 .on_save(move |_, window, cx| save(window, cx))
                 .on_tier_change(move |tier, window, cx| {
                     remember_tier(SAVE_TIER_LIST, tier, cx);
@@ -390,7 +553,7 @@ impl ExportDialogView {
         )
         .show_title(true)
         .initial_focus(&name.read(cx).focus_handle(cx))
-        .on_keep(act(Self::save_typed_recipe, cx))
+        .on_keep(act(Self::keep_typed_recipe, cx))
         .on_revert(act(Self::close_recipe_popover, cx))
         .child(field)
         .children(warning)

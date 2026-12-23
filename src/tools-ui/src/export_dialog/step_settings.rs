@@ -1,4 +1,6 @@
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, FontWeight, IntoElement,
@@ -116,6 +118,22 @@ pub(super) enum ScriptSettings {
     Shown(AnyView),
 }
 
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+/// The question to a script for the settings that are open; dropping it stops the script.
+pub(super) struct ScriptQuestion {
+    id: String,
+    number: u64,
+    shown: ScriptSettings,
+    _stop: StopOnDrop,
+}
+
 impl ExportDialogView {
     pub(super) fn toggle_settings(
         &mut self,
@@ -150,43 +168,71 @@ impl ExportDialogView {
                 output,
                 _changes: [input_changes, output_changes],
             });
-        } else if lua_step_parts(&step.id).is_some() {
-            self.ask_script(step, cx);
+        } else if lua_step_parts(&step.id).is_some() && !self.is_asking(&step.id) {
+            self.ask_script(&step.id, cx);
         }
     }
 
-    fn ask_script(&mut self, step: ExportStep, cx: &mut Context<Self>) {
-        let Some((script_file, filter_name)) = lua_step_parts(&step.id) else {
+    fn is_asking(&self, id: &str) -> bool {
+        (self.steps_ui.script.as_ref()).is_some_and(|question| {
+            question.id == id && matches!(question.shown, ScriptSettings::Asked)
+        })
+    }
+
+    fn script_question(&mut self, number: u64) -> Option<&mut ScriptQuestion> {
+        (self.steps_ui.script.as_mut()).filter(|question| question.number == number)
+    }
+
+    fn settings_asked_for(&self, number: u64) -> Option<ExportStepSettings> {
+        let question = (self.steps_ui.script.as_ref()).filter(|q| q.number == number)?;
+        let step = (self.before_export.steps.iter()).find(|step| step.id == question.id)?;
+        Some(step.settings.clone())
+    }
+
+    fn ask_script(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some((script_file, filter_name)) = lua_step_parts(id) else {
             return;
         };
-        let (script_file, filter_name) = (script_file.to_owned(), filter_name.to_owned());
         let busy = ScriptSettings::Problem(text("export-the-script-is-busy-or", cx));
         let ask = cx.try_global::<ExportScripts>().map(|s| s.ask_settings);
-        let session = self.target_session(cx);
-        let (Some(ask), Some(session)) = (ask, session) else {
-            self.steps_ui.script = Some((step.id, busy));
+        let asked = ask.zip(self.target_session(cx));
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.steps_ui.asked += 1;
+        let number = self.steps_ui.asked;
+        let question = |shown| ScriptQuestion {
+            id: id.to_owned(),
+            number,
+            shown,
+            _stop: StopOnDrop(Arc::clone(&cancel)),
+        };
+        let Some((ask, session)) = asked else {
+            self.steps_ui.script = Some(question(busy));
             return;
         };
-        self.steps_ui.script = Some((step.id.clone(), ScriptSettings::Asked));
-        let (changed, ready) = (cx.entity().downgrade(), cx.entity().downgrade());
-        let (changed_id, ready_id) = (step.id.clone(), step.id);
+        self.steps_ui.script = Some(question(ScriptSettings::Asked));
+        let view = cx.entity().downgrade();
+        let (changed, ready) = (view.clone(), view.clone());
         let request = ScriptSettingsRequest {
-            script_file,
-            filter_name,
+            script_file: script_file.to_owned(),
+            filter_name: filter_name.to_owned(),
             document: session.read(cx).document().clone(),
-            settings: step.settings,
+            cancel,
+            settings: Box::new(move |cx| view.upgrade()?.read(cx).settings_asked_for(number)),
             on_change: Rc::new(move |settings, cx| {
                 let _ = changed.update(cx, |this, cx| {
-                    this.before_export.set_settings(&changed_id, settings);
-                    cx.notify();
+                    if let Some(id) = this
+                        .script_question(number)
+                        .map(|question| question.id.clone())
+                    {
+                        this.before_export.set_settings(&id, settings);
+                        cx.notify();
+                    }
                 });
             }),
             on_ready: Box::new(move |answer, cx| {
                 let _ = ready.update(cx, |this, cx| {
-                    if let Some((id, shown)) = &mut this.steps_ui.script
-                        && *id == ready_id
-                    {
-                        *shown = match answer {
+                    if let Some(question) = this.script_question(number) {
+                        question.shown = match answer {
                             Ok(view) => ScriptSettings::Shown(view),
                             Err(ExportFilterError::ScriptError(why)) => {
                                 ScriptSettings::Problem(why.into())
@@ -423,19 +469,20 @@ impl ExportDialogView {
     fn script_settings(&self, step: &ExportStep, cx: &App) -> AnyElement {
         let script = self.before_export.script_of(&step.id);
         let column = settings_column().child(muted(text_1("export-settings-from", script, cx), cx));
-        match &self.steps_ui.script {
-            Some((id, ScriptSettings::Asked)) if *id == step.id => {
+        let question = (self.steps_ui.script.as_ref()).filter(|question| question.id == step.id);
+        match question.map(|question| &question.shown) {
+            Some(ScriptSettings::Asked) => {
                 column.child(muted(text("export-asking-the-script", cx), cx))
             }
-            Some((id, ScriptSettings::Problem(why))) if *id == step.id => column.child(
+            Some(ScriptSettings::Problem(why)) => column.child(
                 div()
                     .id("settingsProblem")
                     .max_h(px(PROBLEM_HEIGHT))
                     .overflow_y_scroll()
                     .child(FieldError::new("settingsProblemText", why.clone())),
             ),
-            Some((id, ScriptSettings::Shown(view))) if *id == step.id => column.child(view.clone()),
-            _ => column,
+            Some(ScriptSettings::Shown(view)) => column.child(view.clone()),
+            None => column,
         }
         .into_any_element()
     }

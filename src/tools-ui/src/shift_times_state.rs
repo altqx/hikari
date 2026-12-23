@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription};
+use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::{SettingsStorage as _, WindowId, find_setting, ids};
 use hikari_shell::{
     LogSeverity, MediaSessionHandle, ProjectChanged, ProjectsHandle, SettingsChanged,
@@ -137,7 +138,15 @@ impl ShiftTimesStateEntity {
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
-        self.state.save_project();
+        if !self.state.save_project() {
+            let title = text("time-shift-shift-times", cx);
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from("presets.toml"));
+            let reason = crate::with_app_i18n(cx, |i18n| {
+                i18n.format("documents-could-not-be-saved-d32f0e79", &args)
+            });
+            log_notice(cx, LogSeverity::Error, title, reason);
+        }
         let stored_options =
             StoredSettings(self.settings.read(cx)).integer(ids::SHIFT_TIMES_OPTIONS);
         let mut updates = self.state.setting_updates(stored_options);

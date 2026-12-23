@@ -1,35 +1,14 @@
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
-use hikari_lua_protocol::{DialogRequest, DialogValue, initial_dialog_result};
+use hikari_automation::filter_values::{dialog_value, step_value};
+use hikari_lua_protocol::{DialogRequest, initial_dialog_result};
 use hikari_shell::I18nEntity;
-use hikari_tools::export_steps::{ExportStepSettings, ExportStepValue};
+use hikari_tools::export_steps::ExportStepSettings;
 
 use crate::script_dialog::{DialogShownOptions, ScriptDialogController, ScriptDialogView};
 
 type SettingsHandler = Rc<dyn Fn(ExportStepSettings, &mut App)>;
-
-fn dialog_value(value: &ExportStepValue) -> DialogValue {
-    match value {
-        ExportStepValue::Bool(on) => DialogValue::Boolean(*on),
-        ExportStepValue::Int(number) => i32::try_from(*number).map_or_else(
-            |_| DialogValue::Number(*number as f64),
-            DialogValue::Integer,
-        ),
-        ExportStepValue::Float(number) => DialogValue::Number(*number),
-        ExportStepValue::Text(text) => DialogValue::Text(text.clone()),
-    }
-}
-
-fn step_value(value: DialogValue) -> Option<ExportStepValue> {
-    match value {
-        DialogValue::None => None,
-        DialogValue::Boolean(on) => Some(ExportStepValue::Bool(on)),
-        DialogValue::Integer(number) => Some(ExportStepValue::Int(i64::from(number))),
-        DialogValue::Number(number) => Some(ExportStepValue::Float(number)),
-        DialogValue::Text(text) => Some(ExportStepValue::Text(text)),
-    }
-}
 
 fn settings_in(controller: &ScriptDialogController) -> ExportStepSettings {
     let values = controller.current_result(-1).values;

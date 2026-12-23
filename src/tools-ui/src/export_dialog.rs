@@ -14,6 +14,7 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use encoding_rs::Encoding;
 use gpui::{
@@ -51,7 +52,7 @@ use hikari_subtitle::SubtitleFormat;
 use hikari_tools::AegisubFrameTimes;
 use hikari_tools::export_steps::{
     ExportFilterError, ExportFilterRunner, ExportRecipe, ExportScriptInfo, ExportStepOutcome,
-    ExportStepSettings, export_filters_line,
+    ExportStepSettings, ExportStepState, export_filters_line,
 };
 use hikari_workspace::nearest_project_root;
 use hikari_workspace::project_file::{ProjectFile, current_export_format};
@@ -118,13 +119,17 @@ pub struct LoadedExportScripts {
 pub type StepSettingsHandler = Rc<dyn Fn(ExportStepSettings, &mut App)>;
 pub type StepSettingsAnswer = Result<AnyView, ExportFilterError>;
 pub type StepSettingsReady = Box<dyn FnOnce(StepSettingsAnswer, &mut App)>;
+pub type StepSettingsNow = Box<dyn FnOnce(&App) -> Option<ExportStepSettings>>;
 
 /// Asks a script for the settings its export filter offers.
 pub struct ScriptSettingsRequest {
     pub script_file: String,
     pub filter_name: String,
     pub document: SubtitleDocument,
-    pub settings: ExportStepSettings,
+    /// Set once nobody waits for the answer.
+    pub cancel: Arc<AtomicBool>,
+    /// The step's settings when the script has answered; `None` when nobody waits any more.
+    pub settings: StepSettingsNow,
     /// Gets the settings when the controls are ready and after every change.
     pub on_change: StepSettingsHandler,
     pub on_ready: StepSettingsReady,
@@ -1626,6 +1631,8 @@ impl ExportDialogView {
         if is_source_file(&destination) {
             return Err(text("export-is-named-hss", cx));
         }
+        let scripts = loaded_scripts(cx);
+        self.before_export.update_scripts(&scripts.scripts);
         let with_steps = self.before_export.steps.iter().any(|step| step.on);
         if with_steps {
             commit_pending_edits(cx);
@@ -1662,7 +1669,7 @@ impl ExportDialogView {
             },
             available: self.before_export.available.clone(),
             frame_times: with_steps.then(|| export_frame_times(cx)).flatten(),
-            filters: with_steps.then(|| loaded_scripts(cx).runner).flatten(),
+            filters: scripts.runner.filter(|_| with_steps),
             srv3_changed,
             consent,
             mux: self.mux && self.mux_visible(),
@@ -1766,7 +1773,7 @@ impl ExportDialogView {
                 &job.destination,
                 job.format,
                 &written.result,
-                &written.ran_before,
+                &written.steps,
                 srv3_saved,
                 rt,
             )
@@ -2020,7 +2027,7 @@ fn build_export_report(
     dest: &Path,
     format: ExportFormat,
     exported: &ExportResult,
-    ran_before: &[ExportStepOutcome],
+    steps: &[ExportStepOutcome],
     srv3_saved_count: usize,
     i18n: &I18n,
 ) -> ExportReport {
@@ -2094,16 +2101,22 @@ fn build_export_report(
         String::new()
     };
 
-    let ran_before_text = if ran_before.is_empty() {
-        String::new()
-    } else {
-        let names: Vec<_> = (ran_before.iter())
+    let ran_before = [
+        (ExportStepState::Done, "export-ran-before-export"),
+        (ExportStepState::Skipped, "export-steps-not-run"),
+    ]
+    .into_iter()
+    .filter_map(|(state, key)| {
+        let names: Vec<_> = (steps.iter())
+            .filter(|step| step.state == state)
             .map(|step| failed_steps::ran_name(step, i18n))
             .collect();
         let mut args = FluentArgs::new();
         args.set("arg1", FluentValue::from(names.join(", ")));
-        i18n.format("export-ran-before-export", &args)
-    };
+        (!names.is_empty()).then(|| i18n.format(key, &args))
+    })
+    .collect::<Vec<_>>()
+    .join(" ");
 
     let srv3_saved = if srv3_saved_count == 0 {
         String::new()
@@ -2117,7 +2130,7 @@ fn build_export_report(
         summary,
         skipped,
         nothing_lost_text,
-        ran_before: ran_before_text,
+        ran_before,
         srv3_saved,
         lost,
         lines_written: exported.lines_written,
