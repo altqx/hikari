@@ -1850,14 +1850,20 @@ impl VideoPanelView {
             return;
         }
         self.picture_wait = Some(cx.spawn(async move |this, cx| {
-            let started = cx.background_executor().now();
+            let mut last_picture = None;
+            let mut last_picture_at = cx.background_executor().now();
             loop {
                 cx.background_executor().timer(PICTURE_POLL_INTERVAL).await;
-                let waited = cx.background_executor().now() - started;
+                let now = cx.background_executor().now();
                 let waiting = this.update(cx, |view, cx| {
                     view.poll_vsync_now(cx);
                     let waiting = !view.playing && view.is_seeking(cx);
-                    let slow = waiting && waited >= SLOW_SEEK;
+                    let picture = view.active_source(cx).and_then(|s| s.presented_frame());
+                    if last_picture != picture {
+                        last_picture = picture;
+                        last_picture_at = now;
+                    }
+                    let slow = waiting && now - last_picture_at >= SLOW_SEEK;
                     if view.seek_is_slow != slow {
                         view.seek_is_slow = slow;
                         cx.notify();
@@ -3742,6 +3748,8 @@ mod tests {
         };
         assert_eq!(wait(vcx, super::PICTURE_POLL_INTERVAL), (true, false));
         assert_eq!(wait(vcx, super::SLOW_SEEK), (true, true));
+        source.show_slowly(50, true);
+        assert_eq!(wait(vcx, super::PICTURE_POLL_INTERVAL), (true, false));
         source.show_slowly(10, false);
         assert_eq!(wait(vcx, super::PICTURE_POLL_INTERVAL), (false, false));
         assert_eq!(session_frame(vcx), Some(10));
