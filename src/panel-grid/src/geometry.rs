@@ -389,6 +389,25 @@ impl ColumnLayout {
         self.content_y = self.content_y.clamp(0.0, self.max_scroll_y(row_count));
     }
 
+    /// Left edge and width of the horizontal scroll bar's handle.
+    pub(crate) fn scroll_handle(&self) -> (f32, f32) {
+        let track = self.viewport_width();
+        let width = (track / self.content_width().max(1.0) * track).clamp(track.min(24.0), track);
+        let scrolled = (self.content_x / self.max_scroll_x().max(1.0)).clamp(0.0, 1.0);
+        (scrolled * (track - width), width)
+    }
+
+    pub(crate) fn move_scroll_handle(&mut self, left: f32) {
+        let room = self.viewport_width() - self.scroll_handle().1;
+        if room > 0.0 {
+            self.set_content_x(left / room * self.max_scroll_x());
+        }
+    }
+
+    pub(crate) fn on_horizontal_bar(&self, y: f32) -> bool {
+        self.h_scroll_shown && y >= self.viewport_height()
+    }
+
     pub fn set_content_x(&mut self, x: f32) {
         self.content_x = x.clamp(0.0, self.max_scroll_x());
     }
