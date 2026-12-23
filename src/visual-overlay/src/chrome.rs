@@ -293,6 +293,13 @@ impl Render for VisualStageOverlay {
                 .with_priority(3),
             );
         }
+        let shell = self.tools.read(cx).shell();
+        let has_video = hikari_shell::media_session_in(shell, cx)
+            .is_some_and(|media| media.read(cx).timeline().video().is_some());
+        if !has_video {
+            self.editing = None;
+            return root;
+        }
         let (family, warning, rect, last, enabled, hovered) = self.tools.update(cx, |c, cx| {
             (
                 c.active_family(),

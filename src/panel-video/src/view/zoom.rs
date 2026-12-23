@@ -27,6 +27,11 @@ impl VideoPanelView {
         stage.view.has_video() && (stage.view.zoom_percent() != 1.0 || pan.x != 0.0 || pan.y != 0.0)
     }
 
+    /// Height over width of the picture on the stage, or of the last one when no video is open.
+    pub fn stage_aspect_ratio(&self) -> f32 {
+        self.stage.borrow().view.aspect_ratio()
+    }
+
     pub fn zoom_readout_percent(&self) -> i32 {
         self.stage.borrow().view.readout_percent()
     }

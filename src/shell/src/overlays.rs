@@ -2753,6 +2753,11 @@ impl ContextMenuSpec {
         self
     }
 
+    pub fn below_right(mut self, bounds: Bounds<Pixels>) -> Self {
+        self.anchor = MenuAnchor::BelowRight(bounds);
+        self
+    }
+
     pub fn on_activate(
         mut self,
         handler: impl Fn(&str, &JsonValue, &mut Window, &mut gpui::App) -> bool + 'static,
@@ -2816,9 +2821,10 @@ impl ContextMenuHost {
 
     /// Whether the open menu hangs below the button at `trigger`.
     pub fn is_open_below(&self, trigger: Bounds<Pixels>) -> bool {
+        let below = [MenuAnchor::Below(trigger), MenuAnchor::BelowRight(trigger)];
         self.active
             .as_ref()
-            .is_some_and(|menu| menu.anchor == MenuAnchor::Below(trigger))
+            .is_some_and(|menu| below.contains(&menu.anchor))
     }
 
     pub fn highlighted_item(&self) -> Option<usize> {
@@ -2851,7 +2857,7 @@ impl ContextMenuHost {
         let approx = Bounds {
             origin: match spec.anchor {
                 MenuAnchor::Point(at) => at,
-                MenuAnchor::Below(bounds) => bounds.bottom_left(),
+                MenuAnchor::Below(bounds) | MenuAnchor::BelowRight(bounds) => bounds.bottom_left(),
                 MenuAnchor::Above { at, .. } => at - point(px(0.0), height),
             },
             size: Size {

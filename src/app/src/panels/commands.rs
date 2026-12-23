@@ -12,7 +12,7 @@ use hikari_shell::menu_ids::{
 };
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow, Need,
-    PanelAction, SettingsHandle, WorkspaceHandle, active_settings_window, needs_met, request_panel,
+    PanelAction, SettingsHandle, active_settings_window, needs_met, request_panel,
 };
 use hikari_tools_ui::{
     FIND_NEXT_COMMAND_ID, FIND_PREVIOUS_COMMAND_ID, FindReplacePanelView, is_empty_command_args,
@@ -50,7 +50,7 @@ struct PanelCommand {
     id: &'static str,
     panel: &'static str,
     opens: Opens,
-    needs_file: bool,
+    needs: &'static [Need],
     lane_handler_wins: bool,
 }
 
@@ -60,13 +60,13 @@ impl PanelCommand {
             id,
             panel,
             opens,
-            needs_file: false,
+            needs: &[],
             lane_handler_wins: false,
         }
     }
 
-    const fn needs_file(mut self) -> Self {
-        self.needs_file = true;
+    const fn needs(mut self, needs: &'static [Need]) -> Self {
+        self.needs = needs;
         self
     }
 
@@ -104,10 +104,8 @@ impl PanelCommand {
     }
 
     fn availability(self, cx: &App) -> CommandAvailability {
-        if !registered(self.panel, cx) {
+        if !registered(self.panel, cx) || !needs_met(self.needs, cx) {
             CommandAvailability::Disabled(None)
-        } else if self.needs_file && !file_open(cx) {
-            CommandAvailability::Disabled(Some("main-window-open-a-file-first"))
         } else if self.opens == Opens::Toggle {
             locked_reason(cx)
         } else {
@@ -120,14 +118,15 @@ const PANEL_COMMANDS: [PanelCommand; 13] = [
     PanelCommand::new("GLOBAL_SHOW_EXPLORER", ids::EXPLORER, Opens::Toggle),
     PanelCommand::new("GLOBAL_SHOW_LOG", ids::LOG, Opens::Toggle),
     PanelCommand::new("GLOBAL_SHOW_GRID", ids::GRID, Opens::Show),
-    PanelCommand::new("GLOBAL_HISTORY", ids::HISTORY, Opens::ShowHistory).needs_file(),
-    PanelCommand::new("GLOBAL_SEARCH", ids::SEARCH, Opens::Find { replace: false }).needs_file(),
+    PanelCommand::new("GLOBAL_HISTORY", ids::HISTORY, Opens::ShowHistory).needs(&[Need::Document]),
+    PanelCommand::new("GLOBAL_SEARCH", ids::SEARCH, Opens::Find { replace: false })
+        .needs(&[Need::ActiveLine]),
     PanelCommand::new(
         "GLOBAL_FIND_REPLACE",
         ids::SEARCH,
         Opens::Find { replace: true },
     )
-    .needs_file(),
+    .needs(&[Need::ActiveLine]),
     PanelCommand::new("GLOBAL_SHOW_SHIFT_TIMES", ids::TIMING, Opens::Show),
     PanelCommand::new(
         "GLOBAL_SHOW_TIMING_POSTPROCESSOR",
@@ -135,18 +134,13 @@ const PANEL_COMMANDS: [PanelCommand; 13] = [
         Opens::Show,
     ),
     PanelCommand::new("GLOBAL_OPEN_SPELLCHECKER", ids::SPELLCHECKER, Opens::Show)
-        .needs_file()
+        .needs(&[Need::Document])
         .lane_handler_wins(),
     PanelCommand::new("GLOBAL_SHOW_QC_NOTES", ids::QC_NOTES, Opens::Show),
     PanelCommand::new("GLOBAL_SHOW_AI_AGENT", ids::AGENT, Opens::Show),
     PanelCommand::new("GLOBAL_SHOW_AI_REVIEW", ids::REVIEW, Opens::Show).lane_handler_wins(),
     PanelCommand::new("audio.toggle", ids::AUDIO, Opens::Toggle).lane_handler_wins(),
 ];
-
-fn file_open(cx: &App) -> bool {
-    cx.try_global::<WorkspaceHandle>()
-        .is_some_and(|workspace| workspace.0.read(cx).active_document().is_some())
-}
 
 fn find_view(dock: &Entity<DockWorkspace>, cx: &App) -> Option<Entity<FindReplacePanelView>> {
     let entry = dock.read(cx).catalog().get(ids::SEARCH)?;
@@ -668,7 +662,7 @@ mod tests {
     use hikari_document::Document;
     use hikari_panel_grid::GridPanelView;
     use hikari_plugins_ui::PluginRuntimeGlobal;
-    use hikari_shell::SettingsHandle;
+    use hikari_shell::{SettingsHandle, WorkspaceHandle};
 
     use super::*;
     use crate::{ShellWindow, build_service_registry, install_standard_globals};
@@ -687,7 +681,8 @@ mod tests {
                         .unwrap();
                 });
                 let workspace = cx.global::<WorkspaceHandle>().0.clone();
-                let document = Document::new(load_ass(b"[Script Info]\n").document);
+                let one_line = b"[Script Info]\n\n[Events]\nFormat: Start, End, Text\nDialogue: 0:00:01.00,0:00:02.00,line\n";
+                let document = Document::new(load_ass(one_line).document);
                 workspace.update(cx, |workspace, cx| workspace.create_unsaved(document, cx));
             });
             let window = session

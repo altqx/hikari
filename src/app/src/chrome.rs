@@ -53,7 +53,6 @@ static APP_ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
 const SWITCHER_GAP: f32 = 8.0;
 const TAB_GAP: f32 = 8.0;
 const SIDE_BAR_TOOLS_GAP: f32 = 6.0;
-const LAYOUT_MENU_WIDTH: f32 = 220.0;
 
 fn draws_own_frame(window: &Window, cx: &App) -> bool {
     granted_frame(window, cx) == FrameMode::Custom
@@ -584,14 +583,8 @@ impl WindowChrome {
 
     fn open_layout_menu(&mut self, cx: &mut Context<Self>) {
         let bounds = self.switcher_bounds.get();
-        let anchor = if text_direction(cx).is_rtl() {
-            Point::new(bounds.left(), bounds.bottom())
-        } else {
-            Point::new(bounds.right() - px(LAYOUT_MENU_WIDTH), bounds.bottom())
-        };
-        let spec = ContextMenuSpec::new(anchor, layout_rows(cx));
-        self.context_menu
-            .update(cx, |menu, cx| menu.open_anchored(spec, bounds, cx));
+        let spec = ContextMenuSpec::new(bounds.bottom_right(), layout_rows(cx)).below_right(bounds);
+        self.context_menu.update(cx, |menu, cx| menu.open(spec, cx));
     }
 
     fn layout_label(cx: &App) -> (SharedString, bool) {
