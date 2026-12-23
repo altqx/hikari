@@ -9,10 +9,12 @@ use gpui::{App, Global, Keystroke, SharedString, Window};
 use serde_json::Value;
 
 use crate::adapters::{ViewTabId, run_view_command};
+use crate::app_log::{LogNoticeRequest, post_notice};
 use crate::keymap::{
     HotkeyWindow, Keymap, hotkey_actions, hotkey_window_of, is_ai_command, is_retired_hotkey,
 };
 use crate::seams_adapters::WorkspaceHandle;
+use crate::shell_windows::shell_window_of;
 
 const MAX_RECENT_COMMANDS: usize = 32;
 
@@ -94,7 +96,11 @@ pub enum CommandError {
     Hidden(String),
     WindowRequired(String),
     InvalidArgs(String),
+    /// Went wrong in a way only a developer or a caller of the API can use; nothing is shown.
     Execution(String),
+    /// Couldn't do what the user asked. [`CommandRegistry::dispatch_global`] shows the notice, in
+    /// the command's window unless it names one, so a handler doesn't post it too.
+    Failed(LogNoticeRequest),
 }
 
 impl fmt::Display for CommandError {
@@ -107,6 +113,7 @@ impl fmt::Display for CommandError {
             Self::WindowRequired(id) => write!(f, "command `{id}` requires a window"),
             Self::InvalidArgs(msg) => write!(f, "invalid command arguments: {msg}"),
             Self::Execution(msg) => f.write_str(msg),
+            Self::Failed(notice) => f.write_str(&notice.text),
         }
     }
 }
@@ -513,9 +520,20 @@ impl CommandRegistry {
             (handler, reg.observers.clone())
         };
 
+        let shell = window
+            .as_deref()
+            .and_then(|window| shell_window_of(window.window_handle().window_id(), cx));
         let result = handler(args, window, cx);
-        if let Err(err @ (CommandError::Execution(_) | CommandError::InvalidArgs(_))) = &result {
-            eprintln!("{id}: {err}");
+        match &result {
+            Err(err @ (CommandError::Execution(_) | CommandError::InvalidArgs(_))) => {
+                eprintln!("{id}: {err}");
+            }
+            Err(CommandError::Failed(notice)) => {
+                let mut notice = notice.clone();
+                notice.window = notice.window.or(shell);
+                post_notice(cx, notice);
+            }
+            _ => {}
         }
         if result.is_ok()
             && let Some(reg) = cx.try_global::<Self>()
