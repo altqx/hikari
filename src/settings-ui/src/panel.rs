@@ -363,7 +363,9 @@ impl SettingsPanelView {
             cx.notify();
         });
         if query.trim().is_empty() {
-            self.search_result = None;
+            if self.search_result.take().is_some() {
+                self.column.follow_new_parts();
+            }
         } else {
             self.recompute_search(&query, cx);
         }
