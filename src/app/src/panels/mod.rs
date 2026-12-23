@@ -1950,7 +1950,7 @@ fn schedule_save(cx: &mut App) {
     cx.global_mut::<Panels>().pending_save = Some(task);
 }
 
-fn save_now(cx: &mut App) {
+pub(crate) fn save_now(cx: &mut App) {
     let Some(panels) = cx.try_global::<Panels>() else {
         return;
     };
