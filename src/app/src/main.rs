@@ -964,6 +964,7 @@ fn install_standard_globals(
     let style_catalog_dir = user_folder
         .map(|folder| folder.join("catalogs"))
         .unwrap_or_else(|| env::temp_dir().join("hikarisub-catalogs"));
+    cx.set_global(hikari_tools_ui::hss_export::AppVersion(app_version()));
     hikari_tools_ui::register_tools_ui(cx, style_catalog_dir);
     assistant_wiring::register_assistant_commands(cx);
     minor_dialogs::install(cx);

@@ -178,6 +178,8 @@ impl Default for CompileOptions<'_> {
 pub struct CompiledAss {
     pub ass_bytes: Vec<u8>,
     pub document: DocumentParts<Line>,
+    /// The block each Line of `document` comes from, in the same order.
+    pub sources: Vec<HssId>,
     pub input_hash: String,
     pub output_hash: String,
     pub diagnostics: Vec<HssDiagnostic>,
@@ -311,12 +313,14 @@ pub fn compile_to_ass(
         for t in &templates {
             events.push(PlannedEvent {
                 line: template_as_comment_line(t),
+                source: t.id.clone(),
                 generated: false,
             });
         }
         for g in &graphs {
             events.push(PlannedEvent {
                 line: graph_as_comment_line(g),
+                source: g.id.clone(),
                 generated: false,
             });
         }
@@ -354,6 +358,7 @@ pub fn compile_to_ass(
                                             .unwrap_or(&[]),
                                         options.include_sources_for_aegisub,
                                     ),
+                                    source: line.id.clone(),
                                     generated: false,
                                 });
                             }
@@ -411,6 +416,7 @@ pub fn compile_to_ass(
                             .unwrap_or(&[]),
                         options.include_sources_for_aegisub,
                     ),
+                    source: line.id.clone(),
                     generated: false,
                 });
 
@@ -436,6 +442,7 @@ pub fn compile_to_ass(
                 if options.include_sources_for_aegisub {
                     events.push(PlannedEvent {
                         line: karaoke_as_source_comment(kara),
+                        source: kara.id.clone(),
                         generated: false,
                     });
                 }
@@ -480,6 +487,7 @@ pub fn compile_to_ass(
                     for line in compile_karaoke_builtin(kara, &style_dirs) {
                         events.push(PlannedEvent {
                             line,
+                            source: kara.id.clone(),
                             generated: false,
                         });
                     }
@@ -608,6 +616,7 @@ pub fn compile_to_ass(
         records: Chunked::from(style_records),
     });
 
+    let sources = events.iter().map(|ev| ev.source.clone()).collect();
     let mut event_records = Vec::with_capacity(events.len() + 1);
     event_records.push(Record::Opaque(OpaqueRecord {
         span: SourceSpan::default(),
@@ -704,6 +713,7 @@ pub fn compile_to_ass(
     Ok(CompiledAss {
         ass_bytes,
         document,
+        sources,
         input_hash,
         output_hash,
         diagnostics,
@@ -932,6 +942,7 @@ pub(crate) fn hex_lower(bytes: &[u8]) -> String {
 
 struct PlannedEvent {
     line: Line,
+    source: HssId,
     generated: bool,
 }
 
@@ -1101,6 +1112,7 @@ fn map_generated_lines(
                     inserted: true,
                     ..Line::default()
                 },
+                source: source_id.clone(),
                 generated: true,
             }
         })
