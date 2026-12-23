@@ -62,7 +62,7 @@ fn guide_keys(family: Family, tool_key: &str, cx: &App) -> Vec<(String, String)>
 }
 
 /// Body of the qt-final `VisualToolGuide` popover: what the tool writes, how to use it, and its keys.
-pub(crate) fn render_guide(family: Family, _hint: &str, cx: &App) -> Div {
+pub(crate) fn render_guide(family: Family, cx: &App) -> Div {
     let p = Palette::of(cx);
     let state = VisualToolGuideState::for_family(family, cx);
     let mut body = div()

@@ -2,11 +2,15 @@
 
 use hikari_ai::mcp_bridge::relay_local;
 use hikari_ai::mcp_server::*;
+#[cfg(unix)]
+use hikari_ai::sandbox::{AgentPipe, PipeConnection};
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
 use hikari_ai::{AiApiHost, ApiCaller, ApiError, api_errors};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
+#[cfg(unix)]
+use std::io::{BufRead, BufReader};
 use std::io::{Cursor, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -193,6 +197,133 @@ fn mcp_local_socket_drops_client_without_token() {
     .expect("connect");
     let reply = client.send_and_read_line(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#);
     assert!(matches!(reply, Ok(None) | Err(_)));
+}
+
+#[cfg(unix)]
+mod agent_pipe {
+    use super::*;
+    use std::io;
+    use std::net::Shutdown;
+    use std::os::unix::net::UnixStream;
+    use std::sync::Weak;
+    use std::sync::mpsc::{Receiver, Sender, channel};
+
+    /// Stands in for the Windows pipe: hands out the connections of `clients` in turn, each from
+    /// the process id beside it.
+    struct SocketPipe {
+        clients: Mutex<Option<Receiver<(u32, UnixStream)>>>,
+        open: Mutex<Weak<UnixStream>>,
+    }
+
+    struct Connection(Arc<UnixStream>);
+
+    impl AgentPipe for SocketPipe {
+        fn name(&self) -> &str {
+            "pipe"
+        }
+        fn accept(&self, admits: &dyn Fn(u32) -> bool) -> io::Result<Box<dyn PipeConnection>> {
+            loop {
+                let clients = self.clients.lock().unwrap();
+                let next = clients.as_ref().and_then(|clients| clients.recv().ok());
+                let (pid, stream) = next.ok_or(io::ErrorKind::ConnectionAborted)?;
+                if admits(pid) {
+                    let stream = Arc::new(stream);
+                    *self.open.lock().unwrap() = Arc::downgrade(&stream);
+                    return Ok(Box::new(Connection(stream)));
+                }
+            }
+        }
+        fn close(&self) {
+            self.clients.lock().unwrap().take();
+            if let Some(open) = self.open.lock().unwrap().upgrade() {
+                let _ = open.shutdown(Shutdown::Both);
+            }
+        }
+    }
+
+    impl PipeConnection for Connection {
+        fn try_clone(&self) -> io::Result<Box<dyn PipeConnection>> {
+            Ok(Box::new(Self(Arc::clone(&self.0))))
+        }
+        fn close(&self) {
+            let _ = self.0.shutdown(Shutdown::Both);
+        }
+    }
+
+    impl Read for Connection {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            (&*self.0).read(buf)
+        }
+    }
+
+    impl Write for Connection {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            (&*self.0).write(buf)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            (&*self.0).flush()
+        }
+    }
+
+    const AGENT: u32 = 7;
+
+    fn asks(clients: &Sender<(u32, UnixStream)>, pid: u32, token: &str) -> UnixStream {
+        let (mut client, app) = UnixStream::pair().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let _ = clients.send((pid, app));
+        let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        let _ = client.write_all(format!("{token}\n{ping}\n").as_bytes());
+        client
+    }
+
+    fn serve() -> (McpServer, Sender<(u32, UnixStream)>) {
+        let server = McpServer::new(Arc::new(|| None), "session-token");
+        server.set_channel("t1");
+        let (clients, waiting) = channel();
+        let pipe = SocketPipe {
+            clients: Mutex::new(Some(waiting)),
+            open: Mutex::default(),
+        };
+        server.listen_pipe(Arc::new(pipe), Box::new(|pid| pid == AGENT));
+        (server, clients)
+    }
+
+    fn gets_nothing(mut client: UnixStream) -> bool {
+        let mut answer = Vec::new();
+        let _ = client.read_to_end(&mut answer);
+        answer.is_empty()
+    }
+
+    fn gets_an_answer(client: &UnixStream) -> bool {
+        let mut answer = String::new();
+        BufReader::new(client).read_line(&mut answer).unwrap();
+        answer.contains("AI sidecar isn't installed")
+    }
+
+    #[test]
+    fn a_pipe_serves_one_client_of_the_agent_with_the_token_and_ends_with_the_channel() {
+        let (_server, clients) = serve();
+        assert!(gets_nothing(asks(&clients, AGENT + 1, "session-token")));
+        assert!(gets_nothing(asks(&clients, AGENT, "guess")));
+        let (mut endless, app) = UnixStream::pair().unwrap();
+        endless.write_all(&[b'x'; 100]).unwrap();
+        clients.send((AGENT, app)).unwrap();
+        assert!(gets_nothing(endless));
+
+        let client = asks(&clients, AGENT, "session-token");
+        assert!(gets_an_answer(&client));
+        client.shutdown(Shutdown::Write).unwrap();
+        assert!(gets_nothing(client));
+        assert!(gets_nothing(asks(&clients, AGENT, "session-token")));
+
+        let (server, clients) = serve();
+        let open = asks(&clients, AGENT, "session-token");
+        assert!(gets_an_answer(&open));
+        drop(server);
+        assert!(gets_nothing(open));
+    }
 }
 
 #[test]

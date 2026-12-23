@@ -1,15 +1,16 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ElementId, FocusHandle, FontWeight, IntoElement, RenderOnce, SharedString,
-    TextRun, Window, accesskit, canvas, div, prelude::*, px,
+    AnyElement, App, Div, ElementId, FocusHandle, FontWeight, IntoElement, RenderOnce,
+    SharedString, Stateful, TextRun, Window, accesskit, canvas, div, prelude::*, px,
 };
 
 use super::focus::{control_focus, is_keyboard_click, space_activates, space_held, tab_focused};
 use super::style::{
-    CONTROL_HEIGHT, ControlColours, INDICATOR, LABEL_SPACING, RADIUS, focus_outline, over,
-    paint_check_mark, rgba, transparent, with_opacity,
+    CONTROL_HEIGHT, ControlColours, INDICATOR, LABEL_SPACING, RADIUS, focus_outline, label_height,
+    over, paint_check_mark, rgba, transparent, with_opacity,
 };
+use super::switch::{SWITCH_HEIGHT, SwitchIndicator};
 use super::tooltip::with_tooltip;
 use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
 
@@ -34,12 +35,11 @@ impl From<bool> for CheckState {
     }
 }
 
-const LEFT_PADDING: f32 = 6.0;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shape {
     Check,
     Radio,
+    Switch,
 }
 
 /// qt-final's `CheckBox` and `RadioButton`: a 14 px indicator 6 px in from the left, the label
@@ -51,9 +51,11 @@ pub struct CheckBox {
     content: Option<AnyElement>,
     state: CheckState,
     shape: Shape,
-    left_padding: f32,
-    label_spacing: f32,
     wrap: bool,
+    padded: bool,
+    left_padding: f32,
+    spacing: f32,
+    bold: bool,
     disabled: bool,
     aria_label: Option<SharedString>,
     tooltip: Option<SharedString>,
@@ -65,6 +67,12 @@ pub struct CheckBox {
 pub type RadioButton = CheckBox;
 
 impl CheckBox {
+    /// The width a box labelled `label` takes on one line, for grids that share spare width by it.
+    pub fn natural_width(label: &SharedString, window: &Window) -> f32 {
+        let label = label_width(label, FontWeight::NORMAL, window);
+        6.0 + INDICATOR + LABEL_SPACING + label + 6.0
+    }
+
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
@@ -72,9 +80,11 @@ impl CheckBox {
             content: None,
             state: CheckState::Unchecked,
             shape: Shape::Check,
-            left_padding: LEFT_PADDING,
-            label_spacing: LABEL_SPACING,
             wrap: false,
+            padded: true,
+            left_padding: 6.0,
+            spacing: LABEL_SPACING,
+            bold: false,
             disabled: false,
             aria_label: None,
             tooltip: None,
@@ -87,6 +97,14 @@ impl CheckBox {
     pub fn radio(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self {
             shape: Shape::Radio,
+            ..Self::new(id, label)
+        }
+    }
+
+    /// qt-final's `Switch`, for a setting that applies at once.
+    pub fn switch(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            shape: Shape::Switch,
             ..Self::new(id, label)
         }
     }
@@ -105,6 +123,12 @@ impl CheckBox {
     /// Leaves the box out of the Tab order, for a list whose rows act on it.
     pub fn no_focus(mut self) -> Self {
         self.focusable = false;
+        self
+    }
+
+    /// QML's `padding: 0`, for a box without a label at the start of a row.
+    pub fn no_padding(mut self) -> Self {
+        self.padded = false;
         self
     }
 
@@ -134,16 +158,21 @@ impl CheckBox {
         self
     }
 
-    /// The `leftPadding` and `spacing` qt-final gives a check box that heads a settings row.
-    pub fn insets(mut self, left_padding: f32, label_spacing: f32) -> Self {
-        self.left_padding = left_padding;
-        self.label_spacing = label_spacing;
-        self
-    }
-
     /// Breaks a label wider than the check box over several lines instead of eliding it.
     pub fn wrap(mut self) -> Self {
         self.wrap = true;
+        self
+    }
+
+    /// Qt's `leftPadding` and `spacing`, for pages that line the indicator up with their text.
+    pub fn inset(mut self, left_padding: f32, spacing: f32) -> Self {
+        self.left_padding = left_padding;
+        self.spacing = spacing;
+        self
+    }
+
+    pub fn bold(mut self) -> Self {
+        self.bold = true;
         self
     }
 
@@ -152,11 +181,14 @@ impl CheckBox {
         self.on_toggle = Some(Rc::new(handler));
         self
     }
-}
 
-impl RenderOnce for CheckBox {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = ControlColours::active(cx);
+    fn box_indicator(
+        &self,
+        ring: bool,
+        space_down: bool,
+        group: &SharedString,
+        c: &ControlColours,
+    ) -> Stateful<Div> {
         let on = self.state != CheckState::Unchecked;
         let enabled = !self.disabled;
         let radio = self.shape == Shape::Radio;
@@ -179,12 +211,6 @@ impl RenderOnce for CheckBox {
         } else {
             c.on_accent
         };
-        let group: SharedString = format!("hikari-check-{:?}", self.id).into();
-        let focus = (enabled && self.focusable)
-            .then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
-        let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
-        let space = space_held(&self.id, window, cx);
-        let space_down = enabled && *space.read(cx);
         let indicator_radius = if radio { INDICATOR / 2.0 } else { 3.0 };
 
         let mut indicator = div()
@@ -211,10 +237,10 @@ impl RenderOnce for CheckBox {
                 .group_active(group.clone(), move |s| s.bg(rgba(down)));
         }
         if ring {
-            indicator = indicator.child(focus_outline(indicator_radius, 1.0, &c));
+            indicator = indicator.child(focus_outline(indicator_radius, 1.0, c));
         }
         let ink_rgba = rgba(ink);
-        indicator = match (self.shape, self.state) {
+        match (self.shape, self.state) {
             (Shape::Radio, CheckState::Checked) => {
                 indicator.child(div().size(px(6.0)).rounded(px(3.0)).bg(ink_rgba))
             }
@@ -232,6 +258,35 @@ impl RenderOnce for CheckBox {
                 indicator.child(div().w(px(8.0)).h(px(2.0)).bg(ink_rgba))
             }
             _ => indicator,
+        }
+    }
+}
+
+impl RenderOnce for CheckBox {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let on = self.state != CheckState::Unchecked;
+        let enabled = !self.disabled;
+        let radio = self.shape == Shape::Radio;
+        let group: SharedString = format!("hikari-check-{:?}", self.id).into();
+        let focus = (enabled && self.focusable)
+            .then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
+        let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
+        let space = space_held(&self.id, window, cx);
+        let space_down = enabled && *space.read(cx);
+        let indicator = if self.shape == Shape::Switch {
+            SwitchIndicator {
+                on,
+                enabled,
+                focused: ring,
+                held: space_down,
+                mirrored: program_direction(cx).is_rtl(),
+                group: group.clone(),
+            }
+            .render(&self.id, window, cx)
+        } else {
+            self.box_indicator(ring, space_down, &group, &c)
+                .into_any_element()
         };
 
         let label_colour = if enabled { c.text } else { c.disabled };
@@ -240,27 +295,38 @@ impl RenderOnce for CheckBox {
             CheckState::Partial => accesskit::Toggled::Mixed,
             CheckState::Unchecked => accesskit::Toggled::False,
         };
+        let height = if self.shape == Shape::Switch {
+            SWITCH_HEIGHT.max(label_height(window, cx)) + 12.0
+        } else {
+            CONTROL_HEIGHT
+        };
         let mut row = div()
             .id(self.id)
             .group(group)
-            .role(if radio {
-                accesskit::Role::RadioButton
-            } else {
-                accesskit::Role::CheckBox
+            .role(match self.shape {
+                Shape::Check => accesskit::Role::CheckBox,
+                Shape::Radio => accesskit::Role::RadioButton,
+                Shape::Switch => accesskit::Role::Switch,
             })
             .aria_label(self.aria_label.unwrap_or_else(|| self.label.clone()))
             .aria_toggled(toggled)
             .flex()
             .flex_row_for(program_direction(cx))
             .items_center()
-            .min_h(px(CONTROL_HEIGHT))
-            .pl(px(self.left_padding))
-            .pr(px(LEFT_PADDING))
-            .gap(px(self.label_spacing))
+            .min_h(px(height))
+            .gap(px(self.spacing))
             .text_color(rgba(label_colour))
             .child(indicator);
+        row = if self.padded {
+            row.pl(px(self.left_padding)).pr(px(6.0))
+        } else {
+            row.justify_center().min_w(px(INDICATOR + LABEL_SPACING))
+        };
         if !self.label.is_empty() {
-            let label = div().min_w_0();
+            let mut label = div().min_w_0();
+            if self.bold {
+                label = label.font_weight(FontWeight::BOLD);
+            }
             let content = self
                 .content
                 .unwrap_or_else(|| self.label.into_any_element());

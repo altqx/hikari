@@ -17,6 +17,7 @@ use hikari_settings::{
     SettingLink, SettingValue, WindowId, catalogue_description, catalogue_label,
     catalogue_projectable, ids, options_page_of_id, parse_setting_link, search_catalogue,
 };
+use hikari_shell::keymap_data::HotkeyFilterMode;
 use hikari_shell::{
     AppLinkRouter, CommandDescriptor, CommandRegistry, HotkeyWindow, I18nEntity, KeymapHandle,
     LocaleDirectionExt as _, MessageHost, PanelDescriptor, PanelRegistration, SettingsChanged,
@@ -28,6 +29,7 @@ use serde_json::json;
 use crate::catalogue_text;
 use crate::column::{Anchor, ColumnScroll};
 use crate::landing::{Flash, RowFocus};
+use crate::legacy_section::LegacySettings;
 use crate::project_ai_keys::ProjectKeysPage;
 use crate::renderers::subtitle_renderers;
 use crate::shortcuts_page::ShortcutsPageView;
@@ -124,11 +126,14 @@ pub struct SettingsPanelView {
     pub(crate) search_announcement: Option<Task<()>>,
     pub(crate) text_save: Option<Task<()>>,
     pub(crate) search_field: Option<Entity<InputState>>,
+    pub(crate) landing_note: Option<SharedString>,
     pub(crate) project_keys: Option<ProjectKeysPage>,
+    pub(crate) legacy: Option<LegacySettings>,
     search_query: String,
     search_result: Option<CatalogueSearchResult>,
     plugin_rows: Vec<PluginCatalogueRow>,
     shortcuts_page: Option<Entity<ShortcutsPageView>>,
+    shortcuts_shown: Option<HotkeyFilterMode>,
     /// The settings that differ from their default, as of this frame.
     pub(crate) modified: BTreeSet<&'static str>,
     last_row_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
@@ -226,17 +231,21 @@ impl SettingsPanelView {
             search_announcement: None,
             text_save: None,
             search_field: None,
+            landing_note: None,
             project_keys: None,
+            legacy: None,
             search_query: String::new(),
             search_result: None,
             plugin_rows: Vec::new(),
             shortcuts_page: None,
+            shortcuts_shown: None,
             modified: BTreeSet::new(),
             last_row_bounds: Rc::new(RefCell::new(HashMap::new())),
             last_label_bounds: Rc::new(RefCell::new(HashMap::new())),
             _subscriptions: subscriptions,
         };
 
+        view.sync_project_scope(cx);
         let pending = cx
             .try_global::<SettingsLinkTarget>()
             .and_then(|target| target.pending.clone());
@@ -249,7 +258,6 @@ impl SettingsPanelView {
         if view.column.wanted_row().is_none() {
             view.column.go_to(Anchor::Page(view.active_page.clone()));
         }
-        view.sync_project_scope(cx);
         view
     }
 
@@ -651,12 +659,24 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> Entity<ShortcutsPageView> {
         let i18n = self.i18n.clone();
-        self.shortcuts_page
+        let page = self
+            .shortcuts_page
             .get_or_insert_with(|| cx.new(|cx| ShortcutsPageView::new(i18n, window, cx)))
-            .clone()
+            .clone();
+        if let Some(mode) = self.shortcuts_shown.take() {
+            page.update(cx, |page, cx| page.set_filter(mode, cx));
+        }
+        page
     }
 
-    fn external_page_metas(&self, cx: &App) -> Vec<SettingsPageMeta> {
+    /// Opens the Shortcuts page with only the shortcuts of `mode` listed.
+    pub fn show_shortcuts(&mut self, mode: HotkeyFilterMode, cx: &mut Context<Self>) {
+        self.set_tab(SettingsTab::Yours, cx);
+        self.shortcuts_shown = Some(mode);
+        self.select_page("hotkeys", cx);
+    }
+
+    pub(crate) fn external_page_metas(&self, cx: &App) -> Vec<SettingsPageMeta> {
         cx.try_global::<SettingsPageRegistry>()
             .map(|reg| reg.list_live(cx))
             .unwrap_or_default()
@@ -863,6 +883,7 @@ pub fn register_settings_ui(cx: &mut App) -> Subscription {
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
         hikari_shell::install_settings_file_sync(settings, cx);
     }
+    crate::open_notices::note_removed_rules(cx);
     crate::file_notices::report_settings_files(cx);
     crate::output_devices::watch_output_devices(cx);
 

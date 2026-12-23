@@ -27,6 +27,7 @@ pub struct WebViewRuntime {
     pub bridge: Arc<dyn PluginApiBridge>,
     pub ledger: Arc<Mutex<LoadedPanelsLedger>>,
     pub support_override: Option<DisplaySupport>,
+    pub data_folder: PathBuf,
 }
 
 impl Global for WebViewRuntime {}
@@ -36,6 +37,7 @@ impl WebViewRuntime {
         backend: Arc<dyn WebViewBackend>,
         bridge: Arc<dyn PluginApiBridge>,
         ledger_path: PathBuf,
+        data_folder: PathBuf,
     ) -> (Self, Option<String>) {
         let (ledger, warning) = LoadedPanelsLedger::open(ledger_path);
         (
@@ -44,6 +46,7 @@ impl WebViewRuntime {
                 bridge,
                 ledger: Arc::new(Mutex::new(ledger)),
                 support_override: None,
+                data_folder,
             },
             warning,
         )
@@ -67,9 +70,10 @@ pub fn install_webview_runtime(
     backend: Arc<dyn WebViewBackend>,
     bridge: Arc<dyn PluginApiBridge>,
     ledger_path: PathBuf,
+    data_folder: PathBuf,
     cx: &mut App,
 ) -> Option<String> {
-    let (runtime, warning) = WebViewRuntime::new(backend, bridge, ledger_path);
+    let (runtime, warning) = WebViewRuntime::new(backend, bridge, ledger_path, data_folder);
     cx.set_global(runtime);
     warning
 }

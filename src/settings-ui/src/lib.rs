@@ -8,7 +8,9 @@ pub mod dialog;
 mod discord_page;
 mod file_notices;
 mod landing;
+mod legacy_section;
 mod menus;
+mod open_notices;
 mod output_devices;
 mod own_rows;
 mod page_tree;
@@ -26,7 +28,7 @@ pub mod sync;
 mod typed_fields;
 
 pub use catalogue_text::catalogue_text;
-pub use dialog::{open_settings_dialog, open_settings_page};
+pub use dialog::{open_settings_dialog, open_settings_page, open_shortcut_settings};
 pub use discord_page::{DiscordPreview, DiscordSettingsHost};
 pub use panel::{
     SETTINGS_COMMAND_ID, SETTINGS_LINK_HOST, SETTINGS_PANEL_NAME, SettingsLinkTarget,

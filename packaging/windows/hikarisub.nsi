@@ -55,7 +55,7 @@ SetCompressorDictSize 64
 !define HS_CLASSES       "Software\Classes"
 !define HS_LINK_KEY      "Software\Classes\hikarisub"
 !define HS_MUTEX         "Global\io.github.altqx.HikariSub.Running"
-; Held by an /UPDATE run until it exits; an app started meanwhile sets HS_START_EVENT and quits.
+; Held by an /UPDATE run until the install ends; an app started meanwhile sets HS_START_EVENT and quits.
 !define HS_SETUP_MUTEX   "Global\io.github.altqx.HikariSub.Installing"
 !define HS_START_EVENT   "Global\io.github.altqx.HikariSub.StartAfterUpdate"
 !define HS_URL           "https://github.com/altqx/hikari"
@@ -100,7 +100,7 @@ Var HsRadioMachine
 Var HsSelfHold        ; this setup's own file, held against change
 Var HsHeld            ; 1 when the file and every folder above it are held
 Var HsNewMachineDir   ; the new all-users folder HsMachineDirOk accepted
-Var HsSetupMutex      ; HS_SETUP_MUTEX, held until exit (/UPDATE)
+Var HsSetupMutex      ; HS_SETUP_MUTEX, held until the install ends (/UPDATE)
 Var HsStartEvent      ; HS_START_EVENT, or 0
 
 !ifdef HS_INSTALLER_ICON
@@ -295,6 +295,7 @@ Function ${UN}HsRemoveAssociations
   !insertmacro HS_ASSOC_REMOVE ssa
   !insertmacro HS_ASSOC_REMOVE srt
   !insertmacro HS_ASSOC_REMOVE sub
+  !insertmacro HS_ASSOC_REMOVE hss
   !insertmacro HS_FOLDER_VERB_REMOVE "Directory" "%1"
   !insertmacro HS_FOLDER_VERB_REMOVE "Directory\Background" "%V"
   DeleteRegKey /ifempty SHCTX "${HS_CLASSES}\Applications\${HS_EXE}\SupportedTypes"
@@ -348,6 +349,9 @@ FunctionEnd
   WriteRegStr SHCTX "${HS_CLASSES}\HikariSub.${EXT}\shell\open\command" "" '"$INSTDIR\${HS_EXE}" "%1"'
   WriteRegNone SHCTX "${HS_CLASSES}\.${EXT}\OpenWithProgids" "HikariSub.${EXT}"
   ReadRegStr $0 SHCTX "${HS_CLASSES}\.${EXT}" ""
+  ${If} $0 == ""
+    ReadRegStr $0 HKLM "${HS_CLASSES}\.${EXT}" ""
+  ${EndIf}
   ${If} $0 == ""
     WriteRegStr SHCTX "${HS_CLASSES}\.${EXT}" "" "HikariSub.${EXT}"
   ${EndIf}
@@ -529,8 +533,13 @@ Function HsMakeStartEvent
 FunctionEnd
 
 ; An app started during this /UPDATE set HS_START_EVENT: start HikariSub, as the desktop user.
+; MUST KILL: HS_SETUP_MUTEX goes first, because an app that starts while it exists quits at once, also the one this setup starts.
 Function HsTakeStartRequest
   Push $0
+  ${If} $HsSetupMutex <> 0
+    System::Call 'kernel32::CloseHandle(p $HsSetupMutex)'
+    StrCpy $HsSetupMutex 0
+  ${EndIf}
   ${If} $HsUpdate = 1
   ${AndIf} $HsStartEvent <> 0
     System::Call 'kernel32::WaitForSingleObject(p $HsStartEvent, i 0) i .r0'
@@ -1164,9 +1173,9 @@ Section "-Program files" SecCore
 SectionEnd
 
 !if "${HS_CODEBASE}" == "qt"
-  !define HS_ASSOC_SECTION "Associate subtitle files (.ass, .ssa, .srt, .sub) and folders"
+  !define HS_ASSOC_SECTION "Open subtitle files and folders"
 !else
-  !define HS_ASSOC_SECTION "Associate subtitle files (.ass, .ssa, .srt, .sub)"
+  !define HS_ASSOC_SECTION "Open subtitle files"
 !endif
 Section "${HS_ASSOC_SECTION}" SecAssoc
 SectionEnd
@@ -1187,6 +1196,7 @@ Section "-Finish" SecFinish
     !insertmacro HS_ASSOC_WRITE srt "SRT subtitles" ${HS_ICON_ID_srt}
     !insertmacro HS_ASSOC_WRITE sub "SUB subtitles" ${HS_ICON_ID_sub}
     !if "${HS_CODEBASE}" == "qt"
+      !insertmacro HS_ASSOC_WRITE hss "HikariSub Source File" ${HS_ICON_ID_hss}
       !insertmacro HS_FOLDER_VERB_WRITE "Directory" "%1"
       !insertmacro HS_FOLDER_VERB_WRITE "Directory\Background" "%V"
     !endif

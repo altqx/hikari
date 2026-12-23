@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
     Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px,
+    Subscription, UniformListScrollHandle, Window, accesskit, div, prelude::FluentBuilder as _, px,
     uniform_list,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -23,13 +23,14 @@ use hikari_shell::{
     controls::{Button, ControlColours, FieldLook, ToolButton, field_frame, icon_element, rgba},
     dialog_body, dialog_window_handle, show_dialog_window, with_text_menu,
 };
-use hikari_subtitle::SubtitleFormat;
+use hikari_subtitle::{StyleValues, SubtitleFormat};
 
 use crate::catalogs::{FontCatalogsEntity, FontCatalogsEvent};
 use crate::style_font_values;
 use crate::widgets::{
-    SMALL_TEXT_PX, below, body_input, check_glyph, chip, font_sample_preview, menu_row,
-    menu_separator, popup_frame, radio_mark, resolution_note, small_label, tr_arg,
+    SMALL_TEXT_PX, below, body_input, check_glyph, chip, font_preview_style, font_sample,
+    font_sample_preview, menu_row, menu_separator, popup_frame, radio_mark, resolution_note,
+    small_label, tr_arg,
 };
 
 /// Source of the text displayed and resolved in the Font Picker preview.
@@ -658,7 +659,14 @@ impl FontPickerView {
             ),
         ];
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
-            subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+            subs.push(
+                cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, window, cx| {
+                    let text = crate::collector_view::tr(cx, "fonts-search-fonts");
+                    this.search
+                        .update(cx, |field, cx| field.set_placeholder(text, window, cx));
+                    cx.notify();
+                }),
+            );
         }
         let catalogs = state.read(cx).catalogs().clone();
         subs.push(cx.observe(&catalogs, |_, _, cx| cx.notify()));
@@ -1026,6 +1034,8 @@ impl FontPickerView {
                             let picked = name.clone();
                             div()
                                 .id(("font-picker-row", index))
+                                .role(accesskit::Role::ListItem)
+                                .aria_label(name.clone())
                                 .w_full()
                                 .h(px(LIST_ROW_HEIGHT))
                                 .flex()
@@ -1078,6 +1088,8 @@ impl FontPickerView {
         };
         let mut frame = div()
             .id("font-picker-list-frame")
+            .role(accesskit::Role::List)
+            .aria_label(crate::collector_view::tr(cx, "fonts-fonts-fd226a15"))
             .flex_1()
             .min_h(px(160.0))
             .flex()
@@ -1135,24 +1147,19 @@ impl FontPickerView {
         }
     }
 
-    fn preview(&self, cx: &App) -> AnyElement {
+    fn preview(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let st = self.state.read(cx);
-        let text_px = st
-            .size_text()
-            .trim()
-            .parse::<f32>()
-            .unwrap_or(48.0)
-            .clamp(8.0, 64.0);
-        font_sample_preview(
-            "font-picker-preview",
-            &st.family(),
-            st.resolved_for(cx),
-            text_px,
-            96.0,
-            [st.bold(), st.italic(), st.underline(), st.strike_out()],
-            cx,
-        )
-        .into_any_element()
+        let size = st.size_text().trim().parse::<f32>().unwrap_or(48.0);
+        let style = StyleValues {
+            fontsize: size.clamp(6.0, 64.0).to_string().into_bytes(),
+            bold: st.bold(),
+            italic: st.italic(),
+            underline: st.underline(),
+            strike_out: st.strike_out(),
+            ..font_preview_style()
+        };
+        let sample = font_sample(&st.family(), &st.resolved_for(cx), style);
+        font_sample_preview("font-picker-preview", sample, 96.0, window, cx).into_any_element()
     }
 }
 
@@ -1239,6 +1246,7 @@ impl Render for FontPickerView {
         ))
         .child(body_input(&self.search, cx));
 
+        let catalogue_name = tr_arg(cx, "fonts-font-catalogue", &chosen_label);
         let catalogue_chip =
             chip(
                 "font-picker-catalogue",
@@ -1248,10 +1256,17 @@ impl Render for FontPickerView {
                 window,
                 cx,
             )
+            .role(accesskit::Role::Button)
+            .aria_label(catalogue_name)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.toggle_popup(PickerPopup::Catalogue, window, cx)
             }));
         let characters_on = !filter.is_empty();
+        let characters_name = if characters_on {
+            tr_arg(cx, "fonts-only-fonts-that-have", &filter)
+        } else {
+            crate::collector_view::tr(cx, "fonts-characters-filter")
+        };
         let characters_chip =
             chip(
                 "font-picker-characters-chip",
@@ -1265,13 +1280,19 @@ impl Render for FontPickerView {
                 window,
                 cx,
             )
+            .role(accesskit::Role::Button)
+            .aria_label(characters_name)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.toggle_popup(PickerPopup::Characters, window, cx)
             }));
         let add_tip = tr_arg(cx, "fonts-add-to-a-catalogue-3b803e36", &family);
-        let add_button = ToolButton::new("font-picker-add", "add", add_tip).on_click(
-            cx.listener(|this, _, window, cx| this.toggle_popup(PickerPopup::Add, window, cx)),
-        );
+        let add_name = crate::collector_view::tr(cx, "fonts-add-to-a-catalogue-87535488");
+        let add_button = ToolButton::new("font-picker-add", "add", add_name)
+            .tip(add_tip)
+            .disabled(family.is_empty())
+            .on_click(
+                cx.listener(|this, _, window, cx| this.toggle_popup(PickerPopup::Add, window, cx)),
+            );
 
         let popup = self.popup;
         let catalogue_menu =
@@ -1350,7 +1371,10 @@ impl Render for FontPickerView {
                 )
                 .w(px(96.0))
                 .px(px(4.0))
-                .child(body_input(&self.size, cx)),
+                .child(
+                    body_input(&self.size, cx)
+                        .aria_label(crate::collector_view::tr(cx, "fonts-font-size")),
+                ),
             )
             .child(
                 small_label(crate::collector_view::tr(cx, "fonts-style"), rgba(c.muted))
@@ -1387,7 +1411,7 @@ impl Render for FontPickerView {
             .child(toolbar)
             .child(main_row)
             .child(small_label(count_text, rgba(c.muted)).mt(px(-4.0)))
-            .child(self.preview(cx))
+            .child(self.preview(window, cx))
             .children(resolution_note(
                 self.state.read(cx).resolution(),
                 window,
@@ -1456,10 +1480,7 @@ pub fn open_font_picker(selection: Option<EditboxSelection>, cx: &mut App) -> bo
     if !opened {
         return false;
     }
-    let mut spec = DialogWindowSpec::new(
-        FONT_PICKER_DIALOG_ID,
-        crate::collector_view::tr(cx, "fonts-choose-font"),
-    );
+    let mut spec = DialogWindowSpec::titled(FONT_PICKER_DIALOG_ID, "fonts-choose-font");
     spec.modality = Modality::Window;
     spec.resizable = true;
     let accepted = state.clone();

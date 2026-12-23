@@ -13,7 +13,8 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_settings::{MemoryStorage, Settings};
 use hikari_settings_import::{
-    ImportStatus, RowView, SettingsImportController, SettingsImportStore, program_folder,
+    ImportStatus, RowView, SettingsImportController, SettingsImportStore, SharedMacroProblemFn,
+    program_folder,
 };
 use hikari_shell::controls::{CheckBox, LinkButton, Segment, SegmentedButtons, TextField};
 use hikari_shell::{
@@ -32,7 +33,12 @@ const DETAIL_LINE: f32 = 15.0;
 pub(crate) type Importer = SettingsImportController<Settings<MemoryStorage>>;
 
 /// The importer reads a copy of the stored settings; what it stages takes effect at the next start.
-pub(crate) fn importer(user_folder: &Path, renderers: &[String], cx: &App) -> Importer {
+pub(crate) fn importer(
+    user_folder: &Path,
+    renderers: &[String],
+    macro_problem: SharedMacroProblemFn,
+    cx: &App,
+) -> Importer {
     let stored = cx
         .try_global::<SettingsHandle>()
         .and_then(|settings| {
@@ -43,6 +49,7 @@ pub(crate) fn importer(user_folder: &Path, renderers: &[String], cx: &App) -> Im
     let mut store = SettingsImportStore::for_user_folder(Settings::new(stored), user_folder);
     let renderers = renderers.to_vec();
     store.renderer_installed = Some(Arc::new(move |name| renderers.iter().any(|r| r == name)));
+    store.macro_problem = Some(macro_problem);
     let candidates =
         SettingsImportStore::<Settings<MemoryStorage>>::default_candidates(&program_folder());
     let mut importer = SettingsImportController::new(Some(store), candidates);

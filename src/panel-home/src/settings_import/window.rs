@@ -10,7 +10,7 @@ use gpui::{
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
-use hikari_settings_import::ImportStatus;
+use hikari_settings_import::{ImportStatus, SharedMacroProblemFn};
 use hikari_shell::controls::{Button, FooterRole, footer_order};
 use hikari_shell::widgets::icon;
 use hikari_shell::{
@@ -35,11 +35,12 @@ const CHOOSE_FOLDER_TITLE: &str = "settings-import-choose-a-hikarisub-0-0";
 pub fn open_settings_import(
     user_folder: &Path,
     renderers: &[String],
+    macro_problem: SharedMacroProblemFn,
     roll_back: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let importer = importer(user_folder, renderers, cx);
+    let importer = importer(user_folder, renderers, macro_problem, cx);
     let view = cx.new(|cx| {
         let review = cx.new(|cx| ImportReview::new(importer, cx));
         SettingsImportWindow::new(review, cx)

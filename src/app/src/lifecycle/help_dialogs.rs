@@ -6,12 +6,12 @@ use gpui::{
     ImageFormat, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, ScrollHandle,
     SharedString, Styled, Window, div, img, prelude::*, px,
 };
-use hikari_shell::controls::{ControlColours, ScrollBar, rgba};
+use hikari_shell::controls::{ControlColours, ScrollBar, ToolButton, rgba};
 use hikari_shell::{DialogContent, DialogWindowSpec};
 
 use super::dialog_window::{
-    BODY_TEXT_PX, accept, body_text, default_button, field_box, icon, link_button, open_hosted,
-    palette, scroll_list, section_label, tr, tr_args,
+    BODY_TEXT_PX, accept, body_text, default_button, field_box, link_button, open_hosted, palette,
+    scroll_list, section_label, tr, tr_args,
 };
 
 const APP_ICON_PNG: &[u8] =
@@ -32,7 +32,6 @@ impl AboutDialog {
         on_report_issue: Arc<dyn Fn(&mut App)>,
         cx: &mut App,
     ) {
-        let title = tr(cx, "main-window-about-hikarisub");
         open_hosted("about", cx, move |_, cx| {
             let view = cx.new(|cx| Self {
                 default: cx.focus_handle().tab_stop(true),
@@ -41,7 +40,7 @@ impl AboutDialog {
                 on_report_issue,
             });
             let default = view.read(cx).default.clone();
-            let mut spec = DialogWindowSpec::new("about", title);
+            let mut spec = DialogWindowSpec::titled("about", "main-window-about-hikarisub");
             spec.default_button = Some(default);
             spec.on_enter = Some(Rc::new(|_, cx| accept("about", cx)));
             (view, spec)
@@ -53,19 +52,16 @@ impl Render for AboutDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let version = self.version_label.clone();
-        let copy_icon = icon("edit-copy", 14.0, p.raw_text, p.raw_accent, window, cx);
-        let mut copy = div()
-            .id("aboutCopyVersion")
-            .p(px(4.0))
-            .rounded(px(4.0))
-            .cursor_pointer()
-            .hover(move |s| s.bg(p.hover))
-            .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(version.to_string()));
-            });
-        if let Some(copy_icon) = copy_icon {
-            copy = copy.child(copy_icon);
-        }
+        let copy = ToolButton::new(
+            "aboutCopyVersion",
+            "edit-copy",
+            tr(cx, "main-window-copy-version"),
+        )
+        .icon_size(14.0)
+        .side(22.0)
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(version.to_string()));
+        });
         let header = div()
             .flex()
             .gap(px(16.0))
@@ -274,7 +270,6 @@ pub(crate) struct CreditsDialog {
 
 impl CreditsDialog {
     pub(crate) fn open(cx: &mut App) {
-        let title = tr(cx, "main-window-credits-8487f941");
         open_hosted("credits", cx, move |_, cx| {
             let view = cx.new(|cx| Self {
                 default: cx.focus_handle().tab_stop(true),
@@ -283,7 +278,7 @@ impl CreditsDialog {
                 current: 0,
             });
             let default = view.read(cx).default.clone();
-            let mut spec = DialogWindowSpec::new("credits", title);
+            let mut spec = DialogWindowSpec::titled("credits", "main-window-credits-8487f941");
             spec.default_button = Some(default);
             spec.on_enter = Some(Rc::new(|_, cx| accept("credits", cx)));
             (view, spec)

@@ -22,10 +22,10 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CommandRegistry, CurrentMisspell, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
-    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
+    LocaleDirectionExt as _, Need, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
     SettingsChanged, SettingsHandle, SharedSessionHandle, ToastButton, ToastHandle, ToastLevel,
     WorkspaceHandle, active_theme, dictionary_tier, panel_padding_px, register_panel_menu,
-    remember_dictionary_tier, set_current_misspell, shell_window_of,
+    remember_dictionary_tier, set_current_misspell, shell_window_of, show_line_in_grid,
 };
 use hikari_spelling::WordTier;
 use hikari_theme::Colour;
@@ -283,6 +283,12 @@ impl SpellCheckerPanel {
         if next.finding.is_some() && next.finding != self.grammar_walk.finding {
             self.show_suggestions(next.finding.iter().flat_map(|found| &found.suggestions));
             self.focus_replacement = true;
+            let document = cx
+                .try_global::<WorkspaceHandle>()
+                .and_then(|workspace| workspace.0.read(cx).active_in(window));
+            if let (Some(document), Some(mark)) = (document, mark) {
+                show_line_in_grid(document, mark.line, cx);
+            }
         }
         self.grammar_walk = next;
         cx.notify();
@@ -488,6 +494,9 @@ impl SpellCheckerPanel {
         let (context, mark) = found.unwrap_or_default();
         self.context = context;
         set_current_misspell(mark, cx);
+        if let Some(mark) = mark {
+            show_line_in_grid(doc, mark.line, cx);
+        }
         self.sync_replacement_from_walk(&state);
         self.pending_replacement = Some(self.replacement_text.clone());
         self.walk = Some(state);
@@ -1313,6 +1322,7 @@ pub fn register_spellchecker_panel(
                 open_spellchecker(cx);
                 Ok(json!({ "panel": SPELLCHECKER_PANEL_NAME }))
             });
+            registry.set_needs(SPELL_CHECK_COMMAND_ID, &[Need::Document]);
             register_menu_commands(registry);
         });
     }

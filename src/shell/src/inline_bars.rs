@@ -71,6 +71,13 @@ impl InlineBarAction {
     }
 }
 
+/// A progress bar and a muted note, before the bar's buttons.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InlineBarProgress {
+    pub fraction: f32,
+    pub note: String,
+}
+
 /// One Qt `InlineBar`: `close` is `None` when the bar is not closable.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InlineBarSpec {
@@ -78,6 +85,7 @@ pub struct InlineBarSpec {
     pub severity: InlineBarSeverity,
     pub icon_role: Option<String>,
     pub text: String,
+    pub progress: Option<InlineBarProgress>,
     pub actions: Vec<InlineBarAction>,
     pub close: Option<BarCommand>,
 }

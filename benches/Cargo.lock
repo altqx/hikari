@@ -684,6 +684,7 @@ dependencies = [
  "hikari-settings",
  "hikari-subtitle",
  "hikari-tools",
+ "jiff",
  "serde_json",
  "sha2",
  "unicode-segmentation",
@@ -730,15 +731,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hikari-export"
-version = "0.1.0"
-dependencies = [
- "hikari-ass",
- "hikari-document",
- "hikari-subtitle",
-]
-
-[[package]]
 name = "hikari-file-port"
 version = "0.1.0"
 dependencies = [
@@ -751,6 +743,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-hss",
  "hikari-line-measures",
  "hikari-override-tags",
  "hikari-subtitle",
@@ -975,7 +968,6 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
- "hikari-export",
  "hikari-override-tags",
  "hikari-seams",
  "hikari-settings",

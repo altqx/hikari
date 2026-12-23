@@ -324,7 +324,7 @@ impl SettingsPanelView {
     fn check(&self, id: &'static str, label: &str, cx: &mut Context<Self>) -> CheckBox {
         let panel = cx.entity().downgrade();
         CheckBox::new(format!("setting-{id}"), self.tr(label, cx))
-            .insets(1.0, 9.0)
+            .inset(1.0, 9.0)
             .checked(self.is_on(id, cx))
             .on_toggle(move |on, _, cx| {
                 let _ = panel.update(cx, |this, cx| this.put(id, SettingValue::Bool(on), cx));
@@ -380,9 +380,9 @@ impl SettingsPanelView {
             let views = self.discord.as_ref().expect("the views were just built");
             (Rc::clone(&views.rows), Rc::clone(&views.preview))
         };
-        let scrolled = self.content_scroll.offset().y;
+        let scrolled = self.column.handle.offset().y;
         let shift = if wide {
-            let view_top = self.content_scroll.bounds().top() - scrolled;
+            let view_top = self.column.handle.bounds().top() - scrolled;
             preview_shift(view_top, rows_at.get(), preview_at.get())
         } else {
             px(0.0)
@@ -464,7 +464,7 @@ impl SettingsPanelView {
         let panel = cx.entity().downgrade();
         let check = CheckBox::new(format!("discord-activity-{}", mode.key), "")
             .aria_label(self.tr(mode.name, cx))
-            .insets(ACTIVITY_CHECK.1, 0.0)
+            .inset(ACTIVITY_CHECK.1, 0.0)
             .disabled(mode.layout || !self.is_on(ENABLED, cx))
             .checked(mode.layout || ticked.iter().any(|key| key == mode.key))
             .on_toggle(move |on, _, cx| {

@@ -67,7 +67,8 @@ pub struct ProjectKeyValue {
 }
 
 /// A Project's settings: `.hikari/project.toml`, with `.hikari/project.local.toml` over it.
-/// Only projectable settings are read, and only `project.toml` is written, one changed key at a time.
+/// Only projectable settings are read. `project.toml` is written, one changed key at a time, and
+/// `project.local.toml` only for a mux preset it sets.
 #[derive(Debug, Clone)]
 pub struct ProjectFile {
     root: PathBuf,
@@ -209,6 +210,81 @@ impl ProjectFile {
     ) -> bool {
         let path = ["plugins", plugin, setting].map(str::to_owned);
         self.store_path(&path, value)
+    }
+
+    /// `[mux]`, with `project.local.toml`'s keys and named presets over `project.toml`'s.
+    pub fn mux(&self) -> toml::Table {
+        let mut merged = toml::Table::new();
+        for file in [ProjectFileKind::Shared, ProjectFileKind::Local] {
+            let Some(mux) = self.tables[file.index()]
+                .get("mux")
+                .and_then(toml::Value::as_table)
+            else {
+                continue;
+            };
+            for (key, node) in mux {
+                match (merged.get_mut(key), node) {
+                    (Some(toml::Value::Table(shared)), toml::Value::Table(local))
+                        if key == "preset" =>
+                    {
+                        shared.extend(local.clone());
+                    }
+                    _ => {
+                        merged.insert(key.clone(), node.clone());
+                    }
+                }
+            }
+        }
+        merged
+    }
+
+    /// Replaces `[mux.preset."<name>"]`, or the keys of `[mux]` itself without a name. What
+    /// `project.local.toml` sets is replaced there, because its values win.
+    pub fn set_mux_preset(&mut self, name: Option<&str>, preset: &toml::Table) -> bool {
+        let mut place = vec!["mux".to_owned()];
+        if let Some(name) = name {
+            place.extend(["preset".to_owned(), name.to_owned()]);
+        }
+        let set_in = |file: ProjectFileKind| {
+            place
+                .iter()
+                .try_fold(&self.tables[file.index()], |table, key| {
+                    table.get(key)?.as_table()
+                })
+                .cloned()
+        };
+        let (shared, local) = (
+            set_in(ProjectFileKind::Shared),
+            set_in(ProjectFileKind::Local),
+        );
+        let is_all_local = name.is_some() && local.is_some();
+        let shared = shared.filter(|_| !is_all_local).unwrap_or_default();
+        let local = local.unwrap_or_default();
+        let is_preset_key = |key: &str| name.is_some() || !["preset", "files"].contains(&key);
+
+        let mut edits = Vec::new();
+        for (file, old) in [
+            (ProjectFileKind::Shared, &shared),
+            (ProjectFileKind::Local, &local),
+        ] {
+            let gone = old
+                .keys()
+                .filter(|key| is_preset_key(key) && !preset.contains_key(*key));
+            edits.extend(gone.map(|key| (file, key, None)));
+        }
+        edits.extend(preset.iter().map(|(key, node)| {
+            let file = if is_all_local || local.contains_key(key) {
+                ProjectFileKind::Local
+            } else {
+                ProjectFileKind::Shared
+            };
+            (file, key, Some(node))
+        }));
+        edits.into_iter().all(|(file, key, node)| {
+            let mut path = place.clone();
+            path.push(key.clone());
+            self.store_in(file, &path, node)
+        })
     }
 
     /// `[export]` as a JSON object, `project.local.toml`'s keys over `project.toml`'s; empty
@@ -378,10 +454,19 @@ impl ProjectFile {
     }
 
     fn store_path(&mut self, path: &[String], value: Option<&toml::Value>) -> bool {
-        if !self.writable {
+        self.store_in(ProjectFileKind::Shared, path, value)
+    }
+
+    fn store_in(
+        &mut self,
+        kind: ProjectFileKind,
+        path: &[String],
+        value: Option<&toml::Value>,
+    ) -> bool {
+        if kind == ProjectFileKind::Shared && !self.writable {
             return false;
         }
-        let file = self.path(ProjectFileKind::Shared);
+        let file = self.path(kind);
         let bytes = read_owned_file(&file);
         if bytes.is_none() && value.is_none() {
             return true;
@@ -396,7 +481,7 @@ impl ProjectFile {
             return false;
         }
         if let Ok(parsed) = parse_toml_file(&edited, Self::VERSION) {
-            self.tables[ProjectFileKind::Shared.index()] = parsed;
+            self.tables[kind.index()] = parsed;
         }
         true
     }

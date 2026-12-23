@@ -13,9 +13,10 @@ use hikari_shell::controls::{
     Button, CheckBox, ComboBox, EditableComboBox, Segment, SegmentedButtons,
 };
 use hikari_shell::{
-    CommandError, I18nHandle, LocaleChanged, MediaSessionEntity, ServiceRegistryGlobal,
-    SettingsEntity, SettingsHandle, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle,
-    active_theme, colour_to_rgba, document_settings_window, shown_lines,
+    CommandError, I18nHandle, LocaleChanged, LocaleDirectionExt as _, LogNoticeRequest,
+    LogSeverity, MediaSessionEntity, ServiceRegistryGlobal, SettingsEntity, SettingsHandle,
+    ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
+    document_settings_window, post_notice, program_direction, shown_lines,
 };
 use hikari_subtitle::{LineVisibility, decode_styles};
 use hikari_tools::case_fold::unicode_fold;
@@ -129,13 +130,18 @@ impl SelectLinesDialogView {
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
             .map(|i18n| {
-                cx.subscribe(&i18n, |this, entity, _: &LocaleChanged, cx| {
-                    this.title = entity
-                        .read(cx)
-                        .get("select-lines-select-lines")
-                        .into_owned();
-                    cx.notify();
-                })
+                cx.subscribe_in(
+                    &i18n,
+                    window,
+                    |this, entity, _: &LocaleChanged, window, cx| {
+                        this.title = entity
+                            .read(cx)
+                            .get("select-lines-select-lines")
+                            .into_owned();
+                        window.set_window_title(&this.title);
+                        cx.notify();
+                    },
+                )
             });
         let find_input = cx.new(|cx| InputState::new(window, cx));
         let subs = vec![cx.subscribe_in(
@@ -204,16 +210,22 @@ impl SelectLinesDialogView {
             .position(|a| *a == self.opts.action)
             .unwrap_or(0);
         let weak = cx.entity().downgrade();
-        let fields_box = ComboBox::new("selectField", fields, Some(field)).on_select({
-            let weak = weak.clone();
-            move |i, _, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    this.set_field(FIELDS[i.min(FIELDS.len() - 1)], cx)
-                });
-            }
-        });
-        let actions_box =
-            ComboBox::new("selectAction", actions, Some(action)).on_select(move |i, _, cx| {
+        let name = |id: &str| with_app_i18n(cx, |i| i.get(id).into_owned());
+        let (field_name, action_name) =
+            (name("select-lines-in-field"), name("select-lines-action"));
+        let fields_box = ComboBox::new("selectField", fields, Some(field))
+            .aria_label(field_name)
+            .on_select({
+                let weak = weak.clone();
+                move |i, _, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.set_field(FIELDS[i.min(FIELDS.len() - 1)], cx)
+                    });
+                }
+            });
+        let actions_box = ComboBox::new("selectAction", actions, Some(action))
+            .aria_label(action_name)
+            .on_select(move |i, _, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     this.set_action(ACTIONS[i.min(ACTIONS.len() - 1)], cx)
                 });
@@ -516,6 +528,9 @@ impl SelectLinesDialogView {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             self.last_clipboard = Some(text);
         }
+        for notice in crate::with_app_i18n(cx, |rt| expression_notices(&result, rt)) {
+            post_notice(cx, notice);
+        }
         let message = crate::with_app_i18n(cx, |rt| format_select_result(&opts, &result, rt));
         self.last_message = message.clone();
         if let Some(toast) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
@@ -633,6 +648,26 @@ pub fn select_lines_visible_on_video(
     true
 }
 
+/// What the regular expression engine refused, each problem once.
+fn expression_notices(result: &SelectLinesResult, i18n: &I18n) -> Vec<LogNoticeRequest> {
+    let title = i18n.get("select-lines-select-lines");
+    let mut notices = Vec::new();
+    if let Some((expression, reason)) = &result.invalid_expression {
+        let mut args = FluentArgs::new();
+        args.set("arg1", expression.as_str());
+        args.set("arg2", reason.as_str());
+        let text = i18n.format("select-lines-invalid-regular-expression", &args);
+        notices.push(LogNoticeRequest::new(LogSeverity::Error, &*title, text));
+    }
+    for reason in result.match_errors.iter().collect::<BTreeSet<_>>() {
+        let mut args = FluentArgs::new();
+        args.set("arg1", reason.as_str());
+        let text = i18n.format("select-lines-failed-to-find-match-for", &args);
+        notices.push(LogNoticeRequest::new(LogSeverity::Warning, &*title, text));
+    }
+    notices
+}
+
 fn format_select_result(
     opts: &SelectLinesSettings,
     result: &SelectLinesResult,
@@ -649,10 +684,11 @@ fn format_select_result(
     i18n.format(key, &args)
 }
 
-fn grid_row(label_text: Option<SharedString>, content: impl IntoElement) -> Div {
+fn grid_row(label_text: Option<SharedString>, content: impl IntoElement, cx: &App) -> Div {
+    let dir = program_direction(cx);
     div()
         .flex()
-        .flex_row()
+        .flex_row_for(dir)
         .items_center()
         .gap(px(8.0))
         .child(
@@ -718,6 +754,7 @@ impl Render for SelectLinesDialogView {
             SharedString::from(with_app_i18n(cx, |i| i.get(key).into_owned()))
         };
         let roles = active_theme(cx).roles;
+        let dir = program_direction(cx);
         let overlaps = self.opts.field == SelectField::Overlaps;
         let weak = cx.entity().downgrade();
 
@@ -729,6 +766,7 @@ impl Render for SelectLinesDialogView {
             ],
             if self.opts.with { 0 } else { 1 },
         )
+        .aria_label(t("select-lines-lines-with-or-without-the", cx))
         .on_activate({
             let weak = weak.clone();
             move |i, _, cx| {
@@ -785,7 +823,7 @@ impl Render for SelectLinesDialogView {
         let find_row = div()
             .flex_1()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(8.0))
             .child(with_choice)
@@ -798,7 +836,7 @@ impl Render for SelectLinesDialogView {
             .unwrap_or(0);
         let match_row = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(18.0))
             .child(
@@ -811,6 +849,7 @@ impl Render for SelectLinesDialogView {
                     ],
                     match_index,
                 )
+                .aria_label(t("select-lines-match", cx))
                 .disabled(overlaps)
                 .on_activate({
                     let weak = weak.clone();
@@ -835,7 +874,7 @@ impl Render for SelectLinesDialogView {
             );
         let lines_row = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(18.0))
             .child(
@@ -887,20 +926,23 @@ impl Render for SelectLinesDialogView {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(grid_row(Some(t("select-lines-find", cx)), find_row))
-            .child(grid_row(None, match_row))
+            .child(grid_row(Some(t("select-lines-find", cx)), find_row, cx))
+            .child(grid_row(None, match_row, cx))
             .child(grid_row(
                 Some(t("select-lines-in", cx)),
                 div().w(px(214.0)).child(fields_box),
+                cx,
             ))
-            .child(grid_row(Some(t("select-lines-lines", cx)), lines_row))
+            .child(grid_row(Some(t("select-lines-lines", cx)), lines_row, cx))
             .child(grid_row(
                 Some(t("select-lines-selection", cx)),
                 div().flex_1().child(modes),
+                cx,
             ))
             .child(grid_row(
                 Some(t("select-lines-then", cx)),
                 div().w(px(214.0)).child(actions_box),
+                cx,
             ));
 
         let all_tabs = Button::new("selectRunAllTabs", t("select-lines-select-in-all-tabs", cx))

@@ -36,17 +36,9 @@ impl McpSwitch {
                 ..
             } => relay_http(&url, &token, stdin(), stdout()),
             Self {
-                channel: Some(socket),
+                channel: Some(name),
                 ..
-            } => relay_local(
-                &McpEndpoint {
-                    socket,
-                    token,
-                    port: 0,
-                },
-                stdin(),
-                stdout(),
-            ),
+            } => relay_channel(name, token),
             _ => relay_local(&running_app(), stdin(), stdout()),
         };
         match relayed {
@@ -57,6 +49,23 @@ impl McpSwitch {
             }
         }
     }
+}
+
+#[cfg(windows)]
+fn relay_channel(name: String, token: String) -> Result<(), String> {
+    let app = hikari_os_hooks::connect_agent_pipe(&name)
+        .map_err(|_| hikari_ai::mcp_server::NOT_LISTENING_MESSAGE)?;
+    hikari_ai::mcp_bridge::relay_pipe(Box::new(app), &token, stdin(), stdout())
+}
+
+#[cfg(not(windows))]
+fn relay_channel(name: String, token: String) -> Result<(), String> {
+    let channel = McpEndpoint {
+        socket: name,
+        token,
+        port: 0,
+    };
+    relay_local(&channel, stdin(), stdout())
 }
 
 fn running_app() -> McpEndpoint {

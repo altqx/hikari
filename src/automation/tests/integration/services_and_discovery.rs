@@ -95,6 +95,34 @@ fn automation_folders_portable_copy_has_the_shipped_folder_only() {
 }
 
 #[test]
+fn a_script_named_through_a_mapped_drive_is_in_the_folder_behind_it() {
+    let behind_drive: BehindDrive = |path, _| {
+        let rest = path.strip_prefix(r"Z:\")?;
+        Some(format!(r"\\nas\subs\{rest}"))
+    };
+    let roots = [r"D:\other".to_owned(), r"\\nas\subs\show".to_owned()];
+    let cases = [
+        (r"\\nas\subs\show\fx.lua", Some(1)),
+        (r"Z:\show\fx.lua", Some(1)),
+        (r"Z:\show\kfx\fx.lua", Some(1)),
+        (r"D:\other\fx.lua", Some(0)),
+        (r"Z:\show2\fx.lua", None),
+        (r"Z:\show\..\fx.lua", None),
+        (r"X:\show\fx.lua", None),
+    ];
+    for (script, holding) in cases {
+        let found = |behind| folder_holding(script, &roots, true, behind);
+        assert_eq!(found(Some(behind_drive)), holding, "{script}");
+        let without_drives = holding.filter(|_| !script.starts_with('Z'));
+        assert_eq!(found(None), without_drives, "{script}");
+    }
+    assert_eq!(
+        include_folders_for(r"Z:\show\fx.lua", &[], &roots, true, Some(behind_drive)),
+        [r"\\nas\subs\show\.hikari\automation\include"]
+    );
+}
+
+#[test]
 fn automation_folders_a_script_is_in_a_folder_or_below_it() {
     assert!(script_in_folder(
         "/home/a/subs/fx.lua",

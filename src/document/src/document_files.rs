@@ -1,18 +1,17 @@
 use std::collections::BTreeMap;
+use std::path::{Component, Path};
 use std::sync::{Arc, Mutex};
 
 use hikari_ass::lyrics_import::{
     LyricsOptions, LyricsProblem, LyricsProblemKind, lyrics_encrypted, lyrics_format_of,
     read_lyrics,
 };
-use hikari_ass::{
-    Loaded, SaveOptions, encode_subtitle, load_ass, load_subtitle, with_generator_comment,
-};
+use hikari_ass::{Loaded, SaveOptions, encode_subtitle, load_subtitle, with_generator_comment};
 use hikari_subtitle::{
     Document, SharedLine, StyleSlot, StyleValues, SubtitleFormat, style_raw_fields,
 };
 
-use crate::session::{DEFAULT_ASS_SCRIPT, DocumentSession, SubtitleDocument};
+use crate::session::{DocumentSession, SubtitleDocument};
 use crate::state::{
     ContentId, DocumentId, PermitId, SaveRefusal, SaveStatus, Selection, WriteOutcome,
 };
@@ -141,6 +140,69 @@ pub struct DocumentSavePlan {
 pub struct ProjectGarbageEdit {
     pub key: Vec<u8>,
     pub value: Option<Vec<u8>>,
+}
+
+/// The keys `edits` change.
+pub fn edited_keys(edits: &[ProjectGarbageEdit]) -> Vec<Vec<u8>> {
+    edits.iter().map(|edit| edit.key.clone()).collect()
+}
+
+/// `QDir(folder).relativeFilePath(file)`: `None` when no relative path exists (another drive).
+pub fn relative_file_path(folder: &Path, file: &Path) -> Option<String> {
+    let folder = clean_components(folder);
+    let file = clean_components(file);
+    let root_len = |parts: &[Component<'_>]| {
+        parts
+            .iter()
+            .take_while(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
+            .count()
+    };
+    let (folder_root, file_root) = (root_len(&folder), root_len(&file));
+    if folder_root == 0
+        || folder[..folder_root].len() != file[..file_root].len()
+        || !folder[..folder_root]
+            .iter()
+            .zip(&file[..file_root])
+            .all(|(a, b)| same_component(a, b))
+    {
+        return None;
+    }
+    let common = folder[folder_root..]
+        .iter()
+        .zip(&file[file_root..])
+        .take_while(|(a, b)| same_component(a, b))
+        .count();
+    let ups = folder.len() - folder_root - common;
+    let mut parts: Vec<String> = vec!["..".to_owned(); ups];
+    parts.extend(
+        file[file_root + common..]
+            .iter()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned()),
+    );
+    Some(parts.join("/"))
+}
+
+/// `QDir::cleanPath`'s components: `.` dropped and `..` folded into its parent.
+fn clean_components(path: &Path) -> Vec<Component<'_>> {
+    let mut parts: Vec<Component<'_>> = Vec::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if matches!(parts.last(), Some(Component::Normal(_))) => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts
+}
+
+fn same_component(a: &Component<'_>, b: &Component<'_>) -> bool {
+    if cfg!(windows) {
+        a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
+    } else {
+        a == b
+    }
 }
 
 /// Styles and catalog name applied when creating a new untitled ASS document.
@@ -531,21 +593,8 @@ impl<R: FileReadPort, P: FilePort> DocumentFiles<R, P> {
     /// Creates a new untitled ASS document using configured new-file styles, marked saved and new.
     pub fn create_new(&mut self) -> DocumentId {
         let id = self.take_document_id();
-        let mut document = Document::new(load_ass(DEFAULT_ASS_SCRIPT).document);
-        if let Some(ref mut source) = self.new_file_styles
-            && let Some(styles) = source()
-            && !styles.styles.is_empty()
-        {
-            apply_new_file_styles(&mut document, &styles);
-        }
-        let mut session = DocumentSession::new(document, false);
-        let content = session.content_id();
-        session.mark_saved(content);
-        session.mark_new_document();
-        let first = session.document().lines().next().map(|l| l.id);
-        if let Some(first) = first {
-            session.set_selection(Selection::single(first));
-        }
+        let styles = self.new_file_styles.as_mut().and_then(|source| source());
+        let session = DocumentSession::new_ass(styles.as_ref());
         self.documents.insert(
             id,
             Entry {
@@ -976,7 +1025,7 @@ const fn open_error(err: ReadError) -> OpenError {
     }
 }
 
-fn apply_new_file_styles(document: &mut SubtitleDocument, styles: &NewFileStyles) {
+pub(crate) fn apply_new_file_styles(document: &mut SubtitleDocument, styles: &NewFileStyles) {
     let slots: Vec<StyleSlot> = styles
         .styles
         .iter()

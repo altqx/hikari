@@ -254,7 +254,7 @@ impl SettingsPanelView {
             "appearance-follow-system",
             self.tr("options-follow-system-theme", cx),
         )
-        .insets(1.0, 9.0)
+        .inset(1.0, 9.0)
         .checked(following)
         .on_toggle(move |on, _, cx| {
             let _ = panel.update(cx, |this, cx| {
@@ -634,7 +634,7 @@ impl SettingsPanelView {
             "appearance-system-title-bar",
             self.tr("options-use-system-title-bar", cx),
         )
-        .insets(1.0, 9.0)
+        .inset(1.0, 9.0)
         .disabled(desktop == Desktop::Unsupported)
         .checked(uses_system_title_bar(&title_bar, desktop))
         .on_toggle(move |on, _, cx| {

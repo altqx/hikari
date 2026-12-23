@@ -21,7 +21,7 @@ use hikari_shell::{
     LayoutDirection, LocaleDirectionExt as _, SettingsTab, active_theme, program_direction,
     with_text_menu,
 };
-use hikari_theme::UiFont;
+use hikari_theme::{IconBridge, UiFont};
 
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
@@ -668,7 +668,7 @@ impl SettingsPanelView {
             frame.inline = Some(
                 CheckBox::new(format!("setting-{}", row.id), row.label.clone())
                     .checked(checked)
-                    .insets(1.0, 9.0)
+                    .inset(1.0, 9.0)
                     .on_toggle(move |on, _, cx| {
                         let _ = panel.update(cx, |this, cx| {
                             let _ = this.set_setting(&toggled, SettingValue::Bool(on), cx);

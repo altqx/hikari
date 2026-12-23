@@ -141,7 +141,7 @@ fn bench_subtitles(results: &mut Vec<BenchmarkResult>) {
                 .expect("repo root")
                 .join("tests/fixtures/libass-fork/forktest-sym0020.ttf")
         });
-    let font_bytes = Arc::new(fs::read(&font_path).expect("read test font"));
+    let font_bytes: Arc<[u8]> = fs::read(&font_path).expect("read test font").into();
     println!("subtitle_perf font: {}", font_path.display());
 
     let mut renderer = LibassRenderer::new();

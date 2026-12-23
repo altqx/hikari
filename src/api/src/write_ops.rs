@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use hikari_ass::ass_time_text;
 use hikari_document::{Command, CommandRefusal, DocumentTime, Selection, SubtitleDocument};
 use hikari_subtitle::{
-    IntField, Line, LineId, SharedLine, StyleValues, TimeField, decode_style, decode_styles,
-    parse_colour, style_raw_fields,
+    IntField, Line, LineId, LockReason, LockedLine, SharedLine, StyleValues, TimeField,
+    decode_style, decode_styles, parse_colour, style_raw_fields,
 };
 use serde_json::{Map, Value, json};
 
@@ -13,6 +13,25 @@ use crate::host::ApiHost;
 use crate::operations::resolve_document;
 use crate::registry::{Api, ApiError, ApiResult, Caller, errors, fail, fail_with};
 use crate::undo_groups::UndoGroupBegin;
+
+pub(crate) fn locked_lines_error(locked: &[LockedLine]) -> ApiResult {
+    let lines: Vec<Value> = locked
+        .iter()
+        .map(|locked| {
+            let lock = match locked.lock {
+                LockReason::Included => "include",
+                LockReason::Karaoke | LockReason::KaraokePart => "karaoke",
+                LockReason::Generated => "generated",
+            };
+            json!({ "line": locked.line.0, "lock": lock })
+        })
+        .collect();
+    fail_with(
+        errors::REFUSED,
+        "The edits would change Lines from an included file, a karaoke block or a generator.",
+        json!({ "reason": "locked_lines", "lines": lines }),
+    )
+}
 
 pub(crate) fn op_selection_set(
     api: &mut Api,
@@ -700,6 +719,7 @@ pub(crate) fn op_document_apply(
                             json!({ "reason": "group_break", "lines": lines }),
                         )
                     }
+                    CommandRefusal::LockedLines => locked_lines_error(session.last_locked_lines()),
                     CommandRefusal::UnknownLine => {
                         for lid in touches {
                             if session.document().line(lid).is_none() {

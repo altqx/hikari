@@ -20,6 +20,7 @@ use crate::controls::{
     tab_focused,
 };
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
+use crate::menu_hosts::dialog_host_for;
 use crate::menu_placement::fit_menu_origin;
 use crate::overlays::{
     close_dialog_window, dialog_window_root, measure_then_open, message_window_options, when_open,
@@ -403,6 +404,52 @@ fn prompt_spec(
     }
 }
 
+/// The spec the next `window.prompt` shows instead of one made from its arguments.
+struct NextMessage(MessageBoxSpec);
+
+impl gpui::Global for NextMessage {}
+
+/// Whether a prompt, a modal dialog or a message box is over `window`, or `window` is a message box.
+pub fn is_question_open(window: &Window, cx: &gpui::App) -> bool {
+    let id = window.window_handle().window_id();
+    let over_window = |message: &MessageWindow| {
+        let opener = message.view.read(cx).opener;
+        opener.is_some_and(|opener| opener.window_id() == id)
+    };
+    window.has_active_prompt()
+        || window.root::<MessageWindow>().flatten().is_some()
+        || dialog_host_for(id, cx).is_some_and(|dialogs| dialogs.read(cx).is_modal_open())
+        || cx
+            .windows()
+            .into_iter()
+            .filter_map(|window| window.downcast::<MessageWindow>())
+            .any(|message| message.read(cx).is_ok_and(over_window))
+}
+
+/// Shows `spec` over `window` in place of an open prompt; `answered` gets the pressed choice's id, or
+/// `None` when another prompt takes its place or the window closes. Needs [`install_prompt_builder`].
+pub fn ask_message(
+    spec: MessageBoxSpec,
+    window: &mut Window,
+    cx: &mut gpui::App,
+    answered: impl FnOnce(Option<String>, &mut gpui::App) + 'static,
+) {
+    let ids: Vec<String> = spec.choices.iter().map(|c| c.id.clone()).collect();
+    let buttons: Vec<PromptButton> = spec
+        .choices
+        .iter()
+        .map(|choice| PromptButton::new(choice.label.clone()))
+        .collect();
+    let text = spec.text.clone();
+    cx.set_global(NextMessage(spec));
+    let pressed = window.prompt(PromptLevel::Info, &text, None, &buttons, cx);
+    cx.spawn(async move |cx| {
+        let id = pressed.await.ok().and_then(|index| ids.get(index).cloned());
+        cx.update(|cx| answered(id, cx));
+    })
+    .detach();
+}
+
 /// Routes every `window.prompt` through [`PromptBox`] instead of gpui's built-in light prompt.
 pub fn install_prompt_builder(cx: &mut gpui::App) {
     cx.set_prompt_builder(|level, message, detail, buttons, handle, window, cx| {
@@ -410,22 +457,33 @@ pub fn install_prompt_builder(cx: &mut gpui::App) {
             .try_global::<crate::seams_adapters::I18nHandle>()
             .map(|handle| handle.0.clone())
             .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
-        let spec = prompt_spec(level, message, detail, buttons);
+        let spec = if cx.has_global::<NextMessage>() {
+            cx.remove_global::<NextMessage>().0
+        } else {
+            prompt_spec(level, message, detail, buttons)
+        };
         let ids = spec.choices.iter().map(|c| c.id.clone()).collect();
         let message = cx.new(|cx| {
             let mut view = MessageBoxView::new(i18n, cx);
             view.ask(spec, None, cx);
             view
         });
-        let prompt = cx.new(|cx| PromptBox {
-            _finished: cx.subscribe(&message, |this: &mut PromptBox, _, event, cx| {
-                let MessageBoxEvent::Finished(outcome) = event;
-                if let Some(ix) = this.ids.iter().position(|id| *id == outcome.choice_id) {
-                    cx.emit(PromptResponse(ix));
-                }
-            }),
-            message,
-            ids,
+        let prompt = cx.new(|cx| {
+            cx.on_release(|this: &mut PromptBox, cx| {
+                this.message
+                    .update(cx, |message, cx| message.press_escape(cx));
+            })
+            .detach();
+            PromptBox {
+                _finished: cx.subscribe(&message, |this: &mut PromptBox, _, event, cx| {
+                    let MessageBoxEvent::Finished(outcome) = event;
+                    if let Some(ix) = this.ids.iter().position(|id| *id == outcome.choice_id) {
+                        cx.emit(PromptResponse(ix));
+                    }
+                }),
+                message,
+                ids,
+            }
         });
         handle.with_view(prompt, window, cx)
     });
@@ -796,8 +854,18 @@ pub(crate) fn message_body(
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(div().type_role(TypeRole::DIALOG_TITLE, cx).child(text))
-                .children(detail.map(|detail| div().text_color(rgba(c.muted)).child(detail)))
+                .child(
+                    div()
+                        .type_role(TypeRole::DIALOG_TITLE, cx)
+                        .text_align_by(&text)
+                        .child(text),
+                )
+                .children(detail.map(|detail| {
+                    div()
+                        .text_align_by(&detail)
+                        .text_color(rgba(c.muted))
+                        .child(detail)
+                }))
                 .children(below),
         );
     div()
@@ -1660,14 +1728,17 @@ impl Render for ListChooser {
                 .border_1()
                 .border_color(rgba(if list_focused { c.focus } else { c.line }));
         }
-        frame = frame.child(div().flex().flex_row().child(list).when(
-            self.scrollbar_visible(),
-            |row| {
-                row.child(
-                    ScrollBar::vertical("hikari-list-chooser-scroll", &self.scroll).always_on(),
-                )
-            },
-        ));
+        frame = frame.child(
+            div()
+                .flex()
+                .flex_row_for(program_direction(cx))
+                .child(list)
+                .when(self.scrollbar_visible(), |row| {
+                    row.child(
+                        ScrollBar::vertical("hikari-list-chooser-scroll", &self.scroll).always_on(),
+                    )
+                }),
+        );
 
         let keys = cx.listener(|this, event: &KeyDownEvent, _window, cx| {
             match event.keystroke.key.as_str() {

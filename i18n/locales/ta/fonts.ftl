@@ -645,8 +645,6 @@ fonts-completed-copied-fonts-failed-to =
 
 fonts-completed-successfully-and-copied-fonts = வெற்றிகரமாக முடிந்தது, { $arg1 } எழுத்துருக்கள் நகலெடுக்கப்பட்டன.
 
-fonts-added-1-font-to = “{ $arg1 }” இல் 1 எழுத்துரு சேர்க்கப்பட்டது
-
 fonts-added-fonts-to =
     { $count ->
         [one] “{ $arg1 }” இல் { $count } எழுத்துரு சேர்க்கப்பட்டது

@@ -14,9 +14,9 @@ use hikari_settings::ids;
 use hikari_shell::controls::FooterRole;
 use hikari_shell::{
     CommandError, CommandRegistry, DialogContent, DialogWindowSpec, FileDialogOutcome,
-    FileDialogRole, FileDialogService, FileFilter, LastDirMemory, MediaSessionHandle, Modality,
-    SaveAnswer, SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle,
-    all_files_filter, document_settings_window,
+    FileDialogRole, FileDialogService, FileFilter, LastDirMemory, Modality, SaveAnswer,
+    SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, all_files_filter,
+    document_settings_window, media_session_in, shell_window_handle,
 };
 use hikari_tools::script_properties::{ScriptInfoChange, script_info_changes};
 use hikari_workspace::needs_save_dialog_for_video_name;
@@ -31,10 +31,14 @@ use super::dialog_window::{
 };
 use super::file_menu::{Unsaved, edited_documents};
 use super::message_box::{DefaultButton, Message, Severity, ask};
-use crate::document_commands::{document_to_save, save_document};
+use crate::document_commands::{
+    ENCODING_NOT_CHOSEN, document_to_save, mixes_encodings, save_document,
+};
+use crate::file_bars::choose_encoding;
 
 const DISK_QUESTION: &str = "diskSaveQuestion";
 const READ_ONLY_QUESTION: &str = "readOnlyQuestion";
+const ENCODING_QUESTION: &str = "saveEncodingQuestion";
 const SCRIPT_INFO_ON_SAVE: &str = "scriptInfoOnSave";
 
 pub(super) type Then = Box<dyn FnOnce(&mut App)>;
@@ -161,6 +165,41 @@ pub(super) fn warn_read_only(name: String, answered: Answered, cx: &mut App) {
     ask(question, answered, cx);
 }
 
+pub(super) fn ask_for_encoding(id: DocumentId, done: SaveAnswer, cx: &mut App) {
+    let own_window = cx.try_global::<WorkspaceHandle>().and_then(|h| {
+        let ws = h.0.read(cx);
+        let shell = ws.window_of(id)?;
+        let shown = ws.active_document() == Some(id) && ws.destination(id).is_some();
+        shell_window_handle(shell, cx).filter(|_| shown)
+    });
+    let (accept, reject) = if own_window.is_some() {
+        ("documents-other-encoding", Some(tr(cx, "documents-cancel")))
+    } else {
+        ("documents-ok", None)
+    };
+    let message = Message {
+        id: ENCODING_QUESTION,
+        severity: Severity::Warning,
+        title: tab_title(id, cx).into(),
+        text: tr(cx, ENCODING_NOT_CHOSEN),
+        detail: Vec::new(),
+        accept: tr(cx, accept),
+        reject,
+        default: DefaultButton::Accept,
+        destructive: false,
+    };
+    ask(
+        message,
+        Box::new(move |accepted, cx| {
+            done(false, cx);
+            if let Some(window) = own_window.filter(|_| accepted) {
+                let _ = window.update(cx, |_, window, cx| choose_encoding(window, cx));
+            }
+        }),
+        cx,
+    );
+}
+
 pub(super) fn read_only(path: &std::path::Path) -> bool {
     path.exists()
         && std::fs::OpenOptions::new()
@@ -188,7 +227,7 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
     let extension = native.unwrap_or_else(|| own_extension(format));
     let base = video_to_name_after(id, cx).or_else(|| {
         cx.try_global::<WorkspaceHandle>()
-            .and_then(|h| h.0.read(cx).source_file(id).map(PathBuf::from))
+            .and_then(|h| h.0.read(cx).suggested_path(id).map(PathBuf::from))
     });
     let label = tab_title(id, cx);
     let suggested = base
@@ -325,6 +364,10 @@ fn confirm_conversion(id: DocumentId, target: Option<PathBuf>, done: Picked, cx:
 }
 
 pub(super) fn save_as(id: DocumentId, done: SaveAnswer, cx: &mut App) {
+    if mixes_encodings(id, cx) {
+        ask_for_encoding(id, done, cx);
+        return;
+    }
     pick_save_path(
         id,
         Box::new(move |path, cx| {
@@ -397,13 +440,14 @@ fn video_to_name_after(id: DocumentId, cx: &App) -> Option<PathBuf> {
         .try_global::<WorkspaceHandle>()?
         .0
         .read(cx)
-        .active_document()
+        .active_in(window)
         == Some(id);
     if !on || !shown {
         return None;
     }
-    let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
-    media.timeline().video_path().map(Path::to_path_buf)
+    let media = media_session_in(window, cx)?;
+    let video = media.read(cx).timeline().video_path();
+    video.map(Path::to_path_buf)
 }
 
 fn needs_dialog(id: DocumentId, cx: &App) -> bool {
@@ -422,6 +466,7 @@ fn save_to(id: DocumentId, path: Option<PathBuf>, cx: &mut App) -> bool {
 
 #[derive(Clone, Copy)]
 enum FirstQuestion {
+    Encoding,
     Path,
     ReadOnly,
     OverDisk,
@@ -429,7 +474,9 @@ enum FirstQuestion {
 }
 
 fn first_question(id: DocumentId, cx: &mut App) -> Option<FirstQuestion> {
-    if needs_dialog(id, cx) {
+    if mixes_encodings(id, cx) {
+        Some(FirstQuestion::Encoding)
+    } else if needs_dialog(id, cx) {
         Some(FirstQuestion::Path)
     } else if destination_read_only(id, cx) {
         Some(FirstQuestion::ReadOnly)
@@ -444,6 +491,7 @@ fn first_question(id: DocumentId, cx: &mut App) -> Option<FirstQuestion> {
 
 fn ask_then_save(id: DocumentId, question: FirstQuestion, done: SaveAnswer, cx: &mut App) {
     match question {
+        FirstQuestion::Encoding => ask_for_encoding(id, done, cx),
         FirstQuestion::Path => save_as(id, done, cx),
         FirstQuestion::ReadOnly => {
             let name = tab_title(id, cx);
@@ -475,7 +523,9 @@ pub(crate) fn save_active(window: Option<&Window>, cx: &mut App) -> Result<Value
         return Ok(match question {
             FirstQuestion::Path => json!({ "picker": true }),
             FirstQuestion::ReadOnly => json!({ "read_only": true }),
-            FirstQuestion::OverDisk | FirstQuestion::ScriptInfo => json!({ "question": true }),
+            FirstQuestion::Encoding | FirstQuestion::OverDisk | FirstQuestion::ScriptInfo => {
+                json!({ "question": true })
+            }
         });
     }
     save_document(id, None, cx)

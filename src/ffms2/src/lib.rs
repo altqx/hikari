@@ -48,7 +48,11 @@ pub struct Ffms2DecoderFactory;
 
 #[cfg(not(feature = "vcpkg"))]
 impl Ffms2DecoderFactory {
-    pub fn new(_threads: i32, _index_file: Option<IndexFileOf>) -> Self {
+    pub fn new(
+        _threads: i32,
+        _media_helper: Option<PathBuf>,
+        _index_file: Option<IndexFileOf>,
+    ) -> Self {
         Self
     }
 
