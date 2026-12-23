@@ -10,6 +10,7 @@ use crate::attributes::write_line_end_rules;
 use crate::drivers::{ATTRIBUTES_FILE, attributes_text};
 use crate::engine::{GitEngine, TimeLimit, check_output, in_repo, svec};
 use crate::error::{VcsFailure, VcsProblem};
+use crate::file_change::FileVersion;
 use crate::types::{FileStatus, FileStatusKind};
 
 /// Committing a file larger than this asks first (Q834).
@@ -241,13 +242,7 @@ impl GitEngine {
         let goes_with_its_folder =
             |path: &&PathBuf| path.ancestors().skip(1).any(|up| for_trash.contains(up));
         for path in for_trash.iter().filter(|path| !goes_with_its_folder(path)) {
-            trash(path).map_err(|e| {
-                let path = path.display();
-                VcsFailure::new(
-                    VcsProblem::Failed,
-                    format!("{path} couldn't go to the trash: {e}"),
-                )
-            })?;
+            move_to_trash(path, trash)?;
         }
         self.discard_files(repo, &tracked)?;
         kept.map_or(Ok(()), |kept| Err(stands_in_the_way(&kept)))
@@ -339,7 +334,8 @@ impl GitEngine {
 
     /// Whether a file on disk still has the marks Git puts around a conflict.
     pub fn has_conflict_marks(&self, repo: &Path, path: &str) -> bool {
-        has_conflict_marks(&fs::read(in_repo(repo, path)).unwrap_or_default())
+        let on_disk = self.on_disk(repo, path);
+        matches!(on_disk, Ok(FileVersion::Text(text)) if has_conflict_marks(&text))
     }
 
     /// Creates a repository in `dir`, with the default branch the user's Git gives (Q856).
@@ -391,6 +387,16 @@ impl GitEngine {
             )
         })
     }
+}
+
+pub(crate) fn move_to_trash(
+    path: &Path,
+    trash: &dyn Fn(&Path) -> io::Result<()>,
+) -> Result<(), VcsFailure> {
+    trash(path).map_err(|e| {
+        let message = format!("{} couldn't go to the trash: {e}", path.display());
+        VcsFailure::new(VcsProblem::Failed, message)
+    })
 }
 
 pub(crate) fn has_conflict_marks(text: &[u8]) -> bool {

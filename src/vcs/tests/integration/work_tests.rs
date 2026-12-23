@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -147,7 +148,24 @@ fn a_conflict_is_merged_by_line_and_only_what_the_user_was_asked_about_is_delete
     let refused = repo.run("vcs.merge_resolve", own).unwrap_err();
     assert_eq!(refused.problem, VcsProblem::Conflict);
     let yours = json!({ "path": "ep01.ass", "take": "yours" });
-    repo.run("vcs.merge_resolve", yours).unwrap();
+    let (before_the_edit, _) = repo.settled("vcs.merge_resolve", yours.clone());
+    let by_hand = episode(["one, by hand", "two"]);
+    fs::write(repo.folder.join("ep01.ass"), &by_hand).unwrap();
+    let refused = repo.run("vcs.merge_resolve", before_the_edit).unwrap_err();
+    assert_eq!(refused.problem, VcsProblem::ChangedMeanwhile);
+    let (asked, _) = repo.settled("vcs.merge_resolve", yours);
+    let kept = RefCell::new(Vec::new());
+    let around = WorkAround {
+        line: None,
+        is_kept_back: &|_| false,
+        trash: &|path| {
+            kept.borrow_mut().push(fs::read_to_string(path)?);
+            fs::remove_file(path)
+        },
+    };
+    let resolve = GitWork::read("vcs.merge_resolve", &asked).unwrap();
+    resolve.run(&repo.git, &repo.folder, around).unwrap();
+    assert_eq!(kept.take(), [by_hand]);
     let merged = fs::read_to_string(repo.folder.join("ep01.ass")).unwrap();
     assert_eq!(merged, episode(["one, ours", "two, theirs"]));
     let status = repo.run("vcs.status", json!({})).unwrap();
@@ -172,6 +190,68 @@ fn a_conflict_is_merged_by_line_and_only_what_the_user_was_asked_about_is_delete
         .unwrap();
     let left = repo.run("vcs.stashes", json!({})).unwrap();
     assert_eq!(left["stashes"], json!([stashes[0]]));
+}
+
+#[test]
+fn a_path_reaches_no_file_that_git_doesnt_list_or_the_user_keeps_from_ai() {
+    let repo = Repo::new("paths");
+    fs::create_dir(repo.folder.join("sub")).unwrap();
+    repo.commit("sub/secret.txt", b"one", "First");
+    let is_kept_back = |path: &str| path == "sub/secret.txt";
+    for path in ["sub/secret.txt", "sub/./secret.txt", "sub//secret.txt"] {
+        let around = WorkAround {
+            line: None,
+            is_kept_back: &is_kept_back,
+            trash: &|_| Ok(()),
+        };
+        let log = GitWork::read("vcs.log", &json!({ "path": path })).unwrap();
+        let refused = log.run(&repo.git, &repo.folder, around).unwrap_err();
+        assert_eq!(refused.problem, VcsProblem::NoFile, "{path}");
+    }
+
+    let outside = repo.folder.with_extension("outside");
+    fs::write(&outside, "<<<<<<< a\n=======\n>>>>>>> b\n").unwrap();
+    let path = format!("../{}", outside.file_name().unwrap().to_str().unwrap());
+    for operation in ["vcs.stage", "vcs.unstage", "vcs.discard"] {
+        let work = GitWork::read(operation, &json!({ "paths": [path] })).unwrap();
+        let refused = work.settle(&repo.git, &repo.folder).unwrap_err();
+        assert_eq!(refused.problem, VcsProblem::NoFile, "{operation}");
+    }
+    assert!(!repo.git.has_conflict_marks(&repo.folder, &path));
+    fs::remove_file(outside).unwrap();
+}
+
+#[test]
+fn a_push_tells_and_keeps_its_address_and_never_a_token() {
+    let repo = Repo::new("push-address");
+    let last = repo.commit("notes.txt", b"one", "First");
+    let git = |args: &[&str]| {
+        let mut command = crate::git_command();
+        let done = command.args(args).current_dir(&repo.folder).output();
+        assert!(done.unwrap().status.success(), "{args:?}");
+    };
+    let address = |name: &str| format!("https://ana:secret@git.example/{name}.git");
+    git(&["remote", "add", "origin", &address("show")]);
+    let (asked, settled) = repo.settled("vcs.push", json!({}));
+    let shown = settled.about.iter().find(|it| it.what == "address");
+    assert_eq!(shown.unwrap().text, "https://git.example/show.git");
+    git(&["remote", "set-url", "origin", &address("other")]);
+    let refused = repo.run("vcs.push", asked).unwrap_err();
+    assert_eq!(refused.problem, VcsProblem::ChangedMeanwhile);
+
+    git(&["config", "branch.main.remote", &address("show")]);
+    let (asked, settled) = repo.settled("vcs.push", json!({}));
+    let refused = repo.run("vcs.push", asked.clone()).unwrap_err();
+    let told = format!("{asked} {settled:?} {refused:?}");
+    assert!(told.contains("git.example/show.git") && !told.contains("secret"));
+
+    git(&["update-ref", "refs/remotes/origin/main", &last]);
+    git(&["config", "branch.main.remote", "origin"]);
+    git(&["config", "branch.main.merge", "refs/heads/main"]);
+    let amend = json!({ "message": "Again", "amend": true });
+    let (_, settled) = repo.settled("vcs.commit", amend);
+    let shown = settled.about.iter().find(|it| it.what == "already_on");
+    assert_eq!(shown.unwrap().text, "origin/main");
 }
 
 #[test]

@@ -5,12 +5,13 @@ use hikari_subtitle::{Document, SharedLine};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::address::without_credentials;
 use crate::ass_diff::AssLineSnapshot;
-use crate::engine::GitEngine;
+use crate::engine::{GitEngine, in_repo};
 use crate::error::{VcsFailure, VcsProblem};
 use crate::file_change::Compared;
-use crate::file_merge::MergeAnswer;
-use crate::guards::{LARGE_FILE_BYTES, has_conflict_marks};
+use crate::file_merge::{FileMerge, MergeAnswer};
+use crate::guards::{LARGE_FILE_BYTES, has_conflict_marks, move_to_trash};
 use crate::history::{HistoryEnd, LineChange, LineHistoryEntry};
 use crate::hosts::{MergeMethod, ReviewEvent};
 use crate::pull_request::RequestedFile;
@@ -124,6 +125,7 @@ pub enum GitWork {
         current: Option<String>,
         head: Option<String>,
         to: Option<String>,
+        address: Option<String>,
     },
     #[serde(rename = "vcs.repositories")]
     Repositories {},
@@ -152,6 +154,7 @@ pub enum GitWork {
         path: String,
         take: Option<MergeWinner>,
         text: Option<String>,
+        seen: Option<String>,
     },
     #[serde(rename = "hosts.instances")]
     Instances {},
@@ -190,6 +193,7 @@ pub enum GitWork {
         method: Option<MergeMethod>,
         to: Option<String>,
         head: Option<String>,
+        target: Option<String>,
     },
     #[serde(rename = "hosts.checks")]
     Checks { commit: Option<String> },
@@ -412,21 +416,15 @@ impl GitWork {
                 limit,
             } => {
                 let (rev, limit) = (branch.as_deref(), limit.unwrap_or(COMMITS));
-                let is_plain = |path: &str| {
-                    let mut parts = Path::new(path).components();
-                    parts.all(|part| matches!(part, Component::Normal(_)))
-                };
-                if path.as_deref().is_some_and(|path| !is_plain(path)) {
-                    let message = "Give the path from the repository's folder, without “..”.";
-                    return Err(VcsFailure::new(VcsProblem::NoFile, message));
-                }
+                let path = path.as_deref().map(in_plain_parts).transpose()?;
                 let is_kept = |path: &str| is_kept_back(path) || is_kept_back(&format!("{path}/"));
                 if path.as_deref().is_some_and(is_kept) {
                     return Err(kept_from_ai());
                 }
                 let commits = match path {
                     Some(path) => {
-                        let commits = git.file_commits(repo, rev.unwrap_or("HEAD"), path, limit)?;
+                        let commits =
+                            git.file_commits(repo, rev.unwrap_or("HEAD"), &path, limit)?;
                         commits.into_iter().map(|it| it.commit).collect()
                     }
                     None => git.log(repo, rev, limit)?,
@@ -509,7 +507,7 @@ impl GitWork {
             }
             Self::Fetch {} => git.fetch(repo).and_then(|()| done()),
             Self::Pull { rebase, .. } => git.pull(repo, *rebase).and_then(|()| done()),
-            Self::Push { to, .. } => push(git, repo, to.as_deref()),
+            Self::Push { to, address, .. } => push(git, repo, (to.as_deref(), address.as_deref())),
             Self::Stashes {} => Ok(json!({ "stashes": stashes_told(&git.stashes(repo)?) })),
             Self::Remotes {} => {
                 let remotes = git.remotes(repo)?.into_iter().map(
@@ -529,8 +527,25 @@ impl GitWork {
                 git.stash_drop(repo, find_stash(git, repo, stash)?.index)?;
                 done()
             }
-            Self::ResolveMerge { path, take, text } => {
-                resolve_merge(git, repo, path, (*take, text.as_deref()))?;
+            Self::ResolveMerge {
+                path,
+                take,
+                text,
+                seen,
+            } => {
+                let (merge, result) = merged(git, repo, path, (*take, text.as_deref()))?;
+                if seen
+                    .as_ref()
+                    .is_some_and(|asked| *asked != merge.fingerprint())
+                {
+                    return Err(changed_meanwhile());
+                }
+                git.finish_merge_after(repo, &merge, &result, || {
+                    if merge.is_only_on_disk() {
+                        move_to_trash(&in_repo(repo, path), around.trash)?;
+                    }
+                    Ok(())
+                })?;
                 done()
             }
             _ => Err(failed("This isn't done in a repository.")),
@@ -583,14 +598,22 @@ impl GitWork {
                 settled.tell("message", message);
                 if *amend {
                     settled.tell("replaces", git.log(repo, None, 1)?.remove(0).summary);
+                    let upstream = status.branch.upstream.as_deref();
+                    let pushed_to = upstream.filter(|_| status.branch.ahead == 0);
+                    settled.tell("already_on", pushed_to.unwrap_or_default());
                 }
                 let staged = staged_paths(&ChangeGroups::new(&status));
                 settled.tell("files", staged.join("\n"));
                 settled.pin("staged", staged);
             }
             Self::Stage { paths, .. } | Self::Unstage { paths, .. } => {
-                settled.tell("files", paths.join("\n"));
                 let groups = ChangeGroups::new(&status);
+                if matches!(self, Self::Stage { .. }) {
+                    require_listed(paths, &[&groups.changes, &groups.conflicts])?;
+                } else {
+                    require_listed(paths, &[&groups.staged])?;
+                }
+                settled.tell("files", paths.join("\n"));
                 let loses = in_two_versions(paths, &groups);
                 settled.tell("loses", loses.join("\n"));
                 settled.must_ask = !loses.is_empty();
@@ -600,7 +623,10 @@ impl GitWork {
                     settle_conflicts(&mut settled, git, repo, in_conflict(paths, &groups));
                 }
             }
-            Self::Discard { paths } => settled.tell("files", paths.join("\n")),
+            Self::Discard { paths } => {
+                require_listed(paths, &[&ChangeGroups::new(&status).changes])?;
+                settled.tell("files", paths.join("\n"));
+            }
             Self::CreateBranch { name, from, .. } => {
                 settled.tell("new_branch", name);
                 if from.is_none() {
@@ -630,13 +656,20 @@ impl GitWork {
                 settled.tell("last_commit", last.summary);
                 settled.pin("tip", last.commit);
             }
-            Self::ResolveMerge { path, take, .. } => {
+            Self::ResolveMerge {
+                path, take, text, ..
+            } => {
+                let (merge, _) = merged(git, repo, path, (*take, text.as_deref()))?;
+                settled.pin("seen", merge.fingerprint());
                 let what = match take {
                     Some(MergeWinner::Yours) => "takes_yours",
                     Some(MergeWinner::Theirs) => "takes_theirs",
                     None => "takes_own_text",
                 };
                 settled.tell(what, path);
+                if merge.is_only_on_disk() {
+                    settled.tell("to_trash", path);
+                }
             }
             Self::Pull { rebase, .. } => {
                 on_branch(&mut settled);
@@ -645,22 +678,26 @@ impl GitWork {
             }
             Self::Push { .. } => {
                 let (branch, target) = push_target(git, repo)?;
-                let to = format!("{}/{}", target.remote, target.branch);
+                let (to, address) = goes_to(git, repo, &target)?;
                 settled.pin("current", &*branch);
                 settled.pin("head", &*commit);
                 settled.tell("branch", branch);
                 settled.pin("to", &*to);
                 settled.tell("to", to);
+                settled.pin("address", &*address);
+                settled.tell("address", address);
             }
             Self::CreatePullRequest {
                 title,
                 body,
                 target,
+                draft,
                 ..
             } => {
                 settled.pin("current", &*head);
                 settled.tell("branch", &*head);
-                settled.tell("target", target.clone().unwrap_or_default());
+                let what = target_of_request(*draft);
+                settled.tell(what, target.clone().unwrap_or_default());
                 settled.tell("title", title);
                 settled.tell("text", body);
             }
@@ -668,6 +705,20 @@ impl GitWork {
         }
         Ok(settled)
     }
+}
+
+/// `path` spelled as Git and the lists of files spell it.
+fn in_plain_parts(path: &str) -> Result<String, VcsFailure> {
+    let parts = Path::new(path).components().map(|part| match part {
+        Component::Normal(part) => part.to_str(),
+        _ => None,
+    });
+    let parts: Option<Vec<_>> = parts.collect();
+    let parts = parts.filter(|parts| !parts.is_empty());
+    parts.map(|parts| parts.join("/")).ok_or_else(|| {
+        let message = "Give the path from the repository's folder, without “..”.";
+        VcsFailure::new(VcsProblem::NoFile, message)
+    })
 }
 
 fn staged_paths(groups: &ChangeGroups) -> Vec<String> {
@@ -697,19 +748,25 @@ fn last_commit(git: &GitEngine, repo: &Path, branch: &str) -> Result<VcsCommit, 
     last.into_iter().next().ok_or_else(changed_meanwhile)
 }
 
-fn resolve_merge(
+/// What the user is told about the branch that a pull request goes into.
+pub fn target_of_request(is_draft: bool) -> &'static str {
+    if is_draft { "draft_target" } else { "target" }
+}
+
+/// Opens the conflict in `path`, and merges it with one side's versions or as the whole text.
+fn merged(
     git: &GitEngine,
     repo: &Path,
     path: &str,
-    merged: (Option<MergeWinner>, Option<&str>),
-) -> Result<(), VcsFailure> {
+    by: (Option<MergeWinner>, Option<&str>),
+) -> Result<(FileMerge, Vec<u8>), VcsFailure> {
     let conflict = |message: &str| VcsFailure::new(VcsProblem::Conflict, message);
     let groups = ChangeGroups::new(&git.status(repo)?);
     require_listed(&[path.to_owned()], &[&groups.conflicts])?;
     let merge = git.open_merge(repo, path)?.ok_or_else(|| {
         conflict("Only a subtitle file that both branches still have can be merged here.")
     })?;
-    let result = match merged {
+    let result = match by {
         (Some(winner), None) => {
             let answer = match winner {
                 MergeWinner::Yours => MergeAnswer::Yours,
@@ -723,10 +780,15 @@ fn resolve_merge(
         (None, Some(text)) if has_conflict_marks(text.as_bytes()) => {
             return Err(conflict("The text still has conflict marks."));
         }
+        (None, Some(_)) if !merge.is_utf8() => {
+            return Err(conflict(
+                "The file isn't in UTF-8. Give take instead of text.",
+            ));
+        }
         (None, Some(text)) => text.as_bytes().to_vec(),
         _ => return Err(failed("Give either take or text.")),
     };
-    git.finish_merge(repo, &merge, &result)
+    Ok((merge, result))
 }
 
 fn changed_meanwhile() -> VcsFailure {
@@ -1043,12 +1105,30 @@ fn push_target(git: &GitEngine, repo: &Path) -> Result<(String, PushTarget), Vcs
     Ok((branch, target))
 }
 
-fn push(git: &GitEngine, repo: &Path, to: Option<&str>) -> Result<Value, VcsFailure> {
+/// The remote branch as it is shown, and the address of its remote.
+fn goes_to(
+    git: &GitEngine,
+    repo: &Path,
+    target: &PushTarget,
+) -> Result<(String, String), VcsFailure> {
+    let remote = without_credentials(&target.remote);
+    let mut remotes = git.remotes(repo)?.into_iter();
+    let known = remotes.find(|it| it.name == target.remote);
+    let to = format!("{remote}/{}", target.branch);
+    Ok((to, known.map_or(remote, |it| it.push_url)))
+}
+
+fn push(
+    git: &GitEngine,
+    repo: &Path,
+    (to, address): (Option<&str>, Option<&str>),
+) -> Result<Value, VcsFailure> {
     let (branch, target) = push_target(git, repo)?;
-    let goes_to = format!("{}/{}", target.remote, target.branch);
-    if to.is_some_and(|asked| asked != goes_to) {
+    let now = goes_to(git, repo, &target)?;
+    if to.is_some_and(|asked| asked != now.0) || address.is_some_and(|asked| asked != now.1) {
         return Err(changed_meanwhile());
     }
     git.push(repo, &branch, &target)?;
-    Ok(json!({ "remote": target.remote, "branch": target.branch }))
+    let remote = without_credentials(&target.remote);
+    Ok(json!({ "remote": remote, "branch": target.branch }))
 }
