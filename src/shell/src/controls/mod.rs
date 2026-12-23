@@ -51,7 +51,7 @@ pub use range::{
 };
 pub use style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS,
-    RADIUS, button_height, darker, focus_outline, label_height, over, paint_check_mark,
+    RADIUS, button_height, darker, focus_outline, label_height, lighter, over, paint_check_mark,
     paint_chevron, popover_shadow, qt_uniform_cells, rgba, with_opacity,
 };
 pub use surface::{
