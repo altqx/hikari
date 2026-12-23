@@ -4310,6 +4310,8 @@ dependencies = [
  "hikari-document",
  "hikari-hss",
  "hikari-motion-data",
+ "hikari-node-effects",
+ "hikari-seams",
  "hikari-subtitle",
  "sha2 0.11.3",
 ]

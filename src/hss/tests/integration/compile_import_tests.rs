@@ -397,12 +397,12 @@ track:
         CompiledAssReadBack::Valid {
             input_hash,
             output_hash,
-            lines_by_source,
+            generated,
         } => {
             assert_eq!(input_hash, compiled.input_hash);
             assert_eq!(output_hash, compiled.output_hash);
-            assert_eq!(lines_by_source.len(), 4);
-            assert_eq!(lines_by_source[&HssId::parse("k2b3c4d5").unwrap()].len(), 2);
+            assert_eq!(generated.lines.len(), 4);
+            assert_eq!(generated.lines[&HssId::parse("k2b3c4d5").unwrap()].len(), 2);
         }
         other => panic!("expected Valid read-back, got {other:?}"),
     }
