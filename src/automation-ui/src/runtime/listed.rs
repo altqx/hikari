@@ -190,6 +190,14 @@ impl Listed {
         locked(&self.approvals).permission(script) != LoadPermission::Refused
     }
 
+    pub(super) fn approve_once(&self, script: &str, text: &[u8]) {
+        locked(&self.approvals).approve_once(script, text);
+    }
+
+    pub(super) fn end_approval(&self) {
+        locked(&self.approvals).end_approval();
+    }
+
     fn to_ask(&self, scripts: &[String]) -> Vec<AskedFile> {
         locked(&self.approvals).to_ask(scripts)
     }

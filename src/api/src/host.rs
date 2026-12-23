@@ -332,6 +332,8 @@ pub enum MacroStart {
     NoDocument,
     Ambiguous,
     Disabled,
+    /// The script's file changed since the user let it run.
+    NotApproved,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -361,7 +363,16 @@ pub struct LuaRun {
 
 pub trait AutomationHost {
     fn macros(&self) -> Vec<MacroInfo>;
+    /// Runs a macro to its end.
     fn run_macro(&mut self, request: MacroRequest) -> Result<LuaRun, MacroStart>;
+    /// Starts a macro without waiting for its end.
+    fn start_macro(&mut self, request: MacroRequest) -> Result<(), MacroStart> {
+        self.run_macro(request).map(|_| ())
+    }
+    /// Whether this call's macro ran already, so that only its answer is left to give.
+    fn has_run_macro(&self) -> bool {
+        false
+    }
     fn run_script(&mut self, _script: LuaScript) -> Result<LuaRun, LuaStart> {
         Err(LuaStart::NotSaved)
     }

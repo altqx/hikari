@@ -387,7 +387,7 @@ pub fn template_preview_document(
         .collect();
     match before {
         Some(target) => out.insert_lines_before(target, &shown),
-        None => out.append_lines(&shown),
+        None => out.append_lines(&shown).is_some(),
     };
     out
 }

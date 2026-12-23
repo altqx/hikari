@@ -33,6 +33,10 @@ fn macro_start_error(why: MacroStart, file: &str, macro_name: &str) -> ApiResult
             "disabled",
             "The macro's script is not loaded or not shown in this window.".to_owned(),
         ),
+        MacroStart::NotApproved => refused(
+            "not_approved",
+            format!("{file} changed since it was loaded; the user has to load it again."),
+        ),
     }
 }
 
@@ -130,7 +134,10 @@ pub(crate) fn op_automation_run_macro(
             .map(dialog_answer)
             .collect(),
     };
-    check_macro_may_run(host, file)?;
+    let automation = host.automation.as_deref();
+    if !automation.is_some_and(|automation| automation.has_run_macro()) {
+        check_macro_may_run(host, file)?;
+    }
     let Some(automation) = host.automation.as_deref_mut() else {
         return fail(errors::UNAVAILABLE, "Automation is not available.");
     };

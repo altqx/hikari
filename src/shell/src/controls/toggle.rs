@@ -52,12 +52,14 @@ pub struct CheckBox {
     state: CheckState,
     shape: Shape,
     wrap: bool,
+    zoom: f32,
     padded: bool,
     left_padding: f32,
     spacing: f32,
     bold: bool,
     disabled: bool,
     aria_label: Option<SharedString>,
+    description: Option<SharedString>,
     tooltip: Option<SharedString>,
     focus: Option<FocusHandle>,
     focusable: bool,
@@ -81,12 +83,14 @@ impl CheckBox {
             state: CheckState::Unchecked,
             shape: Shape::Check,
             wrap: false,
+            zoom: 1.0,
             padded: true,
             left_padding: 6.0,
             spacing: LABEL_SPACING,
             bold: false,
             disabled: false,
             aria_label: None,
+            description: None,
             tooltip: None,
             focus: None,
             focusable: true,
@@ -148,6 +152,13 @@ impl CheckBox {
         self
     }
 
+    /// Qt's `Accessible.description`; an empty one is left out.
+    pub fn aria_description(mut self, description: impl Into<SharedString>) -> Self {
+        let text: SharedString = description.into();
+        self.description = (!text.is_empty()).then_some(text);
+        self
+    }
+
     pub fn tooltip(mut self, tip: impl Into<SharedString>) -> Self {
         self.tooltip = Some(tip.into());
         self
@@ -155,6 +166,12 @@ impl CheckBox {
 
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
+        self
+    }
+
+    /// Draws the box `zoom` times its size, as on a zoomed canvas; the label keeps the size it inherits.
+    pub fn zoom(mut self, zoom: f32) -> Self {
+        self.zoom = zoom;
         self
     }
 
@@ -211,13 +228,15 @@ impl CheckBox {
         } else {
             c.on_accent
         };
-        let indicator_radius = if radio { INDICATOR / 2.0 } else { 3.0 };
+        let zoom = self.zoom;
+        let indicator_size = px(INDICATOR * zoom);
+        let indicator_radius = zoom * if radio { INDICATOR / 2.0 } else { 3.0 };
 
         let mut indicator = div()
             .id("indicator")
             .relative()
             .flex_shrink_0()
-            .size(px(INDICATOR))
+            .size(indicator_size)
             .rounded(px(indicator_radius))
             .bg(rgba(if space_down {
                 over(c.pressed, Some(fill))
@@ -241,21 +260,26 @@ impl CheckBox {
         }
         let ink_rgba = rgba(ink);
         match (self.shape, self.state) {
-            (Shape::Radio, CheckState::Checked) => {
-                indicator.child(div().size(px(6.0)).rounded(px(3.0)).bg(ink_rgba))
-            }
+            (Shape::Radio, CheckState::Checked) => indicator.child(
+                div()
+                    .size(px(6.0 * zoom))
+                    .rounded(px(3.0 * zoom))
+                    .bg(ink_rgba),
+            ),
             (Shape::Check, CheckState::Checked) => indicator.child(
                 canvas(
                     |_, _, _| {},
-                    move |bounds, _, window, _| paint_check_mark(window, bounds.origin, ink_rgba),
+                    move |bounds, _, window, _| {
+                        paint_check_mark(window, bounds.origin, zoom, ink_rgba);
+                    },
                 )
                 .absolute()
                 .top(px(-1.0))
                 .left(px(-1.0))
-                .size(px(INDICATOR)),
+                .size(indicator_size),
             ),
             (Shape::Check, CheckState::Partial) => {
-                indicator.child(div().w(px(8.0)).h(px(2.0)).bg(ink_rgba))
+                indicator.child(div().w(px(8.0 * zoom)).h(px(2.0 * zoom)).bg(ink_rgba))
             }
             _ => indicator,
         }
@@ -268,6 +292,7 @@ impl RenderOnce for CheckBox {
         let on = self.state != CheckState::Unchecked;
         let enabled = !self.disabled;
         let radio = self.shape == Shape::Radio;
+        let zoom = self.zoom;
         let group: SharedString = format!("hikari-check-{:?}", self.id).into();
         let focus = (enabled && self.focusable)
             .then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
@@ -310,18 +335,22 @@ impl RenderOnce for CheckBox {
             })
             .aria_label(self.aria_label.unwrap_or_else(|| self.label.clone()))
             .aria_toggled(toggled)
+            .when_some(self.description, |row, text| row.aria_description(text))
             .flex()
             .flex_row_for(program_direction(cx))
             .items_center()
-            .min_h(px(height))
-            .gap(px(self.spacing))
+            .min_h(px(height * zoom))
+            .gap(px(self.spacing * zoom))
             .text_color(rgba(label_colour))
             .child(indicator);
-        row = if self.padded {
-            row.pl(px(self.left_padding)).pr(px(6.0))
-        } else {
-            row.justify_center().min_w(px(INDICATOR + LABEL_SPACING))
-        };
+        let side = if self.padded { 6.0 } else { 0.0 };
+        if self.padded {
+            row = row.pl(px(self.left_padding * zoom)).pr(px(side * zoom));
+        }
+        if self.label.is_empty() || !self.padded {
+            let alone = 2.0 * side + INDICATOR + LABEL_SPACING;
+            row = row.min_w(px(alone * zoom)).justify_center();
+        }
         if !self.label.is_empty() {
             let mut label = div().min_w_0();
             if self.bold {
@@ -404,6 +433,9 @@ pub struct SegmentedButtons {
     segments: Vec<Segment>,
     current: usize,
     label: SharedString,
+    description: Option<SharedString>,
+    height: f32,
+    zoom: f32,
     disabled: bool,
     wraps_labels: bool,
     shortens: bool,
@@ -417,6 +449,9 @@ impl SegmentedButtons {
             segments,
             current,
             label: SharedString::default(),
+            description: None,
+            height: CONTROL_HEIGHT,
+            zoom: 1.0,
             disabled: false,
             wraps_labels: false,
             shortens: false,
@@ -435,6 +470,13 @@ impl SegmentedButtons {
         self
     }
 
+    /// Qt's `Accessible.description`; an empty one is left out.
+    pub fn aria_description(mut self, description: impl Into<SharedString>) -> Self {
+        let text: SharedString = description.into();
+        self.description = (!text.is_empty()).then_some(text);
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -443,6 +485,17 @@ impl SegmentedButtons {
     /// Lets the strip get narrower than its labels, which then break over two lines.
     pub fn wraps_labels(mut self) -> Self {
         self.wraps_labels = true;
+        self
+    }
+
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+
+    /// Draws the strip `zoom` times its size, as on a zoomed canvas; the labels keep the size they inherit.
+    pub fn zoom(mut self, zoom: f32) -> Self {
+        self.zoom = zoom;
         self
     }
 
@@ -455,7 +508,7 @@ impl SegmentedButtons {
         let cell = self
             .segments
             .iter()
-            .map(|segment| segment_width(segment, window))
+            .map(|segment| segment_width(segment, self.zoom, window))
             .fold(0.0, f32::max);
         cell * self.segments.len() as f32 + 2.0
     }
@@ -466,6 +519,7 @@ impl RenderOnce for SegmentedButtons {
         let c = ControlColours::active(cx);
         let rule = if self.disabled { c.line } else { c.control };
         let count = self.segments.len();
+        let zoom = self.zoom;
         let least_width = self.least_width(window);
         let corner = px(RADIUS - 1.0);
         let dir = program_direction(cx);
@@ -473,6 +527,9 @@ impl RenderOnce for SegmentedButtons {
             .id(self.id.clone())
             .role(accesskit::Role::RadioGroup)
             .aria_label(self.label.clone())
+            .when_some(self.description.clone(), |strip, text| {
+                strip.aria_description(text)
+            })
             .flex()
             .flex_row_for(dir)
             .map(|strip| {
@@ -513,13 +570,13 @@ impl RenderOnce for SegmentedButtons {
                 .flex_row()
                 .items_center()
                 .justify_center()
-                .gap(px(6.0))
+                .gap(px(6.0 * zoom))
                 .bg(base.map_or_else(transparent, rgba))
                 .text_color(rgba(if enabled { c.text } else { c.disabled }));
             cell = if self.wraps_labels {
-                cell.min_w_0().py(px(3.0))
+                cell.min_w_0().py(px(3.0 * zoom))
             } else {
-                cell.px(px(10.0)).whitespace_nowrap()
+                cell.px(px(10.0 * zoom)).whitespace_nowrap()
             };
             let (leftmost, rightmost) = if dir.is_rtl() {
                 (index + 1 == count, index == 0)
@@ -541,7 +598,7 @@ impl RenderOnce for SegmentedButtons {
                         .left_0()
                         .right_0()
                         .bottom_0()
-                        .h(px(2.0))
+                        .h(px(2.0 * zoom))
                         .bg(rgba(c.accent)),
                 );
             } else if enabled {
@@ -553,7 +610,7 @@ impl RenderOnce for SegmentedButtons {
             }
             if let Some(role) = &segment.icon
                 && let Some(icon) =
-                    super::button::icon_element(role, 16.0, c.text, !enabled, window, cx)
+                    super::button::icon_element(role, 16.0 * zoom, c.text, !enabled, window, cx)
             {
                 cell = cell.child(div().flex_none().child(icon));
             }
@@ -593,14 +650,15 @@ impl RenderOnce for SegmentedButtons {
         });
         div()
             .relative()
-            .map(|frame| match self.wraps_labels {
-                true => frame.min_h(px(CONTROL_HEIGHT)).min_w_0(),
-                false => frame
-                    .h(px(CONTROL_HEIGHT))
-                    .map(|frame| match self.shortens {
+            .map(|frame| {
+                let height = px(self.height * zoom);
+                match self.wraps_labels {
+                    true => frame.min_h(height).min_w_0(),
+                    false => frame.h(height).map(|frame| match self.shortens {
                         true => frame.w(px(least_width)).max_w_full(),
                         false => frame.min_w(px(least_width)),
                     }),
+                }
             })
             .child(strip)
             .children(outline)
@@ -609,7 +667,7 @@ impl RenderOnce for SegmentedButtons {
 
 /// qt-final's cell width: the label at its wider weight, normal or semibold, plus 20, plus the
 /// icon and its 6 px spacing.
-fn segment_width(segment: &Segment, window: &Window) -> f32 {
+fn segment_width(segment: &Segment, zoom: f32, window: &Window) -> f32 {
     let width = |weight| label_width(&segment.text, weight, window);
     let label = width(FontWeight::NORMAL).max(width(FontWeight::SEMIBOLD));
     let icon = if segment.icon.is_some() {
@@ -617,7 +675,7 @@ fn segment_width(segment: &Segment, window: &Window) -> f32 {
     } else {
         0.0
     };
-    label + 20.0 + icon
+    label + zoom * (20.0 + icon)
 }
 
 /// The whole pixels `text` takes in the window's current text style, at `weight`.

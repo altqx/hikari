@@ -22,3 +22,4 @@ src/app/src/api_host/tests.rs	Plugin	test data: API caller label in a unit test,
 src/app/src/api_host/tests.rs	Chains	test data: plugin name in a unit test, never shown
 src/tools-ui/src/minor_dialogs/columns.rs	\\blur, \\bord, \\3c	ASS override tag names, untranslated in qt-final's ColumnsWindow.qml
 src/app/src/api_host/tests.rs	Claude Code	test data: an agent's name in a unit test, never shown
+src/app/src/api_host/automation.rs	Another document became active while the script loaded, so it didn't run.	answer of automation.run to the AI agent, English like the API's other answers

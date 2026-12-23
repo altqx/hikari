@@ -30,7 +30,6 @@ pub(crate) mod telemetry;
 mod updates_ui;
 mod view_close;
 
-pub(crate) use ai_files::ai_files_question;
 pub(crate) use ass_conversion::{convert_for_save, video_frame_ms};
 pub(crate) use crash_window::ai_component_rolled_back;
 pub(crate) use dialog_window::{tr, tr_args};

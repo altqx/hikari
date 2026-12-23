@@ -1,8 +1,13 @@
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, App, Div, ElementId, FontWeight, Hsla, IntoElement, Keystroke, ParentElement as _,
-    Pixels, Rgba, SharedString, Stateful, Styled as _, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, IntoElement, Keystroke,
+    ParentElement as _, Pixels, Rgba, SharedString, Stateful, Styled as _, Window, accesskit, div,
+    prelude::*, px,
 };
-use hikari_shell::{active_theme, program_direction};
+use gpui_component::input::{Input, InputState};
+use hikari_shell::controls::with_tooltip;
+use hikari_shell::{TextMenu, active_theme, program_direction, show_menu_help};
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
 use hikari_theme::{Colour, IconBridge, PortKind, ResolvedTheme};
 
@@ -82,7 +87,7 @@ impl Pal {
         let kind = match port_type {
             "Units" => PortKind::Units,
             "Tags" => PortKind::Tags,
-            "Number" => PortKind::Number,
+            "Number" | "Time" | "Alpha" => PortKind::Number,
             "Text" => PortKind::Text,
             "Colour" => PortKind::Colour,
             "Point" => PortKind::Point,
@@ -165,12 +170,90 @@ pub fn bold(text: impl Into<SharedString>, colour: Rgba) -> Div {
     label(text, colour).font_weight(FontWeight::BOLD)
 }
 
-/// A flat tool button: an icon, optionally with text beside it.
+/// qt-final's `IconToolButton`: an icon whose `name` is its tool tip, and what a screen reader says.
 #[allow(clippy::too_many_arguments)]
 pub fn tool_button(
     id: impl Into<ElementId>,
     icon_role: &str,
-    text: Option<SharedString>,
+    name: String,
+    enabled: bool,
+    down: bool,
+    pal: &Pal,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let tip = name.clone();
+    tab_stop(
+        quiet_tool_button(id, icon_role, name, tip, enabled, down, pal, window, cx),
+        pal,
+    )
+}
+
+/// A [`tool_button`] that never takes the keyboard, with a tool tip that says more than its name.
+#[allow(clippy::too_many_arguments)]
+pub fn quiet_tool_button(
+    id: impl Into<ElementId>,
+    icon_role: &str,
+    name: String,
+    tip: String,
+    enabled: bool,
+    down: bool,
+    pal: &Pal,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let button = icon_button(id, icon_role, enabled, down, pal, window, cx).aria_label(name);
+    with_tooltip(button, enabled.then(|| tip.into()))
+}
+
+/// qt-final's flat `IconTextButton`: an icon with its text beside it.
+pub fn icon_text_button(
+    id: impl Into<ElementId>,
+    icon_role: &str,
+    text: String,
+    enabled: bool,
+    pal: &Pal,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let ink = if enabled { pal.text } else { pal.disabled };
+    let button = icon_button(id, icon_role, enabled, false, pal, window, cx)
+        .px(px(5.0))
+        .aria_label(text.clone())
+        .child(label(text, ink));
+    tab_stop(button, pal)
+}
+
+/// Lets Tab reach `button`, and Space and Enter press it.
+pub fn tab_stop(button: Stateful<Div>, pal: &Pal) -> Stateful<Div> {
+    let ring = pal.focus;
+    button
+        .tab_index(0)
+        .focus_visible(move |s| s.border_color(ring))
+}
+
+/// Runs `press` when the left button goes down on `opener`, or Space or Enter presses it.
+pub fn on_press(
+    opener: Stateful<Div>,
+    press: impl Fn(&(), &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let press = Rc::new(press);
+    let by_key = Rc::clone(&press);
+    opener
+        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+            cx.stop_propagation();
+            press(&(), window, cx);
+        })
+        .on_click(move |event, window, cx| {
+            if matches!(event, ClickEvent::Keyboard(_)) {
+                by_key(&(), window, cx);
+            }
+        })
+}
+
+fn icon_button(
+    id: impl Into<ElementId>,
+    icon_role: &str,
     enabled: bool,
     down: bool,
     pal: &Pal,
@@ -180,11 +263,14 @@ pub fn tool_button(
     let colour = if enabled { pal.text } else { pal.disabled };
     let accent = if enabled { pal.accent } else { pal.disabled };
     let hover = pal.hover;
-    let mut b = div()
+    div()
         .id(id)
+        .role(accesskit::Role::Button)
         .h(px(CONTROL_HEIGHT))
         .min_w(px(CONTROL_HEIGHT))
-        .px(px(if text.is_some() { 6.0 } else { 4.0 }))
+        .border_1()
+        .border_color(alpha(pal.line, 0.0))
+        .px(px(3.0))
         .flex()
         .flex_row()
         .items_center()
@@ -192,17 +278,9 @@ pub fn tool_button(
         .gap(px(6.0))
         .rounded(px(RADIUS))
         .flex_shrink_0()
-        .child(icon(icon_role, 16.0, colour, accent, window, cx));
-    if let Some(text) = text {
-        b = b.child(label(text, colour));
-    }
-    if down {
-        b = b.bg(pal.pressed);
-    }
-    if enabled {
-        b = b.cursor_pointer().hover(move |s| s.bg(hover));
-    }
-    b
+        .child(icon(icon_role, 16.0, colour, accent, window, cx))
+        .when(down, |d| d.bg(pal.pressed))
+        .when(enabled, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
 }
 
 /// A text button: `primary` fills it with the accent colour, `flat` drops its frame.
@@ -217,39 +295,68 @@ pub fn button(
     if primary {
         return primary_button(id, text, enabled, false, pal);
     }
-    let (bg, fg, border) = if flat {
-        (
-            alpha(pal.raised, 0.0),
-            if enabled { pal.text } else { pal.disabled },
-            alpha(pal.line, 0.0),
-        )
+    let ink = if enabled { pal.text } else { pal.disabled };
+    let (fill, border) = match (flat, enabled) {
+        (true, _) => (alpha(pal.raised, 0.0), alpha(pal.line, 0.0)),
+        (false, true) => (pal.raised, pal.control),
+        (false, false) => (alpha(pal.raised, 0.0), pal.disabled),
+    };
+    let (hover, down) = (pal.hover, pal.pressed);
+    button_frame(id, enabled, pal)
+        .bg(fill)
+        .border_color(border)
+        .child(label(text, ink))
+        .when(enabled, |b| {
+            b.hover(move |s| s.bg(hover)).active(move |s| s.bg(down))
+        })
+}
+
+/// A [`button`] with an icon before its text that stays down while its menu is open.
+#[allow(clippy::too_many_arguments)]
+pub fn icon_menu_button(
+    id: impl Into<ElementId>,
+    icon_role: &str,
+    text: impl Into<SharedString>,
+    enabled: bool,
+    open: bool,
+    pal: &Pal,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let (ink, accent, border) = if enabled {
+        (pal.text, pal.accent, pal.control)
     } else {
-        (
-            pal.raised,
-            if enabled { pal.text } else { pal.disabled },
-            pal.control,
-        )
+        (pal.disabled, pal.disabled, pal.disabled)
     };
     let hover = pal.hover;
-    let mut b = div()
+    button_frame(id, enabled, pal)
+        .when(enabled, |b| b.bg(pal.raised).hover(move |s| s.bg(hover)))
+        .when(open, |b| b.bg(pal.pressed))
+        .border_color(border)
+        .child(icon(icon_role, 16.0, ink, accent, window, cx))
+        .child(label(text, ink))
+}
+
+fn button_frame(id: impl Into<ElementId>, enabled: bool, pal: &Pal) -> Stateful<Div> {
+    let frame = div()
         .id(id)
+        .role(accesskit::Role::Button)
         .h(px(CONTROL_HEIGHT))
-        .px(px(12.0))
+        .min_w(px(80.0))
+        .px(px(11.0))
         .flex()
         .flex_row()
         .items_center()
         .justify_center()
         .gap(px(6.0))
         .rounded(px(RADIUS))
-        .bg(bg)
         .border_1()
-        .border_color(border)
-        .flex_shrink_0()
-        .child(label(text, fg));
+        .flex_shrink_0();
     if enabled {
-        b = b.cursor_pointer().hover(move |s| s.bg(hover));
+        tab_stop(frame, pal).cursor_pointer()
+    } else {
+        frame
     }
-    b
 }
 
 /// A port's 10 px marker: a diamond for units, a rounded square for tags, else a dot.
@@ -316,7 +423,7 @@ pub fn primary_button(
 ) -> Stateful<Div> {
     let filled = enabled && !quiet;
     let dark = pal.theme.theme_type.is_dark();
-    let fg = if filled {
+    let ink = if filled {
         pal.on_accent
     } else if enabled {
         pal.text
@@ -331,65 +438,13 @@ pub fn primary_button(
     } else {
         (pal.hover, pal.pressed)
     };
-    let mut b = div()
-        .id(id)
-        .h(px(CONTROL_HEIGHT))
-        .min_w(px(80.0))
-        .px(px(12.0))
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .rounded(px(RADIUS))
-        .flex_shrink_0()
-        .child(label(text, fg).font_weight(FontWeight::SEMIBOLD));
-    b = if filled {
-        b.bg(pal.accent)
-    } else {
-        b.border_1().border_color(pal.line)
-    };
-    if enabled {
-        b = b
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .active(move |s| s.bg(down));
-    }
-    b
-}
-
-/// A combo box face: the current text and a down arrow.
-pub fn combo(
-    id: impl Into<ElementId>,
-    text: impl Into<SharedString>,
-    width: f32,
-    enabled: bool,
-    open: bool,
-    pal: &Pal,
-) -> Stateful<Div> {
-    let fg = if enabled { pal.text } else { pal.disabled };
-    let hover = pal.hover;
-    let mut b = div()
-        .id(id)
-        .w(px(width))
-        .h(px(CONTROL_HEIGHT))
-        .pl(px(8.0))
-        .pr(px(6.0))
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap(px(4.0))
-        .rounded(px(RADIUS))
-        .bg(pal.field)
-        .border_1()
-        .border_color(if open { pal.focus } else { pal.control })
-        .flex_shrink_0()
-        .child(label(text, fg).overflow_hidden().text_ellipsis().flex_1())
-        .child(label("⌄", pal.muted));
-    if enabled {
-        b = b.cursor_pointer().hover(move |s| s.bg(hover));
-    }
-    b
+    button_frame(id, enabled, pal)
+        .border_color(if filled { pal.accent } else { pal.line })
+        .when(filled, |b| b.bg(pal.accent))
+        .child(label(text, ink).font_weight(FontWeight::SEMIBOLD))
+        .when(enabled, |b| {
+            b.hover(move |s| s.bg(hover)).active(move |s| s.bg(down))
+        })
 }
 
 /// Shared look of a popup's frame: raised, outlined, rounded.
@@ -404,395 +459,17 @@ pub fn popup_frame(pal: &Pal) -> Div {
         .child(hikari_shell::covers_web_views())
 }
 
-/// A one-line text input's text, caret and selection, edited by keystrokes routed to it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TextInput {
-    pub text: String,
-    cursor: usize,
-    anchor: Option<usize>,
-}
-
-/// What a keystroke did to a [`TextInput`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextKey {
-    Edited,
-    Moved,
-    Accept,
-    Cancel,
-    Up,
-    Down,
-    Tab,
-    Ignored,
-}
-
-impl TextInput {
-    pub fn new(text: impl Into<String>) -> Self {
-        let text = text.into();
-        let cursor = text.len();
-        Self {
-            text,
-            cursor,
-            anchor: None,
-        }
-    }
-
-    /// Starts with everything selected, as a field opened for renaming does.
-    pub fn selected_all(text: impl Into<String>) -> Self {
-        let mut t = Self::new(text);
-        t.anchor = Some(0);
-        t
-    }
-
-    pub fn set_text(&mut self, text: impl Into<String>) {
-        self.text = text.into();
-        self.cursor = self.text.len();
-        self.anchor = None;
-    }
-
-    pub fn trimmed(&self) -> &str {
-        self.text.trim()
-    }
-
-    pub fn cursor(&self) -> usize {
-        self.cursor
-    }
-
-    pub fn set_cursor(&mut self, at: usize) {
-        self.cursor = at.min(self.text.len());
-        self.anchor = None;
-    }
-
-    /// Ctrl+C, Ctrl+X and Ctrl+V through the system clipboard, then [`Self::handle_key`].
-    pub fn handle_key_with_clipboard(&mut self, ks: &Keystroke, cx: &mut App) -> TextKey {
-        let m = &ks.modifiers;
-        if (m.control || m.platform) && !m.alt && !m.shift {
-            match ks.key.as_str() {
-                "c" | "x" => {
-                    if let Some((from, to)) = self.selection() {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                            self.text[from..to].to_owned(),
-                        ));
-                        if ks.key == "x" {
-                            self.delete_selection();
-                            return TextKey::Edited;
-                        }
-                    }
-                    return TextKey::Moved;
-                }
-                "v" => {
-                    let text = cx
-                        .read_from_clipboard()
-                        .and_then(|c| c.text())
-                        .unwrap_or_default();
-                    let line = text.lines().next().unwrap_or("").to_owned();
-                    self.insert(&line);
-                    return TextKey::Edited;
-                }
-                _ => {}
-            }
-        }
-        self.handle_key(ks)
-    }
-
-    /// The line and column (in bytes) of the cursor.
-    pub fn line_col(&self) -> (usize, usize) {
-        let before = &self.text[..self.cursor];
-        let line = before.matches('\n').count();
-        let col = before
-            .rfind('\n')
-            .map_or(self.cursor, |i| self.cursor - i - 1);
-        (line, col)
-    }
-
-    /// Moves the cursor a line up or down, keeping its column where the line allows.
-    pub fn move_line(&mut self, down: bool) -> bool {
-        let (line, col) = self.line_col();
-        let starts: Vec<usize> = std::iter::once(0)
-            .chain(self.text.match_indices('\n').map(|(i, _)| i + 1))
-            .collect();
-        let target = if down { line + 1 } else { line.wrapping_sub(1) };
-        let Some(start) = starts.get(target).copied() else {
-            return false;
-        };
-        let end = starts.get(target + 1).map_or(self.text.len(), |s| s - 1);
-        let mut at = (start + col).min(end);
-        while !self.text.is_char_boundary(at) {
-            at -= 1;
-        }
-        self.set_cursor(at);
-        true
-    }
-
-    /// Paints several lines, with the caret on the cursor's line when focused.
-    pub fn render_lines(&self, focused: bool, placeholder: &str, colour: Rgba, pal: &Pal) -> Div {
-        let mut col = div().flex().flex_col();
-        if self.text.is_empty() {
-            let mut row = div().flex().flex_row().items_center().min_h(px(16.0));
-            if focused {
-                row = row.child(caret(pal));
-            }
-            return col.child(
-                row.child(
-                    div()
-                        .text_color(pal.muted)
-                        .child(SharedString::from(placeholder.to_owned())),
-                ),
-            );
-        }
-        let mut offset = 0;
-        for line in self.text.split('\n') {
-            let end = offset + line.len();
-            let mut row = div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .min_h(px(16.0))
-                .whitespace_nowrap()
-                .text_color(colour);
-            if focused && self.cursor >= offset && self.cursor <= end {
-                let at = self.cursor - offset;
-                if at > 0 {
-                    row = row.child(SharedString::from(line[..at].to_owned()));
-                }
-                row = row.child(caret(pal));
-                if at < line.len() {
-                    row = row.child(SharedString::from(line[at..].to_owned()));
-                }
-            } else {
-                row = row.child(SharedString::from(line.to_owned()));
-            }
-            col = col.child(row);
-            offset = end + 1;
-        }
-        col
-    }
-
-    fn selection(&self) -> Option<(usize, usize)> {
-        let a = self.anchor?;
-        (a != self.cursor).then(|| (a.min(self.cursor), a.max(self.cursor)))
-    }
-
-    fn delete_selection(&mut self) -> bool {
-        let Some((from, to)) = self.selection() else {
-            return false;
-        };
-        self.text.replace_range(from..to, "");
-        self.cursor = from;
-        self.anchor = None;
-        true
-    }
-
-    fn prev(&self, at: usize) -> usize {
-        self.text[..at]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(i, _)| i)
-    }
-
-    fn next(&self, at: usize) -> usize {
-        self.text[at..]
-            .chars()
-            .next()
-            .map_or(self.text.len(), |c| at + c.len_utf8())
-    }
-
-    fn word_left(&self, at: usize) -> usize {
-        let mut i = at;
-        while i > 0 && self.text[..i].ends_with(char::is_whitespace) {
-            i = self.prev(i);
-        }
-        while i > 0 && !self.text[..i].ends_with(char::is_whitespace) {
-            i = self.prev(i);
-        }
-        i
-    }
-
-    fn word_right(&self, at: usize) -> usize {
-        let mut i = at;
-        while i < self.text.len() && !self.text[i..].starts_with(char::is_whitespace) {
-            i = self.next(i);
-        }
-        while i < self.text.len() && self.text[i..].starts_with(char::is_whitespace) {
-            i = self.next(i);
-        }
-        i
-    }
-
-    fn move_to(&mut self, to: usize, extend: bool) {
-        if extend {
-            if self.anchor.is_none() {
-                self.anchor = Some(self.cursor);
-            }
-        } else {
-            self.anchor = None;
-        }
-        self.cursor = to;
-    }
-
-    pub fn insert(&mut self, s: &str) {
-        self.delete_selection();
-        self.text.insert_str(self.cursor, s);
-        self.cursor += s.len();
-    }
-
-    pub fn handle_key(&mut self, ks: &Keystroke) -> TextKey {
-        let m = &ks.modifiers;
-        let word = m.control || m.alt;
-        match ks.key.as_str() {
-            "enter" => return TextKey::Accept,
-            "escape" => return TextKey::Cancel,
-            "up" => return TextKey::Up,
-            "down" => return TextKey::Down,
-            "tab" => return TextKey::Tab,
-            "backspace" => {
-                if !self.delete_selection() && self.cursor > 0 {
-                    let from = if word {
-                        self.word_left(self.cursor)
-                    } else {
-                        self.prev(self.cursor)
-                    };
-                    self.text.replace_range(from..self.cursor, "");
-                    self.cursor = from;
-                }
-                return TextKey::Edited;
-            }
-            "delete" => {
-                if !self.delete_selection() && self.cursor < self.text.len() {
-                    let to = if word {
-                        self.word_right(self.cursor)
-                    } else {
-                        self.next(self.cursor)
-                    };
-                    self.text.replace_range(self.cursor..to, "");
-                }
-                return TextKey::Edited;
-            }
-            "left" => {
-                let to = match self.selection() {
-                    Some((from, _)) if !m.shift => from,
-                    _ if word => self.word_left(self.cursor),
-                    _ => self.prev(self.cursor),
-                };
-                self.move_to(to, m.shift);
-                return TextKey::Moved;
-            }
-            "right" => {
-                let to = match self.selection() {
-                    Some((_, to)) if !m.shift => to,
-                    _ if word => self.word_right(self.cursor),
-                    _ => self.next(self.cursor),
-                };
-                self.move_to(to, m.shift);
-                return TextKey::Moved;
-            }
-            "home" => {
-                self.move_to(0, m.shift);
-                return TextKey::Moved;
-            }
-            "end" => {
-                let end = self.text.len();
-                self.move_to(end, m.shift);
-                return TextKey::Moved;
-            }
-            _ => {}
-        }
-        if (m.control || m.platform) && !m.alt {
-            if ks.key == "a" {
-                self.anchor = Some(0);
-                self.cursor = self.text.len();
-                return TextKey::Moved;
-            }
-            return TextKey::Ignored;
-        }
-        match ks.key_char.as_deref() {
-            Some(ch) if !ch.is_empty() && !ch.chars().any(char::is_control) => {
-                self.insert(ch);
-                TextKey::Edited
-            }
-            _ => TextKey::Ignored,
-        }
-    }
-
-    /// Paints the text with a caret (when focused) and the selection behind it.
-    pub fn render(&self, focused: bool, placeholder: &str, colour: Rgba, pal: &Pal) -> Div {
-        let mut row = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .overflow_hidden()
-            .whitespace_nowrap();
-        if self.text.is_empty() {
-            if focused {
-                row = row.child(caret(pal));
-            }
-            return row.child(
-                div()
-                    .text_color(pal.muted)
-                    .child(SharedString::from(placeholder.to_owned())),
-            );
-        }
-        let (from, to) = self.selection().unwrap_or((self.cursor, self.cursor));
-        let piece = |s: &str| div().child(SharedString::from(s.to_owned()));
-        if from > 0 {
-            row = row.child(piece(&self.text[..from]).text_color(colour));
-        }
-        if focused && self.cursor == from {
-            row = row.child(caret(pal));
-        }
-        if to > from {
-            let selected = piece(&self.text[from..to]);
-            row = row.child(if focused {
-                selected.bg(pal.accent).text_color(pal.on_accent)
-            } else {
-                selected.text_color(colour)
-            });
-        }
-        if focused && self.cursor == to && to > from {
-            row = row.child(caret(pal));
-        }
-        if to < self.text.len() {
-            row = row.child(piece(&self.text[to..]).text_color(colour));
-        }
-        row
-    }
-}
-
-fn caret(pal: &Pal) -> Div {
-    div().w(px(1.0)).h(px(15.0)).bg(pal.text).flex_shrink_0()
-}
-
-/// A framed one-line text field around a [`TextInput`], drawn as qt-final's `FieldBackground`.
-pub fn text_field(
-    id: impl Into<ElementId>,
-    input: &TextInput,
-    focused: bool,
-    placeholder: &str,
-    pal: &Pal,
-) -> Stateful<Div> {
-    let hover = pal.text;
-    div()
-        .id(id)
-        .h(px(CONTROL_HEIGHT))
-        .px(px(7.0))
-        .flex()
-        .items_center()
-        .rounded(px(RADIUS))
-        .bg(pal.field)
-        .border_1()
-        .border_color(if focused { pal.accent } else { pal.control })
-        .when(!focused, |d| d.hover(move |s| s.border_color(hover)))
-        .cursor_text()
-        .child(input.render(focused, placeholder, pal.text, pal))
-}
-
 /// The node card's rename field, with qt-final's own 2 px focus or problem border.
 pub fn card_rename_field(
     id: impl Into<ElementId>,
-    input: &TextInput,
-    problem: bool,
+    state: &Entity<InputState>,
+    name: String,
+    problem: &str,
+    menu: &TextMenu<InputState>,
     pal: &Pal,
+    cx: &App,
 ) -> Stateful<Div> {
-    div()
+    menu.attach(div(), cx)
         .id(id)
         .h(px(CONTROL_HEIGHT))
         .px(px(6.0))
@@ -801,9 +478,24 @@ pub fn card_rename_field(
         .rounded(px(2.0))
         .bg(pal.field)
         .border_2()
-        .border_color(if problem { pal.danger } else { pal.focus })
-        .cursor_text()
-        .child(input.render(true, "", pal.text, pal))
+        .border_color(if problem.is_empty() {
+            pal.focus
+        } else {
+            pal.danger
+        })
+        .child(
+            Input::new(state)
+                .aria_label(name)
+                .when(!problem.is_empty(), |input| {
+                    input.aria_description(problem.to_owned())
+                })
+                .appearance(false)
+                .px(px(0.0))
+                .py(px(0.0))
+                .h_full()
+                .text_size(px(11.0))
+                .text_color(pal.text),
+        )
 }
 
 /// One row of a [`Menu`].
@@ -830,6 +522,8 @@ pub struct MenuItem {
     pub checkable: bool,
     pub checked: bool,
     pub danger: bool,
+    pub help: String,
+    pub help_as_tooltip: bool,
 }
 
 impl MenuItem {
@@ -868,6 +562,18 @@ impl MenuItem {
         self
     }
 
+    /// What the status bar says about the row.
+    pub fn help(mut self, text: String) -> Self {
+        self.help = text;
+        self
+    }
+
+    /// Shows `text` beside the row too.
+    pub fn described(mut self, text: String) -> Self {
+        self.help_as_tooltip = true;
+        self.help(text)
+    }
+
     pub fn entry(self) -> MenuEntry {
         MenuEntry::Item(self)
     }
@@ -881,18 +587,9 @@ pub struct Menu {
     pub at: gpui::Point<Pixels>,
     /// The menu corner placed at `at`.
     pub corner: gpui::Anchor,
-    /// Drawn as a combo box's list (Fusion's ComboBox popup) instead of a menu.
-    pub list: Option<ComboList>,
     /// The highlighted row of the menu and of each open submenu. A level opens from the row
     /// highlighted in the level before it.
     levels: Vec<Option<usize>>,
-}
-
-/// How a [`Menu`] shown as a combo box's list is sized and which row is the box's value.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ComboList {
-    pub width: f32,
-    pub current: Option<usize>,
 }
 
 /// Records an element's bounds each frame, for a popup placed against it.
@@ -919,30 +616,8 @@ impl Menu {
             entries,
             at,
             corner: gpui::Anchor::TopLeft,
-            list: None,
             levels: vec![None],
         }
-    }
-
-    /// A combo box's list over the box at `bounds`, its `current` row bold and highlighted.
-    pub fn combo_list(
-        key: &'static str,
-        items: impl IntoIterator<Item = String>,
-        bounds: gpui::Bounds<Pixels>,
-        current: Option<usize>,
-    ) -> Self {
-        let entries = items
-            .into_iter()
-            .enumerate()
-            .map(|(i, t)| MenuItem::new(i.to_string(), t).entry())
-            .collect();
-        let mut menu = Self::new(key, entries, bounds.origin);
-        menu.levels[0] = current;
-        menu.list = Some(ComboList {
-            width: f32::from(bounds.size.width),
-            current,
-        });
-        menu
     }
 
     /// Places the menu's `corner` at its point, as Qt's `popup(x - width, …)` right-aligns one.
@@ -990,6 +665,14 @@ impl Menu {
         self.levels.iter().rposition(Option::is_some).unwrap_or(0)
     }
 
+    fn help(&self) -> Option<SharedString> {
+        let level = self.active_level();
+        match self.entries_at(level).get(self.levels[level]?)? {
+            MenuEntry::Item(item) if !item.help.is_empty() => Some(item.help.clone().into()),
+            _ => None,
+        }
+    }
+
     pub fn hover(&mut self, level: usize, i: usize) {
         self.levels.truncate(level);
         self.levels.push(Some(i));
@@ -1033,6 +716,24 @@ impl Menu {
             _ => {}
         }
         MenuKey::Handled
+    }
+}
+
+/// Keeps the status bar on the lit row's help while its menu is open.
+#[derive(IntoElement)]
+struct MenuHelpLine(Option<SharedString>);
+
+struct ClearsMenuHelp {
+    _on_release: gpui::Subscription,
+}
+
+impl gpui::RenderOnce for MenuHelpLine {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        window.use_keyed_state("menu-help", cx, |_, cx| ClearsMenuHelp {
+            _on_release: cx.on_release(|_, cx| show_menu_help(None, cx)),
+        });
+        cx.defer(move |cx| show_menu_help(self.0, cx));
+        gpui::Empty
     }
 }
 
@@ -1090,34 +791,6 @@ pub fn menu_popup<V: 'static>(
             });
         }
     };
-    if let Some(list) = menu.list {
-        let close = weak.clone();
-        return gpui::deferred(
-            gpui::anchored()
-                .position(menu.at)
-                .snap_to_window_with_margin(px(6.0))
-                .child(
-                    render_combo_rows(
-                        &menu.entries,
-                        list,
-                        menu.levels[0],
-                        pal,
-                        pick,
-                        move |i, _, cx| hover(0, i, cx),
-                    )
-                    .occlude()
-                    .child(hikari_shell::covers_web_views())
-                    .on_mouse_down_out(move |_, _, cx| {
-                        let _ = close.update(cx, |v, cx| {
-                            *slot(v) = None;
-                            cx.notify();
-                        });
-                    }),
-                ),
-        )
-        .with_priority(2)
-        .into_any_element();
-    }
     let mut container = div();
     for level in (0..menu.levels.len()).rev() {
         let entries = menu.entries_at(level);
@@ -1153,6 +826,7 @@ pub fn menu_popup<V: 'static>(
         }
         container = shown;
     }
+    let container = container.child(MenuHelpLine(menu.help()));
     let close = weak.clone();
     gpui::deferred(
         gpui::anchored()
@@ -1343,7 +1017,8 @@ pub fn render_menu_rows(
                         pick(&id, window, cx);
                     });
                 }
-                col = col.child(row);
+                let tip = item.help_as_tooltip.then(|| item.help.clone().into());
+                col = col.child(with_tooltip(row, tip));
             }
             MenuEntry::Submenu {
                 icon,
@@ -1381,70 +1056,6 @@ pub fn render_menu_rows(
                 col = col.child(row);
             }
         }
-    }
-    col
-}
-
-fn render_combo_rows(
-    entries: &[MenuEntry],
-    list: ComboList,
-    highlighted: Option<usize>,
-    pal: &Pal,
-    on_pick: impl Fn(&str, &mut Window, &mut App) + Clone + 'static,
-    on_hover: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
-) -> Div {
-    let mut col = div()
-        .w(px(list.width))
-        .flex()
-        .flex_col()
-        .bg(pal.panel)
-        .border_1()
-        .border_color(pal.line)
-        .rounded(px(POPUP_RADIUS))
-        .when(!pal.high_contrast, |d| {
-            d.shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0.0, 0.0, 0.0, 0.2),
-                offset: gpui::point(px(1.0), px(1.0)),
-                blur_radius: px(0.0),
-                spread_radius: px(0.0),
-                inset: false,
-            }])
-        })
-        .overflow_hidden()
-        .text_color(pal.text);
-    for (i, entry) in entries.iter().enumerate() {
-        let MenuEntry::Item(item) = entry else {
-            continue;
-        };
-        let pick = on_pick.clone();
-        let hover = on_hover.clone();
-        let id = item.id.clone();
-        col = col.child(
-            div()
-                .id(SharedString::from(format!("combo-row-{i}")))
-                .h(px(24.0))
-                .px(px(10.0))
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .when(highlighted == Some(i), |d| d.bg(pal.select))
-                .when(list.current == Some(i), |d| {
-                    d.font_weight(FontWeight::SEMIBOLD)
-                })
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(SharedString::from(item.text.clone())),
-                )
-                .on_mouse_move(move |_, window, cx| hover(i, window, cx))
-                .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                    cx.stop_propagation();
-                    pick(&id, window, cx);
-                }),
-        );
     }
     col
 }

@@ -1,3 +1,5 @@
+use crate::words;
+use hikari_i18n::I18n;
 use hikari_node_effects::{
     FieldKind, FieldSpec, GraphNode, NodeGraph, TagSpec, TagValueKind, field_spec, is_node_id,
     node_field, node_spec, node_tag_default_value, node_tag_port_type, node_tag_spec,
@@ -97,47 +99,93 @@ pub(crate) fn format_num(v: f64) -> String {
     }
 }
 
-pub fn range_text(minimum: Option<f64>, maximum: Option<f64>) -> String {
+/// Why a typed value or name can't be used.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Refusal {
+    AtLeast(f64),
+    AtMost(f64),
+    Between(f64, f64),
+    NotANumber,
+    NotWhole,
+    NotAFade,
+    NotAPoint,
+    NotAColour,
+    NotAPath,
+    NoName,
+    NameCharacters,
+    NameTaken(String),
+}
+
+impl Refusal {
+    pub fn text(&self, i18n: Option<&I18n>) -> String {
+        let plain = |id| words(i18n, id, &[]);
+        match self {
+            Self::AtLeast(min) => words(i18n, "node-effects-at-least", &[&format_num(*min)]),
+            Self::AtMost(max) => words(i18n, "node-effects-at-most", &[&format_num(*max)]),
+            Self::Between(min, max) => words(
+                i18n,
+                "node-effects-between-and",
+                &[&format_num(*min), &format_num(*max)],
+            ),
+            Self::NotANumber => plain("node-effects-enter-a-number"),
+            Self::NotWhole => plain("node-effects-enter-a-whole-number"),
+            Self::NotAFade => plain("node-effects-enter-alpha-values-0-255"),
+            Self::NotAPoint => plain("node-effects-enter-x-and-y-as"),
+            Self::NotAColour => plain("node-effects-enter-a-colour-as-rrggbb"),
+            Self::NotAPath => plain("node-effects-enter-at-least-two-points"),
+            Self::NoName => plain("node-effects-enter-a-name"),
+            Self::NameCharacters => plain("node-effects-use-only-letters-digits-and"),
+            Self::NameTaken(name) => words(i18n, "node-effects-another-node-is-called", &[name]),
+        }
+    }
+}
+
+pub fn range_text(minimum: Option<f64>, maximum: Option<f64>, i18n: Option<&I18n>) -> String {
     match (minimum, maximum) {
         (Some(min), Some(max)) => format!("{} – {}", format_num(min), format_num(max)),
-        (Some(min), None) => format!("At least {}", format_num(min)),
-        (None, Some(max)) => format!("At most {}", format_num(max)),
+        (Some(min), None) => Refusal::AtLeast(min).text(i18n),
+        (None, Some(max)) => Refusal::AtMost(max).text(i18n),
         (None, None) => String::new(),
     }
 }
 
-pub(crate) fn out_of_range(minimum: Option<f64>, maximum: Option<f64>, v: f64) -> Option<String> {
+pub(crate) fn unit_text(unit: &str, i18n: Option<&I18n>) -> String {
+    match unit {
+        "px" => words(i18n, "node-effects-px", &[]),
+        "cs" => words(i18n, "node-effects-cs", &[]),
+        "ms" => words(i18n, "node-effects-ms-22ac97cf", &[]),
+        _ => unit.to_owned(),
+    }
+}
+
+fn out_of_range(minimum: Option<f64>, maximum: Option<f64>, v: f64) -> Option<Refusal> {
     let below = minimum.is_some_and(|min| v < min);
     let above = maximum.is_some_and(|max| v > max);
     if !below && !above {
         return None;
     }
     match (minimum, maximum) {
-        (Some(min), Some(max)) => Some(format!(
-            "Between {} and {}",
-            format_num(min),
-            format_num(max)
-        )),
-        (Some(min), None) => Some(format!("At least {}", format_num(min))),
-        (None, Some(max)) => Some(format!("At most {}", format_num(max))),
+        (Some(min), Some(max)) => Some(Refusal::Between(min, max)),
+        (Some(min), None) => Some(Refusal::AtLeast(min)),
+        (None, Some(max)) => Some(Refusal::AtMost(max)),
         (None, None) => None,
     }
 }
 
-pub fn tag_field_meta(tag: &str) -> Option<TagFieldMeta> {
+pub fn tag_field_meta(tag: &str, i18n: Option<&I18n>) -> Option<TagFieldMeta> {
     let spec = node_tag_spec(tag)?;
-    Some(meta_for_tag(spec))
+    Some(meta_for_tag(spec, i18n))
 }
 
-pub(crate) fn meta_for_tag(spec: &TagSpec) -> TagFieldMeta {
+pub(crate) fn meta_for_tag(spec: &TagSpec, i18n: Option<&I18n>) -> TagFieldMeta {
     TagFieldMeta {
         tag: spec.name.to_owned(),
         kind: tag_kind_name(spec.kind).to_owned(),
         value: node_tag_default_value(spec.name),
-        unit: spec.unit.to_owned(),
+        unit: unit_text(spec.unit, i18n),
         minimum: spec.minimum,
         maximum: spec.maximum,
-        range: range_text(spec.minimum, spec.maximum),
+        range: range_text(spec.minimum, spec.maximum, i18n),
         mono: spec.kind == TagValueKind::Raw,
         port_type: port_type_name(node_tag_port_type(spec.name)).to_owned(),
     }
@@ -156,7 +204,7 @@ pub(crate) fn active_tag_spec(nodes: &[&GraphNode]) -> Option<TagSpec> {
     node_tag_spec(tag_name).copied()
 }
 
-pub fn field_refusal(nodes: &[&GraphNode], field_name: &str, value: &Value) -> Option<String> {
+pub fn field_refusal(nodes: &[&GraphNode], field_name: &str, value: &Value) -> Option<Refusal> {
     let first = *nodes.first()?;
     if !nodes.iter().all(|n| n.node_type == first.node_type) {
         return None;
@@ -168,17 +216,17 @@ pub fn field_refusal(nodes: &[&GraphNode], field_name: &str, value: &Value) -> O
         if f.name == "value" && matches!(ts.kind, TagValueKind::Number | TagValueKind::Integer) {
             let j = field_json(Some(f), value);
             let Some(num) = j.as_f64() else {
-                return Some("Enter a number".to_owned());
+                return Some(Refusal::NotANumber);
             };
             if ts.kind == TagValueKind::Integer && num != num.floor() {
-                return Some("Enter a whole number".to_owned());
+                return Some(Refusal::NotWhole);
             }
             return out_of_range(ts.minimum, ts.maximum, num);
         }
         if f.name == "fade" {
             let j = field_json(Some(f), value);
             if node_tag_value_problem(&ts, &j).is_some() {
-                return Some("Enter alpha values 0–255 and times in ms".to_owned());
+                return Some(Refusal::NotAFade);
             }
             return None;
         }
@@ -187,7 +235,7 @@ pub fn field_refusal(nodes: &[&GraphNode], field_name: &str, value: &Value) -> O
     let j = field_json(Some(f), value);
     if numeric_kind(f.kind) {
         let Some(num) = j.as_f64() else {
-            return Some("Enter a number".to_owned());
+            return Some(Refusal::NotANumber);
         };
         let (min, max) = if f.kind == FieldKind::Alpha {
             (Some(0.0), Some(255.0))
@@ -201,7 +249,7 @@ pub fn field_refusal(nodes: &[&GraphNode], field_name: &str, value: &Value) -> O
         let ok = j
             .as_array()
             .is_some_and(|arr| arr.len() == 2 && arr.iter().all(|v| v.is_number()));
-        return (!ok).then(|| "Enter X and Y as numbers".to_owned());
+        return (!ok).then_some(Refusal::NotAPoint);
     }
 
     if f.kind == FieldKind::Colour {
@@ -209,31 +257,31 @@ pub fn field_refusal(nodes: &[&GraphNode], field_name: &str, value: &Value) -> O
             let bytes = s.as_bytes();
             bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit)
         });
-        return (!ok).then(|| "Enter a colour as #RRGGBB".to_owned());
+        return (!ok).then_some(Refusal::NotAColour);
     }
 
     if first.node_type == "tags.move" && f.name == "path" {
         let text = value.as_str().unwrap_or("");
         if !text.trim().is_empty() && parse_move_path(text).is_err() {
-            return Some("Enter at least two points as x1, y1, x2, y2…".to_owned());
+            return Some(Refusal::NotAPath);
         }
     }
 
     None
 }
 
-pub fn node_name_refusal(graph: Option<&NodeGraph>, from: &str, to: &str) -> Option<String> {
+pub fn node_name_refusal(graph: Option<&NodeGraph>, from: &str, to: &str) -> Option<Refusal> {
     if from == to {
         return None;
     }
     if to.is_empty() {
-        return Some("Enter a name".to_owned());
+        return Some(Refusal::NoName);
     }
     if !is_node_id(to) {
-        return Some("Use only letters, digits, _ and -".to_owned());
+        return Some(Refusal::NameCharacters);
     }
     if graph.is_some_and(|v| v.nodes.iter().any(|n| n.id == to)) {
-        return Some(format!("Another node is called “{to}”."));
+        return Some(Refusal::NameTaken(to.to_owned()));
     }
     None
 }

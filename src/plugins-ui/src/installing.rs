@@ -563,7 +563,7 @@ fn forget_secrets(owner: &SecretOwner, manifest: &Manifest, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use gpui::TestAppContext;
     use hikari_plugin_protocol::registry::Revoked;
@@ -595,6 +595,12 @@ mod tests {
         let root = std::env::temp_dir().join(format!("hikari-installing-{}", std::process::id()));
         let rt = PluginRuntimeGlobal::new(Some(root.clone()));
         cx.update(|cx| cx.set_global(rt.clone()));
+        let told = Rc::new(Cell::new(false));
+        let tell = told.clone();
+        cx.update(|cx| {
+            cx.observe_global::<PluginRuntimeGlobal>(move |_| tell.set(true))
+                .detach()
+        });
         let loaded = || rt.with_state(|st| st.plugins.get(ID).map(|p| p.version.clone()));
         let answers = Rc::new(RefCell::new(Vec::new()));
         let install = |review, cx: &mut TestAppContext| {
@@ -608,6 +614,7 @@ mod tests {
         install(review("1.0.0", cx), cx);
         cx.run_until_parked();
         assert_eq!(loaded().as_deref(), Some("1.0.0"));
+        assert!(told.take());
 
         let update = review("2.0.0", cx);
         install(update.clone(), cx);
@@ -618,6 +625,7 @@ mod tests {
 
         cx.run_until_parked();
         assert_eq!(loaded().as_deref(), Some("2.0.0"));
+        assert!(told.get());
         assert_eq!(*answers.borrow(), [true, false, true]);
         std::fs::remove_dir_all(&root).unwrap();
     }

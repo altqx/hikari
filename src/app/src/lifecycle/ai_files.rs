@@ -1,8 +1,9 @@
-use gpui::{App, AppContext as _, Context, Entity, Global};
+use std::rc::{Rc, Weak};
+
+use gpui::{App, Global};
 use hikari_ai_ui::AiReviewHub;
 use hikari_shell::{
-    CommandRegistry, I18nHandle, MessageBoxSpec, MessageBoxView, MessageChoice, MessageChoiceRole,
-    MessageHost, NoticeSeverity,
+    CommandRegistry, MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity, ask_question,
 };
 use serde_json::Value;
 
@@ -11,15 +12,10 @@ use super::file_menu::cancel_close;
 
 const FILES_LISTED: usize = 10;
 
-struct AiFilesQuestion(Entity<MessageHost>);
+/// Alive while the question waits for its answer; it also ends with the window that shows it.
+struct Asking(Weak<()>);
 
-impl Global for AiFilesQuestion {}
-
-/// The message box a shell window draws for [`ask_about_ai_files`].
-pub(crate) fn ai_files_question(cx: &App) -> Option<Entity<MessageBoxView>> {
-    let question = cx.try_global::<AiFilesQuestion>()?;
-    Some(question.0.read(cx).box_view().clone())
-}
+impl Global for Asking {}
 
 /// Qt's `askAboutAiFiles`: whether a question about the AI's waiting files now holds the quit.
 pub(super) fn ask_about_ai_files(cx: &mut App) -> bool {
@@ -29,34 +25,16 @@ pub(super) fn ask_about_ai_files(cx: &mut App) -> bool {
     if files.is_empty() {
         return false;
     }
-    let Some(messages) = message_host(cx) else {
-        return false;
-    };
-    if messages.read(cx).box_view().read(cx).is_visible() {
+    let asked = cx.try_global::<Asking>();
+    if asked.is_some_and(|asking| asking.0.strong_count() > 0) {
         return true;
     }
-    let spec = question(&files, cx);
-    messages.update(cx, |messages, cx| {
-        messages.ask(
-            spec,
-            Some(Box::new(|outcome, messages, cx| {
-                answer(&outcome.choice_id, messages, cx);
-            })),
-            cx,
-        );
-    });
-    true
-}
-
-fn message_host(cx: &mut App) -> Option<Entity<MessageHost>> {
-    if let Some(question) = cx.try_global::<AiFilesQuestion>() {
-        return Some(question.0.clone());
-    }
-    let i18n = cx.try_global::<I18nHandle>()?.0.clone();
-    let messages = cx.new(|cx| MessageHost::new(i18n, cx));
-    cx.set_global(AiFilesQuestion(messages.clone()));
-    cx.refresh_windows();
-    Some(messages)
+    let asking = Rc::new(());
+    cx.set_global(Asking(Rc::downgrade(&asking)));
+    ask_question(None, question(&files, cx), cx, move |outcome, cx| {
+        drop(asking);
+        answer(&outcome.choice_id, cx);
+    })
 }
 
 fn question(files: &[String], cx: &App) -> MessageBoxSpec {
@@ -88,7 +66,7 @@ fn question(files: &[String], cx: &App) -> MessageBoxSpec {
     }
 }
 
-fn answer(choice: &str, messages: &mut MessageHost, cx: &mut Context<MessageHost>) {
+fn answer(choice: &str, cx: &mut App) {
     let Some(review) = AiReviewHub::global(cx) else {
         return;
     };
@@ -117,7 +95,7 @@ fn answer(choice: &str, messages: &mut MessageHost, cx: &mut Context<MessageHost
         severity: NoticeSeverity::Warning,
         ..MessageBoxSpec::default()
     };
-    messages.ask(problem, None, cx);
+    ask_question(None, problem, cx, |_, _| {});
 }
 
 #[cfg(test)]
@@ -125,19 +103,24 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use gpui::{BorrowAppContext as _, TestAppContext};
+    use gpui::{AppContext as _, BorrowAppContext as _, Entity, TestAppContext};
     use hikari_ai::features::{AiFeaturePorts, AiFeatures};
     use hikari_ai::review_controller::ReviewController;
     use hikari_ai_ui::new_ai_settings_store;
     use hikari_settings::{Defaults, ids as setting_ids};
-    use hikari_shell::{I18nEntity, SettingsEntity, install_shell_globals};
+    use hikari_shell::{
+        I18nEntity, I18nHandle, MessageBoxView, SettingsEntity, install_shell_globals,
+        question_layer, register_shell_window,
+    };
 
     use super::*;
 
-    fn choose(choice: &str, cx: &mut TestAppContext) {
-        let shown = cx.read(ai_files_question).expect("the question");
-        shown.update(cx, |shown, cx| shown.choose(choice, cx));
-        cx.run_until_parked();
+    fn main_window(cx: &mut TestAppContext) -> Entity<MessageBoxView> {
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| {
+            register_shell_window(window, cx);
+            question_layer(window, cx).expect("the window's questions")
+        })
     }
 
     #[gpui::test]
@@ -184,11 +167,20 @@ mod tests {
             let features = AiFeatures::new(settings, AiFeaturePorts::default());
             AiReviewHub::install(Arc::clone(&review), features, cx);
         });
+        let shown = main_window(cx);
+        let other = main_window(cx);
+        let choose = |choice: &str, cx: &mut TestAppContext| {
+            assert!(!other.read_with(cx, |other, _| other.is_visible()));
+            shown.update(cx, |shown, cx| assert!(shown.choose(choice, cx)));
+            cx.run_until_parked();
+        };
         assert!(!cx.update(ask_about_ai_files), "nothing waits");
 
         stage(&kept, None);
         assert!(cx.update(ask_about_ai_files));
+        assert!(cx.update(ask_about_ai_files), "one question is enough");
         choose("cancel", cx);
+        assert!(!shown.read_with(cx, |shown, _| shown.is_visible()));
         assert_eq!(quits.load(Ordering::SeqCst), 0);
         assert!(!kept.exists());
 

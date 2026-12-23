@@ -34,14 +34,15 @@ use hikari_dock::{
     DockWorkspace, DockWorkspaceEvent, FloatingHost, FloatingOverlay, FloatingWindowConfig,
     InsertTarget, MenuTrigger, NodeId, PaneTree, PanelCatalog, PanelHeaderDescriptor, PanelId,
     Placement, RestoreOutcome, SavedWindowBounds, ScreenRect, SideBarEdge, SideBarFrameState,
-    SideBarSlot, WorkspaceEnvelope, find_panel_placement, groups_by_nearness,
+    SideBarSlot, WorkspaceEnvelope, find_panel_placement, groups_by_nearness, workspace_for_window,
 };
 use hikari_node_panel::NodeEffects;
 use hikari_settings::{Tier, WindowId};
 use hikari_shell::{
     ContextMenuEvent, ContextMenuHost, I18nEntity, Keymap, KeymapHandle, LocaleChanged,
     PanelAction, PanelHost, PanelRegistrationStore, ProjectChanged, ProjectsEntity, ProjectsHandle,
-    SettingsHandle, dispatch_floating_shortcut, resize_edges, shell_window_of,
+    SettingsHandle, active_shell_window, dispatch_floating_shortcut, resize_edges,
+    shell_window_handle, shell_window_of,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -105,7 +106,7 @@ pub(crate) struct Panels {
     panel_notices: Vec<LayoutNotice>,
     layout_locked: bool,
     lock_refusal_shown: bool,
-    before_node_effects: Option<(String, SideBarFrameState)>,
+    before_node_effects: HashMap<WindowId, (String, SideBarFrameState)>,
     menu_target: Option<String>,
     pending_save: Option<Task<()>>,
 }
@@ -430,7 +431,7 @@ pub(crate) fn build_dock(
         panel_notices,
         layout_locked,
         lock_refusal_shown: false,
-        before_node_effects: None,
+        before_node_effects: HashMap::new(),
         menu_target: None,
         pending_save: None,
     });
@@ -553,7 +554,8 @@ fn subscribe(dock: &Entity<DockWorkspace>, context_menu: &Entity<ContextMenuHost
     .detach();
     crate::ai_review::follow_original_panel(dock, cx);
     cx.on_app_quit(|cx| {
-        if in_node_effects(cx)
+        let main = cx.global::<Panels>().window.window_id();
+        if shell_window_of(main, cx).is_some_and(|shell| shell_in_node_effects(shell, cx))
             && let Some(dock) = self::dock(cx)
         {
             write_node_effects_file(&dock, cx);
@@ -580,9 +582,37 @@ pub(crate) fn in_karaoke_layout(cx: &App) -> bool {
     current_preset(cx).as_deref() == Some(layout::PRESET_KARAOKE)
 }
 
+/// Whether the active main window is in Node effects.
 pub(crate) fn in_node_effects(cx: &App) -> bool {
+    shell_in_node_effects(active_shell_window(cx), cx)
+}
+
+fn shell_in_node_effects(shell: WindowId, cx: &App) -> bool {
     cx.try_global::<Panels>()
-        .is_some_and(|p| p.before_node_effects.is_some())
+        .is_some_and(|p| p.before_node_effects.contains_key(&shell))
+}
+
+fn shell_of(window: &Window, cx: &App) -> WindowId {
+    shell_window_of(window.window_handle().window_id(), cx)
+        .unwrap_or_else(|| active_shell_window(cx))
+}
+
+fn dock_of(window: &Window, cx: &App) -> Option<Entity<DockWorkspace>> {
+    workspace_for_window(window.window_handle().window_id(), cx).or_else(|| dock(cx))
+}
+
+/// Runs `f` in the main window `shell`.
+pub(crate) fn in_shell_window(
+    shell: WindowId,
+    cx: &mut App,
+    f: impl FnOnce(&mut Window, &mut App) + 'static,
+) {
+    let Some(window) = shell_window_handle(shell, cx) else {
+        return;
+    };
+    cx.defer(move |cx| {
+        let _ = window.update(cx, |_, window, cx| f(window, cx));
+    });
 }
 
 pub(crate) fn in_main_window(
@@ -1100,7 +1130,7 @@ fn install_arrangement(arrangement: Arrangement, window: &mut Window, cx: &mut A
     if let Some(preset) = arrangement.preset() {
         cx.global_mut::<Panels>().preset = preset;
     }
-    if let Some((_, before)) = drop_node_effects(&dock, cx) {
+    if let Some((_, before)) = drop_node_effects(&dock, window, cx) {
         let mut restored = dock.read(cx).sidebars().clone();
         restored.left.open = before.left.open;
         restored.right.open = before.right.open;
@@ -1131,7 +1161,7 @@ fn arrange_preset(preset: &str, window: &mut Window, cx: &mut App) {
     let Some(dock) = dock(cx) else {
         return;
     };
-    drop_node_effects(&dock, cx);
+    drop_node_effects(&dock, window, cx);
     install_tree(&dock, preset, window, cx);
     if preset == PRESET_TIMING {
         timing_tools::show_timing_tools(&dock, window, cx);
@@ -1144,15 +1174,21 @@ fn arrange_preset(preset: &str, window: &mut Window, cx: &mut App) {
     arrangement_swapped(cx);
 }
 
+pub(crate) fn toggle_node_effects(window: &mut Window, cx: &mut App) {
+    let on = !shell_in_node_effects(shell_of(window, cx), cx);
+    set_node_effects(on, window, cx);
+}
+
 pub(crate) fn set_node_effects(on: bool, window: &mut Window, cx: &mut App) {
-    let Some(dock) = dock(cx) else {
+    let Some(dock) = dock_of(window, cx) else {
         return;
     };
-    if on == in_node_effects(cx) {
+    let shell = shell_of(window, cx);
+    if on == shell_in_node_effects(shell, cx) {
         return;
     }
     if on {
-        let effects = NodeEffects::global(cx);
+        let effects = NodeEffects::of(window, cx);
         if !effects.read(cx).can_enter() {
             return;
         }
@@ -1161,7 +1197,9 @@ pub(crate) fn set_node_effects(on: bool, window: &mut Window, cx: &mut App) {
         };
         effects.update(cx, |effects, cx| effects.set_mode(true, cx));
         let sidebars = dock.read(cx).sidebars().clone();
-        cx.global_mut::<Panels>().before_node_effects = Some((before, sidebars.clone()));
+        cx.global_mut::<Panels>()
+            .before_node_effects
+            .insert(shell, (before, sidebars.clone()));
         let mut hidden = sidebars;
         hidden.left.open = false;
         hidden.right.open = false;
@@ -1171,7 +1209,7 @@ pub(crate) fn set_node_effects(on: bool, window: &mut Window, cx: &mut App) {
             let handle = entry.focus_handle(cx);
             window.focus(&handle, cx);
         }
-    } else if let Some((before, sidebars)) = drop_node_effects(&dock, cx) {
+    } else if let Some((before, sidebars)) = drop_node_effects(&dock, window, cx) {
         let mut restored = dock.read(cx).sidebars().clone();
         restored.left.open = sidebars.left.open;
         restored.right.open = sidebars.right.open;
@@ -1202,11 +1240,15 @@ fn enter_node_effects_tree(dock: &Entity<DockWorkspace>, window: &mut Window, cx
     let restore = dock.update(cx, |dock, cx| {
         dock.restore_layout_json(&raw, false, None, window, cx)
     });
+    let shell = shell_of(window, cx);
+    let dock = dock.downgrade();
     cx.spawn(async move |cx| {
         if !matches!(restore.await, Ok(RestoreOutcome::Restored(_))) {
             cx.update(|cx| {
-                in_main_window(cx, |dock, window, cx| {
-                    install_tree(dock, NODE_EFFECTS, window, cx);
+                in_shell_window(shell, cx, move |window, cx| {
+                    if let Some(dock) = dock.upgrade() {
+                        install_tree(&dock, NODE_EFFECTS, window, cx);
+                    }
                 });
             });
         }
@@ -1216,14 +1258,16 @@ fn enter_node_effects_tree(dock: &Entity<DockWorkspace>, window: &mut Window, cx
 
 fn drop_node_effects(
     dock: &Entity<DockWorkspace>,
+    window: &Window,
     cx: &mut App,
 ) -> Option<(String, SideBarFrameState)> {
-    if !in_node_effects(cx) {
+    let shell = shell_of(window, cx);
+    if !shell_in_node_effects(shell, cx) {
         return None;
     }
     write_node_effects_file(dock, cx);
-    let before = cx.global_mut::<Panels>().before_node_effects.take();
-    if let Some(effects) = NodeEffects::try_global(cx) {
+    let before = cx.global_mut::<Panels>().before_node_effects.remove(&shell);
+    if let Some(effects) = NodeEffects::try_of(window, cx) {
         effects.update(cx, |effects, cx| effects.set_mode(false, cx));
     }
     before
@@ -1239,8 +1283,8 @@ fn write_node_effects_file(dock: &Entity<DockWorkspace>, cx: &mut App) {
 }
 
 pub(crate) fn reset_layout(window: &mut Window, cx: &mut App) {
-    if in_node_effects(cx) {
-        if let Some(dock) = dock(cx) {
+    if shell_in_node_effects(shell_of(window, cx), cx) {
+        if let Some(dock) = dock_of(window, cx) {
             install_tree(&dock, NODE_EFFECTS, window, cx);
         }
         return;
@@ -1998,7 +2042,8 @@ pub(crate) fn save_now(cx: &mut App) {
     let preset = panels.preset.clone();
     let saved_layout = panels.saved_layout.clone();
     let layout_locked = panels.layout_locked;
-    let before = panels.before_node_effects.clone();
+    let before = shell_window_of(panels.window.window_id(), cx)
+        .and_then(|shell| panels.before_node_effects.get(&shell).cloned());
     let sidebars = before
         .as_ref()
         .map(|(_, s)| s.clone())

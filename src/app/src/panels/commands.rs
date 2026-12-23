@@ -11,8 +11,9 @@ use hikari_shell::menu_ids::{
     panel_close_command, panel_float_command, panel_show_command,
 };
 use hikari_shell::{
-    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow, Need,
-    PanelAction, SettingsHandle, active_settings_window, needs_met, request_panel,
+    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
+    I18nHandle, LogSeverity, Need, PanelAction, SettingsHandle, active_settings_window,
+    command_window, log_notice, needs_met, request_panel,
 };
 use hikari_tools_ui::{
     FIND_NEXT_COMMAND_ID, FIND_PREVIOUS_COMMAND_ID, FindReplacePanelView, is_empty_command_args,
@@ -23,9 +24,9 @@ use serde_json::{Value, json};
 use super::timing_tools::show_history;
 use super::{
     apply_preset, apply_saved_layout, current_preset, current_saved_layout, dismiss_layout_notice,
-    dock, edge_slot, has_backup, hide_panel, ids, in_main_window, in_node_effects, is_locked,
-    registered, reset_layout, reset_side_bars, restore_backup, saved_layout_rows, set_locked,
-    set_node_effects, show_panel, update_side_bars, visual_edge,
+    dock, edge_slot, has_backup, hide_panel, ids, in_main_window, in_node_effects, in_shell_window,
+    is_locked, registered, reset_layout, reset_side_bars, restore_backup, saved_layout_rows,
+    set_locked, set_node_effects, show_panel, toggle_node_effects, update_side_bars, visual_edge,
 };
 
 pub(super) const VIEW_LAYOUT_APPLY_SAVED: &str = "VIEW_LAYOUT_APPLY_SAVED";
@@ -36,6 +37,8 @@ const TOGGLE_LEFT_SIDE_BAR: &str = "GLOBAL_TOGGLE_LEFT_SIDE_BAR";
 const TOGGLE_RIGHT_SIDE_BAR: &str = "GLOBAL_TOGGLE_RIGHT_SIDE_BAR";
 const SWAP_SIDE_BARS: &str = "GLOBAL_SWAP_SIDE_BARS";
 const NODE_EFFECTS_COMMANDS: [&str; 2] = ["GLOBAL_NODE_EFFECTS", "GLOBAL_TOGGLE_NODE_EFFECTS"];
+
+const TYPESETTING_GRAPH: &str = "GLOBAL_TYPESETTING_GRAPH";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Opens {
@@ -400,22 +403,51 @@ pub(super) fn register(cx: &mut App) {
 
         for id in NODE_EFFECTS_COMMANDS {
             ensure(reg, id);
-            reg.register_handler(id, |_, _, cx| {
-                let on = !in_node_effects(cx);
-                in_main_window(cx, move |_, window, cx| set_node_effects(on, window, cx));
+            reg.register_handler(id, |_, window, cx| {
+                if let Some(shell) = command_window(window.as_deref(), cx) {
+                    in_shell_window(shell, cx, toggle_node_effects);
+                }
                 ok()
             });
             reg.set_checked(id, in_node_effects);
             reg.set_availability(id, |cx| {
                 if in_node_effects(cx) {
                     CommandAvailability::Enabled
-                } else if !NodeEffects::try_global(cx).is_some_and(|e| e.read(cx).can_enter()) {
+                } else if !NodeEffects::active(cx).is_some_and(|e| e.read(cx).can_enter()) {
                     CommandAvailability::Disabled(Some("main-window-open-a-file-first"))
                 } else {
                     locked_reason(cx)
                 }
             });
         }
+
+        ensure(reg, TYPESETTING_GRAPH);
+        reg.register_handler(TYPESETTING_GRAPH, |_, window, cx| {
+            let Some(shell) = command_window(window.as_deref(), cx) else {
+                return ok();
+            };
+            in_shell_window(shell, cx, |window, cx| {
+                if NodeEffects::of(window, cx).update(cx, NodeEffects::target_selected_lines) {
+                    set_node_effects(true, window, cx);
+                    return;
+                }
+                let title = cx
+                    .global::<I18nHandle>()
+                    .0
+                    .read(cx)
+                    .get("node-effects-select-the-lines-a-typesetting")
+                    .into_owned();
+                log_notice(cx, LogSeverity::Info, title, "");
+            });
+            ok()
+        });
+        reg.set_availability(TYPESETTING_GRAPH, |cx| {
+            if needs_met(&[Need::Document], cx) {
+                locked_reason(cx)
+            } else {
+                CommandAvailability::Disabled(None)
+            }
+        });
 
         for command in PANEL_COMMANDS {
             ensure(reg, command.id);
