@@ -106,8 +106,8 @@ impl SessionFonts {
     }
 
     /// Replaces the ASS document attachment font pool and advances `generation` if changed.
-    pub fn set_document_attachments(&mut self, fonts: Vec<FontAttachment>) -> bool {
-        self.document = memory_fonts(fonts, MemoryFontSource::DocumentAttachment);
+    pub fn set_document_attachments(&mut self, fonts: Vec<MemoryFont>) -> bool {
+        self.document = fonts;
         self.rebuild()
     }
 

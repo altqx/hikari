@@ -1,6 +1,7 @@
-use crate::line::LineFields;
+use crate::line::{Line, LineFields};
 use crate::parts::DocumentParts;
 use crate::records::{Record, Section, SectionKind, SourceSpan};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttachmentKind {
@@ -42,6 +43,48 @@ pub struct AttachmentInfo {
     pub kind: AttachmentKind,
     pub name: Vec<u8>,
     pub decoded_size: usize,
+}
+
+/// The sections with a Document's attached fonts, shared with that Document. Equal when an edit changed
+/// none of them, which is known without reading them.
+#[derive(Debug, Clone)]
+pub struct AttachedFontSections<L: Clone = Line> {
+    source: Arc<[u8]>,
+    sections: Vec<Arc<Section<L>>>,
+}
+
+impl<L: Clone> AttachedFontSections<L> {
+    pub fn of(document: &DocumentParts<L>) -> Option<Self> {
+        let mut in_fonts = false;
+        let sections: Vec<_> = document
+            .sections
+            .iter()
+            .filter(|section| {
+                in_fonts = match AttachmentKind::of_section(section.kind) {
+                    Some(kind) => kind == AttachmentKind::Font,
+                    None => in_fonts && section.continues_attachment(),
+                };
+                in_fonts
+            })
+            .map(Arc::clone)
+            .collect();
+        (!sections.is_empty()).then(|| Self {
+            source: Arc::clone(&document.source),
+            sections,
+        })
+    }
+}
+
+impl<L: Clone> PartialEq for AttachedFontSections<L> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.source, &other.source)
+            && self.sections.len() == other.sections.len()
+            && self
+                .sections
+                .iter()
+                .zip(&other.sections)
+                .all(|(a, b)| Arc::ptr_eq(a, b))
+    }
 }
 
 impl<L: Clone> Section<L> {
