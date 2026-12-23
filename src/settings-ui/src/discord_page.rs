@@ -65,11 +65,14 @@ pub struct DiscordPreview {
     pub buttons: Vec<String>,
 }
 
+/// Lists plugins by id and name.
+pub type RunningPlugins = Rc<dyn Fn(&App) -> Vec<(String, SharedString)>>;
+
 /// What the Discord section asks the app for.
 pub struct DiscordSettingsHost {
     pub preview: Rc<dyn Fn(&App) -> DiscordPreview>,
     /// The id and name of each running plugin that may set status text.
-    pub plugins: Rc<dyn Fn(&App) -> Vec<(String, SharedString)>>,
+    pub plugins: RunningPlugins,
 }
 
 impl Global for DiscordSettingsHost {}
