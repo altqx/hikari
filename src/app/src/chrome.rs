@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
@@ -103,6 +102,7 @@ fn register_chrome_commands(cx: &mut App) {
         for (command, prefix) in [("GLOBAL_QUICK_OPEN", ""), ("GLOBAL_COMMAND_PALETTE", ">")] {
             reg.register_handler(command, move |args, window, cx| {
                 let typed = args.get("text").and_then(Value::as_str).unwrap_or_default();
+                let window = window.ok_or_else(|| CommandError::Execution("no window".into()))?;
                 show_quick_open(prefix, typed, window, cx)?;
                 Ok(Value::Null)
             });
@@ -1113,6 +1113,8 @@ impl Render for WindowChrome {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::{ShellWindow, build_service_registry, install_standard_globals};
     use gpui::{

@@ -123,6 +123,12 @@ pub(crate) fn publish_window_audio(cx: &mut App) {
     crate::audio_player::publish_window_sound(cx);
 }
 
+/// The active window's audio, for the API.
+pub(crate) fn shown_audio_peaks(cx: &App) -> Option<Arc<SharedAudioPeaks>> {
+    cx.try_global::<AudioServices>()
+        .map(|services| Arc::clone(&services.peaks))
+}
+
 fn publish_peaks(audio: Option<Arc<DisplayAudio>>, cx: &App) {
     if media_window(cx) == active_shell_window(cx)
         && let Some(services) = cx.try_global::<AudioServices>()

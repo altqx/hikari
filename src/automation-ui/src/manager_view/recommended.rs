@@ -6,7 +6,6 @@ use gpui::{
     SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use hikari_a11y::ControlA11yExt as _;
 use hikari_automation::{RecommendedScriptSpec, recommended_script_specs};
 use hikari_shell::controls::{
     BusyIcon, Button, ControlColours, HkTooltip as _, LinkButton, ScrollBar, TextField, ToolButton,

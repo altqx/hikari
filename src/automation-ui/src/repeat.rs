@@ -1,5 +1,4 @@
 use std::cell::OnceCell;
-use std::collections::BTreeMap;
 
 use hikari_automation::{AutomationRegistry, MacroIdentity};
 use hikari_i18n::{FluentArgs, I18n};
