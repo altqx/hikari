@@ -1,21 +1,25 @@
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, Keystroke, Point, Render, Size, Window, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, Keystroke, Modifiers,
+    MouseButton, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollWheelEvent, Size,
+    Styled as _, VisualTestContext, Window, div, point, px,
 };
 use hikari_i18n::I18n;
 use hikari_settings::{AutomationHotkey, HotkeyOverride, WindowId};
 use hikari_shell::{
     CaptureRefusal, CrashFrame, CrashRecord, CrashScrubber, DialogControl, DialogMemoryStore,
     DialogRequest, DialogResult, DialogValue, FileDialogRole, FileFilter, ForwardedLaunchQueue,
-    ForwardedRequest, HotkeyCapture, HotkeyWindow, I18nEntity, Keymap, LastDirMemory, ToastHandle,
-    ToastHost, ToastHostEvent, ToastLevel, WindowRequest, WorkspaceEntity, WorkspaceHandle,
-    accel_of_portable, accepted_dialog_value, alias_of_legacy_name, audio_default_hotkeys,
-    cancel_answer, capture_hotkey, clamp_popup_origin, default_menu_bar, diagnose_freeze,
-    display_shortcut, ensure_default_extension, filter_matching_paths, format_accel,
-    format_crash_record, format_plugins_busy, format_selection_status, hotkey_actions,
-    hotkey_id_of, hotkey_name, hotkey_symbol, hotkey_window_of, is_ai_command, is_app_link,
-    is_question, is_retired_hotkey, launch_files, legacy_name_of, lyrics_filters,
+    ForwardedRequest, HotkeyCapture, HotkeyWindow, I18nEntity, Keymap, LastDirMemory, MAX_TOASTS,
+    ToastHandle, ToastHost, ToastHostEvent, ToastLevel, WindowRequest, WorkspaceEntity,
+    WorkspaceHandle, accel_of_portable, accepted_dialog_value, alias_of_legacy_name,
+    audio_default_hotkeys, cancel_answer, capture_hotkey, clamp_popup_origin, default_menu_bar,
+    diagnose_freeze, display_shortcut, ensure_default_extension, filter_matching_paths,
+    format_accel, format_crash_record, format_plugins_busy, format_selection_status,
+    hotkey_actions, hotkey_id_of, hotkey_name, hotkey_symbol, hotkey_window_of, is_ai_command,
+    is_app_link, is_question, is_retired_hotkey, launch_files, legacy_name_of, lyrics_filters,
     main_default_hotkeys, parse_accel, parse_app_link, parse_crash_record, parse_file_url,
     parse_legacy_script_hotkeys, parse_mnemonic, portable_keys, register_shell_window, same_dialog,
     shown_keys, subtitles_filters, text_field_owns_key, text_filters,
@@ -683,6 +687,95 @@ fn a_notice_posted_before_the_first_draw_fades_only_after_it(cx: &mut gpui::Test
         assert!(ends >= before_draw + fade && ends < later + fade);
         assert_eq!(h.prune_expired(ends, cx), 1);
     });
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Reached {
+    click: bool,
+    wheel: bool,
+    pointer: bool,
+}
+
+struct UnderNotices {
+    notices: Entity<ToastHost>,
+    reached: Rc<Cell<Reached>>,
+}
+
+impl Render for UnderNotices {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let [click, wheel, pointer] = std::array::from_fn(|_| Rc::clone(&self.reached));
+        let under = div()
+            .size_full()
+            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                click.set(Reached {
+                    click: true,
+                    ..click.get()
+                });
+            })
+            .on_scroll_wheel(move |_, _, _| {
+                wheel.set(Reached {
+                    wheel: true,
+                    ..wheel.get()
+                });
+            })
+            .on_mouse_move(move |_, _, _| {
+                pointer.set(Reached {
+                    pointer: true,
+                    ..pointer.get()
+                });
+            });
+        div()
+            .relative()
+            .size_full()
+            .child(under)
+            .child(self.notices.clone())
+    }
+}
+
+#[gpui::test]
+fn only_the_space_around_the_notices_lets_the_pointer_through(cx: &mut gpui::TestAppContext) {
+    let i18n = cx.new(|_| I18nEntity::bundled());
+    let host = cx.new(|_| ToastHost::new(i18n));
+    host.update(cx, |h, cx| {
+        for notice in 0..=MAX_TOASTS {
+            h.push(ToastLevel::Error, format!("notice {notice}"), None, cx);
+        }
+    });
+    let reached = Rc::<Cell<Reached>>::default();
+    let under = UnderNotices {
+        notices: host,
+        reached: Rc::clone(&reached),
+    };
+    let window = cx.add_window(|_, _| under);
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    let size = cx.update(|window, _| window.viewport_size());
+    let mut at = |x: Pixels, y: Pixels| {
+        let position = point(x, y);
+        reached.take();
+        cx.simulate_mouse_move(position, None, Modifiers::default());
+        cx.simulate_event(ScrollWheelEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.0), px(10.0))),
+            ..Default::default()
+        });
+        cx.simulate_click(position, Modifiers::default());
+        reached.get()
+    };
+
+    let heights = || (1..200).map(|row| size.height - px(2.0 * row as f32));
+    let through = Reached {
+        click: true,
+        wheel: true,
+        pointer: true,
+    };
+    let mut over_the_stack: Vec<_> = heights().map(|y| at(size.width - px(360.0), y)).collect();
+    over_the_stack.dedup();
+    let cards_and_more_row = MAX_TOASTS + 1;
+    let mut expected = [through, Reached::default()].repeat(cards_and_more_row);
+    expected.push(through);
+    assert_eq!(over_the_stack, expected);
+    assert!(heights().all(|y| at(size.width - px(380.0), y) == through));
 }
 
 #[gpui::test]

@@ -202,6 +202,7 @@ impl ProgressCard {
             .child(
                 popover_surface(colours)
                     .id("automation-notice")
+                    .occlude()
                     .h(px(PILL_HEIGHT))
                     .max_w(px(WIDTH))
                     .px(px(12.0))
@@ -397,6 +398,7 @@ impl Render for ProgressCard {
         };
         popover_surface(&colours)
             .id("automation-card")
+            .occlude()
             .role(gpui::accesskit::Role::Group)
             .aria_label(title.clone())
             .w(px(WIDTH))
