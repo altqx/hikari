@@ -1,5 +1,3 @@
-mod common;
-
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
@@ -11,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::TempDir;
+use crate::common::TempDir;
 use hikari_plugin_protocol::manifest::{
     Confinement, Manifest, Program, ProgramDownload, ProgramRun,
 };

@@ -305,6 +305,16 @@ pub fn paint_chevron(window: &mut Window, bounds: Bounds<Pixels>, up: bool, colo
     );
 }
 
+/// The arrow of a list section that folds, in a 12 px square at `origin`.
+pub fn paint_fold_arrow(window: &mut Window, origin: Point<Pixels>, folded: bool, colour: Rgba) {
+    let at = |x: f32, y: f32| {
+        let (x, y) = if folded { (y, 12.0 - x) } else { (x, y) };
+        point(origin.x + px(x), origin.y + px(y))
+    };
+    stroke(window, at(3.0, 4.5), at(6.0, 7.5), 1.25, colour);
+    stroke(window, at(6.0, 7.5), at(9.0, 4.5), 1.25, colour);
+}
+
 /// qt-final's check box tick, drawn `zoom` times its size in the 14 px indicator at `origin`.
 pub fn paint_check_mark(window: &mut Window, origin: Point<Pixels>, zoom: f32, colour: Rgba) {
     let at = |x: f32, y: f32| point(origin.x + px(x * zoom), origin.y + px(y * zoom));

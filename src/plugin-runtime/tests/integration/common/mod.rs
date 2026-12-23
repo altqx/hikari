@@ -4,13 +4,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use hikari_minisign::PublicKey;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 
-#[allow(dead_code)]
 pub struct TestSigner {
     pair: Ed25519KeyPair,
     pub public: PublicKey,
 }
 
-#[allow(dead_code)]
 impl TestSigner {
     pub fn numbered(n: u8) -> Self {
         let mut seed = [0u8; 32];
@@ -50,12 +48,10 @@ impl TestSigner {
     }
 }
 
-#[allow(dead_code)]
 pub struct TempDir {
     pub path: PathBuf,
 }
 
-#[allow(dead_code)]
 impl TempDir {
     pub fn new(tag: &str) -> Self {
         static SEQ: AtomicU64 = AtomicU64::new(1);
@@ -144,7 +140,6 @@ fn blake2b_compress(h: &mut [u64; 8], block: &[u8; 128], t: u128, last: bool) {
     }
 }
 
-#[allow(dead_code)]
 fn blake2b_512(input: &[u8]) -> [u8; 64] {
     let mut h = BLAKE2B_IV;
     h[0] ^= 0x0101_0040;
