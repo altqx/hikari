@@ -252,11 +252,12 @@ fn all_tags_writes_at_the_line_editors_caret(cx: &mut TestAppContext) {
     });
     let (_panel, mut window) = open_video_window(cx);
     let vcx = &mut window;
-    vcx.update(|window, cx| {
+    let _editor = vcx.update(|window, cx| {
         let i18n = cx.global::<I18nHandle>().0.clone();
         let editor = cx.new(|cx| EditorPanel::new(i18n, window, cx));
-        register_editor_commands(editor, cx);
+        register_editor_commands(editor.clone(), cx);
         activate_family(WindowId(0), Family::Hydra, cx);
+        editor
     });
     vcx.run_until_parked();
 
