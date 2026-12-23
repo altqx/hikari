@@ -93,7 +93,7 @@ impl Focusable for HomePageView {
 
 fn setting(id: &str, cx: &App) -> SettingValue {
     cx.try_global::<SettingsHandle>()
-        .map(|s| s.0.read(cx).value(id, WindowId(0)))
+        .map(|s| s.0.read(cx).value(id, WindowId::YOURS))
         .unwrap_or(SettingValue::Bool(false))
 }
 
