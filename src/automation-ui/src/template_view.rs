@@ -1989,7 +1989,12 @@ impl TemplateEditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let muted = |id: &str| div().text_color(rgba(c.muted)).child(tr(cx, id));
+        let muted = |id: &str| {
+            div()
+                .max_w_full()
+                .text_color(rgba(c.muted))
+                .child(tr(cx, id))
+        };
         let hint = div()
             .w_full()
             .flex()
