@@ -188,5 +188,6 @@ pub fn edit_in_place(
         mismatches: check_against_plan(tools, plan, video, None)?,
         log_lines: Vec::new(),
         crc32: None,
+        whole_fonts: Vec::new(),
     })
 }

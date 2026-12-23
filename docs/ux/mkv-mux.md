@@ -79,7 +79,10 @@ Q920, Q934, Q935, Q940:
 - **Restricted fonts** (`fsType` Restricted License) follow Collect fonts' Attach rule: listed in `warning`, attached only after the user ticks them.
 - **Subsetting** is off by default (Q934). It is an Advanced option on the Attachments tab, **Subset fonts**:
   - a font with `fsType` bit 8 (No subsetting) is attached whole, with "can't be subset" in `muted`;
-  - a subset font is renamed (name IDs 1, 4 and 6 get a hash prefix, kept to 31 characters), and only the muxed ASS is rewritten to the new names. The `.hss` and the user's `.ass` never change.
+  - a subset font is renamed (name IDs 1, 4 and 6 get a hash prefix, kept to 31 characters), and only the muxed ASS is rewritten to the new names. The `.hss`, the user's `.ass` and the font files never change;
+  - it keeps the glyphs of every character in the muxed script, with their vertical, ligature and other shaping forms;
+  - a font goes in whole when its name is also used by a track or a font from the video, when it is a symbol font or shapes its text with tables that a subset loses, and when the tracks would look different with subsets. The end of the mux names the fonts that went in whole;
+  - fonts that are already in the video stay as they are.
 - **MIME types** (Q935): the current RFC 9559 types (`font/ttf`, `font/otf`, `font/collection`…) by default. The preset's **Legacy font types** switch writes `application/x-truetype-font` and `application/vnd.ms-opentype` for older players.
 - **HikariSub's own reader** (`matroskaFonts`) is fixed to also accept `font/collection` and `font/sfnt` (Q935).
 

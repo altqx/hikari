@@ -11,9 +11,11 @@ use hikari_matroska::mux::mtxcfg::{ImportedMtxcfg, MtxcfgPlace, import_mtxcfg};
 use hikari_matroska::mux::picks::{MuxPicks, PicksBefore, PicksPlace, changed_picks};
 use hikari_matroska::mux::{MkvToolNixTools, MuxError, MuxPlan};
 
+use super::fonts::FontProof;
 use super::hashes::input_hash;
 use super::picks::name_from;
 use super::presets::AllowedPreset;
+use super::subset::{WithFonts, with_fonts};
 use super::{Script, Video, not_writable, plan_for_file, unreadable};
 
 const MOST_SETTINGS_BYTES: u64 = 16 << 20;
@@ -97,6 +99,7 @@ pub(super) struct Export {
     plan: MuxPlan,
     script: Arc<Script>,
     tools: MkvToolNixTools,
+    proof: Option<FontProof>,
     may_replace: bool,
 }
 
@@ -105,6 +108,7 @@ pub(super) struct Exported {
     pub files: Vec<PathBuf>,
     /// Set when its files were written.
     pub command_line: Option<String>,
+    pub whole_fonts: Vec<String>,
 }
 
 impl Export {
@@ -125,12 +129,18 @@ impl Export {
             plan: chosen.plan.clone(),
             script: Arc::clone(script),
             tools: tools.clone(),
+            proof: None,
             may_replace: false,
         })
     }
 
     pub(super) fn replacing(mut self, may_replace: bool) -> Self {
         self.may_replace = may_replace;
+        self
+    }
+
+    pub(super) fn proven_by(mut self, proof: Option<FontProof>) -> Self {
+        self.proof = proof;
         self
     }
 
@@ -155,10 +165,13 @@ impl Export {
                 file: taken.clone(),
             });
         }
+        let mut whole_fonts = Vec::new();
         let run = if runs {
             self.plan.input_hash = Some(input_hash(&self.plan, cancel)?);
             let from = &self.script.folder;
-            Some(export_mux(self.plan, from, &beside, &self.tools)?)
+            let WithFonts { plan, whole, .. } = with_fonts(self.plan, self.proof, cancel)?;
+            whole_fonts = whole;
+            Some(export_mux(plan, from, &beside, &self.tools)?)
         } else {
             None
         };
@@ -180,6 +193,7 @@ impl Export {
         Ok(Exported {
             files,
             command_line: run.map(|run| run.command_line.clone()),
+            whole_fonts,
         })
     }
 }

@@ -12,10 +12,10 @@ use hikari_shell::{
     FileDialogCallback, FileDialogRole, FileFilter, OpenFileRequest, SaveFileRequest,
 };
 
-use super::on_own_thread;
 use super::picks::FilePicks;
 use super::recipe::{Chosen, Export, Exported, Part, import};
 use super::window::{MuxWindow, Stage, dialogs};
+use super::{on_own_thread, text};
 use crate::lifecycle::dialog_window::{check_box, footer, plain_button, primary_button, tr};
 
 impl Part {
@@ -164,7 +164,8 @@ impl MuxWindow {
         let export = match export {
             Ok(export) => {
                 let agreed = file.exists() && export.first_file().as_deref() == Some(file);
-                export.replacing(agreed)
+                let proof = self.font_proof(&plan, cx);
+                export.replacing(agreed).proven_by(proof)
             }
             Err(problem) => {
                 self.problem = Some(problem);
@@ -258,10 +259,11 @@ impl MuxWindow {
 }
 
 /// The files that were written, for a headline that names their folder.
-pub(super) fn exported_lines(exported: &Exported) -> Vec<SharedString> {
+pub(super) fn exported_lines(exported: &Exported, cx: &App) -> Vec<SharedString> {
     let names = exported.files.iter().filter_map(|file| file.file_name());
     names
         .map(|name| name.to_string_lossy().into_owned().into())
+        .chain(text::whole_fonts(&exported.whole_fonts, cx))
         .collect()
 }
 

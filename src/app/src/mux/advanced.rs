@@ -1122,6 +1122,18 @@ impl MuxWindow {
         tick.disabled(!is_known)
     }
 
+    fn subset_box(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let is_on = self.plan.subset_fonts;
+        let weak = cx.entity().downgrade();
+        let name = tr(cx, "matroska-mux-subset-fonts");
+        check_box("mux-subset-fonts", is_on, name, move |_, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                this.plan.subset_fonts = !is_on;
+                cx.notify();
+            });
+        })
+    }
+
     fn attachments_page(&self, plan: &MuxPlan, window: &Window, cx: &mut Context<Self>) -> Div {
         let muted = palette(cx).muted;
         let shown_as_fonts = self.attachments_in_font_check();
@@ -1131,7 +1143,8 @@ impl MuxWindow {
             .gap(px(4.0))
             .child(self.font_line(window, cx))
             .child(self.font_rows(cx))
-            .child(self.legacy_types_box(cx));
+            .child(self.legacy_types_box(cx))
+            .child(self.subset_box(cx));
         for (at, added) in self.advanced.attachments.iter().enumerate() {
             let mut line = row(cx).items_center().gap(px(8.0));
             for ((input, _), (_, label, width)) in added.inputs.iter().zip(ATTACHMENT_FIELDS) {

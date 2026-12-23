@@ -58,6 +58,8 @@ pub struct MuxRunOutcome {
     pub mismatches: Vec<MuxMismatch>,
     pub log_lines: Vec<String>,
     pub crc32: Option<String>,
+    /// The fonts that are attached whole although the plan asks for subsets.
+    pub whole_fonts: Vec<String>,
 }
 
 impl MuxRunOutcome {
@@ -202,6 +204,7 @@ impl StagedMux<'_> {
             mismatches: Vec::new(),
             log_lines,
             crc32: None,
+            whole_fonts: Vec::new(),
         };
         if exit_code <= DONE_WITH_WARNINGS {
             outcome.mismatches =

@@ -295,13 +295,17 @@ fn export_recipe(
     let beside = || file.with_extension("");
     let name = full_path(&cli.output.clone().unwrap_or_else(beside));
     let exported = Export::new(&name, Part::ALL.to_vec(), chosen, &ready.script, tools)
-        .and_then(|export| export.replacing(cli.force).write(&STOPPED));
+        .map(|export| export.replacing(cli.force).proven_by(ready.proof.clone()))
+        .and_then(|export| export.write(&STOPPED));
     let exported = match exported {
         Ok(exported) => exported,
         Err(why) => return not_written(file, &why, cx),
     };
     for written in &exported.files {
         println!("{}", written.display());
+    }
+    if let Some(note) = text::whole_fonts(&exported.whole_fonts, cx) {
+        eprintln!("{}: {note}", file.display());
     }
     match tell_fonts(file, ready, cx) {
         true => Ended::WithWarnings,

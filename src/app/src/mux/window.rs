@@ -17,7 +17,7 @@ use hikari_matroska::mux::mtxcfg::NotImported;
 use hikari_matroska::mux::picks::{AttachedFile, PicksLeftOut, mime_type_of};
 use hikari_matroska::mux::presets::{PresetId, preset_from_plan};
 use hikari_matroska::mux::queue::MuxJobState;
-use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
+use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome};
 use hikari_matroska::mux::{
     ChapterSourceChoice, MkvToolNixTools, MuxAttachmentPlan, MuxError, MuxPlan, MuxSource,
     MuxTrackPlan, TrackType,
@@ -45,6 +45,7 @@ use super::presets::{NotSaved, PresetList};
 use super::queue::{self, NewJob};
 use super::recipe::{Exported, Part};
 use super::recipe_view::exported_lines;
+use super::subset;
 use super::template::{TemplateForm, preset_name};
 use super::{
     Added, CountedMux, LeftOut, OtherFiles, Planned, Script, Video, attached_file, chosen_folder,
@@ -1012,12 +1013,7 @@ impl MuxWindow {
         };
         let (sender, mut progress) = mpsc::unbounded();
         let script = Arc::clone(&self.script);
-        let proof = match (&self.fonts, &self.font_inputs, font_service(cx)) {
-            (Fonts::Checked(check), Some(inputs), Some(service)) => {
-                FontProof::new(&service, inputs, check, &self.font_ticks, &plan)
-            }
-            _ => None,
-        };
+        let proof = self.font_proof(&plan, cx);
         let outcome = on_own_thread(move || {
             let _keep_until_done = (script, CountedMux::new());
             let mut last = None;
@@ -1028,19 +1024,8 @@ impl MuxWindow {
                     let _ = sender.unbounded_send(*percent);
                 }
             };
-            let check_the_fonts = |muxed: &Path| match &proof {
-                Some(proof) => proof.check(&tools, muxed, &cancel),
-                None => Ok(Vec::new()),
-            };
             plan.input_hash = Some(input_hash(&plan, &cancel)?);
-            run_mkvmerge(
-                &tools,
-                &plan,
-                replace,
-                Some(&cancel),
-                report,
-                check_the_fonts,
-            )
+            subset::run(&tools, plan, proof, replace, &cancel, report)
         });
         cx.spawn_in(window, async move |this, cx| {
             while let Some(now) = progress.next().await {
@@ -1059,6 +1044,15 @@ impl MuxWindow {
         })
         .detach();
         cx.notify();
+    }
+
+    pub(super) fn font_proof(&self, plan: &MuxPlan, cx: &App) -> Option<FontProof> {
+        match (&self.fonts, &self.font_inputs, font_service(cx)) {
+            (Fonts::Checked(check), Some(inputs), Some(service)) => {
+                FontProof::new(&service, inputs, check, &self.font_ticks, plan)
+            }
+            _ => None,
+        }
     }
 
     fn add_to_queue(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1617,7 +1611,11 @@ impl MuxWindow {
             } else {
                 p.muted
             };
-            rows = rows.child(row(tick.into_any_element(), font_note(font, cx), colour));
+            rows = rows.child(row(
+                tick.into_any_element(),
+                font_note(font, self.plan.subset_fonts, cx),
+                colour,
+            ));
         }
         rows
     }
@@ -1972,7 +1970,7 @@ impl MuxWindow {
                 "karaoke-check",
                 p.raw_accent,
                 tr(cx, "matroska-mux-exported"),
-                exported_lines(exported),
+                exported_lines(exported, cx),
             ),
             (Stage::WritingExport { .. }, _) => (
                 "mux",
@@ -2272,12 +2270,14 @@ pub(super) fn font_service(cx: &App) -> Option<Arc<dyn FontServicePort>> {
     Some(Arc::clone(&service.0))
 }
 
-fn font_note(font: &MuxFont, cx: &App) -> SharedString {
+fn font_note(font: &MuxFont, subset_fonts: bool, cx: &App) -> SharedString {
     let id = match &font.place {
         _ if !font.used => "matroska-mux-font-unused",
         _ if font.restricted => "matroska-mux-font-restricted",
         FontPlace::InVideo(_) => "matroska-mux-font-in-the-video",
-        FontPlace::New(_) => "matroska-mux-font-for-subtitles",
+        FontPlace::New(_) if !subset_fonts => "matroska-mux-font-for-subtitles",
+        FontPlace::New(_) if font.can_be_subset => "matroska-mux-font-subset",
+        FontPlace::New(_) => "matroska-mux-font-not-subset",
     };
     tr(cx, id)
 }
