@@ -23,7 +23,7 @@ pub use compile::{
     GeneratedAssLine, GeneratedOrigin, GeneratedOutput, GeneratorContext, GeneratorFailure,
     GeneratorFile, GeneratorProvider, LineMaker, LineSource, LiveBlocks, LiveSource, MadeFrom,
     NoopGeneratorProvider, SOURCE_STAMP_KEY, SourceLines, ass_uu_decode, ass_uu_encode,
-    compile_to_ass, decode_generated, encode_generated, has_changed_generated_lines,
+    compile_to_ass, decode_generated, encode_generated, has_changed_generated_lines, line_makers,
     verify_compiled_ass, without_source_stamp,
 };
 pub use diagnostics::{HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity, ReadOnlyReason};
