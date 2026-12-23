@@ -9,8 +9,7 @@ use hikari_shell::commit_pending_edits;
 
 use super::{
     BASE_DIALOG_HEIGHT_PX, ExportConsent, ExportDialogEvent, ExportDialogView, ExportLineScope,
-    ExportQuestion, ExportQuestionKind, ExportReport, ExportWriteError, RunsOn, file_names,
-    kept_file_text, write_export,
+    ExportReport, ExportWriteError, RunsOn, file_names, folder_text, kept_file_text, write_export,
 };
 
 /// A file format that a plugin writes.
@@ -75,32 +74,23 @@ impl ExportDialogView {
         cx: &mut Context<Self>,
     ) {
         let nothing = |cx: &App| text("export-there-is-nothing-to-export", &[], cx);
-        let mut destination = PathBuf::from(&self.destination);
-        if !destination.is_absolute() {
-            self.problem = text("export-enter-the-file-s-full", &[], cx);
-            return;
-        }
-        if destination.extension().is_none() {
-            destination.set_extension(&format.extension);
-        }
-        if destination.is_dir() {
-            let folder = [("arg1", destination.display().to_string())];
-            self.problem = text("export-is-a-folder", &folder, cx);
-            return;
-        }
+        let destination = match self.typed_destination(cx) {
+            Ok(destination) => destination,
+            Err(problem) => {
+                self.problem = problem;
+                return;
+            }
+        };
         let own = (self.document_id).and_then(|id| self.workspace.read(cx).destination(id));
-        if let Some(problem) = kept_file_text(&destination, own, cx) {
+        let refused =
+            folder_text(&destination, cx).or_else(|| kept_file_text(&destination, own, cx));
+        if let Some(problem) = refused {
             self.problem = problem;
             return;
         }
         self.destination = destination.to_string_lossy().into_owned();
         if destination.exists() && !consent.replace.contains(&destination) {
-            self.question = Some(ExportQuestion {
-                kind: ExportQuestionKind::ReplaceExisting,
-                detail: String::new(),
-                replaced: vec![destination],
-                consent,
-            });
+            self.ask_to_replace(vec![destination], consent, cx);
             return;
         }
         let session = self.target_session(cx);
