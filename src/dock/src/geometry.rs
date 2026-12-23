@@ -173,36 +173,6 @@ pub fn resized_from(
     ScreenRect::new(left, top, right - left, bottom - top)
 }
 
-/// Drop target zone relative to an existing dock group or the outer dock area edges.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum DropZone {
-    InnerLeft,
-    InnerRight,
-    InnerTop,
-    InnerBottom,
-    InnerCenter,
-    OuterLeft,
-    OuterRight,
-    OuterTop,
-    OuterBottom,
-}
-
-impl DropZone {
-    pub const fn is_outer(self) -> bool {
-        matches!(
-            self,
-            Self::OuterLeft | Self::OuterRight | Self::OuterTop | Self::OuterBottom
-        )
-    }
-}
-
-/// Returns whether dropping `source` panels onto `target` at `zone` is allowed:
-/// outer-edge drops are always allowed, while inner/tab drops are refused if every panel in
-/// `target` is already being dragged in `source` (which would empty the target group).
-pub fn drop_keeps_its_group<T: PartialEq>(zone: DropZone, source: &[T], target: &[T]) -> bool {
-    zone.is_outer() || target.iter().any(|panel| !source.contains(panel))
-}
-
 fn whole_on(frame: ScreenRect, target: ScreenRect) -> ScreenRect {
     let outer_w = frame.width.min(target.width);
     let outer_h = frame.height.min(target.height);
