@@ -2940,6 +2940,7 @@ impl ProblemsPanelView {
                                 "qcNotesEmptyImport",
                                 self.tr("qc-notes-import-notes-file-8c5135f4", cx),
                             )
+                            .elide()
                             .disabled(!editable)
                             .on_click(cx.listener(|this, _, _, cx| this.open_qc_import(cx))),
                         )
@@ -2948,6 +2949,7 @@ impl ProblemsPanelView {
                                 "qcNotesEmptyPaste",
                                 self.tr("qc-notes-import-from-the-clipboard", cx),
                             )
+                            .elide()
                             .disabled(!editable || !Self::clipboard_has_notes(cx))
                             .on_click(cx.listener(|this, _, _, cx| this.import_qc_clipboard(cx))),
                         ),
