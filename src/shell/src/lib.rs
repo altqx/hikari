@@ -43,6 +43,7 @@ pub mod line_jumps;
 pub mod line_loop;
 pub mod line_step;
 pub mod line_suggestions;
+pub mod list_window;
 pub mod lua_trust;
 pub mod lua_trust_bar;
 pub mod markdown;
@@ -62,7 +63,6 @@ pub mod panel_commands;
 pub mod pending_edits;
 pub mod plugin_content;
 pub mod pointer_focus;
-pub mod popup_dropdown;
 pub mod popup_kit;
 pub mod popup_window;
 pub mod preferences;
@@ -220,6 +220,7 @@ pub use line_jumps::{LineJump, LineJumpGlobal, show_line_in_grid};
 pub use line_loop::LineLoop;
 pub use line_step::{LineStep, select_only};
 pub use line_suggestions::{EditedPlace, LineSuggestions, LineSuggestionsHandle, line_suggestions};
+pub use list_window::{ListPlace, ListWindow, widest_text};
 pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
 pub use lua_trust_bar::LuaTrustBar;
 pub use menu_bar::{
@@ -274,11 +275,6 @@ pub use plugin_content::{
 pub use pointer_focus::{
     PanelScope, focus_stays, follows_pointer, install_pointer_focus, note_used_text_field,
     watch_pointer,
-};
-pub use popup_dropdown::{
-    DEFAULT_FILTER_THRESHOLD, PopupDropdownCallback, PopupDropdownEvent, PopupDropdownGeometry,
-    PopupDropdownHandle, PopupDropdownLayout, PopupDropdownOutcome, PopupDropdownSpec,
-    PopupDropdownState, PopupDropdownWindow, PopupPlacementSide, open_popup_dropdown,
 };
 pub use popup_kit::{
     CalendarDate, ContextMenuFieldKind, InlineBarEvent, InlineBarHost, ListChooser,

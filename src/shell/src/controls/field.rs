@@ -2,19 +2,20 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, IntoElement, KeyDownEvent, MouseButton, Pixels, Render, RenderOnce,
-    ScrollHandle, SharedString, Stateful, Subscription, Task, Window, accesskit, anchored, canvas,
-    deferred, div, point, prelude::*, px,
+    Anchor, AnyElement, AnyWindowHandle, App, Bounds, Context, Div, ElementId, Entity,
+    EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, MouseButton,
+    Pixels, Render, RenderOnce, ScrollHandle, SharedString, Size, Stateful, Subscription, Task,
+    Window, accesskit, anchored, canvas, deferred, div, point, prelude::*, px, size,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::Tier;
-use hikari_theme::{Colour, UiFont};
+use hikari_theme::{Colour, UiFont, UiFontStyled as _};
 
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
+use crate::list_window::{ListPlace, ListWindow, widest_text};
 use crate::text_menu::TextMenu;
 
 use super::choice_list::{ChoiceDetail, ChoiceList, ChoiceSearch};
@@ -755,6 +756,91 @@ impl ComboPresets {
 struct ComboPopup {
     open: bool,
     bounds: Option<Bounds<Pixels>>,
+    own_window: Option<ListWindow>,
+}
+
+impl ComboPopup {
+    fn close_own_window(&mut self, cx: &mut App) {
+        if let Some(list) = self.own_window.take() {
+            list.close(cx);
+        }
+    }
+}
+
+/// What the list of [`ComboBox::in_own_window`] shows.
+struct ComboList {
+    id: ElementId,
+    items: Rc<[SharedString]>,
+    current: Option<usize>,
+    on_select: Option<SelectHandler>,
+}
+
+impl ComboList {
+    fn wanted(&self, window: &Window, cx: &App) -> Size<Pixels> {
+        let text = widest_text(self.items.iter(), FontWeight::SEMIBOLD, window, cx);
+        size(
+            text + px(2.0 * LIST_ROW_PADDING + LIST_FRAME),
+            px(self.items.len() as f32 * ComboBox::ROW_HEIGHT + LIST_FRAME),
+        )
+    }
+
+    fn open(
+        self,
+        face: Bounds<Pixels>,
+        popup: &Entity<ComboPopup>,
+        window: &Window,
+        cx: &mut App,
+    ) -> ListWindow {
+        let place = ListPlace {
+            face,
+            wanted: self.wanted(window, cx),
+            gap: px(0.0),
+        };
+        let host = window.window_handle();
+        let popup = popup.downgrade();
+        ListWindow::open(
+            place,
+            move |_, _| ComboListWindow { list: self, host },
+            move |cx| {
+                let _ = popup.update(cx, |popup, _| {
+                    popup.open = false;
+                    popup.own_window = None;
+                });
+                let _ = host.update(cx, |_, window, _| window.refresh());
+            },
+            window,
+            cx,
+        )
+    }
+}
+
+struct ComboListWindow {
+    list: ComboList,
+    host: AnyWindowHandle,
+}
+
+impl Render for ComboListWindow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let ComboList {
+            id,
+            items,
+            current,
+            on_select,
+        } = &self.list;
+        let (host, on_select) = (self.host, on_select.clone());
+        let list = ComboPopupList::new(id.clone(), Bounds::default(), Rc::clone(items), *current)
+            .on_dismiss(|window, _| window.remove_window())
+            .on_select(move |index, _, cx| {
+                if let Some(select) = &on_select {
+                    let _ = host.update(cx, |_, window, cx| select(index, window, cx));
+                }
+            });
+        let list = ComboPopupList {
+            fills_window: true,
+            ..list
+        };
+        div().size_full().ui_font(cx).child(list)
+    }
 }
 
 /// qt-final's non-editable `ComboBox`: a raised 24 px face, 8 px text inset, a 10 × 5 muted
@@ -776,6 +862,7 @@ pub struct ComboBox {
     search: Option<(Rc<[ChoiceDetail]>, ChoiceSearch)>,
     presets: Option<ComboPresets>,
     list_min_width: f32,
+    in_own_window: bool,
     on_select: Option<SelectHandler>,
 }
 
@@ -811,6 +898,13 @@ impl ComboBox {
         self
     }
 
+    /// Opens a plain list in its own window, wide enough for its longest item and not limited by
+    /// the size of this one.
+    pub fn in_own_window(mut self) -> Self {
+        self.in_own_window = true;
+        self
+    }
+
     pub const ROW_HEIGHT: f32 = 24.0;
     /// qt-final's `FieldBackground` implicit width, the narrowest a combo box draws by default.
     pub const MIN_WIDTH: f32 = 120.0;
@@ -834,6 +928,7 @@ impl ComboBox {
             search: None,
             presets: None,
             list_min_width: 0.0,
+            in_own_window: false,
             on_select: None,
         }
     }
@@ -944,10 +1039,12 @@ impl RenderOnce for ComboBox {
         let c = ControlColours::active(cx);
         let enabled = !self.disabled;
         let popup =
-            window.use_keyed_state(ElementId::from((self.id.clone(), "popup")), cx, |_, _| {
+            window.use_keyed_state(ElementId::from((self.id.clone(), "popup")), cx, |_, cx| {
+                cx.on_release(ComboPopup::close_own_window).detach();
                 ComboPopup {
                     open: false,
                     bounds: None,
+                    own_window: None,
                 }
             });
         let focus = enabled.then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
@@ -1004,8 +1101,14 @@ impl RenderOnce for ComboBox {
         )
         .child(
             canvas(
-                move |bounds, _, cx| {
-                    recorder.update(cx, |p, _| p.bounds = Some(bounds));
+                move |bounds, window, cx| {
+                    recorder.update(cx, |p, cx| {
+                        let moved = p.bounds.replace(bounds) != Some(bounds);
+                        if moved && p.own_window.is_some() {
+                            p.open = false;
+                            window.defer(cx, |window, _| window.refresh());
+                        }
+                    });
                 },
                 move |bounds, _, window, _| {
                     paint_chevron(window, combo_chevron(bounds, zoom, dir), false, chevron);
@@ -1047,6 +1150,14 @@ impl RenderOnce for ComboBox {
             face = face.on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let ks = &event.keystroke;
                 let len = key_items.len();
+                if keys.read(cx).own_window.is_some() {
+                    if ks.key == "escape" {
+                        keys.update(cx, |p, _| p.open = false);
+                        window.refresh();
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
                 let choose = |index: Option<usize>, window: &mut Window, cx: &mut App| {
                     if let (Some(index), Some(handler)) = (index, key_select.as_ref())
                         && Some(index) != current
@@ -1090,6 +1201,29 @@ impl RenderOnce for ComboBox {
         }
 
         let mut root = div().relative().child(face);
+        if self.in_own_window {
+            let list = ComboList {
+                id: ElementId::from((self.id.clone(), "list")),
+                items,
+                current,
+                on_select,
+            };
+            popup.update(cx, |p, cx| match (open, &p.own_window) {
+                (false, Some(_)) => p.close_own_window(cx),
+                (true, None) => {
+                    if let Some(face) = p.bounds {
+                        p.own_window = Some(list.open(face, &popup, window, cx));
+                    }
+                }
+                _ => {}
+            });
+            return root.when(open, |root| {
+                root.on_mouse_down_out(move |_, window, cx| {
+                    popup.update(cx, |p, _| p.open = false);
+                    window.refresh();
+                })
+            });
+        }
         if open && let Some(anchor) = popup.read(cx).bounds {
             let closer = popup.clone();
             let face_focus = focus.clone();
@@ -1394,6 +1528,9 @@ impl RenderOnce for EditableComboBox {
 
 pub type DismissHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
+const LIST_FRAME: f32 = 4.0;
+const LIST_ROW_PADDING: f32 = 6.0;
+
 struct PopupListState {
     focus: FocusHandle,
     highlighted: Option<usize>,
@@ -1415,6 +1552,7 @@ pub struct ComboPopupList {
     current: Option<usize>,
     presets: Option<ComboPresets>,
     min_width: f32,
+    fills_window: bool,
     on_select: Option<SelectHandler>,
     on_dismiss: Option<DismissHandler>,
 }
@@ -1435,6 +1573,7 @@ impl ComboPopupList {
             current,
             presets: None,
             min_width: 0.0,
+            fills_window: false,
             on_select: None,
             on_dismiss: None,
         }
@@ -1480,12 +1619,13 @@ impl RenderOnce for ComboPopupList {
             }
             state.update(cx, |s, _| s.focused = true);
         }
-        let room = f32::from(window.viewport_size().height) - 12.0;
+        let margins = if self.fills_window { 0.0 } else { 12.0 };
+        let room = f32::from(window.viewport_size().height) - margins;
         let rows_height: f32 = match &self.presets {
             Some(presets) => (0..self.items.len()).map(|i| presets.row_height(i)).sum(),
             None => self.items.len() as f32 * ComboBox::ROW_HEIGHT,
         };
-        let height = (rows_height + 4.0).min(room.max(0.0));
+        let height = (rows_height + LIST_FRAME).min(room.max(0.0));
         let items = Rc::clone(&self.items);
         let len = items.len();
         let pick: SelectHandler = {
@@ -1587,7 +1727,7 @@ impl RenderOnce for ComboPopupList {
                 .aria_selected(Some(index) == current)
                 .flex_shrink_0()
                 .h(px(ComboBox::ROW_HEIGHT))
-                .px(px(6.0))
+                .px(px(LIST_ROW_PADDING))
                 .flex()
                 .flex_row_for(dir)
                 .items_center()
@@ -1625,6 +1765,9 @@ impl RenderOnce for ComboPopupList {
             row = row.on_click(move |_, window, cx| row_pick(index, window, cx));
             list = list.child(row);
         }
+        if self.fills_window {
+            return list.size_full().rounded_none().into_any_element();
+        }
         deferred(
             anchored()
                 .attach(self.anchor, Anchor::TopLeft)
@@ -1633,6 +1776,7 @@ impl RenderOnce for ComboPopupList {
                 .child(div().child(list).child(crate::covers_web_views())),
         )
         .with_priority(1)
+        .into_any_element()
     }
 }
 
