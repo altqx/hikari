@@ -1,28 +1,31 @@
-use crate::cli::{
-    AgentBadge, AgentCli, AgentCompat as CliAgentCompat, AgentInstall, AgentInstallMethod,
-    AgentUpdateOutcome, agent_badge,
-};
 use crate::features::{AiFeatures, ComponentJob, DynKeyStore};
 use crate::providers::{
     Config, ErrorKind, Model, Preset, Provider, SaveError, SearchService, error_kind_id,
     preset_from_id, preset_id, searches_natively, wire_id,
 };
-use crate::signin::{AiSignIn, SignInFailure, SignInFlow, SignInProgress, openable};
+use crate::signin::{AiSignIn, openable};
 use crate::updater::{AgentCompat as SidecarAgentCompat, SidecarDownloadError, SidecarRollback};
+use antigravity::GoogleSignIn;
+use external_agents::{AgentEntry, CustomProgram, new_agent_entries};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 use url::Url;
 
+mod antigravity;
+mod codex;
+mod external_agents;
 mod provider_drafts;
 mod roles;
 mod search_keys;
 
+pub use antigravity::AntigravityState;
+pub use codex::CodexState;
+pub use external_agents::{AgentRow, CustomAgentRow};
 pub use search_keys::SearchWork;
 
 pub fn what_is_sent_url() -> &'static str {
@@ -67,42 +70,6 @@ pub fn download_error_id(error: SidecarDownloadError) -> &'static str {
         SidecarDownloadError::Network => "downloadNetwork",
         SidecarDownloadError::Mismatch | SidecarDownloadError::Unpack => "downloadDamaged",
         SidecarDownloadError::Disk => "downloadDisk",
-    }
-}
-
-fn method_id(method: AgentInstallMethod) -> &'static str {
-    match method {
-        AgentInstallMethod::Native => "native",
-        AgentInstallMethod::Npm => "npm",
-        AgentInstallMethod::Pnpm => "pnpm",
-        AgentInstallMethod::Bun => "bun",
-        AgentInstallMethod::Yarn => "yarn",
-        AgentInstallMethod::Volta => "volta",
-        AgentInstallMethod::Homebrew => "homebrew",
-        AgentInstallMethod::WinGet => "winget",
-        AgentInstallMethod::Chocolatey => "chocolatey",
-        AgentInstallMethod::Mise => "mise",
-        AgentInstallMethod::Unknown => "unknown",
-    }
-}
-
-fn badge_id(badge: AgentBadge) -> &'static str {
-    match badge {
-        AgentBadge::Current => "current",
-        AgentBadge::UpdateAvailable => "update",
-        AgentBadge::Unsupported => "unsupported",
-        AgentBadge::KnownBroken => "broken",
-        AgentBadge::Unknown => "",
-    }
-}
-
-fn outcome_id(outcome: AgentUpdateOutcome) -> &'static str {
-    match outcome {
-        AgentUpdateOutcome::Updated => "updated",
-        AgentUpdateOutcome::Unchanged => "unchanged",
-        AgentUpdateOutcome::TimedOut => "timedOut",
-        AgentUpdateOutcome::Cancelled => "cancelled",
-        AgentUpdateOutcome::Failed => "failed",
     }
 }
 
@@ -199,22 +166,6 @@ pub struct ComponentsState {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CodexState {
-    pub found: bool,
-    pub path: String,
-    pub version: String,
-    pub can_import: bool,
-    pub signed_in: Option<bool>,
-    pub email: String,
-    pub state: String,
-    pub user_code: String,
-    pub expires_at: i64,
-    pub browser_available: bool,
-    pub error: String,
-    pub host: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchState {
     pub service: String,
     pub has_key: bool,
@@ -226,42 +177,9 @@ pub struct SearchState {
     pub saved_keys: usize,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AgentRow {
-    pub id: String,
-    pub found: bool,
-    pub missing: String,
-    pub refused: String,
-    pub path: String,
-    pub version: String,
-    pub latest: String,
-    pub badge: String,
-    pub method: String,
-    pub minimum: String,
-    pub can_update: bool,
-    pub command: String,
-    pub session: bool,
-    pub state: String,
-    pub outcome: String,
-    pub last_line: String,
-}
-
 struct Probed {
     provider: Provider,
     models: Vec<Model>,
-}
-
-#[derive(Default)]
-struct AgentEntry {
-    cli: Option<AgentCli>,
-    missing: String,
-    install: AgentInstall,
-    latest: String,
-    session: bool,
-    updating: bool,
-    cancel: Option<Arc<AtomicBool>>,
-    outcome: String,
-    last_line: String,
 }
 
 type OpenUrlFn = Arc<dyn Fn(&Url) + Send + Sync>;
@@ -281,7 +199,10 @@ struct Inner {
     component_state: String,
     component_error: String,
     codex: CodexState,
+    codex_run: u64,
+    google: GoogleSignIn,
     agents: BTreeMap<String, AgentEntry>,
+    custom_programs: HashMap<String, CustomProgram>,
     search: SearchState,
     search_generation: u64,
     sign_in_page: Option<Url>,
@@ -301,10 +222,6 @@ pub struct AiSettingsController {
 
 impl AiSettingsController {
     pub fn new(features: AiFeatures) -> Self {
-        let mut agents = BTreeMap::new();
-        for name in ["claude", "codex"] {
-            agents.insert(name.to_owned(), AgentEntry::default());
-        }
         let ctrl = Self {
             features: features.clone(),
             inner: Arc::new(Mutex::new(Inner {
@@ -320,7 +237,10 @@ impl AiSettingsController {
                     browser_available: true,
                     ..CodexState::default()
                 },
-                agents,
+                codex_run: 0,
+                google: GoogleSignIn::default(),
+                agents: new_agent_entries(),
+                custom_programs: HashMap::new(),
                 search: SearchState::default(),
                 search_generation: 0,
                 sign_in_page: None,
@@ -360,12 +280,14 @@ impl AiSettingsController {
 
     fn switched(&self, on: bool) {
         self.cancel_sign_in();
+        self.cancel_antigravity_sign_in();
         {
             let mut st = self.inner.lock().expect("settings ctrl");
             st.codex = CodexState {
                 browser_available: true,
                 ..CodexState::default()
             };
+            st.google.forget();
             st.status.clear();
             st.search = SearchState::default();
             st.search_generation += 1;
@@ -602,99 +524,6 @@ impl AiSettingsController {
         }
     }
 
-    pub fn codex(&self) -> CodexState {
-        self.inner.lock().expect("settings ctrl").codex.clone()
-    }
-
-    pub fn codex_signed_out(&self) -> bool {
-        self.inner.lock().expect("settings ctrl").codex.signed_in == Some(false)
-    }
-
-    pub fn check_codex(&self) {
-        let Some(sign_in) = self.features.sign_in() else {
-            return;
-        };
-        let can_import = self
-            .features
-            .ports()
-            .codex_auth_path
-            .as_deref()
-            .and_then(crate::signin::session_from_codex_auth)
-            .is_some();
-        let session = sign_in.codex_session();
-        let mut st = self.inner.lock().expect("settings ctrl");
-        st.codex.can_import = can_import;
-        if let Some(sess) = session {
-            st.codex.signed_in = Some(true);
-            st.codex.email = sess.email;
-            st.codex.error.clear();
-        } else {
-            st.codex.signed_in = Some(false);
-            st.codex.email.clear();
-        }
-    }
-
-    pub fn sign_in_codex_device(&self) -> Result<String, SignInFailure> {
-        self.run_codex_flow(SignInFlow::CodexDevice, false)
-    }
-
-    pub fn sign_in_codex_browser(&self) -> Result<String, SignInFailure> {
-        self.run_codex_flow(SignInFlow::CodexBrowser, true)
-    }
-
-    fn run_codex_flow(
-        &self,
-        flow: SignInFlow,
-        open_at_once: bool,
-    ) -> Result<String, SignInFailure> {
-        let Some(sign_in) = self.features.sign_in() else {
-            return Err(SignInFailure::new("unavailable", "AI is off", ""));
-        };
-        {
-            let mut st = self.inner.lock().expect("settings ctrl");
-            st.codex.state = "starting".to_owned();
-            st.codex.error.clear();
-            st.codex.host.clear();
-            st.codex.user_code.clear();
-            st.running_sign_in = Some(Arc::clone(&sign_in));
-        }
-        let inner = Arc::clone(&self.inner);
-        let result = sign_in.run_sync(flow, move |progress: SignInProgress| {
-            let open_cb = {
-                let mut st = inner.lock().expect("settings ctrl");
-                st.codex.state = progress.step.clone();
-                st.codex.user_code = progress.user_code.clone();
-                st.codex.expires_at = progress.expires_at;
-                st.codex.browser_available = progress.browser_available;
-                st.sign_in_page = Some(progress.open_url.clone());
-                open_at_once.then(|| st.open_url.clone()).flatten()
-            };
-            if let Some(open) = open_cb
-                && openable(&progress.open_url)
-            {
-                open(&progress.open_url);
-            }
-        });
-        let mut st = self.inner.lock().expect("settings ctrl");
-        match result {
-            Ok(signed) => {
-                st.codex.signed_in = Some(true);
-                st.codex.email = signed.email.clone();
-                st.codex.state.clear();
-                st.codex.user_code.clear();
-                st.codex.error.clear();
-                Ok(signed.email)
-            }
-            Err(fail) => {
-                st.codex.state.clear();
-                st.codex.user_code.clear();
-                st.codex.error = fail.kind.clone();
-                st.codex.host = fail.host.clone();
-                Err(fail)
-            }
-        }
-    }
-
     pub fn open_sign_in_page(&self) -> Option<Url> {
         let (url, open_cb) = {
             let st = self.inner.lock().expect("settings ctrl");
@@ -712,8 +541,11 @@ impl AiSettingsController {
     pub fn cancel_sign_in(&self) {
         let running = {
             let mut st = self.inner.lock().expect("settings ctrl");
+            st.codex_run += 1;
             st.codex.state.clear();
             st.codex.user_code.clear();
+            st.codex.error.clear();
+            st.codex.host.clear();
             st.sign_in_page = None;
             if st.draft.state == "signingIn" {
                 st.draft_generation += 1;
@@ -725,247 +557,6 @@ impl AiSettingsController {
             sign_in.cancel();
         }
         self.emit();
-    }
-
-    pub fn import_codex(&self) -> Result<String, SignInFailure> {
-        let Some(sign_in) = self.features.sign_in() else {
-            return Err(SignInFailure::new("unavailable", "AI is off", ""));
-        };
-        let path = self
-            .features
-            .ports()
-            .codex_auth_path
-            .clone()
-            .unwrap_or_default();
-        match sign_in.import_codex(&path) {
-            Ok(signed) => {
-                let mut st = self.inner.lock().expect("settings ctrl");
-                st.codex.signed_in = Some(true);
-                st.codex.email = signed.email.clone();
-                st.codex.error.clear();
-                Ok(signed.email)
-            }
-            Err(fail) => {
-                let mut st = self.inner.lock().expect("settings ctrl");
-                st.codex.error = fail.kind.clone();
-                st.codex.host = fail.host.clone();
-                Err(fail)
-            }
-        }
-    }
-
-    pub fn refresh_codex(&self) -> Result<String, SignInFailure> {
-        let Some(sign_in) = self.features.sign_in() else {
-            return Err(SignInFailure::new("unavailable", "AI is off", ""));
-        };
-        match sign_in.refresh_codex() {
-            Ok(signed) => {
-                let mut st = self.inner.lock().expect("settings ctrl");
-                st.codex.signed_in = Some(true);
-                st.codex.email = signed.email.clone();
-                st.codex.error.clear();
-                Ok(signed.email)
-            }
-            Err(fail) => {
-                let mut st = self.inner.lock().expect("settings ctrl");
-                if fail.kind == "expired" || fail.kind == "refused" || fail.kind == "notSignedIn" {
-                    st.codex.signed_in = Some(false);
-                    st.codex.email.clear();
-                }
-                st.codex.error = fail.kind.clone();
-                st.codex.host = fail.host.clone();
-                Err(fail)
-            }
-        }
-    }
-
-    pub fn sign_out_codex(&self) {
-        let Some(sign_in) = self.features.sign_in() else {
-            return;
-        };
-        let signed_out = sign_in.sign_out_codex();
-        {
-            let mut st = self.inner.lock().expect("settings ctrl");
-            if signed_out.is_err() {
-                st.codex.error = "keychain".to_owned();
-                return;
-            }
-            st.codex.signed_in = Some(false);
-            st.codex.email.clear();
-            st.codex.error.clear();
-        }
-        self.features.end_agent("codex");
-    }
-
-    pub fn agents(&self) -> Vec<AgentRow> {
-        let read_compat = self
-            .features
-            .updater()
-            .and_then(|u| u.try_lock().ok().map(|u| u.agent_compat().clone()));
-        let mut st = self.inner.lock().expect("settings ctrl");
-        if let Some(compat) = read_compat {
-            st.agent_compat = compat;
-        }
-        st.agents
-            .iter()
-            .map(|(name, a)| {
-                let refused = self.features.agent_refusal(name);
-                let compat = st
-                    .agent_compat
-                    .get(name)
-                    .map(|c| CliAgentCompat {
-                        minimum: c.minimum.clone(),
-                        broken: c.broken.clone(),
-                    })
-                    .unwrap_or_default();
-                let (found, path, version, badge) = match &a.cli {
-                    Some(cli) => (
-                        true,
-                        cli.path.clone(),
-                        cli.version.clone(),
-                        badge_id(agent_badge(&cli.version, &a.latest, &compat)).to_owned(),
-                    ),
-                    None => (false, String::new(), String::new(), String::new()),
-                };
-                AgentRow {
-                    id: name.clone(),
-                    found,
-                    missing: a.missing.clone(),
-                    refused,
-                    path,
-                    version,
-                    latest: a.latest.clone(),
-                    badge,
-                    method: method_id(a.install.method).to_owned(),
-                    minimum: compat.minimum,
-                    can_update: !a.install.program.is_empty(),
-                    command: a.install.manual_command.clone(),
-                    session: a.session,
-                    state: if a.updating {
-                        "updating".to_owned()
-                    } else {
-                        String::new()
-                    },
-                    outcome: a.outcome.clone(),
-                    last_line: a.last_line.clone(),
-                }
-            })
-            .collect()
-    }
-
-    pub fn check_agents(&self) {
-        self.features.refresh_agents();
-        self.refresh_agent_sessions();
-        let Some(ref find_fn) = self.features.ports().find_agent else {
-            return;
-        };
-        let names: Vec<String> = self
-            .inner
-            .lock()
-            .expect("settings ctrl")
-            .agents
-            .keys()
-            .cloned()
-            .collect();
-        for name in names {
-            if self
-                .inner
-                .lock()
-                .expect("settings ctrl")
-                .agents
-                .get(&name)
-                .is_some_and(|a| a.updating)
-            {
-                continue;
-            }
-            let (cli, missing) = find_fn(&name);
-            let install = cli
-                .as_ref()
-                .and_then(|c| self.features.ports().agent_install.as_ref().map(|f| f(c)))
-                .unwrap_or_default();
-            let latest = if cli.is_some() {
-                self.features
-                    .ports()
-                    .agent_latest
-                    .as_ref()
-                    .and_then(|f| f(&install))
-                    .unwrap_or_default()
-            } else {
-                String::new()
-            };
-            let mut st = self.inner.lock().expect("settings ctrl");
-            if name == "codex" {
-                st.codex.found = cli.is_some();
-                st.codex.path = cli.as_ref().map(|c| c.path.clone()).unwrap_or_default();
-                st.codex.version = cli.as_ref().map(|c| c.version.clone()).unwrap_or_default();
-            }
-            if let Some(a) = st.agents.get_mut(&name) {
-                a.cli = cli;
-                a.missing = missing;
-                a.install = install;
-                a.latest = latest;
-            }
-        }
-    }
-
-    pub fn update_agent(&self, agent: &str) {
-        self.refresh_agent_sessions();
-        let (install, path, version, cancel) = {
-            let mut st = self.inner.lock().expect("settings ctrl");
-            let Some(a) = st.agents.get_mut(agent) else {
-                return;
-            };
-            let Some(ref cli) = a.cli else {
-                return;
-            };
-            if a.install.program.is_empty() || a.session || a.updating {
-                return;
-            }
-            let cancel = Arc::new(AtomicBool::new(false));
-            a.updating = true;
-            a.cancel = Some(Arc::clone(&cancel));
-            a.outcome.clear();
-            a.last_line.clear();
-            (
-                a.install.clone(),
-                PathBuf::from(&cli.path),
-                cli.version.clone(),
-                cancel,
-            )
-        };
-        let (outcome, new_version, last_line) =
-            if let Some(ref upd_fn) = self.features.ports().agent_update {
-                upd_fn(&install, &path, &version)
-            } else {
-                crate::features::update_agent_cli(&install, &path, &version, &cancel)
-            };
-        let mut st = self.inner.lock().expect("settings ctrl");
-        if let Some(a) = st.agents.get_mut(agent) {
-            a.updating = false;
-            a.cancel = None;
-            a.outcome = outcome_id(outcome).to_owned();
-            a.last_line = last_line;
-            if outcome == AgentUpdateOutcome::Updated
-                && let Some(ref mut cli) = a.cli
-            {
-                cli.version = new_version;
-            }
-        }
-    }
-
-    pub fn cancel_agent_update(&self, agent: &str) {
-        if let Some(a) = self.inner.lock().expect("settings ctrl").agents.get(agent)
-            && let Some(ref cancel) = a.cancel
-        {
-            cancel.store(true, Ordering::SeqCst);
-        }
-    }
-
-    pub fn refresh_agent_sessions(&self) {
-        let mut st = self.inner.lock().expect("settings ctrl");
-        for (name, a) in &mut st.agents {
-            a.session = self.features.agent_sessions(name) > 0;
-        }
     }
 }
 

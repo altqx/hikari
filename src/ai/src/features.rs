@@ -1,4 +1,6 @@
-use crate::broker::{ANTIGRAVITY_SECRET, AgentBroker, AgentSpec, TokenFileLease};
+use crate::broker::{
+    ANTIGRAVITY_SECRET, AgentBroker, AgentSpec, AntigravitySignIn, TokenFileLease,
+};
 use crate::cli::{
     AgentCatalog, AgentCli, AgentInstall, AgentUpdateOutcome, UPDATE_TIMEOUT_MS,
     canonical_agent_path, start_agent_update,
@@ -475,6 +477,8 @@ pub struct AiFeaturePorts {
     pub file_sandbox_missing: Option<SandboxCoverageFn>,
     pub sandbox_launcher: Option<Arc<dyn SandboxLauncher>>,
     pub tools_channel_problem: Option<ToolsChannelCheckFn>,
+    /// Whether agents other than Claude run with Windows' low rights.
+    pub low_rights: bool,
     pub codex_auth_path: Option<PathBuf>,
     pub working_dir: Option<PathBuf>,
     pub use_catalog: bool,
@@ -615,7 +619,6 @@ struct AgentCache {
     refused_in_projects: BTreeSet<String>,
     file_sandbox_problem: Option<String>,
     tools_channel_problem: Option<String>,
-    tools_channel_checked: bool,
 }
 
 type BusySourceFn = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -666,6 +669,12 @@ impl WeakAiFeatures {
     pub fn upgrade(&self) -> Option<AiFeatures> {
         self.0.upgrade().map(|state| AiFeatures { state })
     }
+}
+
+fn custom_agent_at(rows: &[String], id: &str) -> Option<usize> {
+    rows.iter().position(|row| {
+        serde_json::from_str::<Value>(row).is_ok_and(|row| row["id"].as_str() == Some(id))
+    })
 }
 
 impl AiFeatures {
@@ -1982,25 +1991,35 @@ impl AiFeatures {
             .clone()
     }
 
-    pub fn set_custom_agents(&self, agents: &[AcpAgent]) {
-        let entries: Vec<String> = agents
-            .iter()
-            .map(|a| {
-                serde_json::to_string(&json!({
-                    "id": a.id,
-                    "name": a.name,
-                    "command": a.command,
-                    "arguments": a.arguments,
-                }))
-                .unwrap_or_default()
-            })
-            .collect();
-        let _ = self
-            .state
-            .settings
-            .lock()
-            .expect("settings")
-            .set(setting_ids::AI_AGENTS_CUSTOM, entries);
+    /// Adds `agent`, or replaces the one with its id in place.
+    pub fn save_custom_agent(&self, agent: &AcpAgent) {
+        let row = json!({
+            "id": agent.id,
+            "name": agent.name,
+            "command": agent.command,
+            "arguments": agent.arguments,
+        })
+        .to_string();
+        self.change_custom_agents(|rows| match custom_agent_at(rows, &agent.id) {
+            Some(at) => rows[at] = row,
+            None => rows.push(row),
+        });
+    }
+
+    pub fn remove_custom_agent(&self, id: &str) {
+        self.change_custom_agents(|rows| {
+            if let Some(at) = custom_agent_at(rows, id) {
+                rows.remove(at);
+            }
+        });
+    }
+
+    fn change_custom_agents(&self, change: impl FnOnce(&mut Vec<String>)) {
+        let mut settings = self.state.settings.lock().expect("settings");
+        let mut rows = settings.list(setting_ids::AI_AGENTS_CUSTOM);
+        change(&mut rows);
+        let _ = settings.set(setting_ids::AI_AGENTS_CUSTOM, rows);
+        drop(settings);
         self.sync_setting(setting_ids::AI_AGENTS_CUSTOM);
     }
 
@@ -2079,41 +2098,72 @@ impl AiFeatures {
         if agent == "claude" {
             return String::new();
         }
-        if let Some(ref sb_fn) = self.state.ports.file_sandbox_missing {
-            let problem = {
-                let mut inner = self.state.inner.lock().expect("features");
-                if inner.cache.file_sandbox_problem.is_none() {
-                    let missing = sb_fn();
-                    inner.cache.file_sandbox_problem = Some(if missing.is_empty() {
-                        String::new()
-                    } else {
-                        missing.join(", ")
-                    });
-                }
-                inner.cache.file_sandbox_problem.clone().unwrap_or_default()
-            };
-            if !problem.is_empty() {
-                return problem;
-            }
+        let problem = self.file_sandbox_problem();
+        if problem.is_empty() {
+            self.tools_channel_problem()
+        } else {
+            problem
         }
-        if let Some(ref ch_fn) = self.state.ports.tools_channel_problem {
-            let problem = {
-                let mut inner = self.state.inner.lock().expect("features");
-                if !inner.cache.tools_channel_checked {
-                    inner.cache.tools_channel_checked = true;
-                    inner.cache.tools_channel_problem = Some(ch_fn());
-                }
-                inner
-                    .cache
-                    .tools_channel_problem
-                    .clone()
-                    .unwrap_or_default()
-            };
-            if !problem.is_empty() {
-                return problem;
-            }
+    }
+
+    /// Why `agent` isn't offered: `sandbox`, `channel`, or empty when it is.
+    pub fn agent_refusal_kind(&self, agent: &str) -> &'static str {
+        if agent == "claude" {
+            ""
+        } else if !self.file_sandbox_problem().is_empty() {
+            "sandbox"
+        } else if !self.tools_channel_problem().is_empty() {
+            "channel"
+        } else {
+            ""
         }
-        String::new()
+    }
+
+    /// As [`Self::agent_refusal_kind`] for a custom agent's program, with `project` for one inside
+    /// an open Project.
+    pub fn program_refusal_kind(&self, program: &str) -> &'static str {
+        match self.agent_refusal_kind("acp:custom") {
+            "" if !self.acp_refusal(program).is_empty() => "project",
+            kind => kind,
+        }
+    }
+
+    pub fn runs_with_low_rights(&self, agent: &str) -> bool {
+        agent != "claude" && self.state.ports.low_rights
+    }
+
+    fn file_sandbox_problem(&self) -> String {
+        let Some(missing) = &self.state.ports.file_sandbox_missing else {
+            return String::new();
+        };
+        let mut inner = self.state.inner.lock().expect("features");
+        let problem = &mut inner.cache.file_sandbox_problem;
+        problem.get_or_insert_with(|| missing().join(", ")).clone()
+    }
+
+    fn tools_channel_problem(&self) -> String {
+        let Some(problem_of) = &self.state.ports.tools_channel_problem else {
+            return String::new();
+        };
+        let mut inner = self.state.inner.lock().expect("features");
+        let problem = &mut inner.cache.tools_channel_problem;
+        problem.get_or_insert_with(|| problem_of()).clone()
+    }
+
+    /// Google's sign-in for Antigravity, or `None` when it isn't installed or not offered.
+    pub fn antigravity_sign_in(&self) -> Option<AntigravitySignIn<DynKeyStore>> {
+        if !self.agent_refusal(ANTIGRAVITY_AGENT_ID).is_empty() {
+            return None;
+        }
+        let mut agents = self.acp_agents().into_iter();
+        let antigravity = agents.find(|agent| agent.id == ANTIGRAVITY_AGENT_ID)?;
+        let spec = self.state.ports.acp_spec.as_ref()?(&antigravity, None)?;
+        let lease = {
+            let inner = self.state.inner.lock().expect("features");
+            inner.live.as_ref()?.antigravity.clone()?
+        };
+        let launcher = self.state.ports.sandbox_launcher.clone();
+        Some(AntigravitySignIn::new(spec, launcher, lease))
     }
 
     pub fn offered_agents(&self) -> Vec<String> {

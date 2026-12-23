@@ -229,20 +229,30 @@ fn acp_agents_found_and_users_own_added_again_when_list_changes() {
             "hikarisub",
         ))
     }));
-    let ai = AiFeatures::new(settings, ports);
+    let ai = AiFeatures::new(Arc::clone(&settings), ports);
     assert!(ai.sidecar_for_action().is_some());
     assert!(ai.agent_broker().unwrap().has_spec("acp:opencode"));
     assert!(!ai.agent_broker().unwrap().has_spec("acp:custom-1"));
 
-    ai.set_custom_agents(&[AcpAgent {
+    let unknown = r#"{"id":"from a newer version","run":"x"}"#.to_owned();
+    let stored = Arc::clone(&settings);
+    let stored = || stored.lock().unwrap().list(setting_ids::AI_AGENTS_CUSTOM);
+    let rows = vec![unknown.clone()];
+    let set = settings
+        .lock()
+        .unwrap()
+        .set(setting_ids::AI_AGENTS_CUSTOM, rows);
+    set.unwrap();
+    ai.save_custom_agent(&AcpAgent {
         id: "custom-1".to_owned(),
         name: "My ACP".to_owned(),
         command: "my-acp".to_owned(),
-        arguments: String::new(),
-        program: String::new(),
-    }]);
+        ..AcpAgent::default()
+    });
     assert!(ai.agent_broker().unwrap().has_spec("acp:custom-1"));
-    ai.set_custom_agents(&[]);
+    assert_eq!(stored().len(), 2);
+    ai.remove_custom_agent("custom-1");
+    assert_eq!(stored(), [unknown]);
     assert!(!ai.agent_broker().unwrap().has_spec("acp:custom-1"));
     assert!(ai.agent_broker().unwrap().has_spec("acp:opencode"));
     let _ = fs::remove_dir_all(&dir);

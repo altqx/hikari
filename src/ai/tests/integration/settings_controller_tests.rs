@@ -565,6 +565,35 @@ fn signing_out_of_codex_ends_it_unless_the_keychain_refuses() {
 }
 
 #[test]
+fn a_cancelled_codex_sign_in_leaves_nothing_and_one_openai_ended_says_so() {
+    let env = Env::new("codex-ends", false);
+    let set_mode = |mode: &str| mode.clone_into(&mut env.http.mode.lock().unwrap());
+    set_mode("hang-device");
+    let (changed, changes) = mpsc::channel();
+    env.ctrl
+        .on_changed(Arc::new(move || changed.send(()).is_ok()));
+    env.ctrl.sign_in_codex_in_background(false);
+    while env.ctrl.codex().state != "code" {
+        changes.recv_timeout(Duration::from_secs(20)).unwrap();
+    }
+    assert_eq!(env.ctrl.codex().user_code, "ABCD-1234");
+    env.ctrl.cancel_sign_in();
+    let cancelled = env.ctrl.codex();
+    assert_eq!((&*cancelled.state, &*cancelled.error), ("", ""));
+    assert_eq!(cancelled.signed_in, None);
+
+    set_mode("ok");
+    let email = env.ctrl.sign_in_codex_device().unwrap();
+    assert_eq!(email, "user@example.com");
+    assert_eq!(env.ctrl.codex().signed_in, Some(true));
+
+    set_mode("refuse-refresh");
+    env.ctrl.check_codex();
+    let ended = env.ctrl.codex();
+    assert_eq!((ended.signed_in, &*ended.error), (Some(false), "expired"));
+}
+
+#[test]
 fn adding_gemini_tests_typed_key_then_stores_it_and_models() {
     let e = Env::new("add-gemini", true);
     e.ctrl.open_draft();
