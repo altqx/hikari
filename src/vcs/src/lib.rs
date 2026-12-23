@@ -12,6 +12,7 @@ pub mod engine;
 pub mod env;
 pub mod error;
 pub mod file_change;
+mod file_merge;
 pub mod guards;
 pub mod history;
 pub mod hosts;
@@ -58,6 +59,7 @@ pub use env::{
 };
 pub use error::{VcsFailure, VcsProblem};
 pub use file_change::{ChangedPart, Compared, FileChange, FileVersion};
+pub use file_merge::{BadAnswer, FileMerge, MergeAnswer, MergeConflict, MergeSide};
 pub use guards::{
     IndexLock, LARGE_FILE_BYTES, LargeFile, StagedAll, is_video_or_audio, starter_gitignore,
 };

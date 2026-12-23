@@ -286,7 +286,7 @@ impl GitEngine {
         Ok(version_of(out.stdout))
     }
 
-    fn on_disk(&self, repo: &Path, path: &str) -> Result<FileVersion, VcsFailure> {
+    pub(crate) fn on_disk(&self, repo: &Path, path: &str) -> Result<FileVersion, VcsFailure> {
         if is_beyond_a_link(repo, path) {
             return Err(outside_repository(path));
         }
@@ -309,7 +309,7 @@ impl GitEngine {
         Ok(version_of(fs::read(path).map_err(unreadable)?))
     }
 
-    fn staged_mode(&self, repo: &Path, path: &str) -> Result<String, VcsFailure> {
+    pub(crate) fn staged_mode(&self, repo: &Path, path: &str) -> Result<String, VcsFailure> {
         let args = svec(&["--literal-pathspecs", "ls-files", "-s", "-z", "--", path]);
         let out = self.run_untrusted(repo, &args, self.list_bytes(), b"")?;
         check_output(&out, repo)?;
@@ -322,7 +322,12 @@ impl GitEngine {
         }
     }
 
-    fn store(&self, repo: &Path, how: &[&str], contents: &[u8]) -> Result<String, VcsFailure> {
+    pub(crate) fn store(
+        &self,
+        repo: &Path,
+        how: &[&str],
+        contents: &[u8],
+    ) -> Result<String, VcsFailure> {
         let mut args = svec(&["hash-object", "-w", "--stdin"]);
         args.extend(svec(how));
         let out = self.run_trusted(repo, &args, contents, TimeLimit::Write)?;
@@ -330,7 +335,13 @@ impl GitEngine {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     }
 
-    fn set_staged(&self, repo: &Path, path: &str, mode: &str, id: &str) -> Result<(), VcsFailure> {
+    pub(crate) fn set_staged(
+        &self,
+        repo: &Path,
+        path: &str,
+        mode: &str,
+        id: &str,
+    ) -> Result<(), VcsFailure> {
         let entry = format!("{mode},{id},{path}");
         self.write(repo, &svec(&["update-index", "--cacheinfo", &entry]))
     }

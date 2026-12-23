@@ -11,8 +11,8 @@ use crate::error::{VcsFailure, VcsProblem};
 
 pub(crate) const ATTRIBUTES_FILE: &str = ".gitattributes";
 
-const HSS_START: &[u8] = b"HikariSub Source ";
-const EMPTY_HSS: &[u8] = b"HikariSub Source 1\n";
+pub(crate) const HSS_START: &[u8] = b"HikariSub Source ";
+pub(crate) const EMPTY_HSS: &[u8] = b"HikariSub Source 1\n";
 
 /// Status of HikariSub's Git merge and diff drivers in a repository.
 #[derive(Debug, Clone, PartialEq, Eq)]

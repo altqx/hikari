@@ -4,8 +4,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_vcs::{
-    ChangedPart, Compared, FileChange, FileVersion, GitEngine, HssChanges, TrustMode, VcsProblem,
-    diff_ass, diff_text, find_git_executable,
+    ChangedPart, Compared, FileChange, FileVersion, GitEngine, HssChanges, MergeAnswer, TrustMode,
+    VcsProblem, diff_ass, diff_text, find_git_executable,
 };
 
 const EPISODE: &str = "\u{FEFF}[Script Info]\r\n; a comment\r\nTitle: One\r\n\r\n\
@@ -278,6 +278,42 @@ fn line_endings_that_git_converts_are_no_change_and_hunks_are_stored_converted()
         .unwrap();
     let on_disk = fs::read(repo.folder.join("notes.txt")).unwrap();
     assert_eq!(on_disk, b"one\r\ntwo\r\nTHREE\r\n");
+}
+
+#[test]
+fn a_finished_merge_is_staged_and_on_disk_unless_the_file_changed() {
+    let repo = TestRepo::new();
+    let (folder, engine) = (&repo.folder, &repo.engine);
+    repo.commit("[v2] ep01.ass", EPISODE);
+    repo.git(&["switch", "-q", "-c", "side"]);
+    let theirs = EPISODE
+        .replace("First", "Theirs")
+        .replace("Third", "Third, too");
+    repo.commit("[v2] ep01.ass", &theirs);
+    repo.git(&["switch", "-q", "main"]);
+    repo.commit("[v2] ep01.ass", EPISODE.replace("First", "Yours"));
+    let merged = engine.merge(folder, hikari_vcs::RefName::Branch("side"));
+    assert_eq!(merged.unwrap_err().problem, VcsProblem::Conflict);
+
+    let merge = engine.open_merge(folder, "[v2] ep01.ass").unwrap().unwrap();
+    assert_eq!((merge.conflicts.len(), merge.merged_alone), (1, 1));
+    let result = merge.result(&[MergeAnswer::Theirs]).unwrap();
+    let with_markers = fs::read(folder.join("[v2] ep01.ass")).unwrap();
+    repo.write("[v2] ep01.ass", "written by hand");
+    let refused = engine.finish_merge(folder, &merge, &result).unwrap_err();
+    assert_eq!(refused.problem, VcsProblem::ChangedMeanwhile);
+
+    repo.write("[v2] ep01.ass", with_markers);
+    engine.finish_merge(folder, &merge, &result).unwrap();
+    assert_eq!(repo.staged("[v2] ep01.ass"), theirs);
+    let on_disk = fs::read_to_string(folder.join("[v2] ep01.ass")).unwrap();
+    assert_eq!(on_disk, theirs);
+    assert!(
+        engine
+            .open_merge(folder, "[v2] ep01.ass")
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

@@ -167,6 +167,12 @@ fn is_hss(path: &str) -> bool {
     extension.is_some_and(|extension| extension.eq_ignore_ascii_case("hss"))
 }
 
+pub(crate) fn hss_lines(text: &str) -> Vec<AssLineSnapshot> {
+    let blocks = parse_hss(text.as_bytes()).document.blocks;
+    let lines = blocks.iter().filter_map(line_of_block);
+    lines.map(|(_, line)| line).collect()
+}
+
 pub(crate) fn line_of_block(block: &HssBlock) -> Option<(HssId, AssLineSnapshot)> {
     macro_rules! line_with_text {
         ($block:ident, $text:expr) => {
