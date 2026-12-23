@@ -442,6 +442,7 @@ impl Render for NodeLibraryDialog {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
+                        .text_align_by(&r.name)
                         .child(SharedString::from(r.name.clone())),
                 );
                 if lit {

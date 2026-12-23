@@ -487,6 +487,7 @@ impl NodeSourcesView {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
+                .text_align_by(&r.style)
                 .child(SharedString::from(r.style.clone())),
         )
         .child(
@@ -496,6 +497,7 @@ impl NodeSourcesView {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
+                .text_align_by(&r.text)
                 .child(SharedString::from(r.text.clone())),
         )
         .on_mouse_down(
