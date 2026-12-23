@@ -721,8 +721,8 @@ pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<
                     caller,
                     operation,
                     params,
-                    waiting,
                     reply,
+                    ..
                 } if is_about_package(&operation) => {
                     cx.spawn(async move |cx| {
                         let result = call_about_package(caller, operation, params, cx).await;
@@ -734,6 +734,7 @@ pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<
                     caller,
                     operation,
                     params,
+                    waiting,
                     reply,
                 } => {
                     cx.spawn(async move |cx: &mut AsyncApp| {
