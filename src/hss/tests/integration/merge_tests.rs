@@ -365,3 +365,70 @@ automation: scripts/c.lua
     document.header.meta.edited = true;
     assert_eq!(String::from_utf8(encode_hss(&document)).unwrap(), source);
 }
+
+#[test]
+fn a_change_of_a_generated_line_merges_by_what_it_changes() {
+    let place = "source: kkkkkkkk\nby: tttttttt\nat: syl 2\nunit: ka\n";
+    let change = |id: &str, fields: &str| format!("{BASE}\n[change {id}]\n{place}{fields}");
+    let text = |was: &str, now: &str| format!("was-text: {was}\n> {now}\n");
+    let merge = |base: &str, ours: &str, theirs: &str| {
+        let merge = merge_hss(base.as_bytes(), ours.as_bytes(), theirs.as_bytes()).unwrap();
+        let fields: Vec<_> = merge.conflicts.iter().map(|it| it.fields.clone()).collect();
+        let answers =
+            |answer: Resolution| merge.render_resolved(&vec![answer; fields.len()]).unwrap();
+        let sides = [Resolution::Ours, Resolution::Theirs].map(answers);
+        (fields, sides)
+    };
+    let clean = |merged: String| (Vec::<Vec<String>>::new(), [merged.clone(), merged]);
+    let one = |fields: &str| change("hhhhhhhh", fields);
+    let layer = |was: u8, now: u8| format!("was-layer: {was}\nlayer: {now}\n");
+    let a = text("ka", "KA");
+
+    let (made_anew, edited) = (one(&text("{\\b1}ka", "{\\b1}Ka")), one(&text("ka", "kaa")));
+    let (fields, sides) = merge(&one(&a), &made_anew, &edited);
+    assert_eq!(fields, [["was-text", ">"]]);
+    assert_eq!(sides, [made_anew, edited]);
+
+    let (with_layer, with_start) = (one(&(layer(2, 4) + &a)), one(&format!("start: -0.12\n{a}")));
+    let both = one(&format!("start: -0.12\n{}{a}", layer(2, 4)));
+    assert_eq!(merge(&one(&a), &with_layer, &with_start), clean(both));
+    assert_eq!(merge(&with_layer, &one(&a), &with_layer), clean(one(&a)));
+    let same_value = merge(&one(&layer(2, 4)), &one(&layer(2, 5)), &one(&layer(3, 5)));
+    assert_eq!(same_value, clean(one(&layer(2, 5))));
+
+    let as_comment = one(&(layer(2, 4) + "comment: yes\n"));
+    let merged = one(&(layer(2, 4) + "comment: yes\n" + &a));
+    let with_text = one(&(layer(2, 4) + &a));
+    let from_layer = one(&layer(2, 4));
+    assert_eq!(
+        merge(&from_layer, &with_text, &as_comment),
+        clean(merged.clone())
+    );
+    assert_eq!(merge(&from_layer, &as_comment, &with_text), clean(merged));
+
+    let left_out = one("removed\n");
+    let (fields, sides) = merge(&one(&a), &left_out, &with_layer);
+    assert_eq!(fields.len(), 1);
+    assert_eq!(sides, [left_out.clone(), with_layer.clone()]);
+
+    let theirs = |fields: &str| change("jjjjjjjj", fields);
+    let joined = one(&(layer(2, 4) + &a));
+    assert_eq!(merge(BASE, &from_layer, &theirs(&a)), clean(joined));
+    assert_eq!(merge(BASE, &one(&a), &theirs(&a)), clean(one(&a)));
+    let (fields, sides) = merge(BASE, &one(&a), &theirs(&text("ka", "kaa")));
+    assert_eq!(fields, [[">"]]);
+    assert_eq!(sides, [one(&a), one(&text("ka", "kaa"))]);
+    let (fields, sides) = merge(BASE, &left_out, &theirs(&a));
+    assert_eq!((fields.len(), sides), (1, [left_out, one(&a)]));
+    let elsewhere = theirs(&a).replace("syl 2", "syl 3");
+    let (fields, sides) = merge(BASE, &one(&a), &elsewhere);
+    assert!(fields.is_empty() && sides[0].matches("[change ").count() == 2);
+
+    let timed = |start: &str, end: &str, at: &str| {
+        let times = format!("at: time {at}\nsource-times: {start} {end}\n");
+        one(&a).replace("at: syl 2\nunit: ka\n", &times)
+    };
+    let ours = timed("4", "8", "1.5");
+    let merged = merge(&timed("5", "8", "0.5"), &ours, &timed("5", "9", "0.5"));
+    assert_eq!(merged, clean(ours));
+}

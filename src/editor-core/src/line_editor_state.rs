@@ -1428,7 +1428,7 @@ impl LineEditorState {
 
     fn sync_active_line_fields(&mut self, session: &DocumentSession) {
         let active = session.selection().active;
-        self.line_lock = active.and_then(|line| session.line_lock(line));
+        self.line_lock = active.and_then(|line| session.edit_lock(line));
         let Some(line) = self.active_record(session) else {
             self.has_line = false;
             self.shown_text[0].clear();
@@ -1463,7 +1463,11 @@ impl LineEditorState {
         self.has_line = true;
         self.comment = line.comment;
         self.unconfirmed = line.unconfirmed;
-        self.layer_text = line.layer.value.to_string();
+        self.layer_text = line
+            .layer
+            .value
+            .clamp(LAYER_RANGE.from, LAYER_RANGE.to)
+            .to_string();
         self.margin_texts[0] = line.margin_left.value.to_string();
         self.margin_texts[1] = line.margin_right.value.to_string();
         self.margin_texts[2] = line.margin_vertical.value.to_string();

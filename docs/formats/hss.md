@@ -383,7 +383,7 @@ loop: 3
 noblank
 layer: 2
 body:
-  {\an5\pos($scenter,$smiddle)\t(0,$sdur,\fscx120)}$syl
+  {\an5\pos($scenter,$smiddle)\t(0,$sdur,\fscx120)}
 ```
 
 One field for each Aegisub modifier (Q891, Q910):
@@ -406,7 +406,8 @@ One field for each Aegisub modifier (Q891, Q910):
 | `extra:` | Modifiers this version doesn't know, verbatim (reported) | none |
 | `body:` | The template text or code, with `$vars` and `!expr!` verbatim | — |
 
-- **File order** is run order, as in Aegisub: it matters for named templates and code.
+- **File order** is run order, as in Aegisub: it matters for named templates and code. In a file with several templaters, each runs once with all of its blocks, in the order of their first blocks.
+- **A limit** stops a file whose loops would never end: all templates together may run 500,000 times, loops counted, and write 64 MB of text. The block where it stops gets the error, and nothing is made.
 - **A code body** may be several text lines. "Include sources for Aegisub" writes it as one Comment line, joined with spaces, and warns when a `--` comment would swallow the code after it.
 
 ### `[graph id] Name`
@@ -485,6 +486,8 @@ Motion data and its options, generated at compile (Q892, Q911):
 | `clip-track:` | The separate clip track, the same way | none |
 
 A source Line with a frame outside `frames:` can't follow the track: the block is listed in Problems and nothing is compiled. A comment Line stays as it is.
+
+In an included file with an offset, `frames:` counts from the times in that file, and the offset moves the Lines that come out.
 
 ### `[change id]`
 
@@ -839,7 +842,7 @@ hikarisub compile <in.hss> -o <out> [--format ass|srt|vtt|ttml|srv3] [--include-
 | A template or graph is deleted, or a tool takes its block away | Stay without a Line, so Problems lists them |
 | Duplicate, copy and paste | Copied with new ids. `source:` and `by:` name the pasted blocks, or the same template or graph as before. When that block isn't in the file pasted into, they are left out and the notice says how many |
 | Split | A change goes to the part that has its unit, or its moment for `time`. Any other is copied to both parts |
-| Join | The first Line's stay. The second's come along, counted on from the first's, when the same block makes the joined Line's output and their place is a unit or a `time`. The others go, and the notice says how many |
+| Join | The first Line's stay. The second's come along, counted on from the first's, when the same block makes the joined Line's output, their place is a unit or a `time`, and the first has no change there. The others go, and the notice says how many |
 | Bake | Baked into the Lines, as above |
 
 A change of an included file's Line is made in that file, as any other edit of it.
@@ -854,7 +857,9 @@ A change of an included file's Line is made in that file, as any other edit of i
   - the block's source and settings;
   - the Lines and styles it reads;
   - Script Info;
-  - the video size and frame times;
+  - the video's frame times, if the file has `frames`, motion that follows the video, or template Lua that can ask for them;
+  - the video's size, if that Lua can ask for it, or the file has templates or graphs and the video isn't the shape of `playres:`;
+  - the sound, if a graph reads it. So a file that reads none of these has the same stamp from the app with a video open and from `hikarisub compile`;
   - each font it uses, by content;
   - the seed;
   - the file's `engine:` level and `requires:` features;
@@ -905,7 +910,7 @@ Lua's `math.*` and the node engine use a bundled, correctly rounded maths librar
 | Comment, Effect empty or ordinary | A comment Line (Q889) |
 | Comment, Effect `template …` or `code …` | `[template]` with its modifiers as fields; unknown ones in `extra:` |
 | Comment, Effect `graph <name>` | `[graph]` |
-| Karaoke Lines (Dialogue with `\k`, Effect empty or `karaoke`, or Comment with Effect `karaoke`) | `[karaoke]` blocks, the Comment ones only when a template or graph selects their style |
+| Karaoke Lines (Dialogue with `\k`, Effect empty or `karaoke`, or Comment with Effect `karaoke`) | `[karaoke]` blocks, the Comment ones only when a template or graph selects their style. A block has one tag kind, so a Dialogue that mixes `\k`, `\kf` and `\ko` stays a Line, unless a template or graph selects its style |
 | Lines with `_hikari_kara_from`, or Effect `fx` or `fx <graph>` | Dropped if regenerating gives the same Lines, otherwise kept as Lines (Q887). Then the karaoke blocks of the Comment Lines have the `comment` flag, as after Bake |
 | TLMode pairs (an original as a Comment above its translation) | The translation Line's `source:` |
 | Group markers in Actor (`[tree_description]` …), `_aegi_folddata` folds | `[group]` blocks and `group:` (Q887) |
@@ -956,7 +961,12 @@ Lua's `math.*` and the node engine use a bundled, correctly rounded maths librar
 
   - The merge driver matches Lines by id. It merges as the Merge tab does, and keeps both of two Lines inserted at the same place, ordered by start (Q882). It leaves Git's markers around conflicting blocks only.
   - The diff driver prints changes per Line.
-  - `[change]` blocks merge by id and field by field, as other blocks do. When both sides changed the same generated Line, each has its own block: both are kept, the first one applies, and Problems lists the other.
+  - `[change]` blocks merge by id and field by field, as other blocks do, with these rules:
+    - An old value and its new one (`was-layer:` and `layer:`, `was-text:` and `>`) come from the same side. They conflict when the sides give different new values.
+    - `at:` and `source-times:` come from the same side too, and never conflict: a moment is right with the times beside it.
+    - `removed` on one side and another change on the other conflict.
+    - When both sides started to change the same generated Line (the same `source:`, `by:`, `node:`, `at:`, `unit:` and `source-times:`), their two blocks merge as one, with our id. So two people who changed different values of it both keep them.
+    - Two blocks that name the same Line in other words, after a syllable was added on one side for example, are both kept. The first one applies, and Problems lists the other.
 
 ### Merging in Git
 

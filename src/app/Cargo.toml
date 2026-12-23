@@ -18,6 +18,7 @@ path = "src/main.rs"
 default = ["webview-panel"]
 webview-panel = ["dep:hikari-webview-wry"]
 vcpkg = [
+    "hikari-cmath-sys/vcpkg",
     "hikari-ffms2/vcpkg",
     "hikari-font-sys/vcpkg",
     "hikari-hunspell/vcpkg",
@@ -41,6 +42,7 @@ hikari-crash-report = { path = "../crash-report" }
 hikari-audio-core.workspace = true
 hikari-audio-output.workspace = true
 hikari-audio-panel = { path = "../audio-panel" }
+hikari-cmath-sys.workspace = true
 hikari-automation = { path = "../automation" }
 hikari-automation-ui = { path = "../automation-ui" }
 hikari-dock.workspace = true

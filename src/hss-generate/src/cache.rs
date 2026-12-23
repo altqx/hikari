@@ -1,3 +1,4 @@
+use crate::media_reads::MediaReads;
 use crate::{Inputs, InstalledFonts};
 use hikari_ass::KARA_FROM_KEY;
 use hikari_hss::{
@@ -5,7 +6,7 @@ use hikari_hss::{
     GeneratedAssLine, GeneratedOutput, GeneratorContext, GeneratorFile, GeneratorProvider,
     GraphBlock, HssBlock, HssDocument, HssId, IncludeResolver, KaraokeBlock, MadePlace,
     MotionBlock, TemplateBlock, compile_to_ass, decode_generated, encode_block, encode_generated,
-    encode_hss, verify_compiled_ass,
+    encode_hss, include_offset_of, verify_compiled_ass,
 };
 use hikari_node_effects::{GraphTarget, parse_graph};
 use hikari_subtitle::{StyleRecord, TextEncoding};
@@ -307,16 +308,18 @@ impl<'a> CachedGenerators<'a> {
         let mut hasher = Hasher::default()
             .part(self.setup.app_version)
             .part(self.setup.lua_version);
-        hasher = match inputs.video_size {
+        let reads = MediaReads::of(file, inputs.video_size);
+        hasher = match inputs.video_size.filter(|_| reads.video_size) {
             Some((width, height)) => {
                 hasher.part([width.to_le_bytes(), height.to_le_bytes()].concat())
             }
             None => hasher.part([]),
         };
-        let times = inputs.frame_times.iter();
+        let times = inputs.frame_times.iter().filter(|_| reads.frame_times);
         let times = times.flat_map(|times| times.as_numbers());
         hasher = hasher.part(times.flat_map(i64::to_le_bytes).collect::<Vec<_>>());
-        hasher = match &inputs.services.audio {
+        let sound = inputs.services.audio.as_ref();
+        hasher = match sound.filter(|_| reads.sound) {
             Some(audio) => hasher.part("sound").part(&audio.identity),
             None => hasher.part([]),
         };
@@ -359,7 +362,8 @@ impl<'a> CachedGenerators<'a> {
         for block in file.blocks {
             if let Some(id) = block.id() {
                 let known = own.remove(id).unwrap_or_default();
-                own.insert(id, known.part(encode_block(block)));
+                let known = known.part(encode_block(block));
+                own.insert(id, known.part(include_offset_of(block)));
             }
         }
         let own: HashMap<&HssId, Digest32> = own
@@ -919,13 +923,14 @@ impl GeneratorProvider for CachedGenerators<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::LuaHelper;
+    use crate::{AudioPeaks, LuaHelper};
     use hikari_fonts::{
         FontCollection, FontError, FontReport, FontRequest, FontServiceEnvironment,
         FontServicePort, ReimportCheck, RequestReport, ResolvedFace, SystemFace,
     };
     use hikari_hss::{CompiledAss, has_changed_generated_lines, parse_hss};
     use hikari_motion_data::FrameTimes;
+    use hikari_seams::NoopAudioPeaksPort;
     use hikari_subtitle::DocumentTime;
     use std::sync::atomic::{AtomicBool, AtomicUsize};
 
@@ -1197,7 +1202,7 @@ style: Song
         let times = FrameTimes::from_frame_starts(vec![0, 40, 80]);
         let with_video = [
             Inputs {
-                video_size: Some((1920, 1080)),
+                video_size: Some((1440, 1080)),
                 ..Inputs::default()
             },
             Inputs {
@@ -1265,6 +1270,67 @@ style: Song
         ] {
             compiled(setup, &FILE.replace(from, to));
             assert_eq!(runs.count(), reruns, "{to}");
+        }
+    }
+
+    #[test]
+    fn an_open_video_changes_the_stamp_only_of_a_file_that_reads_it() {
+        let runs = Counting::default();
+        let folder = Folder::new();
+        let cache = GeneratedCache::new(folder.0.clone());
+        let command = Inputs::default();
+        let with_size = |size| Inputs {
+            video_size: Some(size),
+            ..Inputs::default()
+        };
+        let (same_shape, other_shape) = (with_size((1280, 720)), with_size((1440, 1080)));
+        let with_times = Inputs {
+            frame_times: FrameTimes::from_frame_starts(vec![0, 40, 80]),
+            ..Inputs::default()
+        };
+        let mut with_sound = Inputs::default();
+        with_sound.services.audio = Some(AudioPeaks {
+            port: Arc::new(NoopAudioPeaksPort),
+            identity: "a.wav".to_owned(),
+        });
+        let opened = [&same_shape, &other_shape, &with_times, &with_sound];
+
+        let own_rate = FILE.replace("follow: x y", "frame-times: fps 25\nfollow: x y");
+        let (before, after) = own_rate.split_once("[template").unwrap();
+        let (_, no_karaoke) = after.split_once("[effect").unwrap();
+        let no_karaoke = format!("{before}[effect{no_karaoke}");
+        let from = |from: &str, to: &str| {
+            assert!(own_rate.contains(from), "{from}");
+            own_rate.replace(from, to)
+        };
+        for (text, changes) in [
+            (no_karaoke, [false, false, false, false]),
+            (own_rate.clone(), [false, true, false, false]),
+            (
+                from("playres: 1920 1080\n\n", "\n"),
+                [true, true, false, false],
+            ),
+            (
+                from("  $syl", "  !_G.aegisub.video_size()!"),
+                [true, true, true, false],
+            ),
+            (
+                from("[effect e2b3c4d5] gradient", "[effect e2b3c4d5] frames"),
+                [false, true, true, false],
+            ),
+            (
+                from("frame-times: fps 25", "frame-times: video"),
+                [false, true, true, false],
+            ),
+            (from("tags.tag", "audio.peaks"), [false, true, false, true]),
+        ] {
+            let stamp = |inputs| compiled(setup(&runs, inputs, &cache), &text).input_hash;
+            let of_command = stamp(&command);
+            assert_eq!(
+                opened.map(|inputs| stamp(inputs) != of_command),
+                changes,
+                "{text}"
+            );
         }
     }
 

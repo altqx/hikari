@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, IntoElement,
-    Pixels, Render, RenderOnce, SharedString, Size, Subscription, Task, WeakEntity, Window, div,
-    prelude::*, px, size,
+    AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
+    IntoElement, Pixels, Render, RenderOnce, SharedString, Size, Subscription, Task, WeakEntity,
+    Window, div, prelude::*, px, size,
 };
 use hikari_editor_core::{
     COMPACT_RECENT_COLOURS, Channels, ColourPickerState, PALETTE_COLOURS, PointerButton,
@@ -17,6 +17,7 @@ use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId, ids};
 
 use crate::colour_picker_content::ColourPickerContent;
+use crate::colour_picker_window::ColourPickerOutside;
 use crate::controls::Popover;
 use crate::popup_window::hold_popups_open;
 use crate::{I18nEntity, LocaleChanged, SettingsEntity};
@@ -193,8 +194,15 @@ fn palette_label(i18n: &I18nEntity, index: usize) -> String {
     }
 }
 
+struct OwnWindow {
+    host: AnyWindowHandle,
+    return_focus: Option<FocusHandle>,
+    popup: Option<AnyWindowHandle>,
+}
+
 /// The colour being edited, its options and the screen eyedropper. Rendering it shows a popover
-/// over its window; [`ColourPickerContent`] draws the inside.
+/// over its window, or beside it when the window is too small for the expanded picker;
+/// [`ColourPickerContent`] draws the inside.
 pub struct ColourPopover {
     focus_handle: FocusHandle,
     i18n: Entity<I18nEntity>,
@@ -214,6 +222,8 @@ pub struct ColourPopover {
     options: ColourPickerOptions,
     generation: u64,
     full_size: Size<Pixels>,
+    is_outside: Option<bool>,
+    own_window: Option<OwnWindow>,
     preview: Option<Task<()>>,
     content: Option<WeakEntity<ColourPickerContent>>,
     hex_text: String,
@@ -319,6 +329,8 @@ impl ColourPopover {
             options: ColourPickerOptions::default(),
             generation: 0,
             full_size: size(px(560.0), px(540.0)),
+            is_outside: None,
+            own_window: None,
             preview: None,
             content: None,
             hex_text: html.clone(),
@@ -418,6 +430,74 @@ impl ColourPopover {
     /// shows the picker in a window of its own.
     pub fn full_size(&self) -> Size<Pixels> {
         self.full_size
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub(crate) fn own_window(&self) -> Option<AnyWindowHandle> {
+        self.own_window.as_ref()?.popup
+    }
+
+    /// Whether the caller has to open the picker's own window now.
+    pub(crate) fn start_own_window(
+        &mut self,
+        host: AnyWindowHandle,
+        return_focus: Option<FocusHandle>,
+    ) -> bool {
+        let starts = self.own_window.is_none();
+        if starts {
+            self.own_window = Some(OwnWindow {
+                host,
+                return_focus,
+                popup: None,
+            });
+        }
+        starts
+    }
+
+    /// Without a `popup`, which means that it couldn't open, the picker shows in the host.
+    pub(crate) fn own_window_opened(
+        &mut self,
+        generation: u64,
+        popup: Option<AnyWindowHandle>,
+        cx: &mut Context<Self>,
+    ) {
+        let is_wanted = self.generation == generation;
+        match (self.own_window.as_mut().filter(|_| is_wanted), popup) {
+            (Some(own), Some(popup)) => own.popup = Some(popup),
+            (Some(_), None) => {
+                self.own_window = None;
+                self.is_outside = Some(false);
+                cx.notify();
+            }
+            (None, Some(popup)) => close_window(popup, cx),
+            (None, None) => {}
+        }
+    }
+
+    /// Keeps the colour when the window closed by itself, as after a click in another app.
+    pub(crate) fn own_window_closed(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if self.generation == generation {
+            self.accept(cx);
+        }
+    }
+
+    fn close_own_window(&mut self, gives_focus_back: bool, cx: &mut Context<Self>) {
+        let Some(own) = self.own_window.take() else {
+            return;
+        };
+        if let Some(focus) = own.return_focus.filter(|_| gives_focus_back) {
+            cx.defer(move |cx| {
+                let _ = own
+                    .host
+                    .update(cx, |_, window, cx| window.focus(&focus, cx));
+            });
+        }
+        if let Some(popup) = own.popup {
+            close_window(popup, cx);
+        }
     }
 
     pub(crate) fn i18n(&self) -> &Entity<I18nEntity> {
@@ -600,6 +680,7 @@ impl ColourPopover {
         options: ColourPickerOptions,
         cx: &mut Context<Self>,
     ) {
+        self.close_own_window(false, cx);
         let settings = self.settings.read(cx);
         let recent = settings.text(ids::COLOUR_PICKER_RECENT_COLOURS, self.window_id);
         self.switch_clicks = settings.boolean(ids::COLOUR_PICKER_SWITCH_CLICKS, self.window_id);
@@ -612,6 +693,7 @@ impl ColourPopover {
         self.colour = self.original;
         self.options = options;
         self.generation += 1;
+        self.is_outside = None;
         self.preview = None;
         self.sync_models_from_rgb();
         self.sync_texts();
@@ -910,6 +992,7 @@ impl ColourPopover {
         if !self.open {
             return;
         }
+        self.close_own_window(true, cx);
         if let Some(colour) = self.accept_for_reopen(cx) {
             cx.emit(ColourPopoverEvent::Preview(colour));
         }
@@ -923,6 +1006,7 @@ impl ColourPopover {
         if !self.open {
             return None;
         }
+        self.close_own_window(false, cx);
         self.stop_dropper(cx);
         self.portal_asked = false;
         let serialized = self.picker.record_recent(self.colour);
@@ -946,6 +1030,7 @@ impl ColourPopover {
         if !self.open {
             return;
         }
+        self.close_own_window(true, cx);
         self.preview = None;
         self.stop_dropper(cx);
         self.portal_asked = false;
@@ -989,13 +1074,27 @@ impl ColourPopover {
     }
 }
 
+fn close_window(window: AnyWindowHandle, cx: &mut App) {
+    cx.defer(move |cx| {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    });
+}
+
 impl Render for ColourPopover {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().when(self.open, |host| {
-            host.child(ColourPickerHost {
-                picker: cx.entity(),
-            })
-        })
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.open {
+            return div();
+        }
+        let picker = cx.entity();
+        let is_outside = *self.is_outside.get_or_insert_with(|| {
+            let host = window.viewport_size();
+            host.width < self.full_size.width || host.height < self.full_size.height
+        });
+        if is_outside {
+            div().child(ColourPickerOutside { picker })
+        } else {
+            div().child(ColourPickerHost { picker })
+        }
     }
 }
 

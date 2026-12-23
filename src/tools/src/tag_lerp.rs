@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use hikari_subtitle::{Colour, StyleValues};
 
 const INTERPOLATION_NOISE: f64 = 1e-7;
@@ -652,7 +653,7 @@ pub fn accelerate(t: f64, accel: f64) -> f64 {
     if accel == 1.0 {
         clamped
     } else {
-        clamped.powf(accel)
+        clamped.exact_powf(accel)
     }
 }
 

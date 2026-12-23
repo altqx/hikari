@@ -208,7 +208,7 @@ pub(super) fn tell_refused(open: &Open, why: &GeneratedEditError, cx: &mut App) 
     post_notice(cx, notice);
 }
 
-pub(super) fn view_of(open: &Open, cx: &App) -> GeneratedView {
+fn view_of(open: &Open, cx: &App) -> GeneratedView {
     generated_lines(open.id, cx).unwrap_or_default()
 }
 

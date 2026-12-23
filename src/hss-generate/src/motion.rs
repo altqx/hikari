@@ -170,25 +170,33 @@ pub(crate) fn motion_block(
         generator: Some(VERSION),
         track: frames_of(track),
         clip_track: clip_track.unwrap_or_default(),
+        include_offset: DocumentTime::default(),
         meta: BlockMeta::edited_default(),
     }
+}
+
+/// Whether the block follows the frames of the open video and not a rate of its own.
+pub(crate) fn takes_video_frame_times(motion: &MotionBlock) -> bool {
+    matches!(
+        motion.frame_times.as_deref(),
+        None | Some("video" | "timecodes")
+    )
 }
 
 pub(crate) fn frame_times(
     motion: &MotionBlock,
     inputs: &Inputs,
 ) -> Result<FrameTimes, GeneratorFailure> {
-    match motion.frame_times.as_deref() {
-        None | Some("video" | "timecodes") => inputs
-            .frame_times
-            .clone()
-            .ok_or(GeneratorFailure::NoFrameTimes),
-        Some(fixed) => fixed
-            .strip_prefix("fps ")
-            .and_then(parse_hss_number)
-            .and_then(FrameTimes::from_fps)
-            .ok_or_else(|| field("frame-times")),
+    if takes_video_frame_times(motion) {
+        let of_video = inputs.frame_times.clone();
+        return of_video.ok_or(GeneratorFailure::NoFrameTimes);
     }
+    let fixed = motion.frame_times.as_deref().unwrap_or_default();
+    fixed
+        .strip_prefix("fps ")
+        .and_then(parse_hss_number)
+        .and_then(FrameTimes::from_fps)
+        .ok_or_else(|| field("frame-times"))
 }
 
 fn set_name(seed: u64) -> String {
@@ -217,6 +225,11 @@ pub(crate) fn covers(
     Some(follow_track(document, line, first, &times, &track, &options, "").is_some())
 }
 
+fn moved(time: DocumentTime, by: i64) -> DocumentTime {
+    DocumentTime::from_microseconds(time.microseconds().saturating_add(by).max(0))
+}
+
+/// The Lines are made at the times of the block's own file, where its frames count, and an include's offset moves them.
 pub(crate) fn lines(
     motion: &MotionBlock,
     source: &HssBlock,
@@ -235,13 +248,26 @@ pub(crate) fn lines(
         return Err(field("frames"));
     }
     let options = options_of(motion)?;
-    let document = source_document([source.clone()], ctx)
+    let offset = motion.include_offset.microseconds();
+    let mut in_own_file = source.clone();
+    let mut is_cut_off = false;
+    if let HssBlock::Line(line) = &mut in_own_file
+        && offset != 0
+    {
+        is_cut_off = line.end == DocumentTime::default();
+        line.start = moved(line.start, offset.saturating_neg());
+        line.end = moved(line.end, offset.saturating_neg());
+    }
+    let document = source_document([in_own_file], ctx)
         .map_err(|error| GeneratorFailure::Script(error.to_string()))?;
     let Some(line) = document.lines().next() else {
         return Ok(None);
     };
-    if line.comment {
-        return Ok(Some(vec![generated_line(line)]));
+    if line.comment || is_cut_off {
+        let mut line = generated_line(line);
+        line.start = moved(line.start, offset);
+        line.end = moved(line.end, offset);
+        return Ok(Some(vec![line]));
     }
     let times = frame_times(motion, inputs)?;
     let set = set_name(ctx.derived_seed);
@@ -261,6 +287,8 @@ pub(crate) fn lines(
             let (from, to) = (number_at(line.start), number_at(line.end));
             place.run("frame", from, to.saturating_sub(1).max(from))
         });
+        line.start = moved(line.start, offset);
+        line.end = moved(line.end, offset);
     }
     if !ctx.include_sources_for_aegisub {
         for line in &mut made {

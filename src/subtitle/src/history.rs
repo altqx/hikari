@@ -236,6 +236,17 @@ impl<L: LinePayload> History<L> {
         self.steps.iter_mut().map(|step| &mut step.document)
     }
 
+    /// As [`documents_mut`](Self::documents_mut), for a change that adds Lines.
+    pub fn amend_documents(&mut self, mut amend: impl FnMut(&mut Document<L>)) {
+        let from = self.next_line_id;
+        for step in &mut self.steps {
+            step.document.reserve_line_ids(from);
+            amend(&mut step.document);
+            let next = step.document.parts().next_line_id;
+            self.next_line_id = self.next_line_id.max(next);
+        }
+    }
+
     pub fn step(&self, index: usize) -> Option<&Step<L>> {
         self.steps.get(index)
     }

@@ -4,6 +4,7 @@ use crate::tools::{
     parse_value,
 };
 use crate::view::{IntRect, PointF};
+use hikari_cmath_sys::ExactMaths;
 
 pub const CLIP_POINT_FORMAT: &str = "6.2f";
 pub const DEFAULT_SMOOTHING: i32 = 45;
@@ -465,8 +466,8 @@ pub fn point_circle(out: &mut Overlay, pos: PointF, sel: bool, crsize: f32) {
     for j in 0..18 {
         let angle = ((j * 20) as f32) * rad;
         points.push(PointF::new(
-            pos.x + crsize * angle.sin(),
-            pos.y + crsize * angle.cos(),
+            pos.x + crsize * angle.exact_sin(),
+            pos.y + crsize * angle.exact_cos(),
         ));
     }
     out.polygons.push(OverlayPolygon {
@@ -1205,7 +1206,7 @@ impl VectorEditor {
                     (zy * frame.coeff_h) - frame.offset_y,
                 );
                 if let Some(&back) = self.stroke.last()
-                    && (p.x - back.x).hypot(p.y - back.y) >= pixel
+                    && (p.x - back.x).exact_hypot(p.y - back.y) >= pixel
                 {
                     self.stroke.push(p);
                 }

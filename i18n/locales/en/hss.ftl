@@ -279,6 +279,8 @@ hss-failure-not-supported = This version of HikariSub can’t make its lines
 
 hss-failure-frame-times = Needs the frame times of a video
 
+hss-failure-too-many-lines = Makes too many lines. Lower its loop, or use it on fewer syllables.
+
 hss-failure-field = “{ $key }” is missing or can’t be used
 
 hss-generated-lines = Generated lines
@@ -334,6 +336,8 @@ hss-undo-this-change = Undo this change
 hss-undo-its-changes = Undo changes in its generated lines
 
 hss-change-not-ready = Not changed: the lines aren’t made yet. Try again when they are.
+
+hss-change-moved = Not changed: the lines were made again since, and this is a different one now. Try again on the line you mean.
 
 hss-change-stale = Not changed: the line is a different one now. Close this window and open it again.
 

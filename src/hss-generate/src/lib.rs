@@ -13,6 +13,7 @@ mod graph;
 mod installed_fonts;
 mod layers;
 mod lua_code;
+mod media_reads;
 mod motion;
 mod motion_edit;
 mod quicker;

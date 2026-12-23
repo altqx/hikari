@@ -1389,6 +1389,21 @@ pub fn split_text_at(text: &[u16], cursor: usize) -> Option<CursorSplit> {
     })
 }
 
+/// `cursor`, or the start of the syllable's own tags when it is between them and the text.
+fn before_syllable_tag(text: &[u16], cursor: usize) -> usize {
+    let mut at = outside_blocks_and_escapes(text, cursor);
+    while at > 0 && text[at - 1] == u16::from(b'}') {
+        let Some(open) = text[..at].iter().rposition(|&c| c == u16::from(b'{')) else {
+            break;
+        };
+        if (open..at).any(|i| karaoke_end_u16(text, i).is_some()) {
+            return open;
+        }
+        at = open;
+    }
+    cursor
+}
+
 pub fn split_at_cursor(
     session: &mut DocumentSession,
     id: LineId,
@@ -1405,7 +1420,17 @@ pub fn split_at_cursor(
     if times == SplitTimes::Video && timebase.empty() {
         return Err(CommandRefusal::Invalid);
     }
-    let split = split_text_at(&to_u16(&line.text), cursor).ok_or(CommandRefusal::Invalid)?;
+    let text = to_u16(&line.text);
+    let is_karaoke_block = session.line_lock(id).is_some();
+    let cursor = if is_karaoke_block {
+        before_syllable_tag(&text, cursor)
+    } else {
+        cursor
+    };
+    let mut split = split_text_at(&text, cursor).ok_or(CommandRefusal::Invalid)?;
+    if is_karaoke_block && split.second.starts_with(b"{}") {
+        split.second.drain(..2);
+    }
     let start_ms = ms_of(line.start.value);
     let end_ms = ms_of(line.end.value);
     let cut_ms: Option<i64> = match times {

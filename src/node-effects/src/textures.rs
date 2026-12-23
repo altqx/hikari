@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use std::f64::consts::PI;
 
 use crate::eval::TextureLook;
@@ -179,7 +180,7 @@ fn millionths(v: f64) -> f64 {
 
 pub(crate) fn turn_of(degrees: f64) -> (f64, f64) {
     let a = degrees * PI / 180.0;
-    (millionths(a.cos()), millionths(a.sin()))
+    (millionths(a.exact_cos()), millionths(a.exact_sin()))
 }
 
 pub(crate) fn permutation(seed: u64) -> [u8; 256] {
@@ -1003,7 +1004,7 @@ impl Pieces {
 pub(crate) fn polygon_turns() -> impl Iterator<Item = (f64, f64)> {
     (0..POLYGON_SIDES).map(|i| {
         let a = 2.0 * PI * i as f64 / POLYGON_SIDES as f64;
-        (millionths(a.cos()), millionths(a.sin()))
+        (millionths(a.exact_cos()), millionths(a.exact_sin()))
     })
 }
 
