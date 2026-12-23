@@ -1668,7 +1668,7 @@ impl TemplateEditorView {
             |_, _, _| {},
             move |_, _, window, cx| {
                 if text.read(cx).range_to_bounds(&range) != drawn.get() {
-                    window.refresh();
+                    redraw_after_this_frame(window);
                 }
             },
         );
@@ -2226,6 +2226,10 @@ impl TemplateEditorView {
     }
 }
 
+fn redraw_after_this_frame(window: &Window) {
+    window.on_next_frame(|window, _| window.refresh());
+}
+
 fn popup_surface(c: &ControlColours) -> Div {
     div()
         .occlude()
@@ -2346,7 +2350,7 @@ impl TemplateEditorView {
                 };
                 if (top - old.top).abs() > px(0.5) || (row - old.row).abs() > px(0.5) {
                     kept.set(PreviewPlace { top, row });
-                    window.refresh();
+                    redraw_after_this_frame(window);
                 }
             },
             |_, _, _, _| {},
@@ -2444,7 +2448,7 @@ impl Render for TemplateEditorView {
                 canvas(
                     move |bounds, window, _| {
                         if measured.replace(bounds.size).width != bounds.size.width {
-                            window.refresh();
+                            redraw_after_this_frame(window);
                         }
                     },
                     |_, _, _, _| {},
