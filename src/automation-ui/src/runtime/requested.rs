@@ -4,7 +4,7 @@ use hikari_document::DocumentId;
 use hikari_lua_protocol::ScriptState;
 use hikari_shell::{CommandCaller, active_settings_window};
 
-use super::AutomationRuntime;
+use super::{AutomationRuntime, RunOrigin};
 use crate::progress::MacroFinishKind;
 use crate::repeat::{GivenAnswers, RecordedDialogAnswer};
 
@@ -125,7 +125,7 @@ impl AutomationRuntime {
         if super::active_session(cx).is_none() {
             return Err(NotStarted::NoDocument);
         }
-        if !self.start(&path, ordinal, false, cx) {
+        if !self.start(&path, ordinal, RunOrigin::Menu, false, cx) {
             return Err(NotStarted::Disabled);
         }
         let Some(run) = self.run.as_mut() else {

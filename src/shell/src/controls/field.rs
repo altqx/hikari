@@ -652,6 +652,7 @@ pub struct ComboBox {
     id: ElementId,
     items: Vec<SharedString>,
     current: Option<usize>,
+    details: Rc<[SharedString]>,
     display_text: Option<SharedString>,
     label: SharedString,
     min_width: f32,
@@ -687,6 +688,7 @@ impl ComboBox {
             id: id.into(),
             items,
             current,
+            details: Rc::default(),
             display_text: None,
             label: SharedString::default(),
             min_width: Self::MIN_WIDTH,
@@ -695,6 +697,12 @@ impl ComboBox {
             presets: None,
             on_select: None,
         }
+    }
+
+    /// Muted text at the right end of each item's row in the open list.
+    pub fn details(mut self, details: Vec<SharedString>) -> Self {
+        self.details = details.into();
+        self
     }
 
     /// Text on the face in place of the current item's, as qt-final's `displayText`.
@@ -922,6 +930,7 @@ impl RenderOnce for ComboBox {
                 items,
                 current,
             )
+            .details(self.details)
             .on_dismiss(move |window, cx| {
                 closer.update(cx, |p, _| p.open = false);
                 if let Some(face_focus) = &face_focus {
@@ -1215,6 +1224,7 @@ pub struct ComboPopupList {
     id: ElementId,
     anchor: Bounds<Pixels>,
     items: Rc<[SharedString]>,
+    details: Rc<[SharedString]>,
     current: Option<usize>,
     presets: Option<ComboPresets>,
     on_select: Option<SelectHandler>,
@@ -1233,11 +1243,18 @@ impl ComboPopupList {
             id: id.into(),
             anchor,
             items: items.into(),
+            details: Rc::default(),
             current,
             presets: None,
             on_select: None,
             on_dismiss: None,
         }
+    }
+
+    /// Muted text at the right end of each row.
+    pub fn details(mut self, details: Rc<[SharedString]>) -> Self {
+        self.details = details;
+        self
     }
 
     /// Called with the picked row; the list then also dismisses.
@@ -1397,6 +1414,14 @@ impl RenderOnce for ComboPopupList {
             };
             if Some(index) == current && self.presets.is_none() {
                 row = row.font_weight(FontWeight::SEMIBOLD);
+            }
+            if let Some(detail) = self.details.get(index) {
+                row = row.justify_between().gap(px(12.0)).child(
+                    div()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(rgba(c.muted))
+                        .child(detail.clone()),
+                );
             }
             if Some(index) == highlighted {
                 let pressed = over(c.pressed, Some(c.select));

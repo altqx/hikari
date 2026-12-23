@@ -8,6 +8,7 @@ use hikari_lua_protocol::{
     initial_dialog_result,
 };
 use hikari_settings::{Settings, SettingsStorage, ids};
+use serde_json::{Map, Value};
 
 use crate::dialog_memory::{
     LastDialogAnswer, NamedDialogValues, dialog_memory_key, filled_by_name, is_question,
@@ -143,6 +144,23 @@ impl RecordedDialogAnswer {
             values,
             controls,
         }
+    }
+
+    /// The named values the user gave, as the API passes them on.
+    pub fn json_values(&self) -> Map<String, Value> {
+        let named = self.values.iter();
+        named
+            .map(|(name, value)| {
+                let value = match value {
+                    DialogValue::None => Value::Null,
+                    DialogValue::Text(text) => text.as_str().into(),
+                    DialogValue::Integer(number) => (*number).into(),
+                    DialogValue::Number(number) => (*number).into(),
+                    DialogValue::Boolean(on) => (*on).into(),
+                };
+                (name.clone(), value)
+            })
+            .collect()
     }
 }
 
@@ -375,13 +393,6 @@ fn button_index(request: &DialogRequest, label: &str) -> Option<i32> {
     };
     let at = buttons.iter().position(|button| plain(button) == label)?;
     (!label.is_empty()).then(|| i32::try_from(at).ok())?
-}
-
-pub fn dialog_values_as_map(
-    result: &DialogResult,
-    request: &DialogRequest,
-) -> BTreeMap<String, DialogValue> {
-    named_dialog_values(request, result)
 }
 
 #[cfg(test)]

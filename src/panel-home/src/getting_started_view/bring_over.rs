@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use gpui::{AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, Window};
-use hikari_settings_import::ImportStatus;
+use hikari_settings_import::{ImportStatus, SharedMacroProblemFn};
 
 use super::{GettingStartedView, tr};
 use crate::settings_import::{
@@ -17,8 +17,13 @@ pub(super) struct BringOver {
 }
 
 impl BringOver {
-    pub(super) fn discover(user_folder: &Path, renderers: &[String], cx: &mut App) -> Option<Self> {
-        let importer = importer(user_folder, renderers, cx);
+    pub(super) fn discover(
+        user_folder: &Path,
+        renderers: &[String],
+        macro_problem: SharedMacroProblemFn,
+        cx: &mut App,
+    ) -> Option<Self> {
+        let importer = importer(user_folder, renderers, macro_problem, cx);
         let roots = importer.roots();
         let first = roots.first()?.path.clone();
         let mut names: Vec<String> = Vec::new();
