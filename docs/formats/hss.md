@@ -486,6 +486,8 @@ Motion data and its options, generated at compile (Q892, Q911):
 
 A source Line with a frame outside `frames:` can't follow the track: the block is listed in Problems and nothing is compiled. A comment Line stays as it is.
 
+In an included file with an offset, `frames:` counts from the times in that file, and the offset moves the Lines that come out.
+
 ### `[change id]`
 
 ```

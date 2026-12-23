@@ -5,7 +5,7 @@ use hikari_hss::{
     GeneratedAssLine, GeneratedOutput, GeneratorContext, GeneratorFile, GeneratorProvider,
     GraphBlock, HssBlock, HssDocument, HssId, IncludeResolver, KaraokeBlock, MadePlace,
     MotionBlock, TemplateBlock, compile_to_ass, decode_generated, encode_block, encode_generated,
-    encode_hss, verify_compiled_ass,
+    encode_hss, include_offset_of, verify_compiled_ass,
 };
 use hikari_node_effects::{GraphTarget, parse_graph};
 use hikari_subtitle::{StyleRecord, TextEncoding};
@@ -359,7 +359,8 @@ impl<'a> CachedGenerators<'a> {
         for block in file.blocks {
             if let Some(id) = block.id() {
                 let known = own.remove(id).unwrap_or_default();
-                own.insert(id, known.part(encode_block(block)));
+                let known = known.part(encode_block(block));
+                own.insert(id, known.part(include_offset_of(block)));
             }
         }
         let own: HashMap<&HssId, Digest32> = own
