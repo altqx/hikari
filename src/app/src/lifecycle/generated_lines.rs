@@ -23,15 +23,15 @@ use hikari_shell::{
     BarCommand, CommandAvailability, CommandError, CommandRegistry, DocumentSessionEntity,
     GeneratedLinesChanged, GeneratedLinesReady, GeneratedLinesStore, InlineBarAction,
     InlineBarSeverity, InlineBarSpec, LogNoticeRequest, LogSeverity, PanelAction, PushButtonKind,
-    ToastButton, ToastHandle, ToastLevel, WorkspaceHandle, command_window, escape_is_free,
-    generated_lines, generated_lines_are_ready, inline_bar_order, post_notice,
-    register_inline_bar_source, request_panel, shell_window_of,
+    ToastButton, ToastHandle, ToastLevel, WorkspaceHandle, command_window, current_generated_lines,
+    escape_is_free, generated_lines, inline_bar_order, post_notice, register_inline_bar_source,
+    request_panel, shell_window_of,
 };
 use hikari_subtitle::LineId;
 use serde_json::{Value, json};
 
 use crate::assistant_wiring::line_editor;
-use crate::generated_lines::is_making;
+use crate::generated_lines::is_being_made;
 
 use super::change_generated::CHANGE_LINE;
 use super::dialog_window::{tr, tr_args, tr_count};
@@ -231,17 +231,12 @@ pub(super) fn revision_of(open: &Open, cx: &App) -> u64 {
     open.session.read(cx).session().revision()
 }
 
-pub(super) fn view_of(open: &Open, cx: &App) -> GeneratedView {
+fn view_of(open: &Open, cx: &App) -> GeneratedView {
     generated_lines(open.id, cx).unwrap_or_default()
 }
 
 fn view_to_bake(open: &Open, cx: &App) -> GeneratedView {
-    let view = view_of(open, cx);
-    if generated_lines_are_ready(open.id, cx) {
-        view
-    } else {
-        view.outdated()
-    }
+    current_generated_lines(open.id, cx).unwrap_or_else(|| view_of(open, cx).outdated())
 }
 
 type Bake = Box<dyn FnOnce(&Open, &mut App) -> usize>;
@@ -257,7 +252,7 @@ impl Global for WaitingBake {}
 
 /// Bakes once the generated Lines are those of the document as it is now.
 fn bake_when_made(open: &Open, bake: Bake, cx: &mut App) -> Value {
-    if generated_lines_are_ready(open.id, cx) || !is_making(open.id, cx) {
+    if !is_being_made(open.id, cx) {
         return json!({ "baked": bake(open, cx) });
     }
     let (document, revision) = (open.id, revision_of(open, cx));
@@ -268,7 +263,7 @@ fn bake_when_made(open: &Open, bake: Bake, cx: &mut App) -> Value {
         }
     });
     let changed = cx.subscribe(&store, move |_, event: &GeneratedLinesChanged, cx| {
-        if event.document == document && !is_making(document, cx) {
+        if event.document == document && !is_being_made(document, cx) {
             stop_waiting(document, revision, cx);
         }
     });
@@ -815,7 +810,7 @@ mod tests {
         });
         settle(cx);
         let asked = cx.update(|cx| {
-            assert!(generated_lines_are_ready(open.id, cx));
+            assert!(current_generated_lines(open.id, cx).is_some());
             desk.type_text(open.id, "new", cx);
             run(BAKE, Value::Null, cx)
         });

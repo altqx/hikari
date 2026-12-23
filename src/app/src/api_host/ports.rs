@@ -41,7 +41,7 @@ pub(super) struct DocumentsPort {
     pub(super) editing_target: Option<DocumentId>,
     pub(super) reference: Option<DocumentId>,
     pub(super) sessions: HashMap<DocumentId, DocumentSession>,
-    /// With the revision they were made for.
+    /// With the revision they are for, or `None` when they are from before an edit.
     pub(super) generated: HashMap<DocumentId, (Option<u64>, GeneratedView)>,
 }
 

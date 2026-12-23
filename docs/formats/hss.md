@@ -841,7 +841,7 @@ hikarisub compile <in.hss> -o <out> [--format ass|srt|vtt|ttml|srv3] [--include-
 | A template or graph is deleted, or a tool takes its block away | Stay without a Line, so Problems lists them |
 | Duplicate, copy and paste | Copied with new ids. `source:` and `by:` name the pasted blocks, or the same template or graph as before. When that block isn't in the file pasted into, they are left out and the notice says how many |
 | Split | A change goes to the part that has its unit, or its moment for `time`. Any other is copied to both parts |
-| Join | The first Line's stay. The second's come along, counted on from the first's, when the same block makes the joined Line's output and their place is a unit or a `time`. The others go, and the notice says how many |
+| Join | The first Line's stay. The second's come along, counted on from the first's, when the same block makes the joined Line's output, their place is a unit or a `time`, and the first has no change there. The others go, and the notice says how many |
 | Bake | Baked into the Lines, as above |
 
 A change of an included file's Line is made in that file, as any other edit of it.

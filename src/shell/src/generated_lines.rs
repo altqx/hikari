@@ -204,32 +204,27 @@ pub fn generated_lines(document: DocumentId, cx: &App) -> Option<GeneratedView> 
     store.0.read(cx).views.get(&document).cloned()
 }
 
+/// As [`generated_lines`], but `None` until they are made from the document as it is now. An edit that keeps generated
+/// Lines, or that is about one of them, takes these: the older ones would bring back what the user changed since.
+pub fn current_generated_lines(document: DocumentId, cx: &App) -> Option<GeneratedView> {
+    let store = cx.try_global::<GeneratedLinesGlobal>()?.0.read(cx);
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let revision = workspace.session(document, cx)?.revision();
+    let is_current = store.made_from.get(&document) == Some(&revision);
+    store.views.get(&document).filter(|_| is_current).cloned()
+}
+
 /// The Lines of every source that are ready for the document as it is now, also of a source that
 /// made none. A source that is being made or that failed isn't in it. Empty until
 /// [`GeneratedLinesReady`] comes for the document's revision.
 pub fn ready_generated_lines(document: DocumentId, cx: &App) -> GeneratedLines {
-    if !generated_lines_are_ready(document, cx) {
+    let Some(view) = current_generated_lines(document, cx) else {
         return GeneratedLines::default();
-    }
-    let view = generated_lines(document, cx).unwrap_or_default();
+    };
     let ready = view.sources.iter();
     let ready = ready.filter(|(_, state)| **state == SourceState::Ready);
     let lines = ready.filter_map(|(id, _)| Some((id.clone(), view.lines.get(id)?.clone())));
     lines.collect()
-}
-
-/// The document's revision that its generated Lines were made for.
-pub fn generated_lines_revision(document: DocumentId, cx: &App) -> Option<u64> {
-    let store = cx.try_global::<GeneratedLinesGlobal>()?.0.read(cx);
-    store.made_from.get(&document).copied()
-}
-
-/// Whether the last finished run was for the document as it is now.
-pub fn generated_lines_are_ready(document: DocumentId, cx: &App) -> bool {
-    let workspace = cx.try_global::<WorkspaceHandle>();
-    let session = workspace.and_then(|workspace| workspace.0.read(cx).session(document, cx));
-    let revision = session.map(|session| session.revision());
-    revision.is_some() && revision == generated_lines_revision(document, cx)
 }
 
 /// Whether the document's tab shows generated Lines, in the picture and the Grid. On until the user

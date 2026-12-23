@@ -42,7 +42,7 @@ use hikari_settings::UserFolderEnv;
 use hikari_shell::{
     DocumentSessionChanged, DocumentSessionEntity, I18nHandle, MediaSessionChanged,
     MediaSessionHandle, ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, SettingsHandle,
-    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, generated_lines_revision, lua_trust,
+    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, current_generated_lines, lua_trust,
 };
 use hikari_tools_ui::{SharedProblemsChanged, shared_problems};
 use hikari_vcs::GitEngine;
@@ -191,7 +191,9 @@ fn take_documents(cx: &mut App) -> Option<OpenDocuments> {
     let mut generated = HashMap::new();
     for (id, entity, path) in open {
         if let Some(view) = hikari_shell::generated_lines(id, cx) {
-            generated.insert(id, (generated_lines_revision(id, cx), view));
+            let is_current = current_generated_lines(id, cx).is_some();
+            let revision = entity.read(cx).session().revision();
+            generated.insert(id, (is_current.then_some(revision), view));
         }
         let title = path
             .as_deref()

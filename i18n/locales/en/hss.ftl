@@ -335,6 +335,8 @@ hss-undo-its-changes = Undo changes in its generated lines
 
 hss-change-not-ready = Not changed: the lines aren’t made yet. Try again when they are.
 
+hss-change-moved = Not changed: the lines were made again since, and this is a different one now. Try again on the line you mean.
+
 hss-change-stale = Not changed: the line is a different one now. Close this window and open it again.
 
 hss-change-no-place = This line can’t be changed on its own: what makes it doesn’t say what it is for. Bake it instead.

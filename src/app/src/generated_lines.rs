@@ -483,9 +483,11 @@ pub(crate) fn make_again(id: DocumentId, cx: &mut App) {
     cx.default_global::<Runs>().running.insert(id, run);
 }
 
-pub(crate) fn is_making(id: DocumentId, cx: &App) -> bool {
-    let runs = cx.try_global::<Runs>();
-    runs.is_some_and(|runs| runs.running.contains_key(&id))
+/// Whether the Lines of the document are being made, so [`GeneratedLinesReady`](hikari_shell::GeneratedLinesReady) is
+/// to come.
+pub(crate) fn is_being_made(id: DocumentId, cx: &App) -> bool {
+    cx.try_global::<Runs>()
+        .is_some_and(|runs| runs.running.contains_key(&id))
 }
 
 fn is_running(id: DocumentId, number: u64, cx: &App) -> bool {

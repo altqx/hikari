@@ -11,14 +11,15 @@ use hikari_ass::ass_time_text;
 use hikari_document::DocumentId;
 use hikari_hss::{GeneratedAssLine, HssId, parse_hss_time};
 use hikari_hss_session::{
-    EditableLine, GeneratedEditError, HssBinding, change_generated_line, editable_line,
-    remove_changes, remove_generated_line,
+    EditableLine, GeneratedEditError, GeneratedView, HssBinding, change_generated_line,
+    editable_line, remove_changes, remove_generated_line,
 };
 use hikari_panel_grid::context_menu::UNDO_GENERATED_CHANGES as UNDO_CHANGES;
 use hikari_shell::controls::{EditableComboBox, FooterRole, TextArea, TextField};
 use hikari_shell::{
     CommandError, CommandRegistry, DialogContent, DialogWindowSpec, GeneratedLinesReady,
-    GeneratedLinesStore, LogNoticeRequest, LogSeverity, Modality, post_notice,
+    GeneratedLinesStore, LogNoticeRequest, LogSeverity, Modality, current_generated_lines,
+    generated_lines, post_notice,
 };
 use hikari_subtitle::{DocumentTime, LineId, Record, SectionKind};
 use serde_json::{Value, json};
@@ -28,9 +29,9 @@ use super::dialog_window::{
     tr_args, tr_count,
 };
 use super::generated_lines::{
-    Open, change_or_tell, close_bar_in, index_in, line_in, open_in, revision_of, view_of,
+    Open, change_or_tell, close_bar_in, index_in, line_in, open_in, revision_of,
 };
-use crate::generated_lines::make_to_change;
+use crate::generated_lines::{is_being_made, make_to_change};
 
 const ID: &str = "changeGeneratedLine";
 pub(super) const CHANGE_LINE: &str = "hss.generated.change_line";
@@ -97,6 +98,10 @@ fn tell(open: &Open, why: &GeneratedEditError, cx: &mut App) {
         GeneratedEditError::NoPlace(_) => "hss-change-no-place",
         _ => return super::generated_lines::tell_refused(open, why, cx),
     };
+    tell_text(open, text, cx);
+}
+
+fn tell_text(open: &Open, text: &str, cx: &mut App) {
     let title = tr(cx, "hss-change-line");
     let mut notice = LogNoticeRequest::new(LogSeverity::Warning, title, tr(cx, text));
     notice.window = crate::document_commands::window_of(open.id, cx);
@@ -104,7 +109,7 @@ fn tell(open: &Open, why: &GeneratedEditError, cx: &mut App) {
 }
 
 fn leave_out(open: &Open, place: Place, cx: &mut App) {
-    let view = view_of(open, cx);
+    let view = view_now(open, cx);
     change_or_tell(open, "hss-change-step-leave-out", cx, tell, |doc| {
         remove_generated_line(doc, &view, place.source, place.index)
     });
@@ -145,43 +150,99 @@ impl Global for Waiting {}
 
 type Act = fn(&Open, Place, EditableLine, &mut App);
 
-/// `false` when they were asked for before.
-fn will_act_when_made(open: &Open, place: Place, act: Act, cx: &mut App) -> bool {
-    let binding = HssBinding::of(open.session.read(cx).document());
-    let source = binding.and_then(|binding| binding.hss_id(place.source));
-    if !source.is_some_and(|source| make_to_change(place.document, source, cx)) {
-        return false;
+/// What was asked for a generated Line, with the Line as the user saw it then.
+#[derive(Clone)]
+struct Asked {
+    place: Place,
+    seen: Option<GeneratedAssLine>,
+    act: Act,
+}
+
+impl Asked {
+    /// Whether its place still has the Line that the user saw, when the Lines may have been made again since.
+    fn is_same(&self, now: Option<&GeneratedAssLine>) -> bool {
+        self.seen
+            .as_ref()
+            .zip(now)
+            .is_some_and(|(seen, now)| match &seen.place {
+                Some(place) => now.place.as_ref() == Some(place),
+                None => (&seen.text, seen.layer) == (&now.text, now.layer),
+            })
     }
-    let store = GeneratedLinesStore::global(cx);
-    let waiting = cx.subscribe(&store, move |_, ready: &GeneratedLinesReady, cx| {
-        if ready.document != place.document {
-            return;
+
+    fn act(self, open: &Open, cx: &mut App) {
+        let place = self.place;
+        match line_at(open, place, cx) {
+            Ok(line) => {
+                let shown = shown_line(open, place, cx);
+                match self.is_same(shown.as_ref()) {
+                    true => (self.act)(open, place, line, cx),
+                    false => tell_text(open, "hss-change-moved", cx),
+                }
+            }
+            Err(GeneratedEditError::NotMade(source)) => {
+                if !self.will_act_when_made(open, &source, cx) {
+                    tell(open, &GeneratedEditError::NotMade(source), cx);
+                }
+            }
+            Err(why) => tell(open, &why, cx),
         }
-        cx.set_global(Waiting::default());
-        let open = Open::of(place.document, cx);
-        let open = open.filter(|open| place.revision == revision_of(open, cx));
-        if let Some(open) = open {
-            act_on(&open, place, act, cx);
+    }
+
+    /// `false` when no Lines are to come that could be changed.
+    fn will_act_when_made(self, open: &Open, source: &HssId, cx: &mut App) -> bool {
+        let id = open.id;
+        let is_to_come = match current_generated_lines(id, cx) {
+            Some(_) => make_to_change(id, source.clone(), cx),
+            None => is_being_made(id, cx),
+        };
+        if !is_to_come {
+            return false;
         }
-    });
-    cx.set_global(Waiting {
-        _for_lines: Some(waiting),
-    });
-    true
+        let store = GeneratedLinesStore::global(cx);
+        let source = source.clone();
+        let waiting = cx.subscribe(&store, move |_, ready: &GeneratedLinesReady, cx| {
+            if ready.document != id {
+                return;
+            }
+            cx.set_global(Waiting::default());
+            let Some(open) = Open::of(id, cx) else {
+                return;
+            };
+            if self.place.revision == revision_of(&open, cx) {
+                self.clone().act(&open, cx);
+            } else {
+                tell(&open, &GeneratedEditError::NotMade(source.clone()), cx);
+            }
+        });
+        cx.set_global(Waiting {
+            _for_lines: Some(waiting),
+        });
+        true
+    }
+}
+
+/// The generated Lines as they are for the Document now, or none.
+fn view_now(open: &Open, cx: &App) -> GeneratedView {
+    current_generated_lines(open.id, cx).unwrap_or_default()
 }
 
 fn line_at(open: &Open, place: Place, cx: &App) -> Result<EditableLine, GeneratedEditError> {
-    let view = view_of(open, cx);
+    let view = view_now(open, cx);
     let document = open.session.read(cx).document();
     editable_line(document, &view, place.source, place.index)
 }
 
+/// The Line at `place` as the Grid and the picture show it, which an edit may have made old.
+fn shown_line(open: &Open, place: Place, cx: &App) -> Option<GeneratedAssLine> {
+    let source = HssBinding::of(open.session.read(cx).document())?.hss_id(place.source)?;
+    let view = generated_lines(open.id, cx)?;
+    view.lines.get(&source)?.get(place.index).cloned()
+}
+
 fn act_on(open: &Open, place: Place, act: Act, cx: &mut App) {
-    match line_at(open, place, cx) {
-        Ok(line) => act(open, place, line, cx),
-        Err(GeneratedEditError::NotMade(_)) if will_act_when_made(open, place, act, cx) => {}
-        Err(why) => tell(open, &why, cx),
-    }
+    let seen = shown_line(open, place, cx);
+    Asked { place, seen, act }.act(open, cx);
 }
 
 fn show_window(open: &Open, place: Place, line: EditableLine, cx: &mut App) {
@@ -301,7 +362,7 @@ impl ChangeGenerated {
         let place = self.place;
         cx.defer(move |cx| {
             accept(ID, cx);
-            let view = view_of(&open, cx);
+            let view = view_now(&open, cx);
             change_or_tell(&open, "hss-change-line", cx, tell, |doc| {
                 change_generated_line(doc, &view, place.source, place.index, |line| {
                     line.start = typed.start.unwrap_or(line.start);

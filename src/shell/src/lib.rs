@@ -168,10 +168,9 @@ pub use fonts::{
 };
 pub use generated_lines::{
     GeneratedLinesChanged, GeneratedLinesReady, GeneratedLinesStore, SELECT_GENERATED_AT,
-    SHOW_GENERATED_LINES, TOGGLE_GENERATED_IN_PICTURE, UnseenSources, generated_lines,
-    generated_lines_are_ready, generated_lines_revision, picture_shows_generated_lines,
-    ready_generated_lines, remembered_unseen_sources, shows_generated_lines,
-    unseen_generated_sources,
+    SHOW_GENERATED_LINES, TOGGLE_GENERATED_IN_PICTURE, UnseenSources, current_generated_lines,
+    generated_lines, picture_shows_generated_lines, ready_generated_lines,
+    remembered_unseen_sources, shows_generated_lines, unseen_generated_sources,
 };
 pub use generator_failure::generator_failure_text;
 pub use guide::{
