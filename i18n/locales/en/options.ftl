@@ -201,6 +201,14 @@ options-also-write-an-ass-file = Also write an .ass file when saving a .hss
 
 options-ass-is-written-beside-the-hss = For players and other programs. The .ass is written beside the .hss.
 
+options-generated-lines = Generated lines
+
+options-what-to-do-when-a-finished-ass = What to do when a finished .ass with the same lines is already there.
+
+options-use-the-finished-lines-again = Use the finished lines again
+
+options-always-make-them-again = Always make them again
+
 options-autosave-files-kept = Autosave files kept
 
 options-show-notices-as-toasts = Show notices as toasts

@@ -241,10 +241,7 @@ fn services(inputs: &Inputs) -> ServiceHandler {
         let integers = match (request.service, &times, size) {
             (HostService::FrameFromMs, Some(times), _) => vec![times.frame_from_ms(asked)],
             (HostService::MsFromFrame, Some(times), _) => vec![times.ms_from_frame(asked)],
-            (HostService::FrameTimes, Some(times), _) => {
-                let (rate, last, starts) = times.table();
-                [&[rate, last], starts].concat()
-            }
+            (HostService::FrameTimes, Some(times), _) => times.as_numbers().collect(),
             (HostService::VideoSize, _, Some((width, height))) => {
                 vec![width.into(), height.into(), width.into(), height.into()]
             }

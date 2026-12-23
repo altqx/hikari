@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod cache;
 mod frames;
 mod gradient;
 mod graph;
@@ -20,6 +21,9 @@ use hikari_motion_data::FrameTimes;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use cache::{
+    CacheSetup, CachedGenerators, FinishedLines, FontContents, GeneratedCache, read_back,
+};
 pub use lua_code::{LuaCodeId, LuaPermission, graph_code, lua_codes, templates_code};
 pub use motion_edit::{MotionRefusal, SelectedMotion, remove_motion, selected_motion, set_motion};
 pub use scratch::{WholeFile, generated_line, source_document};

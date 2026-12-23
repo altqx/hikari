@@ -28,6 +28,12 @@ pub struct FrameTimes {
 }
 
 impl FrameTimes {
+    /// Everything that a frame's time is worked out from.
+    pub fn as_numbers(&self) -> impl Iterator<Item = i64> + '_ {
+        let ends = [self.numerator, self.last];
+        ends.into_iter().chain(self.starts.iter().copied())
+    }
+
     pub fn from_frame_starts(mut starts_ms: Vec<i64>) -> Option<Self> {
         if starts_ms.len() < 2
             || !starts_ms.windows(2).all(|w| w[0] <= w[1])
@@ -67,11 +73,6 @@ impl FrameTimes {
 
     pub fn fps(&self) -> f64 {
         self.numerator as f64 / TIMECODES_DENOMINATOR as f64
-    }
-
-    /// The table as Aegisub's scripts get it: the rate, the last frame's place and each start.
-    pub fn table(&self) -> (i64, i64, &[i64]) {
-        (self.numerator, self.last, &self.starts)
     }
 
     pub fn frame_at(&self, ms: i64) -> i64 {
