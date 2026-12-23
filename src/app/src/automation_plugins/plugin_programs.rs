@@ -37,8 +37,9 @@ use hikari_plugin_runtime::secrets::PluginSecrets;
 use hikari_plugin_runtime::supervisor::HostError;
 use hikari_plugins_ui::manager::PluginManagerController;
 use hikari_plugins_ui::{
-    PluginApiFallback, PluginRuntimeGlobal, answer_service, emit_plugin_event, fire_plugin_timers,
-    plugin_secrets, report_failed_start, report_program_refusal, report_sandbox_refusal,
+    PluginApiFallback, PluginFilesGuard, PluginRuntimeGlobal, answer_service, emit_plugin_event,
+    fire_plugin_timers, plugin_secrets, report_failed_start, report_program_refusal,
+    report_sandbox_refusal,
 };
 use hikari_seams::{ProblemFix as MarkerFix, ProblemMarker, SandboxLauncher as _, StartedProcess};
 use hikari_settings::{WindowId, ids};
@@ -81,6 +82,7 @@ struct Shared {
     problems: LanguageProblemsStore,
     problems_dirty: AtomicBool,
     downloads_done: Mutex<Vec<(String, Option<String>)>>,
+    replaced: Mutex<BTreeSet<String>>,
     network_allowed: AtomicBool,
     sandbox_refusals: Mutex<Vec<(String, String)>>,
     revision: AtomicU64,
@@ -242,6 +244,10 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
         downloads,
     };
     cx.set_global(global.clone());
+    let guarded = global.clone();
+    cx.set_global(PluginFilesGuard(Rc::new(move |plugin, _| {
+        let_go(&guarded, plugin)
+    })));
     let names = global.shared.clone();
     cx.spawn(async move |cx| {
         while let Some(news) = heard.next().await {
@@ -564,6 +570,15 @@ fn effective_settings(
     secrets.fill(manifest, resolved)
 }
 
+/// Ends the programs and language servers of a plugin whose files are about to change.
+fn let_go(global: &PluginProgramsGlobal, plugin: &str) {
+    lock(&global.shared.plugins).remove(plugin);
+    lock(&global.shared.replaced).insert(plugin.to_owned());
+    global.servers.servers_changed();
+    global.programs.end(plugin);
+    lock(&global.shared.api).forget(plugin);
+}
+
 fn sync_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) -> Vec<String> {
     let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
         return Vec::new();
@@ -592,9 +607,14 @@ fn sync_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut A
             (id, version, root, settings)
         })
         .collect();
-    if key == tracked.key {
+    let replaced = std::mem::take(&mut *lock(&global.shared.replaced));
+    if key == tracked.key && replaced.is_empty() {
         return Vec::new();
     }
+    for id in &replaced {
+        tracked.fetching.remove(id);
+    }
+    tracked.plugins.retain(|(id, _)| !replaced.contains(id));
     let effective_by_id: BTreeMap<String, Map<String, Value>> = key
         .iter()
         .map(|(id, _, _, settings)| (id.clone(), settings.clone()))
@@ -630,6 +650,9 @@ fn sync_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut A
             .collect()
     });
     let wanted: BTreeSet<String> = plugins.iter().map(|(id, _)| id.clone()).collect();
+    tracked
+        .started
+        .retain(|id| wanted.contains(id) && !replaced.contains(id));
     for (id, _) in &tracked.plugins {
         if !wanted.contains(id) {
             global.programs.end(id);

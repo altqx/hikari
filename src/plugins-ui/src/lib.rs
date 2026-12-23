@@ -3,7 +3,9 @@
 pub mod controller;
 pub mod coordination;
 pub mod events;
+pub mod installing;
 pub mod manager;
+mod manifest_text;
 pub mod marketplace;
 pub mod panel;
 pub mod runtime;
@@ -19,6 +21,8 @@ pub use controller::{
     SelectedPluginTarget,
 };
 pub use events::{PluginEvents, emit_plugin_event, fire_plugin_timers};
+pub use installing::{PluginContentChecks, PluginFilesGuard, install_reviewed, plugin_installer};
+pub use manifest_text::{package_read_text, refusal_text};
 pub use panel::{
     CMD_OPEN_PLUGIN_SETTINGS, PANEL_PLUGINS, PluginWidgetPanelRegistration, PluginWidgetPanelView,
     PluginsPanelRegistration, PluginsPanelView,

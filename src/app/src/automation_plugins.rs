@@ -1,14 +1,16 @@
+mod plugin_content;
 mod plugin_programs;
 mod project_plugin_settings;
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _, WindowHandle};
 use hikari_automation_ui::{AutomationRuntimeConfig, register_automation_runtime};
 use hikari_os_hooks::OsSandbox;
 use hikari_plugins_ui::{
-    PluginRuntimeGlobal, PluginWidgetPanelRegistration, PluginsUnsandboxed,
+    PluginContentChecks, PluginRuntimeGlobal, PluginWidgetPanelRegistration, PluginsUnsandboxed,
     ProjectPluginSettingsGlobal, register_plugins_wiring,
 };
 use hikari_seams::SandboxLauncher as _;
@@ -65,6 +67,9 @@ pub(crate) fn install(
     register_automation_runtime(config, Arc::new(show_panel), cx);
     let unsandboxed = !OsSandbox.system_coverage(false).complete();
     cx.set_global(PluginsUnsandboxed(unsandboxed));
+    cx.set_global(PluginContentChecks(Rc::new(
+        plugin_content::content_file_checks,
+    )));
     register_plugins_wiring(Arc::new(show_panel), Arc::new(ask), cx);
     register_plugin_panels(cx);
     cx.set_global(project_plugin_settings::ProjectPluginSettingsRevision::default());

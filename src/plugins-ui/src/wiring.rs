@@ -11,7 +11,7 @@ use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::registry::{Source, dev_key};
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{ServiceCall, ServiceReply};
-use hikari_plugin_runtime::installer::InstallReview;
+use hikari_plugin_runtime::installer::{InstallReview, Installer};
 use hikari_plugin_runtime::supervisor::{HostError, HostLaunchConfig};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogButton, DialogButtonRole, DialogSpec,
@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::events::PluginEvents;
 use crate::manager::PluginManagerController;
+use crate::manifest_text::refusal_text;
 use crate::panel::PANEL_PLUGINS;
 use crate::runtime::{CANCEL_GRACE, PluginRuntimeGlobal, PluginRuntimeState};
 use crate::status_items::{
@@ -30,7 +31,7 @@ use crate::status_items::{
 
 pub const COMMAND_PLUGINS: &str = "GLOBAL_PLUGINS";
 pub const COMMAND_INSTALL_DEV: &str = "PLUGINS_INSTALL_DEV";
-const PLUGIN_API_VERSION: i64 = 1;
+pub(crate) const PLUGIN_API_VERSION: i64 = 1;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Shows a dock panel by id; supplied by the app, which owns the dock.
@@ -107,36 +108,39 @@ pub fn load_installed_plugins(rt: &PluginRuntimeGlobal) -> usize {
     let Some(installer) = manager.installer() else {
         return 0;
     };
-    let mut loaded = 0;
-    for (key, installed) in &registry {
-        let id = key
-            .strip_prefix(&dev_key(""))
-            .unwrap_or(key.as_str())
-            .to_owned();
-        let Ok(manifest) = installer.installed_manifest(&id) else {
-            continue;
-        };
-        let root = if installed.source == Source::Dev && !installed.path.is_empty() {
-            PathBuf::from(&installed.path)
-        } else {
-            installer.code_folder(&id)
-        };
-        let data_dir = installer.data_folder(&id);
-        let launch = (!manifest.wasm.is_empty()).then(|| HostLaunchConfig {
-            host_binary: host_binary(),
-            plugin_id: id.clone(),
-            plugin_root: root.clone(),
-            wasm_path: root.join(&manifest.wasm),
-            compiled_dir: installer.compiled_folder(&id),
-            data_dir: data_dir.clone(),
-            cancel_grace: CANCEL_GRACE,
-        });
-        let snapshot =
-            PluginRuntimeState::snapshot_from_installed(&id, installed, manifest, data_dir);
-        rt.with_state_mut(|st, bridge| st.register_plugin(bridge, snapshot, root, launch));
-        loaded += 1;
-    }
-    loaded
+    registry
+        .keys()
+        .filter(|id| load_plugin(rt, installer, id))
+        .count()
+}
+
+/// Registers the plugin with the runtime as `plugins.json` has it; returns whether it is there.
+pub(crate) fn load_plugin(rt: &PluginRuntimeGlobal, installer: &Installer, id: &str) -> bool {
+    let Ok(registry) = installer.registry() else {
+        return false;
+    };
+    let (Some(installed), Ok(manifest)) = (registry.get(id), installer.installed_manifest(id))
+    else {
+        return false;
+    };
+    let root = if installed.source == Source::Dev && !installed.path.is_empty() {
+        PathBuf::from(&installed.path)
+    } else {
+        installer.code_folder(id)
+    };
+    let data_dir = installer.data_folder(id);
+    let launch = (!manifest.wasm.is_empty()).then(|| HostLaunchConfig {
+        host_binary: host_binary(),
+        plugin_id: id.to_owned(),
+        plugin_root: root.clone(),
+        wasm_path: root.join(&manifest.wasm),
+        compiled_dir: installer.compiled_folder(id),
+        data_dir: data_dir.clone(),
+        cancel_grace: CANCEL_GRACE,
+    });
+    let snapshot = PluginRuntimeState::snapshot_from_installed(id, installed, manifest, data_dir);
+    rt.with_state_mut(|st, bridge| st.register_plugin(bridge, snapshot, root, launch));
+    true
 }
 
 /// Turns a plugin on or off, saves it in `plugins.json` and updates its contributions.
@@ -168,7 +172,7 @@ pub fn set_plugin_enabled(plugin_id: &str, enabled: bool, cx: &mut App) -> Resul
     Ok(())
 }
 
-fn tr(cx: &App, id: &str, args: &[(&str, String)]) -> String {
+pub(crate) fn tr(cx: &App, id: &str, args: &[(&str, String)]) -> String {
     let Some(i18n) = cx.try_global::<I18nHandle>() else {
         return id.to_owned();
     };
@@ -419,15 +423,13 @@ pub fn install_dev_folder(folder: &Path, cx: &mut App) {
     };
     match installer.review_dev(folder) {
         Ok(review) => ask_install(review, folder.to_path_buf(), cx),
-        Err(refusal) => toast(
-            ToastLevel::Error,
-            format!(
-                "{}\n{}",
-                tr(cx, "plugins-plugin-not-installed", &[]),
-                PluginManagerController::refusal_reason(&refusal)
-            ),
-            cx,
-        ),
+        Err(refusal) => {
+            let why = cx
+                .try_global::<I18nHandle>()
+                .map(|i18n| refusal_text(&refusal, i18n.0.read(cx).runtime()))
+                .unwrap_or_default();
+            report_error("plugins-plugin-not-installed", &why, cx);
+        }
     }
 }
 
