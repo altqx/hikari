@@ -462,6 +462,19 @@ fn playable_devices(host: &Host) -> Result<Vec<Device>, cpal::Error> {
     Ok(devices)
 }
 
+/// The connected outputs and each host's default, read without opening a device.
+pub fn connected_outputs() -> Vec<String> {
+    cpal::available_hosts()
+        .into_iter()
+        .filter_map(|id| cpal::host_from_id(id).ok())
+        .flat_map(|host| {
+            let listed = playable_devices(&host).unwrap_or_default();
+            listed.into_iter().chain(host.default_output_device())
+        })
+        .filter_map(|device| device_key(&device))
+        .collect()
+}
+
 fn device_key(dev: &Device) -> Option<String> {
     if let Ok(id) = dev.id()
         && !id.id().is_empty()

@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use gpui::{App, BorrowAppContext, Global, Subscription};
+use gpui::{App, BorrowAppContext, Global, Subscription, Task};
 use hikari_audio_core::{AudioBoxPlayer, DisplayAudio};
 use hikari_audio_output::{
-    AudioOutputPort, CpalOutput, OutputDeviceChoice, OutputDeviceChoiceKind, SystemOutputDevice,
-    output_device_choices, resolve_output_route,
+    AudioOutputPort, CpalOutput, OutputDeviceChoice, OutputDeviceChoiceKind, OutputRoute,
+    RouteChange, SystemOutputDevice, connected_outputs, is_same_device, output_device_choices,
+    resolve_output_route, route_change,
 };
 use hikari_audio_panel::{AudioOutputControl, AudioPanelPlayer, active_audio_panel};
 use hikari_i18n::FluentArgs;
@@ -42,6 +43,7 @@ const TEST_SOUND_AMPLITUDE: f64 = 10_000.0;
 const POSITION_POLL: Duration = Duration::from_millis(5);
 const SOUND_STARTS_WITHIN: Duration = Duration::from_secs(1);
 const SILENT_DEVICE_LIMIT: Duration = Duration::from_secs(3);
+const DEVICE_POLL: Duration = Duration::from_secs(1);
 
 const IDLE: u8 = 0;
 const STARTING: u8 = 1;
@@ -248,7 +250,8 @@ struct AudioOutputState {
     control: Arc<AudioControl>,
     devices: Option<Vec<SystemOutputDevice>>,
     listing: bool,
-    reports_lost_device: bool,
+    route: Option<OutputRoute>,
+    watch: Option<Task<()>>,
     test_sounds: u64,
     _settings: Option<Subscription>,
 }
@@ -296,6 +299,7 @@ pub fn install_audio_player(cx: &mut App) {
                         player.set_output_device(name);
                         player.switch_output();
                     });
+                    watch_chosen_device(cx);
                 }
             })
         });
@@ -303,39 +307,76 @@ pub fn install_audio_player(cx: &mut App) {
         control,
         devices: None,
         listing: false,
-        reports_lost_device: false,
+        route: None,
+        watch: None,
         test_sounds: 0,
         _settings: settings,
     });
-    report_lost_devices(lost_devices, cx);
+    watch_chosen_device(cx);
+    list_devices_after_a_loss(lost_devices, cx);
     register_output_commands(cx);
 }
 
-fn report_lost_devices(mut lost_devices: UnboundedReceiver<()>, cx: &mut App) {
+fn watch_chosen_device(cx: &mut App) {
+    let chosen = configured_device_id(cx);
+    let watch = (!chosen.is_empty()).then(|| {
+        cx.spawn(async move |cx| {
+            let mut seen = None;
+            let mut list_again = false;
+            loop {
+                let connected = cx
+                    .background_executor()
+                    .spawn(async { connected_outputs() })
+                    .await;
+                let changed = seen.as_ref() != Some(&connected);
+                if (changed || list_again) && cx.update(list_devices_in_background) {
+                    seen = Some(connected);
+                    list_again = changed;
+                }
+                cx.background_executor().timer(DEVICE_POLL).await;
+            }
+        })
+    });
+    let state = cx.global_mut::<AudioOutputState>();
+    state.route = state
+        .devices
+        .as_deref()
+        .map(|devices| resolve_output_route(devices, &chosen));
+    state.watch = watch;
+}
+
+fn follow_chosen_device(cx: &mut App) {
+    let chosen = configured_device_id(cx);
+    let state = cx.global_mut::<AudioOutputState>();
+    let route = resolve_output_route(state.devices.as_deref().unwrap_or_default(), &chosen);
+    let Some(before) = state.route.replace(route.clone()) else {
+        return;
+    };
+    let Some(change) = route_change(&before, &route) else {
+        return;
+    };
+    let connected = change == RouteChange::ChosenBack;
+    control_of(cx).send(move |player| {
+        if player.uses_chosen_device() != connected {
+            player.switch_output();
+        }
+    });
+    if !connected {
+        notice_lost_device(route, cx);
+    }
+}
+
+fn list_devices_after_a_loss(mut lost_devices: UnboundedReceiver<()>, cx: &mut App) {
     cx.spawn(async move |cx| {
         while lost_devices.next().await.is_some() {
-            cx.update(|cx| {
-                cx.global_mut::<AudioOutputState>().reports_lost_device = true;
-                list_devices_in_background(cx);
-            });
+            cx.update(list_devices_in_background);
         }
     })
     .detach();
 }
 
-fn notice_lost_device(cx: &mut App) {
-    let chosen = configured_device_id(cx);
-    let route = resolve_output_route(
-        cx.global::<AudioOutputState>()
-            .devices
-            .as_deref()
-            .unwrap_or_default(),
-        &chosen,
-    );
+fn notice_lost_device(route: OutputRoute, cx: &mut App) {
     let none_left = route.device_id.is_empty();
-    if chosen.is_empty() || !(route.follows_default || none_left) {
-        return;
-    }
     let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
         return;
     };
@@ -417,12 +458,13 @@ fn device_name_of(choice: &OutputDeviceChoice) -> String {
     }
 }
 
-fn list_devices_in_background(cx: &mut App) {
+/// Returns whether a new listing started.
+fn list_devices_in_background(cx: &mut App) -> bool {
     let Some(state) = cx.try_global::<AudioOutputState>() else {
-        return;
+        return false;
     };
     if state.listing {
-        return;
+        return false;
     }
     cx.global_mut::<AudioOutputState>().listing = true;
     let (sender, receiver) = futures::channel::oneshot::channel();
@@ -442,7 +484,7 @@ fn list_devices_in_background(cx: &mut App) {
         });
     if spawned.is_err() {
         cx.global_mut::<AudioOutputState>().listing = false;
-        return;
+        return false;
     }
     cx.spawn(async move |cx| {
         let devices = receiver.await.unwrap_or_default();
@@ -451,18 +493,16 @@ fn list_devices_in_background(cx: &mut App) {
             state.listing = false;
             let changed = state.devices.as_ref() != Some(&devices);
             state.devices = Some(devices);
-            let lost = std::mem::take(&mut state.reports_lost_device);
             if changed {
                 let _ =
                     CommandRegistry::dispatch_global(AUDIO_OUTPUTS_CHANGED, &Value::Null, None, cx);
                 hikari_audio_panel::output_devices_changed(cx);
             }
-            if lost {
-                notice_lost_device(cx);
-            }
+            follow_chosen_device(cx);
         });
     })
     .detach();
+    true
 }
 
 fn output_choices(cx: &App) -> Option<Vec<OutputDeviceChoice>> {
@@ -485,7 +525,10 @@ fn output_choices_value(refresh: bool, cx: &mut App) -> Value {
         return json!({ "looking": true });
     };
     let chosen = configured_device_id(cx);
-    let index = choices.iter().position(|c| c.id == chosen).unwrap_or(0);
+    let index = choices
+        .iter()
+        .position(|c| is_same_device(&c.id, &chosen))
+        .unwrap_or(0);
     let saved_name = configured_device_name(cx);
     let labels: Vec<String> = choices.iter().map(|c| device_label(c, cx)).collect();
     let ids: Vec<&str> = choices.iter().map(|c| c.id.as_str()).collect();
