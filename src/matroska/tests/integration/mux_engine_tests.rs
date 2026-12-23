@@ -225,8 +225,8 @@ fn chapters_xml_ogm_marked_lines_interval_and_frame_snapping_round_trip() {
     let marked = chapters_from_marked_lines(
         &[
             (0, "chapter", "Prologue"),
-            (90_000, "chptr OP", "ignored text"),
-            (120_000, "karaoke", "not a chapter"),
+            (90_000, "Chptr\u{3000}OP", "ignored text"),
+            (120_000, "chapters", "not a chapter"),
         ],
         "en",
     );

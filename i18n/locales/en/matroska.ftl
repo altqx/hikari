@@ -49,7 +49,6 @@ matroska-mux-edit = Edit
 matroska-mux-show-log = Show log
 matroska-mux-chapters-empty = This file has no chapters
 matroska-mux-add-chapter-here = Add chapter here
-matroska-mux-edit-chapters = Edit chapters…
 matroska-mux-tab-output = Output
 matroska-mux-tab-attachments = Attachments
 matroska-mux-tab-chapters = Chapters
@@ -98,6 +97,58 @@ matroska-mux-fonts-substituted =
 matroska-mux-batch-summary = { $arg1 }: { $arg2 } queued · { $arg3 } up to date, skipped
 
 matroska-mux-chapter-number = Chapter { $arg1 }
+matroska-add-chapter = Add chapter
+matroska-go-to-chapter = Go to chapter
+matroska-rename-chapter = Rename chapter
+matroska-hide-chapter = Hide chapter
+matroska-show-chapter = Show chapter
+matroska-delete-chapter = Delete chapter
+matroska-chapter-name = Chapter name
+matroska-chapter-starts-here-already = A chapter already starts at this frame.
+matroska-chapters-not-changed = Couldn’t change the chapters
+matroska-chapters-file-is-read-only = This file is read-only.
+matroska-chapters-cant-be-kept = A .hss file can’t hold this change.
+matroska-chapter-cant-be-kept = A .hss file can’t hold the chapter “{ $name }” at { $time }. It may have two names in one language.
+matroska-chapters-edition-is-ordered = The default edition is ordered, so a new chapter needs an end and a place in the order.
+matroska-too-many-chapters = A file can have up to { $count } chapters.
+matroska-lines-not-deleted = Couldn’t delete the lines
+matroska-chapters-left-out =
+    { $count ->
+        [one] { $count } chapter wasn’t added: one starts there already.
+       *[other] { $count } chapters weren’t added: others start there already.
+    }
+matroska-import-chapters = Import chapters
+matroska-import-chapter-file = Import chapter file…
+matroska-chapter-files = Chapter files
+matroska-chapters-from-the-video = From the video
+matroska-chapters-from-marked-lines = From lines marked as chapters
+matroska-chapters-every-n-minutes = Every N minutes…
+matroska-chapters-minutes = Minutes apart
+matroska-chapters-names = Names
+matroska-chapters-names-help = { "{n}" } is the chapter’s number.
+matroska-chapters-add = Add
+matroska-chapters-not-read = Couldn’t read the chapters
+matroska-no-chapters-found = No chapters found
+matroska-chapters-already-here = Import chapters
+matroska-file-has-chapters =
+    { $count ->
+        [one] This file already has { $count } chapter.
+       *[other] This file already has { $count } chapters.
+    }
+matroska-default-edition-has-chapters =
+    { $count ->
+        [one] The default edition already has { $count } chapter. Other editions stay as they are.
+       *[other] The default edition already has { $count } chapters. Other editions stay as they are.
+    }
+matroska-chapters-keep-both = Keep both
+matroska-chapters-replace = Replace
+matroska-chapters-delete-marked-lines =
+    { $count ->
+        [one] The chapter is added. Delete the { $count } line it came from?
+       *[other] The chapters are added. Delete the { $count } lines they came from?
+    }
+matroska-delete-lines = Delete lines
+matroska-keep-lines = Keep lines
 
 matroska-mux-preset = Preset
 matroska-mux-preset-this-project = This project
