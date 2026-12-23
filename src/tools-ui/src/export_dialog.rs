@@ -40,8 +40,9 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     BackgroundRun, CommandRegistry, DocumentSessionEntity, EditorFocusEntity, FileDialogOutcome,
-    FileDialogRole, FileDialogService, FileFilter, I18nHandle, LocaleChanged,
-    LocaleDirectionExt as _, RunCard, SaveFileRequest, SettingsEntity, TypeRole, UiFont,
+    FileDialogRole, FileDialogService, FileFilter, I18nEntity, I18nHandle, LocaleChanged,
+    LocaleDirectionExt as _, MessageBoxOutcome, MessageBoxSpec, MessageChoice, MessageChoiceRole,
+    MessageHost, NoticeSeverity, RunCard, SaveFileRequest, SettingsEntity, TypeRole, UiFont,
     WorkspaceEntity, active_theme, all_files_filter, colour_to_rgba, commit_pending_edits,
     program_direction, run_line, show_line_in_grid, shown_lines,
 };
@@ -713,7 +714,6 @@ pub enum ExportQuestionKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExportQuestion {
     pub kind: ExportQuestionKind,
-    pub detail: String,
     replaced: Vec<PathBuf>,
     consent: ExportConsent,
 }
@@ -837,6 +837,7 @@ pub struct ExportDialogView {
     shown_file: PathBuf,
 
     question: Option<ExportQuestion>,
+    messages: Entity<MessageHost>,
     problem: String,
     write_failed: bool,
     write_failed_text: String,
@@ -851,7 +852,7 @@ pub struct ExportDialogView {
     form_top_px: f32,
     widgets: Option<ExportWidgets>,
     widget_subs: Vec<Subscription>,
-    _i18n_sub: Option<Subscription>,
+    _i18n_sub: Subscription,
 }
 
 impl EventEmitter<ExportDialogEvent> for ExportDialogView {}
@@ -869,10 +870,11 @@ impl ExportDialogView {
         editor_focus: Entity<EditorFocusEntity>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let _i18n_sub = cx
+        let i18n = cx
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
-            .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+            .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
+        let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify());
         cx.observe_self(|_, cx| cx.defer(refresh_run_card)).detach();
         Self {
             focus_handle: cx.focus_handle().tab_stop(true),
@@ -908,6 +910,7 @@ impl ExportDialogView {
             hss_choices: HssChoices::default(),
             shown_file: PathBuf::new(),
             question: None,
+            messages: cx.new(|cx| MessageHost::new(i18n, cx)),
             problem: String::new(),
             write_failed: false,
             write_failed_text: String::new(),
@@ -1505,6 +1508,95 @@ impl ExportDialogView {
         cx.notify();
     }
 
+    fn ask(&mut self, question: ExportQuestion, spec: MessageBoxSpec, cx: &mut Context<Self>) {
+        self.question = Some(question);
+        let this = cx.entity().downgrade();
+        self.messages.update(cx, |messages, cx| {
+            let answered = move |answer: MessageBoxOutcome,
+                                 _: &mut MessageHost,
+                                 cx: &mut Context<MessageHost>| {
+                cx.defer(move |cx| {
+                    let _ = this.update(cx, |this, cx| this.answer_question(&answer.choice_id, cx));
+                });
+            };
+            messages.ask(spec, Some(Box::new(answered)), cx);
+        });
+    }
+
+    fn ask_to_replace(
+        &mut self,
+        replaced: Vec<PathBuf>,
+        consent: ExportConsent,
+        cx: &mut Context<Self>,
+    ) {
+        let is_one = replaced.len() == 1;
+        let key = if is_one {
+            "export-replace-19ff6690"
+        } else {
+            "export-replace-these-files"
+        };
+        let mut args = FluentArgs::new();
+        args.set("arg1", FluentValue::from(file_names(&replaced)));
+        let spec = crate::with_app_i18n(cx, |i| MessageBoxSpec {
+            title: i.get("export-export-as").into_owned(),
+            text: i.format(key, &args),
+            detail: is_one.then(|| i.get("export-a-file-with-this-name").into_owned()),
+            severity: NoticeSeverity::Warning,
+            choices: yes_or_cancel("replace", "export-replace-6b87991e", i),
+            ..MessageBoxSpec::default()
+        });
+        let question = ExportQuestion {
+            kind: ExportQuestionKind::ReplaceExisting,
+            replaced,
+            consent,
+        };
+        self.ask(question, spec, cx);
+    }
+
+    fn ask_about_characters(
+        &mut self,
+        encoding: &str,
+        characters: &[char],
+        consent: ExportConsent,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = characters.iter().take(SHOWN_CHARACTERS);
+        let mut sample = shown.map(char::to_string).collect::<Vec<_>>().join(" ");
+        if characters.len() > SHOWN_CHARACTERS {
+            sample.push_str(" …");
+        }
+        let mut head = FluentArgs::new();
+        head.set("arg1", FluentValue::from(encoding));
+        let mut body = FluentArgs::new();
+        body.set("arg1", FluentValue::from(sample));
+        let spec = crate::with_app_i18n(cx, |i| MessageBoxSpec {
+            title: i.get("export-export-as").into_owned(),
+            text: i.format("export-can-t-hold-every-character", &head),
+            detail: Some(i.format("export-these-are-written-as-a", &body)),
+            severity: NoticeSeverity::Warning,
+            choices: yes_or_cancel("write", "export-write-anyway", i),
+            ..MessageBoxSpec::default()
+        });
+        let question = ExportQuestion {
+            kind: ExportQuestionKind::UnencodableChars,
+            replaced: Vec::new(),
+            consent,
+        };
+        self.ask(question, spec, cx);
+    }
+
+    fn show_problem_details(&mut self, cx: &mut Context<Self>) {
+        let spec = MessageBoxSpec {
+            title: crate::with_app_i18n(cx, |i| i.get("export-export-as").into_owned()),
+            text: self.write_failed_text.clone(),
+            details: Some(self.problem_details.clone()),
+            severity: NoticeSeverity::Error,
+            ..MessageBoxSpec::default()
+        };
+        self.messages
+            .update(cx, |messages, cx| messages.ask(spec, None, cx));
+    }
+
     pub fn answer_question(&mut self, answer: &str, cx: &mut Context<Self>) {
         let Some(q) = self.question.take() else {
             return;
@@ -1614,16 +1706,27 @@ impl ExportDialogView {
         cx.notify();
     }
 
+    /// The file named in Save to, with the format's extension when it has none.
+    fn typed_destination(&self, cx: &App) -> Result<PathBuf, String> {
+        let mut destination = PathBuf::from(self.destination.trim());
+        if !destination.is_absolute() {
+            return Err(crate::with_app_i18n(cx, |i| {
+                i.get("export-enter-the-file-s-full").into_owned()
+            }));
+        }
+        if destination.extension().is_none() {
+            destination.set_extension(self.extension());
+        }
+        Ok(destination)
+    }
+
     fn export_job(
         &mut self,
         consent: ExportConsent,
         cx: &mut Context<Self>,
     ) -> Result<ExportJob, String> {
         let text = |key: &str, cx: &App| crate::with_app_i18n(cx, |rt| rt.get(key).into_owned());
-        let destination = PathBuf::from(&self.destination);
-        if !destination.is_absolute() {
-            return Err(text("export-enter-the-file-s-full", cx));
-        }
+        let destination = self.typed_destination(cx)?;
         if is_ttml_format(self.format) && !is_valid_language_tag(&self.language_text) {
             return Err(text("export-enter-a-language-code-such", cx));
         }
@@ -1643,7 +1746,9 @@ impl ExportDialogView {
             .filter(|_| self.format == ExportFormat::Ass || hss.is_some())
             .and_then(|id| self.workspace.read(cx).destination(id));
         for version in &versions {
-            if let Some(problem) = kept_file_text(&version.file(&destination), own, cx) {
+            let file = version.file(&destination);
+            if let Some(problem) = folder_text(&file, cx).or_else(|| kept_file_text(&file, own, cx))
+            {
                 return Err(problem);
             }
         }
@@ -1742,21 +1847,10 @@ impl ExportDialogView {
             ExportOutcome::Stopped => self.stopped = true,
             ExportOutcome::Refused(reason) => self.problem = refusal_text(&reason, cx),
             ExportOutcome::Unencodable(characters) => {
-                let detail = unencodable_text(job.encoding, &characters, cx);
-                self.question = Some(ExportQuestion {
-                    kind: ExportQuestionKind::UnencodableChars,
-                    detail,
-                    replaced: Vec::new(),
-                    consent: job.consent,
-                });
+                self.ask_about_characters(job.encoding, &characters, job.consent, cx);
             }
             ExportOutcome::AskReplace(replaced) => {
-                self.question = Some(ExportQuestion {
-                    kind: ExportQuestionKind::ReplaceExisting,
-                    detail: String::new(),
-                    replaced,
-                    consent: job.consent,
-                });
+                self.ask_to_replace(replaced, job.consent, cx);
             }
             ExportOutcome::WriteFailed {
                 file,
@@ -1866,6 +1960,32 @@ fn is_named_hss(file: &Path) -> bool {
     extension.is_some_and(|e| e.eq_ignore_ascii_case(HSS_EXTENSION))
 }
 
+const SHOWN_CHARACTERS: usize = 40;
+
+fn yes_or_cancel(id: &str, label: &str, i18n: &I18n) -> Vec<MessageChoice> {
+    let text = |key: &str| i18n.get(key).into_owned();
+    vec![
+        MessageChoice::new(id, text(label), MessageChoiceRole::Destructive, false),
+        MessageChoice::new(
+            "cancel",
+            text("export-cancel"),
+            MessageChoiceRole::Reject,
+            true,
+        ),
+    ]
+}
+
+fn folder_text(destination: &Path, cx: &App) -> Option<String> {
+    if !destination.is_dir() {
+        return None;
+    }
+    let mut args = FluentArgs::new();
+    args.set("arg1", FluentValue::from(destination.display().to_string()));
+    Some(crate::with_app_i18n(cx, |i| {
+        i.format("export-is-a-folder", &args)
+    }))
+}
+
 pub(crate) fn kept_file_text(destination: &Path, own: Option<&Path>, cx: &App) -> Option<String> {
     let key = if own.is_some_and(|own| is_own_file(own, destination)) {
         "export-is-the-open-file"
@@ -1889,21 +2009,6 @@ fn file_names(files: &[impl AsRef<Path>]) -> String {
             .to_string_lossy()
     });
     names.collect::<Vec<_>>().join(", ")
-}
-
-fn unencodable_text(encoding: &str, characters: &[char], cx: &App) -> String {
-    let sample: Vec<String> = characters.iter().map(char::to_string).collect();
-    crate::with_app_i18n(cx, |rt| {
-        let mut head = FluentArgs::new();
-        head.set("arg1", FluentValue::from(encoding));
-        let mut body = FluentArgs::new();
-        body.set("arg1", FluentValue::from(sample.join(" ")));
-        format!(
-            "{}\n{}",
-            rt.format("export-can-t-hold-every-character", &head),
-            rt.format("export-these-are-written-as-a", &body)
-        )
-    })
 }
 
 pub(crate) fn document_with_draft(session: &DocumentSessionEntity) -> SubtitleDocument {
@@ -2930,50 +3035,11 @@ impl Render for ExportDialogView {
                         Button::new("exportChooseFolder", t("export-choose-another-folder", cx))
                             .flat()
                             .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx))),
-                    ),
-            );
-        }
-        if let Some(question) = self.question.clone() {
-            let (text, yes_id, yes_label) = match question.kind {
-                ExportQuestionKind::ReplaceExisting => {
-                    let key = match question.replaced.len() {
-                        1 => "export-replace-19ff6690",
-                        _ => "export-replace-these-files",
-                    };
-                    let mut args = FluentArgs::new();
-                    args.set("arg1", FluentValue::from(file_names(&question.replaced)));
-                    (
-                        crate::with_app_i18n(cx, |i| i.format(key, &args)),
-                        "replace",
-                        t("export-replace-6b87991e", cx),
                     )
-                }
-                ExportQuestionKind::UnencodableChars => (
-                    question.detail.clone(),
-                    "write",
-                    t("export-write-anyway", cx),
-                ),
-            };
-            layout = layout.child(
-                div()
-                    .flex()
-                    .flex_row_for(dir)
-                    .items_center()
-                    .gap(px(8.0))
-                    .p(px(8.0))
-                    .rounded(px(6.0))
-                    .border_1()
-                    .border_color(colour_to_rgba(roles.warning()))
-                    .child(div().flex_1().child(text))
-                    .child(Button::new("exportQuestionYes", yes_label).on_click(
-                        cx.listener(move |this, _, _, cx| this.answer_question(yes_id, cx)),
-                    ))
                     .child(
-                        Button::new("exportQuestionNo", t("export-cancel", cx))
-                            .primary()
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.answer_question("cancel", cx)),
-                            ),
+                        Button::new("exportProblemDetails", t("export-details", cx))
+                            .flat()
+                            .on_click(cx.listener(|this, _, _, cx| this.show_problem_details(cx))),
                     ),
             );
         }
@@ -2988,8 +3054,7 @@ impl Render for ExportDialogView {
                 );
             }
         }
-        // MUST KILL: empty child copies the 12 px gap qt-final's idle LazyMessageBox loader takes
-        layout = layout.child(div());
+        layout = layout.child(self.messages.read(cx).box_view().clone());
         if self.reported {
             layout = layout
                 .button(
