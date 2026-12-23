@@ -199,22 +199,21 @@ fn format_changes<'a>(
     let mut out = String::new();
 
     for prop in &diff.properties {
+        let line = prop.source_line.map(|line| format!(" #{}", line + 1));
+        let section = format!("[{}]{}", prop.section, line.unwrap_or_default());
         match prop.kind {
             ChangeKind::Added => out.push_str(&format!(
-                "+ [{}] {}: {}\n",
-                prop.section,
+                "+ {section} {}: {}\n",
                 prop.key,
                 prop.new_value.as_deref().unwrap_or("")
             )),
             ChangeKind::Removed => out.push_str(&format!(
-                "- [{}] {}: {}\n",
-                prop.section,
+                "- {section} {}: {}\n",
                 prop.key,
                 prop.old_value.as_deref().unwrap_or("")
             )),
             ChangeKind::Changed => out.push_str(&format!(
-                "~ [{}] {}: {} -> {}\n",
-                prop.section,
+                "~ {section} {}: {} -> {}\n",
                 prop.key,
                 prop.old_value.as_deref().unwrap_or(""),
                 prop.new_value.as_deref().unwrap_or("")

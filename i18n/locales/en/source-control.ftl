@@ -62,6 +62,7 @@ source-control-merged-alone =
        *[other] { $count } changes merged on their own
     }
 source-control-merge-conflict-number = Conflict { $number } of { $count }
+source-control-made-from-line = Generated line, made from line { $number }
 source-control-previous-conflict = Previous conflict
 source-control-next-conflict = Next conflict
 source-control-resolve-conflicts = Resolve conflicts
