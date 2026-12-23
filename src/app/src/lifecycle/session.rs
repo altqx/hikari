@@ -725,7 +725,7 @@ fn save_last_session(closing: bool, cx: &mut App) {
 }
 
 /// Saves the session once the current update is over: it reads the panels, which may run this.
-fn save_last_session_soon(cx: &mut App) {
+pub(crate) fn save_last_session_soon(cx: &mut App) {
     cx.defer(|cx| save_last_session(false, cx));
 }
 
