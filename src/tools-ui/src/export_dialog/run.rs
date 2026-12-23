@@ -12,6 +12,8 @@ use hikari_tools::export_steps::{
     ExportStepsContext, run_export_steps,
 };
 
+use crate::hss_export::{HssExport, HssNotExported, set_compiled_srv3_options};
+
 use super::{
     ExportConsent, ExportWriteError, encode_text_for_export, format_takes_encoding,
     keep_step_lines, write_export,
@@ -75,6 +77,7 @@ pub(super) struct RunningExport {
 /// Everything an export reads, taken when it starts.
 pub(super) struct ExportJob {
     pub document: SubtitleDocument,
+    pub hss: Option<HssExport>,
     pub destination: PathBuf,
     pub format: ExportFormat,
     pub encoding: &'static str,
@@ -89,6 +92,7 @@ pub(super) struct ExportJob {
 }
 
 pub(super) enum ExportOutcome {
+    NotCompiled(HssNotExported),
     StepsFailed(Vec<ExportStepOutcome>),
     Stopped,
     Refused(String),
@@ -105,9 +109,25 @@ pub(super) struct WrittenExport {
 }
 
 impl ExportJob {
+    fn start_document(&self) -> Result<(SubtitleDocument, ExportOptions), HssNotExported> {
+        let Some(hss) = &self.hss else {
+            return Ok((self.document.clone(), self.options.clone()));
+        };
+        let (mut document, options) = hss.compile(
+            &self.document,
+            &self.destination,
+            self.format,
+            &self.options,
+        )?;
+        set_compiled_srv3_options(&mut document, self.srv3_changed.as_ref())?;
+        Ok((document, options))
+    }
+
     pub fn run(&self, signals: &RunSignals) -> ExportOutcome {
-        let mut document = self.document.clone();
-        let mut options = self.options.clone();
+        let (mut document, mut options) = match self.start_document() {
+            Ok(start) => start,
+            Err(why) => return ExportOutcome::NotCompiled(why),
+        };
         let mut ran_before = Vec::new();
         if self.recipe.steps.iter().any(|step| step.on) {
             let mut started = |index: usize, count: usize, name: &str| {
@@ -122,6 +142,7 @@ impl ExportJob {
                 filters: self.filters.as_deref(),
                 started: Some(&mut started),
             };
+            let before = document.clone();
             let ran = run_export_steps(
                 document,
                 &self.recipe,
@@ -141,7 +162,7 @@ impl ExportJob {
                 .filter(|step| step.state == ExportStepState::Done)
                 .map(|step| step.name)
                 .collect();
-            keep_step_lines(&mut options.lines, &self.document, &ran.document);
+            keep_step_lines(&mut options.lines, &before, &ran.document);
             document = ran.document;
         }
 

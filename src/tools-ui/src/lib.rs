@@ -7,6 +7,7 @@ pub mod external_problems;
 mod find_files;
 mod find_questions;
 pub mod find_replace_panel;
+pub mod hss_export;
 mod minor_dialogs;
 mod original_text_tools;
 pub mod problems_panel;
@@ -42,6 +43,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use crate::hss_export::HssExport;
 use gpui::{App, BorrowAppContext as _};
 use hikari_document::{DocumentId, DocumentSession, LineId};
 use hikari_export::{ExportFormat, ExportOptions, export_document};
@@ -550,7 +552,7 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
     if !requested_filters.is_empty() {
         commit_pending_edits(cx);
     }
-    let (mut working_doc, mut lines) = {
+    let (mut working_doc, mut options) = {
         let Some(ws_handle) = cx.try_global::<WorkspaceHandle>() else {
             return Err(CommandError::Execution("workspace unavailable".into()));
         };
@@ -558,22 +560,31 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         let Some(session_entity) = ws.active_session_entity() else {
             return Err(CommandError::Execution("no open document".into()));
         };
-        if target.format == ExportFormat::Ass {
-            if session_entity.read(cx).document().parts().format != SubtitleFormat::Ass {
-                let reason =
-                    with_app_i18n(cx, |i| i.get("export-only-an-ass-file-can").into_owned());
-                return Err(CommandError::Execution(reason));
-            }
-            if (ws.active_document()).is_some_and(|id| export_dialog::is_own_file(ws, id, &dest)) {
-                return Err(CommandError::Execution(export_dialog::own_file_text(
-                    &dest, cx,
-                )));
-            }
+        let hss = ws.active_document().and_then(|id| HssExport::of(id, cx));
+        if target.format == ExportFormat::Ass
+            && session_entity.read(cx).document().parts().format != SubtitleFormat::Ass
+        {
+            let reason = with_app_i18n(cx, |i| i.get("export-only-an-ass-file-can").into_owned());
+            return Err(CommandError::Execution(reason));
         }
-        (
-            export_dialog::document_with_draft(session_entity.read(cx)),
-            scope.lines(&session_entity, cx),
-        )
+        if (target.format == ExportFormat::Ass || hss.is_some())
+            && (ws.active_document()).is_some_and(|id| export_dialog::is_own_file(ws, id, &dest))
+        {
+            return Err(CommandError::Execution(export_dialog::own_file_text(
+                &dest, cx,
+            )));
+        }
+        let document = export_dialog::document_with_draft(session_entity.read(cx));
+        let options = ExportOptions {
+            lines: scope.lines(&session_entity, cx),
+            ..Default::default()
+        };
+        match hss {
+            Some(hss) => hss
+                .compile(&document, &dest, target.format, &options)
+                .map_err(|why| CommandError::Execution(why.text(cx)))?,
+            None => (document, options),
+        }
     };
 
     let mut ran_steps = Vec::new();
@@ -613,14 +624,10 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
                 ran_steps.push(step.name.clone());
             }
         }
-        export_dialog::keep_step_lines(&mut lines, &before, &steps_result.document);
+        export_dialog::keep_step_lines(&mut options.lines, &before, &steps_result.document);
         working_doc = steps_result.document;
     }
 
-    let options = ExportOptions {
-        lines,
-        ..Default::default()
-    };
     let exported = export_document(&working_doc, target.format, &options);
     if !exported.refusal.is_empty() {
         let reason = export_dialog::refusal_text(&exported.refusal, cx);

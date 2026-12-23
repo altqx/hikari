@@ -37,6 +37,7 @@ use hikari_shell::{
 };
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_view};
+use crate::hss_export::{HssExport, srv3_options_to_save};
 use crate::qt_controls::{role_px, text_width, text_width_at};
 use hikari_subtitle::SubtitleFormat;
 use hikari_tools::AegisubFrameTimes;
@@ -1876,7 +1877,8 @@ impl ExportDialogView {
         let Some(session_entity) = self.target_session(cx) else {
             return Err(text("export-there-is-nothing-to-export", cx));
         };
-        if self.format == ExportFormat::Ass
+        let hss = self.document_id.and_then(|id| HssExport::of(id, cx));
+        if (self.format == ExportFormat::Ass || hss.is_some())
             && let Some(document) = self.document_id
             && is_own_file(self.workspace.read(cx), document, &destination)
         {
@@ -1900,13 +1902,15 @@ impl ExportDialogView {
 
         let mut document = document_with_draft(session_entity.read(cx));
         let srv3_changed = self.changed_srv3_options(&document);
-        if let Some(changed) = &srv3_changed
+        if hss.is_none()
+            && let Some(changed) = &srv3_changed
             && !set_srv3_style_options(&mut document, changed)
         {
             return Err(text("export-the-style-options-can-t", cx));
         }
         Ok(ExportJob {
             document,
+            hss,
             destination,
             format: self.format,
             encoding: self.encoding_name(),
@@ -1968,6 +1972,7 @@ impl ExportDialogView {
         self.end_run(cx);
         self.destination = job.destination.to_string_lossy().into_owned();
         match outcome {
+            ExportOutcome::NotCompiled(why) => self.problem = why.text(cx),
             ExportOutcome::StepsFailed(steps) => self.show_failed_step(&steps, cx),
             ExportOutcome::Stopped => self.stopped = true,
             ExportOutcome::Refused(reason) => self.problem = refusal_text(&reason, cx),
@@ -2029,9 +2034,11 @@ impl ExportDialogView {
         };
         self.save_remembered_choice(cx);
         self.record_export_filters(&job.recipe, cx);
+        let mut numbered = vec![&written.document];
+        numbered.extend(job.hss.is_some().then_some(&job.document));
         self.report = crate::with_app_i18n(cx, |rt| {
             build_export_report(
-                &written.document,
+                &numbered,
                 &job.destination,
                 job.format,
                 &written.result,
@@ -2196,6 +2203,11 @@ fn save_srv3_options(
     session_entity: &Entity<DocumentSessionEntity>,
     cx: &mut Context<ExportDialogView>,
 ) -> usize {
+    let document = session_entity.read(cx).document();
+    let options = srv3_options_to_save(document, options);
+    if options == srv3_style_options(document) {
+        return 0;
+    }
     let step_name = crate::with_app_i18n(cx, |rt| rt.get("export-srv3-style-options").into_owned());
     let saved = session_entity.update(cx, |entity, cx| {
         entity.update_session(cx, |session| {
@@ -2205,7 +2217,7 @@ fn save_srv3_options(
                     session.revision(),
                     BTreeSet::new(),
                     false,
-                    |doc| set_srv3_style_options(doc, options),
+                    |doc| set_srv3_style_options(doc, &options),
                 ))
                 .is_ok()
         })
@@ -2275,7 +2287,7 @@ fn remembered_row(rows: &[String], key: &str) -> Option<Value> {
 }
 
 fn build_export_report(
-    doc: &SubtitleDocument,
+    numbered: &[&SubtitleDocument],
     dest: &Path,
     format: ExportFormat,
     exported: &ExportResult,
@@ -2284,8 +2296,10 @@ fn build_export_report(
     i18n: &I18n,
 ) -> ExportReport {
     let mut line_numbers = BTreeMap::new();
-    for (idx, line) in doc.lines().enumerate() {
-        line_numbers.insert(line.id, idx + 1);
+    for document in numbered {
+        for (idx, line) in document.lines().enumerate() {
+            line_numbers.insert(line.id, idx + 1);
+        }
     }
 
     let mut notes = Vec::new();

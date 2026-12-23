@@ -2,6 +2,7 @@
 
 mod fonts;
 mod problem;
+mod source_lines;
 
 pub use problem::{CompileFailure, Problem, ProblemKind};
 
@@ -9,10 +10,10 @@ use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportLineNote, ExportOptions, TextLayout, export_document};
 use hikari_hss::{
-    CompileOptions, GeneratorProvider, HssId, HssSeverity, IncludeError, IncludeResolver,
-    StyleBlock, TextDirection, compile_to_ass, parse_hss,
+    CompileOptions, CompiledAss, GeneratorProvider, HssId, HssSeverity, IncludeError,
+    IncludeResolver, StyleBlock, TextDirection, compile_to_ass, parse_hss,
 };
-use hikari_hss_session::{AddedFile, FsIncludeResolver, HssBinding, NameOnDisk};
+use hikari_hss_session::{AddedFile, FsIncludeResolver, HssBinding, HssSave, NameOnDisk};
 use hikari_subtitle::SavePlace;
 use std::path::{Component, Path};
 
@@ -61,15 +62,54 @@ pub fn compile_document(
     document: &SubtitleDocument,
     job: &CompileJob<'_>,
 ) -> Result<Compiled, CompileFailure> {
+    let save = saved_as(document, job.file)?;
+    compile_source(job, &save.bytes, &save.added_files)
+}
+
+fn saved_as(document: &SubtitleDocument, file: &Path) -> Result<HssSave, CompileFailure> {
     let binding = HssBinding::of(document).ok_or(CompileFailure::NotHss)?;
     let place = SavePlace {
-        file: job.file,
+        file,
         ..SavePlace::default()
     };
-    let save = binding
+    binding
         .encode_at(document, place, &|_, _| NameOnDisk::Free)
-        .map_err(CompileFailure::NotSaveable)?;
-    compile_source(job, &save.bytes, &save.added_files)
+        .map_err(CompileFailure::NotSaveable)
+}
+
+/// What an export of an open `.hss` starts from.
+#[derive(Debug, Clone)]
+pub struct ExportSource {
+    /// The compiled ASS. A Line that comes from a Line of the `.hss` has that Line's id.
+    pub document: SubtitleDocument,
+    /// The job's options, with the chosen Lines and what only the `.hss` knows about its styles.
+    pub options: ExportOptions,
+    pub warnings: Vec<Problem>,
+    /// The template, graph, effect and motion blocks whose Lines aren't in `document`.
+    pub not_run: Vec<HssId>,
+}
+
+/// Compiles an open `.hss` as it is now to the ASS that export steps and exporters take.
+/// `job.export.lines` chooses among the Lines of `document`.
+pub fn export_source(
+    document: &SubtitleDocument,
+    job: &CompileJob<'_>,
+) -> Result<ExportSource, CompileFailure> {
+    let save = saved_as(document, job.file)?;
+    let made = compile_ass(job, &save.bytes, &save.added_files)?;
+    let mut options = made.export_options(&job.export);
+    let mut parts = load_ass(&made.ass.ass_bytes).document;
+    let lines = source_lines::take_ids(&mut parts, &made.ass.sources, document);
+    options.lines = job.export.lines.as_ref().map(|chosen| {
+        let made = chosen.iter().filter_map(|line| lines.get(line));
+        made.flatten().copied().collect()
+    });
+    Ok(ExportSource {
+        document: SubtitleDocument::new(parts),
+        options,
+        warnings: made.warnings,
+        not_run: made.ass.not_run,
+    })
 }
 
 /// The files a save would add, then the ones on disk.
@@ -87,11 +127,55 @@ impl IncludeResolver for SourceFiles<'_> {
     }
 }
 
+struct Made {
+    ass: CompiledAss,
+    language: Option<String>,
+    warnings: Vec<Problem>,
+}
+
+impl Made {
+    fn export_options(&self, wanted: &ExportOptions) -> ExportOptions {
+        let mut options = wanted.clone();
+        options.vtt_notes = true;
+        options.text_layouts = text_layouts(&self.ass.styles);
+        if options.language.is_empty() {
+            options.language = self.language.clone().unwrap_or_default().into_bytes();
+        }
+        options
+    }
+}
+
 fn compile_source(
     job: &CompileJob<'_>,
     source: &[u8],
     added: &[AddedFile],
 ) -> Result<Compiled, CompileFailure> {
+    let made = compile_ass(job, source, added)?;
+    let (bytes, notes) = match job.target {
+        Target::Ass { .. } => (made.ass.ass_bytes, Vec::new()),
+        Target::Export(format) => {
+            let options = made.export_options(&job.export);
+            let ass = SubtitleDocument::new(load_ass(&made.ass.ass_bytes).document);
+            let result = export_document(&ass, format, &options);
+            if !result.refusal.is_empty() {
+                return Err(CompileFailure::ExportRefused(result.refusal));
+            }
+            (result.bytes, result.notes)
+        }
+    };
+    Ok(Compiled {
+        bytes,
+        warnings: made.warnings,
+        not_run: made.ass.not_run,
+        notes,
+    })
+}
+
+fn compile_ass(
+    job: &CompileJob<'_>,
+    source: &[u8],
+    added: &[AddedFile],
+) -> Result<Made, CompileFailure> {
     let parsed = parse_hss(source);
     let (errors, mut warnings): (Vec<_>, Vec<_>) = parsed
         .diagnostics
@@ -151,38 +235,19 @@ fn compile_source(
         embedded_graphics: &embedded_graphics,
         ..CompileOptions::default()
     };
-    let compiled = compile_to_ass(&document, Some(&files), job.generators, &options)
+    let mut ass = compile_to_ass(&document, Some(&files), job.generators, &options)
         .map_err(|error| Problem::of_compile_error(job.file, source, error))
         .map_err(|problem| refused(vec![problem]))?;
-
     let mut warnings: Vec<Problem> = warnings
         .into_iter()
-        .chain(compiled.diagnostics)
+        .chain(std::mem::take(&mut ass.diagnostics))
         .map(|d| Problem::in_file(job.file, source, d))
         .collect();
     warnings.dedup();
-    let (bytes, notes) = match job.target {
-        Target::Ass { .. } => (compiled.ass_bytes, Vec::new()),
-        Target::Export(format) => {
-            let mut export = job.export.clone();
-            export.vtt_notes = true;
-            export.text_layouts = text_layouts(&compiled.styles);
-            if export.language.is_empty() {
-                export.language = document.header.language.unwrap_or_default().into_bytes();
-            }
-            let ass = SubtitleDocument::new(load_ass(&compiled.ass_bytes).document);
-            let result = export_document(&ass, format, &export);
-            if !result.refusal.is_empty() {
-                return Err(CompileFailure::ExportRefused(result.refusal));
-            }
-            (result.bytes, result.notes)
-        }
-    };
-    Ok(Compiled {
-        bytes,
+    Ok(Made {
+        ass,
+        language: document.header.language,
         warnings,
-        not_run: compiled.not_run,
-        notes,
     })
 }
 
