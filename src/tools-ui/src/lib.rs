@@ -574,6 +574,10 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
                 &dest, cx,
             )));
         }
+        if export_dialog::is_source_file(&dest) {
+            let reason = with_app_i18n(cx, |i| i.get("export-is-named-hss").into_owned());
+            return Err(CommandError::Execution(reason));
+        }
         let document = export_dialog::document_with_draft(session_entity.read(cx));
         let options = ExportOptions {
             lines: scope.lines(&session_entity, cx),

@@ -29,6 +29,7 @@ use crate::document_commands::{
     CHANGED_ON_DISK, SAVE_FAILED, SaveFailure, Saved, destination_of, save_target_of,
     tell_encoding_not_chosen, tell_not_written, would_mix_encodings,
 };
+use crate::drive::ask_drive;
 use crate::lifecycle::hss::{
     NotSaved, encode_for_save, tell_local_paths, tell_not_saved, tell_unreachable,
 };
@@ -68,11 +69,11 @@ struct KnownTargets(HashMap<PathBuf, SaveTarget>);
 impl Global for KnownTargets {}
 
 pub(crate) fn target_of(file: &Path, cx: &mut App) -> SaveTarget {
-    let known = &mut cx.default_global::<KnownTargets>().0;
-    if let Some(target) = known.get(file) {
+    if let Some(target) = cx.default_global::<KnownTargets>().0.get(file) {
         return target.clone();
     }
-    let target = SaveTarget::of(file);
+    let target = ask_drive(file, SaveTarget::of, cx).unwrap_or_else(|| SaveTarget::as_named(file));
+    let known = &mut cx.default_global::<KnownTargets>().0;
     known.insert(file.to_path_buf(), target.clone());
     target
 }
@@ -683,6 +684,9 @@ fn tell_why(id: DocumentId, file: &Path, why: &NotWritten, cx: &mut App) -> Save
         }
         NotWritten::EncodingNotChosen => tell_encoding_not_chosen(id, file, cx),
         NotWritten::ChangedOnDisk => {
+            if destination_of(id, None, cx).as_deref() == Some(file) {
+                crate::file_bars::found_changed(id, cx);
+            }
             tell_not_written(id, file, CHANGED_ON_DISK, cx);
             not_written(file, "it was changed on disk")
         }
