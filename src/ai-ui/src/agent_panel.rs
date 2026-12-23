@@ -8,10 +8,11 @@ use std::time::Duration;
 use gpui::{
     App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Pixels, Point, Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement as _,
+    Pixels, Point, Rems, Render, ScrollHandle, SharedString, Size, StatefulInteractiveElement as _,
     Styled as _, Subscription, Task, Window, accesskit, div, prelude::FluentBuilder as _, px,
-    relative, size,
+    relative, rems, size,
 };
+use gpui_component::Sizable as _;
 use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, Textarea, TextareaState};
 use hikari_ai::agent_controller::{
     AgentController, AgentPickerText, AttachedDoc, OpenThreadView, ThreadListItem,
@@ -61,6 +62,8 @@ pub const AGENT_COMPOSER_MAX_LINES: usize = 6;
 pub const AGENT_COMPOSER_LINE_HEIGHT_PX: f32 = 18.0;
 pub const AGENT_TIMELINE_MIN_HEIGHT_PX: f32 = 80.0;
 pub const AGENT_CHIP_FOLD_THRESHOLD: usize = 3;
+const COMPOSER_TEXT_INSET: f32 = 8.0;
+const COMPOSER_LINE_HEIGHT: Rems = rems(1.25);
 const EXPORT_TOAST_TTL: Duration = Duration::from_secs(6);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -757,9 +760,7 @@ impl AgentPanelView {
         if composer == self.composer_placeholder {
             return;
         }
-        self.composer_placeholder = composer.clone();
-        self.composer
-            .update(cx, |field, cx| field.set_placeholder(composer, window, cx));
+        self.composer_placeholder = composer;
         for (field, text) in [
             (&self.thread_search, "agent-search-threads"),
             (&self.rename, "agent-thread-name"),
@@ -1008,10 +1009,27 @@ impl Render for AgentPanelView {
         } else {
             roles.disabled()
         };
+        let shows_hint = self.composer.read(cx).value().is_empty();
+        let hint = shows_hint.then(|| {
+            let ink = if ready {
+                roles.muted()
+            } else {
+                roles.disabled()
+            };
+            div()
+                .px(px(COMPOSER_TEXT_INSET))
+                .text_size(px(BODY_TEXT))
+                .line_height(COMPOSER_LINE_HEIGHT)
+                .text_color(colour_to_rgba(ink))
+                .child(self.composer_placeholder.clone())
+        });
         let composer_field = Textarea::new(&self.composer)
+            .small()
             .appearance(false)
             .disabled(!ready)
             .aria_label(tr_cx(cx, "agent-message"))
+            .aria_description(self.composer_placeholder.clone())
+            .when(shows_hint, |field| field.h(relative(1.0)).items_start())
             .px(px(0.0))
             .py(px(0.0))
             .text_size(px(BODY_TEXT))
@@ -1048,6 +1066,7 @@ impl Render for AgentPanelView {
         let button_row = div()
             .flex()
             .flex_row_for(dir)
+            .flex_wrap()
             .items_center()
             .gap(px(4.0))
             .child(
@@ -1092,15 +1111,30 @@ impl Render for AgentPanelView {
                     }))
                 }),
             )
-            .child(div().flex_1())
-            .child(send);
+            .child(
+                div()
+                    .map(|d| {
+                        if dir.is_rtl() {
+                            d.mr_auto()
+                        } else {
+                            d.ml_auto()
+                        }
+                    })
+                    .child(send),
+            );
 
         let mut composer = div()
             .id("agentComposer")
+            .relative()
             .when(running, |d| {
                 d.key_context(hikari_shell::TAKES_ESCAPE_KEY_CONTEXT)
             })
-            .child(composer_field);
+            .children(hint)
+            .child(
+                div()
+                    .when(shows_hint, |field| field.absolute().inset_0())
+                    .child(composer_field),
+            );
         if ready {
             composer = composer_menu.attach(composer, cx);
         }
