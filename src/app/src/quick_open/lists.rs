@@ -111,7 +111,7 @@ pub(super) fn lines(shell: WindowId, query: &str, cx: &App) -> Listing {
     let mut item = QuickPickItem::new(format!("line:{number}"), number.to_string());
     let text = String::from_utf8_lossy(&line.text);
     let words: Vec<&str> = text.split_whitespace().collect();
-    item.description = format!("{}   {}", time_text(start_ms(line)), words.join(" "));
+    item.description = format!("{} {}", time_text(start_ms(line)), words.join(" "));
     Listing {
         entries: vec![(item, Target::Line(line.id))],
         ..Listing::default()
