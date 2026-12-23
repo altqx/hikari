@@ -12,10 +12,10 @@ use hikari_shell::{
     FileDialogCallback, FileDialogRole, FileFilter, OpenFileRequest, SaveFileRequest,
 };
 
-use super::on_own_thread;
 use super::picks::FilePicks;
 use super::recipe::{Chosen, Export, Exported, Part, import};
 use super::window::{MuxWindow, Stage, dialogs};
+use super::{on_own_thread, text};
 use crate::lifecycle::dialog_window::{
     check_box, footer, palette, plain_button, primary_button, tr,
 };
@@ -186,7 +186,7 @@ impl MuxWindow {
         };
         let export = Export::new(&file, parts.clone(), chosen, &self.script, tools);
         let export = match export {
-            Ok(export) => export,
+            Ok(export) => export.proven_by(self.font_proof(&plan, cx)),
             Err(problem) => {
                 self.stage = Stage::Exporting(parts);
                 self.problem = Some(problem);
@@ -289,6 +289,14 @@ impl MuxWindow {
         .detach();
         cx.notify();
     }
+}
+
+pub(super) fn exported_lines(exported: &Exported, cx: &App) -> Vec<SharedString> {
+    let whole_fonts = text::whole_fonts(&exported.whole_fonts, cx);
+    file_names(&exported.files)
+        .into_iter()
+        .chain(whole_fonts)
+        .collect()
 }
 
 pub(super) fn file_names(files: &[PathBuf]) -> Vec<SharedString> {

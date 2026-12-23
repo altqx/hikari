@@ -17,6 +17,7 @@ vcpkg = []
 [dependencies]
 hikari-fonts = { path = "../fonts" }
 hikari-seams = { path = "../seams" }
+skrifa = "=0.44.0"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "=0.62.2", default-features = false, features = [

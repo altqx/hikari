@@ -2,6 +2,8 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use crate::subset::SubsetNames;
+
 /// Error returned by a [`FontServicePort`] implementation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FontError {
@@ -263,6 +265,17 @@ pub trait FontServicePort: Send + Sync {
         collection: &FontCollection,
         default_family: &str,
     ) -> Result<ReimportCheck, FontError>;
+
+    /// The face with only what draws `text`, under other names. `None` when that isn't possible.
+    fn subset_face(
+        &self,
+        _font: &[u8],
+        _index: u32,
+        _text: &str,
+        _names: &SubsetNames,
+    ) -> Option<Vec<u8>> {
+        None
+    }
 
     fn refresh(&self) {}
 

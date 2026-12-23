@@ -14,9 +14,9 @@ use hikari_fonts::{FontAttachment, FontServicePort};
 use hikari_matroska::mux::queue::{
     Confined, LoadedQueue, MuxJob, MuxJobState, MuxQueue, NewMuxJob, keep_files,
 };
-use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
+use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome};
 use hikari_matroska::mux::{
-    MkvToolNixTools, MuxError, MuxMismatch, MuxPlan, output_place, read_input_hashes, read_source,
+    MkvToolNixTools, MuxError, MuxPlan, output_place, read_input_hashes, read_source,
 };
 use hikari_mkv_panel::{
     BatchNews, MUX_ALL_COMMAND, MUX_CHANGED_COMMAND, MuxQueueAction, MuxQueueHandle,
@@ -37,6 +37,7 @@ use super::fonts::{FontInputs, FontProof};
 use super::hashes::input_hash;
 use super::hss::FromHss;
 use super::presets::PresetList;
+use super::subset;
 use super::window::{MUX_WINDOW, MuxWindow, Start};
 use super::{
     ASS_FILE, CountedMux, Script, chosen_folder, find_tools, fonts_in_folders, not_writable,
@@ -745,13 +746,17 @@ fn start(id: u64, cx: &mut App) {
             });
         }
         plan.input_hash = Some(input_hash(&plan, &cancel)?);
-        let prove = |muxed: &Path| match fonts {
+        let place = folder.join("check");
+        let proof = match fonts {
             Some((service, in_folders)) => {
-                prove_fonts(&tools, &service, in_folders, &plan, &folder, muxed, &cancel)
+                font_proof(&tools, service, in_folders, &plan, &folder, &place, &cancel)
             }
-            None => Ok(Vec::new()),
+            None => Ok(None),
         };
-        run_mkvmerge(&tools, &plan, may_replace, Some(&cancel), report, prove)
+        let outcome =
+            proof.and_then(|proof| subset::run(&tools, plan, proof, may_replace, &cancel, report));
+        let _ = fs::remove_dir_all(&place);
+        outcome
     });
     cx.spawn(async move |cx| {
         while let Some(percent) = progress.next().await {
@@ -772,34 +777,28 @@ fn start(id: u64, cx: &mut App) {
     .detach();
 }
 
-/// Draws the kept tracks again with the fonts of the muxed file, when the window saw them look right.
-fn prove_fonts(
+fn font_proof(
     tools: &MkvToolNixTools,
-    service: &Arc<dyn FontServicePort>,
+    service: Arc<dyn FontServicePort>,
     in_folders: Vec<FontAttachment>,
     plan: &MuxPlan,
     folder: &Path,
-    muxed: &Path,
+    place: &Path,
     cancel: &AtomicBool,
-) -> Result<Vec<MuxMismatch>, MuxError> {
+) -> Result<Option<FontProof>, MuxError> {
     let kept = KeptScript::read(folder)?;
     let Some(video) = plan.video_file().filter(|_| kept.proves_fonts) else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
     let source = read_source(tools, video, Some(cancel))?;
     let fonts = kept.fonts_in(folder)?;
-    let place = folder.join("check");
-    let checked = FontInputs::read(tools, &source, plan, &fonts, &place, in_folders, cancel)
-        .and_then(|inputs| {
-            let proof = FontProof {
-                service: Arc::clone(service),
-                inputs: Arc::new(inputs),
-                plan: plan.clone(),
-            };
-            proof.check(tools, muxed, cancel)
-        });
-    let _ = fs::remove_dir_all(&place);
-    checked
+    let inputs = FontInputs::read(tools, &source, plan, &fonts, place, in_folders, cancel)?;
+    Ok(Some(FontProof {
+        service,
+        inputs: Arc::new(inputs),
+        plan: plan.clone(),
+        renamed: Vec::new(),
+    }))
 }
 
 fn finish(id: u64, outcome: Result<MuxRunOutcome, MuxError>, cx: &mut App) {
