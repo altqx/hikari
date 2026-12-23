@@ -1,5 +1,5 @@
 use gpui::App;
-use hikari_document::DocumentSession;
+use hikari_document::{DocumentSession, SessionSerial};
 use hikari_editor_core::{EditorTextRole, LineEditorState};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::SettingsHandle;
@@ -7,14 +7,13 @@ use hikari_subtitle::LineId;
 
 use crate::host::{editable_session_entity, session_entity};
 
-/// The text of the active line that a field shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ShownText {
-    pub(crate) line: LineId,
+    document: SessionSerial,
+    line: LineId,
     pub(crate) role: EditorTextRole,
 }
 
-/// The active line of a shell window, read and written with the Line editor's own rules.
 pub(crate) struct ActiveLine {
     shell: WindowId,
     state: LineEditorState,
@@ -49,18 +48,21 @@ impl ActiveLine {
     }
 
     pub(crate) fn text(&mut self, cx: &App) -> Option<(ShownText, String)> {
-        let line = session_entity(self.shell, cx)?
-            .read(cx)
-            .session()
-            .selection()
-            .active?;
+        let entity = session_entity(self.shell, cx)?;
+        let session = entity.read(cx).session();
+        let (document, line) = (session.serial(), session.selection().active?);
         let state = self.refresh(cx);
         let (role, text) = if state.translation_mode() {
             (EditorTextRole::Translation, state.translation_text())
         } else {
             (EditorTextRole::Original, state.text())
         };
-        Some((ShownText { line, role }, text.to_owned()))
+        let shown = ShownText {
+            document,
+            line,
+            role,
+        };
+        Some((shown, text.to_owned()))
     }
 
     pub(crate) fn has_draft(&self, cx: &App) -> bool {

@@ -4077,14 +4077,7 @@ impl EditorPanel {
         if let Some(entity) = self.active_session.clone() {
             let session = entity.read(cx).session();
             active_now = session.selection().active;
-            let shown = [self.state.text(), self.state.translation_text()].map(str::to_owned);
             self.state.reload_from_session(session);
-            if shown != [self.state.text(), self.state.translation_text()] {
-                self.draft_undo.clear();
-                self.draft_redo.clear();
-            } else if session.draft_line().is_none() {
-                self.draft_undo.clear();
-            }
         } else {
             self.state.close_document();
         }

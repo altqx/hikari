@@ -124,8 +124,13 @@ fn resolve(ks: &Keystroke, key_ctx: KeyDispatchContext, cx: &App) -> Option<Stri
 
 /// Whether `keystroke` is the user's shortcut for Help > User guide, in any window.
 pub fn is_user_guide_key(keystroke: &Keystroke, window: &Window, cx: &App) -> bool {
+    command_of_key(keystroke, window, cx).as_deref() == Some(USER_GUIDE_COMMAND)
+}
+
+/// The command `keystroke` runs where the focus of `window` is.
+pub fn command_of_key(keystroke: &Keystroke, window: &Window, cx: &App) -> Option<String> {
     let key_ctx = key_dispatch_context(&window.context_stack(), cx);
-    resolve(keystroke, key_ctx, cx).as_deref() == Some(USER_GUIDE_COMMAND)
+    resolve(keystroke, key_ctx, cx)
 }
 
 /// Whether a menu of `window` is open and takes the keys.

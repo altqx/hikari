@@ -1,6 +1,6 @@
 use gpui::{
     App, AppContext as _, Context, Div, Entity, EntityId, Focusable as _, HighlightStyle,
-    IntoElement, Render, Subscription, Window, div, prelude::*, px,
+    IntoElement, KeyDownEvent, Render, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{
     Enter, Escape, IndentInline, InputEvent, OutdentInline, Redo, TextDecoration, TextareaState,
@@ -13,7 +13,8 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{Button, TextArea, mark_focused_as_tab};
 use hikari_shell::{
     LocaleDirectionExt as _, SettingsHandle, TypingStep, VideoFullscreenControl,
-    VideoFullscreenRequest, WorkspaceHandle, active_theme, colour_to_rgba, register_typing_history,
+    VideoFullscreenRequest, WorkspaceHandle, active_theme, colour_to_rgba, command_of_key,
+    register_typing_history,
 };
 use hikari_theme::{ThemeMetrics, UiFont};
 
@@ -26,6 +27,9 @@ use crate::rail::observe_visual_sources;
 use crate::style_picker::StylePicker;
 use crate::views::translate;
 use crate::widgets::{BoundsCell, Palette, bounds_probe, tip_builder, tool_button};
+
+const PREVIOUS_LINE: &str = "GLOBAL_PREVIOUS_LINE";
+const NEXT_LINE: &str = "GLOBAL_NEXT_LINE";
 
 fn line_button(
     id: &'static str,
@@ -77,58 +81,14 @@ fn end_of_change(before: &str, after: &str) -> usize {
     after.len() - same_length(before.chars().rev(), rest.chars().rev())
 }
 
-/// What was typed in the line since it was last applied, one entry per edit.
-#[derive(Default)]
-struct TypingSteps {
-    shown: Option<ShownText>,
-    text: String,
-    started_draft: bool,
-    undo: Vec<String>,
-    redo: Vec<String>,
-}
-
-impl TypingSteps {
-    fn follow(&mut self, shown: ShownText, text: &str, has_draft: bool) {
-        let applied = !has_draft && !self.undo.is_empty();
-        if self.shown != Some(shown) || self.text != text || applied {
-            *self = Self {
-                shown: Some(shown),
-                text: text.to_owned(),
-                started_draft: !has_draft,
-                ..Self::default()
-            };
-        }
-    }
-
-    fn typed(&mut self, text: String) {
-        self.undo.push(std::mem::replace(&mut self.text, text));
-        self.redo.clear();
-    }
-
-    fn take(&mut self, step: TypingStep) -> Option<String> {
-        let (from, to) = match step {
-            TypingStep::Undo => (&mut self.undo, &mut self.redo),
-            TypingStep::Redo => (&mut self.redo, &mut self.undo),
-        };
-        let text = from.pop()?;
-        to.push(std::mem::replace(&mut self.text, text.clone()));
-        Some(text)
-    }
-
-    fn back_at_the_start(&self) -> bool {
-        self.started_draft && self.undo.is_empty()
-    }
-}
-
 pub(crate) struct LineBox {
     tools: Entity<VisualToolsController>,
     line: ActiveLine,
-    steps: TypingSteps,
     subs: Option<Vec<Subscription>>,
     session: Option<(EntityId, Subscription)>,
     home: InputsHome,
     field: Option<(Entity<TextareaState>, Subscription)>,
-    in_field: Option<ShownText>,
+    in_field: Option<(ShownText, String)>,
     style_button: BoundsCell,
     styles: Entity<StylePicker>,
 }
@@ -150,7 +110,6 @@ impl LineBox {
         Self {
             tools,
             line: ActiveLine::new(shell),
-            steps: TypingSteps::default(),
             subs: None,
             session: None,
             home: InputsHome::default(),
@@ -241,8 +200,9 @@ impl LineBox {
             return field;
         };
         let composing = field.read(cx).is_composing();
-        if !(composing && self.in_field == Some(shown)) {
-            self.in_field = Some(shown);
+        let given = Some((shown, text.clone()));
+        if !(composing && self.in_field == given) {
+            self.in_field = given;
             if composing || field.read(cx).value() != text.as_str() {
                 let caret = text.floor_char_boundary(field.read(cx).cursor());
                 Self::put(&field, text, caret, window, cx);
@@ -275,24 +235,22 @@ impl LineBox {
         ) else {
             return;
         };
-        if self.in_field != Some(shown) {
+        if self.in_field.as_ref().map(|(given, _)| *given) != Some(shown) {
             return;
         }
         let typed = field.read(cx).value();
-        let line_break = line_break(self.shell(cx), cx);
+        let line_break = if self.line.refresh(cx).show_tags() {
+            line_break(self.shell(cx), cx)
+        } else {
+            "\n"
+        };
         let text = on_one_line(&typed, line_break);
         if text != typed.as_str() {
             let caret = on_one_line(&typed[..field.read(cx).cursor()], line_break).len();
             Self::put(&field, text.clone(), caret, window, cx);
         }
-        if text == before {
-            return;
-        }
-        self.steps.follow(shown, &before, self.line.has_draft(cx));
-        if self.line.write(shown.role, &text, cx)
-            && let Some((_, now)) = self.line.text(cx)
-        {
-            self.steps.typed(now);
+        if text != before {
+            self.line.write(shown.role, &text, cx);
         }
     }
 
@@ -302,29 +260,19 @@ impl LineBox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((shown, before)) = self.line.text(cx) else {
+        let Some((_, before)) = self.line.text(cx) else {
             return false;
         };
-        let has_draft = self.line.has_draft(cx);
-        self.steps.follow(shown, &before, has_draft);
-        if step == TypingStep::Undo && !has_draft {
+        let stepped = self.line.update(cx, |state, session| match step {
+            TypingStep::Undo => state.undo_typing(session),
+            TypingStep::Redo => state.redo_typing(session),
+        });
+        if stepped != Some(true) {
             return false;
         }
-        let Some(text) = self.steps.take(step) else {
-            return false;
-        };
-        if step == TypingStep::Undo && self.steps.back_at_the_start() {
-            self.line
-                .update(cx, |state, session| state.discard(session));
-        } else {
-            self.line.write(shown.role, &text, cx);
-        }
-        if let Some((_, now)) = self.line.text(cx) {
-            if let Some((field, _)) = &self.field {
-                let caret = end_of_change(&before, &now);
-                Self::put(field, now.clone(), caret, window, cx);
-            }
-            self.steps.text = now;
+        if let (Some((_, now)), Some((field, _))) = (self.line.text(cx), &self.field) {
+            let caret = end_of_change(&before, &now);
+            Self::put(field, now, caret, window, cx);
         }
         cx.notify();
         true
@@ -349,6 +297,16 @@ impl LineBox {
     fn with_line_keys(text_area: TextArea, cx: &mut Context<Self>) -> Div {
         div()
             .w_full()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let command = command_of_key(&event.keystroke, window, cx);
+                let forward = match command.as_deref() {
+                    Some(PREVIOUS_LINE) => false,
+                    Some(NEXT_LINE) => true,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                this.step(forward, cx);
+            }))
             .capture_action(cx.listener(|this, _: &Enter, _, cx| {
                 cx.stop_propagation();
                 this.apply(cx);
@@ -434,7 +392,7 @@ impl Render for LineBox {
                             "fullscreen-line-previous",
                             "chevron-up",
                             "hotkeys-previous-line",
-                            "GLOBAL_PREVIOUS_LINE",
+                            PREVIOUS_LINE,
                             window,
                             cx,
                         )
@@ -453,7 +411,7 @@ impl Render for LineBox {
                             "fullscreen-line-next",
                             "chevron-down",
                             "hotkeys-next-line",
-                            "GLOBAL_NEXT_LINE",
+                            NEXT_LINE,
                             window,
                             cx,
                         )
@@ -557,7 +515,7 @@ mod tests {
     use gpui_component::input::TextareaState;
     use hikari_ass::load_ass;
     use hikari_document::{DraftChange, Selection, SubtitleDocument};
-    use hikari_settings::{Defaults, WindowId};
+    use hikari_settings::{Defaults, SettingValue, WindowId, ids};
     use hikari_shell::{
         DocumentSessionEntity, I18nEntity, I18nHandle, MediaSessionEntity, MediaSessionHandle,
         SettingsEntity, SettingsHandle, TypingStep, WorkspaceEntity, WorkspaceHandle,
@@ -732,6 +690,35 @@ mod tests {
         assert_eq!(shown.in_field(), "Other");
         assert!(!shown.step_typing(TypingStep::Undo));
         assert!(!shown.step_typing(TypingStep::Redo));
+    }
+
+    #[gpui::test]
+    fn a_line_with_a_break_can_be_edited_while_its_tags_are_hidden(cx: &mut TestAppContext) {
+        let mut shown = Shown::new("", &["{\\i1}Hello{\\i0}\\Nworld"], cx);
+        shown.cx.update(|_, cx| {
+            let settings = cx.global::<SettingsHandle>().0.clone();
+            settings.update(cx, |settings, cx| {
+                settings
+                    .set(ids::EDITOR_HIDE_TAGS, SettingValue::Bool(true), cx)
+                    .expect("hide tags");
+            });
+        });
+        shown.select(&[0]);
+        shown.cx.update(|window, _| window.refresh());
+        shown.cx.run_until_parked();
+        assert_eq!(shown.in_field(), "Hello\nworld");
+
+        let field = shown.field();
+        field.update(&mut shown.cx, |field, cx| {
+            field.set_selected_range(8..8, cx)
+        });
+        shown.cx.simulate_input("x");
+        let typed = "{\\i1}Hello{\\i0}\\Nwoxrld";
+        assert_eq!(shown.draft().as_deref(), Some(typed));
+        shown.cx.simulate_keystrokes("backspace backspace");
+        let deleted = "{\\i1}Hello{\\i0}\\Nwrld";
+        assert_eq!(shown.draft().as_deref(), Some(deleted));
+        assert_eq!(shown.in_field(), "Hello\nwrld");
     }
 
     #[gpui::test]

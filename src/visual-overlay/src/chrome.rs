@@ -219,6 +219,10 @@ impl HasValueFields for VisualStageOverlay {
         self.tools
             .update(cx, |tools, cx| tools.edit_last_change(name, text, cx));
     }
+
+    fn escape_without_edit(&mut self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        true
+    }
 }
 
 impl Render for VisualStageOverlay {
