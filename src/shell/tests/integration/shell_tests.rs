@@ -611,22 +611,23 @@ impl Render for Notices {
 
 #[gpui::test]
 fn a_notice_posted_before_the_first_draw_fades_only_after_it(cx: &mut gpui::TestAppContext) {
+    let fade = std::time::Duration::from_secs(5);
     let i18n = cx.new(|_| I18nEntity::bundled());
     let host = cx.new(|_| ToastHost::new(i18n));
-    let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    host.update(cx, |h, cx| {
-        h.push(ToastLevel::Info, "notice", None, cx);
+    let (id, later) = host.update(cx, |h, cx| {
+        let id = h.push(ToastLevel::Info, "notice", None, cx);
+        let later = std::time::Instant::now() + 2 * fade;
         assert_eq!(h.prune_expired(later, cx), 0);
+        (id, later)
     });
+    let before_draw = std::time::Instant::now();
     let shown = host.clone();
     cx.add_window(|_, _| Notices(shown));
     cx.run_until_parked();
     host.update(cx, |h, cx| {
-        assert_eq!(h.prune_expired(later, cx), 0, "its time starts again");
-        assert_eq!(
-            h.prune_expired(later + std::time::Duration::from_secs(6), cx),
-            1
-        );
+        let ends = h.toast(id).and_then(|toast| toast.expires_at).unwrap();
+        assert!(ends >= before_draw + fade && ends < later + fade);
+        assert_eq!(h.prune_expired(ends, cx), 1);
     });
 }
 
