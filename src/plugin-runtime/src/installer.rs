@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use hikari_plugin_protocol::manifest::{
     Manifest, MinHikariVersion, compare_versions, parse_manifest, setting_refusal,
@@ -25,6 +26,8 @@ pub struct PluginFolders {
     pub plugins: PathBuf,
     pub data: PathBuf,
     pub cache: PathBuf,
+    /// HikariSub's compiled copies of plugin code; no plugin or program may write there.
+    pub compiled: PathBuf,
     pub registry: PathBuf,
 }
 
@@ -44,6 +47,7 @@ pub enum InstallRefusalKind {
     Registry,
     Listing,
     NeedsNewerHikari,
+    OldCode,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +110,16 @@ impl InstallRefusal {
         }
     }
 
+    fn old_code() -> Self {
+        Self {
+            kind: InstallRefusalKind::OldCode,
+            package: None,
+            signature: None,
+            needed_hikari: None,
+            detail: String::new(),
+        }
+    }
+
     fn needs_newer_hikari(min_ver: MinHikariVersion) -> Self {
         Self {
             kind: InstallRefusalKind::NeedsNewerHikari,
@@ -141,6 +155,15 @@ fn change_from(installed: Option<&InstalledPlugin>, version: &str) -> Change {
         Ordering::Equal => Change::Reinstall,
         Ordering::Less => Change::Downgrade,
     }
+}
+
+static REGISTRY_CHANGES: Mutex<()> = Mutex::new(());
+
+/// Keeps other changes to `plugins.json` out from reading it until the new text is saved.
+fn changing_registry() -> MutexGuard<'static, ()> {
+    REGISTRY_CHANGES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
 }
 
 fn write_files(root: &Path, files: &[PackageFile]) -> Result<(), String> {
@@ -323,8 +346,22 @@ impl Installer {
         self.folders.data.join(self.key_of(id))
     }
 
+    pub fn has_data(&self, id: &str) -> bool {
+        fs::read_dir(self.data_folder(id)).is_ok_and(|mut entries| entries.next().is_some())
+    }
+
     pub fn cache_folder(&self, id: &str) -> PathBuf {
         self.folders.cache.join(self.key_of(id))
+    }
+
+    pub fn compiled_folder(&self, id: &str) -> PathBuf {
+        self.folders.compiled.join(self.key_of(id))
+    }
+
+    fn clear_caches(&self, key: &str) {
+        for folder in [&self.folders.cache, &self.folders.compiled] {
+            let _ = remove_path_all(&folder.join(key));
+        }
     }
 
     pub fn secret_prefix(&self, id: &str) -> String {
@@ -348,6 +385,9 @@ impl Installer {
             && !min_ver.satisfied_by(&self.app_version)
         {
             return Err(InstallRefusal::needs_newer_hikari(min_ver));
+        }
+        if package.manifest.has_only_old_code() {
+            return Err(InstallRefusal::old_code());
         }
         let registry = load_registry(&self.folders.registry).map_err(InstallRefusal::registry)?;
         let installed = registry.get(&package.manifest.id);
@@ -433,6 +473,9 @@ impl Installer {
         let files = read_plugin_folder(folder).map_err(InstallRefusal::from_package)?;
         let package = open_package(files, self.api_version, &self.content_checks)
             .map_err(InstallRefusal::from_package)?;
+        if package.manifest.has_only_old_code() {
+            return Err(InstallRefusal::old_code());
+        }
         let stored = load_registry(&self.folders.registry).map_err(InstallRefusal::registry)?;
         let mut change = Change::Install;
         let mut installed_version = String::new();
@@ -455,6 +498,7 @@ impl Installer {
         if review.source != Source::Dev {
             return Err("not a dev plugin review".to_owned());
         }
+        let _changing = changing_registry();
         let mut stored = load_registry(&self.folders.registry)?;
         let manifest = &review.package.manifest;
         let key = dev_key(&manifest.id);
@@ -475,7 +519,7 @@ impl Installer {
             entry.enabled = existing.enabled;
             keep_choices(&mut entry, existing, manifest);
         } else {
-            let _ = remove_path_all(&self.folders.cache.join(&key));
+            self.clear_caches(&key);
         }
         let data_dir = self.folders.data.join(&key);
         fs::create_dir_all(&data_dir)
@@ -498,6 +542,28 @@ impl Installer {
         if review.source == Source::Dev {
             return Err("a dev plugin is loaded, not installed".to_owned());
         }
+        fs::create_dir_all(&self.folders.plugins)
+            .map_err(|e| format!("cannot create {}: {e}", self.folders.plugins.display()))?;
+        let staging = self
+            .folders
+            .plugins
+            .join(format!(".staging-{}", review.package.manifest.id));
+        let _ = remove_path_all(&staging);
+        let done = write_files(&staging, &review.package.files)
+            .and_then(|()| self.put_in_place(&staging, review, retrusted));
+        if done.is_err() {
+            let _ = remove_path_all(&staging);
+        }
+        done
+    }
+
+    fn put_in_place(
+        &self,
+        staging: &Path,
+        review: &InstallReview,
+        retrusted: bool,
+    ) -> Result<(), String> {
+        let _changing = changing_registry();
         let mut registry = load_registry(&self.folders.registry)?;
         let manifest = &review.package.manifest;
         let existing = registry.get(&manifest.id).cloned();
@@ -506,37 +572,22 @@ impl Installer {
             return Err("the signing key changed; trust the new key to install".to_owned());
         }
 
-        fs::create_dir_all(&self.folders.plugins)
-            .map_err(|e| format!("cannot create {}: {e}", self.folders.plugins.display()))?;
-        let staging = self
-            .folders
-            .plugins
-            .join(format!(".staging-{}", manifest.id));
-        let _ = remove_path_all(&staging);
-        if let Err(err) = write_files(&staging, &review.package.files) {
-            let _ = remove_path_all(&staging);
-            return Err(err);
-        }
-
         let other_version = existing
             .as_ref()
             .is_some_and(|e| e.version != manifest.version);
         let previous = self.previous_folder(&manifest.id);
         let target = self.folders.plugins.join(&manifest.id);
         let old_dir = self.folders.plugins.join(format!(".old-{}", manifest.id));
-        if let Err(err) = swap_in(
-            &staging,
+        swap_in(
+            staging,
             &target,
             &old_dir,
             other_version.then_some(previous.as_path()),
-        ) {
-            let _ = remove_path_all(&staging);
-            return Err(err);
-        }
+        )?;
         if existing.is_none() {
             let _ = remove_path_all(&previous);
         }
-        let _ = remove_path_all(&self.folders.cache.join(&manifest.id));
+        self.clear_caches(&manifest.id);
         let data_dir = self.folders.data.join(&manifest.id);
         fs::create_dir_all(&data_dir)
             .map_err(|e| format!("cannot create {}: {e}", data_dir.display()))?;
@@ -582,6 +633,7 @@ impl Installer {
     }
 
     pub fn roll_back(&self, id: &str, skip_left: bool) -> Result<String, String> {
+        let _changing = changing_registry();
         let mut registry = load_registry(&self.folders.registry)?;
         let entry = registry
             .get_mut(id)
@@ -600,7 +652,7 @@ impl Installer {
             let _ = fs::rename(&swapping, &previous);
             return Err(err);
         }
-        let _ = remove_path_all(&self.folders.cache.join(id));
+        self.clear_caches(id);
         let left = entry.version.clone();
         std::mem::swap(&mut entry.version, &mut entry.previous);
         entry.skip = if skip_left {
@@ -614,6 +666,7 @@ impl Installer {
     }
 
     pub fn edit(&self, id: &str, change: impl FnOnce(&mut InstalledPlugin)) -> Result<(), String> {
+        let _changing = changing_registry();
         let mut registry = load_registry(&self.folders.registry)?;
         let key = key_in(&registry, id);
         let entry = registry
@@ -706,13 +759,14 @@ impl Installer {
     }
 
     pub fn uninstall(&self, id: &str, remove_data: bool) -> Result<(), String> {
+        let _changing = changing_registry();
         let mut registry = load_registry(&self.folders.registry)?;
         let key = key_in(&registry, id);
         let entry = registry
             .remove(&key)
             .ok_or_else(|| format!("not installed: {id}"))?;
         if entry.source == Source::Dev {
-            let _ = remove_path_all(&self.folders.cache.join(&key));
+            self.clear_caches(&key);
             if remove_data {
                 let _ = remove_path_all(&self.folders.data.join(&key));
             }
@@ -724,7 +778,7 @@ impl Installer {
             remove_path_all(&folder)
                 .map_err(|e| format!("cannot remove {}: {e}", folder.display()))?;
         }
-        let _ = remove_path_all(&self.folders.cache.join(id));
+        self.clear_caches(id);
         let _ = remove_path_all(&self.previous_folder(id));
         if remove_data {
             let data = self.folders.data.join(id);

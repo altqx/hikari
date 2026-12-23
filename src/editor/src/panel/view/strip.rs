@@ -318,6 +318,26 @@ impl EditorPanel {
         strip
             .child(div().flex_grow(1.0).min_w(px(STRIP_GAP)))
             .child(self.render_counters(window, cx))
+            .children(self.has_ai_actions(cx).then(|| {
+                let name = self.tr("inline-ai-ai-actions", cx);
+                let state = ToolState {
+                    enabled: true,
+                    checked: false,
+                };
+                tool_button(
+                    "tagStripAi",
+                    "ai-assistant",
+                    name.clone(),
+                    name,
+                    state,
+                    window,
+                    cx,
+                )
+                .child(record_bounds(&self.anchors.ai))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.open_ai_menu(window, cx);
+                }))
+            }))
     }
 
     fn run_translation_tool(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -578,6 +598,7 @@ impl EditorPanel {
                     .border_color(colour_to_rgba(roles.line()))
                     .shadow_md()
                     .occlude()
+                    .child(hikari_shell::covers_web_views())
                     .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
                         this.alignment_grid_hovered = *hovered;
                         this.schedule_alignment_hover(window, cx);
@@ -865,6 +886,7 @@ impl EditorPanel {
                     .border_color(colour_to_rgba(roles.line()))
                     .shadow_md()
                     .occlude()
+                    .child(hikari_shell::covers_web_views())
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
                         this.folded_menu_open = false;
                         cx.notify();

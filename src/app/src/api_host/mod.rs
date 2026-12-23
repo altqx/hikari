@@ -19,11 +19,13 @@ use std::thread::{self, ThreadId};
 use futures::StreamExt as _;
 use futures::channel::mpsc as async_mpsc;
 use gpui::{App, AsyncApp, Entity, Global, Subscription};
+use hikari_ai::agent_controller::AgentController;
 use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, api_errors};
+use hikari_ai_ui::review::AiReviewHub;
 use hikari_api::folder_skills::{SkillHost, SkillTiers};
 use hikari_api::{
-    Api, ApiError as HikariApiError, ApiHost, ApiResult, Caller, CommandHost, DocumentHost,
-    EventBus, FROZEN_REFERENCE_JSON, PanelHost, Registry, RowMarks, SettingsHost,
+    AiReviewHost, Api, ApiError as HikariApiError, ApiHost, ApiResult, Caller, CommandHost,
+    DocumentHost, EventBus, FROZEN_REFERENCE_JSON, PanelHost, Registry, RowMarks, SettingsHost,
     WorkspaceDocument,
 };
 use hikari_document::{DocumentId, SessionGenerations};
@@ -47,7 +49,10 @@ use grid::ShownInGrid;
 use karaoke::KaraokePort;
 use media::{KeyframesPort, MediaPort, OpenVideo, RenderPort};
 use panels::{PanelsPort, watch_panels};
-use ports::{AppCell, DocumentsPort, FilesPort, ProjectPort, SettingsPort, TranslationPort};
+pub(crate) use ports::app_places;
+use ports::{
+    AppCell, DocumentsPort, FilesPort, ProjectPort, ReviewPort, SettingsPort, TranslationPort,
+};
 use slow::{SlowWork, Studio};
 
 fn with_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
@@ -211,6 +216,9 @@ fn with_slow_work<R>(
         .as_mut()
         .map(|open| std::mem::take(&mut open.paths))
         .unwrap_or_default();
+    let mut review_port = AiReviewHub::global(cx).map(|hub| ReviewPort {
+        controller: Arc::clone(hub.read(cx).controller()),
+    });
     let services = cx
         .try_global::<ServiceRegistryGlobal>()
         .map(|services| services.0.clone());
@@ -266,6 +274,9 @@ fn with_slow_work<R>(
                 .as_mut()
                 .map(|port| port as &mut dyn SettingsHost),
             files: Some(&mut files_port),
+            review: review_port
+                .as_mut()
+                .map(|port| port as &mut dyn AiReviewHost),
             skills: skills.as_ref().map(|skills| skills as &dyn SkillHost),
             project: Some(&project_port),
             translation: Some(&translation_port),
@@ -583,6 +594,31 @@ fn close_other_videos(cx: &App) {
 pub(crate) struct ApiVideoDecoders(pub(crate) Arc<dyn VideoDecoderFactory>);
 
 impl Global for ApiVideoDecoders {}
+
+/// Tells the agents about every edit, so that a change proposed for an older text can't be applied.
+pub(crate) fn watch_proposals(agent: AgentController, cx: &mut App) {
+    let (sender, mut edits) = async_mpsc::unbounded();
+    cx.global_mut::<AppApi>().events.subscribe(
+        "ai:proposals".to_owned(),
+        true,
+        Vec::new(),
+        ["document.changed".to_owned()],
+        Box::new(move |event| {
+            let edited = event.data();
+            if let (Some(document), Some(revision)) =
+                (edited["document"].as_u64(), edited["revision"].as_i64())
+            {
+                let _ = sender.unbounded_send((DocumentId(document), revision));
+            }
+        }),
+    );
+    cx.spawn(async move |_| {
+        while let Some((document, revision)) = edits.next().await {
+            agent.document_changed(document, revision);
+        }
+    })
+    .detach();
+}
 
 pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<dyn AiApiHost> {
     if !cx.has_global::<AppApi>() {

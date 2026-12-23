@@ -59,6 +59,7 @@ pub struct Popover {
     padding: f32,
     children: Vec<AnyElement>,
     initial_focus: Option<FocusHandle>,
+    stays_open: bool,
     on_keep: Option<PopoverHandler>,
     on_revert: Option<PopoverHandler>,
 }
@@ -81,6 +82,7 @@ impl Popover {
             padding: 12.0,
             children: Vec::new(),
             initial_focus: None,
+            stays_open: false,
             on_keep: None,
             on_revert: None,
         }
@@ -98,6 +100,12 @@ impl Popover {
 
     pub fn initial_focus(mut self, focus: &FocusHandle) -> Self {
         self.initial_focus = Some(focus.clone());
+        self
+    }
+
+    /// For a question that needs an answer: a press outside neither keeps nor reverts it.
+    pub fn stays_open(mut self) -> Self {
+        self.stays_open = true;
         self
     }
 
@@ -177,6 +185,7 @@ impl RenderOnce for Popover {
                 .id(self.id.clone())
                 .role(accesskit::Role::Dialog)
                 .aria_label(self.title.clone())
+                .key_context(crate::TAKES_ESCAPE_KEY_CONTEXT)
                 .track_focus(&focus)
                 .when(!measuring, |panel| panel.occlude())
                 .p(px(self.padding - 1.0))
@@ -192,7 +201,7 @@ impl RenderOnce for Popover {
                     }
                     cx.stop_propagation();
                 })
-                .when(!measuring, |panel| {
+                .when(!measuring && !self.stays_open, |panel| {
                     panel.on_mouse_down_out(move |_, window, cx| {
                         if outside_state
                             .upgrade()

@@ -4,13 +4,18 @@ use std::env;
 use std::fs::{self, File};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui::App;
+use hikari_ai::review_controller::ReviewController;
 use hikari_api::{
-    APP_SETTINGS, AppPlaces, DocumentHost, FileHost, NODE_GRAPH_FOLDER, ProjectHost, ProjectState,
-    SettingInfo, SettingRefusal, SettingsHost, TranslationHost, WorkspaceDocument,
+    APP_SETTINGS, AiReviewHost, AppPlaces, DocumentHost, FileHost, NODE_GRAPH_FOLDER, ProjectHost,
+    ProjectState, SettingInfo, SettingRefusal, SettingsHost, StagedFile, TranslationHost,
+    WorkspaceDocument,
 };
-use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument, atomic_write};
+use hikari_document::{
+    ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument, atomic_write,
+};
 use hikari_plugin_protocol::registry::{Source, load_registry};
 use hikari_settings::{
     SETTING_DEFINITIONS, SettingDefinition, SettingDisposition, SettingType, SettingValue,
@@ -69,6 +74,10 @@ impl DocumentHost for DocumentsPort {
     fn committed(&mut self, _document: DocumentId) {}
 }
 
+pub(super) struct ReviewPort {
+    pub(super) controller: Arc<ReviewController>,
+}
+
 fn read_bounded(path: &str, limit: usize) -> Option<Vec<u8>> {
     let file = File::open(path).ok()?;
     let mut buf = Vec::new();
@@ -89,28 +98,31 @@ impl FileHost for FilesPort<'_, '_> {
     }
 
     fn app_places(&self) -> AppPlaces {
-        self.0.read(|cx| {
-            let projects = cx
-                .try_global::<ProjectsHandle>()
-                .into_iter()
-                .flat_map(|projects| projects.0.read(cx).roots())
-                .map(Path::to_path_buf)
-                .collect();
-            let app_api = cx.global::<AppApi>();
-            let mut own = program_places();
-            own.extend(git_settings(&app_api.folders));
-            own.push(UserFolder::locate(&app_api.folders).cache().to_path_buf());
-            let mut places = AppPlaces {
-                own,
-                projects,
-                ..AppPlaces::default()
-            };
-            if let Some(folder) = &app_api.user_folder {
-                add_user_places(folder, &mut places);
-            }
-            places
-        })
+        self.0.read(app_places)
     }
+}
+
+/// Where no plugin may write, whatever folders the user gave it.
+pub(crate) fn app_places(cx: &App) -> AppPlaces {
+    let projects = cx
+        .try_global::<ProjectsHandle>()
+        .into_iter()
+        .flat_map(|projects| projects.0.read(cx).roots())
+        .map(Path::to_path_buf)
+        .collect();
+    let app_api = cx.global::<AppApi>();
+    let mut own = program_places();
+    own.extend(git_settings(&app_api.folders));
+    own.push(UserFolder::locate(&app_api.folders).cache().to_path_buf());
+    let mut places = AppPlaces {
+        own,
+        projects,
+        ..AppPlaces::default()
+    };
+    if let Some(folder) = &app_api.user_folder {
+        add_user_places(folder, &mut places);
+    }
+    places
 }
 
 fn program_places() -> Vec<PathBuf> {
@@ -204,6 +216,48 @@ impl TranslationHost for TranslationPort<'_, '_> {
             )
             .map(|folder| folder.to_string_lossy().into_owned())
         })
+    }
+}
+
+impl AiReviewHost for ReviewPort {
+    fn stage_file(&mut self, file: StagedFile<'_>) {
+        self.controller.with_review_mut(|review| {
+            review.stage_file(
+                file.caller_id,
+                file.caller_label,
+                file.path,
+                file.name,
+                file.before,
+                file.after,
+            );
+        });
+        self.controller.notify_current_changed();
+    }
+
+    fn staged(&self, path: &str) -> Option<Vec<u8>> {
+        self.controller
+            .with_review(|review| review.staged(path).map(<[u8]>::to_vec))
+    }
+
+    fn record_document_edit(
+        &mut self,
+        document: DocumentId,
+        caller_id: &str,
+        caller_label: &str,
+        name: &str,
+        before: &SubtitleDocument,
+        previous: ContentId,
+        session: &DocumentSession,
+    ) {
+        self.controller.record(
+            document,
+            caller_id,
+            caller_label,
+            name,
+            before,
+            previous,
+            session,
+        );
     }
 }
 

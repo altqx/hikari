@@ -26,7 +26,7 @@ use crate::focus::{
     panel_initial_focus, register_workspace,
 };
 use crate::geometry::{DropZone, ScreenRect, drop_keeps_its_group};
-use crate::group_header::{FloatToggler, MenuRequester};
+use crate::group_header::{FloatToggler, LockedDragHandler, MenuRequester};
 use crate::header::{
     DOCK_HEADER_HEIGHT, GroupHeaderLayout, MenuTrigger, PanelHeaderDescriptor, TabMeasurement,
     compute_group_header_layout,
@@ -162,6 +162,13 @@ impl DockWorkspace {
             },
         );
         *a11y.header.menu_requester.borrow_mut() = Some(requester.clone());
+        let weak = cx.entity().downgrade();
+        let on_locked_drag: LockedDragHandler = Rc::new(move |panel: &str, cx: &mut App| {
+            let _ = weak.update(cx, |this, cx| {
+                let _ = this.refuse_drag_if_locked(Some(panel), cx);
+            });
+        });
+        *a11y.header.on_locked_drag.borrow_mut() = Some(on_locked_drag);
         a11y.header.rtl.set(sidebars.rtl);
         let weak = cx.entity().downgrade();
         let dock_home: DockHome = Rc::new(move |entry, window, cx| {
@@ -541,6 +548,21 @@ impl DockWorkspace {
         self.a11y.open_menu_panel.borrow().clone()
     }
 
+    /// Names a docked panel's `Pane` node for screen readers instead of its title.
+    pub fn set_pane_name(
+        &mut self,
+        panel_name: impl Into<String>,
+        name: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.a11y
+            .pane_names
+            .borrow_mut()
+            .insert(panel_name.into(), name.into());
+        self.dock_area.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
     /// Sets an accessible description on a docked panel's `Pane` node (e.g. `"Editing: episode.ass"`).
     pub fn set_panel_description(
         &mut self,
@@ -741,6 +763,11 @@ impl DockWorkspace {
             host.close_all_without_docking(cx);
             host.set_past_bounds(BTreeMap::new());
         });
+    }
+
+    /// Whether a closed panel goes back to where it was docked when it is shown again.
+    pub fn remembers_place(&self, panel_name: &str) -> bool {
+        self.places.contains_key(panel_name)
     }
 
     fn remember_place(&mut self, panel_name: &str, cx: &App) {
@@ -1184,30 +1211,19 @@ impl DockWorkspace {
     /// Minimum extent required by panels currently docked in `placement` (including header height
     /// for bottom docks).
     pub fn dock_min_extent(&self, placement: DockPlacement, cx: &App) -> Pixels {
-        let state = self.dock_area.read(cx).dump(cx);
-        let dock_panel = match placement {
-            DockPlacement::Left => state.left_dock.as_ref().map(|d| d.panel()),
-            DockPlacement::Right => state.right_dock.as_ref().map(|d| d.panel()),
-            DockPlacement::Bottom => state.bottom_dock.as_ref().map(|d| d.panel()),
-            DockPlacement::Center => None,
+        let area = self.dock_area.read(cx);
+        let docked = |name: &str| {
+            let id = self.catalog.get(name)?.panel_id(cx);
+            find_panel_placement(area, id).filter(|&at| at == placement)
         };
-        let Some(panel_state) = dock_panel else {
-            return px(0.0);
-        };
-        let mut names = Vec::new();
-        collect_all_panel_names(panel_state, &mut names);
-        let mut min_extent = 0.0f32;
-        for name in names {
-            if let Some(size) = self.panel_min_sizes.get(&name) {
-                let needed = match placement {
-                    DockPlacement::Left | DockPlacement::Right => f32::from(size.width),
-                    DockPlacement::Bottom => f32::from(size.height) + DOCK_HEADER_HEIGHT,
-                    DockPlacement::Center => 0.0,
-                };
-                min_extent = min_extent.max(needed);
-            }
-        }
-        px(min_extent)
+        self.panel_min_sizes
+            .iter()
+            .filter_map(|(name, least)| match docked(name)? {
+                DockPlacement::Left | DockPlacement::Right => Some(least.width),
+                DockPlacement::Bottom => Some(least.height + px(DOCK_HEADER_HEIGHT)),
+                DockPlacement::Center => None,
+            })
+            .fold(px(0.0), Pixels::max)
     }
 
     /// Current live extent of `placement` from `DockArea`.
@@ -1282,9 +1298,19 @@ impl DockWorkspace {
         }
         let both_fit = self.both_side_bars_fit(window, cx);
         if self.sidebars.show_panel(panel_name, both_fit).is_some() {
-            let handle = entry.focus_handle(cx);
-            window.focus(&handle, cx);
-            cx.notify();
+            self.focus_panel(panel_name, window, cx);
+            return Ok(());
+        }
+        if self.floating_host.read(cx).is_floating(panel_name) {
+            self.floating_host
+                .update(cx, |host, cx| host.select_panel(panel_name, cx));
+            self.focus_panel(panel_name, window, cx);
+            return Ok(());
+        }
+        if self.floating_host.read(cx).is_floating(panel_name) {
+            self.floating_host
+                .update(cx, |host, cx| host.select_tab(panel_name, cx));
+            self.focus_panel(panel_name, window, cx);
             return Ok(());
         }
         let panel_id = entry.panel_id(cx);
@@ -1297,9 +1323,7 @@ impl DockWorkspace {
                 area.add_panel_view(entry.panel_view(), placement, None, window, cx);
             });
         }
-        let handle = entry.focus_handle(cx);
-        window.focus(&handle, cx);
-        cx.notify();
+        self.focus_panel(panel_name, window, cx);
         Ok(())
     }
 
@@ -1504,7 +1528,8 @@ impl DockWorkspace {
     }
 
     /// Focuses `panel_name` the way F6 does: the control it last had focused, else its initial
-    /// focus target (see [`crate::set_panel_initial_focus`]), else the panel itself.
+    /// focus target (see [`crate::set_panel_initial_focus`]), else the panel itself. A panel that
+    /// was not in the last frame gets its initial focus target.
     pub fn focus_panel(
         &mut self,
         panel_name: &str,
@@ -1520,9 +1545,13 @@ impl DockWorkspace {
             .get(panel_name)
             .and_then(WeakFocusHandle::upgrade);
         let pick = |fw: &Window, cx: &App| {
+            let initial = panel_initial_focus(&panel, cx);
+            if !panel.is_rendered(fw) {
+                return initial;
+            }
             remembered
                 .clone()
-                .or_else(|| Some(panel_initial_focus(&panel, cx)))
+                .or(Some(initial))
                 .filter(|target| panel.contains(target, fw))
                 .unwrap_or_else(|| panel.clone())
         };
@@ -1628,7 +1657,7 @@ impl DockWorkspace {
         Some(panel_least_for_body(body))
     }
 
-    fn panel_least_sizes(&self, cx: &App) -> HashMap<PanelId, Size<Pixels>> {
+    pub(crate) fn panel_least_sizes(&self, cx: &App) -> HashMap<PanelId, Size<Pixels>> {
         self.catalog
             .names()
             .into_iter()
@@ -2107,21 +2136,6 @@ fn collect_active_panels(state: &PanelState, out: &mut Vec<String>) {
     }
 }
 
-fn collect_all_panel_names(state: &PanelState, out: &mut Vec<String>) {
-    match state.info {
-        PanelInfo::Panel(_) => {
-            if !state.panel_name.is_empty() {
-                out.push(state.panel_name.clone());
-            }
-        }
-        PanelInfo::Tabs { .. } | PanelInfo::Stack { .. } => {
-            for child in &state.children {
-                collect_all_panel_names(child, out);
-            }
-        }
-    }
-}
-
 impl Render for DockWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_sidebar_actives(window, cx);
@@ -2172,20 +2186,6 @@ impl Render for DockWorkspace {
         let (left_w, _, right_w) = self
             .sidebars
             .resolved_widths(window_width, self.middle_least_width(cx));
-        let left_toolbar = self
-            .sidebars
-            .slot(left_edge)
-            .active
-            .as_deref()
-            .and_then(|name| self.panel_headers.get(name))
-            .and_then(|desc| desc.toolbar.as_ref());
-        let right_toolbar = self
-            .sidebars
-            .slot(right_edge)
-            .active
-            .as_deref()
-            .and_then(|name| self.panel_headers.get(name))
-            .and_then(|desc| desc.toolbar.as_ref());
         let meta_of = |name: &str| self.panel_meta(name);
         let resizing = self.sidebar_resize.map(|(edge, _)| edge);
         let open_menu = self.open_menu_panel();
@@ -2197,7 +2197,6 @@ impl Render for DockWorkspace {
             &self.catalog,
             &self.labels,
             &self.a11y.header,
-            left_toolbar,
             callbacks.clone(),
             resizing == Some(left_edge),
             open_menu.as_deref(),
@@ -2212,7 +2211,6 @@ impl Render for DockWorkspace {
             &self.catalog,
             &self.labels,
             &self.a11y.header,
-            right_toolbar,
             callbacks,
             resizing == Some(right_edge),
             open_menu.as_deref(),
@@ -2307,7 +2305,7 @@ impl Render for DockWorkspace {
 const TAB_GROUP_LEAST_WIDTH: f32 = 100.0;
 pub(crate) const SPLIT_HANDLE_WIDTH: f32 = 1.0;
 
-fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
+pub(crate) fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
     let open = |edge| {
         let size = area.dock_size(edge).filter(|_| area.is_dock_open(edge));
         size.unwrap_or(px(0.0))
@@ -2320,14 +2318,18 @@ fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
     middle
 }
 
-fn along(size: Size<Pixels>, axis: Axis) -> f32 {
+pub(crate) fn along(size: Size<Pixels>, axis: Axis) -> f32 {
     f32::from(match axis {
         Axis::Horizontal => size.width,
         Axis::Vertical => size.height,
     })
 }
 
-fn layout_least(node: &PaneNode, axis: Axis, least: &HashMap<PanelId, Size<Pixels>>) -> f32 {
+pub(crate) fn layout_least(
+    node: &PaneNode,
+    axis: Axis,
+    least: &HashMap<PanelId, Size<Pixels>>,
+) -> f32 {
     match node.kind() {
         PaneRef::Tabs { panels, .. } => panels
             .iter()
@@ -2394,7 +2396,7 @@ fn collect_fits(
     }
 }
 
-fn scaled_to(sizes: &[f32], room: f32) -> Vec<f32> {
+pub(crate) fn scaled_to(sizes: &[f32], room: f32) -> Vec<f32> {
     let total: f32 = sizes.iter().sum();
     let scale = if room > 0.0 && total > 0.0 {
         room / total
@@ -2821,6 +2823,22 @@ mod tests {
 
         vcx.update(|window, cx| {
             ws.update(cx, |ws, cx| {
+                ws.show_panel("Log", window, cx).expect("show Log");
+            });
+        });
+        vcx.run_until_parked();
+        ws.read_with(vcx, |ws, cx| {
+            assert_eq!(ws.floating_host().read(cx).floating_names(), ["Log"]);
+            let log = ws.catalog().get("Log").expect("built Log").panel_id(cx);
+            assert_eq!(
+                find_panel_placement(ws.dock_area().read(cx), log),
+                None,
+                "a floating panel must not also be docked"
+            );
+        });
+
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
                 ws.closed_floating.insert("Log".into());
                 ws.restore_layout_json(&without_floats, false, None, window, cx)
                     .detach();
@@ -2944,11 +2962,14 @@ mod tests {
         vcx.run_until_parked();
         cover(vcx, false);
         assert_eq!(focused_panel(vcx).as_deref(), Some("grid"));
+        assert!(field_focused(vcx, "grid"));
     }
 
-    #[gpui::test]
-    fn panels_keep_their_minimum_width_when_the_middle_gets_another_width(cx: &mut TestAppContext) {
-        let (ws, vcx) = cx.add_window_view(|window, cx| {
+    fn video_and_editor(
+        arrange: impl Fn(&mut DockArea, &PanelCatalog, &mut Window, &mut Context<DockArea>) + 'static,
+        cx: &mut TestAppContext,
+    ) -> (Entity<DockWorkspace>, &mut gpui::VisualTestContext) {
+        cx.add_window_view(|window, cx| {
             gpui_component::init(cx);
             let catalog = PanelCatalog::new();
             for name in ["video", "Editor"] {
@@ -2966,16 +2987,7 @@ mod tests {
                 catalog,
                 1,
                 move |area, window, cx| {
-                    area.update(cx, |a, cx| {
-                        let group = |name| {
-                            let view = panels.get(name).unwrap().panel_view();
-                            crate::DockLayout::tabs().panel_view(view, cx)
-                        };
-                        let split = crate::DockLayout::h_split()
-                            .child(group("video"), Some(px(560.0)))
-                            .child(group("Editor"), Some(px(400.0)));
-                        a.set_center(split, window, cx);
-                    });
+                    area.update(cx, |area, cx| arrange(area, &panels, window, cx));
                     WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
                 },
                 WorkspaceEnvelope::new("Translation", DockAreaState::default()),
@@ -2984,7 +2996,63 @@ mod tests {
                 window,
                 cx,
             )
+        })
+    }
+
+    #[gpui::test]
+    fn a_side_column_goes_away_with_its_last_panel_and_comes_back_as_wide(cx: &mut TestAppContext) {
+        let (ws, vcx) = video_and_editor(
+            |area, panels, window, cx| {
+                let mut add = |name, placement| {
+                    let view = panels.get(name).unwrap().panel_view();
+                    area.add_panel_view(view, placement, None, window, cx);
+                };
+                add("Editor", DockPlacement::Center);
+                add("video", DockPlacement::Left);
+            },
+            cx,
+        );
+        let columns = |vcx: &gpui::VisualTestContext| {
+            ws.read_with(vcx, |ws, cx| {
+                let area = ws.dock_area.read(cx);
+                [DockPlacement::Center, DockPlacement::Left]
+                    .map(|at| area.layout(at).map(|tree| tree.panels().count()))
+            })
+        };
+        assert_eq!(columns(vcx), [Some(1), Some(1)]);
+        let area = ws.read_with(vcx, |ws, _| ws.dock_area.clone());
+        vcx.update(|window, cx| {
+            area.update(cx, |area, cx| {
+                area.set_dock_size(DockPlacement::Left, px(420.0), window, cx);
+            });
+            ws.update(cx, |ws, cx| ws.close_panel("video", window, cx).unwrap());
         });
+        assert_eq!(columns(vcx), [Some(1), None]);
+
+        vcx.update(|window, cx| {
+            let video = ws.read(cx).catalog.get("video").unwrap();
+            DockWorkspace::dock_in_place(&ws, &video, window, cx);
+        });
+        assert_eq!(columns(vcx), [Some(1), Some(1)]);
+        let width = area.read_with(vcx, |area, _| area.dock_size(DockPlacement::Left));
+        assert_eq!(width, Some(px(420.0)));
+    }
+
+    #[gpui::test]
+    fn panels_keep_their_minimum_width_when_the_middle_gets_another_width(cx: &mut TestAppContext) {
+        let (ws, vcx) = video_and_editor(
+            |area, panels, window, cx| {
+                let group = |name| {
+                    let view = panels.get(name).unwrap().panel_view();
+                    crate::DockLayout::tabs().panel_view(view, cx)
+                };
+                let split = crate::DockLayout::h_split()
+                    .child(group("video"), Some(px(560.0)))
+                    .child(group("Editor"), Some(px(400.0)));
+                area.set_center(split, window, cx);
+            },
+            cx,
+        );
         let widths = |width: f32, vcx: &mut gpui::VisualTestContext| {
             vcx.simulate_resize(gpui::size(px(width), px(800.0)));
             vcx.run_until_parked();
@@ -3016,6 +3084,50 @@ mod tests {
                 "{width}"
             );
         }
+    }
+
+    #[gpui::test]
+    fn the_least_dock_size_is_known_while_a_panel_draws(cx: &mut TestAppContext) {
+        let mut video = None;
+        let (ws, vcx) = cx.add_window_view(|window, cx| {
+            gpui_component::init(cx);
+            let catalog = PanelCatalog::new();
+            let panel = cx.new(|cx| StubPanel {
+                name: "video",
+                focus: cx.focus_handle(),
+            });
+            video = Some(panel.clone());
+            let entry = DockPanelEntry::new(DockPanelMeta::new("video", "video"), panel);
+            let view = entry.panel_view();
+            catalog.insert(entry);
+            DockWorkspace::new(
+                "test-dock",
+                catalog,
+                1,
+                move |area, window, cx| {
+                    area.update(cx, |a, cx| {
+                        a.add_panel_view(view, DockPlacement::Bottom, None, window, cx);
+                    });
+                    WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
+                },
+                WorkspaceEnvelope::new("Translation", DockAreaState::default()),
+                SideBarFrameState::with_defaults(&[], &[], 2400.0),
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            )
+        });
+        let least = vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                let body = gpui::size(px(462.0), px(200.0));
+                ws.set_panel_min_size("video", Some(body), window, cx);
+            });
+            video.unwrap().update(cx, |_, cx| {
+                [DockPlacement::Bottom, DockPlacement::Left]
+                    .map(|placement| ws.read(cx).dock_min_extent(placement, cx))
+            })
+        });
+        assert_eq!(least, [px(200.0 + DOCK_HEADER_HEIGHT), px(0.0)]);
     }
 
     #[gpui::test]
@@ -3110,6 +3222,23 @@ mod tests {
         });
         vcx.run_until_parked();
         assert_eq!(shares_float_with(vcx, "grid").len(), 2);
+
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| ws.show_panel("video", window, cx))
+                .expect("shown");
+        });
+        vcx.run_until_parked();
+        let (docked, front) = ws.read_with(vcx, |ws, cx| {
+            let host = ws.floating_host().read(cx);
+            let float = host.floating_window("video").expect("still floating");
+            let record = host.floating_window_record(float.window_id()).unwrap();
+            let mut front = Vec::new();
+            collect_active_panels(&record.area.read(cx).dump(cx).center, &mut front);
+            let docked = format!("{:?}", ws.dock_area.read(cx).dump(cx));
+            (docked.contains("\"video\""), front)
+        });
+        assert!(!docked, "showing a floating panel docks no second one");
+        assert_eq!(front, ["video"]);
         double_click(vcx, "grid");
         assert_eq!(shares_float_with(vcx, "grid"), ["grid"]);
         assert_eq!(shares_float_with(vcx, "video"), ["video"]);

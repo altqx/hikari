@@ -1,3 +1,4 @@
+mod decoder_thread;
 mod indexed_source;
 mod overlay_and_selection;
 mod presenter_tests;

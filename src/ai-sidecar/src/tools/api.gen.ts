@@ -1207,7 +1207,7 @@ export type PluginsReviewResult = {
     version: string;
     change: "install" | "update" | "reinstall" | "downgrade";
     installedVersion: string;
-    /** unrestricted runs outside the sandbox and needs the user's full trust. */
+    /** unrestricted may show web view panels and needs the user's full trust. */
     tier: "restricted" | "unrestricted";
     /** The signing key changed, or an unsigned package replaces a signed one. */
     needsRetrust: boolean;
@@ -1233,7 +1233,7 @@ export type PluginsInstallResult = {
     version: string;
     change: "install" | "update" | "reinstall" | "downgrade";
     installedVersion: string;
-    /** unrestricted runs outside the sandbox and needs the user's full trust. */
+    /** unrestricted may show web view panels and needs the user's full trust. */
     tier: "restricted" | "unrestricted";
     /** The signing key changed, or an unsigned package replaces a signed one. */
     needsRetrust: boolean;

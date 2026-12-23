@@ -1,9 +1,5 @@
-use std::rc::Rc;
-
-use gpui::{App, Global, Pixels, Point, Window};
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_shell::{LiteralMenuItem, MenuItem};
-use hikari_subtitle::LineId;
+use hikari_shell::{GRID_AI_SUBMENU, LiteralMenuItem, MenuItem};
 
 pub const TOGGLE_SETTING: &str = "grid.menu.toggleSetting";
 pub const SET_SETTING: &str = "grid.menu.setSetting";
@@ -12,16 +8,6 @@ pub const GROUP_ADD_LINES: &str = "grid.menu.group.addLines";
 pub const GROUP_COPY: &str = "grid.menu.group.copy";
 pub const GROUP_RENAME: &str = "grid.menu.group.rename";
 pub const GROUP_UNGROUP: &str = "grid.menu.group.ungroup";
-
-/// Opens an in-place editor for a line group's description at a window point. The text-field
-/// owner registers it with `cx.set_global`; until then the group menu's "Change description…"
-/// row is disabled.
-pub type EditGroupDescription = dyn Fn(LineId, Point<Pixels>, &mut Window, &mut App);
-
-#[derive(Clone)]
-pub struct GroupDescriptionEditor(pub Rc<EditGroupDescription>);
-
-impl Global for GroupDescriptionEditor {}
 
 /// Document state and settings the row menu's conditional, check and radio rows read.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -318,6 +304,12 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
             ],
         ),
         M::Separator,
+        M::submenu(
+            GRID_AI_SUBMENU,
+            "inline-ai-ai-actions",
+            vec![M::command("GLOBAL_AI_ACTIONS", "inline-ai-ai-actions")],
+        ),
+        M::Separator,
         M::command(
             "GRID_SELECT_VISIBLE_LINES",
             "grid-select-lines-visible-on-video",
@@ -338,12 +330,7 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
 }
 
 /// The `qt-final` line group menu, shown for a right-click on a group's description row.
-pub fn grid_group_menu(
-    i18n: &I18n,
-    selected: usize,
-    has_aegisub_folds: bool,
-    can_rename: bool,
-) -> Vec<MenuItem> {
+pub fn grid_group_menu(i18n: &I18n, selected: usize, has_aegisub_folds: bool) -> Vec<MenuItem> {
     let row = |id: &'static str, label: String, icon: &str| -> MenuItem {
         LiteralMenuItem::new(id, label)
             .icon(icon)
@@ -366,13 +353,11 @@ pub fn grid_group_menu(
             i18n.get("grid-copy-line-group").into_owned(),
             "edit-copy",
         ),
-        LiteralMenuItem::new(
+        row(
             GROUP_RENAME,
             i18n.get("grid-change-description").into_owned(),
-        )
-        .icon("edit")
-        .enabled(can_rename)
-        .into(),
+            "edit",
+        ),
     ];
     if has_aegisub_folds {
         items.push(MenuItem::command(

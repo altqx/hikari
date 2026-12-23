@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyBinding, KeyDownEvent, Keystroke, Modifiers, ParentElement, Render, Styled, Subscription,
-    TestAppContext, VisualTestContext, Window, actions, div, point, px, size,
+    KeyBinding, KeyDownEvent, Keystroke, Modifiers, MouseButton, ParentElement, Render, Styled,
+    Subscription, TestAppContext, VisualTestContext, Window, actions, div, point, px, size,
 };
 use gpui_component::input::InputState;
 use hikari_dock::{
@@ -19,9 +19,9 @@ use hikari_shell::{
     GRID_KEY_CONTEXT, HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyCaptureRequest, HotkeyWindow,
     I18nEntity, Keymap, KeymapHandle, LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem,
     RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, ToastHost, ToastLevel, TopMenu,
-    ensure_theme_initialized, focus_stays, hotkey_id_of, install_shell_globals,
-    keep_shell_keys_reachable, open_dialog_window, register_submenu_provider, route_shell_keys,
-    update_context_menu,
+    ensure_theme_initialized, escape_is_free, focus_stays, hotkey_id_of, install_shell_globals,
+    keep_shell_keys_reachable, open_dialog_window, register_submenu_closed,
+    register_submenu_provider, route_shell_keys, update_context_menu,
 };
 
 actions!(menu_keys_tests, [PanelDown]);
@@ -313,7 +313,41 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
     );
     vcx.simulate_keystrokes("enter");
     assert!(!bar.read_with(vcx, |b, _| b.is_open() || b.is_keyboard_active()));
-    bar.update(vcx, |b, cx| b.set_trailing_stops(0, cx));
+
+    bar.update(vcx, |b, cx| b.set_room(Some(px(0.0)), cx));
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("f10 right");
+    assert_eq!(
+        bar.read_with(vcx, |b, _| b.keyboard_trailing_stop()),
+        Some(0),
+        "More is the only stop before the title-row stops when every menu folds"
+    );
+    vcx.simulate_keystrokes("left down");
+    assert!(bar.read_with(vcx, |b, _| b.is_more_open()));
+    vcx.simulate_keystrokes("right down enter");
+    assert_eq!(
+        bar.read_with(vcx, |b, _| b.open_menu_index()),
+        Some(0),
+        "Enter in More opens the folded menu"
+    );
+    vcx.simulate_keystrokes("right up");
+    assert_eq!(
+        bar.read_with(vcx, |b, _| b.open_menu_index()),
+        Some(0),
+        "a menu opened at More stays open on Right and Up, as qt-final's"
+    );
+    vcx.simulate_keystrokes("escape alt-e");
+    assert_eq!(
+        bar.read_with(vcx, |b, _| b.open_menu_index()),
+        Some(1),
+        "Alt+letter opens a folded menu"
+    );
+    vcx.simulate_keystrokes("escape");
+    bar.update(vcx, |b, cx| {
+        b.set_room(None, cx);
+        b.set_trailing_stops(0, cx);
+    });
+    vcx.run_until_parked();
 
     i18n.update(vcx, |i18n, cx| i18n.set_pseudo(Pseudo::RightToLeft, cx));
     vcx.simulate_keystrokes("f10 down left");
@@ -332,10 +366,15 @@ fn dynamic_submenus_rebuild_on_open_and_empty_or_disabled_ones_are_skipped(
 ) {
     let builds = Arc::new(AtomicUsize::new(0));
     let builds_cb = builds.clone();
+    let closes = Arc::new(AtomicUsize::new(0));
+    let closes_cb = closes.clone();
     cx.update(|cx| {
         ensure_theme_initialized(cx);
         cx.set_global(CommandRegistry::with_builtin_actions());
         register_submenu_provider(cx, "chapters", |_| Vec::new());
+        register_submenu_closed(cx, "recent", move || {
+            closes_cb.fetch_add(1, Ordering::SeqCst);
+        });
         register_submenu_provider(cx, "recent", move |_| {
             let n = builds_cb.fetch_add(1, Ordering::SeqCst) + 1;
             vec![
@@ -399,7 +438,9 @@ fn dynamic_submenus_rebuild_on_open_and_empty_or_disabled_ones_are_skipped(
         vcx.simulate_keystrokes("down");
         vcx.run_until_parked();
         assert_eq!(builds.load(Ordering::SeqCst) as u64, expected);
+        assert_eq!(closes.load(Ordering::SeqCst) as u64, expected - 1);
         vcx.simulate_keystrokes("enter");
+        assert_eq!(closes.load(Ordering::SeqCst) as u64, expected);
         assert_eq!(
             opened.lock().unwrap().last(),
             Some(&("OPEN_RECENT".to_owned(), Some(expected)))
@@ -436,7 +477,7 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
             .into()
     };
     let clicked = Arc::new(std::sync::Mutex::new(None));
-    let row_at = |vcx: &mut VisualTestContext, keys: &str, y: f32| {
+    let open = |vcx: &mut VisualTestContext| {
         let clicked_cb = clicked.clone();
         let items = (0..=40).map(row).collect();
         vcx.update(|window, cx| {
@@ -449,6 +490,9 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
             hikari_shell::show_context_menu(window, cx, spec);
         });
         vcx.run_until_parked();
+    };
+    let row_at = |vcx: &mut VisualTestContext, keys: &str, y: f32| {
+        open(vcx);
         vcx.simulate_keystrokes(keys);
         vcx.run_until_parked();
         vcx.simulate_click(point(px(40.0), px(y)), Modifiers::default());
@@ -469,6 +513,68 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
         Some("ROW_29"),
         "Down scrolls only as far as the highlighted row"
     );
+
+    let on_first_row = point(px(40.0), px(top));
+    vcx.simulate_mouse_down(on_first_row, MouseButton::Left, Modifiers::default());
+    open(vcx);
+    vcx.simulate_mouse_up(on_first_row, MouseButton::Left, Modifiers::default());
+    vcx.run_until_parked();
+    assert_eq!(
+        clicked.lock().unwrap().take(),
+        None,
+        "releasing the press that opened the menu runs nothing"
+    );
+    vcx.simulate_click(on_first_row, Modifiers::default());
+    assert_eq!(clicked.lock().unwrap().take().as_deref(), Some("ROW_0"));
+}
+
+#[gpui::test]
+fn keys_continue_in_a_submenu_opened_by_a_click(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ensure_theme_initialized(cx);
+        cx.set_global(CommandRegistry::with_builtin_actions());
+    });
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let (_, vcx) = cx.add_window_view(|window, cx| {
+        let model = MenuBarModel::new(Vec::new());
+        let bar = cx.new(|_| MenuBarHost::new(model, i18n.clone(), Keymap::with_defaults()));
+        let menu = cx.new(|_| ContextMenuHost::new(i18n.clone(), Keymap::with_defaults()));
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        Root {
+            bar,
+            menu,
+            focus,
+            panel_keys: Arc::default(),
+            recording: false,
+        }
+    });
+    let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let ran_cb = ran.clone();
+    vcx.update(|window, cx| {
+        let row = |id: &'static str, enabled| LiteralMenuItem::new(id, id).enabled(enabled).into();
+        let items = vec![MenuItem::submenu(
+            "join",
+            "video-chapters",
+            vec![row("OFF", false), row("FIRST", true), row("SECOND", true)],
+        )];
+        let spec = ContextMenuSpec::new(point(px(10.0), px(10.0)), items).on_activate(
+            move |id, _, _, _| {
+                ran_cb.lock().unwrap().push(id.to_owned());
+                true
+            },
+        );
+        hikari_shell::show_context_menu(window, cx, spec);
+    });
+    vcx.run_until_parked();
+
+    let submenu_row = point(px(40.0), px(22.0));
+    vcx.simulate_mouse_move(submenu_row, None, Modifiers::default());
+    vcx.run_until_parked();
+    vcx.simulate_click(submenu_row, Modifiers::default());
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("right enter");
+    assert_eq!(*ran.lock().unwrap(), ["FIRST"]);
 }
 
 impl DialogContent for Note {}
@@ -672,6 +778,41 @@ fn the_pointer_takes_the_focus_only_from_a_text_field_nobody_uses(cx: &mut TestA
 
     vcx.deactivate_window();
     assert!(stays(vcx), "window in the background");
+}
+
+#[gpui::test]
+fn the_escape_that_closes_a_menu_closes_nothing_else(cx: &mut TestAppContext) {
+    cx.update(install_shell_globals);
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let menu = cx.new(|_| ContextMenuHost::new(i18n, Keymap::with_defaults()));
+    let shown = menu.clone();
+    let (_, vcx) = cx.add_window_view(|_, cx| TextAndPanel {
+        text: cx.focus_handle(),
+        panel: cx.focus_handle(),
+        menu,
+    });
+    let free = Arc::new(AtomicUsize::new(0));
+    let heard = free.clone();
+    let _keys = vcx.update(|_, cx| {
+        cx.intercept_keystrokes(move |event, window, cx| {
+            if escape_is_free(&event.context_stack, window, cx) {
+                heard.fetch_add(1, Ordering::SeqCst);
+            }
+        })
+    });
+    vcx.update(|window, cx| {
+        window.activate_window();
+        let items = vec![MenuItem::command("GLOBAL_SAVE_SUBS", "Save")];
+        let spec = ContextMenuSpec::new(point(px(10.0), px(40.0)), items);
+        hikari_shell::show_context_menu(window, cx, spec);
+    });
+    vcx.run_until_parked();
+
+    vcx.simulate_keystrokes("escape");
+    assert!(!shown.read_with(vcx, |menu, _| menu.is_open()));
+    assert_eq!(free.load(Ordering::SeqCst), 0);
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(free.load(Ordering::SeqCst), 1);
 }
 
 struct NoticeRoot {

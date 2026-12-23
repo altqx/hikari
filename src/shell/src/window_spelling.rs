@@ -3,9 +3,13 @@ use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _, Global};
 use hikari_seams::{SpellChecker, SpellWordTier};
-use hikari_settings::WindowId;
+use hikari_settings::{Tier, WindowId, ids, remember_save_tier, remembered_save_tier};
 
+use crate::SettingsHandle;
+use crate::projects::window_project;
 use crate::seams_adapters::ServiceRegistryGlobal;
+
+const DICTIONARY_TIER_LIST: &str = "dictionary";
 
 pub type WindowSpellCheckerFn = Rc<dyn Fn(WindowId, &mut App) -> Arc<dyn SpellChecker>>;
 pub type AddSpellingWordFn = Rc<dyn Fn(WindowId, &str, SpellWordTier, &mut App) -> bool>;
@@ -42,6 +46,24 @@ pub fn add_spelling_word(window: WindowId, word: &str, tier: SpellWordTier, cx: 
         Some(add_word) => add_word(window, word, tier, cx),
         None => window_spell_checker(window, cx).add_word(word, tier),
     }
+}
+
+/// Where "Add to dictionary" saves in `window`; `None` without a project, which leaves only the
+/// user's dictionary.
+pub fn dictionary_tier(window: WindowId, cx: &App) -> Option<Tier> {
+    window_project(window, cx)?;
+    let settings = cx.global::<SettingsHandle>().0.read(cx);
+    let rows = settings.list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
+    Some(remembered_save_tier(&rows, DICTIONARY_TIER_LIST).unwrap_or(Tier::Project))
+}
+
+pub fn remember_dictionary_tier(tier: Tier, cx: &mut App) {
+    let settings = cx.global::<SettingsHandle>().0.clone();
+    settings.update(cx, |settings, cx| {
+        let rows = settings.list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
+        let rows = remember_save_tier(rows, DICTIONARY_TIER_LIST, tier);
+        let _ = settings.set(ids::WORKSPACE_SAVE_TIERS, rows, cx);
+    });
 }
 
 /// Tells the observers of [`WindowSpelling`] to check again.

@@ -8,6 +8,8 @@ pub mod freed_memory;
 pub mod hang_watchdog;
 pub mod high_contrast;
 pub mod locale_formats;
+pub mod message_box;
+pub mod os_sandbox;
 pub mod private_pipe;
 pub mod protocol_channel;
 pub mod reveal;
@@ -34,6 +36,8 @@ pub use hang_watchdog::{
     install_crash_signal_handler, trigger_crash_for_test,
 };
 pub use locale_formats::{UserLocaleFormats, user_locale_formats};
+pub use message_box::show_error_box;
+pub use os_sandbox::{OsSandbox, lua_node_sandbox};
 pub use private_pipe::{PipeAdmitsFn, PrivatePipeServer, PrivatePipeStream, channel_problem};
 pub use protocol_channel::{ProtocolWriter, protect_protocol_channel};
 #[cfg(windows)]
@@ -43,12 +47,12 @@ pub use reveal::{explorer_unavailable_reason, select_in_folder, wide_native_path
 pub use sandbox::ShortBusSocket;
 pub use sandbox::{
     ChildSetup, Coverage, Launcher, Network, OwnProfile, PipedChild, Profile, SandboxChild,
-    SandboxOutput, lua_node_profile, own_profile_names, profile_name, system_coverage,
+    SandboxOutput, own_profile_names, profile_name, system_coverage,
 };
 pub use screen_sampler::{NativeScreenSampler, PortalPickOutcome};
 pub use single_instance::{
     AcquireOutcome, InstanceEndpoint, SingleInstancePayload, SingleInstanceServer, WakeFn,
-    acquire_or_forward, session_scope_key,
+    acquire_if_free, acquire_or_forward, session_scope_key,
 };
 pub use single_instance_host::{
     DecodeStatus, HANDOFF_ACK, HANDOFF_COMMIT, HANDOFF_MAGIC, HANDOFF_TAKEN, RawClientStream,

@@ -6,9 +6,10 @@ use serde_json::Value;
 
 use crate::commands::{CommandRegistry, KeyDispatchContext};
 use crate::controls::mark_focused_as_tab;
-use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, PressDetails};
+use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, PressDetails, command_id_of};
 use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, dialog_host_for, menu_bar_for};
 use crate::pointer_focus::note_used_text_field;
+use crate::timing_keys::run_timing_key;
 
 pub const GRID_KEY_CONTEXT: &str = "SubtitleGrid";
 pub const EDITOR_KEY_CONTEXT: &str = "HikariEditor";
@@ -22,6 +23,12 @@ const COMPONENT_INPUT_KEY_CONTEXT: &str = "Input";
 /// Added to the key context of an element while it records keys. While it has focus, shortcuts,
 /// F6 panel cycling and the menu bar's keys stand aside.
 pub const RECORDS_KEYS_CONTEXT: &str = "HikariRecordsKeys";
+
+/// Added to the key context of an element while Escape is for it, whatever popup is open elsewhere.
+pub const TAKES_ESCAPE_KEY_CONTEXT: &str = "HikariTakesEscape";
+/// Added with a value, such as `OwnAltLetters=cs`, to the key context of an element that takes
+/// these letters with Alt before the menu bar does.
+pub const OWN_ALT_LETTERS_CONTEXT: &str = "OwnAltLetters";
 
 const SCOPES: [(&str, HotkeyWindow); 5] = [
     (GRID_KEY_CONTEXT, HotkeyWindow::Grid),
@@ -58,6 +65,7 @@ pub(crate) fn records_keys(window: &Window) -> bool {
 
 struct MenuKeyInterceptor {
     _subscription: Subscription,
+    menu_took_press: bool,
 }
 
 impl Global for MenuKeyInterceptor {}
@@ -72,12 +80,15 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
             keymap.update(cx, |keymap, _| keymap.set_last_press(details));
         }
         note_used_text_field(window, cx);
-        if menu_intercept(&event.keystroke, window, cx) {
+        let taken = menu_intercept(&event.keystroke, window, cx);
+        cx.global_mut::<MenuKeyInterceptor>().menu_took_press = taken;
+        if taken {
             cx.stop_propagation();
         }
     });
     cx.set_global(MenuKeyInterceptor {
         _subscription: subscription,
+        menu_took_press: false,
     });
     cx.bind_keys([
         KeyBinding::new("shift-f10", ShowFocusedContextMenu, None),
@@ -86,6 +97,8 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
 }
 
 const USER_GUIDE_COMMAND: &str = "GLOBAL_HELP";
+/// The Video shortcut that only the full screen window takes; its default key is Tab.
+pub const FULLSCREEN_BAR_COMMAND: &str = "VIDEO_FULLSCREEN_BAR";
 
 fn resolve(ks: &Keystroke, key_ctx: KeyDispatchContext, cx: &App) -> Option<String> {
     let resolve_in = |keymap: &Keymap| {
@@ -114,6 +127,20 @@ pub fn is_user_guide_key(keystroke: &Keystroke, window: &Window, cx: &App) -> bo
 pub fn menu_is_open(window: WindowId, cx: &App) -> bool {
     context_menu_for(window, cx).is_some_and(|menu| menu.read(cx).is_open())
         || menu_bar_for(window, cx).is_some_and(|bar| bar.read(cx).is_open())
+}
+
+/// Whether the Escape a key interceptor just got in `window` may close a popup that never takes the
+/// focus: nothing was open over the panels, and the focused element doesn't use the key itself.
+pub fn escape_is_free(stack: &[KeyContext], window: &Window, cx: &App) -> bool {
+    let id = window.window_handle().window_id();
+    let in_panels =
+        window.focused(cx).is_none() || hikari_dock::focused_panel_in(window, cx).is_some();
+    in_panels
+        && !stack.iter().any(|c| c.contains(TAKES_ESCAPE_KEY_CONTEXT))
+        && !cx
+            .try_global::<MenuKeyInterceptor>()
+            .is_some_and(|menus| menus.menu_took_press)
+        && !dialog_host_for(id, cx).is_some_and(|host| host.read(cx).is_modal_open())
 }
 
 fn menu_intercept(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
@@ -147,7 +174,12 @@ fn menu_intercept(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
     }
     let key_ctx = key_dispatch_context(&window.context_stack(), cx);
     let alt_letter = m.alt && !m.control && !m.platform && !m.shift && ks.key.chars().count() == 1;
-    if alt_letter && resolve(ks, key_ctx, cx).is_none() {
+    let taken_by_focus = window
+        .context_stack()
+        .iter()
+        .filter_map(|ctx| ctx.get(OWN_ALT_LETTERS_CONTEXT))
+        .any(|letters| letters.contains(&ks.key));
+    if alt_letter && !taken_by_focus && resolve(ks, key_ctx, cx).is_none() {
         let ch = ks.key.chars().next().unwrap_or_default();
         return bar.update(cx, |bar, cx| bar.activate_mnemonic(ch, cx));
     }
@@ -164,13 +196,23 @@ fn shortcut_command(event: &KeyDownEvent, window: &Window, cx: &App) -> Option<S
         return None;
     }
     let key_ctx = key_dispatch_context(&window.context_stack(), cx);
-    let id = resolve(&event.keystroke, key_ctx, cx)?;
+    let action = resolve(&event.keystroke, key_ctx, cx)?;
+    let id = command_id_of(&action);
+    if id == FULLSCREEN_BAR_COMMAND {
+        return None;
+    }
     cx.try_global::<CommandRegistry>()?
-        .has_handler(&id)
-        .then_some(id)
+        .has_handler(id)
+        .then(|| id.to_owned())
 }
 
 fn dispatch_shortcut(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
+    if !records_keys(window)
+        && key_dispatch_context(&window.context_stack(), cx).scope == HotkeyWindow::Editor
+        && run_timing_key(HotkeyWindow::Editor, event, window, cx)
+    {
+        return true;
+    }
     let Some(id) = shortcut_command(event, window, cx) else {
         return false;
     };

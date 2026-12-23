@@ -49,9 +49,12 @@ hikari-export = { path = "../export" }
 hikari-external-aligner = { path = "../external-aligner" }
 hikari-ffms2 = { path = "../ffms2" }
 hikari-font-sys = { path = "../font-sys" }
+hikari-fonts = { path = "../fonts" }
 hikari-fonts-ui = { path = "../fonts-ui" }
 hikari-grid-core.workspace = true
 hikari-hotkeys.workspace = true
+hikari-hss.workspace = true
+hikari-hss-session = { path = "../hss-session" }
 hikari-hunspell = { path = "../hunspell" }
 hikari-keyframes.workspace = true
 hikari-subtitle.workspace = true
@@ -59,6 +62,7 @@ hikari-vsfiltermod = { path = "../vsfiltermod" }
 hikari-i18n.workspace = true
 hikari-minisign = { path = "../minisign" }
 hikari-libass = { path = "../libass" }
+hikari-matroska = { path = "../matroska" }
 hikari-mecab = { path = "../mecab" }
 hikari-media-helper.workspace = true
 hikari-mkv-panel = { path = "../mkv-panel" }
@@ -78,6 +82,7 @@ hikari-panel-workspace.workspace = true
 hikari-pcre2.workspace = true
 hikari-perf.workspace = true
 hikari-plugin-protocol.workspace = true
+hikari-plugin-runtime = { path = "../plugin-runtime" }
 hikari-plugins-ui = { path = "../plugins-ui" }
 hikari-seams.workspace = true
 hikari-settings.workspace = true
@@ -87,6 +92,8 @@ hikari-spelling = { path = "../spelling" }
 hikari-spelling-ui = { path = "../spelling-ui" }
 hikari-task-pool.workspace = true
 hikari-text-encoding = { path = "../text-encoding" }
+hikari-telemetry = { path = "../telemetry" }
+image = { workspace = true, features = ["png"] }
 hikari-text-services.workspace = true
 hikari-theme.workspace = true
 hikari-tools = { path = "../tools" }
@@ -95,7 +102,6 @@ hikari-updates.workspace = true
 hikari-vcs = { path = "../vcs" }
 hikari-vcs-panel = { path = "../vcs-panel" }
 hikari-video = { path = "../video" }
-image.workspace = true
 smallvec.workspace = true
 hikari-visual-overlay.workspace = true
 hikari-visual-tools.workspace = true
@@ -111,6 +117,7 @@ sys-locale = "=0.3.2"
 icu_calendar = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 icu_datetime = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 icu_locale_core = "=2.4.0"
+toml.workspace = true
 ureq.workspace = true
 url.workspace = true
 

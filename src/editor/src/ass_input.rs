@@ -312,6 +312,7 @@ pub struct AssTextInput {
     content: SharedString,
     syntax_runs: Vec<SyntaxRun>,
     spell_marks: Vec<SpellMark>,
+    grammar_marks: Vec<Range<usize>>,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -344,6 +345,7 @@ impl AssTextInput {
             content: SharedString::default(),
             syntax_runs: Vec::new(),
             spell_marks: Vec::new(),
+            grammar_marks: Vec::new(),
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -670,11 +672,14 @@ impl AssTextInput {
             return;
         }
         if text_changed {
+            let caret = self.offset_to_utf16(self.cursor_utf8());
+            let caret = caret_in_new_text(&self.content, text, caret);
             self.content = SharedString::from(text.to_owned());
-            let len = self.content.len();
-            self.selected_range = self.clamp_char_boundary(self.selected_range.start.min(len))
-                ..self.clamp_char_boundary(self.selected_range.end.min(len));
+            let caret = self.offset_from_utf16(caret);
+            self.selected_range = caret..caret;
+            self.selection_reversed = false;
             self.marked_range = None;
+            self.grammar_marks.clear();
         }
         if runs_changed {
             self.syntax_runs.clear();
@@ -699,6 +704,13 @@ impl AssTextInput {
         if self.spell_marks.as_slice() != marks {
             self.spell_marks.clear();
             self.spell_marks.extend_from_slice(marks);
+            cx.notify();
+        }
+    }
+
+    pub fn set_grammar_marks(&mut self, marks: Vec<Range<usize>>, cx: &mut Context<Self>) {
+        if self.grammar_marks != marks {
+            self.grammar_marks = marks;
             cx.notify();
         }
     }
@@ -1563,6 +1575,7 @@ pub fn build_text_runs(
     theme: &ResolvedTheme,
     syntax_runs: &[SyntaxRun],
     spell_marks: &[SpellMark],
+    grammar_marks: &[Range<usize>],
     marked_range: Option<&Range<usize>>,
 ) -> Vec<TextRun> {
     if text.is_empty() {
@@ -1581,9 +1594,10 @@ pub fn build_text_runs(
             cuts.push(e);
         }
     }
-    for mark in spell_marks {
-        let s = mark.range.start.min(len);
-        let e = mark.range.end.min(len);
+    let spelled = spell_marks.iter().map(|mark| &mark.range);
+    for range in spelled.chain(grammar_marks) {
+        let s = range.start.min(len);
+        let e = range.end.min(len);
         if s < e && text.is_char_boundary(s) && text.is_char_boundary(e) {
             cuts.push(s);
             cuts.push(e);
@@ -1613,7 +1627,7 @@ pub fn build_text_runs(
         thickness: px(1.5),
         wavy: true,
     };
-    let bracket_underline = UnderlineStyle {
+    let grammar_underline = UnderlineStyle {
         color: Some(theme.content.grammar.to_hsla()),
         thickness: px(1.5),
         wavy: true,
@@ -1639,9 +1653,13 @@ pub fn build_text_runs(
         let (background_color, underline) = if in_preedit {
             (Some(preedit_bg), Some(preedit_underline))
         } else {
+            let grammar = grammar_marks
+                .iter()
+                .any(|range| start >= range.start && end <= range.end);
             let ul = match spell_kind {
+                _ if grammar => Some(grammar_underline),
                 Some(SpellMarkKind::Misspelled) => Some(spell_underline),
-                Some(SpellMarkKind::BracketError) => Some(bracket_underline),
+                Some(SpellMarkKind::BracketError) => Some(grammar_underline),
                 None => None,
             };
             (None, ul)
@@ -1655,6 +1673,35 @@ pub fn build_text_runs(
             underline,
             strikethrough: None,
         });
+    }
+    out
+}
+
+fn with_selected_text(
+    runs: Vec<TextRun>,
+    selected: &Range<usize>,
+    selected_text: Hsla,
+) -> Vec<TextRun> {
+    let mut out = Vec::with_capacity(runs.len() + 2);
+    let mut start = 0;
+    for run in runs {
+        let end = start + run.len;
+        let from = selected.start.clamp(start, end);
+        let to = selected.end.clamp(from, end);
+        for (len, color) in [
+            (from - start, run.color),
+            (to - from, selected_text),
+            (end - to, run.color),
+        ] {
+            if len > 0 {
+                out.push(TextRun {
+                    len,
+                    color,
+                    ..run.clone()
+                });
+            }
+        }
+        start = end;
     }
     out
 }
@@ -1723,8 +1770,12 @@ impl Element for AssTextElement {
             let input = self.input.read(cx);
             let content = input.content.clone();
             let placeholder = input.placeholder.clone();
-            let selected = input.selected_range.clone();
             let cursor = input.cursor_utf8();
+            let selected = if single_row && !input.focus_handle.is_focused(window) {
+                cursor..cursor
+            } else {
+                input.selected_range.clone()
+            };
             let runs = if content.is_empty() {
                 vec![TextRun {
                     len: placeholder.len(),
@@ -1741,6 +1792,7 @@ impl Element for AssTextElement {
                     &theme,
                     &input.syntax_runs,
                     &input.spell_marks,
+                    &input.grammar_marks,
                     input.marked_range.as_ref(),
                 );
                 if single_row {
@@ -1748,7 +1800,7 @@ impl Element for AssTextElement {
                         run.color = style.color;
                     }
                 }
-                runs
+                with_selected_text(runs, &selected, theme.roles.on_accent().to_hsla())
             };
             (content, placeholder, selected, cursor, runs)
         };
@@ -1833,16 +1885,15 @@ impl Element for AssTextElement {
             bounds
         };
         let mut selection_quads = Vec::new();
-        let cursor_quad = if is_placeholder || selected_range.is_empty() {
-            Some(fill(
-                Bounds::new(
-                    point(bounds.left() + caret_local.x, bounds.top() + caret_local.y),
-                    size(CARET_WIDTH, line_height),
-                ),
-                colour_to_rgba(theme.roles.text()),
-            ))
-        } else {
-            let sel_bg = theme.tint_fill(theme.roles.select(), 0.45).to_hsla();
+        let cursor_quad = Some(fill(
+            Bounds::new(
+                point(bounds.left() + caret_local.x, bounds.top() + caret_local.y),
+                size(CARET_WIDTH, line_height),
+            ),
+            colour_to_rgba(theme.roles.text()),
+        ));
+        if !is_placeholder && !selected_range.is_empty() {
+            let sel_bg = theme.roles.accent().to_hsla();
             let start_pt = pos_for(selected_range.start);
             let end_pt = pos_for(selected_range.end);
             if (start_pt.y - end_pt.y).abs() < px(1.0) {
@@ -1885,8 +1936,7 @@ impl Element for AssTextElement {
                     sel_bg,
                 ));
             }
-            None
-        };
+        }
 
         AssTextPrepaint {
             text_bounds: bounds,
@@ -2004,6 +2054,9 @@ impl Render for AssTextInput {
         let mut key_context = gpui::KeyContext::default();
         key_context.add(ASS_TEXT_INPUT_CONTEXT);
         key_context.add(hikari_shell::TEXT_INPUT_KEY_CONTEXT);
+        if self.marked_range.is_some() {
+            key_context.add(hikari_shell::TAKES_ESCAPE_KEY_CONTEXT);
+        }
         let single_row = self.kind.single_row();
         let container = div()
             .id(("ass-text-input", cx.entity_id()))
@@ -2088,9 +2141,63 @@ impl Render for AssTextInput {
     }
 }
 
+fn caret_in_new_text(old: &str, new: &str, caret: usize) -> usize {
+    let units = |text: &str| text.encode_utf16().count();
+    let moved = if let Some(added) = leading_tags_before(new, old) {
+        caret + units(added)
+    } else if let Some(removed) = leading_tags_before(old, new) {
+        caret.saturating_sub(units(removed))
+    } else {
+        caret
+    };
+    moved.min(units(new))
+}
+
+fn leading_tags_before<'a>(whole: &'a str, end: &str) -> Option<&'a str> {
+    if end.is_empty() {
+        return None;
+    }
+    let mut rest = whole;
+    while rest.len() > end.len() {
+        if let Some(block) = rest.strip_prefix('{') {
+            let (tags, after) = block.split_once('}')?;
+            if tags.contains('{') {
+                return None;
+            }
+            if after.starts_with(end) {
+                return Some(&whole[..whole.len() - after.len()]);
+            }
+            rest = after;
+        } else {
+            let mut blanks = ["\\N", "\\n", "\\h", " ", "\t"].into_iter();
+            rest = blanks.find_map(|blank| rest.strip_prefix(blank))?;
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
-    use super::without_line_breaks;
+    use super::{caret_in_new_text, without_line_breaks};
+
+    #[test]
+    fn the_caret_follows_its_text_when_leading_tags_change() {
+        for (old, new, caret, expected) in [
+            ("Trois", "{\\i1}Trois", 2, 7),
+            ("{\\i1}Trois", "Trois", 7, 2),
+            ("{\\i1}Trois", "Trois", 3, 0),
+            ("a\u{1F600}b", "{\\b1} \\N{\\i1}a\u{1F600}b", 3, 16),
+            ("one", "a longer line", 3, 3),
+            ("a longer line", "one", 9, 3),
+            ("", "{\\i1}new", 0, 0),
+        ] {
+            assert_eq!(
+                caret_in_new_text(old, new, caret),
+                expected,
+                "{old} to {new}"
+            );
+        }
+    }
 
     #[test]
     fn inserted_line_endings_become_the_ass_break_code() {

@@ -6,14 +6,17 @@ pub mod envelope;
 pub mod error;
 pub mod floating;
 pub mod focus;
+mod freed_space;
 pub mod geometry;
 mod group_header;
 pub mod header;
 pub mod panel;
 pub mod place;
+mod room;
 pub mod separator;
 pub mod sidebars;
 pub mod tabs;
+mod tooltip;
 pub mod workspace;
 
 use gpui::{App, actions};
@@ -42,12 +45,13 @@ pub use error::DockError;
 pub use floating::{
     FLOATING_SHADOW_PX, FLOATING_TITLE_GAP_PX, FloatingChromeState, FloatingEntry, FloatingHost,
     FloatingKeyHandler, FloatingOverlay, FloatingWindowConfig, FloatingWindowRecord, SystemFrame,
-    clamp_window_to_available, server_side_frame,
+    clamp_window_to_available, frame_size, resize_frame, server_side_frame,
 };
 pub use focus::{
-    ESCAPE_KEEPS_FOCUS_PANELS, cycle_panels_in, order_panel_cycle, set_panel_initial_focus,
-    set_tab_focus_marker, workspace_for_window,
+    ESCAPE_KEEPS_FOCUS_PANELS, cycle_panels_in, focused_panel_in, order_panel_cycle,
+    set_panel_initial_focus, set_tab_focus_marker, workspace_for_window,
 };
+pub use freed_space::set_space_sharing;
 pub use geometry::{
     DropZone, ResizeEdges, ScreenRect, drop_keeps_its_group, groups_by_nearness, mostly_on_screens,
     resized_from, whole_on_screen_at, whole_on_screens,
@@ -68,6 +72,7 @@ pub use panel::{
     register_window_catalog, unregister_window_catalog, window_catalog,
 };
 pub use place::PanelPlace;
+pub use room::{PanelRoom, Reach};
 pub use separator::{
     DOCK_SEPARATOR_HANDLE_EXTENT, DOCK_SEPARATOR_THICKNESS, SeparatorCursor, SeparatorHit,
     SeparatorOrientation, SeparatorSegment, drag_separator_hit, hit_test_separators,
@@ -80,6 +85,7 @@ pub use sidebars::{
     compute_sidebar_strip_layout,
 };
 pub use tabs::{TabLayoutController, TabLayoutEntry, TabSwitchOutcome};
+pub use tooltip::set_dock_tooltip;
 pub use workspace::{CenterOverlay, DockWorkspace, DockWorkspaceEvent};
 
 /// Initializes `gpui-component` docking infrastructure and the global panel registry.

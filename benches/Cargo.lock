@@ -683,7 +683,6 @@ dependencies = [
  "hikari-seams",
  "hikari-settings",
  "hikari-subtitle",
- "hikari-tool-process",
  "hikari-tools",
  "serde_json",
  "sha2",
@@ -780,6 +779,7 @@ dependencies = [
  "hikari-helper-endpoint",
  "hikari-helper-framing",
  "hikari-helper-messages",
+ "hikari-seams",
  "hikari-tool-process",
 ]
 
@@ -1021,6 +1021,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-hss",
  "hikari-settings",
  "hikari-subtitle",
  "hikari-task-pool",

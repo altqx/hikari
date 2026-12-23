@@ -1,12 +1,10 @@
-use std::path::PathBuf;
-
-use gpui::{App, BorrowAppContext as _, Entity, Global, WeakEntity};
+use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Global, Task, WeakEntity, Window};
 use hikari_settings::WindowId;
 use hikari_shell::{CommandAvailability, CommandError, CommandRegistry, panel_in};
 use serde_json::{Value, json};
 
-use crate::context_menu::VideoSnapshotMode;
-use crate::view::{AspectChoice, VideoPanelView, ZoomPreset};
+use crate::snapshot::{UnsavedSnapshot, VideoSnapshotMode};
+use crate::view::{AspectChoice, VideoPanelView};
 
 /// Global weak pointer to the currently active [`VideoPanelView`] for shell command dispatch.
 #[derive(Default)]
@@ -59,6 +57,33 @@ fn with_active_video(
     f(&view, cx)
 }
 
+#[derive(Default)]
+struct RunningSaves(Vec<Task<()>>);
+
+impl Global for RunningSaves {}
+
+fn save_in_background(file: UnsavedSnapshot, cx: &mut App) {
+    let save = cx.background_spawn(async move {
+        if let Err(err) = file.save() {
+            eprintln!("saving a snapshot failed: {err}");
+        }
+    });
+    let saves = &mut cx.default_global::<RunningSaves>().0;
+    saves.retain(|save| !save.is_ready());
+    saves.push(save);
+}
+
+fn finish_running_saves(cx: &mut App) {
+    for save in std::mem::take(&mut cx.default_global::<RunningSaves>().0) {
+        cx.foreground_executor().block_on(save);
+    }
+}
+
+/// A command from no window came from a program, which reads the file or the clipboard next.
+fn waits_for_the_picture(window: Option<&Window>) -> bool {
+    window.is_none()
+}
+
 fn parse_aspect_arg(args: &Value) -> Option<AspectChoice> {
     if let Some(ratio) = args.get("ratio").and_then(Value::as_f64)
         && ratio.is_finite()
@@ -81,6 +106,12 @@ pub fn register_video_commands(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
+    crate::panel_menu::register(cx);
+    cx.on_app_quit(|cx| {
+        finish_running_saves(cx);
+        async {}
+    })
+    .detach();
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler("VIDEO_PLAY_PAUSE", |_args, window, cx| {
             with_active_video("VIDEO_PLAY_PAUSE", cx, |view, cx| {
@@ -143,6 +174,18 @@ pub fn register_video_commands(cx: &mut App) {
             });
         }
 
+        for (id, up) in [("VIDEO_VOLUME_PLUS", true), ("VIDEO_VOLUME_MINUS", false)] {
+            reg.register_handler(id, move |_args, _window, cx| {
+                with_active_video(id, cx, |view, cx| {
+                    let volume = view.update(cx, |v, cx| {
+                        v.step_volume_key(up, cx);
+                        v.volume_steps()
+                    });
+                    Ok(json!({ "volume": volume }))
+                })
+            });
+        }
+
         reg.register_handler("VIDEO_FULL_SCREEN", |_args, window, cx| {
             with_active_video("VIDEO_FULL_SCREEN", cx, |view, cx| {
                 let fullscreen = view.update(cx, |v, cx| {
@@ -199,14 +242,17 @@ pub fn register_video_commands(cx: &mut App) {
             })
         });
 
-        reg.register_handler("VIDEO_ASPECT_RATIO", |args, _window, cx| {
+        reg.register_handler("VIDEO_ASPECT_RATIO", |args, window, cx| {
+            let Some(choice) = parse_aspect_arg(args) else {
+                return CommandRegistry::dispatch_global(
+                    "video.aspect_ratio_dialog",
+                    &Value::Null,
+                    window,
+                    cx,
+                );
+            };
             with_active_video("VIDEO_ASPECT_RATIO", cx, |view, cx| {
-                let choice = view.update(cx, |v, cx| {
-                    let next =
-                        parse_aspect_arg(args).unwrap_or_else(|| v.aspect_choice().cycle_next());
-                    v.set_aspect_choice(next, cx);
-                    next
-                });
+                view.update(cx, |v, cx| v.set_aspect_choice(choice, cx));
                 Ok(json!({ "aspect": choice.code() }))
             })
         });
@@ -245,7 +291,7 @@ pub fn register_video_commands(cx: &mut App) {
             })
         });
         reg.set_checked("GLOBAL_VIDEO_RENDER_COST", |cx| {
-            active_video_panel(cx).is_some_and(|v| v.read(cx).render_cost_overlay().is_visible())
+            active_video_panel(cx).is_some_and(|v| v.read(cx).render_cost_shown())
         });
 
         for (id, mode) in [
@@ -259,11 +305,14 @@ pub fn register_video_commands(cx: &mut App) {
                 VideoSnapshotMode::SubtitlesOnly,
             ),
         ] {
-            reg.register_handler(id, move |_args, _window, cx| {
+            reg.register_handler(id, move |_args, window, cx| {
                 with_active_video(id, cx, |view, cx| {
-                    let dims = view
-                        .update(cx, |v, cx| v.copy_snapshot(mode, cx))
-                        .map_err(CommandError::Execution)?;
+                    let dims = if waits_for_the_picture(window.as_deref()) {
+                        view.read(cx).copy_snapshot(mode, cx)
+                    } else {
+                        view.update(cx, |v, cx| v.copy_snapshot_in_background(mode, cx))
+                    }
+                    .map_err(CommandError::Execution)?;
                     Ok(json!({ "width": dims.0, "height": dims.1 }))
                 })
             });
@@ -280,42 +329,52 @@ pub fn register_video_commands(cx: &mut App) {
                 VideoSnapshotMode::SubtitlesOnly,
             ),
         ] {
-            reg.register_handler(id, move |args, _window, cx| {
-                let Some(path) = args.get("path").and_then(Value::as_str) else {
-                    return Err(CommandError::InvalidArgs("missing `path`".to_owned()));
-                };
-                let target = PathBuf::from(path);
+            reg.register_handler(id, move |_args, window, cx| {
                 with_active_video(id, cx, |view, cx| {
-                    let dims = view
-                        .update(cx, |v, cx| v.save_snapshot_png(mode, &target, cx))
+                    let file = view
+                        .read(cx)
+                        .new_snapshot_file(mode, cx)
                         .map_err(CommandError::Execution)?;
-                    Ok(json!({ "width": dims.0, "height": dims.1, "path": path }))
+                    let path = json!({ "path": file.path().to_string_lossy() });
+                    if waits_for_the_picture(window.as_deref()) {
+                        file.save().map_err(CommandError::Execution)?;
+                    } else {
+                        save_in_background(file, cx);
+                    }
+                    Ok(path)
                 })
             });
         }
 
-        for (id, preset) in [
-            ("GLOBAL_VIDEO_ZOOM_FIT", ZoomPreset::Fit),
-            ("GLOBAL_VIDEO_ZOOM_50", ZoomPreset::Percent50),
-            ("GLOBAL_VIDEO_ZOOM_100", ZoomPreset::Percent100),
-            ("GLOBAL_VIDEO_ZOOM_200", ZoomPreset::Percent200),
+        reg.register_handler("GLOBAL_VIDEO_ZOOM_FIT", |_args, _window, cx| {
+            with_active_video("GLOBAL_VIDEO_ZOOM_FIT", cx, |view, cx| {
+                view.update(cx, |v, cx| v.reset_zoom_and_pan(cx));
+                Ok(json!({ "zoom": 1.0 }))
+            })
+        });
+        for (id, percent) in [
+            ("GLOBAL_VIDEO_ZOOM_50", 50),
+            ("GLOBAL_VIDEO_ZOOM_100", 100),
+            ("GLOBAL_VIDEO_ZOOM_200", 200),
         ] {
             reg.register_handler(id, move |_args, _window, cx| {
                 with_active_video(id, cx, |view, cx| {
                     let zoom = view.update(cx, |v, cx| {
-                        v.set_zoom_preset(preset, cx);
+                        v.zoom_to_percent(f64::from(percent), cx);
                         v.zoom()
                     });
                     Ok(json!({ "zoom": zoom }))
                 })
             });
+            reg.set_checked(id, move |cx| {
+                active_video_panel(cx).is_some_and(|v| v.read(cx).is_at_zoom_level(percent))
+            });
         }
 
-        reg.register_handler("GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS", |_args, window, cx| {
+        reg.register_handler("GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS", |_args, _window, cx| {
             with_active_video("GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS", cx, |view, cx| {
-                let scale = window.map_or(1.0, |w| w.scale_factor());
                 let zoom = view.update(cx, |v, cx| {
-                    v.set_zoom_device_pixels(scale, cx);
+                    v.zoom_to_device_pixels(cx);
                     v.zoom()
                 });
                 Ok(json!({ "zoom": zoom }))
@@ -325,7 +384,7 @@ pub fn register_video_commands(cx: &mut App) {
         reg.register_handler("GLOBAL_VIDEO_ZOOM_IN", |_args, _window, cx| {
             with_active_video("GLOBAL_VIDEO_ZOOM_IN", cx, |view, cx| {
                 let zoom = view.update(cx, |v, cx| {
-                    v.zoom_by_step(1.0, cx);
+                    v.zoom_step(1, cx);
                     v.zoom()
                 });
                 Ok(json!({ "zoom": zoom }))
@@ -335,7 +394,7 @@ pub fn register_video_commands(cx: &mut App) {
         reg.register_handler("GLOBAL_VIDEO_ZOOM_OUT", |_args, _window, cx| {
             with_active_video("GLOBAL_VIDEO_ZOOM_OUT", cx, |view, cx| {
                 let zoom = view.update(cx, |v, cx| {
-                    v.zoom_by_step(-1.0, cx);
+                    v.zoom_step(-1, cx);
                     v.zoom()
                 });
                 Ok(json!({ "zoom": zoom }))

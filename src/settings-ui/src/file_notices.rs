@@ -3,19 +3,25 @@ use std::path::Path;
 use gpui::App;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::FileProblem;
-use hikari_shell::{I18nHandle, LogNoticeRequest, LogSeverity, SettingsHandle, post_notice};
+use hikari_shell::{
+    I18nHandle, LogNoticeRequest, LogSeverity, SettingsHandle, log_line, post_notice,
+};
 
-/// One Log warning per settings file that couldn't be read at start, as qt-final's main window posts.
-pub(crate) fn post_settings_file_problems(cx: &mut App) {
+/// Tells the Log what opening the settings files did: moved from hikari.ini, unreadable files, ignored shortcuts.
+pub(crate) fn report_settings_files(cx: &mut App) {
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let notices: Vec<LogNoticeRequest> = {
+    let title = format("main-window-settings", &FluentArgs::new(), cx);
+    let (moved, notices, ignored) = {
         let Some(store) = settings.read(cx).file_store() else {
             return;
         };
-        let title = format("main-window-settings", &FluentArgs::new(), cx);
-        store
+        let moved = store.files().converted().then(|| {
+            let id = "main-window-your-settings-moved-from-hikari";
+            format(id, &FluentArgs::new(), cx)
+        });
+        let notices: Vec<LogNoticeRequest> = store
             .problems()
             .iter()
             .map(|problem| LogNoticeRequest {
@@ -25,11 +31,29 @@ pub(crate) fn post_settings_file_problems(cx: &mut App) {
                 details: problem_details(problem, cx),
                 window: None,
             })
-            .collect()
+            .collect();
+        let ignored: Vec<String> = store
+            .ignored()
+            .iter()
+            .map(|i| ignored_text(i, cx))
+            .collect();
+        (moved, notices, ignored)
     };
+    if let Some(moved) = moved {
+        log_line(cx, LogSeverity::Info, title.clone(), moved);
+    }
     for notice in notices {
         post_notice(cx, notice);
     }
+    for text in ignored {
+        log_line(cx, LogSeverity::Info, title.clone(), text);
+    }
+}
+
+fn ignored_text(ignored: &str, cx: &App) -> String {
+    let mut args = FluentArgs::new();
+    args.set("arg1", ignored.to_owned());
+    format("main-window-hotkeys-toml", &args, cx)
 }
 
 fn problem_text(problem: &FileProblem, cx: &App) -> String {

@@ -52,7 +52,9 @@ pub struct JoinedEdges {
 pub struct Button {
     id: ElementId,
     label: SharedString,
+    content: Option<AnyElement>,
     icon: Option<SharedString>,
+    icon_colours: Option<(Colour, Colour)>,
     kind: ButtonKind,
     disabled: bool,
     checked: bool,
@@ -73,7 +75,9 @@ impl Button {
         Self {
             id: id.into(),
             label: label.into(),
+            content: None,
             icon: None,
+            icon_colours: None,
             kind: ButtonKind::Normal,
             disabled: false,
             checked: false,
@@ -120,6 +124,18 @@ impl Button {
 
     pub fn icon(mut self, role: impl Into<SharedString>) -> Self {
         self.icon = Some(role.into());
+        self
+    }
+
+    /// Qt's `contentItem`: drawn in place of the label, which stays the button's name.
+    pub fn content(mut self, content: impl IntoElement) -> Self {
+        self.content = Some(content.into_any_element());
+        self
+    }
+
+    /// Draws the icon in `ink` and `accent` instead of the theme's icon colours.
+    pub fn icon_colours(mut self, ink: Colour, accent: Colour) -> Self {
+        self.icon_colours = Some((ink, accent));
         self
     }
 
@@ -291,9 +307,36 @@ pub fn icon_element(
     } else {
         (colour, icons.accent)
     };
+    let rtl = program_direction(cx).is_rtl();
     bridge
-        .icon_element(role, px(size), ink, accent, false, window)
+        .icon_element(role, px(size), ink, accent, rtl, window)
         .map(IntoElement::into_any_element)
+}
+
+/// The theme icon of `role`, `size` px square, or an empty box of that size without an icon bridge.
+pub fn theme_icon(role: &str, size: f32, enabled: bool, window: &Window, cx: &App) -> AnyElement {
+    let theme = crate::theme_bridge::active_theme(cx);
+    icon_element(role, size, theme.roles.text(), !enabled, window, cx)
+        .unwrap_or_else(|| empty_icon(size))
+}
+
+/// [`theme_icon`] in explicit colours.
+pub fn tinted_icon(
+    role: &str,
+    size: f32,
+    ink: Colour,
+    accent: Colour,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let rtl = program_direction(cx).is_rtl();
+    IconBridge::try_global(cx)
+        .and_then(|bridge| bridge.icon_element(role, px(size), ink, accent, rtl, window))
+        .map_or_else(|| empty_icon(size), IntoElement::into_any_element)
+}
+
+fn empty_icon(size: f32) -> AnyElement {
+    div().size(px(size)).flex_none().into_any_element()
 }
 
 impl RenderOnce for Button {
@@ -373,12 +416,22 @@ impl RenderOnce for Button {
                     .bg(rgba(divider)),
             );
         }
-        if let Some(role) = &self.icon
-            && let Some(icon) = icon_element(role, ICON, colours.text, self.disabled, window, cx)
-        {
-            face = face.child(icon);
+        if let Some(role) = &self.icon {
+            face = match self.icon_colours.filter(|_| !self.disabled) {
+                Some((ink, accent)) => face.child(tinted_icon(role, ICON, ink, accent, window, cx)),
+                None => face.children(icon_element(
+                    role,
+                    ICON,
+                    colours.text,
+                    self.disabled,
+                    window,
+                    cx,
+                )),
+            };
         }
-        face = if icon_only {
+        face = if let Some(content) = self.content {
+            face.child(content)
+        } else if icon_only {
             face
         } else if self.elide {
             face.child(
@@ -552,6 +605,17 @@ fn keyboard_click() -> ClickEvent {
     })
 }
 
+/// What fills a [`ToolButton`] that isn't disabled.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ToolFill {
+    #[default]
+    None,
+    /// The accent colour, for the main action of a toolbar.
+    Accent,
+    /// The raised colour with a border.
+    Raised,
+}
+
 /// qt-final's `IconToolButton`: a 24 px square tool button showing one icon.
 #[derive(IntoElement)]
 pub struct ToolButton {
@@ -559,6 +623,7 @@ pub struct ToolButton {
     icon: SharedString,
     label: SharedString,
     tip: Option<SharedString>,
+    fill: ToolFill,
     icon_size: f32,
     side: Option<f32>,
     checked: bool,
@@ -579,6 +644,7 @@ impl ToolButton {
             icon: icon.into(),
             label: label.into(),
             tip: None,
+            fill: ToolFill::None,
             icon_size: ICON,
             side: None,
             checked: false,
@@ -592,6 +658,11 @@ impl ToolButton {
     /// Qt's `focusPolicy: Qt.NoFocus`: clickable, never focused.
     pub fn no_focus(mut self) -> Self {
         self.focusable = false;
+        self
+    }
+
+    pub fn fill(mut self, fill: ToolFill) -> Self {
+        self.fill = fill;
         self
     }
 
@@ -639,7 +710,16 @@ impl ToolButton {
 impl RenderOnce for ToolButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
-        let base = (self.checked && !self.disabled).then_some(c.select);
+        let fill = if self.disabled {
+            ToolFill::None
+        } else {
+            self.fill
+        };
+        let base = match fill {
+            ToolFill::None => (self.checked && !self.disabled).then_some(c.select),
+            ToolFill::Accent => Some(c.accent),
+            ToolFill::Raised => Some(c.raised),
+        };
         let side = self
             .side
             .unwrap_or_else(|| (self.icon_size + 8.0).max(CONTROL_HEIGHT));
@@ -663,7 +743,13 @@ impl RenderOnce for ToolButton {
         if c.high_contrast && !self.disabled && self.checked {
             button = button.border_1().border_color(rgba(c.accent));
         }
-        if !self.disabled {
+        if fill == ToolFill::Raised {
+            button = button.border_1().border_color(rgba(c.control));
+        }
+        if fill == ToolFill::Accent {
+            let down = darker(c.accent, 1.15);
+            button = button.active(move |s| s.bg(rgba(down)));
+        } else if !self.disabled {
             let hover = over(c.hover, base);
             let down = over(c.pressed, base);
             let line = c.line;
@@ -679,16 +765,26 @@ impl RenderOnce for ToolButton {
                 })
                 .active(move |s| s.bg(rgba(down)));
         }
-        if let Some(icon) = icon_element(
-            &self.icon,
-            self.icon_size,
-            c.text,
-            self.disabled,
-            window,
-            cx,
-        ) {
-            button = button.child(icon);
-        }
+        button = if fill == ToolFill::Accent {
+            let ink = c.on_accent;
+            button.child(tinted_icon(
+                &self.icon,
+                self.icon_size,
+                ink,
+                ink,
+                window,
+                cx,
+            ))
+        } else {
+            button.children(icon_element(
+                &self.icon,
+                self.icon_size,
+                c.text,
+                self.disabled,
+                window,
+                cx,
+            ))
+        };
         if !self.disabled && self.focusable {
             let focus = control_focus(&focus_id, self.focus, true, window, cx);
             if tab_focused(&focus, window, cx) {

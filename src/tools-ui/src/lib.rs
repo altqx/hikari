@@ -3,6 +3,7 @@
 pub mod attachments_window;
 pub mod dialog_window;
 pub mod export_dialog;
+pub mod external_problems;
 pub mod find_replace_panel;
 mod original_text_tools;
 pub mod problems_panel;
@@ -20,6 +21,7 @@ pub mod style_manager_window;
 pub mod style_preview;
 pub(crate) mod style_row;
 pub mod styles_panel;
+mod time_field;
 pub mod timing_assistant;
 mod timing_postprocessor_panel;
 pub mod translation_matching;
@@ -78,6 +80,10 @@ pub use export_dialog::{
     loss_description_with, loss_kind_label, loss_kind_label_with, open_export_window,
     save_export_recipe_to_settings, serialize_recipe,
 };
+pub use external_problems::{
+    ExternalProblems, ExternalProblemsChanged, ExternalProblemsHandle, ExternalSet, ExternalSetKey,
+    external_sources,
+};
 pub use find_replace_panel::{
     FIND_NEXT_COMMAND_ID, FIND_PANEL_NAME, FIND_PREVIOUS_COMMAND_ID, FIND_REPLACE_COMMAND_ID,
     FindReplacePanelRegistration, FindReplacePanelView, SEARCH_COMMAND_ID, format_find_question,
@@ -110,13 +116,11 @@ pub use select_lines_dialog::{
 };
 pub use shared_problems::{SharedProblems, SharedProblemsChanged, shared_problems};
 pub use shift_times_panel::{
-    NarrowShiftLayoutReport, SHIFT_TIMES_HOTKEY_COMMAND_ID, SHIFT_TIMES_PANEL_NAME,
-    SHOW_SHIFT_TIMES_COMMAND_ID, SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, ShiftStylesPopupState,
-    ShiftTimesPanelRegistration, ShiftTimesPanelView, ShiftTimesStateGlobal,
-    TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, load_shift_settings_from_store, pack_shift_options,
-    parse_ass_time_ms, run_shift_command,
+    SHIFT_TIMES_HOTKEY_COMMAND_ID, SHIFT_TIMES_PANEL_NAME, SHOW_SHIFT_TIMES_COMMAND_ID,
+    SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, ShiftTimesPanel, ShiftTimesPanelRegistration,
+    TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, run_shift_times,
 };
-pub use shift_times_state::apply_timing_layout_preset;
+pub use shift_times_state::{AudioMark, apply_timing_layout_preset};
 pub use style_manager_panel::{
     BORDER_STYLES, BorderStyleOption, CatalogRowInfo, MissingStylePrompt, STYLE_ENCODINGS,
     STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME, StyleColourPopover, StyleColourSlot,
@@ -622,10 +626,6 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
 /// (`CommandRegistry`, including `GLOBAL_SHIFT_TIMES`, `GLOBAL_TIMING_POSTPROCESSOR`, and
 /// `GLOBAL_EXPORT_SUBS_AS`) on `cx`.
 pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
-    if !cx.has_global::<ShiftTimesStateGlobal>() {
-        cx.set_global(ShiftTimesStateGlobal::default());
-    }
-
     cx.set_global(style_manager_window::StyleCatalogDir(style_catalog_dir));
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|store, _| {
@@ -641,7 +641,8 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|reg, _| {
             reg.register_handler(SHIFT_TIMES_HOTKEY_COMMAND_ID, |_args, _window, cx| {
-                let outcome = run_shift_command(false, cx).map_err(CommandError::Execution)?;
+                let outcome = run_shift_times(cx)
+                    .map_err(|problem| CommandError::Execution(problem.to_string()))?;
                 Ok(json!({
                     "end_correction_skipped": outcome.end_correction_skipped,
                     "centering_skipped": outcome.centering_skipped,

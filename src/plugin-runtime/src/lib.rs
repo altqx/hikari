@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
+pub mod api_hosts;
 pub mod archive;
+pub mod confinement;
 pub mod installer;
 pub mod marketplace;
 pub mod media;
@@ -16,10 +18,11 @@ pub(crate) fn protocol_public_key(
 }
 pub mod net;
 pub mod package;
+pub mod package_file;
 pub mod popups;
 pub mod program_downloads;
-pub mod program_plugin;
 pub mod programs;
 pub mod qml_imports;
 pub mod secrets;
 pub mod supervisor;
+mod zip;
