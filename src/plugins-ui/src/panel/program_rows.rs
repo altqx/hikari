@@ -50,6 +50,7 @@ pub(super) fn programs(plugin: &ManagedPluginSnapshot, cx: &App) -> Vec<AnyEleme
     shown.extend(programs.into_iter().map(|program| {
         let title = program.title.as_str();
         let is_missing = matches!(program.state, PluginProgramState::Missing { .. });
+        let can_download = is_missing && plugin.revoked_reason.is_none();
         let text = match program.state {
             PluginProgramState::Ready => title.to_owned().into(),
             PluginProgramState::Unavailable => t(cx, "plugins-isn-t-available-for-this", &[title]),
@@ -62,7 +63,7 @@ pub(super) fn programs(plugin: &ManagedPluginSnapshot, cx: &App) -> Vec<AnyEleme
             } => problem.into(),
         };
         let line = row(cx).child(div().flex_1().min_w_0().child(text));
-        if !is_missing {
+        if !can_download {
             return line.into_any_element();
         }
         let (control, id) = (Rc::clone(&control), plugin.id.clone());

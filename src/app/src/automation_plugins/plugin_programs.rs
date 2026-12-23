@@ -810,9 +810,11 @@ fn finish_downloads(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &m
     if done.is_empty() {
         return;
     }
+    let mut has_new_programs = false;
     for (id, problem) in done {
         lock(&global.shared.fetching).remove(&id);
         global.shared.details_dirty.store(true, Ordering::SeqCst);
+        has_new_programs |= problem.is_none();
         if let Some(problem) = problem {
             lock(&global.shared.download_problems).insert(id.clone(), problem.clone());
             let name = tracked
@@ -832,8 +834,10 @@ fn finish_downloads(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &m
             }
         }
     }
-    global.shared.revision.fetch_add(1, Ordering::SeqCst);
-    let _ = global.servers.send(ServersNews::Plugins);
+    if has_new_programs {
+        global.shared.revision.fetch_add(1, Ordering::SeqCst);
+        let _ = global.servers.send(ServersNews::Plugins);
+    }
 }
 
 fn sync_documents(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) -> bool {
