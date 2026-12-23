@@ -10,6 +10,7 @@ mod info;
 mod line_details;
 mod media;
 mod moved;
+mod new_file;
 mod project;
 mod reconcile;
 mod rows;
@@ -31,6 +32,7 @@ pub use fs_includes::FsIncludeResolver;
 pub use hikari_subtitle::LockReason;
 pub use line_details::LineDetails;
 pub use media::LocalPath;
+pub use new_file::{is_new_hss, new_hss};
 pub use project::KaraokePart;
 pub use rows::{
     GeneratedLines, GeneratedRun, Generator, GridRowKind, HssRowKind, RowFacts, RowRef,

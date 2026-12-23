@@ -10,6 +10,7 @@ use gpui::{
     ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
 };
 use hikari_document::{Command, DocumentId, SubtitleDocument, SubtitleFormat};
+use hikari_hss_session::HSS_EXTENSION;
 use hikari_settings::ids;
 use hikari_shell::controls::FooterRole;
 use hikari_shell::{
@@ -31,6 +32,7 @@ use super::dialog_window::{
     plain_button, tr, tr_args,
 };
 use super::file_menu::{Unsaved, edited_documents};
+use super::hss::{NewFormat, new_format};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use crate::automation_plugins::formats::{self, document_format, format_to_save, writable_format};
 use crate::document_commands::{
@@ -290,11 +292,17 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
 
 /// `path` with the extension of the format it is saved in.
 fn completed_target(id: DocumentId, format: SubtitleFormat, path: PathBuf, cx: &App) -> PathBuf {
-    if let Some(native) = native_extension(id, cx) {
-        return ending_in(path, native);
+    let names_a_new_file = ["ass", HSS_EXTENSION]
+        .iter()
+        .any(|extension| has_extension(&path, extension));
+    if names_a_new_file && new_format(id, cx).is_some() {
+        return path;
     }
     if format_to_save(id, &path, true, cx).is_some() {
         return path;
+    }
+    if let Some(native) = native_extension(id, cx) {
+        return ending_in(path, native);
     }
     match writable_format(id, cx) {
         Some(own) if !has_extension(&path, "ass") => with_extension_added(path, own.extension()),
@@ -304,19 +312,30 @@ fn completed_target(id: DocumentId, format: SubtitleFormat, path: PathBuf, cx: &
 
 fn save_filters(id: DocumentId, format: SubtitleFormat, cx: &App) -> Vec<FileFilter> {
     let (own_format, others) = formats::save_filters(id, cx);
-    let own = own_extension(format);
+    let new = new_format(id, cx);
+    let native = native_extension(id, cx);
+    let own = native.unwrap_or_else(|| own_extension(format));
     let own_patterns: &[&str] = if own == "txt" {
         &["txt", "sub"]
     } else {
         &[own]
     };
-    let offers_ass = own_format.is_some() || own != "ass";
+    let offers_ass = match native {
+        Some(_) => new.is_some(),
+        None => own_format.is_some() || own != "ass",
+    };
     let own_filter = own_format.unwrap_or_else(|| {
         FileFilter::new("documents-subtitle-file", own_patterns.iter().copied())
     });
     let mut filters = vec![own_filter];
     if offers_ass {
         filters.push(FileFilter::new("documents-ass-subtitles-ass", ["ass"]));
+    }
+    if new == Some(NewFormat::Ass) {
+        filters.push(FileFilter::new(
+            "documents-hikarisub-source-hss",
+            [HSS_EXTENSION],
+        ));
     }
     filters.extend(others);
     filters.push(all_files_filter());

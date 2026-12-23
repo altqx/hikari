@@ -1,4 +1,5 @@
 use crate::{MemoryIncludes, encode, fixtures, line_of, open, replace};
+use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::{
     Command, CommandRefusal, DocumentSession, Selection, SessionEvent, SubtitleDocument,
 };
@@ -6,7 +7,7 @@ use hikari_grid_core::filtering::{hide_selected_lines, toggle_hidden_block, turn
 use hikari_hss::{AttachmentKind, HssBlock, attachment_file, parse_hss};
 use hikari_hss_session::{
     HssBinding, HssEditError, HssSaveRefusal, LockReason, NameOnDisk, UnsupportedEdit, edit_hss,
-    open_hss, open_hss_file,
+    is_new_hss, new_hss, open_hss, open_hss_file,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility, LockedLine, SavePlace, SharedLine};
 use std::collections::{BTreeSet, HashMap};
@@ -530,4 +531,50 @@ name: Part A
         Err(HssEditError::Edit("no"))
     );
     assert_eq!(encode(&doc).unwrap().bytes, edited.as_bytes());
+}
+
+#[test]
+fn a_new_document_saves_as_hss_with_everything_it_holds() {
+    let none = MemoryIncludes(HashMap::new());
+    let mut session = DocumentSession::new_empty_ass();
+    session.set_native(new_hss().unwrap().as_ref());
+    assert!(is_new_hss(session.document()));
+    let revision = session.revision();
+    let edit = Command::new(
+        "Edit",
+        revision,
+        BTreeSet::new(),
+        true,
+        |doc: &mut SubtitleDocument| {
+            let mut line = Line::clone(doc.lines().next().unwrap());
+            line.text = b"{\\pos(1,2)}One\\NTwo".to_vec();
+            line.actor = b"Ann".to_vec();
+            let mut template = line.clone();
+            template.comment = true;
+            template.effect = b"template line".to_vec();
+            template.text = b"!retime(\"line\")!".to_vec();
+            doc.replace_line(SharedLine::new(line))
+                && doc.append_line(&SharedLine::new(template)).is_some()
+        },
+    );
+    session.run(edit).unwrap();
+
+    let saved = encode(session.document()).unwrap().bytes;
+    let reopened = open(std::str::from_utf8(&saved).unwrap(), &none);
+    let ass = |doc: &SubtitleDocument| {
+        let text = String::from_utf8(encode_ass(doc.parts(), SaveOptions::default())).unwrap();
+        let left_out = |line: &&str| {
+            let dropped = ["Format:", "Last Style Storage:"];
+            !line.is_empty() && !dropped.iter().any(|key| line.starts_with(key))
+        };
+        let mut lines: Vec<String> = text.lines().filter(left_out).map(str::to_owned).collect();
+        let events = lines.iter().position(|line| line == "[Events]").unwrap();
+        lines[..events].sort();
+        lines
+    };
+    assert_eq!(ass(&reopened), ass(session.document()));
+
+    assert!(session.undo());
+    assert!(session.redo());
+    assert_eq!(encode(session.document()).unwrap().bytes, saved);
 }
