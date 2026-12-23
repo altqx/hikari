@@ -1,5 +1,6 @@
 mod convert;
 mod edits;
+mod file_problems;
 mod rows;
 mod session;
 

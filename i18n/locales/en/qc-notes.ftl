@@ -246,3 +246,17 @@ qc-notes-line-s-the-limit-is =
 qc-notes-reading = Reading
 
 qc-notes-menu-item-disabled = { $arg1 } (off)
+
+qc-notes-notes-and-problems = Notes and problems
+
+qc-notes-notes = Notes
+
+qc-notes-no-problems = No problems in this file
+
+qc-notes-the-file = The file
+
+qc-notes-whole-file = The whole file
+
+qc-notes-open-in-text-editor = Open in text editor
+
+qc-notes-no-text-editor = The system’s text editor couldn’t be opened.

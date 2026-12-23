@@ -6,6 +6,7 @@ mod blocks;
 mod convert;
 mod draft;
 mod edit;
+mod file_problems;
 mod fs_includes;
 mod info;
 mod line_details;
@@ -28,6 +29,7 @@ pub use binding::{
 pub use blocks::OpenBlock;
 pub use convert::{Conversion, ConvertError, NotCarried, convert_to_hss};
 pub use edit::{HssEditError, edit_hss};
+pub use file_problems::{FilePlace, FileProblem, FileProblemCause, FileProblems, NearestLine};
 pub use fs_includes::FsIncludeResolver;
 pub use hikari_subtitle::LockReason;
 pub use line_details::LineDetails;

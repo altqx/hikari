@@ -146,3 +146,115 @@ hss-offer = A HikariSub Source file (.hss) keeps karaoke, effects, notes and gro
 hss-offer-convert = Convert to .hss…
 
 hss-offer-not-now = Not now
+
+hss-problem-row-and-column = Row { $row }, column { $column }
+
+hss-problem-in-line = in line { $line }
+
+hss-problem-before-line = before line { $line }
+
+hss-problem-after-line = after line { $line }
+
+hss-problem-not-utf-8 = The file isn’t UTF-8 text.
+
+hss-problem-file-too-large = A .hss file can’t be larger than { $limit } MB.
+
+hss-problem-too-many-blocks = A .hss file can’t have more than { $limit } blocks. The rest isn’t read.
+
+hss-problem-too-many-fields = This block has more than { $limit } rows of settings.
+
+hss-problem-too-many-rows = This text has more than { $limit } rows.
+
+hss-problem-no-first-row = The first row has to be “{ $first }”.
+
+hss-problem-no-version = The first row has no version number.
+
+hss-problem-newer-version = A newer HikariSub made this file.
+
+hss-problem-unknown-feature = This file needs “{ $feature }”, which this HikariSub doesn’t know.
+
+hss-problem-unknown-text-format = “{ $format }” isn’t a text format HikariSub knows.
+
+hss-problem-conflict-marker = Git put two versions here, and nobody has chosen one yet.
+
+hss-problem-unreadable-row = HikariSub can’t read this row.
+
+hss-problem-value-missing = “{ $key }” has no value.
+
+hss-problem-value-on-next-row = The value of “{ $key }” has to be on the same row.
+
+hss-problem-id-missing = The id is missing.
+
+hss-problem-not-an-id = “{ $value }” isn’t an id.
+
+hss-problem-id-used-twice = The id { $id } is used twice. This one gets a new id when you save.
+
+hss-problem-names-nothing = “{ $key }” names { $id }, which isn’t in the file.
+
+hss-problem-key-twice = “{ $key }” is here twice. The first one counts.
+
+hss-problem-time-missing = The time is missing.
+
+hss-problem-not-a-time = “{ $value }” isn’t a time.
+
+hss-problem-time-below-zero = “{ $value }” is before the start of the video, which isn’t possible here.
+
+hss-problem-not-a-number = “{ $value }” isn’t a number that “{ $key }” can have.
+
+hss-problem-not-a-colour = “{ $value }” isn’t a colour.
+
+hss-problem-wrong-value = “{ $key }” can’t be “{ $value }”.
+
+hss-problem-key-missing = “{ $key }” is missing.
+
+hss-problem-style-twice = Two styles are named “{ $name }”.
+
+hss-problem-plugin-twice = The data of the plugin { $name } is here twice.
+
+hss-problem-two-default-editions = Two editions are the default one.
+
+hss-problem-two-effects-for-line = Two effects make lines from the line with the id { $id }.
+
+hss-problem-chapter-in-itself = This chapter is inside itself.
+
+hss-problem-chapter-parent-missing = This chapter is inside { $id }, which isn’t in the file.
+
+hss-problem-syllable-too-early = This syllable starts before the one above it.
+
+hss-problem-syllable-after-end = This syllable starts after the end of its line.
+
+hss-problem-ends-with-empty-row = “{ $key }” ends with an empty row.
+
+hss-problem-line-without-text = This line has no text.
+
+hss-problem-line-text-twice = This line has two texts.
+
+hss-problem-line-text-not-last = The text has to be the last part of a line.
+
+hss-problem-unknown-part = This HikariSub doesn’t know “{ $name }”. It stays in the file.
+
+hss-problem-includes-not-read = The included files can’t be read before this file is saved.
+
+hss-problem-include-cycle = These files include each other: { $files }
+
+hss-problem-include-same-id = { $first } and { $second } both use the id { $id }.
+
+hss-problem-include-resolution = { $file } has another resolution, so its lines can look different here.
+
+hss-problem-include-chapters = The chapters in { $file } aren’t used here.
+
+hss-problem-include-unreadable = An included file can’t be read.
+
+hss-problem-includes-too-large = The included files are too many or too large.
+
+hss-problem-include-has-error = { $file } has an error in row { $row }, column { $column }.
+
+hss-problem-script-not-in-ass = An .ass can’t hold the path of the script { $file }.
+
+hss-problem-script-found = The script { $file } was found beside the file.
+
+hss-problem-file-not-found = { $file } can’t be found.
+
+hss-problem-file-outside-project = { $file } is outside the project folder.
+
+hss-problem-file-unreadable = { $file } can’t be read.
