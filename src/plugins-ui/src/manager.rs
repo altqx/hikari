@@ -1,9 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
-use hikari_plugin_protocol::registry::{Registry, Source};
+use hikari_plugin_protocol::registry::Registry;
 use hikari_plugin_runtime::installer::{Installer, PluginFolders};
 use hikari_theme::PluginIconTheme;
 
@@ -17,14 +17,13 @@ pub struct ManagedThemeEntry {
     pub path: PathBuf,
 }
 
-/// Manages plugin installation, updates, dev reloads, folder grants, and batched theme/icon syncing.
+/// Manages plugin installation, updates, folder grants, and batched theme/icon syncing.
 pub struct PluginManagerController {
     installer: Option<Installer>,
     last_error: Option<String>,
     themes: Vec<ManagedThemeEntry>,
     theme_sync_count: usize,
     last_theme_fingerprint: Vec<(String, String, PathBuf)>,
-    dev_mtimes: BTreeMap<String, u128>,
 }
 
 impl PluginManagerController {
@@ -47,7 +46,6 @@ impl PluginManagerController {
             themes: Vec::new(),
             theme_sync_count: 0,
             last_theme_fingerprint: Vec::new(),
-            dev_mtimes: BTreeMap::new(),
         }
     }
 
@@ -79,32 +77,6 @@ impl PluginManagerController {
                 Err(err)
             }
         }
-    }
-
-    pub fn poll_dev_reloads(&mut self) -> Vec<String> {
-        let Some(inst) = self.installer.as_ref() else {
-            return Vec::new();
-        };
-        let Ok(reg) = inst.registry() else {
-            return Vec::new();
-        };
-        let mut reloaded = Vec::new();
-        for (id, entry) in &reg {
-            if entry.source != Source::Dev {
-                continue;
-            }
-            let folder = inst.code_folder(id);
-            let stamp = folder_mtime_stamp(&folder);
-            let prev = self.dev_mtimes.get(id).copied().unwrap_or(0);
-            if stamp != prev
-                && let Ok(review) = inst.review_dev(&folder)
-                && inst.install_dev(&review, &folder).is_ok()
-            {
-                self.dev_mtimes.insert(id.clone(), stamp);
-                reloaded.push(id.clone());
-            }
-        }
-        reloaded
     }
 
     pub fn sync_plugin_themes(&mut self) -> bool {
@@ -216,39 +188,4 @@ fn read_bounded_svg_file(path: &Path) -> Option<Vec<u8>> {
         return None;
     }
     Some(buf)
-}
-
-const MAX_FOLDER_SCAN_DEPTH: usize = 16;
-
-fn folder_mtime_stamp(dir: &Path) -> u128 {
-    folder_mtime_stamp_bounded(dir, 0)
-}
-
-fn folder_mtime_stamp_bounded(dir: &Path, depth: usize) -> u128 {
-    if depth >= MAX_FOLDER_SCAN_DEPTH {
-        return 0;
-    }
-    let mut max_ns = 0u128;
-    let Ok(entries) = fs::read_dir(dir) else {
-        return 0;
-    };
-    for entry in entries.flatten() {
-        let Ok(ft) = entry.file_type() else {
-            continue;
-        };
-        if ft.is_symlink() {
-            continue;
-        }
-        let path = entry.path();
-        if let Ok(meta) = fs::symlink_metadata(&path)
-            && let Ok(mod_time) = meta.modified()
-            && let Ok(dur) = mod_time.duration_since(std::time::UNIX_EPOCH)
-        {
-            max_ns = max_ns.max(dur.as_nanos());
-        }
-        if ft.is_dir() {
-            max_ns = max_ns.max(folder_mtime_stamp_bounded(&path, depth + 1));
-        }
-    }
-    max_ns
 }
