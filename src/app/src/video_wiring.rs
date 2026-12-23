@@ -34,6 +34,7 @@ use hikari_shell::{
 use hikari_subtitle::{
     AttachedFontsKey, DocumentParts, LineFields, attached_fonts, attached_fonts_key,
 };
+use hikari_telemetry::FrameCounter;
 use hikari_video::frame::{VideoDecodeError, VideoDecoder, VideoDecoderFactory};
 use hikari_video::overlay::FontLease;
 use hikari_video::properties::session_video_matrix;
@@ -45,11 +46,14 @@ use serde_json::json;
 use crate::audio_wiring::main_dock;
 use crate::background_open::load_options;
 use crate::lifecycle::dialog_window::{tr, tr_args};
+use crate::lifecycle::telemetry;
 use crate::media_tabs::{media_path, video_asked, video_shown};
 use crate::panels::{show_panel, show_panel_without_focus};
 use crate::tab_media::tab_videos;
 use crate::video_open::VideoAudio;
-use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot, SubtitleDrawing};
+use crate::video_source::{
+    FrameTimes, LiveVideoFrameSource, PlaybackMetricsSnapshot, SubtitleDrawing,
+};
 use crate::window_media::{
     for_every_window, for_window, media_window, set_window_state, window_session, window_state,
     window_state_mut, window_video_panel,
@@ -65,6 +69,7 @@ struct VideoServices {
     decoders: Arc<dyn VideoDecoderFactory>,
     subtitles: Arc<dyn SubtitleRendererFactory>,
     other_subtitles: Vec<(&'static str, Arc<dyn SubtitleRendererFactory>)>,
+    frame_times: FrameTimes,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -349,9 +354,16 @@ pub fn install_video_wiring(
         decoders: decoder_factory,
         subtitles: subtitle_factory,
         other_subtitles: Vec::new(),
+        frame_times: FrameTimes::default(),
         _subscriptions: subscriptions,
     });
     add_window_video(cx);
+}
+
+pub(crate) fn count_frame_times(counter: FrameCounter, cx: &App) {
+    if let Some(services) = cx.try_global::<VideoServices>() {
+        let _ = services.frame_times.set(counter);
+    }
 }
 
 pub(crate) fn add_window_video(cx: &mut App) {
@@ -362,6 +374,7 @@ pub(crate) fn add_window_video(cx: &mut App) {
         Arc::clone(&services.decoders),
         Arc::clone(&services.subtitles),
     ));
+    live.report_frame_times(Arc::clone(&services.frame_times));
     for (name, factory) in &services.other_subtitles {
         live.add_subtitle_provider(name, Arc::clone(factory));
     }
@@ -715,10 +728,13 @@ fn open_video_and_wait(path: &Path, cx: &mut App) -> Result<VideoSourceMeta, Str
     crate::video_open::cancel_video_open(cx);
     video_asked(path, cx);
     crate::media_commands::close_timecodes(cx);
-    live.decoder_factory()
-        .open(path)
-        .and_then(|decoder| show_opened_video(&live, path, decoder, VideoAudio::Own, cx))
-        .map_err(|e| format!("failed to open video {}: {e}", path.display()))
+    let started = Instant::now();
+    let opened = live.decoder_factory().open(path);
+    let took = started.elapsed();
+    let shown =
+        opened.and_then(|decoder| show_opened_video(&live, path, decoder, VideoAudio::Own, cx));
+    telemetry::video_opened(path, took, shown.is_ok(), cx);
+    shown.map_err(|e| format!("failed to open video {}: {e}", path.display()))
 }
 
 /// Keeps `switch` at the setting that turns the graphics card's decoder off.
