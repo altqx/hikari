@@ -1,6 +1,7 @@
 use crate::frame::{FramePool, VideoDecodeError, VideoDecoder, VideoFrame};
 use hikari_seams::{Timecodes, VideoMetadata};
 use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -10,6 +11,38 @@ pub(crate) type Decoded = Result<VideoFrame, VideoDecodeError>;
 pub(crate) enum Order {
     Seek,
     Ahead(u64),
+}
+
+/// A whole picture in the video's own size, for whoever asked for it and not for the screen.
+pub(crate) struct BgraPicture {
+    pub width: u32,
+    pub height: u32,
+    pub stride: usize,
+    pub bgra: Vec<u8>,
+}
+
+fn decode_picture(
+    decoder: &mut dyn VideoDecoder,
+    frame: i64,
+) -> Result<BgraPicture, VideoDecodeError> {
+    let mut bgra = Vec::new();
+    let (width, height, stride) = decoder.decode_bgra(frame, &mut bgra)?;
+    Ok(BgraPicture {
+        width,
+        height,
+        stride,
+        bgra,
+    })
+}
+
+struct PictureOrder {
+    frame: i64,
+    answer: Sender<Result<BgraPicture, VideoDecodeError>>,
+}
+
+enum Job {
+    Decode(Order, i64),
+    Picture(PictureOrder),
 }
 
 pub(crate) struct Finished {
@@ -28,6 +61,7 @@ struct Ahead {
 #[derive(Default)]
 struct Desk {
     seek: Option<i64>,
+    pictures: VecDeque<PictureOrder>,
     ahead: Option<Ahead>,
     last_run: u64,
     room: usize,
@@ -39,9 +73,12 @@ struct Desk {
 }
 
 impl Desk {
-    fn next_order(&mut self) -> Option<(Order, i64)> {
+    fn next_job(&mut self) -> Option<Job> {
         if let Some(frame) = self.seek.take() {
-            return Some((Order::Seek, frame));
+            return Some(Job::Decode(Order::Seek, frame));
+        }
+        if let Some(picture) = self.pictures.pop_front() {
+            return Some(Job::Picture(picture));
         }
         if self.finished.len() >= self.room {
             return None;
@@ -49,7 +86,7 @@ impl Desk {
         let ahead = self.ahead.as_mut().filter(|a| a.next < a.end)?;
         let frame = ahead.next;
         ahead.next += 1;
-        Some((Order::Ahead(ahead.run), frame))
+        Some(Job::Decode(Order::Ahead(ahead.run), frame))
     }
 
     fn still_wanted(&self, order: Order) -> bool {
@@ -101,6 +138,18 @@ impl DecodeThread {
 
     pub fn keyframes(&self) -> &[i64] {
         &self.keyframes
+    }
+
+    /// Decodes `frame` after a waiting seek and before more reading ahead. The answer never comes if
+    /// the decoder closes first.
+    pub fn picture(&self, frame: i64) -> Receiver<Result<BgraPicture, VideoDecodeError>> {
+        let (answer, picture) = channel();
+        let mut desk = lock(&self.shared);
+        if !desk.closing {
+            desk.pictures.push_back(PictureOrder { frame, answer });
+            self.shared.1.notify_all();
+        }
+        picture
     }
 
     /// From here on [`Self::collect`] returns nothing ordered earlier.
@@ -170,11 +219,22 @@ impl Drop for DecodeThread {
     }
 }
 
+struct ClosesDesk<'a>(&'a Shared);
+
+impl Drop for ClosesDesk<'_> {
+    fn drop(&mut self) {
+        let mut desk = lock(self.0);
+        desk.closing = true;
+        desk.pictures.clear();
+    }
+}
+
 fn run(mut decoder: Box<dyn VideoDecoder>, shared: &Shared) {
+    let _closes = ClosesDesk(shared);
     let mut pool = FramePool::default();
     let mut playing = false;
     loop {
-        let (order, frame) = {
+        let job = {
             let mut desk = lock(shared);
             loop {
                 if desk.closing {
@@ -186,10 +246,17 @@ fn run(mut decoder: Box<dyn VideoDecoder>, shared: &Shared) {
                 for frame in desk.unused.drain(..) {
                     pool.recycle_frame(frame);
                 }
-                if let Some(next) = desk.next_order() {
+                if let Some(next) = desk.next_job() {
                     break next;
                 }
                 desk = shared.1.wait(desk).unwrap_or_else(|e| e.into_inner());
+            }
+        };
+        let (order, frame) = match job {
+            Job::Decode(order, frame) => (order, frame),
+            Job::Picture(PictureOrder { frame, answer }) => {
+                let _ = answer.send(decode_picture(decoder.as_mut(), frame));
+                continue;
             }
         };
         let was_playing = std::mem::replace(&mut playing, matches!(order, Order::Ahead(_)));
@@ -238,6 +305,17 @@ impl DecoderSeat {
         match self {
             Self::Here(decoder) => decoder.timecodes(),
             Self::Thread(thread) => &thread.timecodes,
+        }
+    }
+
+    /// Decodes `frame` for the caller, who waits for it.
+    pub fn picture(&mut self, frame: i64) -> Result<BgraPicture, VideoDecodeError> {
+        match self {
+            Self::Here(decoder) => decode_picture(decoder.as_mut(), frame),
+            Self::Thread(thread) => thread
+                .picture(frame)
+                .recv()
+                .unwrap_or(Err(VideoDecodeError::NotOpen)),
         }
     }
 
