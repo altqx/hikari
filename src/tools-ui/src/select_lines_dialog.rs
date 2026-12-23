@@ -13,9 +13,10 @@ use hikari_shell::controls::{
     Button, CheckBox, ComboBox, EditableComboBox, Segment, SegmentedButtons,
 };
 use hikari_shell::{
-    CommandError, I18nHandle, LocaleChanged, MediaSessionEntity, ServiceRegistryGlobal,
-    SettingsEntity, SettingsHandle, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle,
-    active_theme, colour_to_rgba, document_settings_window, shown_lines,
+    CommandError, I18nHandle, LocaleChanged, LogNoticeRequest, LogSeverity, MediaSessionEntity,
+    ServiceRegistryGlobal, SettingsEntity, SettingsHandle, ToastHandle, ToastLevel,
+    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, document_settings_window,
+    post_notice, shown_lines,
 };
 use hikari_subtitle::{LineVisibility, decode_styles};
 use hikari_tools::case_fold::unicode_fold;
@@ -204,16 +205,22 @@ impl SelectLinesDialogView {
             .position(|a| *a == self.opts.action)
             .unwrap_or(0);
         let weak = cx.entity().downgrade();
-        let fields_box = ComboBox::new("selectField", fields, Some(field)).on_select({
-            let weak = weak.clone();
-            move |i, _, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    this.set_field(FIELDS[i.min(FIELDS.len() - 1)], cx)
-                });
-            }
-        });
-        let actions_box =
-            ComboBox::new("selectAction", actions, Some(action)).on_select(move |i, _, cx| {
+        let name = |id: &str| with_app_i18n(cx, |i| i.get(id).into_owned());
+        let (field_name, action_name) =
+            (name("select-lines-in-field"), name("select-lines-action"));
+        let fields_box = ComboBox::new("selectField", fields, Some(field))
+            .aria_label(field_name)
+            .on_select({
+                let weak = weak.clone();
+                move |i, _, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.set_field(FIELDS[i.min(FIELDS.len() - 1)], cx)
+                    });
+                }
+            });
+        let actions_box = ComboBox::new("selectAction", actions, Some(action))
+            .aria_label(action_name)
+            .on_select(move |i, _, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     this.set_action(ACTIONS[i.min(ACTIONS.len() - 1)], cx)
                 });
@@ -516,6 +523,9 @@ impl SelectLinesDialogView {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             self.last_clipboard = Some(text);
         }
+        for notice in crate::with_app_i18n(cx, |rt| expression_notices(&result, rt)) {
+            post_notice(cx, notice);
+        }
         let message = crate::with_app_i18n(cx, |rt| format_select_result(&opts, &result, rt));
         self.last_message = message.clone();
         if let Some(toast) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
@@ -633,6 +643,26 @@ pub fn select_lines_visible_on_video(
     true
 }
 
+/// What the regular expression engine refused, each problem once.
+fn expression_notices(result: &SelectLinesResult, i18n: &I18n) -> Vec<LogNoticeRequest> {
+    let title = i18n.get("select-lines-select-lines");
+    let mut notices = Vec::new();
+    if let Some((expression, reason)) = &result.invalid_expression {
+        let mut args = FluentArgs::new();
+        args.set("arg1", expression.as_str());
+        args.set("arg2", reason.as_str());
+        let text = i18n.format("select-lines-invalid-regular-expression", &args);
+        notices.push(LogNoticeRequest::new(LogSeverity::Error, &*title, text));
+    }
+    for reason in result.match_errors.iter().collect::<BTreeSet<_>>() {
+        let mut args = FluentArgs::new();
+        args.set("arg1", reason.as_str());
+        let text = i18n.format("select-lines-failed-to-find-match-for", &args);
+        notices.push(LogNoticeRequest::new(LogSeverity::Warning, &*title, text));
+    }
+    notices
+}
+
 fn format_select_result(
     opts: &SelectLinesSettings,
     result: &SelectLinesResult,
@@ -729,6 +759,7 @@ impl Render for SelectLinesDialogView {
             ],
             if self.opts.with { 0 } else { 1 },
         )
+        .aria_label(t("select-lines-lines-with-or-without-the", cx))
         .on_activate({
             let weak = weak.clone();
             move |i, _, cx| {
@@ -811,6 +842,7 @@ impl Render for SelectLinesDialogView {
                     ],
                     match_index,
                 )
+                .aria_label(t("select-lines-match", cx))
                 .disabled(overlaps)
                 .on_activate({
                     let weak = weak.clone();

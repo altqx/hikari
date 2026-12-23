@@ -15,7 +15,7 @@ use hikari_fonts::{
     Catalog, FamilyCheck, FontAttachment, FontCatalogs, FontListPlatform, FontRequest,
     FontServiceEnvironment, FontServicePort, LoadAction, LoadChoice, PickerResolution, RenameClash,
     SessionFonts, SystemFace, catalog_choices, catalog_view, compare_no_case, decode_catalog_bytes,
-    family_check, filter_characters, font_catalogs_autosave_file, listed_family,
+    external_faces, family_check, filter_characters, font_catalogs_autosave_file, listed_family,
     load_external_fonts, memory_fonts, picker_resolution, scan, write_font_catalog_file,
 };
 use hikari_i18n::{FluentArgs, I18n};
@@ -24,13 +24,16 @@ use hikari_seams::{MemoryFont, MemoryFontSource};
 use hikari_settings::{ClashChoice, Tier, WindowId, ids};
 use hikari_shell::controls::TierTransfer;
 use hikari_shell::{
-    ActiveDocumentChanged, DocumentSessionEntity, I18nEntity, MediaSessionEntity, ProjectChanged,
-    ProjectsHandle, SettingsChanged, SettingsEntity, WorkspaceEntity, window_project,
+    ActiveDocumentChanged, DocumentSessionEntity, I18nEntity, LogNoticeRequest, LogSeverity,
+    MediaSessionEntity, ProjectChanged, ProjectsHandle, SettingsChanged, SettingsEntity,
+    WorkspaceEntity, window_project,
 };
 use hikari_subtitle::{DocumentParts, SharedLine};
 use hikari_workspace::list_files::font_catalogs_from_text;
 
-use crate::catalog_notices::{post_file_news, post_not_saved};
+use crate::catalog_notices::{
+    post_external_folder_failed, post_external_font_unreadable, post_file_news, post_not_saved,
+};
 use crate::decode_document_font_attachments;
 use crate::folder_watch::FolderWatch;
 use crate::project_fonts::{ProjectFontsChanged, ProjectFontsEntity};
@@ -90,7 +93,7 @@ pub struct FontsFromSubtitlesOutcome {
     pub catalog_name: String,
     pub added_count: usize,
     pub saved: bool,
-    pub notice: String,
+    pub notice: LogNoticeRequest,
 }
 
 /// Snapshot of font-related settings observed by [`FontCatalogsEntity`].
@@ -137,7 +140,6 @@ pub enum FontCatalogsEvent {
         preview_key: u64,
         sample_key: u64,
     },
-    LogWarning(String),
 }
 
 struct ResolveJob {
@@ -582,7 +584,6 @@ pub struct FontCatalogsEntity {
     autosave_state: CatalogAutosaveState,
     last_resolutions: HashMap<u64, PickerResolution>,
     last_checks: HashMap<u64, BTreeMap<String, FamilyCheck>>,
-    log_history: Vec<String>,
     i18n: Option<Entity<I18nEntity>>,
     workspace: Option<Entity<WorkspaceEntity>>,
     media: Option<Entity<MediaSessionEntity>>,
@@ -664,7 +665,6 @@ impl FontCatalogsEntity {
             autosave_state: CatalogAutosaveState::default(),
             last_resolutions: HashMap::new(),
             last_checks: HashMap::new(),
-            log_history: Vec::new(),
             i18n,
             workspace: workspace.clone(),
             media,
@@ -814,10 +814,6 @@ impl FontCatalogsEntity {
                 bytes: Arc::clone(&font.bytes),
             })
             .collect()
-    }
-
-    pub fn log_history(&self) -> &[String] {
-        &self.log_history
     }
 
     pub fn autosave_state(&self) -> &CatalogAutosaveState {
@@ -1244,13 +1240,14 @@ impl FontCatalogsEntity {
             args.set("count", added_count as i64);
             args.set("arg1", target_name.as_str());
             let body = self.tr_fmt("fonts-added-fonts-to", &args, cx);
-            format!("{title}|{body}|")
+            LogNoticeRequest::new(LogSeverity::Info, title, body)
+                .details(self.fonts_came_from(all_open_files, cx))
         } else {
             let mut args = FluentArgs::new();
             args.set("arg1", target_name.as_str());
             let body = self.tr_fmt("fonts-the-fonts-were-added-to", &args, cx);
             let detail = self.tr("fonts-fonts-toml-in-the-catalogs", cx);
-            format!("{title}|{body}|{detail}")
+            LogNoticeRequest::new(LogSeverity::Warning, title, body).details(detail)
         };
         cx.emit(FontCatalogsEvent::CatalogsChanged);
         cx.notify();
@@ -1573,7 +1570,7 @@ impl FontCatalogsEntity {
             format!("{folder}{}", std::path::MAIN_SEPARATOR)
         };
         self.external_loading = Some(cx.spawn(async move |this, cx| {
-            let (opened, fonts) = cx
+            let (opened, unreadable, fonts) = cx
                 .background_executor()
                 .spawn(async move {
                     let loaded = load_external_fonts(
@@ -1581,12 +1578,22 @@ impl FontCatalogsEntity {
                         default_lower().as_ref(),
                         FontListPlatform::default(),
                     );
+                    let unreadable: Vec<String> = loaded
+                        .fonts
+                        .iter()
+                        .filter(|font| external_faces(font).is_empty())
+                        .map(|font| font.name.clone())
+                        .collect();
                     let source = MemoryFontSource::ExternalDirectory;
-                    (loaded.opened, memory_fonts(loaded.fonts, source))
+                    (
+                        loaded.opened,
+                        unreadable,
+                        memory_fonts(loaded.fonts, source),
+                    )
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.external_directory_loaded(&folder, opened, fonts, cx);
+                this.external_directory_loaded(&folder, opened, &unreadable, fonts, cx);
             });
         }));
     }
@@ -1595,6 +1602,7 @@ impl FontCatalogsEntity {
         &mut self,
         folder: &str,
         opened: bool,
+        unreadable: &[String],
         fonts: Vec<MemoryFont>,
         cx: &mut Context<Self>,
     ) {
@@ -1603,10 +1611,10 @@ impl FontCatalogsEntity {
             return;
         }
         if !opened {
-            let prefix = self.tr("fonts-cannot-load-external-font-folder", cx);
-            let msg = format!("{prefix}: {folder}");
-            self.log_history.push(msg.clone());
-            cx.emit(FontCatalogsEvent::LogWarning(msg));
+            post_external_folder_failed(folder, cx);
+        }
+        for name in unreadable {
+            post_external_font_unreadable(name, cx);
         }
         self.publish_media_font_environment(cx);
         self.refresh_fonts_inner(true, cx);
@@ -1633,6 +1641,20 @@ impl FontCatalogsEntity {
         media.update(cx, |m, cx| {
             m.set_font_environment(snapshot, cx);
         });
+    }
+
+    fn fonts_came_from(&self, all_open_files: bool, cx: &App) -> String {
+        let mut args = FluentArgs::new();
+        args.set("arg1", "\\fn");
+        if all_open_files {
+            return self.tr_fmt("fonts-from-the-styles-and-tags-54c14d91", &args, cx);
+        }
+        let file = self.workspace.as_ref().and_then(|workspace| {
+            let workspace = workspace.read(cx);
+            workspace.name(workspace.active_document()?)
+        });
+        args.set("arg2", file.unwrap_or_default());
+        self.tr_fmt("fonts-from-the-styles-and-tags-9aafa76e", &args, cx)
     }
 
     fn collect_target_documents(

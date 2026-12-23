@@ -140,7 +140,18 @@ impl FontCatalogWindowView {
             ),
         ];
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
-            subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+            subs.push(
+                cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, window, cx| {
+                    for (field, text) in [
+                        (&this.search, "fonts-search-fonts"),
+                        (&this.name, "fonts-catalogue-name"),
+                    ] {
+                        let text = tr(cx, text);
+                        field.update(cx, |field, cx| field.set_placeholder(text, window, cx));
+                    }
+                    cx.notify();
+                }),
+            );
         }
         let mut view = Self {
             state,
@@ -1220,8 +1231,9 @@ impl FontCatalogWindowView {
                 ToolButton::new(
                     "font-catalog-refresh",
                     "refresh",
-                    tr(cx, "fonts-refresh-fonts-reads-the-installed"),
+                    tr(cx, "fonts-refresh-fonts"),
                 )
+                .tip(tr(cx, "fonts-refresh-fonts-reads-the-installed"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     let font = this.current_font(cx);
                     let catalogs = this.state.read(cx).catalogs().clone();
@@ -1301,6 +1313,7 @@ impl FontCatalogWindowView {
                     .child(tr(cx, "fonts-sample")),
             );
         let count = shown.len();
+        let catalogue = chosen.clone();
         let rows = uniform_list(
             "font-catalog-list",
             count,
@@ -1320,8 +1333,15 @@ impl FontCatalogWindowView {
                             held.join(", ")
                         };
                         let toggled = font.clone();
+                        let member_name = tr_args(
+                            cx,
+                            "fonts-in-b901f49a",
+                            &[("arg1", font.clone()), ("arg2", catalogue.clone())],
+                        );
                         div()
                             .id(("font-catalog-row", index))
+                            .role(accesskit::Role::ListItem)
+                            .aria_label(font.clone())
                             .relative()
                             .w_full()
                             .h(px(ROW_HEIGHT))
@@ -1356,6 +1376,7 @@ impl FontCatalogWindowView {
                                 let view = view.clone();
                                 div().id(("font-catalog-member", index)).w(px(20.0)).child(
                                     CheckBox::new(("font-catalog-member-box", index), "")
+                                        .aria_label(member_name)
                                         .checked(member)
                                         .disabled(!can_toggle)
                                         .on_toggle(move |checked, _, cx| {
@@ -1396,6 +1417,8 @@ impl FontCatalogWindowView {
         .flex_1();
         let mut table = div()
             .id("font-catalog-table")
+            .role(accesskit::Role::List)
+            .aria_label(tr(cx, "fonts-fonts-fd226a15"))
             .flex_1()
             .min_h(px(200.0))
             .flex()

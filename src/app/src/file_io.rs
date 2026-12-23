@@ -6,7 +6,7 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     AUDIO_EXTENSIONS, AppLinkRouter, CommandError, CommandRegistry, ForwardedLaunchQueue,
     I18nHandle, SettingsHandle, ToastHandle, ToastLevel, WindowRequest, WorkspaceHandle,
-    command_window, is_video_extension, parse_app_link,
+    command_window, is_video_extension,
 };
 use hikari_text_services::collate;
 use hikari_workspace::{OpenEntryPoint, OpenKind, find_same_named_file, open_kind_of};
@@ -111,6 +111,12 @@ fn toast_cannot_open(path: &Path, cx: &mut App) {
     });
 }
 
+fn make_current(shell: WindowId, cx: &mut App) {
+    if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        ws.update(cx, |w, cx| w.activate_window(shell, cx));
+    }
+}
+
 /// Runs a command in the window `shell`, which it makes the active one for commands that ask.
 fn dispatch_in(
     shell: WindowId,
@@ -118,9 +124,7 @@ fn dispatch_in(
     args: &Value,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-        ws.update(cx, |w, cx| w.activate_window(shell, cx));
-    }
+    make_current(shell, cx);
     match crate::windows::handle_of(shell, cx) {
         Some(handle) => handle
             .update(cx, |_, window, cx| {
@@ -433,12 +437,10 @@ fn route_link(link: &str, shell: WindowId, cx: &mut App) {
     if !routed {
         return;
     }
+    make_current(shell, cx);
     let router = cx.remove_global::<AppLinkRouter>();
-    let handled = router.route(link, cx);
+    router.route(link, cx);
     cx.set_global(router);
-    if handled && parse_app_link(link).is_some_and(|parsed| parsed.host == "settings") {
-        let _ = dispatch_in(shell, "GLOBAL_SETTINGS", &json!({}), cx);
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

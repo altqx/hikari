@@ -51,6 +51,21 @@ pub(crate) fn post_not_saved(NotSaved(file): &NotSaved, cx: &mut App) {
     post_notice(cx, notice);
 }
 
+pub(crate) fn post_external_folder_failed(folder: &str, cx: &mut App) {
+    let title = tr(cx, "fonts-font-catalogues");
+    let text = tr(cx, "fonts-cannot-load-external-font-folder");
+    let notice = LogNoticeRequest::new(LogSeverity::Warning, title, text).details(folder);
+    post_notice(cx, notice);
+}
+
+pub(crate) fn post_external_font_unreadable(file: &str, cx: &mut App) {
+    let title = tr(cx, "fonts-font-catalogues");
+    let name = file_name(Path::new(file));
+    let text = tr_args(cx, "fonts-cannot-add-external-font-file", &[("arg1", name)]);
+    let notice = LogNoticeRequest::new(LogSeverity::Warning, title, text).details(file);
+    post_notice(cx, notice);
+}
+
 fn post_problem(title: &str, id: &str, problem: &FileProblem, cx: &mut App) {
     let kept_as = problem.kept_as.as_deref().map(file_name);
     let text = tr_args(

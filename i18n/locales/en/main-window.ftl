@@ -595,10 +595,6 @@ main-window-don-t-ask-again = Don’t ask again
 
 main-window-details = Details
 
-main-window-expanded = Expanded
-
-main-window-collapsed = Collapsed
-
 main-window-copy-details = Copy details
 
 main-window-notices = Notices
