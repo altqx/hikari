@@ -79,14 +79,16 @@ const MOST_LOG_LINES: usize = 20_000;
 /// puts it in the output's place (Q939/Q944/Q952).
 ///
 /// A file that is already there stays untouched until that last step. When the output is a link,
-/// the file it leads to is written and the link stays. A failed run or check keeps
-/// the partial file, and a cancelled one removes it.
+/// the file it leads to is written and the link stays. A failed run or check keeps the partial
+/// file, and a cancelled one removes it. `check_further` gets the partial file when it is as
+/// planned, for checks this crate can't do.
 pub fn run_mkvmerge(
     tools: &MkvToolNixTools,
     plan: &MuxPlan,
     allow_overwrite: bool,
     cancel: Option<&AtomicBool>,
     on_message: impl FnMut(&GuiMessage),
+    check_further: impl FnOnce(&Path) -> Result<Vec<MuxMismatch>, MuxError>,
 ) -> Result<MuxRunOutcome, MuxError> {
     if plan.output_path.as_os_str().is_empty() {
         return Err(MuxError::NoOutput);
@@ -137,7 +139,7 @@ pub fn run_mkvmerge(
         allow_overwrite,
         cancel,
     };
-    let result = job.run(on_message);
+    let result = job.run(on_message, check_further);
     if matches!(&result, Err(MuxError::Cancelled)) {
         let _ = fs::remove_file(&job.partial);
     }
@@ -156,7 +158,11 @@ struct StagedMux<'a> {
 }
 
 impl StagedMux<'_> {
-    fn run(&self, mut on_message: impl FnMut(&GuiMessage)) -> Result<MuxRunOutcome, MuxError> {
+    fn run(
+        &self,
+        mut on_message: impl FnMut(&GuiMessage),
+        check_further: impl FnOnce(&Path) -> Result<Vec<MuxMismatch>, MuxError>,
+    ) -> Result<MuxRunOutcome, MuxError> {
         let options = serde_json::to_vec_pretty(self.options).map_err(|e| MuxError::BadRecipe {
             reason: e.to_string(),
         })?;
@@ -199,6 +205,12 @@ impl StagedMux<'_> {
         if exit_code <= DONE_WITH_WARNINGS {
             outcome.mismatches =
                 check_against_plan(self.tools, self.plan, &self.partial, self.cancel)?;
+            if outcome.mismatches.is_empty() {
+                outcome.mismatches = match check_further(&self.partial) {
+                    Err(e) if e != MuxError::Cancelled => vec![MuxMismatch::CouldNotCheck(e)],
+                    result => result?,
+                };
+            }
         }
         if outcome.state() == MuxJobState::Failed {
             outcome.partial_output = self.partial.is_file().then(|| self.partial.clone());

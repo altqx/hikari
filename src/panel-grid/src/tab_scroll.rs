@@ -18,3 +18,13 @@ pub fn grid_scroll_position(document: DocumentId, cx: &App) -> Option<usize> {
 pub fn record_grid_scroll_position(document: DocumentId, row: usize, cx: &mut App) {
     cx.default_global::<GridTabScroll>().0.insert(document, row);
 }
+
+/// Set each time the user or a command scrolls a main grid to another row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GridTopRow {
+    pub document: DocumentId,
+    /// The row in the Document, whatever the grid's filter hides.
+    pub row: usize,
+}
+
+impl Global for GridTopRow {}
