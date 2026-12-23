@@ -456,6 +456,14 @@ impl FindReplaceHost for WorkspaceFindHost {
         self.files.rewriting_damages(&path_of(path))
     }
 
+    fn read_native(&mut self, path: &[u8]) -> Option<DocumentSession> {
+        self.files.read_native(&path_of(path))
+    }
+
+    fn write_native(&mut self, path: &[u8], document: &DocumentSession) -> bool {
+        self.files.write_native(&path_of(path), document.document())
+    }
+
     fn open_file(&mut self, path: &[u8]) -> Option<Option<DocumentId>> {
         let path = path_of(path);
         let wanted = path.canonicalize().ok();
@@ -520,6 +528,11 @@ fn log_notice(log: &FindLog, cx: &App) -> Option<LogNoticeRequest> {
             LogSeverity::Error,
             "search-replace-in-files-0680b145",
             "search-cannot-write-file-it-was",
+        ),
+        FindLogKind::LinesLocked => (
+            LogSeverity::Warning,
+            "search-replace-in-files-0680b145",
+            "search-lines-locked",
         ),
         FindLogKind::ReplaceHidden => return None,
     };
@@ -1516,4 +1529,104 @@ pub fn active_document_entity(
     cx: &App,
 ) -> Option<Entity<DocumentSessionEntity>> {
     workspace.read(cx).active_session_entity()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    const EPISODE: &str = "HikariSub Source 1
+include: op.hss
+
+[style One]
+font: 72 Gandhi Sans
+
+@k3m5x2qa 1 2
+style: One
+speaker: One
+> One by One
+
+[karaoke r6m2q4za] 5 8
+style: One
+~ 0 One
+";
+    const OPENING: &str = "HikariSub Source 1
+
+@b2b3c4d5 0 1
+style: One
+> One
+";
+
+    #[test]
+    fn a_search_in_files_changes_only_the_line_text_of_a_hss() {
+        let root = std::env::temp_dir().join(format!("hikari-hss-find-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let folder = root.join("project");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("ep.hss"), EPISODE).unwrap();
+        fs::write(folder.join("op.hss"), OPENING).unwrap();
+        let read = |name: &str| fs::read_to_string(folder.join(name)).unwrap();
+        let backups = root.join("ReplaceBackup");
+        let mut host = WorkspaceFindHost {
+            current: None,
+            reference: None,
+            order: Vec::new(),
+            names: BTreeMap::new(),
+            destinations: Vec::new(),
+            sessions: BTreeMap::new(),
+            dirty: BTreeSet::new(),
+            shown_in_current: None,
+            hidden_lines_count: false,
+            files: FindFiles::new(Some(backups.clone())),
+            shows: Vec::new(),
+            outcome: FindOutcome::default(),
+        };
+        let mut engine = FindReplace::new(Arc::new(NoopRegexEngine));
+        let window = |replace: &str| FindReplaceSettings {
+            find: b"One".to_vec(),
+            replace: replace.as_bytes().to_vec(),
+            replace_shown: true,
+            folder: folder.to_string_lossy().into_owned().into_bytes(),
+            ..FindReplaceSettings::default()
+        };
+
+        engine.find_in_files(&mut host, &window(""));
+        let found: Vec<(bool, usize)> = engine
+            .results()
+            .iter()
+            .map(|r| (r.header, r.key_line))
+            .collect();
+        let in_episode = [(true, 0), (false, 1), (false, 1), (false, 2)];
+        assert_eq!(found[..4], in_episode);
+        assert_eq!(found[4..], [(true, 0), (false, 0)]);
+
+        engine.replace_checked(&mut host, b"Two");
+        let changed = EPISODE.replace("One by One", "Two by Two");
+        assert_eq!(read("ep.hss"), changed);
+        assert_eq!(read("op.hss"), OPENING.replace("> One", "> Two"));
+        assert_eq!(
+            fs::read(backups.join("ep.hss")).unwrap(),
+            EPISODE.as_bytes()
+        );
+        let locked = |log: &&FindLog| log.kind == FindLogKind::LinesLocked;
+        assert_eq!(host.outcome.logs.iter().filter(locked).count(), 1);
+
+        fs::write(folder.join("ep.hss"), EPISODE).unwrap();
+        engine.replace_in_files(&mut host, &window("Three"));
+        engine.answer(&mut host, FindAnswer::Yes);
+        let changed = EPISODE.replace("One by One", "Three by Three");
+        assert_eq!(read("ep.hss"), changed);
+
+        let not_a_folder = root.join("file");
+        fs::write(&not_a_folder, "").unwrap();
+        host.files = FindFiles::new(Some(not_a_folder));
+        fs::write(folder.join("ep.hss"), EPISODE).unwrap();
+        engine.replace_in_files(&mut host, &window("Four"));
+        engine.answer(&mut host, FindAnswer::Yes);
+        assert_eq!(read("ep.hss"), EPISODE);
+        let kept = |log: &FindLog| log.kind == FindLogKind::CannotBackUp;
+        assert!(host.outcome.logs.iter().any(kept));
+        fs::remove_dir_all(&root).unwrap();
+    }
 }
