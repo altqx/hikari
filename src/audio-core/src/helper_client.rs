@@ -390,6 +390,7 @@ impl HelperAudioClient {
             pending_kind.fail_with(SourceError::HelperLost);
             return;
         }
+        let may_restart = may_spawn && s.helper.is_some();
         if s.helper.is_none() {
             if !may_spawn {
                 drop(s);
@@ -423,7 +424,12 @@ impl HelperAudioClient {
         if !write_ok {
             s.lost = true;
             drop(s);
-            pending_kind.fail_with(SourceError::HelperLost);
+            if may_restart {
+                self.stop();
+                self.send_request(payload, may_spawn, pending_kind);
+            } else {
+                pending_kind.fail_with(SourceError::HelperLost);
+            }
             return;
         }
         let generation = if pending_kind.is_media_read() {
