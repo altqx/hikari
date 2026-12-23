@@ -2,11 +2,12 @@ use crate::{MemoryIncludes, encode, fixtures, line_of, open, replace};
 use hikari_document::{
     Command, CommandRefusal, DocumentSession, Selection, SessionEvent, SubtitleDocument,
 };
+use hikari_grid_core::filtering::{hide_selected_lines, toggle_hidden_block, turn_off_filtering};
 use hikari_hss::{AttachmentKind, HssBlock, attachment_file, parse_hss};
 use hikari_hss_session::{
     HssBinding, HssSaveRefusal, LockReason, NameOnDisk, UnsupportedEdit, open_hss, open_hss_file,
 };
-use hikari_subtitle::{Line, LineId, LockedLine, SavePlace, SharedLine};
+use hikari_subtitle::{Line, LineId, LineVisibility, LockedLine, SavePlace, SharedLine};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -324,6 +325,37 @@ fn a_line_added_after_undoing_a_saved_one_gets_an_id_of_its_own() {
     assert!(session.undo());
     let second = add(&mut session, "Second");
     assert_ne!(saved_id(&session, second), first_id);
+}
+
+#[test]
+fn filtering_hides_locked_lines_and_a_save_leaves_that_out() {
+    let includes = MemoryIncludes(HashMap::from([("op.hss", OP)]));
+    let mut session = DocumentSession::new(open(LOCKED, &includes), false);
+    let ids = ["b2b3c4d5", "r6m2q4za"].map(|id| line_of(session.document(), id, 0).id);
+    session.set_selection(Selection {
+        selected: BTreeSet::from(ids),
+        ..Selection::single(ids[0])
+    });
+    let shown = |session: &DocumentSession| {
+        ids.map(|id| session.document().line(id).unwrap().visibility == LineVisibility::Visible)
+    };
+
+    hide_selected_lines(&mut session, None).unwrap();
+    assert_eq!(shown(&session), [false, false]);
+    assert_eq!(encode(session.document()).unwrap().bytes, LOCKED.as_bytes());
+    turn_off_filtering(&mut session).unwrap();
+    assert_eq!(shown(&session), [true, true]);
+    assert_eq!(encode(session.document()).unwrap().bytes, LOCKED.as_bytes());
+    assert!(session.last_locked_lines().is_empty());
+
+    session.set_selection(Selection::single(
+        line_of(session.document(), "k3m5x2qa", 0).id,
+    ));
+    hide_selected_lines(&mut session, None).unwrap();
+    let hidden = encode(session.document()).unwrap().bytes;
+    assert!(String::from_utf8_lossy(&hidden).contains("hidden\n"));
+    toggle_hidden_block(&mut session, 0).unwrap();
+    assert_eq!(encode(session.document()).unwrap().bytes, hidden);
 }
 
 #[test]
