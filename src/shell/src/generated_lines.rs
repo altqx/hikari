@@ -14,6 +14,9 @@ pub const SHOW_GENERATED_LINES: &str = "GLOBAL_SHOW_GENERATED_LINES";
 /// `line`, the id of the source's Line, and `only`, which turns off those of all other sources.
 pub const TOGGLE_GENERATED_IN_PICTURE: &str = "hss.generated.toggle_in_picture";
 
+/// Selects the source of the generated Line at `x` and `y` of the picture, both from 0 to 1, at `ms`.
+pub const SELECT_GENERATED_AT: &str = "hss.generated.select_at";
+
 /// `document` has other generated Lines, their state changed, or its tab now shows or hides some.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GeneratedLinesChanged {

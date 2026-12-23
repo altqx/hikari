@@ -24,6 +24,7 @@ mod save_as;
 mod shown_script;
 mod styles;
 mod tool_info;
+mod under_pointer;
 
 pub use attachments::{AddedFile, MissingFile, NameOnDisk};
 pub use bake::{
@@ -54,3 +55,4 @@ pub use rows::{
 };
 pub use save_as::{HSS_EXTENSION, SaveAsOffer, SaveAsRefusal, hss_save_as_path, save_as_offer};
 pub use shown_script::ShownScript;
+pub use under_pointer::{GeneratedLineAt, ShownGeneratedLines};

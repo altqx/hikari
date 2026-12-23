@@ -183,6 +183,14 @@ struct SeamSubtitlePort {
     generation: u64,
 }
 
+/// A renderer that draws as the video's own does and shares nothing with it.
+pub(crate) fn separate_renderer(
+    factory: &dyn SubtitleRendererFactory,
+) -> Option<Box<dyn SubtitleRendererPort>> {
+    let renderer = factory.create().ok()?;
+    Some(Box::new(SeamSubtitlePort::new(renderer, Arc::default())))
+}
+
 impl SeamSubtitlePort {
     fn new(mut renderer: Box<dyn SubtitleRenderer>, pool: Arc<Mutex<SubtitlePoolState>>) -> Self {
         let (last_config, count_cost, frame_times) = {
