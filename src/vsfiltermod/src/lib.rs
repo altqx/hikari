@@ -47,10 +47,10 @@ impl VsFilterModRendererFactory {
         VsFilterMod::load(path).map(|library| Self { library })
     }
 
-    /// Loads the first of [`library_candidates`] that loads; `None` when there are none.
+    /// Loads the first of [`library_candidates`] that loads; `None` when none of them exists.
     pub fn discover() -> Option<Result<Self, LoadError>> {
         let mut last = None;
-        for path in library_candidates() {
+        for path in library_candidates().into_iter().filter(|p| p.is_file()) {
             match Self::load(&path) {
                 Ok(factory) => return Some(Ok(factory)),
                 Err(err) => last = Some(Err(err)),
