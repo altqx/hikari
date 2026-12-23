@@ -38,7 +38,7 @@ pub(crate) use web_pages::panel_log;
 
 use crate::audio_wiring::has_audio;
 use crate::shell_messages;
-use crate::video_wiring::LiveVideoHandle;
+use crate::video_wiring::live_video;
 
 fn show_panel(panel_name: &str, cx: &mut App) {
     request_panel(panel_name, PanelAction::Show, cx);
@@ -111,9 +111,7 @@ fn window_facts(cx: &App) -> ConditionFacts {
     ConditionFacts {
         document: session.is_some(),
         selected_lines: session.map_or(0, |s| s.selection().selected.len()),
-        video: cx
-            .try_global::<LiveVideoHandle>()
-            .is_some_and(|video| video.0.has_video()),
+        video: live_video(cx).is_some_and(|video| video.has_video()),
         audio: has_audio(cx),
         karaoke: line.is_some_and(|line| {
             let text = String::from_utf8_lossy(&line.text);

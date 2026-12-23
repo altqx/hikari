@@ -96,7 +96,7 @@ fn show_reference_in(grid: &Entity<GridView>, cx: &mut App) {
             grid.update(cx, |g, cx| g.clear_document(cx));
         }
     }
-    mark_lines_to_review(&grid, cx);
+    mark_lines_to_review(grid, cx);
 }
 
 fn mark_lines_to_review(grid: &Entity<GridView>, cx: &mut App) {

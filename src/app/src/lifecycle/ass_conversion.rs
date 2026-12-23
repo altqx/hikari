@@ -382,6 +382,7 @@ mod tests {
             let notices = Rc::new(Cell::new(0));
             let posted = Rc::clone(&notices);
             set_app_log_sink(cx, move |_, _| posted.set(posted.get() + 1));
+            notices.take();
             assert!(save_document(id, Some(refused.clone()), cx).is_err());
             assert!(!refused.exists());
             assert_eq!(notices.take(), 1, "refused conversion");

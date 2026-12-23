@@ -443,7 +443,7 @@ impl Render for ProviderFormView {
                 id_label.clone(),
                 div().h(px(16.0)).flex().items_center().child(
                     gpui_component::input::Input::new(&self.id)
-                        .read_only(true)
+                        .readonly(true)
                         .appearance(false)
                         .px(px(0.0))
                         .py(px(0.0))
