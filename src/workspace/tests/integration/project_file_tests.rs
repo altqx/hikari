@@ -407,6 +407,18 @@ fn a_mux_preset_replaces_a_hand_written_one_and_leaves_the_rest() {
     let mux = ProjectFile::open(dir.path()).mux();
     assert_eq!(mux["preset"]["BD"].as_table(), Some(&newer));
     assert_eq!(mux["preset"]["Web 1080p"].as_table(), Some(&preset));
+    let mut picks: toml::Table = "title = \"4\"\ntrack = [ { key = \"this\" } ]\n"
+        .parse()
+        .unwrap();
+    assert!(project.set_mux_file("subs/ep 05.ass", &picks));
+    picks.remove("title");
+    assert!(project.set_mux_file("subs/ep 05.ass", &picks));
+    assert!(project.set_mux_file("ep04.ass", &toml::Table::new()));
+    let files = ProjectFile::open(dir.path()).mux()["files"].clone();
+    assert_eq!(files["subs/ep 05.ass"].as_table(), Some(&picks));
+    let ep04 = files.get("ep04.ass").and_then(toml::Value::as_table);
+    assert!(ep04.is_none_or(toml::Table::is_empty));
+
     let own_keys: toml::Table = mux
         .into_iter()
         .filter(|(key, _)| !["preset", "files"].contains(&key.as_str()))

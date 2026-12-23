@@ -114,7 +114,7 @@ pub fn set_picks(document: &mut HssDocument, picks: &MuxPicks) -> Result<(), Pic
         .map(|picks| HssBlock::MuxTrack(track_block(document, picks)))
         .collect();
     let new: Vec<HssBlock> = mux.into_iter().map(HssBlock::Mux).chain(tracks).collect();
-    if !is_kept(&new, picks) {
+    if !is_kept(document, &new, picks) {
         return Err(PicksRefusal::NotKept);
     }
 
@@ -219,12 +219,16 @@ fn track_block(document: &HssDocument, picks: &TrackPicks) -> MuxTrackBlock {
     }
 }
 
-fn is_kept(blocks: &[HssBlock], picks: &MuxPicks) -> bool {
+fn is_kept(document: &HssDocument, blocks: &[HssBlock], picks: &MuxPicks) -> bool {
     let mut header = HssHeader::with_defaults();
     header.meta.edited = true;
-    let mut file = parse_hss(b"").document;
-    file.read_only.clear();
-    file.header = header;
-    file.blocks = blocks.to_vec();
-    picks_of(&parse_hss(&encode_hss(&file)).document) == *picks
+    let written = encode_hss(&HssDocument {
+        source: document.source.clone(),
+        encoding: document.encoding,
+        version: document.version,
+        read_only: Vec::new(),
+        header,
+        blocks: blocks.to_vec(),
+    });
+    picks_of(&parse_hss(&written).document) == *picks
 }

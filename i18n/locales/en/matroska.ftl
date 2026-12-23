@@ -202,6 +202,17 @@ matroska-mux-hss-error = Can’t mux { $file }: there is an error in line { $lin
 matroska-mux-hss-named-file = Can’t mux { $file }: a file that line { $line } names can’t be used.
 matroska-mux-hss-read-only = Can’t mux { $file }: it’s read-only because it needs a newer HikariSub.
 matroska-mux-hss-not-saveable = Can’t mux { $file }: a .hss file can’t hold some of the changes. Save it to see which.
+matroska-mux-picks-options-left-out = This file isn’t in a trusted project, so the additional options kept in it were left out.
+matroska-mux-picks-files-left-out = This file isn’t in a trusted project, so it can’t use files outside its folder.
+matroska-mux-picks-unreadable = Couldn’t read the choices kept for this file: { $reason }
+matroska-mux-remember-in-file = Remember these choices in { $file }
+matroska-mux-remember-in-project = Remember these choices in the project
+matroska-mux-remember-undo = Mux choices
+matroska-mux-not-remembered = Couldn’t remember the mux choices
+matroska-mux-not-remembered-closed = The file was closed.
+matroska-mux-not-remembered-unwritten = The file can’t be changed.
+matroska-mux-error-picked-tracks-gone = Not found in this video: { $tracks }
+matroska-mux-leave-out-gone = Leave them out
 matroska-mux-hss-included-chapters-left-out = An included file has chapters. They aren’t added.
 matroska-mux-hss-effects-left-out =
     { $count ->

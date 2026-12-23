@@ -12,6 +12,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_fonts::FontServicePort;
 use hikari_fonts_ui::{FontCatalogsHandle, FontServiceGlobal};
+use hikari_matroska::mux::picks::PicksLeftOut;
 use hikari_matroska::mux::presets::{PresetId, preset_from_plan};
 use hikari_matroska::mux::runner::{GuiMessage, MuxJobState, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::{
@@ -23,8 +24,8 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     FileDialogCallback, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter,
-    OpenFileRequest, OpenFolderRequest, SaveFileRequest, SettingsHandle, dialog_text_size,
-    video_filters,
+    LogSeverity, OpenFileRequest, OpenFolderRequest, SaveFileRequest, SettingsHandle,
+    dialog_text_size, log_notice, video_filters,
 };
 use hikari_tools_ui::is_valid_language_tag;
 
@@ -33,10 +34,12 @@ use super::fonts::{
     is_ticked, unchecked,
 };
 use super::hss::chapter_count;
+use super::picks::{Choices, FilePicks, KeptIn, NotRemembered};
 use super::presets::PresetList;
 use super::template::{TemplateForm, preset_name};
 use super::{
-    LeftOut, Script, Video, chosen_folder, find_tools, on_own_thread, plan_with, read_video, text,
+    LeftOut, Planned, Script, Video, chosen_folder, find_tools, on_own_thread, plan_for_file,
+    read_video, text,
 };
 use crate::lifecycle::dialog_window::{
     DialogChrome, DialogSpec, check_box, close_window, dialog_chrome, footer, icon,
@@ -140,6 +143,13 @@ pub(super) struct MuxWindow {
     presets: PresetList,
     preset: Option<PresetId>,
     left_out: LeftOut,
+    picks: Option<FilePicks>,
+    picks_unreadable: Option<String>,
+    picks_left_out: PicksLeftOut,
+    first_video: Option<PathBuf>,
+    remembers: bool,
+    without_own: MuxPlan,
+    plan_as_shown: MuxPlan,
     template_failure: Option<String>,
     plan: MuxPlan,
     fields: Vec<TrackFields>,
@@ -184,7 +194,18 @@ pub(crate) fn pick_language(
 }
 
 impl MuxWindow {
-    pub(super) fn open(script: Script, presets: PresetList, video: Option<PathBuf>, cx: &mut App) {
+    pub(super) fn open(
+        script: Script,
+        presets: PresetList,
+        picks: Result<Option<FilePicks>, String>,
+        video: Option<PathBuf>,
+        cx: &mut App,
+    ) {
+        let (picks, picks_unreadable) = match picks {
+            Ok(picks) => (picks, None),
+            Err(why) => (None, Some(why)),
+        };
+        let video = picks.as_ref().and_then(FilePicks::video).or(video);
         let named = [("arg1", script.title.clone())];
         let title = move |cx: &App| tr_args(cx, "matroska-mux-window-title-of", &named);
         let spec = DialogSpec {
@@ -214,6 +235,13 @@ impl MuxWindow {
                 preset: presets.first(),
                 presets,
                 left_out: LeftOut::default(),
+                picks,
+                picks_unreadable,
+                picks_left_out: PicksLeftOut::default(),
+                first_video: video.clone(),
+                remembers: true,
+                without_own: MuxPlan::default(),
+                plan_as_shown: MuxPlan::default(),
                 template_failure: None,
                 plan: MuxPlan::default(),
                 fields: Vec::new(),
@@ -323,13 +351,14 @@ impl MuxWindow {
         Ok(())
     }
 
-    fn plan_for(
-        &self,
-        video: &Video,
-        preset: Option<&PresetId>,
-    ) -> Result<(MuxPlan, LeftOut), MuxError> {
+    fn plan_for(&self, video: &Video, preset: Option<&PresetId>) -> Result<Planned, MuxError> {
         let allowed = preset.and_then(|id| self.presets.allowed(id));
-        plan_with(allowed.unwrap_or_default(), video, &self.script)
+        plan_for_file(
+            allowed.unwrap_or_default(),
+            self.picks.as_ref(),
+            video,
+            &self.script,
+        )
     }
 
     fn choose_preset(
@@ -354,12 +383,11 @@ impl MuxWindow {
         cx.notify();
     }
 
-    fn use_plan(
-        &mut self,
-        (plan, left_out): (MuxPlan, LeftOut),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn use_plan(&mut self, planned: Planned, window: &mut Window, cx: &mut Context<Self>) {
+        let plan = planned.plan;
+        self.without_own = planned.without_own;
+        self.left_out = planned.preset_left_out;
+        self.picks_left_out = planned.picks_left_out;
         let mut field = |text: &str| {
             let text = text.to_owned();
             cx.new(|cx| InputState::new(window, cx).default_value(text))
@@ -374,8 +402,8 @@ impl MuxWindow {
             .collect();
         self.title = field(plan.title.as_deref().unwrap_or_default());
         self.output = field(&plan.output_path.to_string_lossy());
+        self.plan_as_shown = plan.clone();
         self.plan = plan;
-        self.left_out = left_out;
         self.font_ticks.clear();
         self.check_the_fonts(cx);
     }
@@ -532,6 +560,11 @@ impl MuxWindow {
             Step::Video if self.video.is_none() || !keeps(TrackType::Video) => {
                 Some(tr(cx, "matroska-mux-error-no-video"))
             }
+            Step::Video if !self.picks_left_out.unmatched.is_empty() => Some(tr_args(
+                cx,
+                "matroska-mux-error-picked-tracks-gone",
+                &[("tracks", self.picks_left_out.unmatched.join(", "))],
+            )),
             Step::Video => bad_language(&|kind| kind != TrackType::Subtitles),
             Step::Subtitles => bad_language(&|kind| kind == TrackType::Subtitles),
             Step::Chapters => None,
@@ -551,11 +584,45 @@ impl MuxWindow {
                 .all(|(step, _)| self.problem_of(*step, plan, cx).is_none())
     }
 
+    fn remember(&mut self, plan: &MuxPlan, cx: &mut Context<Self>) {
+        let (Some(picks), Some(video)) = (&mut self.picks, &self.video) else {
+            return;
+        };
+        if !self.remembers {
+            return;
+        }
+        let choices = Choices {
+            plan,
+            without_own: &self.without_own,
+            as_shown: &self.plan_as_shown,
+            video,
+            is_new_video: self.first_video.as_ref() != Some(&video.file),
+            script: &self.script,
+        };
+        let undo_name = tr(cx, "matroska-mux-remember-undo");
+        match picks.remember(choices, &undo_name, cx) {
+            Ok(()) => {
+                self.plan_as_shown = plan.clone();
+                self.first_video = Some(video.file.clone());
+            }
+            Err(why) => {
+                let title = tr(cx, "matroska-mux-not-remembered");
+                let why = match why {
+                    NotRemembered::Choices(why) => text::error(&why, cx),
+                    NotRemembered::FileClosed => tr(cx, "matroska-mux-not-remembered-closed"),
+                    NotRemembered::NotWritten => tr(cx, "matroska-mux-not-remembered-unwritten"),
+                };
+                log_notice(cx, LogSeverity::Warning, title, why);
+            }
+        }
+    }
+
     fn mux(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
         let plan = self.current_plan(cx);
         let Some(tools) = self.tools.clone().filter(|_| self.can_mux(&plan, cx)) else {
             return;
         };
+        self.remember(&plan, cx);
         let cancel = Arc::new(AtomicBool::new(false));
         self.problem = None;
         self.stage = Stage::Running {
@@ -931,7 +998,24 @@ impl MuxWindow {
             .video
             .as_ref()
             .map(|video| video.file.display().to_string());
+        let weak = cx.entity().downgrade();
+        let gone = !self.picks_left_out.unmatched.is_empty();
+        let leave_out = gone.then(|| {
+            plain_button(
+                "mux-leave-out-gone",
+                tr(cx, "matroska-mux-leave-out-gone"),
+                true,
+                cx,
+                move |_, _, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.picks_left_out.unmatched.clear();
+                        cx.notify();
+                    });
+                },
+            )
+        });
         self.tracks(plan, &|kind| kind != TrackType::Subtitles, cx)
+            .children(leave_out.map(|button| div().flex().child(button)))
             .child(
                 div()
                     .flex()
@@ -1233,6 +1317,25 @@ impl MuxWindow {
         rows
     }
 
+    fn remember_box(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let label = match self.picks.as_ref()?.kept_in {
+            KeptIn::Hss(_) => tr_args(
+                cx,
+                "matroska-mux-remember-in-file",
+                &[("file", self.script.title.clone())],
+            ),
+            KeptIn::Project { .. } => tr(cx, "matroska-mux-remember-in-project"),
+        };
+        let weak = cx.entity().downgrade();
+        let tick = check_box("mux-remember", self.remembers, label, move |_, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                this.remembers = !this.remembers;
+                cx.notify();
+            });
+        });
+        Some(tick.into_any_element())
+    }
+
     fn output_step(&self, cx: &mut Context<Self>) -> Div {
         let label = |id: &str| div().w(px(90.0)).child(tr(cx, id));
         let weak = cx.entity().downgrade();
@@ -1269,6 +1372,7 @@ impl MuxWindow {
                     ),
                 ),
             )
+            .children(self.remember_box(cx))
     }
 
     fn template_button(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1331,6 +1435,14 @@ impl MuxWindow {
                 "matroska-mux-preset-options-left-out",
             ),
             (self.left_out.output, "matroska-mux-preset-output-left-out"),
+            (
+                self.picks_left_out.options,
+                "matroska-mux-picks-options-left-out",
+            ),
+            (
+                self.picks_left_out.output || self.picks_left_out.files,
+                "matroska-mux-picks-files-left-out",
+            ),
         ];
         let mut notes: Vec<SharedString> = left_out
             .into_iter()
@@ -1351,6 +1463,14 @@ impl MuxWindow {
                 notes.push(tr(cx, "matroska-mux-hss-included-chapters-left-out"));
             }
         }
+        notes.extend(self.picks_unreadable.iter().map(|reason| {
+            let first_line = reason.lines().next().unwrap_or_default().to_owned();
+            tr_args(
+                cx,
+                "matroska-mux-picks-unreadable",
+                &[("reason", first_line)],
+            )
+        }));
         notes.extend(self.presets.unreadable().iter().map(|(id, reason)| {
             let first_line = reason.lines().next().unwrap_or_default().to_owned();
             let name = preset_name(id, cx).to_string();

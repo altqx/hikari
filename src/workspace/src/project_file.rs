@@ -241,7 +241,7 @@ impl ProjectFile {
             for (key, node) in mux {
                 match (merged.get_mut(key), node) {
                     (Some(toml::Value::Table(shared)), toml::Value::Table(local))
-                        if key == "preset" =>
+                        if ["preset", "files"].contains(&key.as_str()) =>
                     {
                         shared.extend(local.clone());
                     }
@@ -257,10 +257,18 @@ impl ProjectFile {
     /// Replaces `[mux.preset."<name>"]`, or the keys of `[mux]` itself without a name. What
     /// `project.local.toml` sets is replaced there, because its values win.
     pub fn set_mux_preset(&mut self, name: Option<&str>, preset: &toml::Table) -> bool {
+        self.set_mux_table(name.map(|name| ["preset", name]), preset)
+    }
+
+    /// Replaces the choices kept for one file, `[mux.files."<path from the root>"]`. Like
+    /// [`Self::set_mux_preset`], what `project.local.toml` sets is replaced there.
+    pub fn set_mux_file(&mut self, file: &str, picks: &toml::Table) -> bool {
+        self.set_mux_table(Some(["files", file]), picks)
+    }
+
+    fn set_mux_table(&mut self, inner: Option<[&str; 2]>, table: &toml::Table) -> bool {
         let mut place = vec!["mux".to_owned()];
-        if let Some(name) = name {
-            place.extend(["preset".to_owned(), name.to_owned()]);
-        }
+        place.extend(inner.into_iter().flatten().map(str::to_owned));
         let set_in = |file: ProjectFileKind| {
             place
                 .iter()
@@ -273,10 +281,10 @@ impl ProjectFile {
             set_in(ProjectFileKind::Shared),
             set_in(ProjectFileKind::Local),
         );
-        let is_all_local = name.is_some() && local.is_some();
+        let is_all_local = inner.is_some() && local.is_some();
         let shared = shared.filter(|_| !is_all_local).unwrap_or_default();
         let local = local.unwrap_or_default();
-        let is_preset_key = |key: &str| name.is_some() || !["preset", "files"].contains(&key);
+        let is_preset_key = |key: &str| inner.is_some() || !["preset", "files"].contains(&key);
 
         let mut edits = Vec::new();
         for (file, old) in [
@@ -285,10 +293,10 @@ impl ProjectFile {
         ] {
             let gone = old
                 .keys()
-                .filter(|key| is_preset_key(key) && !preset.contains_key(*key));
+                .filter(|key| is_preset_key(key) && !table.contains_key(*key));
             edits.extend(gone.map(|key| (file, key, None)));
         }
-        edits.extend(preset.iter().map(|(key, node)| {
+        edits.extend(table.iter().map(|(key, node)| {
             let file = if is_all_local || local.contains_key(key) {
                 ProjectFileKind::Local
             } else {

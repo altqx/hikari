@@ -559,7 +559,7 @@ default: yes
 drop
 ```
 
-One track of the mux, by its key, with what differs from the preset's rules. File order is track order. Tracks that no block names follow in the source's order.
+One track of the mux, by its key, with what differs from the preset's rules. It is kept unless it has `drop`, even when a rule leaves it out. File order is track order. Tracks that no block names follow in the source's order.
 
 - **Keys.**
   - `this`: this file, compiled to ASS;
