@@ -7,7 +7,8 @@ use gpui::{
 use gpui_component::input::{InputEvent, TextareaState};
 use hikari_document::{DocumentSession, Selection};
 use hikari_hss_generate::{
-    MotionRefusal, SelectedMotion, remove_motion, selected_motion, set_motion,
+    MotionExtension, MotionRefusal, SelectedMotion, check_extend_motion, extend_motion,
+    remove_motion, selected_motion, set_motion,
 };
 use hikari_i18n::FluentArgs;
 use hikari_motion_data::{
@@ -1314,6 +1315,15 @@ impl ExtendTrackingWindow {
         }
     }
 
+    fn extension(&self, cx: &App) -> Option<Result<MotionExtension, ExtendFailure>> {
+        let entity = editable_session_entity(self.at.shell, cx)?;
+        let filter = ShownLines::now(self.at.shell, cx);
+        let shown = |id| filter.contains(id);
+        let session = entity.read(cx).session();
+        let at = self.extend_at();
+        check_extend_motion(session, &self.at.times, self.frames, at, Some(&shown))
+    }
+
     fn status(&self, cx: &App) -> Status {
         let Some(entity) = editable_session_entity(self.at.shell, cx) else {
             return Status::idle();
@@ -1321,13 +1331,18 @@ impl ExtendTrackingWindow {
         let session = entity.read(cx).session();
         let filter = ShownLines::now(self.at.shell, cx);
         let shown = |id| filter.contains(id);
-        let fits = match check_extend(
-            session,
-            &self.at.times,
-            self.frames,
-            self.extend_at(),
-            Some(&shown),
-        ) {
+        let extension = self.extension(cx);
+        let checked = match &extension {
+            Some(extension) => extension.clone().map(|extension| extension.fits),
+            None => check_extend(
+                session,
+                &self.at.times,
+                self.frames,
+                self.extend_at(),
+                Some(&shown),
+            ),
+        };
+        let fits = match checked {
             Ok(fits) => fits,
             Err(failure) => {
                 return Status::new(
@@ -1337,16 +1352,23 @@ impl ExtendTrackingWindow {
                 );
             }
         };
-        let lines = session
+        let selected = session
             .document()
             .lines()
             .filter(|l| session.selection().selected.contains(&l.id) && shown(l.id) && !l.comment)
             .count();
+        let (over, count) = match &extension {
+            Some(Ok(extension)) => (
+                "tracking-fits-the-frames-of-the-track",
+                i64::from(extension.track_frames),
+            ),
+            _ => ("tracking-fits-position-scale-and-rotation", selected as i64),
+        };
         let position = position_fit(&fits);
         let mut text = tr(
             cx,
-            "tracking-fits-position-scale-and-rotation",
-            Some(lines as i64),
+            over,
+            Some(count),
             &[
                 ("arg1", position.degree().to_string()),
                 ("arg2", general(position.rmse, 2)),
@@ -1399,7 +1421,9 @@ impl ExtendTrackingWindow {
         let (frames, at, origin) = (self.frames, self.extend_at(), self.origin);
         let result = entity.update(cx, |e, ecx| {
             e.update_session(ecx, |s| {
-                extend_tracked_lines(s, &times, frames, at, origin, Some(&shown))
+                extend_motion(s, &times, frames, at, Some(&shown)).unwrap_or_else(|| {
+                    extend_tracked_lines(s, &times, frames, at, origin, Some(&shown)).map(|_| ())
+                })
             })
         });
         if let Err(failure) = result {
@@ -1429,6 +1453,9 @@ impl ExtendTrackingWindow {
 impl Render for ExtendTrackingWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.status(cx);
+        let block_origin = self
+            .extension(cx)
+            .map(|extension| extension.is_ok_and(|e| e.origin));
         let (kind, text) = if self.failure.is_empty() {
             (status.kind, status.text.clone())
         } else {
@@ -1486,8 +1513,8 @@ impl Render for ExtendTrackingWindow {
                     &[("arg1", "\\org".to_owned())],
                 )
                 .into(),
-                self.origin,
-                true,
+                block_origin.unwrap_or(self.origin),
+                block_origin.is_none(),
                 cx,
                 |w: &mut Self| w.origin = !w.origin,
             ))
