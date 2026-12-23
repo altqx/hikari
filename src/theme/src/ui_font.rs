@@ -110,6 +110,10 @@ impl UiFont {
         Self::font_height(&self.mono_family, size, cx)
     }
 
+    pub fn text_line_height(&self, size: Pixels, cx: &App) -> Pixels {
+        Self::font_height(&self.family, size, cx)
+    }
+
     fn font_height(family: &SharedString, size: Pixels, cx: &App) -> Pixels {
         let text = cx.text_system();
         let id = text.resolve_font(&font(family.clone()));

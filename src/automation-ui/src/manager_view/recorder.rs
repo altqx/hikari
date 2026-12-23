@@ -75,7 +75,7 @@ impl AutomationPanelView {
         };
         let blocked = macro_keys::is_ambiguous(&self.runtime, path, cx)
             .then(|| self.tr("automation-several-loaded-scripts-have-this-954b2f58", cx));
-        self.current = Some((path.to_owned(), ordinal));
+        self.current = Some(Current::Macro(path.to_owned(), ordinal));
         self.scroll.scroll_to_item(index);
         self.recording = Some(Recording {
             id: macro_keys::shortcut_id(path, ordinal),
@@ -217,7 +217,7 @@ impl AutomationPanelView {
             let taken = self.built_in_holder(&accel, cx).is_some();
             (keys, taken)
         });
-        let (path, current) = (path.to_owned(), (path.to_owned(), ordinal));
+        let (path, current) = (path.to_owned(), Current::Macro(path.to_owned(), ordinal));
         if keys.is_none() && self.current.as_ref() != Some(&current) {
             return None;
         }
