@@ -281,6 +281,8 @@ hss-failure-frame-times = Needs the frame times of a video
 
 hss-failure-field = “{ $key }” is missing or can’t be used
 
+hss-failure-too-many-frames = Too many frames for one line, or it ends too late
+
 hss-failure-gradient-points = Needs “from” and “to” at two different points
 
 hss-generated-lines = Generated lines

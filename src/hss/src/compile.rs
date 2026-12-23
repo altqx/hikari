@@ -823,7 +823,8 @@ impl<'a> Plan<'a> {
                     return Ok(());
                 }
                 let first_event = events.len();
-                if let Some(effect) = self.effect_by_source.get(&line.id) {
+                let effect = self.effect_by_source.get(&line.id);
+                if let Some(effect) = effect.filter(|_| !line.comment) {
                     let seed_ref = effect.seed.as_ref().unwrap_or(&self.doc_seed);
                     let derived = derive_line_seed(seed_ref, &effect.id, Some(&line.id));
                     let ctx = self.context(derived);
@@ -840,7 +841,8 @@ impl<'a> Plan<'a> {
                     not_run.insert(effect.id.clone());
                 }
 
-                if let Some(motion) = self.motion_by_source.get(&line.id) {
+                let motion = self.motion_by_source.get(&line.id);
+                if let Some(motion) = motion.filter(|_| !line.comment) {
                     let derived = derive_line_seed(&self.doc_seed, &motion.id, Some(&line.id));
                     let ctx = self.context(derived);
                     if let Some(gen_lines) = generators.run_motion(motion, block, &ctx)? {

@@ -97,21 +97,30 @@ pub fn hss_lua_permission(document: DocumentId, cx: &App) -> LuaPermission {
         return LuaPermission::Denied;
     };
     let file = workspace.0.read(cx).destination(document);
-    let state = cx.try_global::<HssLua>();
     let folder = file.and_then(Path::parent);
-    let folder_trusted = state.and_then(|state| state.folder_trusted);
+    let folder_trusted = cx.try_global::<HssLua>().and_then(|s| s.folder_trusted);
     if folder
         .zip(folder_trusted)
         .is_some_and(|(folder, trusted)| trusted(folder, cx))
     {
         return LuaPermission::Allowed;
     }
+    LuaPermission::Only(Arc::new(codes_with_a_yes(document, file, cx)))
+}
+
+/// The codes that the user said yes to, in this session or before.
+fn codes_with_a_yes(
+    document: DocumentId,
+    file: Option<&Path>,
+    cx: &App,
+) -> BTreeSet<LuaCodeId> {
+    let state = cx.try_global::<HssLua>();
     let mut codes = state
         .and_then(|state| state.allowed.get(&document))
         .cloned()
         .unwrap_or_default();
     codes.extend(file.into_iter().flat_map(|file| remembered(file, cx)));
-    LuaPermission::Only(Arc::new(codes))
+    codes
 }
 
 /// `None` when all of the file's Lua may run, or it has none.
@@ -132,6 +141,11 @@ pub fn waiting_hss_lua(document: DocumentId, cx: &App) -> Option<WaitingLua> {
         },
         graphs: held.graph_codes.iter().filter(waits).count(),
     })
+}
+
+/// The names of all the Lua in `document` as it is now.
+pub fn hss_lua_codes(document: DocumentId, cx: &App) -> BTreeSet<LuaCodeId> {
+    held(document, cx).map_or_else(BTreeSet::new, |held| held.codes.clone())
 }
 
 /// The user said yes to all the Lua in `document` as it is now.
@@ -160,12 +174,14 @@ pub fn edit_hss_lua<R>(document: DocumentId, cx: &mut App, edit: impl FnOnce(&mu
     result
 }
 
-/// After a save: the file under its name now may run what the open document may.
+/// After a save: the file under its name now may run what the user said yes to. What runs because
+/// of its folder isn't remembered.
 pub fn hss_lua_saved(document: DocumentId, cx: &mut App) {
-    if waiting_hss_lua(document, cx).is_none()
-        && let Some(held) = held(document, cx)
-    {
-        remember(document, &held.codes, cx);
+    let codes = hss_lua_codes(document, cx);
+    let workspace = cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.read(cx));
+    let file = workspace.and_then(|workspace| workspace.destination(document));
+    if codes.is_subset(&codes_with_a_yes(document, file, cx)) {
+        remember(document, &codes, cx);
     }
 }
 

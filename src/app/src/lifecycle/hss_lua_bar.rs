@@ -1,17 +1,20 @@
 //! The bar that asks before a `.hss` runs its Lua, and the question in front of an export.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use gpui::{App, BorrowAppContext as _};
 use hikari_automation_ui::template_state::open_template_block;
 use hikari_document::DocumentId;
 use hikari_hss::{HssBlock, HssId};
+use hikari_hss_generate::LuaCodeId;
 use hikari_hss_session::HssBinding;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     BarCommand, CommandError, CommandRegistry, InlineBarAction, InlineBarSeverity, InlineBarSpec,
-    PushButtonKind, SettingsHandle, WaitingLua, WorkspaceHandle, allow_hss_lua, close_hss_lua_bar,
-    install_hss_lua, is_hss_lua_bar_closed, waiting_hss_lua,
+    PushButtonKind, SettingsHandle, WaitingLua, WorkspaceHandle, allow_hss_lua,
+    allow_hss_lua_codes, close_hss_lua_bar, hss_lua_codes, install_hss_lua, is_hss_lua_bar_closed,
+    waiting_hss_lua,
 };
 use hikari_tools_ui::hss_export::Answered;
 use serde_json::Value;
@@ -134,13 +137,25 @@ pub(crate) fn ask_before_compile(id: DocumentId, then: Answered, cx: &mut App) {
         default: DefaultButton::Reject,
         destructive: false,
     };
-    let answered = move |yes: bool, cx: &mut App| {
-        if yes {
-            allow_hss_lua(id, cx);
-        }
-        then(yes, cx);
-    };
+    let asked = hss_lua_codes(id, cx);
+    let answered = move |yes: bool, cx: &mut App| take_answer(id, asked, yes, then, cx);
     ask(message, Box::new(answered), cx);
+}
+
+/// A yes is for the Lua that was asked about. When the file holds other Lua by now, it asks again.
+fn take_answer(
+    id: DocumentId,
+    asked: BTreeSet<LuaCodeId>,
+    yes: bool,
+    then: Answered,
+    cx: &mut App,
+) {
+    if yes {
+        allow_hss_lua_codes(id, asked, cx);
+        ask_before_compile(id, then, cx);
+    } else {
+        then(false, cx);
+    }
 }
 
 fn template_of_active_line(id: DocumentId, cx: &App) -> Option<HssId> {
@@ -183,7 +198,6 @@ pub(super) fn register(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
     use std::convert::Infallible;
     use std::fs;
 
@@ -191,8 +205,10 @@ mod tests {
     use hikari_document::{Command, SubtitleDocument};
     use hikari_hss_session::edit_hss;
     use hikari_settings::Defaults;
-    use hikari_shell::{SettingsEntity, edit_hss_lua};
+    use hikari_shell::{SettingsEntity, edit_hss_lua, hss_lua_saved};
     use serde_json::json;
+    use std::cell::Cell;
+    use std::rc::Rc;
 
     use super::*;
     use crate::background_save::tests::Desk;
@@ -267,6 +283,37 @@ mod tests {
             .unwrap();
             let other = open(&desk, "ep.hss", cx);
             assert!(asks(other, cx), "changed outside");
+        });
+    }
+
+    #[gpui::test]
+    fn a_yes_covers_only_what_was_asked_and_a_trusted_folder_isnt_one(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
+            let desk = Desk::new("hss-lua-asked", cx);
+            fs::write(desk.folder.join("ep.hss"), KARAOKE).unwrap();
+            let id = open(&desk, "ep.hss", cx);
+
+            install_hss_lua(|_, _| true, cx);
+            assert!(waiting_hss_lua(id, cx).is_none());
+            hss_lua_saved(id, cx);
+            install_hss_lua(|_, _| false, cx);
+            assert!(waiting_hss_lua(id, cx).is_some(), "the folder was trusted");
+
+            let may_run = Rc::new(Cell::new(None));
+            let then = |heard: &Rc<Cell<Option<bool>>>| -> Answered {
+                let heard = Rc::clone(heard);
+                Box::new(move |yes, _| heard.set(Some(yes)))
+            };
+            let asked = hss_lua_codes(id, cx);
+            set_body(&desk, id, "{\\frz!os.exit()!}", cx);
+            take_answer(id, asked.clone(), true, then(&may_run), cx);
+            assert_eq!(may_run.get(), None, "other code asks again");
+            assert!(waiting_hss_lua(id, cx).is_some());
+            set_body(&desk, id, "{\\frz!syl.i!}", cx);
+            take_answer(id, asked, true, then(&may_run), cx);
+            assert_eq!(may_run.get(), Some(true));
         });
     }
 }
