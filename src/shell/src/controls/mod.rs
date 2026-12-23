@@ -46,7 +46,9 @@ pub use focus::{
 pub(crate) use focus::{is_space_click, note_push_button, space_activates, space_held};
 pub use gallery::{CONTROL_GALLERY_ENV, ControlGallery, open_control_gallery};
 pub use input_box::{InputBox, InputBoxEvent, InputBoxOptions};
-pub use lazy_rows::{expect_row_height, follow_rows, reveal_row};
+pub use lazy_rows::{
+    LazyRows, draw_while_focused, expect_row_height, follow_rows, reveal_row, when_in_view,
+};
 pub(crate) use popover::popover_is_open;
 pub use popover::{Popover, PopoverHandler};
 pub use quick_frame::QuickPlace;

@@ -7,14 +7,14 @@ use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
     FocusHandle, Focusable, FontWeight, Global, HighlightStyle, KeyDownEvent, ListAlignment,
     ListState, MouseButton, MouseDownEvent, Render, SharedString, Subscription, Window, accesskit,
-    div, list, prelude::*, px,
+    div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::I18n;
 use hikari_shell::controls::{
-    Button, ScrollBar, SelectableText, TextField, TextSelection, ToolButton, expect_row_height,
-    reveal_row, tinted_icon,
+    Button, LazyRows, ScrollBar, SelectableText, TextField, TextSelection, ToolButton,
+    expect_row_height, reveal_row, tinted_icon,
 };
 use hikari_shell::{
     EmptyStateView, I18nEntity, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
@@ -858,6 +858,7 @@ impl LogPanelView {
             .id(("log-entry", entry.id as usize))
             .role(accesskit::Role::ListItem)
             .aria_label(spoken)
+            .aria_position_in_set(row)
             .aria_selected(is_current)
             .when(is_current, |row| row.aria_active_descendant())
             .capture_any_mouse_down(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -1059,11 +1060,11 @@ impl Render for LogPanelView {
                 .child(EmptyStateView::new(empty))
                 .into_any_element()
         } else {
-            list(
-                self.rows.clone(),
+            LazyRows::new(
+                &self.rows,
+                px(ENTRY_HEIGHT),
                 cx.processor(|this, row: usize, window, cx| this.render_entry(row, window, cx)),
             )
-            .size_full()
             .into_any_element()
         };
 
@@ -1092,6 +1093,7 @@ impl Render for LogPanelView {
                     .track_focus(&self.list_focus)
                     .role(accesskit::Role::List)
                     .aria_label(self.title.clone())
+                    .aria_size_of_set(self.shown_ids.len())
                     .child(list)
                     .child(
                         ScrollBar::vertical("logScrollBar", &self.rows)
