@@ -210,7 +210,7 @@ impl AutomationPanelView {
     ) -> AnyElement {
         let id = macro_keys::shortcut_id(path, ordinal);
         if self.is_recording(&id) {
-            return self.render_recorder(window, cx);
+            return self.render_recorder(cx);
         }
         let roles = active_theme(cx).roles;
         let keys = macro_keys::keys_of(&id, cx).map(|(keys, accel)| {
@@ -261,7 +261,7 @@ impl AutomationPanelView {
             .into_any_element()
     }
 
-    fn render_recorder(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_recorder(&self, cx: &mut Context<Self>) -> AnyElement {
         let roles = active_theme(cx).roles;
         let dir = program_direction(cx);
         let pressed = self.recording.as_ref().and_then(|r| r.pressed.as_ref());
@@ -296,20 +296,23 @@ impl AutomationPanelView {
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(text)
             .child(
-                icon_tool_button("clearKeys", "clear", true, window, cx)
-                    .a11y_button(clear.clone())
-                    .hk_tooltip(clear)
+                div()
                     .on_mouse_down(MouseButton::Left, |_, window, cx| {
                         window.prevent_default();
                         cx.stop_propagation();
                     })
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        if let Some(recording) = &this.recording {
-                            macro_keys::clear(&recording.id, cx);
-                        }
-                        this.stop_recording(window, cx);
-                    })),
+                    .child(
+                        ToolButton::new("clearKeys", "clear", clear)
+                            .icon_size(14.0)
+                            .no_focus()
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                if let Some(recording) = &this.recording {
+                                    macro_keys::clear(&recording.id, cx);
+                                }
+                                this.stop_recording(window, cx);
+                            })),
+                    ),
             )
             .into_any_element()
     }
