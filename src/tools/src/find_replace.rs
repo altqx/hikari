@@ -2757,7 +2757,7 @@ impl FindReplace {
                 let reps = self.replace_in_line(host, &mut txt);
                 if reps > 0 {
                     changes.push((id, txt));
-                    let locked = host.session(document).and_then(|s| s.line_lock(id));
+                    let locked = host.session(document).and_then(|s| s.edit_lock(id));
                     total += if locked.is_some() { 0 } else { reps };
                 }
             }
@@ -3295,7 +3295,7 @@ impl FindReplace {
         let tl = translation_mode(&session);
         let mut edit = NativeEdit::default();
         for (row, line) in session.document().lines().enumerate() {
-            let lock = session.line_lock(line.id);
+            let lock = session.edit_lock(line.id);
             if lock == Some(LockReason::Included) || (self.skip_comments && line.comment) {
                 continue;
             }
@@ -3334,7 +3334,7 @@ impl FindReplace {
                 }
                 continue;
             };
-            if session.line_lock(line.id).is_some() {
+            if session.edit_lock(line.id).is_some() {
                 edit.locked.push(found[0].id_line);
                 continue;
             }

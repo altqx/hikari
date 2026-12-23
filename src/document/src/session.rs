@@ -630,7 +630,7 @@ impl DocumentSession {
             let Some(existing) = self.document().line(id) else {
                 continue;
             };
-            if let Some(lock) = self.line_lock(id).filter(|_| !self.takes_edits(id)) {
+            if let Some(lock) = self.edit_lock(id) {
                 locked.push(LockedLine { line: id, lock });
                 continue;
             }
@@ -904,16 +904,15 @@ impl DocumentSession {
         native.format().lock_of(line)
     }
 
-    /// Whether an edit of `line` goes into the file, though a lock says that the Line shows something else of it.
-    pub fn takes_edits(&self, line: LineId) -> bool {
-        let native = self.document().parts().native.as_ref();
-        native.is_none_or(|native| {
-            native.format().lock_of(line).is_none() || native.format().takes_edits(line)
-        })
+    /// [`line_lock`](Self::line_lock), but `None` when an edit of `line` goes into what the Line shows of the file.
+    pub fn edit_lock(&self, line: LineId) -> Option<LockReason> {
+        let native = self.document().parts().native.as_ref()?;
+        let lock = native.format().lock_of(line)?;
+        (!native.format().takes_edits(line)).then_some(lock)
     }
 
     fn refuse_locked_draft(&mut self, line: LineId) -> bool {
-        let Some(lock) = self.line_lock(line).filter(|_| !self.takes_edits(line)) else {
+        let Some(lock) = self.edit_lock(line) else {
             return false;
         };
         self.leave_locked(vec![LockedLine { line, lock }]);
