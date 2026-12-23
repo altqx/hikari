@@ -547,6 +547,7 @@ fn subscribe(dock: &Entity<DockWorkspace>, context_menu: &Entity<ContextMenuHost
         let _ = dock_for_locale.update(cx, |dock, cx| dock.set_rtl(rtl, cx));
     })
     .detach();
+    crate::ai_review::follow_original_panel(dock, cx);
     cx.on_app_quit(|cx| {
         if in_node_effects(cx)
             && let Some(dock) = self::dock(cx)
@@ -1954,7 +1955,7 @@ fn schedule_save(cx: &mut App) {
     cx.global_mut::<Panels>().pending_save = Some(task);
 }
 
-fn save_now(cx: &mut App) {
+pub(crate) fn save_now(cx: &mut App) {
     let Some(panels) = cx.try_global::<Panels>() else {
         return;
     };

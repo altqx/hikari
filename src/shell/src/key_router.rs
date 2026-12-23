@@ -24,6 +24,8 @@ const COMPONENT_INPUT_KEY_CONTEXT: &str = "Input";
 /// F6 panel cycling and the menu bar's keys stand aside.
 pub const RECORDS_KEYS_CONTEXT: &str = "HikariRecordsKeys";
 
+/// Added to the key context of an element while Escape is for it, whatever popup is open elsewhere.
+pub const TAKES_ESCAPE_KEY_CONTEXT: &str = "HikariTakesEscape";
 /// Added with a value, such as `OwnAltLetters=cs`, to the key context of an element that takes
 /// these letters with Alt before the menu bar does.
 pub const OWN_ALT_LETTERS_CONTEXT: &str = "OwnAltLetters";
@@ -63,6 +65,7 @@ pub(crate) fn records_keys(window: &Window) -> bool {
 
 struct MenuKeyInterceptor {
     _subscription: Subscription,
+    menu_took_press: bool,
 }
 
 impl Global for MenuKeyInterceptor {}
@@ -77,12 +80,15 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
             keymap.update(cx, |keymap, _| keymap.set_last_press(details));
         }
         note_used_text_field(window, cx);
-        if menu_intercept(&event.keystroke, window, cx) {
+        let taken = menu_intercept(&event.keystroke, window, cx);
+        cx.global_mut::<MenuKeyInterceptor>().menu_took_press = taken;
+        if taken {
             cx.stop_propagation();
         }
     });
     cx.set_global(MenuKeyInterceptor {
         _subscription: subscription,
+        menu_took_press: false,
     });
     cx.bind_keys([
         KeyBinding::new("shift-f10", ShowFocusedContextMenu, None),
@@ -121,6 +127,20 @@ pub fn is_user_guide_key(keystroke: &Keystroke, window: &Window, cx: &App) -> bo
 pub fn menu_is_open(window: WindowId, cx: &App) -> bool {
     context_menu_for(window, cx).is_some_and(|menu| menu.read(cx).is_open())
         || menu_bar_for(window, cx).is_some_and(|bar| bar.read(cx).is_open())
+}
+
+/// Whether the Escape a key interceptor just got in `window` may close a popup that never takes the
+/// focus: nothing was open over the panels, and the focused element doesn't use the key itself.
+pub fn escape_is_free(stack: &[KeyContext], window: &Window, cx: &App) -> bool {
+    let id = window.window_handle().window_id();
+    let in_panels =
+        window.focused(cx).is_none() || hikari_dock::focused_panel_in(window, cx).is_some();
+    in_panels
+        && !stack.iter().any(|c| c.contains(TAKES_ESCAPE_KEY_CONTEXT))
+        && !cx
+            .try_global::<MenuKeyInterceptor>()
+            .is_some_and(|menus| menus.menu_took_press)
+        && !dialog_host_for(id, cx).is_some_and(|host| host.read(cx).is_modal_open())
 }
 
 fn menu_intercept(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {

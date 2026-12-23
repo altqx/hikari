@@ -13,8 +13,8 @@ use hikari_plugin_runtime::supervisor::{
     PluginRunState, PluginSupervisor, ServiceFn, refuse_services,
 };
 use hikari_seams::{
-    CredentialStore, EditorCompletionProvider, EditorField, NodePluginProvider,
-    NoopCredentialStore, ServiceError,
+    CredentialStore, EditorCompletionProvider, EditorField, NodePluginBlock, NodePluginListing,
+    NodePluginProvider, NoopCredentialStore, ServiceError,
 };
 use serde_json::{Map, Value, json};
 
@@ -144,9 +144,9 @@ fn setting_text_keeps_it_and_null_removes_it() {
 }
 
 #[test]
-fn a_refused_write_brings_the_old_value_back() {
+fn a_refused_write_brings_the_old_value_back_and_the_log_shows_neither_value() {
     let store = Arc::new(MemoryCredentialStore::default());
-    store.put("plugin/com.example.kf/token", "old");
+    store.put("plugin/com.example.kf/token", "old-value");
     let mut secrets = PluginSecrets::new(Arc::clone(&store) as Arc<dyn CredentialStore>);
     secrets.load(&secret_manifest());
     store.set_fail_writes(true);
@@ -155,8 +155,15 @@ fn a_refused_write_brings_the_old_value_back() {
             .set("com.example.kf", "token", &json!("new"))
             .is_err()
     );
-    assert_eq!(secrets.text("com.example.kf", "token"), Some("old"));
+    assert_eq!(secrets.text("com.example.kf", "token"), Some("old-value"));
     assert_eq!(secrets.take_write_failures().len(), 1);
+
+    store.set_fail_writes(false);
+    let new = json!("new-value");
+    secrets.set("com.example.kf", "token", &new).unwrap();
+    secrets.forget(&secret_manifest());
+    let line = "had old-value, has new-value";
+    assert_eq!(secrets.mask().masked(line), "had •••, has •••");
 }
 
 #[test]
@@ -437,7 +444,65 @@ fn supervisor_lazy_start_crash_isolation_and_cancel_escalation() {
 }
 
 #[test]
-fn registry_bridge_implements_node_completion_and_rpc_seams() {
+fn a_plugins_nodes_run_in_any_tier_until_it_is_off_or_unreadable() {
+    let folder = std::env::temp_dir().join(format!("hikari-plugin-nodes-{}", std::process::id()));
+    let root = folder.join("glow");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("glow.lua"), "out = size").unwrap();
+    let manifest = |file: &str| {
+        let text = json!({
+            "id": "com.example.glow", "name": "Glow", "version": "1.0.0", "api": 1,
+            "authors": ["Ana"],
+            "contributes": {"nodes": [{
+                "id": "glow", "title": "Glow", "summary": "Adds glow", "file": file,
+                "inputs": [{"name": "size", "type": "Number", "default": 3}],
+                "outputs": [{"name": "out", "type": "Tags"}],
+            }]},
+        });
+        parse_manifest(&text.to_string(), 1).expect("parses")
+    };
+    let bridge = PluginRegistryBridge::new();
+    let block = || bridge.list_nodes().blocked.pop().map(|p| p.block);
+
+    let sandboxed = manifest("glow.lua");
+    assert_ne!(sandboxed.tier, TrustTier::Unrestricted);
+    bridge.upsert_manifest(sandboxed.clone(), root.clone());
+    let listing = bridge.list_nodes();
+    assert_eq!(listing.blocked, []);
+    let node = &listing.nodes[0];
+    assert_eq!(
+        (node.plugin.as_str(), node.node.as_str()),
+        ("com.example.glow", "glow")
+    );
+    assert_eq!(node.lua_source, "out = size");
+    assert_eq!(node.inputs[0].port_type, "Number");
+    assert_eq!(node.inputs[0].fallback_json.as_deref(), Some("3"));
+
+    let before = bridge.generation();
+    bridge.turn_nodes_off(&sandboxed);
+    assert!(bridge.generation() > before);
+    assert!(bridge.list_nodes().nodes.is_empty());
+    assert_eq!(block(), Some(NodePluginBlock::Off));
+
+    bridge.upsert_manifest(manifest("gone.lua"), root.clone());
+    assert!(matches!(block(), Some(NodePluginBlock::Unreadable { .. })));
+
+    #[cfg(unix)]
+    {
+        std::fs::write(folder.join("outside.lua"), "out = size").unwrap();
+        std::os::unix::fs::symlink("../outside.lua", root.join("link.lua")).unwrap();
+        bridge.upsert_manifest(manifest("link.lua"), root.clone());
+        assert!(bridge.list_nodes().nodes.is_empty());
+        assert!(matches!(block(), Some(NodePluginBlock::Unreadable { .. })));
+    }
+
+    bridge.remove_manifest("com.example.glow");
+    assert_eq!(bridge.list_nodes(), NodePluginListing::default());
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn registry_bridge_implements_completion_and_rpc_seams() {
     let manifest_json = r#"{"id": "com.example.bridge", "name": "Bridge", "version": "1.0.0", "api": 1, "tier": "unrestricted", "main": "lua/main.lua", "authors": ["Ana"], "contributes": {"nodes": [{"id": "glow", "title": "Glow", "summary": "Adds glow", "file": "nodes/glow.lua", "inputs": [{"name": "in", "type": "Tags"}], "outputs": [{"name": "out", "type": "Tags"}]}], "snippets": [{"id": "s1", "title": "Fade", "prefix": "\\fa", "insert": "\\fad(100,100)", "description": "Quick fade"}]}}"#;
     let m = parse_manifest(manifest_json, 1).expect("parses");
     assert_eq!(m.tier, TrustTier::Unrestricted);
@@ -445,12 +510,6 @@ fn registry_bridge_implements_node_completion_and_rpc_seams() {
     let g0 = bridge.generation();
     bridge.upsert_manifest(m, PathBuf::from("/nonexistent"));
     assert!(bridge.generation() > g0);
-
-    let nodes = bridge.list_nodes();
-    assert_eq!(nodes.len(), 1);
-    assert_eq!(nodes[0].id, "com.example.bridge:glow");
-    assert_eq!(nodes[0].inputs, vec!["in"]);
-    assert!(nodes[0].trusted);
 
     let comps = bridge.completions(EditorField::Text, "hello \\fa", 9, Some('\\'));
     assert_eq!(comps.len(), 1);

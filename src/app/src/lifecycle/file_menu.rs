@@ -9,16 +9,17 @@ use gpui::{
 };
 use hikari_document::DocumentId;
 use hikari_settings::{WindowId, ids};
-use hikari_shell::controls::{FooterRole, Segment, SegmentedButtons};
+use hikari_shell::controls::{FooterRole, ScrollBar, Segment, SegmentedButtons};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality,
-    Need, SettingsHandle, TabId, ToastHandle, ToastLevel, ViewTabId, WorkspaceHandle,
-    apply_unapplied_work, command_window, commit_pending_edits, discard_unapplied_work,
-    has_unapplied_work, next_shell_window, set_save_document, shell_window_of,
+    Need, SettingsHandle, TabId, ViewTabId, WorkspaceHandle, apply_unapplied_work, command_window,
+    commit_pending_edits, discard_unapplied_work, has_unapplied_work, next_shell_window,
+    set_save_document, shell_window_of,
 };
 use hikari_tools_ui::{translation_mode_on, turn_off_translation_mode_of};
 use serde_json::{Value, json};
 
+use super::ai_files::ask_about_ai_files;
 use super::dialog_window::{
     BODY_TEXT_PX, body_text, danger_button, default_button, field_box, footer, icon, open_hosted,
     palette, plain_button, scroll_list, tr, tr_args, tr_count,
@@ -327,15 +328,6 @@ fn shown_document(window: Option<&Window>, cx: &mut App) -> Result<DocumentId, C
         .ok_or_else(|| CommandError::Execution("no active document to close".into()))
 }
 
-pub(super) fn save_failed(err: &CommandError, cx: &mut App) {
-    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-        let message = err.to_string();
-        toasts.update(cx, |host, cx| {
-            host.push(ToastLevel::Error, message, None, cx);
-        });
-    }
-}
-
 /// Saves the chosen documents; `Err` is qt-final's text for why none may close.
 fn save_chosen(choices: &[Choice], cx: &mut App) -> Result<(), SharedString> {
     let mut kept = Vec::new();
@@ -345,7 +337,7 @@ fn save_chosen(choices: &[Choice], cx: &mut App) -> Result<(), SharedString> {
         }
         match try_save_document(choice.doc.id, choice.path.clone(), cx) {
             Ok(_) => {}
-            Err(SaveFailure::Refused(_)) => {
+            Err(SaveFailure::Refused(_) | SaveFailure::NotConverted(_)) => {
                 return Err(tr(cx, "documents-a-document-could-not-be"));
             }
             Err(SaveFailure::NotWritten(_)) => kept.push(choice.doc.title.clone()),
@@ -379,7 +371,7 @@ fn finish_close(kind: CloseKind, cx: &mut App) {
         match kind {
             CloseKind::Tab(id) => {
                 if let Err(err) = close_document(id, cx) {
-                    save_failed(&err, cx);
+                    eprintln!("closing tab {id:?}: {err}");
                 }
             }
             CloseKind::New(id) => replace_with_new(id, cx),
@@ -419,7 +411,7 @@ pub(crate) fn is_quit_review_open(cx: &App) -> bool {
         || hosted_view::<CloseReview>(REVIEW, cx).map(|v| v.read(cx).kind) == Some(CloseKind::Quit)
 }
 
-fn cancel_close(cx: &mut App) {
+pub(super) fn cancel_close(cx: &mut App) {
     crate::launch_handover::quit_cancelled(cx);
     if cx.has_global::<PendingStep>() {
         cx.remove_global::<PendingStep>();
@@ -796,6 +788,7 @@ impl Render for CloseReview {
                         .min_h(px((n.min(2) as f32) * ROW_HEIGHT + 2.0)),
                     "close-review-rows",
                     &self.scroll,
+                    ScrollBar::vertical("close-review-rows-scroll-bar", &self.scroll),
                     0.0,
                     rows,
                 ))
@@ -984,6 +977,9 @@ pub(super) fn review_then_load_session(cx: &mut App) {
 }
 
 fn request_close(kind: CloseKind, cx: &mut App) -> Value {
+    if kind == CloseKind::Quit && ask_about_ai_files(cx) {
+        return json!({ "asks_ai_files": true });
+    }
     let views = view_close::view_tabs(None, cx);
     if view_close::any_changed(&views, cx) {
         ask_views(
@@ -1038,6 +1034,9 @@ pub(crate) fn admit_window_close(closing: gpui::WindowId, cx: &mut App) -> bool 
         };
         Some(shell)
     } else {
+        if ask_about_ai_files(cx) {
+            return false;
+        }
         None
     };
     let kind = shell.map_or(CloseKind::Quit, CloseKind::Window);
