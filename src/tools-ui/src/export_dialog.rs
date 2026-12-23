@@ -47,8 +47,8 @@ use hikari_subtitle::SubtitleFormat;
 use hikari_tools::AegisubFrameTimes;
 use hikari_tools::export_steps::{
     AvailableStep, ExportFilterRunner, ExportRecipe, ExportScriptInfo, ExportStep,
-    ExportStepOutcome, ExportStepSettings, ExportStepState, ExportStepValue, available_steps,
-    export_filters_line, lua_step_parts, new_step_list,
+    ExportStepOutcome, ExportStepSettings, ExportStepValue, available_steps, export_filters_line,
+    lua_step_parts, new_step_list,
 };
 use hikari_workspace::nearest_project_root;
 use hikari_workspace::project_file::{ProjectFile, current_export_format};
