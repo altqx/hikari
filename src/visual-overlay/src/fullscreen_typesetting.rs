@@ -10,10 +10,11 @@ use hikari_a11y::ControlA11yExt;
 use hikari_editor_core::editor_time_texts;
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
+use hikari_shell::controls::{Segment, SegmentedButtons};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, ContextMenuSpec, FullscreenTypesettingChrome, I18nHandle,
-    MenuItem, VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState,
-    WorkspaceHandle, colour_to_rgba,
+    LocaleDirectionExt as _, MenuItem, VideoFullscreenControl, VideoFullscreenRequest,
+    VideoFullscreenState, WorkspaceHandle, colour_to_rgba,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ThemeMetrics;
@@ -231,7 +232,7 @@ impl Render for InspectorHost {
             .px(px(12.0))
             .pb(px(4.0))
             .flex()
-            .flex_row()
+            .flex_row_for(p.dir)
             .items_center()
             .gap(px(4.0))
             .child(
@@ -260,6 +261,7 @@ impl Render for InspectorHost {
             );
         div()
             .id("fullscreen-tool-dialog")
+            .text_align_for(p.dir)
             .role(gpui::accesskit::Role::Pane)
             .aria_label(title)
             .track_focus(&self.dialog_focus)
@@ -358,103 +360,35 @@ impl SegmentChoice {
 
 pub(crate) type SegmentPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn segmented(
-    id: &'static str,
-    choices: Vec<SegmentChoice>,
-    current: usize,
-    enabled: bool,
-    fill: bool,
-    on_pick: SegmentPick,
-    window: &Window,
-    cx: &App,
-) -> Div {
-    let p = Palette::of(cx);
-    let edge = if enabled { p.control } else { p.line };
-    let count = choices.len();
-    let corner = px(ThemeMetrics::RADIUS - 1.0);
-    let mut group = div()
-        .flex()
-        .flex_row()
-        .h(px(ThemeMetrics::CONTROL_HEIGHT))
-        .rounded(px(ThemeMetrics::RADIUS))
-        .border_1()
-        .border_color(edge);
-    if fill {
-        group = group.w_full();
-    }
-    for (i, choice) in choices.into_iter().enumerate() {
-        let checked = i == current;
-        let mut cell = div()
-            .id((id, i))
-            .relative()
-            .h_full()
-            .px(px(10.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_center()
-            .gap(px(6.0))
-            .a11y_checkbox(choice.text.clone(), checked);
-        if fill {
-            cell = cell.flex_1().min_w_0();
-        }
-        if i == 0 {
-            cell = cell.rounded_tl(corner).rounded_bl(corner);
-        }
-        if i + 1 == count {
-            cell = cell.rounded_tr(corner).rounded_br(corner);
-        }
-        if i > 0 {
-            cell = cell.border_l_1().border_color(edge);
-        }
-        if checked {
-            cell = cell.bg(p.select).child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h(px(2.0))
-                    .bg(p.accent),
-            );
-        } else if enabled {
-            let mut hover = p.raised;
-            hover.a = 0.6;
-            let raised = p.raised;
-            cell = cell
-                .hover(move |s| s.bg(hover))
-                .active(move |s| s.bg(raised));
-        }
+pub(crate) struct Segmented {
+    pub(crate) id: &'static str,
+    pub(crate) choices: Vec<SegmentChoice>,
+    pub(crate) current: usize,
+    pub(crate) enabled: bool,
+    pub(crate) fill: bool,
+}
+
+pub(crate) fn segmented(shown: Segmented, on_pick: SegmentPick, window: &Window) -> Div {
+    let segments = shown.choices.into_iter().map(|choice| {
+        let mut segment = Segment::new(choice.text);
         if let Some(role) = choice.icon {
-            let tint = if enabled {
-                p.roles.text()
-            } else {
-                p.roles.disabled()
-            };
-            cell = cell.children(icon(role, 16.0, tint, window, cx));
+            segment = segment.icon(role);
         }
-        let mut label = div()
-            .min_w_0()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .text_color(if enabled { p.text } else { p.disabled })
-            .child(choice.text);
-        if checked {
-            label = label.font_weight(FontWeight::SEMIBOLD);
+        match choice.tip {
+            Some(tip) => segment.tip(tip),
+            None => segment,
         }
-        cell = cell.child(label);
-        if let Some(tip) = choice.tip {
-            cell = cell.tooltip(tip_builder(tip));
-        }
-        if enabled && !checked {
-            let pick = on_pick.clone();
-            cell = cell.on_click(move |_, window, cx| pick(i, window, cx));
-        }
-        group = group.child(cell);
+    });
+    let buttons = SegmentedButtons::new(shown.id, segments.collect(), shown.current)
+        .disabled(!shown.enabled)
+        .on_activate(move |index, window, cx| on_pick(index, window, cx));
+    let group = div().h(px(ThemeMetrics::CONTROL_HEIGHT));
+    if shown.fill {
+        group.w_full().child(buttons.shortens())
+    } else {
+        let width = buttons.least_width(window);
+        group.flex_none().w(px(width)).child(buttons)
     }
-    group
 }
 
 fn muted_label(text: impl Into<SharedString>, p: &Palette) -> Div {
@@ -537,6 +471,7 @@ impl TopBar {
             .py(px(2.0))
             .rounded(px(2.0))
             .flex()
+            .flex_row_for(p.dir)
             .items_center()
             .text_color(p.text)
             .hover(move |s| s.bg(hover))
@@ -574,17 +509,20 @@ impl Render for TopBar {
         let state = video_state(self.tools.read(cx).shell(), cx);
         let shell = self.tools.read(cx).shell();
         let title = translate(cx, "video-full-screen-typesetting");
-        let mode = segmented(
-            "fullscreen-mode",
-            vec![
+        let mode = Segmented {
+            id: "fullscreen-mode",
+            choices: vec![
                 SegmentChoice::new(translate(cx, "video-simple"))
                     .icon("media-play")
                     .tip(translate(cx, "video-simple-switch-to-full-screen")),
                 SegmentChoice::new(translate(cx, "video-typesetting")).icon("tool-position"),
             ],
-            1,
-            true,
-            false,
+            current: 1,
+            enabled: true,
+            fill: false,
+        };
+        let mode = segmented(
+            mode,
             Rc::new(move |index: usize, window: &mut Window, cx: &mut App| {
                 if index == 0 {
                     clear_tool(shell, cx);
@@ -596,7 +534,6 @@ impl Render for TopBar {
                 }
             }),
             window,
-            cx,
         )
         .h(px(28.0));
         let leave = translate(cx, "video-leave-full-screen");
@@ -619,15 +556,16 @@ impl Render for TopBar {
         });
         div()
             .id("fullscreen-top-bar")
+            .text_align_for(p.dir)
             .role(gpui::accesskit::Role::Toolbar)
             .aria_label(title)
             .h(px(40.0))
             .w_full()
             .flex_shrink_0()
-            .pl(px(8.0))
-            .pr(px(4.0))
+            .ps_for(p.dir, px(8.0))
+            .pe_for(p.dir, px(4.0))
             .flex()
-            .flex_row()
+            .flex_row_for(p.dir)
             .items_center()
             .gap(px(12.0))
             .bg(background(cx))
@@ -671,6 +609,7 @@ impl Render for NamedRail {
         let narrow = f32::from(window.viewport_size().width) < 1400.0;
         let mut list = div()
             .id("fullscreen-tool-rail")
+            .text_align_for(p.dir)
             .role(gpui::accesskit::Role::List)
             .aria_label(translate(cx, "visual-tools-visual-tools"))
             .w(px(if narrow { 160.0 } else { 188.0 }))
@@ -717,10 +656,10 @@ impl Render for NamedRail {
                     .w_full()
                     .h(px(28.0))
                     .flex_shrink_0()
-                    .pl(px(10.0))
-                    .pr(px(8.0))
+                    .ps_for(p.dir, px(10.0))
+                    .pe_for(p.dir, px(8.0))
                     .flex()
-                    .flex_row()
+                    .flex_row_for(p.dir)
                     .items_center()
                     .gap(px(8.0))
                     .a11y_checkbox(name, chosen)
@@ -846,10 +785,10 @@ impl Render for StatusRow {
             .h(px(28.0))
             .w_full()
             .flex_shrink_0()
-            .pl(px(4.0))
-            .pr(px(12.0))
+            .ps_for(p.dir, px(4.0))
+            .pe_for(p.dir, px(12.0))
             .flex()
-            .flex_row()
+            .flex_row_for(p.dir)
             .items_center()
             .gap(px(2.0))
             .bg(background(cx))
@@ -861,7 +800,7 @@ impl Render for StatusRow {
             .child(
                 div()
                     .id("fullscreen-typesetting-time")
-                    .ml(px(10.0))
+                    .ms_for(p.dir, px(10.0))
                     .font_family("monospace")
                     .a11y_static_text(translate_args(cx, "video-video-time", &[time.as_str()]))
                     .child(time.clone()),
@@ -875,11 +814,11 @@ impl Render for StatusRow {
                     ),
                     &p,
                 )
-                .ml(px(10.0)),
+                .ms_for(p.dir, px(10.0)),
             )
             .child(div().flex_1())
             .children(line_of.map(|t| muted_label(t, &p)))
-            .children(size.map(|t| muted_label(t, &p).ml(px(12.0))))
+            .children(size.map(|t| muted_label(t, &p).ms_for(p.dir, px(12.0))))
     }
 }
 
@@ -1189,7 +1128,7 @@ impl Render for LineBox {
                 let top = div()
                     .w_full()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(p.dir)
                     .items_center()
                     .gap(px(4.0))
                     .child(
@@ -1224,7 +1163,7 @@ impl Render for LineBox {
                     )
                     .child(
                         div()
-                            .ml(px(8.0))
+                            .ms_for(p.dir, px(8.0))
                             .flex_shrink(1.0)
                             .min_w_0()
                             .overflow_hidden()
@@ -1237,14 +1176,14 @@ impl Render for LineBox {
                     .child(
                         div()
                             .id("fullscreen-line-style")
-                            .ml(px(8.0))
+                            .ms_for(p.dir, px(8.0))
                             .h(px(24.0))
                             .px(px(6.0))
                             .max_w(px(200.0))
                             .flex_shrink(1.0)
                             .min_w_0()
                             .flex()
-                            .flex_row()
+                            .flex_row_for(p.dir)
                             .items_center()
                             .gap(px(4.0))
                             .rounded(px(ThemeMetrics::RADIUS))
@@ -1331,6 +1270,7 @@ impl Render for LineBox {
                         line.text.clone(),
                         true,
                     )
+                    .text_align_by(&line.text)
                     .w_full()
                     .max_h(px(52.0))
                     .overflow_y_scroll()
@@ -1351,6 +1291,7 @@ impl Render for LineBox {
         }
         div()
             .id("fullscreen-line-box")
+            .text_align_for(p.dir)
             .w_full()
             .flex_shrink_0()
             .bg(p.panel)

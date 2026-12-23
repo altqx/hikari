@@ -227,6 +227,8 @@ impl RenderOnce for Slider {
         } else {
             0.0
         };
+        let mirrored = !self.vertical && program_direction(cx).is_rtl();
+        let from_left = if mirrored { 1.0 - position } else { position };
         let handle = if pressed { HANDLE_PRESSED } else { HANDLE };
         let groove_colour = if !enabled {
             c.disabled
@@ -286,10 +288,14 @@ impl RenderOnce for Slider {
         let fill = enabled.then(|| {
             let fill = div()
                 .absolute()
-                .left_0()
                 .bottom_0()
                 .rounded(px(GROOVE / 2.0))
                 .bg(rgba(c.accent));
+            let fill = if mirrored {
+                fill.right_0()
+            } else {
+                fill.left_0()
+            };
             if vertical {
                 fill.w_full().h(gpui::relative(position))
             } else {
@@ -341,7 +347,7 @@ impl RenderOnce for Slider {
             travel
                 .bottom_0()
                 .right(px(handle))
-                .child(div().absolute().left(gpui::relative(position)).child(knob))
+                .child(div().absolute().left(gpui::relative(from_left)).child(knob))
         });
         if let Some(focus) = &focus {
             root = root.track_focus(focus);
@@ -357,7 +363,8 @@ impl RenderOnce for Slider {
                 let fraction = slider_fraction(bounds.bottom() - at.y, bounds.size.height);
                 snap(min + fraction * (max - min), min, max, step)
             } else {
-                slider_value_at(at.x, bounds, min, max, step)
+                let (left, right) = if mirrored { (max, min) } else { (min, max) };
+                slider_value_at(at.x, bounds, left, right, step)
             }
         };
         let press = drag.clone();
@@ -391,6 +398,8 @@ impl RenderOnce for Slider {
         let key_handler = Rc::clone(&handler);
         root = root.on_key_down(move |event: &KeyDownEvent, window, cx| {
             let next = match event.keystroke.key.as_str() {
+                "left" if mirrored => value + key_step,
+                "right" if mirrored => value - key_step,
                 "left" | "down" => value - key_step,
                 "right" | "up" => value + key_step,
                 "pagedown" => value - key_step * 10.0,

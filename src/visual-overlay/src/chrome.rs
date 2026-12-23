@@ -6,7 +6,7 @@ use gpui::{
     prelude::*, px,
 };
 use hikari_settings::WindowId;
-use hikari_shell::{VideoToolChrome, VideoToolChromeFactory};
+use hikari_shell::{LocaleDirectionExt as _, VideoToolChrome, VideoToolChromeFactory};
 use hikari_theme::UiFont;
 use hikari_visual_tools::{Family, LastChange, ToolValue};
 
@@ -42,7 +42,7 @@ impl Render for VisualPointerReadout {
                 .cloned()
                 .unwrap_or_default()
         };
-        let mut row = div().flex().flex_row().items_center().gap(px(3.0));
+        let mut row = div().flex().flex_row_for(p.dir).items_center().gap(px(3.0));
         for name in ["x", "y"] {
             let v = value(name);
             let shown = !v.text.is_empty();
@@ -56,8 +56,9 @@ impl Render for VisualPointerReadout {
                 .child(
                     div()
                         .min_w(px(44.0))
-                        .mr(px(4.0))
+                        .ms_for(p.dir.flipped(), px(4.0))
                         .flex()
+                        .flex_row_for(p.dir)
                         .justify_end()
                         .text_color(p.text)
                         .child(SharedString::from(v.text)),
@@ -139,7 +140,7 @@ impl VisualStageOverlay {
         };
         let summary = format!("{} · {} · {lines}", last.tag, translate(cx, change));
         let close_text = translate(cx, "visual-tools-close");
-        let mut values = div().flex().flex_row().flex_wrap().gap(px(8.0));
+        let mut values = div().flex().flex_row_for(p.dir).flex_wrap().gap(px(8.0));
         for v in &last.values {
             let editing = self
                 .editing
@@ -152,7 +153,7 @@ impl VisualStageOverlay {
                 .map(|s| group_label_text(s, cx))
                 .collect::<Vec<_>>()
                 .join(" ");
-            let mut entry = div().flex().flex_row().items_center().gap(px(4.0));
+            let mut entry = div().flex().flex_row_for(p.dir).items_center().gap(px(4.0));
             if v.swatch != 0 {
                 entry = entry.child(
                     div()
@@ -176,6 +177,7 @@ impl VisualStageOverlay {
                         .h(px(24.0))
                         .px(px(8.0))
                         .flex()
+                        .flex_row_for(p.dir)
                         .items_center()
                         .justify_end()
                         .rounded(px(4.0))
@@ -202,13 +204,14 @@ impl VisualStageOverlay {
         }
         div()
             .id("visual-last-change")
+            .text_align_for(p.dir)
             .occlude()
             .child(hikari_shell::covers_web_views())
             .track_focus(&focus)
             .on_key_down(cx.listener(Self::on_key))
             .absolute()
             .top(px(14.0))
-            .right(px(14.0))
+            .end_for(p.dir, px(14.0))
             .min_w(px(268.0))
             .max_w(px(420.0))
             .pt(px(8.0))
@@ -226,7 +229,7 @@ impl VisualStageOverlay {
             .child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(p.dir)
                     .items_center()
                     .gap(px(8.0))
                     .child(
