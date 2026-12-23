@@ -1,6 +1,6 @@
 use hikari_document::{
-    BackgroundLoadOptions, DocumentId, LoadCompletion, LoadHandle, LoadProgress, ReloadTarget,
-    WakeFn, start_background_load_with_options,
+    BackgroundLoadOptions, DocumentId, LoadCompletion, LoadError, LoadHandle, LoadProgress,
+    ReloadTarget, WakeFn, start_background_load_with_options,
 };
 use hikari_task_pool::TaskPool;
 use std::collections::BTreeMap;
@@ -338,12 +338,13 @@ impl BackgroundOpenCoordinator {
         for id in ids {
             let completion = match self.jobs.get(&id).map(|job| job.receiver.try_recv()) {
                 Some(Ok(completion)) => completion,
-                Some(Err(mpsc::TryRecvError::Disconnected)) => LoadCompletion::Cancelled {
+                Some(Err(lost @ mpsc::TryRecvError::Disconnected)) => LoadCompletion::Failed {
                     path: self
                         .jobs
                         .get(&id)
                         .map(|job| job.path.clone())
                         .unwrap_or_default(),
+                    error: LoadError::Io(lost.to_string()),
                 },
                 _ => continue,
             };

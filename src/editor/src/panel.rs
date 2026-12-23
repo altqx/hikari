@@ -31,8 +31,8 @@ use hikari_shell::{
     SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, TextMenuAction,
     TextMenuCapabilities, TypingStep, WindowDocumentChanged, WindowGrammar, WindowSpelling,
     WorkspaceHandle, active_theme, build_text_menu_rows, clipboard_has_text, colour_to_rgba,
-    line_suggestions, menu_is_open, plugin_content, register_typing_history, shared_session,
-    shell_window_of, show_context_menu, window_spell_checker,
+    line_suggestions, menu_is_open, menu_took_press, plugin_content, register_typing_history,
+    shared_session, shell_window_of, show_context_menu, window_spell_checker,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
@@ -1875,7 +1875,7 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if menu_is_open(window.window_handle().window_id(), cx) {
+        if menu_is_open(window.window_handle().window_id(), cx) || menu_took_press(cx) {
             return false;
         }
         let keystroke = &event.keystroke;

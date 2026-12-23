@@ -2487,8 +2487,16 @@ impl Render for GridView {
 }
 
 impl GridView {
+    fn filter_matches_nothing(&self) -> bool {
+        self.row_count() == 0
+            && self
+                .last_doc
+                .as_ref()
+                .is_some_and(|doc| doc.lines().next().is_some())
+    }
+
     fn render_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        if !self.has_document || self.row_count() == 0 {
+        if !self.has_document || self.filter_matches_nothing() {
             let (title_id, detail_id) = if !self.has_document {
                 (
                     "grid-no-document-open",

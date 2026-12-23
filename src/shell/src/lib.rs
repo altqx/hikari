@@ -208,8 +208,8 @@ pub use key_router::{
     NODE_GRAPH_KEY_CONTEXT, OWN_ALT_LETTERS_CONTEXT, RECORDS_KEYS_CONTEXT,
     TAKES_ESCAPE_KEY_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, command_of_key,
     dispatch_floating_shortcut, dispatch_global_shortcut, escape_is_free, is_user_guide_key,
-    keep_shell_keys_reachable, key_dispatch_context, menu_is_open, move_focus_by_tab,
-    route_shell_keys,
+    keep_shell_keys_reachable, key_dispatch_context, menu_is_open, menu_took_press,
+    move_focus_by_tab, route_shell_keys,
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,

@@ -1,24 +1,26 @@
 use std::collections::{BTreeSet, HashSet};
+use std::rc::Rc;
 
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
     Focusable, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription,
-    Window, anchored, deferred, div, point, prelude::*, px, size,
+    Window, div, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_document::{DocumentId, LineId, Selection};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{
-    Button, CheckBox, ComboBox, EditableComboBox, Segment, SegmentedButtons,
+    Button, CheckBox, ComboBox, EditableComboBox, Segment, SegmentedButtons, ToolButton,
 };
 use hikari_shell::{
-    CommandError, I18nHandle, LocaleChanged, LocaleDirectionExt as _, LogNoticeRequest,
-    LogSeverity, MediaSessionEntity, ServiceRegistryGlobal, SettingsEntity, SettingsHandle,
-    ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
-    document_settings_window, post_notice, program_direction, shown_lines,
+    ChooseStylesEvent, ChooseStylesPopover, CommandError, I18nEntity, I18nHandle, LocaleChanged,
+    LocaleDirectionExt as _, LogNoticeRequest, LogSeverity, MediaSessionEntity,
+    ServiceRegistryGlobal, SettingsEntity, SettingsHandle, ToastHandle, ToastLevel,
+    WorkspaceEntity, WorkspaceHandle, document_settings_window, post_notice, program_direction,
+    shown_lines,
 };
-use hikari_subtitle::{LineVisibility, decode_styles};
+use hikari_subtitle::LineVisibility;
 use hikari_tools::case_fold::unicode_fold;
 use hikari_tools::select_lines::{
     SelectAction, SelectField, SelectLinesResult, SelectLinesSettings, SelectMatch, SelectMode,
@@ -27,7 +29,7 @@ use hikari_tools::select_lines::{
 };
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
-use crate::qt_controls::{POPUP_RADIUS, icon};
+use crate::shift_parts::{BoundsCell, document_styles, record_bounds};
 use crate::with_app_i18n;
 
 pub const SELECT_LINES_COMMAND_ID: &str = "GLOBAL_OPEN_SELECT_LINES";
@@ -64,14 +66,10 @@ const MATCHES: [SelectMatch; 3] = [
     SelectMatch::Regex,
 ];
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct StyleChooserState {
-    pub opened: bool,
-    pub names: Vec<String>,
-    pub checked: BTreeSet<String>,
-    saved_find: String,
-    saved_match: SelectMatch,
-    saved_field: SelectField,
+struct BeforeStyles {
+    find: String,
+    match_kind: SelectMatch,
+    field: SelectField,
 }
 
 #[derive(Clone, Debug)]
@@ -94,7 +92,9 @@ pub struct SelectLinesDialogView {
     find_focused: bool,
     opts: SelectLinesSettings,
     recent: Vec<String>,
-    style_chooser: StyleChooserState,
+    styles: Entity<ChooseStylesPopover>,
+    styles_button: BoundsCell,
+    before_styles: Option<BeforeStyles>,
     last_message: String,
     last_clipboard: Option<String>,
     all_tabs: bool,
@@ -144,17 +144,27 @@ impl SelectLinesDialogView {
                 )
             });
         let find_input = cx.new(|cx| InputState::new(window, cx));
-        let subs = vec![cx.subscribe_in(
-            &find_input,
-            window,
-            |this, input, event: &InputEvent, _window, cx| {
-                if matches!(event, InputEvent::Change) {
-                    this.find_text = input.read(cx).value().to_string();
-                    this.opts.find = this.find_text.as_bytes().to_vec();
-                    cx.notify();
-                }
-            },
-        )];
+        let i18n = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.clone())
+            .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
+        let styles = cx.new(|cx| ChooseStylesPopover::new(i18n, window, cx));
+        let subs = vec![
+            cx.subscribe_in(&styles, window, |this, _, event, window, cx| {
+                this.on_styles(event, window, cx)
+            }),
+            cx.subscribe_in(
+                &find_input,
+                window,
+                |this, input, event: &InputEvent, _window, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        this.find_text = input.read(cx).value().to_string();
+                        this.opts.find = this.find_text.as_bytes().to_vec();
+                        cx.notify();
+                    }
+                },
+            ),
+        ];
         Self {
             focus_handle: cx.focus_handle(),
             find_focus_handle: cx.focus_handle(),
@@ -167,7 +177,9 @@ impl SelectLinesDialogView {
             find_focused: false,
             opts,
             recent,
-            style_chooser: StyleChooserState::default(),
+            styles,
+            styles_button: Rc::default(),
+            before_styles: None,
             last_message: String::new(),
             last_clipboard: None,
             all_tabs: false,
@@ -275,10 +287,6 @@ impl SelectLinesDialogView {
         &self.recent
     }
 
-    pub fn style_chooser(&self) -> &StyleChooserState {
-        &self.style_chooser
-    }
-
     pub fn last_message(&self) -> &str {
         &self.last_message
     }
@@ -301,7 +309,6 @@ impl SelectLinesDialogView {
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
-        self.style_chooser.opened = false;
         self.save_settings(cx);
         cx.emit(SelectLinesDialogEvent::Closed);
         cx.notify();
@@ -352,65 +359,41 @@ impl SelectLinesDialogView {
         cx.notify();
     }
 
-    pub fn open_style_chooser(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(session_entity) = self.workspace.read(cx).active_session_entity() else {
-            return false;
-        };
-        let names: Vec<String> = decode_styles(session_entity.read(cx).document())
-            .into_iter()
-            .map(|s| String::from_utf8_lossy(&s.name).into_owned())
-            .collect();
-        self.style_chooser = StyleChooserState {
-            opened: true,
-            names,
-            checked: BTreeSet::new(),
-            saved_find: self.find_text.clone(),
-            saved_match: self.opts.match_kind,
-            saved_field: self.opts.field,
-        };
-        cx.notify();
-        true
+    fn choose_styles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.before_styles = Some(BeforeStyles {
+            find: self.find_text.clone(),
+            match_kind: self.opts.match_kind,
+            field: self.opts.field,
+        });
+        let anchor = self.styles_button.get();
+        let (names, counts) = document_styles(cx);
+        self.styles.update(cx, |styles, cx| {
+            styles.open_for(anchor, names, Vec::new(), counts, None, window, cx);
+        });
     }
 
-    pub fn toggle_style_in_chooser(
+    fn on_styles(
         &mut self,
-        name: &str,
+        event: &ChooseStylesEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.style_chooser.opened {
-            return;
+        match event {
+            ChooseStylesEvent::Reverted(_) => {
+                if let Some(before) = self.before_styles.take() {
+                    self.set_find_text(before.find, window, cx);
+                    self.set_match_kind(before.match_kind, cx);
+                    self.set_field(before.field, cx);
+                }
+            }
+            ChooseStylesEvent::Changed(names) | ChooseStylesEvent::Acted(names) => {
+                let names: Vec<Vec<u8>> = names.iter().map(|n| n.as_bytes().to_vec()).collect();
+                let pattern = String::from_utf8_lossy(&styles_pattern(&names)).into_owned();
+                self.set_find_text(pattern, window, cx);
+                self.set_match_kind(SelectMatch::Regex, cx);
+                self.set_field(SelectField::Style, cx);
+            }
         }
-        if !self.style_chooser.checked.remove(name) {
-            self.style_chooser.checked.insert(name.to_owned());
-        }
-        let chosen: Vec<Vec<u8>> = self
-            .style_chooser
-            .checked
-            .iter()
-            .map(|s| s.as_bytes().to_vec())
-            .collect();
-        let pattern = if chosen.is_empty() {
-            "^$".to_owned()
-        } else {
-            String::from_utf8_lossy(&styles_pattern(&chosen)).into_owned()
-        };
-        self.set_find_text(pattern, window, cx);
-        self.opts.match_kind = SelectMatch::Regex;
-        self.set_field(SelectField::Style, cx);
-    }
-
-    pub fn revert_style_chooser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.style_chooser.opened {
-            return;
-        }
-        let saved = self.style_chooser.saved_find.clone();
-        self.set_find_text(saved, window, cx);
-        self.opts.match_kind = self.style_chooser.saved_match;
-        let field = self.style_chooser.saved_field;
-        self.set_field(field, cx);
-        self.style_chooser.opened = false;
-        cx.notify();
     }
 
     fn save_settings(&self, cx: &mut Context<Self>) {
@@ -436,28 +419,6 @@ impl SelectLinesDialogView {
         Some(res)
     }
 
-    /// The lines the grid doesn't hide; `None`, every line, with "Ignore filtering in some actions".
-    fn reachable_lines(&self, document: DocumentId, cx: &App) -> Option<HashSet<LineId>> {
-        let window = document_settings_window(document, cx);
-        let settings = self.settings.read(cx);
-        if settings.boolean(ids::GRID_IGNORE_FILTERING, window) {
-            return None;
-        }
-        let workspace = self.workspace.read(cx);
-        let session = workspace.session_entity(document)?;
-        let shown = (workspace.active_document() == Some(document))
-            .then(|| shown_lines(cx))
-            .flatten();
-        let lines = session.read(cx).document().lines();
-        Some(
-            lines
-                .filter(|line| line.visibility != LineVisibility::Hidden)
-                .map(|line| line.id)
-                .filter(|id| shown.as_ref().is_none_or(|shown| shown.contains(id)))
-                .collect(),
-        )
-    }
-
     pub fn run_with_settings(
         &mut self,
         opts: SelectLinesSettings,
@@ -472,7 +433,7 @@ impl SelectLinesDialogView {
             };
             documents
                 .into_iter()
-                .filter_map(|id| Some((ws.session_entity(id)?, self.reachable_lines(id, cx))))
+                .filter_map(|id| Some((ws.session_entity(id)?, reachable_lines(id, cx))))
                 .collect()
         };
         if sessions.is_empty() {
@@ -648,6 +609,60 @@ pub fn select_lines_visible_on_video(
     true
 }
 
+/// The lines the grid doesn't hide; `None`, every line, with "Ignore filtering in some actions".
+fn reachable_lines(document: DocumentId, cx: &App) -> Option<HashSet<LineId>> {
+    let window = document_settings_window(document, cx);
+    let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
+    if settings.boolean(ids::GRID_IGNORE_FILTERING, window) {
+        return None;
+    }
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let session = workspace.session_entity(document)?;
+    let shown = (workspace.active_document() == Some(document))
+        .then(|| shown_lines(cx))
+        .flatten();
+    let lines = session.read(cx).document().lines();
+    Some(
+        lines
+            .filter(|line| line.visibility != LineVisibility::Hidden)
+            .map(|line| line.id)
+            .filter(|id| shown.as_ref().is_none_or(|shown| shown.contains(id)))
+            .collect(),
+    )
+}
+
+/// Selects `document`'s lines with `style`, leaving out the ones the grid hides.
+pub fn select_lines_with_style(document: DocumentId, style: &[u8], cx: &mut App) {
+    let Some(session) = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|workspace| workspace.0.read(cx).session_entity(document))
+    else {
+        return;
+    };
+    let reachable = reachable_lines(document, cx);
+    session.update(cx, |session, cx| {
+        let found: Vec<LineId> = session
+            .document()
+            .lines()
+            .filter(|line| line.style == style)
+            .map(|line| line.id)
+            .filter(|id| reachable.as_ref().is_none_or(|lines| lines.contains(id)))
+            .collect();
+        let active = session
+            .selection()
+            .active
+            .filter(|line| found.is_empty() || found.contains(line))
+            .or(found.first().copied());
+        let selection = Selection {
+            active,
+            selected: found.into_iter().collect(),
+            anchor: active,
+            extent: None,
+        };
+        session.set_selection(selection, cx);
+    });
+}
+
 /// What the regular expression engine refused, each problem once.
 fn expression_notices(result: &SelectLinesResult, i18n: &I18n) -> Vec<LogNoticeRequest> {
     let title = i18n.get("select-lines-select-lines");
@@ -701,50 +716,6 @@ fn grid_row(label_text: Option<SharedString>, content: impl IntoElement, cx: &Ap
         .child(content)
 }
 
-impl SelectLinesDialogView {
-    fn styles_popup(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let roles = active_theme(cx).roles;
-        let rows = self
-            .style_chooser
-            .names
-            .iter()
-            .cloned()
-            .enumerate()
-            .map(|(i, name)| {
-                let checked = self.style_chooser.checked.contains(&name);
-                let weak = cx.entity().downgrade();
-                let toggled = name.clone();
-                div().px(px(8.0)).child(
-                    CheckBox::new(("selectStyle", i), name)
-                        .checked(checked)
-                        .on_toggle(move |_, window, cx| {
-                            let _ = weak.update(cx, |this, cx| {
-                                this.toggle_style_in_chooser(&toggled, window, cx)
-                            });
-                        }),
-                )
-            });
-        div()
-            .id("selectStylesChooser")
-            .occlude()
-            .min_w(px(200.0))
-            .max_h(px(320.0))
-            .overflow_y_scroll()
-            .py(px(4.0))
-            .rounded(px(POPUP_RADIUS))
-            .border_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .bg(colour_to_rgba(roles.raised()))
-            .text_color(colour_to_rgba(roles.text()))
-            .shadow_md()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.style_chooser.opened = false;
-                cx.notify();
-            }))
-            .children(rows)
-    }
-}
-
 impl Render for SelectLinesDialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.visible {
@@ -753,7 +724,6 @@ impl Render for SelectLinesDialogView {
         let t = |key: &str, cx: &App| {
             SharedString::from(with_app_i18n(cx, |i| i.get(key).into_owned()))
         };
-        let roles = active_theme(cx).roles;
         let dir = program_direction(cx);
         let overlaps = self.opts.field == SelectField::Overlaps;
         let weak = cx.entity().downgrade();
@@ -777,35 +747,18 @@ impl Render for SelectLinesDialogView {
             }
         });
         let styles_button = div()
-            .id("selectChooseStyles")
-            .size(px(24.0))
-            .flex()
+            .relative()
             .flex_none()
-            .items_center()
-            .justify_center()
-            .rounded(px(4.0))
-            .cursor_pointer()
-            .hover({
-                let hover = colour_to_rgba(roles.hover());
-                move |s| s.bg(hover)
-            })
-            .on_click(cx.listener(|this, _, _, cx| {
-                if this.style_chooser.opened {
-                    this.style_chooser.opened = false;
-                    cx.notify();
-                } else {
-                    this.open_style_chooser(cx);
-                }
-            }))
-            .child(icon("styles", 16.0, roles.text()))
-            .when(self.style_chooser.opened, |d| {
-                d.child(deferred(
-                    anchored()
-                        .snap_to_window_with_margin(px(4.0))
-                        .offset(point(px(0.0), px(26.0)))
-                        .child(self.styles_popup(cx)),
-                ))
-            });
+            .child(
+                ToolButton::new(
+                    "selectChooseStyles",
+                    "styles",
+                    t("select-lines-choose-styles", cx),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.choose_styles(window, cx))),
+            )
+            .child(record_bounds(&self.styles_button))
+            .child(self.styles.clone());
         let recent_items: Vec<SharedString> = self.recent.iter().cloned().map(Into::into).collect();
         let find_box = EditableComboBox::new("selectFind", &self.find_input, recent_items)
             .aria_label(t("select-lines-search-text", cx))
