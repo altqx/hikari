@@ -1,11 +1,11 @@
 use crate::binding::HssBinding;
-use crate::generated::{Composer, GeneratedView};
+use crate::generated::{Composer, GeneratedView, Piece, push_generated};
 use crate::rows::GeneratedLines;
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::SubtitleDocument;
 use hikari_hss::HssId;
 use hikari_subtitle::{Chunked, DocumentParts, Record, Section, SectionKind, Sections, SharedLine};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 type LineRecord = Record<SharedLine>;
@@ -17,12 +17,13 @@ type Parts = DocumentParts<SharedLine>;
 pub struct ShownScript {
     setup: Option<Setup>,
     written: HashMap<usize, Written>,
+    made: HashMap<HssId, [Vec<u8>; 2]>,
+    lines: Arc<GeneratedLines>,
+    before_own: Arc<BTreeMap<HssId, usize>>,
 }
 
 #[derive(PartialEq)]
 struct Setup {
-    lines: Arc<GeneratedLines>,
-    before_own: Arc<BTreeMap<HssId, usize>>,
     unseen: BTreeSet<HssId>,
     options: SaveOptions,
     script_info: Vec<LineRecord>,
@@ -59,15 +60,15 @@ impl ShownScript {
         let info = parts.sections.iter();
         let info = info.filter(|section| section.kind == SectionKind::ScriptInfo);
         let setup = Setup {
-            lines: Arc::clone(&composer.view.lines),
-            before_own: Arc::clone(&composer.view.before_own),
             unseen: unseen.clone(),
             options,
             script_info: info.flat_map(|s| s.records.iter().cloned()).collect(),
         };
         if self.setup.as_ref() != Some(&setup) {
             self.written.clear();
+            self.made.clear();
         }
+        self.forget_changed(&composer);
 
         let mut around = parts.clone();
         composer.add_styles(&mut around);
@@ -115,13 +116,13 @@ impl ShownScript {
                     .iter()
                     .filter(|record| matches!(record, Record::Line(_)))
                     .collect();
-                let mut next = parts.next_line_id;
-                let shown = composer.shown(&lines, before.as_ref(), after.as_ref(), &mut next);
+                let pieces = composer.pieces(&lines, before.as_ref(), after.as_ref());
+                let script = one_chunk.write_pieces(pieces, &mut self.made);
                 Written {
                     chunk: Arc::clone(chunk),
                     before,
                     after,
-                    script: one_chunk.write(shown),
+                    script,
                 }
             });
             script.extend_from_slice(&known.script);
@@ -131,6 +132,34 @@ impl ShownScript {
         self.written = written;
         self.setup = Some(setup);
         script
+    }
+
+    /// Forgets what was written for the sources whose generated Lines are others now.
+    fn forget_changed(&mut self, composer: &Composer<'_>) {
+        let view = composer.view;
+        let is_same = Arc::ptr_eq(&self.lines, &view.lines)
+            && Arc::ptr_eq(&self.before_own, &view.before_own);
+        if is_same {
+            return;
+        }
+        let ids: BTreeSet<&HssId> = self.lines.keys().chain(view.lines.keys()).collect();
+        let changed: HashSet<&HssId> = ids
+            .into_iter()
+            .filter(|id| {
+                self.lines.get(id) != view.lines.get(id)
+                    || self.before_own.get(id) != view.before_own.get(id)
+            })
+            .collect();
+        if !changed.is_empty() {
+            self.made.retain(|id, _| !changed.contains(id));
+            self.written.retain(|_, written| {
+                let sources = written.chunk.iter();
+                let mut sources = sources.filter_map(|record| composer.source_of(Some(record)));
+                !sources.any(|source| changed.contains(&source))
+            });
+        }
+        self.lines = Arc::clone(&view.lines);
+        self.before_own = Arc::clone(&view.before_own);
     }
 }
 
@@ -169,6 +198,38 @@ impl OneChunk {
             parts,
             options,
         }
+    }
+
+    fn write_pieces(
+        &self,
+        pieces: Vec<Piece<'_>>,
+        made: &mut HashMap<HssId, [Vec<u8>; 2]>,
+    ) -> Vec<u8> {
+        let mut script = Vec::new();
+        let mut own = Vec::new();
+        for piece in pieces {
+            match piece {
+                Piece::Own(record) => own.push(record.clone()),
+                Piece::Made(source, side, lines) => {
+                    if !own.is_empty() {
+                        script.extend(self.write(std::mem::take(&mut own)));
+                    }
+                    let written = made.entry(source.clone()).or_default();
+                    let written = &mut written[side as usize];
+                    if written.is_empty() {
+                        let mut records = Vec::with_capacity(lines.len());
+                        let mut next = self.parts.next_line_id;
+                        push_generated(&mut records, lines, &mut next);
+                        *written = self.write(records);
+                    }
+                    script.extend_from_slice(written);
+                }
+            }
+        }
+        if !own.is_empty() {
+            script.extend(self.write(own));
+        }
+        script
     }
 
     fn write(&self, lines: Vec<LineRecord>) -> Vec<u8> {
@@ -264,6 +325,10 @@ mod tests {
         assert_ne!(first, check(&document, &view, &[]));
 
         Arc::make_mut(&mut view.lines).insert(id(400), vec![made("new")]);
+        check(&document, &view, &[]);
+        Arc::make_mut(&mut view.lines).insert(id(256), vec![made("c")]);
+        Arc::make_mut(&mut view.before_own).remove(&id(699));
+        Arc::make_mut(&mut view.lines).remove(&id(511));
         check(&document, &view, &[]);
         let hidden = check(&document, &view, &[0, 400]);
         assert!(!String::from_utf8_lossy(&hidden).contains("new"));
