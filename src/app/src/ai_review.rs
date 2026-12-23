@@ -542,6 +542,7 @@ pub(crate) fn tab_reviews(hub: &Entity<AiReviewHub>, cx: &App) -> HashMap<Docume
 pub(crate) fn follow_original_panel(dock: &Entity<DockWorkspace>, cx: &mut App) {
     let area = dock.read(cx).dock_area().clone();
     let floating = dock.read(cx).floating_host().clone();
+    let main = dock.read(cx).main_window_id();
     let weak = dock.downgrade();
     let follow = move |cx: &mut App| {
         let (Some(dock), Some(layer)) = (weak.upgrade(), InlineAiLayer::global(cx)) else {
@@ -550,7 +551,7 @@ pub(crate) fn follow_original_panel(dock: &Entity<DockWorkspace>, cx: &mut App) 
         let shown =
             is_translation_mode_on(cx) && dock.read(cx).is_panel_shown(ORIGINAL_PANEL_NAME, cx);
         layer.update(cx, |layer, cx| {
-            layer.set_translation_shown_elsewhere(shown, cx);
+            layer.set_translation_shown_elsewhere(main, shown, cx);
         });
     };
     let (on_dock, on_area) = (follow.clone(), follow.clone());

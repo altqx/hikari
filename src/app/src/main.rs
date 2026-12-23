@@ -1335,7 +1335,6 @@ impl Render for ShellWindow {
         .child(self.quick_input.clone())
         .child(self.context_menu.clone())
         .children(hikari_ai_ui::InlineAiLayer::global(cx))
-        .children(lifecycle::ai_files_question(cx))
         .child(self.announcements.read(cx).render_regions())
         .children(chrome::window_edges(window, cx))
     }
