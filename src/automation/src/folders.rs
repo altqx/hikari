@@ -1,3 +1,6 @@
+/// A path with its drive replaced by what the drive stands for, if one of the folders can be there.
+pub type BehindDrive = fn(path: &str, folders: &[String]) -> Option<String>;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AutomationFolders {
     pub autoload: Vec<String>,
@@ -61,6 +64,24 @@ pub fn script_in_folder(script: &str, folder: &str, windows: bool) -> bool {
         }
     }
     true
+}
+
+/// Which of `folders` holds `script`, also when the script is named through a mapped drive.
+pub fn folder_holding(
+    script: &str,
+    folders: &[String],
+    windows: bool,
+    behind_drive: Option<BehindDrive>,
+) -> Option<usize> {
+    let holding = |path: &str| {
+        folders
+            .iter()
+            .position(|folder| script_in_folder(path, folder, windows))
+    };
+    holding(script).or_else(|| {
+        let behind_drive = behind_drive.filter(|_| windows)?;
+        holding(&behind_drive(script, folders)?)
+    })
 }
 
 pub fn automation_folders(shipped: &str, user: &str, windows: bool) -> AutomationFolders {

@@ -1650,7 +1650,8 @@ impl SpinBox {
         }
     }
 
-    fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Takes the typed text as the value, as Qt does when editing finishes.
+    pub fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let unread = if self.format.is_some() { 0 } else { self.value };
         let value = self.parse_text(cx).unwrap_or(unread);
         self.set_value(value, window, cx);

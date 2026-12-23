@@ -196,6 +196,12 @@ impl TextField {
         &self.text
     }
 
+    pub(crate) fn clear(&mut self, cx: &mut Context<Self>) {
+        self.text.clear();
+        self.cursor = 0;
+        cx.notify();
+    }
+
     pub(crate) fn set_placeholder(&mut self, placeholder: SharedString) {
         self.placeholder = placeholder;
     }
