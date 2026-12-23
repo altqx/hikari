@@ -528,6 +528,9 @@ fn text_measure_caches_across_ports_and_invalidates_on_reload() {
         ..style.clone()
     };
 
+    assert!(second.covers(&style, "Karaoke"));
+    assert!(!second.covers(&style, "Karaoke \u{6f22}"));
+
     let empty = first.measure(&style, "").expect("empty");
     assert_eq!(empty.width, 0.0);
 

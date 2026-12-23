@@ -1,10 +1,11 @@
 use std::f64::consts::PI;
 
+use hikari_seams::TextMeasurePort;
 use hikari_subtitle::{Line, LineId};
 
 use crate::gradient::{
-    self, LineIn, MaskShape, Mode, Problem, Spec, TagStops, by_char_text, by_line_text, mask_text,
-    start_value, strip_shapes, strip_texts, strip_texts_from_stops, vector_clip,
+    self, LineIn, MaskShape, Mode, Problem, Spec, Strip, TagStops, by_char_text, by_line_text,
+    mask_text, start_value, strip_shapes, strips, strips_from_stops, vector_clip,
 };
 use crate::gradient_geometry::{MaskFrame, Point, Rect, linear_frame};
 use crate::tag_lerp::{self as lerp, Blend, Kind, Value};
@@ -201,6 +202,21 @@ pub fn gradient_tags() -> &'static [GradientTag] {
     &GRADIENT_TAGS
 }
 
+/// The Fluent message id of the reason.
+pub const fn gradient_problem_id(problem: Problem) -> &'static str {
+    match problem {
+        Problem::NoTags => "visual-tools-choose-a-tag-for-the",
+        Problem::TooFewStops => "visual-tools-pick-two-or-more-lines",
+        Problem::StopsDiffer => "visual-tools-the-picked-lines-must-have",
+        Problem::NothingDiffers => "visual-tools-no-tag-differs-between-the",
+        Problem::NoLength => "visual-tools-drag-from-where-the-gradient",
+        Problem::NoArea => "visual-tools-the-line-has-no-text",
+        Problem::NeedsClip => "visual-tools-strips-along-the-clip-need",
+        Problem::InverseClip => "visual-tools-gradients-do-not-work-on",
+        Problem::NoText => "visual-tools-no-characters-on-the-line",
+    }
+}
+
 pub fn gradient_problem_text(problem: Problem) -> &'static str {
     match problem {
         Problem::NoTags => "Choose a tag for the gradient",
@@ -289,9 +305,103 @@ fn channel_limit(kind: Kind) -> f64 {
     }
 }
 
-struct Target {
-    record: Line,
-    input: LineIn,
+/// A Line as the gradient reads it.
+#[derive(Clone, Debug)]
+pub struct GradientSource {
+    pub record: Line,
+    pub input: LineIn,
+}
+
+impl GradientSource {
+    pub fn read(ctx: &Context<'_>, record: Line) -> Self {
+        let rect = transform::line_box(ctx, &record, &mut |_| {}).map(|(p1, p2)| Rect {
+            x1: f64::from(p1.x),
+            y1: f64::from(p1.y),
+            x2: f64::from(p2.x),
+            y2: f64::from(p2.y),
+        });
+        let input = LineIn {
+            text: String::from_utf8_lossy(&record.text).into_owned(),
+            style: transform::line_style(ctx, &record.style),
+            rect,
+        };
+        Self { record, input }
+    }
+}
+
+/// What a gradient makes of one of its Lines.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GradientChange {
+    /// The Lines in its place.
+    Strips(Vec<Strip>),
+    /// Its own new text.
+    Text(String),
+}
+
+impl GradientChange {
+    pub fn lines(&self, source: &Line) -> Vec<Line> {
+        let with_text = |text: &String| Line {
+            text: text.as_bytes().to_vec(),
+            ..source.clone()
+        };
+        match self {
+            Self::Strips(strips) => strips
+                .iter()
+                .map(|strip| Line {
+                    comment: false,
+                    ..with_text(&strip.text)
+                })
+                .collect(),
+            Self::Text(text) => vec![with_text(text)],
+        }
+    }
+}
+
+/// Whether the gradient's values come from its Lines, so that they share one row of strips.
+pub fn gradient_is_between_lines(spec: &Spec) -> bool {
+    strip_mode(spec.mode) && spec.picked_lines
+}
+
+/// What the gradient makes of `source`, the `index`th of its `count` Lines, on its own.
+pub fn gradient_change(
+    spec: &Spec,
+    source: &GradientSource,
+    (index, count): (usize, usize),
+    measure: Option<&dyn TextMeasurePort>,
+) -> Result<GradientChange, Problem> {
+    let input = &source.input;
+    if strip_mode(spec.mode) {
+        return strips(spec, input).map(GradientChange::Strips);
+    }
+    let text = match spec.mode {
+        Mode::Wedge => mask_text(spec, input),
+        Mode::ByLine => by_line_text(spec, input, index, count),
+        _ => {
+            let style = input.style.to_text_measure_style();
+            let width = |text: &str| measure?.measure(&style, text).map(|size| size.width);
+            by_char_text(spec, input, Some(&width))
+        }
+    };
+    text.map(GradientChange::Text)
+}
+
+/// What the gradient makes of each of its Lines, in their order.
+pub fn gradient_changes(
+    spec: &Spec,
+    sources: &[GradientSource],
+    measure: Option<&dyn TextMeasurePort>,
+) -> Result<Vec<GradientChange>, Problem> {
+    if gradient_is_between_lines(spec) {
+        let stops: Vec<LineIn> = sources.iter().map(|source| source.input.clone()).collect();
+        let strips = strips_from_stops(spec, &stops)?;
+        let mut changes = vec![GradientChange::Strips(Vec::new()); sources.len() - 1];
+        changes.push(GradientChange::Strips(strips));
+        return Ok(changes);
+    }
+    let count = sources.len();
+    let each = sources.iter().enumerate();
+    each.map(|(index, source)| gradient_change(spec, source, (index, count), measure))
+        .collect()
 }
 
 #[derive(Default)]
@@ -330,36 +440,20 @@ impl GradientTool {
         self.problem
     }
 
-    fn targets(&self, host: &dyn VisualHost) -> Vec<Target> {
-        let mut out = Vec::new();
+    fn targets(&self, host: &dyn VisualHost) -> Vec<GradientSource> {
         let Some(session) = host.session() else {
-            return out;
+            return Vec::new();
         };
         let ctx = Context::from_host(host, true);
         let draft = session.draft_record();
-        let mut noop_log = |_n: ToolNotice| {};
-        for id in host.batch_targets() {
-            let line = match &draft {
-                Some(d) if d.id == id => d.clone(),
-                _ => match session.document().line(id) {
-                    Some(l) => (**l).clone(),
-                    None => continue,
-                },
-            };
-            let style = transform::line_style(&ctx, &line.style);
-            let rect = transform::line_box(&ctx, &line, &mut noop_log).map(|(p1, p2)| Rect {
-                x1: f64::from(p1.x),
-                y1: f64::from(p1.y),
-                x2: f64::from(p2.x),
-                y2: f64::from(p2.y),
-            });
-            let text = String::from_utf8_lossy(&line.text).into_owned();
-            out.push(Target {
-                record: line,
-                input: LineIn { text, style, rect },
-            });
-        }
-        out
+        let record = |id: LineId| match &draft {
+            Some(draft) if draft.id == id => Some(draft.clone()),
+            _ => session.document().line(id).map(|line| (**line).clone()),
+        };
+        let targets = host.batch_targets().into_iter().filter_map(record);
+        targets
+            .map(|line| GradientSource::read(&ctx, line))
+            .collect()
     }
 
     fn needs_drag(&self) -> bool {
@@ -379,81 +473,23 @@ impl GradientTool {
         if ts.is_empty() {
             return;
         }
-        let mut replaced: Vec<(LineId, Vec<String>)> = Vec::new();
-        let mut changed: Vec<(LineId, String)> = Vec::new();
-        if strip_mode(self.spec.mode) && self.spec.picked_lines {
-            let stops: Vec<LineIn> = ts.iter().map(|t| t.input.clone()).collect();
-            let strips = match strip_texts_from_stops(&self.spec, &stops) {
-                Ok(s) => s,
-                Err(p) => {
-                    self.problem = Some(p);
-                    return;
-                }
-            };
-            for t in &ts[..ts.len() - 1] {
-                replaced.push((t.record.id, Vec::new()));
+        let changes = match gradient_changes(&self.spec, &ts, host.text_measure()) {
+            Ok(changes) => changes,
+            Err(problem) => {
+                self.problem = Some(problem);
+                return;
             }
-            replaced.push((ts.last().unwrap().record.id, strips));
-        } else {
-            for (i, t) in ts.iter().enumerate() {
-                if strip_mode(self.spec.mode) {
-                    let strips = match strip_texts(&self.spec, &t.input) {
-                        Ok(s) => s,
-                        Err(p) => {
-                            self.problem = Some(p);
-                            return;
-                        }
-                    };
-                    replaced.push((t.record.id, strips));
-                    continue;
-                }
-                let text = match self.spec.mode {
-                    Mode::Wedge => mask_text(&self.spec, &t.input),
-                    Mode::ByLine => by_line_text(&self.spec, &t.input, i, ts.len()),
-                    _ => {
-                        let measure_style = t.input.style.to_text_measure_style();
-                        let measure_port = host.text_measure();
-                        let measure_fn = |s: &str| -> Option<f64> {
-                            measure_port?.measure(&measure_style, s).map(|e| e.width)
-                        };
-                        by_char_text(&self.spec, &t.input, Some(&measure_fn))
-                    }
-                };
-                match text {
-                    Ok(s) => changed.push((t.record.id, s)),
-                    Err(p) => {
-                        self.problem = Some(p);
-                        return;
-                    }
-                }
+        };
+        for (source, change) in ts.iter().zip(changes) {
+            let id = source.record.id;
+            let lines = change.lines(&source.record);
+            let mut texts = lines.iter().map(|line| line.text.clone());
+            self.hidden.push(id);
+            match change {
+                GradientChange::Strips(_) => self.replaced.push((id, texts.collect())),
+                GradientChange::Text(_) => self.changed.extend(texts.next().map(|text| (id, text))),
             }
-        }
-        for t in &ts {
-            for (id, strips) in &replaced {
-                if *id != t.record.id {
-                    continue;
-                }
-                self.hidden.push(*id);
-                let mut texts = Vec::with_capacity(strips.len());
-                for strip in strips {
-                    let mut copy = t.record.clone();
-                    copy.comment = false;
-                    copy.text = strip.as_bytes().to_vec();
-                    texts.push(copy.text.clone());
-                    self.preview.push(copy);
-                }
-                self.replaced.push((*id, texts));
-            }
-            for (id, text) in &changed {
-                if *id != t.record.id {
-                    continue;
-                }
-                self.hidden.push(*id);
-                let mut copy = t.record.clone();
-                copy.text = text.as_bytes().to_vec();
-                self.changed.push((*id, copy.text.clone()));
-                self.preview.push(copy);
-            }
+            self.preview.extend(lines);
         }
     }
 

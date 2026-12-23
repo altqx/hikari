@@ -1188,6 +1188,10 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
         id: 5337,
     },
     HotkeyActionDef {
+        symbol: "GLOBAL_SHOW_GENERATED_LINES",
+        id: 5408,
+    },
+    HotkeyActionDef {
         symbol: "GLOBAL_SHOW_MUX_QUEUE",
         id: 5395,
     },
@@ -2629,6 +2633,7 @@ pub const HOTKEY_SYMBOLS_BY_ID: &[(i32, &str)] = &[
     (5405, "GLOBAL_BAKE_ALL_GENERATED_LINES"),
     (5406, "GLOBAL_REROLL_ALL_GENERATED_LINES"),
     (5407, "GLOBAL_UPDATE_GENERATED_LINE_RULES"),
+    (5408, "GLOBAL_SHOW_GENERATED_LINES"),
     (6001, "NODE_GRAPH_ADD_NODE"),
     (6002, "NODE_GRAPH_COPY"),
     (6003, "NODE_GRAPH_CUT"),
@@ -3162,6 +3167,7 @@ pub const HOTKEY_NAMES: &[(i32, &str)] = &[
     (5405, "Bake all generated lines"),
     (5406, "Reroll all generated lines"),
     (5407, "Update the rules of generated lines…"),
+    (5408, "Show generated lines"),
     (6001, "Add node…"),
     (6002, "Copy"),
     (6003, "Cut"),
@@ -3211,6 +3217,12 @@ pub const MAIN_DEFAULTS: &[HotkeyDefaultDef] = &[
         window: HotkeyWindow::Global,
         name: "Close tab",
         accel: "Ctrl-W",
+    },
+    HotkeyDefaultDef {
+        id: 5408,
+        window: HotkeyWindow::Global,
+        name: "Show generated lines",
+        accel: "Ctrl-Shift-L",
     },
     HotkeyDefaultDef {
         id: 5030,
@@ -4681,6 +4693,7 @@ pub const HOTKEY_FTL_IDS: &[(i32, &str)] = &[
     (5405, "hotkeys-bake-all-generated-lines"),
     (5406, "hotkeys-reroll-all-generated-lines"),
     (5407, "hotkeys-update-generated-line-rules"),
+    (5408, "hotkeys-show-generated-lines"),
     (6001, "hotkeys-add-node"),
     (6002, "hotkeys-copy"),
     (6003, "hotkeys-cut"),

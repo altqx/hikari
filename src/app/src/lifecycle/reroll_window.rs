@@ -11,19 +11,16 @@ use gpui::{
     StyledImage as _, Window, accesskit, div, img, px,
 };
 use hikari_document::SubtitleDocument;
-use hikari_export::{ExportFormat, ExportOptions};
+use hikari_export::ExportOptions;
 use hikari_hss::{GeneratorFailure, HssId};
 use hikari_hss_compile::{CompileFailure, CompileJob, ProblemKind, Reroll, Target};
-use hikari_hss_generate::{
-    AudioPeaks, Generators, Inputs, LuaPermission, Services, Stop, uses_chance,
-};
+use hikari_hss_generate::Stop;
 use hikari_hss_session::GeneratedEditError;
-use hikari_motion_data::FrameTimes;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{ControlColours, FooterRole, focus_outline, tab_focused};
 use hikari_shell::{
-    CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality,
-    ServiceRegistryGlobal, WorkspaceHandle, command_window, dialog_text_size, media_session_in,
+    CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality, WorkspaceHandle,
+    command_window, dialog_text_size,
 };
 use hikari_tools::resample::script_resolution;
 use hikari_workspace::nearest_project_root;
@@ -33,6 +30,8 @@ use super::dialog_window::{
     accept, body_text, close, footer, open_hosted, palette, plain_button, tr, tr_args, tr_count,
 };
 use super::generated_lines::{Open, change, on_sources, open_in};
+use super::hss_problem_text::generator_text;
+use crate::line_generators::LineGenerators;
 use crate::line_pictures::{LinePicture, LinePictures, MakeScene, Scene, Stage};
 
 const ID: &str = "rerollGeneratedLines";
@@ -49,29 +48,30 @@ struct Recipe {
     reroll: Reroll,
     file: PathBuf,
     project: Option<PathBuf>,
-    inputs: Inputs,
+    generators: LineGenerators,
 }
 
 impl Recipe {
     fn scene(&self, seed: &HssId, stop: &Stop) -> Result<Scene, GeneratorFailure> {
-        let generators = Generators {
-            inputs: Inputs {
-                stop: stop.clone(),
-                ..self.inputs.clone()
-            },
-        };
-        let job = CompileJob {
-            file: &self.file,
-            project: self.project.as_deref(),
-            output: &self.file,
-            target: Target::Export(ExportFormat::Ass),
-            forced_only: false,
-            no_sdh: false,
-            app_version: &crate::app_version(),
-            export: ExportOptions::default(),
-            generators: &generators,
-        };
-        let tried = self.reroll.try_seed(&self.document, seed, &job);
+        let mut generators = self.generators.clone();
+        generators.inputs.stop = stop.clone();
+        let tried = generators.run(&self.file, |generators| {
+            let job = CompileJob {
+                file: &self.file,
+                project: self.project.as_deref(),
+                output: &self.file,
+                target: Target::Ass {
+                    include_sources: false,
+                    embed_fonts: false,
+                },
+                forced_only: false,
+                no_sdh: false,
+                app_version: "",
+                export: ExportOptions::default(),
+                generators,
+            };
+            self.reroll.try_seed(&self.document, seed, &job)
+        });
         let tried = tried.map_err(why_not_made)?;
         Ok(Scene {
             script: tried.script,
@@ -93,44 +93,6 @@ fn why_not_made(failure: CompileFailure) -> GeneratorFailure {
     failure.unwrap_or(GeneratorFailure::NotSupported)
 }
 
-fn inputs_in(window: WindowId, cx: &App) -> Inputs {
-    let media = media_session_in(window, cx);
-    let timeline = media.as_ref().map(|media| media.read(cx).timeline());
-    let video = timeline.and_then(|timeline| timeline.video());
-    let frame_times = timeline.filter(|_| video.is_some()).and_then(|timeline| {
-        let times = timeline.timecodes();
-        let starts = (0..times.frame_count()).map(|frame| times.ms_at_frame(frame));
-        FrameTimes::from_frame_starts(starts.collect::<Option<_>>()?)
-    });
-    let video_size = video.and_then(|video| {
-        let size = (video.width.try_into().ok()?, video.height.try_into().ok()?);
-        Some(size)
-    });
-    let services = cx.try_global::<ServiceRegistryGlobal>();
-    let services = services.map_or_else(Services::default, |ServiceRegistryGlobal(all)| {
-        let sound = timeline.and_then(|timeline| {
-            let audio = timeline.audio()?;
-            Some(AudioPeaks {
-                port: Arc::clone(all.audio_peaks()),
-                identity: format!("{:?} {audio:?}", timeline.audio_path()),
-            })
-        });
-        Services {
-            text: Some(Arc::clone(all.text_measure())),
-            glyphs: Some(Arc::clone(all.glyph_outlines())),
-            audio: sound,
-            lua_nodes: Some(Arc::clone(all.lua_node_executor())),
-        }
-    });
-    Inputs {
-        frame_times,
-        video_size,
-        lua: LuaPermission::Denied,
-        services,
-        stop: Stop::default(),
-    }
-}
-
 struct RerollWindow {
     open: Open,
     recipe: Arc<Recipe>,
@@ -147,7 +109,7 @@ fn new_seeds() -> Option<Vec<HssId>> {
 fn reroll_of(open: &Open, cx: &App) -> Option<Reroll> {
     let session = open.session.read(cx);
     let active = session.selection().active?;
-    Reroll::of(session.document(), active, uses_chance)
+    Reroll::of(session.document(), active)
 }
 
 fn open_window(open: Open, window: WindowId, cx: &mut App) -> bool {
@@ -169,7 +131,7 @@ fn open_window(open: Open, window: WindowId, cx: &mut App) -> bool {
         reroll,
         project: nearest_project_root(&file),
         file,
-        inputs: inputs_in(window, cx),
+        generators: LineGenerators::of(open.id, cx),
     });
     open_hosted(ID, cx, move |opener, cx| {
         let height = stage.height_for(PICTURE as u32) as f32;
@@ -292,7 +254,7 @@ impl RerollWindow {
                     .p(px(8.0))
                     .text_size(dialog_text_size(12.0, cx))
                     .text_color(p.muted)
-                    .child(failure_text(&failure, cx))
+                    .child(generator_text(&failure, cx))
                     .into_any_element(),
             ),
         };
@@ -329,18 +291,6 @@ impl RerollWindow {
             )
             .children(ring)
             .into_any_element()
-    }
-}
-
-fn failure_text(failure: &GeneratorFailure, cx: &App) -> SharedString {
-    match failure {
-        GeneratorFailure::LuaNotAllowed => tr(cx, "hss-reroll-code-not-allowed"),
-        GeneratorFailure::Tool(why) => tr(cx, why),
-        GeneratorFailure::Script(words) => words.clone().into(),
-        GeneratorFailure::Stopped
-        | GeneratorFailure::NotSupported
-        | GeneratorFailure::NoFrameTimes
-        | GeneratorFailure::Field(_) => tr(cx, "hss-reroll-not-made"),
     }
 }
 

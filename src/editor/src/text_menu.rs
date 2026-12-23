@@ -5,6 +5,7 @@ use hikari_editor_core::EditorTextRole;
 use hikari_i18n::FluentArgs;
 use hikari_shell::{I18nEntity, TextMenuRow};
 
+use crate::fields::EditorFocusField;
 use crate::grammar::GrammarFix;
 
 pub const GRID_ALIGN_DISTRIBUTE_ICON_ROLE: &str = "align-distribute";
@@ -16,6 +17,7 @@ pub const PHANTOM_KEEP_END_ICON_ROLE: &str = "phantom-keep-end";
 pub struct EditorContextMenuState {
     pub open: bool,
     pub role: EditorTextRole,
+    pub field: Option<EditorFocusField>,
     pub spelling_suggestions: Vec<String>,
     pub spelling_word_range_utf16: Option<Range<usize>>,
     pub grammar: Option<GrammarFix>,

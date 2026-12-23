@@ -27,6 +27,7 @@ impl HssBlock {
             Self::Graph(_) => "graph",
             Self::Effect(_) => "effect",
             Self::Motion(_) => "motion",
+            Self::Change(_) => "change",
             Self::Mux(_) => "mux",
             Self::MuxTrack(_) => "mux-track",
             Self::MuxAttachment(_) => "mux-attachment",

@@ -30,7 +30,7 @@ use hikari_subtitle::LineId;
 
 use crate::karaoke_report;
 use crate::run_log::open_run;
-use crate::runtime::{AutomationRuntime, AutomationRuntimeHandle, TemplaterRunEnd};
+use crate::runtime::{AutomationRuntime, AutomationRuntimeHandle, MediaAnswers, TemplaterRunEnd};
 use crate::template_editor::TemplateEditorController;
 use crate::template_presets::PluginKaraokePreset;
 
@@ -151,25 +151,37 @@ impl KaraokeTemplaterPort for PreviewPort {
     }
 }
 
-fn templater_runner(cx: &mut Context<TemplateEditor>) -> KaraokePreviewRunner {
+fn templater_runner(
+    window: Option<WindowId>,
+    cx: &mut Context<TemplateEditor>,
+) -> KaraokePreviewRunner {
     let windows = cx.default_global::<TemplateEditorWindows>();
     let runner = KaraokePreviewRunner::new(
         windows.helper.clone(),
         windows.shared_include.to_string_lossy(),
     );
     let services = cx.try_global::<ServiceRegistryGlobal>();
-    runner.set_service_handler(measure_service_handler(
+    let measure = measure_service_handler(
         services.map(|s| Arc::clone(s.text_measure())),
         services.map(|s| Arc::clone(s.glyph_outlines())),
-    ));
+    );
+    let runtime = cx.try_global::<AutomationRuntimeHandle>();
+    runner.set_service_handler(match runtime.zip(window) {
+        Some((runtime, window)) => {
+            let runtime = runtime.0.read(cx);
+            runtime.templater_services(measure, window, cx)
+        }
+        None => measure,
+    });
     runner
 }
 
 fn preview_runner(
     results: mpsc::UnboundedSender<FromHelper>,
+    window: Option<WindowId>,
     cx: &mut Context<TemplateEditor>,
 ) -> KaraokePreviewRunner {
-    let runner = templater_runner(cx);
+    let runner = templater_runner(window, cx);
     runner.on_ready_changed(Arc::new(move || {
         let _ = results.unbounded_send(FromHelper::Ready);
     }));
@@ -185,7 +197,7 @@ impl PreviewPort {
 }
 
 #[derive(Default)]
-struct TemplateEditorWindows {
+pub(crate) struct TemplateEditorWindows {
     open: HashMap<WindowId, WeakEntity<TemplateEditor>>,
     helper: PathBuf,
     shared_include: PathBuf,
@@ -219,7 +231,11 @@ impl TemplateEditor {
 
     /// Like [`Self::of`], without creating one.
     pub fn try_of(window: &Window, cx: &App) -> Option<Entity<Self>> {
-        Self::in_window(shell_window_of(window.window_handle().window_id(), cx)?, cx)
+        Self::try_of_id(window.window_handle().window_id(), cx)
+    }
+
+    pub(crate) fn try_of_id(window: gpui::WindowId, cx: &App) -> Option<Entity<Self>> {
+        Self::in_window(shell_window_of(window, cx)?, cx)
     }
 
     /// The template editor of the window that has the keyboard.
@@ -237,7 +253,7 @@ impl TemplateEditor {
         let mut controller = TemplateEditorController::new(lua_trust(cx));
         controller.set_editable(true);
         let preview = Rc::new(RefCell::new(PreviewPort {
-            runner: preview_runner(results.clone(), cx),
+            runner: preview_runner(results.clone(), window, cx),
             results: results.clone(),
             waiting: None,
             runs: 0,
@@ -319,8 +335,10 @@ impl TemplateEditor {
             self._subscriptions.push(cx.subscribe(
                 &media,
                 |this, _, event: &MediaSessionChanged, cx| {
-                    if (event.clock_changed || event.timeline_changed) && !event.preview_changed {
+                    let plays_on = event.frame_changed && this.shows_playback(cx);
+                    if !event.preview_changed && !plays_on {
                         this.push_to_video(cx);
+                        this.follow_media(cx);
                     }
                 },
             ));
@@ -396,12 +414,14 @@ impl TemplateEditor {
         self._session_sub = session.as_ref().map(|session| {
             cx.subscribe(session, |this, _, _: &DocumentSessionChanged, cx| {
                 this.edit(cx, TemplateEditorController::refresh);
+                this.follow_media(cx);
             })
         });
         self.session = session;
         self.follow_reference(cx);
         if self.session.is_some() {
             self.edit(cx, TemplateEditorController::refresh);
+            self.follow_media(cx);
         } else {
             self.controller.document_closed();
             self.after_change(cx);
@@ -487,7 +507,7 @@ impl TemplateEditor {
             })
         })?;
         self.run = Some(ApplyRun {
-            runner: templater_runner(cx),
+            runner: templater_runner(self.window, cx),
             session: session.downgrade(),
             document,
             snapshot,
@@ -610,6 +630,26 @@ impl TemplateEditor {
             }
             FromHelper::Applied(run) => self.run_finished(run, cx),
         }
+    }
+
+    /// Previews again when what a template can ask of the video or audio changed, once playback stops.
+    fn follow_media(&mut self, cx: &mut Context<Self>) {
+        let Some(window) = self.window.filter(|window| !media_time(*window, cx).1) else {
+            return;
+        };
+        let media = MediaAnswers::of_window(window, cx);
+        if media != *self.controller.media() {
+            self.edit(cx, |c, session| c.media_changed(media, session));
+        }
+    }
+
+    /// Whether the video plays inside the time its preview was made for.
+    fn shows_playback(&self, cx: &App) -> bool {
+        let shown = self.window.zip(self.on_video.as_ref());
+        shown.is_some_and(|(window, shown)| {
+            let (time_ms, playing) = media_time(window, cx);
+            playing && (shown.window.from_ms..shown.window.to_ms).contains(&time_ms)
+        })
     }
 
     /// Puts the previewed lines on the video, or takes them off it.
@@ -808,10 +848,14 @@ impl Timer {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::time::Instant;
+
     use gpui::{Empty, TestAppContext};
     use hikari_ass::{SaveOptions, encode_ass, load_ass};
     use hikari_document::SubtitleDocument;
     use hikari_lua_protocol::{MacroDialogueLine, MacroResult};
+    use hikari_seams::{Timecodes, VideoMetadata};
     use hikari_shell::{
         MediaSessionEntity, WorkspaceEntity, commit_pending_edits, document_on_video,
         register_shell_window,
@@ -850,12 +894,17 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_preview_is_on_the_video_unless_node_effects_shows_one(cx: &mut TestAppContext) {
+    fn the_preview_follows_the_video_unless_node_effects_shows_one(cx: &mut TestAppContext) {
         let workspace = cx.new(|_| WorkspaceEntity::new());
         let media = cx.new(|_| MediaSessionEntity::new());
         cx.update(|cx| {
             cx.set_global(WorkspaceHandle(workspace.clone()));
-            cx.set_global(MediaSessionHandle(media));
+            cx.set_global(MediaSessionHandle(media.clone()));
+        });
+        media.update(cx, |media, cx| {
+            let video = VideoMetadata::default();
+            let timecodes = Timecodes::cfr(25, 1, 250);
+            media.set_video(Some("/v/ep1.mkv".into()), video, timecodes, vec![0], cx);
         });
         let editor = open_window(cx);
         let document = workspace.update(cx, |w, cx| w.create_new_in(WindowId(0), cx));
@@ -893,6 +942,22 @@ mod tests {
         });
         assert!(on_video(cx).contains("previewed"));
 
+        let changes = Rc::new(Cell::new(0));
+        let counted = Rc::clone(&changes);
+        cx.update(|cx| {
+            cx.subscribe(&media, move |_, event: &MediaSessionChanged, _| {
+                counted.set(counted.get() + u32::from(event.preview_changed));
+            })
+            .detach();
+        });
+        for (frame, plays, expected) in [(50, false, 1), (51, true, 2), (52, true, 2)] {
+            media.update(cx, |media, cx| {
+                media.show_video_frame(frame, frame * 40_000, plays, Instant::now(), cx);
+            });
+            cx.run_until_parked();
+            assert_eq!(changes.get(), expected, "frame {frame}");
+        }
+
         let node_effects = PreviewSource::NodeEffects(WindowId(0));
         let nothing: VideoChange = Rc::new(|_, _| SubtitleDocument::new(load_ass(b"").document));
         cx.update(|cx| show_on_video(node_effects, &session, nothing, cx));
@@ -902,6 +967,47 @@ mod tests {
 
         editor.update(cx, |e, cx| e.edit(cx, |c, s| c.set_shown(false, s)));
         assert!(!on_video(cx).contains("previewed"));
+    }
+
+    #[gpui::test]
+    fn a_new_video_or_new_keyframes_ask_for_the_preview_again(cx: &mut TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        let media = cx.new(|_| MediaSessionEntity::new());
+        cx.update(|cx| {
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            cx.set_global(MediaSessionHandle(media.clone()));
+        });
+        let editor = open_window(cx);
+        workspace.update(cx, |w, cx| w.create_new_in(WindowId(0), cx));
+        cx.run_until_parked();
+        editor.update(cx, |e, cx| {
+            e.edit(cx, |c, s| {
+                c.set_templater(Some(Rc::new(RefCell::new(OneLineTemplater))));
+                c.set_shown(true, s);
+                assert!(c.insert_template("template syl", s));
+                c.trust_document(s);
+            });
+        });
+        let previews = |cx: &mut TestAppContext| {
+            editor.update(cx, |e, cx| {
+                let waits = e.controller().preview_timer_active();
+                e.edit(cx, |c, s| c.flush_preview_timer(s));
+                waits
+            })
+        };
+        assert!(previews(cx));
+        assert!(!previews(cx));
+
+        media.update(cx, |media, cx| {
+            let timecodes = Timecodes::cfr(25, 1, 250);
+            let video = VideoMetadata::default();
+            media.set_video(Some("/v/ep1.mkv".into()), video, timecodes, vec![0], cx);
+        });
+        cx.run_until_parked();
+        assert!(previews(cx));
+        media.update(cx, |media, cx| media.set_keyframes(vec![0, 48], cx));
+        cx.run_until_parked();
+        assert!(previews(cx));
     }
 
     #[gpui::test]

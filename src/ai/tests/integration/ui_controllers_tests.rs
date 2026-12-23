@@ -3,9 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost, model_value};
-use hikari_ai::cited_answer::{
-    CitationSpan, SearchSuggestionsViewModel, cited_answer_html, search_suggestions_view, site_of,
-};
+use hikari_ai::cited_answer::{CitationSpan, cited_answer_html, site_of};
 use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiSettingsStore};
 use hikari_ai::inline_controller::{
     CustomInlineAction, InlineAiController, InlineDocumentHost, InlineFailure, InlineLineEdit,
@@ -386,19 +384,6 @@ fn agent_controller_threads_models_links_and_cited_answer() {
     );
     assert!(html.contains("cite:1"));
     assert_eq!(site_of("https://www.google.com/search?q=1"), "google.com");
-
-    let suggestions = search_suggestions_view(
-        "<a class=\"chip\" href=\"https://www.google.com/search?q=hi\">hi</a>",
-    );
-    assert_eq!(suggestions.chips.len(), 1);
-    assert_eq!(
-        SearchSuggestionsViewModel::surface_color_rgb(false),
-        (0xfa, 0xfa, 0xfa)
-    );
-    assert_eq!(
-        SearchSuggestionsViewModel::surface_color_rgb(true),
-        (0x1f, 0x1f, 0x1f)
-    );
 
     let switched_count = Arc::new(AtomicUsize::new(0));
     let sc = Arc::clone(&switched_count);

@@ -1,4 +1,5 @@
 use crate::binding::HssBinding;
+use crate::change_follow::{follow_changes, note_left_out};
 use crate::edit::edit_hss;
 use crate::effects::{insert_block, release_sources};
 use crate::project::OriginKind;
@@ -24,14 +25,14 @@ fn effect_sources(hss: &HssDocument) -> HashSet<&HssId> {
     hss.blocks.iter().flat_map(sources_of).collect()
 }
 
-/// How many times a whole effect was copied: every source as often. Else the copies join the block itself.
-fn whole_copies(effect: &EffectBlock, copies: &Copies) -> Option<usize> {
-    let mut counts = effect
-        .sources
-        .iter()
-        .map(|source| copies.get(source).map_or(0, Vec::len));
-    let first = counts.next().filter(|&count| count > 0)?;
-    counts.all(|count| count == first).then_some(first)
+/// The sources of each copy of a whole effect: every source was copied as often. Else the copies join the block itself.
+fn whole_copies(effect: &EffectBlock, copies: &Copies) -> Option<Vec<Vec<HssId>>> {
+    let made = effect.sources.iter().map(|source| copies.get(source));
+    let made: Vec<&Vec<HssId>> = made.collect::<Option<_>>()?;
+    let count = made.first()?.len();
+    let nth = |nth: usize| made.iter().map(|copies| copies[nth].clone()).collect();
+    let is_whole = made.iter().all(|copies| copies.len() == count);
+    is_whole.then(|| (0..count).map(nth).collect())
 }
 
 fn with_copies(sources: &mut Vec<HssId>, copies: &Copies) {
@@ -43,8 +44,12 @@ fn with_copies(sources: &mut Vec<HssId>, copies: &Copies) {
     }
 }
 
-/// Keeps the effect and motion blocks right after an edit of the Lines: see [`hikari_subtitle::NativeFormat::follow`].
+/// Keeps the blocks that are about Lines right after an edit of them: see [`hikari_subtitle::NativeFormat::follow`].
 pub(crate) fn follow(before: &SubtitleDocument, after: &mut SubtitleDocument) -> bool {
+    follow_effects(before, after) && follow_changes(before, after)
+}
+
+fn follow_effects(before: &SubtitleDocument, after: &mut SubtitleDocument) -> bool {
     let Some(binding) = HssBinding::of(after) else {
         return true;
     };
@@ -54,7 +59,7 @@ pub(crate) fn follow(before: &SubtitleDocument, after: &mut SubtitleDocument) ->
     }
 
     let is_part = |line: &LineId| {
-        let origin = binding.origins.get(line);
+        let origin = binding.origin(*line);
         origin.is_some_and(|origin| matches!(origin.kind, OriginKind::KaraokePart(_)))
     };
     let removed: Vec<HssId> = after
@@ -108,13 +113,12 @@ pub(crate) fn follow(before: &SubtitleDocument, after: &mut SubtitleDocument) ->
             match &mut block {
                 HssBlock::Motion(motion) => with_copies(&mut motion.sources, &copies),
                 HssBlock::Effect(effect) => match whole_copies(effect, &copies) {
-                    Some(count) => {
-                        for nth in 0..count {
+                    Some(copied) => {
+                        for sources in copied {
                             let id = block_ids.pop().ok_or(())?;
-                            let sources = effect.sources.iter().map(|of| copies[of][nth].clone());
                             added.push(HssBlock::Effect(EffectBlock {
                                 id,
-                                sources: sources.collect(),
+                                sources,
                                 meta: BlockMeta::edited_default(),
                                 ..effect.clone()
                             }));
@@ -139,12 +143,12 @@ pub(crate) fn follow(before: &SubtitleDocument, after: &mut SubtitleDocument) ->
 
 const NO_SOURCE: &str = "-";
 
-/// The effects and motion of the Lines `is_copied` picks, for [`paste_effects`]. Empty when they have none.
+/// The effects, the motion and the changed generated Lines of the Lines `is_copied` picks, for [`paste_effects`]. Empty when they have none.
 pub fn copied_effects(document: &SubtitleDocument, is_copied: impl Fn(LineId) -> bool) -> String {
     let Some(binding) = HssBinding::of(document) else {
         return String::new();
     };
-    let sources = effect_sources(&binding.hss);
+    let sources = clipboard_sources(&binding.hss);
     if sources.is_empty() {
         return String::new();
     }
@@ -152,7 +156,7 @@ pub fn copied_effects(document: &SubtitleDocument, is_copied: impl Fn(LineId) ->
         .lines()
         .filter(|line| is_copied(line.id))
         .map(|line| {
-            let origin = binding.origins.get(&line.id);
+            let origin = binding.origin(line.id);
             let is_part =
                 origin.is_some_and(|origin| matches!(origin.kind, OriginKind::KaraokePart(_)));
             let id = binding.hss_id(line.id).filter(|_| !is_part);
@@ -163,13 +167,16 @@ pub fn copied_effects(document: &SubtitleDocument, is_copied: impl Fn(LineId) ->
     let mut blocks = Vec::new();
     for block in &binding.hss.blocks {
         let mut block = block.clone();
-        let from = match &mut block {
-            HssBlock::Effect(effect) => &mut effect.sources,
-            HssBlock::Motion(motion) => &mut motion.sources,
-            _ => continue,
+        let is_copied = match &mut block {
+            HssBlock::Effect(EffectBlock { sources, .. })
+            | HssBlock::Motion(MotionBlock { sources, .. }) => {
+                sources.retain(|source| copied.contains(source));
+                !sources.is_empty()
+            }
+            HssBlock::Change(change) => copied.contains(&change.source),
+            _ => false,
         };
-        from.retain(|source| copied.contains(source));
-        if !from.is_empty() {
+        if is_copied {
             blocks.push(encode_block(&block));
         }
     }
@@ -182,6 +189,14 @@ pub fn copied_effects(document: &SubtitleDocument, is_copied: impl Fn(LineId) ->
     let ids: Vec<&str> = ids.collect();
     let blocks = String::from_utf8_lossy(&blocks.join(&b'\n')).into_owned();
     format!("{}\nHikariSub Source 1\n\n{blocks}", ids.join(" "))
+}
+
+fn clipboard_sources(hss: &HssDocument) -> HashSet<&HssId> {
+    let changed = hss.blocks.iter().filter_map(|block| match block {
+        HssBlock::Change(change) => Some(&change.source),
+        _ => None,
+    });
+    effect_sources(hss).into_iter().chain(changed).collect()
 }
 
 fn is_same_track(a: &MotionBlock, b: &MotionBlock) -> bool {
@@ -208,7 +223,7 @@ pub fn paste_effects(document: &mut SubtitleDocument, lines: &[LineId], copied: 
     if rows.len() != lines.len() || file.is_read_only() {
         return false;
     }
-    let sources = effect_sources(&file);
+    let sources = clipboard_sources(&file);
     let from = rows
         .iter()
         .map(|row| sources.iter().find(|id| id.as_str() == *row));
@@ -224,8 +239,14 @@ pub fn paste_effects(document: &mut SubtitleDocument, lines: &[LineId], copied: 
     let new_ids: HashMap<HssId, HssId> =
         pasted.into_iter().map(|(_, from)| from).zip(ids).collect();
     let mut changed = false;
+    let mut left_out = 0;
+    let mut makers: HashMap<HssId, HssId> = HashMap::new();
+    let (changes, blocks): (Vec<HssBlock>, Vec<HssBlock>) = file
+        .blocks
+        .into_iter()
+        .partition(|block| matches!(block, HssBlock::Change(_)));
     let edited = edit_hss(document, |hss| {
-        for mut block in file.blocks {
+        for mut block in blocks {
             let (id, sources, meta) = match &mut block {
                 HssBlock::Effect(effect) => (&mut effect.id, &mut effect.sources, &mut effect.meta),
                 HssBlock::Motion(motion) => (&mut motion.id, &mut motion.sources, &mut motion.meta),
@@ -238,21 +259,52 @@ pub fn paste_effects(document: &mut SubtitleDocument, lines: &[LineId], copied: 
             if sources.is_empty() {
                 continue;
             }
-            *id = block_ids.pop().ok_or(())?;
+            let new_id = block_ids.pop().ok_or(())?;
+            let old_id = std::mem::replace(id, new_id.clone());
             *meta = BlockMeta::edited_default();
             changed = true;
             let held = hss.blocks.iter_mut().find_map(|held| match (held, &block) {
                 (HssBlock::Motion(held), HssBlock::Motion(new)) => {
-                    is_same_track(new, held).then_some(&mut held.sources)
+                    is_same_track(new, held).then_some(held)
                 }
                 _ => None,
             });
             match held {
-                Some(held) => held.extend_from_slice(sources_of(&block)),
-                None => insert_block(hss, block),
+                Some(held) => {
+                    held.sources.extend_from_slice(sources_of(&block));
+                    makers.insert(old_id, held.id.clone());
+                }
+                None => {
+                    insert_block(hss, block);
+                    makers.insert(old_id, new_id);
+                }
             }
+        }
+        for block in changes {
+            let HssBlock::Change(mut change) = block else {
+                continue;
+            };
+            let Some(source) = new_ids.get(&change.source) else {
+                continue;
+            };
+            let is_shared = matches!(
+                hss.block_by_id(&change.by),
+                Some(HssBlock::Template(_) | HssBlock::Graph(_))
+            );
+            let by = makers.get(&change.by).cloned();
+            let Some(by) = by.or_else(|| is_shared.then(|| change.by.clone())) else {
+                left_out += 1;
+                continue;
+            };
+            change.id = block_ids.pop().ok_or(())?;
+            change.source = source.clone();
+            change.by = by;
+            change.meta = BlockMeta::edited_default();
+            changed = true;
+            insert_block(hss, HssBlock::Change(change));
         }
         Ok::<(), ()>(())
     });
+    note_left_out(document, left_out);
     changed && edited.is_ok()
 }

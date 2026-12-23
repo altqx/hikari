@@ -14,20 +14,25 @@ use hikari_grid_core::{
     set_fps_from_video, sort_lines, split_at_video_time, split_by_karaoke, split_by_text,
     split_into_frames, swap_lines, translation_mode, turn_off_filtering,
 };
-use hikari_hss_session::{copied_effects, paste_effects};
+use hikari_hss::EffectKind;
+use hikari_hss_generate::frames_items;
+use hikari_hss_session::{
+    EffectRefusal, HssBinding, HssEditError, apply_effect, copied_effects, paste_effects,
+};
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_seams::{TextMeasureStyle, Timecodes};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, DocumentSessionEntity,
-    GRID_AI_MENU, HotkeyWindow, I18nHandle, LogSeverity, MediaSessionHandle, MenuItem,
-    ServiceRegistryGlobal, SettingsHandle, WorkspaceHandle, log_notice, register_panel_menu,
-    show_status_message,
+    GRID_AI_MENU, HotkeyWindow, I18nHandle, LogNoticeRequest, LogSeverity, MediaSessionHandle,
+    MenuItem, ServiceRegistryGlobal, SettingsHandle, WorkspaceHandle, log_notice,
+    register_panel_menu, show_status_message,
 };
 use hikari_subtitle::{LineId, LineVisibility, Record, SubtitleFormat};
 use hikari_tools::text_commands::{self, TextCommand, TextServices};
 use serde_json::{Value, json};
 
+use crate::made_rows::{BakeFor, asks_to_bake};
 use crate::selection_facts::SelectionFact;
 use crate::video_commands::{select_line_from_video, select_visible_lines, snap_to_keyframe};
 use crate::view::{GridView, PANEL_GRID, has_aegisub_folds};
@@ -514,6 +519,44 @@ fn edit(
     Ok(json!({ "applied": result.is_ok() }))
 }
 
+fn add_frames_effect(animations: FrameAnimations, cx: &mut App) -> Result<Value, CommandError> {
+    let mut refused = None;
+    let done = edit(cx, |session, visible| {
+        let selected = &session.selection().selected;
+        let lines: Vec<LineId> = session
+            .document()
+            .lines()
+            .map(|line| line.id)
+            .filter(|id| selected.contains(id) && visible.is_none_or(|shown| shown(*id)))
+            .collect();
+        let items = frames_items(animations);
+        apply_effect(
+            session,
+            "Splitting lines",
+            &lines,
+            &EffectKind::Frames,
+            &items,
+        )
+        .map_err(|why| {
+            refused = Some(why);
+            CommandRefusal::Invalid
+        })
+    })?;
+    let id = match refused {
+        None => return Ok(done),
+        Some(HssEditError::Edit(EffectRefusal::OtherGenerator(_))) => "hss-effect-other-generator",
+        Some(HssEditError::Edit(EffectRefusal::NotALine(_))) => "hss-effect-not-a-line",
+        Some(_) => "hss-effect-not-saved",
+    };
+    let i18n = cx.try_global::<I18nHandle>().map(|h| h.0.read(cx));
+    let text = |id: &str| i18n.map_or_else(|| id.to_owned(), |i18n| i18n.get(id).into_owned());
+    Err(CommandError::Failed(LogNoticeRequest::new(
+        LogSeverity::Warning,
+        text("hss-effect-not-split"),
+        text(id),
+    )))
+}
+
 fn selection_fact(fact: SelectionFact, cx: &App) -> bool {
     let work_out = |session: &DocumentSession, visible: Option<&dyn Fn(LineId) -> bool>| match fact
     {
@@ -541,13 +584,36 @@ fn available(need: Need, cx: &App) -> CommandAvailability {
     enabled_if(ok)
 }
 
+/// On a generated Line these ask to bake it first.
+const CHANGES_CHOSEN_LINES: [&str; 10] = [
+    "GRID_CUT",
+    "GRID_PASTE",
+    "GRID_DUPLICATE_LINES",
+    "GRID_SWAP_LINES",
+    "GRID_JOIN_LINES",
+    "GRID_JOIN_TO_FIRST_LINE",
+    "GRID_JOIN_TO_LAST_LINE",
+    "GLOBAL_REMOVE_LINES",
+    "GLOBAL_REMOVE_TEXT",
+    "GLOBAL_REMOVE_TEXT_KEEP_TAGS",
+];
+
 fn register(
     reg: &mut CommandRegistry,
     id: &'static str,
     need: Need,
     run: impl Fn(&mut App) -> Result<Value, CommandError> + Send + Sync + 'static,
 ) {
-    reg.register_handler(id, move |_args, _window, cx| run(cx));
+    reg.register_handler(id, move |_args, window, cx| {
+        if CHANGES_CHOSEN_LINES.contains(&id)
+            && let Some(window) = window
+            && let Some(grid) = active_grid(cx)
+            && asks_to_bake(&grid, BakeFor::Command(id), window, cx)
+        {
+            return Ok(json!({ "applied": false }));
+        }
+        run(cx)
+    });
     reg.set_availability(id, move |cx| available(need, cx));
 }
 
@@ -798,6 +864,9 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
             } else {
                 FrameAnimations::Keep
             };
+            if active_session(cx).is_some_and(|s| HssBinding::of(s.read(cx).document()).is_some()) {
+                return add_frames_effect(animations, cx);
+            }
             edit(cx, |s, visible| {
                 split_into_frames(s, &tb, animations, visible)
             })

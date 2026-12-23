@@ -829,7 +829,12 @@ fn main() {
                 let pid = spawn_sleeper(&self_exe);
                 respond(&mut out, req_id, json!({ "pid": pid }));
             }
-            "api" => {
+            "api" | "_hikari/pluginTools.call" => {
+                let method = if name == "api" {
+                    "_hikari/api.call"
+                } else {
+                    name
+                };
                 let mine = next_id;
                 next_id += 1;
                 waiting.insert(mine, req_id.clone());
@@ -838,7 +843,7 @@ fn main() {
                     &json!({
                         "jsonrpc": "2.0",
                         "id": mine,
-                        "method": "_hikari/api.call",
+                        "method": method,
                         "params": params,
                     }),
                 );

@@ -24,6 +24,7 @@ use hikari_override_tags::{TokenKind, tokenize};
 use hikari_seams::{MemoryFont, MemoryFontSource};
 use hikari_settings::{ClashChoice, Tier, WindowId, ids};
 use hikari_shell::controls::TierTransfer;
+use hikari_shell::font_scan::FontScan;
 use hikari_shell::{
     ActiveDocumentChanged, DocumentSessionEntity, I18nEntity, LogNoticeRequest, LogSeverity,
     ProjectChanged, ProjectsHandle, SettingsChanged, SettingsEntity, WorkspaceEntity,
@@ -116,20 +117,12 @@ impl Default for FontCatalogsSettings {
     }
 }
 
-/// Progress counters emitted while enumerating system and session faces.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FontScanProgress {
-    pub done: usize,
-    pub total: usize,
-}
-
 /// Events emitted by [`FontCatalogsEntity`].
 #[derive(Clone, Debug)]
 pub enum FontCatalogsEvent {
     CatalogsChanged,
     FacesUpdated,
     FontsChanged(u64),
-    ScanProgress(FontScanProgress),
     ResolutionReady {
         request_id: u64,
         resolution: PickerResolution,
@@ -166,7 +159,7 @@ struct ScanJob {
 }
 
 enum WorkerOutput {
-    ScanProgress(FontScanProgress),
+    ScanProgress,
     ScanDone {
         installed: Option<Vec<SystemFace>>,
         memory: Vec<SystemFace>,
@@ -191,7 +184,7 @@ struct WorkerShared {
     scan_active: bool,
     resolve_active: bool,
     outputs: VecDeque<WorkerOutput>,
-    scan_progress: FontScanProgress,
+    scan: Option<FontScan>,
 }
 
 struct FontWorker {
@@ -213,7 +206,7 @@ impl FontWorker {
                 scan_active: false,
                 resolve_active: false,
                 outputs: VecDeque::new(),
-                scan_progress: FontScanProgress::default(),
+                scan: None,
             }),
             Condvar::new(),
         ));
@@ -300,16 +293,11 @@ impl FontWorker {
             .unwrap_or(false)
     }
 
-    fn is_scanning(&self) -> bool {
+    fn scan(&self) -> Option<FontScan> {
         let (lock, _) = &*self.shared;
-        lock.lock()
-            .map(|g| g.scan_active || g.pending_scan.is_some())
-            .unwrap_or(false)
-    }
-
-    fn scan_progress(&self) -> FontScanProgress {
-        let (lock, _) = &*self.shared;
-        lock.lock().map(|g| g.scan_progress).unwrap_or_default()
+        let guard = lock.lock().ok()?;
+        let is_waiting = (guard.pending_scan.as_ref()).is_some_and(|job| job.installed);
+        guard.scan.or(is_waiting.then(FontScan::default))
     }
 
     fn wait_scanned(&self, timeout: Duration) -> bool {
@@ -391,23 +379,23 @@ impl FontWorker {
                 let job = guard.pending_scan.take().unwrap();
                 guard.active_scan_cancel = Some(Arc::clone(&job.cancel));
                 guard.scan_active = true;
+                guard.scan = job.installed.then(FontScan::default);
                 (Arc::clone(&guard.service), job)
             };
 
             let progress_shared = Arc::clone(&shared);
             let cancel_flag = Arc::clone(&job.cancel);
-            let mut on_progress = |done: usize, total: i32| -> bool {
+            let mut on_progress = |files: usize, percent: i32| -> bool {
                 if cancel_flag.load(Ordering::Relaxed) {
                     return false;
                 }
-                let p = FontScanProgress {
-                    done,
-                    total: total.max(0) as usize,
-                };
                 let (l, _) = &*progress_shared;
                 if let Ok(mut g) = l.lock() {
-                    g.scan_progress = p;
-                    g.outputs.push_back(WorkerOutput::ScanProgress(p));
+                    g.scan = Some(FontScan {
+                        files,
+                        percent: u8::try_from(percent).ok(),
+                    });
+                    g.outputs.push_back(WorkerOutput::ScanProgress);
                 }
                 true
             };
@@ -458,6 +446,7 @@ impl FontWorker {
 
             if let Ok(mut guard) = lock.lock() {
                 guard.scan_active = false;
+                guard.scan = None;
                 guard.active_scan_cancel = None;
                 if !job.cancel.load(Ordering::Relaxed) {
                     guard
@@ -1405,12 +1394,9 @@ impl FontCatalogsEntity {
         cx.notify();
     }
 
-    pub fn is_scanning(&self) -> bool {
-        self.worker.is_scanning()
-    }
-
-    pub fn scan_progress(&self) -> FontScanProgress {
-        self.worker.scan_progress()
+    /// The reading of the installed fonts, while it runs.
+    pub fn scan(&self) -> Option<FontScan> {
+        self.worker.scan()
     }
 
     pub fn wait_scanned(&mut self, timeout: Duration, cx: &mut Context<Self>) -> bool {
@@ -1494,9 +1480,7 @@ impl FontCatalogsEntity {
         let count = outputs.len();
         for output in outputs {
             match output {
-                WorkerOutput::ScanProgress(progress) => {
-                    cx.emit(FontCatalogsEvent::ScanProgress(progress));
-                }
+                WorkerOutput::ScanProgress => {}
                 WorkerOutput::ScanDone { installed, memory } => {
                     if let Some(installed) = installed {
                         self.installed_faces = installed.len();

@@ -72,12 +72,12 @@ hikari-lua-protocol.workspace = true
 hikari-matroska = { path = "../matroska" }
 hikari-mecab = { path = "../mecab" }
 hikari-media-helper.workspace = true
+hikari-motion-data = { path = "../motion-data" }
 hikari-mkv-panel = { path = "../mkv-panel" }
 hikari-net-sys = { path = "../net-sys" }
 hikari-node-effects = { path = "../node-effects" }
 hikari-node-panel = { path = "../node-panel" }
 hikari-os-hooks.workspace = true
-hikari-motion-data = { path = "../motion-data" }
 hikari-package-info.workspace = true
 hikari-panel-explorer = { path = "../panel-explorer" }
 hikari-panel-grid.workspace = true

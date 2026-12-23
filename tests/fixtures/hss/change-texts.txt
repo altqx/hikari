@@ -1,0 +1,74 @@
+# How the text of a change is joined with a text that is made differently now ("Changes to generated Lines" in docs/formats/hss.md).
+# Each case: what the maker made then, what the user made of it, what the maker makes now, and the text the Line gets.
+
+a tag the user changed, beside one that is made differently now
+was: {\an5\pos(640,360)\blur2}no
+changed: {\an5\pos(640,350)\blur2}no
+made now: {\an5\pos(640,360)\blur4}no
+result: {\an5\pos(640,350)\blur4}no
+
+both changed the same tag
+was: {\pos(640,360)}no
+changed: {\pos(640,350)}no
+made now: {\pos(700,360)}no
+result: {\pos(640,350)}no
+
+the user corrected the text
+was: {\blur2}nno
+changed: {\blur2}no
+made now: {\blur4\bord1}nno
+result: {\blur4\bord1}no
+
+the text is another one now, and the user changed only a tag
+was: {\1c&H0000FF&}no
+changed: {\1c&H00FF00&}no
+made now: {\1c&H0000FF&}yes
+result: {\1c&H00FF00&}yes
+
+a tag the user added
+was: {\an5}no
+changed: {\an5\frz10}no
+made now: {\an5\blur3}no
+result: {\an5\blur3\frz10}no
+
+a tag the user took out stays out
+was: {\an5\blur2}no
+changed: {\an5}no
+made now: {\an5\blur4}no
+result: {\an5}no
+
+a tag that isn't made any more goes, unless the user changed it
+was: {\blur2\bord3\an5}no
+changed: {\blur2\bord1\an5}no
+made now: {\an5}no
+result: {\bord1\an5}no
+
+only the braces' last tag isn't made any more
+was: {\blur2}no
+changed: {\blur3}no
+made now: no
+result: {\blur3}no
+
+inside a transform, its times and its tags follow by themselves
+was: {\t(0,190,\fscx120\fscy120)}no
+changed: {\t(0,190,\fscx130\fscy120)}no
+made now: {\t(50,240,\fscx120\fscy140)}no
+result: {\t(50,240,\fscx130\fscy140)}no
+
+the same tag twice: each stays in its own place
+was: {\c&H0000FF&}a{\c&H00FF00&}b
+changed: {\c&H0000FF&}a{\c&HFFFFFF&}b
+made now: {\c&H00000F&}a{\c&H00FF00&}b
+result: {\c&H00000F&}a{\c&HFFFFFF&}b
+
+a note keeps braces of its own, and other neighbouring braces are joined
+was: {note}{}{\blur2}no
+changed: {note}{}{\blur3}no
+made now: {note}{}{\blur2\an5}no
+result: {note}{\blur3\an5}no
+
+a shape is one piece
+was: {\p1\pos(10,20)}m 0 0 l 10 0 10 10
+changed: {\p1\pos(10,20)}m 0 0 l 12 0 12 10
+made now: {\p1\pos(15,20)}m 0 0 l 10 0 10 10
+result: {\p1\pos(15,20)}m 0 0 l 12 0 12 10

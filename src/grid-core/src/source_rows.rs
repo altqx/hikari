@@ -14,6 +14,16 @@ pub struct SourceRow {
     pub speaker: Option<String>,
     pub status: Option<LineStatus>,
     pub open_notes: Vec<SourceNote>,
+    pub tool: Option<SourceTool>,
+}
+
+/// The tool whose block makes Lines from this one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceTool {
+    Gradient,
+    Layers,
+    Frames,
+    Motion,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

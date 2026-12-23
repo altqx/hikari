@@ -1,11 +1,16 @@
+mod live;
+
 use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportOptions};
-use hikari_hss::{HssDiagnosticKind, HssId, IncludeError, NoopGeneratorProvider};
+use hikari_hss::{
+    CompileError, GeneratedAssLine, GeneratorContext, GeneratorFailure, GeneratorProvider,
+    GraphBlock, HssBlock, HssDiagnosticKind, HssId, IncludeError, NoopGeneratorProvider,
+};
 use hikari_hss_compile::{
     CompileFailure, CompileJob, Compiled, ProblemKind, Reroll, Target, compile_document,
     compile_file, export_source,
 };
-use hikari_hss_generate::{Generators, Inputs, Services, uses_chance};
+use hikari_hss_generate::{Generators, Inputs, Services};
 use hikari_hss_session::open_hss_file;
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::{AttachmentKind, Line, LineId, SharedLine};
@@ -23,6 +28,20 @@ impl TextMeasurePort for Boxes {
             descent: style.font_size * 0.2,
             ext_lead: 0.0,
         })
+    }
+}
+
+/// Runs every graph, and each makes no Lines.
+struct NoLines;
+
+impl GeneratorProvider for NoLines {
+    fn run_graph(
+        &self,
+        _: &GraphBlock,
+        _: &HssBlock,
+        _: &GeneratorContext<'_>,
+    ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
+        Ok(Some(Vec::new()))
     }
 }
 
@@ -46,17 +65,21 @@ impl Project {
         output: &str,
         target: Target,
     ) -> Result<Compiled, CompileFailure> {
-        compile_file(&CompileJob {
-            file: &self.0.join(file),
+        compile_file(&self.job(&self.0.join(file), &self.0.join(output), target))
+    }
+
+    fn job<'a>(&'a self, file: &'a Path, output: &'a Path, target: Target) -> CompileJob<'a> {
+        CompileJob {
+            file,
             project: Some(&self.0),
-            output: &self.0.join(output),
+            output,
             target,
             forced_only: false,
             no_sdh: false,
             app_version: "test",
             export: ExportOptions::default(),
-            generators: &NoopGeneratorProvider,
-        })
+            generators: &NoLines,
+        }
     }
 
     fn text(&self, file: &str, output: &str, target: Target) -> String {
@@ -160,7 +183,17 @@ fn an_ass_holds_the_includes_fonts_and_paths_from_its_own_folder() {
     ] {
         assert!(text.contains(wanted), "{wanted:?} isn't in {text}");
     }
-    assert_eq!(compiled.not_run, [HssId::parse("gggggggg").unwrap()]);
+    let (file, output) = (project.0.join("ep/ep.hss"), project.0.join("out/ep.ass"));
+    let nothing_ran = CompileJob {
+        generators: &NoopGeneratorProvider,
+        ..project.job(&file, &output, ASS)
+    };
+    let Err(CompileFailure::Refused { problems, .. }) = compile_file(&nothing_ran) else {
+        panic!("a graph that nothing ran is left out");
+    };
+    let problems = problems.iter().map(|it| (it.line, &it.kind));
+    let not_supported = ProblemKind::Generator(GeneratorFailure::NotSupported);
+    assert_eq!(problems.collect::<Vec<_>>(), [(26, &not_supported)]);
 
     let dummy = "?dummy:23.976:40000:1920:1080:47:163:254:";
     let episode = EPISODE.replace("../raws/ep.mkv", dummy);
@@ -251,7 +284,7 @@ fn an_open_file_compiles_with_its_unsaved_edits_and_fonts() {
             no_sdh: false,
             app_version: "test",
             export: ExportOptions::default(),
-            generators: &NoopGeneratorProvider,
+            generators: &NoLines,
         },
     );
     let text = String::from_utf8(compiled.unwrap().bytes).unwrap();
@@ -317,7 +350,7 @@ style: Default
             no_sdh: false,
             app_version: "test",
             export,
-            generators: &NoopGeneratorProvider,
+            generators: &NoLines,
         };
         export_source(&document, &job).unwrap()
     };
@@ -395,7 +428,7 @@ translation: Light
                 lines: Some([chosen].into()),
                 ..ExportOptions::default()
             },
-            generators: &NoopGeneratorProvider,
+            generators: &NoLines,
         };
         let source = export_source(&document, &job).unwrap();
         let written = source.options.lines.unwrap();
@@ -459,7 +492,7 @@ fn a_try_shows_what_taking_its_seed_makes_and_leaves_the_file_alone() {
         generators: &generators,
     };
     let first = document.lines().next().unwrap().id;
-    let reroll = Reroll::of(&document, first, uses_chance).expect("the graph has a seed");
+    let reroll = Reroll::of(&document, first).expect("the graph has a seed");
     assert_eq!(reroll.shared_with, 1);
 
     let seed = |text| HssId::parse(text).unwrap();
@@ -475,7 +508,7 @@ fn a_try_shows_what_taking_its_seed_makes_and_leaves_the_file_alone() {
     let script = String::from_utf8(one.script.clone()).unwrap();
     let lines = |script: &str| -> Vec<String> {
         let lines = script.lines().filter(|line| line.starts_with("Dialogue:"));
-        lines.map(str::to_owned).collect()
+        lines.map(|line| line.replace("{=1}", "")).collect()
     };
     let shown = lines(&script);
     assert_eq!(shown.len(), 2);
@@ -486,5 +519,5 @@ fn a_try_shows_what_taking_its_seed_makes_and_leaves_the_file_alone() {
     let taken = compile_document(&document, &job).unwrap().bytes;
     let taken = String::from_utf8(taken).unwrap();
     let taken = lines(&taken);
-    assert!(shown.iter().all(|line| taken.contains(line)));
+    assert_eq!(shown[..], taken[..2]);
 }

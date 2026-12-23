@@ -10,6 +10,7 @@ use crate::widgets::{InlineBarSeverity, PushButtonKind};
 /// Where each bar of qt-final's `Main.qml` header sits in the strip under the title row.
 pub mod inline_bar_order {
     pub const BAKE: u32 = 5;
+    pub const QUICKER_LINES: u32 = 6;
     pub const LAYOUT_NOTICE: u32 = 10;
     pub const UPDATE_READY: u32 = 20;
     pub const STARTUP_OFFER: u32 = 30;

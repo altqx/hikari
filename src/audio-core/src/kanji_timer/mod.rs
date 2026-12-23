@@ -2801,6 +2801,16 @@ impl KanjiTimer {
         out
     }
 
+    /// The Lines [`pending`](Self::pending) is about: the romaji and the kanji one of each pair.
+    fn pending_pairs(&self) -> Vec<(LineId, LineId)> {
+        let done = self.pairs.iter().filter(|pair| {
+            pair.status == KanjiTimerStatus::Done
+                && self.state.works.contains_key(&Self::key_of(pair))
+        });
+        done.filter_map(|pair| Some((pair.romaji.as_ref()?.id, pair.kanji.as_ref()?.id)))
+            .collect()
+    }
+
     pub fn pending_skips(&self) -> Vec<(LineId, bool)> {
         let mut out = Vec::new();
         for lines in [&self.romaji, &self.kanji] {
@@ -2915,6 +2925,7 @@ pub fn apply_kanji_timer(
 ) -> Result<(), CommandRefusal> {
     let pending = timer.pending();
     let skips = timer.pending_skips();
+    let pairs = timer.pending_pairs();
     let mut touches = BTreeSet::new();
     for &(id, _) in &skips {
         touches.insert(id);
@@ -2953,6 +2964,11 @@ pub fn apply_kanji_timer(
                 updated.edited = true;
                 if !doc.replace_line(SharedLine::new(updated)) {
                     return false;
+                }
+            }
+            for &(romaji, kanji) in &pairs {
+                if let Some(native) = doc.parts().native.clone() {
+                    native.format().join_kanji(doc, romaji, kanji);
                 }
             }
             true

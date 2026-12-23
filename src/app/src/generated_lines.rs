@@ -1,0 +1,659 @@
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use gpui::{App, AppContext as _, AsyncApp, BorrowAppContext, Entity, Global, Subscription, Task};
+use hikari_document::{DocumentId, SubtitleDocument};
+use hikari_export::ExportOptions;
+use hikari_hss::HssId;
+use hikari_hss_compile::{CompileJob, LiveLines, Target};
+use hikari_hss_generate::{AudioPeaks, Inputs, LuaPermission, Services, Stop};
+use hikari_hss_session::{GeneratedView, HssBinding, SourceState};
+use hikari_motion_data::FrameTimes;
+use hikari_node_effects::NodeEffectCache;
+use hikari_panel_video::VideoFrameSource;
+use hikari_settings::WindowId;
+use hikari_shell::{
+    CommandAvailability, CommandError, CommandRegistry, DocumentSessionChanged,
+    GeneratedLinesStore, SHOW_GENERATED_LINES, ServiceRegistryGlobal, TOGGLE_GENERATED_IN_PICTURE,
+    ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
+    active_shell_window, generated_lines, media_session_in, shell_window_of, shows_generated_lines,
+    unseen_generated_sources,
+};
+use hikari_subtitle::LineId;
+use hikari_workspace::nearest_project_root;
+use serde_json::{Value, json};
+
+use crate::lifecycle::change_generated::tell_left_out_changes;
+use crate::lifecycle::dialog_window::tr_count;
+use crate::lifecycle::hss_finished::{finished_files, set_found};
+use crate::line_generators::LineGenerators;
+use crate::video_wiring::{forget_script, live_video};
+use crate::window_media::media_window;
+
+const TYPING: Duration = Duration::from_millis(150);
+const BEFORE_MAKING_SHOWS: Duration = Duration::from_millis(300);
+const BEFORE_TOAST: Duration = Duration::from_millis(700);
+const BETWEEN_PICTURES: Duration = Duration::from_millis(250);
+const MAX_FRAMES: i64 = 4_000_000;
+
+/// The media that a document was last shown with.
+#[derive(Clone, Default)]
+struct SeenMedia {
+    timeline: Option<u64>,
+    size: Option<(u32, u32)>,
+    frame_times: Option<FrameTimes>,
+    sound: Option<String>,
+}
+
+/// What a run has made so far.
+type SoFar = Arc<Mutex<Option<LiveLines>>>;
+
+struct Run {
+    number: u64,
+    stop: Stop,
+    so_far: SoFar,
+    toast: Option<u64>,
+    _work: Task<()>,
+    _progress: Task<()>,
+}
+
+#[derive(Default)]
+struct Runs {
+    graph_caches: HashMap<DocumentId, Arc<NodeEffectCache>>,
+    last: u64,
+    running: HashMap<DocumentId, Run>,
+    made: HashMap<DocumentId, LiveLines>,
+    media: HashMap<DocumentId, SeenMedia>,
+    looked_for_finished: HashSet<DocumentId>,
+    changed_sources: HashMap<DocumentId, HssId>,
+    sessions: HashMap<DocumentId, Subscription>,
+    _workspace: Option<Subscription>,
+}
+
+impl Global for Runs {}
+
+pub(crate) fn install(cx: &mut App) {
+    register_switch(cx);
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let changes = cx.subscribe(&workspace, |workspace, _: &WorkspaceChanged, cx| {
+        follow_documents(&workspace, cx);
+    });
+    cx.default_global::<Runs>()._workspace = Some(changes);
+    follow_documents(&workspace, cx);
+}
+
+fn register_switch(cx: &mut App) {
+    let of_window = |window: WindowId, cx: &App| {
+        let document = cx
+            .try_global::<WorkspaceHandle>()?
+            .0
+            .read(cx)
+            .active_in(window)?;
+        generated_lines(document, cx).map(|_| document)
+    };
+    cx.default_global::<CommandRegistry>();
+    cx.update_global::<CommandRegistry, _>(|registry, _| {
+        registry.register_handler(SHOW_GENERATED_LINES, move |_, window, cx| {
+            let window = window
+                .and_then(|window| shell_window_of(window.window_handle().window_id(), cx))
+                .unwrap_or_else(|| active_shell_window(cx));
+            let document = of_window(window, cx).ok_or_else(|| {
+                CommandError::Execution("no block of this file makes lines".to_owned())
+            })?;
+            let shown = !shows_generated_lines(document, cx);
+            GeneratedLinesStore::global(cx)
+                .update(cx, |store, cx| store.set_shown(document, shown, cx));
+            Ok(json!({ "shown": shown }))
+        });
+        registry.register_handler(TOGGLE_GENERATED_IN_PICTURE, move |args, window, cx| {
+            let refused = |why: &str| CommandError::Execution(why.to_owned());
+            let window = window
+                .and_then(|window| shell_window_of(window.window_handle().window_id(), cx))
+                .unwrap_or_else(|| active_shell_window(cx));
+            let document = of_window(window, cx)
+                .ok_or_else(|| refused("no block of this file makes lines"))?;
+            let source = source_of_line(document, &args["line"], cx)
+                .ok_or_else(|| refused("no such source line"))?;
+            let only = args["only"].as_bool().unwrap_or(false);
+            GeneratedLinesStore::global(cx).update(cx, |store, cx| match only {
+                true => store.toggle_only_in_picture(document, &source, cx),
+                false => store.toggle_in_picture(document, &source, cx),
+            });
+            Ok(json!({ "hidden": unseen_generated_sources(document, cx).contains(&source) }))
+        });
+        registry.set_checked(SHOW_GENERATED_LINES, move |cx| {
+            of_window(active_shell_window(cx), cx)
+                .is_some_and(|document| shows_generated_lines(document, cx))
+        });
+        registry.set_availability(SHOW_GENERATED_LINES, move |cx| {
+            match of_window(active_shell_window(cx), cx) {
+                Some(_) => CommandAvailability::Enabled,
+                None => CommandAvailability::Disabled(None),
+            }
+        });
+    });
+}
+
+fn source_of_line(document: DocumentId, line: &Value, cx: &App) -> Option<HssId> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let binding = HssBinding::of(workspace.session(document, cx)?.document())?;
+    binding.hss_id(LineId(line.as_u64()?))
+}
+
+fn follow_documents(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
+    let open: Vec<_> = {
+        let workspace = workspace.read(cx);
+        let ids = workspace.open_documents().iter();
+        ids.filter_map(|&id| Some((id, workspace.session_entity(id)?)))
+            .collect()
+    };
+    let closed: Vec<DocumentId> = {
+        let known = cx.default_global::<Runs>().sessions.keys();
+        known
+            .filter(|id| !open.iter().any(|(open, _)| open == *id))
+            .copied()
+            .collect()
+    };
+    for id in closed {
+        end_run(id, cx);
+        let runs = cx.default_global::<Runs>();
+        runs.sessions.remove(&id);
+        runs.made.remove(&id);
+        runs.media.remove(&id);
+        runs.graph_caches.remove(&id);
+        runs.looked_for_finished.remove(&id);
+        runs.changed_sources.remove(&id);
+        forget_script(id, cx);
+        GeneratedLinesStore::global(cx).update(cx, |store, cx| store.close(id, cx));
+    }
+    for (id, session) in open {
+        if cx.default_global::<Runs>().sessions.contains_key(&id) {
+            continue;
+        }
+        let edits = cx.subscribe(&session, move |_, event: &DocumentSessionChanged, cx| {
+            if event.diff.document {
+                tell_left_out_changes(id, cx);
+                make_again(id, cx);
+            }
+        });
+        let runs = cx.default_global::<Runs>();
+        runs.sessions.insert(id, edits);
+        runs.graph_caches.insert(id, Arc::default());
+        make_again(id, cx);
+    }
+}
+
+/// Whether the Lua of this file, as it is now, may run.
+pub(crate) fn lua_permission(_document: DocumentId, _cx: &App) -> LuaPermission {
+    LuaPermission::Denied
+}
+
+/// What the document's blocks need besides the document.
+pub(crate) fn inputs(document: DocumentId, cx: &App) -> Inputs {
+    let media = cx
+        .try_global::<Runs>()
+        .and_then(|runs| runs.media.get(&document))
+        .cloned()
+        .unwrap_or_default();
+    let graph_cache = cx
+        .try_global::<Runs>()
+        .and_then(|runs| runs.graph_caches.get(&document))
+        .cloned();
+    let services = cx.try_global::<ServiceRegistryGlobal>();
+    Inputs {
+        frame_times: media.frame_times,
+        video_size: media.size,
+        lua: lua_permission(document, cx),
+        services: services
+            .map(|services| Services {
+                audio: media.sound.map(|identity| AudioPeaks {
+                    port: Arc::clone(services.0.audio_peaks()),
+                    identity,
+                }),
+                text: Some(Arc::clone(services.0.text_measure())),
+                glyphs: Some(Arc::clone(services.0.glyph_outlines())),
+                lua_nodes: Some(Arc::clone(services.0.lua_node_executor())),
+                templater: Some(crate::template_helper()),
+                graph_cache,
+            })
+            .unwrap_or_default(),
+        stop: Stop::default(),
+    }
+}
+
+/// Runs the blocks again when the media of the working window gives them something else.
+pub(crate) fn follow_media(cx: &mut App) {
+    let window = media_window(cx);
+    let document = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|workspace| workspace.0.read(cx).active_in(window));
+    let (Some(document), Some(media)) = (document, media_session_in(window, cx)) else {
+        return;
+    };
+    let size = live_video(cx)
+        .and_then(|video| video.metadata())
+        .and_then(|meta| Some((meta.width.try_into().ok()?, meta.height.try_into().ok()?)));
+    let before = cx.default_global::<Runs>().media.get(&document).cloned();
+    let before = before.unwrap_or_default();
+    let timeline = media.read(cx).timeline();
+    if before.timeline == Some(timeline.generation()) && before.size == size {
+        return;
+    }
+    let seen = SeenMedia {
+        timeline: Some(timeline.generation()),
+        size,
+        frame_times: timeline.video().and_then(|_| {
+            let codes = timeline.timecodes();
+            let frames = 0..codes.frame_count().min(MAX_FRAMES);
+            let starts: Option<Vec<i64>> = frames.map(|frame| codes.ms_at_frame(frame)).collect();
+            FrameTimes::from_frame_starts(starts?)
+        }),
+        sound: timeline
+            .audio()
+            .map(|audio| format!("{:?} {audio:?}", timeline.audio_path())),
+    };
+    let same = before.size == seen.size
+        && before.frame_times == seen.frame_times
+        && before.sound == seen.sound;
+    cx.default_global::<Runs>().media.insert(document, seen);
+    if !same {
+        make_all_again(document, cx);
+    }
+}
+
+fn makes_lines(document: &SubtitleDocument) -> bool {
+    HssBinding::of(document).is_some_and(|hss| hss.makes_lines() && hss.read_only().is_empty())
+}
+
+fn shown_document(id: DocumentId, cx: &App) -> Option<SubtitleDocument> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let document = workspace.session(id, cx)?.document();
+    makes_lines(document).then(|| document.clone())
+}
+
+fn show(id: DocumentId, view: Option<GeneratedView>, cx: &mut App) {
+    GeneratedLinesStore::global(cx).update(cx, |store, cx| store.set(id, view, cx));
+}
+
+fn end_run(id: DocumentId, cx: &mut App) {
+    let Some(run) = cx.default_global::<Runs>().running.remove(&id) else {
+        return;
+    };
+    run.stop.stop();
+    let so_far = run.so_far.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(so_far) = so_far.clone() {
+        cx.default_global::<Runs>().made.insert(id, so_far);
+    }
+    drop(so_far);
+    if let Some(toast) = run.toast
+        && let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone())
+    {
+        toasts.update(cx, |toasts, cx| toasts.dismiss(toast, cx));
+    }
+}
+
+struct Work {
+    revision: u64,
+    document: SubtitleDocument,
+    file: PathBuf,
+    generators: LineGenerators,
+    made: LiveLines,
+    looked_at: Vec<HssId>,
+}
+
+impl Work {
+    fn of(id: DocumentId, stop: Stop, cx: &App) -> Option<Self> {
+        let document = shown_document(id, cx)?;
+        let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+        let revision = workspace.session(id, cx)?.revision();
+        let file = workspace.destination(id).map_or_else(
+            || std::env::temp_dir().join("untitled.hss"),
+            std::path::Path::to_path_buf,
+        );
+        let runs = cx.try_global::<Runs>();
+        let mut generators = LineGenerators::of(id, cx);
+        generators.inputs.stop = stop;
+        Some(Self {
+            revision,
+            looked_at: looked_at(id, &document, cx),
+            document,
+            file,
+            generators,
+            made: runs
+                .and_then(|runs| runs.made.get(&id).cloned())
+                .unwrap_or_default(),
+        })
+    }
+
+    fn run(&self, so_far: &SoFar) -> Option<LiveLines> {
+        self.with_job(|document, job| {
+            let mut tell = |made: &LiveLines| {
+                *so_far.lock().unwrap_or_else(PoisonError::into_inner) = Some(made.clone());
+            };
+            let made = self.made.next(document, job, &self.looked_at, &mut tell);
+            made.ok().flatten()
+        })
+    }
+
+    fn with_job<R>(&self, run: impl FnOnce(&SubtitleDocument, &CompileJob<'_>) -> R) -> R {
+        let project = nearest_project_root(&self.file);
+        self.generators.run(&self.file, |generators| {
+            let job = CompileJob {
+                file: &self.file,
+                project: project.as_deref(),
+                output: &self.file,
+                target: Target::Ass {
+                    include_sources: false,
+                    embed_fonts: false,
+                },
+                forced_only: false,
+                no_sdh: false,
+                app_version: "",
+                export: ExportOptions::default(),
+                generators,
+            };
+            run(&self.document, &job)
+        })
+    }
+}
+
+/// What makes the Lines of `document`, a changed copy of the open one. It is slow.
+pub(crate) fn lines_of_copy(
+    id: DocumentId,
+    document: SubtitleDocument,
+    stop: Stop,
+    cx: &App,
+) -> Option<impl FnOnce() -> Option<GeneratedView> + Send + use<>> {
+    let work = Work {
+        document,
+        ..Work::of(id, stop, cx)?
+    };
+    Some(move || Some(work.run(&SoFar::default())?.view))
+}
+
+/// The sources the user has before them: the active Line, then those at the playhead.
+fn looked_at(id: DocumentId, document: &SubtitleDocument, cx: &App) -> Vec<HssId> {
+    let Some(binding) = HssBinding::of(document) else {
+        return Vec::new();
+    };
+    let workspace = cx.try_global::<WorkspaceHandle>();
+    let session = workspace.and_then(|workspace| workspace.0.read(cx).session(id, cx));
+    let active = session.and_then(|session| session.selection().active);
+    let window = media_window(cx);
+    let is_on_video =
+        workspace.is_some_and(|workspace| workspace.0.read(cx).active_in(window) == Some(id));
+    let media = is_on_video.then(|| media_session_in(window, cx)).flatten();
+    let now = media.map(|media| media.read(cx).position_us(Instant::now()));
+    let at_playhead = document.lines().filter(|line| {
+        now.is_some_and(|now| {
+            (line.start.value.microseconds()..line.end.value.microseconds()).contains(&now)
+        })
+    });
+    let lines = active.into_iter().chain(at_playhead.map(|line| line.id));
+    lines.filter_map(|line| binding.hss_id(line)).collect()
+}
+
+/// As [`make_again`], also for the sources whose blocks are the same: what they need from outside
+/// the file has changed.
+pub(crate) fn make_all_again(id: DocumentId, cx: &mut App) {
+    end_run(id, cx);
+    if let Some(made) = cx.default_global::<Runs>().made.get_mut(&id) {
+        *made = made.to_make_again();
+    }
+    make_again(id, cx);
+}
+
+pub(crate) fn changed_source(id: DocumentId, cx: &App) -> Option<HssId> {
+    let runs = cx.try_global::<Runs>()?;
+    runs.changed_sources.get(&id).cloned()
+}
+
+/// Makes the Lines of `source` again when only the finished `.ass` has them, which doesn't say what each one is made
+/// for. `false` when that was done before.
+pub(crate) fn make_to_change(id: DocumentId, source: HssId, cx: &mut App) -> bool {
+    if changed_source(id, cx).as_ref() == Some(&source) {
+        return false;
+    }
+    end_run(id, cx);
+    let runs = cx.default_global::<Runs>();
+    if let Some(made) = runs.made.get_mut(&id) {
+        *made = made.to_make_source_again(&source);
+    }
+    runs.changed_sources.insert(id, source);
+    make_again(id, cx);
+    true
+}
+
+/// Makes the Lines of the blocks that changed. The Lines made before stay until the new ones are
+/// there.
+pub(crate) fn make_again(id: DocumentId, cx: &mut App) {
+    end_run(id, cx);
+    if shown_document(id, cx).is_none() {
+        cx.default_global::<Runs>().made.remove(&id);
+        show(id, None, cx);
+        return;
+    }
+    let stop = Stop::default();
+    let number = {
+        let runs = cx.default_global::<Runs>();
+        runs.last += 1;
+        runs.last
+    };
+    let so_far = SoFar::default();
+    let run = Run {
+        number,
+        stop: stop.clone(),
+        so_far: Arc::clone(&so_far),
+        toast: None,
+        _work: work(id, number, stop, Arc::clone(&so_far), cx),
+        _progress: progress(id, number, so_far, cx),
+    };
+    cx.default_global::<Runs>().running.insert(id, run);
+}
+
+fn is_running(id: DocumentId, number: u64, cx: &App) -> bool {
+    cx.try_global::<Runs>()
+        .and_then(|runs| runs.running.get(&id))
+        .is_some_and(|run| run.number == number)
+}
+
+fn work(id: DocumentId, number: u64, stop: Stop, so_far: SoFar, cx: &mut App) -> Task<()> {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(TYPING).await;
+        look_for_finished_lines(id, cx).await;
+        let Some(work) = cx.update(|cx| Work::of(id, stop, cx)) else {
+            return;
+        };
+        let revision = work.revision;
+        let made = cx.background_spawn(async move { work.run(&so_far) }).await;
+        cx.update(|cx| {
+            if !is_running(id, number, cx) {
+                return;
+            }
+            end_run(id, cx);
+            let Some(made) = made else {
+                show_as_stopped(id, cx);
+                return;
+            };
+            let view = made.view.clone();
+            cx.default_global::<Runs>().made.insert(id, made);
+            GeneratedLinesStore::global(cx)
+                .update(cx, |store, cx| store.finish(id, view, revision, cx));
+        });
+    })
+}
+
+/// Once for each open file, before its first run.
+async fn look_for_finished_lines(id: DocumentId, cx: &mut AsyncApp) {
+    let to_look_in = cx.update(|cx| {
+        let is_known = cx
+            .default_global::<Runs>()
+            .looked_for_finished
+            .contains(&id);
+        let document = shown_document(id, cx).filter(|_| !is_known)?;
+        let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+        let file = workspace.destination(id)?.to_path_buf();
+        let files = finished_files(id, &file, cx)?;
+        Some((document, file, files, LineGenerators::of(id, cx)))
+    });
+    let Some((document, file, files, generators)) = to_look_in else {
+        return;
+    };
+    let read = async move { generators.with_setup(&file, |setup| files.read(&document, setup)) };
+    let found = cx.background_spawn(read).await;
+    cx.update(|cx| {
+        set_found(id, found, cx);
+        cx.default_global::<Runs>().looked_for_finished.insert(id);
+    });
+}
+
+fn show_as_stopped(id: DocumentId, cx: &mut App) {
+    let Some(mut view) = generated_lines(id, cx) else {
+        return;
+    };
+    for state in Arc::make_mut(&mut view.sources).values_mut() {
+        if matches!(state, SourceState::Making { .. }) {
+            *state = SourceState::Stopped;
+        }
+    }
+    show(id, Some(view), cx);
+}
+
+fn progress(id: DocumentId, number: u64, so_far: SoFar, cx: &mut App) -> Task<()> {
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(TYPING + BEFORE_MAKING_SHOWS)
+            .await;
+        let mut waited = Duration::ZERO;
+        let mut is_told = false;
+        loop {
+            let view = view_so_far(&so_far);
+            let goes_on = cx.update(|cx| {
+                if !is_running(id, number, cx) {
+                    return false;
+                }
+                let Some(view) = view else {
+                    return true;
+                };
+                if waited >= BEFORE_TOAST && !is_told {
+                    is_told = true;
+                    tell_making(id, lines_to_come(&view), cx);
+                }
+                show(id, Some(view), cx);
+                true
+            });
+            if !goes_on {
+                return;
+            }
+            cx.background_executor().timer(BETWEEN_PICTURES).await;
+            waited += BETWEEN_PICTURES;
+        }
+    })
+}
+
+fn view_so_far(so_far: &SoFar) -> Option<GeneratedView> {
+    let made = so_far.lock().unwrap_or_else(PoisonError::into_inner);
+    made.as_ref().map(|made| made.view.clone())
+}
+
+fn lines_to_come(view: &GeneratedView) -> usize {
+    let expected = view.sources.values().filter_map(|state| match state {
+        SourceState::Making { expected } => Some(expected.unwrap_or(1)),
+        _ => None,
+    });
+    expected.sum()
+}
+
+fn tell_making(id: DocumentId, lines: usize, cx: &mut App) {
+    let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let text = tr_count(cx, "hss-making-lines", lines as i64, &[]);
+    let toast = toasts.update(cx, |toasts, cx| {
+        toasts.push_progress(
+            ToastLevel::Info,
+            text,
+            None,
+            Some("hss-stop-making-lines".into()),
+            Some(Arc::new(move |cx: &mut App| cancel(id, cx))),
+            cx,
+        )
+    });
+    if let Some(run) = cx.default_global::<Runs>().running.get_mut(&id) {
+        run.toast = Some(toast);
+    }
+}
+
+fn cancel(id: DocumentId, cx: &mut App) {
+    end_run(id, cx);
+    show_as_stopped(id, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::background_save::tests::Desk;
+    use gpui::TestAppContext;
+    use hikari_shell::ready_generated_lines;
+    use std::fs;
+
+    const FILE: &str = "HikariSub Source 1
+
+[style Sign]
+font: 50 Arial
+
+@aaaaaaaa 0:01.000 0:02.000
+style: Sign
+> Sign
+
+[effect eeeeeeee] sparks
+source: aaaaaaaa
+";
+
+    #[gpui::test]
+    fn an_open_file_tells_how_its_blocks_went_and_an_edit_runs_them_again(cx: &mut TestAppContext) {
+        let (desk, id) = cx.update(|cx| {
+            let desk = Desk::new("generated", cx);
+            install(cx);
+            let file = desk.folder.join("ep.hss");
+            fs::write(&file, FILE).unwrap();
+            let args = json!({ "file": file });
+            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
+            let id = desk.workspace.read(cx).active_document().unwrap();
+            (desk, id)
+        });
+        let source = HssId::parse("aaaaaaaa").unwrap();
+        cx.executor().advance_clock(TYPING);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let view = generated_lines(id, cx).expect("a block makes lines");
+            assert!(matches!(view.sources[&source], SourceState::Failed(_)));
+            let mut made = view.clone();
+            made.sources = Arc::new([(source.clone(), SourceState::Ready)].into());
+            made.lines = Arc::new([(source.clone(), Vec::new())].into());
+            show(id, Some(made), cx);
+            assert_eq!(ready_generated_lines(id, cx).len(), 1);
+
+            desk.type_text(id, "Changed", cx);
+            assert_eq!(
+                ready_generated_lines(id, cx).len(),
+                0,
+                "made before the edit"
+            );
+            assert!(generated_lines(id, cx).unwrap().lines.contains_key(&source));
+        });
+        cx.executor().advance_clock(TYPING);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let view = generated_lines(id, cx).unwrap();
+            assert!(matches!(view.sources[&source], SourceState::Failed(_)));
+            desk.workspace.update(cx, |ws, cx| ws.close(id, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(generated_lines(id, cx), None));
+    }
+}

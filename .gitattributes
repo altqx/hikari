@@ -85,3 +85,6 @@
 /docs/fixtures/approved-departures/** -text
 
 /fuzz/corpus/** -text
+
+# The cache keys and stamps of generated lines cover this file, so its bytes are the same on every system.
+/ports/luajit/vcpkg.json text eol=lf

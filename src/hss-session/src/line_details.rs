@@ -42,7 +42,7 @@ impl HssBinding {
         document
             .lines()
             .filter_map(|line| {
-                let details = by_id.get(&self.origins.get(&line.id)?.id)?;
+                let details = by_id.get(&self.origin(line.id)?.id)?;
                 Some((line.id, details.clone()))
             })
             .collect()

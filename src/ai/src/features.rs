@@ -14,6 +14,7 @@ use crate::mcp_clients::{
 use crate::mcp_server::{
     McpEndpoint, McpServer, new_mcp_token, read_mcp_endpoint, write_mcp_endpoint,
 };
+use crate::plugin_tools::PluginTools;
 use crate::providers::{
     Config, ConfigStore, KeyError, KeyStore, Providers, SearchKeys, search_service_from_id,
 };
@@ -653,6 +654,7 @@ struct FeaturesState {
     settings: Arc<Mutex<AiSettingsStore>>,
     ports: AiFeaturePorts,
     web_search_applied: Mutex<u64>,
+    plugin_tools: PluginTools,
     inner: Mutex<FeaturesInner>,
 }
 
@@ -707,6 +709,7 @@ impl AiFeatures {
                 settings,
                 ports,
                 web_search_applied: Mutex::new(0),
+                plugin_tools: PluginTools::default(),
                 inner: Mutex::new(FeaturesInner {
                     live: None,
                     check_requested: false,
@@ -1179,6 +1182,11 @@ impl AiFeatures {
         }
     }
 
+    /// The AI tools of the plugins that run. They stay while AI is off.
+    pub fn plugin_tools(&self) -> &PluginTools {
+        &self.state.plugin_tools
+    }
+
     fn apply_mcp_servers(&self) {
         if let Some(clients) = self.mcp_clients() {
             clients.set_servers_in_background(self.mcp_servers());
@@ -1490,6 +1498,7 @@ impl AiFeatures {
             relay.attach(h);
             mcp.attach(h);
             mcp.use_broker(&broker);
+            self.state.plugin_tools.attach(h);
             broker.attach(h);
             self.watch_host(h, install.version);
         }
@@ -1540,6 +1549,7 @@ impl AiFeatures {
                 if let Some(clients) = features.mcp_clients() {
                     clients.host_ready();
                 }
+                features.plugin_tools().host_ready();
                 features.emit_components_changed();
             }
         }));

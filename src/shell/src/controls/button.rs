@@ -744,6 +744,7 @@ pub struct ToolButton {
     side: Option<f32>,
     height: Option<f32>,
     checked: bool,
+    toggles: bool,
     disabled: bool,
     focus: Option<FocusHandle>,
     focusable: bool,
@@ -766,6 +767,7 @@ impl ToolButton {
             side: None,
             height: None,
             checked: false,
+            toggles: false,
             disabled: false,
             focus: None,
             focusable: true,
@@ -810,6 +812,12 @@ impl ToolButton {
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = checked;
         self
+    }
+
+    /// Checked while `on`, and says so to screen readers.
+    pub fn toggle(mut self, on: bool) -> Self {
+        self.toggles = true;
+        self.checked(on)
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -865,6 +873,9 @@ impl RenderOnce for ToolButton {
             .h(px(self.height.unwrap_or(side)))
             .rounded(px(RADIUS))
             .bg(base.map_or_else(transparent, rgba));
+        if self.toggles {
+            button = button.aria_toggled(self.checked.into());
+        }
         if c.high_contrast && !self.disabled && self.checked {
             button = button.border_1().border_color(rgba(c.accent));
         }

@@ -1199,6 +1199,7 @@ impl FindReplacePanelView {
 
     pub fn set_regex(&mut self, regex: bool, cx: &mut Context<Self>) {
         self.opts.regex = regex;
+        self.save_options(cx);
         self.recount_now(cx);
     }
 
@@ -1208,6 +1209,7 @@ impl FindReplacePanelView {
 
     pub fn set_match_case(&mut self, match_case: bool, cx: &mut Context<Self>) {
         self.opts.match_case = match_case;
+        self.save_options(cx);
         self.recount_now(cx);
     }
 
@@ -1217,17 +1219,20 @@ impl FindReplacePanelView {
 
     pub fn set_field(&mut self, field: FindField, cx: &mut Context<Self>) {
         self.opts.field = field;
+        self.save_options(cx);
         self.recount_now(cx);
     }
 
     pub fn set_lines(&mut self, lines: FindLines, cx: &mut Context<Self>) {
         self.opts.lines = lines;
         self.engine.reset();
+        self.save_options(cx);
         self.recount_now(cx);
     }
 
     pub fn set_include_comments(&mut self, include: bool, cx: &mut Context<Self>) {
         self.opts.include_comments = include;
+        self.save_options(cx);
         self.recount_now(cx);
     }
 
@@ -1238,6 +1243,7 @@ impl FindReplacePanelView {
 
     pub fn set_styles_filter(&mut self, styles: &str, cx: &mut Context<Self>) {
         self.opts.styles = styles.as_bytes().to_vec();
+        self.save_options(cx);
         self.recount_soon(cx);
     }
 
@@ -1248,21 +1254,25 @@ impl FindReplacePanelView {
 
     fn set_in_text(&mut self, in_text: FindInText, cx: &mut Context<Self>) {
         self.opts.in_text = in_text;
+        self.save_options(cx);
         self.recount_now(cx);
     }
 
     fn set_match_at(&mut self, match_at: FindMatchAt, cx: &mut Context<Self>) {
         self.opts.match_at = match_at;
+        self.save_options(cx);
         self.recount_now(cx);
     }
 
     pub fn set_subfolders(&mut self, on: bool, cx: &mut Context<Self>) {
         self.opts.subfolders = on;
+        self.save_options(cx);
         cx.notify();
     }
 
     fn set_hidden_folders(&mut self, on: bool, cx: &mut Context<Self>) {
         self.opts.hidden_folders = on;
+        self.save_options(cx);
         cx.notify();
     }
 

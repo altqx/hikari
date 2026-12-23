@@ -11,7 +11,9 @@ use hikari_shell::{
 use hikari_theme::plugin_icon_role;
 use serde_json::{Value, json};
 
-use crate::processes::{plugin_load_error, queue_plugin_command, takes_commands};
+use crate::processes::{
+    CommandDone, plugin_load_error, queue_plugin_command, queue_read_tool, takes_commands,
+};
 use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeGlobal, PluginRuntimeState};
 use crate::wiring::{notice, tr};
 
@@ -179,6 +181,45 @@ fn run(plugin: &str, command: &str, via: Via, cx: &mut App) -> Result<(), String
     let text = tr(cx, text, &[]);
     notice(plugin, level, &text, &detail, cx);
     Err(text)
+}
+
+/// Why an AI tool of a plugin didn't start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AiToolRefusal {
+    /// The plugin is off, or no longer has the tool.
+    NotOn,
+    /// What the command needs, in the user's language.
+    Unmet(String),
+    Run(RunRefusal),
+}
+
+/// Runs a command the plugin declares as an AI tool. With `reads_only` the plugin can change nothing meanwhile.
+pub fn run_ai_tool(
+    plugin: &str,
+    command: &str,
+    args: Value,
+    reads_only: bool,
+    done: CommandDone,
+    cx: &mut App,
+) -> Result<(), AiToolRefusal> {
+    let facts = command_facts(cx);
+    let unmet = read_command(plugin, command, cx, |plugin, command| {
+        let mut tools = plugin.manifest.ai_tools.iter();
+        tools
+            .any(|tool| tool.command == command.id)
+            .then(|| unmet(command, &facts))
+    });
+    match unmet.flatten() {
+        None => return Err(AiToolRefusal::NotOn),
+        Some(Some(reason)) => return Err(AiToolRefusal::Unmet(tr(cx, reason, &[]))),
+        Some(None) => {}
+    }
+    let queued = if reads_only {
+        queue_read_tool(plugin, command, args, done, cx)
+    } else {
+        queue_plugin_command(plugin, command, args, "ai", Some(done), cx)
+    };
+    queued.map_err(AiToolRefusal::Run)
 }
 
 /// The commands of the plugins that are on, by plugin name, without those a plugin keeps out of the palette.

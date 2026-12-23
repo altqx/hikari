@@ -421,15 +421,31 @@ fn region_of(line: &LineIn) -> Result<Region, Problem> {
 struct Span {
     from: f64,
     to: f64,
-    t: f64,
+    way: OnWay,
 }
 
 const MAX_STRIPS: usize = 8_192;
 
+/// Where a strip is on the gradient's way: the point its values are from, and the part it covers, both from 0 to 1.
+#[derive(Clone, Copy)]
+struct OnWay {
+    t: f64,
+    from: f64,
+    to: f64,
+}
+
+/// One Line of a gradient in strips, with the part of the gradient's way it covers, from 0 to 1.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Strip {
+    pub text: String,
+    pub from: f64,
+    pub to: f64,
+}
+
 fn linear_shapes(
     spec: &Spec,
     region: &Region,
-    mut ts: Option<&mut Vec<f64>>,
+    mut ways: Option<&mut Vec<OnWay>>,
     tags: &dyn Fn(f64) -> String,
 ) -> Result<Vec<Shape>, Problem> {
     if !spec.start.x.is_finite()
@@ -489,6 +505,7 @@ fn linear_shapes(
         }
         *slot = at;
     }
+    let way = |k: usize| (bounds[k] / frame.length).clamp(0.0, 1.0);
     let mut pieces: Vec<Span> = Vec::new();
     let mut last = String::new();
     for k in 0..count {
@@ -496,13 +513,19 @@ fn linear_shapes(
         let text = tags(t);
         let overlap = if k + 1 < count { overlap_step } else { 0.0 };
         if spec.merge && !pieces.is_empty() && text == last {
-            pieces.last_mut().unwrap().to = bounds[k + 1] + overlap;
+            let last = pieces.last_mut().unwrap();
+            last.to = bounds[k + 1] + overlap;
+            last.way.to = way(k + 1);
             continue;
         }
         pieces.push(Span {
             from: bounds[k],
             to: bounds[k + 1] + overlap,
-            t,
+            way: OnWay {
+                t,
+                from: way(k),
+                to: way(k + 1),
+            },
         });
         last = text;
     }
@@ -513,8 +536,8 @@ fn linear_shapes(
             continue;
         }
         out.push(shape);
-        if let Some(ref mut out_ts) = ts {
-            out_ts.push(p.t);
+        if let Some(ref mut ways) = ways {
+            ways.push(p.way);
         }
     }
     if out.is_empty() {
@@ -526,7 +549,7 @@ fn linear_shapes(
 fn edge_shapes(
     spec: &Spec,
     region: &Region,
-    mut ts: Option<&mut Vec<f64>>,
+    mut ways: Option<&mut Vec<OnWay>>,
     tags: &dyn Fn(f64) -> String,
 ) -> Result<Vec<Shape>, Problem> {
     if !region.from_clip {
@@ -582,8 +605,12 @@ fn edge_shapes(
             }
         }
         out.push(band);
-        if let Some(ref mut out_ts) = ts {
-            out_ts.push(group_t[g]);
+        if let Some(ref mut ways) = ways {
+            ways.push(OnWay {
+                t: group_t[g],
+                from: first as f64 / count as f64,
+                to: (second + 1) as f64 / count as f64,
+            });
         }
     }
     Ok(out)
@@ -592,7 +619,7 @@ fn edge_shapes(
 fn shapes_for(
     spec: &Spec,
     line: &LineIn,
-    ts: Option<&mut Vec<f64>>,
+    ways: Option<&mut Vec<OnWay>>,
     tags: &dyn Fn(f64) -> String,
 ) -> Result<(Vec<Shape>, bool), Problem> {
     let region = region_of(line)?;
@@ -601,9 +628,9 @@ fn shapes_for(
     }
     let rect = region.rect && spec.mode == Mode::Rect;
     let shapes = if spec.mode == Mode::ClipEdge {
-        edge_shapes(spec, &region, ts, tags)?
+        edge_shapes(spec, &region, ways, tags)?
     } else {
-        linear_shapes(spec, &region, ts, tags)?
+        linear_shapes(spec, &region, ways, tags)?
     };
     Ok((shapes, rect))
 }
@@ -729,25 +756,26 @@ pub fn strip_shapes(spec: &Spec, line: &LineIn) -> Result<Vec<Shape>, Problem> {
     Ok(shapes)
 }
 
-pub fn strip_texts(spec: &Spec, line: &LineIn) -> Result<Vec<String>, Problem> {
+pub fn strips(spec: &Spec, line: &LineIn) -> Result<Vec<Strip>, Problem> {
     if spec.tags.is_empty() {
         return Err(Problem::NoTags);
     }
-    let mut ts = Vec::new();
-    let (shapes, rect) = shapes_for(spec, line, Some(&mut ts), &|t| values_text(spec, t))?;
+    let mut ways = Vec::new();
+    let (shapes, rect) = shapes_for(spec, line, Some(&mut ways), &|t| values_text(spec, t))?;
     let pieces = parse_text_pieces(&line.text);
     let mut out = Vec::with_capacity(shapes.len());
-    for (shape, &t) in shapes.iter().zip(&ts) {
-        out.push(with_tags(
+    for (shape, &OnWay { t, from, to }) in shapes.iter().zip(&ways) {
+        let text = with_tags(
             pieces.clone(),
             &formatted_tags(spec, t),
             &clip_tag(shape, rect),
-        ));
+        );
+        out.push(Strip { text, from, to });
     }
     Ok(out)
 }
 
-pub fn strip_texts_from_stops(spec: &Spec, stops: &[LineIn]) -> Result<Vec<String>, Problem> {
+pub fn strips_from_stops(spec: &Spec, stops: &[LineIn]) -> Result<Vec<Strip>, Problem> {
     if stops.len() < 2 {
         return Err(Problem::TooFewStops);
     }
@@ -845,8 +873,8 @@ pub fn strip_texts_from_stops(spec: &Spec, stops: &[LineIn]) -> Result<Vec<Strin
             })
             .collect()
     };
-    let mut ts = Vec::new();
-    let (shapes, rect) = shapes_for(spec, &stops[0], Some(&mut ts), &|t| {
+    let mut ways = Vec::new();
+    let (shapes, rect) = shapes_for(spec, &stops[0], Some(&mut ways), &|t| {
         let mut all = String::new();
         for (block, tag) in tags_at(t) {
             all.push_str(&block.to_string());
@@ -855,7 +883,7 @@ pub fn strip_texts_from_stops(spec: &Spec, stops: &[LineIn]) -> Result<Vec<Strin
         all
     })?;
     let mut out = Vec::with_capacity(shapes.len());
-    for (shape, &t) in shapes.iter().zip(&ts) {
+    for (shape, &OnWay { t, from, to }) in shapes.iter().zip(&ways) {
         let mut pieces = first_layout.clone();
         drop_clips(&mut pieces);
         for g in &graded {
@@ -865,7 +893,8 @@ pub fn strip_texts_from_stops(spec: &Spec, stops: &[LineIn]) -> Result<Vec<Strin
             pieces[block].tags.push(tag);
         }
         pieces[0].tags.push(clip_tag(shape, rect));
-        out.push(render_text_pieces(&pieces));
+        let text = render_text_pieces(&pieces);
+        out.push(Strip { text, from, to });
     }
     Ok(out)
 }

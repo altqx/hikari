@@ -287,7 +287,7 @@ impl ColumnLayout {
             model.has_qc_notes() || model.has_source_notes(),
             QC_GUTTER_EXTRA,
         );
-        self.karaoke_gutter_extra = room_if(model.has_karaoke_blocks(), KARAOKE_GUTTER);
+        self.karaoke_gutter_extra = room_if(model.has_source_glyphs(), KARAOKE_GUTTER);
         self.marks_gutter_extra = room_if(model.has_row_marks(), ROW_MARKS_GUTTER_EXTRA);
         self.block_strip = room_if(model.is_filtered(), BLOCK_MARK_STRIP_WIDTH);
 
