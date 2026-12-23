@@ -109,16 +109,16 @@ fn is_effect(block: &HssBlock) -> bool {
 }
 
 /// The command that opens the tool of the active Line's block, which shows the block's settings.
-fn editor_of(open: &Open, cx: &App) -> Option<&'static str> {
+fn editor_of(open: &Open, cx: &App) -> Option<(&'static str, Value)> {
     let session = open.session.read(cx);
     let binding = HssBinding::of(session.document())?;
     let blocks = binding.generator_blocks(session.selection().active?);
     let kind = blocks.into_iter().find_map(GeneratorKind::of)?;
     match kind {
-        GeneratorKind::Gradient => Some("VIDEO_TOOL_GRADIENT"),
-        GeneratorKind::Layers => Some("GLOBAL_BLUR_AND_GLOW_LAYERS"),
-        GeneratorKind::Motion => Some("GLOBAL_APPLY_MOTION_DATA"),
-        GeneratorKind::Graph => Some("GLOBAL_NODE_EFFECTS"),
+        GeneratorKind::Gradient => Some(("VIDEO_TOOL_GRADIENT", Value::Null)),
+        GeneratorKind::Layers => Some(("GLOBAL_BLUR_AND_GLOW_LAYERS", Value::Null)),
+        GeneratorKind::Motion => Some(("GLOBAL_APPLY_MOTION_DATA", json!({ "edit": true }))),
+        GeneratorKind::Graph => Some(("GLOBAL_NODE_EFFECTS", Value::Null)),
         GeneratorKind::Frames | GeneratorKind::Template => None,
     }
 }
@@ -469,7 +469,7 @@ pub(super) fn register(cx: &mut App) {
         reg.register_handler(EDIT, |_, window, cx| {
             let open = open_in(window.as_deref(), cx)?;
             match editor_of(&open, cx) {
-                Some(tool) => CommandRegistry::dispatch_global(tool, &Value::Null, window, cx),
+                Some((tool, args)) => CommandRegistry::dispatch_global(tool, &args, window, cx),
                 None => Ok(Value::Null),
             }
         });

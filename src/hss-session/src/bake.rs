@@ -1,5 +1,6 @@
 use crate::binding::HssBinding;
 use crate::edit::{HssEditError, edit_hss};
+use crate::effects::release_sources;
 use crate::generated::{GeneratedView, SourceState};
 use crate::project::{OriginKind, int_field, shown_style_name, time_field};
 use crate::rows::GeneratedLines;
@@ -85,20 +86,6 @@ fn remove_blocks(hss: &mut HssDocument, removed: &HashSet<usize>) {
     let mut at = 0..;
     hss.blocks
         .retain(|_| at.next().is_none_or(|at| !removed.contains(&at)));
-}
-
-/// Takes baked Lines out of a second generator, which would run on them once the first is gone.
-fn release(hss: &mut HssDocument, baked: &HashSet<HssId>) {
-    hss.blocks.retain_mut(|block| {
-        let sources = match block {
-            HssBlock::Effect(effect) => &mut effect.sources,
-            HssBlock::Motion(motion) => &mut motion.sources,
-            _ => return true,
-        };
-        let before = sources.len();
-        sources.retain(|source| !baked.contains(source));
-        sources.len() == before || !sources.is_empty()
-    });
 }
 
 /// The Lines that blocks show in, a karaoke block's main one: the file's own and the included ones.
@@ -337,7 +324,8 @@ fn apply(
             }
         }
         remove_blocks(hss, &plan.blocks);
-        release(hss, &plan.sources);
+        let baked: Vec<HssId> = plan.sources.iter().cloned().collect();
+        release_sources(hss, &baked, |_| true);
         Ok(())
     })?;
     for source in replaced {

@@ -226,7 +226,7 @@ fn restrict_sources(options: &mut hikari_node_effects::NodeEffectOptions<'_>, pa
     }
 }
 
-fn refusal_error(refusal: CommandRefusal, session: &DocumentSession) -> ApiResult {
+pub(crate) fn refusal_error(refusal: CommandRefusal, session: &DocumentSession) -> ApiResult {
     match refusal {
         CommandRefusal::StaleRevision => fail_with(
             errors::STALE_REVISION,
@@ -267,7 +267,7 @@ fn refusal_error(refusal: CommandRefusal, session: &DocumentSession) -> ApiResul
     }
 }
 
-fn check_writable(
+pub(crate) fn check_writable(
     host: &ApiHost<'_>,
     caller: &Caller,
     params: &Value,
