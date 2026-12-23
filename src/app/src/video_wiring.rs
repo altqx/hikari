@@ -772,6 +772,7 @@ mod tests {
         FontDiagnostic, ServiceError, SubtitleAtlas, SubtitleAtlasStatus, SubtitleDirtyRect,
         SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer, SubtitleSurface,
     };
+    use hikari_settings::{Defaults, SettingValue};
     use hikari_shell::{
         MediaSessionHandle, PanelRegistration as _, PreviewSource, VideoChange, hide_from_video,
         register_shell_window, show_on_video,
@@ -1055,6 +1056,98 @@ mod tests {
         assert_eq!(live.path(), Some(media_path(PathBuf::from("/v/3.mkv"))));
         show(fourth, cx);
         assert_eq!(live.path(), Some(media_path(PathBuf::from("/v/4.mkv"))));
+    }
+
+    struct CountingFactory(Arc<AtomicUsize>);
+    impl VideoDecoderFactory for CountingFactory {
+        fn open(&self, path: &Path) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            NamedDummyFactory.open(path)
+        }
+    }
+
+    #[gpui::test]
+    fn a_video_is_checked_once_when_its_window_is_active_and_never_opens_again(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let opened = Arc::new(AtomicUsize::new(0));
+        let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
+        cx.update(|cx| {
+            hikari_shell::install_shell_globals(cx);
+            let settings = cx.new(|_| hikari_shell::SettingsEntity::in_memory(Defaults::default()));
+            settings.update(cx, |settings, cx| {
+                for (id, value) in [
+                    (ids::VIDEO_MISSING_MATRIX, SettingValue::Int(2)),
+                    (ids::VIDEO_MISSING_LAYOUT_RES, SettingValue::Int(0)),
+                    (
+                        ids::VIDEO_UNTAGGED_MATRIX_WARNING,
+                        SettingValue::Bool(false),
+                    ),
+                ] {
+                    settings.set(id, value, cx).expect("a setting");
+                }
+            });
+            cx.set_global(SettingsHandle(settings));
+            let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(media));
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            crate::window_media::install(cx);
+            install_video_wiring(
+                cx,
+                Arc::new(CountingFactory(Arc::clone(&opened))),
+                Arc::new(RecordingSubtitleFactory {
+                    scripts: Arc::default(),
+                    created: Arc::default(),
+                }),
+            );
+            crate::media_tabs::install_media_tabs(cx);
+        });
+        let [first, second] = [0, 1].map(|_| {
+            cx.add_window(|_, _| gpui::Empty)
+                .update(cx, |_, window, cx| {
+                    let shell = hikari_shell::register_shell_window(window, cx);
+                    crate::window_media::open_window_media(shell, cx);
+                    shell
+                })
+                .expect("open")
+        });
+        let activate = |window, cx: &mut gpui::TestAppContext| {
+            workspace.update(cx, |workspace, cx| workspace.activate_window(window, cx));
+            cx.run_until_parked();
+        };
+        activate(first, cx);
+        let text = b"[Script Info]\nPlayResX: 320\nPlayResY: 240\n\n[Events]\n";
+        let subtitles = SubtitleDocument::new(load_subtitle(text, "ass").expect("ASS").document);
+        let document = workspace.update(cx, |workspace, cx| {
+            workspace.create_unsaved_in(first, subtitles, cx)
+        });
+        let session = workspace
+            .read_with(cx, |workspace, _| workspace.session_entity(document))
+            .expect("session");
+        let is_set = |cx: &mut gpui::TestAppContext| {
+            session.read_with(cx, |session, _| {
+                session.document().script_info(b"YCbCr Matrix").is_some()
+            })
+        };
+
+        cx.update(|cx| {
+            open_video_then(
+                PathBuf::from("/v/a.mkv"),
+                VideoAudio::KeepLoaded,
+                |_, _| {},
+                cx,
+            );
+        });
+        activate(second, cx);
+        assert_eq!((opened.load(Ordering::Relaxed), is_set(cx)), (1, false));
+        activate(first, cx);
+        assert!(is_set(cx));
+
+        session.update(cx, |session, cx| session.undo(cx));
+        assert!(!is_set(cx));
+        activate(second, cx);
+        activate(first, cx);
+        assert_eq!((opened.load(Ordering::Relaxed), is_set(cx)), (1, false));
     }
 
     #[gpui::test]
