@@ -250,6 +250,7 @@ impl PullRequestView {
                 base: changes.since.clone(),
                 head: self.request.head_commit.clone(),
             },
+            is_stashed: false,
         };
         self.files.picked = Some(index);
         self.files.scroll.scroll_to_item(index);
