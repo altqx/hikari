@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Div,
-    Entity, EventEmitter, FocusHandle, Focusable, FontFeatures, FontWeight, Global,
+    Entity, EventEmitter, FocusHandle, Focusable, FontFeatures, FontWeight, Global, HighlightStyle,
     InteractiveElement, IntoElement, MouseButton, ParentElement as _, Pixels, Render, RenderOnce,
-    SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription, TextRun,
-    WeakEntity, Window, accesskit, canvas, div, prelude::FluentBuilder as _, px, relative, size,
+    SharedString, Size, StatefulInteractiveElement as _, Styled as _, StyledText, Subscription,
+    TextRun, WeakEntity, Window, accesskit, canvas, div, prelude::FluentBuilder as _, px, relative,
+    size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::ControlA11yExt as _;
@@ -993,6 +994,9 @@ impl SpellCheckerPanel {
             Some(Tier::Project) => to_project.clone(),
             Some(Tier::Mine) => to_mine.clone(),
         };
+        let word_range = found.before.len()..found.before.len() + found.text.len();
+        let word_colour = HighlightStyle::color(rgba(found.colour).into());
+        let context = format!("{}{}{}", found.before, found.text, found.after);
         let word_size = type_role_size(20.0, cx);
         let small = type_role_size(12.0, cx);
         let word_column = div()
@@ -1036,14 +1040,9 @@ impl SpellCheckerPanel {
             }))
             .child(
                 div()
-                    .flex()
-                    .flex_row()
                     .text_color(rgba(c.muted))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(found.before)
-                    .child(div().text_color(rgba(found.colour)).child(found.text))
-                    .child(found.after),
+                    .truncate()
+                    .child(StyledText::new(context).with_highlights([(word_range, word_colour)])),
             )
             .child(
                 div()
@@ -1222,7 +1221,7 @@ impl SpellCheckerPanel {
             .gap(px(COLUMN_GAP))
             .child(word_column)
             .child(suggestions)
-            .child(actions.w(px(ACTIONS_WIDTH)))
+            .child(actions.self_start().w(px(ACTIONS_WIDTH)))
             .into_any_element()
     }
 
