@@ -1380,7 +1380,7 @@ Writes a plugin from the authoring guide's template into the AI plugins folder a
 | `version` | string |  | Semantic version; default 0.1.0. At most 64 characters. |
 | `description` | string |  | At most 1000 characters. |
 | `tier` | one of `restricted` or `unrestricted` |  | restricted (default) runs in the sandbox without ffi, io, os and debug; unrestricted needs the user's full trust at install. |
-| `permissions` | object |  | The manifest's permissions: documents.all, network {hosts, reason}, files, vcs.read. |
+| `permissions` | object |  | The manifest's permissions: documents.all, network {hosts, reason}, files, vcs.read, vcs.write, hosts. |
 | `commands` | array of objects | yes | 1 to 256 items. |
 | `commands[].id` | string | yes | `pattern`: `"^[a-z0-9]+(-[a-z0-9]+)*$"`. |
 | `commands[].title` | string | yes | 1 to 80 characters. |

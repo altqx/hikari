@@ -903,7 +903,7 @@ function Change:set_info(key, value) end
 ---@field version? string Semantic version; default 0.1.0.
 ---@field description? string
 ---@field tier? "restricted"|"unrestricted" restricted (default) runs in the sandbox without ffi, io, os and debug; unrestricted needs the user's full trust at install.
----@field permissions? table<string, any> The manifest's permissions: documents.all, network {hosts, reason}, files, vcs.read.
+---@field permissions? table<string, any> The manifest's permissions: documents.all, network {hosts, reason}, files, vcs.read, vcs.write, hosts.
 ---@field commands { id: string, title: string }[]
 ---@field code? string main.lua, registering each command with hikari.commands.register; the guide's first plugin when omitted.
 ---@field files? { path: string, text: string }[] More files beside main.lua and hikari-plugin.json.

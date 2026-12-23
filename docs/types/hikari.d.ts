@@ -1254,7 +1254,7 @@ export interface PluginsScaffoldParams {
     description?: string;
     /** restricted (default) runs in the sandbox without ffi, io, os and debug; unrestricted needs the user's full trust at install. */
     tier?: "restricted" | "unrestricted";
-    /** The manifest's permissions: documents.all, network {hosts, reason}, files, vcs.read. */
+    /** The manifest's permissions: documents.all, network {hosts, reason}, files, vcs.read, vcs.write, hosts. */
     permissions?: { [key: string]: Json };
     commands: {
         id: string;
