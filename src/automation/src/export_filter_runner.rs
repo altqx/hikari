@@ -175,6 +175,7 @@ fn ask_dialog(
     match (outcome, host.last_dialog()) {
         (RunOutcome::Ok, Some(dialog)) => Ok(dialog),
         (RunOutcome::Cancelled | RunOutcome::ForceStopped, _) => Err(ExportFilterError::Cancelled),
+        _ if cancel.load(Ordering::Acquire) => Err(ExportFilterError::Cancelled),
         _ => Err(ExportFilterError::ScriptError(error_text(host, message))),
     }
 }
