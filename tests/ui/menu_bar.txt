@@ -105,6 +105,10 @@ Subtitles > -
 Subtitles > Blur and glow layers… [GLOBAL_BLUR_AND_GLOW_LAYERS]
 Subtitles > Build layers with the last values [GLOBAL_BLUR_AND_GLOW_LAYERS_REPEAT]
 Subtitles > Typesetting graph… [GLOBAL_TYPESETTING_GRAPH]
+Subtitles > Generated lines >
+Subtitles > Generated lines > Bake all [GLOBAL_BAKE_ALL_GENERATED_LINES]
+Subtitles > Generated lines > Reroll all [GLOBAL_REROLL_ALL_GENERATED_LINES]
+Subtitles > Generated lines > Update rules… [GLOBAL_UPDATE_GENERATED_LINE_RULES]
 Subtitles > -
 Subtitles > Style manager [GLOBAL_OPEN_STYLE_MANAGER]
 Subtitles > Script properties [GLOBAL_OPEN_ASS_PROPERTIES]

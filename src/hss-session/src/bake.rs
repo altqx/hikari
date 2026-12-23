@@ -6,8 +6,8 @@ use crate::rows::GeneratedLines;
 use hikari_ass::KARA_FROM_KEY;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
-    CURRENT_ENGINE, EFFECT_FROM_KEY, EffectKind, GeneratedAssLine, HssBlock, HssDocument, HssId,
-    IdError, KaraokeBlock, TextDirection,
+    CURRENT_ENGINE, EFFECT_FROM_KEY, EffectKind, GeneratedAssLine, GraphBlock, HssBlock,
+    HssDocument, HssId, IdError, KaraokeBlock, TextDirection,
 };
 use hikari_subtitle::{Arranged, Extradata, Line, LineId, LineVisibility, SharedLine};
 use std::collections::{HashMap, HashSet};
@@ -43,10 +43,12 @@ impl From<HssEditError<Infallible>> for GeneratedEditError {
     }
 }
 
-/// The ordinary Lines a bake made, by source, in Document order.
+/// The ordinary Lines that generated ones became, by source, in the order they were generated in.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Baked {
     pub sources: Vec<(LineId, Vec<LineId>)>,
+    /// How many sources with generated Lines weren't baked.
+    pub left: usize,
 }
 
 impl Baked {
@@ -223,7 +225,7 @@ fn baked_line(made: &GeneratedAssLine, source: &Line, direction: TextDirection) 
             key: key.as_bytes().to_vec(),
             value: value.clone(),
         });
-    SharedLine::new(Line {
+    let line = Line {
         comment: made.comment,
         layer: int_field(made.layer),
         start: time_field(made.start),
@@ -236,6 +238,48 @@ fn baked_line(made: &GeneratedAssLine, source: &Line, direction: TextDirection) 
         effect: made.effect.as_bytes().to_vec(),
         text: without_direction_marks(&made.text, direction).into_bytes(),
         extra: extra.collect(),
+        ..Line::default()
+    };
+    in_place_of(line, source)
+}
+
+/// The Lines of `karaoke` that still show beside what its graphs made: a graph takes the place of the Lines in its
+/// style, and a template that of all of them.
+fn plain_lines(hss: &HssDocument, karaoke: &KaraokeBlock, made: &[GeneratedAssLine]) -> Vec<Line> {
+    let has_template = hss.blocks.iter().any(
+        |block| matches!(block, HssBlock::Template(template) if template.selects(&karaoke.style)),
+    );
+    let graphs: HashMap<String, &GraphBlock> = hss
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            HssBlock::Graph(graph) => Some((format!("fx {}", graph.name), graph)),
+            _ => None,
+        })
+        .collect();
+    let ran: Option<Vec<&GraphBlock>> = made
+        .iter()
+        .map(|line| graphs.get(&line.effect).copied())
+        .collect();
+    let Some(ran) = ran.filter(|_| !has_template) else {
+        return Vec::new();
+    };
+    let is_replaced = |line: &Line| {
+        ran.iter().any(|graph| {
+            let style = graph.style.as_deref();
+            style.is_none_or(|style| shown_style_name(style).as_bytes() == line.style)
+        })
+    };
+    let mut lines = karaoke.plain_lines();
+    lines.retain(|line| !is_replaced(line));
+    lines
+}
+
+/// The Lines to put beside a source, with whether a block made each.
+type Beside = Vec<(SharedLine, bool)>;
+
+fn in_place_of(line: Line, source: &Line) -> SharedLine {
+    SharedLine::new(Line {
         group: source.group,
         outer_groups: source.outer_groups.clone(),
         visibility: if source.is_in_closed_group() {
@@ -245,7 +289,7 @@ fn baked_line(made: &GeneratedAssLine, source: &Line, direction: TextDirection) 
         },
         edited: true,
         inserted: true,
-        ..Line::default()
+        ..line
     })
 }
 
@@ -264,22 +308,24 @@ fn apply(
         let Some(source) = lines.get(id).and_then(|line| document.line(*line)) else {
             continue;
         };
-        let baked = view.lines.get(id).into_iter().flatten().map(|made| {
+        let made = view.lines.get(id).map_or(&[][..], Vec::as_slice);
+        let baked = made.iter().map(|made| {
             let direction = direction_of.get(&*shown_style_name(&made.style));
-            baked_line(made, source, direction.copied().unwrap_or_default())
+            let line = baked_line(made, source, direction.copied().unwrap_or_default());
+            (line, true)
         });
-        let mut baked: Vec<SharedLine> = baked.collect();
-        match view.before_own.get(id) {
-            Some(&own) => {
-                let above = baked.split_off(own.min(baked.len()));
-                before.insert(source.id, baked);
-                after.insert(source.id, above);
-            }
-            None => {
-                after.insert(source.id, baked);
-                replaced.push(source.id);
-            }
+        let mut baked: Beside = baked.collect();
+        if let Some(karaoke) = binding.karaoke_of(source.id) {
+            let plain = plain_lines(&binding.hss, karaoke, made).into_iter();
+            baked.splice(0..0, plain.map(|line| (in_place_of(line, source), false)));
+        } else if let Some(&own) = view.before_own.get(id) {
+            let above = baked.split_off(own.min(baked.len()));
+            before.insert(source.id, baked);
+            baked = above;
+        } else {
+            replaced.push(source.id);
         }
+        after.insert(source.id, baked);
     }
 
     edit_hss(document, |hss| {
@@ -306,8 +352,8 @@ fn apply(
 
 fn place(
     document: &mut SubtitleDocument,
-    mut before: HashMap<LineId, Vec<SharedLine>>,
-    mut after: HashMap<LineId, Vec<SharedLine>>,
+    mut before: HashMap<LineId, Beside>,
+    mut after: HashMap<LineId, Beside>,
 ) -> Baked {
     let is_part = |line: LineId| {
         let origin = HssBinding::of(document).and_then(|binding| binding.origins.get(&line));
@@ -318,10 +364,14 @@ fn place(
     };
     let mut order = Vec::new();
     let mut source_of = Vec::new();
-    let mut waiting: Option<(LineId, Vec<SharedLine>)> = None;
-    let mut put = |order: &mut Vec<_>, source: LineId, lines: Vec<SharedLine>| {
-        source_of.extend((order.len()..).zip(&lines).map(|(at, _)| (at, source)));
-        order.extend(lines.into_iter().map(Arranged::New));
+    let mut waiting: Option<(LineId, Beside)> = None;
+    let mut put = |order: &mut Vec<_>, source: LineId, lines: Beside| {
+        for (line, is_made) in lines {
+            if is_made {
+                source_of.push((order.len(), source));
+            }
+            order.push(Arranged::New(line));
+        }
     };
     for line in document.lines() {
         if !is_part(line.id)
@@ -400,12 +450,17 @@ pub fn bake_all(
     let binding = HssBinding::of(document).ok_or(GeneratedEditError::NotHss)?;
     let planner = Planner::of(binding, document, view);
     let mut plan = Plan::default();
-    for id in view.lines.keys() {
+    let made = view.lines.iter().filter(|(_, lines)| !lines.is_empty());
+    let made: Vec<&HssId> = made.map(|(id, _)| id).collect();
+    for id in &made {
         if let Some(&line) = planner.shown.own.get(id) {
             planner.add(&mut plan, line, id).ok();
         }
     }
-    apply(document, view, &plan)
+    let left = made.iter().filter(|id| !plan.sources.contains(**id));
+    let left = left.count();
+    let baked = apply(document, view, &plan)?;
+    Ok(Baked { left, ..baked })
 }
 
 /// Removes the effect and motion blocks of `sources`, which stay as ordinary Lines. Gives how many blocks went.

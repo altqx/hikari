@@ -55,6 +55,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "",
     ),
     (
+        "GLOBAL_BAKE_ALL_GENERATED_LINES",
+        "main-window-bakes-every-generated-line",
+        "",
+    ),
+    (
         "GLOBAL_BLUR_AND_GLOW_LAYERS",
         "main-window-builds-glow-border-and-shadow",
         "",
@@ -417,6 +422,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "",
     ),
     (
+        "GLOBAL_REROLL_ALL_GENERATED_LINES",
+        "main-window-rerolls-every-generated-line",
+        "",
+    ),
+    (
         "GLOBAL_REVERT_MOTION_DATA",
         "main-window-puts-the-tracked-lines-of",
         "",
@@ -675,6 +685,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
     (
         "GLOBAL_UNDO_TO_LAST_SAVE",
         "main-window-undoes-every-change-since-the",
+        "",
+    ),
+    (
+        "GLOBAL_UPDATE_GENERATED_LINE_RULES",
+        "main-window-updates-the-rules",
         "",
     ),
     (

@@ -20,6 +20,9 @@ include: op.hss
 [style Default]
 font: 48 Arial
 
+[style Graphed]
+font: 48 Arial
+
 [style Hebrew]
 font: 48 Arial
 direction: rtl
@@ -61,11 +64,29 @@ translation: Light
 style: Hebrew
 ~ 0 no
 
+[karaoke r6m2q4zc] 17 18
+style: Graphed
+~ 0 mi
+~ 50 zu
+kanji-style: Hebrew
+kanji-skip
+kanji:
+  2 水
+translation-style: Graphed
+translation: Water
+
 [template t4m7k2qa]
 class: syl
 style: Default
 body:
   {\\an5}
+
+[graph h3m6k2qb] Bubbles
+style: Graphed
+body:
+  {
+    \"nodes\": []
+  }
 
 [graph h3m6k2qa] Sparkles
 style: Default
@@ -140,12 +161,20 @@ impl GeneratorProvider for Two {
 
     fn run_graph(
         &self,
-        _: &GraphBlock,
+        graph: &GraphBlock,
         source: &HssBlock,
         ctx: &GeneratorContext<'_>,
     ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
         match source {
-            HssBlock::Karaoke(_) => two("graph", source, ctx),
+            HssBlock::Karaoke(_) => {
+                let made = two("graph", source, ctx)?;
+                Ok(made.map(|mut lines| {
+                    for line in &mut lines {
+                        line.effect = format!("fx {}", graph.name);
+                    }
+                    lines
+                }))
+            }
             _ => Ok(None),
         }
     }
@@ -235,7 +264,8 @@ fn baking_keeps_every_line_that_compiles_and_undo_brings_the_blocks_back() {
 
     let (_, made) = compiled(session.document());
     run(&mut session, |doc| {
-        assert_eq!(bake_all(doc, &made).unwrap().line_count(), 2 + 2 + 2 + 4);
+        let baked = bake_all(doc, &made).unwrap();
+        assert_eq!((baked.line_count(), baked.left), (2 + 2 + 2 + 4 + 2, 1));
         true
     });
     let baked = saved(session.document());

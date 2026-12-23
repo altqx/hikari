@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod chance;
 mod frames;
 mod gradient;
 mod graph;
@@ -17,6 +18,7 @@ use hikari_motion_data::FrameTimes;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use chance::uses_chance;
 pub use scratch::{WholeFile, generated_line, source_document};
 pub use services::{AudioPeaks, Services};
 

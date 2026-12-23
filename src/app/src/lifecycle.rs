@@ -20,6 +20,7 @@ mod end_signals;
 mod file_menu;
 mod help_dialogs;
 pub(crate) mod hss;
+mod generated_lines;
 mod hss_bars;
 mod hss_convert;
 mod hss_problem_text;
