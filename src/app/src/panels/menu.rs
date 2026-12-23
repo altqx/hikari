@@ -139,7 +139,7 @@ pub(super) fn open_panel_menu(
     cx.global_mut::<Panels>().menu_target = Some(name.to_owned());
     let anchor = anchor.unwrap_or_else(|| point(px(0.0), px(0.0)));
     let target = name.to_owned();
-    let panel_handler = panel_menu_handler(name, cx).filter(|_| !window_menu);
+    let panel_handler = (!window_menu).then(|| panel_menu_handler(name, cx));
     let spec = ContextMenuSpec::new(anchor, items).on_activate(move |row, args, window, cx| {
         cx.global_mut::<Panels>().menu_target = Some(target.clone());
         panel_handler

@@ -21,14 +21,13 @@ use hikari_editor_core::SyntaxRun;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::controls::{
     Button, ComboBox, ControlColours, HkTooltip as _, ProgressBar, ScrollBar, SpinBox,
-    SpinBoxEvent, TEXT_AREA_WRAP_ROOM, TextField, ToolButton, control_focus, control_scope,
-    focus_as_tab, focus_outline, icon_element, padded_text_area, pressable, rgba, tab_focused,
-    with_opacity,
+    SpinBoxEvent, TEXT_AREA_WRAP_ROOM, TextField, control_focus, control_scope, focus_as_tab,
+    focus_outline, icon_element, padded_text_area, pressable, rgba, tab_focused, with_opacity,
 };
 use hikari_shell::{
-    ContextMenuSpec, GuideSurface, I18nEntity, I18nHandle, LineLoop, LuaTrustBar,
-    MediaSessionHandle, MenuItem, PanelDescriptor, PanelRegistration, active_theme,
-    context_menu_for, guide_url, show_context_menu,
+    ContextMenuSpec, GuideSurface, HeaderTool, HeaderTools, I18nEntity, I18nHandle, LineLoop,
+    LuaTrustBar, MediaSessionHandle, MenuItem, PanelDescriptor, PanelRegistration, TextMenu,
+    active_theme, context_menu_for, guide_url, header_row, show_context_menu,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
@@ -436,6 +435,7 @@ struct PickerRow {
 pub struct TemplateEditorView {
     editor: Entity<TemplateEditor>,
     focus: FocusHandle,
+    header: HeaderTools,
     list_focus: FocusHandle,
     effect: Entity<InputState>,
     layer: Entity<SpinBox>,
@@ -531,6 +531,7 @@ impl TemplateEditorView {
         let mut this = Self {
             editor,
             focus: cx.focus_handle(),
+            header: HeaderTools::default(),
             list_focus: cx.focus_handle().tab_stop(true),
             effect,
             layer,
@@ -1681,7 +1682,7 @@ impl TemplateEditorView {
         &self,
         shown: &Shown,
         c: &ControlColours,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let runs = self
@@ -1719,13 +1720,19 @@ impl TemplateEditorView {
             .bordered(false)
             .disabled(!shown.editable)
             .aria_label(tr(cx, "template-editor-template-text"))
+            .aria_description(shown.problem.clone())
             .font_family(ui.mono_family.clone())
             .text_size(ui.size)
             .line_height(ui.mono_text_line_height(ui.size, cx))
             .text_color(rgba(if shown.editable { c.text } else { c.disabled }));
-        div()
+        let menu = TextMenu::new(&self.text, window, cx);
+        let frame = if shown.editable {
+            menu.attach(div(), cx)
+        } else {
+            div()
+        };
+        frame
             .id("template-text")
-            .aria_description(shown.problem.clone())
             .relative()
             .w_full()
             .min_h(px(TEXT_MIN_HEIGHT))
@@ -2166,60 +2173,73 @@ impl TemplateEditorView {
             .into_any_element()
     }
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn header_tools(&self, cx: &mut Context<Self>) -> [HeaderTool; 3] {
         let editor = self.editor.read(cx);
         let c = editor.controller();
         let on_video = c.preview_on_video();
-        let has_problems = c.has_problems();
         let (can_apply, has_source) = editor.session(cx).map_or((false, false), |session| {
             (c.can_apply(session), c.source().is_some())
         });
         let looping = LineLoop::is_looping(cx);
-        let apply = Button::new("template-apply", tr(cx, "template-editor-apply-templates"))
-            .primary()
-            .aria_label(tr(cx, "template-editor-apply-templates"))
-            .disabled(!can_apply)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.editor.update(cx, |editor, cx| editor.apply(false, cx));
-            }));
-        let hint = div().id("template-apply-hint").ml(px(6.0)).child(apply);
-        let hint = if !can_apply && has_problems {
-            hint.hk_tooltip_after(tr(cx, "template-editor-apply-is-off-while-a"), TIP_DELAY)
-        } else {
-            hint
+        let view = cx.entity();
+        let does = |act: fn(&mut Self, &mut Context<Self>)| {
+            let view = view.clone();
+            move |_: &mut Window, cx: &mut App| view.update(cx, act)
         };
-        div()
-            .flex()
-            .items_center()
-            .gap(px(2.0))
-            .child(
-                ToolButton::new(
-                    "template-on-video",
-                    "show",
-                    tr(cx, "template-editor-preview-on-the-video"),
-                )
-                .checked(on_video)
-                .on_click(cx.listener(|this, _, _, cx| {
+        [
+            HeaderTool::new(
+                "template-on-video",
+                tr(cx, "template-editor-preview-on-the-video"),
+                does(|this, cx| {
                     this.edit(cx, |c, _| c.set_preview_on_video(!c.preview_on_video()));
-                })),
+                }),
             )
-            .child(
-                ToolButton::new(
-                    "template-loop",
-                    "loop",
-                    tr(cx, "template-editor-loop-the-line"),
-                )
-                .checked(looping)
-                .disabled(!LineLoop::has_video(cx) || !has_source)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if looping {
+            .icon("show")
+            .checked(on_video),
+            HeaderTool::new(
+                "template-loop",
+                tr(cx, "template-editor-loop-the-line"),
+                does(|this, cx| {
+                    if LineLoop::is_looping(cx) {
                         this.line_loop.stop(cx);
                     } else if let Some(span) = this.source_span(cx) {
                         this.line_loop.start(span, cx);
                     }
                     cx.notify();
-                })),
+                }),
             )
+            .icon("loop")
+            .checked(looping)
+            .enabled(LineLoop::has_video(cx) && has_source),
+            HeaderTool::new(
+                "template-apply",
+                tr(cx, "template-editor-apply-templates"),
+                does(|this, cx| {
+                    this.editor.update(cx, |editor, cx| editor.apply(false, cx));
+                }),
+            )
+            .enabled(can_apply),
+        ]
+    }
+
+    fn render_toolbar(&self, tools: &[HeaderTool; 3], cx: &App) -> AnyElement {
+        let [on_video, looping, apply] = tools;
+        let run = Rc::clone(&apply.run);
+        let button = Button::new(apply.id.clone(), apply.text.clone())
+            .primary()
+            .aria_label(apply.text.clone())
+            .disabled(!apply.enabled)
+            .on_click(move |_, window, cx| run(window, cx));
+        let hint = div().id("template-apply-hint").ml(px(6.0)).child(button);
+        let has_problems = self.editor.read(cx).controller().has_problems();
+        let hint = if !apply.enabled && has_problems {
+            hint.hk_tooltip_after(tr(cx, "template-editor-apply-is-off-while-a"), TIP_DELAY)
+        } else {
+            hint
+        };
+        header_row()
+            .child(on_video.button())
+            .child(looping.button())
             .child(hint)
             .into_any_element()
     }
@@ -2409,10 +2429,13 @@ impl Panel for TemplateEditorView {
 
     fn title_suffix(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        Some(self.render_toolbar(cx))
+        let tools = self.header_tools(cx);
+        let row = self.render_toolbar(&tools, cx);
+        self.header
+            .fit(PANEL_TEMPLATE_EDITOR, tools.into(), row, window, cx)
     }
 }
 

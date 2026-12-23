@@ -12,7 +12,8 @@ use hikari_shell::menu_ids::{
 };
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
-    PanelAction, SettingsHandle, WorkspaceHandle, active_settings_window, request_panel,
+    I18nHandle, LogSeverity, PanelAction, SettingsHandle, WorkspaceHandle, active_settings_window,
+    log_notice, request_panel,
 };
 use hikari_tools_ui::{FindReplacePanelView, is_empty_command_args, run_find_replace_command};
 use serde_json::{Value, json};
@@ -33,6 +34,8 @@ const TOGGLE_LEFT_SIDE_BAR: &str = "GLOBAL_TOGGLE_LEFT_SIDE_BAR";
 const TOGGLE_RIGHT_SIDE_BAR: &str = "GLOBAL_TOGGLE_RIGHT_SIDE_BAR";
 const SWAP_SIDE_BARS: &str = "GLOBAL_SWAP_SIDE_BARS";
 const NODE_EFFECTS_COMMANDS: [&str; 2] = ["GLOBAL_NODE_EFFECTS", "GLOBAL_TOGGLE_NODE_EFFECTS"];
+
+const TYPESETTING_GRAPH: &str = "GLOBAL_TYPESETTING_GRAPH";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Opens {
@@ -398,6 +401,31 @@ pub(super) fn register(cx: &mut App) {
                 }
             });
         }
+
+        ensure(reg, TYPESETTING_GRAPH);
+        reg.register_handler(TYPESETTING_GRAPH, |_, _, cx| {
+            in_main_window(cx, |_, window, cx| {
+                if NodeEffects::of(window, cx).update(cx, NodeEffects::target_selected_lines) {
+                    set_node_effects(true, window, cx);
+                    return;
+                }
+                let title = cx
+                    .global::<I18nHandle>()
+                    .0
+                    .read(cx)
+                    .get("node-effects-select-the-lines-a-typesetting")
+                    .into_owned();
+                log_notice(cx, LogSeverity::Info, title, "");
+            });
+            ok()
+        });
+        reg.set_availability(TYPESETTING_GRAPH, |cx| {
+            if file_open(cx) {
+                locked_reason(cx)
+            } else {
+                CommandAvailability::Disabled(None)
+            }
+        });
 
         for command in PANEL_COMMANDS {
             ensure(reg, command.id);

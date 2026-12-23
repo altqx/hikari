@@ -1667,6 +1667,18 @@ pub(crate) fn row_action(item: &MenuItem, modifiers: Modifiers, cx: &App) -> Row
     }
 }
 
+/// Turns the tick of `row` in `items` over, for a menu that stays open after its row ran.
+pub(crate) fn flip_check(items: &mut [MenuItem], row: &MenuItem) {
+    for item in items {
+        let picked = &*item == row;
+        match item {
+            MenuItem::Literal(lit) if picked => lit.checked = lit.checked.map(|checked| !checked),
+            MenuItem::Submenu { items, .. } => flip_check(items, row),
+            _ => {}
+        }
+    }
+}
+
 /// Opens shortcut capture for the row's command after [`RowAction::Capture`].
 pub(crate) fn capture_shortcut(
     item: &MenuItem,

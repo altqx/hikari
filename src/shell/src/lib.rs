@@ -26,6 +26,7 @@ pub mod font_catalog_bar;
 pub mod font_family_box;
 pub mod fonts;
 pub mod guide;
+pub mod header_tools;
 pub mod held_key;
 pub mod hotkey_capture;
 pub mod i18n_layout;
@@ -148,6 +149,7 @@ pub use guide::{
     GUIDE_HOME_PATH, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface, guide_links, guide_page,
     guide_surface_name, guide_url, has_guide_page, open_guide,
 };
+pub use header_tools::{HeaderTool, HeaderToolAction, HeaderTools, header_row};
 pub use held_key::{HeldKey, after_blur};
 pub use hikari_editor_core::TagColour;
 pub use hikari_theme::{
@@ -210,7 +212,7 @@ pub use menu_bar::{
     menu_row_colours, parse_mnemonic,
 };
 pub use menu_data::{LAYOUT_PRESETS, default_menu_bar};
-pub use menu_help::menu_help_text;
+pub use menu_help::{menu_help_text, show_menu_help};
 pub use menu_hosts::{
     MenuHosts, ShowFocusedContextMenu, context_menu_for, dialog_host_for, dismiss_menus,
     menu_bar_for, show_context_menu, show_dialog, update_context_menu,

@@ -4,6 +4,7 @@ pub mod add_popup;
 pub mod add_popup_view;
 pub mod catalogue_text;
 pub mod controller;
+mod field_inputs;
 pub mod field_values;
 pub mod geometry;
 pub mod graph_menus;
@@ -37,7 +38,7 @@ pub use controller::{
     SourceLineRow, SourcesFilter, UrlOpener, WireProblem, WiredInputRow, port_type_title_id,
 };
 pub use field_values::{
-    TagFieldMeta, field_json, field_refusal, node_name_refusal, range_text, tag_field_meta,
+    Refusal, TagFieldMeta, field_json, field_refusal, node_name_refusal, range_text, tag_field_meta,
 };
 pub use graph_view::{NodeGraphView, PANEL_NODE_GRAPH};
 pub use inspector_view::{NodeInspectorView, PANEL_NODE_INSPECTOR};
@@ -57,4 +58,15 @@ thread_local! {
 
 pub(crate) fn with_bundled_i18n<R>(f: impl FnOnce(&hikari_i18n::I18n) -> R) -> R {
     BUNDLED_I18N.with(f)
+}
+
+pub(crate) fn words(i18n: Option<&hikari_i18n::I18n>, id: &str, args: &[&str]) -> String {
+    let mut named = hikari_i18n::FluentArgs::new();
+    for (at, arg) in args.iter().enumerate() {
+        named.set(format!("arg{}", at + 1), *arg);
+    }
+    match i18n {
+        Some(i18n) => i18n.format(id, &named),
+        None => with_bundled_i18n(|i18n| i18n.format(id, &named)),
+    }
 }

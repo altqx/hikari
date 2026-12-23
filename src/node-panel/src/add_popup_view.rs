@@ -1,14 +1,16 @@
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, Keystroke, MouseButton, Pixels, Point,
-    ScrollHandle, SharedString, anchored, deferred, div, point, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, FontWeight, HighlightStyle, MouseButton, Pixels, Point,
+    ScrollHandle, SharedString, StyledText, accesskit, anchored, deferred, div, point, prelude::*,
+    px,
 };
 
 use crate::controller::{CanvasWireItem, CatalogueEntry};
+use crate::field_inputs::FieldKey;
 use crate::geometry::Pt;
 use crate::graph_view::{NodeGraphView, PendingWire};
 use crate::state::NodeEffects;
 use crate::text::{tr, tr_args, tr_count};
-use crate::widgets::{Pal, TextInput, TextKey, alpha, code_spans, keycap, label, text_field};
+use crate::widgets::{Pal, alpha, code_spans, keycap, label};
 
 const CHIPS: &[(&str, &str, &[&str])] = &[
     ("all", "node-effects-all", &[]),
@@ -64,6 +66,15 @@ impl Row {
             Row::Snippet { title, .. } => title,
         }
     }
+
+    fn spoken_summary(&self) -> Option<String> {
+        match self {
+            Row::Node { entry, .. } if !entry.summary.is_empty() => {
+                Some(entry.summary.replace('`', ""))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// The Add node popup of the Graph panel (`NodeAddPopup.qml`).
@@ -72,7 +83,7 @@ pub struct AddPopup {
     pub from: Option<PendingWire>,
     pub into: Option<CanvasWireItem>,
     pub chip: &'static str,
-    pub search: TextInput,
+    pub search: String,
     pub current: Option<usize>,
     scroll: ScrollHandle,
 }
@@ -106,7 +117,7 @@ impl AddPopup {
             from,
             into,
             chip: "all",
-            search: TextInput::new(text),
+            search: text.to_owned(),
             current: None,
             scroll: ScrollHandle::new(),
         };
@@ -119,7 +130,7 @@ impl AddPopup {
     }
 
     fn query(&self) -> String {
-        self.search.trimmed().to_lowercase()
+        self.search.trim().to_lowercase()
     }
 
     fn chips(
@@ -355,7 +366,7 @@ impl AddPopup {
         let base = self.at.unwrap_or((viewport.0 / 2.0, viewport.1 / 2.0));
         self.at = Some((base.0 + 24.0, base.1 + 24.0));
         self.from = None;
-        self.search.set_text("");
+        self.search.clear();
         self.reset_current(effects, cx);
     }
 
@@ -395,67 +406,64 @@ impl AddPopup {
         self.reset_current(effects, cx);
     }
 
-    pub fn handle_key(
+    pub(crate) fn search_placeholder(&self, cx: &App) -> String {
+        tr(
+            cx,
+            if self.into.is_some() {
+                "node-effects-search-nodes-that-fit"
+            } else {
+                "node-effects-search-nodes-snippets-and-plugins"
+            },
+        )
+    }
+
+    pub(crate) fn search_for(&mut self, text: String, effects: &Entity<NodeEffects>, cx: &App) {
+        self.search = text;
+        self.reset_current(effects, cx);
+    }
+
+    pub(crate) fn field_key(
         &mut self,
-        ks: &Keystroke,
+        key: FieldKey,
         effects: &Entity<NodeEffects>,
         cx: &App,
     ) -> AddPopupAction {
-        match self.search.handle_key(ks) {
-            TextKey::Cancel => AddPopupAction::Close,
-            TextKey::Edited => {
-                self.reset_current(effects, cx);
-                AddPopupAction::None
-            }
-            key @ (TextKey::Up | TextKey::Down) => {
+        match key {
+            FieldKey::Cancel => return AddPopupAction::Close,
+            FieldKey::Accept { shift } => return self.choose(self.current, shift, effects, cx),
+            FieldKey::Up | FieldKey::Down => {
                 let rows = self.rows(effects.read(cx), cx);
-                self.current = Self::next_choosable(&rows, self.current, key == TextKey::Down);
+                self.current = Self::next_choosable(&rows, self.current, key == FieldKey::Down);
                 if let Some(i) = self.current {
                     self.scroll.scroll_to_item(i);
                 }
-                AddPopupAction::None
             }
-            TextKey::Accept => self.choose(self.current, ks.modifiers.shift, effects, cx),
-            TextKey::Tab => {
+            FieldKey::Tab { back } => {
                 if !self.fitting() {
-                    self.next_chip(if ks.modifiers.shift { -1 } else { 1 }, effects, cx);
+                    self.next_chip(if back { -1 } else { 1 }, effects, cx);
                 }
-                AddPopupAction::None
             }
-            TextKey::Moved | TextKey::Ignored => AddPopupAction::None,
         }
+        AddPopupAction::None
     }
 }
 
-fn marked(text: &str, query: &str, pal: &Pal) -> AnyElement {
+fn marked(text: &str, query: &str, pal: &Pal) -> Div {
     let lower = text.to_lowercase();
-    let found = if query.is_empty() || lower.len() != text.len() {
-        None
-    } else {
-        lower.find(query)
-    };
-    let Some(i) = found else {
-        return div()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .child(SharedString::from(text.to_owned()))
-            .into_any_element();
-    };
-    let end = i + query.len();
+    let found = (!query.is_empty() && lower.len() == text.len())
+        .then(|| lower.find(query))
+        .flatten()
+        .map(|at| {
+            (
+                at..at + query.len(),
+                HighlightStyle::color(pal.accent.into()),
+            )
+        });
     div()
-        .flex()
-        .flex_row()
         .overflow_hidden()
         .whitespace_nowrap()
-        .child(SharedString::from(text[..i].to_owned()))
-        .child(
-            div()
-                .text_color(pal.accent)
-                .child(SharedString::from(text[i..end].to_owned())),
-        )
-        .child(SharedString::from(text[end..].to_owned()))
-        .into_any_element()
+        .text_ellipsis()
+        .child(StyledText::new(text.to_owned()).with_highlights(found))
 }
 
 #[allow(clippy::too_many_lines)]
@@ -511,15 +519,6 @@ pub fn render(
     } else {
         tr(cx, "node-effects-adds-at-the-centre")
     };
-    let placeholder = tr(
-        cx,
-        if popup.into.is_some() {
-            "node-effects-search-nodes-that-fit"
-        } else {
-            "node-effects-search-nodes-snippets-and-plugins"
-        },
-    );
-
     let mut chip_row = div()
         .w_full()
         .flex()
@@ -562,7 +561,10 @@ pub fn render(
 
     let mut list = div()
         .id("node-add-list")
+        .role(accesskit::Role::List)
+        .aria_label(tr(cx, "node-effects-nodes-2843924b"))
         .flex_1()
+        .min_w_0()
         .h_full()
         .m(px(6.0))
         .flex()
@@ -575,6 +577,8 @@ pub fn render(
                 list = list.child(
                     div()
                         .id(("node-add-row", i))
+                        .role(accesskit::Role::Label)
+                        .aria_label(t.clone())
                         .h(px(24.0))
                         .flex_shrink_0()
                         .pl(px(8.0))
@@ -594,6 +598,12 @@ pub fn render(
                 let raised = pal.raised;
                 let mut r = div()
                     .id(("node-add-row", i))
+                    .role(accesskit::Role::ListItem)
+                    .aria_label(row.title().to_owned())
+                    .aria_selected(lit)
+                    .when_some(row.spoken_summary(), |row, summary| {
+                        row.aria_description(summary)
+                    })
                     .h(px(30.0))
                     .flex_shrink_0()
                     .pl(px(18.0))
@@ -661,9 +671,7 @@ pub fn render(
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(
-                    text_field("node-add-search", &popup.search, true, &placeholder, pal).w_full(),
-                )
+                .children(view.typing_field(cx))
                 .child(chip_row),
         )
         .child(div().w_full().h(px(1.0)).flex_shrink_0().bg(pal.line))

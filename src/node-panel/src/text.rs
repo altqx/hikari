@@ -78,11 +78,16 @@ pub fn with_key(cx: &App, label: &str, action: &str) -> String {
 }
 
 /// Runs the application-wide hotkey bound to `ks`, as Qt's application shortcuts do outside text input.
-pub fn dispatch_global_key(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
+pub fn dispatch_global_key(
+    ks: &Keystroke,
+    typing: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
     let Some(action) = cx.try_global::<KeymapHandle>().and_then(|k| {
         k.0.read(cx)
             .keymap()
-            .resolve_keystroke(HotkeyWindow::Global, ks, false, true)
+            .resolve_keystroke(HotkeyWindow::Global, ks, typing, true)
             .map(str::to_owned)
     }) else {
         return false;

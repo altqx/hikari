@@ -69,4 +69,4 @@ pub use toggle::{
     CheckBox, CheckState, IndexHandler, RadioButton, Segment, SegmentedButtons, Tab, TabBar,
     ToggleHandler,
 };
-pub use tooltip::{HkTooltip, TOOLTIP_DELAY, ToolTip, tooltip_body, with_tooltip};
+pub use tooltip::{HkTooltip, TOOLTIP_DELAY, tooltip_body, with_tooltip, with_tooltip_content};

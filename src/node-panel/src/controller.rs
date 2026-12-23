@@ -4,9 +4,10 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use crate::{with_bundled_i18n, words};
 use hikari_automation::SharedLuaTrust;
 use hikari_document::{DocumentSession, SessionSerial, SubtitleDocument};
-use hikari_i18n::I18n;
+use hikari_i18n::{FluentArgs, I18n};
 use hikari_node_effects::karaoke_layout::Resolution;
 use hikari_node_effects::{
     AudioPeaksInput, DocumentGraph, FieldKind, FieldSpec, GraphEnd, GraphFrame, GraphNode,
@@ -33,6 +34,7 @@ use hikari_seams::{
     NodeValue, TextMeasurePort,
 };
 use hikari_settings::{MemoryStorage, Settings};
+use hikari_shell::{GuideSurface, guide_url};
 use hikari_subtitle::{Line, LineId, Record, SectionKind, SharedLine};
 use serde_json::{Map, Value};
 
@@ -42,13 +44,12 @@ use crate::catalogue_text::{
 };
 use crate::field_values::{
     TagFieldMeta, active_tag_spec, field_json, field_refusal, kind_name, meta_for_tag,
-    node_name_refusal, range_text, tag_field_meta, tag_kind_name,
+    node_name_refusal, range_text, tag_field_meta, tag_kind_name, unit_text,
 };
 
 const RECENT_LIMIT: usize = 5;
 const COMPARE_HOLD_MS: i64 = 300;
 const EXPORT_FORMAT_KEY: &str = "nodeEffects.exportFormat";
-const NODE_GRAPH_GUIDE_URL: &str = "https://hikarisub.org/guide/node-graph";
 
 const PRESET_TEXT_IDS: &[(&str, &str, &str)] = &[
     (
@@ -735,7 +736,6 @@ pub struct NodeEffectsController {
     export_notice: Option<usize>,
     last_confirmation: Option<Confirmation>,
     compare: CompareController,
-    seed_counter: i64,
 
     applying: Option<BackgroundApplyJob>,
     preview_running: Option<Arc<NodeEffectProgress>>,
@@ -824,7 +824,6 @@ impl NodeEffectsController {
             export_notice: None,
             last_confirmation: None,
             compare: CompareController::default(),
-            seed_counter: 1,
             applying: None,
             preview_running: None,
             preview_generation: 0,
@@ -881,14 +880,15 @@ impl NodeEffectsController {
         self.lua_port_cached = None;
     }
 
-    /// Returns whether the graph's preview is made from other audio now.
-    pub fn set_audio_port(&mut self, audio: Option<(Arc<dyn AudioPeaksPort>, String)>) -> bool {
+    pub fn set_audio_port(&mut self, audio: Option<(Arc<dyn AudioPeaksPort>, String)>) {
         let heard = |audio: &Option<(Arc<dyn AudioPeaksPort>, String)>| {
             audio.as_ref().map(|(_, identity)| identity.clone())
         };
         let changed = heard(&self.audio_port) != heard(&audio);
         self.audio_port = audio;
-        changed && self.uses_audio()
+        if changed && self.uses_audio() {
+            self.schedule_preview();
+        }
     }
 
     pub fn set_video_fps(&mut self, fps: f64) {
@@ -1318,6 +1318,7 @@ impl NodeEffectsController {
         } else {
             self.targets = lines;
         }
+        self.schedule_preview();
     }
 
     fn change_choice<F>(&mut self, session: &DocumentSession, change: F)
@@ -1663,7 +1664,7 @@ impl NodeEffectsController {
         };
         self.commit(session);
         let cmd = hikari_document::Command::new(
-            b"Set script resolution",
+            b"Setting the script resolution",
             session.revision(),
             BTreeSet::new(),
             false,
@@ -2152,12 +2153,12 @@ impl NodeEffectsController {
                         constant: if wired || !has_field {
                             String::new()
                         } else {
-                            constant_text(&node_field(n, &p.name))
+                            constant_text(self.i18n.as_ref(), &node_field(n, &p.name))
                         },
                         changed,
                         fallback: if has_field {
                             let empty = new_graph_node(n.id.clone(), n.node_type.clone(), None);
-                            constant_text(&node_field(&empty, &p.name))
+                            constant_text(self.i18n.as_ref(), &node_field(&empty, &p.name))
                         } else {
                             String::new()
                         },
@@ -2177,6 +2178,15 @@ impl NodeEffectsController {
                         has_field: false,
                         shown: false,
                     });
+                }
+            } else {
+                for wire in &v.wires {
+                    if wire.to.node == n.id {
+                        add_wired_port(&mut inputs, &wire.to.port);
+                    }
+                    if wire.from.node == n.id {
+                        add_wired_port(&mut outputs, &wire.from.port);
+                    }
                 }
             }
             let mut field_rows = Vec::new();
@@ -2198,7 +2208,7 @@ impl NodeEffectsController {
                         .map(|id| choice_title(&n.node_type, &f.name, id, self.i18n.as_ref()));
                     choice
                         .filter(|title| !title.is_empty())
-                        .unwrap_or_else(|| constant_text(&val))
+                        .unwrap_or_else(|| constant_text(self.i18n.as_ref(), &val))
                 };
                 let label = field_display_name(&f.name, self.i18n.as_ref());
                 field_rows.push(CanvasCardField {
@@ -2212,12 +2222,12 @@ impl NodeEffectsController {
             let mut title = node_title(&n.node_type, self.i18n.as_ref());
             if n.node_type == "tags.tag" {
                 title.push_str(" \\");
-                title.push_str(&constant_text(&node_field(n, "tag")));
+                title.push_str(&constant_text(self.i18n.as_ref(), &node_field(n, "tag")));
             }
             let code = if n.node_type == "lua.code" {
-                constant_text(&node_field(n, "code"))
+                constant_text(self.i18n.as_ref(), &node_field(n, "code"))
             } else if is_lua_node(n) {
-                constant_text(&node_field(n, "path_expression"))
+                constant_text(self.i18n.as_ref(), &node_field(n, "path_expression"))
             } else {
                 String::new()
             };
@@ -2311,7 +2321,7 @@ impl NodeEffectsController {
             if let Some(traced) = self.trace.values.get(&full) {
                 for p in &ps.outputs {
                     if let Some(val) = traced.get(&p.name) {
-                        values.push((p.name.clone(), node_value_text(val)));
+                        values.push((p.name.clone(), node_value_text(self.i18n.as_ref(), val)));
                     }
                 }
             }
@@ -2431,8 +2441,7 @@ impl NodeEffectsController {
                 && let Some(val) = row.value.as_ref().and_then(Value::as_f64)
             {
                 let frames = (val * self.video_fps / 1_000.0).round() as i64;
-                let noun = if frames == 1 { "frame" } else { "frames" };
-                row.suffix = Some(format!("≈ {frames} {noun}"));
+                row.suffix = Some(frames_text(self.i18n.as_ref(), frames));
             }
             if node_type == "tags.move"
                 && f.name == "path_expression"
@@ -2481,6 +2490,20 @@ impl NodeEffectsController {
         })
     }
 
+    /// The field of an input that `node` shows on its card, for editing it there.
+    pub fn card_field(
+        &self,
+        node: &str,
+        input: &str,
+        doc: &SubtitleDocument,
+    ) -> Option<FormFieldRow> {
+        let v = self.view()?;
+        let node = v.nodes.iter().find(|n| n.id == node)?;
+        let spec = node_spec(&node.node_type)?;
+        let field = field_spec(&spec, input)?;
+        Some(self.build_field_row(&v, &[node], field, &self.styles(doc)))
+    }
+
     fn build_field_row(
         &self,
         graph: &NodeGraph,
@@ -2514,9 +2537,9 @@ impl NodeEffectsController {
         };
         let mut kind = kind_name(f.kind).to_owned();
         let mut unit = if f.kind == FieldKind::Time {
-            "ms".to_owned()
+            unit_text("ms", self.i18n.as_ref())
         } else {
-            f.unit.clone()
+            unit_text(&f.unit, self.i18n.as_ref())
         };
         let mut mono = (nodes[0].node_type == "drawings.shape" && f.name == "shape")
             || (nodes[0].node_type == "tags.tag" && matches!(f.name.as_str(), "tag" | "drawing"));
@@ -2525,7 +2548,7 @@ impl NodeEffectsController {
             if f.name == "value" && matches!(ts.kind, TagValueKind::Number | TagValueKind::Integer)
             {
                 kind = tag_kind_name(ts.kind).to_owned();
-                unit = ts.unit.to_owned();
+                unit = unit_text(ts.unit, self.i18n.as_ref());
                 min = ts.minimum;
                 max = ts.maximum;
             } else if f.name == "text" {
@@ -2580,7 +2603,7 @@ impl NodeEffectsController {
                     };
                     let tag_name = obj.get("tag").and_then(Value::as_str).unwrap_or("an");
                     let meta = node_tag_spec(tag_name)
-                        .map(meta_for_tag)
+                        .map(|spec| meta_for_tag(spec, self.i18n.as_ref()))
                         .unwrap_or(TagFieldMeta {
                             tag: tag_name.to_owned(),
                             kind: "Number".to_owned(),
@@ -2628,7 +2651,7 @@ impl NodeEffectsController {
             choice_items,
             minimum: min,
             maximum: max,
-            range: range_text(min, max),
+            range: range_text(min, max, self.i18n.as_ref()),
             unit,
             suffix: None,
             mono,
@@ -2656,21 +2679,22 @@ impl NodeEffectsController {
             .iter()
             .filter_map(|id| v.nodes.iter().find(|n| n.id == *id))
             .collect();
-        field_refusal(&nodes, field, value)
+        field_refusal(&nodes, field, value).map(|refusal| refusal.text(self.i18n.as_ref()))
     }
 
     pub fn node_field_refusal(&self, node_id: &str, field: &str, value: &Value) -> Option<String> {
         let v = self.view()?;
         let node = v.nodes.iter().find(|n| n.id == node_id)?;
-        field_refusal(&[node], field, value)
+        field_refusal(&[node], field, value).map(|refusal| refusal.text(self.i18n.as_ref()))
     }
 
     pub fn tag_field_meta(&self, tag: &str) -> Option<TagFieldMeta> {
-        tag_field_meta(tag)
+        tag_field_meta(tag, self.i18n.as_ref())
     }
 
     pub fn node_name_refusal(&self, from: &str, to: &str) -> Option<String> {
         node_name_refusal(self.view().as_ref(), from, to)
+            .map(|refusal| refusal.text(self.i18n.as_ref()))
     }
 
     pub fn set_selected_field(
@@ -3620,7 +3644,10 @@ impl NodeEffectsController {
 
     pub fn node_guide_url(&self, node_type: &str) -> String {
         let anchor = node_type.replace('.', "-");
-        format!("{NODE_GRAPH_GUIDE_URL}#node-{anchor}")
+        format!(
+            "{}#node-{anchor}",
+            guide_url(GuideSurface::Panel, "NodeGraph")
+        )
     }
 
     pub fn open_node_guide(&self, node_type: &str) -> bool {
@@ -3629,7 +3656,7 @@ impl NodeEffectsController {
     }
 
     pub fn open_trust_guide(&self) -> bool {
-        let url = format!("{NODE_GRAPH_GUIDE_URL}#lua-trust");
+        let url = format!("{}#lua-trust", guide_url(GuideSurface::Panel, "NodeGraph"));
         self.url_opener.as_ref().is_some_and(|open| open(&url))
     }
 
@@ -3643,9 +3670,11 @@ impl NodeEffectsController {
     }
 
     pub fn new_seed(&mut self, session: &DocumentSession) {
-        self.seed_counter = (self.seed_counter * 1_103_515_245 + 12_345) & 0x7fff_ffff;
-        let next = (self.seed_counter % 999_999) + 1;
-        self.set_seed(next, session);
+        let mut random = [0; 4];
+        if getrandom::fill(&mut random).is_ok() {
+            let seed = i64::from(u32::from_le_bytes(random) % 999_999) + 1;
+            self.set_seed(seed, session);
+        }
     }
 
     pub fn set_all_styles(&mut self, all: bool, session: &DocumentSession) {
@@ -3692,7 +3721,10 @@ impl NodeEffectsController {
             via: Vec::new(),
         });
         let laid = laid_out_graph(graph);
-        let name = free_graph_name(session.document(), "New graph");
+        let name = free_graph_name(
+            session.document(),
+            &words(self.i18n.as_ref(), "node-effects-new-graph", &[]),
+        );
         let style = default_style(session.document(), self.source);
         let mut added = None;
         let ok = self.run_graph_command(session, |s| {
@@ -4056,7 +4088,10 @@ impl NodeEffectsController {
         let (Some(g), Some(graph)) = (self.current_graph().cloned(), self.graph.clone()) else {
             return false;
         };
-        let name = free_graph_name(session.document(), &format!("{} copy", g.name));
+        let name = free_graph_name(
+            session.document(),
+            &words(self.i18n.as_ref(), "node-effects-copy-dbdb9455", &[&g.name]),
+        );
         let mut added = None;
         let ok = self.run_graph_command(session, |s| {
             if let Ok(line) = add_graph(s, &name, &g.style, &graph, Some("Duplicate graph")) {
@@ -4468,18 +4503,53 @@ pub fn port_type_title_id(pt: PortType) -> &'static str {
     }
 }
 
-fn constant_text(j: &Value) -> String {
+fn add_wired_port(ports: &mut Vec<CanvasPortItem>, name: &str) {
+    if ports.iter().any(|port| port.name == name) {
+        return;
+    }
+    ports.push(CanvasPortItem {
+        name: name.to_owned(),
+        port_type: port_type_name(PortType::Any).to_owned(),
+        type_title_id: port_type_title_id(PortType::Any),
+        wired: true,
+        constant: String::new(),
+        changed: false,
+        fallback: String::new(),
+        has_field: false,
+        shown: false,
+    });
+}
+
+fn frames_text(i18n: Option<&I18n>, frames: i64) -> String {
+    let mut args = FluentArgs::new();
+    args.set("count", frames);
+    match i18n {
+        Some(i18n) => i18n.format("node-effects-frame-s", &args),
+        None => with_bundled_i18n(|i18n| i18n.format("node-effects-frame-s", &args)),
+    }
+}
+
+fn yes_or_no(i18n: Option<&I18n>, yes: bool) -> String {
+    let id = if yes {
+        "node-effects-yes"
+    } else {
+        "node-effects-no"
+    };
+    words(i18n, id, &[])
+}
+
+fn constant_text(i18n: Option<&I18n>, j: &Value) -> String {
     if let Some(d) = j.as_f64() {
         return format_number(d);
     }
     if let Some(b) = j.as_bool() {
-        return if b { "yes" } else { "no" }.to_owned();
+        return yes_or_no(i18n, b);
     }
     if let Some(s) = j.as_str() {
         return s.to_owned();
     }
     if let Some(arr) = j.as_array() {
-        let parts: Vec<String> = arr.iter().map(constant_text).collect();
+        let parts: Vec<String> = arr.iter().map(|part| constant_text(i18n, part)).collect();
         return format!("({})", parts.join(", "));
     }
     String::new()
@@ -4496,10 +4566,10 @@ fn format_number(v: f64) -> String {
     }
 }
 
-fn node_value_text(v: &NodeValue) -> String {
+fn node_value_text(i18n: Option<&I18n>, v: &NodeValue) -> String {
     match v {
         NodeValue::Number(d) => format_number(*d),
-        NodeValue::Bool(b) => if *b { "yes" } else { "no" }.to_owned(),
+        NodeValue::Bool(b) => yes_or_no(i18n, *b),
         NodeValue::Text(s) => s.clone(),
         NodeValue::Colour(c) => format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b),
         NodeValue::Point(p) => format!("({}, {})", format_number(p.x), format_number(p.y)),

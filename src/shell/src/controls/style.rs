@@ -250,11 +250,11 @@ pub fn paint_chevron(window: &mut Window, bounds: Bounds<Pixels>, up: bool, colo
     );
 }
 
-/// qt-final's check box tick, drawn in the 14 px indicator at `origin`.
-pub fn paint_check_mark(window: &mut Window, origin: Point<Pixels>, colour: Rgba) {
-    let at = |x: f32, y: f32| point(origin.x + px(x), origin.y + px(y));
-    stroke(window, at(3.16, 6.21), at(6.34, 9.39), 1.6, colour);
-    stroke(window, at(6.03, 9.86), at(11.17, 3.74), 1.6, colour);
+/// qt-final's check box tick, drawn `zoom` times its size in the 14 px indicator at `origin`.
+pub fn paint_check_mark(window: &mut Window, origin: Point<Pixels>, zoom: f32, colour: Rgba) {
+    let at = |x: f32, y: f32| point(origin.x + px(x * zoom), origin.y + px(y * zoom));
+    stroke(window, at(3.16, 6.21), at(6.34, 9.39), 1.6 * zoom, colour);
+    stroke(window, at(6.03, 9.86), at(11.17, 3.74), 1.6 * zoom, colour);
 }
 
 #[cfg(test)]

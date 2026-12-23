@@ -14,6 +14,7 @@ pub use hikari_dock::{
 use hikari_i18n::I18n;
 
 use crate::adapters::{I18nEntity, LocaleChanged};
+use crate::header_tools::{hidden_tool_rows, run_hidden_tool};
 use crate::menu_bar::MenuItem;
 use crate::overlays::ContextMenuHandler;
 
@@ -325,16 +326,25 @@ pub fn register_panel_menu_handler(
         .insert(panel.to_owned(), Rc::new(on_activate));
 }
 
-pub fn panel_menu_handler(panel: &str, cx: &App) -> Option<ContextMenuHandler> {
-    cx.try_global::<PanelMenus>()?.handlers.get(panel).cloned()
+pub fn panel_menu_handler(panel: &str, cx: &App) -> ContextMenuHandler {
+    let own = cx
+        .try_global::<PanelMenus>()
+        .and_then(|menus| menus.handlers.get(panel).cloned());
+    let panel = panel.to_owned();
+    Rc::new(move |row, args, window, cx| {
+        run_hidden_tool(&panel, row, window, cx)
+            || own.as_ref().is_some_and(|own| own(row, args, window, cx))
+    })
 }
 
-/// The rows `panel` registered with [`register_panel_menu`], empty when it has none.
+/// The header tools of `panel` that don't fit, then its rows from [`register_panel_menu`].
 pub fn panel_menu_rows(panel: &str, cx: &mut App) -> Vec<MenuItem> {
     let rows = cx
         .try_global::<PanelMenus>()
         .and_then(|menus| menus.rows.get(panel).cloned());
-    rows.map(|rows| rows(cx)).unwrap_or_default()
+    let mut items = hidden_tool_rows(panel, cx);
+    items.extend(rows.map(|rows| rows(cx)).unwrap_or_default());
+    items
 }
 
 /// Registry of L3 [`PanelRegistration`] factories bridged directly into `hikari-dock`'s [`PanelCatalog`] and [`PanelRegistry`].

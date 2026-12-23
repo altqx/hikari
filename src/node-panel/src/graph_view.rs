@@ -4,30 +4,37 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Entity, EventEmitter, FocusHandle,
-    Focusable, Font, FontWeight, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Rgba, ScrollDelta, ScrollEvent,
-    SharedString, Subscription, Task, TextRun, Window, canvas, div, fill, point, prelude::*, px,
-    size,
+    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Div, Entity, EventEmitter,
+    FocusHandle, Focusable, Font, FontWeight, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Rgba, ScrollDelta,
+    ScrollEvent, SharedString, Subscription, Task, TextRun, Window, accesskit, anchored, canvas,
+    deferred, div, fill, point, prelude::*, px, size,
 };
+use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, Panel, PanelEvent};
-use hikari_shell::{HeldKey, HotkeyWindow, KeymapHandle, LuaTrustBar, after_blur};
+use hikari_shell::controls::{TextField, tooltip_body, with_tooltip};
+use hikari_shell::{
+    HeaderTool, HeaderTools, HeldKey, HotkeyWindow, KeymapHandle, LuaTrustBar, TextMenu, after_blur,
+};
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont};
 
 use crate::add_popup_view::{AddPopup, AddPopupAction};
-use crate::controller::{CanvasNodeItem, CanvasPortItem, CanvasWireItem};
+use crate::controller::{CanvasNodeItem, CanvasPortItem, CanvasWireItem, FormFieldRow};
+use crate::field_inputs::{FieldInputs, FieldKey, FieldText, focus_after_frame, with_field_keys};
 use crate::geometry::{
     FrameDrag, FrameEdges, GRID_STEP, Geometry, HEADER_HEIGHT, MAX_ZOOM, MIN_ZOOM, NODE_WIDTH, Pt,
     ROW_HEIGHT, Rect, RerouteDrag, WIDEST_NODE, fit, reshaped, same_wire, step_target,
     wire_controls,
 };
 use crate::graph_menus::{self, MenuContext, PortInfo};
+use crate::inspector_view::NodeInspectorView;
 use crate::state::{NodeEffects, NodeEffectsEvent};
 use crate::text::{dispatch_global_key, tr, tr_args, tr_count, wire_problem_text, with_key};
 use crate::widgets::{
-    BorderPx as _, Menu, MenuKey, Pal, TextInput, TextKey, alpha, button, darker, hsla, icon,
-    label, menu_popup, text_field, tool_button,
+    BorderPx as _, Menu, MenuKey, Pal, alpha, bounds_probe, button, card_rename_field, darker,
+    hsla, icon, icon_menu_button, label, menu_popup, on_press, primary_button, quiet_tool_button,
+    tab_stop, tool_button,
 };
 
 pub const PANEL_NODE_GRAPH: &str = "NodeGraph";
@@ -118,10 +125,27 @@ struct Snapshot {
     selection: Vec<String>,
 }
 
+/// The text field that is open over the canvas.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum CanvasField {
+    Node(String),
+    Frame(usize),
+    Connect,
+    Add,
+}
+
+const CRUMB: &str = "node-graph-crumb-";
+const ADD: &str = "node-graph-add";
+const ZOOM_OUT: &str = "node-graph-zoom-out";
+const ZOOM_100: &str = "node-graph-zoom";
+const ZOOM_IN: &str = "node-graph-zoom-in";
+const FIT: &str = "node-graph-fit";
+
 /// The Graph panel: the node canvas of Node effects mode (`NodeGraphCanvas.qml`).
 pub struct NodeGraphView {
     effects: Entity<NodeEffects>,
     focus: FocusHandle,
+    header: HeaderTools,
     stage: Rc<Cell<Bounds<Pixels>>>,
     snap: Snapshot,
     widths: HashMap<String, f64>,
@@ -148,16 +172,25 @@ pub struct NodeGraphView {
     space_held: bool,
     compare_held: Option<HeldKey>,
     _held_blur: Option<Subscription>,
-    pub minimap_shown: bool,
-    renaming: Option<(String, TextInput)>,
-    renaming_frame: Option<(usize, TextInput)>,
+    minimap_shown: bool,
+    renaming: Option<(String, String)>,
+    renaming_frame: Option<(usize, String)>,
+    fields: FieldInputs<CanvasField>,
+    typing: Option<Entity<InputState>>,
+    rename_menu: Option<TextMenu<InputState>>,
+    card_inputs: HashMap<CardInputId, Entity<NodeInspectorView>>,
     pub(crate) menu: Option<Menu>,
     pub(crate) menu_context: Option<(MenuContext, Pt)>,
     pub(crate) connect: Option<graph_menus::ConnectPopup>,
     pub(crate) add: Option<AddPopup>,
     empty_menu: Option<Menu>,
+    preset_button: Rc<Cell<Bounds<Pixels>>>,
+    library_button: Rc<Cell<Bounds<Pixels>>>,
     _subscriptions: Vec<Subscription>,
 }
+
+/// The node and the name of an input that is edited on the node's card.
+type CardInputId = (String, String);
 
 impl EventEmitter<PanelEvent> for NodeGraphView {}
 
@@ -184,6 +217,7 @@ impl NodeGraphView {
         let mut this = Self {
             effects,
             focus: cx.focus_handle(),
+            header: HeaderTools::default(),
             stage: Rc::new(Cell::new(Bounds::default())),
             snap: Snapshot::default(),
             widths: HashMap::new(),
@@ -213,11 +247,17 @@ impl NodeGraphView {
             minimap_shown: false,
             renaming: None,
             renaming_frame: None,
+            fields: FieldInputs::default(),
+            typing: None,
+            rename_menu: None,
+            card_inputs: HashMap::new(),
             menu: None,
             menu_context: None,
             connect: None,
             add: None,
             empty_menu: None,
+            preset_button: Rc::default(),
+            library_button: Rc::default(),
             _subscriptions: subscriptions,
         };
         this.refresh_snapshot(cx);
@@ -238,7 +278,9 @@ impl NodeGraphView {
     }
 
     fn refresh_snapshot(&mut self, cx: &App) {
-        let c = self.effects.read(cx).controller();
+        let effects = self.effects.read(cx);
+        self.minimap_shown = effects.minimap_shown();
+        let c = effects.controller();
         self.snap = Snapshot {
             nodes: c.nodes(),
             wires: c.wires(),
@@ -587,45 +629,44 @@ impl NodeGraphView {
             .get(index)
             .map(|f| f.title.clone())
             .unwrap_or_default();
-        self.renaming_frame = Some((index, TextInput::selected_all(title)));
+        self.renaming_frame = Some((index, title));
     }
 
     fn finish_frame_rename(&mut self, cx: &mut Context<Self>) {
-        let Some((index, input)) = self.renaming_frame.take() else {
+        let Some((index, typed)) = self.renaming_frame.take() else {
             return;
         };
-        let text = if input.trimmed().is_empty() {
+        let text = if typed.trim().is_empty() {
             tr(cx, FRAME_TITLE)
         } else {
-            input.text.clone()
+            typed
         };
         self.edit(cx, |c, s| c.rename_frame(index, &text, s));
     }
 
     pub(crate) fn start_rename(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.editable(cx) && self.geo().node(id).is_some() {
-            self.renaming = Some((id.to_owned(), TextInput::selected_all(id)));
+            self.renaming = Some((id.to_owned(), id.to_owned()));
             cx.notify();
         }
     }
 
     fn rename_problem(&self, cx: &App) -> String {
         match &self.renaming {
-            Some((id, input)) if input.text != *id => self
+            Some((id, to)) if to != id => self
                 .effects
                 .read(cx)
                 .controller()
-                .node_name_refusal(id, &input.text)
+                .node_name_refusal(id, to)
                 .unwrap_or_default(),
             _ => String::new(),
         }
     }
 
     fn finish_rename(&mut self, cx: &mut Context<Self>) {
-        let Some((from, input)) = self.renaming.clone() else {
+        let Some((from, to)) = self.renaming.clone() else {
             return;
         };
-        let to = input.text.clone();
         if to == from || !self.rename_problem(cx).is_empty() {
             return;
         }
@@ -1443,7 +1484,7 @@ impl NodeGraphView {
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         let at = self.local(ev.position);
-        self.close_overlays(cx);
+        self.close_overlays();
         if ev.button == MouseButton::Right {
             self.right_click(at, window, cx);
             return;
@@ -1591,6 +1632,10 @@ impl NodeGraphView {
     fn right_click(&mut self, at: Pt, window: &mut Window, cx: &mut Context<Self>) {
         match self.hit(at, cx) {
             Hit::Card(id) | Hit::Fold(id) => {
+                if let Some((port, input)) = self.port_row_at(&id, self.to_world(at)) {
+                    self.open_port_menu(&id, &port, input, at, window, cx);
+                    return;
+                }
                 if !self.snap.selection.contains(&id) {
                     self.select(&id, false, cx);
                 }
@@ -1611,51 +1656,38 @@ impl NodeGraphView {
                 self.select_frame(i, cx);
                 self.open_menu(MenuContext::Frame(i), at, window, cx);
             }
-            _ => {
-                let world = self.to_world(at);
-                if let Some(port) = self.port_row_at(world) {
-                    let (node, item, input) = port;
-                    self.open_port_menu(&node, &item, input, at, window, cx);
-                    return;
+            _ => match self.geo().wire_at(self.to_world(at), "", self.zoom) {
+                Some(w) => {
+                    self.select_wire(Some(w.clone()), cx);
+                    self.open_menu(MenuContext::Wire(w), at, window, cx);
                 }
-                match self.geo().wire_at(world, "", self.zoom) {
-                    Some(w) => {
-                        self.select_wire(Some(w.clone()), cx);
-                        self.open_menu(MenuContext::Wire(w), at, window, cx);
-                    }
-                    None => self.open_menu(MenuContext::Canvas, at, window, cx),
-                }
-            }
+                None => self.open_menu(MenuContext::Canvas, at, window, cx),
+            },
         }
     }
 
-    fn port_row_at(&self, world: Pt) -> Option<(String, CanvasPortItem, bool)> {
+    fn port_row_at(&self, node: &str, world: Pt) -> Option<(CanvasPortItem, bool)> {
         let geo = self.geo();
-        for n in &self.snap.nodes {
-            if n.collapsed || !geo.card_rect(n).contains(world) {
-                continue;
-            }
-            let p = geo.position(n);
-            let row = ((world.1 - p.1 - HEADER_HEIGHT) / ROW_HEIGHT).floor();
-            let first_input = (n.fields.len() + Geometry::lua_rows(n)) as f64;
-            let ins = n.inputs.len() as f64;
-            if row >= first_input && row < first_input + ins {
-                return Some((
-                    n.id.clone(),
-                    n.inputs[(row - first_input) as usize].clone(),
-                    true,
-                ));
-            }
-            let outs = geo.shown_outputs(n);
-            if row >= first_input + ins && row < first_input + ins + outs.len() as f64 {
-                return Some((
-                    n.id.clone(),
-                    outs[(row - first_input - ins) as usize].clone(),
-                    false,
-                ));
-            }
+        let n = self
+            .snap
+            .nodes
+            .iter()
+            .find(|n| n.id == node && !n.collapsed)?;
+        let top = geo.position(n).1 + HEADER_HEIGHT;
+        let fields = n.fields.len() + Geometry::lua_rows(n);
+        let row = ((world.1 - top) / ROW_HEIGHT).floor() - fields as f64;
+        if row < 0.0 {
+            return None;
         }
-        None
+        let row = row as usize;
+        if let Some(input) = n.inputs.get(row) {
+            return Some((input.clone(), true));
+        }
+        let output = geo
+            .shown_outputs(n)
+            .get(row - n.inputs.len())
+            .map(|port| (*port).clone())?;
+        Some((output, false))
     }
 
     fn open_port_menu(
@@ -1935,52 +1967,199 @@ impl NodeGraphView {
         cx.notify();
     }
 
-    fn close_overlays(&mut self, cx: &mut Context<Self>) {
-        if self.renaming.is_some() {
-            self.renaming = None;
-        }
-        if self.renaming_frame.is_some() {
-            self.finish_frame_rename(cx);
-        }
+    fn close_overlays(&mut self) {
+        self.renaming = None;
+        self.renaming_frame = None;
         self.menu = None;
         self.connect = None;
         self.add = None;
         self.empty_menu = None;
     }
 
+    fn typing_on_card(&self, window: &Window, cx: &App) -> bool {
+        self.card_inputs
+            .values()
+            .any(|input| input.read(cx).typing(window, cx))
+    }
+
+    fn prepare_card_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let zoom = self.zoom as f32;
+        let effects = self.effects.read(cx);
+        let rows: Vec<(CardInputId, FormFieldRow, f64)> = match effects.document(cx) {
+            Some(doc) => {
+                let geo = self.geo();
+                let edited = self.snap.nodes.iter().flat_map(|n| {
+                    let width = geo.card_rect(n).width;
+                    n.inputs
+                        .iter()
+                        .filter(|i| i.shown && !i.wired)
+                        .map(move |i| (n, i, width))
+                });
+                edited
+                    .filter_map(|(n, i, card)| {
+                        let field = effects.controller().card_field(&n.id, &i.name, doc)?;
+                        let name = self.measure(window, cx, &i.name, TypeRole::BODY, false);
+                        Some(((n.id.clone(), i.name.clone()), field, card - 26.0 - name))
+                    })
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+        let focused = self
+            .card_inputs
+            .values()
+            .any(|input| input.focus_handle(cx).contains_focused(window, cx))
+            .then(|| window.focused(cx))
+            .flatten();
+        self.card_inputs
+            .retain(|id, _| rows.iter().any(|(row, _, _)| row == id));
+        for (id, field, width) in rows {
+            let input = self.card_inputs.entry(id.clone()).or_insert_with(|| {
+                cx.new(|cx| NodeInspectorView::on_card(id.0, field.clone(), window, cx))
+            });
+            input.update(cx, |input, _| input.set_card(field, zoom, width as f32));
+        }
+        let still = self
+            .card_inputs
+            .values()
+            .any(|input| input.focus_handle(cx).contains_focused(window, cx));
+        if let Some(left) = focused.filter(|_| !still) {
+            focus_after_frame(&self.focus, left, window, cx);
+        }
+    }
+
+    fn typing_in(&self) -> Option<CanvasField> {
+        if let Some((node, _)) = &self.renaming {
+            Some(CanvasField::Node(node.clone()))
+        } else if let Some((frame, _)) = &self.renaming_frame {
+            Some(CanvasField::Frame(*frame))
+        } else if self.connect.is_some() {
+            Some(CanvasField::Connect)
+        } else {
+            self.add.is_some().then_some(CanvasField::Add)
+        }
+    }
+
+    fn prepare_typing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.typing = self.typing_in().map(|field| {
+            let (text, placeholder) = match &field {
+                CanvasField::Node(_) => (self.renaming.as_ref().map(|r| r.1.clone()), None),
+                CanvasField::Frame(_) => (self.renaming_frame.as_ref().map(|r| r.1.clone()), None),
+                CanvasField::Connect => self
+                    .connect
+                    .as_ref()
+                    .map(|c| (c.search.clone(), c.search_placeholder(cx)))
+                    .unzip(),
+                CanvasField::Add => self
+                    .add
+                    .as_ref()
+                    .map(|a| (a.search.clone(), a.search_placeholder(cx)))
+                    .unzip(),
+            };
+            let renames = matches!(field, CanvasField::Node(_) | CanvasField::Frame(_));
+            self.fields.opened(
+                &field,
+                FieldText {
+                    text: text.unwrap_or_default(),
+                    placeholder: placeholder.unwrap_or_default(),
+                    scrub: None,
+                },
+                renames,
+                Self::field_event,
+                window,
+                cx,
+            )
+        });
+        self.rename_menu = self
+            .typing
+            .as_ref()
+            .filter(|_| self.renaming.is_some())
+            .map(|field| TextMenu::new(field, window, cx));
+        self.fields.drop_undrawn(&self.focus, window, cx);
+    }
+
+    /// A frame's rename field, or the open popup's search.
+    pub(crate) fn typing_field(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let field = TextField::new("node-canvas-field", self.typing.as_ref()?);
+        let field = match (&self.connect, &self.add) {
+            (Some(connect), _) => field.aria_label(connect.search_placeholder(cx)),
+            (None, Some(add)) => field.aria_label(add.search_placeholder(cx)),
+            (None, None) => field
+                .aria_label(tr(cx, "node-effects-frame-title"))
+                .font(UiFont::current(cx).family, 12.0),
+        };
+        Some(with_field_keys(field, Self::field_key, cx))
+    }
+
+    fn field_event(
+        &mut self,
+        field: &CanvasField,
+        event: &InputEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match (field, event) {
+            (_, InputEvent::Change) => {}
+            (CanvasField::Node(_), InputEvent::Blur) => {
+                self.renaming = None;
+                cx.notify();
+                return;
+            }
+            (CanvasField::Frame(_), InputEvent::Blur) => {
+                self.renaming_frame = None;
+                cx.notify();
+                return;
+            }
+            _ => return,
+        }
+        let Some(text) = self.fields.text(field, cx) else {
+            return;
+        };
+        match field {
+            CanvasField::Node(_) => {
+                if let Some(renaming) = self.renaming.as_mut() {
+                    renaming.1 = text;
+                }
+            }
+            CanvasField::Frame(_) => {
+                if let Some(renaming) = self.renaming_frame.as_mut() {
+                    renaming.1 = text;
+                }
+            }
+            CanvasField::Connect => graph_menus::search_connect(self, text, cx),
+            CanvasField::Add => {
+                if let Some(add) = self.add.as_mut() {
+                    add.search_for(text, &self.effects, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn field_key(&mut self, key: FieldKey, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        match (self.typing_in(), key) {
+            (Some(CanvasField::Node(_)), FieldKey::Accept { .. }) => self.finish_rename(cx),
+            (Some(CanvasField::Node(_)), FieldKey::Cancel) => self.renaming = None,
+            (Some(CanvasField::Frame(_)), FieldKey::Accept { .. }) => self.finish_frame_rename(cx),
+            (Some(CanvasField::Frame(_)), FieldKey::Cancel) => self.renaming_frame = None,
+            (Some(CanvasField::Connect), key) => graph_menus::connect_key(self, key, cx),
+            (Some(CanvasField::Add), key) => {
+                let action = self.add.as_mut().map_or(AddPopupAction::None, |add| {
+                    add.field_key(key, &self.effects, cx)
+                });
+                self.run_add_action(action, cx);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
-        if let Some((_, input)) = self.renaming.as_mut() {
-            match input.handle_key(ks) {
-                TextKey::Accept => self.finish_rename(cx),
-                TextKey::Cancel => self.renaming = None,
-                _ => {}
+        if self.typing_in().is_some() || self.typing_on_card(window, cx) {
+            if dispatch_global_key(ks, true, window, cx) {
+                cx.stop_propagation();
             }
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        if let Some((_, input)) = self.renaming_frame.as_mut() {
-            match input.handle_key(ks) {
-                TextKey::Accept => self.finish_frame_rename(cx),
-                TextKey::Cancel => self.renaming_frame = None,
-                _ => {}
-            }
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        if self.connect.is_some() {
-            graph_menus::connect_key(self, ks, cx);
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        if let Some(add) = self.add.as_mut() {
-            let action = add.handle_key(ks, &self.effects, cx);
-            self.run_add_action(action, cx);
-            cx.stop_propagation();
-            cx.notify();
             return;
         }
         if let Some(m) = self.menu.as_mut() {
@@ -1989,19 +2168,6 @@ impl NodeGraphView {
                 MenuKey::Pick(id) => {
                     self.menu = None;
                     graph_menus::pick(self, &id, window, cx);
-                }
-                MenuKey::Handled => {}
-            }
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        if let Some(m) = self.empty_menu.as_mut() {
-            match m.handle_key(ks) {
-                MenuKey::Close => self.empty_menu = None,
-                MenuKey::Pick(id) => {
-                    self.empty_menu = None;
-                    graph_menus::pick_graph_source(&self.effects, &id, cx);
                 }
                 MenuKey::Handled => {}
             }
@@ -2040,7 +2206,7 @@ impl NodeGraphView {
             self.gesture = Gesture::None;
         } else if ks.key == "escape" && self.selected_wire.is_some() {
             self.select_wire(None, cx);
-        } else if !graph_key && dispatch_global_key(ks, window, cx) {
+        } else if !graph_key && dispatch_global_key(ks, false, window, cx) {
         } else if (ks.key == "menu" || (ks.key == "f10" && m.shift)) && !m.control {
             self.open_menu_from_keys(window, cx);
         } else if !m.control
@@ -2123,12 +2289,29 @@ impl NodeGraphView {
         }
     }
 
-    pub fn toggle_minimap(&mut self, cx: &mut Context<Self>) {
-        self.minimap_shown = !self.minimap_shown;
+    fn empty_menu_key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(m) = self.empty_menu.as_mut() else {
+            return;
+        };
+        match m.handle_key(&ev.keystroke) {
+            MenuKey::Close => self.empty_menu = None,
+            MenuKey::Pick(id) => {
+                self.empty_menu = None;
+                graph_menus::pick_graph_source(&self.effects, &id, cx);
+            }
+            MenuKey::Handled => {}
+        }
+        cx.stop_propagation();
         cx.notify();
     }
 
-    pub fn open_empty_menu(&mut self, library: bool, at: Point<Pixels>, cx: &mut Context<Self>) {
+    fn open_empty_menu(&mut self, library: bool, cx: &mut Context<Self>) {
+        let button = if library {
+            &self.library_button
+        } else {
+            &self.preset_button
+        };
+        let at = button.get().bottom_left();
         let c = self.effects.read(cx).controller();
         let entries = if library {
             graph_menus::library_entries(c, false, cx)
@@ -2220,162 +2403,199 @@ fn pt(p: Pt) -> Point<Pixels> {
 }
 
 impl NodeGraphView {
-    fn render_header(&self, pal: &Pal, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn header_tools(&self, cx: &mut Context<Self>) -> Vec<HeaderTool> {
         let c = self.effects.read(cx).controller();
         let has_graph = c.has_graph();
         let editable = self.editable(cx);
-        let mut row = div().flex().flex_row().items_center().gap(px(2.0)).h_full();
-        let path = c.path().to_vec();
-        if !path.is_empty() {
-            let mut crumbs = vec![c.name()];
-            crumbs.extend(path.iter().cloned());
-            let depth = path.len();
-            for (i, crumb) in crumbs.into_iter().enumerate() {
-                if i > 0 {
-                    row = row.child(label("›", pal.muted));
-                }
-                let enabled = i < depth;
-                let mut b = div()
-                    .id(("node-graph-crumb", i))
-                    .h(px(26.0))
-                    .px(px(6.0))
-                    .flex()
-                    .items_center()
-                    .rounded(px(4.0))
-                    .child(label(crumb, if enabled { pal.text } else { pal.disabled }));
-                if enabled {
-                    let hover = pal.hover;
-                    b = b
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.effects.update(cx, |e, cx| {
-                                while e.controller().path().len() > i {
-                                    e.controller_mut(cx).leave_group();
-                                }
-                                e.request(NodeEffectsEvent::Changed, cx);
-                            });
-                        }));
-                }
-                row = row.child(b);
-            }
+        let depth = c.path().len();
+        let mut crumbs = Vec::new();
+        if depth > 0 {
+            crumbs.push(c.name());
+            crumbs.extend(c.path().iter().cloned());
         }
-        row = row.child(
-            tool_button(
-                "node-graph-add",
-                "add",
-                None,
-                has_graph && editable,
-                self.add.is_some(),
-                pal,
-                window,
-                cx,
+        let view = cx.entity();
+        let does = |act: fn(&mut Self, &mut Context<Self>)| {
+            let view = view.clone();
+            move |_: &mut Window, cx: &mut App| view.update(cx, act)
+        };
+        let mut tools: Vec<HeaderTool> = crumbs
+            .into_iter()
+            .enumerate()
+            .map(|(level, name)| {
+                let effects = self.effects.clone();
+                HeaderTool::new(format!("{CRUMB}{level}"), name, move |_, cx| {
+                    effects.update(cx, |e, cx| {
+                        while e.controller().path().len() > level {
+                            e.controller_mut(cx).leave_group();
+                        }
+                        e.request(NodeEffectsEvent::Changed, cx);
+                    });
+                })
+                .enabled(level < depth)
+            })
+            .collect();
+        tools.push(
+            HeaderTool::new(
+                ADD,
+                tr(cx, "node-effects-add-node-cfb3ebda"),
+                does(|this, cx| this.open_add(None, "", cx)),
             )
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                if this.effects.read(cx).controller().has_graph() && this.editable(cx) {
-                    this.open_add(None, "", cx);
-                }
-            })),
+            .icon("add")
+            .enabled(has_graph && editable),
         );
         if has_graph {
-            let nodes = self.snap.nodes.len();
-            let wires = self.snap.wires.len();
-            let count = format!(
-                "{} · {}",
-                if nodes == 1 {
-                    tr(cx, "node-effects-1-node")
-                } else {
-                    tr_count(cx, "node-effects-nodes-c6df613e", nodes, &[])
-                },
-                if wires == 1 {
-                    tr(cx, "node-effects-1-wire")
-                } else {
-                    tr_count(cx, "node-effects-wires", wires, &[])
-                }
-            );
-            row = row
-                .child(div().ml(px(6.0)).child(label(count, pal.muted)))
-                .child(
-                    div().ml(px(6.0)).child(
-                        tool_button(
-                            "node-graph-zoom-out",
-                            "zoom-out",
-                            None,
-                            self.zoom > MIN_ZOOM,
-                            false,
-                            pal,
-                            window,
-                            cx,
-                        )
-                        .on_click(cx.listener(
-                            |this, _: &ClickEvent, _, cx| {
-                                this.zoom_by(1.0 / 1.25);
-                                cx.notify();
-                            },
-                        )),
-                    ),
+            tools.extend([
+                HeaderTool::new(
+                    ZOOM_OUT,
+                    tr(cx, "node-effects-zoom-out"),
+                    does(|this, cx| {
+                        this.zoom_by(1.0 / 1.25);
+                        cx.notify();
+                    }),
                 )
-                .child(
-                    div()
-                        .id("node-graph-zoom")
-                        .h(px(26.0))
-                        .px(px(6.0))
-                        .flex()
-                        .items_center()
-                        .rounded(px(4.0))
-                        .cursor_pointer()
-                        .hover({
-                            let h = pal.hover;
-                            move |s| s.bg(h)
-                        })
-                        .child(label(
-                            tr_args(
-                                cx,
-                                "node-effects-text-b4cc66b3",
-                                &[&format!("{}", (self.zoom * 100.0).round())],
-                            ),
-                            pal.text,
-                        ))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            let (w, h) = this.viewport();
-                            this.zoom_at((w / 2.0, h / 2.0), 1.0);
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    tool_button(
-                        "node-graph-zoom-in",
-                        "zoom-in",
-                        None,
-                        self.zoom < MAX_ZOOM,
-                        false,
-                        pal,
-                        window,
+                .icon("zoom-out")
+                .enabled(self.zoom > MIN_ZOOM),
+                HeaderTool::new(
+                    ZOOM_100,
+                    tr_args(
                         cx,
-                    )
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        "node-effects-text-b4cc66b3",
+                        &[&format!("{}", (self.zoom * 100.0).round())],
+                    ),
+                    does(|this, cx| {
+                        let (w, h) = this.viewport();
+                        this.zoom_at((w / 2.0, h / 2.0), 1.0);
+                        cx.notify();
+                    }),
+                ),
+                HeaderTool::new(
+                    ZOOM_IN,
+                    tr(cx, "node-effects-zoom-in"),
+                    does(|this, cx| {
                         this.zoom_by(1.25);
                         cx.notify();
-                    })),
-                );
+                    }),
+                )
+                .icon("zoom-in")
+                .enabled(self.zoom < MAX_ZOOM),
+            ]);
         }
-        row = row.child(
-            tool_button(
-                "node-graph-fit",
-                "zoom-reset",
-                None,
-                has_graph,
-                false,
-                pal,
-                window,
-                cx,
+        tools.push(
+            HeaderTool::new(
+                FIT,
+                tr(cx, "node-effects-fit-the-graph-in-view"),
+                does(|this, cx| {
+                    this.fit();
+                    cx.notify();
+                }),
             )
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.fit();
-                cx.notify();
-            })),
+            .icon("zoom-reset")
+            .enabled(has_graph),
         );
-        let _ = with_key;
+        tools
+    }
+
+    fn render_header(
+        &self,
+        tools: &[HeaderTool],
+        pal: &Pal,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let count = |one: &str, many: &str, count: usize| {
+            if count == 1 {
+                tr(cx, one)
+            } else {
+                tr_count(cx, many, count, &[])
+            }
+        };
+        let counts = format!(
+            "{} · {}",
+            count(
+                "node-effects-1-node",
+                "node-effects-nodes-c6df613e",
+                self.snap.nodes.len()
+            ),
+            count(
+                "node-effects-1-wire",
+                "node-effects-wires",
+                self.snap.wires.len()
+            ),
+        );
+        let hover = pal.hover;
+        let text_button = |tool: &HeaderTool| {
+            div()
+                .id(tool.id.clone())
+                .h(px(26.0))
+                .px(px(6.0))
+                .flex()
+                .items_center()
+                .rounded(px(4.0))
+                .when(tool.enabled, |d| {
+                    d.cursor_pointer().hover(move |s| s.bg(hover))
+                })
+                .child(label(
+                    tool.text.clone(),
+                    if tool.enabled { pal.text } else { pal.disabled },
+                ))
+        };
+        let mut row = div().flex().flex_row().items_center().gap(px(2.0)).h_full();
+        for (index, tool) in tools.iter().enumerate() {
+            let icon = tool.icon.unwrap_or_default();
+            let quiet = |command: &str| {
+                let name = tool.text.to_string();
+                let tip = with_key(cx, &name, command);
+                quiet_tool_button(
+                    tool.id.clone(),
+                    icon,
+                    name,
+                    tip,
+                    tool.enabled,
+                    false,
+                    pal,
+                    window,
+                    cx,
+                )
+            };
+            let button = match tool.id.as_ref() {
+                ADD => tool_button(
+                    tool.id.clone(),
+                    icon,
+                    tool.text.to_string(),
+                    tool.enabled,
+                    self.add.is_some(),
+                    pal,
+                    window,
+                    cx,
+                ),
+                ZOOM_OUT => {
+                    row = row.child(div().ml(px(6.0)).child(label(counts.clone(), pal.muted)));
+                    quiet("NODE_GRAPH_ZOOM_OUT").ml(px(6.0))
+                }
+                ZOOM_100 => {
+                    let name = tr(cx, "node-effects-reset-to-100");
+                    let tip = with_key(cx, &name, "NODE_GRAPH_ZOOM_100");
+                    with_tooltip(
+                        text_button(tool)
+                            .role(accesskit::Role::Button)
+                            .aria_label(name),
+                        Some(tip.into()),
+                    )
+                }
+                ZOOM_IN => quiet("NODE_GRAPH_ZOOM_IN"),
+                FIT => tab_stop(quiet("NODE_GRAPH_FIT"), pal),
+                _ => {
+                    if index > 0 {
+                        row = row.child(label("›", pal.muted));
+                    }
+                    text_button(tool)
+                }
+            };
+            let run = Rc::clone(&tool.run);
+            row = row.child(button.when(tool.enabled, |d| {
+                d.on_click(move |_, window, cx| run(window, cx))
+            }));
+        }
         row.into_any_element()
     }
 
@@ -2426,12 +2646,11 @@ impl NodeGraphView {
                     .flex_row()
                     .gap(px(8.0))
                     .child(
-                        button(
+                        primary_button(
                             "node-graph-new",
                             tr(cx, "node-effects-new-graph"),
-                            true,
-                            false,
                             editable,
+                            false,
                             pal,
                         )
                         .on_click(cx.listener(
@@ -2449,21 +2668,20 @@ impl NodeGraphView {
                             editable,
                             pal,
                         )
+                        .relative()
+                        .child(bounds_probe(Rc::clone(&self.preset_button)))
                         .when(preset_open, |b| b.bg(pal.pressed))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                if this.empty_menu.take().is_some() {
-                                    cx.notify();
-                                    return;
-                                }
-                                this.open_empty_menu(false, ev.position, cx);
-                            }),
-                        ),
+                        .when(editable, |b| {
+                            on_press(
+                                b,
+                                cx.listener(|this, _: &(), _, cx| this.open_empty_menu(false, cx)),
+                            )
+                        }),
                     )
                     .child(
-                        library_button(
+                        icon_menu_button(
+                            "node-graph-from-library",
+                            "node-library",
                             tr(cx, "node-effects-from-the-library"),
                             editable && !library_empty,
                             library_open,
@@ -2471,17 +2689,14 @@ impl NodeGraphView {
                             window,
                             cx,
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                if this.empty_menu.take().is_some() {
-                                    cx.notify();
-                                    return;
-                                }
-                                this.open_empty_menu(true, ev.position, cx);
-                            }),
-                        ),
+                        .relative()
+                        .child(bounds_probe(Rc::clone(&self.library_button)))
+                        .when(editable && !library_empty, |b| {
+                            on_press(
+                                b,
+                                cx.listener(|this, _: &(), _, cx| this.open_empty_menu(true, cx)),
+                            )
+                        }),
                     ),
             );
         }
@@ -2621,6 +2836,8 @@ impl NodeGraphView {
 
         let mut stage = div()
             .id("node-canvas")
+            .role(accesskit::Role::Pane)
+            .aria_label(tr(cx, "node-effects-graph-8163805a"))
             .relative()
             .flex_1()
             .w_full()
@@ -2703,17 +2920,14 @@ impl NodeGraphView {
                 .border_color(if chosen { pal.accent } else { pal.control })
                 .border_px(px(if chosen { 2.0 } else { 1.0 } * zf));
             match &self.renaming_frame {
-                Some((ri, input)) if *ri == i => {
+                Some((ri, _)) if *ri == i => {
                     frame = frame.child(
                         div()
                             .absolute()
                             .left(s(4.0))
                             .top(s(2.0))
                             .w(s(r.width.max(128.0) - 8.0))
-                            .child(
-                                text_field("node-frame-rename", input, true, "", pal)
-                                    .text_size(px(12.0)),
-                            ),
+                            .children(self.typing_field(cx)),
                     );
                 }
                 _ => {
@@ -2944,7 +3158,7 @@ impl NodeGraphView {
         refused_rows: &HashSet<(String, String)>,
         pal: &Pal,
         window: &Window,
-        cx: &App,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let z = self.zoom as f32;
         let s = |v: f64| px(v as f32 * z);
@@ -2963,7 +3177,25 @@ impl NodeGraphView {
         } else {
             Some(pal.line)
         };
+        let wired = n.inputs.iter().filter(|input| input.wired).count();
+        let spoken = tr_args(
+            cx,
+            "node-effects-of-inputs-wired",
+            &[
+                &n.title,
+                &n.id,
+                &wired.to_string(),
+                &n.inputs.len().to_string(),
+            ],
+        );
         let mut card = div()
+            .id(SharedString::from(format!("node-card-{}", n.id)))
+            .role(accesskit::Role::Button)
+            .aria_label(spoken)
+            .aria_selected(chosen)
+            .when(n.problem, |card| {
+                card.aria_description(tr(cx, "node-effects-has-a-problem"))
+            })
             .absolute()
             .left(px(at.0 as f32))
             .top(px(at.1 as f32))
@@ -3075,7 +3307,7 @@ impl NodeGraphView {
         }
         card = card.child(title_row);
 
-        if let Some((_, input)) = renaming {
+        if renaming.is_some() {
             let problem = self.rename_problem(cx);
             let mut col = div()
                 .absolute()
@@ -3084,15 +3316,21 @@ impl NodeGraphView {
                 .w(s(r.width - 8.0))
                 .flex()
                 .flex_col()
-                .child(
-                    crate::widgets::card_rename_field(
-                        "node-rename-field",
-                        input,
-                        !problem.is_empty(),
-                        pal,
-                    )
-                    .text_size(px(11.0)),
-                );
+                .children(self.typing.as_ref().zip(self.rename_menu.as_ref()).map(
+                    |(state, menu)| {
+                        let name = tr(cx, "node-effects-node-name");
+                        let field = card_rename_field(
+                            "node-rename-field",
+                            state,
+                            name,
+                            &problem,
+                            menu,
+                            pal,
+                            cx,
+                        );
+                        with_field_keys(field, Self::field_key, cx)
+                    },
+                ));
             if !problem.is_empty() {
                 col = col.child(
                     crate::widgets::popup_frame(pal)
@@ -3209,8 +3447,9 @@ impl NodeGraphView {
             let refused = refused_rows.contains(&(n.id.clone(), i.name.clone()));
             let row_alpha = if refused { 0.35 } else { 1.0 };
             let colour = |c: Rgba| alpha(c, c.a * faded * row_alpha);
-            let edits_here = i.shown && !i.wired;
-            let mut el = row(row_y).pl(s(10.0)).pr(s(8.0)).gap(s(12.0)).child(
+            let editor = self.card_inputs.get(&(n.id.clone(), i.name.clone()));
+            let gap = if editor.is_some() { 8.0 } else { 12.0 };
+            let mut el = row(row_y).pl(s(10.0)).pr(s(8.0)).gap(s(gap)).child(
                 div()
                     .flex_shrink_0()
                     .max_w(s(r.width - 18.0))
@@ -3220,26 +3459,29 @@ impl NodeGraphView {
                     .text_color(colour(pal.text))
                     .child(SharedString::from(i.name.clone())),
             );
-            if edits_here {
-                el = el.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h(s(ROW_HEIGHT - 4.0))
-                        .px(s(4.0))
-                        .rounded(s(3.0))
-                        .bg(pal.field)
-                        .border_color(pal.control)
-                        .border_px(px(z))
-                        .flex()
-                        .items_center()
-                        .justify_end()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .font_family(UiFont::mono_family(cx))
-                        .text_color(colour(pal.text))
-                        .child(SharedString::from(i.constant.clone())),
-                );
+            if let Some(editor) = editor {
+                let input = editor.read(cx);
+                let refusal = input.card_refusal().map(SharedString::from);
+                let (typing, hovering) = match refusal {
+                    Some(refusal) if input.typing(window, cx) => (Some(refusal), None),
+                    refusal => (None, refusal),
+                };
+                let field = div()
+                    .id(SharedString::from(format!("card-{}-{}", n.id, i.name)))
+                    .flex_1()
+                    .min_w_0()
+                    .opacity(faded * row_alpha)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(editor.clone())
+                    .when_some(typing, |d, refusal| {
+                        let tip = tooltip_body(refusal, window, cx);
+                        d.child(deferred(
+                            anchored()
+                                .snap_to_window_with_margin(px(8.0))
+                                .child(div().pt(px(4.0)).child(tip)),
+                        ))
+                    });
+                el = el.child(with_tooltip(field, hovering));
             } else if !i.constant.is_empty() {
                 el = el.child(
                     div()
@@ -3297,6 +3539,9 @@ impl NodeGraphView {
             };
             card = card.child(
                 row(row_y)
+                    .id(SharedString::from(format!("node-outputs-{}", n.id)))
+                    .role(accesskit::Role::Button)
+                    .aria_label(text.clone())
                     .px(s(8.0))
                     .justify_end()
                     .text_color(pal.accent)
@@ -3403,36 +3648,6 @@ impl NodeGraphView {
     }
 }
 
-fn library_button(
-    text: String,
-    enabled: bool,
-    open: bool,
-    pal: &Pal,
-    window: &Window,
-    cx: &App,
-) -> gpui::Stateful<gpui::Div> {
-    let colour = if enabled { pal.text } else { pal.disabled };
-    let accent = if enabled { pal.accent } else { pal.disabled };
-    div()
-        .id("node-graph-from-library")
-        .h(px(crate::widgets::CONTROL_HEIGHT))
-        .px(px(12.0))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
-        .rounded(px(crate::widgets::RADIUS))
-        .bg(if open { pal.pressed } else { pal.raised })
-        .border_1()
-        .border_color(pal.control)
-        .child(icon("node-library", 16.0, colour, accent, window, cx))
-        .child(label(text, colour))
-        .when(enabled, |b| {
-            let h = pal.hover;
-            b.cursor_pointer().hover(move |s| s.bg(h))
-        })
-}
-
 fn port_dot(
     port_type: &str,
     hollow: bool,
@@ -3524,8 +3739,9 @@ impl Panel for NodeGraphView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        let pal = Pal::of(cx);
-        Some(self.render_header(&pal, window, cx))
+        let tools = self.header_tools(cx);
+        let row = self.render_header(&tools, &Pal::of(cx), window, cx);
+        self.header.fit(PANEL_NODE_GRAPH, tools, row, window, cx)
     }
 }
 
@@ -3558,6 +3774,8 @@ impl Render for NodeGraphView {
             self.fit_pending = false;
             self.fit();
         }
+        self.prepare_typing(window, cx);
+        self.prepare_card_inputs(window, cx);
         let c = self.effects.read(cx).controller();
         let has_graph = c.has_graph();
         let mut root = div()
@@ -3582,6 +3800,7 @@ impl Render for NodeGraphView {
                     .flex_1()
                     .w_full()
                     .track_focus(&self.focus)
+                    .capture_key_down(cx.listener(Self::empty_menu_key))
                     .on_key_down(cx.listener(Self::key_down))
                     .child(
                         canvas(move |b, _, _| stage_cell.set(b), |_, _, _, _| {})

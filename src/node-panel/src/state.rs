@@ -25,6 +25,7 @@ use hikari_shell::{
 use hikari_subtitle::LineId;
 
 use crate::controller::{Confirmation, NodeEffectsController};
+use crate::panels::register_graph_menu;
 use crate::text::{tr, tr_args, tr_count};
 
 pub const COMMAND_NODE_EFFECTS: &str = "GLOBAL_NODE_EFFECTS";
@@ -59,6 +60,7 @@ pub struct NodeEffects {
     document: Option<DocumentId>,
     mode_on: bool,
     graph_panel_shown: bool,
+    minimap_shown: bool,
     commit_task: Option<Task<()>>,
     timed_edits: u64,
     preview_task: Option<Task<()>>,
@@ -117,6 +119,7 @@ pub fn set_up_node_effects(
     let windows = cx.default_global::<NodeEffectsWindows>();
     windows.library_folder = library_folder;
     windows.open_url = Some(Arc::new(open_url));
+    register_graph_menu(cx);
 }
 
 impl NodeEffects {
@@ -198,6 +201,7 @@ impl NodeEffects {
             document: None,
             mode_on: false,
             graph_panel_shown: false,
+            minimap_shown: false,
             commit_task: None,
             timed_edits: 0,
             preview_task: None,
@@ -249,12 +253,7 @@ impl NodeEffects {
             Some((Arc::clone(services.0.audio_peaks()), identity))
         });
         self.controller.set_video_fps(fps);
-        if self.controller.set_audio_port(audio)
-            && self.controller.shown()
-            && let Some(session) = &self.session
-        {
-            self.controller.run_preview_sync(session.read(cx).session());
-        }
+        self.controller.set_audio_port(audio);
         self.after_change(cx);
     }
 
@@ -360,6 +359,15 @@ impl NodeEffects {
         self.mode_on
     }
 
+    pub fn minimap_shown(&self) -> bool {
+        self.minimap_shown
+    }
+
+    pub fn toggle_minimap(&mut self, cx: &mut Context<Self>) {
+        self.minimap_shown = !self.minimap_shown;
+        self.request(NodeEffectsEvent::Changed, cx);
+    }
+
     /// Whether Node effects mode can be entered now: a file is open.
     pub fn can_enter(&self) -> bool {
         self.mode_on || self.session.is_some()
@@ -378,6 +386,20 @@ impl NodeEffects {
             cx.emit(NodeEffectsEvent::FocusGraph);
         }
         cx.notify();
+    }
+
+    /// Makes the document's selected lines the sources of its typesetting graph, or of the next one
+    /// added; false when no line is selected.
+    pub fn target_selected_lines(&mut self, cx: &mut Context<Self>) -> bool {
+        self.edit(cx, |c, session| {
+            let lines = session.selection().selected.clone();
+            let any = !lines.is_empty();
+            if any {
+                c.set_target_lines(lines, session);
+            }
+            any
+        })
+        .unwrap_or(false)
     }
 
     pub fn toggle_mode(&mut self, cx: &mut Context<Self>) {
@@ -838,6 +860,7 @@ mod tests {
 
     use gpui::{Empty, TestAppContext, WindowHandle};
     use hikari_ass::{SaveOptions, encode_ass, load_ass};
+    use hikari_document::Selection;
     use hikari_node_effects::{
         GraphEnd, GraphNode, GraphWire, NodeGraph, document_graphs, edit_graph,
     };
@@ -1021,6 +1044,49 @@ mod tests {
             doc.lua.codes_after(earlier_runs),
             BTreeSet::from(["n = 3".to_owned()])
         );
+    }
+
+    #[gpui::test]
+    fn the_selected_lines_become_the_sources_of_the_next_typesetting_graph(
+        cx: &mut TestAppContext,
+    ) {
+        let song = load_ass(
+            b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,one\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,two\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,three\n",
+        );
+        let session = cx.new(|_| DocumentSessionEntity::new(DocumentSession::from_loaded(song)));
+        let effects = cx.new(|cx| NodeEffects::new(None, cx));
+        effects.update(cx, |e, cx| {
+            e.bind_session(Some(session.clone()), cx);
+            e.edit(cx, |_, s| s.set_selection(Selection::default()));
+            assert!(!e.target_selected_lines(cx));
+
+            let ids: Vec<LineId> = e
+                .document(cx)
+                .expect("open")
+                .lines()
+                .map(|l| l.id)
+                .collect();
+            let chosen = BTreeSet::from([ids[0], ids[2]]);
+            e.edit(cx, |_, s| {
+                s.set_selection(Selection {
+                    selected: chosen.clone(),
+                    active: Some(ids[2]),
+                    ..Selection::default()
+                });
+            });
+            assert!(e.target_selected_lines(cx));
+            e.edit(cx, |c, s| c.add_typesetting_graph(0, "Sign", s));
+            let sources = e.controller().sources(e.document(cx).expect("open"));
+            let sources: BTreeSet<LineId> = sources
+                .iter()
+                .filter(|row| row.chosen)
+                .map(|row| row.line)
+                .collect();
+            assert_eq!(sources, chosen);
+        });
     }
 
     fn open_window(cx: &mut TestAppContext) -> (WindowHandle<Empty>, Entity<NodeEffects>) {
@@ -1245,6 +1311,18 @@ mod tests {
         assert!(session.update(cx, |s, cx| s.undo(cx)));
         cx.run_until_parked();
         assert_eq!(effects.read_with(cx, |e, _| e.controller().seed()), 42);
+
+        let revision = |cx: &TestAppContext| session.read_with(cx, |s, _| s.session().revision());
+        let before = revision(cx);
+        for seed in [1, 42] {
+            effects.update(cx, |e, cx| {
+                e.with_document(cx, |c, doc| c.set_seed(seed, doc));
+            });
+        }
+        cx.executor().advance_clock(COMMIT_DELAY);
+        cx.run_until_parked();
+        assert!(!effects.read_with(cx, |e, _| e.controller().has_pending_edit()));
+        assert_eq!(revision(cx), before);
     }
 
     #[gpui::test]
