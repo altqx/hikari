@@ -307,6 +307,9 @@ grid-line-wraps = Line wraps
 
 grid-fold-generated-lines = Fold generated lines
 
+# A switch in the Grid's header, on while the lines that templates, graphs and effects make are shown
+grid-show-generated-lines = Show generated lines
+
 grid-generated-lines =
     { $count ->
         [one] { $count } generated line

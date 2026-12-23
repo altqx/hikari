@@ -1170,6 +1170,18 @@ body:
     );
     assert!(cx.read(|cx| session.read(cx).document().lines().eq(before.lines())));
 
+    cx.simulate_keystrokes("down");
+    let show = |shown: bool, cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| panel.update(cx, |panel, cx| panel.show_generated(shown, cx)));
+        cx.run_until_parked();
+    };
+    show(false, cx);
+    assert_eq!(cells(GridColumn::Text, cx), ["Hello", "kimi"]);
+    assert_eq!(cx.read(|cx| grid.read(cx).current_row()), Some(1));
+    show(true, cx);
+    assert_eq!(cells(GridColumn::Text, cx).len(), 5, "the fold stays open");
+    assert_eq!(cx.read(|cx| grid.read(cx).current_row()), Some(1));
+
     cx.simulate_keystrokes("down left");
     assert_eq!(cells(GridColumn::Text, cx), ["Hello", "kimi", fold]);
     assert_eq!(cx.read(|cx| grid.read(cx).current_row()), Some(2));

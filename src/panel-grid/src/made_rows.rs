@@ -44,6 +44,7 @@ struct MadeWords {
 #[derive(Default)]
 pub(crate) struct MadeRuns {
     view: GeneratedView,
+    hidden: bool,
     info: HashMap<LineId, MadeInfo>,
     words: HashMap<LineId, MadeWords>,
     generation: u64,
@@ -164,13 +165,19 @@ fn made_text(
 }
 
 impl GridView {
-    /// Shows what the blocks of the Document's `.hss` made, below each source.
-    pub fn set_generated(&mut self, view: Option<GeneratedView>, cx: &mut Context<Self>) {
+    /// What the blocks of the Document's `.hss` made; `shown` puts it below each source.
+    pub fn set_generated(
+        &mut self,
+        view: Option<GeneratedView>,
+        shown: bool,
+        cx: &mut Context<Self>,
+    ) {
         let view = view.unwrap_or_default();
         if self.made.view.sources.is_empty() && view.sources.is_empty() {
             return;
         }
         self.made.view = view;
+        self.made.hidden = !shown;
         let top = self.top_visible_row();
         let shown = self.filter.shown_row(top);
         self.place_made_runs();
@@ -180,7 +187,8 @@ impl GridView {
             Some(ShownRow::Made(row)) => self
                 .filter
                 .proxy_row_of_made(row)
-                .or_else(|| self.filter.proxy_row_of_made(MadeRow::fold(row.source))),
+                .or_else(|| self.filter.proxy_row_of_made(MadeRow::fold(row.source)))
+                .or_else(|| self.filter.proxy_row(self.model.row_of(row.source)?)),
             None => None,
         };
         if let Some(now) = now.filter(|&now| now != top) {
@@ -195,7 +203,7 @@ impl GridView {
         let generated = Arc::clone(&self.made.view.lines);
         let document = self.last_doc.as_ref();
         let places = document
-            .filter(|_| !sources.is_empty())
+            .filter(|_| !self.made.hidden && !sources.is_empty())
             .and_then(|doc| Some(HssBinding::of(doc)?.run_places(doc, sources.keys())))
             .unwrap_or_default();
         if places.is_empty() && self.made.info.is_empty() {

@@ -136,6 +136,7 @@ const WEDGE_HEIGHT: f32 = 6.0;
 const HOVER_TOOLTIP_GAP: f32 = 2.0;
 const KEYBOARD_MENU_INSET: f32 = 12.0;
 const HEADER_TOOLS_GAP: f32 = 8.0;
+const HEADER_SWITCH_SIDE: f32 = 22.0;
 const CHAR_WIDTH_ESTIMATE: f32 = 7.5;
 // MUST KILL: a typical font's underline position, because gpui keeps the real one private
 const UNDERLINE_OFFSET_EM: f32 = 0.1;
@@ -4002,6 +4003,8 @@ pub struct GridPanelView {
     comparison: Option<Arc<[LineComparison]>>,
     /// What the row marks compare with, when that isn't the last commit.
     marks_since: Option<SharedString>,
+    makes_lines: bool,
+    without_generated: HashSet<DocumentId>,
     ai_progress: Option<AnyView>,
     _subs: Vec<Subscription>,
     _session_sub: Option<Subscription>,
@@ -4070,6 +4073,8 @@ impl GridPanelView {
             filter_input: None,
             comparison: None,
             marks_since: None,
+            makes_lines: false,
+            without_generated: HashSet::new(),
             ai_progress: None,
             _subs: Vec::new(),
             _session_sub: None,
@@ -4319,8 +4324,47 @@ impl GridPanelView {
         let view = self
             .shown_document
             .and_then(|document| generated_lines(document, cx));
+        let makes_lines = view.is_some();
+        if self.makes_lines != makes_lines {
+            self.makes_lines = makes_lines;
+            cx.notify();
+        }
+        let shown = self.shows_generated();
         self.grid
-            .update(cx, |grid, cx| grid.set_generated(view, cx));
+            .update(cx, |grid, cx| grid.set_generated(view, shown, cx));
+    }
+
+    pub fn shows_generated(&self) -> bool {
+        self.shown_document
+            .is_none_or(|document| !self.without_generated.contains(&document))
+    }
+
+    pub fn show_generated(&mut self, show: bool, cx: &mut Context<Self>) {
+        let Some(document) = self.shown_document else {
+            return;
+        };
+        let changed = if show {
+            self.without_generated.remove(&document)
+        } else {
+            self.without_generated.insert(document)
+        };
+        if changed {
+            self.sync_generated(cx);
+            cx.notify();
+        }
+    }
+
+    fn generated_switch(&self, cx: &mut Context<Self>) -> Option<ToolButton> {
+        let label = self.i18n.read(cx).get("grid-show-generated-lines");
+        self.makes_lines.then(|| {
+            ToolButton::new("grid-generated-lines", "show", label.into_owned())
+                .side(HEADER_SWITCH_SIDE)
+                .no_focus()
+                .toggle(self.shows_generated())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_generated(!this.shows_generated(), cx);
+                }))
+        })
     }
 
     fn restore_scroll(&mut self, doc: &SubtitleDocument, cx: &mut Context<Self>) {
@@ -4939,38 +4983,53 @@ impl Panel for GridPanelView {
         let header_room = cx
             .try_global::<DockToolbarRoom>()
             .map_or(f32::INFINITY, |room| room.0);
-        let field_width = filter_field_width(header_room, progress_room)?;
+        let switch = self
+            .generated_switch(cx)
+            .filter(|_| header_room >= HEADER_SWITCH_SIDE);
+        let switch_room = switch
+            .as_ref()
+            .map_or(0.0, |_| HEADER_SWITCH_SIDE + HEADER_TOOLS_GAP);
+        let field_width = filter_field_width(header_room, progress_room + switch_room);
+        if field_width.is_none() && switch.is_none() {
+            return None;
+        }
         Some(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(px(HEADER_TOOLS_GAP))
-                .child(
-                    div()
-                        .id("grid-filter")
-                        .w(px(field_width))
-                        .h(px(22.0))
-                        .flex_shrink_0()
-                        .on_key_down(cx.listener(Self::on_filter_key))
-                        .child(
-                            TextField::new("grid-filter-field", &input)
-                                .height(22.0)
-                                .aria_label(label),
-                        ),
-                )
-                .when_some(progress, |row, (text, color)| {
+                .children(switch)
+                .when_some(field_width, |row, width| {
                     row.child(
                         div()
-                            .id("grid-translation-progress")
+                            .id("grid-filter")
+                            .w(px(width))
+                            .h(px(22.0))
                             .flex_shrink_0()
-                            .whitespace_nowrap()
-                            .text_size(program_font.size)
-                            .text_color(color)
-                            .font_features(tabular_digits)
-                            .child(text),
+                            .on_key_down(cx.listener(Self::on_filter_key))
+                            .child(
+                                TextField::new("grid-filter-field", &input)
+                                    .height(22.0)
+                                    .aria_label(label),
+                            ),
                     )
-                }),
+                })
+                .when_some(
+                    progress.filter(|_| field_width.is_some()),
+                    |row, (text, color)| {
+                        row.child(
+                            div()
+                                .id("grid-translation-progress")
+                                .flex_shrink_0()
+                                .whitespace_nowrap()
+                                .text_size(program_font.size)
+                                .text_color(color)
+                                .font_features(tabular_digits)
+                                .child(text),
+                        )
+                    },
+                ),
         )
     }
 }
