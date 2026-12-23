@@ -183,7 +183,10 @@ fn tell_ass(id: DocumentId, file: &Path, written: Result<(), NoAss>, cx: &mut Ap
             tr_args(cx, "hss-ass-not-written", &[("ass", ass.clone())]),
             String::new(),
         ),
-        NoAss::NotCompiled(failure) => (compile_problem(failure, &ass, cx), format!("{failure:?}")),
+        NoAss::NotCompiled(failure) => {
+            eprintln!("making {ass}: {failure:?}");
+            (compile_problem(failure, &ass, cx), String::new())
+        }
     };
     let told = cx.default_global::<Told>().0.insert(id, text.clone());
     if told.as_ref() == Some(&text) {
