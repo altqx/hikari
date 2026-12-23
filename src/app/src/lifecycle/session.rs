@@ -1849,6 +1849,7 @@ pub(crate) fn started(cx: &mut App) {
         restorable,
         keep_with_documents: with_paths,
     });
+    crate::banners::changed(cx);
     if loaded && let Some(start) = start {
         load(start, cx);
     }
@@ -1859,9 +1860,14 @@ mod tests {
     use super::*;
     use crate::panels::ShellPanels;
     use crate::tab_media::tab_media_paths;
+    use crate::windows::tests::shell_window;
     use gpui::{AppContext as _, TestAppContext};
     use hikari_document::{RecoveryContent, RecoveryStore};
-    use hikari_shell::{I18nEntity, ProjectsEntity, ProjectsHandle, WorkspaceEntity};
+    use hikari_panel_home::ContinueShows;
+    use hikari_shell::{
+        I18nEntity, I18nHandle, ProjectsEntity, ProjectsHandle, WorkspaceEntity,
+        install_shell_globals,
+    };
 
     fn ids_only(id: &'static str, args: &[String]) -> String {
         format!("{id} {}", args.join(" "))
@@ -2255,7 +2261,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn an_old_autosave_is_no_crash_when_the_last_session_closed(cx: &mut TestAppContext) {
+    fn home_tells_an_old_autosave_from_a_crash_as_soon_as_the_app_started(cx: &mut TestAppContext) {
         let folder = user_folder("old-autosave");
         let content = RecoveryContent {
             extension: "ass".into(),
@@ -2271,18 +2277,30 @@ mod tests {
         RecoveryStore::new(folder.join("recovery"), "earlier".into(), 3)
             .write("earlier-1", &content)
             .expect("autosave");
-        for (closed, kind) in [(true, "copies"), (false, "crash")] {
+        cx.update(|cx| {
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            install_shell_globals(cx);
+        });
+        let window = shell_window(cx);
+        cx.update(crate::banners::install);
+        let on_home = |cx: &mut TestAppContext| {
+            let card = window.update(cx, |_, window, cx| {
+                crate::banners::refresh_startup_offer(window, cx);
+                crate::banners::home_continue(window, cx)
+            });
+            card.expect("open").map(|card| card.shows)
+        };
+        assert_eq!(on_home(cx), None);
+        for (closed, shows) in [(true, ContinueShows::Copies), (false, ContinueShows::Crash)] {
             let session = json!({ "version": 1, "closed": closed, "tabs": [] });
             std::fs::write(folder.join(LAST_SESSION), session.to_string()).expect("session");
-            let offer = cx.update(|cx| {
-                cx.set_global(CommandRegistry::with_builtin_actions());
+            cx.update(|cx| {
                 install(Some(&folder), "test", false, cx);
                 super::super::autosave::install(Some(&folder), cx);
                 started(cx);
-                startup_offer(cx)
             });
-            assert_eq!(offer["kind"], kind);
-            assert_eq!(offer["autosave_count"], 1);
+            assert_eq!(on_home(cx), Some(shows));
         }
         std::fs::remove_dir_all(&folder).expect("clean up");
     }
