@@ -277,20 +277,25 @@ fn would_mix_encodings(source: &[u8], written: &[u8], known: Option<&[u8]>) -> b
     is_wide_text(source) && (known.is_none() || written != source)
 }
 
-pub(crate) fn mixes_encodings(id: DocumentId, cx: &App) -> bool {
-    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
+/// Commits what is still being typed first, as the save does.
+pub(crate) fn mixes_encodings(id: DocumentId, cx: &mut App) -> bool {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return false;
     };
-    let Some(session) = ws.session(id, cx) else {
+    let Some(session) = ws.read(cx).session_entity(id) else {
         return false;
     };
-    let parts = session.document().parts();
-    is_wide_text(&parts.source)
-        && would_mix_encodings(
-            &parts.source,
-            &encode_subtitle(parts, SaveOptions::default()),
-            ws.known_bytes(id),
-        )
+    if !is_wide_text(&session.read(cx).document().parts().source) {
+        return false;
+    }
+    let Ok(snapshot) = session.update(cx, |session, cx| session.prepare_save_with_flush(cx)) else {
+        return false;
+    };
+    would_mix_encodings(
+        &snapshot.parts.source,
+        &encode_subtitle(&snapshot.parts, SaveOptions::default()),
+        ws.read(cx).known_bytes(id),
+    )
 }
 
 fn completion_of(
@@ -1249,6 +1254,7 @@ mod tests {
                     let line = s.document().lines().next().expect("a row").id;
                     assert!(s.edit_draft_text(line, b"abc".to_vec(), cx));
                 });
+                assert_eq!(mixes_encodings(id, cx), edited.is_none(), "{name} asks");
                 assert_eq!(save_document(id, None, cx).is_ok(), edited.is_some());
                 let refused = edited.is_none();
                 assert_eq!(fs::read(&path).unwrap(), edited.unwrap_or(bytes), "{name}");
