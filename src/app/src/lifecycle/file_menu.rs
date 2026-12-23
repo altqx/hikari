@@ -12,9 +12,9 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{FooterRole, ScrollBar, Segment, SegmentedButtons};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality,
-    Need, SettingsHandle, TabId, ToastHandle, ToastLevel, ViewTabId, WorkspaceHandle,
-    apply_unapplied_work, command_window, commit_pending_edits, discard_unapplied_work,
-    has_unapplied_work, next_shell_window, set_save_document, shell_window_of,
+    Need, SettingsHandle, TabId, ViewTabId, WorkspaceHandle, apply_unapplied_work, command_window,
+    commit_pending_edits, discard_unapplied_work, has_unapplied_work, next_shell_window,
+    set_save_document, shell_window_of,
 };
 use hikari_tools_ui::{translation_mode_on, turn_off_translation_mode_of};
 use serde_json::{Value, json};
@@ -328,15 +328,6 @@ fn shown_document(window: Option<&Window>, cx: &mut App) -> Result<DocumentId, C
         .ok_or_else(|| CommandError::Execution("no active document to close".into()))
 }
 
-pub(super) fn save_failed(err: &CommandError, cx: &mut App) {
-    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-        let message = err.to_string();
-        toasts.update(cx, |host, cx| {
-            host.push(ToastLevel::Error, message, None, cx);
-        });
-    }
-}
-
 /// Saves the chosen documents; `Err` is qt-final's text for why none may close.
 fn save_chosen(choices: &[Choice], cx: &mut App) -> Result<(), SharedString> {
     let mut kept = Vec::new();
@@ -346,7 +337,7 @@ fn save_chosen(choices: &[Choice], cx: &mut App) -> Result<(), SharedString> {
         }
         match try_save_document(choice.doc.id, choice.path.clone(), cx) {
             Ok(_) => {}
-            Err(SaveFailure::Refused(_)) => {
+            Err(SaveFailure::Refused(_) | SaveFailure::NotConverted(_)) => {
                 return Err(tr(cx, "documents-a-document-could-not-be"));
             }
             Err(SaveFailure::NotWritten(_)) => kept.push(choice.doc.title.clone()),
@@ -380,7 +371,7 @@ fn finish_close(kind: CloseKind, cx: &mut App) {
         match kind {
             CloseKind::Tab(id) => {
                 if let Err(err) = close_document(id, cx) {
-                    save_failed(&err, cx);
+                    eprintln!("closing tab {id:?}: {err}");
                 }
             }
             CloseKind::New(id) => replace_with_new(id, cx),
