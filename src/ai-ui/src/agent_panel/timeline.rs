@@ -205,7 +205,10 @@ impl AgentPanelView {
             self.replying = None;
             self.timeline_count = usize::MAX;
         }
-        if items.len() != self.timeline_count {
+        let unfolds = std::mem::take(&mut self.timeline_unfolds);
+        let at_end =
+            -self.timeline_scroll.offset().y + px(1.0) >= self.timeline_scroll.max_offset().y;
+        if items.len() != self.timeline_count || (at_end && !unfolds) {
             self.timeline_count = items.len();
             self.timeline_scroll.scroll_to_bottom();
         }
@@ -475,6 +478,7 @@ impl AgentPanelView {
                     )
                     .on_click(cx.listener(
                         move |this, _: &ClickEvent, _, cx| {
+                            this.timeline_unfolds = true;
                             this.expanded.insert((index, TAG_SOURCES));
                             cx.notify();
                         },
