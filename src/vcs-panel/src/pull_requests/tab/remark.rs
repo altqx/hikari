@@ -102,7 +102,7 @@ impl PullRequestView {
             return words;
         }
         let url = self.request.url.clone();
-        let id = SharedString::from(format!("{prefix}-rest"));
+        let id = ElementId::Name(format!("{prefix}-rest").into());
         let rest = LinkButton::new(id, tr(cx, "source-control-pr-read-the-rest"))
             .on_click(move |_, _, cx| cx.open_url(&url));
         words.child(rest)
