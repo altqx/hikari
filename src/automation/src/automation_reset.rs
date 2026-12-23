@@ -24,6 +24,11 @@ impl ResetDate {
         Self { year, month, day }
     }
 
+    pub fn today() -> Self {
+        let now = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system());
+        Self::new(i32::from(now.year()), now.month() as u8, now.day() as u8)
+    }
+
     pub fn format_iso(self) -> String {
         format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
     }
@@ -417,7 +422,9 @@ fn move_config_into(root: &Path, backup: &Path, moved: &mut Vec<String>) -> Resu
     Ok(())
 }
 
-/// Runs the one-time automation folder reset for `root` before seeding bundled scripts.
+/// Runs the one-time automation folder reset for `root` before seeding bundled scripts. Only the
+/// releases that copied the old templater into the folder left a record of what they copied, so a
+/// folder without one keeps its scripts.
 pub fn reset_automation_folder(root: &Path, today: ResetDate) -> AutomationReset {
     let mut report = AutomationReset::default();
     if path_exists_or_symlink(&root.join(RECORD_FILE)) {
@@ -425,7 +432,7 @@ pub fn reset_automation_folder(root: &Path, today: ResetDate) -> AutomationReset
     }
     let automation = root.join("automation");
     let top = entries_of(&automation);
-    if top.is_empty() {
+    if top.is_empty() || !root.join(SEED_RECORD_FILE).exists() {
         record_reset(root);
         return report;
     }
