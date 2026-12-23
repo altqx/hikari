@@ -424,6 +424,16 @@ pub(crate) fn handle_of(shell: hikari_settings::WindowId, cx: &App) -> Option<An
     hikari_shell::shell_window_handle(shell, cx)
 }
 
+/// The open shell windows, oldest first.
+pub(crate) fn handles(cx: &App) -> Vec<(hikari_settings::WindowId, AnyWindowHandle)> {
+    cx.try_global::<ShellWindows>()
+        .map_or_else(Vec::new, |windows| {
+            let open = windows.open.iter();
+            open.filter_map(|w| Some((shell_window_of(w.id, cx)?, w.handle)))
+                .collect()
+        })
+}
+
 /// The shell window used last, or the newest one.
 pub(crate) fn last_used(cx: &App) -> Option<AnyWindowHandle> {
     cx.try_global::<ShellWindows>()
@@ -451,9 +461,15 @@ fn open_at(
 }
 
 fn show_title(window: &mut Window, cx: &App) {
-    let shell = shell_window_of(window.window_handle().window_id(), cx);
-    let title = shell.map(|shell| crate::projects::window_title(shell, cx));
-    window.set_window_title(title.as_deref().unwrap_or(APP_NAME));
+    window.set_window_title(&title_of(window, cx));
+}
+
+/// The title of the main window `window`, with its own tab and project.
+pub(crate) fn title_of(window: &Window, cx: &App) -> String {
+    shell_window_of(window.window_handle().window_id(), cx).map_or_else(
+        || APP_NAME.to_owned(),
+        |shell| crate::projects::window_title(shell, cx),
+    )
 }
 
 fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, cx: &mut App) {
@@ -663,7 +679,7 @@ fn open_queued_in_last_used(cx: &mut App) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use gpui::{Empty, TestAppContext};
     use hikari_ass::load_ass;
@@ -702,9 +718,10 @@ mod tests {
         );
     }
 
-    fn shell_window(cx: &mut TestAppContext) -> AnyWindowHandle {
+    pub(crate) fn shell_window(cx: &mut TestAppContext) -> AnyWindowHandle {
         let handle: AnyWindowHandle = cx.add_window(|_, _| Empty).into();
         cx.update(|cx| {
+            install(cx);
             let _ = handle.update(cx, |_, window, cx| register_shell_window(window, cx));
             with_windows(cx, |windows| {
                 windows.open.push(OpenShellWindow {

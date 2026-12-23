@@ -13,7 +13,7 @@ use crate::tool_info::{qc_note_of, srv3_of};
 use hikari_ass::{KARA_FROM_KEY, load_ass};
 use hikari_subtitle::{
     AttachmentKind, Extradata, GroupMarker, LineFields, Record, SectionKind, StyleRecord,
-    TextEncoding,
+    TextEncoding, names_windows_device,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -668,8 +668,8 @@ pub fn attachment_file(kind: AttachmentKind, name: &str, bytes: &[u8]) -> Hashed
 fn sanitize_attachment_filename(raw: &str, digest: &str) -> String {
     let segment = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
     let invalid = segment.is_empty()
-        || segment == "."
-        || segment == ".."
+        || segment.ends_with('.')
+        || names_windows_device(segment)
         || segment
             .bytes()
             .any(|b| b < 0x20 || b":<>\"|?*".contains(&b));
