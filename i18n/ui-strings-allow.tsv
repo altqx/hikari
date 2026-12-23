@@ -17,6 +17,7 @@ src/tools-ui/src/export_dialog.rs	en	example language code in the empty Language
 src/tools-ui/src/find_replace_panel/view.rs	Aa	Match case button face, untranslated as in qt-final SearchTool.qml
 src/tools-ui/src/style_manager_window.rs	{prefix}Pending	element id of a style row, never shown
 src/tools-ui/src/style_manager_window.rs	styleAlpha{}	element id of a transparency field, never shown
+src/tools-ui/src/style_manager_window.rs	styleColour{}	element id of a colour swatch, never shown
 src/tools-ui/src/styles_panel.rs	stylesRow{vis_index}	element id of a style row, never shown
 src/app/src/api_host/tests.rs	AI	test data: API caller label in a unit test, never shown
 src/app/src/api_host/tests.rs	Plugin	test data: API caller label in a unit test, never shown
