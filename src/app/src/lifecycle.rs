@@ -8,12 +8,14 @@ use hikari_shell::{CommandAvailability, CommandError, CommandRegistry, GuideSurf
 use hikari_updates::ExitAction;
 use serde_json::{Value, json};
 
+mod ai_files;
 mod ass_conversion;
 mod autosave;
 mod crash_window;
 pub(crate) mod dialog_window;
 mod file_menu;
 mod help_dialogs;
+pub(crate) mod hss;
 mod local_time;
 mod message_box;
 mod open_video_question;
@@ -27,8 +29,10 @@ pub(crate) mod telemetry;
 mod updates_ui;
 mod view_close;
 
+pub(crate) use ai_files::ai_files_question;
 pub(crate) use ass_conversion::convert_for_save;
 pub(crate) use crash_window::ai_component_rolled_back;
+pub(crate) use dialog_window::{tr, tr_args};
 #[cfg(test)]
 pub(crate) use file_menu::answer_review;
 pub(crate) use file_menu::{
@@ -37,7 +41,7 @@ pub(crate) use file_menu::{
 use help_dialogs::{AboutDialog, CreditsDialog};
 pub(crate) use open_video_question::ask_open_both;
 pub(crate) use resolution_question::{Answer, Sizes, ask_resolution};
-pub(crate) use saving::save_active;
+pub(crate) use saving::{save_active, tab_title};
 pub(crate) use updates_ui::quit;
 #[cfg(windows)]
 pub(crate) use updates_ui::windows_process_mode;

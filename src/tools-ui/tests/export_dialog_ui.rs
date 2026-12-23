@@ -15,7 +15,8 @@ use common::{open_ass_in_workspace, setup_env, temp_dir};
 use gpui::{App, AppContext as _, Entity, TestAppContext, VisualTestContext, px};
 use hikari_document::LineId;
 use hikari_document::document_files::ProjectGarbageEdit;
-use hikari_export::srv3_style_options;
+use hikari_export::{ExportFormat, srv3_style_options};
+use hikari_settings::{MemoryStorage, SettingValue, SettingsStorage as _, WindowId, find_setting};
 use hikari_shell::{CommandRegistry, UiFont, WorkspaceHandle};
 use hikari_tools_ui::dialog_window::is_dialog_open;
 use hikari_tools_ui::{
@@ -90,6 +91,40 @@ fn an_export_to_a_link_replaces_the_linked_file_and_keeps_its_permissions(cx: &m
     assert!(written.contains("second"), "{written}");
     let mode = fs::metadata(&target).expect("target").permissions().mode();
     assert_eq!(mode & 0o777, 0o640);
+}
+
+#[gpui::test]
+fn the_first_windows_project_does_not_choose_the_format_of_a_file_outside_it(
+    cx: &mut TestAppContext,
+) {
+    let dir = temp_dir("export-own-format");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    let format = cx.update(|cx| {
+        open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx);
+        let mut project = MemoryStorage::default();
+        let setting = find_setting("export.format").expect("export.format");
+        project.write(setting, SettingValue::Text("srt".into()));
+        env.settings.update(cx, |settings, cx| {
+            settings
+                .set("export.format", "vtt", cx)
+                .expect("set the user's format");
+            settings.set_project(WindowId(0), Some(project), cx);
+            assert_eq!(settings.text("export.format", WindowId(0)), "srt");
+        });
+        let dialog = cx.new(|cx| {
+            ExportDialogView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+        dialog.update(cx, |dialog, cx| {
+            assert!(dialog.open_for_active_document(cx));
+            dialog.format()
+        })
+    });
+    assert_eq!(format, ExportFormat::WebVtt);
 }
 
 #[gpui::test]

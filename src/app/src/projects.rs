@@ -1,12 +1,14 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui::{AnyWindowHandle, App, BorrowAppContext as _, Entity, Global, Window};
+use gpui::{App, BorrowAppContext as _, Entity, Global, Window};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
+use hikari_os_hooks::is_remote_drive;
 use hikari_panel_workspace::{
     ProjectSessionFile, ProjectSessionTab, ProjectSessionWindow, read_project_session_json,
     write_project_session_json,
@@ -19,20 +21,22 @@ use hikari_shell::{
     InlineBarAction, InlineBarSeverity, InlineBarSpec, LastDirMemory, LogNoticeRequest,
     LogSeverity, OpenFolderRequest, OpenProject, ProjectsHandle, PushButtonKind, SettingsChanged,
     SettingsHandle, TabId, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle,
-    document_settings_window, inline_bar_order, load_project_tier, path_to_file_url, post_notice,
-    register_inline_bar_source, set_project_trusted, window_project,
+    active_project, command_window, document_settings_window, inline_bar_order, load_project_tier,
+    path_to_file_url, post_notice, register_inline_bar_source, set_project_trusted, window_project,
 };
 use hikari_workspace::project_credentials::ProjectCredentials;
 use hikari_workspace::project_file::ProjectFile;
 use hikari_workspace::project_keys::resolve_project_key;
 use hikari_workspace::{
-    FolderPlace, OpenEntryPoint, RecentFiles, RecentKind, WindowRequest, folder_trusted,
-    nearest_project_root, place_folder, project_key, project_name,
+    FolderPlace, OpenEntryPoint, RecentFiles, RecentKind, WindowRequest, behind_drive,
+    folder_trusted, native_path, nearest_project_root, place_folder, project_key, project_name,
+    same_path,
 };
 use serde_json::{Value, json};
 
 use crate::background_open::{OpenPlace, OpenTarget, open_subtitles};
 use crate::lifecycle::{Wording, after_review, review_tabs_then};
+use crate::tab_menu::window_arg;
 
 pub(crate) const OPEN_FOLDER: &str = "GLOBAL_OPEN_FOLDER";
 pub(crate) const CLOSE_PROJECT: &str = "GLOBAL_CLOSE_PROJECT";
@@ -53,7 +57,6 @@ pub(crate) type WindowOpener = fn(ForwardedRequest, &mut App) -> bool;
 struct Projects {
     recent: RecentFiles,
     user_folder: Option<PathBuf>,
-    windows: HashMap<WindowId, AnyWindowHandle>,
     seen: HashMap<DocumentId, (Option<PathBuf>, WindowId)>,
     opener: Option<WindowOpener>,
     bars: HashMap<WindowId, BarState>,
@@ -156,7 +159,38 @@ fn canonical_folder(path: &Path) -> Option<PathBuf> {
     if !path.is_dir() {
         return None;
     }
-    Some(fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
+    Some(fs::canonicalize(path).map_or_else(|_| path.to_path_buf(), without_prefix))
+}
+
+/// Windows adds `\\?\` to a resolved path. It stays where the path means another folder without it.
+fn without_prefix(resolved: PathBuf) -> PathBuf {
+    if !cfg!(windows) {
+        return resolved;
+    }
+    let plain = PathBuf::from(native_path(&display(&resolved), true));
+    let same = fs::canonicalize(&plain).is_ok_and(|again| again == resolved);
+    if same { plain } else { resolved }
+}
+
+/// Where the drives that can lead to `root` lead. The others aren't asked: a network drive that is away can take long.
+fn drive_target(root: &str) -> impl Fn(char) -> Option<String> + use<> {
+    let on_share = root.starts_with(r"\\");
+    let asked = RefCell::new(HashMap::new());
+    move |drive| {
+        let target = || {
+            let leads = is_remote_drive(drive) == on_share;
+            let root = leads.then(|| fs::canonicalize(format!(r"{drive}:\")).ok())?;
+            root.map(|root| display(&root))
+        };
+        let mut asked = asked.borrow_mut();
+        asked.entry(drive).or_insert_with(target).clone()
+    }
+}
+
+/// `root` as saved by beta.6, which kept the letter of a mapped drive, or with the `\\?\` prefix.
+fn names_root(saved: &str, root: &str, target: impl Fn(char) -> Option<String>) -> bool {
+    same_path(saved, root, true)
+        || behind_drive(saved, target).is_some_and(|saved| same_path(&saved, root, true))
 }
 
 fn trusted(root: &Path, cx: &App) -> bool {
@@ -164,7 +198,18 @@ fn trusted(root: &Path, cx: &App) -> bool {
         return false;
     };
     let folders = settings.0.read(cx).list(ids::TRUST_FOLDERS, MAIN);
-    folder_trusted(&display(root), &folders, cfg!(windows))
+    let root = display(root);
+    if !cfg!(windows) {
+        return folder_trusted(&root, &folders, false);
+    }
+    folder_trusted(&root, &folders, true) || {
+        let target = drive_target(&root);
+        let resolved: Vec<String> = folders
+            .iter()
+            .filter_map(|folder| behind_drive(folder, &target))
+            .collect();
+        folder_trusted(&root, &resolved, true)
+    }
 }
 
 fn post_file_notices(file: &ProjectFile, cx: &mut App) {
@@ -227,7 +272,17 @@ fn store_recent(cx: &mut App) {
 
 /// Binds `root` to `window`: the shell's project registry, its settings' project tier and the recent list.
 fn bind(window: WindowId, root: &Path, cx: &mut App) {
-    cx.update_global::<Projects, _>(|p, _| p.recent.add(display(root), Some(now_ms())));
+    if cfg!(windows) {
+        adopt_saved_tabs(root, cx);
+    }
+    cx.update_global::<Projects, _>(|p, _| {
+        let root = display(root);
+        if cfg!(windows) {
+            let target = drive_target(&root);
+            p.recent.prune(|saved| names_root(saved, &root, &target));
+        }
+        p.recent.add(root, Some(now_ms()));
+    });
     store_recent(cx);
     if let Some(projects) = projects(cx) {
         let project = OpenProject {
@@ -315,10 +370,9 @@ fn trust_project(window: WindowId, root: &Path, cx: &mut App) {
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let mut folders = settings.read(cx).list(ids::TRUST_FOLDERS, MAIN);
-    let folder = display(root);
-    if !folders.contains(&folder) {
-        folders.push(folder);
+    if !trusted(root, cx) {
+        let mut folders = settings.read(cx).list(ids::TRUST_FOLDERS, MAIN);
+        folders.push(display(root));
         settings.update(cx, |s, cx| {
             let _ = s.set(ids::TRUST_FOLDERS, SettingValue::List(folders), cx);
             s.flush();
@@ -386,8 +440,7 @@ fn window_empty(window: WindowId, cx: &App) -> bool {
 }
 
 fn activate(window: WindowId, cx: &mut App) {
-    let handle = cx.global::<Projects>().windows.get(&window).copied();
-    if let Some(handle) = handle {
+    if let Some(handle) = crate::windows::handle_of(window, cx) {
         let _ = handle.update(cx, |_, window, _| window.activate_window());
     }
 }
@@ -500,6 +553,34 @@ fn tabs_file(root: &Path, cx: &App) -> Option<PathBuf> {
     )
 }
 
+/// Tabs saved under another spelling of `root` have another file name; the newest are copied to today's name.
+fn adopt_saved_tabs(root: &Path, cx: &App) {
+    let Some(file) = tabs_file(root, cx).filter(|file| !file.exists()) else {
+        return;
+    };
+    let Some(saved) = file.parent().and_then(|folder| fs::read_dir(folder).ok()) else {
+        return;
+    };
+    let root = display(root);
+    let target = drive_target(&root);
+    let newest = saved
+        .flatten()
+        .filter_map(|entry| {
+            let session: Value = serde_json::from_slice(&fs::read(entry.path()).ok()?).ok()?;
+            let project = session.pointer("/windows/0/project")?.as_str()?;
+            let time = entry.metadata().and_then(|m| m.modified()).ok()?;
+            names_root(project, &root, &target).then_some((time, session))
+        })
+        .max_by_key(|(time, _)| *time);
+    let Some((_, mut session)) = newest else {
+        return;
+    };
+    session["windows"][0]["project"] = root.into();
+    if let Ok(bytes) = serde_json::to_vec_pretty(&session) {
+        let _ = hikari_settings::write_file_atomically(&file, &bytes, None);
+    }
+}
+
 /// qt-final `ProjectWindows::keepTabs`: the project's saved tabs, for Home's "Reopen last tabs".
 fn keep_tabs(window: WindowId, root: &Path, cx: &App) {
     let Some(file) = tabs_file(root, cx) else {
@@ -594,6 +675,19 @@ fn finish_close_project(window: WindowId, cx: &mut App) {
     unbind(window, cx);
 }
 
+/// qt-final `forgetShellWindow`: keeps a closing window's project tabs; its folder can then open elsewhere.
+/// Call while the window still has its documents.
+pub(crate) fn forget_window(window: WindowId, cx: &mut App) {
+    if !cx.has_global::<Projects>() {
+        return;
+    }
+    if let Some(project) = window_project(window, cx) {
+        keep_tabs(window, &project.root, cx);
+    }
+    unbind(window, cx);
+    cx.global_mut::<Projects>().bars.remove(&window);
+}
+
 /// qt-final `reviewCloseProject`: the unsaved-changes review over the window's tabs, then `closeProject`.
 fn close_project(window: WindowId, cx: &mut App) -> Result<Value, CommandError> {
     if projects(cx).is_none_or(|p| p.read(cx).root(window).is_none()) {
@@ -626,19 +720,15 @@ fn string_list(value: &Value) -> Vec<String> {
     items.filter_map(Value::as_str).map(str::to_owned).collect()
 }
 
-fn command_window(window: Option<&mut Window>, cx: &App) -> WindowId {
-    match (window, projects(cx)) {
-        (Some(window), Some(p)) => p
-            .read(cx)
-            .settings_window(window.window_handle().window_id()),
-        _ => MAIN,
-    }
+fn target_window(window: Option<&Window>, cx: &mut App) -> Result<WindowId, CommandError> {
+    command_window(window, cx)
+        .ok_or_else(|| CommandError::Execution("the command came from no shell window".into()))
 }
 
 fn register_commands(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler(OPEN_FOLDER, |args, window, cx| {
-            let target = command_window(window, cx);
+            let target = target_window(window.as_deref(), cx)?;
             match args.get("folder").and_then(Value::as_str) {
                 Some(folder) if !folder.is_empty() => Ok(open_folder(
                     Path::new(folder),
@@ -654,11 +744,11 @@ fn register_commands(cx: &mut App) {
             }
         });
         reg.register_handler(CLOSE_PROJECT, |_, window, cx| {
-            let target = command_window(window, cx);
+            let target = target_window(window.as_deref(), cx)?;
             close_project(target, cx)
         });
         reg.register_handler(LAST_TABS, |_, window, cx| {
-            let target = command_window(window, cx);
+            let target = target_window(window.as_deref(), cx)?;
             Ok(match last_tabs(target, cx) {
                 Some((project, paths)) => json!({
                     "project": project,
@@ -669,21 +759,21 @@ fn register_commands(cx: &mut App) {
             })
         });
         reg.register_handler(REOPEN_TABS, |_, window, cx| {
-            let target = command_window(window, cx);
+            let target = target_window(window.as_deref(), cx)?;
             reopen_tabs(target, cx)
         });
         reg.register_handler(TRUST, |_, window, cx| {
-            let target = command_window(window, cx);
+            let target = target_window(window.as_deref(), cx)?;
             trust_window(target, cx);
             Ok(Value::Null)
         });
-        reg.register_handler(RELOAD, |_, window, cx| {
-            let target = command_window(window, cx);
+        reg.register_handler(RELOAD, |args, window, cx| {
+            let target = window_arg(args).or_else(|_| target_window(window.as_deref(), cx))?;
             reload(target, cx);
             Ok(Value::Null)
         });
         reg.register_handler(TRUST_NOT_NOW, |_, window, cx| {
-            let target = command_window(window, cx);
+            let target = target_window(window.as_deref(), cx)?;
             let root = projects(cx).and_then(|p| p.read(cx).root(target).map(Path::to_path_buf));
             update_bars(target, cx, |bars| bars.trust_dismissed = root);
             Ok(Value::Null)
@@ -693,22 +783,22 @@ fn register_commands(cx: &mut App) {
             Ok(Value::Null)
         });
         reg.register_handler(KEY_VALUES_CLOSE, |_, window, cx| {
-            let target = command_window(window, cx);
+            let target = target_window(window.as_deref(), cx)?;
             let root = projects(cx).and_then(|p| p.read(cx).root(target).map(Path::to_path_buf));
             update_bars(target, cx, |bars| bars.key_values_dismissed = root);
             Ok(Value::Null)
         });
         reg.register_handler(OFFER_OPEN, |_, window, cx| {
-            let target = command_window(window, cx);
+            let target = target_window(window.as_deref(), cx)?;
             Ok(open_offered(target, cx))
         });
         reg.register_handler(OFFER_CLOSE, |_, window, cx| {
-            let target = command_window(window, cx);
+            let target = target_window(window.as_deref(), cx)?;
             update_bars(target, cx, |bars| bars.offer = None);
             Ok(Value::Null)
         });
         reg.set_availability(CLOSE_PROJECT, |cx| {
-            if projects(cx).is_some_and(|p| p.read(cx).root(MAIN).is_some()) {
+            if active_project(cx).is_some() {
                 CommandAvailability::Enabled
             } else {
                 CommandAvailability::Disabled(None)
@@ -730,8 +820,7 @@ fn action(label: String, icon: Option<&str>, id: &str) -> InlineBarAction {
 fn register_bar_sources(cx: &mut App) {
     register_inline_bar_source(
         inline_bar_order::PROJECT_TRUST,
-        |cx| {
-            let window = MAIN;
+        |window, cx| {
             project_bars(window, cx)
                 .trust
                 .map(|text| InlineBarSpec {
@@ -752,8 +841,7 @@ fn register_bar_sources(cx: &mut App) {
     );
     register_inline_bar_source(
         inline_bar_order::PROJECT_KEY_VALUES,
-        |cx| {
-            let window = MAIN;
+        |window, cx| {
             project_bars(window, cx)
                 .key_values
                 .map(|text| InlineBarSpec {
@@ -775,8 +863,7 @@ fn register_bar_sources(cx: &mut App) {
     );
     register_inline_bar_source(
         inline_bar_order::PROJECT_OFFER,
-        |cx| {
-            let window = MAIN;
+        |window, cx| {
             project_bars(window, cx)
                 .offer
                 .map(|text| InlineBarSpec {
@@ -918,13 +1005,7 @@ pub(crate) fn window_title(window: WindowId, cx: &App) -> String {
 }
 
 fn refresh_titles(cx: &mut App) {
-    let windows: Vec<(WindowId, AnyWindowHandle)> = cx
-        .global::<Projects>()
-        .windows
-        .iter()
-        .map(|(&w, &h)| (w, h))
-        .collect();
-    for (window, handle) in windows {
+    for (window, handle) in crate::windows::handles(cx) {
         let title = window_title(window, cx);
         let _ = handle.update(cx, |_, window, _| window.set_window_title(&title));
     }
@@ -939,14 +1020,12 @@ pub(crate) fn install(user_folder: Option<&Path>, opener: Option<WindowOpener>, 
     cx.set_global(Projects {
         recent,
         user_folder: user_folder.map(Path::to_path_buf),
-        windows: HashMap::new(),
         seen: HashMap::new(),
         opener,
         bars: HashMap::new(),
     });
     register_commands(cx);
     register_bar_sources(cx);
-    cx.on_window_closed(forget_closed_window).detach();
     if let Some(ws) = workspace(cx) {
         cx.observe(&ws, |ws, cx| {
             note_documents(&ws, cx);
@@ -958,30 +1037,15 @@ pub(crate) fn install(user_folder: Option<&Path>, opener: Option<WindowOpener>, 
         cx.observe(&registry, |_, cx| refresh_titles(cx)).detach();
     }
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-        cx.subscribe(&settings, |_, _: &SettingsChanged, cx| follow_trust(cx))
-            .detach();
+        cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
+            if event.full_reload || event.changed_ids.contains(&ids::TRUST_FOLDERS) {
+                follow_trust(cx);
+            }
+        })
+        .detach();
     }
     if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
         cx.observe(&i18n, |_, cx| refresh_titles(cx)).detach();
-    }
-}
-
-/// Lets a closed window's project open elsewhere. The last window keeps it for the session file.
-fn forget_closed_window(cx: &mut App, closed: gpui::WindowId) {
-    let windows = &cx.global::<Projects>().windows;
-    let window = windows
-        .iter()
-        .find(|(_, handle)| handle.window_id() == closed)
-        .map(|(&window, _)| window);
-    let Some(window) = window.filter(|_| windows.len() > 1) else {
-        return;
-    };
-    cx.update_global::<Projects, _>(|p, _| {
-        p.windows.remove(&window);
-        p.bars.remove(&window);
-    });
-    if let Some(registry) = projects(cx) {
-        registry.update(cx, |p, cx| p.set_project(window, None, cx));
     }
 }
 
@@ -1018,27 +1082,151 @@ fn take_launch_folders(cx: &mut App) -> (Vec<PathBuf>, bool, WindowRequest) {
     )
 }
 
-/// Binds a new shell window to `settings_window`; folders given at launch open as its project.
+/// Opens the folders given at launch as `window`'s project.
 /// Call before the window's views drain the launch queue.
-pub(crate) fn attach_window(settings_window: WindowId, window: &mut Window, cx: &mut App) {
+pub(crate) fn open_launch_folders(window: WindowId, cx: &mut App) {
     if !cx.has_global::<Projects>() {
         return;
     }
-    let handle = window.window_handle();
-    if let Some(registry) = projects(cx) {
-        registry.update(cx, |p, _| {
-            p.bind_shell_window(handle.window_id(), settings_window)
-        });
-    }
-    cx.update_global::<Projects, _>(|p, _| {
-        p.windows.insert(settings_window, handle);
-    });
-    window.set_window_title(&window_title(settings_window, cx));
     let (folders, pick, request) = take_launch_folders(cx);
     for folder in folders {
-        open_folder(&folder, settings_window, request, Vec::new(), cx);
+        open_folder(&folder, window, request, Vec::new(), cx);
     }
     if pick {
-        pick_folder(settings_window, cx);
+        pick_folder(window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{AnyWindowHandle, AppContext as _, TestAppContext};
+    use hikari_settings::Defaults;
+    use hikari_shell::{
+        I18nEntity, SettingsEntity, inline_bars, install_shell_globals, shell_window_of,
+    };
+
+    use super::*;
+    use crate::windows::tests::shell_window;
+
+    fn run(id: &str, args: Value, window: AnyWindowHandle, cx: &mut TestAppContext) -> Value {
+        window
+            .update(cx, |_, window, cx| {
+                CommandRegistry::dispatch_global(id, &args, Some(window), cx)
+            })
+            .expect("window")
+            .expect("runs")
+    }
+
+    fn app_with_projects(test: &str, cx: &mut TestAppContext) -> (PathBuf, [PathBuf; 2]) {
+        let tmp =
+            std::env::temp_dir().join(format!("hikari-projects-{test}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).expect("folder");
+        let tmp = fs::canonicalize(&tmp).expect("real path");
+        let folders = ["show", "film"].map(|name| {
+            let folder = tmp.join(name);
+            fs::create_dir_all(folder.join(".hikari").join("automation")).expect("folder");
+            let text = format!("version = 1\nprivacy.discordShow = \"{name}\"\n");
+            fs::write(folder.join(".hikari/project.toml"), text).expect("project");
+            folder
+        });
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace));
+            install(None, None, cx);
+        });
+        (tmp, folders)
+    }
+
+    #[gpui::test]
+    fn each_window_opens_closes_and_leaves_its_own_project(cx: &mut TestAppContext) {
+        let (tmp, [show, film]) = app_with_projects("windows", cx);
+        let windows = [shell_window(cx), shell_window(cx)];
+        let ids = cx.update(|cx| {
+            windows.map(|w| shell_window_of(w.window_id(), cx).expect("a shell window"))
+        });
+        let names = |cx: &mut TestAppContext| {
+            cx.update(|cx| ids.map(|id| window_project(id, cx).map(|p| p.name)))
+        };
+        let trust_bars = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                ids.map(|id| {
+                    let bars = inline_bars(id, cx);
+                    bars.iter().any(|bar| bar.key == "projectTrustBar")
+                })
+            })
+        };
+        let open = |folder: &Path| json!({ "folder": display(folder) });
+
+        run(OPEN_FOLDER, open(&show), windows[1], cx);
+        assert_eq!(names(cx), [None, Some("show".to_owned())]);
+        assert_eq!(trust_bars(cx), [false, true]);
+
+        let answer = run(OPEN_FOLDER, open(&show), windows[0], cx);
+        assert_eq!(answer["window"], ids[1].0, "the window that has it open");
+        assert_eq!(names(cx)[0], None);
+
+        run(OPEN_FOLDER, open(&film), windows[0], cx);
+        run(TRUST_NOT_NOW, Value::Null, windows[1], cx);
+        assert_eq!(trust_bars(cx), [true, false]);
+        run(CLOSE_PROJECT, Value::Null, windows[0], cx);
+        assert_eq!(names(cx), [None, Some("show".to_owned())]);
+
+        cx.update(|cx| forget_window(ids[1], cx));
+        run(OPEN_FOLDER, open(&show), windows[0], cx);
+        assert_eq!(names(cx), [Some("show".to_owned()), None]);
+        fs::remove_dir_all(&tmp).expect("clean up");
+    }
+
+    #[gpui::test]
+    fn trusted_folders_changes_apply_to_open_projects(cx: &mut TestAppContext) {
+        let (tmp, folders) = app_with_projects("trust", cx);
+        let windows = [shell_window(cx), shell_window(cx)];
+        let open = cx.update(|cx| {
+            windows.map(|w| shell_window_of(w.window_id(), cx).expect("a shell window"))
+        });
+        for (window, folder) in windows.iter().zip(&folders) {
+            let args = json!({ "folder": display(folder) });
+            run(OPEN_FOLDER, args, *window, cx);
+        }
+        let set_trusted = |folders: &[&Path], cx: &mut TestAppContext| {
+            let list = folders.iter().map(|f| display(f)).collect();
+            cx.update(|cx| {
+                let settings = cx.global::<SettingsHandle>().0.clone();
+                settings.update(cx, |s, cx| {
+                    s.set(ids::TRUST_FOLDERS, SettingValue::List(list), cx)
+                        .expect("a list");
+                });
+            });
+        };
+        let state = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                open.map(|id| {
+                    let project = window_project(id, cx).expect("open");
+                    let settings = cx.global::<SettingsHandle>().0.read(cx);
+                    let show = settings.text(ids::PRIVACY_DISCORD_SHOW, id);
+                    let bar = project_bars(id, cx).trust.is_some();
+                    (project.trusted, show, bar)
+                })
+            })
+        };
+        let [show, film] = ["show", "film"].map(|name| (true, name.to_owned(), false));
+        let waits = (false, String::new(), true);
+        assert_eq!(state(cx), [waits.clone(), waits.clone()]);
+
+        set_trusted(&[&tmp], cx);
+        assert_eq!(state(cx), [show.clone(), film]);
+        set_trusted(&[&folders[0]], cx);
+        assert_eq!(state(cx), [show.clone(), waits.clone()]);
+        set_trusted(&[], cx);
+        assert_eq!(state(cx), [waits.clone(), waits.clone()]);
+        run(TRUST, Value::Null, windows[0], cx);
+        assert_eq!(state(cx), [show, waits]);
+        fs::remove_dir_all(&tmp).expect("clean up");
     }
 }

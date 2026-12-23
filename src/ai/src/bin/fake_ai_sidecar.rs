@@ -27,6 +27,49 @@ fn respond(stdout: &mut io::BufWriter<io::StdoutLock<'_>>, id: &Value, result: V
     );
 }
 
+/// The sidecar's `checkedTranslate` (src/ai-sidecar/src/translate/run.ts).
+fn translate_params_fault(params: &Value) -> Option<&'static str> {
+    if !params.get("stream").is_some_and(Value::is_number) {
+        return Some("needs a stream");
+    }
+    if !params
+        .get("language")
+        .and_then(Value::as_str)
+        .is_some_and(|l| !l.trim().is_empty())
+    {
+        return Some("needs a language");
+    }
+    let is_model = |role: &str| {
+        params
+            .get("models")
+            .and_then(|m| m.get(role))
+            .is_some_and(|m| {
+                m.get("providerId").is_some_and(Value::is_string)
+                    && m.get("model").is_some_and(Value::is_string)
+            })
+    };
+    if !is_model("translator") || !is_model("reviewer") {
+        return Some("needs translator and reviewer models");
+    }
+    let lines_ok = params
+        .get("lines")
+        .and_then(Value::as_array)
+        .is_some_and(|lines| {
+            !lines.is_empty()
+                && lines.iter().all(|l| {
+                    l.get("key").is_some_and(Value::is_number)
+                        && l.get("text").is_some_and(Value::is_string)
+                        && l.get("start").is_some_and(Value::is_number)
+                        && l.get("end").is_some_and(Value::is_number)
+                        && l.get("speaker").is_none_or(Value::is_string)
+                })
+        });
+    if !lines_ok {
+        return Some("needs lines, each with a key, a text, a start and an end");
+    }
+    None
+}
+
 fn respond_error(
     stdout: &mut io::BufWriter<io::StdoutLock<'_>>,
     id: &Value,
@@ -1070,11 +1113,21 @@ fn main() {
                 );
             }
             "_hikari/translate" => {
+                if let Some(why) = translate_params_fault(&params) {
+                    respond_error(
+                        &mut out,
+                        req_id,
+                        -32602,
+                        &format!("_hikari/translate {why}"),
+                        None,
+                    );
+                    continue;
+                }
                 let stream = params.get("stream").cloned().unwrap_or(json!(0));
                 let translator_model = params
                     .get("models")
                     .and_then(|m| m.get("translator"))
-                    .and_then(|t| t.get("modelId"))
+                    .and_then(|t| t.get("model"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
                 if translator_model == "hang" {

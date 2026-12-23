@@ -373,6 +373,12 @@ plugins-can-t-start = Can’t start: { $arg1 }
 
 plugins-its-nodes-can-t-run = Its nodes can’t run: { $arg1 }
 
+# $arg1: a node's id. $arg2: its code file in the plugin's folder. Shown inside "Its nodes can’t run: …".
+plugins-node-code-unreadable = the node “{ $arg1 }”: can’t read { $arg2 }
+
+# $arg1: a node's id. $arg2: its code file in the plugin's folder. Shown inside "Its nodes can’t run: …".
+plugins-node-code-too-large = the node “{ $arg1 }”: { $arg2 } is larger than 1 MiB
+
 plugins-the-plugin-didn-t-start = The plugin didn’t start.
 
 plugins-failed = “{ $arg1 }” failed.
@@ -639,3 +645,5 @@ plugins-settings-ellipsis = Settings…
 plugins-built-in-since = Built in since { $version }
 
 plugins-node-plugin-turned-off = Plugin { $name } ({ $id }) is turned off
+
+plugins-made-for-an-older-hikarisub = This version of the plugin was made for an older HikariSub, and it can’t run in this one. Install a newer version.

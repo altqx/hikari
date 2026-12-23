@@ -4075,6 +4075,7 @@ impl<'a> Parser<'a> {
             }
         }
 
+        let in_parent_cycle = ids_in_parent_cycles(&chapter_parents);
         for block in &doc.blocks {
             match block {
                 HssBlock::Group(g) => {
@@ -4135,24 +4136,15 @@ impl<'a> Parser<'a> {
                                 self.pos_for_offset(c.meta.span.offset),
                                 parent.as_str(),
                             );
-                        } else {
-                            let mut cur = parent;
-                            let mut visited = HashSet::new();
-                            visited.insert(&c.id);
-                            while let Some(next) = chapter_parents.get(cur) {
-                                if !visited.insert(cur) || next == &c.id {
-                                    self.push_diag(
-                                        HssSeverity::Warning,
-                                        HssDiagnosticKind::ChapterParentCycle {
-                                            chapter_id: c.id.clone(),
-                                        },
-                                        self.pos_for_offset(c.meta.span.offset),
-                                        c.id.as_str(),
-                                    );
-                                    break;
-                                }
-                                cur = next;
-                            }
+                        } else if in_parent_cycle.contains(&c.id) {
+                            self.push_diag(
+                                HssSeverity::Warning,
+                                HssDiagnosticKind::ChapterParentCycle {
+                                    chapter_id: c.id.clone(),
+                                },
+                                self.pos_for_offset(c.meta.span.offset),
+                                c.id.as_str(),
+                            );
                         }
                     }
                 }
@@ -4391,6 +4383,32 @@ fn parse_hashed_file(s: &str) -> Option<HashedFile> {
         path: path.to_owned(),
         sha256: hash.to_owned(),
     })
+}
+
+fn ids_in_parent_cycles(parents: &HashMap<HssId, HssId>) -> HashSet<&HssId> {
+    let mut ends: HashMap<&HssId, bool> = HashMap::new();
+    for start in parents.keys() {
+        let mut chain = Vec::new();
+        let mut on_chain = HashSet::new();
+        let mut current = start;
+        let chain_ends = loop {
+            if let Some(&known) = ends.get(current) {
+                break known;
+            }
+            if !on_chain.insert(current) {
+                break false;
+            }
+            chain.push(current);
+            match parents.get(current) {
+                Some(parent) => current = parent,
+                None => break true,
+            }
+        };
+        ends.extend(chain.into_iter().map(|id| (id, chain_ends)));
+    }
+    ends.into_iter()
+        .filter_map(|(id, chain_ends)| (!chain_ends).then_some(id))
+        .collect()
 }
 
 fn parse_include_spec(s: &str) -> Option<IncludeSpec> {

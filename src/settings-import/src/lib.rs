@@ -16,7 +16,9 @@ pub use config::{
     ConfigFile, ConfigRecord, TableMode, config_needs_conversion, convert_config_text,
     legacy_table, read_config_file,
 };
-pub use controller::{ControllerSignals, RootView, RowView, SettingsImportController};
+pub use controller::{
+    ControllerSignals, ImportStatus, RootView, RowView, SettingsImportController,
+};
 pub use decode::{
     CURRENT_READ_BY, DecodedText, Interpretation, MAX_SOURCE_FILE_BYTES, ReadBy, TextEvidence,
     decode_settings_text, is_safe_relative_path, sha256_hex,
@@ -30,7 +32,7 @@ pub use plan::{
 };
 pub use store::{
     FailAtFn, Root, SettingsBackend, SettingsImportStore, SharedMacroProblemFn,
-    SharedRendererInstalledFn, Snapshot, Step, StoreResult, program_folder,
+    SharedRendererInstalledFn, Snapshot, SnapshotError, Step, StoreResult, program_folder,
 };
 pub use tables::{
     ConfigAlias, NameAlias, audio_default_keys, colour_aliases, config_aliases, hotkey_aliases,
