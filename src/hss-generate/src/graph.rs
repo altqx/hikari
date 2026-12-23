@@ -1,11 +1,13 @@
 use crate::{Inputs, Made, WholeFile, generated_line, graph_code};
 use hikari_hss::{
-    CompileError, GeneratedAssLine, GeneratorContext, GeneratorFailure, GraphBlock, HssBlock, HssId,
+    CompileError, GeneratedAssLine, GeneratorContext, GeneratorFailure, GraphBlock, HssBlock,
+    HssId, MadePlace,
 };
 use hikari_node_effects::karaoke_layout::Resolution;
 use hikari_node_effects::{
-    AudioPeaksInput, BlockSeeds, NodeEffectOptions, NodeEffectProblem, NodeEffectProgress,
-    NodeEffectRun, NodeGraph, ProblemSeverity, chosen_sources_with, parse_graph, run_node_effect,
+    AudioPeaksInput, BlockSeeds, GeneratedPlace, NodeEffectOptions, NodeEffectProblem,
+    NodeEffectProgress, NodeEffectRun, NodeGraph, ProblemSeverity, chosen_sources_with,
+    parse_graph, run_node_effect,
 };
 use hikari_subtitle::{LineId, StyleRecord};
 use std::collections::{BTreeMap, HashMap};
@@ -80,14 +82,22 @@ fn run_graph(
             ..StyleRecord::default()
         });
     }
+    let parts = karaoke_parts(ctx.blocks, &file);
     let mut by_source = BySource::new();
-    for line in &run.lines {
+    for (line, place) in run.lines.iter().zip(&run.places) {
         if let Some(source) = block_of.get(&line.generated_from)
             && let Ok(lines) = by_source
                 .entry((*source).clone())
                 .or_insert_with(|| Ok(Vec::new()))
         {
-            lines.push(generated_line(line));
+            lines.push(GeneratedAssLine {
+                place: Some(made_place(
+                    &block.id,
+                    parts.get(&line.generated_from).copied(),
+                    place,
+                )),
+                ..generated_line(line)
+            });
         }
     }
     for problem in errors {
@@ -142,9 +152,44 @@ fn run(
         threads: 0,
         cache: services.graph_cache.as_deref(),
         progress: Some(&progress),
+        wants_places: true,
         ..NodeEffectOptions::default()
     };
     run_node_effect(&document, &block.name, style, graph, options)
+}
+
+/// Which of a karaoke block's Lines is its kanji or its translation.
+fn karaoke_parts(blocks: &[HssBlock], file: &WholeFile) -> HashMap<LineId, &'static str> {
+    let mut left: HashMap<&HssId, Vec<&'static str>> = HashMap::new();
+    for block in blocks {
+        if let HssBlock::Karaoke(karaoke) = block {
+            let mut words = vec![""];
+            words.extend((!karaoke.kanji.is_empty()).then_some("kanji"));
+            words.extend(karaoke.translation.is_some().then_some("translation"));
+            words.reverse();
+            left.insert(&karaoke.id, words);
+        }
+    }
+    let part = |(line, source): &(LineId, HssId)| Some((*line, left.get_mut(source)?.pop()?));
+    let parts = file.lines().iter().filter_map(part);
+    parts.filter(|(_, word)| !word.is_empty()).collect()
+}
+
+fn made_place(by: &HssId, part: Option<&str>, place: &GeneratedPlace) -> MadePlace {
+    let mut made = MadePlace::new(by.clone()).node(&place.emit);
+    if let Some(part) = part {
+        made = made.word(part);
+    }
+    for (word, number) in &place.units {
+        made = made.number(word, *number);
+    }
+    for (node, number) in &place.loops {
+        made = made.named("loop", node, *number);
+    }
+    match &place.unit_text {
+        Some(text) => made.unit(text),
+        None => made,
+    }
 }
 
 fn failure(problem: &NodeEffectProblem) -> GeneratorFailure {

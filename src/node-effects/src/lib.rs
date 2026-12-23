@@ -34,10 +34,11 @@ pub use editing::{
     without_frame, without_node, without_reroute,
 };
 pub use eval::{
-    AudioPeaksInput, GraphChoice, NodeEffectCache, NodeEffectOptions, NodeEffectProblem,
-    NodeEffectProgress, NodeEffectRun, NodeEmitSummary, NodeValueTrace, ProblemSeverity,
-    TextureLook, apply_node_effect, apply_node_effect_session, chosen_sources, chosen_sources_with,
-    graph_candidates, is_typesetting_source, run_document_graph, run_node_effect, stored_choice,
+    AudioPeaksInput, GeneratedPlace, GraphChoice, NodeEffectCache, NodeEffectOptions,
+    NodeEffectProblem, NodeEffectProgress, NodeEffectRun, NodeEmitSummary, NodeValueTrace,
+    ProblemSeverity, TextureLook, apply_node_effect, apply_node_effect_session, chosen_sources,
+    chosen_sources_with, graph_candidates, is_typesetting_source, run_document_graph,
+    run_node_effect, stored_choice,
 };
 pub use export::{
     TemplateExportResult, TemplateFormat, TemplateLine, export_template_lines,

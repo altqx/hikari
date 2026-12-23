@@ -3,9 +3,10 @@ use std::collections::BTreeSet;
 use hikari_document::{DocumentSession, SubtitleDocument};
 use hikari_hss_session::{HssBinding, open_hss};
 use hikari_node_effects::{
-    GraphTarget, NodeGraph, add_graph, chosen_sources, delete_graph, document_graphs, edit_graph,
-    line_ref_in, parse_graph, rename_graph,
+    GraphTarget, NodeEffectOptions, NodeGraph, add_graph, chosen_sources, delete_graph,
+    document_graphs, edit_graph, line_ref_in, parse_graph, rename_graph, run_node_effect,
 };
+use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::{Line, SharedLine};
 
 const FILE: &str = "HikariSub Source 1
@@ -81,4 +82,54 @@ fn a_chosen_line_stays_chosen_when_its_text_changes_and_its_twin_is_not() {
         ..(*second).clone()
     }));
     assert_eq!(chosen_sources(&document, "Glow", "Sign", &graph), chosen);
+}
+
+struct Boxes;
+
+impl TextMeasurePort for Boxes {
+    fn measure(&self, style: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
+        Some(TextExtents {
+            width: text.chars().count() as f64 * style.font_size,
+            height: style.font_size,
+            ..TextExtents::default()
+        })
+    }
+}
+
+#[test]
+fn each_line_tells_its_unit_and_the_nodes_that_multiplied_it() {
+    let karaoke = "[karaoke t5w7r2ba] 0:04 0:06\nstyle: Sign\n~ 0 ka\n~ 50 ze\n";
+    let file = format!("{FILE}\n{karaoke}");
+    let document = SubtitleDocument::new(open_hss(file.as_bytes(), None).document);
+    let graph = parse_graph(
+        r#"{"format":1,"nodes":[
+{"id":"each","type":"units.for_each","fields":{"unit":"char"}},
+{"id":"petals","type":"units.repeat","fields":{"count":2}},
+{"id":"glow","type":"units.repeat","fields":{"count":3}},
+{"id":"out","type":"output.emit"}],"wires":[
+{"from":"each.units","to":"petals.units"},{"from":"petals.units","to":"glow.units"},
+{"from":"glow.units","to":"out.units"}]}"#,
+    )
+    .expect("it reads");
+    let source = document.lines().last().expect("the karaoke Line").id;
+    let options = NodeEffectOptions {
+        measure: Some(&Boxes),
+        sources: Some(BTreeSet::from([source])),
+        wants_places: true,
+        ..NodeEffectOptions::default()
+    };
+    let run = run_node_effect(&document, "Glow", "Sign", &graph, options);
+    assert_eq!(
+        (run.lines.len(), run.places.len()),
+        (24, 24),
+        "{:?}",
+        run.problems
+    );
+    let place = &run.places[23];
+    assert_eq!(run.lines[23].text, b"e");
+    assert_eq!(place.emit, "out");
+    assert_eq!(place.units, [("syl", 2), ("char", 2)]);
+    assert_eq!(place.unit_text.as_deref(), Some("ze"));
+    let loops = [("petals".to_owned(), 2), ("glow".to_owned(), 3)];
+    assert_eq!(place.loops, loops);
 }

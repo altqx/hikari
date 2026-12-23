@@ -103,6 +103,60 @@ pub struct NodeEffectProgress {
     pub stop: Arc<AtomicBool>,
 }
 
+/// Where a generated Line is in what its graph makes from one source. Numbers count from 1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneratedPlace {
+    /// The id of the Emit node.
+    pub emit: String,
+    /// `syl` or `furi` in the Line, then `char` in the syllable. Empty for the whole Line.
+    pub units: Vec<(&'static str, usize)>,
+    /// The text of the first unit.
+    pub unit_text: Option<String>,
+    /// The nodes that make several of one, the outer one first.
+    pub loops: Vec<(String, usize)>,
+}
+
+fn number_from(index: i32) -> usize {
+    usize::try_from(index).unwrap_or_default()
+}
+
+/// The nodes that add a loop to each element of `emit`, the outer one first.
+fn loop_nodes(c: &Compiled, emit: usize) -> Vec<String> {
+    let mut nodes = Vec::new();
+    let mut at = emit;
+    loop {
+        at = c.nodes[at].inputs[c.nodes[at].in_idx("units")].node;
+        if at == UNWIRED || matches!(c.nodes[at].kind, Kind::ForEach | Kind::Build) {
+            nodes.reverse();
+            return nodes;
+        }
+        if c.nodes[at].kind != Kind::InlineFx {
+            nodes.push(c.nodes[at].graph.id.clone());
+        }
+    }
+}
+
+fn place_of(key: &[i32], line: &LaidLine, emit: &str, loops: &[String]) -> GeneratedPlace {
+    let (kind, unit, ch) = (key[0], key[1], key[3]);
+    let at = number_from(unit);
+    let (units, unit) = match kind {
+        0 => (Vec::new(), None),
+        2 => (vec![("furi", at + 1)], line.furi.get(at)),
+        _ if ch < 0 => (vec![("syl", at)], line.syls.get(at)),
+        _ => (
+            vec![("syl", at), ("char", number_from(ch) + 1)],
+            line.syls.get(at),
+        ),
+    };
+    let indices = key[4..].iter().copied().map(number_from);
+    GeneratedPlace {
+        emit: emit.to_owned(),
+        units,
+        unit_text: unit.map(|unit| unit.text.clone()),
+        loops: loops.iter().cloned().zip(indices).collect(),
+    }
+}
+
 #[derive(Debug)]
 struct CachedEmit {
     lines: Vec<(Vec<i32>, Line)>,
@@ -171,6 +225,8 @@ pub struct NodeEffectOptions<'a> {
     pub new_document: bool,
     pub threads: usize,
     pub cache: Option<&'a NodeEffectCache>,
+    /// Whether the run tells the [`GeneratedPlace`] of each Line.
+    pub wants_places: bool,
     pub progress: Option<&'a NodeEffectProgress>,
     pub trace: Option<&'a mut NodeValueTrace>,
 }
@@ -190,6 +246,7 @@ impl Default for NodeEffectOptions<'_> {
             new_document: false,
             threads: 1,
             cache: None,
+            wants_places: false,
             progress: None,
             trace: None,
         }
@@ -206,6 +263,8 @@ pub struct NodeEffectRun {
     pub sources: Vec<LineId>,
     pub applied: BTreeSet<LineId>,
     pub lines: Vec<Line>,
+    /// One for each of `lines`, when the options ask for them.
+    pub places: Vec<GeneratedPlace>,
     pub styles: Vec<Vec<Vec<u8>>>,
     pub resolution: Option<Resolution>,
     pub problems: Vec<NodeEffectProblem>,
@@ -4497,6 +4556,9 @@ pub fn run_node_effect(
         cache.drop_unused(name, cache_run);
     }
 
+    let emits = compiled.emits.iter().filter(|_| options.wants_places);
+    let emits = emits.map(|&emit| (&*compiled.nodes[emit].graph.id, loop_nodes(&compiled, emit)));
+    let emits: Vec<(&str, Vec<String>)> = emits.collect();
     let mut seen_styles = BTreeSet::new();
     for (i, slot) in per_line_out.iter_mut().enumerate() {
         let (gen_lines, probs) = std::mem::take(slot.get_mut().unwrap());
@@ -4515,6 +4577,9 @@ pub fn run_node_effect(
             {
                 run.styles.push(fields.clone());
             }
+            if let Some((emit, loops)) = emits.get(number_from(g.key[2])) {
+                run.places.push(place_of(&g.key, &lines[i], emit, loops));
+            }
             run.lines.push(g.line);
         }
     }
@@ -4529,6 +4594,7 @@ pub fn run_node_effect(
         run.ran = false;
         run.applied.clear();
         run.lines.clear();
+        run.places.clear();
         run.styles.clear();
     }
     run.seconds = began.elapsed().as_secs_f64();

@@ -537,7 +537,7 @@ The others say what is different. Only what the user changed is written, after t
 | Block | Parts |
 | --- | --- |
 | `[template]` | `kanji` or `translation` when it is made from that line of the karaoke block. Then `syl`, `word`, `furi` or `highlight` and its number in the karaoke line, and `char` and its number in that unit, or in the line when there is none. Then `loop` for each loop, the outer one first; a named loop is `loop:name` |
-| `[graph]` | The same units, then `loop:` with the node's id for each node that makes several of one, the outer one first: `loop:petals 3`. So a node added between them doesn't move a change to another Line |
+| `[graph]` | `kanji` or `translation`, `syl` or `furi`, and `char`, as for a template. Then `loop:` with the node's id for each node that makes several of one, the outer one first: `loop:petals 3`. So a node added between them doesn't move a change to another Line |
 | `[effect]` `gradient` | `along` and a point from 0 to 1 on the gradient's way: the strip that covers it. With `mode: by-char`, `char`. None when there is one Line |
 | `[effect]` `layers` | `glow` and its number in the block, `second-border`, `border`, `shadow` and its step, the nearest first, or `text` for the source as the effect leaves it |
 | `[effect]` `frames` | `time` and a number of seconds from the source's start: the Line shown at that moment |
