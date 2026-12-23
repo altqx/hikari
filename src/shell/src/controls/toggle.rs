@@ -53,6 +53,9 @@ pub struct CheckBox {
     shape: Shape,
     wrap: bool,
     padded: bool,
+    left_padding: f32,
+    spacing: f32,
+    bold: bool,
     disabled: bool,
     aria_label: Option<SharedString>,
     tooltip: Option<SharedString>,
@@ -79,6 +82,9 @@ impl CheckBox {
             shape: Shape::Check,
             wrap: false,
             padded: true,
+            left_padding: 6.0,
+            spacing: LABEL_SPACING,
+            bold: false,
             disabled: false,
             aria_label: None,
             tooltip: None,
@@ -155,6 +161,18 @@ impl CheckBox {
     /// Breaks a label wider than the check box over several lines instead of eliding it.
     pub fn wrap(mut self) -> Self {
         self.wrap = true;
+        self
+    }
+
+    /// Qt's `leftPadding` and `spacing`, for pages that line the indicator up with their text.
+    pub fn inset(mut self, left_padding: f32, spacing: f32) -> Self {
+        self.left_padding = left_padding;
+        self.spacing = spacing;
+        self
+    }
+
+    pub fn bold(mut self) -> Self {
+        self.bold = true;
         self
     }
 
@@ -296,16 +314,19 @@ impl RenderOnce for CheckBox {
             .flex_row_for(program_direction(cx))
             .items_center()
             .min_h(px(height))
-            .gap(px(LABEL_SPACING))
+            .gap(px(self.spacing))
             .text_color(rgba(label_colour))
             .child(indicator);
         row = if self.padded {
-            row.px(px(6.0))
+            row.pl(px(self.left_padding)).pr(px(6.0))
         } else {
             row.justify_center().min_w(px(INDICATOR + LABEL_SPACING))
         };
         if !self.label.is_empty() {
-            let label = div().min_w_0();
+            let mut label = div().min_w_0();
+            if self.bold {
+                label = label.font_weight(FontWeight::BOLD);
+            }
             let content = self
                 .content
                 .unwrap_or_else(|| self.label.into_any_element());
