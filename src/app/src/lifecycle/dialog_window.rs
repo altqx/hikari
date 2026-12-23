@@ -1,18 +1,21 @@
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity,
     FocusHandle, FontWeight, Global, Hsla, IntoElement, KeyDownEvent, ParentElement, Pixels,
     Render, ScrollHandle, SharedString, Styled, TitlebarOptions, WeakEntity, Window, WindowBounds,
-    WindowKind, WindowOptions, div, prelude::*, px, size,
+    WindowKind, WindowOptions, accesskit, div, prelude::*, px, size,
 };
 use hikari_shell::controls::{
-    self, Button, CheckBox, FooterRole, LinkButton, ScrollBar, footer_order,
+    self, Button, CheckBox, ControlColours, FooterRole, LinkButton, ScrollBar, focus_outline,
+    footer_order, pressable, push_button_focused,
 };
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, LocaleChanged, active_theme,
-    is_user_guide_key, open_dialog_window,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, LocaleChanged,
+    LocaleDirectionExt as _, active_theme, is_user_guide_key, open_dialog_window,
+    program_direction,
 };
 use hikari_theme::{Colour, IconBridge, UiFont};
 
@@ -478,6 +481,104 @@ pub(crate) fn section_label(text: SharedString, cx: &App) -> Div {
         .child(text)
 }
 
+/// A row that starts at the side the program language reads from.
+pub(crate) fn row(cx: &App) -> Div {
+    div().flex().flex_row_for(program_direction(cx))
+}
+
+type Toggle = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The header of qt-final's `FormSection`: Space, Enter and a click fold the section.
+#[derive(IntoElement)]
+pub(crate) struct SectionToggle {
+    id: &'static str,
+    title: SharedString,
+    summary: SharedString,
+    open: bool,
+    on_toggle: Toggle,
+}
+
+impl SectionToggle {
+    pub fn new(
+        id: &'static str,
+        title: SharedString,
+        summary: SharedString,
+        open: bool,
+        on_toggle: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            id,
+            title,
+            summary,
+            open,
+            on_toggle: Rc::new(on_toggle),
+        }
+    }
+}
+
+impl RenderOnce for SectionToggle {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = palette(cx);
+        let dir = program_direction(cx);
+        let chevron = match (self.open, dir.is_rtl()) {
+            (true, _) => "chevron-down",
+            (false, true) => "chevron-left",
+            (false, false) => "chevron-right",
+        };
+        let glyph = icon(chevron, 16.0, p.raw_text, p.raw_text, window, cx);
+        let head = row(cx)
+            .id(self.id)
+            .role(accesskit::Role::Button)
+            .aria_label(self.title.clone())
+            .aria_toggled(if self.open {
+                accesskit::Toggled::True
+            } else {
+                accesskit::Toggled::False
+            })
+            .relative()
+            .items_center()
+            .gap(px(4.0))
+            .min_h(px(20.0))
+            .min_w_0()
+            .cursor_pointer()
+            .children(glyph.map(|glyph| div().flex_none().child(glyph)))
+            .child(
+                div()
+                    .flex_none()
+                    .font_weight(FontWeight::BOLD)
+                    .child(self.title),
+            )
+            .child(
+                div()
+                    .ms_for(dir, px(4.0))
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_align_by(&self.summary)
+                    .text_color(p.muted)
+                    .child(self.summary),
+            );
+        let on_enter = Rc::clone(&self.on_toggle);
+        let on_press = self.on_toggle;
+        let (head, ring) = pressable(
+            &self.id.into(),
+            head,
+            move |window, cx| on_press(window, cx),
+            window,
+            cx,
+        );
+        head.on_key_down(move |event: &KeyDownEvent, window, cx| {
+            if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
+                on_enter(window, cx);
+                cx.stop_propagation();
+            }
+        })
+        .when(ring, |head| {
+            head.child(focus_outline(4.0, 0.0, &ControlColours::active(cx)))
+        })
+    }
+}
+
 pub(crate) struct DialogChrome {
     pub body: Vec<AnyElement>,
     pub leading: Vec<AnyElement>,
@@ -507,20 +608,18 @@ pub(crate) fn dialog_chrome(
         body = body.child(child);
     }
     let has_footer = !chrome.buttons.is_empty() || !chrome.leading.is_empty();
-    let root_focus = focus.clone();
     let mut column = div().size_full().flex().flex_col().child(body);
     if has_footer {
-        let mut leading = div().flex().items_center().gap(px(8.0));
+        let mut leading = row(cx).items_center().gap(px(8.0));
         for child in chrome.leading {
             leading = leading.child(child);
         }
-        let mut closing = div().flex().items_center().gap(px(8.0));
+        let mut closing = row(cx).items_center().gap(px(8.0));
         for child in chrome.buttons {
             closing = closing.child(child);
         }
         column = column.child(
-            div()
-                .flex()
+            row(cx)
                 .items_center()
                 .gap(px(8.0))
                 .p(px(24.0))
@@ -531,7 +630,7 @@ pub(crate) fn dialog_chrome(
     } else {
         column = column.child(div().h(px(24.0)));
     }
-    div()
+    let root = div()
         .track_focus(focus)
         .key_context("HikariDialog")
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
@@ -540,9 +639,12 @@ pub(crate) fn dialog_chrome(
                 cx.stop_propagation();
                 return;
             }
+            if event.keystroke.modifiers.modified() {
+                return;
+            }
             match event.keystroke.key.as_str() {
                 "escape" => on_escape(window, cx),
-                "enter" if root_focus.is_focused(window) => on_enter(window, cx),
+                "enter" if !push_button_focused(window, cx) => on_enter(window, cx),
                 _ => return,
             }
             cx.stop_propagation();
@@ -552,7 +654,9 @@ pub(crate) fn dialog_chrome(
         .flex_col()
         .bg(p.panel)
         .text_color(p.text)
-        .child(LabelLines(controls::control_scope(column)))
+        .text_align_for(program_direction(cx))
+        .child(LabelLines(column));
+    controls::control_scope(div().size_full()).child(root)
 }
 
 /// A hosted dialog's body in the program font.
