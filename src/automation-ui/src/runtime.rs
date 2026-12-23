@@ -7,11 +7,14 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task, WeakEntity};
+use gpui::{
+    App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task, WeakEntity,
+};
 use hikari_automation::{
-    AutomationManager, BUILTIN_KARAOKE_TEMPLATER, BehindDrive, DialogReply, MacroRef, Resolution,
-    RunLineLevel, RunOutcome, ScriptHostEvent, ServiceHandler, ServiceReply, automation_folders,
-    choose_autoload_scripts, is_builtin_script, macro_snapshot_of, script_file_name,
+    AutomationManager, BUILTIN_KARAOKE_TEMPLATER, BehindDrive, DialogHandler, DialogReply,
+    MacroRef, RecommendedScriptSpec, Resolution, RunLineLevel, RunOutcome, ScriptHostEvent,
+    ServiceHandler, ServiceReply, automation_folders, choose_autoload_scripts, is_builtin_script,
+    macro_snapshot_of, script_file_name,
 };
 use hikari_document::{DocumentId, SessionSerial};
 use hikari_helper_framing::MAX_PAYLOAD;
@@ -21,13 +24,14 @@ use hikari_lua_protocol::{
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandCaller, DocumentSessionEntity, I18nEntity, I18nHandle, SettingsHandle,
+    CommandCaller, DocumentSessionEntity, I18nEntity, I18nHandle, SettingsChanged, SettingsHandle,
     SharedSessionHandle, WorkspaceHandle, active_settings_window, document_project,
 };
 
 use crate::dialog_memory::{
     ScriptDialogMemory, cancel_answer, dialog_memory_key, last_dialog_answer, safe_prefill,
 };
+use crate::packages::ScriptPackages;
 use crate::progress::AutomationProgressController;
 use crate::repeat::{
     AutomationRepeatController, DialogReplayDecision, GivenAnswers, RecordedDialogAnswer,
@@ -38,13 +42,18 @@ use crate::script_dialog::{
     open_script_dialog,
 };
 
+mod editor;
 mod listed;
+mod packages;
 mod requested;
 mod runs;
 mod services;
 
+pub use editor::edit_script;
+pub(crate) use editor::{edit_in_set_editor, show_unapproved};
 use listed::Listed;
 pub use listed::{AskedAbout, ScriptAnswer, ScriptQuestion};
+use packages::ActiveTask;
 use requested::add_to_log;
 pub use requested::{FinishedRun, MacroOutcome, MacroRequest, NotStarted};
 pub use services::MediaAnswers;
@@ -118,6 +127,12 @@ impl AutomationRuntimeConfig {
         automation_folders(&self.shipped_dir.to_string_lossy(), &user, cfg!(windows))
     }
 
+    fn compile_cache(&self) -> Option<String> {
+        let user = self.user_dir.as_ref()?;
+        let cache = user.join("cache").join("lua");
+        Some(cache.to_string_lossy().into_owned())
+    }
+
     pub fn include_dirs(&self) -> String {
         self.folders().include.join("\n")
     }
@@ -129,11 +144,39 @@ pub enum AutomationRuntimeEvent {
     /// [`AutomationRuntime::question`] has a new question for the user.
     Ask,
     RunFinished(Rc<FinishedRun>),
-    Notice {
-        error: bool,
-        message: String,
-    },
+    Installed(&'static RecommendedScriptSpec),
+    Notice(MacroNotice),
 }
+
+/// Something the user is told: an error in a message box, anything else in a passing notice.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MacroNotice {
+    pub error: bool,
+    pub title: String,
+    pub text: String,
+    pub details: Option<String>,
+    /// A script to open in the editor.
+    pub edit: Option<String>,
+}
+
+/// How the user started a macro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RunOrigin {
+    Menu,
+    Shortcut,
+    LastScript,
+}
+
+impl RunOrigin {
+    fn notice_title(self) -> &'static str {
+        match self {
+            Self::LastScript => LAST_SCRIPT_TITLE,
+            Self::Menu | Self::Shortcut => "automation-automation",
+        }
+    }
+}
+
+const LAST_SCRIPT_TITLE: &str = "main-window-run-the-last-loaded-script";
 
 struct ActiveRun {
     session: WeakEntity<DocumentSessionEntity>,
@@ -141,6 +184,7 @@ struct ActiveRun {
     path: String,
     ordinal: usize,
     macro_name: String,
+    origin: RunOrigin,
     document: Option<DocumentId>,
     log: String,
     answers: Option<GivenAnswers>,
@@ -163,6 +207,33 @@ enum Wake {
     Events,
     Dialog(DialogRequest, DialogReply),
     Service(HostServiceRequest, ServiceReply),
+    /// From the install or uninstall with this run id.
+    Task(i32, ScriptHostEvent),
+}
+
+/// How a script's helper reaches the runtime.
+struct Asks {
+    wakes: mpsc::UnboundedSender<Wake>,
+    dialog: DialogHandler,
+    service: ServiceHandler,
+}
+
+impl Asks {
+    fn new(wakes: mpsc::UnboundedSender<Wake>, services: Option<ServiceHandler>) -> Self {
+        let (dialog_tx, service_tx) = (wakes.clone(), wakes.clone());
+        Self {
+            wakes,
+            dialog: Arc::new(move |request, reply| {
+                let _ = dialog_tx.unbounded_send(Wake::Dialog(request, reply));
+            }),
+            service: Arc::new(move |request, reply| match &services {
+                Some(measure) if is_measuring(request.service) => measure(request, reply),
+                _ => {
+                    let _ = service_tx.unbounded_send(Wake::Service(request, reply));
+                }
+            }),
+        }
+    }
 }
 
 /// Owns the loaded Lua scripts, runs macros against the active document and shows their dialogs.
@@ -170,10 +241,14 @@ pub struct AutomationRuntime {
     config: AutomationRuntimeConfig,
     recording: Option<(String, usize)>,
     wanted_run: Option<i32>,
+    wanted_script: Option<String>,
     manager: AutomationManager,
     scripts: Vec<ScriptStatus>,
     listed: Listed,
     run: Option<ActiveRun>,
+    task: Option<ActiveTask>,
+    packages: ScriptPackages,
+    asks: Asks,
     last_macro: Option<(String, usize)>,
     repeat: AutomationRepeatController,
     last_message: String,
@@ -184,6 +259,7 @@ pub struct AutomationRuntime {
     card_tick: Option<(Instant, Task<()>)>,
     checks: BTreeMap<String, MacroChecks>,
     _pump: Task<()>,
+    _trace_setting: Option<Subscription>,
 }
 
 impl EventEmitter<AutomationRuntimeEvent> for AutomationRuntime {}
@@ -205,22 +281,29 @@ impl AutomationRuntime {
         manager.set_observer(Arc::new(move || {
             let _ = observer_tx.unbounded_send(Wake::Events);
         }));
-        let (dialog_tx, service_tx) = (tx.clone(), tx);
-        manager.set_dialog_handler(Some(Arc::new(move |request, reply| {
-            let _ = dialog_tx.unbounded_send(Wake::Dialog(request, reply));
-        })));
-        manager.set_service_handler(Some(Arc::new(move |request, reply| match &services {
-            Some(measure) if is_measuring(request.service) => measure(request, reply),
-            _ => {
-                let _ = service_tx.unbounded_send(Wake::Service(request, reply));
-            }
-        })));
+        let asks = Asks::new(tx, services);
+        manager.set_dialog_handler(Some(Arc::clone(&asks.dialog)));
+        manager.set_service_handler(Some(Arc::clone(&asks.service)));
+        read_trace_level(&mut manager, cx);
+        let trace_setting = cx.try_global::<SettingsHandle>().map(|s| s.0.clone());
+        let trace_setting = trace_setting.map(|settings| {
+            cx.subscribe(
+                &settings,
+                |rt: &mut Self, _, event: &SettingsChanged, cx| {
+                    if event.full_reload || event.changed_ids.contains(&ids::AUTOMATION_TRACE_LEVEL)
+                    {
+                        read_trace_level(&mut rt.manager, cx);
+                        rt.refresh(cx);
+                    }
+                },
+            )
+        });
         for folder in config.folders().made {
             let _ = std::fs::create_dir_all(folder);
         }
         let listed = Listed::new(&config, &mut manager);
-        if let Some(user) = &config.user_dir {
-            manager.set_compile_cache(user.join("cache").join("lua").to_string_lossy());
+        if let Some(cache) = config.compile_cache() {
+            manager.set_compile_cache(cache);
         }
         let pump = cx.spawn(async move |this, cx| {
             while let Some(wake) = rx.next().await {
@@ -228,6 +311,7 @@ impl AutomationRuntime {
                     Wake::Events => rt.pump(cx),
                     Wake::Dialog(request, reply) => rt.present_dialog(request, reply, cx),
                     Wake::Service(request, reply) => rt.serve(&request, reply, cx),
+                    Wake::Task(run, event) => rt.task_event(run, event, cx),
                 });
                 if alive.is_err() {
                     break;
@@ -240,8 +324,12 @@ impl AutomationRuntime {
             scripts: Vec::new(),
             listed,
             run: None,
+            task: None,
+            packages: ScriptPackages::default(),
+            asks,
             recording: None,
             wanted_run: None,
+            wanted_script: None,
             last_macro: None,
             repeat: AutomationRepeatController::new(),
             last_message: String::new(),
@@ -252,6 +340,7 @@ impl AutomationRuntime {
             card_tick: None,
             checks: BTreeMap::new(),
             _pump: pump,
+            _trace_setting: trace_setting,
         }
     }
 
@@ -271,8 +360,9 @@ impl AutomationRuntime {
         &mut self.progress
     }
 
+    /// Whether a macro, or a recommended script's install or uninstall, is at work.
     pub fn running(&self) -> bool {
-        self.run.is_some()
+        self.run.is_some() || self.task.is_some()
     }
 
     pub fn running_macro(&self) -> Option<(&str, usize)> {
@@ -346,6 +436,16 @@ impl AutomationRuntime {
         cx.notify();
     }
 
+    /// Asks the panel to show a script's macros.
+    pub(crate) fn ask_script(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.wanted_script = Some(path.to_owned());
+        cx.notify();
+    }
+
+    pub(crate) fn take_wanted_script(&mut self) -> Option<String> {
+        self.wanted_script.take()
+    }
+
     pub(crate) fn take_wanted_run(&mut self) -> Option<i32> {
         self.wanted_run.take()
     }
@@ -408,7 +508,17 @@ impl AutomationRuntime {
 
     /// Starts `ordinal` of `path` on the active document; its edits apply when the helper finishes.
     pub fn run(&mut self, path: &str, ordinal: usize, cx: &mut Context<Self>) -> bool {
-        self.start(path, ordinal, false, cx)
+        self.start(path, ordinal, RunOrigin::Menu, false, cx)
+    }
+
+    /// [`run`](Self::run) for a shortcut, which can't show beforehand that the macro refuses this document.
+    pub(crate) fn run_from_shortcut(
+        &mut self,
+        path: &str,
+        ordinal: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.start(path, ordinal, RunOrigin::Shortcut, false, cx)
     }
 
     pub fn can_repeat(&self) -> bool {
@@ -446,7 +556,7 @@ impl AutomationRuntime {
             cx.emit(AutomationRuntimeEvent::Changed);
             return false;
         };
-        if !self.start(&last.script_path, ordinal, true, cx) {
+        if !self.start(&last.script_path, ordinal, RunOrigin::Menu, true, cx) {
             return false;
         }
         self.progress.log_output(
@@ -457,14 +567,17 @@ impl AutomationRuntime {
     }
 
     pub fn cancel_run(&mut self, cx: &mut Context<Self>) {
-        if self.run.is_none() {
+        if !self.running() {
             return;
         }
         self.progress.cancel_run();
         if let Some(dialog) = self.dialog.take() {
             dialog.cancel(cx);
         }
-        self.manager.cancel();
+        match &self.task {
+            Some(task) => task.host().cancel(),
+            None => self.manager.cancel(),
+        }
         cx.emit(AutomationRuntimeEvent::Changed);
         cx.notify();
     }
@@ -503,7 +616,7 @@ impl AutomationRuntime {
                     if rt.progress.card_state() != before {
                         cx.notify();
                     }
-                    rt.run.is_some()
+                    rt.running()
                 });
                 if !matches!(keep, Ok(true)) {
                     break;
@@ -726,6 +839,7 @@ impl AutomationRuntime {
         self.scripts = self.manager.scripts();
         self.drop_builtin_clashes(cx);
         self.continue_run_last(cx);
+        self.start_next_package(cx);
         self.refresh(cx);
     }
 
@@ -736,6 +850,9 @@ impl AutomationRuntime {
         cx: &mut Context<Self>,
     ) {
         self.close_dialog(cx);
+        if self.task.is_some() {
+            return self.present_task_dialog(request, reply, cx);
+        }
         let Some(run) = self.run.as_mut() else {
             reply(hikari_lua_protocol::initial_dialog_result(&request));
             return;
@@ -808,6 +925,17 @@ impl AutomationRuntime {
         let geometry_source = format!("{source}\n{title}");
         controller.set_memory(memory);
         controller.present(title, request.clone(), reply, geometry_source, shown);
+        let remember =
+            move |result: &DialogResult, cx: &mut App| remember_answer(&key, &request, result, cx);
+        self.open_dialog(controller, remember, cx);
+    }
+
+    fn open_dialog(
+        &mut self,
+        controller: ScriptDialogController,
+        answered: impl Fn(&DialogResult, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         self.progress.enter_dialog();
         let i18n = match cx.try_global::<I18nHandle>() {
             Some(handle) => handle.0.clone(),
@@ -824,13 +952,13 @@ impl AutomationRuntime {
                 };
                 cx.subscribe(&handle.view, move |rt, _, event, cx| {
                     let ScriptDialogViewEvent::Finished(result) = event;
-                    remember_answer(&key, &request, result, cx);
+                    answered(result, cx);
                     rt.dialog = None;
                     rt.progress.leave_dialog();
                     cx.notify();
                 })
                 .detach();
-                if rt.run.is_some() {
+                if rt.running() {
                     rt.dialog = Some(handle);
                 } else {
                     handle.withdraw(cx);
@@ -849,6 +977,7 @@ impl AutomationRuntime {
     }
 
     pub fn shutdown(&mut self, cx: &mut Context<Self>) {
+        self.drop_task();
         let _ = self.manager.shutdown(2_000);
         self.release_document(cx);
     }
@@ -913,32 +1042,12 @@ fn tr(cx: &App, id: &str) -> String {
         .unwrap_or_else(|| hikari_i18n::I18n::bundled().get(id).into_owned())
 }
 
-/// Opens `path` in the editor named by `automation.scriptEditor`, or the system's default app.
-pub fn edit_script(path: &str, cx: &mut App) {
-    if !open_in_script_editor(path, cx) {
-        cx.open_with_system(Path::new(path));
+fn read_trace_level(manager: &mut AutomationManager, cx: &App) {
+    if let Some(settings) = cx.try_global::<SettingsHandle>() {
+        let level = settings
+            .0
+            .read(cx)
+            .integer(ids::AUTOMATION_TRACE_LEVEL, WindowId(0));
+        manager.set_trace_level(i32::try_from(level).unwrap_or(i32::MAX));
     }
-}
-
-/// Shows a file that isn't approved: the system's default app could run it.
-pub(crate) fn show_unapproved(path: &str, cx: &mut App) {
-    if !open_in_script_editor(path, cx) {
-        cx.reveal_path(Path::new(path));
-    }
-}
-
-fn open_in_script_editor(path: &str, cx: &App) -> bool {
-    let editor = cx
-        .try_global::<SettingsHandle>()
-        .map(|s| {
-            s.0.read(cx)
-                .text(ids::AUTOMATION_SCRIPT_EDITOR, WindowId(0))
-        })
-        .unwrap_or_default();
-    let editor = editor.trim();
-    if editor.is_empty() {
-        return false;
-    }
-    let _ = std::process::Command::new(editor).arg(path).spawn();
-    true
 }

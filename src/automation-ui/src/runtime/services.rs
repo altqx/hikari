@@ -15,12 +15,13 @@ use hikari_automation::{
 };
 use hikari_document::SubtitleFormat;
 use hikari_lua_protocol::{HostService, HostServiceReply, HostServiceRequest};
-use hikari_seams::{EditorField, MediaTimeline, TextOffsetSpace, Timecodes};
-use hikari_settings::ids;
+use hikari_seams::{MediaTimeline, Timecodes};
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    EditorFocusHandle, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter,
-    MediaSessionHandle, OpenFileRequest, SaveFileRequest, SettingsHandle, SharedSessionHandle,
-    StatusAlignment, StatusBarHandle, WorkspaceHandle,
+    FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nHandle, LineSpan,
+    LineText, MediaSessionHandle, OpenFileRequest, SaveFileRequest, SettingsHandle,
+    SharedSessionHandle, StatusAlignment, StatusBarHandle, WorkspaceHandle,
+    document_settings_window, line_selection, select_in_line,
 };
 
 use super::{AutomationRuntime, AutomationRuntimeConfig};
@@ -41,7 +42,7 @@ pub(super) fn is_measuring(service: HostService) -> bool {
 
 enum Task {
     ShowStatus(String),
-    SelectInEditor(i64, i64),
+    SelectInEditor(WindowId, LineSpan),
     PickFiles(FilePickerRequest, PickReply),
     AskResolution(ScriptResolutionRequest, ResolutionReply),
 }
@@ -200,16 +201,20 @@ impl ClipboardPort for Clipboard<'_> {
 
 struct Editor<'a> {
     cx: &'a App,
+    window: WindowId,
     later: Later,
 }
 
 impl EditorPort for Editor<'_> {
     fn selection(&self) -> Option<(i64, i64)> {
-        None
+        let shown = line_selection(self.window, LineText::Edited, self.cx)?.shown_utf16;
+        Some((shown.start.try_into().ok()?, shown.end.try_into().ok()?))
     }
 
     fn set_selection(&mut self, start: i64, end: i64) {
-        self.later.add(Task::SelectInEditor(start, end));
+        let at = |offset: i64| usize::try_from(offset).unwrap_or(0);
+        let shown = LineSpan::Shown(at(start.min(end))..at(start.max(end)));
+        self.later.add(Task::SelectInEditor(self.window, shown));
     }
 
     fn modified(&self) -> bool {
@@ -279,6 +284,14 @@ impl MediaAnswers {
     }
 }
 
+/// A script's own English text in the app's language, from the catalogue kept for scripts.
+fn translated(source: &str, cx: &App) -> String {
+    match cx.try_global::<I18nHandle>() {
+        Some(i18n) => i18n.0.read(cx).gettext(source).into_owned(),
+        None => source.to_owned(),
+    }
+}
+
 fn answer_templater(
     config: &AutomationRuntimeConfig,
     request: &HostServiceRequest,
@@ -289,7 +302,7 @@ fn answer_templater(
     let mut router = AutomationServiceRouter::new();
     router.set_media(Some(&mut media));
     router.set_path_context(|| path_context(config, cx));
-    router.set_translation(str::to_owned);
+    router.set_translation(|source| translated(source, cx));
     router.handle(request, reply);
 }
 
@@ -376,29 +389,6 @@ pub(super) fn status_shown(cx: &App) -> Option<SharedString> {
     Some(segment.text.clone())
 }
 
-fn select_in_editor(start: i64, end: i64, cx: &mut App) {
-    let Some(editor) = cx.try_global::<EditorFocusHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    let line = cx
-        .try_global::<SharedSessionHandle>()
-        .and_then(|shared| shared.0.read(cx).active_session())
-        .and_then(|session| session.read(cx).session().selection().active);
-    let at = |offset: i64| usize::try_from(offset).unwrap_or(0);
-    let range = at(start.min(end))..at(start.max(end));
-    editor.update(cx, |editor, cx| {
-        editor.request(
-            line,
-            EditorField::Text,
-            Some(range),
-            TextOffsetSpace::RawUtf16,
-            false,
-            false,
-            cx,
-        );
-    });
-}
-
 impl AutomationRuntime {
     /// Answers a templater that runs outside this runtime: text sizes through `measure`, the video,
     /// the audio selection and file names from the app. It changes nothing in the app.
@@ -436,6 +426,7 @@ impl AutomationRuntime {
             let mut clipboard = Clipboard(app);
             let mut editor = Editor {
                 cx: app,
+                window: self.run_window(app),
                 later: later.clone(),
             };
             let (mut picker, mut resolution) = (later.clone(), later.clone());
@@ -446,19 +437,32 @@ impl AutomationRuntime {
             router.set_file_picker(Some(&mut picker));
             router.set_script_resolution(Some(&mut resolution));
             router.set_path_context(|| path_context(&self.config, app));
-            router.set_translation(str::to_owned);
+            router.set_translation(|source| translated(source, app));
             router.handle(request, reply);
         }
         for task in later.0.take() {
             match task {
                 Task::ShowStatus(text) => show_status(&text, cx),
-                Task::SelectInEditor(start, end) => select_in_editor(start, end, cx),
+                Task::SelectInEditor(window, span) => {
+                    select_in_line(window, LineText::Edited, span, cx);
+                }
                 Task::PickFiles(request, reply) => {
                     let reply = self.pausing_the_clock(reply, cx);
                     pick_files(request, reply, cx);
                 }
                 Task::AskResolution(request, reply) => self.resolve_resolution(request, reply, cx),
             }
+        }
+    }
+
+    fn run_window(&self, cx: &App) -> WindowId {
+        match self.run.as_ref().and_then(|run| run.document) {
+            Some(document) => document_settings_window(document, cx),
+            None => cx
+                .try_global::<WorkspaceHandle>()
+                .map_or(WindowId(0), |workspace| {
+                    workspace.0.read(cx).active_window()
+                }),
         }
     }
 

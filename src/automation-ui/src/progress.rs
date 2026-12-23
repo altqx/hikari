@@ -296,7 +296,9 @@ impl AutomationProgressController {
             | Kind::DocumentReloaded => ProgressCardState::Failed,
         };
         let said = match kind {
-            Kind::Cancelled => tr("automation-the-macro-was-cancelled-nothing"),
+            Kind::Cancelled if message.is_empty() => {
+                tr("automation-the-macro-was-cancelled-nothing")
+            }
             Kind::ValidationRefused => {
                 self.runs.note(id, message, RunLineLevel::HostError);
                 tr("automation-its-validation-did-not-let")
