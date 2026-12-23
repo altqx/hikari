@@ -29,7 +29,6 @@ use hikari_shell::{
 use url::Url;
 
 use crate::component_section::AiComponentSectionView;
-use crate::settings_bridge::flush_ai_settings_outbound;
 use crate::tr_cx;
 
 mod agent;
