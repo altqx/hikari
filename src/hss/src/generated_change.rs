@@ -147,6 +147,68 @@ impl ChangePlace {
         self.source_times = Some(now);
     }
 
+    fn has_time(&self) -> bool {
+        self.parts.iter().any(|part| part.word == TIME)
+    }
+
+    /// This moment in the one of `parts` that shows it, each a source with its times. `None` for a place without a moment.
+    pub fn moment_in(&self, parts: &[SourceTimes]) -> Option<(usize, Self)> {
+        let was = self.source_times.filter(|_| self.has_time())?;
+        let from = |start: DocumentTime| (milliseconds(was.start) - milliseconds(start)) * 1000;
+        let part = parts.iter().position(|part| {
+            let length = (milliseconds(part.end) - milliseconds(part.start)) * 1000;
+            let mut times = self.parts.iter().filter(|part| part.word == TIME);
+            times.all(|time| {
+                let point = time.number.map(|point| point.0 + from(part.start));
+                point.is_some_and(|point| (0..length).contains(&point))
+            })
+        })?;
+        let mut place = self.clone();
+        for time in place.parts.iter_mut().filter(|part| part.word == TIME) {
+            let point = time.number.map(|point| point.0 + from(parts[part].start));
+            time.number = point.map(PlaceNumber);
+        }
+        place.source_times = Some(parts[part]);
+        Some((part, place))
+    }
+
+    /// Its first unit in the one of `parts` that has it, where `parts` are the units of `before`, taken apart in order.
+    pub fn unit_in(&self, before: &[String], parts: &[Vec<String>]) -> Option<(usize, Self)> {
+        let (text, number) = (self.unit.as_ref()?, self.unit_number()?);
+        if !before.iter().eq(parts.iter().flatten()) || before.get(number - 1) != Some(text) {
+            return None;
+        }
+        let mut left = number;
+        let part = parts.iter().position(|part| {
+            let is_in = left <= part.len();
+            left -= if is_in { 0 } else { part.len() };
+            is_in
+        })?;
+        Some((part, self.with_unit_number(left)))
+    }
+
+    /// Its first unit where `joined` ends with the units it was counted in.
+    pub fn unit_at_end_of(&self, joined: &[String], units: &[String]) -> Option<Self> {
+        let number = self.unit_number()?;
+        let is_counted = units.get(number - 1) == self.unit.as_ref();
+        (is_counted && joined.ends_with(units))
+            .then(|| self.with_unit_number(number + joined.len() - units.len()))
+    }
+
+    fn unit_number(&self) -> Option<usize> {
+        let unit = self.parts.iter().find(|part| part.is_unit())?;
+        let number = usize::try_from(unit.number?.0 / 1_000_000).ok()?;
+        Some(number).filter(|number| *number > 0)
+    }
+
+    fn with_unit_number(&self, number: usize) -> Self {
+        let mut place = self.clone();
+        if let Some(unit) = place.parts.iter_mut().find(|part| part.is_unit()) {
+            unit.number = Some(PlaceNumber::whole(number));
+        }
+        place
+    }
+
     /// The word of its first unit, such as `syl`.
     pub fn unit_word(&self) -> Option<&str> {
         let unit = self.parts.iter().find(|part| part.is_unit())?;

@@ -65,7 +65,7 @@ impl Baked {
 }
 
 /// The effect or motion block that makes each Line's output: the first effect that names it, else the first motion.
-fn generators(hss: &HssDocument) -> HashMap<&HssId, usize> {
+pub(crate) fn generators(hss: &HssDocument) -> HashMap<&HssId, usize> {
     let mut found = HashMap::new();
     let effects = hss.blocks.iter().enumerate().filter_map(|(at, b)| match b {
         HssBlock::Effect(effect) => Some((at, &effect.sources)),

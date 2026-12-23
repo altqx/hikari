@@ -6,7 +6,7 @@ use hikari_hss::{
 };
 use hikari_hss_session::{
     BlockLines, GeneratedView, HssBinding, MadeLines, SourceState, bake, change_generated_line,
-    edit_karaoke, remove_changes, remove_generated_line,
+    edit_karaoke, editable_line, remove_changes, remove_generated_line,
 };
 use hikari_subtitle::LineId;
 use std::collections::{BTreeSet, HashMap};
@@ -130,6 +130,8 @@ fn change(session: &mut DocumentSession, index: usize, edit: impl FnOnce(&mut Ge
     let source = source(session);
     run(session, |doc| {
         let view = view(doc, "\\an5");
+        let before = editable_line(doc, &view, source, index).unwrap();
+        assert!(!before.line.text.starts_with('\u{200f}'));
         assert!(change_generated_line(doc, &view, source, index, edit).unwrap());
     });
 }

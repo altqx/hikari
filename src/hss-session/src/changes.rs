@@ -6,7 +6,7 @@ use crate::generated::{GeneratedView, MadeLines, SourceState};
 use crate::project::{OriginKind, shown_style_name};
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
-    BlockMeta, ChangeBlock, GeneratedAssLine, HssBlock, HssDocument, HssId, KaraokeBlock,
+    BlockMeta, ChangeBlock, GeneratedAssLine, HssBlock, HssDocument, HssId,
     LineChange, SourceTimes, change_place,
 };
 use hikari_subtitle::LineId;
@@ -141,6 +141,12 @@ impl<'a> Target<'a> {
         })
     }
 
+    fn shown(&self) -> GeneratedAssLine {
+        let made = &self.made[self.at];
+        let laid = self.change.map(|block| block.change.laid_over(made));
+        laid.flatten().unwrap_or_else(|| made.clone())
+    }
+
     /// The change block that says `change`, in the place the Line has now.
     fn block(
         &self,
@@ -173,6 +179,29 @@ impl<'a> Target<'a> {
             },
         })
     }
+}
+
+/// A generated Line as a change of it starts: how it shows, but without direction marks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditableLine {
+    pub line: GeneratedAssLine,
+    pub change: Option<HssId>,
+}
+
+/// The generated Line `index` of `source` for [`change_generated_line`], with the same errors.
+pub fn editable_line(
+    document: &SubtitleDocument,
+    view: &GeneratedView,
+    source: LineId,
+    index: usize,
+) -> Result<EditableLine, GeneratedEditError> {
+    let target = Target::of(document, view, source, index)?;
+    let line = target.shown();
+    target.block(document, LineChange::default())?;
+    Ok(EditableLine {
+        line,
+        change: target.change.map(|change| change.id.clone()),
+    })
 }
 
 fn put_change(
@@ -209,7 +238,7 @@ pub fn change_generated_line(
     let made = &target.made[target.at];
     let before = target.change.map(|block| block.change.clone());
     let before = before.unwrap_or_default();
-    let shown = before.laid_over(made).unwrap_or_else(|| made.clone());
+    let shown = target.shown();
     let mut edited = shown.clone();
     edit(&mut edited);
     if let Some(binding) = HssBinding::of(document) {
@@ -274,113 +303,4 @@ pub(crate) fn take_changes(hss: &mut HssDocument, removed: &HashSet<HssId>) {
         _ => false,
     };
     hss.blocks.retain(|block| !is_removed(block));
-}
-
-/// What the places in a source count: its text and its times.
-pub(crate) enum Counted<'a> {
-    Karaoke(&'a KaraokeBlock),
-    Line { text: String, times: SourceTimes },
-}
-
-impl Counted<'_> {
-    fn times(&self) -> SourceTimes {
-        match self {
-            Self::Karaoke(karaoke) => SourceTimes {
-                start: karaoke.start,
-                end: karaoke.end,
-            },
-            Self::Line { times, .. } => *times,
-        }
-    }
-
-    /// Its units of the kind `word`, in each way that a block may count or show them.
-    fn units(&self, word: &str) -> Vec<Vec<String>> {
-        let characters = |text: &str| {
-            let all = text.chars().map(String::from).collect();
-            let seen = text.chars().filter(|c| !c.is_whitespace());
-            vec![all, seen.map(String::from).collect()]
-        };
-        match self {
-            Self::Karaoke(karaoke) => {
-                let as_written = syllables(karaoke);
-                let (sung, furigana): (Vec<String>, Vec<String>) = as_written
-                    .iter()
-                    .map(|syllable| syllable.split_once('|').unwrap_or((syllable, "")))
-                    .map(|(sung, furigana)| (sung.to_owned(), furigana.to_owned()))
-                    .unzip();
-                let trimmed = |texts: &[String]| -> Vec<String> {
-                    texts.iter().map(|text| text.trim().to_owned()).collect()
-                };
-                match word {
-                    "syl" => vec![as_written, trimmed(&sung), sung],
-                    "furi" => vec![
-                        furigana
-                            .into_iter()
-                            .filter(|text| !text.is_empty())
-                            .collect(),
-                    ],
-                    "word" => {
-                        let words = words(karaoke, &sung);
-                        vec![trimmed(&words), words]
-                    }
-                    "char" => characters(&sung.concat()),
-                    _ => Vec::new(),
-                }
-            }
-            Self::Line { text, .. } if word == "char" => characters(text),
-            Self::Line { .. } => Vec::new(),
-        }
-    }
-}
-
-fn syllables(karaoke: &KaraokeBlock) -> Vec<String> {
-    let is_late = karaoke.syllables.first().is_some_and(|it| it.offset_cs > 0);
-    let before = is_late.then(String::new);
-    let texts = karaoke.syllables.iter().map(|it| it.text.clone());
-    before.into_iter().chain(texts).collect()
-}
-
-fn words(karaoke: &KaraokeBlock, sung: &[String]) -> Vec<String> {
-    let mut words = vec![String::new()];
-    let late = sung.len() - karaoke.syllables.len();
-    for (syllable, text) in karaoke.syllables.iter().zip(&sung[late..]) {
-        if let Some(word) = words.last_mut() {
-            word.push_str(text);
-        }
-        if syllable.word_break_after {
-            words.push(String::new());
-        }
-    }
-    words
-}
-
-/// Keeps the changes of `source` on their generated Lines when the source was `before` and is `after` now.
-pub(crate) fn follow_source(
-    hss: &mut HssDocument,
-    source: &HssId,
-    before: &Counted<'_>,
-    after: &Counted<'_>,
-) {
-    for block in &mut hss.blocks {
-        let HssBlock::Change(change) = block else {
-            continue;
-        };
-        if change.source != *source {
-            continue;
-        }
-        let mut place = change.place.clone();
-        place.follow_times(after.times());
-        if let Some(word) = place.unit_word().map(str::to_owned) {
-            let ways = before.units(&word).into_iter().zip(after.units(&word));
-            for (before, after) in ways {
-                if place.follow_units(&before, &after) {
-                    break;
-                }
-            }
-        }
-        if place != change.place {
-            change.place = place;
-            change.meta.edited = true;
-        }
-    }
 }

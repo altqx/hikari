@@ -1,5 +1,5 @@
 use crate::binding::HssBinding;
-use crate::changes::{Counted, follow_source};
+use crate::change_follow::{Counted, follow_source};
 use crate::project::{KANJI_SKIP_KEY, KaraokePart, Origin, OriginKind, karaoke_lines};
 use crate::reconcile::{StyleNames, same_locked_line, text};
 use hikari_document::SubtitleDocument;
