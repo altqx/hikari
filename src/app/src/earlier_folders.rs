@@ -47,6 +47,12 @@ pub(crate) fn report(moved: &MoveReport, cx: &mut App) {
         ));
         details.push(tr("main-window-moved-from", &[listed(&moved.from)]));
     }
+    if moved.settings_unused {
+        text.push(tr(
+            "main-window-earlier-settings-came-late",
+            std::slice::from_ref(&folder),
+        ));
+    }
     for (id, stayed) in [
         ("main-window-item-s-stayed-where-they", &moved.left_over),
         ("main-window-items-could-not-be-moved", &moved.failed),
@@ -67,7 +73,7 @@ pub(crate) fn report(moved: &MoveReport, cx: &mut App) {
         details.push(tr("main-window-left-behind", &[listed(&moved.kept_back)]));
     }
     if !text.is_empty() {
-        let severity = if moved.failed.is_empty() {
+        let severity = if moved.failed.is_empty() && !moved.settings_unused {
             LogSeverity::Info
         } else {
             LogSeverity::Warning
@@ -78,10 +84,12 @@ pub(crate) fn report(moved: &MoveReport, cx: &mut App) {
         );
     }
     if let Some(earlier) = &moved.earlier_settings {
-        let text = tr(
-            "main-window-this-portable-copy-keeps-its",
-            &[folder.clone(), earlier.display().to_string()],
-        );
+        let id = if UserFolderEnv::current().portable {
+            "main-window-this-portable-copy-keeps-its"
+        } else {
+            "main-window-earlier-settings-not-moved"
+        };
+        let text = tr(id, &[folder.clone(), earlier.display().to_string()]);
         notices.push(LogNoticeRequest::new(
             LogSeverity::Info,
             title.clone(),

@@ -355,7 +355,9 @@ fn a_user_folder_with_settings_is_recorded_as_moved_into() {
         data: None,
         ..Default::default()
     };
-    assert!(folder.move_in(&old, false).from.is_empty());
+    let first = folder.move_in(&old, false);
+    assert!(first.from.is_empty());
+    assert_eq!(first.earlier_settings, Some(config.clone()));
     fs::remove_file(folder.settings_file()).unwrap();
     assert!(folder.move_in(&old, false).from.is_empty());
     assert_eq!(fs::read(config.join("hikari.ini")).unwrap(), b"older");
@@ -583,12 +585,13 @@ fn move_in_moves_links_without_touching_what_they_point_to_and_caps_depth() {
         let data = sandbox.join("old-data");
         fs::create_dir_all(&config).unwrap();
         fs::create_dir_all(&data).unwrap();
-        write_file(&config.join("hikari.ini"), b"ok");
+        write_file(&sandbox.join("dotfiles/hikari.ini"), b"ok");
+        symlink("../dotfiles/hikari.ini", config.join("hikari.ini")).unwrap();
         let outside = sandbox.join("outside");
         write_file(&outside.join("secret.txt"), b"keep outside");
         write_file(&outside.join("dir/nested.txt"), b"keep dir");
         symlink(outside.join("secret.txt"), config.join("link-file.txt")).unwrap();
-        symlink(outside.join("dir"), config.join("link-dir")).unwrap();
+        symlink("../outside/dir", config.join("link-dir")).unwrap();
         symlink(outside.join("dir"), data.join("Automation")).unwrap();
 
         let folder = UserFolder::new(sandbox.join("user"), sandbox.join("cache"));
@@ -601,14 +604,17 @@ fn move_in_moves_links_without_touching_what_they_point_to_and_caps_depth() {
             false,
         );
         assert_eq!(report.linked_scripts, vec![data.join("Automation")]);
-        assert!(report.left_over.is_empty() && report.failed.is_empty());
-        for (link, to) in [("link-file.txt", "secret.txt"), ("link-dir", "dir")] {
-            assert!(fs::symlink_metadata(config.join(link)).is_err());
-            assert_eq!(
-                fs::read_link(folder.root().join(link)).unwrap(),
-                outside.join(to)
-            );
-        }
+        let linked = ["hikari.ini", "link-file.txt"].map(|name| config.join(name));
+        assert_eq!(report.left_over, linked);
+        assert!(report.failed.is_empty());
+        let copy = folder.root().join("link-file.txt");
+        assert!(fs::symlink_metadata(&copy).unwrap().is_file());
+        assert_eq!(fs::read(&copy).unwrap(), b"keep outside");
+        assert!(fs::symlink_metadata(config.join("link-dir")).is_err());
+        assert_eq!(
+            fs::canonicalize(folder.root().join("link-dir")).unwrap(),
+            fs::canonicalize(outside.join("dir")).unwrap()
+        );
         assert!(!folder.root().join("Automation").exists());
         assert_eq!(
             fs::read(outside.join("secret.txt")).unwrap(),
@@ -618,7 +624,20 @@ fn move_in_moves_links_without_touching_what_they_point_to_and_caps_depth() {
             fs::read(outside.join("dir/nested.txt")).unwrap(),
             b"keep dir"
         );
-        assert_eq!(fs::read(folder.root().join("hikari.ini")).unwrap(), b"ok");
+        let ini = folder.root().join("hikari.ini");
+        assert!(fs::symlink_metadata(&ini).unwrap().is_file());
+        assert_eq!(fs::read(&ini).unwrap(), b"ok");
+
+        let full = UserFolder::new(sandbox.join("full"), sandbox.join("cache"));
+        write_file(&sandbox.join("full"), b"no folder can be made here");
+        let nothing_moved = full.move_in(
+            &OldAppFolders {
+                config: Some(config.clone()),
+                ..Default::default()
+            },
+            false,
+        );
+        assert_eq!(nothing_moved.failed, vec![config.clone()]);
     }
 
     let deep_root = sandbox.join("deep-config");

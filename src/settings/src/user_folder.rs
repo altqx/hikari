@@ -388,25 +388,34 @@ impl UserFolder {
         if record_path.exists() || !(self.root.is_dir() || old_folders.any_exists(portable)) {
             return MoveReport::default();
         }
-        let Some(_lock) = wait_for_folder_lock(&self.root) else {
-            return MoveReport::default();
-        };
+        let lock = wait_for_folder_lock(&self.root);
         if record_path.exists() {
             return MoveReport::default();
         }
 
         let unfinished_path = self.root.join(UNFINISHED_MOVE);
         let unfinished = unfinished_path.exists();
-        let has_settings = self.settings_file().exists()
-            || self.root.join("hikari.ini").exists()
-            || self.root.join("hikari.ini.old").exists();
-        if portable || (has_settings && !unfinished) {
+        let new_ini = self.root.join("hikari.ini");
+        let had_ini = new_ini.exists();
+        let has_settings =
+            self.settings_file().exists() || had_ini || self.root.join("hikari.ini.old").exists();
+        let moves_nothing = portable || (has_settings && !unfinished);
+        if lock.is_none() {
+            return if moves_nothing {
+                MoveReport::default()
+            } else {
+                old_folders.not_moved()
+            };
+        }
+        if moves_nothing {
             let mut report = MoveReport::default();
-            if !has_settings {
+            if portable != has_settings {
                 report.earlier_settings = old_folders
                     .config
                     .clone()
                     .filter(|config| config.join("hikari.ini").exists());
+            }
+            if !has_settings {
                 report.normal_profile = old_folders
                     .normal_profile
                     .clone()
@@ -417,8 +426,8 @@ impl UserFolder {
         }
 
         let retry_only = read_failed_moves(&unfinished_path);
-        if !unfinished {
-            let _ = File::create(&unfinished_path);
+        if !unfinished && File::create(&unfinished_path).is_err() {
+            return old_folders.not_moved();
         }
         let mut data = old_folders.data.clone();
         if let Some(old_data) = &old_folders.data
@@ -441,6 +450,7 @@ impl UserFolder {
             retry_only,
             ..Mover::default()
         };
+        let mut moves = Vec::new();
         for (is_config, folder, named) in [
             (true, &old_folders.config, &old_folders.config),
             (false, &data, &old_folders.data),
@@ -455,17 +465,31 @@ impl UserFolder {
                 mover.report.failed.push(folder.clone());
                 continue;
             }
-            let moves = if is_config {
+            let found = if is_config {
+                mover.config = Some(folder.clone());
                 config_moves(folder, &self.root, &self.cache)
             } else {
                 mover.data_moves(folder, &self.root, &self.cache)
             };
-            if !moves.is_empty() {
+            if !found.is_empty() {
                 mover.report.from.push(named.clone());
             }
-            for (source, target) in moves {
-                mover.move_entry(&source, &target, 0);
+            moves.extend(found);
+            mover.folders.extend(fs::canonicalize(folder));
+        }
+        moves.sort_by_key(|(_, target)| {
+            if *target == new_ini {
+                0
+            } else if target.starts_with(&self.cache) {
+                2
+            } else {
+                1
             }
+        });
+        for (source, target) in &moves {
+            mover.move_entry(source, target, 0);
+        }
+        for folder in [&old_folders.config, &data].into_iter().flatten() {
             remove_empty_dirs(folder);
             if let Some(parent) = folder.parent()
                 && parent != self.root
@@ -474,7 +498,8 @@ impl UserFolder {
             }
         }
 
-        let report = mover.report;
+        let mut report = mover.report;
+        report.settings_unused = !had_ini && new_ini.exists() && self.settings_file().exists();
         if report.failed.is_empty() {
             if File::create(&record_path).is_ok() {
                 let _ = fs::remove_file(&unfinished_path);
@@ -538,6 +563,14 @@ pub struct OldAppFolders {
 }
 
 impl OldAppFolders {
+    fn not_moved(&self) -> MoveReport {
+        let folders = [&self.config, &self.data].into_iter().flatten();
+        MoveReport {
+            failed: folders.filter(|folder| folder.is_dir()).cloned().collect(),
+            ..MoveReport::default()
+        }
+    }
+
     fn any_exists(&self, portable: bool) -> bool {
         let normal_profile = self.normal_profile.as_ref().filter(|_| portable);
         [self.config.as_ref(), self.data.as_ref(), normal_profile]
@@ -587,6 +620,8 @@ impl OldAppFolders {
 pub struct MoveReport {
     pub from: Vec<PathBuf>,
     pub any_moved: bool,
+    /// `hikari.ini` came after `settings.toml` was saved, so it is not read.
+    pub settings_unused: bool,
     /// Entries that stayed because the user folder already had them.
     pub left_over: Vec<PathBuf>,
     /// Entries that could not be moved, which the next start tries again.
@@ -800,11 +835,47 @@ fn copy_over(source: &Path, target: &Path) -> bool {
 fn move_file_by_copy(source: &Path, target: &Path) -> io::Result<()> {
     let part_path = with_suffix(target, ".hikari-part");
     let _ = fs::remove_file(&part_path);
-    let copied = copy_synced(source, &part_path).and_then(|()| replace_file(&part_path, target));
+    let copied = copy_synced(source, &part_path).and_then(|()| {
+        if fs::symlink_metadata(target).is_ok() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        replace_file(&part_path, target)
+    });
     if copied.is_err() {
         let _ = fs::remove_file(&part_path);
     }
+    #[cfg(unix)]
+    if let Some(parent) = target.parent() {
+        let _ = File::open(parent).and_then(|folder| folder.sync_all());
+    }
     copied
+}
+
+/// Moves the link itself; one with a relative path keeps leading to the same place, unless that
+/// place moves too.
+#[cfg(unix)]
+fn move_link(source: &Path, target: &Path, moved_folders: &[PathBuf]) -> io::Result<()> {
+    let mut points_to = fs::read_link(source)?;
+    let resolved = fs::canonicalize(source).ok().filter(|place| {
+        points_to.is_relative() && !moved_folders.iter().any(|f| place.starts_with(f))
+    });
+    if let Some(place) = resolved {
+        points_to = place;
+    } else if fs::rename(source, target).is_ok() {
+        return Ok(());
+    }
+    std::os::unix::fs::symlink(points_to, target)
+}
+
+#[cfg(not(unix))]
+fn move_link(source: &Path, target: &Path, _moved_folders: &[PathBuf]) -> io::Result<()> {
+    if fs::rename(source, target).is_ok() {
+        return Ok(());
+    }
+    if !source.is_file() {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    move_file_by_copy(source, target)
 }
 
 fn copy_synced(source: &Path, target: &Path) -> io::Result<()> {
@@ -860,6 +931,8 @@ struct Mover {
     report: MoveReport,
     stay: Vec<PathBuf>,
     retry_only: Vec<PathBuf>,
+    config: Option<PathBuf>,
+    folders: Vec<PathBuf>,
 }
 
 impl Mover {
@@ -969,18 +1042,41 @@ impl Mover {
             if let Some(parent) = target.parent() {
                 let _ = fs::create_dir_all(parent);
             }
-            if !holds_stay && !holds_retried && fs::rename(source, target).is_ok() {
+            let linked_config_file = from_type.is_symlink()
+                && source.parent() == self.config.as_deref()
+                && source.is_file();
+            if !from_type.is_symlink()
+                && !holds_stay
+                && !holds_retried
+                && fs::rename(source, target).is_ok()
+            {
                 self.report.any_moved = true;
                 return;
             }
             if !from_type.is_dir() {
-                if move_file_by_copy(source, target).is_err() {
-                    self.report.failed.push(source.to_path_buf());
+                let moved = if from_type.is_symlink() && !linked_config_file {
+                    move_link(source, target, &self.folders)
                 } else {
-                    self.report.any_moved = true;
-                    if fs::remove_file(source).is_err() {
+                    move_file_by_copy(source, target)
+                };
+                match moved {
+                    Ok(()) => {
+                        self.report.any_moved = true;
+                        let stays = fs::symlink_metadata(source).is_ok()
+                            && (linked_config_file || fs::remove_file(source).is_err());
+                        if stays {
+                            self.report.left_over.push(source.to_path_buf());
+                        }
+                    }
+                    Err(err)
+                        if matches!(
+                            err.kind(),
+                            io::ErrorKind::AlreadyExists | io::ErrorKind::Unsupported
+                        ) =>
+                    {
                         self.report.left_over.push(source.to_path_buf());
                     }
+                    Err(_) => self.report.failed.push(source.to_path_buf()),
                 }
                 return;
             }

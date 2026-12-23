@@ -727,6 +727,10 @@ main-window-item-s-stayed-where-they =
        *[other] { $count } items stayed where they were, because the user folder already had them.
     }
 
+main-window-earlier-settings-came-late = Your earlier settings came after new ones were saved, so they are not used. To use them, quit HikariSub and delete settings.toml in { $arg1 }.
+
+main-window-earlier-settings-not-moved = HikariSub keeps its settings in { $arg1 }. An earlier version’s settings are still in { $arg2 }: to use them, quit HikariSub, copy hikari.ini from there and delete settings.toml here.
+
 main-window-items-could-not-be-moved =
     { $count ->
         [one] { $count } item could not be moved. HikariSub tries it again at the next start.
