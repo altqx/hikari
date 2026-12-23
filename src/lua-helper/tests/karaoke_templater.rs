@@ -438,7 +438,9 @@ fn templates_of_a_hss_make_the_lines_they_make_in_an_ass() {
         let path = corpus_dir().join(name);
         let text = std::fs::read_to_string(&path).unwrap();
         let without_chance = text.replace("math.random(", "math.max(");
-        let file = hss_of(&without_chance);
+        let lines = without_chance.split_inclusive('\n');
+        let not_run_yet: String = lines.filter(|line| !line.contains(",fx,")).collect();
+        let file = hss_of(&not_run_yet);
         let made = compiled_hss(&file, LuaPermission::Allowed).unwrap();
         let wanted = if keeps_the_karaoke_exactly {
             golden_of(&path)
@@ -475,11 +477,77 @@ fn a_hss_template_that_fails_stops_the_compile_and_is_named() {
 }
 
 #[test]
+fn a_hss_template_without_end_is_stopped_and_named() {
+    let run = |kind: &str, body: &str| {
+        let text = format!(
+            "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1280 720\n\n[style Song]\nfont: 60 Arial\n\n\
+             [karaoke k7d4n2ce] 0:01 0:05\nstyle: Song\n~ 0 ho\n\n\
+             [template t2k2m7qa]\nclass: syl\nstyle: Song\nbody:\n  {{\\an5}}\n\n\
+             [template t5k2m7qa]\nclass: syl\nstyle: Song\nkind: {kind}\nloop: 4000000000\nbody:\n  {body}\n"
+        );
+        compiled_hss(&parse_hss(text.as_bytes()).document, LuaPermission::Allowed)
+    };
+    for (kind, body) in [("code", "x = 1"), ("template", &"x".repeat(1 << 16))] {
+        let Err(CompileError::Generator { block, failure, .. }) = run(kind, body) else {
+            panic!("it compiled");
+        };
+        assert_eq!(block.to_string(), "t5k2m7qa");
+        let too_many = GeneratorFailure::Tool("hss-failure-too-many-lines");
+        assert_eq!(failure, too_many);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_helper_of_a_hss_has_a_memory_limit() {
+    let text = "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1280 720\n\n[style Song]\nfont: 60 Arial\n\n\
+         [karaoke k7d4n2ce] 0:01 0:05\nstyle: Song\n~ 0 ho\n\n\
+         [template t5k2m7qa]\nclass: syl\nstyle: Song\nnoblank\nbody:\n  \
+         !_G.io.open('/proc/self/limits'):read('*a'):match('Max data size%s+(%d+)')!|\n";
+    let file = parse_hss(text.as_bytes()).document;
+    let made = effect_lines(&compiled_hss(&file, LuaPermission::Allowed).unwrap());
+    assert_eq!(made[0].text, "4294967296|ho");
+}
+
+#[test]
+fn templates_of_a_hss_run_in_file_order_and_once_without_others() {
+    let run = |templates: &str| {
+        let text = format!(
+            "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1280 720\n\n[style Song]\nfont: 60 Arial\n\n\
+             [karaoke k7d4n2ce] 0:01 0:05\nstyle: Song\n~ 0 ho\n\n{templates}"
+        );
+        compiled_hss(&parse_hss(text.as_bytes()).document, LuaPermission::Allowed)
+    };
+    let template = |id: &str, templater: &str, text: &str| {
+        format!(
+            "[template {id}]\ntemplater: {templater}\nstyle: Song\nnotext\nnoblank\nbody:\n  {text}\n\n"
+        )
+    };
+    let mixed = [
+        template("t2k2m7qa", "karaok", "first"),
+        template("t3k2m7qa", "aegisub", "second"),
+        template("t4k2m7qa", "karaok", "third"),
+    ];
+    let made = effect_lines(&run(&mixed.concat()).unwrap());
+    let texts: Vec<&str> = made.iter().map(|line| line.text.as_str()).collect();
+    assert_eq!(texts, ["first", "third", "second"]);
+
+    let once = "[template t5k2m7qa]\nkind: code\nclass: once\nbody:\n  _G.error('it ran')\n";
+    let Err(CompileError::Generator { failure, .. }) = run(once) else {
+        panic!("the code did not run");
+    };
+    assert!(
+        matches!(&failure, GeneratorFailure::Script(words) if words.contains("it ran")),
+        "{failure:?}"
+    );
+}
+
+#[test]
 fn syllables_of_a_hss_stand_side_by_side() {
     let text = "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1280 720\n\n\
          [style Song]\nfont: 60 Arial\nalign: 8\nmargins: 40 40 60\n\n\
          [karaoke k7d4n2ce] 0:01 0:05\nstyle: Song\n~ 0 ho\n~ 60 shi\n~ 120 no\n\n\
-         [template t5k2m7qa]\nclass: syl\nstyle: Song\nbody:\n  {\\pos($sleft,$sright)}\n";
+         [template t5k2m7qa]\nclass: syl\nstyle: Song\nnoblank\nbody:\n  {\\pos($sleft,$sright)}\n";
     let file = parse_hss(text.as_bytes()).document;
     let made = effect_lines(&compiled_hss(&file, LuaPermission::Denied).unwrap());
     let edges: Vec<(i32, i32)> = made

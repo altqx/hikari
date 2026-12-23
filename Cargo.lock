@@ -4485,9 +4485,11 @@ dependencies = [
  "cc",
  "hikari-cmath-sys",
  "hikari-vcpkg-build",
+ "libc",
  "mlua",
  "mlua-sys",
  "unicode-segmentation",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

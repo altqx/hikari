@@ -383,7 +383,7 @@ loop: 3
 noblank
 layer: 2
 body:
-  {\an5\pos($scenter,$smiddle)\t(0,$sdur,\fscx120)}$syl
+  {\an5\pos($scenter,$smiddle)\t(0,$sdur,\fscx120)}
 ```
 
 One field for each Aegisub modifier (Q891, Q910):
@@ -406,7 +406,8 @@ One field for each Aegisub modifier (Q891, Q910):
 | `extra:` | Modifiers this version doesn't know, verbatim (reported) | none |
 | `body:` | The template text or code, with `$vars` and `!expr!` verbatim | — |
 
-- **File order** is run order, as in Aegisub: it matters for named templates and code.
+- **File order** is run order, as in Aegisub: it matters for named templates and code. In a file with several templaters, each runs once with all of its blocks, in the order of their first blocks.
+- **A limit** stops a file whose loops would never end: all templates together may run 500,000 times, loops counted, and write 64 MB of text. The block where it stops gets the error, and nothing is made.
 - **A code body** may be several text lines. "Include sources for Aegisub" writes it as one Comment line, joined with spaces, and warns when a `--` comment would swallow the code after it.
 
 ### `[graph id] Name`

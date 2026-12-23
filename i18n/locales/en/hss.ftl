@@ -279,6 +279,8 @@ hss-failure-not-supported = This version of HikariSub can’t make its lines
 
 hss-failure-frame-times = Needs the frame times of a video
 
+hss-failure-too-many-lines = Makes too many lines. Lower its loop, or use it on fewer syllables.
+
 hss-failure-field = “{ $key }” is missing or can’t be used
 
 hss-generated-lines = Generated lines
