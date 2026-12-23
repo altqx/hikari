@@ -256,6 +256,10 @@ impl AudioSource for AlignedAudio {
         self.0.sample_rate().max(0).unsigned_abs()
     }
 
+    fn sample_count(&self) -> usize {
+        usize::try_from(self.0.sample_count()).unwrap_or_default()
+    }
+
     fn is_finished(&self) -> bool {
         self.0.finished()
     }
