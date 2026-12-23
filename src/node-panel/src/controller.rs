@@ -142,6 +142,16 @@ const PRESET_TEXT_IDS: &[(&str, &str, &str)] = &[
         "node-effects-striped-letters",
         "node-effects-each-syllable-s-letters-are",
     ),
+    (
+        "noise-fill",
+        "node-effects-noise-fill",
+        "node-effects-noise-fill-summary",
+    ),
+    (
+        "striped-text",
+        "node-effects-striped-text",
+        "node-effects-striped-text-summary",
+    ),
 ];
 
 const TYPESETTING_TEXT_IDS: &[(&str, &str, &str)] = &[
