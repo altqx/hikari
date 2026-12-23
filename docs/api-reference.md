@@ -60,7 +60,7 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `effects.apply` | write | 1 | 0.1.0 | Runs a graph Line on the Lines it has chosen and writes its Lines as one undo step, replacing those it wrote before; the Lines it ran on become Comments. Lua nodes don't run, so a graph with one applies from the node-effect editor. |
 | `plugins.list` | read | 1 | 0.1.0 | The installed plugins with their state, trust tier and commands. |
 | `plugins.manifest` | read | 1 | 0.1.0 | An installed plugin's hikari-plugin.json. |
-| `plugins.scaffold` | write | 1 | 0.1.0 | Writes a plugin from the authoring guide's template into the AI plugins folder and packs it; nothing is installed. |
+| `plugins.scaffold` | write | 1 | 0.1.0 | Answers `unavailable`: HikariSub can't build a plugin from source in this version. |
 | `plugins.review` | read | 1 | 0.1.0 | What installing a package would do, as the install question shows it: its trust tier, signing, permissions, commands and files. |
 | `plugins.install` | write | 1 | 0.1.0 | Installs a scaffolded or granted plugin package and turns it on, once the user approves it in HikariSub; it asks every time. |
 | `plugins.run` | write | 1 | 0.1.0 | Runs an installed plugin's command as its menu item would. |
@@ -1354,7 +1354,7 @@ An installed plugin's hikari-plugin.json.
 
 Write. Since version 1.
 
-Writes a plugin from the authoring guide's template into the AI plugins folder and packs it; nothing is installed.
+Answers `unavailable`: HikariSub can't build a plugin from source in this version.
 
 **Parameters**
 
