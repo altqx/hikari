@@ -183,7 +183,7 @@ pub fn with_generated_lines(
         if parts.sections[section].kind == SectionKind::Events {
             parts.sections.update_records(section, |records| {
                 let all: Vec<_> = records.iter().collect();
-                *records = Chunked::from(composer.shown(&all, None, None, &mut next));
+                *records = Chunked::from(composer.shown(&all, &mut next));
                 records.len()
             });
         }
@@ -241,22 +241,21 @@ impl Composer<'_> {
 
     /// `records` with their generated Lines. `before` and `after` are the sources of the records
     /// around them: a karaoke block shows in several.
-    pub fn shown(
-        &self,
-        records: &[&LineRecord],
+    pub fn pieces<'r>(
+        &'r self,
+        records: &[&'r LineRecord],
         before: Option<&HssId>,
         after: Option<&HssId>,
-        next: &mut u64,
-    ) -> Vec<LineRecord> {
+    ) -> Vec<Piece<'r>> {
         let sources: Vec<_> = records.iter().map(|r| self.source_of(Some(r))).collect();
-        let mut shown = Vec::with_capacity(records.len());
+        let mut pieces = Vec::with_capacity(records.len());
         for (at, record) in records.iter().enumerate() {
             let source = sources[at].as_ref();
             let made = source
                 .filter(|source| !self.unseen.contains(*source))
-                .and_then(|source| Some((source, self.view.lines.get(source)?.as_slice())));
+                .and_then(|source| self.view.lines.get_key_value(source));
             let Some((source, made)) = made else {
-                shown.push((*record).clone());
+                pieces.push(Piece::Own(record));
                 continue;
             };
             let own = self.view.before_own.get(source).copied();
@@ -266,14 +265,27 @@ impl Composer<'_> {
                 None => before,
             };
             let following = sources.get(at + 1).map_or(after, Option::as_ref);
-            if previous != Some(source) {
-                push_generated(&mut shown, first, line_id(record), next);
+            if previous != Some(source) && !first.is_empty() {
+                pieces.push(Piece::Made(source, Side::Before, first, record));
             }
             if own.is_some() {
-                shown.push((*record).clone());
+                pieces.push(Piece::Own(record));
             }
-            if following != Some(source) {
-                push_generated(&mut shown, rest, line_id(record), next);
+            if following != Some(source) && !rest.is_empty() {
+                pieces.push(Piece::Made(source, Side::After, rest, record));
+            }
+        }
+        pieces
+    }
+
+    fn shown(&self, records: &[&LineRecord], next: &mut u64) -> Vec<LineRecord> {
+        let mut shown = Vec::with_capacity(records.len());
+        for piece in self.pieces(records, None, None) {
+            match piece {
+                Piece::Own(record) => shown.push(record.clone()),
+                Piece::Made(_, _, lines, of) => {
+                    push_generated(&mut shown, lines, line_id(of), next);
+                }
             }
         }
         shown
@@ -287,7 +299,20 @@ fn line_id(record: &LineRecord) -> LineId {
     }
 }
 
-fn push_generated(
+/// Which side of a source's own Line generated Lines are on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Side {
+    Before,
+    After,
+}
+
+pub(crate) enum Piece<'a> {
+    Own(&'a LineRecord),
+    /// With one of the source's own records beside them.
+    Made(&'a HssId, Side, &'a [GeneratedAssLine], &'a LineRecord),
+}
+
+pub(crate) fn push_generated(
     shown: &mut Vec<LineRecord>,
     lines: &[GeneratedAssLine],
     source: LineId,
