@@ -1911,7 +1911,7 @@ mod tests {
         list.simulate_keystrokes("enter");
         assert_eq!(picked(&mut in_dialog), items[36]);
 
-        in_dialog.simulate_input("ber 5");
+        in_dialog.simulate_keystrokes("b e r space 5");
         let mut list = list_of(&mut in_dialog);
         let fitted = list.update(|window, cx| {
             window.simulate_next_frame(cx);
