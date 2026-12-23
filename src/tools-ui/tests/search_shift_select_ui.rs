@@ -17,10 +17,10 @@ use hikari_tools::find_replace::{
 use hikari_tools::select_lines::SelectAction;
 use hikari_tools::style_manager::{Tier, document_styles};
 use hikari_tools_ui::{
-    CopyTarget, EXPORT_COMMAND_ID, FIND_REPLACE_COMMAND_ID, FindReplacePanelView, OpenFoundFile,
-    OpenedFound, ProblemsPanelView, RESAMPLE_COMMAND_ID, SCRIPT_PROPERTIES_COMMAND_ID,
-    SELECT_LINES_COMMAND_ID, STYLE_MANAGER_COMMAND_ID, ScriptPropertiesDialogView,
-    SelectLinesDialogView, ShownLines, StyleManagerView, StyleStep,
+    Aspect, CopyTarget, EXPORT_COMMAND_ID, FIND_REPLACE_COMMAND_ID, FindReplacePanelView,
+    OpenFoundFile, OpenedFound, ProblemsPanelView, RESAMPLE_COMMAND_ID, ResampleDialogView,
+    SCRIPT_PROPERTIES_COMMAND_ID, SELECT_LINES_COMMAND_ID, STYLE_MANAGER_COMMAND_ID,
+    ScriptPropertiesDialogView, SelectLinesDialogView, ShownLines, StyleManagerView, StyleStep,
 };
 use serde_json::{Value, json};
 
@@ -1091,6 +1091,42 @@ fn select_lines_cuts_once_and_only_lines_the_grid_shows(cx: &mut TestAppContext)
     .expect("ignore filtering");
     cx.simulate_keystrokes("enter");
     assert_eq!(texts(&mut cx), [b""], "one empty line stays");
+}
+
+#[gpui::test]
+fn resample_keeps_cropping_when_the_target_changes(cx: &mut TestAppContext) {
+    let dir = temp_dir("resample-crop");
+    let episode = format!("[Script Info]\nPlayResX: 1920\nPlayResY: 1080\n\n{K_EPISODE}");
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        open_ass_in_workspace(&env.workspace, &dir, "episode.ass", &episode, cx);
+        CommandRegistry::dispatch_global(RESAMPLE_COMMAND_ID, &Value::Null, None, cx)
+            .expect("open Resample");
+    });
+    cx.run_until_parked();
+    let window = cx
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<ResampleDialogView>())
+        .expect("the Resample window");
+    window
+        .update(cx, |view, window, cx| {
+            view.set_target_resolution(1280, 1080, window, cx);
+            view.set_aspect(Aspect::Crop, window, cx);
+        })
+        .expect("choose Crop");
+    cx.run_until_parked();
+    window
+        .update(cx, |view, window, cx| {
+            view.set_target_resolution(640, 1080, window, cx);
+        })
+        .expect("a narrower target");
+    cx.run_until_parked();
+    let (aspect, edges) = window
+        .update(cx, |view, _, _| (view.aspect(), view.edges()))
+        .expect("read the dialog");
+    assert_eq!(aspect, Aspect::Crop);
+    assert_eq!((edges.left, edges.right), (-640, -640));
 }
 
 #[gpui::test]
