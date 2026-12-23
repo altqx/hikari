@@ -64,12 +64,12 @@ struct BakeBars(HashMap<WindowId, Asked>);
 
 impl Global for BakeBars {}
 
-struct Open {
-    id: DocumentId,
-    session: Entity<DocumentSessionEntity>,
+pub(super) struct Open {
+    pub(super) id: DocumentId,
+    pub(super) session: Entity<DocumentSessionEntity>,
 }
 
-fn open_in(window: Option<&Window>, cx: &mut App) -> Result<Open, CommandError> {
+pub(super) fn open_in(window: Option<&Window>, cx: &mut App) -> Result<Open, CommandError> {
     let shell = command_window(window, cx);
     let workspace = cx.try_global::<WorkspaceHandle>().map(|ws| ws.0.read(cx));
     let open = shell.zip(workspace).and_then(|(shell, workspace)| {
@@ -131,7 +131,7 @@ fn editor_of(open: &Open, cx: &App) -> Option<(&'static str, Value)> {
 }
 
 /// Runs `edit` as one undo step called `name`.
-fn change<T>(
+pub(super) fn change<T>(
     open: &Open,
     name: &str,
     cx: &mut App,
@@ -483,7 +483,7 @@ fn enabled_if(is_enabled: bool, otherwise: &'static str) -> CommandAvailability 
     }
 }
 
-fn on_sources(cx: &App, has_some: impl FnOnce(&Open) -> bool) -> CommandAvailability {
+pub(super) fn on_sources(cx: &App, has_some: impl FnOnce(&Open) -> bool) -> CommandAvailability {
     match editable(cx) {
         Ok(open) => enabled_if(has_some(&open), "hss-generated-none-selected"),
         Err(unavailable) => unavailable,

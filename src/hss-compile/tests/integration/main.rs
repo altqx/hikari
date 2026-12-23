@@ -5,7 +5,7 @@ use hikari_hss_compile::{
     CompileFailure, CompileJob, Compiled, ProblemKind, Reroll, Target, compile_document,
     compile_file, export_source,
 };
-use hikari_hss_generate::{Generators, Inputs, Services};
+use hikari_hss_generate::{Generators, Inputs, Services, uses_chance};
 use hikari_hss_session::open_hss_file;
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::{AttachmentKind, Line, LineId, SharedLine};
@@ -459,7 +459,7 @@ fn a_try_shows_what_taking_its_seed_makes_and_leaves_the_file_alone() {
         generators: &generators,
     };
     let first = document.lines().next().unwrap().id;
-    let reroll = Reroll::of(&document, first).expect("the graph has a seed");
+    let reroll = Reroll::of(&document, first, uses_chance).expect("the graph has a seed");
     assert_eq!(reroll.shared_with, 1);
 
     let seed = |text| HssId::parse(text).unwrap();

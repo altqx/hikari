@@ -32,6 +32,7 @@ mod open_video_question;
 pub(crate) mod recent;
 mod report_issue;
 mod report_log;
+mod reroll_window;
 mod resolution_question;
 mod saving;
 pub(crate) mod session;

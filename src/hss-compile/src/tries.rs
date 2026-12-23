@@ -42,11 +42,17 @@ fn makes_lines(block: &HssBlock) -> bool {
 }
 
 impl Reroll {
-    /// `None` when no block of the file itself with a seed makes Lines from `source`.
-    pub fn of(document: &SubtitleDocument, source: LineId) -> Option<Self> {
+    /// `None` when no block of the file itself that `uses_chance` makes Lines from `line`.
+    pub fn of(
+        document: &SubtitleDocument,
+        line: LineId,
+        uses_chance: impl Fn(&HssBlock) -> bool,
+    ) -> Option<Self> {
         let binding = HssBinding::of(document)?;
         let blocks = &binding.hss().blocks;
-        let id = binding.hss_id(source)?;
+        let id = binding.hss_id(line)?;
+        let mut lines = document.lines().map(|line| line.id);
+        let source = lines.find(|line| binding.hss_id(*line).as_ref() == Some(&id))?;
         let own = blocks.iter().find(|block| block.id() == Some(&id))?;
         let line_makers = LineMakers::new(blocks);
         let made_by = |source: &HssBlock| {
@@ -54,7 +60,12 @@ impl Reroll {
             makers.filter_map(|block| Some((block.id()?.clone(), block)))
         };
         let makers = made_by(own).map(|(id, _)| id).collect();
-        let seeded = made_by(own).filter(|(_, block)| !matches!(block, HssBlock::Motion(_)));
+        let is_template = |block: &HssBlock| matches!(block, HssBlock::Template(_));
+        let templates_use_chance =
+            made_by(own).any(|(_, block)| is_template(block) && uses_chance(block));
+        let seeded = made_by(own).filter(|(_, block)| {
+            uses_chance(block) || (templates_use_chance && is_template(block))
+        });
         let seeded: HashSet<HssId> = seeded.map(|(id, _)| id).collect();
         if seeded.is_empty() {
             return None;

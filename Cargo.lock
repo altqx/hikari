@@ -3861,6 +3861,7 @@ dependencies = [
  "hikari-media-helper",
  "hikari-minisign",
  "hikari-mkv-panel",
+ "hikari-motion-data",
  "hikari-net-sys",
  "hikari-node-effects",
  "hikari-node-panel",

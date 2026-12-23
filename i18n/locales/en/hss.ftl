@@ -258,6 +258,27 @@ hss-generated-reroll = Reroll
 
 hss-generated-reroll-all = Reroll all
 
+hss-reroll-previews = Reroll…
+
+hss-reroll-title = Reroll
+
+hss-reroll-choose = Choose the look you like best. Escape keeps the one you have.
+
+hss-reroll-try = Try { $number }
+
+hss-reroll-six-more = Six more
+
+hss-reroll-also-changes = { $count ->
+    [one] { $count } other line shares this effect and changes with it.
+   *[other] { $count } other lines share this effect and change with it.
+}
+
+hss-reroll-all-alike = Every try looks the same: random numbers don’t change this line.
+
+hss-reroll-code-not-allowed = This effect holds code you haven’t allowed yet. Allow it first, then reroll.
+
+hss-reroll-not-made = This effect can’t make its lines.
+
 hss-generated-remove = Remove effect
 
 hss-generated-undo = Undo
