@@ -3,6 +3,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use hikari_settings::{SettingLink, parse_setting_link};
+use hikari_workspace::{OpenKind, open_kind_of};
 
 /// Delay (ms) used to batch back-to-back forwarded launches before opening them together.
 pub const GATHER_MS: u64 = 400;
@@ -30,18 +31,6 @@ pub struct ForwardedRequest {
     pub activation_token: String,
     pub window: LaunchWindowRequest,
     pub pick_folder: bool,
-}
-
-/// Classification of a local path forwarded to HikariSub.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OpenKind {
-    Folder,
-    Refused,
-    Script,
-    Session,
-    Keyframes,
-    Subtitles,
-    Video,
 }
 
 /// One tab record parsed from a `.hksession` JSON file.
@@ -259,50 +248,6 @@ pub fn launch_files(arguments: &[String], working_dir: &Path) -> Vec<String> {
         out.push(full.to_string_lossy().into_owned());
     }
     out
-}
-
-/// Classifies `path` for single-file or multi-file open routing.
-pub fn open_kind_of(path: &str, single: bool, extra_subtitles: &[String]) -> OpenKind {
-    if Path::new(path).is_dir() {
-        return OpenKind::Folder;
-    }
-    let ext = Path::new(path)
-        .extension()
-        .and_then(|s| s.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    if matches!(ext.as_str(), "exe" | "zip" | "rar" | "7z") {
-        return OpenKind::Refused;
-    }
-    if matches!(ext.as_str(), "lua" | "moon") {
-        return OpenKind::Script;
-    }
-    if matches!(ext.as_str(), "hksession" | "kls") {
-        return if single {
-            OpenKind::Session
-        } else {
-            OpenKind::Refused
-        };
-    }
-    if single
-        && (matches!(ext.as_str(), "pass" | "stats" | "log")
-            || (ext == "txt" && path.ends_with("_keyframes.txt")))
-    {
-        return OpenKind::Keyframes;
-    }
-    if matches!(
-        ext.as_str(),
-        "hss" | "ass" | "ssa" | "txt" | "srt" | "sub" | "lrc" | "vtt" | "srv3" | "ytt"
-    ) {
-        return OpenKind::Subtitles;
-    }
-    if extra_subtitles
-        .iter()
-        .any(|extra| extra.eq_ignore_ascii_case(&ext))
-    {
-        return OpenKind::Subtitles;
-    }
-    OpenKind::Video
 }
 
 /// Reads and parses a `.hksession` JSON file up to 4 MiB.

@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use super::timeline::link_button;
 use super::{AgentPanelView, menus};
+use crate::direction::{flow_row, padded};
 use crate::tr_cx;
 
 const COPY: &str = "copy";
@@ -559,7 +560,7 @@ impl AgentPanelView {
                 )
             })
             .child(
-                div().flex().child(
+                flow_row(cx).child(
                     link_button(
                         "agentCitationOpen",
                         "open-link",
@@ -615,11 +616,10 @@ impl AgentPanelView {
         } else {
             &parts.light_logo
         };
-        let mut row = div()
+        let mut suggestions = flow_row(cx)
             .id(("searchSuggestionsRow", index))
             .flex_1()
             .min_w_0()
-            .flex()
             .items_center()
             .overflow_x_scroll();
         for (n, chip) in parts.chips.into_iter().enumerate() {
@@ -627,7 +627,7 @@ impl AgentPanelView {
             let hover = pick(0x353536, 0xf2f2f2);
             let down = pick(0x464849, 0xd8d8d8);
             let down_edge = pick(0x53575b, 0xb6b6b6);
-            row = row.child(
+            suggestions = suggestions.child(
                 div().flex_none().px(px(8.0)).child(
                     div()
                         .id(ElementId::NamedInteger(
@@ -656,12 +656,10 @@ impl AgentPanelView {
             );
         }
         Some(
-            div()
+            padded(flow_row(cx), 12.0, 0.0, cx)
                 .id(("searchSuggestions", index))
                 .w_full()
                 .h(px(48.0))
-                .pl(px(12.0))
-                .flex()
                 .items_center()
                 .gap(px(4.0))
                 .rounded(px(8.0))
@@ -678,7 +676,7 @@ impl AgentPanelView {
                         .size(px(18.0)),
                     )
                 })
-                .child(row)
+                .child(suggestions)
                 .into_any_element(),
         )
     }

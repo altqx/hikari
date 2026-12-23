@@ -26,13 +26,14 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nEntity,
-    I18nHandle, LastDirMemory, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, PanelRegistration, SaveFileRequest, SettingsChanged, SettingsHandle, TextMenu,
-    ToastHandle, ToastLevel, active_theme, colour_to_rgba,
+    I18nHandle, LastDirMemory, LocaleChanged, LocaleDirectionExt as _, PanelDescriptor,
+    PanelRegistration, SaveFileRequest, SettingsChanged, SettingsHandle, TextMenu, ToastHandle,
+    ToastLevel, active_theme, colour_to_rgba, program_direction,
 };
 use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled};
 use serde_json::Value;
 
+use crate::direction::{flow_row, padded};
 use crate::model_picker::{ModelPickerEvent, ModelPickerView, model_picker_texts};
 use crate::{tr_bundled, tr_cx, tr_fmt_bundled, tr_fmt_cx};
 
@@ -789,10 +790,6 @@ impl AgentPanelView {
 
 impl Render for AgentPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dir = cx
-            .try_global::<I18nHandle>()
-            .map(|h| h.0.read(cx).direction())
-            .unwrap_or(LayoutDirection::Ltr);
         let theme = active_theme(cx);
         let roles = theme.roles;
 
@@ -823,12 +820,10 @@ impl Render for AgentPanelView {
         let (shown_chips, hidden_chips) = visible_file_chips(&attached);
 
         let colours = ControlColours::active(cx);
-        let header = div()
+        let header = flow_row(cx)
             .id("agentHeader")
             .flex_none()
             .h(px(AGENT_HEADER_HEIGHT_PX))
-            .flex()
-            .flex_row_for(dir)
             .items_center()
             .gap(px(4.0))
             .px(px(4.0))
@@ -933,7 +928,7 @@ impl Render for AgentPanelView {
 
         let active_title = self.controller.active_title();
         let show_chips = !active_title.is_empty() || !attached.is_empty();
-        let mut chips_row = div().flex().flex_row_for(dir).flex_wrap().gap(px(4.0));
+        let mut chips_row = flow_row(cx).flex_wrap().gap(px(4.0));
         if !active_title.is_empty() {
             let note = attached.is_empty().then(|| tr_cx(cx, "agent-active-tab"));
             chips_row = chips_row.child(file_chip(
@@ -948,37 +943,38 @@ impl Render for AgentPanelView {
         for chip in shown_chips {
             let doc_id = chip.id;
             chips_row = chips_row.child(
-                file_chip(
-                    ("agentChip", doc_id as usize),
-                    chip.title.clone(),
-                    None,
-                    false,
-                    window,
+                padded(
+                    file_chip(
+                        ("agentChip", doc_id as usize),
+                        chip.title.clone(),
+                        None,
+                        false,
+                        window,
+                        cx,
+                    ),
+                    6.0,
+                    2.0,
                     cx,
                 )
-                .pr(px(2.0))
-                .child(
-                    chip_remove_button(&chip.title, window, cx).on_click(cx.listener(
-                        move |this, _: &ClickEvent, window, cx| {
-                            this.focus_composer(window, cx);
-                            this.controller.detach(doc_id);
-                            cx.notify();
-                        },
-                    )),
-                ),
+                .child(chip_remove_button(&chip.title, window, cx).on_click(
+                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.focus_composer(window, cx);
+                        this.controller.detach(doc_id);
+                        cx.notify();
+                    }),
+                )),
             );
         }
         if hidden_chips > 0 {
             let mut args = FluentArgs::new();
             args.set("count", hidden_chips as i64);
             chips_row = chips_row.child(
-                div()
+                flow_row(cx)
                     .id("agentMoreFiles")
                     .role(accesskit::Role::Button)
                     .aria_label(tr_fmt_cx(cx, "agent-more-attached-file-s", &args))
                     .h(px(ThemeMetrics::SMALL_CONTROL_HEIGHT))
                     .px(px(6.0))
-                    .flex()
                     .items_center()
                     .rounded(px(ThemeMetrics::RADIUS))
                     .bg(colour_to_rgba(roles.raised()))
@@ -1065,9 +1061,7 @@ impl Render for AgentPanelView {
             colour_to_rgba(roles.text())
         };
         let model = SharedString::from(self.model_button_label());
-        let button_row = div()
-            .flex()
-            .flex_row_for(dir)
+        let button_row = flow_row(cx)
             .flex_wrap()
             .items_center()
             .gap(px(4.0))
@@ -1116,7 +1110,7 @@ impl Render for AgentPanelView {
             .child(
                 div()
                     .map(|d| {
-                        if dir.is_rtl() {
+                        if program_direction(cx).is_rtl() {
                             d.mr_auto()
                         } else {
                             d.ml_auto()
@@ -1178,6 +1172,7 @@ impl Render for AgentPanelView {
             .size_full()
             .type_role(TypeRole::BODY, cx)
             .line_height(relative(1.22))
+            .text_align_for(program_direction(cx))
             .bg(colour_to_rgba(roles.field()))
             .text_color(colour_to_rgba(roles.text()))
             .child(track_bounds(&self.anchors, |a| &a.panel))
@@ -1253,6 +1248,7 @@ fn render_ai_off_card(window: &Window, cx: &mut Context<AgentPanelView>) -> impl
         .size_full()
         .p(px(12.0))
         .type_role(TypeRole::BODY, cx)
+        .text_align_for(program_direction(cx))
         .child(
             div()
                 .id("agentAiOffCard")
@@ -1267,8 +1263,7 @@ fn render_ai_off_card(window: &Window, cx: &mut Context<AgentPanelView>) -> impl
                 .border_1()
                 .border_color(colour_to_rgba(roles.line()))
                 .child(
-                    div()
-                        .flex()
+                    flow_row(cx)
                         .items_center()
                         .gap(px(8.0))
                         .child(theme_icon("ai-assistant", 14.0, true, window, cx))
@@ -1285,6 +1280,6 @@ fn render_ai_off_card(window: &Window, cx: &mut Context<AgentPanelView>) -> impl
                         .text_color(colour_to_rgba(roles.muted()))
                         .child(tr_cx(cx, "agent-turn-it-on-to-use")),
                 )
-                .child(div().flex().child(turn_on)),
+                .child(flow_row(cx).child(turn_on)),
         )
 }

@@ -15,6 +15,7 @@ use super::sub_agent::scope_text;
 use super::threads::chip;
 use super::timeline::{card, link_button, money_text, token_text};
 use super::{AgentPanelView, clear};
+use crate::direction::{flow_row, padded};
 use crate::{tr_cx, tr_fmt_cx};
 
 pub(super) const TAG_SOURCES: u32 = 0;
@@ -87,10 +88,9 @@ pub(super) fn service_name(id: &str) -> String {
 }
 
 fn card_title(icon: &str, text: SharedString, window: &Window, cx: &App) -> Div {
-    div()
+    flow_row(cx)
         .flex_1()
         .min_w_0()
-        .flex()
         .items_center()
         .gap(px(8.0))
         .child(theme_icon(icon, 14.0, true, window, cx))
@@ -178,8 +178,8 @@ fn wrap_label(text: impl Into<SharedString>, ink: Colour) -> Div {
         .child(text.into())
 }
 
-fn buttons_row() -> Div {
-    div().w_full().flex().flex_wrap().gap(px(6.0))
+fn buttons_row(cx: &App) -> Div {
+    flow_row(cx).w_full().flex_wrap().gap(px(6.0))
 }
 
 fn mono_box(text: String, cx: &App) -> Div {
@@ -192,6 +192,7 @@ fn mono_box(text: String, cx: &App) -> Div {
         .font_family(UiFont::mono_family(cx))
         .type_role(TypeRole::SMALL, cx)
         .line_clamp(6)
+        .text_left()
         .child(text)
 }
 
@@ -250,9 +251,8 @@ impl AgentPanelView {
         answer: &'static str,
         cx: &mut Context<Self>,
     ) -> Div {
-        div()
+        flow_row(cx)
             .w_full()
-            .flex()
             .items_center()
             .gap(px(6.0))
             .child(
@@ -319,14 +319,13 @@ impl AgentPanelView {
                 .unwrap_or_default();
             let focus = colour_to_rgba(roles.focus());
             list = list.child(
-                div()
+                flow_row(cx)
                     .id(ElementId::NamedInteger(
                         format!("agentDiffRow_{index}").into(),
                         row as u64,
                     ))
                     .w_full()
                     .p(px(4.0))
-                    .flex()
                     .items_start()
                     .gap(px(6.0))
                     .bg(colour_to_rgba(roles.field()))
@@ -387,16 +386,12 @@ impl AgentPanelView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        div()
-            .flex()
-            .child(
-                link_button(id, "chevron-down", label, window, cx).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
-                        this.expanded.insert((index, tag));
-                        cx.notify();
-                    },
-                )),
-            )
+        flow_row(cx).child(link_button(id, "chevron-down", label, window, cx).on_click(
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.expanded.insert((index, tag));
+                cx.notify();
+            }),
+        ))
     }
 
     fn code_box(&self, lines: &[&str], all: bool, cx: &App) -> Div {
@@ -410,15 +405,13 @@ impl AgentPanelView {
         let mut column = div().w_full().flex().flex_col();
         for (n, line) in lines.iter().take(shown).enumerate() {
             column = column.child(
-                div()
+                flow_row(cx)
                     .w_full()
-                    .flex()
                     .gap(px(8.0))
                     .child(
-                        div()
+                        flow_row(cx)
                             .flex_none()
                             .w(px(24.0))
-                            .flex()
                             .justify_end()
                             .text_color(colour_to_rgba(roles.muted()))
                             .child(SharedString::from((n + 1).to_string())),
@@ -429,6 +422,7 @@ impl AgentPanelView {
                             .min_w_0()
                             .text_ellipsis()
                             .whitespace_nowrap()
+                            .text_left()
                             .child(SharedString::from((*line).to_owned())),
                     ),
             );
@@ -460,14 +454,13 @@ impl AgentPanelView {
         let has_urls = !urls.is_empty();
         let raised = colour_to_rgba(roles.raised());
         let mut column = div().w_full().flex().flex_col().gap(px(2.0)).child(
-            div()
+            flow_row(cx)
                 .id(ElementId::NamedInteger(
                     format!("agentSearchRow_{index}").into(),
                     row as u64,
                 ))
                 .w_full()
                 .p(px(2.0))
-                .flex()
                 .items_center()
                 .gap(px(6.0))
                 .rounded(px(ThemeMetrics::RADIUS))
@@ -506,7 +499,7 @@ impl AgentPanelView {
             for (n, url) in urls.into_iter().enumerate() {
                 let target = url.clone();
                 column = column.child(
-                    div().pl(px(20.0)).flex().child(
+                    padded(flow_row(cx), 20.0, 0.0, cx).child(
                         link_button(
                             ElementId::NamedInteger(
                                 format!("agentSearchUrl_{index}_{row}").into(),
@@ -654,11 +647,10 @@ impl AgentPanelView {
             .flex_col()
             .gap(px(2.0))
             .child(
-                div()
+                flow_row(cx)
                     .id(("agentTool", index))
                     .w_full()
                     .p(px(2.0))
-                    .flex()
                     .items_center()
                     .gap(px(6.0))
                     .rounded(px(ThemeMetrics::RADIUS))
@@ -767,9 +759,8 @@ impl AgentPanelView {
             };
             return proposal
                 .child(
-                    div()
+                    flow_row(cx)
                         .w_full()
-                        .flex()
                         .items_start()
                         .gap(px(6.0))
                         .child(tinted_icon(
@@ -813,9 +804,8 @@ impl AgentPanelView {
         let document = item.get("document").and_then(Value::as_u64);
         proposal = proposal
             .child(
-                div()
+                flow_row(cx)
                     .w_full()
-                    .flex()
                     .items_center()
                     .gap(px(6.0))
                     .child(card_title(
@@ -856,7 +846,7 @@ impl AgentPanelView {
             proposal =
                 proposal.child(self.reply_row(ask, tr_cx(cx, "agent-decline"), "decline", cx));
         } else {
-            let mut buttons = buttons_row();
+            let mut buttons = buttons_row(cx);
             buttons = buttons.child(if open {
                 self.answer_button(
                     ("agentProposalApply", index),
@@ -1022,9 +1012,8 @@ impl AgentPanelView {
             )
         });
         card_view = card_view.child(
-            div()
+            flow_row(cx)
                 .w_full()
-                .flex()
                 .items_center()
                 .gap(px(6.0))
                 .child(card_title(
@@ -1083,7 +1072,7 @@ impl AgentPanelView {
                     .flex_col()
                     .gap(px(2.0))
                     .child(
-                        div().flex().child(
+                        flow_row(cx).child(
                             link_button(
                                 ("agentDetailsToggle", index),
                                 if details_open {
@@ -1116,6 +1105,7 @@ impl AgentPanelView {
                                 .border_color(colour_to_rgba(roles.line()))
                                 .font_family(UiFont::mono_family(cx))
                                 .type_role(TypeRole::SMALL, cx)
+                                .text_left()
                                 .child(SharedString::from(details)),
                         )
                     }),
@@ -1124,7 +1114,7 @@ impl AgentPanelView {
                 card_view =
                     card_view.child(self.reply_row(ask, tr_cx(cx, "agent-deny"), "deny", cx));
             } else {
-                let mut buttons = buttons_row().child(self.answer_button(
+                let mut buttons = buttons_row(cx).child(self.answer_button(
                     ("agentAllowOnce", index),
                     tr_cx(
                         cx,
@@ -1217,9 +1207,8 @@ impl AgentPanelView {
                 tr_cx(cx, "agent-run-this-lua-script")
             };
             lua = lua.child(
-                div()
+                flow_row(cx)
                     .w_full()
-                    .flex()
                     .items_center()
                     .gap(px(6.0))
                     .child(card_title("run-script", title, window, cx))
@@ -1273,9 +1262,8 @@ impl AgentPanelView {
                     .to_string()
                 };
                 lua = lua.child(
-                    div()
+                    flow_row(cx)
                         .w_full()
-                        .flex()
                         .items_start()
                         .gap(px(6.0))
                         .child(theme_icon(
@@ -1307,7 +1295,7 @@ impl AgentPanelView {
                 lua = lua.child(self.reply_row(ask, tr_cx(cx, "agent-don-t-run"), "deny", cx));
             } else {
                 lua = lua.child(
-                    buttons_row()
+                    buttons_row(cx)
                         .child(self.answer_button(
                             ("agentScriptRun", index),
                             tr_cx(cx, "agent-run"),
@@ -1344,9 +1332,8 @@ impl AgentPanelView {
         };
         let file = s(item, "file").to_owned();
         lua.child(
-            div()
+            flow_row(cx)
                 .w_full()
-                .flex()
                 .items_center()
                 .gap(px(6.0))
                 .child(theme_icon(
@@ -1469,9 +1456,8 @@ impl AgentPanelView {
             };
             return install
                 .child(
-                    div()
+                    flow_row(cx)
                         .w_full()
-                        .flex()
                         .items_center()
                         .gap(px(6.0))
                         .child(theme_icon(
@@ -1520,9 +1506,8 @@ impl AgentPanelView {
         }
         install = install
             .child(
-                div()
+                flow_row(cx)
                     .w_full()
-                    .flex()
                     .items_center()
                     .gap(px(6.0))
                     .child(card_title(
@@ -1574,9 +1559,8 @@ impl AgentPanelView {
         ];
         for (icon, danger, text) in notes {
             install = install.child(
-                div()
+                flow_row(cx)
                     .w_full()
-                    .flex()
                     .items_start()
                     .gap(px(6.0))
                     .child(theme_icon(icon, 14.0, true, window, cx))
@@ -1604,10 +1588,8 @@ impl AgentPanelView {
         ));
         for permission in permissions {
             install = install.child(
-                div()
+                padded(flow_row(cx), 4.0, 0.0, cx)
                     .w_full()
-                    .pl(px(4.0))
-                    .flex()
                     .items_start()
                     .gap(px(6.0))
                     .child(theme_icon("notice-info", 14.0, true, window, cx))
@@ -1678,7 +1660,7 @@ impl AgentPanelView {
             install =
                 install.child(self.reply_row(ask, tr_cx(cx, "agent-don-t-install"), "deny", cx));
         } else {
-            let mut buttons = buttons_row();
+            let mut buttons = buttons_row(cx);
             if full_trust || needs_retrust {
                 let label = tr_cx(
                     cx,
@@ -1761,17 +1743,15 @@ impl AgentPanelView {
             .flex_col()
             .gap(px(4.0))
             .child(
-                div()
+                flow_row(cx)
                     .w_full()
-                    .flex()
                     .items_center()
                     .gap(px(6.0))
                     .child(line())
                     .child(
-                        div()
+                        flow_row(cx)
                             .id(("agentCompactionToggle", index))
                             .p(px(2.0))
-                            .flex()
                             .items_center()
                             .gap(px(4.0))
                             .rounded(px(ThemeMetrics::RADIUS))
@@ -1923,7 +1903,7 @@ impl AgentPanelView {
             notice = notice.child(wrap_label(body, roles.muted()));
         }
         if search_failed || (last && !running && !quiet) {
-            let mut buttons = div().flex().flex_wrap().gap(px(6.0));
+            let mut buttons = flow_row(cx).flex_wrap().gap(px(6.0));
             if kind == "cap" && !is_child {
                 let raised = money_text(cap.max(cost) + self.controller.thread_cap());
                 buttons = buttons.child(
@@ -2050,9 +2030,8 @@ impl AgentPanelView {
             cx,
         )
         .child(
-            div()
+            flow_row(cx)
                 .w_full()
-                .flex()
                 .items_center()
                 .gap(px(6.0))
                 .child(card_title(
@@ -2128,9 +2107,8 @@ impl AgentPanelView {
                         roles.line()
                     }))
                     .child(
-                        div()
+                        flow_row(cx)
                             .w_full()
-                            .flex()
                             .items_center()
                             .gap(px(6.0))
                             .child(
@@ -2182,9 +2160,8 @@ impl AgentPanelView {
                             }),
                     )
                     .child(
-                        div()
+                        flow_row(cx)
                             .w_full()
-                            .flex()
                             .child(
                                 div()
                                     .flex_none()
@@ -2262,8 +2239,7 @@ impl AgentPanelView {
         .child(wrap_label(text, roles.text()));
         if open {
             estimate = estimate.child(
-                div()
-                    .flex()
+                flow_row(cx)
                     .gap(px(6.0))
                     .child(self.answer_button(
                         ("agentRunEstimate", index),

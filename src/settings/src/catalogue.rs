@@ -859,6 +859,12 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: Some("options-applies-when-the-tab-opens"),
     },
     CatalogueRow {
+        setting: "video.hardwareDecoding",
+        section: "video.decoding",
+        label_ftl: "options-decode-video-with-the-graphics-card",
+        description_ftl: Some("options-plays-large-videos-more-smoothly-turn"),
+    },
+    CatalogueRow {
         setting: "video.acceptedAudioStream",
         section: "video.decoding",
         label_ftl: "options-preferred-audio",

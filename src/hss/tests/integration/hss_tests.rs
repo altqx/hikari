@@ -434,7 +434,7 @@ fn include_resolution_handles_offsets_style_overrides_chapters_mux_cycles_and_co
     );
 
     let mux = resolved.mux.unwrap();
-    assert_eq!(mux.source.as_deref(), Some("base.mkv"));
+    assert_eq!(mux.source.as_deref(), Some("shared/base.mkv"));
     assert_eq!(mux.output.as_deref(), Some("ep/{video}.mkv"));
     assert_eq!(resolved.mux_tracks[0].name.as_deref(), Some("Override JP"));
     assert_eq!(resolved.mux_tracks[0].default, Some(true));

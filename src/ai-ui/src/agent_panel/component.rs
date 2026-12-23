@@ -5,6 +5,7 @@ use hikari_shell::controls::{Button, theme_icon};
 use hikari_shell::{active_theme, colour_to_rgba};
 
 use super::AgentPanelView;
+use crate::direction::flow_row;
 use crate::{tr_cx, tr_fmt_cx};
 
 const BYTES_PER_MB: u64 = 1_000_000;
@@ -116,11 +117,10 @@ pub(super) fn notice_strip(
     window: &Window,
     cx: &App,
 ) -> gpui::Stateful<gpui::Div> {
-    div()
+    flow_row(cx)
         .id(id)
         .flex_none()
         .m(px(8.0))
-        .flex()
         .items_center()
         .gap(px(8.0))
         .child(theme_icon(icon, 14.0, true, window, cx))

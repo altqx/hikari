@@ -9,7 +9,6 @@ pub use desktop_handoff::{
 };
 pub use forwarded_launches::{
     BUSY_RETRY_MS, ForwardedLaunchRouter, ForwardedRequest, GATHER_MS, LaunchHost,
-    LaunchWindowRequest, OpenKind, SessionFile, SessionTabEntry, decode_file_url, is_app_link,
-    launch_files, open_kind_of, parse_install_link_id, parse_session_json, sanitize_logged_link,
-    session_has_remote_paths,
+    LaunchWindowRequest, SessionFile, SessionTabEntry, decode_file_url, is_app_link, launch_files,
+    parse_install_link_id, parse_session_json, sanitize_logged_link, session_has_remote_paths,
 };

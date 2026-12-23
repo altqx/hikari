@@ -408,10 +408,28 @@ struct Unresolved {
 
 impl Global for SessionState {}
 
-/// Qt's `StartupOffer` state: "ask" or "crash", and whether the session can still be restored.
+#[derive(Clone, Copy, PartialEq)]
+enum OfferKind {
+    Ask,
+    Crash,
+    /// Autosaves are left although the last session closed properly.
+    Copies,
+}
+
+impl OfferKind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Crash => "crash",
+            Self::Copies => "copies",
+        }
+    }
+}
+
+/// Qt's `StartupOffer` state, and whether the session can still be restored.
 #[derive(Clone, Copy)]
 struct Offer {
-    crash: bool,
+    kind: OfferKind,
     restorable: bool,
     keep_with_documents: bool,
 }
@@ -741,7 +759,7 @@ fn load(session: SessionJson, cx: &mut App) -> Value {
         state.pending = Some(session);
         state.offer = state
             .offer
-            .filter(|o| o.crash && autosaves > 0)
+            .filter(|o| o.kind != OfferKind::Ask && autosaves > 0)
             .map(|o| Offer {
                 restorable: false,
                 keep_with_documents: true,
@@ -1552,7 +1570,7 @@ pub(crate) fn startup_offer(cx: &App) -> Value {
     let n = names.len();
     let count = i64::try_from(n).unwrap_or(i64::MAX);
     let autosaves = super::autosave::leftovers(cx).len();
-    let (title, detail, bar) = if offer.crash {
+    let (title, detail, bar) = if offer.kind != OfferKind::Ask {
         let session_text = if !offer.restorable || n == 0 {
             None
         } else if n == 1 {
@@ -1585,15 +1603,15 @@ pub(crate) fn startup_offer(cx: &App) -> Value {
             .map(|t| t.to_string())
             .collect::<Vec<_>>()
             .join(" ");
-        let bar = format!(
-            "{} {detail}",
-            tr(cx, "session-hikarisub-did-not-close-properly-07ca92df")
-        );
-        (
-            tr(cx, "session-hikarisub-did-not-close-properly-fb8c89fd"),
-            detail,
-            bar,
-        )
+        let (title, sentence) = match offer.kind {
+            OfferKind::Copies => ("session-unsaved-copies", "session-unsaved-copies-bar"),
+            _ => (
+                "session-hikarisub-did-not-close-properly-fb8c89fd",
+                "session-hikarisub-did-not-close-properly-07ca92df",
+            ),
+        };
+        let bar = format!("{} {detail}", tr(cx, sentence));
+        (tr(cx, title), detail, bar)
     } else {
         let documents = if n == 1 {
             tr(cx, "session-1-document")
@@ -1612,8 +1630,8 @@ pub(crate) fn startup_offer(cx: &App) -> Value {
         )
     };
     json!({
-        "kind": if offer.crash { "crash" } else { "ask" },
-        "severity": if offer.crash { "warning" } else { "info" },
+        "kind": offer.kind.name(),
+        "severity": if offer.kind == OfferKind::Crash { "warning" } else { "info" },
         "title": title.to_string(),
         "detail": detail,
         "bar_text": bar,
@@ -1621,7 +1639,7 @@ pub(crate) fn startup_offer(cx: &App) -> Value {
         "restorable": offer.restorable,
         "autosave_count": autosaves,
         "keep_with_documents": offer.keep_with_documents,
-        "restore_label": tr(cx, if offer.crash { "session-restore-session" } else { "session-restore" }).to_string(),
+        "restore_label": tr(cx, if offer.kind != OfferKind::Ask { "session-restore-session" } else { "session-restore" }).to_string(),
         "restore_command": "app.startup_offer.restore",
         "autosaves_label": tr(cx, "session-autosaves-924803ce").to_string(),
         "autosaves_command": "GLOBAL_OPEN_AUTO_SAVE",
@@ -1817,15 +1835,17 @@ pub(crate) fn started(cx: &mut App) {
     });
     let loaded = !with_paths && mode == 2 && !names.is_empty();
     let crashed = start.as_ref().is_some_and(|s| s.closed == Some(false));
-    let autosaves = super::autosave::leftovers(cx).len();
+    let has_autosaves = !super::autosave::leftovers(cx).is_empty();
     let restorable = !loaded && !names.is_empty();
-    let offer = if crashed || autosaves > 0 {
-        (restorable || autosaves > 0).then_some(true)
+    let kind = if crashed && (restorable || has_autosaves) {
+        Some(OfferKind::Crash)
+    } else if has_autosaves {
+        Some(OfferKind::Copies)
     } else {
-        (mode == 1 && restorable).then_some(false)
+        (!crashed && mode == 1 && restorable).then_some(OfferKind::Ask)
     };
-    cx.global_mut::<SessionState>().offer = offer.map(|crash| Offer {
-        crash,
+    cx.global_mut::<SessionState>().offer = kind.map(|kind| Offer {
+        kind,
         restorable,
         keep_with_documents: with_paths,
     });
@@ -1840,6 +1860,7 @@ mod tests {
     use crate::panels::ShellPanels;
     use crate::tab_media::tab_media_paths;
     use gpui::{AppContext as _, TestAppContext};
+    use hikari_document::{RecoveryContent, RecoveryStore};
     use hikari_shell::{I18nEntity, ProjectsEntity, ProjectsHandle, WorkspaceEntity};
 
     fn ids_only(id: &'static str, args: &[String]) -> String {
@@ -2230,6 +2251,39 @@ mod tests {
             !read().contains("kept.ass"),
             "a new tab starts a new session"
         );
+        std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    #[gpui::test]
+    fn an_old_autosave_is_no_crash_when_the_last_session_closed(cx: &mut TestAppContext) {
+        let folder = user_folder("old-autosave");
+        let content = RecoveryContent {
+            extension: "ass".into(),
+            title: "episode".into(),
+            original_path: String::new(),
+            written_ms: u64::MAX,
+            bytes: b"[Script Info]\n".to_vec(),
+            draft_row: None,
+            draft: None,
+            frame_rate: None,
+            files: Vec::new(),
+        };
+        RecoveryStore::new(folder.join("recovery"), "earlier".into(), 3)
+            .write("earlier-1", &content)
+            .expect("autosave");
+        for (closed, kind) in [(true, "copies"), (false, "crash")] {
+            let session = json!({ "version": 1, "closed": closed, "tabs": [] });
+            std::fs::write(folder.join(LAST_SESSION), session.to_string()).expect("session");
+            let offer = cx.update(|cx| {
+                cx.set_global(CommandRegistry::with_builtin_actions());
+                install(Some(&folder), "test", false, cx);
+                super::super::autosave::install(Some(&folder), cx);
+                started(cx);
+                startup_offer(cx)
+            });
+            assert_eq!(offer["kind"], kind);
+            assert_eq!(offer["autosave_count"], 1);
+        }
         std::fs::remove_dir_all(&folder).expect("clean up");
     }
 

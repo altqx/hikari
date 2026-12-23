@@ -1170,7 +1170,7 @@ export type PluginsManifestResult = {
     manifest: Record<string, unknown>;
 };
 
-/** Writes a plugin from the authoring guide's template into the AI plugins folder and packs it; nothing is installed. */
+/** Answers `unavailable`: HikariSub can't build a plugin from source in this version. */
 export type PluginsScaffoldParams = {
     /** Reverse-DNS, lowercase: com.example.sign-counter. An earlier scaffold of that id is replaced. */
     plugin: string;

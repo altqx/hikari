@@ -4132,7 +4132,7 @@
     {
       "name": "plugins.scaffold",
       "access": "write",
-      "summary": "Writes a plugin from the authoring guide's template into the AI plugins folder and packs it; nothing is installed.",
+      "summary": "Answers `unavailable`: HikariSub can't build a plugin from source in this version.",
       "since": 1,
       "params": {
         "type": "object",

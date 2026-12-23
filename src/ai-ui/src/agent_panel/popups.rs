@@ -11,6 +11,7 @@ use hikari_shell::{active_theme, colour_to_rgba};
 use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled};
 
 use super::AgentPanelView;
+use crate::direction::{flow_row, padded};
 use crate::{tr_cx, tr_fmt_cx};
 
 #[derive(Default)]
@@ -127,8 +128,7 @@ impl AgentPanelView {
                 )
                 .child(dont_ask)
                 .child(
-                    div()
-                        .flex()
+                    flow_row(cx)
                         .justify_end()
                         .gap(px(8.0))
                         .child(cancel)
@@ -149,7 +149,7 @@ pub(super) fn chooser_button(
     let hover = colour_to_rgba(roles.hover());
     let pressed = colour_to_rgba(roles.pressed());
     let focus = colour_to_rgba(roles.focus());
-    div()
+    flow_row(cx)
         .id(id)
         .role(accesskit::Role::Button)
         .aria_label(label.clone())
@@ -162,7 +162,6 @@ pub(super) fn chooser_button(
         .overflow_hidden()
         .h(px(ThemeMetrics::CONTROL_HEIGHT))
         .px(px(5.0))
-        .flex()
         .items_center()
         .gap(px(4.0))
         .rounded(px(ThemeMetrics::RADIUS))
@@ -198,7 +197,7 @@ pub(super) fn file_chip(
         }
         None => SharedString::from(name.clone()),
     };
-    div()
+    flow_row(cx)
         .id(id)
         .role(accesskit::Role::Group)
         .aria_label(spoken)
@@ -206,9 +205,7 @@ pub(super) fn file_chip(
         .max_w(px(280.0))
         .min_w_0()
         .h(px(ThemeMetrics::SMALL_CONTROL_HEIGHT))
-        .pl(px(6.0))
-        .pr(px(6.0))
-        .flex()
+        .px(px(6.0))
         .items_center()
         .gap(px(4.0))
         .rounded(px(ThemeMetrics::RADIUS))
@@ -286,10 +283,8 @@ impl AgentPanelView {
                 this.focus_panel(window, cx);
             }))
             .child(
-                div()
+                padded(flow_row(cx), 6.0, 0.0, cx)
                     .h(px(30.0))
-                    .pl(px(6.0))
-                    .flex()
                     .items_center()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr_cx(cx, "agent-rename-thread-08e33439")),
@@ -357,8 +352,7 @@ impl AgentPanelView {
                         .child(tr_cx(cx, "agent-its-messages-are-deleted-changes")),
                 )
                 .child(
-                    div()
-                        .flex()
+                    flow_row(cx)
                         .justify_end()
                         .gap(px(8.0))
                         .child(delete)
