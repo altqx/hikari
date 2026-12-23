@@ -16,6 +16,7 @@ path = "src/bin/desktop_guard_probe.rs"
 
 [dependencies]
 hikari-settings = { path = "../settings" }
+hikari-workspace = { path = "../workspace" }
 serde_json = { workspace = true }
 
 [lints]
