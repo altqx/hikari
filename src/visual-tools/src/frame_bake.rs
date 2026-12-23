@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use std::collections::BTreeMap;
 
 use crate::override_blocks::{
@@ -115,7 +116,7 @@ fn progress(now: f64, t1: f64, t2: f64, accel: f64) -> f64 {
     if now >= t2 {
         return 1.0;
     }
-    ((now - t1) / (t2 - t1)).powf(accel)
+    ((now - t1) / (t2 - t1)).exact_powf(accel)
 }
 
 fn bake_move(pieces: &mut [Piece], frame: BakeFrame) {

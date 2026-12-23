@@ -674,6 +674,7 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
  "hikari-ass",
+ "hikari-cmath-sys",
  "hikari-document",
  "hikari-helper-framing",
  "hikari-helper-host",
@@ -722,6 +723,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-cmath-sys"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "hikari-vcpkg-build",
+]
+
+[[package]]
 name = "hikari-document"
 version = "0.1.0"
 dependencies = [
@@ -758,6 +767,7 @@ name = "hikari-grid-core"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-cmath-sys",
  "hikari-document",
  "hikari-hss",
  "hikari-line-measures",
@@ -886,6 +896,7 @@ name = "hikari-motion-data"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-cmath-sys",
  "hikari-document",
  "hikari-settings",
  "hikari-subtitle",
@@ -908,6 +919,7 @@ name = "hikari-node-effects"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-cmath-sys",
  "hikari-document",
  "hikari-hss",
  "hikari-hss-session",
@@ -977,6 +989,7 @@ name = "hikari-shape"
 version = "0.1.0"
 dependencies = [
  "clipper2-rust",
+ "hikari-cmath-sys",
 ]
 
 [[package]]
@@ -999,6 +1012,7 @@ name = "hikari-tools"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-cmath-sys",
  "hikari-document",
  "hikari-editor-core",
  "hikari-override-tags",
@@ -1007,6 +1021,10 @@ dependencies = [
  "hikari-subtitle",
  "memchr",
 ]
+
+[[package]]
+name = "hikari-vcpkg-build"
+version = "0.1.0"
 
 [[package]]
 name = "hikari-vcs"
@@ -1032,6 +1050,7 @@ dependencies = [
 name = "hikari-visual-tools"
 version = "0.1.0"
 dependencies = [
+ "hikari-cmath-sys",
  "hikari-document",
  "hikari-seams",
  "hikari-settings",

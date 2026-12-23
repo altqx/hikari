@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use std::f64::consts::PI;
 
 pub use hikari_shape::Point;
@@ -601,7 +602,7 @@ pub fn place(path: &Path, units: &[Unit], options: &Options, slide: Option<f64>)
     for (i, u) in units.iter().enumerate() {
         if !u.space {
             let sample = walked.at(d + u.width / 2.0);
-            let mut theta = (sample.tangent.y / sample.tangent.x).atan();
+            let mut theta = (sample.tangent.y / sample.tangent.x).exact_atan();
             if sample.tangent.x < 0.0 {
                 theta += PI;
             }

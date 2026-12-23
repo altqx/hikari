@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use std::cell::Cell;
 
 use hikari_seams::{CombineOp, JoinType};
@@ -242,6 +243,7 @@ pub mod drawing_tags {
     };
     use crate::vector::{VectorPoint, legacy};
     use crate::view::PointF;
+    use hikari_cmath_sys::ExactMaths;
     use hikari_subtitle::{Document, Line, SharedLine};
 
     pub fn parse_tags(txt: &str, names: &[&str], plain_text: bool) -> Vec<DrawingTag> {
@@ -439,7 +441,7 @@ pub mod drawing_tags {
             out.vector_scale = Some(dscale);
         }
         if dscale > 1 {
-            dscale = legacy::to_int(2.0_f32.powf((dscale as f32) - 1.0));
+            dscale = legacy::to_int(2.0_f32.exact_powf((dscale as f32) - 1.0));
         } else {
             dscale = 1;
         }
@@ -668,8 +670,8 @@ fn place_drawing(line: &drawing_tags::LineDrawing) -> Placed {
     }
     let offsetxy = drawing_tags::drawing_size(line.alignment, &points, false);
     let orgpivot = PointF::new((org.x - origin.x).abs(), (org.y - origin.y).abs());
-    let s = (-line.frz * DEG_TO_RAD).sin();
-    let c = (-line.frz * DEG_TO_RAD).cos();
+    let s = (-line.frz * DEG_TO_RAD).exact_sin();
+    let c = (-line.frz * DEG_TO_RAD).exact_cos();
     for p in &mut points {
         p.x -= offsetxy.x;
         p.y -= offsetxy.y;
@@ -823,8 +825,8 @@ impl DrawingState {
                 (self.org.x - self.x.get()).abs(),
                 (self.org.y - self.y.get()).abs(),
             );
-            let s = (self.frz * DEG_TO_RAD).sin();
-            let c = (self.frz * DEG_TO_RAD).cos();
+            let s = (self.frz * DEG_TO_RAD).exact_sin();
+            let c = (self.frz * DEG_TO_RAD).exact_cos();
             for p in &mut points {
                 p.x *= self.scale.x;
                 p.y *= self.scale.y;

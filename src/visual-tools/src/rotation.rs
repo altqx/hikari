@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use std::cell::Cell;
 
 use hikari_subtitle::{Line, LineId};
@@ -410,13 +411,13 @@ impl RotationZTool {
             typed
         } else if self.has_two_points {
             let a = (self.two_points[0].y - self.two_points[1].y)
-                .atan2(self.two_points[0].x - self.two_points[1].x)
+                .exact_atan2(self.two_points[0].x - self.two_points[1].x)
                 * DEGREES;
             -a + 180.0
         } else {
             let org = self.org.get();
             let to = self.to.get();
-            self.lastmove.x - (org.y - to.y).atan2(org.x - to.x) * DEGREES
+            self.lastmove.x - (org.y - to.y).exact_atan2(org.x - to.x) * DEGREES
         };
         (angle + 360.0) % 360.0
     }
@@ -464,8 +465,8 @@ impl RotationZTool {
                 {
                     orgpivot = PointF::new(orx as f32, ory as f32);
                 }
-                let s = (pos_rotation_angle * RAD).sin();
-                let c = (pos_rotation_angle * RAD).cos();
+                let s = (pos_rotation_angle * RAD).exact_sin();
+                let c = (pos_rotation_angle * RAD).exact_cos();
                 pos = rotate_z(pos, s, c, orgpivot);
                 let mv = self.move_values.get();
                 let mut posstr = if mv[6] > 2.0
@@ -634,7 +635,7 @@ impl VisualTool for RotationZTool {
             let org = self.org.get();
             self.to.set(org);
             if self.is_org {
-                self.lastmove.x = (org.y - y).atan2(org.x - x) * DEGREES;
+                self.lastmove.x = (org.y - y).exact_atan2(org.x - x) * DEGREES;
                 self.lastmove.x += self.lastmove.y;
             }
             if !host.has_arrow() {
@@ -698,7 +699,7 @@ impl VisualTool for RotationZTool {
                     self.diffs = PointF::new(org.x - x, org.y - y);
                     return;
                 }
-                self.lastmove.x = (org.y - y).atan2(org.x - x) * DEGREES;
+                self.lastmove.x = (org.y - y).exact_atan2(org.x - x) * DEGREES;
                 self.lastmove.x += self.lastmove.y;
                 if self.change_all_tags {
                     self.last_angle = self.lastmove.y;
@@ -806,12 +807,12 @@ impl VisualTool for RotationZTool {
         for j in 0..181 {
             let a = (j * 2) as f32 * RAD;
             outer.push(PointF::new(
-                org.x + ((radius + 10.0 * u) * a.sin()),
-                org.y + ((radius + 10.0 * u) * a.cos()),
+                org.x + ((radius + 10.0 * u) * a.exact_sin()),
+                org.y + ((radius + 10.0 * u) * a.exact_cos()),
             ));
             inner.push(PointF::new(
-                org.x + (radius * a.sin()),
-                org.y + (radius * a.cos()),
+                org.x + (radius * a.exact_sin()),
+                org.y + (radius * a.exact_cos()),
             ));
         }
         let mut band_path = Vec::with_capacity(outer.len());
@@ -850,12 +851,12 @@ impl VisualTool for RotationZTool {
         }
         let border = out.handles.border;
         if radius != 0.0 {
-            let xx1 = org.x + ((radius - 40.0 * u) * (self.lastmove.y * RAD).sin());
-            let yy1 = org.y + ((radius - 40.0 * u) * (self.lastmove.y * RAD).cos());
-            let xx2 = xx1 + (radius * ((self.lastmove.y + 90.0) * RAD).sin());
-            let yy2 = yy1 + (radius * ((self.lastmove.y + 90.0) * RAD).cos());
-            let xx3 = xx1 + (radius * ((self.lastmove.y - 90.0) * RAD).sin());
-            let yy3 = yy1 + (radius * ((self.lastmove.y - 90.0) * RAD).cos());
+            let xx1 = org.x + ((radius - 40.0 * u) * (self.lastmove.y * RAD).exact_sin());
+            let yy1 = org.y + ((radius - 40.0 * u) * (self.lastmove.y * RAD).exact_cos());
+            let xx2 = xx1 + (radius * ((self.lastmove.y + 90.0) * RAD).exact_sin());
+            let yy2 = yy1 + (radius * ((self.lastmove.y + 90.0) * RAD).exact_cos());
+            let xx3 = xx1 + (radius * ((self.lastmove.y - 90.0) * RAD).exact_sin());
+            let yy3 = yy1 + (radius * ((self.lastmove.y - 90.0) * RAD).exact_cos());
             out.lines.push(OverlayLine {
                 from: PointF::new(xx1 - 5.0 * u, yy1),
                 to: PointF::new(xx1 + 5.0 * u, yy1),
@@ -1910,18 +1911,18 @@ impl Mat {
         let mut rz = Self::identity();
         let mut rx = Self::identity();
         let mut ry = Self::identity();
-        rz.m[0][0] = roll.cos();
-        rz.m[0][1] = roll.sin();
-        rz.m[1][0] = -roll.sin();
-        rz.m[1][1] = roll.cos();
-        rx.m[1][1] = pitch.cos();
-        rx.m[1][2] = pitch.sin();
-        rx.m[2][1] = -pitch.sin();
-        rx.m[2][2] = pitch.cos();
-        ry.m[0][0] = yaw.cos();
-        ry.m[0][2] = -yaw.sin();
-        ry.m[2][0] = yaw.sin();
-        ry.m[2][2] = yaw.cos();
+        rz.m[0][0] = roll.exact_cos();
+        rz.m[0][1] = roll.exact_sin();
+        rz.m[1][0] = -roll.exact_sin();
+        rz.m[1][1] = roll.exact_cos();
+        rx.m[1][1] = pitch.exact_cos();
+        rx.m[1][2] = pitch.exact_sin();
+        rx.m[2][1] = -pitch.exact_sin();
+        rx.m[2][2] = pitch.exact_cos();
+        ry.m[0][0] = yaw.exact_cos();
+        ry.m[0][2] = -yaw.exact_sin();
+        ry.m[2][0] = yaw.exact_sin();
+        ry.m[2][2] = yaw.exact_cos();
         rz.mul(rx).mul(ry)
     }
 }
@@ -1957,7 +1958,7 @@ impl Pipeline {
         let world = rotate.mul(view);
         let zn = 1.0_f32;
         let zf = 10_000.0_f32;
-        let y_scale = 1.0 / (120.0_f32 * 0.017_453_292 / 2.0).tan();
+        let y_scale = 1.0 / (120.0_f32 * 0.017_453_292 / 2.0).exact_tan();
         let x_scale = y_scale / ratio;
         let mut proj = Mat::zero();
         proj.m[0][0] = x_scale;
