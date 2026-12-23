@@ -173,7 +173,7 @@ fn without_prefix(resolved: PathBuf) -> PathBuf {
 }
 
 /// Where the drives that can lead to `root` lead. The others aren't asked: a network drive that is away can take long.
-fn drive_target(root: &str) -> impl Fn(char) -> Option<String> {
+fn drive_target(root: &str) -> impl Fn(char) -> Option<String> + use<> {
     let on_share = root.starts_with(r"\\");
     let asked = RefCell::new(HashMap::new());
     move |drive| {
