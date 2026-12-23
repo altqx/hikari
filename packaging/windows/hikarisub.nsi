@@ -55,7 +55,7 @@ SetCompressorDictSize 64
 !define HS_CLASSES       "Software\Classes"
 !define HS_LINK_KEY      "Software\Classes\hikarisub"
 !define HS_MUTEX         "Global\io.github.altqx.HikariSub.Running"
-; Held by an /UPDATE run until it exits; an app started meanwhile sets HS_START_EVENT and quits.
+; Held by an /UPDATE run until the install ends; an app started meanwhile sets HS_START_EVENT and quits.
 !define HS_SETUP_MUTEX   "Global\io.github.altqx.HikariSub.Installing"
 !define HS_START_EVENT   "Global\io.github.altqx.HikariSub.StartAfterUpdate"
 !define HS_URL           "https://github.com/altqx/hikari"
@@ -100,7 +100,7 @@ Var HsRadioMachine
 Var HsSelfHold        ; this setup's own file, held against change
 Var HsHeld            ; 1 when the file and every folder above it are held
 Var HsNewMachineDir   ; the new all-users folder HsMachineDirOk accepted
-Var HsSetupMutex      ; HS_SETUP_MUTEX, held until exit (/UPDATE)
+Var HsSetupMutex      ; HS_SETUP_MUTEX, held until the install ends (/UPDATE)
 Var HsStartEvent      ; HS_START_EVENT, or 0
 
 !ifdef HS_INSTALLER_ICON
@@ -529,8 +529,13 @@ Function HsMakeStartEvent
 FunctionEnd
 
 ; An app started during this /UPDATE set HS_START_EVENT: start HikariSub, as the desktop user.
+; MUST KILL: HS_SETUP_MUTEX goes first, because an app that starts while it exists quits at once, also the one this setup starts.
 Function HsTakeStartRequest
   Push $0
+  ${If} $HsSetupMutex <> 0
+    System::Call 'kernel32::CloseHandle(p $HsSetupMutex)'
+    StrCpy $HsSetupMutex 0
+  ${EndIf}
   ${If} $HsUpdate = 1
   ${AndIf} $HsStartEvent <> 0
     System::Call 'kernel32::WaitForSingleObject(p $HsStartEvent, i 0) i .r0'
