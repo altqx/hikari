@@ -5,7 +5,9 @@ mod gradient;
 mod graph;
 mod layers;
 mod motion;
+mod motion_edit;
 mod scratch;
+mod services;
 mod templates;
 
 use hikari_hss::{
@@ -16,7 +18,9 @@ use hikari_motion_data::FrameTimes;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub use scratch::{generated_line, source_document};
+pub use motion_edit::{MotionRefusal, SelectedMotion, remove_motion, selected_motion, set_motion};
+pub use scratch::{WholeFile, generated_line, source_document};
+pub use services::{AudioPeaks, Services};
 
 /// `None` when this version can't run the block at all.
 pub type Made = Result<Option<Vec<GeneratedAssLine>>, GeneratorFailure>;
@@ -32,6 +36,10 @@ impl Stop {
 
     pub fn is_stopped(&self) -> bool {
         self.0.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.0)
     }
 }
 
@@ -49,6 +57,7 @@ pub struct Inputs {
     pub frame_times: Option<FrameTimes>,
     pub video_size: Option<(u32, u32)>,
     pub lua: LuaPermission,
+    pub services: Services,
     pub stop: Stop,
 }
 

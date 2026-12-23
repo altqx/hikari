@@ -6,6 +6,7 @@ mod blocks;
 mod convert;
 mod draft;
 mod edit;
+mod effects;
 mod fs_includes;
 mod info;
 mod karaoke;
@@ -29,6 +30,9 @@ pub use binding::{
 pub use blocks::OpenBlock;
 pub use convert::{Conversion, ConvertError, NotCarried, convert_to_hss};
 pub use edit::{HssEditError, edit_hss};
+pub use effects::{
+    EffectRefusal, effect_of, generator_of, insert_block, release_sources, set_effect,
+};
 pub use fs_includes::FsIncludeResolver;
 pub use hikari_subtitle::LockReason;
 pub use karaoke::{KaraokeEditError, edit_karaoke};

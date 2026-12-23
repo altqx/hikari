@@ -14,7 +14,10 @@ layer = "L0"
 hikari-ass.workspace = true
 hikari-document.workspace = true
 hikari-hss.workspace = true
+hikari-hss-session = { path = "../hss-session" }
 hikari-motion-data = { path = "../motion-data" }
+hikari-node-effects = { path = "../node-effects" }
+hikari-seams.workspace = true
 hikari-subtitle.workspace = true
 
 [lints]
