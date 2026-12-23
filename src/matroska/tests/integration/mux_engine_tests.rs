@@ -6,6 +6,7 @@ use hikari_matroska::mux::chapters::{
     ChapterEdition, chapters_every_interval, chapters_from_marked_lines, parse_chapters_ogm,
     parse_chapters_xml, shift_chapters, snap_chapters_to_frames, write_chapters_xml,
 };
+use hikari_matroska::mux::cli::{MuxCli, MuxCliTask};
 use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
 use hikari_matroska::mux::presets::preset_from_plan;
 use hikari_matroska::mux::recipes::{
@@ -15,9 +16,8 @@ use hikari_matroska::mux::recipes::{
 #[cfg(windows)]
 use hikari_matroska::mux::runner::run_mkvmerge;
 use hikari_matroska::mux::runner::{
-    AttachmentEdit, GuiMessage, InPlaceTrackEdit, MuxCliCommand, MuxJobState, MuxQueue,
-    build_attachment_propedit_args, build_header_propedit_args, edit_attachments_in_place,
-    parse_gui_line, parse_mux_cli_args,
+    AttachmentEdit, GuiMessage, InPlaceTrackEdit, build_attachment_propedit_args,
+    build_header_propedit_args, edit_attachments_in_place, parse_gui_line,
 };
 use hikari_matroska::mux::{
     ChapterSourceChoice, ENABLED_FLAG_MIN_VERSION, LEGACY_FONT_TYPES_MIN_VERSION,
@@ -507,17 +507,6 @@ fn verifier_propedit_queue_and_cli_work() {
         ]
     );
 
-    let mut q = MuxQueue::default();
-    let jid = q.enqueue("ep01", plan.clone());
-    q.jobs[0].state = MuxJobState::Running;
-    let qpath = tmp.path.join("queue.json");
-    q.save_to_path(&qpath).unwrap();
-    let reloaded = MuxQueue::load_from_path(&qpath).unwrap();
-    assert_eq!(reloaded.jobs[0].state, MuxJobState::Pending);
-    assert_eq!(reloaded.active_count(), 1);
-    let mut q2 = reloaded;
-    assert_eq!(q2.take_for_edit(jid).unwrap().id, jid);
-
     let mut cache = VideoHashCache::default();
     let mut hash = |plan: &MuxPlan| compute_mux_input_hash(plan, &mut cache, None).unwrap();
     let first = hash(&plan);
@@ -526,6 +515,8 @@ fn verifier_propedit_queue_and_cli_work() {
     let mut again = plan.clone();
     again.tracks.last_mut().unwrap().source_file = recompiled.clone();
     again.output_path = tmp.path.join("moved/out.mkv");
+    let nameless = again.tracks.iter_mut().filter(|track| track.name.is_none());
+    nameless.for_each(|track| track.name = Some(String::new()));
     again.input_hash = Some(first.clone());
     assert_eq!(hash(&again), first);
     fs::write(&recompiled, b"[Script Info]\nTitle: Changed\n").unwrap();
@@ -534,22 +525,22 @@ fn verifier_propedit_queue_and_cli_work() {
     renamed.tracks[1].name = Some("Japanese 2.0".to_owned());
     assert_ne!(hash(&renamed), first);
 
-    let cli = parse_mux_cli_args(&[
-        "--changed".to_owned(),
-        "season1".to_owned(),
-        "--jobs".to_owned(),
-        "3".to_owned(),
-        "--dry-run".to_owned(),
-    ])
-    .unwrap();
-    assert_eq!(
-        cli,
-        MuxCliCommand::Changed {
-            folder: Some(PathBuf::from("season1")),
-            jobs: 3,
-            dry_run: true,
-        }
-    );
+    let parse = |line: &str| {
+        let args: Vec<String> = line.split(' ').map(str::to_owned).collect();
+        MuxCli::parse(&args)
+    };
+    let cli = parse("--changed season1 --jobs 3 --dry-run").unwrap();
+    assert_eq!(cli.task, MuxCliTask::Changed(Some("season1".into())));
+    assert!(cli.jobs == 3 && cli.dry_run && !cli.force);
+    for refused in [
+        "ep.hss other.hss",
+        "--all -o a.mkv",
+        "ep.hss --jobs 5",
+        "-r a.txt",
+    ] {
+        let why = parse(refused).unwrap_err();
+        assert!(matches!(why, MuxError::BadArgument { .. }), "{refused}");
+    }
 }
 
 #[test]

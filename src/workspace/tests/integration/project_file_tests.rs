@@ -372,7 +372,7 @@ fn a_file_that_cant_be_read_stays_byte_for_byte_the_same() {
             assert!(project.last_write_failed());
             project.remove(spelling);
             assert!(project.last_write_failed());
-            assert!(!project.set_mux_preset(Some("BD"), &table));
+            assert!(project.set_mux_preset(Some("BD"), &table).is_err());
             let written = project.set_mux_file("a.ass", &table);
             assert_eq!(written, Err(NotChanged::NotWritten));
         }
@@ -423,8 +423,8 @@ fn a_mux_preset_replaces_a_hand_written_one_and_leaves_the_rest() {
         .parse()
         .unwrap();
     let mut project = ProjectFile::open(dir.path());
-    assert!(project.set_mux_preset(None, &preset));
-    assert!(project.set_mux_preset(Some("Web 1080p"), &preset));
+    assert_eq!(project.set_mux_preset(None, &preset), Ok(()));
+    assert_eq!(project.set_mux_preset(Some("Web 1080p"), &preset), Ok(()));
 
     let mux = ProjectFile::open(dir.path()).mux();
     assert_eq!(mux["title"].as_str(), Some("New"));
@@ -433,7 +433,7 @@ fn a_mux_preset_replaces_a_hand_written_one_and_leaves_the_rest() {
     assert_eq!(mux["preset"]["BD"]["title"].as_str(), Some("BD"));
     assert_eq!(mux["preset"]["Web 1080p"].as_table(), Some(&preset));
     assert_eq!(mux["files"]["ep04.ass"]["title"].as_str(), Some("Four"));
-    assert!(read_all(&shared).contains("fonts = ["));
+    assert!(read_all(&shared).contains("# Ours\nfonts = ["));
 
     let local = dir.write(
         ".hikari/project.local.toml",
@@ -443,9 +443,9 @@ fn a_mux_preset_replaces_a_hand_written_one_and_leaves_the_rest() {
     let newer: toml::Table = "title = \"Newer\"\nchapters = \"none\"\n".parse().unwrap();
     let before = read_all(&shared);
     let mut project = ProjectFile::open(dir.path());
-    assert!(project.set_mux_preset(Some("BD"), &newer));
+    assert_eq!(project.set_mux_preset(Some("BD"), &newer), Ok(()));
     assert_eq!(read_all(&shared), before);
-    assert!(project.set_mux_preset(None, &newer));
+    assert_eq!(project.set_mux_preset(None, &newer), Ok(()));
     assert!(read_all(&shared).contains("title = \"New\""));
     assert!(read_all(&local).contains("title = \"Newer\""));
 
@@ -504,6 +504,23 @@ track = [
     let without_title = text.replace("title = \"Four\" # ask", "# ask");
     assert_eq!(read_all(&shared), without_title);
 
+    let no_rules = toml::Table::new();
+    let rules = "[mux]\ntitle = \"T\"\n\n[[mux.rule]]\n{}keep = false\n\n[plugins]\n";
+    let with_rules = |comment: &str| format!("{without_title}\n{}", rules.replace("{}", comment));
+    dir.write(".hikari/project.toml", with_rules("# the dub\n"));
+    let mut project = ProjectFile::open(dir.path());
+    let refused = Err(NotChanged::WouldLoseText);
+    assert_eq!(project.set_mux_preset(None, &no_rules), refused);
+    assert_eq!(read_all(&shared), with_rules("# the dub\n"));
+    dir.write(".hikari/project.toml", with_rules(""));
+    let mut project = ProjectFile::open(dir.path());
+    let new_rules: toml::Table = "title = \"T\"\nrule = [{ keep = true }, { keep = false }]"
+        .parse()
+        .unwrap();
+    assert_eq!(project.set_mux_preset(None, &new_rules), Ok(()));
+    let two_rules = with_rules("keep = true\n\n[[mux.rule]]\n");
+    assert_eq!(read_all(&shared), two_rules);
+
     ep04.insert("track".into(), toml::Value::Array(Vec::new()));
     let mut ep05 = table("ep05.ass");
     ep05.insert("track".into(), toml::Value::Array(Vec::new()));
@@ -511,7 +528,7 @@ track = [
         let refused = Err(NotChanged::WouldLoseText);
         assert_eq!(project.set_mux_file(file, &picks), refused, "{file}");
     }
-    assert_eq!(read_all(&shared), without_title);
+    assert_eq!(read_all(&shared), two_rules);
 }
 
 #[test]

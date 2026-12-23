@@ -29,6 +29,25 @@ pub enum MuxError {
     OutputExists {
         file: PathBuf,
     },
+    /// A job of the queue writes the same output.
+    OutputInQueue {
+        file: PathBuf,
+    },
+    /// Another mux is writing it.
+    OutputBusy {
+        file: PathBuf,
+    },
+    OutputIsSubtitles {
+        file: PathBuf,
+    },
+    /// A file that was inside an untrusted folder leads out of it now.
+    LeadsOutside {
+        file: PathBuf,
+    },
+    /// Another running HikariSub has the queue.
+    QueueElsewhere,
+    /// The mux ended without an answer.
+    Crashed,
     NotEnoughSpace {
         needed: u64,
         free: u64,
@@ -62,6 +81,10 @@ pub enum MuxError {
     },
     BadRecipe {
         reason: String,
+    },
+    /// A file has no path from the folder of the choices that should name it.
+    NotNameable {
+        file: PathBuf,
     },
     BadMtxcfg {
         reason: String,

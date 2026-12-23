@@ -95,6 +95,31 @@ matroska-mux-fonts-substituted =
        *[other] { $count } fonts substituted
     }
 
+matroska-mux-needs-project = Open a project first
+matroska-mux-batch-looking = Looking for episodes…
+matroska-mux-batch-looking-at = Looking at { $file }…
+matroska-mux-batch-never-made = { $count } not muxed before
+matroska-mux-batch-not-queued = { $count } not queued, see the Log
+matroska-mux-episodes-not-queued = Some episodes were not queued
+matroska-mux-episodes-unsaved = Some episodes have unsaved edits, which weren’t muxed
+matroska-mux-episodes-chapters-left-out = Some episodes include a file with chapters, which aren’t added
+matroska-mux-episodes-fonts-differ = Some episodes may look different: check their fonts in the Mux window
+matroska-mux-not-queued-no-video = No video. Mux it once in the Mux window to choose one.
+matroska-mux-not-queued-choices-left-out = Some of its mux choices can’t be used. Open it in the Mux window to see which.
+matroska-mux-not-queued-not-ours = HikariSub did not make { $file }, so it is not replaced.
+matroska-mux-cli-exists = { $file } already exists. Use --force to replace it.
+matroska-mux-cli-no-lines = This file has no lines to mux.
+matroska-mux-cli-no-preset = There is no preset “{ $name }”.
+matroska-mux-cli-no-video = No video. Name one with --video.
+matroska-mux-cli-up-to-date = Up to date, skipped
+matroska-mux-not-queued-same-output = Another episode makes the same file. Give one of them another output.
+matroska-mux-not-queued-effects = Effects in { $files } don’t run here yet. Open it in the Mux window to mux it without them.
+matroska-mux-not-queued-series-missing = Its series file wasn’t found: { $file }
+matroska-mux-not-queued-series-unreadable = One of its series files can’t be used. Problems says why when you open this file.
+matroska-mux-project-file-unreadable = Couldn’t read { $file }: { $reason }
+matroska-mux-cli-no-folder = There is no such folder.
+matroska-mux-cli-no-episodes = No episode to mux was found.
+matroska-mux-not-queued-twice = A mux in the queue makes the same file.
 matroska-mux-batch-summary = { $arg1 }: { $arg2 } queued · { $arg3 } up to date, skipped
 
 matroska-mux-chapter-number = Chapter { $arg1 }
@@ -221,6 +246,7 @@ matroska-mux-not-remembered-would-lose-text = HikariSub can’t change this part
 matroska-mux-not-remembered-unwritten = The file can’t be changed.
 matroska-mux-error-picked-tracks-gone = Not found in this video: { $tracks }
 matroska-mux-leave-out-gone = Leave them out
+matroska-mux-added-effects-left-out = Effects in { $files } don’t run here, so their lines are left out.
 matroska-mux-hss-included-chapters-left-out = An included file has chapters. They aren’t added.
 matroska-mux-hss-effects-left-out =
     { $count ->
@@ -234,6 +260,7 @@ matroska-mux-template-place = Save in
 matroska-mux-template-save = Save
 matroska-mux-template-name-taken = There is already a preset with this name.
 matroska-mux-template-bad-name = This name can’t be used for a file.
+matroska-mux-template-would-lose-text = This would remove comments from the preset. Save it as a new template.
 matroska-mux-template-not-saved = Couldn’t save the template: { $reason }
 
 matroska-mux-no-video-selected = No video selected
@@ -276,6 +303,7 @@ matroska-mux-window-title-of = Mux to MKV · { $arg1 }
 matroska-mux-reading = Reading { $file }…
 matroska-mux-choose-video = Choose a video
 matroska-mux-choose-output = Save the MKV as
+matroska-mux-tools-found = MKVToolNix { $version } · { $folder }
 matroska-mux-choose-mkvtoolnix = Choose the MKVToolNix folder
 matroska-mux-mkv-files = MKV files
 matroska-mux-locate = Locate MKVToolNix…
@@ -353,8 +381,24 @@ matroska-mux-error-messages-redirected = Additional options can’t redirect MKV
 matroska-mux-error-unknown-track-property = Unknown track property { $name }
 matroska-mux-error-bad-chapters = Could not read the chapters: { $reason }
 matroska-mux-error-bad-recipe = Could not read the mux settings: { $reason }
+matroska-mux-error-not-nameable = { $file } is on another drive, so its path can’t be kept.
 matroska-mux-error-bad-mtxcfg = Could not read the MKVToolNix settings file: { $reason }
 matroska-mux-error-mtxcfg-version = MKVToolNix settings files of version { $version } aren’t supported.
+matroska-mux-error-output-busy = Another mux is writing { $file } now.
+matroska-mux-error-output-is-subtitles = { $file } would be a subtitle file. Choose a name that ends in .mkv.
+matroska-mux-error-leads-outside = { $file } leads out of the project’s folder now, and that folder isn’t trusted.
+matroska-mux-error-queue-elsewhere = The mux queue runs in another HikariSub.
+matroska-mux-error-crashed = Muxing stopped unexpectedly.
+matroska-mux-error-output-in-queue = { $file } is in the mux queue. Choose another name, or add this mux to the queue.
+matroska-mux-output-is-queued = A mux in the queue makes { $file } too. Replace it when this mux runs?
+matroska-mux-queue-jobs-unreadable =
+    { $count ->
+        [one] { $count } mux in the queue couldn’t be read. The old queue file was kept.
+       *[other] { $count } muxes in the queue couldn’t be read. The old queue file was kept.
+    }
+matroska-mux-queue-not-saved = Could not save the mux queue
+matroska-mux-close-the-window-first = Another mux is open. Close it first.
+matroska-mux-job-not-opened = Could not open the mux again
 matroska-mux-error-bad-queue = Could not read the mux queue: { $reason }
 matroska-mux-error-bad-argument = Unknown argument { $argument }
 matroska-mux-error-missing-argument = A value is missing after { $after }

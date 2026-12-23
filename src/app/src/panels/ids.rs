@@ -41,6 +41,7 @@ pub(crate) fn icon(panel: &str) -> &'static str {
         QC_NOTES => "qc-notes",
         EXPLORER => "explorer",
         CHAPTERS => "chapters",
+        MUX_QUEUE => "mux-queue",
         SOURCE_CONTROL => "source-control",
         PULL_REQUESTS => "pull-request",
         SPELLCHECKER => "spellchecker",
@@ -72,10 +73,11 @@ pub(crate) fn side_bar_may_hold(panel: &str) -> bool {
 }
 
 pub(crate) const AI_SIDE_BAR: [&str; 2] = [AGENT, REVIEW];
-pub(crate) const TOOLS_SIDE_BAR: [&str; 10] = [
+pub(crate) const TOOLS_SIDE_BAR: [&str; 11] = [
     EXPLORER,
     SOURCE_CONTROL,
     PULL_REQUESTS,
+    MUX_QUEUE,
     SEARCH,
     TIMING,
     POSTPROCESSOR,

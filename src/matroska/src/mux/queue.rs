@@ -1,0 +1,414 @@
+use std::fs;
+use std::io::{self, Read as _};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::mux::error::{not_writable, unreadable};
+use crate::mux::presets::stays_inside;
+use crate::mux::{MuxError, MuxPlan, output_place};
+
+const MOST_QUEUE_BYTES: u64 = 16 << 20;
+/// The log of a job has every note.
+const MOST_NOTES: usize = 20;
+
+/// Lifecycle state of one job in [`MuxQueue`] (Q925/Q938).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MuxJobState {
+    Pending,
+    Running,
+    Done,
+    DoneWithWarnings,
+    Failed,
+    Cancelled,
+}
+
+impl MuxJobState {
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Pending | Self::Running)
+    }
+}
+
+/// One queued mux, kept across restarts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MuxJob {
+    pub id: u64,
+    /// The name of the file the job was made from.
+    pub label: String,
+    pub plan: MuxPlan,
+    /// Whether the user agreed to replace a file that is in the output's place.
+    pub may_replace: bool,
+    /// Where the output goes, whatever its path looks like.
+    #[serde(default)]
+    pub place: PathBuf,
+    #[serde(default)]
+    pub confined: Option<Confined>,
+    pub state: MuxJobState,
+    #[serde(skip)]
+    pub progress: Option<u8>,
+    /// What the user should know about how it ended, in their language.
+    #[serde(default)]
+    pub notes: Vec<String>,
+    /// The muxed file, or the unfinished one that a failed job keeps.
+    #[serde(default)]
+    pub written: Option<PathBuf>,
+}
+
+/// The files that an untrusted folder named inside itself. They have to stay there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Confined {
+    folder: PathBuf,
+    files: Vec<PathBuf>,
+}
+
+impl Confined {
+    /// A file outside `folder` is there because the user chose it.
+    pub fn new(plan: &MuxPlan, folder: PathBuf) -> Self {
+        let files = plan
+            .named_files()
+            .filter(|file| stays_inside(file, &folder));
+        let files = files.map(Path::to_path_buf).collect();
+        Self { folder, files }
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    pub fn check(&self) -> Result<(), MuxError> {
+        let mut files = self.files.iter();
+        match files.find(|file| !stays_inside(file, &self.folder)) {
+            Some(file) => Err(MuxError::LeadsOutside { file: file.clone() }),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A job that isn't in the queue yet.
+#[derive(Debug, Clone, Default)]
+pub struct NewMuxJob {
+    /// The name of the file the job was made from.
+    pub label: String,
+    pub plan: MuxPlan,
+    pub may_replace: bool,
+    /// See [`output_place`].
+    pub place: PathBuf,
+    pub confined: Option<Confined>,
+}
+
+/// The Mux queue. A job that was running when it was saved is pending again when it is loaded.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MuxQueue {
+    pub next_id: u64,
+    pub jobs: Vec<MuxJob>,
+}
+
+impl MuxJob {
+    pub fn end(&mut self, state: MuxJobState, notes: &[String], written: Option<PathBuf>) {
+        self.state = state;
+        self.progress = None;
+        self.notes = notes.iter().take(MOST_NOTES).cloned().collect();
+        self.written = written;
+    }
+}
+
+/// What was read of a queue file. A job of another version can be unreadable without the others.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct LoadedQueue {
+    pub queue: MuxQueue,
+    pub unreadable_jobs: usize,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct QueueFile {
+    next_id: u64,
+    jobs: Vec<serde_json::Value>,
+}
+
+impl MuxQueue {
+    pub fn new_id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    /// Adds a pending job with an id from [`new_id`](Self::new_id).
+    pub fn add(&mut self, id: u64, job: NewMuxJob) {
+        self.jobs.push(MuxJob {
+            id,
+            label: job.label,
+            plan: job.plan,
+            may_replace: job.may_replace,
+            place: job.place,
+            confined: job.confined,
+            state: MuxJobState::Pending,
+            progress: None,
+            notes: Vec::new(),
+            written: None,
+        });
+    }
+
+    pub fn job(&self, id: u64) -> Option<&MuxJob> {
+        self.jobs.iter().find(|job| job.id == id)
+    }
+
+    pub fn job_mut(&mut self, id: u64) -> Option<&mut MuxJob> {
+        self.jobs.iter_mut().find(|job| job.id == id)
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.jobs.iter().filter(|job| job.state.is_active()).count()
+    }
+
+    pub fn will_write(&self, output: &Path) -> bool {
+        let place = output_place(output);
+        self.jobs
+            .iter()
+            .any(|job| job.state.is_active() && job.place == place)
+    }
+
+    /// The next job to start while `at_once` may run, passing over one whose output is being written.
+    pub fn next_to_start(&self, at_once: usize) -> Option<u64> {
+        let running = || {
+            self.jobs
+                .iter()
+                .filter(|job| job.state == MuxJobState::Running)
+        };
+        if running().count() >= at_once {
+            return None;
+        }
+        let is_free = |job: &&MuxJob| running().all(|other| other.place != job.place);
+        self.jobs
+            .iter()
+            .filter(|job| job.state == MuxJobState::Pending)
+            .find(is_free)
+            .map(|job| job.id)
+    }
+
+    /// Puts a failed or cancelled job back in line.
+    pub fn retry(&mut self, id: u64) -> bool {
+        let ended = [MuxJobState::Failed, MuxJobState::Cancelled];
+        let Some(job) = self.job_mut(id).filter(|job| ended.contains(&job.state)) else {
+            return false;
+        };
+        job.state = MuxJobState::Pending;
+        job.progress = None;
+        job.notes.clear();
+        job.written = None;
+        true
+    }
+
+    /// Takes a job that isn't running out of the queue.
+    pub fn take(&mut self, id: u64) -> Option<MuxJob> {
+        let is_it = |job: &MuxJob| job.id == id && job.state != MuxJobState::Running;
+        let place = self.jobs.iter().position(is_it)?;
+        Some(self.jobs.remove(place))
+    }
+
+    /// Removes every job that ended, and tells which.
+    pub fn clear_finished(&mut self) -> Vec<u64> {
+        let ended = self.jobs.iter().filter(|job| !job.state.is_active());
+        let ended: Vec<u64> = ended.map(|job| job.id).collect();
+        self.jobs.retain(|job| job.state.is_active());
+        ended
+    }
+
+    pub fn save(&self, file: &Path) -> Result<(), MuxError> {
+        let json = serde_json::to_vec_pretty(self).map_err(bad_queue_file)?;
+        let staged = file.with_extension("json.new");
+        fs::write(&staged, json)
+            .and_then(|()| fs::rename(&staged, file))
+            .map_err(not_writable(file))
+    }
+
+    /// An empty queue when there is no such file.
+    pub fn load(file: &Path) -> Result<LoadedQueue, MuxError> {
+        let opened = match fs::File::open(file) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(LoadedQueue::default()),
+            opened => opened.map_err(unreadable(file))?,
+        };
+        let mut bytes = Vec::new();
+        opened
+            .take(MOST_QUEUE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(unreadable(file))?;
+        if bytes.len() as u64 > MOST_QUEUE_BYTES {
+            return Err(bad_queue_file("too large"));
+        }
+        let kept: QueueFile = serde_json::from_slice(&bytes).map_err(bad_queue_file)?;
+        let count = kept.jobs.len();
+        let jobs = kept.jobs.into_iter();
+        let mut jobs: Vec<MuxJob> = jobs
+            .filter_map(|job| serde_json::from_value(job).ok())
+            .collect();
+        for job in &mut jobs {
+            if job.state == MuxJobState::Running {
+                job.state = MuxJobState::Pending;
+            }
+            if job.place.as_os_str().is_empty() {
+                job.place = output_place(&job.plan.output_path);
+            }
+        }
+        let used = jobs.iter().map(|job| job.id).max().unwrap_or_default();
+        Ok(LoadedQueue {
+            unreadable_jobs: count - jobs.len(),
+            queue: Self {
+                next_id: kept.next_id.max(used),
+                jobs,
+            },
+        })
+    }
+}
+
+fn bad_queue_file(reason: impl std::fmt::Display) -> MuxError {
+    MuxError::BadQueueFile {
+        reason: reason.to_string(),
+    }
+}
+
+/// Copies the files of `plan` that are inside `from` to the same places inside `into`, and makes
+/// the plan name the copies. A queued job outlives the folder its window made them in.
+pub fn keep_files(plan: &mut MuxPlan, from: &Path, into: &Path) -> Result<(), MuxError> {
+    let tracks = plan.tracks.iter_mut().flat_map(|track| {
+        let named = [&mut track.timestamps_file, &mut track.tags_file];
+        std::iter::once(&mut track.source_file).chain(named.into_iter().flatten())
+    });
+    let named = [
+        &mut plan.chapters_file,
+        &mut plan.global_tags_file,
+        &mut plan.segment_info_file,
+    ];
+    let in_sources = plan.source_attachments.iter_mut();
+    let attached = plan.attachments.iter_mut();
+    let files = tracks
+        .chain(named.into_iter().flatten())
+        .chain(in_sources.map(|attachment| &mut attachment.source_file))
+        .chain(attached.map(|attachment| &mut attachment.path));
+    for file in files {
+        let Ok(place) = file.strip_prefix(from) else {
+            continue;
+        };
+        let copy = into.join(place);
+        if let Some(folder) = copy.parent() {
+            fs::create_dir_all(folder).map_err(not_writable(folder))?;
+        }
+        fs::copy(&*file, &copy).map_err(not_writable(&copy))?;
+        *file = copy;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mux::{MuxAttachmentPlan, MuxTrackPlan, TrackType};
+
+    fn plan(output: &str) -> MuxPlan {
+        MuxPlan {
+            output_path: output.into(),
+            ..MuxPlan::default()
+        }
+    }
+
+    #[test]
+    fn one_output_is_never_written_by_two_jobs_at_once() {
+        let mut queue = MuxQueue::default();
+        for output in ["a.mkv", "away/../a.mkv", "b.mkv"] {
+            let id = queue.new_id();
+            let job = NewMuxJob {
+                label: output.to_owned(),
+                place: output_place(Path::new(output)),
+                plan: plan(output),
+                ..NewMuxJob::default()
+            };
+            queue.add(id, job);
+        }
+        let start = |queue: &mut MuxQueue, at_once| {
+            let id = queue.next_to_start(at_once)?;
+            queue.job_mut(id)?.state = MuxJobState::Running;
+            Some(id)
+        };
+        assert!(queue.will_write(Path::new("./new/../a.mkv")));
+        assert_eq!(start(&mut queue, 1), Some(1));
+        assert_eq!(start(&mut queue, 1), None);
+        assert_eq!(start(&mut queue, 3), Some(3));
+        assert_eq!(start(&mut queue, 3), None);
+        assert!(queue.take(1).is_none());
+
+        queue.job_mut(1).unwrap().state = MuxJobState::Failed;
+        assert_eq!(start(&mut queue, 3), Some(2));
+        assert!(queue.retry(1) && !queue.retry(2));
+        assert_eq!(queue.next_to_start(3), None);
+        queue.job_mut(2).unwrap().state = MuxJobState::Done;
+        assert_eq!(queue.clear_finished(), [2]);
+        assert_eq!(queue.take(1).unwrap().label, "a.mkv");
+        assert_eq!(queue.active_count(), 1);
+    }
+
+    #[test]
+    fn a_queued_job_outlives_its_window_and_a_restart() {
+        let folder = std::env::temp_dir().join(format!("hikari-mux-queue-{}", std::process::id()));
+        let (window, kept) = (folder.join("window"), folder.join("kept"));
+        fs::create_dir_all(window.join("fonts-0")).unwrap();
+        fs::write(window.join("subtitles.ass"), "ass").unwrap();
+        fs::write(window.join("fonts-0/a1"), "font").unwrap();
+        let mut plan = plan("out.mkv");
+        plan.tracks = vec![
+            MuxTrackPlan::new("video.mkv", 0, TrackType::Video, "HEVC"),
+            MuxTrackPlan::new(window.join("subtitles.ass"), 0, TrackType::Subtitles, "ASS"),
+        ];
+        plan.attachments = vec![MuxAttachmentPlan {
+            path: window.join("fonts-0/a1"),
+            name: "a.ttf".into(),
+            mime_type: "font/ttf".into(),
+            description: None,
+            keep: true,
+            is_font: true,
+        }];
+        keep_files(&mut plan, &window, &kept).unwrap();
+        fs::remove_dir_all(&window).unwrap();
+
+        let file = folder.join("queue.json");
+        assert_eq!(MuxQueue::load(&file).unwrap(), LoadedQueue::default());
+        let mut queue = MuxQueue::default();
+        let id = queue.new_id();
+        let job = NewMuxJob {
+            plan,
+            ..NewMuxJob::default()
+        };
+        queue.add(id, job);
+        queue.job_mut(id).unwrap().state = MuxJobState::Running;
+        queue.save(&file).unwrap();
+
+        let LoadedQueue {
+            queue: again,
+            unreadable_jobs,
+        } = MuxQueue::load(&file).unwrap();
+        assert_eq!(unreadable_jobs, 0);
+        let job = again.job(id).unwrap();
+        assert_eq!(job.state, MuxJobState::Pending);
+        assert_eq!(again.next_id, id);
+        assert_eq!(job.plan.tracks[0].source_file, Path::new("video.mkv"));
+        assert_eq!(fs::read(&job.plan.tracks[1].source_file).unwrap(), b"ass");
+        assert_eq!(fs::read(&job.plan.attachments[0].path).unwrap(), b"font");
+
+        let saved = fs::read_to_string(&file).unwrap();
+        let mut newer: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        let mut unknown = newer["jobs"][0].clone();
+        unknown["state"] = "paused".into();
+        newer["jobs"].as_array_mut().unwrap().push(unknown);
+        let plan = newer["jobs"][0]["plan"].as_object_mut().unwrap();
+        assert!(plan.remove("webm_mode").is_some());
+        fs::write(&file, newer.to_string()).unwrap();
+        let loaded = MuxQueue::load(&file).unwrap();
+        assert_eq!((loaded.queue.jobs.len(), loaded.unreadable_jobs), (1, 1));
+
+        fs::write(&file, "{").unwrap();
+        assert!(matches!(
+            MuxQueue::load(&file),
+            Err(MuxError::BadQueueFile { .. })
+        ));
+        fs::remove_dir_all(folder).unwrap();
+    }
+}

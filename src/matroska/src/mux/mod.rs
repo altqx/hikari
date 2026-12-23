@@ -1,11 +1,14 @@
 pub mod chapters;
 mod check;
+pub mod cli;
 mod error;
 mod find;
 pub mod identify;
 mod input_hash;
+mod output;
 pub mod picks;
 pub mod presets;
+pub mod queue;
 pub mod recipes;
 pub mod runner;
 mod tool;
@@ -14,6 +17,7 @@ pub use check::verify_muxed_output;
 pub use error::{MuxError, MuxMismatch, TrackFlag, TrackMismatch};
 pub use find::{find_mkvtoolnix, mkvmerge_version};
 pub use input_hash::{VideoHashCache, compute_mux_input_hash, read_input_hashes};
+pub use output::{output_place, refuse_subtitles_as_output, resolved};
 pub use tool::{MatroskaPart, extract_to_files, is_same_file, read_chapters, read_source};
 
 use std::path::{Path, PathBuf};
@@ -180,6 +184,45 @@ impl MuxSource {
     }
 }
 
+/// A file whose tracks a mux adds to the ones of the video.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddedFile {
+    /// The file that was chosen.
+    pub file: PathBuf,
+    /// What mkvmerge gets: the same file, or the ASS made of a `.hss`.
+    pub muxed: PathBuf,
+    pub source: MuxSource,
+    /// The language of its tracks that say none.
+    pub language: Option<String>,
+}
+
+impl AddedFile {
+    /// Its tracks as a mux without choices has them: left out.
+    pub fn tracks(&self) -> impl Iterator<Item = MuxTrackPlan> + '_ {
+        self.source.tracks.iter().map(|from| {
+            let mut track = recipes::track_from_source(&self.muxed, from);
+            track.from_source = false;
+            track.keep = false;
+            if track.language.as_deref() == Some("und") && self.language.is_some() {
+                track.language.clone_from(&self.language);
+            }
+            track
+        })
+    }
+
+    /// Its attachments, left out too: the fonts among them go in again when a track needs them.
+    pub fn attachments(&self) -> impl Iterator<Item = SourceAttachmentPlan> + '_ {
+        let attachments = self.source.attachments.iter();
+        attachments.map(|attachment| SourceAttachmentPlan {
+            source_file: self.muxed.clone(),
+            id: attachment.id,
+            name: attachment.file_name.clone(),
+            size: attachment.size,
+            keep: false,
+        })
+    }
+}
+
 /// Which chapter source a mux plan uses (Q931).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -208,6 +251,7 @@ impl ChapterSourceChoice {
 
 /// Planned track entry inside a [`MuxPlan`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MuxTrackPlan {
     pub source_file: PathBuf,
     pub source_track_id: u64,
@@ -231,6 +275,12 @@ pub struct MuxTrackPlan {
     pub additional_options: Vec<String>,
     /// The track's size in its source file, when that file says it.
     pub source_bytes: Option<u64>,
+}
+
+impl Default for MuxTrackPlan {
+    fn default() -> Self {
+        Self::new(PathBuf::new(), 0, TrackType::Video, "")
+    }
 }
 
 impl MuxTrackPlan {
@@ -299,6 +349,7 @@ impl MuxAttachmentPlan {
 
 /// Complete mux plan shared by the Mux window, the Queue, and `hikarisub mux` CLI.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MuxPlan {
     pub output_path: PathBuf,
     pub title: Option<String>,
@@ -332,6 +383,37 @@ impl MuxPlan {
                     .find(|track| track.track_type == TrackType::Video)
             })
             .map(|track| track.source_file.as_path())
+    }
+
+    /// The files that aren't the video or `this`.
+    pub fn added_files(&self, this: &Path) -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = Vec::new();
+        for track in &self.tracks {
+            let file = &track.source_file;
+            if !track.from_source && file != this && !files.contains(file) {
+                files.push(file.clone());
+            }
+        }
+        files
+    }
+
+    /// Every file that the plan reads or writes.
+    pub fn named_files(&self) -> impl Iterator<Item = &Path> {
+        let of_tracks = self.tracks.iter().flat_map(|track| {
+            let named = [&track.timestamps_file, &track.tags_file];
+            std::iter::once(&track.source_file).chain(named.into_iter().flatten())
+        });
+        let named = [
+            &self.chapters_file,
+            &self.global_tags_file,
+            &self.segment_info_file,
+        ];
+        std::iter::once(&self.output_path)
+            .chain(of_tracks)
+            .chain(named.into_iter().flatten())
+            .chain(self.source_attachments.iter().map(|a| &a.source_file))
+            .chain(self.attachments.iter().map(|a| &a.path))
+            .map(PathBuf::as_path)
     }
 
     /// The files whose tracks go to mkvmerge, in its order. One without a kept track counts only

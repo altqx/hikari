@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, Entity, WeakEntity};
 use hikari_document::{Command, document_files::relative_file_path};
-use hikari_hss::{HssBlock, HssDocument, IncludeLimits, resolve_includes};
+use hikari_hss::{HssBlock, HssDocument, IncludeError, IncludeLimits, resolve_includes};
 use hikari_hss_mux::{picks_of, picks_with_includes, set_picks};
 use hikari_hss_session::{FsIncludeResolver, HssBinding, edit_hss};
 use hikari_matroska::mux::picks::{MuxPicks, PicksBefore, PicksPlace, changed_picks, named_file};
@@ -35,10 +35,13 @@ pub(super) enum PickedVideo {
 
 /// The choices kept for the file that is muxed.
 pub(super) struct FilePicks {
-    pub kept_in: KeptIn,
+    /// `None` for a saved file that isn't open.
+    pub kept_in: Option<KeptIn>,
     pub own: MuxPicks,
     /// What the series files that a `.hss` includes choose.
     pub series: MuxPicks,
+    /// Why the series files can't be read.
+    pub series_unread: Option<IncludeError>,
     /// Set when the file isn't in a trusted project.
     pub confined_to: Option<PathBuf>,
     file: PathBuf,
@@ -72,18 +75,13 @@ impl FilePicks {
         project: Option<&OpenProject>,
         cx: &App,
     ) -> Result<Option<Self>, String> {
-        let folder = file.parent().map(Path::to_path_buf).unwrap_or_default();
         let project = project.filter(|project| file.starts_with(&project.root));
-        let confined_to = match project {
-            Some(project) if project.trusted => None,
-            Some(project) => Some(project.root.clone()),
-            None => Some(folder.clone()),
-        };
         let document = session.read(cx).document();
         let (kept_in, own, series) = if let Some(binding) = HssBinding::of(document) {
             let hss = binding.hss();
             let kept_in = KeptIn::Hss(session.downgrade());
-            (kept_in, picks_of(hss), series_picks(hss, file))
+            let series = series_picks(hss, file).unwrap_or_default();
+            (kept_in, picks_of(hss), series)
         } else {
             let Some(project) = project else {
                 return Ok(None);
@@ -102,14 +100,61 @@ impl FilePicks {
             };
             (kept_in, own, MuxPicks::default())
         };
-        Ok(Some(Self {
+        Ok(Some(Self::new(file, project, Some(kept_in), own, series)))
+    }
+
+    /// The choices of a saved `.hss` in `project`.
+    pub(super) fn of_saved_hss(file: &Path, hss: &HssDocument, project: &OpenProject) -> Self {
+        let (series, series_unread) = match series_picks(hss, file) {
+            Ok(series) => (series, None),
+            Err(why) => (MuxPicks::default(), Some(why)),
+        };
+        Self {
+            series_unread,
+            ..Self::new(file, Some(project), None, picks_of(hss), series)
+        }
+    }
+
+    /// The choices that `project` keeps for a saved file that isn't a `.hss`.
+    pub(super) fn of_saved_file(file: &Path, project: &OpenProject) -> Result<Self, String> {
+        let name = relative_file_path(&project.root, file).unwrap_or_default();
+        let own = table_of(&project.root, &name).try_into();
+        let own = own.map_err(|error: toml::de::Error| error.to_string())?;
+        Ok(Self::new(
+            file,
+            Some(project),
+            None,
+            own,
+            MuxPicks::default(),
+        ))
+    }
+
+    fn new(
+        file: &Path,
+        project: Option<&OpenProject>,
+        kept_in: Option<KeptIn>,
+        own: MuxPicks,
+        series: MuxPicks,
+    ) -> Self {
+        let folder = file.parent().map(Path::to_path_buf).unwrap_or_default();
+        let confined_to = match project {
+            Some(project) if project.trusted => None,
+            Some(project) => Some(project.root.clone()),
+            None => Some(folder.clone()),
+        };
+        Self {
             kept_in,
             own,
             series,
+            series_unread: None,
             confined_to,
             file: file.to_path_buf(),
             folder,
-        }))
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.own == MuxPicks::default() && self.series == MuxPicks::default()
     }
 
     pub(super) fn video(&self) -> Option<PickedVideo> {
@@ -127,6 +172,20 @@ impl FilePicks {
         )
     }
 
+    /// The files besides the video that the choices name, except the ones they may not use.
+    pub(super) fn other_files(&self) -> Vec<PathBuf> {
+        let named: BTreeSet<&str> = [&self.own, &self.series]
+            .into_iter()
+            .flat_map(MuxPicks::files)
+            .collect();
+        let folder = self.confined_to.as_deref();
+        let files = named.into_iter().map(|file| named_file(&self.folder, file));
+        files
+            .filter(|file| folder.is_none_or(|folder| stays_inside(file, folder)))
+            .filter(|file| file.is_file())
+            .collect()
+    }
+
     pub(super) fn sets_more_than_shown(&self) -> bool {
         self.own.sets_more_than_the_basics() || self.series.sets_more_than_the_basics()
     }
@@ -137,6 +196,7 @@ impl FilePicks {
             this: &script.ass,
             folder: &self.folder,
             tokens: &video.tokens,
+            added: &video.added,
             confined_to: self.confined_to.as_deref(),
         }
     }
@@ -167,8 +227,9 @@ impl FilePicks {
             return Ok(());
         }
         match &mut self.kept_in {
-            KeptIn::Hss(session) => store_in_hss(session, &now, undo_name, cx)?,
-            KeptIn::Project { root, file, table } => {
+            None => return Err(NotRemembered::FileClosed),
+            Some(KeptIn::Hss(session)) => store_in_hss(session, &now, undo_name, cx)?,
+            Some(KeptIn::Project { root, file, table }) => {
                 let new = now.over_table(table).map_err(NotRemembered::Choices)?;
                 let written = ProjectFile::open(&*root).set_mux_file(file, &new);
                 written.map_err(|why| match why {
@@ -186,7 +247,8 @@ impl FilePicks {
 impl FilePicks {
     /// Refuses when the file was saved elsewhere, or got other choices, since the window read them.
     fn refuse_changed_meanwhile(&self, cx: &App) -> Result<(), NotRemembered> {
-        let is_same = match &self.kept_in {
+        let kept_in = self.kept_in.as_ref().ok_or(NotRemembered::FileClosed)?;
+        let is_same = match kept_in {
             KeptIn::Project { root, file, table } => table_of(root, file) == *table,
             KeptIn::Hss(session) => {
                 let session = session.upgrade().ok_or(NotRemembered::FileClosed)?;
@@ -231,7 +293,7 @@ fn table_of(root: &Path, file: &str) -> toml::Table {
     table.cloned().unwrap_or_default()
 }
 
-fn series_picks(hss: &HssDocument, file: &Path) -> MuxPicks {
+fn series_picks(hss: &HssDocument, file: &Path) -> Result<MuxPicks, IncludeError> {
     let mut without_own = hss.clone();
     let is_own = |block: &HssBlock| matches!(block, HssBlock::Mux(_) | HssBlock::MuxTrack(_));
     without_own.blocks.retain(|block| !is_own(block));
@@ -239,7 +301,6 @@ fn series_picks(hss: &HssDocument, file: &Path) -> MuxPicks {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     resolve_includes(&without_own, &name, &includes, IncludeLimits::default())
         .map(|resolved| picks_with_includes(&resolved))
-        .unwrap_or_default()
 }
 
 fn store_in_hss(

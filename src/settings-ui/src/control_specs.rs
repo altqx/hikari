@@ -189,6 +189,14 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         },
     ),
     (
+        "mux.jobsAtOnce",
+        NumberSpec {
+            min: 1,
+            max: 4,
+            unit: None,
+        },
+    ),
+    (
         "convert.resolutionWidth",
         NumberSpec {
             min: 1,
