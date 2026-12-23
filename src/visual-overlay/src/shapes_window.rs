@@ -963,7 +963,7 @@ fn field_error(text: &str, p: &Palette, window: &Window, cx: &App) -> Option<Any
 }
 
 impl ShapesWindow {
-    fn render_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn render_list(&mut self, cx: &mut Context<Self>) -> Div {
         let p = Palette::of(cx);
         let defaults = default_names();
         let selection = self.edition.selection();
@@ -1301,7 +1301,7 @@ impl ShapesWindow {
 impl Render for ShapesWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let column_mode = self.is_column();
-        let list = self.render_list(window, cx);
+        let list = self.render_list(cx);
         let fields = self.render_fields(window, cx);
         let preview = self.render_preview(window, cx);
 

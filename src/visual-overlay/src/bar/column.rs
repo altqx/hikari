@@ -377,7 +377,7 @@ impl VisualSubBar {
             }
             Some(Popup::Tags { at, picker, .. }) => root = root.child(tag_popup(at, picker)),
             Some(Popup::Guide { at }) => {
-                let body = render_guide(family, &hint, cx);
+                let body = render_guide(family, cx);
                 root = root.child(popover(at, "visual-inspector-guide-popover", body, cx));
             }
             None => {}
