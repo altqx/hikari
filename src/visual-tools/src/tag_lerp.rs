@@ -1,4 +1,5 @@
 use crate::style::{Colour, StyleValues};
+use hikari_cmath_sys::ExactMaths;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -654,7 +655,7 @@ pub fn format_drawing(name: &str, drawing: &Drawing) -> String {
 
 pub fn accelerate(t: f64, accel: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
-    if accel == 1.0 { t } else { t.powf(accel) }
+    if accel == 1.0 { t } else { t.exact_powf(accel) }
 }
 
 pub fn stop_at(t: f64, stops: usize) -> StopAt {

@@ -1,3 +1,4 @@
+use hikari_cmath_sys::ExactMaths;
 use std::cell::Cell;
 
 use crate::format::formatted_2dp;
@@ -579,8 +580,8 @@ impl PositionShifterTool {
                         ((orx as f32 / self.scale.x) - drawing_pos.x).abs(),
                         ((ory as f32 / self.scale.y) - drawing_pos.y).abs(),
                     );
-                    let s = (-frz * rad).sin();
-                    let c = (-frz * rad).cos();
+                    let s = (-frz * rad).exact_sin();
+                    let c = (-frz * rad).exact_cos();
                     for p in &mut points {
                         p.x -= offsetxy.x;
                         p.y -= offsetxy.y;
