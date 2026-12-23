@@ -24,7 +24,7 @@ pub(crate) mod hss;
 mod hss_bars;
 mod hss_convert;
 pub(crate) mod hss_finished;
-mod hss_problem_text;
+pub(crate) mod hss_problem_text;
 pub(crate) mod hss_saved;
 mod line_groups;
 mod local_time;

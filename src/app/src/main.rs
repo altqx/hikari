@@ -30,6 +30,7 @@ mod chapters_panel;
 mod chapters_wiring;
 mod chrome;
 mod comparison;
+mod compile_command;
 mod crash_monitor_log;
 mod crash_test;
 mod document_commands;
@@ -38,10 +39,12 @@ mod earlier_folders;
 mod file_bars;
 mod file_io;
 mod freed_memory;
+mod generated_lines;
 mod launch_handover;
 mod layout_modes;
 mod library_check;
 mod lifecycle;
+mod line_generators;
 mod mcp_switch;
 mod media_association;
 mod media_commands;
@@ -112,6 +115,7 @@ use hikari_editor::{ScreenSamplerFactoryGlobal, bind_ass_input_keys, register_ed
 use hikari_ffms2::Ffms2DecoderFactory;
 use hikari_font_sys::LibassFontService;
 use hikari_fonts_ui::{FontCatalogsHandle, register_fonts_ui};
+use hikari_hss_generate::LuaHelper;
 use hikari_hunspell::hunspell_spelling_loader;
 use hikari_i18n::FluentArgs;
 use hikari_libass::LibassRendererFactory;
@@ -172,6 +176,7 @@ mod docs_export;
 
 use ai_agents::ProjectFolders;
 use background_save::Awaited;
+use line_generators::LineGenerators;
 use mcp_switch::McpSwitch;
 
 const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
@@ -279,6 +284,7 @@ enum AppMode {
     CrashMonitor { socket: PathBuf, dump_dir: PathBuf },
     Mcp(McpSwitch),
     Mux(Vec<String>),
+    Compile(Vec<String>),
     TestPlugin(Vec<String>),
     Desktop(Config),
 }
@@ -324,6 +330,9 @@ impl Config {
 
         if collected.first().map(String::as_str) == Some("mux") {
             return AppMode::Mux(collected.split_off(1));
+        }
+        if collected.first().map(String::as_str) == Some("compile") {
+            return AppMode::Compile(collected.split_off(1));
         }
 
         let mut quit_after_first_frame = quit_after_env.as_deref() == Some("first_frame");
@@ -698,7 +707,6 @@ fn build_service_registry_with_audio(
         .ok()
         .and_then(|path| path.parent().map(Path::to_path_buf));
     let unidic_dirs = unidic_candidate_dirs(env_dir.as_deref(), user_folder, exe_dir.as_deref());
-    let lua_helper = helper_path("hikari-lua-helper");
     let registry = ServiceRegistry::new()
         .with_shape_clipper(Arc::new(HikariShapeClipper))
         .with_audio_peaks(Arc::clone(&audio_peaks) as Arc<dyn hikari_seams::AudioPeaksPort>)
@@ -709,13 +717,23 @@ fn build_service_registry_with_audio(
         .with_font_resolver(Arc::new(font_service))
         .with_text_measure(Arc::new(font_service.text_measure_port()))
         .with_glyph_outlines(Arc::new(font_service.glyph_outline_port()))
-        .with_lua_node_executor(Arc::new(LuaNodeHelper::new(LuaNodeHelperOptions::new(
-            lua_helper.clone(),
-            lua_node_sandbox(&lua_helper),
-        ))))
+        .with_lua_node_executor(Arc::new(lua_node_helper()))
         .with_regex_engine(Arc::new(Pcre2Engine::new()))
         .with_morph_analyzer(Arc::new(LazyMecabAnalyzer::new(unidic_dirs)));
     (registry, audio_peaks)
+}
+
+fn template_helper() -> LuaHelper {
+    LuaHelper {
+        path: helper_path("hikari-lua-helper"),
+        include: automation_include_dir().to_string_lossy().into_owned(),
+    }
+}
+
+fn lua_node_helper() -> LuaNodeHelper {
+    let helper = helper_path("hikari-lua-helper");
+    let sandbox = lua_node_sandbox(&helper);
+    LuaNodeHelper::new(LuaNodeHelperOptions::new(helper, sandbox))
 }
 
 fn check_service_registry(
@@ -857,6 +875,9 @@ fn install_standard_globals(
         cx.set_global(MediaSessionHandle(media));
     }
     let folders = user_folder.map(|_| UserFolder::current());
+    if let Some(folders) = &folders {
+        line_generators::install_cache(folders.cache(), cx);
+    }
     let index_file = folders
         .as_ref()
         .map(|folders| audio_wiring::index_files_in(folders.cache()));
@@ -874,6 +895,10 @@ fn install_standard_globals(
     video_wiring::follow_hardware_setting(decoders.hardware_switch(), cx);
     window_media::install(cx);
     video_wiring::install_video_wiring(cx, decoders.clone(), subtitle_factory);
+    generated_lines::install(cx);
+    cx.set_global(hikari_tools_ui::hss_export::GeneratorsOf(
+        LineGenerators::for_export,
+    ));
     video_dialogs::install(cx);
     motion_wiring::install(decoders, cx);
     typeset_wiring::install(cx);
@@ -1598,6 +1623,10 @@ fn run() -> ExitCode {
             print_to_callers_terminal();
             return mux::run_cli(&args);
         }
+        AppMode::Compile(args) => {
+            print_to_callers_terminal();
+            return compile_command::run(&args);
+        }
         AppMode::TestPlugin(args) => {
             print_to_callers_terminal();
             return test_plugin(&args);
@@ -2279,6 +2308,11 @@ mod tests {
             None,
         );
         assert!(matches!(after_dd, AppMode::Desktop(_)));
+        let compile = ["compile", "in.hss", "-o", "out.ass"];
+        let compile =
+            Config::from_args_and_env(compile, Path::new("/tmp"), None, None, None, None, None);
+        let args = ["in.hss", "-o", "out.ass"].map(String::from);
+        assert_eq!(compile, AppMode::Compile(args.to_vec()));
     }
 
     #[test]

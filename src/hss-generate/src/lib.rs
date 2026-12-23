@@ -17,7 +17,6 @@ mod templates;
 use hikari_hss::{
     CompileError, EffectBlock, EffectKind, GeneratedAssLine, GeneratorContext, GeneratorFailure,
     GeneratorProvider, GraphBlock, HssBlock, HssId, KaraokeBlock, MotionBlock, TemplateBlock,
-    TemplateLines,
 };
 use hikari_motion_data::FrameTimes;
 use std::sync::Arc;
@@ -93,9 +92,9 @@ impl GeneratorProvider for Generators {
     fn run_templates(
         &self,
         templates: &[&TemplateBlock],
-        karaoke: &[&KaraokeBlock],
+        karaoke: &KaraokeBlock,
         ctx: &GeneratorContext<'_>,
-    ) -> Result<Option<TemplateLines>, CompileError> {
+    ) -> Result<OutLines, CompileError> {
         templates::lines(templates, karaoke, ctx, &self.inputs)
     }
 

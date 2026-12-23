@@ -27,6 +27,7 @@ fn is_editable(block: &HssBlock) -> bool {
             | HssBlock::Graph(_)
             | HssBlock::Effect(_)
             | HssBlock::Motion(_)
+            | HssBlock::Change(_)
     )
 }
 
@@ -99,7 +100,7 @@ pub fn edit_hss<E>(
     if binding.hss.is_read_only() {
         return Err(HssEditError::ReadOnly);
     }
-    let before = binding.hss_with_karaoke_edits();
+    let before = binding.with_edited_karaoke();
     let mut hss = before.clone();
     edit(&mut hss).map_err(HssEditError::Edit)?;
     if !is_allowed(&before, &hss) {
@@ -121,14 +122,16 @@ pub fn edit_hss<E>(
     for origin in changed.opened_origins_mut() {
         match &mut origin.kind {
             OriginKind::Own { block }
-            | OriginKind::Karaoke { block }
+            | OriginKind::Karaoke { block: Some(block) }
             | OriginKind::Group { block } => *block = places[&*block],
-            OriginKind::KaraokePart(_) | OriginKind::Included { .. } => {}
+            OriginKind::Karaoke { block: None }
+            | OriginKind::KaraokePart(_)
+            | OriginKind::Included { .. } => {}
         }
     }
     changed.hss = Arc::new(hss);
     for block in karaoke {
-        changed.show_changed(document, block);
+        changed.show_block(document, block);
     }
     document.set_native(Some(NativeSource::new(changed)));
     Ok(())

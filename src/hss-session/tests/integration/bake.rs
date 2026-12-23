@@ -3,7 +3,7 @@ use hikari_document::{Command, DocumentSession, SubtitleDocument};
 use hikari_hss::{
     CompileError, CompileOptions, CompiledAssReadBack, EffectBlock, GeneratedAssLine,
     GeneratorContext, GeneratorProvider, GraphBlock, HssBlock, KanjiGroup, KaraokeBlock,
-    MotionBlock, TemplateBlock, TemplateLines, compile_to_ass, parse_hss, verify_compiled_ass,
+    MotionBlock, TemplateBlock, compile_to_ass, parse_hss, verify_compiled_ass,
 };
 use hikari_hss_session::{
     GeneratedEditError, GeneratedView, HssBinding, SourceState, bake, bake_all, edit_hss,
@@ -145,6 +145,7 @@ fn two(
         effect: "fx".to_owned(),
         text: format!("{name} {id} {}\\N{part}", ctx.derived_seed),
         extradata: vec![("own".to_owned(), vec![b'x'])],
+        place: None,
     };
     Ok(Some(vec![line(0), line(1)]))
 }
@@ -153,16 +154,13 @@ impl GeneratorProvider for Two {
     fn run_templates(
         &self,
         templates: &[&TemplateBlock],
-        karaoke: &[&KaraokeBlock],
+        karaoke: &KaraokeBlock,
         ctx: &GeneratorContext<'_>,
-    ) -> Result<Option<TemplateLines>, CompileError> {
-        let is_selected = |block: &&&KaraokeBlock| templates[0].selects(&block.style);
-        let made = karaoke.iter().filter(is_selected).map(|block| {
-            let source = HssBlock::Karaoke(KaraokeBlock::clone(block));
-            let lines = two("template", &source, ctx)?.unwrap_or_default();
-            Ok((block.id.clone(), lines))
-        });
-        made.collect::<Result<_, _>>().map(Some)
+    ) -> Result<Option<Vec<GeneratedAssLine>>, CompileError> {
+        if !templates[0].selects(&karaoke.style) {
+            return Ok(Some(Vec::new()));
+        }
+        two("template", &HssBlock::Karaoke(karaoke.clone()), ctx)
     }
 
     fn run_graph(

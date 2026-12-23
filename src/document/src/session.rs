@@ -1312,12 +1312,10 @@ impl DocumentSession {
         record.change_version = self.take_change_version();
         let mut next = self.history.document_to_edit();
         next.replace_line(SharedLine::new(record));
-        if self.line_lock(id).is_some() {
-            let locked = self.settle_native(&mut next);
-            if !locked.is_empty() {
-                self.refuse_locked(locked);
-                return false;
-            }
+        let locked = self.settle_native(&mut next);
+        if !locked.is_empty() {
+            self.refuse_locked(locked);
+            return false;
         }
         self.push_state(next, name, amending, was_dirty);
         true

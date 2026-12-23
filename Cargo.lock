@@ -3861,6 +3861,7 @@ dependencies = [
  "hikari-media-helper",
  "hikari-minisign",
  "hikari-mkv-panel",
+ "hikari-motion-data",
  "hikari-net-sys",
  "hikari-node-effects",
  "hikari-node-panel",
@@ -3941,6 +3942,7 @@ dependencies = [
  "hikari-document",
  "hikari-helper-framing",
  "hikari-helper-messages",
+ "hikari-hss-session",
  "hikari-media-protocol",
  "hikari-peak-pyramid",
  "hikari-perf",
@@ -3973,12 +3975,15 @@ name = "hikari-audio-panel"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-a11y",
  "hikari-ass",
  "hikari-audio-core",
  "hikari-audio-output",
  "hikari-dock",
  "hikari-document",
+ "hikari-hss",
+ "hikari-hss-session",
  "hikari-i18n",
  "hikari-seams",
  "hikari-settings",
@@ -4284,8 +4289,10 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
  "hikari-ass",
+ "hikari-override-tags",
  "hikari-subtitle",
  "memchr",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
 ]
@@ -4319,6 +4326,7 @@ dependencies = [
  "hikari-node-effects",
  "hikari-seams",
  "hikari-subtitle",
+ "serde_json",
  "sha2 0.11.3",
 ]
 
@@ -5027,6 +5035,7 @@ dependencies = [
  "hikari-editor-core",
  "hikari-fonts",
  "hikari-hotkeys",
+ "hikari-hss",
  "hikari-hss-session",
  "hikari-i18n",
  "hikari-perf",
@@ -5203,6 +5212,7 @@ dependencies = [
  "hikari-grid-core",
  "hikari-hss",
  "hikari-hss-compile",
+ "hikari-hss-generate",
  "hikari-hss-session",
  "hikari-i18n",
  "hikari-line-measures",

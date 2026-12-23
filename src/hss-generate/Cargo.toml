@@ -22,6 +22,7 @@ hikari-motion-data = { path = "../motion-data" }
 hikari-node-effects = { path = "../node-effects" }
 hikari-seams.workspace = true
 hikari-subtitle.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 
 [lints]

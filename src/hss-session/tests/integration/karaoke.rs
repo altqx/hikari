@@ -136,6 +136,8 @@ fn a_block_edit_shows_in_its_lines_and_takes_a_kanji_line_in() {
         .replace("\n@m2m2m2m2 8 9.5\nstyle: Kanji\n> {\\k150}花\n", "");
     assert_eq!(saved(&session), expected);
 
+    assert_eq!(line_of(session.document(), "k3m5x2qa", 1).id, kanji);
+
     let edited = run(&mut session, |doc| {
         edit_karaoke(doc, hana, |block| {
             block.set_inline_fx(1, 1, Some("paint"));
@@ -152,4 +154,33 @@ fn a_block_edit_shows_in_its_lines_and_takes_a_kanji_line_in() {
     );
     while session.undo() {}
     assert_eq!(saved(&session), file);
+}
+
+#[test]
+fn a_line_that_gets_karaoke_tags_becomes_a_block() {
+    let mut session = session(FILE);
+    let line = line_of(session.document(), "k3m5x2qa", 0);
+    assert!(session.edit_draft_text(line.id, b"{\\k50}ha{\\kf40}na".to_vec()));
+    assert!(session.commit_draft());
+    let mut copy = line_of(session.document(), "m2m2m2m2", 0);
+    copy.text = b"{\\k150}sa".to_vec();
+    let copied = run(&mut session, |doc| {
+        doc.insert_line_after(copy.id, &SharedLine::new(copy.clone()))
+            .is_some()
+    });
+    assert!(copied.is_ok());
+    let expected = FILE.replace(
+        "@k3m5x2qa 8 9.5\nstyle: Romaji\n> {\\k50}ha{\\k100}na",
+        "[karaoke k3m5x2qa] 8 9.5\nstyle: Romaji\n~ 0 ha\n~ 50 na\n~ 90",
+    );
+    let now = saved(&session);
+    let added = now.strip_prefix(expected.as_str()).expect(&now);
+    assert!(added.starts_with("\n[karaoke ") && added.ends_with("] 8 9.5\nstyle: Kanji\n~ 0 sa\n"));
+    assert_eq!(saved(&session), now);
+    let marked = run(&mut session, |doc| {
+        changed(doc, line.id, |line| line.bookmark = true)
+    });
+    assert_eq!(marked, Err(CommandRefusal::LockedLines));
+    while session.undo() {}
+    assert_eq!(saved(&session), FILE);
 }

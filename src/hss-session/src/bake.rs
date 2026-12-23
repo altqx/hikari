@@ -2,6 +2,7 @@ use crate::binding::HssBinding;
 use crate::edit::{HssEditError, edit_hss};
 use crate::effects::release_sources;
 use crate::generated::{GeneratedView, SourceState, add_used_styles};
+use crate::karaoke::edit_karaoke;
 use crate::project::{OriginKind, int_field, shown_style_name, time_field};
 use crate::rows::GeneratedLines;
 use hikari_ass::KARA_FROM_KEY;
@@ -308,6 +309,7 @@ fn apply(
             let (at, plain) = plain_lines(binding, karaoke, made);
             let plain = plain.into_iter();
             baked.splice(at..at, plain.map(|line| (in_place_of(line, source), false)));
+            replaced.push(source.id);
         } else if let Some(&own) = view.before_own.get(id) {
             let above = baked.split_off(own.min(baked.len()));
             before.insert(source.id, baked);
@@ -319,13 +321,6 @@ fn apply(
     }
 
     edit_hss(document, |hss| {
-        for block in &mut hss.blocks {
-            if let HssBlock::Karaoke(karaoke) = block
-                && plan.sources.contains(&karaoke.id)
-            {
-                karaoke.comment = true;
-            }
-        }
         remove_blocks(hss, &plan.blocks);
         let baked: Vec<HssId> = plan.sources.iter().cloned().collect();
         release_sources(hss, &baked, |_| true);
@@ -334,6 +329,9 @@ fn apply(
     let baked = plan.sources.iter().filter_map(|id| view.lines.get(id));
     add_used_styles(document, &view.styles, baked.flatten());
     for source in replaced {
+        if edit_karaoke(document, source, |karaoke| karaoke.comment = true).is_ok() {
+            continue;
+        }
         if let Some(line) = document.line(source).filter(|line| !line.comment) {
             let mut line = Line::clone(line);
             line.comment = true;
@@ -411,7 +409,7 @@ impl GeneratedView {
             before_own: Arc::new(before_own),
             sources: Arc::new(sources.collect()),
             lines: Arc::new(lines),
-            styles: Arc::default(),
+            ..Self::default()
         }
     }
 }
@@ -520,8 +518,8 @@ impl HssBinding {
             return self.karaoke_block(line);
         }
         let mut blocks = self.included.iter().flat_map(|included| &included.blocks);
-        match &blocks.find(|(block, _)| block.id() == Some(&origin.id))?.0 {
-            HssBlock::Karaoke(karaoke) => Some(karaoke),
+        match blocks.find(|(block, _)| block.id() == Some(&origin.id)) {
+            Some((HssBlock::Karaoke(karaoke), _)) => Some(karaoke),
             _ => None,
         }
     }

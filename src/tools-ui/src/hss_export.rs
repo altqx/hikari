@@ -1,22 +1,53 @@
+use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui::{App, Global};
 use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_export::{
     ExportFormat, ExportOptions, Srv3StyleOptions, set_srv3_style_options, srv3_style_options,
 };
-use hikari_hss::NoopGeneratorProvider;
-use hikari_hss_compile::{CompileFailure, CompileJob, Problem, Target, export_source};
+use hikari_hss::{GeneratorProvider, IncludeError};
+use hikari_hss_compile::{
+    CompileFailure, CompileJob, ExportSource, Problem, ProblemKind, Target, export_source,
+};
+use hikari_hss_generate::Generators;
 use hikari_hss_session::{HssBinding, HssSaveRefusal};
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{SettingsHandle, WorkspaceHandle};
 use hikari_workspace::nearest_project_root;
 
+pub use crate::export_dialog::refusal_text;
+
 /// The version that compiled files name as their maker.
 pub struct AppVersion(pub String);
 
 impl Global for AppVersion {}
+
+type Exported = Result<ExportSource, CompileFailure>;
+type Export<'a> = dyn Fn(&dyn GeneratorProvider) -> Exported + 'a;
+
+/// Runs an export of the `.hss` at the path with what makes its Lines.
+#[derive(Clone)]
+pub struct WithGenerators(pub Arc<dyn Fn(&Path, &Export<'_>) -> Exported + Send + Sync>);
+
+impl Default for WithGenerators {
+    fn default() -> Self {
+        Self(Arc::new(|_, export| export(&Generators::default())))
+    }
+}
+
+impl fmt::Debug for WithGenerators {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("WithGenerators")
+    }
+}
+
+/// Gives what makes the Lines of an open `.hss`.
+pub struct GeneratorsOf(pub fn(DocumentId, &App) -> WithGenerators);
+
+impl Global for GeneratorsOf {}
 
 /// What compiling an open `.hss` needs besides its Document, so any thread can do it.
 #[derive(Clone, Debug)]
@@ -26,6 +57,7 @@ pub struct HssExport {
     app_version: String,
     version: HssVersion,
     contents: AssContents,
+    generators: WithGenerators,
 }
 
 /// Which Lines of a `.hss` an exported file gets.
@@ -59,7 +91,6 @@ impl Default for AssContents {
 /// Why an open `.hss` wasn't exported.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HssNotExported {
-    GeneratedLines,
     StyleOptions,
     NotCompiled(CompileFailure),
 }
@@ -83,6 +114,10 @@ impl HssExport {
             app_version,
             version: HssVersion::default(),
             contents: AssContents::default(),
+            generators: cx
+                .try_global::<GeneratorsOf>()
+                .map(|generators| (generators.0)(id, cx))
+                .unwrap_or_default(),
         })
     }
 
@@ -112,21 +147,22 @@ impl HssExport {
             },
             other => Target::Export(other),
         };
-        let job = CompileJob {
-            file: &self.file,
-            project: self.project.as_deref(),
-            output,
-            target,
-            forced_only: self.version == HssVersion::ForcedOnly,
-            no_sdh: self.version == HssVersion::NoSoundLines,
-            app_version: &self.app_version,
-            export: options.clone(),
-            generators: &NoopGeneratorProvider,
+        let export = |generators: &dyn GeneratorProvider| {
+            let job = CompileJob {
+                file: &self.file,
+                project: self.project.as_deref(),
+                output,
+                target,
+                forced_only: self.version == HssVersion::ForcedOnly,
+                no_sdh: self.version == HssVersion::NoSoundLines,
+                app_version: &self.app_version,
+                export: options.clone(),
+                generators,
+            };
+            export_source(document, &job)
         };
-        let source = export_source(document, &job).map_err(HssNotExported::NotCompiled)?;
-        if !source.not_run.is_empty() {
-            return Err(HssNotExported::GeneratedLines);
-        }
+        let source = (self.generators.0)(&self.file, &export);
+        let source = source.map_err(HssNotExported::NotCompiled)?;
         Ok((source.document, source.options))
     }
 }
@@ -134,7 +170,6 @@ impl HssExport {
 impl HssNotExported {
     pub fn text(&self, cx: &App) -> String {
         let key = match self {
-            Self::GeneratedLines => "export-hss-has-generated-lines",
             Self::StyleOptions => "export-the-style-options-can-t",
             Self::NotCompiled(CompileFailure::Refused { problems, .. }) if !problems.is_empty() => {
                 return problem_text(&problems[0], cx);
@@ -151,6 +186,10 @@ impl HssNotExported {
 fn problem_text(problem: &Problem, cx: &App) -> String {
     let name = problem.file.file_name().unwrap_or_default();
     let mut args = FluentArgs::new();
+    if let ProblemKind::File(IncludeError::NotFound(missing)) = &problem.kind {
+        args.set("file", FluentValue::from(missing.as_str()));
+        return crate::with_app_i18n(cx, |i18n| i18n.format("export-hss-misses-a-file", &args));
+    }
     args.set("file", FluentValue::from(name.to_string_lossy()));
     args.set("line", FluentValue::from(problem.line.to_string()));
     crate::with_app_i18n(cx, |i18n| i18n.format("export-hss-has-a-problem", &args))

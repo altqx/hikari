@@ -308,27 +308,10 @@ pub(super) fn left_out(preset: LeftOut, picks: &PicksLeftOut, cx: &App) -> Vec<S
     notes
 }
 
-/// What a `.hss` and the `other` files with effects have that the mux doesn't.
-pub(super) fn hss_left_out(
-    hss: Option<&FromHss>,
-    other: &[(PathBuf, usize)],
-    cx: &App,
-) -> Vec<SharedString> {
-    let effects = hss.map_or(0, |hss| hss.effects_left_out);
-    let mut notes = Vec::new();
-    if effects > 0 {
-        let id = "matroska-mux-hss-effects-left-out";
-        notes.push(tr_count(cx, id, effects as i64, &[]));
-    }
-    if !other.is_empty() {
-        let files: Vec<String> = other.iter().map(|(file, _)| name(file)).collect();
-        let args = [("files", files.join(", "))];
-        notes.push(tr_args(cx, "matroska-mux-added-effects-left-out", &args));
-    }
-    if hss.is_some_and(|hss| hss.included_chapters_left_out) {
-        notes.push(tr(cx, "matroska-mux-hss-included-chapters-left-out"));
-    }
-    notes
+/// What a `.hss` has that the mux doesn't.
+pub(super) fn hss_left_out(hss: Option<&FromHss>, cx: &App) -> Option<SharedString> {
+    hss.is_some_and(|hss| hss.included_chapters_left_out)
+        .then(|| tr(cx, "matroska-mux-hss-included-chapters-left-out"))
 }
 
 pub(super) fn preset_unread(why: &PresetUnread, cx: &App) -> SharedString {
@@ -367,11 +350,6 @@ pub(super) fn not_queued(why: &NotQueued, name: &str, cx: &App) -> SharedString 
             &[("tracks", tracks.join(", "))],
         ),
         NotQueued::ChoicesLeftOut => tr(cx, "matroska-mux-not-queued-choices-left-out"),
-        NotQueued::EffectsLeftOut(files) => tr_args(
-            cx,
-            "matroska-mux-not-queued-effects",
-            &[("files", files.join(", "))],
-        ),
         NotQueued::SameOutput => tr(cx, "matroska-mux-not-queued-same-output"),
         NotQueued::SeriesUnread(IncludeError::NotFound(file)) => tr_args(
             cx,

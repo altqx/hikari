@@ -16,7 +16,6 @@ use hikari_shell::{
     LogNoticeRequest, LogSeverity, PushButtonKind, SettingsHandle, ToastHandle, ToastLevel,
     WorkspaceHandle, document_settings_window, post_notice,
 };
-use hikari_subtitle::Record;
 use hikari_tools_ui::hss_export::finished_ass_of;
 use hikari_workspace::nearest_project_root;
 use serde_json::Value;
@@ -40,7 +39,6 @@ struct EditedAss {
     is_closed: bool,
 }
 
-/// Observe it to make a document's Lines again when they are no longer taken from its `.ass`.
 #[derive(Default)]
 pub(crate) struct FinishedAss {
     lines: HashMap<DocumentId, Arc<FinishedLines>>,
@@ -61,11 +59,19 @@ pub(crate) struct Found {
     lines: FinishedLines,
 }
 
+pub(crate) fn may_use_finished_lines(id: DocumentId, cx: &App) -> bool {
+    let window = document_settings_window(id, cx);
+    let settings = cx.try_global::<SettingsHandle>();
+    let choice = settings.map(|settings| {
+        let settings = settings.0.read(cx);
+        settings.integer(ids::DOCUMENTS_GENERATED_LINES, window)
+    });
+    choice != Some(ALWAYS_MAKE_AGAIN)
+}
+
 /// `None` when the user wants every Line made again.
 pub(crate) fn finished_files(id: DocumentId, hss: &Path, cx: &App) -> Option<FinishedFiles> {
-    let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
-    let window = document_settings_window(id, cx);
-    if settings.integer(ids::DOCUMENTS_GENERATED_LINES, window) == ALWAYS_MAKE_AGAIN {
+    if !may_use_finished_lines(id, cx) {
         return None;
     }
     let mut ass = vec![ass_beside(hss)];
@@ -187,6 +193,7 @@ pub(super) fn settle(id: DocumentId, cx: &mut App) {
     });
     if let Some(edited) = settled {
         let_replace(&edited.ass, edited.content, cx);
+        crate::generated_lines::make_all_again(id, cx);
     }
 }
 
@@ -221,20 +228,13 @@ pub(super) fn bake_edits(id: DocumentId, cx: &mut App) {
         return;
     };
     let made = lines.output();
-    let has_style = |document: &SubtitleDocument, name: &[u8]| {
-        let sections = document.parts().sections.iter();
-        let mut records = sections.flat_map(|section| section.records.iter());
-        records.any(|record| matches!(record, Record::Style(style) if style.name == name))
-    };
     let mut baked = None;
     let mut bake = |document: &mut SubtitleDocument| {
-        let view = GeneratedView::read_back(document, made.lines.clone());
+        let view = GeneratedView {
+            styles: Arc::new(made.styles.clone()),
+            ..GeneratedView::read_back(document, made.lines.clone())
+        };
         baked = bake_all(document, &view).ok();
-        for style in baked.iter().flat_map(|_| &made.styles) {
-            if !has_style(document, &style.name) {
-                document.append_style(style.fields.clone());
-            }
-        }
         baked.is_some()
     };
     let name = tr(cx, "hss-bar-bake-the-edits").to_string();
