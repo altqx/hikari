@@ -854,7 +854,7 @@ Git needs one unchanged text line between two edits, and the empty text line bet
 
 ## The TextMate grammar and file association
 
-- **Grammar.** `docs/formats/hss.tmLanguage.json` lands with [part 8](#parts). Its scopes are the head, keys, flags, the text line (with ASS override blocks inside it), syllables, bodies and comments (Q915). A Tree-sitter grammar comes later.
+- **Grammar.** [`hss.tmLanguage.json`](hss.tmLanguage.json) is the TextMate grammar for editors. Its scopes are the head, keys, flags, the text line (with ASS override blocks inside it), syllables, bodies and comments (Q915). A Tree-sitter grammar comes later.
 - **File association.** The MIME type is `text/x-hikarisub-source`, with a glob of `*.hss`, a shared-mime-info entry, a `.desktop` association, and the Windows installer's ProgID.
 
 ## Conformance

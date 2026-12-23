@@ -6529,7 +6529,8 @@
    "HikariSub_srt.ico",
    "HikariSub_ssa.ico",
    "HikariSub_sub.ico",
-   "HikariSub_txt.ico"
+   "HikariSub_txt.ico",
+   "HikariSub_hss.ico"
   ],
   "controls Qt draws (check boxes, radio buttons, menu marks, list arrows, sliders, grippers)": [
    "Check.png",
