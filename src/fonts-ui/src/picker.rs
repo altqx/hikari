@@ -23,13 +23,14 @@ use hikari_shell::{
     controls::{Button, ControlColours, FieldLook, ToolButton, field_frame, icon_element, rgba},
     dialog_body, dialog_window_handle, show_dialog_window, with_text_menu,
 };
-use hikari_subtitle::SubtitleFormat;
+use hikari_subtitle::{StyleValues, SubtitleFormat};
 
 use crate::catalogs::{FontCatalogsEntity, FontCatalogsEvent};
 use crate::style_font_values;
 use crate::widgets::{
-    SMALL_TEXT_PX, below, body_input, check_glyph, chip, font_sample_preview, menu_row,
-    menu_separator, popup_frame, radio_mark, resolution_note, small_label, tr_arg,
+    SMALL_TEXT_PX, below, body_input, check_glyph, chip, font_preview_style, font_sample,
+    font_sample_preview, menu_row, menu_separator, popup_frame, radio_mark, resolution_note,
+    small_label, tr_arg,
 };
 
 /// Source of the text displayed and resolved in the Font Picker preview.
@@ -1146,24 +1147,19 @@ impl FontPickerView {
         }
     }
 
-    fn preview(&self, cx: &App) -> AnyElement {
+    fn preview(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let st = self.state.read(cx);
-        let text_px = st
-            .size_text()
-            .trim()
-            .parse::<f32>()
-            .unwrap_or(48.0)
-            .clamp(8.0, 64.0);
-        font_sample_preview(
-            "font-picker-preview",
-            &st.family(),
-            st.resolved_for(cx),
-            text_px,
-            96.0,
-            [st.bold(), st.italic(), st.underline(), st.strike_out()],
-            cx,
-        )
-        .into_any_element()
+        let size = st.size_text().trim().parse::<f32>().unwrap_or(48.0);
+        let style = StyleValues {
+            fontsize: size.clamp(6.0, 64.0).to_string().into_bytes(),
+            bold: st.bold(),
+            italic: st.italic(),
+            underline: st.underline(),
+            strike_out: st.strike_out(),
+            ..font_preview_style()
+        };
+        let sample = font_sample(&st.family(), &st.resolved_for(cx), style);
+        font_sample_preview("font-picker-preview", sample, 96.0, window, cx).into_any_element()
     }
 }
 
@@ -1415,7 +1411,7 @@ impl Render for FontPickerView {
             .child(toolbar)
             .child(main_row)
             .child(small_label(count_text, rgba(c.muted)).mt(px(-4.0)))
-            .child(self.preview(cx))
+            .child(self.preview(window, cx))
             .children(resolution_note(
                 self.state.read(cx).resolution(),
                 window,

@@ -7,23 +7,22 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, Focusable as _,
-    FontWeight, Global, IntoElement, ParentElement as _, PathBuilder, Pixels, Render, RenderImage,
-    SharedString, Styled as _, Subscription, Window, anchored, canvas, deferred, div, img, point,
-    prelude::*, px, size,
+    FontWeight, Global, IntoElement, ParentElement as _, PathBuilder, Pixels, Render, SharedString,
+    Styled as _, Subscription, Window, anchored, canvas, deferred, div, point, prelude::*, px,
+    size,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_editor_core::colour::PALETTE_COLOURS;
 use hikari_i18n::{FluentArgs, FluentValue};
+use hikari_shell::style_preview::{StyleSample, style_preview};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, ContextMenuHost, DialogButton, DialogButtonRole,
     DialogHost, DialogSpec, Keymap, KeymapHandle, LayoutDirection, LocaleDirectionExt as _,
-    NoticeSeverity, ServiceRegistryGlobal, SettingsHandle, ToastHandle, ToastLevel, TypeRole,
-    UiFont, WorkspaceHandle, active_theme, colour_to_rgba, document_settings_window,
-    program_direction,
+    NoticeSeverity, SettingsHandle, ToastHandle, ToastLevel, TypeRole, UiFont, WorkspaceHandle,
+    active_theme, colour_to_rgba, document_settings_window, program_direction,
 };
 use hikari_subtitle::{Colour as StyleColour, StyleValues};
 use hikari_theme::{Colour, Roles};
@@ -40,7 +39,6 @@ use crate::style_catalogue_actions::CatalogueUi;
 pub use crate::style_catalogue_actions::CopyTarget;
 use crate::style_choice::ListCursor;
 use crate::style_manager_panel::{StyleColourSlot, StyleManagerView};
-use crate::style_preview::StylePreviewer;
 use crate::style_row::{RowData, RowMarks, StyleRowOptions, missing_font, rgb, style_row};
 
 pub const STYLE_MANAGER_DIALOG_ID: &str = "styleManager";
@@ -242,10 +240,6 @@ pub(crate) struct Widgets {
 pub(crate) struct WindowUi {
     widgets: Option<Widgets>,
     subs: Vec<Subscription>,
-    preview: Option<Arc<RenderImage>>,
-    preview_key: Option<(StyleValues, String, u32)>,
-    preview_width: f32,
-    previewer: Option<StylePreviewer>,
     colour_popup: Option<StyleColourSlot>,
     problem: Option<String>,
     messages: Option<Entity<DialogHost>>,
@@ -1062,46 +1056,6 @@ impl StyleManagerView {
             self.set_selected_rows(store, left);
         }
         cx.notify();
-    }
-
-    fn request_preview(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if !self.editor.active || self.ui.preview_width < 1.0 {
-            return;
-        }
-        let width = self.ui.preview_width.floor() as u32;
-        let key = (self.editor.draft.clone(), self.preview_text.clone(), width);
-        if self.ui.preview_key.as_ref() == Some(&key) {
-            return;
-        }
-        let Some(factory) = cx
-            .try_global::<ServiceRegistryGlobal>()
-            .map(|services| Arc::clone(services.subtitle_renderer()))
-        else {
-            return;
-        };
-        let previewer = self
-            .ui
-            .previewer
-            .get_or_insert_with(|| StylePreviewer::new(factory))
-            .clone();
-        self.ui.preview_key = Some(key.clone());
-        let scale = window.scale_factor();
-        let (style, sample, _) = key.clone();
-        cx.spawn(async move |this, cx| {
-            let image = cx
-                .background_executor()
-                .spawn(async move {
-                    previewer.render(&style, &sample, width, PREVIEW_HEIGHT as u32, scale)
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.ui.preview_key.as_ref() == Some(&key) {
-                    this.ui.preview = image;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 }
 
@@ -2299,7 +2253,6 @@ impl StyleManagerView {
                 )
                 .into_any_element();
         }
-        self.request_preview(window, cx);
         let several = (self.edits_several())
             .then(|| FluentValue::from(self.selected_rows(self.editor.in_store).len() as i64));
         let title: SharedString = if let Some(count) = several.clone() {
@@ -2324,8 +2277,11 @@ impl StyleManagerView {
             )
         });
         let small = role_px(TypeRole::SMALL, cx);
-        let entity = cx.entity();
-        let preview = self.ui.preview.clone();
+        let sample = StyleSample {
+            style: self.editor.draft.clone(),
+            text: self.preview_text.clone(),
+            fit_margin: None,
+        };
         let header = div()
             .px(px(24.0))
             .pt(px(12.0))
@@ -2362,23 +2318,7 @@ impl StyleManagerView {
                     .relative()
                     .w_full()
                     .h(px(PREVIEW_HEIGHT))
-                    .child(
-                        canvas(
-                            move |bounds, _, cx| {
-                                let width = f32::from(bounds.size.width);
-                                entity.update(cx, |this, cx| {
-                                    if (this.ui.preview_width - width).abs() > 0.5 {
-                                        this.ui.preview_width = width;
-                                        cx.notify();
-                                    }
-                                });
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .inset_0(),
-                    )
-                    .children(preview.map(|image| img(image).absolute().inset_0().size_full()))
+                    .child(style_preview("styleEditorPreview", sample, window, cx))
                     .child(
                         div()
                             .absolute()
