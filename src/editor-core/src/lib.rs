@@ -21,6 +21,7 @@ pub mod tag_list_controller;
 pub mod tag_transfer;
 pub mod text_editor_prefs;
 pub mod text_projection;
+mod typing_steps;
 pub mod word_diff;
 
 pub use colour::{
