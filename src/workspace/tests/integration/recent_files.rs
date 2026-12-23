@@ -126,7 +126,7 @@ fn follows_the_legacy_extensions() {
         for s in ["a.exe", "a.ZIP", "a.rar", "a.7z"] {
             assert_eq!(open_kind_of(s, single, &[]), OpenKind::Refused, "{s}");
         }
-        for s in ["a.mkv", "a.mp4", "a.wav", "noextension"] {
+        for s in ["a.mkv", "a.mp4", "a.wav", "a.vtt", "noextension"] {
             assert_eq!(open_kind_of(s, single, &[]), OpenKind::Video, "{s}");
         }
     }
