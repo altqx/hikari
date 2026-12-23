@@ -15,8 +15,10 @@ fn only_a_finished_index_is_kept_when_the_helper_ends_or_is_cancelled() {
         "CARGO_BIN_EXE_hikari-failing-media-helper"
     )));
     let index = |video: &str| {
-        helper.index(
-            Path::new(video),
+        let probed = helper.probe(Path::new(video), &mut || true)?;
+        let track = probed.first_audio_track();
+        probed.index(
+            track,
             &|_| Some(kept.clone()),
             &mut |_| false,
             &mut |done, _| done == 0,
