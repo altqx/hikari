@@ -18,6 +18,7 @@ pub(crate) mod dialog_window;
 #[cfg(target_os = "linux")]
 mod end_signals;
 mod file_menu;
+mod generated_lines;
 mod help_dialogs;
 pub(crate) mod hss;
 mod hss_bars;

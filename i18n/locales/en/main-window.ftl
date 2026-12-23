@@ -282,6 +282,13 @@ main-window-builds-the-layers-again-with = Builds the layers again with the valu
 main-window-build-layers-with-the-last = Build layers with the &last values
 
 main-window-t-ypesetting-graph = T&ypesetting graph…
+main-window-generated-lines = &Generated lines
+main-window-bake-all = &Bake all
+main-window-reroll-all = &Reroll all
+main-window-update-rules = &Update rules…
+main-window-bakes-every-generated-line = Turns every generated line into an ordinary line you can edit. The karaoke and effects they came from stop making lines.
+main-window-rerolls-every-generated-line = Makes every generated line that uses random numbers again, with new ones
+main-window-updates-the-rules = Makes this file’s generated lines with this version’s rules
 
 main-window-notes-from-a-qc-pass = Notes from a QC pass, kept in the file, with the lines they mark
 

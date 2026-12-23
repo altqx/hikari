@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
+use hikari_hss_session::GeneratedView;
 use hikari_seams::RegexEngine;
 use hikari_tools::problems::Problems;
 use hikari_vcs::{AskedGit, VcsFailure, VcsPort};
@@ -40,6 +41,10 @@ pub trait DocumentHost {
             .into_iter()
             .find(|d| d.id == document)
             .and_then(|d| d.plugin_format)
+    }
+    /// What the blocks of an open `.hss` made; `None` when nothing in it makes Lines.
+    fn generated(&self, _document: DocumentId) -> Option<GeneratedView> {
+        None
     }
     fn select(&mut self, document: DocumentId, selection: Selection) -> bool;
     fn committed(&mut self, document: DocumentId);

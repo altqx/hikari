@@ -1,6 +1,7 @@
 use crate::attachments::{AddedFile, Attachments, MissingFile, NameOnDisk, lost_files};
 use crate::convert::Converted;
 use crate::draft::{Draft, DraftBlock};
+use crate::follow::follow;
 use crate::fs_includes::FsIncludeResolver;
 use crate::info::{InfoPair, reconcile_info};
 use crate::media::{LocalPath, Media, unheld_sections};
@@ -283,12 +284,24 @@ impl NativeFormat for HssBinding {
         before: &SubtitleDocument,
         after: &SubtitleDocument,
     ) -> Vec<LockedLine> {
+        let changed = Self::of(after);
+        let is_shown_by_its_block = |line: LineId| {
+            let origin = changed.and_then(|binding| binding.origins.get(&line));
+            match (after.line(line), origin) {
+                (Some(now), Some(origin)) => same_locked_line(&origin.shown, now),
+                (None, None) => changed.is_some(),
+                _ => false,
+            }
+        };
         let mut locked: Vec<LockedLine> = after
             .touched()
             .iter()
             .filter_map(|&line| {
                 let lock = NativeFormat::lock_of(self, line)?;
                 let was = before.line(line)?;
+                if lock != LockReason::Included && is_shown_by_its_block(line) {
+                    return None;
+                }
                 let kept = after.line(line).is_some_and(|now| {
                     let included = lock == LockReason::Included;
                     same_locked_line(was, now)
@@ -315,6 +328,10 @@ impl NativeFormat for HssBinding {
             );
         }
         locked
+    }
+
+    fn follow(&self, before: &SubtitleDocument, after: &mut SubtitleDocument) -> bool {
+        follow(before, after)
     }
 }
 
@@ -440,6 +457,31 @@ impl HssBinding {
         let id = unused_id(&mut self.ids_in_use(&ids))?;
         ids.lines.insert(line, id.clone());
         Ok(id)
+    }
+
+    /// As [`id_for`](Self::id_for) for each of `lines`, and `blocks` more ids that nothing in the file has.
+    pub(crate) fn ids_for(
+        &self,
+        lines: &[LineId],
+        blocks: usize,
+    ) -> Result<(Vec<HssId>, Vec<HssId>), IdError> {
+        let mut ids = self.new_ids();
+        let mut used = self.ids_in_use(&ids);
+        let mut line_ids = Vec::with_capacity(lines.len());
+        for line in lines {
+            let known = self.origins.get(line).map(|origin| &origin.id);
+            let id = match known.or_else(|| ids.lines.get(line)) {
+                Some(id) => id.clone(),
+                None => {
+                    let id = unused_id(&mut used)?;
+                    ids.lines.insert(*line, id.clone());
+                    id
+                }
+            };
+            line_ids.push(id);
+        }
+        let blocks = (0..blocks).map(|_| unused_id(&mut used));
+        Ok((line_ids, blocks.collect::<Result<_, _>>()?))
     }
 
     /// An id for a new block, which nothing in the file has.

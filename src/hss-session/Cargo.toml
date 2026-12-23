@@ -19,6 +19,7 @@ hikari-subtitle.workspace = true
 
 [dev-dependencies]
 hikari-automation.workspace = true
+hikari-grid-core.workspace = true
 
 [[bench]]
 name = "hss_save_perf"

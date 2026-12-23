@@ -245,3 +245,70 @@ hss-effect-other-generator = Another effect already makes lines from one of thes
 hss-effect-not-a-line = Karaoke, included lines and group names can’t have an effect.
 
 hss-effect-not-saved = The effect can’t be added to this file.
+
+hss-generated-lines = Generated lines
+
+hss-bake-bar = Generated lines can’t be edited. Bake them to turn them into ordinary lines.
+
+hss-generated-bake = Bake
+
+hss-generated-bake-all = Bake all
+
+hss-generated-reroll = Reroll
+
+hss-generated-reroll-all = Reroll all
+
+hss-generated-remove = Remove effect
+
+hss-generated-undo = Undo
+
+hss-edit-gradient = Edit gradient…
+
+hss-edit-layers = Edit layers…
+
+hss-edit-motion = Edit motion…
+
+hss-edit-graph = Edit node graph…
+
+hss-remove-gradient = Remove gradient
+
+hss-remove-layers = Remove layers
+
+hss-remove-frames = Remove frames
+
+hss-remove-motion = Remove motion
+
+hss-baked-lines = { $count ->
+    [one] Baked { $count } line
+   *[other] Baked { $count } lines
+}
+
+# Shown under “Baked 97 lines”
+hss-baked-left = { $count ->
+    [one] The lines of { $count } source stay generated: they aren’t made yet, or an included file has the source.
+   *[other] The lines of { $count } sources stay generated: they aren’t made yet, or an included file has the source.
+}
+
+hss-update-rules = Update rules
+
+hss-update-rules-title = Update the rules?
+
+hss-update-rules-text = Generated lines may look a little different. You can undo this.
+
+hss-generated-included = Not baked: line { $line } comes from an included file. Bake it in that file.
+
+hss-generated-nothing = Nothing changed: line { $line } has no generated lines.
+
+hss-generated-not-ready = Not baked: some of the generated lines aren’t made yet. Nothing was changed.
+
+hss-generated-read-only = This file is read-only.
+
+hss-generated-no-seed = Nothing changed: the system gave no random numbers.
+
+hss-only-in-hss = Only a .hss file has these.
+
+hss-generated-none = This file has nothing that makes lines.
+
+hss-generated-none-selected = The selected lines have nothing to do this with.
+
+hss-rules-are-newest = This file already has this version’s rules.
