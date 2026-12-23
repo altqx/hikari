@@ -183,7 +183,7 @@ impl ColumnScroll {
             };
             heights.of.insert(drawn.name.clone(), item.size.height);
             if let Some(expected) = drawn.expected
-                && item.bottom() <= view_top
+                && item.top() - moved + expected <= view_top
             {
                 moved += item.size.height - expected;
             }
@@ -308,6 +308,14 @@ impl ColumnScroll {
     }
 }
 
+fn heights_differ(handle: &ScrollHandle, expected: &[Option<Pixels>]) -> bool {
+    expected.iter().enumerate().any(|(index, expected)| {
+        expected
+            .zip(handle.bounds_for_item(index))
+            .is_some_and(|(expected, item)| (item.size.height - expected).abs() > px(0.5))
+    })
+}
+
 fn room_above(anchor: &Anchor) -> f32 {
     match anchor {
         Anchor::Page(_) => CONTENT_TOP + HEADING_TOP,
@@ -421,11 +429,19 @@ impl SettingsPanelView {
                 el.opacity(0.0)
             })
             .children(children);
-        let drawn_for = self.column.handle.bounds().size;
+        let handle = self.column.handle.clone();
+        let drawn_for = handle.bounds().size;
+        let expected: Vec<_> = self
+            .column
+            .drawn
+            .iter()
+            .map(|drawn| drawn.expected.filter(|_| drawn.whole))
+            .collect();
         let panel = cx.weak_entity();
         div()
-            .on_children_prepainted(move |children, window, _| {
-                if children.first().is_some_and(|rows| rows.size != drawn_for) {
+            .on_children_prepainted(move |_, window, _| {
+                let resized = handle.bounds().size != drawn_for;
+                if resized || heights_differ(&handle, &expected) {
                     let panel = panel.clone();
                     window.on_next_frame(move |_, cx| {
                         let _ = panel.update(cx, |_, cx| cx.notify());
@@ -744,6 +760,35 @@ mod tests {
         resize(960.0, 500.0, window);
         resize(960.0, 1200.0, window);
         assert_view_is_filled(&panel, window);
+    }
+
+    #[gpui::test]
+    fn a_page_stays_at_the_top_when_the_part_above_it_grew(cx: &mut TestAppContext) {
+        let settings = new_settings(cx);
+        let (panel, cx) = open(settings, cx);
+        resize(960.0, 500.0, cx);
+        let grid = Anchor::Page("grid".to_owned());
+        panel.update(cx, |panel, cx| panel.select_page("grid", cx));
+        draw_all_frames(cx);
+
+        let mut above = String::new();
+        panel.update(cx, |panel, cx| {
+            let drawn = &panel.column.drawn;
+            let at = drawn.iter().position(|d| d.anchor.as_ref() == Some(&grid));
+            above.clone_from(&drawn[at.expect("grid") - 1].name);
+            panel.select_page("general", cx);
+        });
+        draw_all_frames(cx);
+        panel.update(cx, |panel, cx| {
+            let heights = cx.default_global::<KnownHeights>();
+            *heights.of.get_mut(&above).expect("known") -= px(15.0);
+            panel.select_page("grid", cx);
+        });
+        draw_all_frames(cx);
+        panel.read_with(cx, |panel, _| {
+            let top = panel.column.top_of(&grid).expect("drawn");
+            assert_eq!(panel.column.handle.offset().y, -top);
+        });
     }
 
     #[gpui::test]
