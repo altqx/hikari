@@ -1169,35 +1169,10 @@ impl MuxWindow {
 
     /// How the fonts are, and whether that is a warning.
     fn font_summary(&self, cx: &App) -> (SharedString, bool) {
-        let count = |id: &str, count: usize| tr_count(cx, id, count as i64, &[]);
         match &self.fonts {
             Fonts::Checking { .. } => (tr(cx, "matroska-mux-fonts-checking"), false),
             Fonts::NotChecked { .. } => (tr(cx, "matroska-mux-fonts-not-checked"), true),
-            Fonts::Checked(check) if !check.missing.is_empty() => (
-                count("matroska-mux-fonts-missing", check.missing.len()),
-                true,
-            ),
-            Fonts::Checked(check) if !check.substituted.is_empty() => (
-                count("matroska-mux-fonts-substituted", check.substituted.len()),
-                true,
-            ),
-            Fonts::Checked(check) if !check.without_characters.is_empty() => (
-                count(
-                    "matroska-mux-fonts-without-characters",
-                    check.without_characters.len(),
-                ),
-                true,
-            ),
-            Fonts::Checked(check) if check.waits_for_a_tick(&self.font_ticks) => {
-                (tr(cx, "matroska-mux-fonts-left-out"), true)
-            }
-            Fonts::Checked(check) if check.used() == 0 => {
-                (tr(cx, "matroska-mux-fonts-none-used"), false)
-            }
-            Fonts::Checked(check) if !check.looks_the_same => {
-                (tr(cx, "matroska-mux-fonts-look-different"), true)
-            }
-            Fonts::Checked(check) => (count("matroska-mux-fonts-all-found", check.used()), false),
+            Fonts::Checked(check) => text::fonts(check, &self.font_ticks, cx),
         }
     }
 
@@ -1561,53 +1536,18 @@ impl MuxWindow {
     /// What isn't in the output although the script or the preset has it, and which presets don't work.
     fn notes(&self, window: &Window, cx: &App) -> Vec<Div> {
         let p = palette(cx);
-        let left_out = [
-            (
-                self.left_out.options,
-                "matroska-mux-preset-options-left-out",
-            ),
-            (self.left_out.output, "matroska-mux-preset-output-left-out"),
-            (
-                self.picks_left_out.options,
-                "matroska-mux-picks-options-left-out",
-            ),
-            (
-                self.picks_left_out.output || self.picks_left_out.files,
-                "matroska-mux-picks-files-left-out",
-            ),
-            (
-                self.picked_video == Some(PickedVideo::Outside),
-                "matroska-mux-picks-video-outside",
-            ),
-            (
-                self.picks_left_out.split,
-                "matroska-mux-picks-split-left-out",
-            ),
-            (
-                !(self.picks_left_out.options || self.picks_left_out.files)
-                    && self
-                        .picks
-                        .as_ref()
-                        .is_some_and(FilePicks::sets_more_than_shown),
-                "matroska-mux-picks-set-more",
-            ),
-        ];
-        let mut notes: Vec<SharedString> = left_out
-            .into_iter()
-            .filter(|(is_left_out, _)| *is_left_out)
-            .map(|(_, id)| tr(cx, id))
-            .collect();
+        let mut notes = text::left_out(self.left_out, &self.picks_left_out, cx);
+        if self.picked_video == Some(PickedVideo::Outside) {
+            notes.push(tr(cx, "matroska-mux-picks-video-outside"));
+        }
         if let Some(PickedVideo::Missing(video)) = &self.picked_video {
             let args = [("file", video.clone())];
             notes.push(tr_args(cx, "matroska-mux-picks-video-missing", &args));
         }
-        if !self.picks_left_out.fields.is_empty() {
-            let args = [("fields", self.picks_left_out.fields.join(", "))];
-            notes.push(tr_args(cx, "matroska-mux-picks-unknown-fields", &args));
-        }
-        if !self.picks_left_out.name_parts.is_empty() {
-            let args = [("parts", self.picks_left_out.name_parts.join(", "))];
-            notes.push(tr_args(cx, "matroska-mux-picks-unknown-name-parts", &args));
+        let sets_more = self.picks.as_ref().map(FilePicks::sets_more_than_shown);
+        let is_left_out = self.picks_left_out.options || self.picks_left_out.files;
+        if sets_more == Some(true) && !is_left_out {
+            notes.push(tr(cx, "matroska-mux-picks-set-more"));
         }
         if let Some(hss) = &self.script.hss {
             if hss.effects_left_out > 0 {

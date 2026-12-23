@@ -29,6 +29,7 @@ use crate::video_wiring::live_video;
 use crate::window_media::for_window;
 
 mod batch;
+mod cli;
 mod fonts;
 mod hashes;
 mod hss;
@@ -44,6 +45,7 @@ use picks::FilePicks;
 use presets::{AllowedPreset, PresetList};
 use window::{MuxWindow, Start};
 
+pub(crate) use cli::run as run_cli;
 pub(crate) use queue::install as install_queue;
 pub(crate) use window::language_box;
 #[cfg(test)]

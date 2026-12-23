@@ -2,14 +2,16 @@ use std::path::Path;
 
 use gpui::{App, SharedString};
 use hikari_fonts::FontError;
+use hikari_matroska::mux::picks::PicksLeftOut;
 use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::runner::MuxRunOutcome;
 use hikari_matroska::mux::{MuxError, MuxMismatch, TrackFlag, TrackMismatch, TrackType};
 
+use super::LeftOut;
 use super::batch::NotQueued;
-use super::fonts::FontCheckError;
+use super::fonts::{FontCheck, FontCheckError, FontTicks};
 use super::hss::NotCompiled;
-use crate::lifecycle::dialog_window::{tr, tr_args};
+use crate::lifecycle::dialog_window::{tr, tr_args, tr_count};
 
 fn name(file: &Path) -> String {
     file.file_name()
@@ -164,6 +166,60 @@ fn flag(flag: TrackFlag) -> &'static str {
         TrackFlag::Original => "matroska-mux-flag-original",
         TrackFlag::Commentary => "matroska-mux-flag-commentary",
     }
+}
+
+/// How the fonts are, and whether that is a warning.
+pub(super) fn fonts(check: &FontCheck, ticks: &FontTicks, cx: &App) -> (SharedString, bool) {
+    let problems = [
+        ("matroska-mux-fonts-missing", check.missing.len()),
+        ("matroska-mux-fonts-substituted", check.substituted.len()),
+        (
+            "matroska-mux-fonts-without-characters",
+            check.without_characters.len(),
+        ),
+    ];
+    if let Some((id, count)) = problems.into_iter().find(|(_, count)| *count > 0) {
+        return (tr_count(cx, id, count as i64, &[]), true);
+    }
+    if check.waits_for_a_tick(ticks) {
+        return (tr(cx, "matroska-mux-fonts-left-out"), true);
+    }
+    match check.used() {
+        0 => (tr(cx, "matroska-mux-fonts-none-used"), false),
+        _ if !check.looks_the_same => (tr(cx, "matroska-mux-fonts-look-different"), true),
+        used => (
+            tr_count(cx, "matroska-mux-fonts-all-found", used as i64, &[]),
+            false,
+        ),
+    }
+}
+
+/// What the plan doesn't have although the preset or the file asks for it.
+pub(super) fn left_out(preset: LeftOut, picks: &PicksLeftOut, cx: &App) -> Vec<SharedString> {
+    let left_out = [
+        (preset.options, "matroska-mux-preset-options-left-out"),
+        (preset.output, "matroska-mux-preset-output-left-out"),
+        (picks.options, "matroska-mux-picks-options-left-out"),
+        (
+            picks.output || picks.files,
+            "matroska-mux-picks-files-left-out",
+        ),
+        (picks.split, "matroska-mux-picks-split-left-out"),
+    ];
+    let mut notes: Vec<SharedString> = left_out
+        .into_iter()
+        .filter(|(is_left_out, _)| *is_left_out)
+        .map(|(_, id)| tr(cx, id))
+        .collect();
+    if !picks.fields.is_empty() {
+        let args = [("fields", picks.fields.join(", "))];
+        notes.push(tr_args(cx, "matroska-mux-picks-unknown-fields", &args));
+    }
+    if !picks.name_parts.is_empty() {
+        let args = [("parts", picks.name_parts.join(", "))];
+        notes.push(tr_args(cx, "matroska-mux-picks-unknown-name-parts", &args));
+    }
+    notes
 }
 
 /// Why an episode called `name` was not queued.

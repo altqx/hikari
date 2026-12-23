@@ -3,22 +3,28 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use gpui::{App, SharedString};
+use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_fonts::{FontAttachment, FontServicePort};
 use hikari_hss::HssBlock;
 use hikari_hss_session::{HssBinding, open_hss_file};
-
 use hikari_matroska::mux::picks::PicksLeftOut;
+use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::{MkvToolNixTools, MuxError, MuxPlan, read_input_hashes};
 use hikari_shell::OpenProject;
+use hikari_subtitle::Document;
+use hikari_workspace::nearest_project_root;
 
-use super::fonts::{FontCheckError, FontInputs, FontTicks, check_fonts, unchecked};
+use super::fonts::{
+    FontCheck, FontCheckError, FontInputs, FontProof, FontTicks, check_fonts, unchecked,
+};
 use super::hashes::input_hash;
 use super::hss::NotCompiled;
 use super::picks::{FilePicks, PickedVideo};
 use super::presets::AllowedPreset;
 use super::queue::NewJob;
-use super::{LeftOut, NotCopied, Planned, Script, plan_for_file, read_video};
+use super::{LeftOut, NotCopied, Script, Video, plan_for_file, read_video, text};
 
 const CRC_TOKEN: &str = "{crc32}";
 const CRC_DIGITS: usize = 8;
@@ -36,10 +42,25 @@ pub(super) enum Looked {
     NoRecipe,
     NeverMade,
     UpToDate,
-    ToMux {
-        job: Box<NewJob>,
-        fonts_differ: bool,
-    },
+    ToMux(Box<Ready>),
+}
+
+/// A script with its video and the plan that its choices and the preset make.
+pub(super) struct Prepared {
+    script: Script,
+    video: Video,
+    plan: MuxPlan,
+    preset_left_out: LeftOut,
+    picks_left_out: PicksLeftOut,
+}
+
+/// A mux with its fonts, which only has to run.
+pub(super) struct Ready {
+    pub plan: MuxPlan,
+    pub script: Arc<Script>,
+    pub fonts: Option<FontCheck>,
+    pub proof: Option<FontProof>,
+    pub may_replace: bool,
 }
 
 pub(super) enum NotQueued {
@@ -60,91 +81,144 @@ impl From<MuxError> for NotQueued {
 }
 
 pub(super) struct Batch {
-    pub episodes: Episodes,
     pub project: OpenProject,
     pub preset: AllowedPreset,
     pub tools: MkvToolNixTools,
     pub fonts: Option<(Arc<dyn FontServicePort>, Vec<FontAttachment>)>,
+    /// Files in an output's place that HikariSub didn't mux are replaced too.
+    pub force: bool,
 }
 
 impl Batch {
-    pub(super) fn look_at(&self, file: &Path, cancel: &AtomicBool) -> Result<Looked, NotQueued> {
-        let root = &self.project.root;
+    pub(super) fn look_at(
+        &self,
+        file: &Path,
+        episodes: Episodes,
+        cancel: &AtomicBool,
+    ) -> Result<Looked, NotQueued> {
+        let Some(prepared) = self.prepare(file, None, true)? else {
+            return Ok(Looked::NoRecipe);
+        };
+        if prepared.leaves_something_out() {
+            return Err(NotQueued::ChoicesLeftOut);
+        }
+        let made = made_before(&prepared.plan.output_path);
+        if made.is_none() && episodes == Episodes::Changed {
+            return Ok(Looked::NeverMade);
+        }
+        let mut ready = self.with_fonts(prepared, cancel)?;
+        ready.may_replace = made.is_some();
+        if let Some(made) = &made
+            && self.is_up_to_date(made, &ready.plan, cancel)?
+        {
+            return Ok(Looked::UpToDate);
+        }
+        Ok(Looked::ToMux(Box::new(ready)))
+    }
+
+    /// The plan for `file` with `video`, or with the video that its choices name. `None` for a
+    /// `.hss` without lines, or without a recipe when it `needs_recipe`.
+    pub(super) fn prepare(
+        &self,
+        file: &Path,
+        video: Option<PathBuf>,
+        needs_recipe: bool,
+    ) -> Result<Option<Prepared>, NotQueued> {
         let bytes = fs::read(file).map_err(|error| MuxError::Unreadable {
             file: file.to_path_buf(),
             reason: error.to_string(),
         })?;
-        let document = SubtitleDocument::new(open_hss_file(&bytes, file, Some(root)).document);
-        let Some(binding) = HssBinding::of(&document) else {
-            return Ok(Looked::NoRecipe);
-        };
-        let hss = binding.hss();
-        let has_lines = hss.blocks.iter().any(|b| matches!(b, HssBlock::Line(_)));
-        let picks = FilePicks::of_saved_hss(file, hss, &self.project);
-        if !has_lines || picks.is_empty() {
-            return Ok(Looked::NoRecipe);
-        }
-        let Some(PickedVideo::Here(video)) = picks.video() else {
-            return Err(NotQueued::NoVideo);
-        };
-        let title = file.file_name().unwrap_or_default().to_string_lossy();
-        let script = Script::of_hss(&document, title.into_owned(), Some(file.to_path_buf()));
-        let script = script.map_err(|why| match why {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let not_copied = |why| match why {
             NotCopied::Hss(why) => NotQueued::NotCompiled(why),
             NotCopied::Io(error) => NotQueued::Mux(MuxError::NotWritable {
                 file: std::env::temp_dir(),
                 reason: error.to_string(),
             }),
-        })?;
-        let video = read_video(&self.tools, video, &script)?;
-        let Planned {
-            mut plan,
-            picks_left_out,
-            preset_left_out,
-            ..
-        } = plan_for_file(self.preset.clone(), Some(&picks), &video, &script)?;
-        if !picks_left_out.unmatched.is_empty() {
-            return Err(NotQueued::TracksGone(picks_left_out.unmatched));
-        }
-        if picks_left_out != PicksLeftOut::default() || preset_left_out != LeftOut::default() {
-            return Err(NotQueued::ChoicesLeftOut);
-        }
-        let made = made_before(&plan.output_path);
-        if made.is_none() && self.episodes == Episodes::Changed {
-            return Ok(Looked::NeverMade);
-        }
-        let ticks = FontTicks::new();
-        let check = match &self.fonts {
-            None => unchecked(&script),
-            Some((service, in_folders)) => {
-                let inputs = FontInputs::read(
-                    &self.tools,
-                    &video.source,
-                    &plan,
-                    &script.fonts,
-                    &script.folder,
-                    in_folders.clone(),
-                    cancel,
-                )?;
-                check_fonts(service.as_ref(), &inputs, &plan, cancel).map_err(NotQueued::Fonts)?
-            }
         };
-        check.apply(&ticks, &mut plan);
-        plan.input_hash = Some(input_hash(&plan, cancel)?);
-        if let Some(made) = &made
-            && self.is_up_to_date(made, &plan, cancel)?
-        {
-            return Ok(Looked::UpToDate);
+        let (script, picks) = if is_hss(file) {
+            let root = nearest_project_root(file);
+            let opened = open_hss_file(&bytes, file, root.as_deref());
+            let document = SubtitleDocument::new(opened.document);
+            let Some(binding) = HssBinding::of(&document) else {
+                return Ok(None);
+            };
+            let hss = binding.hss();
+            if !hss.blocks.iter().any(|b| matches!(b, HssBlock::Line(_))) {
+                return Ok(None);
+            }
+            let picks = FilePicks::of_saved_hss(file, hss, &self.project);
+            if needs_recipe && picks.is_empty() {
+                return Ok(None);
+            }
+            let script = Script::of_hss(&document, name.into_owned(), Some(file.to_path_buf()));
+            (script.map_err(not_copied)?, picks)
+        } else {
+            let picks = FilePicks::of_saved_file(file, &self.project)
+                .map_err(|reason| MuxError::BadRecipe { reason })?;
+            let subtitles = Document::new(load_ass(&bytes).document);
+            let script = Script::write(subtitles, name.into_owned(), Some(file.to_path_buf()));
+            let script = script.map_err(|error| not_copied(NotCopied::Io(error)))?;
+            (script, picks)
+        };
+        let video = match (video, picks.video()) {
+            (Some(video), _) | (None, Some(PickedVideo::Here(video))) => video,
+            _ => return Err(NotQueued::NoVideo),
+        };
+        let video = read_video(&self.tools, video, &script)?;
+        let planned = plan_for_file(self.preset.clone(), Some(&picks), &video, &script)?;
+        if !planned.picks_left_out.unmatched.is_empty() {
+            return Err(NotQueued::TracksGone(planned.picks_left_out.unmatched));
         }
-        let proves_fonts = self.fonts.is_some() && check.may_be_proven(&ticks);
-        Ok(Looked::ToMux {
-            fonts_differ: self.fonts.is_some() && !proves_fonts,
-            job: Box::new(NewJob {
-                plan,
-                script: Arc::new(script),
-                proves_fonts,
-                may_replace: made.is_some(),
-            }),
+        Ok(Some(Prepared {
+            script,
+            video,
+            plan: planned.plan,
+            preset_left_out: planned.preset_left_out,
+            picks_left_out: planned.picks_left_out,
+        }))
+    }
+
+    pub(super) fn with_fonts(
+        &self,
+        prepared: Prepared,
+        cancel: &AtomicBool,
+    ) -> Result<Ready, NotQueued> {
+        let Prepared {
+            script,
+            video,
+            mut plan,
+            ..
+        } = prepared;
+        let ticks = FontTicks::new();
+        let mut proof = None;
+        let mut fonts = None;
+        if let Some((service, in_folders)) = &self.fonts {
+            let inputs = FontInputs::read(
+                &self.tools,
+                &video.source,
+                &plan,
+                &script.fonts,
+                &script.folder,
+                in_folders.clone(),
+                cancel,
+            )?;
+            let check = check_fonts(service.as_ref(), &inputs, &plan, cancel);
+            let check = check.map_err(NotQueued::Fonts)?;
+            check.apply(&ticks, &mut plan);
+            plan.input_hash = Some(input_hash(&plan, cancel)?);
+            proof = FontProof::new(service, &Arc::new(inputs), &check, &ticks, &plan);
+            fonts = Some(check);
+        } else {
+            unchecked(&script).apply(&ticks, &mut plan);
+            plan.input_hash = Some(input_hash(&plan, cancel)?);
+        }
+        Ok(Ready {
+            plan,
+            script: Arc::new(script),
+            fonts,
+            proof,
+            may_replace: false,
         })
     }
 
@@ -158,13 +232,65 @@ impl Batch {
             Err(MuxError::Cancelled) => return Err(MuxError::Cancelled.into()),
             hashes => hashes.unwrap_or_default(),
         };
-        if hashes.is_empty() {
+        if hashes.is_empty() && !self.force {
             return Err(NotQueued::NotOurs(made.to_path_buf()));
         }
         Ok(plan
             .input_hash
             .as_ref()
             .is_some_and(|now| hashes.contains(now)))
+    }
+}
+
+impl Prepared {
+    pub(super) fn leaves_something_out(&self) -> bool {
+        self.picks_left_out != PicksLeftOut::default() || self.preset_left_out != LeftOut::default()
+    }
+
+    pub(super) fn left_out(&self, cx: &App) -> Vec<SharedString> {
+        text::left_out(self.preset_left_out, &self.picks_left_out, cx)
+    }
+
+    pub(super) fn set_output(&mut self, output: PathBuf) {
+        self.plan.output_path = output;
+    }
+}
+
+impl Ready {
+    /// Whether the fonts were checked and the tracks will look different.
+    pub(super) fn fonts_differ(&self) -> bool {
+        self.fonts.is_some() && self.proof.is_none()
+    }
+
+    pub(super) fn run(
+        &self,
+        tools: &MkvToolNixTools,
+        cancel: &AtomicBool,
+        report: impl FnMut(&GuiMessage),
+    ) -> Result<MuxRunOutcome, MuxError> {
+        let check_the_fonts = |muxed: &Path| match &self.proof {
+            Some(proof) => proof.check(tools, muxed, cancel),
+            None => Ok(Vec::new()),
+        };
+        run_mkvmerge(
+            tools,
+            &self.plan,
+            self.may_replace,
+            Some(cancel),
+            report,
+            check_the_fonts,
+        )
+    }
+}
+
+impl From<Ready> for NewJob {
+    fn from(ready: Ready) -> Self {
+        Self {
+            proves_fonts: ready.proof.is_some(),
+            plan: ready.plan,
+            script: ready.script,
+            may_replace: ready.may_replace,
+        }
     }
 }
 

@@ -198,7 +198,7 @@ fn names_root(saved: &str, root: &str, target: impl Fn(char) -> Option<String>) 
         || behind_drive(saved, target).is_some_and(|saved| same_path(&saved, root, true))
 }
 
-fn trusted(root: &Path, cx: &App) -> bool {
+pub(crate) fn trusted(root: &Path, cx: &App) -> bool {
     let Some(settings) = cx.try_global::<SettingsHandle>() else {
         return false;
     };

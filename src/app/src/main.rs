@@ -278,6 +278,7 @@ enum AppMode {
     ExportDocs(Option<PathBuf>),
     CrashMonitor { socket: PathBuf, dump_dir: PathBuf },
     Mcp(McpSwitch),
+    Mux(Vec<String>),
     TestPlugin(Vec<String>),
     Desktop(Config),
 }
@@ -319,6 +320,10 @@ impl Config {
                 socket: PathBuf::from(&collected[1]),
                 dump_dir: PathBuf::from(&collected[2]),
             };
+        }
+
+        if collected.first().map(String::as_str) == Some("mux") {
+            return AppMode::Mux(collected.split_off(1));
         }
 
         let mut quit_after_first_frame = quit_after_env.as_deref() == Some("first_frame");
@@ -1584,6 +1589,10 @@ fn run() -> ExitCode {
             };
         }
         AppMode::Mcp(switch) => return switch.run(),
+        AppMode::Mux(args) => {
+            print_to_callers_terminal();
+            return mux::run_cli(&args);
+        }
         AppMode::TestPlugin(args) => {
             print_to_callers_terminal();
             return test_plugin(&args);

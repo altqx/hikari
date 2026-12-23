@@ -268,11 +268,11 @@ fn look_at_episodes(episodes: Episodes, shell: Option<WindowId>, cx: &mut App) {
             }
         };
         let batch = Batch {
-            episodes,
             project,
             preset,
             tools,
             fonts,
+            force: false,
         };
         let files = search.map(ProjectFileSearch::run).unwrap_or_default();
         for file in files
@@ -286,7 +286,7 @@ fn look_at_episodes(episodes: Episodes, shell: Option<WindowId>, cx: &mut App) {
             let name = file.file_name().unwrap_or_default();
             let name = name.to_string_lossy().into_owned();
             let _ = sender.unbounded_send(Step::LookingAt(name.clone()));
-            let looked = batch.look_at(&file, &stop);
+            let looked = batch.look_at(&file, episodes, &stop);
             let _ = sender.unbounded_send(Step::Looked(name, looked));
         }
     });
@@ -296,7 +296,7 @@ fn look_at_episodes(episodes: Episodes, shell: Option<WindowId>, cx: &mut App) {
         while let Some(step) = steps.next().await {
             let job = cx.update(|cx| take_step(step, &mut tally, cx));
             if let Some((name, job)) = job {
-                let added = cx.update(|cx| add(*job, cx)).await;
+                let added = cx.update(|cx| add(job, cx)).await;
                 if let Ok(Err(why)) = added {
                     let why = cx.update(|cx| text::error(&why, cx));
                     tally.not_queued.push(format!("{name}: {why}"));
@@ -313,19 +313,19 @@ fn look_at_episodes(episodes: Episodes, shell: Option<WindowId>, cx: &mut App) {
     .detach();
 }
 
-fn take_step(step: Step, tally: &mut Tally, cx: &mut App) -> Option<(String, Box<NewJob>)> {
+fn take_step(step: Step, tally: &mut Tally, cx: &mut App) -> Option<(String, NewJob)> {
     match step {
         Step::LookingAt(file) => {
             let text = tr_args(cx, "matroska-mux-batch-looking-at", &[("file", file)]);
             say(text, true, cx);
         }
         Step::NoTools(why) => tally.not_queued.push(text::error(&why, cx).to_string()),
-        Step::Looked(name, Ok(Looked::ToMux { job, fonts_differ })) => {
-            if fonts_differ {
+        Step::Looked(name, Ok(Looked::ToMux(ready))) => {
+            if ready.fonts_differ() {
                 tally.fonts_differ.push(name.clone());
             }
-            if !will_write(&job.plan.output_path, cx) {
-                return Some((name, job));
+            if !will_write(&ready.plan.output_path, cx) {
+                return Some((name, (*ready).into()));
             }
             let why = tr(cx, "matroska-mux-not-queued-twice");
             tally.not_queued.push(format!("{name}: {why}"));

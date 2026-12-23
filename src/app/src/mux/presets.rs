@@ -42,6 +42,16 @@ impl PresetList {
         Self::read(project, crate::lifecycle::mux_preset_folder(cx))
     }
 
+    pub(super) fn of_project(project: OpenProject, personal: Option<PathBuf>) -> Self {
+        Self::read(Some(project), personal)
+    }
+
+    /// The Project's preset called `name`, or else the personal one.
+    pub(super) fn named(&self, name: &str) -> Option<PresetId> {
+        let ids = [PresetId::Project, PresetId::Personal].map(|kind| kind(name.to_owned()));
+        ids.into_iter().find(|id| self.presets.get(id).is_some())
+    }
+
     fn read(project: Option<OpenProject>, personal: Option<PathBuf>) -> Self {
         let mut presets = Presets::default();
         if let Some(project) = &project {

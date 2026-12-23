@@ -1,5 +1,6 @@
 pub mod chapters;
 mod check;
+pub mod cli;
 mod error;
 mod find;
 pub mod identify;

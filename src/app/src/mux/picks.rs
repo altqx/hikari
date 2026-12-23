@@ -106,6 +106,20 @@ impl FilePicks {
         Self::new(file, Some(project), None, picks_of(hss), series)
     }
 
+    /// The choices that `project` keeps for a saved file that isn't a `.hss`.
+    pub(super) fn of_saved_file(file: &Path, project: &OpenProject) -> Result<Self, String> {
+        let name = relative_file_path(&project.root, file).unwrap_or_default();
+        let own = table_of(&project.root, &name).try_into();
+        let own = own.map_err(|error: toml::de::Error| error.to_string())?;
+        Ok(Self::new(
+            file,
+            Some(project),
+            None,
+            own,
+            MuxPicks::default(),
+        ))
+    }
+
     fn new(
         file: &Path,
         project: Option<&OpenProject>,

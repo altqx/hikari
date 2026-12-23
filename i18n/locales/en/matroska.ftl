@@ -105,6 +105,12 @@ matroska-mux-episodes-fonts-differ = Some episodes may look different: check the
 matroska-mux-not-queued-no-video = No video. Mux it once in the Mux window to choose one.
 matroska-mux-not-queued-choices-left-out = Some of its mux choices can’t be used. Open it in the Mux window to see which.
 matroska-mux-not-queued-not-ours = HikariSub did not make { $file }, so it is not replaced.
+matroska-mux-cli-exists = { $file } already exists. Use --force to replace it.
+matroska-mux-cli-no-lines = This file has no lines to mux.
+matroska-mux-cli-no-preset = There is no preset “{ $name }”.
+matroska-mux-cli-no-video = No video. Name one with --video.
+matroska-mux-cli-up-to-date = Up to date, skipped
+matroska-mux-cli-twice = Another episode makes the same file.
 matroska-mux-not-queued-twice = A mux in the queue makes the same file.
 matroska-mux-batch-summary = { $arg1 }: { $arg2 } queued · { $arg3 } up to date, skipped
 
