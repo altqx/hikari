@@ -68,7 +68,11 @@ pub(crate) fn garbage_pairs(header: &HssHeader) -> Vec<(Vec<u8>, Vec<u8>)> {
     pairs
 }
 
-fn is_absolute(path: &str) -> bool {
+pub(crate) fn is_dummy(path: &str) -> bool {
+    path.starts_with('?') || path.starts_with("dummy-audio:")
+}
+
+pub(crate) fn is_absolute(path: &str) -> bool {
     let bytes = path.as_bytes();
     matches!(bytes.first(), Some(b'/' | b'\\'))
         || (bytes.len() > 1 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')

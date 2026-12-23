@@ -358,7 +358,7 @@ pub(crate) fn is_absolute_path(path: &str) -> bool {
 }
 
 /// `path`, relative to `folder`, as a path relative to what `folder` is relative to. A dummy video or audio isn't a path.
-pub fn path_from(folder: &str, path: &str) -> String {
+pub(crate) fn path_from(folder: &str, path: &str) -> String {
     let is_dummy = path.starts_with('?') || path.starts_with("dummy-audio:");
     if folder.is_empty() || is_dummy || is_absolute_path(path) {
         return path.to_owned();

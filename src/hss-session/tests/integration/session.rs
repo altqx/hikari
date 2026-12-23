@@ -408,5 +408,21 @@ name: Commentary
         mux,
         ["../ep01/raw/ep.mkv", "../ep01/extra/commentary.mka#1"]
     );
+
+    let reopened =
+        SubtitleDocument::new(open_hss_file(&save.bytes, &target, Some(&project)).document);
+    let place = SavePlace {
+        file: &opened,
+        placed_media: &[],
+    };
+    let back = HssBinding::of(&reopened)
+        .unwrap()
+        .encode_at(&reopened, place, &|_, _| NameOnDisk::Free)
+        .unwrap();
+    let back = parse_hss(&back.bytes).document;
+    assert_eq!(back.header.video.as_deref(), Some("raw/ep.mkv"));
+    assert_eq!(back.header.audio.as_deref(), Some("../ep02/ep.mka"));
+    assert_eq!(back.header.automation, ["fx.lua", "$kara.lua"]);
+    assert_eq!(back.header.includes[0].path, "../shared/op.hss");
     let _ = std::fs::remove_dir_all(&project);
 }

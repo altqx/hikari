@@ -1,19 +1,20 @@
 use crate::draft::Draft;
 use crate::info::InfoPair;
-use crate::media::Media;
+use crate::media::{Media, is_absolute, is_dummy};
 use crate::reconcile::text;
 use hikari_document::document_files::relative_file_path;
-use hikari_hss::{HssBlock, path_from, script_path_fits_ass};
+use hikari_hss::{HssBlock, script_path_fits_ass};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const HONYA: &[u8] = b"Honya Project";
 const AUTOMATION_FOLDER: char = '$';
 
 /// A save into another folder than the one the file was opened from: its paths start somewhere else.
 pub(crate) struct Moved {
-    /// The opened folder as seen from the new one; `None` when no relative path leads there, as between two drives.
-    from: Option<String>,
+    opened: PathBuf,
+    target: PathBuf,
+    /// The paths no relative path leads to, as between two drives.
     unreachable: Vec<String>,
 }
 
@@ -22,12 +23,14 @@ impl Moved {
         if opened == target {
             return None;
         }
-        let from = match (fs::canonicalize(opened), fs::canonicalize(target)) {
-            (Ok(opened), Ok(target)) => relative_file_path(&target, &opened),
-            _ => relative_file_path(target, opened),
-        };
-        (from.as_deref() != Some("")).then_some(Self {
-            from,
+        let real = fs::canonicalize(opened)
+            .ok()
+            .zip(fs::canonicalize(target).ok());
+        let (opened, target) = real.unwrap_or_else(|| (opened.into(), target.into()));
+        let same = relative_file_path(&target, &opened).is_some_and(|path| path.is_empty());
+        (!same).then_some(Self {
+            opened,
+            target,
             unreachable: Vec::new(),
         })
     }
@@ -37,11 +40,13 @@ impl Moved {
     }
 
     fn fix(&mut self, path: &mut String) {
-        if path.starts_with(AUTOMATION_FOLDER) {
+        if path.starts_with(AUTOMATION_FOLDER) || is_dummy(path) || is_absolute(path) {
             return;
         }
-        match &self.from {
-            Some(from) => *path = path_from(from, path),
+        let file = self.opened.join(path.replace('\\', "/"));
+        match relative_file_path(&self.target, &file) {
+            Some(moved) if moved.is_empty() => ".".clone_into(path),
+            Some(moved) => *path = moved,
             None => self.unreachable.push(path.clone()),
         }
     }
