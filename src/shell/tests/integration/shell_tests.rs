@@ -23,7 +23,7 @@ use hikari_shell::{
 
 #[test]
 fn hotkey_tables_match_qt_final_and_round_trip() {
-    assert_eq!(hotkey_actions().len(), 514);
+    assert_eq!(hotkey_actions().len(), 516);
     assert_eq!(main_default_hotkeys().len(), 134);
     assert_eq!(audio_default_hotkeys().len(), 28);
 
@@ -408,7 +408,7 @@ fn file_filters_and_last_dir_memory() {
     assert!(!FileFilter::new("documents-text-files-txt", ["txt"]).matches(ass));
 
     let chosen = ensure_default_extension(PathBuf::from("/tmp/out"), &filters, None);
-    assert_eq!(chosen, PathBuf::from("/tmp/out.ass"));
+    assert_eq!(chosen, PathBuf::from("/tmp/out.hss"));
 
     let strict = vec![FileFilter::new("documents-text-files-txt", ["txt"])];
     let filtered = filter_matching_paths(

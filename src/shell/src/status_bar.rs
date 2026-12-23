@@ -614,7 +614,17 @@ pub fn show_status_message(
     duration: Duration,
     cx: &mut App,
 ) -> bool {
-    let Some(bar) = status_bar_in(active_shell_window(cx), cx) else {
+    show_status_message_in(active_shell_window(cx), text, duration, cx)
+}
+
+/// [`show_status_message`] in `window`.
+pub fn show_status_message_in(
+    window: SettingsWindowId,
+    text: impl Into<SharedString>,
+    duration: Duration,
+    cx: &mut App,
+) -> bool {
+    let Some(bar) = status_bar_in(window, cx) else {
         return false;
     };
     let text = text.into();

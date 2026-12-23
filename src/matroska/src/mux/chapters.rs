@@ -141,10 +141,11 @@ pub fn parse_chapters_xml(xml: &[u8]) -> Result<ChapterSet, MuxError> {
                         }
                     }
                     "ChapterTimeStart" => {
-                        if let Some(atom) = atom_stack.last_mut()
-                            && let Some(ns) = parse_timestamp_ns(text)
-                        {
-                            atom.start_ns = ns;
+                        let start = parse_timestamp_ns(text).ok_or_else(|| {
+                            bad_chapters(format!("Invalid ChapterTimeStart: {text}"))
+                        })?;
+                        if let Some(atom) = atom_stack.last_mut() {
+                            atom.start_ns = start;
                         }
                     }
                     "ChapterTimeEnd" => {
@@ -391,26 +392,31 @@ pub fn parse_chapters_ogm(text: &str, default_language: &str) -> Result<ChapterS
     })
 }
 
+/// The text after the marker in an Effect that marks a Line as a chapter, `None` in any other Effect.
+pub fn chapter_marker(effect: &str) -> Option<&str> {
+    let effect = effect.trim();
+    let (marker, name) = effect
+        .split_once(char::is_whitespace)
+        .unwrap_or((effect, ""));
+    let marks = ["chapter", "chptr"]
+        .iter()
+        .any(|word| marker.eq_ignore_ascii_case(word));
+    marks.then(|| name.trim())
+}
+
 /// Builds chapters from ASS subtitle lines whose Effect is `chapter` or `chptr` (Q931).
 pub fn chapters_from_marked_lines(lines: &[(i64, &str, &str)], language: &str) -> ChapterSet {
     let mut atoms = Vec::new();
     for &(start_ms, effect, text) in lines {
-        let eff = effect.trim();
-        let lower = eff.to_ascii_lowercase();
-        let after_marker = if lower == "chapter" || lower == "chptr" {
-            ""
-        } else if let Some(rest) = lower.strip_prefix("chapter ") {
-            &eff[eff.len() - rest.len()..]
-        } else if let Some(rest) = lower.strip_prefix("chptr ") {
-            &eff[eff.len() - rest.len()..]
-        } else {
+        let Some(after_marker) = chapter_marker(effect) else {
             continue;
         };
-        let title = if !after_marker.trim().is_empty() {
-            after_marker.trim().to_owned()
+        let title = if after_marker.is_empty() {
+            text.trim()
         } else {
-            text.trim().to_owned()
-        };
+            after_marker
+        }
+        .to_owned();
         let start_ns = (start_ms.max(0) as u64).saturating_mul(1_000_000);
         atoms.push(ChapterAtom {
             uid: None,

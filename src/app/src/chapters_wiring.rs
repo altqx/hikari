@@ -77,7 +77,7 @@ fn chapter_starts_ms(cx: &App) -> Vec<i32> {
         .unwrap_or_default()
 }
 
-fn position_ms(cx: &App) -> i32 {
+pub(crate) fn position_ms(cx: &App) -> i32 {
     let Some(media) = window_session(cx).map(|media| media.read(cx)) else {
         return 0;
     };

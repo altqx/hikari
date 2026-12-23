@@ -26,12 +26,14 @@ mod background_open;
 mod background_save;
 mod banners;
 mod bundled_files;
+mod chapters_panel;
 mod chapters_wiring;
 mod chrome;
 mod comparison;
 mod crash_monitor_log;
 mod crash_test;
 mod document_commands;
+mod drive;
 mod earlier_folders;
 mod file_bars;
 mod file_io;
@@ -797,6 +799,7 @@ fn install_standard_globals(
         cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(default_workers()))));
     }
     background_save::install_threads(cx);
+    drive::install(cx);
     if !cx.has_global::<SettingsHandle>() {
         let defaults = Defaults::for_build(hikari_updates::is_prerelease_tag(&app_version()));
         let settings = match user_folder {
@@ -958,6 +961,7 @@ fn install_standard_globals(
     });
     hikari_panel_workspace::app_log(cx);
     secondary_panels::install(cx);
+    chapters_panel::install(cx);
     install_ai_runtime(cx, user_folder, credentials);
     hikari_visual_overlay::register(cx);
     if !cx.has_global::<PluginRuntimeGlobal>() {
