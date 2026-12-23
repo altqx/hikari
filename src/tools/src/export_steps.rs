@@ -4,12 +4,13 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use hikari_document::{DocumentSession, SubtitleDocument};
+use hikari_editor_core::tag_cleanup::{
+    BlockScope, CleanupOptions, TAG_FAMILY_COUNT, TagCleanupOptions, TagFamilies, TagFamily, apply,
+};
 use hikari_subtitle::{DocumentTime, Line, SharedLine, decode_styles};
 
 use crate::aegisub_frame_times::AegisubFrameTimes;
-use crate::tag_removal::{
-    BlockScope, TagCleanupOptions, TagFamilies, TagFamily, TagRemovalLines, remove_tags,
-};
+use crate::tag_removal::{TagRemovalLines, remove_tags_with};
 use crate::timecodes_file::{TIMECODES_DENOMINATOR, Timecodes, TimecodesFormat};
 
 pub const KARAOKE_TEMPLATE_STEP: &str = "karaoke-template";
@@ -723,54 +724,54 @@ fn setting_text<'a>(settings: &'a ExportStepSettings, name: &str) -> Option<&'a 
     }
 }
 
-fn tag_family_from_index(index: usize) -> Option<TagFamily> {
-    match index {
-        0 => Some(TagFamily::Colour),
-        1 => Some(TagFamily::Alpha),
-        2 => Some(TagFamily::Border),
-        3 => Some(TagFamily::Shadow),
-        4 => Some(TagFamily::Blur),
-        5 => Some(TagFamily::Font),
-        6 => Some(TagFamily::Scale),
-        7 => Some(TagFamily::Spacing),
-        8 => Some(TagFamily::Rotation),
-        9 => Some(TagFamily::Shear),
-        10 => Some(TagFamily::FontStyle),
-        11 => Some(TagFamily::Position),
-        12 => Some(TagFamily::Origin),
-        13 => Some(TagFamily::Alignment),
-        14 => Some(TagFamily::Clip),
-        15 => Some(TagFamily::Fade),
-        16 => Some(TagFamily::Transform),
-        17 => Some(TagFamily::Karaoke),
-        18 => Some(TagFamily::Reset),
-        19 => Some(TagFamily::WrapStyle),
-        20 => Some(TagFamily::Drawing),
-        21 => Some(TagFamily::Other),
-        _ => None,
-    }
-}
+const TAG_FAMILIES: [TagFamily; TAG_FAMILY_COUNT] = [
+    TagFamily::Colour,
+    TagFamily::Alpha,
+    TagFamily::Border,
+    TagFamily::Shadow,
+    TagFamily::Blur,
+    TagFamily::Font,
+    TagFamily::Scale,
+    TagFamily::Spacing,
+    TagFamily::Rotation,
+    TagFamily::Shear,
+    TagFamily::FontStyle,
+    TagFamily::Position,
+    TagFamily::Origin,
+    TagFamily::Alignment,
+    TagFamily::Clip,
+    TagFamily::Fade,
+    TagFamily::Transform,
+    TagFamily::Karaoke,
+    TagFamily::Reset,
+    TagFamily::WrapStyle,
+    TagFamily::Drawing,
+    TagFamily::Other,
+];
 
 fn remove_tags_settings(settings: &ExportStepSettings) -> TagCleanupOptions {
-    let mut families = TagFamilies::empty();
-    if let Some(raw) = setting_text(settings, "families") {
-        for part in raw.split(',') {
-            if let Ok(idx) = part.trim().parse::<usize>()
-                && let Some(family) = tag_family_from_index(idx)
-            {
-                families.set(family);
-            }
-        }
-    }
+    let families = setting_text(settings, "families").unwrap_or_default();
+    let families = (families.split(',')).filter_map(|index| {
+        TAG_FAMILIES
+            .get(index.trim().parse::<usize>().ok()?)
+            .copied()
+    });
     let scope = match setting_text(settings, "scope").unwrap_or("all") {
         "start" => BlockScope::Start,
         "inline" => BlockScope::Inline,
         _ => BlockScope::All,
     };
+    let on = |name: &str| setting_bool(settings, name).unwrap_or(false);
     TagCleanupOptions {
-        families,
+        families: TagFamilies::from_iter_families(families),
         scope,
-        delete_empty_lines: setting_bool(settings, "deleteEmptyLines").unwrap_or(false),
+        cleanup: CleanupOptions {
+            remove_comments: on("removeComments"),
+            merge_blocks: on("mergeBlocks"),
+            drop_redundant: on("dropRedundant"),
+            clean_tags: on("cleanTags"),
+            delete_empty_lines: on("deleteEmptyLines"),
+        },
     }
 }
 
@@ -853,8 +854,14 @@ pub fn run_export_steps(
             REMOVE_TAGS_STEP => {
                 let options = remove_tags_settings(&step.settings);
                 let mut session = DocumentSession::new(document.clone(), false);
-                if let Ok(changed) = remove_tags(&mut session, options, TagRemovalLines::File, None)
-                {
+                let removed = remove_tags_with(
+                    &mut session,
+                    TagRemovalLines::File,
+                    options.cleanup.delete_empty_lines,
+                    None,
+                    |text| apply(&String::from_utf8_lossy(text), options).into_bytes(),
+                );
+                if let Ok(changed) = removed {
                     outcome.lines = changed;
                     document = session.document().clone();
                 }

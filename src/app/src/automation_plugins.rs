@@ -17,7 +17,7 @@ use gpui::{App, BorrowAppContext as _, Global};
 use hikari_audio_core::kanji_timer::has_karaoke_tags;
 use hikari_automation_ui::{
     AutomationRuntimeConfig, AutomationRuntimeHandle, COMMAND_SHORTCUTS_IN_SETTINGS,
-    register_automation_runtime,
+    filter_settings_view, register_automation_runtime,
 };
 use hikari_hotkeys::HotkeyFilterMode;
 use hikari_os_hooks::OsSandbox;
@@ -32,10 +32,11 @@ use hikari_plugins_ui::{
 use hikari_seams::SandboxLauncher as _;
 use hikari_settings_ui::open_shortcut_settings;
 use hikari_shell::{
-    CommandRegistry, MessageBoxSpec, PanelAction, PanelRegistrationStore, WorkspaceHandle,
-    ask_question, request_panel,
+    CommandRegistry, I18nHandle, MessageBoxSpec, PanelAction, PanelRegistrationStore,
+    WorkspaceHandle, ask_question, request_panel,
 };
-use hikari_tools_ui::LoadedExportScripts;
+use hikari_tools::export_steps::ExportFilterError;
+use hikari_tools_ui::{LoadedExportScripts, ScriptSettingsRequest};
 use hikari_webview_panel::register_webview_panel;
 use serde_json::Value;
 
@@ -56,6 +57,41 @@ pub(crate) fn export_scripts(cx: &App) -> LoadedExportScripts {
         scripts,
         runner: Some(Arc::new(runner)),
     }
+}
+
+pub(crate) fn ask_export_settings(request: ScriptSettingsRequest, cx: &mut App) {
+    let ScriptSettingsRequest {
+        script_file,
+        filter_name,
+        document,
+        cancel,
+        settings,
+        on_change,
+        on_ready,
+    } = request;
+    let (Some(runtime), Some(i18n)) = (
+        cx.try_global::<AutomationRuntimeHandle>(),
+        cx.try_global::<I18nHandle>().map(|i18n| i18n.0.clone()),
+    ) else {
+        on_ready(Err(ExportFilterError::Busy), cx);
+        return;
+    };
+    let (_, runner) = runtime.0.read(cx).export_filters();
+    let asked = cx
+        .background_executor()
+        .spawn(async move { runner.filter_dialog(&script_file, &filter_name, &document, &cancel) });
+    cx.spawn(async move |cx| {
+        let dialog = asked.await;
+        cx.update(|cx| {
+            let Some(settings) = settings(cx) else {
+                return;
+            };
+            let view = dialog
+                .map(|dialog| filter_settings_view(dialog, &settings, i18n, on_change, cx).into());
+            on_ready(view, cx);
+        });
+    })
+    .detach();
 }
 
 fn show_panel(panel_name: &str, cx: &mut App) {

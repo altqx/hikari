@@ -7,6 +7,7 @@ pub mod depctrl;
 pub mod document_scripts;
 pub mod export_filter_runner;
 pub mod extents_cache;
+pub mod filter_values;
 pub mod folders;
 pub mod frame_times;
 pub mod frequency_peaks;

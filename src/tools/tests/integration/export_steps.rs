@@ -7,10 +7,10 @@ use hikari_document::SubtitleDocument;
 use hikari_tools::export_steps::{
     ExportFilterError, ExportFilterOutput, ExportFilterRunner, ExportRecipe, ExportScriptInfo,
     ExportStep, ExportStepProblem, ExportStepSettings, ExportStepState, ExportStepValue,
-    ExportStepsContext, FrameRateChange, ScriptFilterInfo, ScriptReadyState, available_steps,
-    constant_frame_times, default_settings, export_filter_names, export_filters_line,
-    fix_unknown_styles, new_step_list, recipe_from_export_filters, run_export_steps,
-    transform_frame_rate,
+    ExportStepsContext, FrameRateChange, REMOVE_TAGS_STEP, ScriptFilterInfo, ScriptReadyState,
+    available_steps, constant_frame_times, default_settings, export_filter_names,
+    export_filters_line, fix_unknown_styles, new_step_list, recipe_from_export_filters,
+    run_export_steps, transform_frame_rate,
 };
 
 fn document_with(events: &str, garbage: &str) -> SubtitleDocument {
@@ -357,4 +357,37 @@ fn a_file_names_filters_of_loaded_scripts_and_never_a_script_to_run() {
     for step in &result.steps[1..] {
         assert_eq!(step.state, ExportStepState::Skipped, "{}", step.id);
     }
+}
+
+#[test]
+fn remove_tags_runs_each_clean_up_its_settings_name() {
+    let text = "{\\b1}{\\i1}{note}{\\bord1\\bord2}text";
+    let clean = |keys: &[&str]| {
+        let events = format!("Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{text}\n");
+        let available = available_steps(&[]);
+        let settings = keys
+            .iter()
+            .map(|key| (key.to_string(), ExportStepValue::Bool(true)));
+        let recipe = ExportRecipe {
+            steps: vec![ExportStep {
+                id: REMOVE_TAGS_STEP.to_owned(),
+                on: true,
+                settings: settings.collect(),
+            }],
+        };
+        let document = document_with(&events, "");
+        let never = AtomicBool::new(false);
+        let context = ExportStepsContext::default();
+        let ran = run_export_steps(document, &recipe, &available, context, &never);
+        texts_of(&ran.document).remove(0)
+    };
+    assert_eq!(clean(&[]), text);
+    for (key, expected) in [
+        ("removeComments", "{\\b1}{\\i1}{\\bord1\\bord2}text"),
+        ("mergeBlocks", "{\\b1\\i1}{note}{\\bord1\\bord2}text"),
+        ("dropRedundant", "{\\b1}{\\i1}{note}{\\bord2}text"),
+    ] {
+        assert_eq!(clean(&[key]), expected, "{key}");
+    }
+    assert_ne!(clean(&["cleanTags"]), text);
 }

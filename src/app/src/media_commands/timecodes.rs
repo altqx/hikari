@@ -47,6 +47,11 @@ pub(crate) fn active_frame_times(cx: &App) -> Option<AegisubFrameTimes> {
     open_timecodes_times(cx).or_else(|| live_video(cx).and_then(|live| live.frame_times()))
 }
 
+pub(crate) fn video_fps(cx: &App) -> Option<f64> {
+    live_video(cx)?.frame_times()?;
+    active_frame_times(cx).map(|times| times.fps())
+}
+
 fn timecodes_filters() -> Vec<FileFilter> {
     vec![
         FileFilter::new("video-timecodes-file-txt", ["txt"]),
