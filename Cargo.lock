@@ -3833,6 +3833,7 @@ dependencies = [
  "hikari-automation",
  "hikari-automation-ui",
  "hikari-base64",
+ "hikari-cmath-sys",
  "hikari-crash-report",
  "hikari-dock",
  "hikari-document",
@@ -4001,6 +4002,7 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
  "hikari-ass",
+ "hikari-cmath-sys",
  "hikari-document",
  "hikari-helper-framing",
  "hikari-helper-host",
@@ -4253,6 +4255,7 @@ name = "hikari-grid-core"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-cmath-sys",
  "hikari-document",
  "hikari-hss",
  "hikari-line-measures",
@@ -4574,6 +4577,7 @@ name = "hikari-motion-data"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-cmath-sys",
  "hikari-document",
  "hikari-settings",
  "hikari-subtitle",
@@ -4596,6 +4600,7 @@ name = "hikari-node-effects"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-cmath-sys",
  "hikari-document",
  "hikari-hss",
  "hikari-hss-session",
@@ -5037,6 +5042,7 @@ name = "hikari-shape"
 version = "0.1.0"
 dependencies = [
  "clipper2-rust",
+ "hikari-cmath-sys",
 ]
 
 [[package]]
@@ -5203,6 +5209,7 @@ name = "hikari-tools"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-cmath-sys",
  "hikari-document",
  "hikari-editor-core",
  "hikari-keyframes",
@@ -5368,6 +5375,7 @@ name = "hikari-visual-tools"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-cmath-sys",
  "hikari-document",
  "hikari-i18n",
  "hikari-seams",
