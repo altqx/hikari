@@ -535,6 +535,7 @@ pub fn join_lines(
                 if !doc.remove_line(id) {
                     return false;
                 }
+                doc.mark_join(id, survivor);
             }
             true
         },
