@@ -9,6 +9,7 @@ mod features_tests;
 mod inline_run_tests;
 mod mcp_clients_tests;
 mod mcp_server_tests;
+mod plugin_tools_tests;
 mod recording_launcher;
 mod relay_sidecar_tests;
 mod requests_tests;
