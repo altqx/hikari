@@ -1,4 +1,4 @@
-use crate::fields::{field, read, source_with_data};
+use crate::fields::{field, read, source_alone};
 use crate::{Inputs, Made, generated_line};
 use hikari_document::{DocumentSession, Selection};
 use hikari_grid_core::{FrameAnimations, LegacyTimebase, split_into_frames};
@@ -44,7 +44,7 @@ pub(crate) fn lines(
         .frame_times
         .as_ref()
         .ok_or(GeneratorFailure::NoFrameTimes)?;
-    let mut session = DocumentSession::new(source_with_data(source, ctx)?, false);
+    let mut session = DocumentSession::new(source_alone(source, ctx)?, false);
     let line = session.document().lines().next().cloned();
     let line = line.ok_or_else(|| GeneratorFailure::Field("source".to_owned()))?;
     let end_ms = line.end.value.microseconds() / 1000;

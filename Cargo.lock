@@ -4310,7 +4310,10 @@ dependencies = [
  "hikari-document",
  "hikari-grid-core",
  "hikari-hss",
+ "hikari-hss-session",
  "hikari-motion-data",
+ "hikari-node-effects",
+ "hikari-seams",
  "hikari-subtitle",
  "hikari-visual-tools",
 ]

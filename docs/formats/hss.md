@@ -475,6 +475,8 @@ Motion data and its options, generated at compile (Q892, Q911):
 | `track:` | One frame for each body line: x, y, scale x, scale y and rotation (Q885) | — |
 | `clip-track:` | The separate clip track, the same way | none |
 
+A source Line with a frame outside `frames:` can't follow the track: the block is listed in Problems and nothing is compiled. A comment Line stays as it is.
+
 ### `[edition id]`
 
 ```

@@ -1,6 +1,6 @@
 use crate::source_document;
 use hikari_document::SubtitleDocument;
-use hikari_hss::{AssBlock, ExtraItem, GeneratorContext, GeneratorFailure, HssBlock};
+use hikari_hss::{ExtraItem, GeneratorContext, GeneratorFailure, HssBlock};
 
 pub(crate) fn field(key: &str, value: String) -> ExtraItem {
     ExtraItem::Field {
@@ -43,24 +43,10 @@ pub(crate) fn read<T>(
     Ok(Some(value))
 }
 
-/// The source Line alone, with the extradata a tool copies to the Lines it makes.
-pub(crate) fn source_with_data(
+/// The source Line alone, as the tool finds it in an `.ass`.
+pub(crate) fn source_alone(
     source: &HssBlock,
     ctx: &GeneratorContext<'_>,
 ) -> Result<SubtitleDocument, GeneratorFailure> {
-    let own = ctx.doc.blocks.iter().filter_map(|block| match block {
-        HssBlock::Ass(ass) => Some(&ass.data),
-        _ => None,
-    });
-    let data = own
-        .flatten()
-        .filter(|entry| Some(&entry.line_id) == source.id());
-    let data = HssBlock::Ass(AssBlock {
-        info: Vec::new(),
-        data: data.cloned().collect(),
-        sections: Vec::new(),
-        meta: Default::default(),
-    });
-    source_document([source.clone(), data], ctx)
-        .map_err(|_| GeneratorFailure::Field("source".to_owned()))
+    source_document([source.clone()], ctx).map_err(|_| GeneratorFailure::Field("source".to_owned()))
 }

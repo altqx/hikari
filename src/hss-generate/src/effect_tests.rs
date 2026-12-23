@@ -3,7 +3,7 @@ use hikari_ass::load_ass;
 use hikari_document::{DocumentSession, Selection};
 use hikari_grid_core::{FrameAnimations, LegacyTimebase, split_into_frames};
 use hikari_hss::{
-    BlockMeta, CompileOptions, EffectBlock, EffectKind, ExtraItem, GeneratedAssLine,
+    BlockMeta, CompileOptions, CompileRun, EffectBlock, EffectKind, ExtraItem, GeneratedAssLine,
     GeneratorContext, GeneratorProvider, HssBlock, HssId, NoopGeneratorProvider, compile_to_ass,
     encode_block, parse_hss,
 };
@@ -40,7 +40,9 @@ fn made_by_block(kind: EffectKind, items: Vec<ExtraItem>, starts: &[i64]) -> Vec
     };
     let ctx = GeneratorContext {
         doc: &doc,
+        blocks: &doc.blocks,
         styles: &styles,
+        run: &CompileRun::default(),
         derived_seed: 0,
         lua_seed_53: 0,
         include_sources_for_aegisub: false,

@@ -30,7 +30,8 @@ pub use blocks::OpenBlock;
 pub use convert::{Conversion, ConvertError, NotCarried, convert_to_hss};
 pub use edit::{HssEditError, edit_hss};
 pub use effects::{
-    EffectRefusal, apply_effect, check_effect, effect_of, generator_of, insert_block, set_effect,
+    EffectRefusal, apply_effect, check_effect, effect_of, generator_of, insert_block,
+    release_sources, set_effect,
 };
 pub use fs_includes::FsIncludeResolver;
 pub use hikari_subtitle::LockReason;

@@ -1,4 +1,4 @@
-use crate::fields::{field, flag, has_flag, read, source_with_data, values};
+use crate::fields::{field, flag, has_flag, read, source_alone, values};
 use crate::{Inputs, Made, generated_line};
 use hikari_hss::{
     EffectBlock, ExtraItem, GeneratorContext, GeneratorFailure, HssBlock, format_hss_number,
@@ -199,7 +199,7 @@ pub(crate) fn lines(
     _inputs: &Inputs,
 ) -> Made {
     let options = layer_options(&effect.items)?;
-    let mut document = source_with_data(source, ctx)?;
+    let mut document = source_alone(source, ctx)?;
     let shown = document.lines().filter(|line| !line.comment);
     let shown = shown.map(|line| line.id).collect();
     match plan_layers(&document, &shown, &options, None) {

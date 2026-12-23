@@ -888,23 +888,10 @@ fn line_from_ass(
 }
 
 fn parse_amo_extradata(raw: &str) -> (Option<String>, Option<String>) {
-    let extract = |field: &str| -> Option<String> {
-        let needle = format!("\"{field}\":\"");
-        let start = raw.find(&needle)? + needle.len();
-        let rest = &raw[start..];
-        let end = rest.find('"')?;
-        Some(rest[..end].to_owned())
-    };
-    let uuid = extract("uuid").or_else(|| {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_owned())
-        }
-    });
-    let orig = extract("original");
-    (uuid, orig)
+    let set: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+    let text = |key: &str| Some(set.get(key)?.as_str()?.to_owned());
+    let whole = Some(raw.trim().to_owned()).filter(|raw| !raw.is_empty());
+    (text("uuid").or(whole), text("originalText"))
 }
 
 fn parse_fold_name(folddata: &str) -> Option<String> {
