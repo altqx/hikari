@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  shared-mime-info already defines the subtitle types, so for those this only attaches icons; the session type is
-  HikariSub's own. audio/aac also claims *.ass, at weight 10 against text/x-ssa's 50, so the glob is belt and braces.
+  shared-mime-info already defines the subtitle types, so for those this only attaches icons; the source and
+  session types are HikariSub's own. audio/aac also claims *.ass, at weight 10 against text/x-ssa's 50, so the glob is belt and braces.
 -->
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="text/x-ssa">
@@ -13,6 +13,15 @@
   </mime-type>
   <mime-type type="text/x-microdvd">
     <icon name="text-x-microdvd"/>
+  </mime-type>
+  <mime-type type="text/x-hikarisub-source">
+    <comment>HikariSub Source File</comment>
+    <sub-class-of type="text/plain"/>
+    <magic priority="60">
+      <match type="string" offset="0:3" value="HikariSub Source "/>
+    </magic>
+    <glob pattern="*.hss"/>
+    <icon name="text-x-hikarisub-source"/>
   </mime-type>
   <mime-type type="application/x-hikarisub-session">
     <comment>HikariSub session</comment>
