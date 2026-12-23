@@ -15,12 +15,12 @@ use hikari_tools::find_replace::{
     FindAnswer, FindReplaceSettings, FindScope, find_replace_options,
 };
 use hikari_tools::select_lines::SelectAction;
-use hikari_tools::style_manager::document_styles;
+use hikari_tools::style_manager::{Tier, document_styles};
 use hikari_tools_ui::{
-    EXPORT_COMMAND_ID, FIND_REPLACE_COMMAND_ID, FindReplacePanelView, OpenFoundFile, OpenedFound,
-    ProblemsPanelView, RESAMPLE_COMMAND_ID, SCRIPT_PROPERTIES_COMMAND_ID, SELECT_LINES_COMMAND_ID,
-    STYLE_MANAGER_COMMAND_ID, ScriptPropertiesDialogView, SelectLinesDialogView, ShownLines,
-    StyleManagerView, StyleStep,
+    CopyTarget, EXPORT_COMMAND_ID, FIND_REPLACE_COMMAND_ID, FindReplacePanelView, OpenFoundFile,
+    OpenedFound, ProblemsPanelView, RESAMPLE_COMMAND_ID, SCRIPT_PROPERTIES_COMMAND_ID,
+    SELECT_LINES_COMMAND_ID, STYLE_MANAGER_COMMAND_ID, ScriptPropertiesDialogView,
+    SelectLinesDialogView, ShownLines, StyleManagerView, StyleStep,
 };
 use serde_json::{Value, json};
 
@@ -782,6 +782,46 @@ fn two_style_script(main_size: &str) -> String {
 }
 
 #[gpui::test]
+fn a_catalogue_style_reaches_every_open_file_and_leaves_same_named_ones(cx: &mut TestAppContext) {
+    let dir = temp_dir("style-every-file");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    let cx = cx.add_empty_window();
+    cx.update(|window, cx| {
+        let open = |name: &str, size: &str, cx: &mut gpui::App| {
+            open_ass_in_workspace(&env.workspace, &dir, name, &two_style_script(size), cx).0
+        };
+        let first = open("first.ass", "48", cx);
+        let view = cx.new(|cx| {
+            StyleManagerView::new(
+                dir.join("catalogues"),
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                cx,
+            )
+        });
+        let second = open("second.ass", "20", cx);
+        view.update(cx, |view, cx| {
+            view.leave_for(
+                StyleStep::CopyAcross {
+                    to: CopyTarget::EveryFile,
+                    row: Some(0),
+                },
+                window,
+                cx,
+            );
+        });
+        for document in [first, second] {
+            let session = env.workspace.read(cx).session_entity(document);
+            let styles = document_styles(session.expect("open").read(cx).session()).expect("ASS");
+            let names: Vec<_> = styles.iter().map(|s| s.name.as_slice()).collect();
+            assert_eq!(names, [&b"Main"[..], b"Sign", b"Default"]);
+        }
+        assert_eq!(view.read(cx).store_styles(), ["Default"]);
+    });
+}
+
+#[gpui::test]
 fn leaving_a_changed_style_waits_for_the_answer_and_touches_only_its_own_file(
     cx: &mut TestAppContext,
 ) {
@@ -790,7 +830,7 @@ fn leaving_a_changed_style_waits_for_the_answer_and_touches_only_its_own_file(
     let cx = cx.add_empty_window();
     let choose = |store, row| StyleStep::Choose {
         store,
-        row,
+        rows: vec![row],
         name_focus: false,
     };
     let ways_out = [
@@ -803,12 +843,13 @@ fn leaving_a_changed_style_waits_for_the_answer_and_touches_only_its_own_file(
                 store: false,
                 row: None,
             },
-            (false, Some(2)),
+            (false, None),
         ),
+        ("delete unused", StyleStep::DeleteUnused, (false, Some(0))),
         (
             "copy to the catalogue",
             StyleStep::CopyAcross {
-                to_store: true,
+                to: CopyTarget::Catalogue,
                 row: None,
             },
             (true, Some(2)),
@@ -818,6 +859,14 @@ fn leaving_a_changed_style_waits_for_the_answer_and_touches_only_its_own_file(
             StyleStep::ChooseCatalog {
                 name: "Default".into(),
                 tier: "mine".into(),
+            },
+            (false, Some(0)),
+        ),
+        (
+            "a new catalogue",
+            StyleStep::NewCatalogue {
+                name: "Made".into(),
+                tier: Tier::Mine,
             },
             (false, Some(0)),
         ),
@@ -895,6 +944,63 @@ fn leaving_a_changed_style_waits_for_the_answer_and_touches_only_its_own_file(
             });
         }
     }
+}
+
+#[gpui::test]
+fn several_styles_change_together_and_keep_what_was_not_changed(cx: &mut TestAppContext) {
+    let dir = temp_dir("style-several");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    let cx = cx.add_empty_window();
+    cx.update(|window, cx| {
+        let script = two_style_script("48").replace("Style: Main", "Style: Zebra");
+        let file = open_ass_in_workspace(&env.workspace, &dir, "several.ass", &script, cx).0;
+        let styles = |cx: &gpui::App| {
+            let session = env.workspace.read(cx).session_entity(file).expect("open");
+            let styles = document_styles(session.read(cx).session()).expect("ASS styles");
+            let bytes = |b: &[u8]| String::from_utf8(b.to_vec()).expect("text");
+            (styles.iter())
+                .map(|s| (bytes(&s.name), bytes(&s.fontsize), bytes(&s.shadow)))
+                .collect::<Vec<_>>()
+        };
+        let row = |name: &str, size: &str, shadow: &str| (name.into(), size.into(), shadow.into());
+        let view = cx.new(|cx| {
+            let (settings, i18n) = (env.settings.clone(), env.i18n.clone());
+            StyleManagerView::new(dir.join("own"), env.workspace.clone(), settings, i18n, cx)
+        });
+        view.update(cx, |view, cx| {
+            let both = StyleStep::Choose {
+                store: false,
+                rows: vec![0, 1],
+                name_focus: false,
+            };
+            view.leave_for(both, window, cx);
+            view.editor_mut().draft.shadow = b"7".to_vec();
+            view.sort_by_name(false, window, cx);
+            assert_eq!(view.editor().draft.name, b"Sign", "the new first style");
+            assert_eq!(view.editor().draft.fontsize, b"30");
+            view.leave_for(StyleStep::DeleteUnused, window, cx);
+            view.answer_unsaved(Some("apply"), window, cx);
+        });
+        assert_eq!(styles(cx), [row("Zebra", "48", "7")]);
+        env.workspace
+            .read(cx)
+            .session_entity(file)
+            .expect("open")
+            .update(cx, |session, cx| {
+                session.undo(cx);
+            });
+        assert_eq!(
+            styles(cx),
+            [row("Sign", "30", "7"), row("Zebra", "48", "7")]
+        );
+
+        view.update(cx, |view, cx| {
+            view.begin_edit(false, 1, cx).expect("Zebra");
+            view.delete_selected(false, window, cx);
+            assert_eq!(view.doc_selected(), [0]);
+            assert_eq!(view.editor().draft.name, b"Sign", "the style that is left");
+        });
+    });
 }
 
 #[gpui::test]
