@@ -2,8 +2,6 @@ project-project-settings-e7549066 = Ustawienia projektu
 
 project-could-not-be-read-so-335d3d13 = Nie można odczytać pliku { $arg1 }, więc jego ustawienia nie obowiązują.
 
-project-could-not-be-read-so-0d256481 = Nie można odczytać pliku { $arg1 }, więc jego ustawienia nie obowiązują. Zachowano go jako { $arg2 }.
-
 project-a-project-can-t-set = Projekt nie może ustawiać opcji { $arg1 }, więc wartość z pliku projektu jest pomijana.
 
 project-the-project-font-folder-can = Nie można otworzyć folderu czcionek projektu { $arg1 }.

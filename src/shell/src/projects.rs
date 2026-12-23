@@ -3,13 +3,14 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, Context, Entity, EventEmitter, Global};
 use hikari_document::DocumentId;
+use hikari_i18n::FluentArgs;
 use hikari_settings::{
     SETTING_DEFINITIONS, SettingValue, SettingsStorage, WindowId, find_setting, project_may_set,
 };
 use hikari_workspace::project_file::{ProjectFile, ProjectFileKind};
 use hikari_workspace::project_keys::KeyName;
 
-use crate::{SettingsHandle, WorkspaceHandle};
+use crate::{I18nHandle, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle};
 
 /// A folder open as a Project in one shell window.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,6 +197,26 @@ pub fn load_project_tier(window: WindowId, cx: &mut App) -> Option<ProjectFile> 
     Some(file)
 }
 
+/// Tells which of the Project's files can't be read: their settings don't apply and can't be changed.
+pub fn tell_unreadable_settings(file: &ProjectFile, cx: &mut App) {
+    let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    for problem in file.problems() {
+        let mut args = FluentArgs::new();
+        args.set("arg1", problem.file.display().to_string());
+        let text = i18n
+            .read(cx)
+            .format("project-could-not-be-read-so-335d3d13", &args);
+        toasts.update(cx, |host, cx| {
+            host.push(ToastLevel::Warning, text, None, cx);
+        });
+    }
+}
+
 /// qt-final `openProjectSettings`: what the project sets, and from which file.
 pub fn project_values(window: WindowId, cx: &App) -> Option<ProjectValues> {
     let (project, file) = open_file(window, cx)?;
@@ -252,6 +273,7 @@ pub fn put_project_setting(
     let failed = file.last_write_failed();
     load_project_tier(window, cx);
     if failed {
+        tell_unreadable_settings(&file, cx);
         Err(ProjectWriteError::WriteFailed)
     } else {
         Ok(())
