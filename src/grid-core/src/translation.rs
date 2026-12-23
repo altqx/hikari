@@ -270,7 +270,7 @@ pub fn toggle_unconfirmed(session: &mut DocumentSession) -> Result<(), CommandRe
         }
     }
     let touches = lines.clone();
-    session.run(Command::new(
+    session.run_on_unlocked(Command::new(
         b"Mark unconfirmed",
         session.revision(),
         touches,

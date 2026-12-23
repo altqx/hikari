@@ -231,6 +231,31 @@ fn an_edit_of_a_locked_line_is_refused_when_it_is_made() {
     });
     assert!(told);
     encode(session.document()).unwrap();
+
+    let whole = |session: &mut DocumentSession, only: Option<LineId>| {
+        let revision = session.revision();
+        session.run_on_unlocked(Command::new(
+            "All",
+            revision,
+            BTreeSet::new(),
+            false,
+            |doc| {
+                let rows: Vec<LineId> = doc.lines().map(|line| line.id).collect();
+                let mut chosen = rows.into_iter().filter(|&id| only.is_none_or(|o| o == id));
+                chosen.all(|id| retyped(doc, id))
+            },
+        ))
+    };
+    assert_eq!(whole(&mut session, Some(song)), refused);
+    assert!(whole(&mut session, None).is_ok());
+    let text = |id| session.document().line(id).unwrap().text.clone();
+    assert_eq!(
+        (text(own), text(song)),
+        (b"Typed!".to_vec(), b"La la".to_vec())
+    );
+    let left: BTreeSet<LineId> = session.last_locked_lines().iter().map(|l| l.line).collect();
+    assert!(left.contains(&song) && left.contains(&karaoke) && !left.contains(&own));
+    encode(session.document()).unwrap();
 }
 
 #[test]

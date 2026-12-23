@@ -2626,7 +2626,8 @@ impl FindReplace {
                 let reps = self.replace_in_line(host, &mut txt);
                 if reps > 0 {
                     changes.push((id, txt));
-                    total += reps;
+                    let locked = host.session(document).and_then(|s| s.line_lock(id));
+                    total += if locked.is_some() { 0 } else { reps };
                 }
             }
             (changes, total, tl)
@@ -2674,7 +2675,7 @@ impl FindReplace {
                     true
                 },
             );
-            session.run(command).is_ok()
+            session.run_on_unlocked(command).is_ok()
         } else {
             false
         };
@@ -3540,7 +3541,7 @@ impl FindReplace {
                         true
                     },
                 );
-                session.run(command).is_ok()
+                session.run_on_unlocked(command).is_ok()
             } else {
                 false
             };

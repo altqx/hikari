@@ -2614,7 +2614,7 @@ impl LineEditorState {
                 .collect();
             let show_tags = self.show_tags;
             let rev = session.revision();
-            let res = session.run(Command::new(
+            let res = session.run_on_unlocked(Command::new(
                 b"Editing multiple lines".to_vec(),
                 rev,
                 selected.clone(),
@@ -2867,7 +2867,7 @@ impl LineEditorState {
             let translation_mode = self.translation_mode;
             let move_tags = self.move_tags;
             let rev = session.revision();
-            let res = session.run(Command::new(
+            let res = session.run_on_unlocked(Command::new(
                 b"Editing multiple lines".to_vec(),
                 rev,
                 selected.clone(),
@@ -2981,7 +2981,7 @@ impl LineEditorState {
             return false;
         }
         let rev = session.revision();
-        let res = session.run(Command::new(
+        let res = session.run_on_unlocked(Command::new(
             b"Mark unconfirmed".to_vec(),
             rev,
             selected.clone(),
@@ -3587,7 +3587,7 @@ impl LineEditorState {
             let selected = session.selection().selected.clone();
             let rev = session.revision();
             let fmt = d.format;
-            let res = session.run(Command::new(
+            let res = session.run_on_unlocked(Command::new(
                 b"Editing multiple lines".to_vec(),
                 rev,
                 selected.clone(),

@@ -142,7 +142,7 @@ pub struct DocumentSession {
     last_group_break: Vec<LineId>,
     group_break_count: usize,
     last_locked_lines: Vec<LockedLine>,
-    locked_draft: Option<LineId>,
+    told_locked: Vec<LockedLine>,
     events: VecDeque<SessionEvent>,
 }
 
@@ -172,7 +172,7 @@ impl DocumentSession {
             last_group_break: Vec::new(),
             group_break_count: 0,
             last_locked_lines: Vec::new(),
-            locked_draft: None,
+            told_locked: Vec::new(),
             events: VecDeque::new(),
         }
     }
@@ -295,7 +295,7 @@ impl DocumentSession {
         if !self.shared.set_selection(selection) {
             return false;
         }
-        self.locked_draft = None;
+        self.told_locked.clear();
         let active = self.shared.active_line();
         let generation = self.shared.generations().selection;
         self.push_event(SessionEvent::SelectionChanged { active, generation });
@@ -644,9 +644,8 @@ impl DocumentSession {
             updated.change_version = self.take_change_version();
             next.replace_line(SharedLine::new(updated));
         }
-        let told = amending.is_some() && self.last_locked_lines == locked;
-        if !locked.is_empty() && !told {
-            self.refuse_locked(locked);
+        if !locked.is_empty() {
+            self.leave_locked(locked);
         }
         if !changed {
             if was_dirty != self.is_dirty() {
@@ -663,7 +662,7 @@ impl DocumentSession {
     where
         F: FnOnce(&mut SubtitleDocument) -> bool,
     {
-        self.run_command(command, true)
+        self.run_command(command, true, false)
     }
 
     /// Runs `command`; its lines have the change versions the command gives them.
@@ -671,7 +670,27 @@ impl DocumentSession {
     where
         F: FnOnce(&mut SubtitleDocument) -> bool,
     {
-        self.run_command(command, false)
+        self.run_command(command, false, false)
+    }
+
+    /// As [`run`](Self::run), for an edit of each Line on its own: Lines the file format locks stay as they are, and
+    /// only an edit of nothing else is refused.
+    pub fn run_on_unlocked<F>(&mut self, command: Command<F>) -> Result<(), CommandRefusal>
+    where
+        F: FnOnce(&mut SubtitleDocument) -> bool,
+    {
+        self.run_command(command, true, true)
+    }
+
+    /// As [`run_on_unlocked`](Self::run_on_unlocked), with the change marks of [`run_keeping_marks`](Self::run_keeping_marks).
+    pub fn run_on_unlocked_keeping_marks<F>(
+        &mut self,
+        command: Command<F>,
+    ) -> Result<(), CommandRefusal>
+    where
+        F: FnOnce(&mut SubtitleDocument) -> bool,
+    {
+        self.run_command(command, false, true)
     }
 
     fn mark_changed_lines(&mut self, working: &mut SubtitleDocument) {
@@ -698,7 +717,12 @@ impl DocumentSession {
         }
     }
 
-    fn run_command<F>(&mut self, command: Command<F>, mark: bool) -> Result<(), CommandRefusal>
+    fn run_command<F>(
+        &mut self,
+        command: Command<F>,
+        mark: bool,
+        leave_locked: bool,
+    ) -> Result<(), CommandRefusal>
     where
         F: FnOnce(&mut SubtitleDocument) -> bool,
     {
@@ -741,8 +765,12 @@ impl DocumentSession {
         if let Some(native) = &self.document().parts().native {
             let locked = native.format().locked_changes(self.document(), &working);
             if !locked.is_empty() {
-                self.refuse_locked(locked);
-                return Err(CommandRefusal::LockedLines);
+                let left = leave_locked && self.put_back(&locked, &mut working);
+                if !left {
+                    self.refuse_locked(locked);
+                    return Err(CommandRefusal::LockedLines);
+                }
+                self.leave_locked(locked);
             }
         }
         if mark {
@@ -753,9 +781,32 @@ impl DocumentSession {
         Ok(())
     }
 
+    /// Undoes what `working` changed in the `locked` Lines. `false` when it changed no other Line, or removed or moved any.
+    fn put_back(&self, locked: &[LockedLine], working: &mut SubtitleDocument) -> bool {
+        let before = self.document();
+        let changed_others = working.touched().len() > locked.len();
+        if !changed_others || working.reordered() {
+            return false;
+        }
+        locked.iter().all(|locked| {
+            working.line(locked.line).is_some()
+                && before
+                    .line(locked.line)
+                    .is_some_and(|line| working.restore_line(line.clone()))
+        })
+    }
+
     fn refuse_locked(&mut self, lines: Vec<LockedLine>) {
         self.last_locked_lines.clone_from(&lines);
         self.push_event(SessionEvent::LinesLocked { lines });
+    }
+
+    /// As [`refuse_locked`](Self::refuse_locked), but told once for a selection: typing and dialogs repeat their edits.
+    fn leave_locked(&mut self, lines: Vec<LockedLine>) {
+        if self.told_locked != lines {
+            self.told_locked.clone_from(&lines);
+            self.refuse_locked(lines);
+        }
     }
 
     /// Why the file format doesn't let `line` be edited here.
@@ -768,9 +819,7 @@ impl DocumentSession {
         let Some(lock) = self.line_lock(line) else {
             return false;
         };
-        if self.locked_draft.replace(line) != Some(line) {
-            self.refuse_locked(vec![LockedLine { line, lock }]);
-        }
+        self.leave_locked(vec![LockedLine { line, lock }]);
         true
     }
 

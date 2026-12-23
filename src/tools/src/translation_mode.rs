@@ -131,7 +131,7 @@ pub fn toggle_unconfirmed(session: &mut DocumentSession) -> Result<(), CommandRe
     let revision = session.revision();
     let change_version = session.next_change_version();
     let lines_for_apply = lines.clone();
-    session.run(Command {
+    session.run_on_unlocked(Command {
         name: b"Mark unconfirmed".to_vec(),
         expected_revision: revision,
         touches: lines,
