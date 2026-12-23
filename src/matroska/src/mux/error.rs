@@ -101,6 +101,19 @@ pub enum MuxError {
     MissingArgument {
         after: String,
     },
+    /// A link is in the place of a part. A split output is written only beside the name it was given.
+    PartIsLink {
+        file: PathBuf,
+    },
+    /// Files that had to give way and are still under another name.
+    NotPutBack {
+        files: Vec<PathBuf>,
+        reason: String,
+    },
+    /// mkvmerge would put the parts' numbers at a `%d` in the name.
+    NumberInName {
+        file: PathBuf,
+    },
     /// mkvmerge can't stretch files that are appended.
     StretchWithAppended,
     Cancelled,

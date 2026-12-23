@@ -3,20 +3,30 @@ use std::fs::{self, File, TryLockError};
 use std::io::{self, ErrorKind};
 use std::path::{self, Component, Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 use crate::mux::error::not_writable;
 use crate::mux::{MkvToolNixTools, MuxError, MuxPlan, read_input_hashes};
 
+pub(super) const CRC_TOKEN: &str = "{crc32}";
+const CRC_DIGITS: usize = 8;
+const UNLIKELY_PART: usize = 1000;
 const IGNORES_CASE: bool = cfg!(any(windows, target_os = "macos"));
+
+/// A file that the user agreed to replace, as it was when they were asked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgreedFile {
+    pub file: PathBuf,
+    stamp: Option<FileStamp>,
+}
 
 /// The files that a mux may replace.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MayReplace {
-    /// The ones that the user was asked about.
-    pub files: Vec<PathBuf>,
+    pub files: Vec<AgreedFile>,
     /// Every one that HikariSub muxed.
     pub muxed: bool,
     pub anything: bool,
@@ -37,10 +47,22 @@ impl MayReplace {
         }
     }
 
+    /// Makes `files` as they are now replaceable. Another file in the same place isn't.
+    pub fn agree(&mut self, files: impl IntoIterator<Item = PathBuf>) {
+        let files = files.into_iter().map(|file| AgreedFile {
+            stamp: FileStamp::of(&file),
+            file,
+        });
+        self.files.extend(files);
+    }
+
     /// The ones of `files` that the user wasn't asked about.
     pub fn not_agreed(&self, mut files: Vec<PathBuf>) -> Vec<PathBuf> {
-        let agreed: Vec<PathBuf> = self.files.iter().map(|file| output_place(file)).collect();
-        files.retain(|file| !agreed.contains(&output_place(file)));
+        let agreed = self.files.iter();
+        let agreed: Vec<_> = agreed
+            .map(|agreed| (output_place(&agreed.file), agreed.stamp))
+            .collect();
+        files.retain(|file| !agreed.contains(&(output_place(file), FileStamp::of(file))));
         files
     }
 
@@ -81,16 +103,26 @@ pub struct OutputPlaces {
 
 impl OutputPlaces {
     pub fn of(plan: &MuxPlan) -> Self {
-        Self {
-            place: output_place(&plan.output_path),
-            has_parts: plan.has_numbered_parts(),
-        }
+        let has_parts = plan.has_numbered_parts();
+        let output = path::absolute(&plan.output_path);
+        let output = output.unwrap_or_else(|_| plan.output_path.clone());
+        let place = match (output.parent(), output.file_name()) {
+            (Some(folder), Some(name)) if has_parts => {
+                let name = match IGNORES_CASE {
+                    true => name.to_string_lossy().to_lowercase().into(),
+                    false => name.to_owned(),
+                };
+                output_place(folder).join(name)
+            }
+            _ => output_place(&plan.output_path),
+        };
+        Self { place, has_parts }
     }
 
     pub fn meet(&self, other: &Self) -> bool {
         match (self.has_parts, other.has_parts) {
-            (true, false) => part_number(&other.place, &self.place).is_some(),
-            (false, true) => part_number(&self.place, &other.place).is_some(),
+            (true, false) => is_likely_part(&other.place, &self.place),
+            (false, true) => is_likely_part(&self.place, &other.place),
             _ => self.place == other.place,
         }
     }
@@ -110,6 +142,10 @@ pub(super) fn numbered(output: &Path, number: usize) -> PathBuf {
     }
 }
 
+fn is_likely_part(file: &Path, output: &Path) -> bool {
+    part_number(file, output).is_some_and(|number| number < UNLIKELY_PART)
+}
+
 fn part_number(file: &Path, output: &Path) -> Option<usize> {
     let plain = |name: &OsStr| {
         let name = name.to_string_lossy();
@@ -122,65 +158,198 @@ fn part_number(file: &Path, output: &Path) -> Option<usize> {
         return None;
     }
     let name = plain(file.file_name()?);
-    let rest = name.strip_prefix(&plain(output.file_stem()?))?;
+    let stem = plain(output.file_stem()?);
+    let rest = match stem.split_once(CRC_TOKEN) {
+        Some((before, after)) => {
+            let (crc32, rest) = name.strip_prefix(before)?.split_at_checked(CRC_DIGITS)?;
+            let is_crc32 = crc32.bytes().all(|b| b.is_ascii_hexdigit());
+            rest.strip_prefix(after).filter(|_| is_crc32)?
+        }
+        None => name.strip_prefix(&stem)?,
+    };
     let rest = rest.strip_prefix('-')?;
     let digits = match output.extension() {
         Some(ending) => rest.strip_suffix(&plain(ending))?.strip_suffix('.')?,
         None => rest,
     };
-    let is_number = digits.len() >= 3 && digits.bytes().all(|b| b.is_ascii_digit());
+    let is_padded = digits.len() == 3 || (digits.len() > 3 && !digits.starts_with('0'));
+    let is_number = is_padded && digits.bytes().all(|b| b.is_ascii_digit());
     is_number.then(|| digits.parse().ok())?
 }
 
-/// Everything in the folder of `output` that has the name of one of its parts, by number.
-pub(super) fn parts_in_folder(output: &Path) -> Vec<(usize, PathBuf)> {
+fn files_beside(output: &Path) -> impl Iterator<Item = PathBuf> {
     let folder = output
         .parent()
         .filter(|folder| !folder.as_os_str().is_empty());
     let entries = fs::read_dir(folder.unwrap_or(Path::new("."))).into_iter();
-    let mut parts: Vec<(usize, PathBuf)> = entries
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let file = output.with_file_name(entry.file_name());
-            Some((part_number(&file, output)?, file))
-        })
+    let entries = entries.flatten().flatten();
+    entries.map(|entry| output.with_file_name(entry.file_name()))
+}
+
+pub(super) fn parts_in_folder(output: &Path) -> Vec<(usize, PathBuf)> {
+    let mut parts: Vec<(usize, PathBuf)> = files_beside(output)
+        .filter_map(|file| Some((part_number(&file, output)?, file)))
         .collect();
     parts.sort();
     parts
 }
 
-/// Moves every file to its place, or none. What was there is only gone once all are moved.
-pub(super) fn move_all(moves: &[(PathBuf, PathBuf)]) -> Result<(), MuxError> {
-    if let [(made, target)] = moves {
-        return fs::rename(made, target).map_err(not_writable(target));
+/// Without the numbers that are as likely a year or a height.
+pub(super) fn likely_parts(output: &Path) -> Vec<(usize, PathBuf)> {
+    let mut parts = parts_in_folder(output);
+    parts.retain(|(number, _)| *number < UNLIKELY_PART);
+    parts
+}
+
+/// What tells a file from another one that took its place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileStamp {
+    size: u64,
+    modified: Option<Duration>,
+}
+
+impl FileStamp {
+    pub fn of(file: &Path) -> Option<Self> {
+        let meta = fs::metadata(file).ok()?;
+        let modified = meta.modified().ok();
+        Some(Self {
+            size: meta.len(),
+            modified: modified.and_then(|time| time.duration_since(UNIX_EPOCH).ok()),
+        })
     }
-    let mut done: Vec<(&Path, &Path, Option<PathBuf>)> = Vec::new();
-    for (made, target) in moves {
-        let old = target.exists().then(|| made.with_added_extension("old"));
-        let set_aside = old.as_ref().map_or(Ok(()), |old| fs::rename(target, old));
-        let moved = set_aside.and_then(|()| {
-            fs::rename(made, target).inspect_err(|_| {
-                if let Some(old) = &old {
-                    let _ = fs::rename(old, target);
-                }
+}
+
+pub(super) struct Move {
+    pub made: PathBuf,
+    pub target: PathBuf,
+    pub replaced: Option<FileStamp>,
+}
+
+fn exists(file: &Path) -> MuxError {
+    MuxError::OutputExists {
+        files: vec![file.to_path_buf()],
+    }
+}
+
+fn move_to_free_place(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::hard_link(from, to) {
+        Ok(()) => fs::remove_file(from).inspect_err(|_| {
+            let _ = fs::remove_file(to);
+        }),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Err(error),
+        // Drives without hard links: the empty file takes the name, and the rename takes its place.
+        Err(_) => {
+            File::create_new(to)?;
+            fs::rename(from, to).inspect_err(|_| {
+                let _ = fs::remove_file(to);
             })
-        });
-        if let Err(error) = moved {
-            for (made, target, old) in done.into_iter().rev() {
-                let _ = fs::rename(target, made);
-                if let Some(old) = old {
-                    let _ = fs::rename(old, target);
-                }
-            }
-            return Err(not_writable(target)(error));
         }
-        done.push((made, target, old));
     }
-    for (_, _, old) in done {
-        let _ = old.map(fs::remove_file);
+}
+
+fn put_new(made: &Path, target: &Path) -> Result<(), MuxError> {
+    move_to_free_place(made, target).map_err(|error| match error.kind() {
+        ErrorKind::AlreadyExists => exists(target),
+        _ => not_writable(target)(error),
+    })
+}
+
+fn set_aside(made: &Path, target: &Path, stamp: FileStamp) -> Result<PathBuf, MuxError> {
+    let names = std::iter::once("old".to_owned()).chain((2..).map(|n| format!("{n}.old")));
+    let mut names = names.map(|name| made.with_added_extension(name));
+    let aside = names.find(|aside| aside.symlink_metadata().is_err());
+    let aside = aside.unwrap_or_default();
+    move_to_free_place(target, &aside).map_err(not_writable(target))?;
+    if FileStamp::of(&aside) == Some(stamp) {
+        return Ok(aside);
     }
-    Ok(())
+    match move_to_free_place(&aside, target) {
+        Ok(()) => Err(exists(target)),
+        Err(error) => Err(MuxError::NotPutBack {
+            files: vec![aside],
+            reason: error.to_string(),
+        }),
+    }
+}
+
+/// Moves every file to its place, or none. Only a file that is still as its stamp says gives way.
+pub(super) fn move_all(moves: &[Move]) -> Result<(), MuxError> {
+    if let [only] = moves {
+        return match only.replaced {
+            None => put_new(&only.made, &only.target),
+            stamp if stamp != FileStamp::of(&only.target) => Err(exists(&only.target)),
+            Some(_) => fs::rename(&only.made, &only.target).map_err(not_writable(&only.target)),
+        };
+    }
+    let mut asides: Vec<(PathBuf, &Path)> = Vec::new();
+    let mut placed: Vec<&Move> = Vec::new();
+    let result = moves.iter().try_for_each(|one| {
+        if let Some(stamp) = one.replaced {
+            let aside = set_aside(&one.made, &one.target, stamp)?;
+            asides.push((aside, &one.target));
+        }
+        put_new(&one.made, &one.target)?;
+        placed.push(one);
+        Ok(())
+    });
+    let Err(why) = result else {
+        for (aside, _) in asides {
+            let _ = fs::remove_file(aside);
+        }
+        return Ok(());
+    };
+    for one in placed {
+        let _ = move_to_free_place(&one.target, &one.made);
+    }
+    let (mut stuck, mut reason) = match &why {
+        MuxError::NotPutBack { files, reason } => (files.clone(), reason.clone()),
+        _ => (Vec::new(), String::new()),
+    };
+    for (aside, target) in asides {
+        if let Err(error) = move_to_free_place(&aside, target) {
+            stuck.push(aside);
+            reason = error.to_string();
+        }
+    }
+    if stuck.is_empty() {
+        return Err(why);
+    }
+    Err(MuxError::NotPutBack {
+        files: stuck,
+        reason,
+    })
+}
+
+/// What a mux that was cut off left of the old parts.
+#[derive(Default)]
+pub(super) struct OldParts {
+    pub put_back: bool,
+    pub left: Vec<PathBuf>,
+}
+
+pub(super) fn recover_old_parts(partial: &Path, output: &Path) -> OldParts {
+    let part_of = |aside: &Path| {
+        let part = aside.with_extension("");
+        let without_number = part.with_extension("");
+        [part, without_number]
+            .iter()
+            .find_map(|part| part_number(part, partial))
+    };
+    let mut asides: Vec<(usize, PathBuf)> = files_beside(partial)
+        .filter(|file| file.extension() == Some(OsStr::new("old")))
+        .filter_map(|file| Some((part_of(&file)?, file)))
+        .collect();
+    asides.sort_by_key(|(number, aside)| (*number, aside.as_os_str().len()));
+    let is_known = !output.to_string_lossy().contains(CRC_TOKEN);
+    let mut old = OldParts::default();
+    for (number, aside) in asides {
+        if is_known && move_to_free_place(&aside, &numbered(output, number)).is_ok() {
+            old.put_back = true;
+        } else {
+            old.left.push(aside);
+        }
+    }
+    old
 }
 
 /// Where `file` is, or will be, without links and `..`. Two spellings of one place are the same.
@@ -297,5 +466,75 @@ impl Drop for OutputLock {
             let _ = fs::remove_file(place);
             drop(file);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parts_give_way_together_and_never_to_a_file_that_was_not_expected() {
+        let folder = std::env::temp_dir().join(format!("hikari-mux-moves-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let file = |name: &str| folder.join(name);
+        let write = |name: &str, text: &str| fs::write(file(name), text).unwrap();
+        let holds = |expected: &[(&str, &str)]| {
+            let entries = fs::read_dir(&folder).unwrap().flatten();
+            let mut found: Vec<_> = entries
+                .map(|entry| {
+                    let text = fs::read_to_string(entry.path()).unwrap();
+                    (entry.file_name().into_string().unwrap(), text)
+                })
+                .collect();
+            found.sort();
+            let expected = expected.iter().map(|(n, t)| (n.to_string(), t.to_string()));
+            assert_eq!(found, expected.collect::<Vec<_>>());
+        };
+        let moves = |second: Option<FileStamp>| {
+            let to = |made: &str, target: &str, replaced| Move {
+                made: file(made),
+                target: file(target),
+                replaced,
+            };
+            let first = FileStamp::of(&file("1"));
+            [to("made 1", "1", first), to("made 2", "2", second)]
+        };
+        for (name, text) in [
+            ("1", "old"),
+            ("2", "appeared"),
+            ("made 1", "a"),
+            ("made 2", "b"),
+        ] {
+            write(name, text);
+        }
+        let before = [
+            ("1", "old"),
+            ("2", "appeared"),
+            ("made 1", "a"),
+            ("made 2", "b"),
+        ];
+        let second = FileStamp::of(&file("2"));
+        let other = FileStamp::of(&file("made 1"));
+        for unexpected in [None, other] {
+            let files = vec![file("2")];
+            let refused = move_all(&moves(unexpected)).unwrap_err();
+            assert_eq!(refused, MuxError::OutputExists { files });
+            holds(&before);
+        }
+        let lone = &moves(None)[1..];
+        assert!(matches!(move_all(lone), Err(MuxError::OutputExists { .. })));
+
+        fs::remove_file(file("made 2")).unwrap();
+        assert!(matches!(
+            move_all(&moves(second)),
+            Err(MuxError::NotWritable { .. })
+        ));
+        holds(&before[..3]);
+
+        write("made 2", "b");
+        move_all(&moves(second)).unwrap();
+        holds(&[("1", "a"), ("2", "b")]);
+        fs::remove_dir_all(folder).unwrap();
     }
 }

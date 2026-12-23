@@ -12,7 +12,7 @@ use gpui::{App, AppContext as _, BorrowAppContext as _, Context, Entity, Global,
 use hikari_dock::DockWorkspace;
 use hikari_fonts::{FontAttachment, FontServicePort};
 use hikari_matroska::mux::queue::{
-    Confined, LoadedQueue, MuxJob, MuxJobState, MuxQueue, NewMuxJob, keep_files,
+    Confined, LoadedQueue, MuxJob, MuxJobState, MuxQueue, NewMuxJob, QueuedOutput, keep_files,
 };
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome};
 use hikari_matroska::mux::{
@@ -502,7 +502,7 @@ fn take_step(step: Step, tally: &mut Tally, cx: &mut App) -> Option<(String, New
             if ready.leaves_chapters_out() {
                 tally.chapters_left_out.push(name.clone());
             }
-            if !will_write(&ready.plan, cx) {
+            if will_write(&ready.plan, cx).is_empty() {
                 return Some((name, (*ready).into()));
             }
             let why = tr(cx, "matroska-mux-not-queued-twice");
@@ -588,8 +588,8 @@ pub(super) fn is_here(cx: &App) -> bool {
     runner.is_some_and(|runner| !runner.is_elsewhere())
 }
 
-pub(super) fn will_write(plan: &MuxPlan, cx: &App) -> bool {
-    queue(cx).is_some_and(|queue| queue.read(cx).will_write(plan))
+pub(super) fn will_write(plan: &MuxPlan, cx: &App) -> Vec<QueuedOutput> {
+    queue(cx).map_or_else(Vec::new, |queue| queue.read(cx).will_write(plan))
 }
 
 /// A mux that the window hands to the queue.
@@ -600,8 +600,7 @@ pub(super) struct NewJob {
     pub fonts: Vec<FontAttachment>,
     pub proves_fonts: bool,
     pub replaces: MayReplace,
-    /// Whether the user agreed to write what another job writes too.
-    pub was_asked: bool,
+    pub replaces_outputs_of: Vec<u64>,
     pub confined_to: Option<PathBuf>,
 }
 
@@ -631,7 +630,7 @@ pub(super) fn add(job: NewJob, cx: &mut App) -> oneshot::Receiver<Result<(), Mux
         fonts,
         proves_fonts,
         replaces,
-        was_asked,
+        replaces_outputs_of,
         confined_to,
     } = job;
     let label = script.title.clone();
@@ -647,6 +646,7 @@ pub(super) fn add(job: NewJob, cx: &mut App) -> oneshot::Receiver<Result<(), Mux
             label,
             plan,
             replaces,
+            replaces_outputs_of,
             confined,
         })
     });
@@ -654,11 +654,11 @@ pub(super) fn add(job: NewJob, cx: &mut App) -> oneshot::Receiver<Result<(), Mux
         let Ok(kept) = kept.await else { return };
         let added = kept.and_then(|job| {
             cx.update(|cx| {
-                if !was_asked && will_write(&job.plan, cx) {
+                let mut others = will_write(&job.plan, cx).into_iter();
+                let agreed = &job.replaces_outputs_of;
+                if let Some(other) = others.find(|other| !agreed.contains(&other.job)) {
                     cx.global::<Runner>().forget(id);
-                    return Err(MuxError::OutputBusy {
-                        file: job.plan.first_output(),
-                    });
+                    return Err(MuxError::OutputBusy { file: other.file });
                 }
                 change(cx, |queue| queue.add(id, job));
                 start_more(cx);
@@ -798,10 +798,15 @@ fn finish(id: u64, outcome: Result<MuxRunOutcome, MuxError>, cx: &mut App) {
     }
     let mut said = Vec::new();
     let mut written = None;
+    let mut made = Vec::new();
     let (state, notes) = match outcome {
         Ok(outcome) => {
-            let notes = text::notes_of(&outcome, cx);
+            let mut notes = text::notes_of(&outcome, cx);
             let state = outcome.state();
+            if state != MuxJobState::Failed {
+                notes.splice(0..0, text::parts_made(&outcome, cx));
+                made = outcome.outputs;
+            }
             said = outcome.log_lines;
             written = match state {
                 MuxJobState::Failed => outcome.partial_output,
@@ -820,6 +825,7 @@ fn finish(id: u64, outcome: Result<MuxRunOutcome, MuxError>, cx: &mut App) {
         let _ = fs::remove_dir_all(runner.job_folder(id));
     }
     let output = change(cx, |queue| {
+        queue.made(id, &made);
         let job = queue.job_mut(id)?;
         job.end(state, &notes, written);
         Some(job.plan.output_path.clone())

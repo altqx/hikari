@@ -198,7 +198,13 @@ Q939:
 - **The source is never overwritten.** A plan whose output is one of its inputs is refused: "The output would replace an input."
 - **A temporary file first.** mkvmerge writes `<name>.partial.mkv` in the output folder. It is renamed to the output only after the check passes.
 - **An existing output** asks first: "ep04.mkv already exists." with **Replace** and **Cancel**. The CLI refuses without `--force`.
-- **A split output** asks before the mux about every file in the folder that has the name of a part (`ep04-001.mkv`, `ep04-002.mkv`, …), and names them all. The new parts are put in place together: after a stop or a failure the old files are all there, and no unfinished part is left. Files with a higher number than the last new part stay, and the end names them: "Not from this mux: ep04-003.mkv".
+- **A split output** asks before the mux about every file in the folder that has the name of a part (`ep04-001.mkv`, `ep04-002.mkv`, …), and names them all. Numbers from 1000 on, such as `ep04-1080.mkv`, count only when the mux makes them.
+  - Only those very files are replaced. One that comes, or changes, while the mux runs is asked about again. In the queue, the question names what the other job makes.
+  - The new parts are put in place together. After a stop, or when one can't be put in place, the old files are all there again and the unfinished parts are gone. A failed mkvmerge or check keeps the unfinished parts and names them.
+  - After a crash in the middle, the next mux puts the old files back, or names the ones whose place is taken.
+  - A link in a part's place is refused, whether the folder is trusted or not.
+  - Older parts that this mux didn't replace stay, and the end names them: "Not from this mux: ep04-003.mkv".
+  - An episode is up to date when all its parts are, from 001 to the highest one of its last mux. Missing last parts can't be told from the folder.
 
 ### The check after the mux
 

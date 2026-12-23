@@ -21,7 +21,10 @@ pub use check::verify_muxed_output;
 pub use error::{MuxError, MuxMismatch, TrackFlag, TrackMismatch};
 pub use find::{find_mkvtoolnix, mkvmerge_version};
 pub use input_hash::{VideoHashCache, compute_mux_input_hash, read_input_hashes};
-pub use output::{MayReplace, OutputPlaces, output_place, refuse_subtitles_as_output, resolved};
+pub use output::{
+    AgreedFile, FileStamp, MayReplace, OutputPlaces, output_place, refuse_subtitles_as_output,
+    resolved,
+};
 pub use tool::{MatroskaPart, extract_to_files, is_same_file, read_chapters, read_source};
 
 use std::path::{Path, PathBuf};
@@ -394,7 +397,7 @@ impl MuxPlan {
     }
 
     /// Whether mkvmerge numbers the files that it makes.
-    pub(crate) fn has_numbered_parts(&self) -> bool {
+    pub fn has_numbered_parts(&self) -> bool {
         let split = self.split_or_option();
         split.is_some_and(|split| !split::makes_one_file(split))
     }
@@ -410,12 +413,36 @@ impl MuxPlan {
     /// Everything in the places that the mux may write.
     pub fn existing_outputs(&self) -> Vec<PathBuf> {
         if self.has_numbered_parts() {
-            let parts = output::parts_in_folder(&self.output_path).into_iter();
-            return parts.map(|(_, part)| part).collect();
+            let has_checksum = self
+                .output_path
+                .to_string_lossy()
+                .contains(output::CRC_TOKEN);
+            let parts = self.earlier_parts().into_iter();
+            return parts
+                .filter(|_| !has_checksum)
+                .map(|(_, part)| part)
+                .collect();
         }
         let output = Some(self.output_path.clone());
         let there = output.filter(|output| output.symlink_metadata().is_ok());
         there.into_iter().collect()
+    }
+
+    /// The numbered parts in the output's folder, also ones whose name has another checksum.
+    pub fn earlier_parts(&self) -> Vec<(usize, PathBuf)> {
+        match self.has_numbered_parts() {
+            true => output::likely_parts(&self.output_path),
+            false => Vec::new(),
+        }
+    }
+
+    /// Refuses a split output when a link would lead one of its parts somewhere else.
+    pub fn refuse_linked_parts(&self) -> Result<(), MuxError> {
+        let mut parts = self.earlier_parts().into_iter();
+        match parts.find(|(_, part)| part.is_symlink()) {
+            Some((_, file)) => Err(MuxError::PartIsLink { file }),
+            None => Ok(()),
+        }
     }
 
     /// The additional options as a user types them.

@@ -351,11 +351,16 @@ pub fn build_mkvmerge_options(
     if !order.is_empty() {
         options.push("--track-order", order.join(","));
     }
-    let mut of_tracks = plan
+    let of_tracks = plan
         .tracks
         .iter()
         .flat_map(|track| &track.additional_options);
-    if let Some(split) = of_tracks.find(|option| *option == "--split") {
+    let twice = plan
+        .additional_options
+        .iter()
+        .filter(|_| plan.split.is_some());
+    let mut misplaced = of_tracks.chain(twice);
+    if let Some(split) = misplaced.find(|option| *option == "--split") {
         return Err(MuxError::BadArgument {
             argument: split.clone(),
         });
@@ -396,8 +401,8 @@ fn push_tracks(options: &mut Options, plan: &MuxPlan, file: &Path) {
     }
 }
 
-/// mkvmerge starts an appended file where the one before it ended, without that one's delay. It
-/// would stretch the place where the file starts too, so a stretch can't go on.
+// mkvmerge starts an appended file where the one before it ended, without that one's delay. It
+// would stretch the place where the file starts too, so a stretch can't go on.
 fn push_delays(options: &mut Options, plan: &MuxPlan, file: &Path) -> Result<(), MuxError> {
     let kept = plan.tracks.iter().filter(|track| track.keep);
     for track in kept.filter(|track| track.source_file == file) {

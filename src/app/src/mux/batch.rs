@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -82,7 +82,6 @@ pub(super) enum NotQueued {
     EffectsLeftOut(Vec<String>),
     SameOutput,
     SeriesUnread(IncludeError),
-    /// Files that HikariSub didn't mux are in the output's place.
     NotOurs(Vec<PathBuf>),
     NotCompiled(NotCompiled),
     Mux(MuxError),
@@ -161,8 +160,10 @@ impl Batch {
         if self.made_twice.contains(&OutputPlaces::of(&prepared.plan)) {
             return Err(NotQueued::SameOutput);
         }
-        let made = made_before(&prepared.plan.first_output());
-        if made.is_none() && episodes == Episodes::Changed {
+        let (script, video) = (&prepared.script, Some(&prepared.video));
+        script.refuse_own_files(&prepared.plan, video)?;
+        let made = self.made_before(&prepared.plan, cancel)?;
+        if made.is_empty() && episodes == Episodes::Changed {
             return Ok(Looked::NeverMade);
         }
         let mut ready = self.with_fonts(prepared, cancel)?;
@@ -170,9 +171,7 @@ impl Batch {
             true => MayReplace::anything(),
             false => MayReplace::only_muxed(),
         };
-        if let Some(made) = &made
-            && self.is_up_to_date(made, &ready.plan, cancel)?
-        {
+        if is_up_to_date(&made, &ready.plan) {
             return Ok(Looked::UpToDate);
         }
         let there = ready.plan.existing_outputs();
@@ -308,24 +307,41 @@ impl Batch {
         })
     }
 
-    fn is_up_to_date(
+    /// The files that HikariSub muxed for this output, by part, with their input hashes.
+    fn made_before(
         &self,
-        made: &Path,
         plan: &MuxPlan,
         cancel: &AtomicBool,
-    ) -> Result<bool, NotQueued> {
-        let hashes = match read_input_hashes(&self.tools, made, Some(cancel)) {
-            Err(MuxError::Cancelled) => return Err(MuxError::Cancelled.into()),
-            hashes => hashes.unwrap_or_default(),
+    ) -> Result<Vec<(usize, Vec<String>)>, NotQueued> {
+        let files = match plan.has_numbered_parts() {
+            true => plan.earlier_parts(),
+            false => {
+                let made = made_before(&plan.first_output());
+                made.into_iter().map(|file| (1, file)).collect()
+            }
         };
-        if hashes.is_empty() && !self.force {
-            return Err(NotQueued::NotOurs(vec![made.to_path_buf()]));
+        let mut made = Vec::new();
+        for (number, file) in files {
+            match read_input_hashes(&self.tools, &file, Some(cancel)) {
+                Err(MuxError::Cancelled) => return Err(MuxError::Cancelled.into()),
+                Ok(hashes) if !hashes.is_empty() => made.push((number, hashes)),
+                _ if self.force => made.push((number, Vec::new())),
+                _ if plan.has_numbered_parts() => {}
+                _ => return Err(NotQueued::NotOurs(vec![file])),
+            }
         }
-        Ok(plan
-            .input_hash
-            .as_ref()
-            .is_some_and(|now| hashes.contains(now)))
+        Ok(made)
     }
+}
+
+/// Whether every part is there up to the highest that was made from the same as `plan`.
+fn is_up_to_date(made: &[(usize, Vec<String>)], plan: &MuxPlan) -> bool {
+    let Some(now) = &plan.input_hash else {
+        return false;
+    };
+    let same = made.iter().filter(|(_, hashes)| hashes.contains(now));
+    let numbers: BTreeSet<usize> = same.map(|(number, _)| *number).collect();
+    numbers.last().is_some_and(|last| *last == numbers.len())
 }
 
 impl Prepared {
@@ -384,7 +400,7 @@ impl From<Ready> for NewJob {
             script: ready.script,
             fonts: ready.all_fonts,
             replaces: ready.replaces,
-            was_asked: false,
+            replaces_outputs_of: Vec::new(),
             confined_to: ready.confined_to,
         }
     }
@@ -547,6 +563,29 @@ exit 2
         };
         assert_eq!(files, [folder.join("mux/ep04-002.mkv")]);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_split_episode_is_up_to_date_only_with_all_its_parts() {
+        let plan = MuxPlan {
+            input_hash: Some("now".into()),
+            ..MuxPlan::default()
+        };
+        let is_up_to_date = |parts: &[(usize, &str)]| {
+            let made = parts.iter().map(|(n, hash)| (*n, vec![(*hash).to_owned()]));
+            is_up_to_date(&made.collect::<Vec<_>>(), &plan)
+        };
+        assert!(is_up_to_date(&[(1, "now"), (2, "now")]));
+        assert!(is_up_to_date(&[(1, "now"), (2, "now"), (3, "old")]));
+        for parts in [
+            &[(1, "now"), (3, "now")][..],
+            &[(1, "now"), (2, "old"), (3, "now")],
+            &[(2, "now")],
+            &[(1, "old")],
+            &[],
+        ] {
+            assert!(!is_up_to_date(parts), "{parts:?}");
+        }
     }
 
     #[test]

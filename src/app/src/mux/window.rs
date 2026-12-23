@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,7 +17,7 @@ use hikari_fonts_ui::FontServiceGlobal;
 use hikari_matroska::mux::mtxcfg::NotImported;
 use hikari_matroska::mux::picks::{AttachedFile, PicksLeftOut, free_name, mime_type_of};
 use hikari_matroska::mux::presets::{PresetId, preset_from_plan};
-use hikari_matroska::mux::queue::MuxJobState;
+use hikari_matroska::mux::queue::{MuxJobState, QueuedOutput};
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome};
 use hikari_matroska::mux::{
     ChapterSourceChoice, MayReplace, MkvToolNixTools, MuxAttachmentPlan, MuxError, MuxPlan,
@@ -117,7 +118,8 @@ pub(super) enum Stage {
     Exported(Exported),
     AskingToReplace {
         for_queue: bool,
-        files: Vec<PathBuf>,
+        replaces: MayReplace,
+        queued: Vec<QueuedOutput>,
     },
     Queuing,
     Running {
@@ -217,6 +219,7 @@ pub(super) struct MuxWindow {
     fonts: Fonts,
     font_inputs: Option<Arc<FontInputs>>,
     font_ticks: FontTicks,
+    seen_output: RefCell<Option<(PathBuf, Option<PathBuf>)>>,
     /// The plan of the job the window took back, until its video is read.
     taken: Option<Box<MuxPlan>>,
     ticks_from: Option<Box<MuxPlan>>,
@@ -335,6 +338,7 @@ impl MuxWindow {
                 },
                 font_inputs: None,
                 font_ticks: FontTicks::new(),
+                seen_output: RefCell::new(None),
                 taken,
                 ticks_from: None,
                 fonts_shown: false,
@@ -1005,24 +1009,42 @@ impl MuxWindow {
         }
     }
 
-    fn ask_to_replace(&mut self, for_queue: bool, files: Vec<PathBuf>, cx: &mut Context<Self>) {
-        self.stage = Stage::AskingToReplace { for_queue, files };
+    fn ask_to_replace(
+        &mut self,
+        for_queue: bool,
+        files: Vec<PathBuf>,
+        queued: Vec<QueuedOutput>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut replaces = MayReplace::default();
+        replaces.agree(files);
+        self.stage = Stage::AskingToReplace {
+            for_queue,
+            replaces,
+            queued,
+        };
         cx.notify();
     }
 
     fn replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Stage::AskingToReplace { for_queue, files } = &self.stage else {
+        let Stage::AskingToReplace {
+            for_queue,
+            replaces,
+            queued,
+        } = &self.stage
+        else {
             return;
         };
-        let (for_queue, files) = (*for_queue, files.clone());
-        if for_queue {
-            self.add_to_queue(Some(files), window, cx);
+        let replaces = replaces.clone();
+        if *for_queue {
+            let jobs = queued.iter().map(|output| output.job).collect();
+            self.add_to_queue(replaces, jobs, window, cx);
         } else {
-            self.mux(files, window, cx);
+            self.mux(replaces, window, cx);
         }
     }
 
-    fn mux(&mut self, agreed: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+    fn mux(&mut self, replaces: MayReplace, window: &mut Window, cx: &mut Context<Self>) {
         let mut plan = self.current_plan(cx);
         let Some(tools) = self.tools.clone().filter(|_| self.can_mux(&plan, cx)) else {
             return;
@@ -1030,12 +1052,9 @@ impl MuxWindow {
         let own = self.script.refuse_own_files(&plan, self.video.as_ref());
         let problem = if let Err(why) = own {
             Some(why)
-        } else if queue::will_write(&plan, cx) {
-            Some(MuxError::OutputInQueue {
-                file: plan.first_output(),
-            })
         } else {
-            None
+            let queued = queue::will_write(&plan, cx).into_iter().next();
+            queued.map(|output| MuxError::OutputInQueue { file: output.file })
         };
         if problem.is_some() {
             self.stage = Stage::Editing;
@@ -1043,13 +1062,9 @@ impl MuxWindow {
             cx.notify();
             return;
         }
-        let replaces = MayReplace {
-            files: agreed,
-            ..MayReplace::default()
-        };
         let there = plan.existing_outputs();
         if !replaces.not_agreed(there.clone()).is_empty() {
-            self.ask_to_replace(false, there, cx);
+            self.ask_to_replace(false, there, Vec::new(), cx);
             return;
         }
         self.remember(&plan, cx);
@@ -1063,7 +1078,7 @@ impl MuxWindow {
         let (sender, mut progress) = mpsc::unbounded();
         let script = Arc::clone(&self.script);
         let proof = self.font_proof(&plan, cx);
-        let agreed = replaces.files.clone();
+        let agreed = replaces.clone();
         let outcome = on_own_thread(move || {
             let _keep_until_done = (script, CountedMux::new());
             let mut last = None;
@@ -1107,7 +1122,8 @@ impl MuxWindow {
 
     fn add_to_queue(
         &mut self,
-        agreed: Option<Vec<PathBuf>>,
+        replaces: MayReplace,
+        replaces_outputs_of: Vec<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1123,17 +1139,12 @@ impl MuxWindow {
             cx.notify();
             return;
         }
-        let was_asked = agreed.is_some();
-        let is_queued = queue::will_write(&plan, cx);
-        let replaces = MayReplace {
-            files: agreed.unwrap_or_default(),
-            muxed: is_queued,
-            anything: false,
-        };
+        let queued = queue::will_write(&plan, cx);
+        let is_agreed = |output: &QueuedOutput| replaces_outputs_of.contains(&output.job);
         let there = plan.existing_outputs();
         let is_new = !replaces.not_agreed(there.clone()).is_empty();
-        if is_new || (is_queued && !was_asked) {
-            self.ask_to_replace(true, there, cx);
+        if is_new || !queued.iter().all(is_agreed) {
+            self.ask_to_replace(true, there, queued, cx);
             return;
         }
         self.remember(&plan, cx);
@@ -1152,7 +1163,7 @@ impl MuxWindow {
                 .unwrap_or_default(),
             proves_fonts,
             replaces,
-            was_asked: is_queued,
+            replaces_outputs_of,
             confined_to: self.confined_to(),
         };
         let added = queue::add(job, cx);
@@ -1174,13 +1185,19 @@ impl MuxWindow {
         cx.notify();
     }
 
-    fn finish(&mut self, outcome: Result<MuxRunOutcome, MuxError>, agreed: Vec<PathBuf>) {
+    fn finish(&mut self, outcome: Result<MuxRunOutcome, MuxError>, mut agreed: MayReplace) {
+        self.seen_output.replace(None);
         self.stage = match outcome {
             Ok(outcome) => Stage::Finished(Box::new(outcome)),
-            Err(MuxError::OutputExists { files }) => Stage::AskingToReplace {
-                for_queue: false,
-                files: agreed.into_iter().chain(files).collect(),
-            },
+            Err(MuxError::OutputExists { files }) => {
+                agreed.files.retain(|agreed| !files.contains(&agreed.file));
+                agreed.agree(files);
+                Stage::AskingToReplace {
+                    for_queue: false,
+                    replaces: agreed,
+                    queued: Vec::new(),
+                }
+            }
             Err(problem) => {
                 self.show_unless_cancelled(problem);
                 Stage::Editing
@@ -1370,7 +1387,7 @@ impl MuxWindow {
                 ChapterSourceChoice::None => tr(cx, "matroska-mux-no-chapters"),
             },
             Step::Output => {
-                let there = plan.existing_outputs().into_iter().next();
+                let there = self.output_there(plan);
                 let id = match there {
                     Some(_) => "matroska-mux-output-already-exists",
                     None => "matroska-mux-output-new-file",
@@ -1379,6 +1396,17 @@ impl MuxWindow {
                 tr_args(cx, id, &[("arg1", with_its_folder(&output))])
             }
         }
+    }
+
+    fn output_there(&self, plan: &MuxPlan) -> Option<PathBuf> {
+        let mut seen = self.seen_output.borrow_mut();
+        let first = plan.first_output();
+        if let Some((_, there)) = seen.as_ref().filter(|(of, _)| *of == first) {
+            return there.clone();
+        }
+        let there = plan.existing_outputs().into_iter().next();
+        *seen = Some((first, there.clone()));
+        there
     }
 
     fn card(
@@ -1990,22 +2018,39 @@ impl MuxWindow {
     }
 
     /// One line of news over the steps: a problem, a question or how the mux went.
-    fn news(&self, plan: &MuxPlan, window: &Window, cx: &App) -> Option<AnyElement> {
+    fn news(&self, window: &Window, cx: &App) -> Option<AnyElement> {
         let p = palette(cx);
         let (role, colour, heading, lines) = match (&self.stage, &self.problem) {
-            (Stage::AskingToReplace { files, .. }, _) => {
+            (
+                Stage::AskingToReplace {
+                    replaces, queued, ..
+                },
+                _,
+            ) => {
+                let files = replaces.files.iter().map(|agreed| agreed.file.clone());
+                let files: Vec<PathBuf> = files.collect();
                 let exists = |file: &PathBuf| {
                     let file = text::name(file);
                     tr_args(cx, "matroska-mux-error-output-exists", &[("file", file)])
                 };
-                let (question, lines) = if queue::will_write(plan, cx) {
-                    let args = [("file", text::name(&plan.first_output()))];
-                    let question = tr_args(cx, "matroska-mux-output-is-queued", &args);
-                    (question, files.iter().map(exists).collect())
+                let (question, lines) = if let Some(first) = queued.first() {
+                    let args = [("file", text::name(&first.file))];
+                    let question = match queued.as_slice() {
+                        [one] if !one.has_other_parts => {
+                            tr_args(cx, "matroska-mux-output-is-queued", &args)
+                        }
+                        _ => tr(cx, "matroska-mux-outputs-are-queued"),
+                    };
+                    let names = queued.iter().map(|output| match output.has_other_parts {
+                        true => tr_args(cx, "matroska-mux-part-and-others", &args),
+                        false => text::name(&output.file).into(),
+                    });
+                    let names = names.filter(|_| queued.len() > 1 || first.has_other_parts);
+                    (question, names.chain(files.iter().map(exists)).collect())
                 } else if let [file] = files.as_slice() {
                     (exists(file), Vec::new())
                 } else {
-                    (tr(cx, "matroska-mux-export-exists"), file_names(files))
+                    (tr(cx, "matroska-mux-export-exists"), file_names(&files))
                 };
                 ("notice-warning", p.raw_warning, question, lines)
             }
@@ -2140,14 +2185,16 @@ impl MuxWindow {
                     tr(cx, "matroska-mux-start"),
                     can_mux,
                     cx,
-                    act(|this, window, cx| this.mux(Vec::new(), window, cx)),
+                    act(|this, window, cx| this.mux(MayReplace::default(), window, cx)),
                 );
                 let add = plain_button(
                     "mux-add-to-queue",
                     tr(cx, "matroska-mux-add-to-queue"),
                     can_mux && queue::is_here(cx),
                     cx,
-                    act(|this, window, cx| this.add_to_queue(None, window, cx)),
+                    act(|this, window, cx| {
+                        this.add_to_queue(MayReplace::default(), Vec::new(), window, cx);
+                    }),
                 );
                 return footer(vec![
                     (FooterRole::Accept, start.into_any_element()),
@@ -2376,10 +2423,11 @@ fn finished(
         MuxJobState::DoneWithWarnings => ("notice-warning", p.raw_warning),
         _ => ("karaoke-check", p.raw_accent),
     };
-    let parts = outcome.outputs.as_slice();
-    if let [_, _, ..] = parts {
-        let heading = tr_count(cx, "matroska-mux-done-parts", parts.len() as i64, &[]);
-        let lines = file_names(parts).into_iter().chain(notes).collect();
+    if let Some(heading) = text::parts_made(outcome, cx) {
+        let lines = file_names(&outcome.outputs)
+            .into_iter()
+            .chain(notes)
+            .collect();
         return (role, colour, heading, lines);
     }
     let heading = heading(match outcome.has_tool_warnings() {
@@ -2444,7 +2492,7 @@ impl Render for MuxWindow {
             .gap(px(12.0))
             .overflow_y_scroll()
             .children(head)
-            .children(self.news(&plan, window, cx))
+            .children(self.news(window, cx))
             .children(notes)
             .children(form)
             .children(advanced)

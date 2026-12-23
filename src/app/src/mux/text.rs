@@ -71,6 +71,21 @@ pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {
                 &[("files", names(files))],
             ),
         },
+        MuxError::PartIsLink { file } => {
+            with("matroska-mux-error-part-is-link", &[("file", name(file))])
+        }
+        MuxError::NumberInName { file } => with(
+            "matroska-mux-error-number-in-name",
+            &[("file", file.display().to_string())],
+        ),
+        MuxError::NotPutBack { files, reason } => {
+            let files = files.iter().map(|file| file.display().to_string());
+            let files = files.collect::<Vec<_>>().join(", ");
+            with(
+                "matroska-mux-error-not-put-back",
+                &[("files", files), ("reason", reason.clone())],
+            )
+        }
         MuxError::StretchWithAppended => tr(cx, "matroska-mux-error-stretch-appended"),
         MuxError::OutputBusy { file } => {
             with("matroska-mux-error-output-busy", &[("file", name(file))])
@@ -358,12 +373,17 @@ pub(super) fn not_queued(why: &NotQueued, name: &str, cx: &App) -> SharedString 
     }
 }
 
-/// What to say below the headline of a mux that ended.
+pub(super) fn parts_made(outcome: &MuxRunOutcome, cx: &App) -> Option<SharedString> {
+    let count = outcome.outputs.len();
+    (count > 1).then(|| tr_count(cx, "matroska-mux-done-parts", count as i64, &[]))
+}
+
 fn names(files: &[PathBuf]) -> String {
     let names: Vec<String> = files.iter().map(|file| name(file)).collect();
     names.join(", ")
 }
 
+/// What to say below the headline of a mux that ended.
 pub(super) fn notes_of(outcome: &MuxRunOutcome, cx: &App) -> Vec<SharedString> {
     let own = |lines: &[String]| -> Vec<SharedString> {
         lines.iter().cloned().map(SharedString::from).collect()
@@ -389,6 +409,10 @@ pub(super) fn notes_of(outcome: &MuxRunOutcome, cx: &App) -> Vec<SharedString> {
         }
         _ => Vec::new(),
     };
+    if !outcome.old_parts.is_empty() {
+        let args = [("files", names(&outcome.old_parts))];
+        notes.push(tr_args(cx, "matroska-mux-old-parts", &args));
+    }
     if !outcome.other_parts.is_empty() {
         let args = [("files", names(&outcome.other_parts))];
         notes.push(tr_args(cx, "matroska-mux-other-parts", &args));

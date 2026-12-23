@@ -311,14 +311,15 @@ printf NEW2 > "${out%.mkv}-002.mkv"
     bench.plan.output_path = bench.dir.join("ep.mkv");
     bench.plan.split = Some("frames:20".to_owned());
     let part = |name: &str| bench.dir.join(name);
-    let mux = |replaces: &MayReplace, cancel: &AtomicBool, stops: bool| {
+    let mux = |replaces: &MayReplace, cancel: &AtomicBool, at_the_end: &dyn Fn()| {
         let last_check = |_: &Path| {
-            cancel.store(stops, Ordering::SeqCst);
+            at_the_end();
             Ok(Vec::new())
         };
         let (tools, plan) = (&bench.tools, &bench.plan);
         run_mkvmerge(tools, plan, replaces, Some(cancel), |_| {}, last_check)
     };
+    let nothing = || {};
     let never = AtomicBool::new(false);
     let folder = || {
         let names = fs::read_dir(&bench.dir).unwrap().flatten();
@@ -336,9 +337,10 @@ printf NEW2 > "${out%.mkv}-002.mkv"
             .map(|(n, text)| (n.to_string(), text.to_string()));
         assert_eq!(folder(), parts.collect::<Vec<_>>());
     };
-    let agreed = |names: &[&str]| MayReplace {
-        files: names.iter().map(|name| part(name)).collect(),
-        ..MayReplace::default()
+    let agreed = |names: &[&str]| {
+        let mut replaces = MayReplace::default();
+        replaces.agree(names.iter().map(|name| part(name)));
+        replaces
     };
 
     fs::write(part("ep-002.mkv"), "other").unwrap();
@@ -351,7 +353,7 @@ printf NEW2 > "${out%.mkv}-002.mkv"
     ];
     for (replaces, others) in refusals {
         let files = others.into_iter().map(part).collect();
-        let refused = mux(&replaces, &never, false).unwrap_err();
+        let refused = mux(&replaces, &never, &nothing).unwrap_err();
         assert_eq!(refused, MuxError::OutputExists { files });
     }
     assert!(!part("started").exists());
@@ -364,22 +366,52 @@ printf NEW2 > "${out%.mkv}-002.mkv"
         ("ep-002.mkv", "other"),
         ("ep-003.mkv", "older"),
     ];
-    let stopped = mux(&all, &AtomicBool::new(false), true);
+    let cancel = AtomicBool::new(false);
+    let stopped = mux(&all, &cancel, &|| cancel.store(true, Ordering::SeqCst));
     assert_eq!(stopped.unwrap_err(), MuxError::Cancelled);
     holds(&before);
 
-    fs::remove_file(part("ep-002.mkv")).unwrap();
-    symlink("no folder/ep-002.mkv", part("ep-002.mkv")).unwrap();
-    let not_moved = mux(&all, &never, false);
-    assert!(matches!(not_moved, Err(MuxError::NotWritable { .. })));
-    holds(&[before[0], ("ep-002.mkv", ""), before[2]]);
+    let replaced_meanwhile = || fs::write(part("ep-002.mkv"), "somebody else's").unwrap();
+    let refused = mux(&all, &never, &replaced_meanwhile).unwrap_err();
+    let files = vec![part("ep-002.mkv")];
+    assert_eq!(refused, MuxError::OutputExists { files });
+    holds(&[before[0], ("ep-002.mkv", "somebody else's"), before[2]]);
 
     fs::remove_file(part("ep-002.mkv")).unwrap();
-    fs::write(part("ep-002.mkv"), "other").unwrap();
-    let outcome = mux(&all, &never, false).unwrap();
+    symlink("source.mkv", part("ep-002.mkv")).unwrap();
+    let link = agreed(&["ep-001.mkv", "ep-002.mkv", "ep-003.mkv"]);
+    for replaces in [link, MayReplace::only_muxed(), MayReplace::anything()] {
+        let refused = mux(&replaces, &never, &nothing).unwrap_err();
+        let file = part("ep-002.mkv");
+        assert_eq!(refused, MuxError::PartIsLink { file });
+    }
+    assert_eq!(bench.read("source.mkv").unwrap(), "SOURCE");
+
+    fs::remove_file(part("ep-002.mkv")).unwrap();
+    fs::rename(part("ep-001.mkv"), part("ep.partial-001.mkv.old")).unwrap();
+    fs::write(part("ep.partial-003.mkv.old"), "oldest").unwrap();
+    let mut all = agreed(&["ep-003.mkv"]);
+    let refused = mux(&all, &never, &nothing).unwrap_err();
+    let files = vec![part("ep-001.mkv")];
+    assert_eq!(
+        refused,
+        MuxError::OutputExists {
+            files: files.clone()
+        }
+    );
+    all.agree(files);
+    let outcome = mux(&all, &never, &nothing).unwrap();
     assert_eq!(outcome.outputs, [part("ep-001.mkv"), part("ep-002.mkv")]);
     assert_eq!(outcome.other_parts, [part("ep-003.mkv")]);
-    holds(&[("ep-001.mkv", "NEW"), ("ep-002.mkv", "NEW2"), before[2]]);
+    let kept = part("ep.partial-003.mkv.old");
+    assert_eq!(outcome.old_parts, [kept]);
+    let kept = ("ep.partial-003.mkv.old", "oldest");
+    holds(&[
+        ("ep-001.mkv", "NEW"),
+        ("ep-002.mkv", "NEW2"),
+        before[2],
+        kept,
+    ]);
 }
 
 #[test]

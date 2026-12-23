@@ -291,6 +291,7 @@ impl Script {
     /// Refuses an output that is one of the files the user made this from. mkvmerge only sees
     /// copies of them.
     fn refuse_own_files(&self, plan: &MuxPlan, video: Option<&Video>) -> Result<(), MuxError> {
+        plan.refuse_linked_parts()?;
         let mut places = plan.existing_outputs();
         places.push(plan.first_output());
         for output in &mut places {

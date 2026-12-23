@@ -355,6 +355,7 @@ matroska-mux-done-parts =
 matroska-mux-failed = { $file } was not made
 matroska-mux-partial-kept = The unfinished file was kept, and nothing was replaced.
 matroska-mux-partial-parts-kept = Unfinished files were kept, and nothing was replaced: { $files }
+matroska-mux-old-parts = Old files from a mux that was cut off: { $files }
 # Files beside the parts of a split output, with the names of further parts.
 matroska-mux-other-parts = Not from this mux: { $files }
 matroska-mux-fonts-checking = Checking the fonts…
@@ -499,6 +500,9 @@ matroska-mux-error-tool-failed = { $tool } failed: { $said }
 matroska-mux-error-tool-timed-out = { $tool } didn’t answer in time.
 matroska-mux-error-output-exists = { $file } already exists.
 matroska-mux-error-outputs-exist = These files already exist: { $files }
+matroska-mux-error-part-is-link = { $file } is a link, and a split output does not follow links. Remove it, or choose another name.
+matroska-mux-error-number-in-name = MKVToolNix would write the numbers of the parts over the “%d” in { $file }. Choose a name and a folder without it.
+matroska-mux-error-not-put-back = The old files could not be put back ({ $reason }). They are here now: { $files }
 matroska-mux-error-stretch-appended = MKVToolNix can’t stretch a track of a video with appended files. Remove the stretch or the files.
 matroska-mux-error-not-enough-space = Not enough disk space: the MKV needs { $needed } GB and { $free } GB is free.
 matroska-mux-error-unsupported-source = MKVToolNix can’t read { $file }.
@@ -519,6 +523,8 @@ matroska-mux-error-leads-outside = { $file } leads out of the project’s folder
 matroska-mux-error-queue-elsewhere = The mux queue runs in another HikariSub.
 matroska-mux-error-crashed = Muxing stopped unexpectedly.
 matroska-mux-error-output-in-queue = { $file } is in the mux queue. Choose another name, or add this mux to the queue.
+matroska-mux-outputs-are-queued = The mux queue makes these files too. Replace them when this mux runs?
+matroska-mux-part-and-others = { $file } and its other parts
 matroska-mux-output-is-queued = A mux in the queue makes { $file } too. Replace it when this mux runs?
 matroska-mux-queue-jobs-unreadable =
     { $count ->

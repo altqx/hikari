@@ -37,6 +37,9 @@ pub struct MuxJob {
     pub plan: MuxPlan,
     #[serde(default)]
     pub replaces: MayReplace,
+    /// The jobs whose outputs, once made, this one may replace.
+    #[serde(default)]
+    pub replaces_outputs_of: Vec<u64>,
     #[serde(default)]
     pub places: OutputPlaces,
     #[serde(default)]
@@ -82,11 +85,21 @@ impl Confined {
     }
 }
 
+/// A file that a job in the queue writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedOutput {
+    pub job: u64,
+    pub file: PathBuf,
+    /// Whether it is the first of the parts that both write.
+    pub has_other_parts: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct NewMuxJob {
     pub label: String,
     pub plan: MuxPlan,
     pub replaces: MayReplace,
+    pub replaces_outputs_of: Vec<u64>,
     pub confined: Option<Confined>,
 }
 
@@ -133,6 +146,7 @@ impl MuxQueue {
             places: OutputPlaces::of(&job.plan),
             plan: job.plan,
             replaces: job.replaces,
+            replaces_outputs_of: job.replaces_outputs_of,
             confined: job.confined,
             state: MuxJobState::Pending,
             progress: None,
@@ -153,11 +167,31 @@ impl MuxQueue {
         self.jobs.iter().filter(|job| job.state.is_active()).count()
     }
 
-    /// Whether a job that hasn't ended writes a file that `plan` writes too.
-    pub fn will_write(&self, plan: &MuxPlan) -> bool {
+    /// What the jobs that haven't ended write in the places of `plan`.
+    pub fn will_write(&self, plan: &MuxPlan) -> Vec<QueuedOutput> {
         let places = OutputPlaces::of(plan);
-        let mut jobs = self.jobs.iter().filter(|job| job.state.is_active());
-        jobs.any(|job| job.places.meet(&places))
+        let jobs = self.jobs.iter().filter(|job| job.state.is_active());
+        let jobs = jobs.filter(|job| job.places.meet(&places));
+        let outputs = jobs.map(|job| {
+            let both_split = job.plan.has_numbered_parts() && plan.has_numbered_parts();
+            QueuedOutput {
+                job: job.id,
+                file: match job.plan.has_numbered_parts() {
+                    true => plan.first_output(),
+                    false => job.plan.output_path.clone(),
+                },
+                has_other_parts: both_split,
+            }
+        });
+        outputs.collect()
+    }
+
+    /// Lets the jobs whose user agreed to replace what job `id` makes replace `files`.
+    pub fn made(&mut self, id: u64, files: &[PathBuf]) {
+        let jobs = self.jobs.iter_mut().filter(|job| job.state.is_active());
+        for job in jobs.filter(|job| job.replaces_outputs_of.contains(&id)) {
+            job.replaces.agree(files.iter().cloned());
+        }
     }
 
     /// The next job to start while `at_once` may run, passing over one whose output is being written.
@@ -327,8 +361,13 @@ mod tests {
             queue.job_mut(id)?.state = MuxJobState::Running;
             Some(id)
         };
-        assert!(queue.will_write(&plan("./new/../a.mkv")));
-        assert!(!queue.will_write(&plan("ep-002.mkv")));
+        let writes = |queue: &MuxQueue, plan: &MuxPlan| {
+            let outputs = queue.will_write(plan).into_iter();
+            let outputs = outputs.map(|output| (output.job, output.file, output.has_other_parts));
+            outputs.collect::<Vec<_>>()
+        };
+        assert_eq!(writes(&queue, &plan("./new/../a.mkv")).len(), 2);
+        assert!(queue.will_write(&plan("ep-002.mkv")).is_empty());
         let split = MuxPlan {
             split: Some("size:1G".to_owned()),
             ..plan("ep.mkv")
@@ -339,8 +378,37 @@ mod tests {
         };
         let mut with_parts = MuxQueue::default();
         with_parts.add(1, job);
-        assert!(with_parts.will_write(&plan("ep-002.mkv")) && with_parts.will_write(&split));
-        assert!(!with_parts.will_write(&plan("ep.mkv")));
+        let single = plan("ep-002.mkv");
+        let expected = [(1, "ep-002.mkv".into(), false)];
+        assert_eq!(writes(&with_parts, &single), expected);
+        assert_eq!(
+            writes(&with_parts, &split),
+            [(1, "ep-001.mkv".into(), true)]
+        );
+        for other in ["ep.mkv", "ep-1080.mkv", "ep-0002.mkv"] {
+            assert!(with_parts.will_write(&plan(other)).is_empty(), "{other}");
+        }
+        let mut with_episode = MuxQueue::default();
+        let episode = NewMuxJob {
+            plan: single,
+            ..NewMuxJob::default()
+        };
+        with_episode.add(1, episode);
+        assert_eq!(
+            writes(&with_episode, &split),
+            [(1, "ep-002.mkv".into(), false)]
+        );
+        let after_it = NewMuxJob {
+            plan: split,
+            replaces_outputs_of: vec![1],
+            ..NewMuxJob::default()
+        };
+        with_episode.add(2, after_it);
+        with_episode.made(1, &["ep-002.mkv".into()]);
+        with_episode.made(3, &["ep-003.mkv".into()]);
+        let agreed = with_episode.job(2).unwrap().replaces.files.iter();
+        let agreed: Vec<_> = agreed.map(|agreed| agreed.file.as_path()).collect();
+        assert_eq!(agreed, [Path::new("ep-002.mkv")]);
         assert_eq!(start(&mut queue, 1), Some(1));
         assert_eq!(start(&mut queue, 1), None);
         assert_eq!(start(&mut queue, 3), Some(3));
