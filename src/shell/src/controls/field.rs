@@ -478,6 +478,22 @@ pub fn padded_text_area(input: Textarea) -> Textarea {
     input.small().px(px(0.0)).py(px(4.0))
 }
 
+/// What fills a frame that is taller than its text: a press there puts the caret on the last line.
+pub fn room_below_text(state: &Entity<TextareaState>) -> Div {
+    let state = state.clone();
+    div()
+        .flex_1()
+        .cursor_text()
+        .on_mouse_down(MouseButton::Left, move |press, window, cx| {
+            window.prevent_default();
+            state.update(cx, |state, cx| {
+                let (caret, _) = state.index_for_mouse_position(press.position);
+                state.set_selected_range(caret..caret, cx);
+                state.focus(window, cx);
+            });
+        })
+}
+
 /// qt-final's `TextArea`: several lines of text on a [`field_frame`], 8 px in from the sides and
 /// 6 px from the top and bottom. As tall as its state's rows unless [`Self::height`] is set.
 #[derive(IntoElement)]
@@ -607,10 +623,15 @@ impl RenderOnce for TextArea {
             Some(height) => frame
                 .h(px(height))
                 .child(body.h(px(height)).child(input.h_full())),
-            None => frame
-                .h_auto()
-                .min_h(px(self.least_height))
-                .child(body.child(input)),
+            None => frame.h_auto().child(
+                body.flex()
+                    .flex_col()
+                    .min_h(px(self.least_height))
+                    .child(input)
+                    .when(!self.disabled, |body| {
+                        body.child(room_below_text(&self.state))
+                    }),
+            ),
         }
     }
 }
@@ -2032,7 +2053,49 @@ fn parse_value(text: &str, decimals: u32) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{FieldInput, int_input, parse_value, shown_number, stored_number, value_text};
+    use super::{
+        FieldInput, TextArea, int_input, parse_value, shown_number, stored_number, value_text,
+    };
+    use gpui::{
+        Context, Entity, IntoElement, Modifiers, MouseButton, Render, TestAppContext, Window, div,
+        point, prelude::*, px, size,
+    };
+    use gpui_component::input::TextareaState;
+
+    struct ShortText(Entity<TextareaState>);
+
+    impl Render for ShortText {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(TextArea::new("text", &self.0).least_height(80.0))
+        }
+    }
+
+    #[gpui::test]
+    fn a_press_below_a_short_text_edits_its_last_line(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::install_shell_globals(cx);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            ShortText(cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(1, 9)
+                    .default_value("ab\ncd")
+            }))
+        });
+        cx.simulate_resize(size(px(300.0), px(200.0)));
+        cx.run_until_parked();
+
+        let below = point(px(200.0), px(74.0));
+        cx.simulate_mouse_down(below, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(below, MouseButton::Left, Modifiers::default());
+        cx.simulate_input("e");
+
+        let text = view.read_with(cx, |view, cx| view.0.read(cx).value());
+        assert_eq!(text, "ab\ncde");
+    }
 
     #[test]
     fn int_input_keeps_partial_values_like_qt_int_validator() {
