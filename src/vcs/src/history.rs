@@ -167,6 +167,11 @@ fn is_hss(path: &str) -> bool {
     extension.is_some_and(|extension| extension.eq_ignore_ascii_case("hss"))
 }
 
+/// The Lines of a subtitle file.
+pub(crate) fn lines_of(path: &str, file: &[u8]) -> Vec<AssLineSnapshot> {
+    Version::read(path, file.to_vec()).lines
+}
+
 pub(crate) fn hss_lines(text: &str) -> Vec<AssLineSnapshot> {
     let blocks = parse_hss(text.as_bytes()).document.blocks;
     let lines = blocks.iter().filter_map(line_of_block);
