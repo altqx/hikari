@@ -1151,7 +1151,12 @@ impl Render for AgentPanelView {
             .child(div().flex_1())
             .child(send);
 
-        let mut composer = div().id("agentComposer").child(composer_field);
+        let mut composer = div()
+            .id("agentComposer")
+            .when(running, |d| {
+                d.key_context(hikari_shell::TAKES_ESCAPE_KEY_CONTEXT)
+            })
+            .child(composer_field);
         if ready {
             composer = composer_menu.attach(composer, cx);
         }
