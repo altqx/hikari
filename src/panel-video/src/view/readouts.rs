@@ -10,8 +10,8 @@ use hikari_shell::controls::{
     ControlColours, HkTooltip as _, control_focus, focus_outline, tab_focused,
 };
 use hikari_shell::{
-    ContextMenuEvent, ContextMenuSpec, MenuItem, WorkspaceHandle, colour_to_rgba, context_menu_for,
-    show_context_menu,
+    ContextMenuEvent, ContextMenuSpec, MenuItem, colour_to_rgba, context_menu_for,
+    show_context_menu, shown_session,
 };
 
 use super::{VideoPanelView, active_line_span_ms};
@@ -44,8 +44,7 @@ fn signed(number: i64, zero: &str) -> String {
 }
 
 pub(super) fn active_line_number(shell: WindowId, cx: &App) -> Option<usize> {
-    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    let session = workspace.active_session_in(shell)?.read(cx).session();
+    let session = shown_session(shell, cx)?.read(cx).session();
     let row = session.document().row(session.selection().active?)?;
     Some(row + 1)
 }

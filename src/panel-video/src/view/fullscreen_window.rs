@@ -602,7 +602,7 @@ mod tests {
             cx.set_global(SettingsHandle(settings));
             cx.set_global(I18nHandle(i18n.clone()));
             let workspace = cx.new(|_| WorkspaceEntity::new());
-            cx.set_global(WorkspaceHandle(workspace));
+            cx.set_global(hikari_shell::WorkspaceHandle(workspace));
             i18n
         });
         let (view, vcx) = cx.add_window_view(|_window, cx| {

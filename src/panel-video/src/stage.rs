@@ -9,7 +9,7 @@ use gpui::{
 };
 use hikari_seams::{Point2D, Rect2D, VideoViewport};
 use hikari_settings::WindowId;
-use hikari_shell::{VideoOverlayRegistry, WorkspaceHandle};
+use hikari_shell::{VideoOverlayRegistry, shown_session};
 use hikari_video_panel_fit::Size as FitSize;
 use hikari_visual_tools::{Resolution, SourceGeometry, VideoView, ZoomModel, script_resolution};
 
@@ -216,9 +216,8 @@ pub fn compute_fitted_image_rect(
 }
 
 fn shown_script_resolution(shell: WindowId, cx: &App) -> Option<Resolution> {
-    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    let session = workspace.active_session_in(shell)?;
-    Some(script_resolution(session.read(cx).document()))
+    let session = shown_session(shell, cx)?.read(cx).session();
+    Some(script_resolution(session.document()))
 }
 
 pub(crate) struct StagePaintInput {

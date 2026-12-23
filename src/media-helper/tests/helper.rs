@@ -129,6 +129,27 @@ fn open_reports_the_video_and_a_saved_index_skips_indexing() {
 }
 
 #[test]
+fn index_writes_what_open_reads_and_opens_nothing() {
+    let fake = Fake::with(MOVIE, FakeFile::video(10, 6, 4));
+    let mut host = Host::start(fake.clone());
+    let index = bytes(&temp("indexed.ffindex"));
+    let indexed = host.ask(&Request::Index {
+        path: MOVIE,
+        audio_track: 1,
+        index_file: &index,
+        handoff_file: b"",
+    });
+    assert_eq!((indexed.outcome, indexed.progress.len()), (Outcome::Ok, 5));
+    assert!(indexed.terminal.is_empty());
+    let frame = host.ask(&Request::Frame { index: 0 });
+    assert_eq!(frame.terminal, b"not open");
+
+    let opened = host.ask(&open_request(MOVIE, &index, b""));
+    assert_eq!(fields(Command::Open, &opened)["newIndex"], Value::U8(0));
+    assert_eq!(fake.counts.indexings.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn an_index_older_than_its_source_or_from_another_file_is_made_again() {
     let source = temp("source.mkv");
     fs::write(&source, b"media").unwrap();
@@ -278,6 +299,7 @@ fn every_short_request_answers_as_the_cpp_helper_reads_it() {
         (Command::Open, b"malformed open".as_slice()),
         (Command::OpenDisplayAudio, b"malformed open"),
         (Command::Probe, b"malformed probe"),
+        (Command::Index, b"malformed index"),
         (Command::DisplayRead, b"not open"),
     ];
     for (command, text) in staged_texts {

@@ -1,21 +1,23 @@
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, FocusHandle, Global, IntoElement, Render,
-    SharedString, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, FocusHandle, IntoElement, Render, SharedString,
+    Subscription, Window, div, prelude::*, px,
 };
 use hikari_i18n::FluentValue;
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionChanged, MediaSessionHandle,
-    Modality, WorkspaceHandle, open_dialog_window,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionChanged, Modality,
+    WorkspaceHandle, open_dialog_window,
 };
 use hikari_video::frame::PixelFormat;
 use hikari_video::sources::{Ratio, is_dummy_video, length_text, rate_decimal, rate_is_rounded};
 
 use super::kit::{DialogHandle, Palette, Tip, push_button, tr, tr_args};
 use crate::media_tabs::shown_media;
-use crate::video_wiring::LiveVideoHandle;
+use crate::video_wiring::live_video;
+use crate::window_media::{
+    for_window, media_window, set_window_state, window_session, window_state,
+};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Details {
@@ -111,9 +113,7 @@ fn pixel_format_parts(
 }
 
 fn gather(cx: &App) -> Option<Details> {
-    let live = cx
-        .try_global::<LiveVideoHandle>()
-        .map(|h| Arc::clone(&h.0))?;
+    let live = live_video(cx)?;
     let (path, meta, _, _) = live.timeline_snapshot()?;
     let dummy = path
         .as_ref()
@@ -242,8 +242,6 @@ fn gather(cx: &App) -> Option<Details> {
 
 struct OpenVideoDetails(DialogWindowHandle);
 
-impl Global for OpenVideoDetails {}
-
 pub(crate) struct VideoDetailsWindow {
     close_focus: FocusHandle,
     details: Details,
@@ -253,27 +251,25 @@ pub(crate) struct VideoDetailsWindow {
 
 impl VideoDetailsWindow {
     fn new(details: Details, handle: DialogHandle, cx: &mut Context<Self>) -> Self {
-        let media = cx
-            .try_global::<MediaSessionHandle>()
-            .map(|h| h.0.clone())
-            .map(|media| {
-                cx.subscribe(&media, |this, _, event: &MediaSessionChanged, cx| {
-                    if !event.timeline_changed {
-                        return;
+        let window = media_window(cx);
+        let media = window_session(cx).map(|media| {
+            cx.subscribe(&media, move |this, _, event: &MediaSessionChanged, cx| {
+                if !event.timeline_changed {
+                    return;
+                }
+                match for_window(window, cx, |cx| gather(cx)).flatten() {
+                    Some(details) => {
+                        this.details = details;
+                        cx.notify();
                     }
-                    match gather(cx) {
-                        Some(details) => {
-                            this.details = details;
-                            cx.notify();
-                        }
-                        None => {
-                            if let Some(handle) = this.handle.borrow().clone() {
-                                handle.reject(cx);
-                            }
+                    None => {
+                        if let Some(handle) = this.handle.borrow().clone() {
+                            handle.reject(cx);
                         }
                     }
-                })
-            });
+                }
+            })
+        });
         Self {
             close_focus: cx.focus_handle().tab_stop(true),
             details,
@@ -370,9 +366,7 @@ pub(crate) fn open_video_details(window: &mut Window, cx: &mut App) -> bool {
     let Some(details) = gather(cx) else {
         return false;
     };
-    if let Some(open) = cx
-        .try_global::<OpenVideoDetails>()
-        .map(|open| open.0.clone())
+    if let Some(open) = window_state::<OpenVideoDetails>(cx).map(|open| open.0.clone())
         && open.is_open(cx)
     {
         open.raise(cx);
@@ -394,6 +388,6 @@ pub(crate) fn open_video_details(window: &mut Window, cx: &mut App) -> bool {
         return false;
     };
     *handle.borrow_mut() = Some(opened.clone());
-    cx.set_global(OpenVideoDetails(opened));
+    set_window_state(OpenVideoDetails(opened), cx);
     true
 }
