@@ -38,8 +38,8 @@ struct OpenInputHandle(Option<OpenInput>);
 
 impl Global for OpenInputHandle {}
 
-/// Cancels the quick pick, input box or palette open in this window, as `view` opens in its place.
-pub fn replace_open<V: 'static>(
+/// Cancels the quick pick or input box open in this window, as `view` opens in its place.
+pub(super) fn replace_open<V: 'static>(
     view: &Entity<V>,
     cancel: fn(&mut V, &mut Window, &mut Context<V>),
     window: &mut Window,

@@ -957,6 +957,20 @@ impl FindReplacePanelView {
                     InputEvent::Focus | InputEvent::Blur => {}
                 },
             ),
+            cx.subscribe_in(
+                &self.i18n,
+                window,
+                |this, i18n, _: &LocaleChanged, window, cx| {
+                    let Some((find, replace)) = this.fields.clone() else {
+                        return;
+                    };
+                    for (field, label) in [(find, "search-find"), (replace, "search-replace-with")]
+                    {
+                        let label = i18n.read(cx).get(label).into_owned();
+                        field.update(cx, |field, cx| field.set_placeholder(label, window, cx));
+                    }
+                },
+            ),
         ];
         self.fields = Some((find, replace));
     }

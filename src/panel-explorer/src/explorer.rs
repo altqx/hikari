@@ -22,12 +22,14 @@ use hikari_shell::{
     DialogButtonRole, DialogSpec, HotkeyWindow, I18nEntity, I18nHandle, LayoutDirection,
     LocaleChanged, LocaleDirectionExt as _, MenuItem, PanelDescriptor, PanelRegistration,
     ProjectChanged, ProjectsHandle, SettingsChanged, SettingsHandle, WorkspaceHandle, active_theme,
-    colour_to_rgba, register_panel_menu, show_context_menu, show_dialog, window_project,
+    colour_to_rgba, command_window, register_panel_menu, show_context_menu, show_dialog,
+    window_project,
 };
 use hikari_theme::{Roles, ThemeMetrics, TypeRole, UiFontStyled};
 use hikari_workspace::explorer::{FileKind, classify, opens_as_media};
 use hikari_workspace::explorer_model::{
-    ExplorerModel, ExplorerOpError, ExplorerRow, ExplorerRowKind, NameProblem, TrashHandler,
+    ExplorerModel, ExplorerOpError, ExplorerRow, ExplorerRowKind, NameProblem, ScannedFile,
+    TrashHandler,
 };
 use hikari_workspace::{PROJECT_FOLDER, Workspace};
 use serde_json::json;
@@ -1693,24 +1695,64 @@ fn dispatch(command: &str, args: serde_json::Value, window: &mut Window, cx: &mu
     let _ = CommandRegistry::dispatch_global(command, &args, Some(window), cx);
 }
 
+/// The tab of the shell window `window` whose file is `path`, as qt-final's `tabOfFile`.
+pub fn tab_of_file(window: SettingsWindowId, path: &Path, cx: &App) -> Option<DocumentId> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let wanted = clean_compare_path(path);
+    let mut tabs = workspace.documents_in(window);
+    tabs.find(|id| {
+        workspace
+            .destination(*id)
+            .is_some_and(|dest| clean_compare_path(dest) == wanted)
+    })
+}
+
+/// Opens a file of the project as the Explorer does: subtitles in a new tab, media in the current one.
+pub fn open_project_file(path: &Path, kind: FileKind, window: &mut Window, cx: &mut App) {
+    match ExplorerRowKind::from_file_kind(kind) {
+        ExplorerRowKind::Subtitles => open_subtitles(path, "new", window, cx),
+        kind => open_media(path, kind, window, cx),
+    }
+}
+
+pub fn file_kind_icon(kind: FileKind) -> &'static str {
+    kind_icon(ExplorerRowKind::from_file_kind(kind))
+}
+
+/// The search for the project files the Explorer shows in a shell window; run it off the main thread.
+pub struct ProjectFileSearch {
+    root: PathBuf,
+    excludes: Vec<String>,
+    all_files: bool,
+}
+
+impl ProjectFileSearch {
+    pub fn new(window: SettingsWindowId, cx: &App) -> Option<Self> {
+        let root = window_project(window, cx)?.root;
+        let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
+        Some(Self {
+            root,
+            excludes: settings.list(ids::EXPLORER_EXCLUDE, SettingsWindowId(0)),
+            all_files: settings.boolean(ids::EXPLORER_ALL_FILES, SettingsWindowId(0)),
+        })
+    }
+
+    pub fn run(self) -> Vec<ScannedFile> {
+        let mut model = ExplorerModel::new();
+        model.set_excludes(read_project_excludes(&self.root).unwrap_or(self.excludes));
+        model.set_all_files(self.all_files);
+        model.set_folder(&self.root);
+        model.scan_files()
+    }
+}
+
 fn open_subtitles(path: &Path, tab: &str, window: &mut Window, cx: &mut App) {
-    if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) {
-        let wanted = clean_compare_path(path);
-        let open = workspace
-            .read(cx)
-            .open_documents()
-            .iter()
-            .copied()
-            .find(|id| {
-                workspace
-                    .read(cx)
-                    .destination(*id)
-                    .is_some_and(|dest| clean_compare_path(dest) == wanted)
-            });
-        if let Some(id) = open {
-            workspace.update(cx, |ws, cx| ws.set_active(id, cx));
-            return;
-        }
+    if let Some(id) =
+        command_window(Some(window), cx).and_then(|shell| tab_of_file(shell, path, cx))
+        && let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone())
+    {
+        workspace.update(cx, |ws, cx| ws.set_active(id, cx));
+        return;
     }
     dispatch(
         "GLOBAL_OPEN_SUBS",
