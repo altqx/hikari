@@ -730,7 +730,15 @@ impl ChangesView {
                 this.click(index, event, window, cx);
             }));
         let base = match (row, self.lines()) {
-            (Row::Heading(name), _) => base.items_center().child(cells::heading(name)),
+            (
+                Row::Heading {
+                    section,
+                    source_line,
+                },
+                _,
+            ) => base
+                .items_center()
+                .child(cells::heading(section, *source_line, cx)),
             (Row::Fold(hidden), _) => {
                 let text = if self.lines().is_some() {
                     "source-control-unchanged-lines"

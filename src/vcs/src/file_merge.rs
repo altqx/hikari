@@ -1,8 +1,12 @@
+use std::cell::OnceCell;
 use std::fs;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::Path;
 
-use hikari_hss::{BlockKey, HssConflict, HssMerge, HssResolutionError, Resolution, merge_hss};
+use hikari_hss::{
+    BlockKey, HssBlock, HssConflict, HssId, HssMerge, HssResolutionError, Resolution, merge_hss,
+    parse_hss,
+};
 
 use crate::ass_diff::AssLineSnapshot;
 use crate::ass_merge::{AssMergeResult, ConflictResolution, HeaderResolution, merge_ass_three_way};
@@ -11,7 +15,7 @@ use crate::engine::{GitEngine, TimeLimit, check_output, in_repo, svec};
 use crate::error::{VcsFailure, VcsProblem};
 use crate::file_change::FileVersion;
 use crate::guards::{ToTrash, move_to_trash};
-use crate::history::hss_lines;
+use crate::history::{hss_lines, line_of_block};
 use crate::types::{IndexStages, RepoOperation};
 
 /// Yours is the version of the current branch.
@@ -36,6 +40,8 @@ pub struct MergeSide {
 pub struct MergeConflict {
     /// The section and key, or the block's first line. `None` for a Line.
     pub name: Option<String>,
+    /// The Line whose generated Line both changed, counted from 0 among your Lines, or theirs where you don't have it.
+    pub source_line: Option<usize>,
     /// `None` where that version doesn't have it.
     pub base: Option<MergeSide>,
     pub yours: Option<MergeSide>,
@@ -86,6 +92,7 @@ impl Merge {
                 };
                 let lines = merge.line_conflicts.iter().map(|it| MergeConflict {
                     name: None,
+                    source_line: None,
                     base: side(&it.base),
                     yours: side(&it.ours),
                     theirs: side(&it.theirs),
@@ -97,6 +104,7 @@ impl Merge {
                 };
                 let headers = merge.header_conflicts.iter().map(|it| MergeConflict {
                     name: Some(format!("{} {}", it.section, it.key).trim().to_owned()),
+                    source_line: None,
                     base: side(&it.base),
                     yours: side(&it.ours),
                     theirs: side(&it.theirs),
@@ -132,10 +140,40 @@ fn hss_conflict(conflict: &HssConflict) -> MergeConflict {
     };
     MergeConflict {
         name: name.filter(|_| !is_line),
+        source_line: None,
         base: side(&conflict.base),
         yours,
         theirs,
         allows_both: conflict.allows_both,
+    }
+}
+
+fn find_source_lines(conflicts: &mut [MergeConflict], versions: [&[u8]; 2]) {
+    let source_of = |side: &MergeSide| -> Option<HssId> {
+        let alone = format!("HikariSub Source 1\n\n{}", side.text);
+        match parse_hss(alone.as_bytes()).document.blocks.pop()? {
+            HssBlock::Change(change) => Some(change.source),
+            _ => None,
+        }
+    };
+    let ids = OnceCell::new();
+    for conflict in conflicts {
+        let shown = conflict.yours.as_ref().or(conflict.theirs.as_ref());
+        let shown = shown.filter(|_| conflict.name.is_some());
+        let Some(source) = shown.and_then(source_of) else {
+            continue;
+        };
+        let ids: &[Vec<HssId>; 2] = ids.get_or_init(|| {
+            versions.map(|version| {
+                let blocks = parse_hss(version).document.blocks;
+                let lines = blocks.iter().filter_map(line_of_block);
+                lines.map(|(id, _)| id).collect()
+            })
+        });
+        let mut rows = ids
+            .iter()
+            .map(|ids| ids.iter().position(|id| *id == source));
+        conflict.source_line = rows.find_map(|row| row);
     }
 }
 
@@ -160,9 +198,13 @@ impl FileMerge {
         };
         let base = stages.base.as_deref().unwrap_or_default();
         let merge = Merge::new([base, yours, theirs])?;
+        let mut conflicts = merge.conflicts();
+        if matches!(merge, Merge::Hss(_)) {
+            find_source_lines(&mut conflicts, [yours, theirs]);
+        }
         Some(Self {
             path: path.to_owned(),
-            conflicts: merge.conflicts(),
+            conflicts,
             merged_alone: merge.merged_alone(),
             merge,
             stages,
@@ -458,5 +500,22 @@ mod tests {
         let rebase = open(versions, true);
         let result = rebase.result(&[MergeAnswer::Yours, MergeAnswer::Theirs]);
         assert_eq!(result.unwrap(), episode("Two", &["a2", "b", "c2"]));
+    }
+
+    #[test]
+    fn a_conflict_over_a_generated_line_says_the_line_it_is_made_from() {
+        let file = |first: &str, text: &str| {
+            let line = |id: &str| format!("@{id} 1 2\nstyle: Default\n> One\n\n");
+            let change = format!("source: bbbbbbbb\nby: tttttttt\nwas-text: One\n> {text}\n");
+            let lines = format!("{first}{}", line("bbbbbbbb"));
+            format!("HikariSub Source 1\n\n{lines}[change cccccccc]\n{change}").into_bytes()
+        };
+        let added = "@aaaaaaaa 0 1\nstyle: Default\n> Zero\n\n";
+        let merge = open([file("", "A"), file(added, "B"), file("", "C")], false);
+        let conflict = &merge.conflicts[0];
+        assert_eq!(conflict.name.as_deref(), Some("[change cccccccc]"));
+        assert_eq!((merge.conflicts.len(), conflict.source_line), (1, Some(1)));
+        let theirs = merge.result(&[MergeAnswer::Theirs]).unwrap();
+        assert_eq!(theirs, file(added, "C"));
     }
 }
