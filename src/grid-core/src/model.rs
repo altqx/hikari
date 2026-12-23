@@ -2019,7 +2019,16 @@ impl LineTableModel {
             &r.line.text
         };
         let mut text = String::from_utf8_lossy(src).into_owned();
-        if self.tags_swapped() {
+        let is_kanji = matches!(
+            self.source_kind(r.line.id),
+            Some(SourceKind::KaraokePart {
+                translation: false,
+                ..
+            })
+        );
+        if is_kanji {
+            text = swap_tags_str(&text, self.format, "");
+        } else if self.tags_swapped() {
             text = swap_tags_str(&text, self.format, self.effective_tag_swap());
         }
         *r.shown_text.borrow_mut() = Some(CachedShownText {
