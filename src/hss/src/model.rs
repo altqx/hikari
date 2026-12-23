@@ -882,6 +882,13 @@ pub struct MuxTrackBlock {
     pub meta: BlockMeta,
 }
 
+impl MuxTrackBlock {
+    /// Whether the key is another file's path, not `this` or a track of the source video.
+    pub fn names_a_file(&self) -> bool {
+        self.key != "this" && !self.key.starts_with("source ")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MuxAttachmentBlock {
     pub name: String,

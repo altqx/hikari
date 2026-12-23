@@ -428,9 +428,11 @@ pub fn changed_picks(
                 own.key.clone()
             },
             drop: !track.keep,
-            name: pick([&track.name, &shown.name, &first.name], &own.name, |name| {
-                Ok(name.clone().unwrap_or_default())
-            })?,
+            name: pick(
+                [&name_of(track), &name_of(shown), &name_of(first)],
+                &own.name,
+                |name| Ok((*name).to_owned()),
+            )?,
             language: pick(
                 [&track.language, &shown.language, &first.language],
                 &own.language,
@@ -451,6 +453,10 @@ pub fn changed_picks(
     }
     picks.track = if differ { tracks } else { Vec::new() };
     Ok(picks)
+}
+
+fn name_of(track: &MuxTrackPlan) -> &str {
+    track.name.as_deref().unwrap_or_default()
 }
 
 fn is_same_track(

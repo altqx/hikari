@@ -852,7 +852,7 @@ fn path_str(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
-fn split_shell_options(input: &str) -> Vec<String> {
+pub(super) fn split_shell_options(input: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current: Option<String> = None;
     let mut quote: Option<char> = None;
