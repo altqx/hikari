@@ -1,5 +1,7 @@
 #![no_main]
 
+use std::sync::atomic::AtomicBool;
+
 use hikari_matroska::mux::chapters::{parse_chapters_ogm, parse_chapters_xml};
 use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
 use hikari_matroska::mux::mtxcfg::{MtxcfgPlace, import_mtxcfg};
@@ -15,6 +17,8 @@ fuzz_target!(|input: &[u8]| {
             let name = file.is_relative().then(|| file.to_string_lossy());
             name.map(|name| name.into_owned())
         },
+        known: &[],
+        cancel: &AtomicBool::new(false),
     };
     let _ = import_mtxcfg(input, place);
     if let Ok(text) = std::str::from_utf8(input) {
