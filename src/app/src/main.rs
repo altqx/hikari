@@ -673,9 +673,16 @@ fn check_service_registry(
 }
 
 fn build_webview_backend() -> Arc<dyn WebViewBackend> {
-    #[cfg(feature = "webview-panel")]
+    #[cfg(all(feature = "webview-panel", target_os = "windows"))]
     {
-        Arc::new(hikari_webview_wry::WryWebViewBackend)
+        let folders = UserFolder::locate(&UserFolderEnv::current(false, None));
+        Arc::new(hikari_webview_wry::WryWebViewBackend::keeping_data_in(
+            folders.web_view_data(),
+        ))
+    }
+    #[cfg(all(feature = "webview-panel", not(target_os = "windows")))]
+    {
+        Arc::new(hikari_webview_wry::WryWebViewBackend::default())
     }
     #[cfg(all(not(feature = "webview-panel"), target_os = "linux"))]
     {
