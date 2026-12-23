@@ -956,7 +956,12 @@ Lua's `math.*` and the node engine use a bundled, correctly rounded maths librar
 
   - The merge driver matches Lines by id. It merges as the Merge tab does, and keeps both of two Lines inserted at the same place, ordered by start (Q882). It leaves Git's markers around conflicting blocks only.
   - The diff driver prints changes per Line.
-  - `[change]` blocks merge by id and field by field, as other blocks do. When both sides changed the same generated Line, each has its own block: both are kept, the first one applies, and Problems lists the other.
+  - `[change]` blocks merge by id and field by field, as other blocks do, with these rules:
+    - An old value and its new one (`was-layer:` and `layer:`, `was-text:` and `>`) come from the same side. They conflict when the sides give different new values.
+    - `at:` and `source-times:` come from the same side too, and never conflict: a moment is right with the times beside it.
+    - `removed` on one side and another change on the other conflict.
+    - When both sides started to change the same generated Line (the same `source:`, `by:`, `node:`, `at:`, `unit:` and `source-times:`), their two blocks merge as one, with our id. So two people who changed different values of it both keep them.
+    - Two blocks that name the same Line in other words, after a syllable was added on one side for example, are both kept. The first one applies, and Problems lists the other.
 
 ### Merging in Git
 
