@@ -370,9 +370,9 @@ mod tests {
 
     const FILE: &str = "HikariSub Source 1\nseed: a2b3c4d5\n\n\
         [style Romaji]\nfont: 60 Arial\n\n[style English]\nfont: 40 Arial\n\n\
-        [line k2d4n2ce] 0:00 0:01\nstyle: English\nPlain\n\n\
+        @k2d4n2ce 0 1\nstyle: English\n> Plain\n\n\
         [karaoke k7d4n2ce] 0:01 0:03\nstyle: Romaji\n~ 0 hi\n\n\
-        # Kept\n[template t5k2m7qa]\ntemplater: aegisub\nclass: syl\nstyle: Romaji\n\
+        # Kept\n[template t5k2m7qa]\nclass: char\ntemplater: karaok\nstyle: Romaji\n\
         style: English\nseed: k7d4n2cf\nbody:\n  {\\an5}\n\n\
         [template t6k2m7qa]\nkind: code\ntemplater: karaok\nclass: once\nbody:\n  -- a\n  x = 1\n";
 
@@ -399,6 +399,12 @@ mod tests {
     #[test]
     fn edits_go_into_their_block_as_one_undo_step_of_the_real_document() {
         let mut real = DocumentSession::from_loaded(open_hss(FILE.as_bytes(), None));
+        let binding = HssBinding::of(real.document()).unwrap();
+        assert!(
+            binding.read_only().is_empty(),
+            "{:?}",
+            binding.diagnostics()
+        );
         let mut templates = HssTemplates::new();
         templates.follow(&real, None);
         let shown: Vec<(String, String)> = templates
@@ -412,7 +418,7 @@ mod tests {
             .collect();
         let row = |effect: &str, text: &str| (effect.to_owned(), text.to_owned());
         assert_eq!(shown.len(), 4, "{shown:?}");
-        assert_eq!(shown[1], row("template syl", "{\\an5}"));
+        assert_eq!(shown[1], row("template char", "{\\an5}"));
         assert_eq!(shown[2], row("code once all", "-- a\nx = 1"));
         assert_eq!(shown[3].0, "karaoke");
 
@@ -420,7 +426,7 @@ mod tests {
             .line_of(&HssId::parse("t5k2m7qa").unwrap())
             .unwrap();
         change(&mut templates, first, |line| {
-            line.effect = b"template syl  notext".to_vec();
+            line.effect = b"template char  notext".to_vec();
             line.text = b"{\\an5\\bord2}".to_vec();
         });
         assert!(templates.write(&mut real));
@@ -433,7 +439,7 @@ mod tests {
         );
         templates.follow(&real, Some(first));
         let typed = templates.session.document().line(first).unwrap();
-        assert_eq!(typed.effect, b"template syl  notext");
+        assert_eq!(typed.effect, b"template char  notext");
 
         assert!(real.undo());
         assert_eq!(written(&real), FILE);
