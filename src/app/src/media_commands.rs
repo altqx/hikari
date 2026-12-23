@@ -801,15 +801,13 @@ fn tell_invalid_keyframes(level: ToastLevel, cx: &mut App) {
 
 /// Why [`replace_keyframes`] kept the old keyframes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum ReplaceKeyframesError {
     NoVideo,
     NotWritten,
-    NotOpened(String),
+    NotOpened,
 }
 
 /// Replaces the open video's keyframes. With `file`, writes them there first and opens that file.
-#[allow(dead_code)]
 pub fn replace_keyframes(
     frames: &[i32],
     file: Option<&Path>,
@@ -829,7 +827,7 @@ pub fn replace_keyframes(
     let rows: Vec<i64> = frames.iter().copied().map(i64::from).collect();
     atomic_write(path, hikari_keyframes::format(&rows).as_bytes(), None)
         .map_err(|_| ReplaceKeyframesError::NotWritten)?;
-    load_keyframes_file(path, cx).map_err(ReplaceKeyframesError::NotOpened)
+    load_keyframes_file(path, cx).map_err(|_| ReplaceKeyframesError::NotOpened)
 }
 
 fn open_keyframes_command(
