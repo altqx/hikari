@@ -1,4 +1,5 @@
 use gpui::{App, Pixels, Styled};
+use unicode_bidi::{Direction, get_base_direction};
 
 use crate::overlays::SheetSide;
 use crate::seams_adapters::I18nHandle;
@@ -75,7 +76,7 @@ pub trait LocaleDirectionExt: Styled + Sized {
 
     /// Aligns a field's text the way it reads, whatever the program language is.
     fn text_align_by(self, text: &str) -> Self {
-        self.text_align_for(LayoutDirection::from_rtl(starts_right_to_left(text)))
+        self.text_align_for(text_direction(text))
     }
 
     /// Padding on the side a line starts.
@@ -124,12 +125,9 @@ pub trait LocaleDirectionExt: Styled + Sized {
 
 impl<T: Styled + Sized> LocaleDirectionExt for T {}
 
-fn starts_right_to_left(text: &str) -> bool {
-    text.chars()
-        .find(|c| c.is_alphabetic() || *c == '\u{200F}')
-        .is_some_and(
-            |c| matches!(c as u32, 0x200F | 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF),
-        )
+/// The direction of `text` by its first letter; left-to-right without one, as in "10" or a time.
+pub fn text_direction(text: &str) -> LayoutDirection {
+    LayoutDirection::from_rtl(get_base_direction(text) == Direction::Rtl)
 }
 
 /// Returns `true` if `text` carries pseudo-locale markers (`[...~]`, with optional RTL bidi wraps)

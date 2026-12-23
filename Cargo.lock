@@ -4966,6 +4966,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sys-locale",
+ "unicode-bidi",
 ]
 
 [[package]]
