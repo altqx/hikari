@@ -388,33 +388,13 @@ impl IconBridge {
         }
     }
 
-    pub fn install_plugin_theme(&self, theme: PluginIconTheme) {
+    /// Makes exactly `themes` choosable.
+    pub fn set_plugin_themes(&self, themes: Vec<PluginIconTheme>) {
         let mut state = self.plugins.write().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = state.themes.iter_mut().find(|t| t.id == theme.id) {
-            if *existing == theme {
-                return;
-            }
-            *existing = theme;
-        } else {
-            state.themes.push(theme);
-        }
-        drop(state);
-        self.bump();
-    }
-
-    pub fn uninstall_plugin_theme(&self, id: &str) {
-        let mut state = self.plugins.write().unwrap_or_else(|e| e.into_inner());
-        let before = state.themes.len();
-        state.themes.retain(|t| t.id != id);
-        if state.themes.len() == before {
+        if state.themes == themes {
             return;
         }
-        if state.active_theme_id.as_deref() == Some(id) {
-            state.active_theme_id = None;
-        }
-        if state.preview_theme_id.as_deref() == Some(id) {
-            state.preview_theme_id = None;
-        }
+        state.themes = themes;
         drop(state);
         self.bump();
     }

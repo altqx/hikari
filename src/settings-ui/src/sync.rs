@@ -8,7 +8,8 @@ use hikari_shell::{
     set_active_theme, theme_pair_setting,
 };
 use hikari_theme::{
-    BuiltinTheme, IconBridge, ResolvedTheme, ThemeType, builtin_resolved, picks_from_settings,
+    ColourTheme, IconBridge, PluginColourThemes, ResolvedTheme, ThemeType, colour_themes,
+    effective_colour_theme, picks_from_settings, resolve,
 };
 
 /// Tracks live UI font updates triggered by any write path to `program.font` or `program.fontSize`.
@@ -40,13 +41,15 @@ impl Global for SystemColorScheme {}
 const MIN_UI_FONT_POINTS: f32 = 8.0;
 const MAX_UI_FONT_POINTS: f32 = 48.0;
 
-/// The built-in theme on screen: the chosen one, or its pair for the system's side while following.
+/// The theme on screen: the chosen one, or its pair for the system's side while following.
 pub(crate) fn shown_theme(
     settings: &SettingsEntity,
     system_scheme: Option<ThemeType>,
     window: WindowId,
-) -> BuiltinTheme {
-    BuiltinTheme::effective(
+    cx: &App,
+) -> ColourTheme {
+    effective_colour_theme(
+        &colour_themes(cx),
         &settings.text(ids::APPEARANCE_THEME, window),
         settings.boolean(ids::APPEARANCE_FOLLOW_SYSTEM, window),
         system_scheme.map(ThemeType::is_dark),
@@ -65,18 +68,19 @@ pub fn title_bar_look(follows_system: bool, shown: ThemeType) -> Option<WindowAp
     }
 }
 
-/// Resolves the active built-in theme and user accent/colour picks from `settings`.
+/// Resolves the active theme and user accent/colour picks from `settings`.
 pub fn resolve_theme_from_settings(
     settings: &SettingsEntity,
     system_scheme: Option<ThemeType>,
     window: WindowId,
+    cx: &App,
 ) -> (String, ResolvedTheme) {
-    let builtin = shown_theme(settings, system_scheme, window);
+    let theme = shown_theme(settings, system_scheme, window, cx);
     let accents = settings.list(ids::APPEARANCE_ACCENTS, window);
     let colours = settings.list(ids::APPEARANCE_COLOURS, window);
-    let picks = picks_from_settings(builtin.id(), &accents, &colours);
-    let resolved = builtin_resolved(builtin, &picks);
-    (builtin.id().to_owned(), resolved)
+    let picks = picks_from_settings(&theme.id, &accents, &colours);
+    let resolved = resolve(&theme.file, &picks);
+    (theme.id, resolved)
 }
 
 fn font_from_settings(settings: &SettingsEntity, window: WindowId) -> (SharedString, f32) {
@@ -118,7 +122,7 @@ pub fn apply_settings_to_app(
         hidden_status_items,
     ) = {
         let s = settings.read(cx);
-        let (id, resolved) = resolve_theme_from_settings(s, system_scheme, WindowId(0));
+        let (id, resolved) = resolve_theme_from_settings(s, system_scheme, WindowId(0), cx);
         let (family, points) = font_from_settings(s, WindowId(0));
         let lang = s.text(ids::PROGRAM_LANGUAGE, WindowId(0));
         let icon_theme = s.text(ids::APPEARANCE_ICON_THEME, WindowId(0));
@@ -311,7 +315,15 @@ pub fn install_settings_live_sync(cx: &mut App) -> Subscription {
 
     apply_settings_to_app(&settings, &i18n, system_scheme, cx);
 
-    cx.subscribe(&settings, move |settings, event: &SettingsChanged, cx| {
+    let shown = settings.clone();
+    let on_themes = cx.observe_global::<PluginColourThemes>(move |cx| {
+        let scheme = cx.try_global::<SystemColorScheme>().and_then(|s| s.0);
+        let (theme_id, resolved) =
+            resolve_theme_from_settings(shown.read(cx), scheme, WindowId(0), cx);
+        set_active_theme(theme_id, resolved, cx);
+        cx.refresh_windows();
+    });
+    let on_settings = cx.subscribe(&settings, move |settings, event: &SettingsChanged, cx| {
         let scheme = cx.try_global::<SystemColorScheme>().and_then(|s| s.0);
         let appearance_changed = event.full_reload
             || event
@@ -343,7 +355,7 @@ pub fn install_settings_live_sync(cx: &mut App) -> Subscription {
 
         if appearance_changed {
             let (theme_id, resolved) =
-                resolve_theme_from_settings(settings.read(cx), scheme, WindowId(0));
+                resolve_theme_from_settings(settings.read(cx), scheme, WindowId(0), cx);
             set_active_theme(theme_id, resolved, cx);
         }
         if icon_theme_changed {
@@ -398,7 +410,8 @@ pub fn install_settings_live_sync(cx: &mut App) -> Subscription {
                 .list(ids::STATUS_BAR_HIDDEN_ITEMS, WindowId(0));
             apply_status_bar_hidden_items(&hidden, cx);
         }
-    })
+    });
+    Subscription::join(on_settings, on_themes)
 }
 
 /// Convenience helper for applying a batch of setting values on [`SettingsEntity`] with full
