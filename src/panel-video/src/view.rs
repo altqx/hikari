@@ -1637,6 +1637,7 @@ impl VideoPanelView {
             if let Some(source) = self.active_source(cx) {
                 source.on_play_pause_requested();
             }
+            self.rest_later(cx);
         }
         self.fullscreen = false;
         self.fullscreen_monitor = None;
@@ -1979,10 +1980,14 @@ impl VideoPanelView {
             cx.background_executor().timer(REST_AFTER).await;
             let _ = this.update(cx, |view, cx| {
                 view.rest_wait = None;
-                if let Some(source) = view.active_source(cx).filter(|_| !view.playing) {
-                    source.rest();
-                    cx.notify();
+                let Some(source) = view.active_source(cx).filter(|_| !view.playing) else {
+                    return;
+                };
+                if source.is_seeking() {
+                    return view.rest_later(cx);
                 }
+                source.rest();
+                cx.notify();
             });
         }));
     }

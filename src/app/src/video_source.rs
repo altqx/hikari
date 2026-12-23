@@ -1568,6 +1568,7 @@ impl VideoFrameSource for LiveVideoFrameSource {
     fn rest(&self) {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if !s.session.is_playing() {
+            s.sync_cached_frames(false);
             s.session.rest();
             self.window_memory.free();
         }
@@ -2751,7 +2752,12 @@ mod tests {
                 "only {borrowed} pictures in the window's memory"
             );
 
-            assert!(source.poll_vsync(at(start + 800), 0, false), "drawn again");
+            if round == 0 {
+                assert!(source.poll_vsync(at(start + 800), 0, false), "drawn again");
+            } else {
+                source.on_play_pause_requested();
+                source.rest();
+            }
             let kept = source.current_video_frame().expect("a picture");
             let frame = source.presented_frame().expect("a frame");
             assert!(frame > paused_at);

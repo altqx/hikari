@@ -374,6 +374,9 @@ fn run<S: PictureSource>(
         let still_useful = |state: &State| {
             !state.restart && !state.closing && state.wanted.is_some_and(|wanted| wanted <= frame)
         };
+        if !still_useful(&shared.lock()) {
+            continue;
+        }
         let lent = borrow_picture_memory(lender, &picture, |time| {
             let state = shared.lock();
             let waited = shared
