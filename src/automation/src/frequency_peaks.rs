@@ -3,8 +3,9 @@ pub const SPECTRUM_DOUBLE_LENGTH: usize = SPECTRUM_LINE_LENGTH * 2;
 
 pub type SpectrumLine = [f32; SPECTRUM_LINE_LENGTH];
 
-pub trait AudioPcmSource {
+pub trait AudioPcmSource: Send + Sync {
     fn sample_rate(&self) -> i32;
+    fn sample_count(&self) -> i64;
     fn read(&self, start_sample: i64, out: &mut [i16]);
 }
 
@@ -151,7 +152,11 @@ pub fn legacy_frequency_peaks(
     let range_start = time_start.saturating_mul(i64::from(sample_rate)) / 1000;
     let range_end = time_end.saturating_mul(i64::from(sample_rate)) / 1000;
     let first_line = (range_start as u64) / SPECTRUM_DOUBLE_LENGTH as u64;
-    let last_line = (range_end as u64) / SPECTRUM_DOUBLE_LENGTH as u64;
+    let silent_from = (audio.sample_count().max(0) as u64).div_ceil(SPECTRUM_DOUBLE_LENGTH as u64);
+    let last_line = (range_end as u64 / SPECTRUM_DOUBLE_LENGTH as u64).min(silent_from);
+    if first_line > last_line {
+        return out;
+    }
 
     let index_start = band_index((i64::from(freq_start) / bins_step as i64) as i32);
     let mut index_end = band_index((i64::from(freq_end) / bins_step as i64) as i32);
@@ -207,4 +212,44 @@ pub fn legacy_frequency_peaks(
     }
 
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Tone(i64);
+
+    impl AudioPcmSource for Tone {
+        fn sample_rate(&self) -> i32 {
+            48_000
+        }
+
+        fn sample_count(&self) -> i64 {
+            self.0
+        }
+
+        fn read(&self, start_sample: i64, out: &mut [i16]) {
+            for (at, sample) in (start_sample..).zip(out) {
+                *sample = match at % 48 {
+                    _ if at >= self.0 => 0,
+                    0..24 => 20_000,
+                    _ => -20_000,
+                };
+            }
+        }
+    }
+
+    #[test]
+    fn a_range_without_an_end_stops_where_the_sound_does() {
+        let second = Tone(48_000);
+        let all = legacy_frequency_peaks(&second, 0, i64::MAX, 0, 24_000, 0);
+        assert_eq!(all.times.len(), 25);
+        assert!(all.intensities[0] > 0);
+        assert_eq!(all.intensities[24], 0);
+        let held = legacy_frequency_peaks(&second, 0, i64::MAX, 0, 24_000, 1);
+        assert_eq!(held.times.len(), 1);
+        let after = legacy_frequency_peaks(&second, 5_000, i64::MAX, 0, 24_000, 0);
+        assert!(after.times.is_empty());
+    }
 }

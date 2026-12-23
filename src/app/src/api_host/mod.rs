@@ -30,7 +30,7 @@ use hikari_api::folder_skills::{SkillHost, SkillTiers};
 use hikari_api::{
     AiReviewHost, Api, ApiError as HikariApiError, ApiHost, ApiResult, AutomationHost, Caller,
     CommandHost, DocumentHost, EventBus, FROZEN_REFERENCE_JSON, PanelHost, Problems, ProgramHost,
-    Registry, RowMarks, SettingsHost, WorkspaceDocument, check_write_place,
+    Registry, RowMarks, SettingsHost, VideoFrameData, WorkspaceDocument, check_write_place,
 };
 use hikari_automation_ui::AutomationRuntimeHandle;
 use hikari_document::{DocumentId, SessionGenerations};
@@ -49,6 +49,7 @@ use serde_json::Value;
 
 use crate::audio_wiring::shown_audio_peaks;
 use crate::automation_plugins::formats::file_format;
+use crate::video_source::LiveVideoFrameSource;
 use crate::video_wiring::live_video;
 use automation::{AutomationPort, watch_macros};
 use commands::{CommandsPort, RanCommands, watch_commands};
@@ -681,6 +682,24 @@ fn studio(cx: &mut App) -> Option<Rc<Studio>> {
     })
     .detach();
     Some(studio)
+}
+
+/// Reads one frame of `live` off the UI thread, with `script` drawn on it if given.
+pub(crate) fn read_picture(
+    live: &Arc<LiveVideoFrameSource>,
+    frame: u64,
+    script: Option<Vec<u8>>,
+    cx: &mut App,
+) -> impl Future<Output = Option<VideoFrameData>> + use<> {
+    let work = OpenVideo::of(live).map(|video| Wanted::Video(video.picture(frame, script)));
+    let waiting: StillWaiting = Arc::new(|| true);
+    let asked = work.and_then(|work| Some(studio(cx)?.run(work, &waiting)));
+    async move {
+        match asked?.await {
+            Ok(Done::Picture(picture)) => picture,
+            _ => None,
+        }
+    }
 }
 
 fn close_other_videos(cx: &App) {
