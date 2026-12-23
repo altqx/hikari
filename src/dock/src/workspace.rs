@@ -35,7 +35,7 @@ use crate::panel::{
     PanelCatalog, PanelInfo, PanelMinimums, PanelState, find_panel_placement, panel_least_for_body,
     register_window_catalog, unregister_window_catalog,
 };
-use crate::panel_drag::{PanelDrop, drag_tracker, dropped_on_area};
+use crate::panel_drag::{PanelDrop, drag_tracker, dropped_on_area, edge_highlight};
 use crate::place::{PanelPlace, docked_rect};
 use crate::pointer::report_moved_focus;
 use crate::separator::border_layer;
@@ -2203,6 +2203,11 @@ impl Render for DockWorkspace {
                         ))
                     })
                     .child(self.middle_measurer(cx))
+                    .children(edge_highlight(
+                        &self.floating_host,
+                        window.window_handle().window_id(),
+                        cx,
+                    ))
                     .children(
                         self.center_overlay
                             .clone()

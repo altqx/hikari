@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui::{AnyWindowHandle, App, AppContext as _, Bounds, Pixels, Point, Size, Task};
+use gpui::{AnyWindowHandle, App, Bounds, Pixels, Point, Size, Task};
 use hikari_dock::window_under;
 use hikari_settings::WindowId;
 use hikari_shell::{TabId, WorkspaceHandle, is_shell_window_open, shell_window_of};

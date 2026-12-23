@@ -745,7 +745,7 @@ mod tests {
                 assert_eq!(dragged_place(&moved, place, x), place, "from {from} at {x}");
             }
         }
-        let dropped = [-5.0, 49.0, 50.0, 1000.0].map(|x| dropped_place(&widths, x));
+        let dropped = [-5.0, 29.0, 30.0, 1000.0].map(|x| dropped_place(&widths, x));
         assert_eq!(dropped, [0, 0, 1, widths.len()]);
         assert_eq!(dragged_place(&widths, 0, 199.0), 0);
         assert_eq!(dragged_place(&widths, 0, 200.0), 1);
