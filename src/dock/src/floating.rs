@@ -269,7 +269,7 @@ fn single_group_title(area: &DockArea, catalog: &PanelCatalog, cx: &App) -> Opti
     catalog.get(name).map(|entry| entry.title())
 }
 
-fn collect_state_panel_names(state: &PanelState, out: &mut Vec<String>) {
+pub(crate) fn collect_state_panel_names(state: &PanelState, out: &mut Vec<String>) {
     match state.info {
         PanelInfo::Panel(_) => {
             if !state.panel_name.is_empty() && !out.contains(&state.panel_name) {
