@@ -6,7 +6,7 @@ use gpui::{
     ImageFormat, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, ScrollHandle,
     SharedString, Styled, Window, div, img, prelude::*, px,
 };
-use hikari_shell::controls::{ControlColours, ToolButton, rgba};
+use hikari_shell::controls::{ControlColours, ScrollBar, ToolButton, rgba};
 use hikari_shell::{DialogContent, DialogWindowSpec};
 
 use super::dialog_window::{
@@ -411,6 +411,7 @@ impl Render for CreditsDialog {
                     list_box,
                     "creditsComponents",
                     &self.scroll,
+                    ScrollBar::vertical("creditsComponents-scroll-bar", &self.scroll).always_on(),
                     6.0,
                     components,
                 ))

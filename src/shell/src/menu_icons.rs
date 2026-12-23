@@ -100,6 +100,7 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("GLOBAL_LOAD_LAST_SESSION", "last-session"),
     ("GLOBAL_MARGINS_TO_POSITION", "margins-to-pos"),
     ("GLOBAL_MOVE_TAB_TO_NEW_WINDOW", "tab-to-new-window"),
+    ("GLOBAL_MUX_TO_MKV", "mux"),
     ("GLOBAL_NEXT_AI_CHANGE", "chevron-down"),
     ("GLOBAL_NEXT_FRAME", "frame-next"),
     ("GLOBAL_NEXT_SUBTITLE_BOUNDARY", "video-to-end-time"),
@@ -288,6 +289,10 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("VIDEO_ASPECT_RATIO", "aspect-ratio"),
     ("VIDEO_COPY_COORDS", "copy-position"),
     ("VIDEO_COPY_FRAME_TO_CLIPBOARD", "frame-copy"),
+    (
+        "VIDEO_COPY_SUBBED_FRAME_TO_CLIPBOARD",
+        "frame-copy-subtitles",
+    ),
     ("VIDEO_COPY_SUBTITLES_TO_CLIPBOARD", "subtitles-copy"),
     ("VIDEO_DELETE_FILE", "close-video"),
     ("VIDEO_FULL_SCREEN", "fullscreen"),

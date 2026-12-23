@@ -13,7 +13,7 @@ use hikari_panel_tabs::DocumentTabBar;
 use hikari_shell::{
     BarCommand, CommandRegistry, I18nHandle, InlineBarAction, InlineBarParts, InlineBarSeverity,
     InlineBarSpec, LocaleChanged, OnBarClose, PushButtonKind, WorkspaceHandle, inline_bar,
-    inline_bar_order, inline_bars, register_inline_bar_source,
+    inline_bar_order, inline_bars, register_inline_bar_source, shell_window_of,
 };
 use serde_json::Value;
 
@@ -68,11 +68,11 @@ pub fn install(cx: &mut App) {
         active_document: None,
         stale,
     });
-    register_inline_bar_source(inline_bar_order::STARTUP_OFFER, startup_bar, cx);
+    register_inline_bar_source(inline_bar_order::STARTUP_OFFER, |_, cx| startup_bar(cx), cx);
     for (order, query) in QUERY_BARS {
         register_inline_bar_source(
             order,
-            move |cx| {
+            move |_, cx| {
                 cx.try_global::<StartupOffer>()
                     .and_then(|state| state.query_bars.get(query).cloned())
                     .unwrap_or_default()
@@ -426,7 +426,9 @@ impl BannerStrip {
 impl Render for BannerStrip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let strip = cx.entity().downgrade();
-        let bars: Vec<AnyElement> = inline_bars(cx)
+        let shell = shell_window_of(window.window_handle().window_id(), cx);
+        let bars: Vec<AnyElement> = shell
+            .map_or_else(Vec::new, |shell| inline_bars(shell, cx))
             .into_iter()
             .map(|spec| render_bar(spec, &strip, window, cx))
             .collect();

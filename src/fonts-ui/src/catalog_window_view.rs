@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
@@ -17,7 +18,8 @@ use hikari_settings::{
 };
 use hikari_shell::{
     AppDialog, ClashAction, ClashReviewSpec, ClashRow, ClashRowResult, DialogContent,
-    DialogWindowSpec, I18nHandle, LocaleChanged, LogNoticeRequest, LogSeverity, SettingsHandle,
+    DialogWindowSpec, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nHandle,
+    LocaleChanged, LogNoticeRequest, LogSeverity, OpenFileRequest, SettingsHandle,
     controls::{
         Button, CheckBox, ControlColours, FieldLook, TierSaveButton, TierTransfer, ToolButton,
         field_frame, icon_element, rgba, tier_transfer_menu,
@@ -581,25 +583,38 @@ impl FontCatalogWindowView {
     }
 
     fn load_file(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
+        let Some(backend) = cx
+            .try_global::<FileDialogService>()
+            .map(|service| service.backend().clone())
+        else {
+            return;
+        };
+        let title = "fonts-choose-font-catalogue-file";
+        let request = OpenFileRequest {
+            role: FileDialogRole::Custom("fontCatalog"),
+            prompt_ftl: title.into(),
+            filters: vec![FileFilter::new("fonts-text-files-txt", ["txt"])],
             multiple: false,
-            prompt: None,
-            ..Default::default()
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = receiver.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let _ = this.update_in(cx, |this, window, cx| {
-                load_catalogue_file(&this.state, &path, window, cx);
-            });
-        })
-        .detach();
+            initial_dir: None,
+        };
+        let (state, window) = (self.state.clone(), window.window_handle());
+        backend.open_files(
+            request,
+            PathBuf::new(),
+            tr(cx, title).into(),
+            cx,
+            Box::new(move |outcome, cx| {
+                let FileDialogOutcome::Selected(paths) = outcome else {
+                    return;
+                };
+                let Some(path) = paths.into_iter().next() else {
+                    return;
+                };
+                let _ = window.update(cx, |_, window, cx| {
+                    load_catalogue_file(&state, &path, window, cx);
+                });
+            }),
+        );
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {

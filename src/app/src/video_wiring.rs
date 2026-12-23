@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::{App, BorrowAppContext, Entity, Global, Subscription, Window};
-use hikari_ass::{SaveOptions, encode_ass, load_subtitle};
+use hikari_ass::{SaveOptions, encode_ass};
 use hikari_dock::DockWorkspace;
 use hikari_document::{
     DocumentId, DocumentSession, Selection, SharedLine, StagedOpen, SubtitleDocument,
+    parse_subtitle_file,
 };
 use hikari_editor::EDITOR_PANEL_NAME;
 use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
@@ -38,9 +39,10 @@ use hikari_video::timing::line_at_video_time;
 use hikari_vsfiltermod::{PROVIDER as VSFILTERMOD_PROVIDER, VsFilterModRendererFactory};
 use serde_json::json;
 
+use crate::background_open::load_options;
 use crate::media_tabs::{media_path, video_asked, video_shown};
 use crate::video_open::VideoAudio;
-use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot};
+use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot, SubtitleDrawing};
 use crate::windows::video_fullscreen;
 
 pub const MAX_SUBTITLE_BYTES: u64 = 64 << 20;
@@ -364,9 +366,14 @@ pub fn install_subtitle_providers(cx: &mut App) {
                 if event.full_reload || event.changed_ids.contains(&ids::VIDEO_SUBTITLE_PROVIDER) {
                     apply_subtitle_provider_setting(cx);
                 }
+                let drawn_by = [ids::VIDEO_PREVIEW_SUBTITLES_AT, ids::VIDEO_RENDER_COST];
+                if event.full_reload || drawn_by.iter().any(|id| event.changed_ids.contains(id)) {
+                    apply_subtitle_drawing_settings(cx);
+                }
             })
         });
     cx.set_global(SubtitleProviderGuard { subscription });
+    apply_subtitle_drawing_settings(cx);
     cx.spawn(async move |cx| {
         let found = cx
             .background_executor()
@@ -387,6 +394,19 @@ pub fn install_subtitle_providers(cx: &mut App) {
         });
     })
     .detach();
+}
+
+fn apply_subtitle_drawing_settings(cx: &mut App) {
+    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.read(cx)) else {
+        return;
+    };
+    let drawing = SubtitleDrawing {
+        at_screen_size: settings.integer(ids::VIDEO_PREVIEW_SUBTITLES_AT, WindowId(0)) == 1,
+        count_cost: settings.boolean(ids::VIDEO_RENDER_COST, WindowId(0)),
+    };
+    if let Some(live) = cx.try_global::<LiveVideoHandle>() {
+        live.0.set_subtitle_drawing(drawing);
+    }
 }
 
 fn apply_subtitle_provider_setting(cx: &mut App) {
@@ -527,9 +547,8 @@ fn sync_media_timeline(source: &LiveVideoFrameSource, cx: &mut App) {
 /// Opens a regular subtitle file (bounded to [`MAX_SUBTITLE_BYTES`]) into `WorkspaceEntity` and pushes ASS bytes to [`LiveVideoHandle`].
 pub fn open_subtitle_file(path: &Path, cx: &mut App) -> Result<usize, String> {
     let bytes = read_bounded_regular_file(path, MAX_SUBTITLE_BYTES)?;
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("ass");
-    let loaded = load_subtitle(&bytes, ext)
-        .ok_or_else(|| format!("unrecognized subtitle format: {}", path.display()))?;
+    let loaded = parse_subtitle_file(&bytes, path, &load_options())
+        .map_err(|_| format!("unrecognized subtitle format: {}", path.display()))?;
     let line_count = loaded.document.lines().count();
     let encoded = renderer_script(&loaded.document, cx);
 
@@ -692,6 +711,7 @@ mod tests {
     use super::*;
     use crate::video_open::{cancel_video_open, open_video_then};
     use gpui::AppContext as _;
+    use hikari_ass::load_subtitle;
     use hikari_seams::{
         FontDiagnostic, ServiceError, SubtitleAtlas, SubtitleAtlasStatus, SubtitleDirtyRect,
         SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer, SubtitleSurface,
