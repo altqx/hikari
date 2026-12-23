@@ -1,11 +1,11 @@
-use crate::binding::HssBinding;
+use crate::binding::{HssBinding, document_styles};
 use crate::rows::GeneratedLines;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{GeneratedAssLine, GeneratorFailure, HssBlock, HssId};
 use hikari_subtitle::{
-    Chunked, IntField, Line, LineId, Record, SectionKind, SharedLine, TimeField,
+    Chunked, IntField, Line, LineId, Record, SectionKind, SharedLine, StyleRecord, TimeField,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 /// What the templates, graphs, effects and motion of an open `.hss` have made. It lives beside the
@@ -20,6 +20,9 @@ pub struct GeneratedView {
     pub before_own: Arc<BTreeMap<HssId, usize>>,
     /// Every source that a block makes Lines for.
     pub sources: Arc<BTreeMap<HssId, SourceState>>,
+    /// The styles that templates and graphs made for their Lines, such as the furigana ones. A style of the file
+    /// with the same name stands before it.
+    pub styles: Arc<Vec<StyleRecord>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +85,25 @@ impl HssBinding {
     }
 }
 
+/// Adds each of `styles` that `lines` use and `document` doesn't have.
+pub(crate) fn add_used_styles<'a>(
+    document: &mut SubtitleDocument,
+    styles: &[StyleRecord],
+    lines: impl Iterator<Item = &'a GeneratedAssLine>,
+) {
+    if styles.is_empty() {
+        return;
+    }
+    let used: HashSet<&[u8]> = lines.map(|line| line.style.as_bytes()).collect();
+    let own = document_styles(document).into_iter();
+    let mut known: HashSet<Vec<u8>> = own.map(|style| style.name.clone()).collect();
+    for style in styles {
+        if used.contains(&*style.name) && known.insert(style.name.clone()) {
+            document.append_style(style.fields.clone());
+        }
+    }
+}
+
 /// `document` as the picture shows it: with its generated Lines where a compile puts them. For
 /// showing only, never to edit or save.
 pub fn with_generated_lines(document: &SubtitleDocument, view: &GeneratedView) -> SubtitleDocument {
@@ -132,7 +154,9 @@ pub fn with_generated_lines(document: &SubtitleDocument, view: &GeneratedView) -
         });
     }
     parts.next_line_id = next;
-    SubtitleDocument::new(parts)
+    let mut shown = SubtitleDocument::new(parts);
+    add_used_styles(&mut shown, &view.styles, view.lines.values().flatten());
+    shown
 }
 
 fn push_generated(shown: &mut Vec<Record<SharedLine>>, lines: &[GeneratedAssLine], next: &mut u64) {

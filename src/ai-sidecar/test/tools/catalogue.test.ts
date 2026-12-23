@@ -91,12 +91,14 @@ describe("the tool catalogue", () => {
         }
     });
 
-    test("offers the graph tools in effects, with only save and apply writing", () => {
+    test("offers the graph and generated line tools in effects, with the ones that change a file writing", () => {
         const effects = kOwn.entries.filter((e) => e.group === "effects");
         expect(effects.map((e) => e.tool.name).sort()).toEqual(["effects_apply", "effects_edit", "effects_graph",
-            "effects_graphs", "effects_preview", "effects_save", "nodes_catalogue", "nodes_validate"]);
+            "effects_graphs", "effects_preview", "effects_save", "generated_bake", "generated_remove",
+            "generated_reroll", "generated_update_rules", "nodes_catalogue", "nodes_validate"]);
         expect(effects.filter((e) => !e.tool.annotations.readOnlyHint).map((e) => e.tool.name).sort())
-            .toEqual(["effects_apply", "effects_save"]);
+            .toEqual(["effects_apply", "effects_save", "generated_bake", "generated_remove", "generated_reroll",
+                "generated_update_rules"]);
     });
 
     test("offers the karaoke tools in karaoke, with the templater's apply and the aligner as writes", () => {

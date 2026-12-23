@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod cache;
+mod chance;
 mod frames;
 mod gradient;
 mod graph;
@@ -22,6 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub use cache::{
     CacheSetup, CachedGenerators, FinishedLines, FontContents, GeneratedCache, read_back,
 };
+pub use chance::uses_chance;
 pub use motion_edit::{MotionRefusal, SelectedMotion, remove_motion, selected_motion, set_motion};
 pub use scratch::{WholeFile, generated_line, source_document};
 pub use services::{AudioPeaks, Services};

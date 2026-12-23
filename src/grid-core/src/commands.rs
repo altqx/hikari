@@ -10,8 +10,9 @@ use hikari_subtitle::{
 };
 
 use crate::doc_ext::{
-    append_shared, edit_line, insert_shared_after, insert_shared_before, mark_line_changed, ms,
-    ms_of, select_all_ids, select_only, without_blocks, zero_it,
+    append_shared, edit_line, insert_copy_after, insert_copy_before, insert_shared_after,
+    insert_shared_before, mark_line_changed, ms, ms_of, select_all_ids, select_only,
+    without_blocks, zero_it,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,10 +176,10 @@ pub fn insert_with_frame_times(
             let mut prev: Option<LineId> = None;
             for copy in &copies {
                 let id = match prev {
-                    Some(p) => insert_shared_after(doc, p, copy.clone()),
+                    Some(p) => insert_copy_after(doc, p, copy.clone()),
                     None => match where_ {
-                        InsertWhere::Before => insert_shared_before(doc, first, copy.clone()),
-                        InsertWhere::After => insert_shared_after(doc, last, copy.clone()),
+                        InsertWhere::Before => insert_copy_before(doc, first, copy.clone()),
+                        InsertWhere::After => insert_copy_after(doc, last, copy.clone()),
                     },
                 };
                 let Some(id) = id else {
@@ -233,7 +234,7 @@ pub fn duplicate_lines(
             added.clear();
             let mut prev = last_in_run;
             for copy in &copies {
-                let Some(id) = insert_shared_after(doc, prev, copy.clone()) else {
+                let Some(id) = insert_copy_after(doc, prev, copy.clone()) else {
                     return false;
                 };
                 added.push(id);

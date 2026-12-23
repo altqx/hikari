@@ -55,6 +55,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "",
     ),
     (
+        "GLOBAL_BAKE_ALL_GENERATED_LINES",
+        "main-window-bakes-every-generated-line",
+        "",
+    ),
+    (
         "GLOBAL_BLUR_AND_GLOW_LAYERS",
         "main-window-builds-glow-border-and-shadow",
         "",
@@ -417,6 +422,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "",
     ),
     (
+        "GLOBAL_REROLL_ALL_GENERATED_LINES",
+        "main-window-rerolls-every-generated-line",
+        "",
+    ),
+    (
         "GLOBAL_REVERT_MOTION_DATA",
         "main-window-puts-the-tracked-lines-of",
         "",
@@ -678,6 +688,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "",
     ),
     (
+        "GLOBAL_UPDATE_GENERATED_LINE_RULES",
+        "main-window-updates-the-rules",
+        "",
+    ),
+    (
         "GRID_SUBS_FROM_MKV",
         "main-window-imports-a-subtitle-track-from",
         "",
@@ -690,6 +705,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
     (
         "VIEW_RESET_SIDE_BARS",
         "workspace-puts-the-side-bars-back",
+        "",
+    ),
+    (
+        "app.hss.run_templates",
+        "main-window-runs-the-templates",
         "",
     ),
     (

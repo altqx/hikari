@@ -1482,6 +1482,11 @@ impl KaraokeBlock {
     pub fn source_text(&self) -> String {
         build_karaoke_text(self, true)
     }
+
+    /// The Lines it compiles to when no template runs on it: the sung one, its kanji and its translation.
+    pub fn plain_lines(&self) -> Vec<Line> {
+        compile_karaoke_builtin(self, &HashMap::new())
+    }
 }
 
 fn build_karaoke_text(kara: &KaraokeBlock, include_source_markers: bool) -> String {

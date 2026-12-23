@@ -4680,6 +4680,7 @@ dependencies = [
  "hikari-editor-core",
  "hikari-grid-core",
  "hikari-hss",
+ "hikari-hss-generate",
  "hikari-hss-session",
  "hikari-i18n",
  "hikari-perf",
