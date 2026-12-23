@@ -1,4 +1,5 @@
 use crate::attachments::{AddedFile, Attachments, MissingFile, NameOnDisk, lost_files};
+use crate::change_follow::LeftOut;
 use crate::convert::Converted;
 use crate::draft::{Draft, DraftBlock};
 use crate::follow::follow;
@@ -96,6 +97,7 @@ pub struct HssBinding {
     pub(crate) included: Option<Arc<IncludedContent>>,
     opened_origins: Arc<HashMap<LineId, Origin>>,
     pub(crate) karaoke: Arc<KaraokeEdits>,
+    pub(crate) left_out: Option<LeftOut>,
     baseline_info: Arc<[InfoPair]>,
     baseline_styles: Arc<[StyleRecord]>,
     baseline_media: Media,
@@ -390,6 +392,7 @@ impl HssBinding {
             included: included.map(Arc::new),
             opened_origins: Arc::new(origins),
             karaoke: Arc::default(),
+            left_out: None,
             include_problems,
             diagnostics,
             new_ids: Arc::default(),
@@ -443,6 +446,11 @@ impl HssBinding {
 
     pub fn hss(&self) -> &HssDocument {
         &self.hss
+    }
+
+    /// The changes of generated Lines that the last edit which had to leave some out left out.
+    pub fn left_out(&self) -> Option<LeftOut> {
+        self.left_out
     }
 
     pub(crate) fn origin(&self, line: LineId) -> Option<&Origin> {

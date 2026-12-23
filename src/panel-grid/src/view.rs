@@ -2018,6 +2018,7 @@ impl GridView {
         is_source.then(|| GeneratedMenu {
             kind: blocks.iter().find_map(|block| GeneratorKind::of(block)),
             uses_chance: blocks.iter().any(|block| uses_chance(block)),
+            has_changes: binding.changes().any(|change| change.source == id),
         })
     }
 

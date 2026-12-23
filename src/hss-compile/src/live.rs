@@ -54,6 +54,13 @@ impl LiveLines {
         }
     }
 
+    /// As [`to_make_again`](Self::to_make_again), for one source.
+    pub fn to_make_source_again(&self, source: &HssId) -> Self {
+        let mut again = self.clone();
+        again.made.remove(source);
+        again
+    }
+
     /// The Lines of `document` as it is now. Only sources whose blocks changed run again, those in
     /// `first` before the others. A block that fails takes only its own Lines away, unlike in a
     /// compile, and its source keeps the Lines it had. `tell` hears what there is so far. `None`
@@ -217,6 +224,7 @@ impl LiveLines {
                 calls,
                 origins: made.origins,
                 removed: made.removed,
+                read_with: made.read_with,
             };
             Arc::make_mut(&mut self.view.made).insert(id.clone(), Arc::new(made_lines));
             let before_own = Arc::make_mut(&mut self.view.before_own);

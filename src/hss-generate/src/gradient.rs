@@ -1,12 +1,13 @@
 use crate::{Inputs, Made, generated_line, source_document};
 use hikari_hss::{
-    EffectBlock, ExtraItem, GeneratorContext, GeneratorFailure, HssBlock, format_hss_number,
+    EffectBlock, ExtraItem, GeneratorContext, GeneratorFailure, HssBlock, MadePlace,
+    format_hss_number,
 };
 use hikari_visual_tools::gradient_geometry::{MaskFrame, Point};
 use hikari_visual_tools::tag_lerp::{self, Blend, Kind, Value};
 use hikari_visual_tools::transform::Context;
 use hikari_visual_tools::{
-    GradientMaskShape as Shape, GradientMode as Mode, GradientSource, GradientSpec,
+    GradientChange, GradientMaskShape as Shape, GradientMode as Mode, GradientSource, GradientSpec,
     GradientTagStops, gradient_change, gradient_changes, gradient_is_between_lines,
     gradient_problem_id, gradient_tags, start_ms,
 };
@@ -361,8 +362,22 @@ pub(crate) fn lines(
         gradient_change(&spec, last, (index, count), measure).map(Some)
     };
     let change = change.map_err(|problem| GeneratorFailure::Tool(gradient_problem_id(problem)))?;
-    let made = change.map(|change| change.lines(&last.record));
-    Ok(Some(made.iter().flatten().map(generated_line).collect()))
+    let place = MadePlace::new(effect.id.clone());
+    let millionths = |part: f64| (part * 1_000_000.0).round() as i64;
+    let made = change.map(|change| {
+        let lines = change.lines(&last.record);
+        let places = match change {
+            GradientChange::Strips(strips) => strips
+                .iter()
+                .map(|strip| (millionths(strip.from), millionths(strip.to)))
+                .map(|(from, to)| place.clone().stretch("along", from, to))
+                .collect(),
+            GradientChange::Text(_) => vec![place],
+        };
+        let lines = lines.iter().map(generated_line).zip(places);
+        lines.map(|(line, place)| line.at(place)).collect()
+    });
+    Ok(Some(made.unwrap_or_default()))
 }
 
 #[cfg(test)]

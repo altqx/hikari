@@ -36,6 +36,8 @@ pub struct MadeLines {
     pub origins: Vec<GeneratedOrigin>,
     /// The made Lines that a change removes, by number, with the change.
     pub removed: Vec<(usize, HssId)>,
+    /// The changes that are in Lines read back from a compiled ASS, so that nobody can say in which.
+    pub read_with: Vec<HssId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

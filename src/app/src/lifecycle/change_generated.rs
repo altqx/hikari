@@ -1,0 +1,490 @@
+//! "Change only this line": one generated Line of an open `.hss` is made different, and its block stays.
+
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Global, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
+};
+use gpui_component::input::{InputState, TextareaState};
+use hikari_ass::ass_time_text;
+use hikari_document::DocumentId;
+use hikari_hss::{GeneratedAssLine, HssId, parse_hss_time};
+use hikari_hss_session::{
+    EditableLine, GeneratedEditError, HssBinding, change_generated_line, editable_line,
+    remove_changes, remove_generated_line,
+};
+use hikari_panel_grid::context_menu::UNDO_GENERATED_CHANGES as UNDO_CHANGES;
+use hikari_shell::controls::{EditableComboBox, FooterRole, TextArea, TextField};
+use hikari_shell::{
+    CommandError, CommandRegistry, DialogContent, DialogWindowSpec, GeneratedLinesReady,
+    GeneratedLinesStore, LogNoticeRequest, LogSeverity, Modality, post_notice,
+};
+use hikari_subtitle::{DocumentTime, LineId, Record, SectionKind};
+use serde_json::{Value, json};
+
+use super::dialog_window::{
+    accept, body_text, close, default_button, footer, open_hosted, palette, plain_button, row, tr,
+    tr_args, tr_count,
+};
+use super::generated_lines::{Open, change_or_tell, close_bar_in, line_in, open_in, view_of};
+use crate::generated_lines::make_to_change;
+
+const ID: &str = "changeGeneratedLine";
+pub(super) const CHANGE_LINE: &str = "hss.generated.change_line";
+pub(super) const UNDO_CHANGE: &str = "hss.generated.undo_change";
+const REMOVE_LINES: &str = "GLOBAL_REMOVE_LINES";
+const WIDTH: f32 = 520.0;
+const TIME_WIDTH: f32 = 110.0;
+const LAYER_WIDTH: f32 = 72.0;
+
+#[derive(Clone, Copy)]
+struct Place {
+    document: DocumentId,
+    source: LineId,
+    index: usize,
+    revision: u64,
+}
+
+struct ChangeGenerated {
+    place: Place,
+    row: usize,
+    before: GeneratedAssLine,
+    change: Option<HssId>,
+    styles: Vec<SharedString>,
+    text: Entity<TextareaState>,
+    start: Entity<InputState>,
+    end: Entity<InputState>,
+    layer: Entity<InputState>,
+    style: Entity<InputState>,
+    default: FocusHandle,
+}
+
+fn milliseconds(time: DocumentTime) -> i64 {
+    time.microseconds().div_euclid(1000)
+}
+
+fn shown_time(time: DocumentTime) -> String {
+    ass_time_text(milliseconds(time))
+}
+
+fn revision_of(open: &Open, cx: &App) -> u64 {
+    open.session.read(cx).session().revision()
+}
+
+fn styles_of(open: &Open, cx: &App) -> Vec<SharedString> {
+    let session = open.session.read(cx);
+    let sections = session.document().parts().sections.iter();
+    let sections = sections.filter(|section| section.kind == SectionKind::Styles);
+    let styles = sections.flat_map(|section| section.records.iter());
+    let names = styles.filter_map(|record| match record {
+        Record::Style(style) => Some(String::from_utf8_lossy(&style.name).into_owned().into()),
+        _ => None,
+    });
+    names.collect()
+}
+
+fn place_in(args: &Value, open: &Open, cx: &App) -> Result<Place, CommandError> {
+    let index = args.get("index").and_then(Value::as_u64);
+    let index = index.and_then(|index| usize::try_from(index).ok());
+    Ok(Place {
+        document: open.id,
+        source: line_in(args)?,
+        index: index.ok_or_else(|| CommandError::Execution("no generated line".into()))?,
+        revision: revision_of(open, cx),
+    })
+}
+
+fn tell(open: &Open, why: &GeneratedEditError, cx: &mut App) {
+    let text = match why {
+        GeneratedEditError::NotMade(_) => "hss-change-not-ready",
+        GeneratedEditError::NoPlace(_) => "hss-change-no-place",
+        _ => return super::generated_lines::tell_refused(open, why, cx),
+    };
+    let title = tr(cx, "hss-change-line");
+    let mut notice = LogNoticeRequest::new(LogSeverity::Warning, title, tr(cx, text));
+    notice.window = crate::document_commands::window_of(open.id, cx);
+    post_notice(cx, notice);
+}
+
+fn leave_out(open: &Open, place: Place, cx: &mut App) {
+    let view = view_of(open, cx);
+    change_or_tell(open, "hss-change-step-leave-out", cx, tell, |doc| {
+        remove_generated_line(doc, &view, place.source, place.index)
+    });
+}
+
+fn undo_change(open: &Open, change_id: &HssId, cx: &mut App) {
+    let ids = [change_id.clone()];
+    change_or_tell(open, "hss-undo-this-change", cx, tell, |doc| {
+        remove_changes(doc, &ids)
+    });
+}
+
+fn undo_changes_of_active(open: &Open, cx: &mut App) {
+    let ids: Vec<HssId> = {
+        let session = open.session.read(cx);
+        let binding = HssBinding::of(session.document());
+        let source = binding.zip(session.selection().active);
+        let source = source.and_then(|(binding, line)| binding.hss_id(line));
+        let changes = binding.into_iter().flat_map(HssBinding::changes);
+        let changes = changes.filter(|change| Some(&change.source) == source.as_ref());
+        changes.map(|change| change.id.clone()).collect()
+    };
+    change_or_tell(open, "hss-undo-its-changes", cx, tell, |doc| {
+        remove_changes(doc, &ids)
+    });
+}
+
+/// Waits for the Lines a change was asked for, while they are made with their places.
+#[derive(Default)]
+struct Waiting {
+    _for_lines: Option<Subscription>,
+}
+
+impl Global for Waiting {}
+
+type Act = fn(&Open, Place, EditableLine, &mut App);
+
+/// `false` when they were asked for before.
+fn will_act_when_made(open: &Open, place: Place, act: Act, cx: &mut App) -> bool {
+    let binding = HssBinding::of(open.session.read(cx).document());
+    let source = binding.and_then(|binding| binding.hss_id(place.source));
+    if !source.is_some_and(|source| make_to_change(place.document, source, cx)) {
+        return false;
+    }
+    let store = GeneratedLinesStore::global(cx);
+    let waiting = cx.subscribe(&store, move |_, ready: &GeneratedLinesReady, cx| {
+        if ready.document != place.document {
+            return;
+        }
+        cx.set_global(Waiting::default());
+        let open = Open::of(place.document, cx);
+        let open = open.filter(|open| place.revision == revision_of(open, cx));
+        if let Some(open) = open {
+            act_on(&open, place, act, cx);
+        }
+    });
+    cx.set_global(Waiting {
+        _for_lines: Some(waiting),
+    });
+    true
+}
+
+fn line_at(open: &Open, place: Place, cx: &App) -> Result<EditableLine, GeneratedEditError> {
+    let view = view_of(open, cx);
+    let document = open.session.read(cx).document();
+    editable_line(document, &view, place.source, place.index)
+}
+
+fn act_on(open: &Open, place: Place, act: Act, cx: &mut App) {
+    match line_at(open, place, cx) {
+        Ok(line) => act(open, place, line, cx),
+        Err(GeneratedEditError::NotMade(_)) if will_act_when_made(open, place, act, cx) => {}
+        Err(why) => tell(open, &why, cx),
+    }
+}
+
+fn show_window(open: &Open, place: Place, line: EditableLine, cx: &mut App) {
+    let EditableLine { line, change } = line;
+    let row = open.session.read(cx).document().row(place.source);
+    let styles = styles_of(open, cx);
+    let title = tr(cx, "hss-change-line");
+    open_hosted(ID, cx, move |window, cx| {
+        let default = cx.focus_handle().tab_stop(true);
+        let text = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(3, 10)
+                .default_value(line.text.clone())
+        });
+        let mut field = |value: String| {
+            let value = SharedString::from(value);
+            cx.new(|cx| InputState::new(window, cx).default_value(value))
+        };
+        let fields = [
+            field(shown_time(line.start)),
+            field(shown_time(line.end)),
+            field(line.layer.to_string()),
+            field(line.style.clone()),
+        ];
+        let [start, end, layer, style] = fields;
+        text.update(cx, |text, cx| text.focus(window, cx));
+        let view = cx.new(|cx| {
+            for field in [&start, &end, &layer, &style] {
+                cx.observe(field, |_, _, cx| cx.notify()).detach();
+            }
+            ChangeGenerated {
+                place,
+                row: row.map_or(0, |row| row + 1),
+                before: line,
+                change,
+                styles,
+                text,
+                start,
+                end,
+                layer,
+                style,
+                default: default.clone(),
+            }
+        });
+        let mut spec = DialogWindowSpec::new(ID, title);
+        spec.modality = Modality::Window;
+        spec.default_button = Some(default);
+        let on_enter = view.clone();
+        spec.on_enter = Some(Rc::new(move |_, cx| {
+            on_enter.update(cx, |view, cx| view.finish(cx));
+        }));
+        (view, spec)
+    });
+}
+
+/// What the fields say, or `None` while one of them can't be used.
+struct Typed {
+    text: String,
+    start: Option<DocumentTime>,
+    end: Option<DocumentTime>,
+    layer: i64,
+    style: String,
+}
+
+impl ChangeGenerated {
+    fn time(
+        field: &Entity<InputState>,
+        before: DocumentTime,
+        cx: &App,
+    ) -> Option<Option<DocumentTime>> {
+        let typed = field.read(cx).value();
+        let typed = typed.trim();
+        if typed == shown_time(before) {
+            return Some(None);
+        }
+        parse_hss_time(typed, false).ok().map(Some)
+    }
+
+    fn typed(&self, cx: &App) -> Option<Typed> {
+        let start = Self::time(&self.start, self.before.start, cx)?;
+        let end = Self::time(&self.end, self.before.end, cx)?;
+        if end.unwrap_or(self.before.end) < start.unwrap_or(self.before.start) {
+            return None;
+        }
+        let style = self.style.read(cx).value().trim().to_owned();
+        Some(Typed {
+            text: self.text.read(cx).value().replace('\n', "\\N"),
+            start,
+            end,
+            layer: self.layer.read(cx).value().trim().parse().ok()?,
+            style: (!style.is_empty()).then_some(style)?,
+        })
+    }
+
+    /// The Document, while the Line is still the one that the window shows.
+    fn open(&self, cx: &App) -> Option<Open> {
+        let open = Open::of(self.place.document, cx)?;
+        let line = line_at(&open, self.place, cx).ok()?;
+        (line.line == self.before && line.change == self.change).then_some(open)
+    }
+
+    fn tell_stale(&self, cx: &mut App) {
+        let title = tr(cx, "hss-change-line");
+        let text = tr(cx, "hss-change-stale");
+        let mut notice = LogNoticeRequest::new(LogSeverity::Warning, title, text);
+        notice.window = crate::document_commands::window_of(self.place.document, cx);
+        post_notice(cx, notice);
+    }
+
+    fn finish(&mut self, cx: &mut Context<Self>) {
+        let Some(typed) = self.typed(cx) else {
+            return;
+        };
+        let Some(open) = self.open(cx) else {
+            return self.tell_stale(cx);
+        };
+        let place = self.place;
+        cx.defer(move |cx| {
+            accept(ID, cx);
+            let view = view_of(&open, cx);
+            change_or_tell(&open, "hss-change-line", cx, tell, |doc| {
+                change_generated_line(doc, &view, place.source, place.index, |line| {
+                    line.start = typed.start.unwrap_or(line.start);
+                    line.end = typed.end.unwrap_or(line.end);
+                    line.text = typed.text;
+                    line.layer = typed.layer;
+                    line.style = typed.style;
+                })
+            });
+        });
+    }
+
+    fn end_with(&self, act: impl FnOnce(&Open, &mut App) + 'static, cx: &mut Context<Self>) {
+        let Some(open) = self.open(cx) else {
+            return self.tell_stale(cx);
+        };
+        cx.defer(move |cx| {
+            accept(ID, cx);
+            act(&open, cx);
+        });
+    }
+}
+
+impl Render for ChangeGenerated {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(cx);
+        let line = [("line", self.row.to_string())];
+        let named = |id: &str, field: AnyElement| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(tr(cx, id))
+                .child(field)
+        };
+        let input = |id: &'static str, name: &str, state: &Entity<InputState>, width: f32| {
+            let field = TextField::new(id, state).aria_label(tr(cx, name));
+            named(name, div().w(px(width)).child(field).into_any_element())
+        };
+        let style = EditableComboBox::new("change-style", &self.style, self.styles.clone())
+            .aria_label(tr(cx, "hss-change-style"));
+        let fields = row(cx)
+            .gap(px(12.0))
+            .child(input(
+                "change-start",
+                "hss-change-start",
+                &self.start,
+                TIME_WIDTH,
+            ))
+            .child(input("change-end", "hss-change-end", &self.end, TIME_WIDTH))
+            .child(input(
+                "change-layer",
+                "hss-change-layer",
+                &self.layer,
+                LAYER_WIDTH,
+            ))
+            .child(named("hss-change-style", style.into_any_element()).flex_1());
+        let text = TextArea::new("change-text", &self.text).aria_label(tr(cx, "hss-change-text"));
+        body_text(
+            div()
+                .w(px(WIDTH))
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .text_color(p.muted)
+                        .child(tr_args(cx, "hss-change-stays", &line)),
+                )
+                .child(named("hss-change-text", text.into_any_element()))
+                .child(fields),
+        )
+    }
+}
+
+impl DialogContent for ChangeGenerated {
+    fn leading_actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut actions = Vec::new();
+        let place = self.place;
+        let view = cx.entity();
+        let leave = tr(cx, "hss-change-leave-out");
+        actions.push(
+            plain_button("change-leave-out", leave, true, cx, move |_, _, cx| {
+                view.update(cx, |view, cx| {
+                    view.end_with(move |open, cx| leave_out(open, place, cx), cx);
+                });
+            })
+            .into_any_element(),
+        );
+        if let Some(change) = self.change.clone() {
+            let view = cx.entity();
+            let undo = tr(cx, "hss-undo-this-change");
+            actions.push(
+                plain_button("change-undo", undo, true, cx, move |_, _, cx| {
+                    let change = change.clone();
+                    view.update(cx, |view, cx| {
+                        view.end_with(move |open, cx| undo_change(open, &change, cx), cx);
+                    });
+                })
+                .into_any_element(),
+            );
+        }
+        actions
+    }
+
+    fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let view = cx.entity();
+        let done = default_button(
+            "change-apply",
+            tr(cx, "hss-change-apply"),
+            &self.default,
+            move |_, _, cx| view.update(cx, |view, cx| view.finish(cx)),
+        )
+        .disabled(self.typed(cx).is_none());
+        let cancel = tr(cx, "documents-cancel");
+        let cancel = plain_button("change-cancel", cancel, true, cx, |_, _, cx| close(ID, cx));
+        footer(vec![
+            (FooterRole::Accept, done.into_any_element()),
+            (FooterRole::Reject, cancel.into_any_element()),
+        ])
+    }
+}
+
+/// The last edit whose left-out changes the user heard of.
+#[derive(Default)]
+struct Told(u64);
+
+impl Global for Told {}
+
+/// Says that an edit took changes of generated Lines away with the Lines they were for.
+pub(crate) fn tell_left_out_changes(document: DocumentId, cx: &mut App) {
+    let Some(open) = Open::of(document, cx) else {
+        return;
+    };
+    let binding = HssBinding::of(open.session.read(cx).document());
+    let Some(left_out) = binding.and_then(HssBinding::left_out) else {
+        return;
+    };
+    let told = cx.default_global::<Told>();
+    if left_out.edit <= told.0 {
+        return;
+    }
+    told.0 = left_out.edit;
+    let count = i64::try_from(left_out.changes).unwrap_or(i64::MAX);
+    let text = tr_count(cx, "hss-changes-left-out", count, &[]);
+    let title = tr(cx, "hss-generated-lines");
+    let mut notice = LogNoticeRequest::new(LogSeverity::Warning, title, text);
+    notice.window = crate::document_commands::window_of(document, cx);
+    post_notice(cx, notice);
+}
+
+pub(super) fn register(registry: &mut CommandRegistry) {
+    registry.register_handler(CHANGE_LINE, |args, window, cx| {
+        let open = open_in(window.as_deref(), cx)?;
+        let place = place_in(args, &open, cx)?;
+        close_bar_in(window.as_deref(), cx);
+        if args.get("then").and_then(Value::as_str) == Some(REMOVE_LINES) {
+            act_on(
+                &open,
+                place,
+                |open, place, _, cx| leave_out(open, place, cx),
+                cx,
+            );
+            return Ok(Value::Null);
+        }
+        act_on(&open, place, show_window, cx);
+        Ok(json!({ "dialog": ID }))
+    });
+    registry.register_handler(UNDO_CHANGES, |_, window, cx| {
+        let open = open_in(window.as_deref(), cx)?;
+        undo_changes_of_active(&open, cx);
+        Ok(Value::Null)
+    });
+    registry.register_handler(UNDO_CHANGE, |args, window, cx| {
+        let open = open_in(window.as_deref(), cx)?;
+        let place = place_in(args, &open, cx)?;
+        let undo: Act = |open, _, line, cx| {
+            if let Some(change) = line.change {
+                undo_change(open, &change, cx);
+            }
+        };
+        act_on(&open, place, undo, cx);
+        Ok(Value::Null)
+    });
+}

@@ -65,7 +65,9 @@ Typing in, pasting into or deleting a generated Line doesn't change it. The shar
 > This line is made from line 12. **Edit line 12** · **Change only this line** · **Bake into ordinary lines** · ×
 
 - **Edit line 12** is the primary button. It goes to the source line, for karaoke to the right syllable. Enter on a generated Line does the same.
-- **Change only this line** keeps the line generated, and lays the change over it each time it is made (["Changes to generated Lines"](../formats/hss.md#changes-to-generated-lines)).
+- **Change only this line** keeps the line generated, and lays the change over it each time it is made (["Changes to generated Lines"](../formats/hss.md#changes-to-generated-lines)). A window opens with the Line's text, start, end, layer and style. It also has **Leave this line out**, and **Undo this change** once there is one. Delete on a generated Line and then **Change only this line** leaves it out at once.
+- A changed generated Line has a dot. The context menu has **Undo this change** on it, and **Undo changes in its generated lines** on its source, which also brings back the lines left out.
+- When an edit takes changes away because their Lines are gone (**Remove effect**, a join), a notice says how many. One undo brings them back.
 - **Bake into ordinary lines** bakes that source line's whole output in one undo step (["Bake"](../formats/hss.md#generated-lines)) and then applies the keystroke.
 - The context menu on a source line or its generated lines has **Bake** too, and the Template editor's ⋯ has **Bake all**.
 - **Generated lines update live.** In a `.hss` there's no Apply templates: output follows its source lines, and the Template editor's header shows "Up to date" or the generator's progress.

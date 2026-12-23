@@ -127,6 +127,197 @@ pub struct ChangePlace {
     pub source_times: Option<SourceTimes>,
 }
 
+impl ChangePlace {
+    /// Counts the moments in it from the start the source has now. Without a way to, it stays as it is.
+    pub fn follow_times(&mut self, now: SourceTimes) {
+        let Some(was) = self.source_times else {
+            return;
+        };
+        let mut parts = self.parts.clone();
+        for part in parts.iter_mut().filter(|part| part.word == TIME) {
+            let point = part
+                .number
+                .and_then(|point| point_now(point, Some(was), now));
+            if point.is_none() {
+                return;
+            }
+            part.number = point;
+        }
+        self.parts = parts;
+        self.source_times = Some(now);
+    }
+
+    fn has_time(&self) -> bool {
+        self.parts.iter().any(|part| part.word == TIME)
+    }
+
+    /// This moment in the one of `parts` that shows it, each a source with its times. `None` for a place without a moment.
+    pub fn moment_in(&self, parts: &[SourceTimes]) -> Option<(usize, Self)> {
+        let was = self.source_times.filter(|_| self.has_time())?;
+        let from = |start: DocumentTime| (milliseconds(was.start) - milliseconds(start)) * 1000;
+        let part = parts.iter().position(|part| {
+            let length = (milliseconds(part.end) - milliseconds(part.start)) * 1000;
+            let mut times = self.parts.iter().filter(|part| part.word == TIME);
+            times.all(|time| {
+                let point = time.number.map(|point| point.0 + from(part.start));
+                point.is_some_and(|point| (0..length).contains(&point))
+            })
+        })?;
+        let mut place = self.clone();
+        for time in place.parts.iter_mut().filter(|part| part.word == TIME) {
+            let point = time.number.map(|point| point.0 + from(parts[part].start));
+            time.number = point.map(PlaceNumber);
+        }
+        place.source_times = Some(parts[part]);
+        Some((part, place))
+    }
+
+    /// Its first unit in the one of `parts` that has it, where `parts` are the units of `before`, taken apart in order.
+    /// Tags don't count, nor does empty text that the cut left.
+    pub fn unit_in(&self, before: &[String], parts: &[Vec<String>]) -> Option<(usize, Self)> {
+        let (text, number) = (self.unit.as_ref()?, self.unit_number()?);
+        if before.get(number - 1) != Some(text) {
+            return None;
+        }
+        if !before.iter().eq(parts.iter().flatten()) {
+            return self.unit_with_its_first_character(before, number, parts);
+        }
+        let mut left = number;
+        let part = parts.iter().position(|part| {
+            let is_in = left <= part.len();
+            left -= if is_in { 0 } else { part.len() };
+            is_in
+        })?;
+        Some((part, self.with_unit_number(left)))
+    }
+
+    fn unit_with_its_first_character(
+        &self,
+        before: &[String],
+        number: usize,
+        parts: &[Vec<String>],
+    ) -> Option<(usize, Self)> {
+        let all: String = before.iter().map(|unit| seen(unit)).collect();
+        let still: String = parts.iter().flatten().map(|unit| seen(unit)).collect();
+        if all != still || seen(&before[number - 1]).is_empty() {
+            return None;
+        }
+        let at: usize = before[..number - 1].iter().map(|u| seen(u).len()).sum();
+        let units = parts.iter().enumerate();
+        let units = units.flat_map(|(part, units)| (1..).zip(units).map(move |unit| (part, unit)));
+        let mut end = 0;
+        let mut units = units.filter(|(_, (_, unit))| {
+            end += seen(unit).len();
+            at < end
+        });
+        let (part, (number, unit)) = units.next()?;
+        let mut place = self.with_unit_number(number);
+        place.unit = Some(unit.clone());
+        Some((part, place))
+    }
+
+    /// Its first unit where `joined` ends with the units it was counted in.
+    pub fn unit_at_end_of(&self, joined: &[String], units: &[String]) -> Option<Self> {
+        let number = self.unit_number()?;
+        let is_counted = units.get(number - 1) == self.unit.as_ref();
+        (is_counted && joined.ends_with(units))
+            .then(|| self.with_unit_number(number + joined.len() - units.len()))
+    }
+
+    /// The number of its first unit.
+    pub fn unit_number(&self) -> Option<usize> {
+        let unit = self.parts.iter().find(|part| part.is_unit())?;
+        let number = usize::try_from(unit.number?.0 / 1_000_000).ok()?;
+        Some(number).filter(|number| *number > 0)
+    }
+
+    fn with_unit_number(&self, number: usize) -> Self {
+        let mut place = self.clone();
+        if let Some(unit) = place.parts.iter_mut().find(|part| part.is_unit()) {
+            unit.number = Some(PlaceNumber::whole(number));
+        }
+        place
+    }
+
+    /// The word of its first unit, such as `syl`.
+    pub fn unit_word(&self) -> Option<&str> {
+        let unit = self.parts.iter().find(|part| part.is_unit())?;
+        Some(&unit.word)
+    }
+
+    /// Follows its first unit, one of `before`, to where an edit put it in `after`. A unit that went stays named. `false`
+    /// when it isn't one of `before`.
+    pub fn follow_units(&mut self, before: &[String], after: &[String]) -> bool {
+        let Some(text) = &self.unit else {
+            return false;
+        };
+        let Some(part) = self.parts.iter_mut().find(|part| part.is_unit()) else {
+            return false;
+        };
+        let at = part.number.and_then(|number| {
+            let at = usize::try_from(number.0 / 1_000_000).ok()?.checked_sub(1)?;
+            let mut near = [Some(at), at.checked_sub(1), Some(at + 1)].into_iter();
+            let found = near.find(|at| at.is_some_and(|at| before.get(at) == Some(text)));
+            Some((at, found??))
+        });
+        let Some((counted, at)) = at else {
+            return false;
+        };
+        if let Some(now) = unit_now(before, after, at) {
+            let number = (now + counted + 1).saturating_sub(at).max(1);
+            part.number = Some(PlaceNumber::whole(number));
+            self.unit = Some(after[now].clone());
+        }
+        true
+    }
+}
+
+/// The text without its tags and spaces.
+fn seen(text: &str) -> String {
+    let mut parts = text.split('{');
+    let first = parts.next().unwrap_or_default().to_owned();
+    let shown = parts.fold(first, |shown, part| {
+        shown + part.split_once('}').map_or(part, |(_, text)| text)
+    });
+    shown.split_whitespace().collect()
+}
+
+/// Where the unit `at` of `before` is in `after`.
+fn unit_now(before: &[String], after: &[String], at: usize) -> Option<usize> {
+    let same = |(a, b): &(&String, &String)| a == b;
+    let head = before.iter().zip(after).take_while(same).count();
+    let most = before.len().min(after.len()) - head;
+    let ends = before.iter().rev().zip(after.iter().rev());
+    let tail = ends.take(most).take_while(same).count();
+    if at < head {
+        return Some(at);
+    }
+    if at >= before.len() - tail {
+        return Some(at + after.len() - before.len());
+    }
+    let (was, now) = (
+        &before[head..before.len() - tail],
+        &after[head..after.len() - tail],
+    );
+    let same = now
+        .iter()
+        .enumerate()
+        .filter(|(_, unit)| **unit == before[at]);
+    if let Some((now, _)) = same.min_by_key(|(now, _)| (head + now).abs_diff(at)) {
+        return Some(head + now);
+    }
+    if was.concat() == now.concat() {
+        let start: usize = was[..at - head].iter().map(String::len).sum();
+        let mut end = 0;
+        let covers = |unit: &String| {
+            end += unit.len();
+            start < end
+        };
+        return Some(head + now.iter().position(covers)?);
+    }
+    (was.len() == now.len()).then_some(at)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Changed<T> {
     pub was: T,
@@ -190,8 +381,58 @@ impl LineChange {
         }
     }
 
+    /// This change of `made` after an edit of the Line as this shows it, `shown`, to `edited`. What the edit left alone
+    /// stays the user's, also when it is made like that now.
+    #[must_use]
+    pub fn after_edit(
+        &self,
+        made: &GeneratedAssLine,
+        shown: &GeneratedAssLine,
+        edited: &GeneratedAssLine,
+    ) -> Self {
+        fn either<T>(is_kept: bool, kept: &Option<T>, new: Option<T>) -> Option<T>
+        where
+            T: Clone,
+        {
+            if is_kept { kept.clone() } else { new }
+        }
+        let new = Self::between(made, edited);
+        Self {
+            removed: false,
+            start: either(shown.start == edited.start, &self.start, new.start),
+            end: either(shown.end == edited.end, &self.end, new.end),
+            style: either(shown.style == edited.style, &self.style, new.style),
+            layer: either(shown.layer == edited.layer, &self.layer, new.layer),
+            actor: either(shown.actor == edited.actor, &self.actor, new.actor),
+            effect: either(shown.effect == edited.effect, &self.effect, new.effect),
+            margins: either(
+                margins(shown) == margins(edited),
+                &self.margins,
+                new.margins,
+            ),
+            comment: either(shown.comment == edited.comment, &self.comment, new.comment),
+            text: either(shown.text == edited.text, &self.text, new.text),
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Whether `line` has every value the user gave. Times and a removed Line can't be told from it.
+    pub fn shows_in(&self, line: &GeneratedAssLine) -> bool {
+        fn has<T: PartialEq>(change: &Option<Changed<T>>, value: &T) -> bool {
+            change.as_ref().is_none_or(|change| change.now == *value)
+        }
+        !self.removed
+            && self.start.or(self.end).is_none()
+            && has(&self.style, &line.style)
+            && has(&self.layer, &line.layer)
+            && has(&self.actor, &line.actor)
+            && has(&self.effect, &line.effect)
+            && has(&self.margins, &margins(line))
+            && self.comment.is_none_or(|comment| comment == line.comment)
+            && has(&self.text, &line.text)
     }
 
     /// `made` with this change laid over it, also when it isn't made as it was. `None` when the change removes it.
@@ -260,6 +501,8 @@ enum Covers {
     Nothing,
     Number(PlaceNumber),
     Stretch(PlaceNumber, PlaceNumber),
+    /// The first and the last number.
+    Run(PlaceNumber, PlaceNumber),
 }
 
 impl Covers {
@@ -268,6 +511,7 @@ impl Covers {
             (Self::Nothing, None) => true,
             (Self::Number(own), Some(number)) => own == number,
             (Self::Stretch(from, to), Some(point)) => from <= point && point < to,
+            (Self::Run(first, last), Some(number)) => first <= number && number <= last,
             _ => false,
         }
     }
@@ -275,7 +519,7 @@ impl Covers {
     fn number(self) -> Option<PlaceNumber> {
         match self {
             Self::Nothing => None,
-            Self::Number(number) => Some(number),
+            Self::Number(number) | Self::Run(number, _) => Some(number),
             Self::Stretch(from, to) => {
                 let middle = from.0 + (to.0 - from.0) / 2;
                 let rounded = [10_000, 1000, 100, 10]
@@ -342,6 +586,13 @@ impl MadePlace {
     pub fn stretch(self, word: &str, from: i64, to: i64) -> Self {
         let covers = Covers::Stretch(PlaceNumber(from), PlaceNumber(to));
         self.part(word, None, covers)
+    }
+
+    /// As [`number`](Self::number), for one Line that stands for all from `first` to `last`.
+    #[must_use]
+    pub fn run(self, word: &str, first: usize, last: usize) -> Self {
+        let (first, last) = (PlaceNumber::whole(first), PlaceNumber::whole(last));
+        self.part(word, None, Covers::Run(first, last))
     }
 
     /// The text of the first unit.
@@ -477,7 +728,8 @@ impl<'a> Sought<'a> {
                 if !has {
                     return None;
                 }
-                if matches!(own.covers, Covers::Stretch(..)) {
+                let is_first = own.covers.number() == part.number;
+                if matches!(own.covers, Covers::Stretch(..) | Covers::Run(..)) && !is_first {
                     fit = fit.max(Fit::Near(0, 0));
                 }
                 continue;
@@ -666,6 +918,35 @@ mod tests {
     }
 
     #[test]
+    fn a_place_follows_the_edits_of_its_syllable() {
+        let units = |texts: &str| -> Vec<String> { texts.split(' ').map(str::to_owned).collect() };
+        let before = units("ki la la no");
+        for (at, after, now) in [
+            (2, "ki la ra la no", Some((4, "la"))),
+            (2, "ki la lu no", Some((3, "lu"))),
+            (3, "la no", Some((2, "no"))),
+            (0, "k i la la no", Some((1, "k"))),
+            (3, "ki la lano", Some((3, "lano"))),
+            (2, "la ki no", Some((1, "la"))),
+            (0, "mo na ri la la no", None),
+        ] {
+            let lines = syllables(&["ki", "la", "la", "no"]);
+            let (_, mut place) = change_place(&lines, at, times(0, 1000)).expect("a place");
+            let was = place.clone();
+            place.follow_units(&before, &units(after));
+            let expected = now.map_or(was, |(number, text)| {
+                let line = MadePlace::new(id("t5k2m7qa"))
+                    .number("syl", number)
+                    .unit(text);
+                let (_, place) =
+                    change_place(&[made("", line)], 0, times(0, 1000)).expect("a place");
+                place
+            });
+            assert_eq!(place, expected, "{after}");
+        }
+    }
+
+    #[test]
     fn a_point_stays_in_the_picture_when_strips_or_the_sources_times_change() {
         let source = times(60_000, 60_400);
         let strips = |count: i64| -> Vec<_> {
@@ -688,6 +969,23 @@ mod tests {
                 .map(|frame| made(&frame.to_string(), place(frame)))
                 .collect()
         };
+        let runs = |edges: &[usize]| -> Vec<_> {
+            let place =
+                |edge: &[usize]| MadePlace::new(id("m4m2c7qa")).run("frame", edge[0], edge[1] - 1);
+            let lines = edges
+                .windows(2)
+                .map(|edge| made(&edge[0].to_string(), place(edge)));
+            lines.collect()
+        };
+        let still = mark(&runs(&[1, 4, 6]), 0, source, "c3p6m2qa");
+        let third = mark(&runs(&[1, 2, 3, 4]), 2, source, "c3p6m2qb");
+        let laid = lay_changes(&runs(&[1, 2, 4, 6]), source, [&still, &third]);
+        assert_eq!(
+            texts(&laid),
+            ["1!", "3!", "4"],
+            "the Line that covers the frame"
+        );
+
         let change = mark(&frames(600, 604, 60_000), 2, source, "c3p6m2qa");
         let shown = |from: i64, to: i64| {
             let (start, end) = (from * 100, to * 100);
