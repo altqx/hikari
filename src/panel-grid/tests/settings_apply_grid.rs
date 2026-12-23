@@ -1303,10 +1303,10 @@ fn a_command_run_by_a_grid_key_can_read_the_grid_panel(cx: &mut TestAppContext) 
     });
     let saved = Arc::new(AtomicBool::new(false));
     cx.update(|window, cx| {
-        let (panel, saved) = (panel.clone(), Arc::clone(&saved));
+        let (read, saved) = (panel.clone(), Arc::clone(&saved));
         cx.global_mut::<CommandRegistry>()
             .register_handler("GLOBAL_SAVE_SUBS", move |_, _, cx| {
-                let _ = panel.read(cx).grid();
+                let _ = read.read(cx).grid();
                 saved.store(true, Ordering::Relaxed);
                 Ok(serde_json::Value::Null)
             });
