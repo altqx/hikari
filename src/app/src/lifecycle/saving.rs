@@ -33,6 +33,7 @@ use super::dialog_window::{
 };
 use super::file_menu::{Unsaved, edited_documents};
 use super::hss::{NewFormat, new_format};
+use super::hss_bars::{is_read_only_hss, save_copy};
 use super::hss_convert::{can_convert, convert};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use crate::automation_plugins::formats::{self, document_format, format_to_save, writable_format};
@@ -412,6 +413,10 @@ fn confirm_conversion(id: DocumentId, target: Option<PathBuf>, done: Picked, cx:
 }
 
 pub(super) fn save_as(id: DocumentId, done: SaveAnswer, cx: &mut App) {
+    if is_read_only_hss(id, cx) {
+        save_copy(id, done, cx);
+        return;
+    }
     if mixes_encodings(id, cx) {
         ask_for_encoding(id, done, cx);
         return;

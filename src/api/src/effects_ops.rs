@@ -233,7 +233,10 @@ fn refusal_error(refusal: CommandRefusal, session: &DocumentSession) -> ApiResul
             "The Document changed since that revision; read it again.",
             json!({ "current": session.revision() }),
         ),
-        CommandRefusal::ReadOnly => fail(errors::READ_ONLY, "A macro is running on the Document."),
+        CommandRefusal::ReadOnly => fail(
+            errors::READ_ONLY,
+            "The Document is read-only: a macro is running on it, or HikariSub can't write its file again.",
+        ),
         CommandRefusal::Protected => fail(
             errors::PROTECTED,
             "The comparison reference cannot be changed.",
@@ -292,7 +295,7 @@ fn check_writable(
     if session.is_read_only() {
         return Err(Box::new(ApiError::new(
             errors::READ_ONLY,
-            "A macro is running on the Document.",
+            "The Document is read-only: a macro is running on it, or HikariSub can't write its file again.",
         )));
     }
     Ok(id)
