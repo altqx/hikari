@@ -62,8 +62,8 @@ fn merge_key(name: &str, data: &Value) -> String {
     about.map_or_else(|| name.to_owned(), |about| format!("{name} {about}"))
 }
 
-/// Queues `name` for every plugin that is on in the window used last and subscribed to it, or only for `only` when
-/// given.
+/// Queues `name` for every plugin that is on in the window used last and subscribed to it. With `only`, queues it for
+/// that plugin whatever the window.
 pub fn emit_plugin_event(name: &str, data: &Value, only: Option<&str>, cx: &mut App) {
     let Some(events) = cx.try_global::<PluginEvents>().cloned() else {
         return;
@@ -78,7 +78,7 @@ pub fn emit_plugin_event(name: &str, data: &Value, only: Option<&str>, cx: &mut 
         })
     };
     for plugin in events.subscribers(name) {
-        if only.is_none_or(|only| only == plugin) && is_on(&plugin, cx) {
+        if only.map_or_else(|| is_on(&plugin, cx), |only| only == plugin) {
             deliver_to_plugin(&plugin, name, data.clone(), Some(merge_key(name, data)), cx);
         }
     }

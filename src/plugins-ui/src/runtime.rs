@@ -128,6 +128,11 @@ impl ManagedPluginSnapshot {
         self.enabled && self.may_run() && self.keeps_its_key()
     }
 
+    /// Whether its switch shows as on.
+    pub fn is_switched_on(&self) -> bool {
+        self.enabled && !self.waits_for_review
+    }
+
     fn may_run(&self) -> bool {
         self.revoked_reason.is_none() && !self.waits_for_review
     }
@@ -187,7 +192,7 @@ fn read_bounded_svg(root: &Path, relative: &str) -> Option<Vec<u8>> {
 fn nodes_run(plugin: &ManagedPluginSnapshot) -> bool {
     plugin_nodes_run(
         &plugin.manifest,
-        plugin.enabled && !plugin.waits_for_review,
+        plugin.is_switched_on(),
         plugin.revoked_reason.is_some(),
         plugin.pinned_key.as_deref(),
     )
@@ -330,13 +335,14 @@ impl PluginRuntimeState {
         Some(changed)
     }
 
-    /// Registers what a running plugin brings, and takes it away from one that is off.
+    /// Registers what a running plugin brings. One that is off keeps at most its nodes, which follow the user's switch.
     fn follow_switch(&mut self, bridge: &PluginRegistryBridge, plugin_id: &str) {
         let Some(plugin) = self.plugins.get(plugin_id) else {
             return;
         };
-        if self.runs(plugin) {
-            let plugin = plugin.clone();
+        let plugin = plugin.clone();
+        let runs = self.runs(&plugin);
+        if runs {
             self.register_enabled_contributions(
                 bridge,
                 plugin_id,
@@ -347,10 +353,10 @@ impl PluginRuntimeState {
         } else {
             self.unregister_plugin_contributions(bridge, plugin_id);
         }
-        if let Some(plugin) = self.plugins.get(plugin_id)
-            && !nodes_run(plugin)
-        {
+        if !nodes_run(&plugin) {
             bridge.turn_nodes_off(&plugin.manifest);
+        } else if !runs && !plugin.manifest.nodes.is_empty() {
+            bridge.keep_nodes(&plugin.manifest, plugin.package_root.clone());
         }
         self.shortcuts.resolve(&self.built_in_hotkeys);
     }
@@ -785,6 +791,8 @@ impl PluginRuntimeGlobal {
 
 #[cfg(test)]
 mod tests {
+    use hikari_plugin_protocol::manifest::NodeContribution;
+
     use super::*;
 
     const PLUGIN: &str = "com.example.checker";
@@ -841,5 +849,38 @@ mod tests {
             st.register_plugin(bridge, plugin, "/p".into(), None);
             assert!(!st.runs(&st.plugins[PLUGIN]), "revoked");
         });
+    }
+
+    #[test]
+    fn a_plugin_the_project_turns_off_keeps_its_nodes_in_the_graphs() {
+        let root = std::env::temp_dir().join(format!("hikari-kept-nodes-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("glow.lua"), "out = size").unwrap();
+        let rt = PluginRuntimeGlobal::new(None);
+        let manifest = Manifest {
+            id: PLUGIN.into(),
+            nodes: vec![NodeContribution {
+                id: "glow".into(),
+                title: "Glow".into(),
+                summary: String::new(),
+                file: "glow.lua".into(),
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+            }],
+            ..Default::default()
+        };
+        let installed = InstalledPlugin::default();
+        let mut plugin =
+            PluginRuntimeState::snapshot_from_installed(PLUGIN, &installed, manifest, "/d".into());
+        plugin.enabled = true;
+        rt.with_state_mut(|st, bridge| {
+            st.register_plugin(bridge, plugin, root.clone(), None);
+            let off = BTreeMap::from([(FIRST, project(true, &[], &[PLUGIN]))]);
+            assert_eq!(st.set_windows(bridge, off), Some(vec![PLUGIN.to_owned()]));
+            assert_eq!(bridge.list_nodes().nodes.len(), 1);
+            st.set_plugin_enabled(bridge, PLUGIN, false);
+            assert!(bridge.list_nodes().nodes.is_empty());
+        });
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

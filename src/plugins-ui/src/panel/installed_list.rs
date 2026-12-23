@@ -70,6 +70,7 @@ pub(super) enum Failure {
 /// Why a plugin that should run doesn't. One made for an older HikariSub never runs, on or off.
 pub(super) fn failure(
     plugin: &ManagedPluginSnapshot,
+    runs: bool,
     process: Option<ProcessState>,
 ) -> Option<Failure> {
     let has_error = plugin.last_error.is_some();
@@ -77,7 +78,7 @@ pub(super) fn failure(
         return has_error.then_some(Failure::DidNotStart);
     }
     match process {
-        _ if !plugin.enabled => None,
+        _ if !runs => None,
         Some(ProcessState::Stopped) => Some(Failure::Stopped),
         Some(ProcessState::LoadFailed) => Some(Failure::DidNotStart),
         Some(ProcessState::Starting | ProcessState::Ready) => None,
@@ -87,9 +88,11 @@ pub(super) fn failure(
 
 fn state_text(
     plugin: &ManagedPluginSnapshot,
+    runs: bool,
     process: Option<ProcessState>,
     i18n: &I18n,
 ) -> Option<(String, Tone)> {
+    let turned_off = ("plugins-turned-off-206b6f8c", Tone::Muted);
     let (id, tone) = if plugin.revoked_reason.is_some() {
         ("plugins-revoked", Tone::Danger)
     } else if !plugin.held.is_empty() {
@@ -98,13 +101,15 @@ fn state_text(
     } else if plugin.waits_for_review {
         let waits = say(i18n, "plugins-waits-for-you", &[&plugin.manifest.version]);
         return Some((waits, Tone::Accent));
-    } else if !plugin.enabled {
-        ("plugins-turned-off-206b6f8c", Tone::Muted)
-    } else if let Some(failure) = failure(plugin, process) {
+    } else if !plugin.enabled && !runs {
+        turned_off
+    } else if let Some(failure) = failure(plugin, runs, process) {
         match failure {
             Failure::DidNotStart => ("plugins-didn-t-start-1830168e", Tone::Danger),
             Failure::Stopped => ("plugins-stopped-52e7f157", Tone::Danger),
         }
+    } else if !plugin.enabled {
+        turned_off
     } else if plugin.tier == TrustTier::Unrestricted {
         ("plugins-full-trust", Tone::Warning)
     } else {
@@ -136,9 +141,9 @@ fn list_rows(
             target: SelectedPluginTarget::Installed(plugin.id.clone()),
             title: format!("{} {}", plugin.name, plugin.version).into(),
             trust: trust_text(plugin, i18n),
-            state: state_text(plugin, process(&plugin.id), i18n),
+            state: state_text(plugin, state.runs(plugin), process(&plugin.id), i18n),
             icon: InstalledIcon::of(plugin),
-            enabled: plugin.enabled,
+            enabled: plugin.is_switched_on(),
             official: plugin.official,
             is_dev: plugin.is_dev,
             is_locked: locked.is_some_and(|project| project.names(&plugin.id)),
