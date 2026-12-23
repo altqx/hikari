@@ -17,6 +17,7 @@ use hikari_settings::{
     SettingLink, SettingValue, WindowId, catalogue_description, catalogue_label,
     catalogue_projectable, ids, options_page_of_id, parse_setting_link, search_catalogue,
 };
+use hikari_shell::keymap_data::HotkeyFilterMode;
 use hikari_shell::{
     AppLinkRouter, CommandDescriptor, CommandRegistry, HotkeyWindow, I18nEntity, KeymapHandle,
     LocaleDirectionExt as _, MessageHost, PanelDescriptor, PanelRegistration, SettingsChanged,
@@ -128,6 +129,7 @@ pub struct SettingsPanelView {
     search_result: Option<CatalogueSearchResult>,
     plugin_rows: Vec<PluginCatalogueRow>,
     shortcuts_page: Option<Entity<ShortcutsPageView>>,
+    shortcuts_shown: Option<HotkeyFilterMode>,
     /// The settings that differ from their default, as of this frame.
     pub(crate) modified: BTreeSet<&'static str>,
     last_row_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
@@ -229,6 +231,7 @@ impl SettingsPanelView {
             search_result: None,
             plugin_rows: Vec::new(),
             shortcuts_page: None,
+            shortcuts_shown: None,
             modified: BTreeSet::new(),
             last_row_bounds: Rc::new(RefCell::new(HashMap::new())),
             last_label_bounds: Rc::new(RefCell::new(HashMap::new())),
@@ -649,9 +652,21 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> Entity<ShortcutsPageView> {
         let i18n = self.i18n.clone();
-        self.shortcuts_page
+        let page = self
+            .shortcuts_page
             .get_or_insert_with(|| cx.new(|cx| ShortcutsPageView::new(i18n, window, cx)))
-            .clone()
+            .clone();
+        if let Some(mode) = self.shortcuts_shown.take() {
+            page.update(cx, |page, cx| page.set_filter(mode, cx));
+        }
+        page
+    }
+
+    /// Opens the Shortcuts page with only the shortcuts of `mode` listed.
+    pub fn show_shortcuts(&mut self, mode: HotkeyFilterMode, cx: &mut Context<Self>) {
+        self.set_tab(SettingsTab::Yours, cx);
+        self.shortcuts_shown = Some(mode);
+        self.select_page("hotkeys", cx);
     }
 
     pub(crate) fn external_page_metas(&self, cx: &App) -> Vec<SettingsPageMeta> {

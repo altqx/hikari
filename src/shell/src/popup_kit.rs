@@ -409,7 +409,7 @@ struct NextMessage(MessageBoxSpec);
 
 impl gpui::Global for NextMessage {}
 
-/// Whether a prompt, a modal dialog or a message box is over `window`.
+/// Whether a prompt, a modal dialog or a message box is over `window`, or `window` is a message box.
 pub fn is_question_open(window: &Window, cx: &gpui::App) -> bool {
     let id = window.window_handle().window_id();
     let over_window = |message: &MessageWindow| {
@@ -417,6 +417,7 @@ pub fn is_question_open(window: &Window, cx: &gpui::App) -> bool {
         opener.is_some_and(|opener| opener.window_id() == id)
     };
     window.has_active_prompt()
+        || window.root::<MessageWindow>().flatten().is_some()
         || dialog_host_for(id, cx).is_some_and(|dialogs| dialogs.read(cx).is_modal_open())
         || cx
             .windows()
