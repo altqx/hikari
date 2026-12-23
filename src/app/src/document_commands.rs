@@ -34,15 +34,44 @@ const MAX_DUPLICATE_COUNT: usize = 5_000;
 static NEXT_SAVE_PERMIT: AtomicU64 = AtomicU64::new(1);
 static NEXT_SAVE: AtomicU64 = AtomicU64::new(1);
 
-/// The newest save of each document that was written.
+/// The newest save of each document that was written, for each file it went to.
 #[derive(Default)]
-struct SavesWritten(HashMap<DocumentId, u64>);
+struct SavesWritten(HashMap<DocumentId, HashMap<SaveTarget, u64>>);
 
 impl Global for SavesWritten {}
 
 struct StartedSave {
     number: u64,
     plan: SavePlan,
+    /// The file the tab had when the save started.
+    tab_file: Option<PathBuf>,
+}
+
+impl StartedSave {
+    fn later_one_wrote_its_file(&self, cx: &App) -> bool {
+        self.later_saves(cx)
+            .any(|file| *file == SaveTarget::of(&self.plan.destination))
+    }
+
+    fn later_one_was_written(&self, cx: &App) -> bool {
+        self.later_saves(cx).next().is_some()
+    }
+
+    fn later_saves<'a>(&self, cx: &'a App) -> impl Iterator<Item = &'a SaveTarget> + use<'a> {
+        let number = self.number;
+        cx.try_global::<SavesWritten>()
+            .and_then(|written| written.0.get(&self.plan.document))
+            .into_iter()
+            .flatten()
+            .filter(move |(_, newest)| **newest > number)
+            .map(|(file, _)| file)
+    }
+
+    /// Whether the tab got another file meanwhile, so that this save only leaves a copy.
+    fn tab_moved_on(&self, cx: &App) -> bool {
+        let now = destination_of(self.plan.document, None, cx);
+        now != self.tab_file
+    }
 }
 
 fn encode_save_plan(plan: &SavePlan, document: &SubtitleDocument) -> Vec<u8> {
@@ -303,12 +332,12 @@ fn try_save_document(
     cx: &mut App,
 ) -> Result<Value, SaveFailure> {
     let save = start_save(id, save_as, cx)?;
-    target_of(&save.plan, cx)?;
+    let encoded = target_of(&save.plan, cx).and_then(|_target| encode_own_format(&save.plan, cx));
     let OwnFile {
         bytes,
         local_paths,
         moved,
-    } = match encode_own_format(&save.plan, cx) {
+    } = match encoded {
         Ok(encoded) => encoded,
         Err(failure) => {
             record_failed_save(save.plan, cx);
@@ -362,17 +391,21 @@ fn encode_own_format(plan: &SavePlan, cx: &mut App) -> Result<OwnFile, SaveFailu
     let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
     let source = &plan.snapshot.parts.source;
     if would_mix_encodings(source, &bytes, ws.read(cx).known_bytes(id)) {
-        tell_not_written(id, &plan.destination, ENCODING_NOT_CHOSEN, cx);
-        return Err(SaveFailure::NotWritten(CommandError::Execution(format!(
-            "nothing was written to {}: its encoding was not chosen",
-            plan.destination.display()
-        ))));
+        return Err(tell_encoding_not_chosen(plan, cx));
     }
     Ok(OwnFile {
         bytes,
         local_paths: Vec::new(),
         moved: None,
     })
+}
+
+fn tell_encoding_not_chosen(plan: &SavePlan, cx: &mut App) -> SaveFailure {
+    tell_not_written(plan.document, &plan.destination, ENCODING_NOT_CHOSEN, cx);
+    SaveFailure::NotWritten(CommandError::Execution(format!(
+        "nothing was written to {}: its encoding was not chosen",
+        plan.destination.display()
+    )))
 }
 
 fn destination_of(id: DocumentId, save_as: Option<&Path>, cx: &App) -> Option<PathBuf> {
@@ -404,6 +437,12 @@ pub(crate) fn save_and_then(id: DocumentId, save_as: Option<PathBuf>, done: Save
             return;
         }
     };
+    if is_wide_text(&save.plan.snapshot.parts.source) {
+        let failure = tell_encoding_not_chosen(&save.plan, cx);
+        record_failed_save(save.plan, cx);
+        done(Err(failure), cx);
+        return;
+    }
     let path = save.plan.destination.clone();
     let format_id = format.clone();
     let answered: FileBytes = Box::new(move |bytes, cx| {
@@ -411,7 +450,7 @@ pub(crate) fn save_and_then(id: DocumentId, save_as: Option<PathBuf>, done: Save
             Ok(bytes) => write_plugin_save(save, format, bytes, cx),
             Err(why) => {
                 let failure = tell_plugin_failed(&save.plan, &why, cx);
-                if !later_save_is_written(&save, cx) {
+                if !save.later_one_was_written(cx) {
                     record_failed_save(save.plan, cx);
                 }
                 Err(failure)
@@ -422,13 +461,7 @@ pub(crate) fn save_and_then(id: DocumentId, save_as: Option<PathBuf>, done: Save
     bytes_to_save(id, &format_id, &path, answered, cx);
 }
 
-fn later_save_is_written(save: &StartedSave, cx: &App) -> bool {
-    cx.try_global::<SavesWritten>()
-        .and_then(|written| written.0.get(&save.plan.document))
-        .is_some_and(|newest| *newest > save.number)
-}
-
-/// Writes what the plugin made, unless a save that was asked for later has been written by now.
+/// Writes what the plugin made, unless a save that was asked for later has written that file by now.
 fn write_plugin_save(
     save: StartedSave,
     format: String,
@@ -436,11 +469,16 @@ fn write_plugin_save(
     cx: &mut App,
 ) -> Result<Value, SaveFailure> {
     let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
-    if later_save_is_written(&save, cx) {
+    if save.later_one_wrote_its_file(cx) {
         return Ok(json!({ "superseded": true }));
     }
     let path = save.plan.destination.clone();
-    refuse_unsafe_write(save.plan.document, &path, &ws, cx)?;
+    if let Err(failure) = refuse_unsafe_write(save.plan.document, &path, &ws, cx) {
+        if !save.later_one_was_written(cx) {
+            record_failed_save(save.plan, cx);
+        }
+        return Err(failure);
+    }
     let saved = write_save(save, bytes, cx)?;
     set_file_format(&path, Some(format), cx);
     Ok(saved)
@@ -466,6 +504,7 @@ fn start_save(
     cx: &mut App,
 ) -> Result<StartedSave, SaveFailure> {
     let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
+    let tab_file = destination_of(id, None, cx);
     if let Some(destination) = destination_of(id, save_as.as_deref(), cx) {
         refuse_unsafe_write(id, &destination, &ws, cx)?;
         crate::lifecycle::convert_for_save(id, &destination, cx)?;
@@ -479,30 +518,48 @@ fn start_save(
             )))
         })?;
     let number = NEXT_SAVE.fetch_add(1, Ordering::Relaxed);
-    Ok(StartedSave { number, plan })
+    Ok(StartedSave {
+        number,
+        plan,
+        tab_file,
+    })
 }
 
 fn write_save(save: StartedSave, bytes: Vec<u8>, cx: &mut App) -> Result<Value, SaveFailure> {
-    let StartedSave { number, plan } = save;
     let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
+    let is_copy = save.tab_moved_on(cx);
+    let StartedSave { number, plan, .. } = save;
     let id = plan.document;
-    let target = target_of(&plan, cx)?;
+    let target = match target_of(&plan, cx) {
+        Ok(target) => target,
+        Err(failure) => {
+            if !is_copy {
+                record_failed_save(plan, cx);
+            }
+            return Err(failure);
+        }
+    };
     let previous = crate::lifecycle::earlier_save_source(&plan.destination, cx);
     let written = atomic_write(&target, &bytes, None);
     let byte_count = bytes.len();
     let dest_display = plan.destination.display().to_string();
     let saved_to = plan.destination.clone();
     let outcome = *written.as_ref().unwrap_or(&WriteOutcome::Failed);
-    let completion = completion_of(plan, outcome, Some(bytes));
-    ws.update(cx, |w, cx| w.apply_save_completion(completion, cx));
+    if !is_copy {
+        let completion = completion_of(plan, outcome, Some(bytes));
+        ws.update(cx, |w, cx| w.apply_save_completion(completion, cx));
+    }
     if let Err(err) = written {
         tell_not_written(id, &saved_to, SAVE_FAILED, cx);
         return Err(SaveFailure::NotWritten(CommandError::Execution(format!(
             "failed to save {dest_display}: {err:?}"
         ))));
     }
-    cx.default_global::<SavesWritten>().0.insert(id, number);
-    crate::file_bars::saved(id, cx);
+    let files = cx.default_global::<SavesWritten>().0.entry(id).or_default();
+    files.insert(SaveTarget::of(&saved_to), number);
+    if !is_copy {
+        crate::file_bars::saved(id, cx);
+    }
     crate::lifecycle::document_saved(id, &saved_to, previous, cx);
     Ok(json!({
         "bytes": byte_count,
@@ -1092,6 +1149,15 @@ mod tests {
             assert_eq!(late, json!({ "superseded": true }));
             assert_eq!(fs::read(&file).expect("read"), b"second");
             assert_eq!(ws.read(cx).known_bytes(document), Some(&b"second"[..]));
+
+            let slow = start(cx);
+            let script = folder.join("show.ass");
+            save_document(document, Some(script.clone()), cx).expect("saves");
+            assert_eq!(plugin_answers(slow, "third", cx)["bytes"], 5);
+            assert_eq!(fs::read(&file).expect("read"), b"third");
+            assert_eq!(ws.read(cx).destination(document), Some(script.as_path()));
+            let written = fs::read(&script).expect("read");
+            assert_eq!(ws.read(cx).known_bytes(document), Some(&written[..]));
         });
         fs::remove_dir_all(&folder).expect("clean up");
     }

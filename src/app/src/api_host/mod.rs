@@ -645,6 +645,9 @@ pub(crate) async fn call_api(
         let Ok(done) = studio.run(wanted.clone(), waiting).await else {
             break;
         };
+        if !waiting() {
+            break;
+        }
         slow.borrow_mut().give(wanted, done);
         (result, missing) = call(cx);
     }

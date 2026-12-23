@@ -1,10 +1,9 @@
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures::channel::oneshot;
-use gpui::{App, AsyncApp, Global};
+use gpui::{App, AsyncApp};
 use hikari_api::Caller;
 use hikari_api::host::{PluginFile, PluginReview};
 use hikari_api::registry::ApiResult;
@@ -24,12 +23,6 @@ const LARGEST_AGENT_PACKAGE: u64 = 1024 * 1024;
 const SHOWN_FILES: [&str; 8] = [
     ".lua", ".json", ".md", ".txt", ".html", ".css", ".js", ".mjs",
 ];
-
-/// Packages whose review said that the signing key changed, by digest.
-#[derive(Default)]
-struct KnownKeyChanges(BTreeSet<String>);
-
-impl Global for KnownKeyChanges {}
 
 struct Wanted {
     package: PathBuf,
@@ -121,16 +114,13 @@ fn read_and_review(
     if read.package.len() as u64 > LARGEST_AGENT_PACKAGE {
         return Err(Problem::TooLarge);
     }
-    if wanted
-        .approved
-        .as_ref()
-        .is_some_and(|digest| *digest != read.digest())
-    {
-        return Err(Problem::Changed);
-    }
     let review = installer
         .review(&read.package, read.files.clone(), read.signature.as_deref())
         .map_err(Problem::Refused)?;
+    let approval = read.approval(review.pinned.as_ref());
+    if wanted.approved.as_ref().is_some_and(|it| *it != approval) {
+        return Err(Problem::Changed);
+    }
     Ok((read, review))
 }
 
@@ -148,16 +138,12 @@ async fn carry_out(wanted: Wanted, cx: &mut AsyncApp) -> Result<PluginReview, St
     let (read, review) =
         read.map_err(|problem| cx.update(|cx| problem_text(&problem, &wanted.package, cx)))?;
     let told = cx.update(|cx| told(&review, &read, cx));
-    let Some(approved) = wanted.approved else {
-        if review.needs_retrust {
-            let digest = told.digest.clone();
-            cx.update(|cx| cx.default_global::<KnownKeyChanges>().0.insert(digest));
-        }
+    if wanted.approved.is_none() {
         return Ok(told);
-    };
+    }
     let (done, installed) = oneshot::channel();
     cx.update(|cx| {
-        let retrusted = cx.default_global::<KnownKeyChanges>().0.contains(&approved);
+        let retrusted = review.needs_retrust;
         let tell = move |result, _: &mut App| {
             let _ = done.send(result);
         };
@@ -219,7 +205,7 @@ fn told(review: &InstallReview, read: &PackageOnDisk, cx: &App) -> PluginReview 
                 content: String::from_utf8_lossy(&file.data).into_owned(),
             })
             .collect(),
-        digest: read.digest(),
+        digest: read.approval(review.pinned.as_ref()),
         id: manifest.id,
         name: manifest.name,
         version: manifest.version,

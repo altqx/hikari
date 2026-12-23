@@ -1427,8 +1427,7 @@ impl ExportDialogView {
         let is_own_extension = document
             .extension()
             .is_some_and(|own| own.eq_ignore_ascii_case(extension));
-        let suggested = if extension == format_meta(ExportFormat::Ass).extension && is_own_extension
-        {
+        let suggested = if is_own_extension {
             document.with_extension(format!("export.{extension}"))
         } else {
             document.with_extension(extension)

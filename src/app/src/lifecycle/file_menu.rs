@@ -30,9 +30,9 @@ use super::saving::{
     save_then, tab_title,
 };
 use super::view_close;
-use crate::automation_plugins::formats::document_format;
 use crate::document_commands::{
-    SaveFailure, close_document, document_to_save, mixes_encodings, save_and_then,
+    SaveFailure, close_document, document_to_save, is_saved_by_plugin, mixes_encodings,
+    save_and_then,
 };
 use crate::tab_media::carry_tab_media;
 
@@ -381,13 +381,15 @@ fn save_next_chosen(
     save_and_then(doc.id, path, Box::new(saved), cx);
 }
 
-/// What `kind` would lose although the user chose to save: a plugin takes its time to write a file,
-/// and the user can work on meanwhile.
+/// Whether saving `choices` waits for a plugin, so that the user can edit on meanwhile.
+fn waits_for_plugins(choices: &[Choice], cx: &App) -> bool {
+    choices
+        .iter()
+        .any(|c| c.save && is_saved_by_plugin(c.doc.id, c.path.as_deref(), cx))
+}
+
+/// What `kind` would lose although the user chose to save.
 fn edited_while_saving(kind: CloseKind, choices: &[Choice], cx: &mut App) -> Vec<Unsaved> {
-    let waited = |choice: &Choice| choice.save && document_format(choice.doc.id, cx).is_some();
-    if !choices.iter().any(waited) {
-        return Vec::new();
-    }
     let mut edited = unsaved_documents(cx);
     let workspace = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx));
     edited.retain(|doc| {
@@ -517,8 +519,12 @@ fn cancel_unless_reviewing(cx: &mut App) {
     }
 }
 
-fn close_saved(kind: CloseKind, choices: &[Choice], cx: &mut App) {
-    let edited = edited_while_saving(kind, choices, cx);
+fn close_saved(kind: CloseKind, choices: &[Choice], waited: bool, cx: &mut App) {
+    let edited = if waited {
+        edited_while_saving(kind, choices, cx)
+    } else {
+        Vec::new()
+    };
     if edited.is_empty() {
         let dropped = choices.iter().filter(|c| !c.save).map(|c| c.doc.id);
         close_without_saving(kind, dropped, cx);
@@ -575,8 +581,9 @@ fn resolve(kind: CloseKind, choices: Vec<Choice>, cx: &mut App) {
                         saving,
                         Box::new(move |cx| {
                             let listed = choices.clone();
+                            let waited = waits_for_plugins(&choices, cx);
                             let saved = move |saved, cx: &mut App| match saved {
-                                Ok(()) => close_saved(kind, &choices, cx),
+                                Ok(()) => close_saved(kind, &choices, waited, cx),
                                 Err(problem) => show_problem(kind, choices, problem, cx),
                             };
                             save_chosen(&listed, Box::new(saved), cx);
