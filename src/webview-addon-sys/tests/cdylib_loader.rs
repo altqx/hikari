@@ -126,6 +126,14 @@ pub struct HikariCallbacksV1 {
     on_blocked_navigation: Option<extern "C" fn(*mut c_void, *const u8, usize)>,
     on_blocked_popup: Option<extern "C" fn(*mut c_void, *const u8, usize)>,
     drop_ctx: Option<extern "C" fn(*mut c_void)>,
+    on_text_menu: Option<extern "C" fn(*mut c_void, HikariTextMenu)>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HikariTextMenu {
+    at: [f32; 2],
+    can: [u8; 4],
 }
 
 #[repr(C)]
@@ -158,6 +166,7 @@ pub struct HikariWebViewAbiV1 {
     pump_events: Option<unsafe extern "C" fn()>,
     cut_out: Option<unsafe extern "C" fn(*mut c_void, *const HikariRect, usize, HikariErrSink) -> u8>,
     set_scale: Option<unsafe extern "C" fn(*mut c_void, f32, HikariErrSink) -> u8>,
+    finish_text_menu: Option<unsafe extern "C" fn(*mut c_void, u32, HikariErrSink) -> u8>,
 }
 unsafe impl Sync for HikariWebViewAbiV1 {}
 
@@ -199,11 +208,12 @@ unsafe extern "C" fn close(_h: *mut c_void) {}
 unsafe extern "C" fn pump_events() {}
 unsafe extern "C" fn cut_out(_h: *mut c_void, _r: *const HikariRect, _n: usize, _e: HikariErrSink) -> u8 { 1 }
 unsafe extern "C" fn set_scale(_h: *mut c_void, _s: f32, _e: HikariErrSink) -> u8 { 1 }
+unsafe extern "C" fn finish_text_menu(_h: *mut c_void, _c: u32, _e: HikariErrSink) -> u8 { 1 }
 
 static NAME: &[u8] = b"wry";
 static ABI: HikariWebViewAbiV1 = HikariWebViewAbiV1 {
     magic: 0x484B_5756,
-    abi_version: 2,
+    abi_version: 3,
     struct_size: size_of::<HikariWebViewAbiV1>() as u32,
     uses_https_scheme: 0,
     _reserved: [0; 3],
@@ -222,6 +232,7 @@ static ABI: HikariWebViewAbiV1 = HikariWebViewAbiV1 {
     pump_events: Some(pump_events),
     cut_out: Some(cut_out),
     set_scale: Some(set_scale),
+    finish_text_menu: Some(finish_text_menu),
 };
 
 #[unsafe(no_mangle)]
