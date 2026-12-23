@@ -26,6 +26,7 @@ hikari-subtitle.workspace = true
 hikari-theme.workspace = true
 serde_json.workspace = true
 smallvec.workspace = true
+unicode-segmentation.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
