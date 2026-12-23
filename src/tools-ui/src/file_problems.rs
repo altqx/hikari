@@ -14,7 +14,7 @@ use hikari_hss_session::{
 };
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_shell::controls::{ControlColours, RADIUS, rgba};
-use hikari_theme::{TypeRole, UiFont, UiFontStyled as _};
+use hikari_theme::{TypeRole, UiFont};
 use hikari_tools::problems::ProblemSeverity;
 
 pub(crate) const FILE_SOURCE: &str = "hss-file";
