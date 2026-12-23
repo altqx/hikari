@@ -2,10 +2,12 @@
 
 mod antigravity;
 mod guards;
+mod roots;
 mod specs;
 
 pub use antigravity::*;
 pub use guards::*;
+pub use roots::{lend_roots, system_roots};
 pub use specs::*;
 
 use crate::mcp_bridge::MCP_TOKEN_VARIABLE;
