@@ -59,11 +59,14 @@ pub(crate) fn install(
     user_folder: Option<&Path>,
     cx: &mut App,
 ) {
-    let config = AutomationRuntimeConfig::from_include_dir(
-        helper_path,
-        include_dir,
-        user_folder.map(Path::to_path_buf),
-    );
+    let config = AutomationRuntimeConfig {
+        behind_drive: Some(crate::projects::path_behind_drive),
+        ..AutomationRuntimeConfig::from_include_dir(
+            helper_path,
+            include_dir,
+            user_folder.map(Path::to_path_buf),
+        )
+    };
     register_automation_runtime(config, Arc::new(show_panel), cx);
     let unsandboxed = !OsSandbox.system_coverage(false).complete();
     cx.set_global(PluginsUnsandboxed(unsandboxed));

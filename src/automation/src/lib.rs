@@ -56,7 +56,8 @@ pub use extents_cache::{
     TextMeasurePort, TextMeasureStyle, parse_text_measure_style,
 };
 pub use folders::{
-    AutomationFolders, automation_folders, choose_autoload_scripts, script_in_folder,
+    AutomationFolders, BehindDrive, automation_folders, choose_autoload_scripts, folder_holding,
+    script_in_folder,
 };
 pub use frame_times::{AegisubFrameTimes, TIMECODES_DENOMINATOR, Timecodes};
 pub use frequency_peaks::{
