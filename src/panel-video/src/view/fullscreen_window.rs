@@ -466,7 +466,7 @@ impl VideoPanelView {
         if !self.fullscreen {
             return root;
         }
-        self.stage.borrow_mut().pending_snap_stage = None;
+        self.stage.borrow_mut().fit_wanted = false;
         self.schedule_vsync_tick(window, cx);
 
         let pal = TransportPalette::from_app(cx);
