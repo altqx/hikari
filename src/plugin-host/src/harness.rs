@@ -692,9 +692,13 @@ impl TempFolder {
         getrandom::fill(&mut random).map_err(|e| io::Error::other(e.to_string()))?;
         let name = format!("hikari-test-plugin-{:016x}", u64::from_ne_bytes(random));
         let path = std::env::temp_dir().join(name);
-        let mut folder = fs::DirBuilder::new();
+        let folder = fs::DirBuilder::new();
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        let folder = {
+            let mut private = folder;
+            std::os::unix::fs::DirBuilderExt::mode(&mut private, 0o700);
+            private
+        };
         folder.create(&path)?;
         Ok(Self(path))
     }

@@ -35,6 +35,7 @@ fn failure(failure: VcsFailure) -> Box<ApiError> {
         VcsProblem::TooLarge => (errors::REFUSED, "too_large"),
         VcsProblem::NotText => (errors::REFUSED, "not_text"),
         VcsProblem::Conflict => (errors::REFUSED, "conflict"),
+        VcsProblem::Locked => (errors::BUSY, "locked"),
         VcsProblem::ChangedMeanwhile => (errors::REFUSED, "changed_meanwhile"),
         VcsProblem::NotInParts => (errors::REFUSED, "not_in_parts"),
         VcsProblem::SignInNeeded => (errors::REFUSED, "sign_in_needed"),

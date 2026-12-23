@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -11,7 +11,8 @@ use gpui::{
     AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, ClipboardItem, Context,
     Entity, EntityId, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     Keystroke, Modifiers, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render,
-    RenderImage, SharedString, Styled as _, Subscription, Task, Window, canvas, div, img, px, size,
+    RenderImage, SharedString, Styled as _, Subscription, Task, Window, canvas, div, img, point,
+    px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPanelMeta, Panel, PanelEvent, PanelInfo, PanelState,
@@ -23,13 +24,14 @@ use hikari_plugin_protocol::{
 use hikari_shell::{
     CommandRegistry, EmptyStateView, HotkeyWindow, I18nEntity, KeymapHandle, LocaleChanged,
     OverlayOcclusion, OverlayOcclusionEvent, OverlayOcclusionHandle, PanelDescriptor,
-    PanelRegistration, active_theme, colour_to_rgba, panel_padding_px,
+    PanelRegistration, TextMenuAction, TextMenuCapabilities, active_theme, colour_to_rgba,
+    menu_is_open, panel_padding_px, show_context_menu, text_menu_spec,
 };
 use hikari_webview_core::{
     DisplaySupport, ForwardedShortcut, LoadedPanelsLedger, LogicalRect, PageQuestion,
-    PanelLifecycleState, SessionEvent, ViewRequest, WebViewBackend, WebViewCallbacks,
-    WebViewHandle, WebViewPanelSession, WebViewStart, current_os_release, detect_support,
-    xwayland_relaunch_command,
+    PageTextCommand, PageTextMenu, PanelLifecycleState, SessionEvent, ViewRequest, WebViewBackend,
+    WebViewCallbacks, WebViewHandle, WebViewPanelSession, WebViewStart, current_os_release,
+    detect_support, xwayland_relaunch_command,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Value, json};
@@ -88,6 +90,24 @@ async fn engine_started(
 /// gpui drops this with the first frame that doesn't draw the panel.
 struct DrawnMark;
 
+/// HikariSub's text menu over the page `view` belongs to.
+struct OpenTextMenu {
+    view: u64,
+    chosen: Rc<Cell<Option<PageTextCommand>>>,
+}
+
+fn page_command(action: TextMenuAction) -> PageTextCommand {
+    match action {
+        TextMenuAction::Undo => PageTextCommand::Undo,
+        TextMenuAction::Redo => PageTextCommand::Redo,
+        TextMenuAction::Cut => PageTextCommand::Cut,
+        TextMenuAction::Copy => PageTextCommand::Copy,
+        TextMenuAction::Paste => PageTextCommand::Paste,
+        TextMenuAction::Delete => PageTextCommand::Delete,
+        TextMenuAction::SelectAll => PageTextCommand::SelectAll,
+    }
+}
+
 struct SnapshotReady {
     image: Option<Arc<RenderImage>>,
     capture_us: u64,
@@ -101,6 +121,9 @@ pub struct WebViewPanelView {
     session: WebViewPanelSession,
     ipc_tx: Sender<(u64, String)>,
     ipc_rx: Receiver<(u64, String)>,
+    menu_tx: Sender<(u64, PageTextMenu)>,
+    menu_rx: Receiver<(u64, PageTextMenu)>,
+    text_menu: Option<OpenTextMenu>,
     creating: Option<Task<()>>,
     drawn: Option<(EntityId, Subscription)>,
     snap_tx: Sender<SnapshotReady>,
@@ -167,6 +190,7 @@ impl WebViewPanelView {
         };
 
         let (ipc_tx, ipc_rx) = mpsc::channel();
+        let (menu_tx, menu_rx) = mpsc::channel();
         let (snap_tx, snap_rx) = mpsc::channel::<SnapshotReady>();
 
         let mut subscriptions = Vec::new();
@@ -232,6 +256,9 @@ impl WebViewPanelView {
             session,
             ipc_tx,
             ipc_rx,
+            menu_tx,
+            menu_rx,
+            text_menu: None,
             creating: None,
             drawn: None,
             snap_tx,
@@ -319,6 +346,7 @@ impl WebViewPanelView {
 
     fn make_callbacks(&self, view_number: u64) -> WebViewCallbacks {
         let ipc = self.ipc_tx.clone();
+        let menus = self.menu_tx.clone();
         let nav = Arc::clone(&self.blocked_navigations);
         let popups = Arc::clone(&self.blocked_popups);
         WebViewCallbacks {
@@ -329,6 +357,7 @@ impl WebViewPanelView {
             on_blocked_popup: Arc::new(move |_| {
                 popups.fetch_add(1, Ordering::Relaxed);
             }),
+            on_text_menu: Arc::new(move |menu| drop(menus.send((view_number, menu)))),
         }
     }
 
@@ -481,7 +510,7 @@ impl WebViewPanelView {
         let spec = self.session.spec().clone();
         let current = plugin.current(&spec.dock_id, cx).filter(|now| *now != spec);
         let had_stand_in = self.stand_in.is_some();
-        self.stand_in = plugin.stand_in(&spec, cx);
+        self.stand_in = plugin.stand_in(&spec, self.window.window_id(), cx);
         let event = match (&self.stand_in, &current) {
             (Some(_), _) if had_stand_in || self.is_held() => None,
             (Some(_), _) => Some(PluginLifecycleEvent::Stopped),
@@ -645,6 +674,7 @@ impl WebViewPanelView {
         }
         self.drain_snapshots(cx);
         self.drain_ipc(cx);
+        self.follow_text_menu(cx);
         if self.session.limits_check_overdue(Instant::now()) {
             self.refuse_without_limits(cx);
         }
@@ -754,6 +784,77 @@ impl WebViewPanelView {
                 cx.notify();
             }
         }
+    }
+
+    fn follow_text_menu(&mut self, cx: &mut Context<Self>) {
+        while let Ok((view, wanted)) = self.menu_rx.try_recv() {
+            if self.session.is_current_view(view) {
+                self.open_text_menu(view, wanted, cx);
+            }
+        }
+        if menu_is_open(self.window.window_id(), cx) {
+            return;
+        }
+        if let Some(menu) = self.text_menu.take()
+            && self.session.is_current_view(menu.view)
+        {
+            let _ = self.session.finish_text_menu(menu.chosen.get());
+            self.in_window(cx, |panel, window, _| {
+                if panel.focus_handle.is_focused(window) {
+                    let _ = panel.session.focus_webview();
+                }
+            });
+        }
+    }
+
+    fn open_text_menu(&mut self, view: u64, wanted: PageTextMenu, cx: &mut Context<Self>) {
+        let Some(page) = *self.last_bounds.borrow() else {
+            let _ = self.session.finish_text_menu(None);
+            return;
+        };
+        let (across, down) = wanted.at;
+        let place = point(
+            page.size.width * across.clamp(0.0, 1.0),
+            page.size.height * down.clamp(0.0, 1.0),
+        );
+        let capabilities = TextMenuCapabilities {
+            read_only: false,
+            has_selection: wanted.can_copy,
+            has_text: true,
+            can_undo: wanted.can_undo,
+            can_redo: wanted.can_redo,
+            can_paste: wanted.can_paste,
+        };
+        let chosen = Rc::new(Cell::new(None));
+        let choose = Rc::clone(&chosen);
+        let spec = text_menu_spec(
+            page.origin + place,
+            self.i18n.read(cx),
+            capabilities,
+            move |action, _, _| choose.set(Some(page_command(action))),
+        );
+        self.in_window(cx, move |panel, window, cx| {
+            let _ = panel.session.focus_parent();
+            window.focus(&panel.focus_handle, cx);
+            if show_context_menu(window, cx, spec) {
+                panel.text_menu = Some(OpenTextMenu { view, chosen });
+            } else {
+                let _ = panel.session.finish_text_menu(None);
+            }
+        });
+    }
+
+    fn in_window(
+        &self,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let (window, panel) = (self.window, cx.weak_entity());
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                panel.update(cx, |panel, cx| act(panel, window, cx))
+            });
+        });
     }
 
     fn is_hidden(&self, cx: &App) -> bool {
@@ -1199,15 +1300,16 @@ fn to_logical_rect(bounds: Bounds<Pixels>) -> LogicalRect {
 
 #[cfg(test)]
 mod tests {
-    use std::any::Any;
-    use std::cell::Cell;
-
     use super::*;
     use crate::{PagePluginHandle, follow_page_plugins, post_to_page};
     use gpui::{TestAppContext, VisualTestContext};
     use hikari_plugin_protocol::{PanelArea, TrustTier};
-    use hikari_shell::{covers_web_views, cuts_into_web_views, install_shell_globals};
+    use hikari_shell::{
+        ContextMenuHost, Keymap, context_menu_for, covers_web_views, cuts_into_web_views,
+        install_shell_globals,
+    };
     use hikari_webview_core::{FakeWebViewBackend, LimitsProof, WebViewCreateConfig};
+    use std::any::Any;
 
     thread_local! {
         static APP: RefCell<Option<AsyncApp>> = const { RefCell::new(None) };
@@ -1257,7 +1359,13 @@ mod tests {
     struct Workspace {
         panel: Entity<WebViewPanelView>,
         popup: Entity<Popup>,
+        menus: Entity<ContextMenuHost>,
         shown: Shown,
+    }
+
+    fn menus(cx: &mut Context<Workspace>) -> Entity<ContextMenuHost> {
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        cx.new(|_| ContextMenuHost::new(i18n, Keymap::with_defaults()))
     }
 
     #[derive(Clone, Copy, PartialEq)]
@@ -1279,6 +1387,7 @@ mod tests {
                 )
                 .children((self.shown == Shown::Popup).then(|| self.popup.clone().cached(full)))
                 .children((self.shown == Shown::Toast).then(|| toast.child(cuts_into_web_views())))
+                .child(self.menus.clone())
         }
     }
 
@@ -1330,6 +1439,7 @@ mod tests {
         let (workspace, cx) = cx.add_window_view(|window, cx| Workspace {
             panel: cx.new(|cx| WebViewPanelView::new(spec, i18n, window, cx)),
             popup: cx.new(|_| Popup),
+            menus: menus(cx),
             shown: Shown::Panel,
         });
         let panel = workspace.read_with(cx, |workspace, _| workspace.panel.clone());
@@ -1390,6 +1500,7 @@ mod tests {
         let (_, cx) = cx.add_window_view(|_, cx| Workspace {
             panel: panel.clone(),
             popup: cx.new(|_| Popup),
+            menus: menus(cx),
             shown: Shown::Panel,
         });
         for _ in 0..4 {
@@ -1410,6 +1521,50 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[gpui::test]
+    fn a_page_gets_the_text_command_the_user_chose(cx: &mut TestAppContext) {
+        let OpenedBoard {
+            backend, root, cx, ..
+        } = open_board("panel-menu", cx);
+        next_tick(cx);
+        let opened = [
+            r#"{"kind":"limits_checked","contained":true}"#,
+            r#"{"kind":"page_opened"}"#,
+        ];
+        for message in opened {
+            backend.0.emit_ipc(0, message);
+            next_tick(cx);
+        }
+        let wanted = PageTextMenu {
+            at: (0.5, 0.5),
+            can_undo: true,
+            can_redo: true,
+            can_copy: true,
+            can_paste: true,
+        };
+        for keys in [&["down", "enter"][..], &["escape"]] {
+            backend.0.emit_text_menu(0, wanted);
+            next_tick(cx);
+            cx.update(|window, cx| {
+                let menu = context_menu_for(window.window_handle().window_id(), cx).unwrap();
+                for key in keys {
+                    let key = Keystroke::parse(key).unwrap();
+                    assert!(menu.update(cx, |menu, cx| menu.handle_key(&key, window, cx)));
+                }
+            });
+            next_tick(cx);
+        }
+        {
+            let records = backend.0.records();
+            let page = records[0].lock().unwrap();
+            let chosen = [Some(PageTextCommand::Undo), None];
+            assert_eq!(page.finished_text_menus, chosen);
+            assert_eq!((page.focus_parent_calls, page.focus_calls), (2, 2));
+        }
+        APP.set(None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[derive(Default)]
     struct Board {
         asked: RefCell<Vec<String>>,
@@ -1421,7 +1576,12 @@ mod tests {
             Box::new(())
         }
 
-        fn stand_in(&self, _: &WebViewPanelSpec, cx: &mut App) -> Option<AnyView> {
+        fn stand_in(
+            &self,
+            _: &WebViewPanelSpec,
+            _: gpui::WindowId,
+            cx: &mut App,
+        ) -> Option<AnyView> {
             self.stopped.get().then(|| cx.new(|_| Popup).into())
         }
 

@@ -7,6 +7,7 @@ use hikari_i18n::I18n;
 use hikari_lua_protocol::ScriptState;
 use hikari_panel_grid::context_menu::{GridMenuToggles, grid_row_menu};
 use hikari_panel_grid::{column_menu_items, grid_panel_menu};
+use hikari_plugins_ui::palette_commands;
 use hikari_shell::{
     CommandAvailability, CommandRegistry, I18nHandle, KeymapHandle, MenuItem, default_menu_bar,
     hotkey_label, hotkey_window_label, parse_mnemonic,
@@ -139,36 +140,54 @@ fn macro_items(cx: &App) -> (Vec<QuickPickItem>, bool) {
     (items, checking)
 }
 
+fn plugin_items(cx: &App) -> Vec<QuickPickItem> {
+    let menu = tr("quick-pick-automation", cx);
+    let commands = palette_commands(cx).into_iter();
+    commands
+        .map(|command| QuickPickItem {
+            description: format!("{menu} › {}", command.plugin_name),
+            tooltip: command.description,
+            icon: command.icon,
+            disabled: command.unavailable.unwrap_or_default(),
+            ..QuickPickItem::new(command.id, command.title)
+        })
+        .collect()
+}
+
+fn aimed_at(
+    items: Vec<QuickPickItem>,
+    target: impl Fn(String) -> Target,
+) -> impl Iterator<Item = (QuickPickItem, Target)> {
+    items.into_iter().map(move |item| {
+        let target = target(item.id.clone());
+        (item, target)
+    })
+}
+
 pub(super) fn commands(cx: &App) -> Listing {
     let recent = recent_commands(cx);
     let (macros, checking) = macro_items(cx);
-    let (mut used, mut rest): (Vec<_>, Vec<_>) = command_items(cx)
-        .into_iter()
-        .chain(macros)
-        .partition(|item| recent.contains(&item.id));
-    used.sort_by_key(|item| recent.iter().position(|id| *id == item.id));
-    rest.sort_by(|a, b| collate(&a.label, &b.label));
+    let (mut used, mut rest): (Vec<_>, Vec<_>) = aimed_at(command_items(cx), Target::Command)
+        .chain(aimed_at(macros, Target::Command))
+        .chain(aimed_at(plugin_items(cx), Target::PluginCommand))
+        .partition(|(item, _)| recent.contains(&item.id));
+    used.sort_by_key(|(item, _)| recent.iter().position(|id| *id == item.id));
+    rest.sort_by(|(a, _), (b, _)| collate(&a.label, &b.label));
     let rest_group = if used.is_empty() {
         String::new()
     } else {
         tr("quick-pick-all-commands", cx)
     };
-    for (rank, item) in used.iter_mut().enumerate() {
+    for (rank, (item, _)) in used.iter_mut().enumerate() {
         item.rank = i32::try_from(rank).ok();
         item.group = Some(tr("quick-pick-recently-used", cx));
     }
-    for item in &mut rest {
+    for (item, _) in &mut rest {
         item.rank = Some(1000);
         item.group = Some(rest_group.clone());
     }
-    let items = used.into_iter().chain(rest);
     Listing {
-        entries: items
-            .map(|item| {
-                let command = Target::Command(item.id.clone());
-                (item, command)
-            })
-            .collect(),
+        entries: used.into_iter().chain(rest).collect(),
         empty: tr("quick-pick-no-matching-commands", cx),
         foot: String::new(),
         checking,
